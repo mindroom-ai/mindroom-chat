@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { Button, Text } from 'folds';
 import type { Room } from 'matrix-js-sdk';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -7,7 +8,6 @@ import { useIsMessageSavePending } from '../../messages/saved/useSavedMessages';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { useOpenMessage, type MessageReference } from '../useOpenMessage';
 import * as css from '../ActivityList.css';
-import { savedListStrings as strings } from './strings';
 import { useSavedRow } from './useSavedRow';
 
 function SavedPreview({
@@ -46,6 +46,7 @@ export function MessageReferencePreview({
   item: MessageReference;
   onNavigate?: () => void;
 }) {
+  const { t } = useTranslation();
   const mx = useMatrixClient();
   const room = useJoinedRoom(mx, item.room_id);
   const open = useOpenMessage(item, onNavigate);
@@ -54,7 +55,7 @@ export function MessageReferencePreview({
       {room ? (
         <SavedPreview room={room} item={item} onOpen={open} />
       ) : (
-        <Text size="T200">{strings.unavailableRoom}</Text>
+        <Text size="T200">{t('featureUi.savedMessages.unavailableRoom')}</Text>
       )}
     </div>
   );
@@ -71,6 +72,7 @@ export function SavedRow({
   onNavigate?: () => void;
   onRemove: (item: SavedMessage) => void;
 }) {
+  const { t } = useTranslation();
   const pending = useIsMessageSavePending(item.event_id);
   return (
     <div role="listitem" className={css.Row}>
@@ -82,7 +84,7 @@ export function SavedRow({
         disabled={readOnly || pending}
         onClick={() => onRemove(item)}
       >
-        <Text size="B300">{strings.remove}</Text>
+        <Text size="B300">{t('featureUi.savedMessages.remove')}</Text>
       </Button>
     </div>
   );

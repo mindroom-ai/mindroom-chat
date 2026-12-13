@@ -5,13 +5,18 @@ import {
   useCallback,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
+import { NavigationType, useLocation, useNavigationType } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Icon, Icons } from 'folds';
 import { PageRoot } from '../ui/page/Page';
 import { SidebarAvatar, SidebarItem, SidebarItemTooltip } from '../ui/sidebar/SidebarItem';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { ACTIVITY_PATH } from '../routes/paths';
+import { matchesIndexPath } from '../routes/pathUtils';
+import { getActivitySearchParams } from '../routes/pathSearchParam';
 import { useNavToActivePathMapper } from '../routes/useNavToActivePathMapper';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { hasCustomTitlebar } from '../lib/nativeShell';
@@ -55,6 +60,19 @@ export function NavigationProvider({ children }: { children: ReactNode }) {
     },
     [userId, collapsed]
   );
+  const { key, pathname, search } = useLocation();
+  const navigationType = useNavigationType();
+  const tab = matchesIndexPath(pathname, ACTIVITY_PATH)
+    ? getActivitySearchParams(new URLSearchParams(search)).tab
+    : undefined;
+  const lastArrival = useRef({ key: '', tab: undefined as typeof tab });
+  useLayoutEffect(() => {
+    const previous = lastArrival.current;
+    lastArrival.current = { key, tab };
+    // A palette jump to the Activity index can explicitly reopen the same tab.
+    const paletteJump = navigationType === NavigationType.Push && previous.key !== key;
+    if (tab && collapsed && (tab !== previous.tab || paletteJump)) setCollapsed(false);
+  }, [collapsed, key, navigationType, setCollapsed, tab]);
   const opened = useCallback(() => setOpening(false), []);
 
   const value = useMemo<DesktopPageNav>(

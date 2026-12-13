@@ -1,3 +1,4 @@
+import type { ContextType } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { MatrixEvent, type IContent, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -5,6 +6,8 @@ import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
 import type { PluginEvent } from '../../plugins/messageRenderers';
 import { RenderMessageContent } from './RenderMessageContent';
+import { FileDownloadButton } from './FileHeader';
+import { PasteAttachmentsContext } from '../pasteAttachments';
 
 const mocks = vi.hoisted(() => ({ reportBoundaryError: vi.fn(), chartRenders: vi.fn() }));
 vi.mock('../../bug-reports/error-reporting/errorReporting', async (importOriginal) => ({
@@ -108,7 +111,19 @@ describe('RenderMessageContent with client plugins', () => {
   const message = (
     sender: string,
     content: IContent,
-    { config = {}, original = content }: { config?: ClientConfig; original?: IContent } = {}
+    {
+      config = {},
+      original = content,
+      groupedAttachment,
+      attachmentEdit,
+      pasteContext,
+    }: {
+      config?: ClientConfig;
+      original?: IContent;
+      groupedAttachment?: boolean;
+      attachmentEdit?: MatrixEvent;
+      pasteContext?: ContextType<typeof PasteAttachmentsContext>;
+    } = {}
   ) => {
     const mEvent = new MatrixEvent({
       type: 'm.room.message',
@@ -120,21 +135,26 @@ describe('RenderMessageContent with client plugins', () => {
     });
     const mx = { getUserId: () => VIEWER } as unknown as MatrixClient;
     return (
-      <MatrixClientProvider value={mx}>
-        <ClientConfigProvider value={config}>
-          <RenderMessageContent
-            mEvent={mEvent}
-            displayName="Sender"
-            msgType="m.text"
-            eventType="m.room.message"
-            ts={1}
-            getContent={(() => content) as never}
-            urlPreview={false}
-            htmlReactParserOptions={{}}
-            linkifyOpts={{}}
-          />
-        </ClientConfigProvider>
-      </MatrixClientProvider>
+      <PasteAttachmentsContext value={pasteContext}>
+        <MatrixClientProvider value={mx}>
+          <ClientConfigProvider value={config}>
+            <RenderMessageContent
+              mEvent={mEvent}
+              displayName="Sender"
+              msgType={String(content.msgtype)}
+              groupedAttachment={groupedAttachment}
+              attachmentEdit={attachmentEdit}
+              mediaAutoLoad={false}
+              eventType="m.room.message"
+              ts={1}
+              getContent={(() => content) as never}
+              urlPreview={false}
+              htmlReactParserOptions={{}}
+              linkifyOpts={{}}
+            />
+          </ClientConfigProvider>
+        </MatrixClientProvider>
+      </PasteAttachmentsContext>
     );
   };
 
@@ -179,6 +199,117 @@ describe('RenderMessageContent with client plugins', () => {
     const shown = render(AGENT, text({ 'com.example.greeting': 'Hello' }), { config });
     expect(shown).toContain('Fallback body');
     expect(shown).not.toContain('plugin:');
+  });
+
+  it.each([
+    ['m.image', 'scan.png', 'image/png'],
+    ['m.video', 'scan.mp4', 'video/mp4'],
+    ['m.file', 'scan.zip', 'application/zip'],
+  ])('keeps host actions when a plugin replaces a grouped %s body', (msgtype, body, mimetype) => {
+    const media = { msgtype, body, info: { mimetype }, url: 'mxc://example.org/scan' };
+    const shown = render(
+      AGENT,
+      { ...media, 'com.example.greeting': 'Preview' },
+      { groupedAttachment: true }
+    );
+    expect(shown).toContain('plugin:Preview');
+    expect(shown).toContain(`"aria-label":"Copy Link: ${body}"`);
+    expect(shown).toContain(`"aria-label":"Download ${body}"`);
+
+    // If the plugin fails, only core renders the controls.
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const recovered = update(AGENT, { ...media, explode: true }, { groupedAttachment: true });
+    expect(recovered.split(`"aria-label":"Copy Link: ${body}"`)).toHaveLength(2);
+    expect(recovered.split(`"aria-label":"Download ${body}"`)).toHaveLength(2);
+  });
+
+  it('keeps links to folded pastes when a plugin replaces their caption', () => {
+    const ids = ['111111', '222222', '333333'];
+    const pasteContext = {
+      autoPreview: false,
+      hiddenEventIds: new Set(['$111111', '$222222']),
+      pastes: new Map(
+        ids.map((hex) => {
+          const id = `paste-${hex}`;
+          const event = new MatrixEvent({
+            room_id: '!room:example.org',
+            event_id: `$${hex}`,
+            type: 'm.room.message',
+            sender: AGENT,
+            content: { msgtype: 'm.file' },
+          });
+          return [
+            id,
+            {
+              event,
+              attachment: {
+                id,
+                fileName: `mindroom-${id}.txt`,
+                mxcUri: `mxc://example.org/${id}`,
+                mimeType: 'text/plain',
+              },
+            },
+          ];
+        })
+      ),
+    };
+    const shown = render(AGENT, text({ 'com.example.greeting': 'Different caption' }), {
+      pasteContext,
+    });
+    expect(shown).toContain('plugin:Different caption');
+    expect(shown.split('"aria-label":"Copy Link: mindroom-paste-111111.txt"')).toHaveLength(2);
+    expect(shown.split('"aria-label":"Copy Link: mindroom-paste-222222.txt"')).toHaveLength(2);
+    expect(shown).not.toContain('mindroom-paste-333333.txt');
+
+    // If the plugin throws, core alone renders the caption and can show its own inline previews.
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const recovered = update(AGENT, text({ explode: true }), { pasteContext });
+    expect(recovered).toContain('Fallback body');
+    expect(recovered).not.toContain('Copy Link: mindroom-paste-');
+  });
+
+  it('uses the shown attachment revision for grouped plugin downloads', () => {
+    const original = { msgtype: 'm.file', body: 'old.zip', url: 'mxc://example.org/old' };
+    const content = {
+      ...original,
+      body: 'new.zip',
+      url: 'mxc://example.org/new',
+      'com.example.greeting': 'Preview',
+    };
+    const attachmentEdit = new MatrixEvent({
+      type: 'm.room.message',
+      room_id: '!room:example.org',
+      event_id: '$edit',
+      sender: AGENT,
+      origin_server_ts: 2,
+      content: {
+        'm.new_content': content,
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$message' },
+      },
+    });
+    const shown = render(AGENT, content, { original, attachmentEdit, groupedAttachment: true });
+    expect(shown).toContain('plugin:Preview');
+    expect(renderer!.root.findByType(FileDownloadButton).props).toMatchObject({
+      filename: 'new.zip',
+      url: content.url,
+      owner: { eventId: '$message', revisionId: '$edit', revisionTs: 2 },
+    });
+  });
+
+  it('keeps member controls when a built-in summary card replaces the file body', () => {
+    const content = {
+      msgtype: 'm.file',
+      body: 'notes.zip',
+      url: 'mxc://example.org/notes',
+      'io.mindroom.thread_summary': { version: 1, summary: 'Survey summary' },
+    };
+    const standalone = render(PERSON, content);
+    expect(standalone).toContain('Survey summary');
+    expect(standalone).not.toContain('Download notes.zip');
+    const grouped = update(PERSON, content, { groupedAttachment: true });
+    expect(grouped).toContain('Survey summary');
+    expect(grouped.split('"aria-label":"Copy Link: notes.zip"')).toHaveLength(2);
+    expect(grouped.split('"aria-label":"Download notes.zip"')).toHaveLength(2);
   });
 
   it("falls back to core when the plugin fails, and reports the failure under the plugin's tag", () => {

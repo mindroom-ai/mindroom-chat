@@ -28,6 +28,7 @@ const SHOTS = [
 
 const PROGRESS = 'Finished inspecting the sample build configuration.';
 const STALLED_SUMMARY = 'ExampleRouter sent no data for 5 min (retried once automatically).';
+const STALLED_FALLBACK = `[mindroom_sampleagent] ⚠️ ${STALLED_SUMMARY}`;
 const CONTEXT_SUMMARY = 'This thread exceeded the example model context limit.';
 
 const applyTheme = async (page: Page, themeId: string) => {
@@ -95,19 +96,19 @@ test('renders RunErrorCard, collapses restart seams, toggles technical details, 
 
   // Thread 1: warning card with prior streamed text, 2x service restarts, and fallback error text.
   const stalledThread = await makeThread('Please check the sample build configuration.');
-  await stalledThread.reply({
+  const failedId = await stalledThread.reply({
     msgtype: 'm.text',
     body:
       `${PROGRESS}\n\n` +
       '**[Response interrupted by service restart]**\n\n' +
       '**[Response interrupted by service restart]**\n\n' +
-      `[mindroom_sampleagent] ⚠️ ${STALLED_SUMMARY}`,
+      STALLED_FALLBACK,
     format: 'org.matrix.custom.html',
     formatted_body:
       `<p>${PROGRESS}</p>` +
       '<p><strong>[Response interrupted by service restart]</strong></p>' +
       '<p><strong>[Response interrupted by service restart]</strong></p>' +
-      `<p>[mindroom_sampleagent] ⚠️ ${STALLED_SUMMARY}</p>`,
+      `<p>${STALLED_FALLBACK}</p>`,
     'io.mindroom.stream_status': 'error',
     'io.mindroom.ai_run': {
       version: 1,
@@ -122,6 +123,7 @@ test('renders RunErrorCard, collapses restart seams, toggles technical details, 
         kind: 'stream_stalled',
         title: 'Sample Model stopped responding',
         summary: STALLED_SUMMARY,
+        fallback: STALLED_FALLBACK,
         detail: 'Stream timed out after 300s waiting for next chunk',
         code: 'stream_stalled',
         status_code: 504,
@@ -181,7 +183,8 @@ test('renders RunErrorCard, collapses restart seams, toggles technical details, 
 
   // 2. Inspect the warning card + collapsed restart seam in Thread 1 across themes & viewports.
   await page.goto(stalledThread.url);
-  const warnCard = page.locator('[data-run-error-card="open"][data-tone="warning"]');
+  const failedReply = page.locator(`[data-message-id="${failedId}"]`);
+  const warnCard = failedReply.locator('[data-run-error-card="open"][data-tone="warning"]');
   await expect(warnCard).toBeVisible({ timeout: 60_000 });
   await expect(page.getByText(PROGRESS)).toBeVisible();
   const restartSeam = page.locator('[data-restart-seam="2"]');
@@ -212,21 +215,33 @@ test('renders RunErrorCard, collapses restart seams, toggles technical details, 
   // 3. Click Continue and verify folded 1-line receipt + threaded mention sent.
   await page.setViewportSize(DESKTOP);
   const continueBtn = warnCard.getByRole('button', { name: 'Continue' });
-  await continueBtn.click();
+  const [sent] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === 'PUT' && response.url().includes('/send/m.room.message/'),
+      { timeout: 30_000 }
+    ),
+    continueBtn.click(),
+  ]);
+  expect(sent.ok()).toBe(true);
+  const { event_id: sentId } = (await sent.json()) as { event_id: string };
 
-  const receipt = page.locator('[data-run-error-card="resumed"]');
+  const receipt = failedReply.locator('[data-run-error-card="resumed"]');
   await expect(receipt).toBeVisible({ timeout: 30_000 });
   await expect(receipt).toContainText('Resumed');
   await expect(receipt).toContainText('Sample Model stopped responding');
-  await expect(page.locator('[data-message-item]').filter({ hasText: 'Continue.' })).toBeVisible({
-    timeout: 30_000,
-  });
+  await expect(page.locator(`[data-message-id="${sentId}"]`)).toContainText('Continue.');
 
   if (SCREENSHOT) {
     await page.screenshot({ path: `${SCREENSHOT}/desktop-light-resumed.png` });
   }
 
-  // Expanding the folded receipt reveals the original summary and technical details.
+  // A confirmed send restores the collapsed receipt without the prior component state.
+  await page.reload();
+  await expect(receipt).toContainText('Resumed', { timeout: 60_000 });
+  await expect(failedReply.getByRole('button', { name: 'Continue', exact: true })).toHaveCount(0);
+
+  // Expanding the restored receipt reveals the original summary and technical details.
   const receiptToggle = receipt.getByRole('button');
   await receiptToggle.click();
   await expect(receiptToggle).toHaveAttribute('aria-expanded', 'true');

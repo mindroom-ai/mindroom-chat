@@ -1,3 +1,4 @@
+import i18n from '../i18n/i18n';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import {
   createClient,
@@ -169,6 +170,33 @@ describe('native poll row estimation', () => {
       expect(roomH(ten, undefined, reading)).toBe(tenPx + 68);
     }
   );
+
+  it('re-estimates cached poll copy after a language change', async () => {
+    const type = 'm.poll.start';
+    const malformed = ev({ type, content: {} });
+    const hidden = ev({
+      type,
+      content: buildPollStartContent({ ...pollDraft(), kind: 'undisclosed' }, type),
+    });
+    const estimate = () => [continuedH(malformed, PHONE), continuedH(hidden, PHONE)];
+    const language = i18n.language;
+    const english = estimate();
+    const longText = 'Lange lokalisierte Hinweismeldung. '.repeat(8);
+    i18n.addResourceBundle('de', 'translation', {
+      featureUi: { polls: { unavailable: longText, hiddenResults: longText } },
+    });
+    try {
+      await i18n.changeLanguage('de');
+      const [warning, status] = estimate();
+      expect(warning).toBeGreaterThan(english[0]!);
+      expect(status).toBeGreaterThan(english[1]!);
+      expect(estimate()).toEqual([warning, status]);
+    } finally {
+      await i18n.changeLanguage(language);
+      i18n.removeResourceBundle('de', 'translation');
+    }
+    expect(estimate()).toEqual(english);
+  });
 
   it('wraps the question and options using the card width, capped at 34rem', () => {
     const draft = pollDraft();

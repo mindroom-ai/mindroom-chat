@@ -8,7 +8,13 @@ import {
 } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
 import { TABLET_MAX_WIDTH } from '../../lib/screenBreakpoints';
-import { footerInset, topInset, ScrollViewport } from '../../ui/styles/RoomOverlay.css';
+import { Viewport } from '../../ui/InsetScrollbar.css';
+import {
+  footerInset,
+  overviewInset,
+  topInset,
+  ScrollViewport,
+} from '../../ui/styles/RoomOverlay.css';
 import { motion } from '../../ui/styles/Motion.css';
 import { transition } from '../../ui/styles/transition';
 import { COMPACT_COLUMN_MIN_WIDTH_PX } from './compactColumnsLayout';
@@ -42,16 +48,19 @@ const roomInsets = {
   paddingBlockStart: topInset,
   paddingBlockEnd: `calc(${footerInset} + ${config.space.S300})`,
 };
-const scrollOverflow = { overflowY: 'auto', overflowX: 'hidden' } as const;
+const pageTopPadding = `calc(${overviewInset} + ${config.space.S100})`;
 
-export const View = style([ViewBase, ScrollViewport, { ...roomInsets, ...scrollOverflow }]);
+export const View = style([ViewBase, ScrollViewport, roomInsets]);
 export const ViewPage = style([
   ViewBase,
+  Viewport,
   {
-    ...scrollOverflow,
     minBlockSize: 0,
-    paddingBlockStart: config.space.S100,
+    paddingBlockStart: pageTopPadding,
     paddingBlockEnd: config.space.S400,
+    scrollPaddingTop: overviewInset,
+    // WebKit can keep the expanded toolbar's scroll adjustment after it closes.
+    overflowAnchor: 'none',
   },
 ]);
 export const ViewColumns = style([
@@ -63,7 +72,7 @@ export const ViewColumnsPage = style([
   {
     minBlockSize: 0,
     overflow: 'hidden',
-    paddingBlockStart: config.space.S100,
+    paddingBlockStart: pageTopPadding,
     paddingBlockEnd: config.space.S300,
   },
 ]);

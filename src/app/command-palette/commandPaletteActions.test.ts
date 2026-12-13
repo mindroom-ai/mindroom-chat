@@ -22,6 +22,8 @@ describe('getCommandPaletteQuickActions', () => {
       'go-agent-actions',
       'create-room',
       'create-space',
+      'go-saved',
+      'go-reminders',
       'page-theme',
       'toggle-theme',
       'page-message-layout',
@@ -83,6 +85,8 @@ describe('getCommandPaletteQuickActions', () => {
       'go-agent-actions': Icons.File,
       'create-room': Icons.HashPlus,
       'create-space': Icons.SpacePlus,
+      'go-saved': Icons.Bookmark,
+      'go-reminders': Icons.Clock,
       'mark-current-room-read': Icons.CheckTwice,
       'copy-current-room-link': Icons.Link,
       'open-current-room-settings': Icons.Setting,
@@ -227,6 +231,22 @@ describe('getCommandPaletteQuickActions', () => {
     expect(goActivity?.keywords).toEqual(['inbox', 'invites', 'notifications', 'mentions']);
   });
 
+  it('offers Activity list shortcuts without a selected room or server capability', () => {
+    const actions = getCommandPaletteQuickActions({}, t);
+    expect(actions.find(({ id }) => id === 'go-saved')).toMatchObject({
+      title: 'Go to Saved',
+      description: 'Open saved messages in Activity',
+      sortRank: 78,
+      keywords: ['saved messages', 'bookmarks', 'read later'],
+    });
+    expect(actions.find(({ id }) => id === 'go-reminders')).toMatchObject({
+      title: 'Go to Reminders',
+      description: 'Open message reminders in Activity',
+      sortRank: 77,
+      keywords: ['reminders', 'remind me', 'due', 'pending reminders'],
+    });
+  });
+
   it('offers Agent actions below Activity with localized search terms', () => {
     const actions = getCommandPaletteQuickActions({}, t);
     const audit = actions.find((item) => item.id === 'go-agent-actions');
@@ -254,6 +274,8 @@ describe('commandPaletteStaticActionPaths', () => {
       goHome: '/home/',
       goDirect: '/direct/',
       goActivity: '/activity/',
+      goSaved: '/activity/?tab=saved',
+      goReminders: '/activity/?tab=reminders',
       goAgentActions: '/audit/',
     });
   });

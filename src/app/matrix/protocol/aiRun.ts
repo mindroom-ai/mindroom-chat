@@ -197,6 +197,19 @@ const asAiRunErrorAction = (value: unknown): AiRunErrorAction | undefined =>
     ? (value as AiRunErrorAction)
     : undefined;
 
+export const RUN_ERROR_ACTION_KEY = 'io.mindroom.run_error_action';
+
+/** Provenance carried on the original recovery message, not a separate Matrix event. */
+export const readRunErrorAction = (value: unknown) => {
+  if (!isRecord(value)) return undefined;
+  const action = asAiRunErrorAction(value.action);
+  const sourceEventId = asString(value.source_event_id);
+  const runId = asString(value.run_id);
+  if (!action || !sourceEventId || (value.run_id !== undefined && runId === undefined))
+    return undefined;
+  return { action, sourceEventId, runId };
+};
+
 /** Structured run failure payload inside io.mindroom.ai_run; ignores malformed shapes. */
 export const parseAiRunError = (value: unknown): AiRunErrorInfo | undefined => {
   if (!isRecord(value)) return undefined;

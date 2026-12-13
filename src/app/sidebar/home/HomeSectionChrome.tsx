@@ -1,7 +1,8 @@
 import { type MouseEventHandler, useCallback, useState } from 'react';
-import { Avatar, Box, Icon, Icons, Line, Text, type IconSrc, type RectCords } from 'folds';
+import { Avatar, Box, Icon, Icons, Text, type IconSrc, type RectCords } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { IconMessage2 } from '@tabler/icons-react';
+import { Line } from '../../ui/glass/GlassPrimitives';
 import { MenuEntry, MenuGroup } from '../../ui/MenuEntry';
 import { NavCategoryHeader } from '../../ui/nav/NavCategoryHeader';
 import { NavButton, NavItem, NavItemContent } from '../../ui/nav/NavItem';
@@ -87,10 +88,15 @@ export type HomeSectionHeaderProps = {
     menuOpen?: boolean;
     onClick: MouseEventHandler<HTMLButtonElement>;
   };
+  optionsAction?: {
+    label: string;
+    menuOpen?: boolean;
+    onClick: MouseEventHandler<HTMLButtonElement>;
+  };
 };
 
 /**
- * A Home tree heading with a collapsed unread dot and an optional always-visible action.
+ * A Home tree heading with a collapsed unread dot and optional always-visible actions.
  */
 export function HomeSectionHeader({
   label,
@@ -100,6 +106,7 @@ export function HomeSectionHeader({
   selectedRoomId,
   onCategoryClick,
   addAction,
+  optionsAction,
 }: HomeSectionHeaderProps) {
   return (
     <NavCategoryHeader className={spaceHeaderCss.HomeHeader} style={COMPACT_HEADER_STYLE}>
@@ -112,15 +119,18 @@ export function HomeSectionHeader({
         quietUnread
         onClick={onCategoryClick}
       />
-      {addAction && (
+      {(addAction || optionsAction) && (
         <div className={spaceHeaderCss.GroupActions}>
-          <SectionActionButton
-            icon={Icons.Plus}
-            data-home-room-action={addAction.action}
-            label={addAction.label}
-            menuOpen={addAction.menuOpen}
-            onClick={addAction.onClick}
-          />
+          {addAction && (
+            <SectionActionButton
+              icon={Icons.Plus}
+              data-home-room-action={addAction.action}
+              label={addAction.label}
+              menuOpen={addAction.menuOpen}
+              onClick={addAction.onClick}
+            />
+          )}
+          {optionsAction && <SectionActionButton icon={Icons.VerticalDots} {...optionsAction} />}
         </div>
       )}
     </NavCategoryHeader>

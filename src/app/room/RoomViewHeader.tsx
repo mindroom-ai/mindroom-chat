@@ -20,7 +20,6 @@ import { PopOut, ownDirectionLine, revealDirectionControls } from '../ui/directi
 import { RestoreHeaderFocus, useHeaderPopup } from '../ui/useHeaderPopup';
 import { PageHeader } from '../ui/page/Page';
 import { RoomTopicViewer } from './RoomTopicViewer';
-import { filesText } from './files/strings';
 import { RoomAvatar, RoomIcon } from '../avatars/RoomAvatar';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useIsDirectRoom, useRoom } from '../matrix/hooks/useRoom';
@@ -79,6 +78,7 @@ import type { SidePanel } from '../plugins/sidePanels';
 import { useShortcut } from '../shortcuts/useShortcut';
 import { useRoomViewMode } from '../navigation/useRoomViewMode';
 import type { RoomViewMode } from '../navigation/roomViewMode';
+import { splitLocalizedKeywords } from '../i18n/splitLocalizedKeywords';
 import { useRoomCommands, type RoomCommand } from '../navigation/roomCommands';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import {
@@ -119,6 +119,7 @@ export type RoomViewHeaderProps = {
   onFocusComposer?: (targetThreadId?: string) => void;
   /** False when the active view has no eligible composer to receive an edit command. */
   canEditSchedule?: boolean;
+  openPoll?: () => void;
   computerAvailable?: boolean;
   computerOpen?: boolean;
   /** Whether an agent or the user showed the computer in this conversation before. */
@@ -133,8 +134,6 @@ export type RoomViewHeaderProps = {
   onCanvasClose?: () => void;
   /** The call controls, which the room provides (`HeaderCallButtons`) for where they go. */
   calls?: ReactElement;
-  /** The room whose native files panel is hosted, if any. */
-  filesPanelRoomId?: string;
   /**
    * The side panel beside the room or across it, by id (src/app/ui/panels/roomPanels.ts); none
    * while the one open is folded to its tab.
@@ -251,6 +250,7 @@ export function RoomViewHeader({
   threadSections: grouped = false,
   onFocusComposer,
   canEditSchedule = true,
+  openPoll,
   computerAvailable,
   computerOpen,
   computerShown,
@@ -263,7 +263,6 @@ export function RoomViewHeader({
   onCanvasOpen,
   onCanvasClose,
   calls,
-  filesPanelRoomId,
   shownPanel,
   onPanelToggle,
   pluginPanels = [],
@@ -377,7 +376,6 @@ export function RoomViewHeader({
     if (!topic) setTopicOpener(undefined);
   }, [topic]);
 
-  const showFiles = filesPanelRoomId === room.roomId && hasMindroomAgents && Boolean(onPanelToggle);
   const membersVisible = shownPanel === 'members';
   const toggleMembers = () => onPanelToggle?.('members');
   useShortcut(
@@ -689,15 +687,6 @@ export function RoomViewHeader({
       badge: pendingRequests > 0 && cornerCount(pendingRequests),
       run: toggleMembers,
     },
-    showFiles && {
-      id: 'files',
-      label: filesText.title,
-      icon: Icons.File,
-      placement: 'auto',
-      pressed: shownPanel === 'files',
-      active: shownPanel === 'files',
-      run: () => onPanelToggle?.('files'),
-    },
     ...pluginPanels.flatMap(
       ({ id, label, icon = Icons.Bulb, placement = 'menu' }): RoomHeaderAction[] =>
         placement === 'none'
@@ -728,8 +717,8 @@ export function RoomViewHeader({
     })),
   ];
   const entries = listed.filter((entry): entry is RoomHeaderEntry => !!entry);
-  // The command palette offers the actions the header draws, bar the ones that need their button's
-  // place, plus the room menu's tool-calls toggle in rooms with agents.
+  // The palette offers header actions that do not need their button's position, the tool-calls
+  // toggle in rooms with agents, and the active composer's poll action.
   const commands: RoomCommand[] = entries
     .filter(drawnByHeader)
     .filter((entry) => !entry.popup)
@@ -748,6 +737,16 @@ export function RoomViewHeader({
       icon: Icons.Terminal,
       pressed: showToolCalls,
       run: () => setShowToolCalls(!showToolCalls),
+    });
+  }
+  if (openPoll) {
+    commands.push({
+      id: 'createPoll',
+      label: t('featureUi.polls.createTitle'),
+      icon: Icons.UnorderList,
+      keywords: splitLocalizedKeywords(t('featureUi.polls.commandKeywords')),
+      requiresSameRun: true,
+      run: openPoll,
     });
   }
   useRoomCommands(commands, !passive);

@@ -192,6 +192,38 @@ describe('authenticated image rendering on Capacitor', () => {
     expect(size()?.aspectRatio).toBe('1 / 1');
   });
 
+  it('observes a lazy renderer fetch with caller options without leaking the resolver to the DOM', async () => {
+    const observers = mockViewport();
+    const src = mediaUrl('custom-scroll-root');
+    const resolve = vi.fn((sentinel: HTMLElement) => ({
+      root: sentinel.parentElement,
+      rootMargin: '800px 0px',
+    }));
+    const render = (getObserverOptions: (sentinel: HTMLElement) => IntersectionObserverInit) =>
+      renderWithProviders(
+        <div id="scroller">
+          <AuthenticatedImage src={src} loading="lazy" getObserverOptions={getObserverOptions} />
+        </div>
+      );
+    render(resolve);
+    const scroller = container.querySelector('#scroller');
+    const sentinel = scroller?.querySelector('span');
+    expect(resolve).toHaveBeenCalledExactlyOnceWith(sentinel);
+    expect(observers[0]?.options).toEqual({ root: scroller, rootMargin: '800px 0px' });
+    expect(observers[0]?.observe).toHaveBeenCalledWith(sentinel);
+
+    render(() => ({ root: scroller, rootMargin: '400px 0px' }));
+    expect(observers[0]?.disconnect).toHaveBeenCalledOnce();
+    expect(observers[1]?.options).toEqual({ root: scroller, rootMargin: '400px 0px' });
+    const consoleError = vi.spyOn(console, 'error');
+    observers[1]!.intersect(true);
+    await settle();
+    const image = scroller?.querySelector('img');
+    expect(image?.getAttribute('src')).toBe('blob:cap-1');
+    expect(image?.hasAttribute('getObserverOptions')).toBe(false);
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
   it('fetches only the lazy pack rows that approach the viewport', async () => {
     const observers = mockViewport();
     const rows = Array.from({ length: 301 }, (_, i) => (

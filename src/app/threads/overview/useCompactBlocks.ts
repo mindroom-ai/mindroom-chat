@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, type RefObject
 import { flushSync } from 'react-dom';
 import { measureDeepTracePhase } from '../../diagnostics/deepTrace';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
-import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
+import { scrollAnchorPaddingDelta, type ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 
 const BLOCK_CARDS = 12;
 const BUFFER_BLOCKS = 1;
@@ -468,9 +468,11 @@ export function useCompactBlocks(options: Options) {
       }
       // The saved place and how far the list reaches, in scroll pixels.
       const goal =
-        savedAnchorTop === undefined
+        savedAnchorTop === undefined || !follows || placeReady
           ? (saved?.scrollTop ?? 0)
-          : savedAnchorTop - (saved?.anchors[0]?.offset ?? 0);
+          : savedAnchorTop -
+            (saved?.anchors[0]?.offset ?? 0) -
+            scrollAnchorPaddingDelta(view, saved);
       const reach =
         firstUnknownTop === undefined
           ? known(backSlot)

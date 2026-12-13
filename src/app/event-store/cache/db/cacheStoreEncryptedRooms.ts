@@ -60,7 +60,7 @@ export const registerEncryptedRoomCheck = (
   };
 };
 
-const isEncryptedRoom = (sessionId: string, roomId: string): boolean =>
+export const isEncryptedRoom = (sessionId: string, roomId: string): boolean =>
   sessions.get(sessionId)?.check(roomId) ?? false;
 
 const isValidEventId = (eventId: unknown): eventId is string =>

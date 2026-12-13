@@ -6,6 +6,7 @@ import {
   useState,
   type PointerEvent,
   type RefObject,
+  type ReactNode,
 } from 'react';
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -42,7 +43,7 @@ type DownloadState = 'idle' | 'saving' | 'failed';
  * at a plain Download.
  */
 const useSaveMedia = (src: string | undefined, fileName: string, downloadBlob?: Blob) => {
-  const mediaKey: string | Blob | undefined = src || downloadBlob;
+  const mediaKey: string | Blob | undefined = downloadBlob ?? src;
   const [saved, setSaved] = useState<{ key: string | Blob; state: DownloadState }>();
   const blobRef = useRef<{ key: string | Blob; blob: Blob }>(undefined);
   const state = mediaKey !== undefined && saved?.key === mediaKey ? saved.state : 'idle';
@@ -73,9 +74,10 @@ type ImageViewerProps = {
   alt: string;
   /** The picture; until it is there the image area shows a spinner. */
   src?: string;
-  /** Original attachment bytes to save when `src` is a converted display copy (e.g. HEIC). */
+  /** Original attachment bytes to save, even if no display image is available. */
   downloadBlob?: Blob;
   allowDownload?: boolean;
+  headerActions?: ReactNode;
   maxZoom?: number;
   requestClose: () => void;
   /** Set when the picture failed to load: the image area offers Retry in its place. */
@@ -183,6 +185,7 @@ export const ImageViewer = as<'div', ImageViewerProps>(
       src,
       downloadBlob,
       allowDownload = true,
+      headerActions,
       maxZoom,
       onRetry,
       onImageError,
@@ -353,7 +356,14 @@ export const ImageViewer = as<'div', ImageViewerProps>(
         {...props}
         ref={ref}
       >
-        <Header size="400" appearance="inherit" className={css.ImageViewerHeader}>
+        <Header
+          size="400"
+          appearance="inherit"
+          className={classNames(
+            css.ImageViewerHeader,
+            headerActions ? css.AttachmentHeader : undefined
+          )}
+        >
           <IconButton
             aria-label={t('sharedUi.imageViewer.close')}
             onClick={requestClose}
@@ -372,7 +382,12 @@ export const ImageViewer = as<'div', ImageViewerProps>(
               </Text>
             )}
           </Box>
-          <Box alignItems="Center" shrink="No" gap="200">
+          <Box
+            alignItems="Center"
+            shrink="No"
+            gap="200"
+            className={headerActions ? css.AttachmentActions : undefined}
+          >
             <IconButton
               aria-label={t('sharedUi.imageViewer.zoomOut')}
               aria-describedby={hintId}
@@ -403,9 +418,11 @@ export const ImageViewer = as<'div', ImageViewerProps>(
             >
               <Icon src={Icons.Plus} size="50" />
             </IconButton>
+            {headerActions}
             {allowDownload && (
               <Button
                 type="button"
+                aria-label={headerActions ? t(DOWNLOAD_LABEL_KEY[downloadState]) : undefined}
                 before={downloadIcon}
                 disabled={saving || (!src && !downloadBlob)}
                 onClick={() => void download()}
@@ -414,7 +431,11 @@ export const ImageViewer = as<'div', ImageViewerProps>(
                 radii="300"
                 size="300"
               >
-                <Text as="span" size="B300">
+                <Text
+                  as="span"
+                  size="B300"
+                  className={headerActions ? css.DownloadText : undefined}
+                >
                   {t(DOWNLOAD_LABEL_KEY[downloadState])}
                 </Text>
               </Button>

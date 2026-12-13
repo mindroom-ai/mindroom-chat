@@ -1,10 +1,10 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useState, type FocusEvent } from 'react';
 import classNames from 'classnames';
 import { FocusTrap } from 'focus-trap-react';
-import { Avatar, Box, Icon, Icons, Line, Text } from 'folds';
+import { Avatar, Box, Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { PopOut, ownDirectionLine } from '../../ui/directional';
-import { Menu, MenuItem } from '../../ui/glass/GlassPrimitives';
+import { Line, Menu, MenuItem } from '../../ui/glass/GlassPrimitives';
 import { useMenuBehaviour } from '../../ui/glass/menuBehaviour';
 import { ShortcutHint, shortcutAttributes } from '../../shortcuts/ShortcutKeys';
 import { UserAvatar } from '../../avatars/UserAvatar';

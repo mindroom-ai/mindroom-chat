@@ -2,7 +2,7 @@ import { FALLBACK_MIMETYPE, getFileNameExt, getMimeTypeBase } from '../mimeTypes
 
 export const MIN_IMAGE_COMPRESSION_BYTES = 32 * 1024;
 export const MIN_VIDEO_COMPRESSION_BYTES = 1024 * 1024;
-export const MIN_AUTO_ZIP_FILE_BYTES = MIN_VIDEO_COMPRESSION_BYTES;
+export const MIN_AUTO_ZIP_FILE_BYTES = 1_000_000;
 export const MAX_ZIP32_FILE_BYTES = 0xffffffff;
 
 export const ELIGIBLE_IMAGE_MIME_TYPES = new Set([
@@ -119,8 +119,16 @@ export const canZipOversizedFile = (file: File): boolean => {
 };
 
 /** Whether `file` is eligible for automatic client-side `.zip` compression before upload. */
-export const isEligibleFileForAutoZip = (file: File): boolean => {
-  if (!canZipOversizedFile(file) || file.size < MIN_AUTO_ZIP_FILE_BYTES) return false;
+export const isEligibleFileForAutoZip = (
+  file: File,
+  options?: { ignoreMinSize?: boolean }
+): boolean => {
+  if (
+    !canZipOversizedFile(file) ||
+    (!options?.ignoreMinSize && file.size < MIN_AUTO_ZIP_FILE_BYTES)
+  ) {
+    return false;
+  }
   const mime = getMimeTypeBase(file.type);
   if (
     mime.startsWith('image/') ||

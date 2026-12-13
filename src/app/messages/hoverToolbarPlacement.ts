@@ -8,7 +8,12 @@ import {
   useState,
 } from 'react';
 import { STICKY_ACTIVITY_HEADER_ATTRIBUTE } from '../ui/disclosureReveal';
-import { readTopInset, readVisibleTopInset } from '../ui/styles/threadHeaderInset';
+import {
+  readScrollPadding,
+  readTopInset,
+  readVisibleTopInset,
+} from '../ui/styles/threadHeaderInset';
+import { MESSAGE_SENDER_TARGET_PX } from './layout/config';
 
 /**
  * Whether focus that just landed on `target` came from the keyboard. A click on a message gives
@@ -37,7 +42,7 @@ const findScroller = (row: HTMLElement): HTMLElement | undefined => {
   return undefined;
 };
 
-/** Marks a control right above a timeline's first row, such as the `[+all]` toggle. */
+/** Marks controls that message action pills must clear, including timeline sibling floats. */
 export const TIMELINE_OVERLAY_ATTRIBUTE = 'data-timeline-overlay';
 /** Marks the card of an inline canvas, not its fallback notice. */
 export const INLINE_CANVAS_ATTRIBUTE = 'data-inline-canvas';
@@ -185,6 +190,68 @@ export const toolbarOffset = (
     }
   }
   return Math.abs(top - usual) > 0.5 ? Math.round(top) : undefined;
+};
+
+/** The inline pill stays in its own header or goes away; it never travels down the row. */
+export const useReadingToolbarFit = (
+  rowRef: RefObject<HTMLElement | null>,
+  toolbarRef: RefObject<HTMLElement | null>,
+  onFit: ((identityWidth?: number) => void) | undefined
+) => {
+  useLayoutEffect(() => {
+    if (!onFit) return undefined;
+    const row = rowRef.current;
+    const header = row?.querySelector(SENDER_LINE);
+    const scroller = row && findScroller(row);
+    const toolbar = toolbarRef.current;
+    if (!header || !toolbar || !scroller) {
+      onFit();
+      return undefined;
+    }
+    const measure = () => {
+      const box = header.getBoundingClientRect();
+      const bar = toolbar.getBoundingClientRect();
+      const scroll = scroller.getBoundingClientRect();
+      const minTop = Math.max(0, scroll.top + readVisibleTopInset(scroller));
+      const maxBottom = Math.min(
+        window.innerHeight,
+        scroll.bottom - readScrollPadding(scroller).bottom
+      );
+      const width = box.width - bar.width - CONTROL_GAP_PX;
+      // The unread and bottom action floats sit beside the scroller, over the rows.
+      const floats = scroller.parentElement?.querySelectorAll(
+        `:scope > [${TIMELINE_OVERLAY_ATTRIBUTE}]`
+      );
+      const covered = Array.from(floats ?? []).some((element) => {
+        const rect = element.getBoundingClientRect();
+        return (
+          bar.left < rect.right &&
+          bar.right > rect.left &&
+          bar.top < rect.bottom &&
+          bar.bottom > rect.top
+        );
+      });
+      onFit(
+        !covered &&
+          bar.height <= box.height &&
+          width >= MESSAGE_SENDER_TARGET_PX &&
+          box.top >= minTop - 0.5 &&
+          box.bottom <= maxBottom + 0.5 &&
+          box.left >= Math.max(0, scroll.left) - 0.5 &&
+          box.right <= Math.min(window.innerWidth, scroll.right) + 0.5
+          ? width
+          : undefined
+      );
+    };
+    measure();
+    scroller.addEventListener('scroll', measure, { passive: true });
+    const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
+    for (const element of [header, toolbar, scroller]) resize?.observe(element);
+    return () => {
+      scroller.removeEventListener('scroll', measure);
+      resize?.disconnect();
+    };
+  }, [rowRef, toolbarRef, onFit]);
 };
 
 /**

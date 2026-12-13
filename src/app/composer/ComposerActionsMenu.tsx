@@ -3,7 +3,6 @@ import { Icons, type IconSrc, type RectCords } from 'folds';
 import { MenuEntry } from '../ui/MenuEntry';
 import { useDebugMode } from '../diagnostics/useDebugMode';
 import { ComposerMenuButton } from './ComposerMenuButton';
-import { pollComposerStrings } from './polls/strings';
 import * as css from './RoomInput.css';
 
 export type ComposerExtraVoiceAction = {
@@ -67,7 +66,7 @@ export function ComposerActionsMenu({
             <MenuEntry
               role="menuitem"
               className={css.ComposerMenuItem}
-              label={pollComposerStrings.createButton}
+              label={t('featureUi.polls.createTitle')}
               icon={Icons.UnorderList}
               onSelect={choose(onCreatePoll)}
             />

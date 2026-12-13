@@ -13,7 +13,6 @@ import {
   isAgentActionListResponse,
 } from './agentAuditApi';
 import { action, detail, page, roomId } from './agentAudit.test.shared';
-import { auditStrings } from './strings';
 
 const params = (path: string) => new URL(path, 'https://audit.example.test').searchParams;
 const transport = (response: () => Response | Promise<Response>) => {
@@ -88,18 +87,71 @@ describe('audit query encoding', () => {
   it('rejects an invalid range before dispatching the request', async () => {
     const filters = { since: '2026-12-01T01:00:00-03:00', until: '2026-12-01T03:00:00Z' };
     const route = transport(() => page([]));
-    expect(() => buildAgentActionsPath(filters)).toThrow(/Since must be/);
-    expect(() => buildAgentActionsPath({ since: 'yesterday' })).toThrow(/valid date/);
+    expect(() => buildAgentActionsPath(filters)).toThrow('reversedDates');
+    expect(() => buildAgentActionsPath({ since: 'yesterday' })).toThrow('invalidDate');
     await expect(fetchAgentActions(route, filters)).resolves.toMatchObject({
       ok: false,
       kind: 'invalid_query',
       source: 'client',
+      filterError: 'reversedDates',
     });
     expect(route.send).not.toHaveBeenCalled();
   });
 });
 
 describe('audit responses', () => {
+  const expiredRefusal = {
+    type: 'literal_error',
+    loc: ['query', 'status'],
+    msg: "Input should be 'completed', 'approved', 'denied', 'failed' or 'running'",
+  };
+
+  it.each([expiredRefusal, { ...expiredRefusal, input: 'expired' }])(
+    'shows an empty page when an older server only rejects the expired status: %j',
+    async (error) => {
+      const route = transport(() => Response.json({ detail: [error] }, { status: 422 }));
+      await expect(fetchAgentActions(route, { status: 'expired' })).resolves.toEqual({
+        ok: true,
+        data: { items: [], next_cursor: null, has_more: false },
+      });
+    }
+  );
+
+  it.each([
+    { detail: [expiredRefusal, { type: 'literal_error', loc: ['query', 'category'] }] },
+    { detail: [{ ...expiredRefusal, input: 'failed' }] },
+    { detail: [{ ...expiredRefusal, type: 'missing' }] },
+    { detail: [] },
+  ])('keeps a real 422 for an expired query: %j', async (body) => {
+    const route = transport(() => Response.json(body, { status: 422 }));
+    await expect(fetchAgentActions(route, { status: 'expired' })).resolves.toEqual({
+      ok: false,
+      kind: 'invalid_query',
+      source: 'endpoint',
+      status: 422,
+    });
+  });
+
+  it('accepts expired approvals without rejecting the list or detail', async () => {
+    const expired = { ...detail, action_id: 'approval:fixture:2', status: 'expired' } as const;
+    const list = { items: [expired], has_more: false, next_cursor: null };
+    await expect(
+      fetchAgentActions(
+        transport(() => Response.json(list)),
+        { status: 'expired' }
+      )
+    ).resolves.toEqual({
+      ok: true,
+      data: list,
+    });
+    await expect(
+      fetchAgentActionDetail(
+        transport(() => Response.json(expired)),
+        expired.action_id
+      )
+    ).resolves.toEqual({ ok: true, data: expired });
+  });
+
   it('encodes action IDs in a single path segment, including colons', async () => {
     const route = transport(() => Response.json(detail));
     const { signal } = new AbortController();
@@ -120,7 +172,6 @@ describe('audit responses', () => {
       kind: 'invalid_query',
       source: 'client',
       status: 422,
-      message: auditStrings.invalidQuery,
     });
     expect(route.send).not.toHaveBeenCalled();
   });
@@ -182,7 +233,7 @@ describe('audit responses', () => {
     'resolves HTTP %i inside the buffered transport for both endpoints',
     async (status, listKind, detailKind) => {
       const route = transport(() => Response.json({ detail: 'Fixture refusal' }, { status }));
-      const refusal = { ok: false, status, source: 'endpoint', message: 'Fixture refusal' };
+      const refusal = { ok: false, status, source: 'endpoint' };
       await expect(fetchAgentActions(route, {})).resolves.toEqual({ ...refusal, kind: listKind });
       await expect(fetchAgentActionDetail(route, action.action_id)).resolves.toEqual({
         ...refusal,
@@ -196,13 +247,13 @@ describe('audit responses', () => {
   );
 
   it.each([
-    [400, 'list', 'bad_cursor', auditStrings.badCursor],
-    [400, 'detail', 'bad_cursor', auditStrings.badCursor],
-    [404, 'list', 'unsupported', auditStrings.unsupported],
-    [404, 'detail', 'not_found', auditStrings.notFound],
+    [400, 'list', 'bad_cursor'],
+    [400, 'detail', 'bad_cursor'],
+    [404, 'list', 'unsupported'],
+    [404, 'detail', 'not_found'],
   ] as const)(
     'keeps HTTP %i from the %s endpoint when the refusal body times out',
-    async (status, endpoint, kind, message) => {
+    async (status, endpoint, kind) => {
       vi.useFakeTimers();
       const response = new Response(new ReadableStream(), { status });
       const route = { send: () => Promise.resolve(response) };
@@ -216,7 +267,6 @@ describe('audit responses', () => {
         status,
         source: 'endpoint',
         kind,
-        message,
       });
     }
   );

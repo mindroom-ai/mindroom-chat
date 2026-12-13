@@ -39,6 +39,13 @@ describe('room commands', () => {
     expect(ids()).toEqual(['b', 'c']);
   });
 
+  it('reads localized keywords from the latest render without replacing the command', () => {
+    const files = { ...command('files'), keywords: ['attachments'] };
+    const renderer = mount([files]);
+    act(() => renderer.update(<Offer commands={[{ ...files, keywords: ['Anhänge'] }]} />));
+    expect(getRoomCommands()).toEqual([{ ...files, keywords: ['Anhänge'] }]);
+  });
+
   it('are those of the component mounted last, and the earlier ones again once it unmounts', () => {
     const first = mount([command('first')]);
     const second = mount([command('second')]);

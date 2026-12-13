@@ -43,7 +43,9 @@ describe('attachmentSendRows', () => {
     const plan = attachmentSendRows({ rows: [anchor, reply, next] });
     expect([...plan.byAnchor.keys()]).toEqual(['$part0']);
     expect([...plan.hiddenEventIds]).toEqual(['$part1']);
+    expect([...plan.anchorByTail]).toEqual([['$part1', '$part0']]);
     expect(attachmentSendRows({ rows: [next, reply] }).hiddenEventIds.size).toBe(0);
+    expect(attachmentSendRows({ rows: [next, reply] }).anchorByTail.size).toBe(0);
   });
 
   it('uses already loaded thread children but not separate room peers outside the window', () => {
@@ -56,9 +58,9 @@ describe('attachmentSendRows', () => {
   it('keeps a targeted member or one with its own controls standalone', () => {
     const [anchor, next] = makeSend(false);
     const rows = [anchor, next];
-    expect(
-      attachmentSendRows({ rows, keepsRow: (event) => event === next }).hiddenEventIds.size
-    ).toBe(0);
+    const ungrouped = attachmentSendRows({ rows, keepsRow: (event) => event === next });
+    expect(ungrouped.hiddenEventIds.size).toBe(0);
+    expect(ungrouped.anchorByTail.size).toBe(0);
     expect(
       attachmentSendRows({ rows, keepsRow: (event) => event === anchor }).hiddenEventIds.size
     ).toBe(1);
@@ -66,12 +68,13 @@ describe('attachmentSendRows', () => {
 });
 
 describe('expandAttachmentSendRows', () => {
-  it('lists each Classic send member once in Threads, before the next row', () => {
+  it('expands a send in slot order on either room surface and in a thread', () => {
     const [anchor, member] = makeSend(false);
     const next = new MatrixEvent({ event_id: '$next', type: 'm.room.message' });
-    const rows = [anchor, member, next];
+    const rows = [anchor, next, member];
     const sends = attachmentSendRows({ rows });
     expect(expandAttachmentSendRows(rows, sends)).toEqual([anchor, member, next]);
+    expect(expandAttachmentSendRows([anchor, next], sends)).toEqual([anchor, member, next]);
   });
 });
 

@@ -241,6 +241,7 @@ export type ThreadOpeningPinOptions = Pick<
   | 'threadLatestOpenPending'
   | 'threadOpenedAtLatest'
   | 'threadUserScrolled'
+  | 'widthReflowRef'
 >;
 
 const readThreadOpeningPinArea = (o: ThreadOpeningPinOptions): HTMLElement | null => {
@@ -283,6 +284,7 @@ export const useThreadOpeningPin = (o: ThreadOpeningPinOptions): void => {
     ) {
       return;
     }
+    cur.widthReflowRef?.current.noteThreadOpeningPin?.();
     cur.setAtBottom(true);
     pinnedInCommitRef.current = true;
     pinnedPositionRef.current = {

@@ -8,22 +8,33 @@ import type { MatrixClient } from 'matrix-js-sdk';
 import {
   ComputerApiError,
   createComputerSession,
+  resolveComputerApiUrl,
   type ComputerSessionClient,
 } from '../app/computer/api';
 import { MindroomServerError, tokenError, untilAborted } from '../app/computer/clientSessions';
+import { isDirectOriginEligible } from '../app/computer/mindroomTransport';
 import { useRoomAgentServers } from '../app/computer/useAgentServers';
 import { useRoomComputer } from '../app/computer/useRoomComputer';
 import { useRoomMindroomServer } from '../app/computer/useRoomMindroomServer';
-import { useMatrixClient } from '../app/matrix/hooks/useMatrixClient';
+import {
+  getClientConfig,
+  useOptionalClientConfig,
+  type ClientConfig,
+} from '../app/config/useClientConfig';
+import { trimTrailingSlash } from '../app/lib/common';
+import { parseHttpUrl } from '../app/lib/httpUrl';
+import { isClientDeactivated } from '../app/matrix/client/closeClient';
+import { useMatrixClient, useOptionalMatrixClient } from '../app/matrix/hooks/useMatrixClient';
 import { useRoomMembers } from '../app/matrix/hooks/useRoomMembers';
 import { requestAudienceOpenIdToken } from '../app/matrix/openidAudience';
+import { createSessionId, getActiveSession } from '../app/matrix/session/sessions';
 import { httpForTransport, serverAt, serverForTransport } from './internal/serverAt';
 
 export { ComputerApiError, MindroomServerError };
 export type { ComputerSessionClient };
 export type { ComputerStatus, ComputerStreamConnection } from '../app/computer/types';
 
-/** A MindRoom server: the room's, which `useMindroomServer` gives, or an agent's own. */
+/** A MindRoom server: the room's, the deployment's, or an agent's own. */
 export type MindroomServer = {
   /** The server's origin, such as `https://mindroom.example.org`. */
   origin: string;
@@ -118,6 +129,62 @@ export const useMindroomServerStatus = (
     http: !pending && transport ? httpForTransport(transport) : undefined,
     pending,
   };
+};
+
+const isHomeserverBaseUrl = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  /^https?:\/\/[^/@]+(?:\/|$)/i.test(value) &&
+  !/[\s\\?#]/.test(value) &&
+  !!parseHttpUrl(value);
+
+const deploymentOrigin = (
+  mx: MatrixClient,
+  config: ClientConfig | undefined,
+  sessionId: string
+): string | undefined => {
+  const active = getActiveSession();
+  const list: unknown = config?.homeserverList;
+  const homeservers: unknown[] = Array.isArray(list) ? Array.from(list) : [];
+  const baseUrl = mx.getHomeserverUrl();
+  if (
+    isClientDeactivated(mx) ||
+    active?.sessionId !== sessionId ||
+    !active.deviceId ||
+    active.deviceId !== mx.getDeviceId() ||
+    !mx.getAccessToken() ||
+    !isHomeserverBaseUrl(baseUrl) ||
+    !homeservers.every(isHomeserverBaseUrl)
+  ) {
+    return undefined;
+  }
+  const normalizedBaseUrl = trimTrailingSlash(baseUrl);
+  if (!homeservers.some((url) => trimTrailingSlash(url) === normalizedBaseUrl)) return undefined;
+
+  const apiUrl: unknown = config?.mindroom?.computers?.apiUrl;
+  const origin = isHomeserverBaseUrl(apiUrl) ? resolveComputerApiUrl(apiUrl) : undefined;
+  return origin && isDirectOriginEligible(origin) ? origin : undefined;
+};
+
+/** The explicitly configured direct server for the active account, without room discovery. */
+export const useMindroomDeploymentServer = (): {
+  server: MindroomServer | undefined;
+  pending: boolean;
+} => {
+  const mx = useOptionalMatrixClient();
+  const config = useOptionalClientConfig();
+  const baseUrl = mx?.getHomeserverUrl();
+  const userId = mx?.getUserId();
+  const sessionId =
+    userId && isHomeserverBaseUrl(baseUrl) ? createSessionId(baseUrl, userId) : undefined;
+  const origin = mx && sessionId ? deploymentOrigin(mx, config, sessionId) : undefined;
+  const server = useMemo(
+    () =>
+      mx && sessionId && origin
+        ? serverAt(mx, origin, () => deploymentOrigin(mx, getClientConfig(), sessionId) === origin)
+        : undefined,
+    [mx, sessionId, origin]
+  );
+  return { server, pending: false };
 };
 
 /** An agent of the room with a computer, as `useRoomComputers` gives it. */

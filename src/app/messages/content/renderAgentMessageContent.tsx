@@ -1,9 +1,10 @@
 import { useContext, useMemo, type JSX, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { MsgType, type MatrixEvent } from 'matrix-js-sdk';
+import { MsgType, RelationType, type MatrixEvent } from 'matrix-js-sdk';
 import { Box, Icon, Icons, Spinner, Text as FText, config } from 'folds';
 import type { ChildNode } from 'domhandler';
 import type { HTMLReactParserOptions } from 'html-react-parser';
+import { isEventId } from '../../lib/matrixIds';
 import {
   resolveHtmlReactParserOptions,
   type HtmlReactParserOptionsSource,
@@ -11,7 +12,10 @@ import {
 import { FootnoteScopeProvider } from '../../rich-text/Footnote';
 import { sanitizeCustomHtml } from '../../rich-text/sanitize';
 import type { Opts as LinkifyOpts } from 'linkifyjs';
-import { getEventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
+import {
+  getEventAttachmentOwner,
+  type EventAttachmentOwner,
+} from '../../matrix/protocol/eventAttachments';
 import { isMindroomAgentUserId } from '../../matrix/protocol/agentIdentity';
 import { INLINE_MEDIA_CONTENT_KEY, readInlineMedia } from '../../matrix/protocol/inlineMedia';
 import { COMPACTIONS_CONTENT_KEY } from '../../matrix/protocol/compactions';
@@ -96,6 +100,7 @@ const withoutCompactions = (content: Record<string, unknown>): Record<string, un
 
 export type RenderAgentMessageContentOptions = {
   mEvent?: MatrixEvent;
+  attachmentOwner?: EventAttachmentOwner;
   /** Whether the sender is a MindRoom account on the viewer's homeserver. */
   fromMindroomAgent?: boolean;
   displayName: string;
@@ -135,6 +140,7 @@ const renderRunErrorCard = (
   const aiRun = getAiRunInfo(bodyContent) ?? getAiRunInfo(options.content);
   return aiRun?.error ? (
     <RunErrorCard
+      key={JSON.stringify([aiRun.runId, aiRun.error.action])}
       error={aiRun.error}
       aiRun={aiRun}
       mEvent={options.mEvent}
@@ -531,11 +537,24 @@ function AgentTextMessage({
     </>
   );
 
+  const sourceEventId = callTranscript && mEvent && !mEvent.status ? mEvent.getId() : undefined;
+  // Search renders a standalone edit under the original message's ID.
+  const targetEventId = options.eventId;
+  const replacement =
+    isEventId(sourceEventId) && isEventId(targetEventId) && targetEventId !== sourceEventId
+      ? mEvent?.getRelation()
+      : undefined;
+  const originalEventId =
+    replacement?.rel_type === RelationType.Replace && replacement.event_id === targetEventId
+      ? targetEventId
+      : sourceEventId;
   return callTranscript ? (
     <CallTranscriptCard
       transcript={callTranscript}
       sender={mEvent?.getSender()}
       roomId={options.roomId ?? mEvent?.getRoomId()}
+      eventId={isEventId(sourceEventId) ? originalEventId : undefined}
+      partialPreview={!resolved.isCompleteContent}
       fallback={textElement}
       highlightRegex={options.highlightRegex}
       linkifyOpts={options.linkifyOpts}
@@ -719,10 +738,7 @@ export const renderAgentMessageContent = (
   if (!longTextSource && isFileMessage) {
     const pasteAttachment = getPasteAttachmentFile(content);
     return pasteAttachment ? (
-      <PasteAttachmentContent
-        owner={getEventAttachmentOwner(mEvent)}
-        attachment={pasteAttachment}
-      />
+      <PasteAttachmentContent owner={options.attachmentOwner} attachment={pasteAttachment} />
     ) : undefined;
   }
 

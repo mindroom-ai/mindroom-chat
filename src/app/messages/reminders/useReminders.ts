@@ -168,7 +168,7 @@ export function useRemindersRoute(candidates: readonly MindroomTransport[]) {
           refetchOnWindowFocus: false,
           refetchOnReconnect: false,
           // An error can enable the next query even though the current result's data is unchanged.
-          notifyOnChangeProps: ['data', 'status'],
+          notifyOnChangeProps: ['data', 'status', 'fetchStatus', 'isEnabled'],
           refetchInterval: ({ state }) =>
             state.status === 'error' && !isClientClosed(mx) ? 30_000 : false,
         });
@@ -184,7 +184,12 @@ export function useRemindersRoute(candidates: readonly MindroomTransport[]) {
       results.findIndex(({ data }) => data === 'available'),
       results.findIndex(({ data }) => data === 'unsupported'),
     ].find((index) => index !== -1) ?? 0;
-  return { route: active[selected], availability: results[selected]?.data };
+  const availability = results[selected]?.data;
+  const checking =
+    hasCandidates &&
+    availability === undefined &&
+    results.some(({ isEnabled, isPending, isFetching }) => isEnabled && (isPending || isFetching));
+  return { route: active[selected], availability, checking };
 }
 
 export function useRemindersAvailability(transport?: MindroomTransport) {

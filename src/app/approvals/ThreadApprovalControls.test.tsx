@@ -472,13 +472,19 @@ it('asks for a reason only after Deny all, then denies every call with it', asyn
   }
 });
 
-it('shows the confirmed outcome when a call resolves while the review is open', async () => {
-  const records = [approvalRecord(0, { status: 'approved', resolved_by: '@alice:example.org' })];
+it.each([
+  [['approved'], 'Approved', true],
+  [['denied'], 'Denied', false],
+  [['expired'], 'Expired', false],
+  [['approved', 'expired'], 'Resolved', false],
+] as const)('styles the review status for %j', async (outcomes, label, success) => {
+  const records = outcomes.map((status, index) => approvalRecord(index, { status }));
   reviewContext(records);
   const { container, cleanup } = await renderInto(<ApprovalReviewGroup records={records} />);
   try {
-    expect(container.textContent).toContain('Approved');
-    expect(container.textContent).not.toContain('Waiting for');
+    const chip = container.querySelector('.StatusChip');
+    expect(chip?.textContent).toBe(label);
+    expect(chip?.classList.contains('StatusChipDone')).toBe(success);
   } finally {
     cleanup();
   }

@@ -151,10 +151,10 @@ animate(
 );
 
 animate('messages', keyframes({ '38%': { transform: 'translate(1.2px, -1.2px)' } }), {
-  part: ' > path:nth-child(1)',
+  part: ' > g > path:nth-child(1)',
 });
 animate('messages', keyframes({ '38%': { transform: 'translate(-1px, 1px)' } }), {
-  part: ' > path:nth-child(2)',
+  part: ' > g > path:nth-child(2)',
 });
 const bounce = keyframes({
   '36%': { transform: 'scale(0.87)' },

@@ -48,8 +48,11 @@ import {
   usePluginGroupPlan,
 } from './pluginMessageGroups';
 import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
+import { getAiRunInfo } from '../matrix/protocol/aiRun';
+import { getLongTextMxcUri } from '../matrix/protocol/longText';
 import { isTimelineAtLiveEnd } from '../event-store/timeline/timelineScrollUtils';
 import { getHistoryReplies } from '../event-store/timeline/classicHistoryReplies';
+import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines';
 import { THREAD_BACK_AUTO_PAGINATE_TRIGGER_ROWS } from '../event-store/cache/preloadSettings';
 import { getKnownThreadReplyCount, isThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { isIgnoredFilterActive } from '../event-store/threads/roomThreadOverviewModel';
@@ -371,10 +374,10 @@ export function RoomRowsTimeline({
     [attachmentSends, loadedRoomRows, showThreadRepliesInRoom]
   );
   const getImageSlides = useTimelineImageSlides({
-    mx,
     room,
-    events: roomRowsWithAttachmentMembers,
-    rowTimelineSet,
+    events: loadedRoomRows,
+    timelineSetForRow,
+    attachmentSends,
     isHiddenByPlugin: isHiddenByThreadIgnore,
     ignoredUsersSet,
   });
@@ -513,6 +516,29 @@ export function RoomRowsTimeline({
     () => roomRows.slice(activeTimelineRange.start, activeTimelineRange.end),
     [activeTimelineRange.end, activeTimelineRange.start, roomRows]
   );
+  const runErrorReceiptEvents = useMemo(() => {
+    void rowDataRevision; // SDK timelines can change in place.
+    const events = linkedTimelines.flatMap((timeline) => timeline.getEvents());
+    if (showThreadRepliesInRoom) events.push(...getHistoryReplies(linkedTimelines));
+    // A room row that is a thread root can recover via replies already loaded in its thread.
+    for (const event of roomWindowRows) {
+      const id = event.getId();
+      if (!id || id !== event.threadRootId) continue;
+      const content = getLatestMessageContent(event, getEditedEvent(id, event, rowTimelineSet));
+      if (!getAiRunInfo(content)?.error?.action && !getLongTextMxcUri(content)) continue;
+      const thread = room.getThread(id);
+      if (thread) events.push(...getThreadTimelineEvents(thread));
+    }
+    return showThreadRepliesInRoom ? events.concat(state.renderableEvents) : events;
+  }, [
+    linkedTimelines,
+    room,
+    roomWindowRows,
+    rowDataRevision,
+    rowTimelineSet,
+    showThreadRepliesInRoom,
+    state.renderableEvents,
+  ]);
   useWindowHoldsWholeFolds({
     timeline: state.timeline,
     roomWindow: !threadIndex.roomThreadFilterActive,
@@ -976,6 +1002,7 @@ export function RoomRowsTimeline({
     <TimelineViewport
       find={find}
       env={env}
+      room={room}
       containerStyle={state.roomStyle}
       justifyContent={compactCards || latestAtTop ? 'Start' : 'End'}
       latestAtTop={latestAtTop}
@@ -1007,6 +1034,7 @@ export function RoomRowsTimeline({
       virtualInnerTestId="room-virtual-inner"
       getImageSlides={getImageSlides}
       feature={feature}
+      runErrorReceiptEvents={runErrorReceiptEvents}
       atBottom={state.atBottom}
       onJumpToLatest={handleJumpToLatestTap}
       tiles={{

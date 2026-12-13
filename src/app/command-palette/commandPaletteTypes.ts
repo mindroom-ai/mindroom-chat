@@ -35,7 +35,7 @@ export type CommandPaletteActionItem = CommandPaletteBaseItem & {
   /** The language of the title, when it is not the app's. */
   lang?: string;
   description?: string;
-  keywords?: string[];
+  keywords?: readonly string[];
   /** Its own icon; without one, the terminal. */
   icon?: IconSrc;
   /** A word after the title that says what kind of row it is. */

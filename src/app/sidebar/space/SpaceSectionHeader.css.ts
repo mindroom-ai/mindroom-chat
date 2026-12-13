@@ -6,6 +6,7 @@ import { quietNavInk } from '../ListNavigation.css';
 
 const revealTransition = `opacity ${motion.duration.Normal} ${motion.easing.Standard}`;
 const actionsEndPad = createVar();
+const inlineSectionActions = '(hover: none), (pointer: coarse)';
 
 /** Half the disclosure width, also used to place its branch guide. */
 export const spaceJoint = createVar();
@@ -36,7 +37,7 @@ export const UnreadSlot = style({
     [`${activeHeader('[data-actions-count]')} &`]: { opacity: 0 },
   },
   '@media': {
-    '(hover: none)': {
+    [inlineSectionActions]: {
       selectors: {
         [`${activeHeader('[data-actions-count]')} &`]: { opacity: 1 },
       },
@@ -97,7 +98,7 @@ export const HeaderButton = style({
     },
   },
   '@media': {
-    '(hover: none)': {
+    [inlineSectionActions]: {
       selectors: {
         [`${Header}[data-actions-count] &&`]: {
           paddingInlineEnd: toRem(4),
@@ -186,18 +187,21 @@ export const SectionActions = style({
     [`${activeHeader()} &`]: { pointerEvents: 'auto' },
   },
   '@media': {
-    '(hover: none)': {
+    [inlineSectionActions]: {
       position: 'static',
       insetInlineEnd: 'auto',
       top: 'auto',
       transform: 'none',
+      // Fill the row so the action is the next tap target, not a gap painted over New Space.
+      alignSelf: 'stretch',
+      alignItems: 'stretch',
       pointerEvents: 'auto',
     },
   },
 });
 
 /**
- * Compact section action button: hidden at rest on hover-capable pointers and revealed purely via
+ * Compact section action button: hidden at rest on hover-capable fine pointers and revealed via
  * CSS on header hover, focus-within, or while its menu is open. Keeps non-overlapping touch target
  * margins when `+` and `⋮` sit side by side.
  */
@@ -210,14 +214,9 @@ export const ActionButton = style([
       [`${activeHeader()} &`]: { opacity: 1 },
     },
     '@media': {
-      '(hover: none)': {
+      [inlineSectionActions]: {
         opacity: 0.75,
-      },
-      '(pointer: coarse)': {
-        selectors: {
-          // The first space header paints over the end of New Space's hit layer.
-          '&[data-home-room-action="new-space"]': { zIndex: 1 },
-        },
+        selectors: { [`${SectionActions} > &&::after`]: { insetBlock: 0 } },
       },
     },
   },
@@ -231,11 +230,14 @@ globalStyle(`${HomeHeader} > ${HeaderButton}.${HeaderButton}[aria-expanded]::aft
   },
 });
 
-export const GroupActions = style({ display: 'flex', flexShrink: 0 });
-// The wider Home action stays clear of the scroll gutter and meets the fold button without overlap.
+export const GroupActions = style({ display: 'flex', flexShrink: 0, gap: config.space.S100 });
+// The wider Home actions meet the fold button without overlap and stay clear of the scroll gutter.
 globalStyle(`${GroupActions} > ${ActionButton}`, {
   opacity: 1,
-  '@media': { '(pointer: coarse)': { minInlineSize: toRem(32), marginInlineEnd: toRem(6) } },
+  '@media': { '(pointer: coarse)': { minInlineSize: toRem(32) } },
+});
+globalStyle(`${GroupActions} > ${ActionButton}:last-child`, {
+  '@media': { '(pointer: coarse)': { marginInlineEnd: toRem(6) } },
 });
 
 /**

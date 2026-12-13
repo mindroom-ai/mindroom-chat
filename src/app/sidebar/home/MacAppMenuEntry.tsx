@@ -1,4 +1,4 @@
-import { Line } from 'folds';
+import { Line } from '../../ui/glass/GlassPrimitives';
 import { useTranslation } from 'react-i18next';
 import { MenuEntry, MenuGroup } from '../../ui/MenuEntry';
 import { MacAppIcon } from '../../native/MacAppIcon';

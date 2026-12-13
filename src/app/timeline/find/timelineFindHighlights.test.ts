@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { MatrixEvent } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
+import { buildForwardContent } from '../../messages/forward/forwardContent';
 import {
   buildTimelineFindIndex,
   timelineFindTermsPattern,
@@ -84,6 +85,24 @@ it('indexes and highlights collapsed HTML whitespace and literal code whitespace
     expect(matches).toHaveLength(all.length);
     expect(activeRange).toBe(all[0] ?? null);
   }
+});
+
+it('finds and highlights multiple visible spaces in a forwarded quote', () => {
+  const query = 'Items   Count';
+  const content = buildForwardContent(
+    { kind: 'text', msgtype: 'm.text', content: { body: `${query}\n  Pear      2` } },
+    { sourceEncrypted: false }
+  );
+  const event = new MatrixEvent({ event_id: '$row', type: 'm.room.message', content });
+  const root = pane(
+    `<div data-message-id="$row"><div data-find-searchable="body">${String(content.formatted_body)}</div></div>`
+  );
+  const matches = buildTimelineFindIndex([{ event }], query);
+  expect(matches).toEqual([occurrence()]);
+  const { all, activeRange } = collectPaneFindRanges(root, query, matches[0]);
+  expect(all.map(String)).toEqual([query]);
+  expect(activeRange).toBe(all[0]);
+  expect(buildTimelineFindIndex([{ event }], 'Items Count')).toEqual([]);
 });
 
 it('skips ignored chrome and gives nested fields and rows their own ranges', () => {

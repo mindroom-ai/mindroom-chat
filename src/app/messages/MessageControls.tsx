@@ -24,7 +24,7 @@ import * as css from './MessageControls.css';
 /** What a message hands to its header and menu so both open the same reply details. */
 export type AiRunControlsRenderProps = {
   open: boolean;
-  openDetails: () => void;
+  openDetails: (returnFocus?: () => HTMLElement | false) => void;
   closeDetails: () => void;
 };
 
@@ -71,11 +71,6 @@ export const useMessageControls = (
   };
 };
 
-const getRefElement = (ref: Ref<HTMLDivElement> | undefined): HTMLElement | null => {
-  if (!ref || typeof ref === 'function') return null;
-  return ref.current;
-};
-
 /** The dialog's title, which both of its triggers also carry as their name. */
 const useReplyDetailsLabel = (): string =>
   useTranslation().t('mindroomUi.messages.mindroomMessageControls.replyDetails');
@@ -110,27 +105,23 @@ type AiRunControlsProps = {
   /** Resolved message content; the stream may have stopped without an ai_run status. */
   content?: Record<string, unknown>;
   eventId?: string;
-  /** The message element; focus returns there when the dialog closes. */
-  forwardedRef?: Ref<HTMLDivElement>;
   children: (controls: AiRunControlsRenderProps | undefined) => ReactNode;
 };
 
 /** Owns the Reply details dialog of an agent reply; the children render its triggers. */
-export function AiRunControls({
-  info,
-  content,
-  eventId,
-  forwardedRef,
-  children,
-}: AiRunControlsProps) {
+export function AiRunControls({ info, content, eventId, children }: AiRunControlsProps) {
   const renderableInfo = info && hasRenderableAiRunDetails(info) ? info : undefined;
-  const [open, setOpen] = useState(false);
-  const openDetails = useCallback(() => setOpen(true), []);
-  const closeDetails = useCallback(() => setOpen(false), []);
+  const [returnFocus, setReturnFocus] = useState<() => HTMLElement | false>();
+  const open = returnFocus !== undefined;
+  const openDetails = useCallback<AiRunControlsRenderProps['openDetails']>(
+    (getTarget = () => false) => setReturnFocus(() => getTarget),
+    []
+  );
+  const closeDetails = useCallback(() => setReturnFocus(undefined), []);
   const hasDetails = !!renderableInfo;
   useEffect(() => {
-    if (!hasDetails) setOpen(false);
-  }, [hasDetails]);
+    if (!hasDetails) closeDetails();
+  }, [hasDetails, closeDetails]);
   const controls = useMemo(
     () => ({ open, openDetails, closeDetails }),
     [open, openDetails, closeDetails]
@@ -142,13 +133,12 @@ export function AiRunControls({
   return (
     <>
       {children(renderableInfo && controls)}
-      {renderableInfo && (
+      {renderableInfo && returnFocus && (
         <ModalLayer
-          open={open}
           onClose={closeDetails}
           focus={{
             initialFocus: () => closeRef.current ?? false,
-            setReturnFocus: () => getRefElement(forwardedRef) ?? false,
+            setReturnFocus: returnFocus,
           }}
         >
           <Dialog
@@ -236,7 +226,7 @@ export function DownloadOriginalMenuItem({
       label={label}
       icon={state === 'failed' ? Icons.Warning : Icons.Download}
       critical={state === 'failed'}
-      after={state === 'saving' ? <Spinner size="100" variant="Secondary" /> : undefined}
+      trailing={state === 'saving' ? <Spinner size="100" variant="Secondary" /> : undefined}
       aria-busy={state === 'saving'}
       onSelect={() => {
         void handleClick();

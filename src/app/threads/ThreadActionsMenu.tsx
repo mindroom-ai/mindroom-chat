@@ -2,7 +2,8 @@ import React, { use, useCallback, useEffect, useId, useRef, useState, type FormE
 import { useTranslation } from 'react-i18next';
 import { FocusTrap } from 'focus-trap-react';
 import type { Room } from 'matrix-js-sdk';
-import { Box, Button, Icons, Line, Text, config, toRem, type RectCords } from 'folds';
+import { Box, Button, Icons, Text, config, toRem, type RectCords } from 'folds';
+import { Line } from '../ui/glass/GlassPrimitives';
 import { PopOut } from '../ui/directional';
 import {
   getThreadSummaryActionError,
@@ -522,7 +523,7 @@ export function ThreadActionsMenu({
   };
 
   // Open (card menu) and triage are unlabelled, followed by Details, Fork & Share / Share, and
-  // View. Each label has its icon at the end of the row.
+  // View. Each action starts with its icon.
   const openItems: ThreadActionMenuItem[] = [];
   if (onOpenThread) {
     openItems.push({

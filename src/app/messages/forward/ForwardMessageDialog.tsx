@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import { Avatar, Box, Button, Checkbox, Icon, Icons, Input, Text } from 'folds';
@@ -25,6 +26,7 @@ import { Modal500 } from '../../ui/Modal500';
 import { useLongTextResolvedContent } from '../content/useResolvedMessageContent';
 import {
   ForwardError,
+  type ForwardErrorCode,
   getForwardSource,
   isEncryptedForwardSource,
   prepareForwardContent,
@@ -36,8 +38,25 @@ import {
   type ForwardTarget,
 } from './forwardTargets';
 import { sendForward } from './sendForward';
-import { forwardStrings as strings } from './strings';
 import * as css from './ForwardMessageDialog.css';
+
+const errorKeys = {
+  agentConfirmationRequired: 'featureUi.forwardMessage.agentConfirmationRequired',
+  encrypted_to_plaintext: 'featureUi.forwardMessage.encrypted_to_plaintext',
+  encryptedText: 'featureUi.forwardMessage.encryptedText',
+  longTextLoading: 'featureUi.forwardMessage.longTextLoading',
+  longTextUnavailable: 'featureUi.forwardMessage.longTextUnavailable',
+  tooLarge: 'featureUi.forwardMessage.tooLarge',
+  mediaTooLarge: 'featureUi.forwardMessage.mediaTooLarge',
+  invalidMedia: 'featureUi.forwardMessage.invalidMedia',
+  noShareableText: 'featureUi.forwardMessage.noShareableText',
+  unresolvedToolRows: 'featureUi.forwardMessage.unresolvedToolRows',
+  invalidSource: 'featureUi.forwardMessage.invalidSource',
+  invalidTarget: 'featureUi.forwardMessage.invalidTarget',
+  inactive: 'featureUi.forwardMessage.inactive',
+  busy: 'featureUi.forwardMessage.busy',
+  failed: 'featureUi.forwardMessage.failed',
+} as const satisfies Record<ForwardErrorCode, string>;
 
 function TargetAvatar({ target, useAuth }: { target: ForwardTarget; useAuth: boolean }) {
   const mx = useMatrixClient();
@@ -75,6 +94,7 @@ export function ForwardMessageDialog({
   opener?: HTMLElement;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const mx = useMatrixClient();
   const active = useLatestRef(mx);
   const roomIds = useAtomValue(navigationRoomsAtom);
@@ -89,7 +109,7 @@ export function ForwardMessageDialog({
   const agentDisclosureId = useId();
   const [sending, setSending] = useState(false);
   const [dispatched, setDispatched] = useState(false);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<ForwardErrorCode>();
   const attempt = useRef<{ controller: AbortController; dispatched: boolean }>(undefined);
   const searchRef = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
@@ -126,17 +146,22 @@ export function ForwardMessageDialog({
   const resolved = useLongTextResolvedContent(longText, !sourceEncrypted);
   const hydrated = longText && getCachedLongTextContent(longText, mx);
   const toolRows = isTrustedMindroomAgent(currentEvent.getSender(), mx.getUserId(), room);
-  let warning: string | undefined;
+  let warning: ForwardErrorCode | undefined;
   let preview: string | undefined;
   try {
     if (!source) throw new ForwardError('invalidSource');
     if (!sourceEncrypted && longText && !resolved && !hydrated)
       throw new ForwardError('longTextLoading');
-    const options = { sourceEncrypted, hydrated, toolRows };
+    const options = {
+      sourceEncrypted,
+      hydrated,
+      toolRows,
+      targetThreadRootId: threadId || undefined,
+    };
     preview = prepareForwardContent(source, options).previewBody;
     if (note.trim()) prepareForwardContent(source, { ...options, note });
   } catch (problem) {
-    warning = problem instanceof ForwardError ? strings[problem.code] : strings.failed;
+    warning = problem instanceof ForwardError ? problem.code : 'failed';
   }
 
   const filtered = useMemo(
@@ -227,7 +252,7 @@ export function ForwardMessageDialog({
       if (!controller.signal.aborted) onClose();
     } catch (problem) {
       if (!controller.signal.aborted)
-        setError(problem instanceof ForwardError ? strings[problem.code] : strings.failed);
+        setError(problem instanceof ForwardError ? problem.code : 'failed');
     } finally {
       if (attempt.current === current) {
         attempt.current = undefined;
@@ -242,11 +267,15 @@ export function ForwardMessageDialog({
       <Header size="500" className={chrome.SheetTitleBar}>
         <Box grow="Yes">
           <Text as="h2" size="H4" data-dialog-title="">
-            {strings.title}
+            {t('featureUi.forwardMessage.title')}
           </Text>
         </Box>
         <DialogCloseButton
-          label={sending && !dispatched ? strings.cancel : strings.close}
+          label={
+            sending && !dispatched
+              ? t('featureUi.forwardMessage.cancel')
+              : t('featureUi.forwardMessage.close')
+          }
           disabled={dispatched}
           onClick={close}
         />
@@ -256,7 +285,7 @@ export function ForwardMessageDialog({
           <Text
             size="T200"
             priority="300"
-            aria-label={strings.preview}
+            aria-label={t('featureUi.forwardMessage.preview')}
             className={css.Preview}
             {...ownDirectionLine}
           >
@@ -265,7 +294,7 @@ export function ForwardMessageDialog({
         )}
         {warning && (
           <Text size="T200" role="status" className={css.Warning}>
-            {warning}
+            {t(errorKeys[warning])}
           </Text>
         )}
         <Input
@@ -273,22 +302,27 @@ export function ForwardMessageDialog({
           type="search"
           className={chrome.InsetField}
           size="400"
-          aria-label={strings.search}
-          placeholder={strings.search}
+          aria-label={t('featureUi.forwardMessage.search')}
+          placeholder={t('featureUi.forwardMessage.search')}
           value={query}
           disabled={sending}
           onChange={(e) => setQuery(e.target.value)}
         />
       </div>
       <SheetScrollArea className={css.Scroll}>
-        {filtered.length === 0 && <Text size="T200">{strings.empty}</Text>}
+        {filtered.length === 0 && <Text size="T200">{t('featureUi.forwardMessage.empty')}</Text>}
         {[false, true].map((dm) => {
           const group = filtered.filter((target) => target.dm === dm);
           if (!group.length) return null;
           return (
-            <section key={String(dm)} aria-label={dm ? strings.directs : strings.rooms}>
+            <section
+              key={String(dm)}
+              aria-label={
+                dm ? t('featureUi.forwardMessage.directs') : t('featureUi.forwardMessage.rooms')
+              }
+            >
               <Text as="h3" size="L400" className={chrome.SheetSectionLabel}>
-                {dm ? strings.directs : strings.rooms}
+                {dm ? t('featureUi.forwardMessage.directs') : t('featureUi.forwardMessage.rooms')}
               </Text>
               {group.map((target) => {
                 const id = target.room.roomId;
@@ -305,12 +339,17 @@ export function ForwardMessageDialog({
                       </Text>
                       {target.blockedReason && (
                         <Text as="span" size="T200" className={css.Warning}>
-                          {strings[target.blockedReason]}
+                          {t(errorKeys[target.blockedReason])}
                         </Text>
                       )}
                     </Box>
                     {target.encrypted && (
-                      <Icon size="100" src={Icons.Lock} role="img" aria-label={strings.encrypted} />
+                      <Icon
+                        size="100"
+                        src={Icons.Lock}
+                        role="img"
+                        aria-label={t('featureUi.forwardMessage.encrypted')}
+                      />
                     )}
                     <Button
                       size="300"
@@ -325,7 +364,9 @@ export function ForwardMessageDialog({
                       disabled={sending || !!target.blockedReason}
                       onClick={() => selectRoom(id)}
                     >
-                      <Text size="B300">{dm ? strings.dm : strings.room}</Text>
+                      <Text size="B300">
+                        {dm ? t('featureUi.forwardMessage.dm') : t('featureUi.forwardMessage.room')}
+                      </Text>
                     </Button>
                   </div>
                 );
@@ -339,20 +380,22 @@ export function ForwardMessageDialog({
           {selected && (
             <select
               className={css.Thread}
-              aria-label={strings.thread}
+              aria-label={t('featureUi.forwardMessage.thread')}
               value={threadId}
               disabled={sending}
               onChange={(e) => setThreadId(e.target.value)}
             >
-              <option value="">{strings.timeline}</option>
+              <option value="">{t('featureUi.forwardMessage.timeline')}</option>
               {unavailableThread && (
                 <option value={threadId} disabled>
-                  {strings.invalidTarget}
+                  {t('featureUi.forwardMessage.invalidTarget')}
                 </option>
               )}
               {threads?.map(({ id, title }) => (
                 <option value={id} key={id}>
-                  {title ? revealDirectionControls(title) : strings.untitledThread}
+                  {title
+                    ? revealDirectionControls(title)
+                    : t('featureUi.forwardMessage.untitledThread')}
                 </option>
               ))}
             </select>
@@ -361,8 +404,8 @@ export function ForwardMessageDialog({
             size="400"
             className={chrome.InsetField}
             dir="auto"
-            aria-label={strings.note}
-            placeholder={strings.note}
+            aria-label={t('featureUi.forwardMessage.note')}
+            placeholder={t('featureUi.forwardMessage.note')}
             value={note}
             disabled={sending}
             onChange={(e) => setNote(e.target.value)}
@@ -370,7 +413,7 @@ export function ForwardMessageDialog({
           {agentRoom && (
             <Box direction="Column" gap="100">
               <Text id={agentDisclosureId} size="T200">
-                {strings.agentDisclosure}
+                {t('featureUi.forwardMessage.agentDisclosure')}
               </Text>
               <Box as="label" alignItems="Center" gap="200">
                 <Checkbox
@@ -385,14 +428,14 @@ export function ForwardMessageDialog({
                   }
                 />
                 <Text as="span" size="T200">
-                  {strings.allowAgentTrigger}
+                  {t('featureUi.forwardMessage.allowAgentTrigger')}
                 </Text>
               </Box>
             </Box>
           )}
           {error && (
             <Text size="T200" role="alert" className={css.Warning}>
-              {error}
+              {t(errorKeys[error])}
             </Text>
           )}
           <Button
@@ -401,7 +444,9 @@ export function ForwardMessageDialog({
             disabled={sending || !sendTarget}
             onClick={() => void send()}
           >
-            <Text size="B300">{sending ? strings.sending : strings.send}</Text>
+            <Text size="B300">
+              {sending ? t('featureUi.forwardMessage.sending') : t('featureUi.forwardMessage.send')}
+            </Text>
           </Button>
         </Box>
       </div>

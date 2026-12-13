@@ -27,6 +27,7 @@ vi.mock('./VoiceAudioContent', () => ({
 vi.mock('./FileRow.css', () => ({
   FileCard: 'FileCard',
   FileRow: 'FileRow',
+  FileIdentity: 'FileIdentity',
   FileTile: 'FileTile',
   FileInfo: 'FileInfo',
   FileName: 'FileName',
@@ -111,6 +112,8 @@ describe('MFile', () => {
     expect(text).toContain('release-notes.txt');
     expect(text).toContain('Text file · 2.4 KB');
     expect(text).toContain('"TXT"');
+    const identity = renderer.root.findByProps({ className: 'FileIdentity' });
+    expect(identity.findAllByType('button')).toHaveLength(0);
     expect(
       renderer.root.findAllByType('button').map((button) => button.props['aria-label'])
     ).toEqual(['Download release-notes.txt']);
@@ -199,7 +202,7 @@ describe('MImage', () => {
     act(() => renderer.unmount());
   });
 
-  it('falls back to the file row when onFallbackToFile is triggered', () => {
+  it.each([false, true])('renders the file fallback (keep viewer: %s)', (keepViewerOnFallback) => {
     let fallback: (() => void) | undefined;
     let renderer!: ReturnType<typeof create>;
     act(() => {
@@ -212,9 +215,10 @@ describe('MImage', () => {
             info: { mimetype: 'image/heic' },
           },
           renderAsFile: () => React.createElement('div', { 'data-renderer': 'file' }),
-          renderImageContent: ({ onFallbackToFile }) => {
+          keepViewerOnFallback,
+          renderImageContent: ({ onFallbackToFile, fallback: file }) => {
             fallback = onFallbackToFile;
-            return React.createElement('div', { 'data-renderer': 'image' });
+            return React.createElement('div', { 'data-renderer': 'image' }, file);
           },
         })
       );
@@ -222,6 +226,9 @@ describe('MImage', () => {
     expect(JSON.stringify(renderer.toJSON())).toContain(`"data-renderer":"image"`);
     act(() => fallback?.());
     expect(JSON.stringify(renderer.toJSON())).toContain(`"data-renderer":"file"`);
+    expect(renderer.root.findAllByProps({ 'data-renderer': 'image' })).toHaveLength(
+      keepViewerOnFallback ? 1 : 0
+    );
     act(() => renderer.unmount());
   });
 });

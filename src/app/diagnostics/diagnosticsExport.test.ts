@@ -235,6 +235,35 @@ describe('combined diagnostics export', () => {
     });
   });
 
+  it('does not consult any deep-trace collectors when deep trace is excluded', async () => {
+    mocks.getDeepTraceEnabled.mockReturnValue(true);
+    const payload = await buildDiagnosticsPayload(20_000, { includeDeepTrace: false });
+
+    expect(mocks.readDeepTraceSnapshot).not.toHaveBeenCalled();
+    expect(mocks.readAbnormalDeepTraceSnapshot).not.toHaveBeenCalled();
+    expect(mocks.readDeepTraceMemorySnapshot).not.toHaveBeenCalled();
+    expect(mocks.getDeepTraceHealthSnapshot).not.toHaveBeenCalled();
+    expect(mocks.getDeepTraceEnabled).not.toHaveBeenCalled();
+    expect(payload.deepTrace).toEqual({
+      schemaVersion: 1,
+      enabled: false,
+      status: 'disabled',
+      stats: { eventCount: 0, byteCount: 0, droppedEventCount: 0, oldestAt: null, newestAt: null },
+      events: [],
+    });
+    expect(payload.deepTraceMemory).toEqual({ ...payload.deepTrace, storage: 'memory' });
+    expect(payload.deepTraceAbnormal).toBeNull();
+    expect(payload.deepTraceHealth).toEqual({
+      status: 'disabled',
+      pendingEventCount: 0,
+      pendingBytes: 0,
+      flushing: false,
+      lastFailure: null,
+    });
+    expect(payload.abnormalSession).toEqual({ sessionId: 'abnormal' });
+    expect(mocks.readNativeDiagnostics).toHaveBeenCalledOnce();
+  });
+
   it('does not export an orphaned archive when the flight recorder no longer reports a crash', async () => {
     mocks.buildFlightRecorderPayload.mockReturnValueOnce({ abnormalSession: null });
     mocks.readAbnormalDeepTraceSnapshot.mockResolvedValue({

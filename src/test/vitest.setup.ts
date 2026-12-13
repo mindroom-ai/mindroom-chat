@@ -146,8 +146,10 @@ vi.mock('../app/ui/glass/Surface.css', () => ({
   iconButtonSurface: 'icon-button-surface',
   menuSurface: 'menu-surface',
   menuItemSurface: 'menu-item-surface',
+  menuDividerSurface: 'surface-menu-divider',
   menuRadius: '0.875rem',
   menuItemRadius: '0.625rem',
+  menuDividerInset: '0.75rem',
   floatingCardSurface: 'floating-card-surface',
 }));
 vi.mock('../app/ui/styles/RoomOverlay.css', () => ({
@@ -158,6 +160,7 @@ vi.mock('../app/ui/styles/RoomOverlay.css', () => ({
   DockRow: 'room-dock-row',
   DockBars: 'room-dock-bars',
   Overview: 'room-overview',
+  overviewZIndex: 5,
   ScrollViewport: 'room-scroll-viewport',
   Scroll: 'room-scroll',
   Scrollbar: 'room-scrollbar',
@@ -166,6 +169,7 @@ vi.mock('../app/ui/styles/RoomOverlay.css', () => ({
   jumpLane: 'var(--room-jump-lane)',
   topInset: '0px',
   controlsTopInset: '0px',
+  overviewInset: 'var(--room-overview-height, 0px)',
   overviewInsetStop: {},
 }));
 
@@ -175,14 +179,14 @@ vi.mock('../app/ui/styles/RoomOverlay.css', () => ({
 vi.mock('../app/ui/glass/GlassPrimitives', async () => {
   const folds = await import('folds');
   const wrappers: Record<string, unknown> = {};
-  (['Menu', 'MenuItem', 'Modal', 'Dialog', 'Header', 'IconButton', 'Chip'] as const).forEach(
-    (name) => {
-      Object.defineProperty(wrappers, name, {
-        enumerable: true,
-        get: () => folds[name],
-      });
-    }
-  );
+  (
+    ['Menu', 'MenuItem', 'Modal', 'Dialog', 'Header', 'IconButton', 'Chip', 'Line'] as const
+  ).forEach((name) => {
+    Object.defineProperty(wrappers, name, {
+      enumerable: true,
+      get: () => folds[name],
+    });
+  });
   Object.defineProperty(wrappers, 'Surface', {
     enumerable: true,
     get: () => folds.Box,

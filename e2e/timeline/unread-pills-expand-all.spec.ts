@@ -194,7 +194,7 @@ const measure = (page: Page, labels: Labels) =>
       top: rect.top,
       bottom: rect.bottom,
     });
-    const toggle = document.querySelector<HTMLElement>('[data-timeline-overlay] > button');
+    const toggle = document.querySelector<HTMLElement>('[data-timeline-overlay=""] > button');
     let scroller = toggle?.parentElement ?? null;
     while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) {
       scroller = scroller.parentElement;
@@ -435,6 +435,76 @@ const runDevices = async (
 
 test.beforeEach(async () => {
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+});
+
+test('phone message actions yield to the floating unread pills', async ({ browser, baseURL }) => {
+  const accounts = await seedAccounts('phone_actions');
+  const { roomId } = await seedRoom(accounts, 'Harbor log');
+  const send = (account: MatrixSession, body: string) =>
+    sendRoomMessage(HOMESERVER, account.accessToken, roomId, { msgtype: 'm.text', body });
+  const guest = await registerAndLogin('phone_actions_guest');
+  await matrixFetch(HOMESERVER, `/rooms/${encodeURIComponent(roomId)}/invite`, {
+    method: 'POST',
+    accessToken: accounts.reader.accessToken,
+    body: JSON.stringify({ user_id: guest.userId }),
+  });
+  await joinRoom(HOMESERVER, guest.accessToken, roomId);
+  await send(guest, 'When does the ferry leave?');
+  const body = 'The ferry leaves at six. Meet by the harbor office next to the blue gate.';
+  const target = await send(accounts.writer, body);
+  for (let i = 0; i < 12; i += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    await send(accounts.writer, `Harbor report ${i + 1}: ${BODIES[i % BODIES.length]}`);
+  }
+  const context = await browser.newContext({ ...DEVICES[0]![1], baseURL, serviceWorkers: 'block' });
+  try {
+    await context.route(/\/(receipt|read_markers)(\/|$)/, (route) => route.fulfill({ json: {} }));
+    const page = await context.newPage();
+    await page.addInitScript(
+      (id) => localStorage.setItem(`roomViewMode:${id}`, '"classic"'),
+      roomId
+    );
+    await loginWithPassword(page, {
+      homeserver: HOMESERVER,
+      username: accounts.reader.username,
+      password: PASSWORD,
+    });
+    await page.goto(`/home/${encodeURIComponent(roomId)}`);
+    const mark = page.getByRole('button', { name: pillLabels('en').mark, exact: true });
+    await expect(mark).toBeVisible();
+    const message = page.locator(`[data-message-id="${target}"]`);
+    const header = message.locator('[data-message-sender-line]');
+    const text = message.getByText(body, { exact: true });
+    await text.scrollIntoViewIfNeeded();
+    const pill = (await mark.boundingBox())!;
+    const placeHeader = (top: number) =>
+      expect
+        .poll(async () => {
+          const box = await header.boundingBox();
+          if (!box) return Infinity;
+          const delta = box.y - top;
+          if (Math.abs(delta) > 1) await scrollUp(page, -delta);
+          return Math.abs(delta);
+        })
+        .toBeLessThanOrEqual(1);
+
+    await placeHeader(pill.y + pill.height * 2);
+    await text.tap();
+    const toolbar = message.locator('[data-message-toolbar]');
+    await expect(toolbar).toBeVisible();
+    const bar = (await toolbar.boundingBox())!;
+    expect(bar.x).toBeLessThan(pill.x + pill.width);
+    expect(bar.x + bar.width).toBeGreaterThan(pill.x);
+    await placeHeader(pill.y);
+    await expect(mark).toBeVisible();
+    await expect(toolbar).toHaveCount(0);
+    const menu = page.getByRole('menu');
+    await expect(menu).toHaveCount(0);
+    await text.tap();
+    await expect(menu.getByRole('menuitem', { name: 'Reply', exact: true })).toBeVisible();
+  } finally {
+    await context.close();
+  }
 });
 
 test('the unread pills and "[+all]" never cover each other (Chromium)', async ({

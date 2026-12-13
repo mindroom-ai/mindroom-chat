@@ -59,7 +59,11 @@ import {
   ImageSlidesContext,
   type ImageSlide,
 } from '../messages/content/imageSlides';
-import { forkPrefixThreadId, rowEditTimelineSet, rowEventRoom } from './forkPrefixTimelineSet';
+import {
+  attachmentSendMemberTimelineSet,
+  expandAttachmentSendRows,
+  type AttachmentSendRows,
+} from './attachmentSendRows';
 import { ThreadConversationCostProvider } from '../event-store/threads/useThreadConversationCost';
 import {
   InlineSecretRequestsContext,
@@ -67,6 +71,10 @@ import {
   type InlineSecretRequestPlan,
 } from '../messages/inlineSecretRequests';
 import { NO_MODEL_CHANGES } from '../messages/modelChanges';
+import {
+  RunErrorReceiptsContext,
+  useRunErrorReceipts,
+} from '../messages/agent-run/runErrorReceipts';
 import { NO_REPLY_CARDS } from './replyCards';
 import { getLiveReplyStore } from '../messages/live/liveReplyStore';
 import { InsetScrollbar } from '../ui/InsetScrollbar';
@@ -99,7 +107,6 @@ import type { ThreadRecord } from '../event-store/threads/types';
 import type { Timeline } from '../event-store/timeline/timelinePagination';
 import { JumpToLatestAction, footerProbeStyle } from './RoomTimelineOverlays';
 
-const NEVER_HIDDEN = () => false;
 const EMPTY_IDS: ReadonlySet<string> = new Set();
 const EMPTY_MESSAGE_DATA = {
   threadRecordMap: new Map<string, ThreadRecord>(),
@@ -228,30 +235,28 @@ export const roomExpectsVoiceAnswer = (
 
 /** Stable getter for the open conversation's image slides. */
 export const useTimelineImageSlides = (opts: {
-  mx: MatrixClient;
   room: Room;
   events: readonly MatrixEvent[];
-  rowTimelineSet: EventTimelineSet;
+  timelineSetForRow: (event: MatrixEvent) => EventTimelineSet;
+  attachmentSends: AttachmentSendRows;
   forkPrefixEventIds?: ReadonlySet<string>;
-  isHiddenByPlugin?: (event: MatrixEvent) => boolean;
+  isHiddenByPlugin: (event: MatrixEvent) => boolean;
   ignoredUsersSet: ReadonlySet<string>;
 }): (() => readonly ImageSlide[]) => {
   const sourceRef = useLatestRef(opts);
   return useCallback(() => {
     const s = sourceRef.current;
     return buildImageSlides(
-      s.events,
+      expandAttachmentSendRows(s.events, s.attachmentSends),
       (event) => {
-        const prefix = s.forkPrefixEventIds
-          ? forkPrefixThreadId(event, event.getId() ?? '', s.forkPrefixEventIds)
-          : undefined;
-        return rowEditTimelineSet(
-          rowEventRoom(s.mx, s.room, event, prefix),
-          prefix,
-          s.rowTimelineSet
-        );
+        const id = event.getId() ?? '';
+        const timelineSet = s.timelineSetForRow(event);
+        return !s.forkPrefixEventIds?.has(id) &&
+          (s.attachmentSends.byAnchor.has(id) || s.attachmentSends.hiddenEventIds.has(id))
+          ? attachmentSendMemberTimelineSet(s.room, event, timelineSet)
+          : timelineSet;
       },
-      s.isHiddenByPlugin ?? NEVER_HIDDEN,
+      s.isHiddenByPlugin,
       s.ignoredUsersSet
     );
   }, [sourceRef]);
@@ -391,6 +396,7 @@ export const timelineFocusBase = (
 ) => ({
   ...timelinePinBase(scroll, list),
   readMeasurementCorrectionPx: list.ledger.readMeasurementCorrectionPx,
+  widthReflowRef: scroll.widthReflowRef,
   alive: env.alive,
   atBottomAnchorRef: scroll.atBottomAnchorRef,
   editId: feature.editingEventId,
@@ -492,6 +498,7 @@ export const useTimelineNavReceipts = (
 
 export type TimelineViewportProps = {
   env: Pick<TimelineEnvironment, 'ignoredUsersSet' | 'settings'>;
+  room: Room;
   containerStyle?: CSSProperties;
   justifyContent: 'Start' | 'End';
   latestAtTop?: boolean;
@@ -519,6 +526,7 @@ export type TimelineViewportProps = {
     | 'forkToRoomDialog'
   >;
   secretRequestPlan?: InlineSecretRequestPlan;
+  runErrorReceiptEvents: readonly MatrixEvent[];
   minimap?: ReturnType<typeof useRoomTimelineMinimap>;
   atBottom: boolean;
   replyAbove?: ReactNode;
@@ -551,9 +559,15 @@ export function TimelineViewport(p: TimelineViewportProps) {
     notifyTimelineRowsChanged();
   }, []);
   useEffect(() => () => notifyTimelineRowsChanged(), []);
-  const { env, scroll, list, feature, find, minimap, latestAtTop = false } = p;
-  const { threadId, timelineSet } = p.tiles;
-  const mediaEditScope = useMediaEditScope(mx, timelineSet.room, threadId, list.ledger.retainRow);
+  const { env, room, scroll, list, feature, find, minimap, latestAtTop = false } = p;
+  const { threadId } = p.tiles;
+  const runErrorReceipts = useRunErrorReceipts(
+    room,
+    mx.getUserId(),
+    p.runErrorReceiptEvents,
+    p.tiles.rowDataRevision
+  );
+  const mediaEditScope = useMediaEditScope(mx, room, threadId, list.ledger.retainRow);
   const hasStickyTop = Boolean(p.stickyTop);
   const consumedReveal = useRef<Partial<Record<FindRevealConsumer, number>>>({});
   const request = find?.revealRequest;
@@ -664,7 +678,9 @@ export function TimelineViewport(p: TimelineViewportProps) {
                     value={p.secretRequestPlan ?? NO_INLINE_SECRET_REQUESTS}
                   >
                     <FindRevealContext value={reveal}>
-                      <MediaEditScope value={mediaEditScope}>{tiles}</MediaEditScope>
+                      <RunErrorReceiptsContext value={runErrorReceipts}>
+                        <MediaEditScope value={mediaEditScope}>{tiles}</MediaEditScope>
+                      </RunErrorReceiptsContext>
                     </FindRevealContext>
                   </InlineSecretRequestsContext.Provider>
                 </div>

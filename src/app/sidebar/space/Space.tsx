@@ -1,9 +1,10 @@
 import { type ReactNode, useRef } from 'react';
-import { Box, Icon, Icons, Line, Text, type IconSrc } from 'folds';
+import { Box, Icon, Icons, Text, type IconSrc } from 'folds';
 import { Navigate, useLocation, useMatch, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
+import { Line } from '../../ui/glass/GlassPrimitives';
 import { PageNav, PageNavContent, PageNavHeader } from '../../ui/page/Page';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { NavCategory, NavItem, NavItemContent, NavLink } from '../../ui/nav/NavItem';
@@ -39,7 +40,6 @@ import {
   getDirectRoomPath,
   getHomePath,
   getHomeRoomPath,
-  getRootPath,
   getSpaceLobbyPath,
   getSpacePath,
   getSpaceRoomPath,
@@ -65,15 +65,6 @@ import { ListChrome, ListInset, ListNavigation } from '../ListNavigation.css';
 import * as spaceHeaderCss from './SpaceHeader.css';
 import * as spaceSectionCss from './SpaceRoomSection.css';
 
-/** Servers to join through, from `?via=` (app links) or `?viaServers=` (app routes). */
-const readViaServers = (searchParams: URLSearchParams): string[] | undefined => {
-  const via = [
-    ...searchParams.getAll('via'),
-    ...(searchParams.get('viaServers')?.split(',') ?? []),
-  ].filter(Boolean);
-  return via.length > 0 ? via : undefined;
-};
-
 /**
  * The `/:spaceIdOrAlias/` routes: the joined space as context for its pages.
  * The same shape is the app's room link (`/<room>` and `/<room>/<$event>`,
@@ -91,10 +82,10 @@ export function SpaceRouteProvider({ children }: { children: ReactNode }) {
   const room = mx.getRoom(roomId ?? '');
   const joined = canRenderRoutedRoom(room, joinedRoomIds);
   const eventId = second?.startsWith('$') ? second : undefined;
-  const viaServers = readViaServers(searchParams);
-  const { threadId } = getRoomSearchParams(searchParams);
+  const { viaServers, threadId } = getRoomSearchParams(searchParams);
 
-  if (!isRoomIdOrAliasSegment(spaceIdOrAlias)) return <Navigate to={getRootPath()} replace />;
+  // The root would restore the last route, which can be this same invalid address.
+  if (!isRoomIdOrAliasSegment(spaceIdOrAlias)) return <Navigate to={getHomePath()} replace />;
 
   // An alias the client does not know yet resolves through the server first.
   if (isResolvingAlias) return <RouteResolving />;

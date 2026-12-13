@@ -10,12 +10,11 @@ import { getRoomCommands } from '../navigation/roomCommands';
 import { roomTriggersDialogAtom } from '../navigation/roomTriggersDialog';
 import { hasShortcutHandler } from '../shortcuts/useShortcut';
 
-const { view, screen, navigate, pins } = vi.hoisted(() => ({
+const { view, navigate, pins } = vi.hoisted(() => ({
   view: {
     mode: 'compact',
     setViewMode: () => undefined,
   },
-  screen: { size: 'Desktop' },
   navigate: vi.fn(),
   pins: { ids: [] as string[] },
 }));
@@ -92,10 +91,6 @@ vi.mock('../schedules/RoomSchedulesButton', () => ({
   RoomSchedulesOverlay: () => null,
   usePendingRoomSchedules: () => [],
 }));
-vi.mock('../lib/hooks/useScreenSize', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../lib/hooks/useScreenSize')>()),
-  useScreenSizeContext: () => screen.size,
-}));
 vi.mock('../navigation/useRoomViewMode', () => ({
   invalidateRoomMindroomAgent: () => undefined,
   useRoomHasMindroomAgent: () => false,
@@ -110,7 +105,6 @@ let renderer: ReactTestRenderer | undefined;
 afterEach(() => {
   act(() => renderer?.unmount());
   renderer = undefined;
-  screen.size = 'Desktop';
   navigate.mockReset();
   pins.ids = [];
 });
@@ -201,6 +195,23 @@ describe("the room header's commands", () => {
     expect(ids).not.toContain('toolCalls');
     expect(ids).not.toContain('panel:pr/panel');
     expect(ids).toContain('panel:notes/panel');
+  });
+
+  it('offers Create poll only to the palette, with the active opener and search terms', () => {
+    const openPoll = vi.fn();
+    renderHeader({ openPoll, hasMindroomAgents: false });
+    const command = commandById('createPoll');
+    expect(command).toMatchObject({
+      label: 'Create poll',
+      requiresSameRun: true,
+      keywords: expect.arrayContaining(['vote', 'survey']),
+      run: openPoll,
+    });
+    expect(renderer?.root.findAllByProps({ 'aria-label': 'Create poll' })).toHaveLength(0);
+    command?.run();
+    expect(openPoll).toHaveBeenCalledOnce();
+    renderHeader();
+    expect(commandById('createPoll')).toBeUndefined();
   });
 
   it('are none once the header unmounts', () => {

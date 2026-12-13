@@ -5,6 +5,7 @@ import { htmlHasEditorAtoms, htmlToEditorInput } from '../../editor/input';
 import { createMarkdownDecorate } from '../../editor/markdownDecorations';
 import { createMentionElement, withInlineElements } from '../../editor/utils';
 import { renderComposerMarkdown } from '../../rich-text/markdown/composerMarkdown';
+import { buildForwardContent } from '../forward/forwardContent';
 import { getEditedContent, getEditorDocument, isUnchanged } from './editorContent';
 
 const ME = '@me:example.org';
@@ -169,6 +170,60 @@ describe('the content of an edit', () => {
       body.split('\n').map((text) => ({ text }))
     );
     expect(isUnchanged(composed!, resave(composed!)!)).toBe(true);
+  });
+
+  it.each([
+    { body: 'return my_value', note: '!cmd', expected: '> !cmd\n\n> return my_value' },
+    {
+      body: 'return my_value',
+      note: '/help\n\nFollow-up',
+      expected: '> /help\n> \n> Follow-up\n\n> return my_value',
+    },
+    {
+      body: 'return my_value',
+      note: 'First paragraph\n\nSecond paragraph',
+      expected: 'First paragraph\n\nSecond paragraph\n\n> return my_value',
+    },
+    { body: 'Friday\r\nNext_line', note: undefined, expected: '> Friday\r\n> Next_line' },
+  ])('opens the exact plain-forward source with note $note', ({ body, note, expected }) => {
+    const forwarded = buildForwardContent(
+      { kind: 'text', msgtype: 'm.text', content: { body } },
+      { sourceEncrypted: false, note }
+    );
+    expect(forwarded.body).toBe(expected);
+    for (const markdown of [false, true]) {
+      expect(getEditorDocument(forwarded, markdown)).toEqual(
+        expected.split('\n').map((text) => ({ type: 'paragraph', children: [{ text }] }))
+      );
+    }
+  });
+
+  it('imports rich forward HTML without discarding formatting or a mention', () => {
+    const forwarded = buildForwardContent(
+      {
+        kind: 'text',
+        msgtype: 'm.text',
+        content: {
+          body: 'Friday with Ada',
+          format: 'org.matrix.custom.html',
+          formatted_body:
+            '<p><strong>Friday</strong> with <a href="https://matrix.to/#/@ada:example.org">Ada</a></p>',
+        },
+      },
+      { sourceEncrypted: false, note: 'For review' }
+    );
+    const edited = resave(forwarded);
+    expect(edited?.formatted_body).toContain('<strong>Friday</strong>');
+    expect(edited?.['m.mentions']).toEqual({ user_ids: ['@ada:example.org'] });
+  });
+
+  it('imports the full forward HTML if reply fallback trimming removed part of the body', () => {
+    const note = '> <@ada:example.org> Attribution';
+    const forwarded = buildForwardContent(
+      { kind: 'text', msgtype: 'm.text', content: { body: 'Friday' } },
+      { sourceEncrypted: false, note }
+    );
+    expect(getEditorDocument(forwarded, false)[0]).toMatchObject({ children: [{ text: note }] });
   });
 
   it.each(['<p><b>Before</b></p>', '<b>Before</b>'])(

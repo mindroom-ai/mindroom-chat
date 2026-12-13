@@ -183,7 +183,7 @@ test('pictures and files reach the other person in an encrypted room', async ({ 
   // The file downloads decrypted and whole.
   const fileRow = reader.locator('[data-message-id]').filter({ hasText: 'tides.txt' });
   const download = reader.waitForEvent('download');
-  await fileRow.getByRole('button', { name: /download/i }).click();
+  await fileRow.getByRole('button', { name: 'Download tides.txt', exact: true }).click();
   const saved = await download;
   expect(saved.suggestedFilename()).toBe('tides.txt');
   const stream = await saved.createReadStream();

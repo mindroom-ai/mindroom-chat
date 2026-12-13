@@ -46,6 +46,7 @@ import {
   REGISTER_PATH,
   RESET_PASSWORD_PATH,
   ROOT_PATH,
+  ROOM_LINK_PATH,
   SETTINGS_PATH,
   SPACE_LOBBY_PATH,
   SPACE_PATH,
@@ -189,9 +190,9 @@ const ShellApprovalView = fromModule(
 const currentHref = (): string => (typeof window !== 'undefined' ? window.location.href : '');
 
 /** A room address: the MindRoom room view once joined, else its summary. */
-function RoomPage() {
+function RoomPage({ redirectToCanonical = false }: { redirectToCanonical?: boolean }) {
   return (
-    <RoomRoute>
+    <RoomRoute redirectToCanonical={redirectToCanonical}>
       <Room />
     </RoomRoute>
   );
@@ -381,6 +382,7 @@ export const createRouter = (clientConfig: ClientConfig) => {
         </Route>
         {/* The Inbox became Activity; its old addresses, kept in bookmarks and notifications. */}
         <Route path="/inbox/*" element={<Navigate to={ACTIVITY_PATH} replace />} />
+        <Route path={ROOM_LINK_PATH} element={<RoomPage redirectToCanonical />} />
         <Route
           path={SPACE_PATH}
           element={

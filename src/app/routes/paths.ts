@@ -30,6 +30,9 @@ export const DIRECT_PATH = '/direct/';
 export const DIRECT_CREATE_PATH = '/direct/create/';
 export const DIRECT_ROOM_PATH = '/direct/:roomIdOrAlias/:eventId?/';
 
+/** A room link without a section; joined rooms redirect to their app route. */
+export const ROOM_LINK_PATH = '/room/:roomIdOrAlias/:eventId?/';
+
 export const THREADS_PATH = '/threads/';
 /** A room of the Threads section, which opens its thread beside the list (`?threadId=`). */
 export const THREADS_ROOM_PATH = '/threads/:roomIdOrAlias/:eventId?/';

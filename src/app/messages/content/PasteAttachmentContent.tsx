@@ -5,6 +5,7 @@ import classNames from 'classnames';
 import type { EventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
 import { DownloadFile, ReadTextFile } from './FileContent';
 import { TextViewer } from '../viewers/TextViewer';
+import { AttachmentCopyLinkButton, hasAttachmentLink } from '../MessageCopyLinkItem';
 import { bytesToSize } from '../../lib/common';
 import { FALLBACK_MIMETYPE } from '../../lib/mimeTypes';
 import * as css from './PasteAttachmentContent.css';
@@ -66,7 +67,7 @@ export function PasteAttachmentContent({
         <Text className={css.FileName} title={fileName} size="B300" truncate>
           {fileName}
         </Text>
-        <Box className={css.Actions}>
+        <Box className={css.Actions} data-file-actions="">
           <ReadTextFile
             owner={owner}
             body={fileName}
@@ -78,6 +79,7 @@ export function PasteAttachmentContent({
             buttonSize="300"
             renderViewer={(props) => <TextViewer {...props} />}
           />
+          {hasAttachmentLink(owner) && <AttachmentCopyLinkButton owner={owner} name={fileName} />}
           <DownloadFile
             owner={owner}
             body={fileName}

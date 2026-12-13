@@ -92,12 +92,16 @@ export const describeApprovalChip = (
       ? { label: 'waitingForYou', tone: 'attention' }
       : { label: 'waitingForApproval', tone: 'neutral' };
   }
-  if (open.length > 0) return { label: 'submitted', tone: 'done' };
+  const tone =
+    outcomes.length > 0 && outcomes.every((status) => status === 'approved' || status === 'pending')
+      ? 'done'
+      : 'neutral';
+  if (open.length > 0) return { label: 'submitted', tone };
   const resolved = new Set(outcomes);
   const [only] = resolved;
   return {
     label: resolved.size === 1 && only !== 'pending' ? only! : 'resolved',
-    tone: 'done',
+    tone,
   };
 };
 

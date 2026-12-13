@@ -28,6 +28,7 @@ import { VoicePlaybackRateButton } from './voice/VoicePlaybackRateButton';
 import { VoiceVolumeButton } from './voice/VoiceVolumeButton';
 import { getAudioContentSourceIdentity, voiceAudioPlayback } from './voice/voiceAudioPlayback';
 import { FileDownloadButton } from './FileHeader';
+import { AttachmentCopyLinkButton } from '../MessageCopyLinkItem';
 import * as css from './VoiceAudioContent.css';
 
 const validSeconds = (value: number | undefined): number | undefined =>
@@ -43,6 +44,7 @@ type VoiceAudioContentProps = {
   encInfo?: EncryptedAttachmentInfo;
   owner?: EventAttachmentOwner;
   filename?: string;
+  showAttachmentLink?: boolean;
   /** MSC1767 waveform, values from 0 to 1024. */
   waveform?: number[];
   /**
@@ -82,6 +84,7 @@ type VoiceDetailsMenuProps = Pick<
 > & {
   subject: string;
   duration: number;
+  showAttachmentLink?: boolean;
   onDismiss: () => void;
 };
 
@@ -98,6 +101,7 @@ function VoiceDetailsMenu({
   owner,
   info,
   duration,
+  showAttachmentLink,
   onDismiss,
 }: VoiceDetailsMenuProps) {
   const { t } = useTranslation();
@@ -117,6 +121,9 @@ function VoiceDetailsMenu({
         className={css.MoreMenu}
       >
         <VoiceVolumeButton className={css.MoreMenuAction} />
+        {showAttachmentLink && (
+          <AttachmentCopyLinkButton owner={owner} name={filename ?? subject} />
+        )}
         <FileDownloadButton
           className={css.MoreMenuAction}
           label={t('sharedUi.voiceAudioContent.download')}
@@ -158,6 +165,7 @@ export function VoiceAudioContent({
   encInfo,
   owner,
   filename,
+  showAttachmentLink,
   waveform,
   label,
   isVoiceMessage = true,
@@ -337,6 +345,7 @@ export function VoiceAudioContent({
             filename={filename}
             owner={owner}
             info={info}
+            showAttachmentLink={showAttachmentLink}
             duration={duration}
             onDismiss={() => setMoreAnchor(undefined)}
           />

@@ -15,16 +15,15 @@ describe('getRoomSearchParams', () => {
     });
   });
 
-  it('reads viaServers and threadId from search params', () => {
+  it('reads permalink and app route servers alongside the thread ID', () => {
     const result = getRoomSearchParams(
-      new URLSearchParams({
-        viaServers: 'matrix.org,example.org',
-        threadId: '$thread-root-event',
-      })
+      new URLSearchParams(
+        'via=relay.example&via=&via=backup.example&viaServers=matrix.org,,example.org&threadId=%24thread-root-event'
+      )
     );
 
     expect(result).toEqual({
-      viaServers: 'matrix.org,example.org',
+      viaServers: ['relay.example', 'backup.example', 'matrix.org', 'example.org'],
       threadId: '$thread-root-event',
     });
   });

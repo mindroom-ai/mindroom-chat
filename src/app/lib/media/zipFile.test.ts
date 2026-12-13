@@ -204,9 +204,23 @@ describe('canZipOversizedFile', () => {
 describe('isEligibleFileForAutoZip', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it('requires >= 1 MiB, skips media and archives, and accepts compressible files', () => {
+  it('uses a decimal 1 MB cutoff by default', () => {
+    expect(MIN_AUTO_ZIP_FILE_BYTES).toBe(1_000_000);
+    const json = (size: number) =>
+      withSize(new File(['{}'], 'sample.json', { type: 'application/json' }), size);
+    expect(isEligibleFileForAutoZip(json(999_999))).toBe(false);
+    expect(isEligibleFileForAutoZip(json(1_000_000))).toBe(true);
+    expect(isEligibleFileForAutoZip(json(1_024_000))).toBe(true);
+  });
+
+  it('can skip the minimum size but still excludes unsupported files', () => {
     const sized = (name: string, type: string, size = MIN_AUTO_ZIP_FILE_BYTES) =>
       withSize(new File(['x'], name, { type }), size);
+    const ignoreMinSize = { ignoreMinSize: true };
+    const smallJson = new File(['{"sample":"' + 'x'.repeat(1024) + '"}'], 'sample.json', {
+      type: 'application/json',
+    });
+    expect(isEligibleFileForAutoZip(smallJson, ignoreMinSize)).toBe(true);
 
     for (const f of [
       sized('diag.json', 'application/json'),
@@ -218,7 +232,7 @@ describe('isEligibleFileForAutoZip', () => {
       expect(isEligibleFileForAutoZip(f), f.name).toBe(true);
     }
     for (const f of [
-      sized('small.json', 'application/json', MIN_AUTO_ZIP_FILE_BYTES - 1),
+      new File([], 'empty.json', { type: 'application/json' }),
       sized('huge.json', 'application/json', MAX_ZIP32_FILE_BYTES),
       sized('photo.png', 'image/png'),
       sized('icon.svg', 'image/svg+xml'),
@@ -238,9 +252,11 @@ describe('isEligibleFileForAutoZip', () => {
       sized('logs.tar.gz', 'application/octet-stream'),
     ]) {
       expect(isEligibleFileForAutoZip(f), f.name).toBe(false);
+      expect(isEligibleFileForAutoZip(f, ignoreMinSize), f.name).toBe(false);
     }
     expect(canZipOversizedFile(sized('bitmap.bmp', 'image/bmp'))).toBe(true);
     vi.stubGlobal('CompressionStream', undefined);
     expect(isEligibleFileForAutoZip(sized('diag.json', 'application/json'))).toBe(false);
+    expect(isEligibleFileForAutoZip(smallJson, ignoreMinSize)).toBe(false);
   });
 });

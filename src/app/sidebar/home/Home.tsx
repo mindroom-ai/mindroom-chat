@@ -71,6 +71,11 @@ function HomeNavigation({ userId }: { userId: string }) {
   const [joinPrompt, setJoinPrompt] = useState<{ returnFocusTo?: HTMLElement | null } | null>(null);
   const rooms = useHomeRoomSections(selectedRoomId);
   const { humanDms, agents, agentDmRoomIds } = useHomePeople();
+  const isEmptyHome =
+    rooms.unspaced.length === 0 &&
+    rooms.sectionTree.length === 0 &&
+    humanDms.length === 0 &&
+    agents.length === 0;
   const tabRoomIds = useMemo(
     () => ({
       rooms: rooms.allVisibleHomeRooms,
@@ -161,7 +166,7 @@ function HomeNavigation({ userId }: { userId: string }) {
           <div ref={chromeRef}>
             <HomeHeader
               roomIds={allMarkReadRoomIds}
-              sort={tab === 'rooms' && rooms.unspaced.length > 0 ? rooms.roomOrder : undefined}
+              activityTimes={tab === 'rooms' && !isEmptyHome ? rooms.roomOrder : undefined}
             />
             <NavCategory className={homeSectionsCss.TopNavCategory}>
               {!phone && <CommandPaletteSearchField className={searchFieldCss.NavSearchField} />}
@@ -208,12 +213,7 @@ function HomeNavigation({ userId }: { userId: string }) {
                 viewport={viewport}
                 rooms={rooms}
                 createSelected={createSelected}
-                isEmptyHome={
-                  rooms.unspaced.length === 0 &&
-                  rooms.sectionTree.length === 0 &&
-                  humanDms.length === 0 &&
-                  agents.length === 0
-                }
+                isEmptyHome={isEmptyHome}
                 selectedRoomId={selectedRoomId}
                 revealRoomId={revealRoomId}
                 homeRoomPath={homeRoomPath}

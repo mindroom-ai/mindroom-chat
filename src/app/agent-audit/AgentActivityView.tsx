@@ -7,11 +7,11 @@ import { useForceUpdate } from '../lib/hooks/useForceUpdate';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { isJoinedRoom } from '../navigation/routeVisibility';
 import { AgentActionDetailModal } from './AgentActionDetailModal';
+import { AgentActionStatusBadge } from './AgentActionStatusBadge';
 import { AgentActivityFilters } from './AgentActivityFilters';
-import { agentAuditErrorMessage } from './agentAuditApi';
+import { agentAuditErrorKey } from './agentAuditApi';
 import type { AgentAction, AgentActionFilters } from './agentAuditTypes';
 import { useAgentAuditFeed, useAgentAuditOrigin } from './useAgentAudit';
-import { auditStrings as s, categoryLabels, statusLabels } from './strings';
 import * as css from './agentAudit.css';
 
 const TEXT_DEBOUNCE_MS = 300;
@@ -42,36 +42,30 @@ const useRoomOptions = () => {
 };
 
 function ActionBadges({ action }: { action: AgentAction }) {
-  const statusVariant =
-    action.status === 'failed'
-      ? 'Critical'
-      : action.status === 'denied' || action.status === 'running'
-        ? 'Warning'
-        : 'Success';
+  const { t } = useTranslation();
   return (
     <span className={css.Inline}>
-      <Badge variant={statusVariant} fill="Soft" radii="300">
-        <Text size="L400">{statusLabels[action.status]}</Text>
-      </Badge>
+      <AgentActionStatusBadge status={action.status} />
       <Badge variant="Secondary" fill="Soft" radii="300">
-        <Text size="L400">{categoryLabels[action.category]}</Text>
+        <Text size="L400">{t(`featureUi.agentAudit.categories.${action.category}`)}</Text>
       </Badge>
     </span>
   );
 }
 
 const originNotice = {
-  pending: s.discovering,
-  unavailable: s.discoveryUnavailable,
-  no_direct: s.noDirect,
-};
+  pending: 'featureUi.agentAudit.discovering',
+  unavailable: 'featureUi.agentAudit.discoveryUnavailable',
+  no_direct: 'featureUi.agentAudit.noDirect',
+} as const;
 
 export function AgentActivityView() {
+  const { t } = useTranslation();
   const origin = useAgentAuditOrigin();
   if (origin.status !== 'ready')
     return (
       <p role="status" className={css.State}>
-        {originNotice[origin.status]}
+        {t(originNotice[origin.status])}
       </p>
     );
   // Never carry filters or pending text to another account or backend.
@@ -117,13 +111,13 @@ function AgentActivityFeed({ origin }: { origin: ReturnType<typeof useAgentAudit
     q: text.q,
   });
   const notice = feed.error
-    ? agentAuditErrorMessage(feed.error)
+    ? t(agentAuditErrorKey(feed.error))
     : feed.isPaused
-      ? s.network
+      ? t('featureUi.agentAudit.network')
       : feed.isLoading
-        ? s.loading
+        ? t('featureUi.agentAudit.loading')
         : !feed.filterError && feed.items.length === 0
-          ? s.empty
+          ? t('featureUi.agentAudit.empty')
           : undefined;
   return (
     <section className={css.Activity}>
@@ -135,7 +129,7 @@ function AgentActivityFeed({ origin }: { origin: ReturnType<typeof useAgentAudit
         draft={draft}
         update={(patch) => setDraft((previous) => ({ ...previous, ...patch }))}
         applyText={() => setText({ agent_name: agentName, q })}
-        filterError={feed.filterError}
+        filterError={feed.filterError && t(`featureUi.agentAudit.${feed.filterError}`)}
         reset={() => {
           setDraft({});
           setText({});
@@ -193,11 +187,11 @@ function AgentActivityFeed({ origin }: { origin: ReturnType<typeof useAgentAudit
               void feed.fetchNextPage();
             }}
           >
-            <Text size="B400">{s.loadMore}</Text>
+            <Text size="B400">{t('featureUi.agentAudit.loadMore')}</Text>
           </Button>
           {feed.isFetchingNextPage && (
             <Text size="T300" role="status">
-              {s.loadingMore}
+              {t('featureUi.agentAudit.loadingMore')}
             </Text>
           )}
         </div>

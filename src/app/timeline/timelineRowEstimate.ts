@@ -63,7 +63,7 @@ import {
   MINDROOM_TOOL_REF_TEXT_REG as TOOL_REF_TEXT,
 } from '../messages/html/blocks';
 import { getTextMessagePreviewUrls, hasMessageBodyUrlHint } from '../messages/content/bodyUrls';
-import { pollStrings } from '../messages/content/pollStrings';
+import i18n from '../i18n/i18n';
 import { MESSAGE_AVATAR_WIDTH_PX, MESSAGE_LAYOUT_GAP_PX } from '../messages/layout/config';
 import { peekUrlPreview } from '../messages/url-preview/urlPreviewCache';
 import { estimateUrlPreviewRowPx } from '../messages/url-preview/urlPreviewHeight';
@@ -370,7 +370,8 @@ const estimatePollPx = (
   const innerWidth = Math.max(120, Math.min(544, wrap * COL.charPx) - 26);
   const cardPx = 42;
   // Warning: 10px margins and 9px padding, with 13px text like Status.
-  if (!poll) return cardPx + 38 + pollSmallTextPx(pollStrings.unavailable, innerWidth - 18);
+  if (!poll)
+    return cardPx + 38 + pollSmallTextPx(i18n.t('featureUi.polls.unavailable'), innerWidth - 18);
 
   // Head: 17px/1.4 question, 7px gap, 12px badge text with 3px padding, 12px end margin.
   const questionLines = countWrappedLines(poll.question, Math.floor(innerWidth / 9));
@@ -383,7 +384,9 @@ const estimatePollPx = (
     optionsPx += Math.max(42, 18 + countWrappedLines(text, optionWrap) * LINE_PX);
   }
   // The 9px Status bottom margin collapses with Actions' 12px start margin.
-  const statusPx = showTally ? 0 : 9 + pollSmallTextPx(pollStrings.hiddenResults, innerWidth);
+  const statusPx = showTally
+    ? 0
+    : 9 + pollSmallTextPx(i18n.t('featureUi.polls.hiddenResults'), innerWidth);
   // Button: about 20px of text, 7px block padding and 1px border.
   const actionsPx = 12 + (!pollEnded || pollHasVotes ? 36 : 0);
   return cardPx + headPx + optionsPx + statusPx + actionsPx;
@@ -478,6 +481,7 @@ type RowEstimate = PollEstimateState & {
   question?: InteractiveQuestion;
   questionAnswered?: boolean;
   isPoll: boolean;
+  pollLanguage?: string;
   poll?: ParsedPollStart;
   px: number;
   ownRun: boolean;
@@ -554,6 +558,7 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
   let pollState: PollEstimateState | undefined;
   if (
     known &&
+    (!known.isPoll || known.pollLanguage === i18n.language) &&
     known.trustedAgent === isAgent &&
     sameItems(known.key, key) &&
     (!known.resolvedEdit ||
@@ -634,6 +639,7 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
     question: q,
     questionAnswered: q ? answered : undefined,
     isPoll,
+    pollLanguage: isPoll ? i18n.language : undefined,
     poll,
     ...pollState,
     px,

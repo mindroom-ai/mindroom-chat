@@ -382,6 +382,7 @@ export function CollapsibleMessage({
       if (globalThis.getSelection?.()?.isCollapsed === false) return;
       const fontSize = Number.parseFloat(globalThis.getComputedStyle(content).fontSize);
       if (event.clientY < content.getBoundingClientRect().bottom - FADE_EM * fontSize) return;
+      event.preventDefault();
       setManualExpanded(true);
     },
     [setManualExpanded]

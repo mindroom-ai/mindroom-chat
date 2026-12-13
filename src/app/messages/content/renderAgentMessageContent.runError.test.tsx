@@ -463,6 +463,25 @@ describe('renderAgentMessageContent run error card & restart seam', () => {
     ).toBeTruthy();
   });
 
+  it('does not carry local success over to a different run on the same reply', async () => {
+    const failedRun = (runId: string) => ({
+      msgtype: MsgType.Text,
+      body: 'Partial answer.',
+      'io.mindroom.ai_run': { version: 1, run_id: runId, status: 'error', error: STALLED_ERROR },
+    });
+    renderMessage(failedRun('first'));
+    const action = container.querySelector<HTMLButtonElement>(
+      '[data-run-error-card="open"] button'
+    );
+    expect(action?.textContent).toContain('Continue');
+    await act(async () => action!.click());
+    expect(container.querySelector('[data-run-error-card="resumed"]')).not.toBeNull();
+
+    renderMessage(failedRun('second'));
+    expect(container.querySelector('[data-run-error-card="open"]')).not.toBeNull();
+    expect(container.querySelector('[data-run-error-card="resumed"]')).toBeNull();
+  });
+
   it('shows a run error even when the run status says completed', () => {
     renderMessage({
       msgtype: MsgType.Text,

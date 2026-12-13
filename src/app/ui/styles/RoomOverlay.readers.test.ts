@@ -2,14 +2,17 @@ import { relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { APP_ROOT, REPO_ROOT, readSource, walkProductionSources } from '../../../test/architecture';
 
-// The room's box sets the overview inset, and the containers of its rows and cards hold it at a
-// constant (`overviewInsetStop`), so a change of the filter bar's height does not restyle every
+// The room or All Threads page sets the overview inset, and the containers of rows and cards hold
+// it at a constant (`overviewInsetStop`), so a change of the filter bar's height does not restyle every
 // row. The files below name the inset or a class built on it. Before adding a file to READERS,
 // check that what it renders with the inset is not inside the Compact card list
 // (CompactRoomView's content box) or the room's virtual inner list (TimelineViewport's
 // `virtualInnerRef`): there it would read the constant, not the inset.
 const READERS = [
   'src/app/shell/layout/floatingCardsLayout.css.ts',
+  'src/app/threads/all/AllThreadsList.tsx',
+  'src/app/threads/all/AllThreadsView.tsx',
+  'src/app/threads/all/SpaceThreads.css.ts',
   'src/app/threads/overview/CompactRoomView.css.ts',
   'src/app/threads/overview/CompactRoomView.tsx',
   'src/app/timeline/RoomTimelineOverlays.tsx',
@@ -18,6 +21,7 @@ const READERS = [
   'src/app/timeline/TimelineViewport.tsx',
   'src/app/timeline/find/TimelineFindBar.css.ts',
   'src/app/timeline/roomTimelineUnread.tsx',
+  'src/app/ui/FilterBarSlot.tsx',
   'src/app/ui/styles/RoomOverlay.css.ts',
 ];
 
@@ -27,7 +31,7 @@ const READERS = [
 // `overviewInsetStop` still holds for it.
 const INSET = new RegExp(
   [
-    String.raw`\b(?:overviewInset|topInset|controlsTopInset|overviewInsetStop|MinimapContainer)\b`,
+    String.raw`\b(?:overviewInset|topInset|controlsTopInset|overviewInsetStyle|overviewInsetStop|MinimapContainer)\b`,
     '--room-overview-height',
     String.raw`\boverlay\.Scroll(?:Viewport|bar)?\b`,
     String.raw`import \{[^}]*\bScroll(?:Viewport|bar)?\b[^}]*\} from '[^']*RoomOverlay\.css'`,

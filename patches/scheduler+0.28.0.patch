@@ -1,18 +1,21 @@
 diff --git a/node_modules/scheduler/cjs/mindroom-wakeup.js b/node_modules/scheduler/cjs/mindroom-wakeup.js
 new file mode 100644
-index 0000000..b25294c
+index 0000000..abea54f
 --- /dev/null
 +++ b/node_modules/scheduler/cjs/mindroom-wakeup.js
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,153 @@
 +'use strict';
 +
-+// MindRoom: WebKit brokers MessagePorts through its networking process, and
-+// when that process exits existing ports silently stop delivering. A lost
-+// wakeup would leave Scheduler's isMessageLoopRunning set forever, so replace
-+// a channel whose wakeup has not arrived after a timer-driven grace period.
-+// Both Scheduler builds use this module so their recovery cannot drift.
++// MindRoom: WebKit's MessagePort broker can stop delivering wakeups even on
++// new channels. Timers keep Scheduler running until a health probe confirms
++// that ports work again. Both Scheduler builds share this recovery logic.
 +var WAKEUP_TIMEOUT_MS = 250;
++var INITIAL_PROBE_DELAY_MS = 2000;
++var MAX_PROBE_DELAY_MS = 30000;
 +var WAKEUP_REPLACED_EVENT = 'mindroom:scheduler-wakeup-replaced';
++var IDLE = 0;
++var PENDING_PORT = 1;
++var PENDING_TIMER = 2;
 +
 +function notifyWakeupReplaced(elapsedMs) {
 +  try {
@@ -22,64 +25,136 @@ index 0000000..b25294c
 +  }
 +}
 +
++function closeChannel(pair) {
++  if (pair === null) return;
++  try { pair.port1.onmessage = null; } catch (error) { /* Still close both ports. */ }
++  try { pair.port1.close(); } catch (error) { /* Still close the peer. */ }
++  try { pair.port2.close(); } catch (error) { /* The pair will not be reused. */ }
++}
++
 +module.exports = function createWakeupScheduler(performWork, setTimer, now) {
-+  var receiver = null;
-+  var port = null;
-+  var pending = false;
++  var channel = null;
++  var probe = null;
++  var pending = IDLE;
 +  var postedAt = -1;
 +  var watchdogID = -1;
++  var cooldownStart = -1;
++  var probeDelayMs = 0;
 +
-+  function receiveWakeup() {
-+    pending = false;
++  function attachWorkHandler(pair) {
++    pair.port1.onmessage = function () {
++      if (pair !== channel || pending !== PENDING_PORT) return;
++      pending = IDLE;
++      performWork();
++    };
++  }
++
++  function onTimerWakeup() {
++    if (pending !== PENDING_TIMER) return;
++    pending = IDLE;
 +    performWork();
 +  }
 +
-+  function connectWakeupPort() {
-+    // A listening port stays alive in WebKit, and a merely delayed wakeup has
-+    // been posted again, so close the replaced pair.
-+    if (receiver !== null) {
-+      receiver.close();
-+      port.close();
-+    }
-+
-+    var channel = new MessageChannel();
-+    channel.port1.onmessage = receiveWakeup;
-+    receiver = channel.port1;
-+    port = channel.port2;
++  function scheduleTimerWakeup() {
++    pending = PENDING_TIMER;
++    setTimer(onTimerWakeup, 0);
 +  }
 +
 +  function armWatchdog(ms) {
 +    if (watchdogID === -1) watchdogID = setTimer(checkWakeup, ms);
 +  }
 +
-+  function postWakeup(reconnect) {
-+    postedAt = now();
-+    // Arm first so a failing port operation still retries.
-+    armWatchdog(WAKEUP_TIMEOUT_MS);
-+    if (reconnect) connectWakeupPort();
-+    port.postMessage(null);
++  function setCooldown(currentTime) {
++    cooldownStart = currentTime;
++    probeDelayMs = probeDelayMs === 0
++      ? INITIAL_PROBE_DELAY_MS
++      : Math.min(probeDelayMs * 2, MAX_PROBE_DELAY_MS);
++  }
++
++  function startProbe(currentTime) {
++    var candidate = null;
++    try {
++      candidate = new MessageChannel();
++      candidate.port1.onmessage = function () {
++        if (candidate !== probe) return;
++        // The timer still owns any pending work, even after promotion.
++        probe = null;
++        probeDelayMs = 0;
++        cooldownStart = -1;
++        channel = candidate;
++        attachWorkHandler(candidate);
++      };
++      probe = candidate;
++      postedAt = currentTime;
++      armWatchdog(WAKEUP_TIMEOUT_MS);
++      candidate.port2.postMessage(null);
++    } catch (error) {
++      closeChannel(candidate);
++      probe = null;
++      setCooldown(currentTime);
++    }
 +  }
 +
 +  function checkWakeup() {
 +    watchdogID = -1;
-+    if (!pending) return;
-+    var elapsed = now() - postedAt;
-+
++    if (probe === null && pending !== PENDING_PORT) return;
++    var currentTime = now();
++    var elapsed = currentTime - postedAt;
++    if (elapsed < 0) {
++      postedAt = currentTime;
++      elapsed = 0;
++    }
 +    if (elapsed < WAKEUP_TIMEOUT_MS) {
 +      armWatchdog(WAKEUP_TIMEOUT_MS - elapsed);
 +      return;
 +    }
 +
-+    postWakeup(true);
++    if (probe !== null) {
++      closeChannel(probe);
++      probe = null;
++      setCooldown(currentTime);
++      return;
++    }
++
++    closeChannel(channel);
++    channel = null;
++    scheduleTimerWakeup();
 +    notifyWakeupReplaced(elapsed);
++    startProbe(currentTime);
 +  }
 +
-+  connectWakeupPort();
++  try {
++    channel = new MessageChannel();
++    attachWorkHandler(channel);
++  } catch (error) {
++    closeChannel(channel);
++    channel = null;
++    setCooldown(now());
++  }
 +
 +  return function schedulePerformWorkUntilDeadline() {
-+    if (pending) return;
-+    pending = true;
-+    postWakeup(false);
++    if (pending !== IDLE) return;
++    if (channel !== null) {
++      pending = PENDING_PORT;
++      postedAt = now();
++      armWatchdog(WAKEUP_TIMEOUT_MS);
++      try {
++        channel.port2.postMessage(null);
++      } catch (error) {
++        closeChannel(channel);
++        channel = null;
++        setCooldown(now());
++        scheduleTimerWakeup();
++      }
++      return;
++    }
++
++    scheduleTimerWakeup();
++    if (probe === null) {
++      var currentTime = now();
++      var since = currentTime - cooldownStart;
++      if (cooldownStart === -1 || since < 0 || since >= probeDelayMs) startProbe(currentTime);
++    }
 +  };
 +};
 diff --git a/node_modules/scheduler/cjs/scheduler.development.js b/node_modules/scheduler/cjs/scheduler.development.js

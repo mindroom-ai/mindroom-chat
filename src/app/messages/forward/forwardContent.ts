@@ -13,6 +13,7 @@ import {
   MAX_EVENT_CONTENT_BYTES,
 } from '../../matrix/protocol/longText';
 import { getEditedEvent, getLatestMessageContent, trimReplyFromBody } from '../../matrix/room';
+import { getMessageRelation } from '../../matrix/send/composeMessageRelation';
 import { MEDIA_SPOILER_PROPERTY } from '../../matrix/send/msgContent';
 import { findInlineMDSpans } from '../../rich-text/markdown/inline/parser';
 import {
@@ -22,7 +23,6 @@ import {
 } from '../../rich-text/sanitize';
 import { getFormattedMessageBody, getMediaCaption } from '../content/bodyUrls';
 import { scanForwardToolMarkerLines, stripToolMarkerLines } from '../messageCopyText';
-import type { forwardStrings } from './strings';
 
 const TEXT = ['m.text', 'm.notice', 'm.emote'] as const;
 const MEDIA = ['m.image', 'm.file', 'm.video', 'm.audio'] as const;
@@ -31,8 +31,25 @@ type MediaType = (typeof MEDIA)[number];
 const listed = <T extends string>(types: readonly T[], value: unknown): value is T =>
   typeof value === 'string' && types.some((type) => type === value);
 
+export type ForwardErrorCode =
+  | 'agentConfirmationRequired'
+  | 'encrypted_to_plaintext'
+  | 'encryptedText'
+  | 'longTextLoading'
+  | 'longTextUnavailable'
+  | 'tooLarge'
+  | 'mediaTooLarge'
+  | 'invalidMedia'
+  | 'noShareableText'
+  | 'unresolvedToolRows'
+  | 'invalidSource'
+  | 'invalidTarget'
+  | 'inactive'
+  | 'busy'
+  | 'failed';
+
 export class ForwardError extends Error {
-  constructor(readonly code: keyof typeof forwardStrings) {
+  constructor(readonly code: ForwardErrorCode) {
     super(code);
   }
 }
@@ -199,15 +216,58 @@ const fallbackFromHtml = (template: HTMLTemplateElement): string => {
   return toPlainText(htmlToEditorInput(template.innerHTML));
 };
 
-const escapeNote = (note: string): string =>
-  note
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replace(/\r\n?|\n/g, '<br>');
+const LINE_BREAK = /\r\n|[\r\n\u2028\u2029]/g;
+const escapeHtmlText = (value: string): string =>
+  value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+const escapeText = (value: string): string => escapeHtmlText(value).replace(LINE_BREAK, '<br>');
 
-const quoteText = (body: string): string => `> ${body.replace(/\r\n|[\r\n\u2028\u2029]/g, '$&> ')}`;
+const textParagraph = (value: string, quoted = false): string => {
+  const useSpan =
+    quoted || /\t| {2}|(?:^|[\r\n\u2028\u2029]) | (?=$|[\r\n\u2028\u2029])/.test(value);
+  if (!useSpan) return `<p>${escapeText(value)}</p>`;
+  // Spans preserve literal text (including alert markers); sibling breaks remain editor lines.
+  const lines = value
+    .split(LINE_BREAK)
+    .map((line) =>
+      line ? `<span style="white-space:pre-wrap">${escapeHtmlText(line)}</span>` : ''
+    );
+  return `<p>${lines.join('<br>')}</p>`;
+};
+
+const quoteText = (body: string): string => `> ${body.replace(LINE_BREAK, '$&> ')}`;
 const quoteHtml = (html: string): string => `<blockquote>${html}</blockquote>`;
+
+const unquoteText = (body: string): string | undefined => {
+  const lines = body.split(LINE_BREAK);
+  if (!lines.every((line) => line.startsWith('> '))) return undefined;
+  return lines.map((line) => line.slice(2)).join('\n');
+};
+
+/** True only when the HTML is the display projection of a plain-text forward. */
+export function matchesPlainForwardHtml(body: string, html: string): boolean {
+  const rendered = html.trimEnd();
+  if (!rendered.endsWith('</p></blockquote>')) return false;
+  const quoteStart = rendered.lastIndexOf('<blockquote><p>');
+  if (quoteStart < 0) return false;
+  const quote = rendered.slice(quoteStart);
+  const quoteLineCount = (quote.match(/<br>/g)?.length ?? 0) + 1;
+  // Count from the end: the note can contain its own paragraphs or quoted lines.
+  const breaks = [...body.matchAll(LINE_BREAK)];
+  if (breaks.length < quoteLineCount - 1) return false;
+  const boundary = breaks.at(-quoteLineCount);
+  const bodyQuoteStart = boundary ? boundary.index + boundary[0].length : 0;
+  const plain = unquoteText(body.slice(bodyQuoteStart));
+  if (plain === undefined || quoteHtml(textParagraph(plain, true)) !== quote) return false;
+  if (quoteStart === 0) return bodyQuoteStart === 0;
+  if (bodyQuoteStart < 2 || body.slice(bodyQuoteStart - 2, bodyQuoteStart) !== '\n\n') return false;
+
+  const note = body.slice(0, bodyQuoteStart - 2);
+  const quoteNote = rendered.startsWith('<blockquote>');
+  const caption = quoteNote ? unquoteText(note) : note;
+  if (!caption || caption.trim() !== caption) return false;
+  const noteHtml = textParagraph(caption, quoteNote);
+  return (quoteNote ? quoteHtml(noteHtml) : noteHtml) === rendered.slice(0, quoteStart);
+}
 
 function stripReply(content: Record<string, unknown>, hasReply?: boolean): string {
   const body = text(content.body);
@@ -247,14 +307,13 @@ export function enforceForwardSize(content: object): void {
   if (contentBytes(content) > MAX_EVENT_CONTENT_BYTES) throw new ForwardError('tooLarge');
 }
 
-/** Rebuild only display content. Transport and destination relations are added separately. */
 type ForwardContent = Record<string, unknown> & {
   body: string;
   msgtype: TextType | MediaType;
   info?: Record<string, unknown>;
 };
 
-/** The dialog shows cleaned source text, without the wire quote or the user's note. */
+/** Rebuild display content and check its size with the destination relation, if any. */
 export function prepareForwardContent(
   source: ForwardSource,
   {
@@ -262,21 +321,25 @@ export function prepareForwardContent(
     sourceEncrypted,
     hydrated,
     toolRows = false,
+    targetThreadRootId,
   }: {
     note?: string;
     sourceEncrypted: boolean;
     hydrated?: Record<string, unknown>;
     toolRows?: boolean;
+    targetThreadRootId?: string;
   }
 ): { content: ForwardContent; previewBody: string } {
   const caption = note.trim();
   const original = source.content;
-  const content: ForwardContent = {
+  let content: ForwardContent = {
     msgtype: source.msgtype === 'm.notice' ? 'm.text' : source.msgtype,
     body: '',
     'm.mentions': {},
     'io.mindroom.exact_mentions': true,
   };
+  const relation = getMessageRelation(undefined, undefined, targetThreadRootId);
+  if (relation) content['m.relates_to'] = relation;
   let previewBody: string;
   if (source.kind === 'media') {
     const existingFilename = text(original.filename);
@@ -298,7 +361,7 @@ export function prepareForwardContent(
     if (filename) content.filename = filename;
     if (hasExistingCaption && formatted) {
       content.format = 'org.matrix.custom.html';
-      content.formatted_body = caption ? `<p>${escapeNote(caption)}</p>${formatted}` : formatted;
+      content.formatted_body = caption ? `<p>${escapeText(caption)}</p>${formatted}` : formatted;
     }
     content.info = allowlistedMediaInfo(original.info);
     if (
@@ -341,12 +404,17 @@ export function prepareForwardContent(
     const quoteNote = /(?:^|\s)[!/](?=\S|$)/.test(caption);
     content.body = caption ? `${quoteNote ? quoteText(caption) : caption}\n\n${quoted}` : quoted;
     // A sidecar is forwarded as text, never as its original file or nested content.
-    if (html && !source.longText) {
-      const formatted = sanitizeComposedHtml(html);
-      if (formatted) {
-        content.format = 'org.matrix.custom.html';
-        const noteHtml = caption ? `<p>${escapeNote(caption)}</p>` : '';
-        content.formatted_body = `${quoteNote ? quoteHtml(noteHtml) : noteHtml}${quoteHtml(formatted)}`;
+    if (!source.longText) {
+      const formatted = html && sanitizeComposedHtml(html);
+      const noteHtml = caption ? textParagraph(caption, quoteNote) : '';
+      const formattedContent = {
+        ...content,
+        format: 'org.matrix.custom.html',
+        formatted_body: `${quoteNote ? quoteHtml(noteHtml) : noteHtml}${quoteHtml(formatted || textParagraph(body, true))}`,
+      };
+      // A plain source that used to fit should still forward when its generated HTML doesn't.
+      if (formatted || contentBytes(formattedContent) <= MAX_EVENT_CONTENT_BYTES) {
+        content = formattedContent;
       }
     }
   }

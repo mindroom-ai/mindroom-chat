@@ -1,4 +1,4 @@
-import type { MouseEvent, ReactNode } from 'react';
+import { useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import {
@@ -16,9 +16,8 @@ import {
 import { UserAvatar } from '../avatars/UserAvatar';
 import { localDigits } from '../lib/localDigits';
 import { TooltipProvider, ownDirectionLine } from '../ui/directional';
+import { useInlineScrollFade } from '../ui/useInlineScrollFade';
 import type { ActivityKind, ActivityTab } from './activityRows';
-import { remindersListStrings } from './reminders/strings';
-import { savedListStrings } from './saved/strings';
 import * as css from './ActivityList.css';
 
 export const ACTIVITY_TABS: readonly ActivityTab[] = ['all', 'mentions', 'replies', 'needsYou'];
@@ -138,6 +137,42 @@ export function ActivityListTabs({
   pendingRemindersCount,
 }: ActivityListTabsProps) {
   const { t, i18n } = useTranslation();
+  const listRef = useRef<HTMLDivElement>(null);
+  const userScrolledRef = useRef(false);
+  const lastProgrammaticScrollRef = useRef<number | null>(null);
+  const unreadCounts = ACTIVITY_TABS.map((id) => unreadByTab[id]).join(',');
+  useInlineScrollFade(listRef, onSelectTab ? (remindersAvailable ? 2 : 1) : 0);
+
+  useLayoutEffect(() => {
+    userScrolledRef.current = false;
+  }, [tab]);
+
+  useLayoutEffect(() => {
+    if (userScrolledRef.current) return;
+    const list = listRef.current;
+    const chip = list?.querySelector('[role="tab"][aria-selected="true"]');
+    if (!list || !chip) return;
+
+    const listRect = list.getBoundingClientRect();
+    const chipRect = chip.getBoundingClientRect();
+    // Keep the chip out of the fade, reducing the inset only if the chip would not fit.
+    const inset = Math.min(
+      parseFloat(getComputedStyle(list).scrollPaddingInlineStart) || 0,
+      Math.max(0, (listRect.width - chipRect.width) / 2)
+    );
+    const left = listRect.left + inset;
+    const right = listRect.right - inset;
+    const before = list.scrollLeft;
+    // Move only the tab strip. The physical edge comparisons work in RTL too.
+    if (chipRect.right > right) {
+      list.scrollLeft += chipRect.right - right;
+    } else if (chipRect.left < left) {
+      list.scrollLeft += chipRect.left - left;
+    }
+    // The browser may clamp the requested position. A no-op does not queue a scroll event.
+    if (list.scrollLeft !== before) lastProgrammaticScrollRef.current = list.scrollLeft;
+  }, [tab, remindersAvailable, pendingRemindersCount, unreadCounts]);
+
   const renderTab = (id: ActivityView, label: string, count = 0, ariaLabel?: string) => (
     <Chip
       key={id}
@@ -157,19 +192,33 @@ export function ActivityListTabs({
     </Chip>
   );
   return (
-    <div className={css.Tabs} role="tablist" aria-label={t('activity.tabsLabel')}>
+    <div
+      ref={listRef}
+      className={css.Tabs}
+      role="tablist"
+      aria-label={t('activity.tabsLabel')}
+      onScroll={(event) => {
+        const lastProgrammaticScroll = lastProgrammaticScrollRef.current;
+        lastProgrammaticScrollRef.current = null;
+        if (
+          lastProgrammaticScroll !== null &&
+          Math.abs(event.currentTarget.scrollLeft - lastProgrammaticScroll) <= 1
+        ) {
+          return;
+        }
+        userScrolledRef.current = true;
+      }}
+    >
       {ACTIVITY_TABS.map((id) => renderTab(id, t(`activity.tabs.${id}`), unreadByTab[id]))}
-      {onSelectTab && renderTab('saved', savedListStrings.tab)}
+      {onSelectTab && renderTab('saved', t('featureUi.savedMessages.tab'))}
       {onSelectTab &&
         remindersAvailable &&
         renderTab(
           'reminders',
-          remindersListStrings.tab,
+          t('featureUi.reminders.tab'),
           pendingRemindersCount,
           pendingRemindersCount
-            ? remindersListStrings.tabWithCount(
-                localDigits(String(pendingRemindersCount), i18n.language)
-              )
+            ? t('featureUi.reminders.tabWithCount', { count: pendingRemindersCount })
             : undefined
         )}
     </div>

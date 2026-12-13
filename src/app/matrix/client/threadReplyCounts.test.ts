@@ -1,9 +1,12 @@
 import {
   ClientEvent,
   createClient,
+  Direction,
+  EventStatus,
   type IEvent,
   type MatrixClient,
-  type Room,
+  MatrixEvent,
+  Room,
 } from 'matrix-js-sdk';
 import {
   FeatureSupport,
@@ -17,8 +20,8 @@ import type { ISavedSync } from 'matrix-js-sdk/lib/store';
 import { MemoryStore } from 'matrix-js-sdk/lib/store/memory';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadRoomThreads } from '../../event-store/threads/roomThreadList';
-import { getThreadReplyCount } from '../../event-store/threads/threadRecord';
-import { keepThreadReplyCounts } from './threadReplyCounts';
+import { buildThreadRecord, getThreadReplyCount } from '../../event-store/threads/threadRecord';
+import { keepThreadReplyCounts, reconcileThreadReplyCount } from './threadReplyCounts';
 import { defined } from '../../../test/utils/defined';
 
 const roomId = '!room:example.org';
@@ -115,7 +118,9 @@ const clients: MatrixClient[] = [];
 /** A real SDK client against a fake homeserver whose /sync answers come from `deliver`. */
 const fixture = ({ replies, saved, cachedVersions = true }: FixtureOptions) => {
   // `pageGate`, while set, holds the answers for the thread's reply pages.
-  const server: { replies: IEvent[]; pageGate?: Promise<void> } = { replies: [...replies] };
+  const server: { replies: IEvent[]; pageGate?: Promise<void>; pageSize?: number } = {
+    replies: [...replies],
+  };
   const pendingSyncs: unknown[] = [];
   const waitingSyncs: Array<(response: Response) => void> = [];
   let batch = 0;
@@ -153,7 +158,11 @@ const fixture = ({ replies, saved, cachedVersions = true }: FixtureOptions) => {
       if (path.endsWith(`/event/${rootId}`)) return json(summarizedRoot(server.replies));
       if (path.includes(`/relations/${rootId}`)) {
         await server.pageGate;
-        return json({ chunk: [...server.replies].reverse() });
+        const chunk = [...server.replies].reverse();
+        const { pageSize } = server;
+        return pageSize && chunk.length > pageSize
+          ? json({ chunk: chunk.slice(0, pageSize), next_batch: 'older' })
+          : json({ chunk });
       }
       throw new Error(`Unexpected request ${path}`);
     },
@@ -436,6 +445,27 @@ describe('thread reply counts', () => {
     expect(f.shownCount()).toBe(4);
   });
 
+  it('reconciles a retained listing count with the root refreshed while opening a paginated thread', async () => {
+    const replies = Array.from({ length: 50 }, (_, i) => reply(i + 1));
+    const f = fixture({ replies });
+    await f.start();
+    await f.deliver([summarizedRoot(replies), reply(50)]);
+    await loadRoomThreads(f.room());
+    const thread = f.thread();
+    const retained = reconcileThreadReplyCount(thread);
+    expect(retained?.count).toBe(50);
+
+    // An older reply disappeared since /threads; the first page still won't reach it.
+    f.server.replies.shift();
+    f.server.pageSize = 3;
+    await thread.initialize();
+    expect(thread.length).toBe(49);
+    expect(
+      thread.getUnfilteredTimelineSet().getLiveTimeline().getPaginationToken(Direction.Backward)
+    ).toBe('older');
+    expect(reconcileThreadReplyCount(thread, retained, retained?.observation)?.count).toBe(49);
+  });
+
   // The SDK patch itself no longer counts a reply its root's summary counts (P3-webkit-cards-F008);
   // before it, the SDK alone counted 4 here, and 4 again once this module stopped.
   it('agrees with the SDK, which counts a summarized reply once', async () => {
@@ -467,4 +497,48 @@ describe('thread reply counts', () => {
     f.mx.emit(ClientEvent.DeleteRoom, roomId);
     expect(room.listenerCount(ThreadEvent.New)).toBe(before);
   });
+});
+
+it('reconciles lists without a latest event and excludes redacted and pending replies from confirmed evidence', async () => {
+  const mx = createClient({ baseUrl: 'https://example.org', userId });
+  const room = new Room(roomId, mx, userId);
+  const root = new MatrixEvent(message(rootId, 1));
+  const thread = room.createThread(rootId, root, [], false);
+  const one = new MatrixEvent(reply(1));
+  const redacted = new MatrixEvent(reply(2));
+  const pending = new MatrixEvent(reply(3));
+  redacted.makeRedacted(new MatrixEvent(redaction(2, 104)), room);
+  pending.status = EventStatus.SENDING;
+  const events = vi.spyOn(thread, 'events', 'get').mockReturnValue([root, one, redacted, pending]);
+  Object.assign(thread, { serverThreadSummary: { count: 0 }, pendingReplyCount: 1 });
+  const retained = reconcileThreadReplyCount(thread);
+  expect(retained?.count).toBe(1);
+  const sameListing = reconcileThreadReplyCount(thread)?.observation;
+  expect(reconcileThreadReplyCount(thread, retained, sameListing)?.count).toBe(1);
+  await thread.resetLiveTimeline(null, null);
+  events.mockReturnValueOnce([root]);
+  expect(reconcileThreadReplyCount(thread, retained, sameListing)?.count).toBe(1);
+  const title = new MatrixEvent(
+    message('$title', 105, {
+      msgtype: 'm.notice',
+      'io.mindroom.thread_summary': { version: 1, summary: 'Seedlings' },
+      'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+    })
+  );
+  events.mockReturnValueOnce([root, one, title]);
+  expect(reconcileThreadReplyCount(thread, retained, sameListing)).toMatchObject({
+    count: 2,
+    through: { eventId: '$title', ts: 105 },
+  });
+  expect(
+    buildThreadRecord({ room, threadRootId: rootId, evidence: { exactReplyCount: 1 } })
+  ).toMatchObject({
+    status: { replyCount: 2 },
+    presentation: { messageCount: 2 },
+  });
+  Object.assign(thread, { serverThreadSummary: { count: 2 } });
+  expect(reconcileThreadReplyCount(thread)).toBeUndefined();
+  Object.assign(thread, { serverThreadSummary: { count: 0 } });
+  root.setUnsigned(summarizedRoot([reply(1)]).unsigned);
+  expect(reconcileThreadReplyCount(thread)?.count).toBe(1);
 });

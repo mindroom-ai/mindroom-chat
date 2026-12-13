@@ -72,8 +72,13 @@ it.each([
   { state: 'no connections', response: { connections: [] } },
   { state: 'only revoked connections', response: { connections: [revoked] } },
   {
-    state: 'a desktop pairing grant but no connections',
-    response: { connections: [], desktop_pairing_grants: ['@mindroom_lark:example.org'] },
+    state: 'a desktop pairing share but no connections',
+    response: {
+      connections: [],
+      desktop_pairing_shares: [
+        { user_id: '@mindroom_lark:example.test', agent_name: 'lark', namespace: '' },
+      ],
+    },
   },
 ])('offers Local MindRoom settings to a synced empty account with $state', async ({ response }) => {
   connections.mockResolvedValue(response);
