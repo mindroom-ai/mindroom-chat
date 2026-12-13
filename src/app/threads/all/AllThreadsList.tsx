@@ -1,5 +1,5 @@
 import { useHomeserverUnreachable } from '../../matrix/client/homeserverReachability';
-import type { AllThreadsLocalEvents } from './allThreadsRoomSnapshot';
+import type { LocalThreadSignalEvents } from '../cross-room/threadSignals';
 import type { ComponentProps } from 'react';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Text } from 'folds';
@@ -91,7 +91,7 @@ export type AllThreadsListProps = {
   scrollMemory: ScrollAnchorMemory;
   scrollMemoryKey: string;
   isSettled: boolean;
-  cachedRoots?: ReadonlyMap<string, AllThreadsLocalEvents>;
+  cachedRoots?: ReadonlyMap<string, LocalThreadSignalEvents>;
   checkpointRestored?: boolean;
   onViewport?: ReportScrollViewport;
   filterScopeKey?: string;
@@ -280,7 +280,7 @@ export function AllThreadsList({
           <AllThreadCardRow
             key={entry.key}
             entry={entry}
-            cachedRoot={cachedRoots?.get(entry.key)?.root}
+            local={cachedRoots?.get(entry.key)}
             freeText={freeText}
             ignoredFilter={ignoredFilter}
             roomItem={roomItem}

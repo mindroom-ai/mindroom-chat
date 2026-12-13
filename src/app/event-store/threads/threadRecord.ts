@@ -532,9 +532,12 @@ export const buildThreadRecord = ({
           ? [resolvedThreadRootEvent, ...visibleReplyEvents]
           : visibleReplyEvents,
         {
-          getContent: (event) =>
-            resolveThreadRevision(room, event.getId()!, [event], undefined, thread?.timelineSet)
-              ?.content ?? {},
+          getContent: (event) => {
+            const id = event.getId()!;
+            const selected = id === threadRootId ? evidence?.preview?.root : evidence?.preview?.reply;
+            if (selected?.source.eventId === id) return selected.content ?? {};
+            return resolveThreadRevision(room, id, [event], undefined, thread?.timelineSet)?.content ?? {};
+          },
         }
       )
     : [];
@@ -600,7 +603,7 @@ export const buildThreadRecord = ({
   const resolvedCronDescription =
     resolvedScheduledTaskCount > 0 ? scheduledStatus.cronDescription : undefined;
   const liveLastActivityTs =
-    getThreadLastActivityTs(room, threadRootId, evidence?.preview?.threadBundle) ?? 0;
+    getThreadLastActivityTs(room, threadRootId, bundledPreviews?.source) ?? 0;
   const lastActivityTs =
     Math.max(
       liveLastActivityTs,
@@ -651,7 +654,7 @@ export const buildThreadRecord = ({
       currentUserId,
       thread,
       resolvedThreadRootEvent,
-      evidence?.preview?.threadBundle
+      bundledPreviews?.source
     );
 
   return {

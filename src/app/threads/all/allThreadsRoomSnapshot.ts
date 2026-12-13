@@ -145,8 +145,15 @@ export const createAllThreadsRoomSnapshot = (
     read: (): ReadonlyMap<string, AllThreadsRow> => read(),
     retainEdits,
     retainEdit(id: string) {
-      const row = read().get(id);
-      if (!row) return undefined;
+      const rows = read();
+      const row = rows.get(id);
+      if (!row) {
+        // A detached reply has no SDK parent to invalidate. Let the normal projection
+        // resolve its edit and recapture the proof, just as on a later hydration.
+        for (const { local, fact } of rows.values())
+          if (local?.reply?.getId() === id) return fact;
+        return undefined;
+      }
       const previous = row.fact;
       retainEdit(row);
       // A hydrated root can show the new edit even when the stored fact is pointer-only.

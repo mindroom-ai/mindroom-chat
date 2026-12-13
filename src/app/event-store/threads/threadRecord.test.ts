@@ -196,11 +196,10 @@ describe('buildThreadRecord', () => {
         exactReplyCount: 1,
         replyCount: 3,
         preview: {
-          detachedReply: caption,
           reply: {
-            text: 'The notes',
-            senderId: '@sender:server',
-            eventId: '$caption',
+            event: caption,
+            content: caption.getContent(),
+            source: { senderId: '@sender:server', eventId: '$caption' },
           },
         },
       },

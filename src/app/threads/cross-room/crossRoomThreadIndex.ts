@@ -13,10 +13,7 @@ import { atom } from 'jotai';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import type { ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
-import {
-  resolveThreadInvolvement,
-  withDetachedReply,
-} from '../../event-store/threads/threadInvolvement';
+import { resolveThreadInvolvement } from '../../event-store/threads/threadInvolvement';
 import {
   getBundledThreadPreviews,
   type ThreadBundleEvidence,
@@ -262,6 +259,7 @@ export const buildCrossRoomThreadIndexEntry = ({
   tagSnapshot,
   scheduledStatus,
   activeRunThreads,
+  bundledPreviews: previews,
   evidence,
 }: {
   room: Room;
@@ -273,6 +271,7 @@ export const buildCrossRoomThreadIndexEntry = ({
   tagSnapshot?: ThreadTagSnapshot | null;
   scheduledStatus?: ThreadScheduledStatus;
   activeRunThreads?: ReadonlySet<string>;
+  bundledPreviews?: ReturnType<typeof getBundledThreadPreviews>;
   evidence?: ThreadCardEvidence & { rootTs?: number; involved?: boolean; forUser?: boolean };
 }): CrossRoomThreadIndexEntry | undefined => {
   const thread = room.getThread(threadRootId);
@@ -286,11 +285,7 @@ export const buildCrossRoomThreadIndexEntry = ({
     tagSnapshot === undefined ? getRoomThreadTagSnapshotMap(room).get(threadRootId) : tagSnapshot;
   const liveTagContent = resolvedTagSnapshot?.content ?? { tags: {} };
   const tagContent = withPendingThreadTags(room.roomId, threadRootId, liveTagContent);
-  const bundledPreviews = getBundledThreadPreviews(
-    room,
-    resolvedRootEvent,
-    evidence?.preview?.threadBundle
-  );
+  const bundledPreviews = previews ?? getBundledThreadPreviews(room, resolvedRootEvent);
   const isStreaming = (activeRunThreads ?? roomActiveRuns(room).threads).has(threadRootId);
   const record = buildThreadRecord({
     room,
@@ -324,7 +319,8 @@ export const buildCrossRoomThreadIndexEntry = ({
     rootSenderId: evidence?.rootSender,
     rootContent: evidence?.preview?.root?.content,
     userId: currentUserId,
-    visibleReplies: withDetachedReply(visibleReplies, evidence?.preview),
+    visibleReplies,
+    selectedReply: evidence?.preview?.reply,
     bundledPreviews,
     // The badge can already include the pending first reply we're checking for.
     replyCount: evidence?.exactReplyCount ?? record.status.replyCount,

@@ -37,6 +37,7 @@ import {
   getCrossRoomThreadIndexKey,
   type CrossRoomThreadIndexEntry,
 } from '../cross-room/crossRoomThreadIndex';
+import type { LocalThreadSignalEvents } from '../cross-room/threadSignals';
 import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
 import { seedCompactColumnsPosition } from '../overview/useCompactColumnsBoard';
 import { createCheckpointRoomReader } from './allThreadsCheckpointModel';
@@ -257,7 +258,7 @@ export function useAllThreadsCheckpoint({
       if (!rows) byRoom.set(entry.roomId, (rows = new Map()));
       rows.set(entry.threadRootId, entry);
     }
-    const roots = new Map<string, AllThreadsLocalEvents>();
+    const roots = new Map<string, LocalThreadSignalEvents>();
     let workflowDeadline = Infinity;
     visit.rooms.forEach((snapshot, roomId) => {
       const { room } = snapshot;

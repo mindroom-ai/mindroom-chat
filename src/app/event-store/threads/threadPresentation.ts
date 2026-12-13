@@ -31,7 +31,6 @@ import {
 import {
   getBundledThreadPreviews,
   getThreadPreviewRevisionTs,
-  type ThreadBundleEvidence,
 } from './threadBundledPreviews';
 import { getFinishingEdit, getThreadReplyActivityTs } from './streamFinish';
 import { pickPreferredThreadRootPreviewText } from './compactThreadRootData';
@@ -155,12 +154,10 @@ export const resolveThreadPrimaryPresentation = (
 
 /** Last usable evidence for a card, not an alternate rendered record. */
 export type ThreadPreviewEvidence = {
-  threadBundle?: ThreadBundleEvidence;
   root?: ThreadRevision;
   caption?: ThreadSource;
-  reply?: ThreadSource;
+  reply?: ThreadRevision;
   detachedCaption?: MatrixEvent;
-  detachedReply?: MatrixEvent;
   sender?: { id: string; name?: string };
 };
 
@@ -216,7 +213,7 @@ export const resolveThreadPresentationSnapshot = ({
   const isRootPart = (event: MatrixEvent) => !!rootMemberIds?.has(event.getId() ?? '');
   const bundle =
     bundledPreviews ??
-    getBundledThreadPreviews(room, rootEvent ?? thread?.rootEvent, evidence?.threadBundle);
+    getBundledThreadPreviews(room, rootEvent ?? thread?.rootEvent);
   const cachedReplyTs = fallbackLatestReplyTs ?? fallbackLastActivityTs;
   const replyEvents = visibleReplyEvents ?? getPreferredVisibleThreadReplyEvents(thread);
   const summaryReply = bundle.source ? bundle.source.sdkReply : getThreadSummaryReply(thread);
@@ -260,9 +257,9 @@ export const resolveThreadPresentationSnapshot = ({
     );
   // Only the extra slots need bookkeeping. Walk the loaded replies once, resolving all
   // copies of each ID together before deciding whether it is a caption, title or reply.
-  const saved = evidence?.reply;
-  const extras = [summaryReply, bundledReply, evidence?.detachedReply, evidence?.detachedCaption];
-  const remaining = new Set([saved?.eventId, rootCaptionId, ...extras.map((e) => e?.getId())]);
+  const selected = evidence?.reply;
+  const extras = [summaryReply, bundledReply, evidence?.detachedCaption];
+  const remaining = new Set([selected?.source.eventId, rootCaptionId, ...extras.map((e) => e?.getId())]);
   let caption: ThreadSource | undefined;
   let reply: ThreadSource | undefined;
   let failedReply: MatrixEvent | undefined;
@@ -273,9 +270,11 @@ export const resolveThreadPresentationSnapshot = ({
     // An ordinary edit cannot move an older loaded event ahead of the displayed reply.
     const activity = loaded && getThreadReplyActivityTs(loaded, finishOf(loaded));
     if (!extra && reply && activity !== undefined && activity <= (reply.ts ?? 0)) return;
-    const retained = isCaption ? evidence?.caption : saved;
     const copies = extra ? [loaded, ...extras] : [loaded];
-    const revision = resolveThreadRevision(room, id, copies, retained, thread?.timelineSet);
+    const revision =
+      selected?.source.eventId === id
+        ? selected
+        : resolveThreadRevision(room, id, copies, isCaption ? evidence?.caption : undefined, thread?.timelineSet);
     if (isCaption) {
       if (revision) caption = threadPreviewSource(revision);
       return;

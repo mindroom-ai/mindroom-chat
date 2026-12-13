@@ -3,6 +3,7 @@ import { compareReplacementRevision, isKnownRedactedEventId } from '../../matrix
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { getSummaryLatestEvent } from '../../event-store/cache/cachedThreadSummary';
 import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
+import type { LocalThreadSignalEvents } from '../cross-room/threadSignals';
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { isRecord } from '../../lib/isRecord';
 import { getMainTimelineReadTs, isMainTimelineMessageUnread } from '../../matrix/mainTimelineRead';
@@ -18,7 +19,7 @@ import {
   getThreadSummaryReply,
   getThreadSummaryReplyThrough,
 } from '../../matrix/client/unopenedThreadEdits';
-import { resolveThreadRevision, type ThreadSource } from '../../event-store/threads/threadRevision';
+import { resolveThreadRevision, type ThreadRevision, type ThreadSource } from '../../event-store/threads/threadRevision';
 import { hasCheckpointThreadEvidence } from './allThreadsCheckpointWindow';
 import {
   scrubAllThreadsLocalEvents,
@@ -33,7 +34,7 @@ import {
 import {
   hasAgentPostForUser,
   isUserInvolvedInThread,
-  withDetachedReply,
+  findInvolvedReply,
 } from '../../event-store/threads/threadInvolvement';
 import {
   getBundledThreadPreviews,
@@ -120,7 +121,7 @@ const replyEvidence = (
 type ReplyEvidence = ReturnType<typeof replyEvidence>;
 type CheckpointProjection = {
   entry?: CrossRoomThreadIndexEntry;
-  local?: AllThreadsLocalEvents;
+  local?: LocalThreadSignalEvents;
   removed?: true;
   next?: AllThreadsRow;
 };
@@ -174,18 +175,15 @@ const ownEncryptedReplyId = (room: Room, rootId: string, event?: MatrixEvent) =>
 const plaintextReplySource = (
   room: Room,
   visible: MatrixEvent[],
+  selected: ThreadRevision | undefined,
   summary: MatrixEvent | undefined,
   bundle: MatrixEvent | undefined
 ) => {
   const input = { room, userId: room.myUserId, thread: undefined, bundledPreviews: {} };
-  const direct = visible.findLast((event) =>
-    isUserInvolvedInThread({ ...input, visibleReplies: [event] })
-  );
+  const direct = findInvolvedReply(visible, room.myUserId, selected);
   if (direct) return { eventId: direct.getId()!, senderId: direct.getSender() };
-  if (summary && isVisibleThreadReplyEvent(summary, room)) visible.push(summary);
-  if (bundle) visible.push(bundle);
-  const relay = visible.findLast((event) =>
-    hasAgentPostForUser({ ...input, visibleReplies: [event] })
+  const relay = [ ...visible, selected?.event, summary, bundle ].findLast((event) =>
+    event && isVisibleThreadReplyEvent(event, room) && hasAgentPostForUser({ ...input, visibleReplies: [event] })
   );
   if (relay)
     return { eventId: relay.getId()!, senderId: relay.getSender(), agentId: relay.getSender() };
@@ -231,7 +229,8 @@ export const createCheckpointRoomReader = (
     );
     const { complete, exactCount, decreased, superseded } = evidence;
     const listed = getThreadListRoot(room, id);
-    const liveRoot = getThreadRootCandidate(room, id, thread) ?? listed;
+    const sdkRoot = getThreadRootCandidate(room, id, thread);
+    const liveRoot = sdkRoot ?? listed;
     const encrypted =
       room.hasEncryptionStateEvent() || liveRoot?.isEncrypted() || restored?.root?.isEncrypted();
     const permitted = (event: MatrixEvent | undefined) =>
@@ -246,7 +245,7 @@ export const createCheckpointRoomReader = (
     const selectedRoot = resolveThreadRevision(
       room,
       id,
-      [liveRoot, listed, localRoot],
+      [sdkRoot, listed, localRoot],
       savedRoot,
       room.getUnfilteredTimelineSet()
     );
@@ -281,25 +280,23 @@ export const createCheckpointRoomReader = (
             senderId: saved?.latestSender,
           }
         : undefined;
-    const bundle = complete ? undefined : getBundledThreadPreviews(room, root, threadBundle).reply;
+    const bundledPreviews = getBundledThreadPreviews(room, root, threadBundle);
+    const bundle = complete ? undefined : bundledPreviews.reply;
     // A listing can revise the saved reply before either the timeline or viewport loads it.
     const retainedReply = savedReply?.text ? savedReply : undefined;
     const replyId = cachedReply?.getId() ?? retainedReply?.eventId;
-    const preferredReply =
-      replyId &&
-      resolveThreadRevision(
-        room,
-        replyId,
-        [thread?.findEventById(replyId), summaryReply, cachedReply, bundle],
-        retainedReply,
-        thread?.timelineSet
-      )?.event;
-    const detachedReply =
-      preferredReply && permitted(preferredReply) && isVisibleThreadReplyEvent(preferredReply, room)
-        ? preferredReply
-        : undefined;
-    const preview = { reply: retainedReply, detachedReply };
-    const detached = cachedReply && detachedReply;
+    const selectedReply = replyId
+      ? resolveThreadRevision(
+          room,
+          replyId,
+          [thread?.findEventById(replyId), summaryReply, cachedReply, bundle].filter(
+            (event) => event && permitted(event) && isVisibleThreadReplyEvent(event, room)
+          ),
+          retainedReply,
+          thread?.timelineSet
+        )
+      : undefined;
+    const detached = cachedReply && selectedReply?.event;
     // A pending question may also be the detached preview. Do not reintroduce a displaced
     // reply through its waiting pointer, or inject missing replies into a fully loaded history.
     const waiting = restored?.waiting?.filter(
@@ -324,7 +321,7 @@ export const createCheckpointRoomReader = (
       exactCount !== 0 &&
       (!decreased || source.eventId === evidence.replyId) &&
       (source.eventId === replyId
-        ? !detachedReply
+        ? !selectedReply?.event
         : !complete && !thread?.findEventById(source.eventId)) &&
       (!source.agentId || isTrustedMindroomAgent(source.agentId, room.myUserId, room))
         ? source
@@ -366,10 +363,13 @@ export const createCheckpointRoomReader = (
     const unread = !!unreadReply || rootUnread;
 
     const localTitle = omissionProvesZero ? undefined : permitted(restored?.title);
-    const detachedRoot = root !== liveRoot ? localRoot : undefined;
+    // Only a non-live choice needs to accompany the card. Never retain the edit event.
+    const detachedRoot = selectedRoot && selectedRoot.event !== sdkRoot
+      ? { event: selectedRoot.event, content: selectedRoot.content, source: selectedRoot.source }
+      : undefined;
     const local =
       detachedRoot || detached || localTitle || waiting?.length
-        ? { root: detachedRoot, reply: detached, title: localTitle, waiting }
+        ? { root: detachedRoot, reply: detached, waiting }
         : undefined;
     const localSummary = localTitle && getThreadSummaryEventInfo(localTitle);
     const summaryInfo = pickLatestThreadSummaryInfo(
@@ -397,6 +397,7 @@ export const createCheckpointRoomReader = (
           !selectedRoot && root?.isDecryptionFailure() ? root : (selectedRoot?.event ?? null),
         currentUserId: userId,
         summaryInfo,
+        bundledPreviews,
         ...snapshot(id),
         evidence: {
           rootSender,
@@ -411,11 +412,10 @@ export const createCheckpointRoomReader = (
           people: ownReply ? [userId] : retained?.people,
           participants: retained?.participants,
           preview: {
-            threadBundle,
             root: selectedRoot,
             caption,
             detachedCaption: caption ? permitted(restored?.caption) : undefined,
-            ...preview,
+            reply: selectedReply,
             sender: saved?.latestSender
               ? { id: saved.latestSender, name: saved.senderName }
               : undefined,
@@ -425,7 +425,7 @@ export const createCheckpointRoomReader = (
       // Signals also serve live-only consumers; don't alias a live generation.
       entry = { ...projected, generation: -(live?.generation ?? 0) - 1, threadBundle };
     }
-    if (!live || !entry || !id.startsWith('$')) return { entry, local };
+    if ((!live && !detached) || !entry || !id.startsWith('$')) return { entry, local };
 
     const { presentation: p, status } = entry.threadRecord;
     const pointersOnly =
@@ -504,7 +504,8 @@ export const createCheckpointRoomReader = (
       const proof =
         plaintextReplySource(
           room,
-          withDetachedReply(visible, preview),
+          visible,
+          selectedReply,
           complete ? undefined : summaryReply,
           bundle
         ) ?? replyParticipation;

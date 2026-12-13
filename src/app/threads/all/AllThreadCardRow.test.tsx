@@ -14,6 +14,7 @@ import {
 } from '../cross-room/crossRoomThreadIndex';
 import { loadRoomThreads, getThreadListRoot } from '../../event-store/threads/roomThreadList';
 import { restoreCachedRoomThreads } from '../../event-store/sdk/roomTimelineSdk';
+import type { LocalThreadSignalEvents } from '../cross-room/threadSignals';
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { createCheckpointRoomReader } from './allThreadsCheckpointModel';
 import { liveEntry, reply, root, setup } from './test-utils/checkpointFixtures';
@@ -53,13 +54,13 @@ const makeCardFixture = () => {
   const card = (
     entry: CrossRoomThreadIndexEntry,
     config: ClientConfig = {},
-    cachedRoot?: MatrixEvent
+    local?: LocalThreadSignalEvents
   ) => (
     <MatrixClientProvider value={mx}>
       <ClientConfigProvider value={config}>
         <AllThreadCardRow
           entry={entry}
-          cachedRoot={cachedRoot}
+          local={local}
           roomItem={{ room, name: 'Studio', accentColor: 'blue' }}
           scrollRootRef={{ current: null }}
           showRoomBadge
@@ -177,7 +178,7 @@ it('uses the listed root edit even when the SDK keeps a more recent reply', asyn
     expect(row.next?.fact.rootEdit?.eventId).toBe('$edit');
     const signals = getThreadSignalsReader(mx).read(room, row.entry!, userId, NOW, row.local);
     expect.soft(signals.mentionedMe).toBe(true);
-    render(card(row.entry!, {}, row.local?.root));
+    render(card(row.entry!, {}, row.local));
     expect(screen.getByRole('button', { name: /Open thread: Rosemary card/ })).toBeTruthy();
   } finally {
     Thread.hasServerSideSupport = support;

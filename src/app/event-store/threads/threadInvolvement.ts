@@ -18,7 +18,7 @@ import {
   getVisibleThreadMessageCount,
 } from './threadUtils';
 import { getThreadReplyCount } from './threadRecord';
-import type { ThreadPreviewEvidence } from './threadPresentation';
+import type { ThreadRevision } from './threadRevision';
 import { roomThreadListIsListed } from './roomThreadList';
 
 export const directlyMentions = (event: MatrixEvent | undefined, userId: string): boolean => {
@@ -65,6 +65,18 @@ type ThreadInvolvementInput = {
   thread: Thread | null | undefined;
   userId: string | undefined;
   visibleReplies?: MatrixEvent[];
+  selectedReply?: ThreadRevision;
+};
+
+const involvesUser = (event: MatrixEvent | undefined, userId: string, content?: Record<string, unknown>) =>
+  event?.getSender?.() === userId || (content ? mentions(content, userId) : directlyMentions(event, userId));
+
+/** A saved revision with no event also displaces an older loaded mention. */
+export const findInvolvedReply = (replies: MatrixEvent[], userId: string, selected?: ThreadRevision) => {
+  if (selected?.event && involvesUser(selected.event, userId, selected.content)) return selected.event;
+  return replies.findLast((event) =>
+    (!selected || event.getId() !== selected.source.eventId) && involvesUser(event, userId)
+  );
 };
 
 export const isUserInvolvedInThread = ({
@@ -73,16 +85,11 @@ export const isUserInvolvedInThread = ({
   thread,
   userId,
   visibleReplies,
-}: ThreadInvolvementInput): boolean => {
-  if (!userId) return false;
-  if (rootEvent?.getSender?.() === userId) return true;
-  if (rootContent ? mentions(rootContent, userId) : directlyMentions(rootEvent, userId))
-    return true;
-
-  return (visibleReplies ?? getPreferredVisibleThreadReplyEvents(thread)).some(
-    (event) => event.getSender?.() === userId || directlyMentions(event, userId)
-  );
-};
+  selectedReply,
+}: ThreadInvolvementInput): boolean =>
+  !!userId &&
+  (involvesUser(rootEvent, userId, rootContent) ||
+    !!findInvolvedReply(visibleReplies ?? getPreferredVisibleThreadReplyEvents(thread), userId, selectedReply));
 
 /**
  * Attribution uses the root and loaded visible replies, plus detached replies only when incomplete.
@@ -93,6 +100,7 @@ export const hasAgentPostForUser = ({
   rootEvent = thread?.rootEvent,
   userId,
   visibleReplies,
+  selectedReply,
   room = thread?.room,
   bundledPreviews,
 }: ThreadInvolvementInput & {
@@ -107,6 +115,7 @@ export const hasAgentPostForUser = ({
 
   if (
     postedForUser(rootEvent) ||
+    (selectedReply?.event && postedForUser(selectedReply.event) && !isThreadSummaryEvent(selectedReply.event)) ||
     (visibleReplies ?? getPreferredVisibleThreadReplyEvents(thread)).some(
       (event) => postedForUser(event) && !isThreadSummaryEvent(event)
     )
@@ -143,6 +152,7 @@ export const resolveThreadInvolvement = ({
     fallbackRootEvent,
   rootSenderId,
   rootContent,
+  selectedReply,
   visibleReplies = getPreferredVisibleThreadReplyEvents(thread),
   bundledPreviews,
   replyCount,
@@ -166,7 +176,7 @@ export const resolveThreadInvolvement = ({
     liveReplyCount === 0
       ? getPendingOwnThreadReply(room, threadRootId, userId)?.getTs()
       : undefined;
-  const input = { room, rootEvent, rootContent, thread, userId, visibleReplies, bundledPreviews };
+  const input = { room, rootEvent, rootContent, thread, userId, visibleReplies, selectedReply, bundledPreviews };
   const isInvolved =
     (!!userId && rootSenderId === userId) ||
     pendingOwnFirstReplyTs !== undefined ||
@@ -202,12 +212,4 @@ export const createThreadForMeMatcher = (
     matches.set(threadRootId, isForUser);
     return isForUser;
   };
-};
-
-/** A newer saved revision can displace a replayed mention even without a hydrated event. */
-export const withDetachedReply = (replies: MatrixEvent[], preview?: ThreadPreviewEvidence) => {
-  const detached = preview?.detachedReply;
-  const id = detached?.getId() ?? preview?.reply?.eventId;
-  if (!id) return replies;
-  return replies.filter((event) => event.getId() !== id).concat(detached ?? []);
 };
