@@ -82,6 +82,12 @@ const NOTICE_STYLE: CSSProperties = {
   borderRadius: config.radii.R400,
 };
 
+const setHeaderInset = (area: HTMLElement, height: number) => {
+  const value = `${height}px`;
+  if (area.style.getPropertyValue('--room-header-height') !== value)
+    area.style.setProperty('--room-header-height', value);
+};
+
 /**
  * Keeps the heights of the floating header, composer and footer on the box, where the scroll
  * areas and overlays read them (`--room-header-height`, `--room-composer-height`,
@@ -91,29 +97,37 @@ const NOTICE_STYLE: CSSProperties = {
  */
 const useOverlayInsets = (
   areaRef: RefObject<HTMLElement | null>,
-  headerRef: RefObject<HTMLElement | null>,
+  headerRef: RefObject<HTMLDivElement | null>,
   footerRef: RefObject<HTMLElement | null>,
   dockRef: RefObject<HTMLElement | null>,
   parts: string,
   suspendMeasurement: boolean
 ) => {
+  const attachHeader = useCallback(
+    (header: HTMLDivElement | null) => {
+      headerRef.current = header;
+      // The header attaches before the timeline restores; areaRef may not be attached yet.
+      // On detach, leave the last inset for a warm collapsed timeline.
+      if (header?.parentElement) setHeaderInset(header.parentElement, header.offsetHeight);
+    },
+    [headerRef]
+  );
+
   useLayoutEffect(() => {
     // Leave the last insets on the area while its warm timeline is hidden.
     if (suspendMeasurement) return undefined;
     const area = areaRef.current;
     if (!area || typeof ResizeObserver === 'undefined') return undefined;
-    let lastHeader: number | undefined;
     let lastComposer: number | undefined;
     let lastFooter: number | undefined;
     const measure = () => {
       const header = headerRef.current?.offsetHeight ?? 0;
       const composer = footerRef.current?.offsetHeight ?? 0;
       const footer = composer + (dockRef.current?.offsetHeight ?? 0);
-      if (header !== lastHeader) area.style.setProperty('--room-header-height', `${header}px`);
+      setHeaderInset(area, header);
       if (composer !== lastComposer)
         area.style.setProperty('--room-composer-height', `${composer}px`);
       if (footer !== lastFooter) area.style.setProperty('--room-footer-height', `${footer}px`);
-      lastHeader = header;
       lastComposer = composer;
       lastFooter = footer;
     };
@@ -124,6 +138,8 @@ const useOverlayInsets = (
     });
     return () => observer.disconnect();
   }, [areaRef, dockRef, footerRef, headerRef, parts, suspendMeasurement]);
+
+  return attachHeader;
 };
 
 /**
@@ -294,7 +310,7 @@ export function ConversationLayout({
     setWarmRoom(null);
   }
   const keepTimelineMounted = !collapsed || (keepAliveOnCollapse && warmRoom === room);
-  useOverlayInsets(
+  const attachHeader = useOverlayInsets(
     areaRef,
     headerRef,
     footerRef,
@@ -346,7 +362,7 @@ export function ConversationLayout({
           {shownHeader && (
             // The element draws the header's surface; the row inside shows it and paints none.
             <div
-              ref={headerRef}
+              ref={attachHeader}
               data-room-header="true"
               data-glass-flat="true"
               className={classNames(
