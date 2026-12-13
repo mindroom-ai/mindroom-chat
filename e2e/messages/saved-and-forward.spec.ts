@@ -428,7 +428,8 @@ test.describe('Forward on a short touch viewport', () => {
     await openMessageMenu(page, message, 'Morning survey', true);
     await page.getByRole('menuitem', { name: 'Forward', exact: true }).tap();
     const dialog = page.getByRole('dialog', { name: 'Forward message' });
-    await expect(dialog.getByLabel('Message to forward')).toHaveText(body);
+    const preview = dialog.getByLabel('Message to forward');
+    await expect(preview).toHaveText(body);
     await dialog.getByRole('button', { name: 'Field notes', exact: true }).tap();
     const send = dialog.getByRole('button', { name: 'Send', exact: true });
     await expect(send).toBeInViewport({ ratio: 1 });
@@ -447,6 +448,16 @@ test.describe('Forward on a short touch viewport', () => {
     await expect(send).toBeDisabled();
     await dialog.getByText(consentLabel, { exact: true }).tap();
     await expect(consent).toBeChecked();
+    await expect(send).toBeEnabled();
+    await expect(preview).not.toBeInViewport();
+    const note = dialog.getByRole('textbox', { name: 'Add a note (optional)' });
+    await note.fill('x'.repeat(41_000));
+    await expect(send).toBeDisabled();
+    await expect(
+      dialog.getByText('This message is too large to forward as one event.')
+    ).toBeInViewport({ ratio: 1 });
+    await expect(send).toBeInViewport({ ratio: 1 });
+    await note.clear();
     await expect(send).toBeEnabled();
     await expect(disclosure).toBeInViewport({ ratio: 1 });
     await expect(send).toBeInViewport({ ratio: 1 });

@@ -230,6 +230,7 @@ export function ForwardMessageDialog({
     !warning && !unavailableThread && !selected?.blockedReason && (!agentRoom || allowAgentTrigger)
       ? selected
       : undefined;
+  const feedback = warning ?? error;
   const close = () => {
     const current = attempt.current;
     if (current?.dispatched) return;
@@ -309,11 +310,6 @@ export function ForwardMessageDialog({
                 {...ownDirectionLine}
               >
                 {revealDirectionControls(preview)}
-              </Text>
-            )}
-            {warning && (
-              <Text size="T200" role="status" className={css.Warning}>
-                {t(errorKeys[warning])}
               </Text>
             )}
             <Input
@@ -474,15 +470,15 @@ export function ForwardMessageDialog({
       </div>
       <div className={chrome.SheetFooter}>
         <Box direction="Column" gap="200">
-          {error && (
-            <Text size="T200" role="alert" className={css.Warning}>
-              {t(errorKeys[error])}
-            </Text>
-          )}
           {/* Keep cross-room disclosure visible with Send, outside the scrolling options. */}
           {selected && !sameRoom && (
             <Text size="T200" priority="300" id={sourceDisclosureId}>
               {t('featureUi.forwardMessage.sourceLinkDisclosure')}
+            </Text>
+          )}
+          {feedback && (
+            <Text size="T200" role={warning ? 'status' : 'alert'} className={css.Warning}>
+              {t(errorKeys[feedback])}
             </Text>
           )}
           <Button
