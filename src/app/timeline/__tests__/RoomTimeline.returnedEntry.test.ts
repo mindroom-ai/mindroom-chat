@@ -85,16 +85,16 @@ const mountRoom = async (
         },
       },
       // The phone keeps the Compact room mounted when a thread fills the screen.
-      React.createElement(
-        React.Activity,
-        { mode: threadId ? 'hidden' : 'visible' },
-        React.createElement(Harness, {
+      React.createElement(React.Activity, {
+        mode: threadId ? 'hidden' : 'visible',
+        // eslint-disable-next-line react/no-children-prop -- Activity requires children in its props type.
+        children: React.createElement(Harness, {
           room,
           eventId,
           initialViewMode: viewMode,
           extraProps: { entryReturned },
-        })
-      )
+        }),
+      })
     );
     await act(async () => {
       if (renderer) renderer.update(element);
