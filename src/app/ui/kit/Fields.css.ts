@@ -119,7 +119,7 @@ export const ClearButton = style([
 export const Area = style({
   inlineSize: '100%',
   paddingBlock: toRem(8),
-  resize: 'none',
+  resize: 'vertical',
   selectors: { '&&': { lineHeight: 1.45 }, '&&&': { minBlockSize: toRem(80) } },
 });
 export const NativeScheme = style({

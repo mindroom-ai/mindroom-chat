@@ -2,10 +2,27 @@ import { style, styleVariants } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { TouchControl } from './Fields.css';
 
-export const FocusReturn = style({ display: 'block', minInlineSize: 0, outline: 'none' });
+export const FocusRing = style({
+  selectors: {
+    '&:focus-visible': {
+      outline: 'none',
+      boxShadow: `inset 0 0 0 1px ${color.Primary.Main}, 0 0 0 3px ${color.Other.FocusRing}`,
+    },
+  },
+  '@media': {
+    '(forced-colors: active)': {
+      selectors: { '&:focus-visible': { outline: '2px solid Highlight' } },
+    },
+  },
+});
+export const FocusReturn = style([
+  FocusRing,
+  { display: 'block', minInlineSize: 0, borderRadius: toRem(8), outline: 'none' },
+]);
 
 export const Text = style([
   TouchControl,
+  FocusRing,
   {
     display: 'block',
     inlineSize: '100%',
@@ -24,16 +41,7 @@ export const Text = style([
       '&:not(:disabled):not([readonly]):is(input):hover': {
         backgroundColor: `color-mix(in srgb, ${color.Surface.ContainerHover} 65%, transparent)`,
       },
-      '&:focus-visible': {
-        outline: 'none',
-        boxShadow: `inset 0 0 0 1px ${color.Primary.Main}, 0 0 0 3px ${color.Other.FocusRing}`,
-      },
       '&:disabled': { opacity: 0.6 },
-    },
-    '@media': {
-      '(forced-colors: active)': {
-        selectors: { '&:focus-visible': { outline: '2px solid Highlight' } },
-      },
     },
   },
 ]);

@@ -280,3 +280,126 @@ it('does not offer Clear or commit an empty draft when a date is required', () =
   expect(onChange).not.toHaveBeenCalled();
   expect(popup.isConnected).toBe(true);
 });
+
+it('keeps label and feedback on the trigger without duplicating them inside the popup', () => {
+  render(
+    <DateField
+      ariaLabel="Due"
+      id="due-date"
+      label="Due date"
+      hint="Choose a future date."
+      error="This date has passed."
+      value="2030-05-04"
+      displayValue="May 4"
+      variant="popover"
+      onChange={vi.fn()}
+    />
+  );
+  const trigger = screen.getByRole('button', {
+    name: 'Due',
+    description: 'May 4 Choose a future date. This date has passed.',
+  });
+  expect(screen.getByLabelText('Due date')).toBe(trigger);
+  expect(trigger.getAttribute('aria-invalid')).toBe('true');
+  expect(screen.getByRole('alert').textContent).toBe('This date has passed.');
+  fireEvent.click(trigger);
+  const popup = within(screen.getByRole('dialog', { name: 'Due' }));
+  expect(popup.getByLabelText('Due').getAttribute('aria-invalid')).toBeNull();
+  expect(popup.queryByText('Choose a future date.')).toBeNull();
+  expect(popup.queryByRole('alert')).toBeNull();
+});
+
+it.each([
+  {
+    value: '2030-01-01',
+    start: 'May 2030',
+    edge: 'Previous month',
+    move: 'Next month',
+    end: 'June 2030',
+    day: 'May 9, 2030',
+  },
+  {
+    value: '2030-12-01',
+    start: 'June 2030',
+    edge: 'Next month',
+    move: 'Previous month',
+    end: 'May 2030',
+    day: 'June 5, 2030',
+  },
+])(
+  'opens within the range for $value and stops paging at either bound',
+  ({ value, start, edge, move, end, day }) => {
+    render(
+      <DateField
+        ariaLabel="Due"
+        value={value}
+        min="2030-05-09"
+        max="2030-06-05"
+        variant="popover"
+        onChange={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Due' }));
+    const calendar = within(screen.getByRole('group', { name: 'Calendar' }));
+    const boundary = calendar.getByRole<HTMLButtonElement>('button', { name: edge });
+    const page = calendar.getByRole<HTMLButtonElement>('button', { name: move });
+    expect(calendar.getByText(start)).toBeTruthy();
+    expect(calendar.getByRole<HTMLButtonElement>('button', { name: day }).disabled).toBe(false);
+    expect(boundary.disabled).toBe(true);
+    boundary.click();
+    expect(calendar.getByText(start)).toBeTruthy();
+    fireEvent.click(page);
+    expect(calendar.getByText(end)).toBeTruthy();
+    expect(page.disabled).toBe(true);
+  }
+);
+
+it('ignores inverted calendar bounds when choosing the initial month', () => {
+  render(
+    <DateField
+      ariaLabel="Due"
+      value="2030-05-15"
+      min="2030-06-01"
+      max="2030-04-30"
+      variant="popover"
+      onChange={vi.fn()}
+    />
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Due' }));
+  const calendar = within(screen.getByRole('group', { name: 'Calendar' }));
+  expect(calendar.getByText('May 2030')).toBeTruthy();
+  expect(calendar.getByRole<HTMLButtonElement>('button', { name: 'May 15, 2030' }).disabled).toBe(
+    false
+  );
+});
+
+it('uses the app locale for the trigger date and time unless the text is overridden', async () => {
+  const language = i18next.cloneInstance();
+  await language.changeLanguage('de');
+  const renderDate = (mode: 'date' | 'datetime', value: string, displayValue?: string) => (
+    <I18nextProvider i18n={language}>
+      <DateField
+        ariaLabel="Due"
+        variant="popover"
+        mode={mode}
+        value={value}
+        displayValue={displayValue}
+        onChange={vi.fn()}
+      />
+    </I18nextProvider>
+  );
+  const date = new Date(2030, 4, 4, 19, 20);
+  const localDate = new Intl.DateTimeFormat('de', { dateStyle: 'medium' }).format(date);
+  const localDateTime = new Intl.DateTimeFormat('de', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(date);
+  const view = render(renderDate('date', '2030-05-04'));
+  expect(screen.getByRole('button', { name: 'Due', description: localDate })).toBeTruthy();
+  view.rerender(renderDate('datetime', '2030-05-04T19:20'));
+  expect(screen.getByRole('button', { name: 'Due', description: localDateTime })).toBeTruthy();
+  view.rerender(renderDate('date', '2030-05-04', 'Custom date'));
+  expect(screen.getByRole('button', { name: 'Due', description: 'Custom date' })).toBeTruthy();
+  view.rerender(renderDate('date', 'invalid date'));
+  expect(screen.getByRole('button', { name: 'Due', description: 'invalid date' })).toBeTruthy();
+});

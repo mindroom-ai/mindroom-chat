@@ -8,6 +8,9 @@ const divider = `1px solid color-mix(in srgb, ${color.Surface.ContainerLine} 48%
 const stacked = '(inline-size < 25rem)';
 const weekColumns = 'repeat(7, minmax(0, 1fr))';
 
+export const Trigger = style({
+  selectors: { '&[aria-invalid="true"]': { borderColor: color.Critical.Main } },
+});
 export const Input = style({ inlineSize: '100%', maxInlineSize: '100%' });
 export const Popover = style({ selectors: { '&&': { inlineSize: toRem(248) } } });
 export const WidePopover = style({ selectors: { '&&': { inlineSize: '26rem' } } });

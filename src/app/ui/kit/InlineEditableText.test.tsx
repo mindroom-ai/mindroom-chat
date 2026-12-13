@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import '../__tests__/kitSetup';
 import { InlineEditableText } from './InlineEditableText';
+import { FocusRing } from './InlineEditableText.css';
 
 vi.unmock('../glass/GlassPrimitives');
 
@@ -19,6 +20,7 @@ it('keeps a local draft, ignores composing keys, and restores the latest value o
   expect(field.value).toBe('Work in progress');
   fireEvent.keyDown(field, { key: 'Escape' });
   expect(document.activeElement).toBe(field.parentElement);
+  expect(field.parentElement?.classList.contains(FocusRing)).toBe(true);
   expect(field.value).toBe('Updated elsewhere');
   expect(commit).not.toHaveBeenCalled();
 });

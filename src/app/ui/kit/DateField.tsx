@@ -105,6 +105,27 @@ const parseLocalValue = (value: string, mode: DateFieldProps['mode']) => {
   return isoDay(date) === `${year}-${month}-${day}` ? { date, time } : undefined;
 };
 
+function formatLocalValue(value: string, mode: DateFieldProps['mode'], locale: string): string {
+  const parsed = parseLocalValue(value, mode);
+  if (!parsed) return value;
+  const { date, time } = parsed;
+  if (time) {
+    date.setHours(Number(time.slice(0, 2)), Number(time.slice(3, 5)));
+  }
+  try {
+    return new Intl.DateTimeFormat(
+      locale,
+      time
+        ? { dateStyle: 'medium', timeStyle: 'short' }
+        : {
+            dateStyle: 'medium',
+          }
+    ).format(date);
+  } catch {
+    return value;
+  }
+}
+
 type WeekInfo = { firstDay: number };
 
 // CLDR 48 first-day regions for browsers without the Intl.Locale week-info API.
@@ -163,19 +184,22 @@ function calendarKeyTarget(date: Date, key: string, weekStart: number): Date | u
 const firstCalendarDay = localDate(1, 0, 1);
 const lastCalendarDay = localDate(9999, 11, 31);
 
+const clampDay = (day: Date, earliest: Date, latest: Date): Date =>
+  day < earliest ? earliest : day > latest ? latest : day;
+
 function MonthCalendar({
   month,
   onMonthChange,
   selected,
-  min,
-  max,
+  earliest,
+  latest,
   onChoose,
 }: {
   month: Date;
   onMonthChange: (month: Date) => void;
   selected?: Date;
-  min?: Date;
-  max?: Date;
+  earliest: Date;
+  latest: Date;
   onChoose: (isoDate: string) => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -196,8 +220,6 @@ function MonthCalendar({
   const [activeDay, setActiveDay] = useState<string>();
   const tabStopRef = useRef<HTMLButtonElement>(null);
   const focusOnRender = useRef(false);
-  const earliest = min ?? firstCalendarDay;
-  const latest = max ?? lastCalendarDay;
   const days = Array.from({ length: 42 }, (_, index) => {
     const date = localDate(year, monthIndex, start + index);
     return { date, isoDate: isoDay(date), disabled: date < earliest || date > latest };
@@ -215,8 +237,10 @@ function MonthCalendar({
   }, [activeDay, month]);
 
   const pageMonth = (delta: number) => {
+    const next = clampDay(localDate(year, monthIndex + delta, 15), earliest, latest);
+    if (sameMonth(next, month)) return;
     setActiveDay(undefined);
-    onMonthChange(localDate(year, monthIndex + delta, 15));
+    onMonthChange(next);
   };
   const moveDayFocus = (event: KeyboardEvent<HTMLButtonElement>, date: Date) => {
     if (
@@ -230,7 +254,7 @@ function MonthCalendar({
     const target = calendarKeyTarget(date, event.key, weekStart);
     if (!target) return;
     event.preventDefault();
-    const next = target < earliest ? earliest : target > latest ? latest : target;
+    const next = clampDay(target, earliest, latest);
     if (next.getTime() === date.getTime()) return;
     focusOnRender.current = true;
     setActiveDay(isoDay(next));
@@ -245,7 +269,7 @@ function MonthCalendar({
           fill="None"
           className={css.MonthButton}
           aria-label={t('sharedUi.kit.previousMonth')}
-          disabled={sameMonth(month, firstCalendarDay)}
+          disabled={sameMonth(month, earliest)}
           onClick={() => pageMonth(-1)}
         >
           <Icon size="100" src={Icons.ChevronLeft} data-directional aria-hidden />
@@ -256,7 +280,7 @@ function MonthCalendar({
           fill="None"
           className={css.MonthButton}
           aria-label={t('sharedUi.kit.nextMonth')}
-          disabled={sameMonth(month, lastCalendarDay)}
+          disabled={sameMonth(month, latest)}
           onClick={() => pageMonth(1)}
         >
           <Icon size="100" src={Icons.ChevronRight} data-directional aria-hidden />
@@ -310,9 +334,13 @@ function DatePopover({
   required,
   disabled,
   mode,
+  id: fieldId,
+  label,
+  hint,
+  error,
   ...inputProps
 }: PopoverDateProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const inputRef = useRef<HTMLInputElement>(null);
   const { triggerProps, popoverProps, toggle } = usePicker('dialog', disabled);
   const { open, close, id } = popoverProps;
@@ -320,6 +348,12 @@ function DatePopover({
   const [draft, setDraft] = useState(value);
   const [month, setMonth] = useState(() => new Date());
   const selected = parseLocalValue(draft, mode);
+  const minDate = parseLocalValue(String(inputProps.min ?? ''), mode)?.date;
+  const maxDate = parseLocalValue(String(inputProps.max ?? ''), mode)?.date;
+  // Ignore inverted bounds in the calendar; the input still reports native validity.
+  const validBounds = !(minDate && maxDate && minDate > maxDate);
+  const earliest = (validBounds && minDate) || firstCalendarDay;
+  const latest = (validBounds && maxDate) || lastCalendarDay;
   const hasPresets = !!presets?.length;
   const changeDraft = (next: string) => {
     setDraft(next);
@@ -346,7 +380,8 @@ function DatePopover({
     }
     if (input.reportValidity()) commit(input.value);
   };
-  return (
+  const hasFeedback = (label != null && label !== false) || !!hint || !!error;
+  const renderPicker = (triggerId?: string, describedBy = valueId) => (
     <PickerPopover
       {...popoverProps}
       label={ariaLabel}
@@ -354,20 +389,26 @@ function DatePopover({
       trigger={
         <button
           {...triggerProps}
-          className={classNames(picker.Trigger, picker.Medium)}
+          id={triggerId}
+          className={classNames(picker.Trigger, picker.Medium, css.Trigger)}
           aria-label={ariaLabel}
-          aria-describedby={valueId}
+          aria-describedby={describedBy}
+          aria-invalid={error ? 'true' : undefined}
           onClick={() => {
             if (!open) {
               setDraft(value);
-              setMonth(parseLocalValue(value, mode)?.date ?? new Date());
+              setMonth(
+                clampDay(parseLocalValue(value, mode)?.date ?? new Date(), earliest, latest)
+              );
             }
             toggle();
           }}
         >
           <Icon size="100" src={Icons.Clock} aria-hidden />
           <span id={valueId} className={picker.Label}>
-            {(displayValue ?? value) || placeholder || t('sharedUi.kit.datePlaceholder')}
+            {(displayValue ?? formatLocalValue(value, mode, i18n.language)) ||
+              placeholder ||
+              t('sharedUi.kit.datePlaceholder')}
           </span>
         </button>
       }
@@ -390,11 +431,11 @@ function DatePopover({
             </div>
           )}
           <MonthCalendar
-            month={month}
+            month={clampDay(month, earliest, latest)}
             onMonthChange={setMonth}
             selected={selected?.date}
-            min={parseLocalValue(String(inputProps.min ?? ''), mode)?.date}
-            max={parseLocalValue(String(inputProps.max ?? ''), mode)?.date}
+            earliest={earliest}
+            latest={latest}
             onChoose={(isoDate) => {
               if (mode === 'datetime') changeDraft(`${isoDate}T${selected?.time || '09:00'}`);
               else apply(isoDate);
@@ -404,6 +445,7 @@ function DatePopover({
         <div className={css.Footer}>
           <DateInput
             {...inputProps}
+            id={hasFeedback ? undefined : fieldId}
             ref={inputRef}
             mode={mode}
             required={required}
@@ -429,6 +471,13 @@ function DatePopover({
         </div>
       </div>
     </PickerPopover>
+  );
+  return hasFeedback ? (
+    <FieldChrome id={fieldId} label={label} hint={hint} error={error} describedBy={valueId}>
+      {(a11y) => renderPicker(a11y.id, a11y['aria-describedby'])}
+    </FieldChrome>
+  ) : (
+    renderPicker()
   );
 }
 
