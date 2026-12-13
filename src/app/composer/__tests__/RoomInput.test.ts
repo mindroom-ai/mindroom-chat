@@ -299,6 +299,7 @@ vi.mock('folds', async (importOriginal) => {
     OverlayCenter: Wrapper,
     PopOut: Wrapper,
     Scroll: Wrapper,
+    Spinner: Wrapper,
     Text: Wrapper,
     // Icon buttons name themselves in tooltips; render only the trigger.
     Tooltip: () => null,
@@ -401,6 +402,7 @@ vi.mock('../upload/UploadCard', () => ({
 }));
 
 vi.mock('../upload/UploadCardRenderer', () => ({
+  getFileTypeIcon: () => 'File',
   UploadCardRenderer: ({
     fileItem,
     autoUpload = true,

@@ -511,19 +511,31 @@ test('confirmation under the phone navigation drawer sends without changing the 
   const { releaseUpload, sends } = await start(page, 'drawer');
   const pane = page.locator('[data-pending-submission="pane"]');
   await expect(pane).toBeVisible();
-  const [paneBox, columnBox, cancelBox] = await Promise.all([
+  await expect(pane.locator('header')).toHaveCSS('border-block-end-style', 'solid');
+  const cancel = pane.getByRole('button', { name: 'Cancel', exact: true });
+  await expect(cancel).toBeInViewport({ ratio: 1 });
+  await expect(pane.getByRole('button', { name: 'Back', exact: true })).toBeInViewport({
+    ratio: 1,
+  });
+  const [paneBox, columnBox] = await Promise.all([
     pane.boundingBox(),
     page.getByTestId('thread-column').boundingBox(),
-    pane.getByRole('button', { name: 'Cancel', exact: true }).boundingBox(),
   ]);
-  if (!paneBox || !columnBox || !cancelBox)
-    throw new Error('Expected a full-height pane and Cancel');
-  const paneBottom = paneBox.y + paneBox.height;
+  if (!paneBox || !columnBox) throw new Error('Expected a full-height pane');
   expect(paneBox.y).toBe(columnBox.y);
-  expect(paneBottom).toBeCloseTo(844, 0);
-  const cancelInset = paneBottom - (cancelBox.y + cancelBox.height);
-  expect(cancelInset).toBeGreaterThan(0);
-  expect(cancelInset).toBeLessThanOrEqual(24);
+  expect(paneBox.y + paneBox.height).toBeCloseTo(844, 0);
+  const gaps = await pane.locator(':scope > div').evaluate((stage) => {
+    const outer = stage.getBoundingClientRect();
+    const card = stage.firstElementChild!.getBoundingClientRect();
+    const { paddingBlockStart, paddingBlockEnd } = getComputedStyle(stage);
+    return {
+      start: card.top - outer.top - parseFloat(paddingBlockStart),
+      end: outer.bottom - card.bottom - parseFloat(paddingBlockEnd),
+    };
+  });
+  expect(gaps.start).toBeGreaterThan(0);
+  expect(gaps.end).toBeCloseTo(gaps.start, 0);
+  await shot(page, 'starting-thread-phone');
   const roomUrl = page.url();
   const drawer = page.locator('#phone-nav-menu-button');
   await drawer.click();
