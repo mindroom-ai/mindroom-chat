@@ -22,6 +22,7 @@ import {
   getThreadSummaryReplyThrough,
 } from '../../matrix/client/unopenedThreadEdits';
 import {
+  mergeThreadSources,
   resolveThreadRevision,
   type ThreadRevision,
   type ThreadSource,
@@ -49,7 +50,12 @@ import {
   threadReplyPoint,
   type ThreadReplyObservation,
 } from '../../matrix/client/threadReplyCounts';
-import { resolveThreadRootRevision } from '../../event-store/threads/threadRecord';
+import type { ThreadRecord } from '../../event-store/threads/types';
+import {
+  resolveThreadRootRevision,
+  threadRecordInputs,
+  type ThreadHistory,
+} from '../../event-store/threads/threadRecord';
 import { getRoomThreadSchedules } from '../../event-store/threads/threadScheduledStatus';
 import {
   getPreferredVisibleThreadReplyEvents,
@@ -73,7 +79,7 @@ import { getFinishingEdit, getThreadReplyActivityTs } from '../../event-store/th
 const replyEvidence = (
   thread: Thread | null | undefined,
   visible: MatrixEvent[],
-  live?: CrossRoomThreadIndexEntry,
+  record?: ThreadRecord,
   fact?: AllThreadsFact,
   previous?: ThreadReplyObservation,
   omissionProvesZero = false
@@ -97,9 +103,7 @@ const replyEvidence = (
     serverReply ?? threadReplyPoint(getThreadSummaryReplyThrough(thread, through?.ts));
   // The displayed preview can be an earlier reply when the newest event is a title or is opaque.
   const replyId =
-    serverReply?.eventId ||
-    live?.threadRecord.presentation.replySource?.eventId ||
-    fallbackReply?.eventId;
+    serverReply?.eventId || record?.presentation.replySource?.eventId || fallbackReply?.eventId;
   const decreased =
     exactCount !== undefined && exactCount < (fact?.replyCount ?? (fact?.replyId ? 1 : 0));
   const partial = !complete && exactCount !== 0;
@@ -214,23 +218,42 @@ export const createCheckpointRoomReader = (
     retainedFact: AllThreadsFact | undefined,
     live?: CrossRoomThreadIndexEntry,
     detachedEvents?: AllThreadsLocalEvents,
-    previous?: ThreadReplyObservation
+    previous?: ThreadReplyObservation,
+    compact?: {
+      record?: ThreadRecord;
+      history?: ThreadHistory;
+      summary?: ThreadRecord['presentation']['summaryInfo'];
+    },
+    listedId?: string
   ): CheckpointProjection => {
-    const id = retainedFact?.id ?? live?.threadRootId;
+    if (listedId)
+      live = buildCrossRoomThreadIndexEntry({
+        room,
+        threadRootId: listedId,
+        currentUserId: userId,
+        ...snapshot(listedId),
+      });
+    const record = compact?.record ?? live?.threadRecord;
+    const id = retainedFact?.id ?? live?.threadRootId ?? record?.threadRootId;
+    const inputs = compact?.record && threadRecordInputs(compact.record);
+    const history = inputs?.ignoreReplyFallback ? undefined : compact?.history;
+    const observed = !!record || !!history?.root || !!history?.reply;
     const fact = retainedFact && scrubAllThreadsFact(retainedFact, gone);
     if (!id || (retainedFact ? !fact : gone(id)) || detachedEvents?.root?.isRedacted())
       return { removed: true };
     const restored = scrubAllThreadsLocalEvents(detachedEvents, gone);
     const thread = room.getThread(id);
     const visible = getPreferredVisibleThreadReplyEvents(thread);
-    const indexed = live ? hasCheckpointThreadEvidence(room, id, fact) : !!fact?.indexed;
+    const indexed = record
+      ? hasCheckpointThreadEvidence(room, id, fact) || !!history?.reply
+      : !!fact?.indexed;
     const omissionProvesZero = !!fact?.indexed && !indexed;
     // A live count already accounts for its redaction. The scrubbed count is only the fallback
     // when there is no previous live observation to reconcile against.
     const evidence = replyEvidence(
       thread,
       visible,
-      live,
+      record,
       previous ? retainedFact : fact,
       previous,
       omissionProvesZero
@@ -238,7 +261,7 @@ export const createCheckpointRoomReader = (
     const { complete, exactCount, decreased, superseded } = evidence;
     const listed = getThreadListRoot(room, id);
     const sdkRoot = getThreadRootCandidate(room, id, thread);
-    const liveRoot = sdkRoot ?? listed;
+    const liveRoot = sdkRoot ?? listed ?? inputs?.threadRootEvent;
     const encrypted =
       room.hasEncryptionStateEvent() || liveRoot?.isEncrypted() || restored?.root?.isEncrypted();
     const permitted = (event: MatrixEvent | undefined) =>
@@ -255,12 +278,18 @@ export const createCheckpointRoomReader = (
             senderId: fact?.senderId,
           }
         : undefined;
-    const selectedRoot = resolveThreadRootRevision(room, id, localRoot, savedRoot);
+    const selectedRoot = resolveThreadRootRevision(
+      room,
+      id,
+      inputs?.threadRootEvent ?? localRoot,
+      history?.root ? mergeThreadSources(room, savedRoot, history.root, history) : savedRoot,
+      history
+    );
     // An older live copy can still establish identity, not content or mentions.
     const root = selectedRoot?.event ?? liveRoot ?? localRoot;
     if (root?.isRedacted() || isNestedThreadReplyEvent(root)) return { removed: true };
     if (
-      !live &&
+      !record &&
       (indexed
         ? fullyListed && !listed && !complete
         : root &&
@@ -271,9 +300,9 @@ export const createCheckpointRoomReader = (
 
     const rootSender = root?.getSender() ?? live?.rootSenderId ?? fact?.senderId;
     const rootTs = root?.getTs() ?? live?.rootTs ?? fact?.rootTs;
-    if (!live && !saved && (!rootSender || (fact?.unread === undefined && !root))) return {};
+    if (!record && !saved && (!rootSender || (fact?.unread === undefined && !root))) return {};
 
-    const current = live?.threadRecord.presentation;
+    const current = record?.presentation;
     const cachedReply = !superseded ? permitted(restored?.reply) : undefined;
     const threadBundle = threadBundleForCheckpoint(root, thread, evidence);
     const summaryReply = threadBundle ? threadBundle.sdkReply : getThreadSummaryReply(thread);
@@ -333,17 +362,17 @@ export const createCheckpointRoomReader = (
         : !complete && !thread?.findEventById(source.eventId))
         ? source
         : undefined;
-    const hasLiveRoot = !!live && !!liveRoot && liveRoot === selectedRoot?.event;
+    const hasLiveRoot = !!record && !!liveRoot && liveRoot === selectedRoot?.event;
     const rootUnread = hasLiveRoot
-      ? live.isUnread && isMainTimelineMessageUnread(room, liveRoot, userId, mainReadTs)
-      : (fact?.unread ?? live?.isUnread) &&
+      ? record.status.isUnread && isMainTimelineMessageUnread(room, liveRoot, userId, mainReadTs)
+      : (fact?.unread ?? record?.status.isUnread) &&
         rootSender !== userId &&
         (rootTs ?? Infinity) > mainReadTs &&
         !isSeenThreadRoot(userId, room.roomId, id);
 
     // An approval can be newer than the text preview. Select its source once for display and save.
     const latest =
-      (live?.isUnread || detached) && thread && exactCount !== 0
+      (record?.status.isUnread || detached) && thread && exactCount !== 0
         ? getUnreadThreadReply(thread, userId, receipts, detached)
         : undefined;
     const eventId = latest?.getId();
@@ -397,6 +426,7 @@ export const createCheckpointRoomReader = (
     const localSummary = localTitle && getThreadSummaryEventInfo(localTitle);
     const summaryInfo = pickLatestThreadSummaryInfo(
       current?.summaryInfo,
+      compact?.summary,
       omissionProvesZero ? undefined : saved?.title,
       localSummary
     );
@@ -415,7 +445,7 @@ export const createCheckpointRoomReader = (
       (fact?.senderId !== userId && retained?.people.includes(userId));
     // Keep an ordinary new live entry as-is, unless confirmed replies already supersede it.
     let entry = live;
-    if (fact || exactCount !== undefined) {
+    if (compact || fact || exactCount !== undefined) {
       const projected = buildCrossRoomThreadIndexEntry({
         room,
         threadRootId: id,
@@ -424,6 +454,7 @@ export const createCheckpointRoomReader = (
         currentUserId: userId,
         summaryInfo,
         bundledPreviews,
+        compact: compact && { inputs, record, history },
         ...snapshot(id),
         evidence: {
           rootSender,
@@ -452,7 +483,14 @@ export const createCheckpointRoomReader = (
       entry = { ...projected, generation: -(live?.generation ?? 0) - 1, threadBundle };
     }
     // Without live evidence the snapshot advances only the edited preview, not the row.
-    if (!live || !entry || !id.startsWith('$')) return { entry, local };
+    if (
+      !observed ||
+      !entry ||
+      !id.startsWith('$') ||
+      record?.status.hasPendingSend ||
+      record?.status.hasFailedSend
+    )
+      return { entry, local };
 
     const { presentation: p, status } = entry.threadRecord;
     const pointersOnly =

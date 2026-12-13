@@ -198,13 +198,13 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     roomById,
     live: liveEntries,
     paused,
-    global,
+    global: outsideView ? undefined : global,
     scrollMemory,
     scopeKey,
     roomsVersion: checkpointVersion,
     pinnedByRoom,
     memberVersion: threadMembers.loadedMembersVersion,
-    searchRoomIds: global && needsEncryptedEvidence ? allowedRoomIds : undefined,
+    searchRoomIds: !outsideView && needsEncryptedEvidence ? allowedRoomIds : undefined,
   });
   const threadListsSettled = useJoinedRoomThreadLists(
     true,
@@ -212,7 +212,8 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     !paused && !outsideView,
     global ? 'all-threads' : 'foreground',
     checkpoint.priority,
-    checkpoint.onListed
+    checkpoint.onListed,
+    checkpoint.onPage
   );
   const mergedEntries = useMemo(
     () =>

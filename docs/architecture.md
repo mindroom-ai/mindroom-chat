@@ -21,9 +21,13 @@ without deep tracing. Add a mark's `atMs` to `timeOrigin` for epoch milliseconds
 [`readStartupTimeline` documentation](../src/app/lib/startupTimeline.ts) for navigation timing
 and the meaning of individual marks.
 
-### Reopening All threads
+### Reopening thread lists
 
-Global All threads merges a room-scoped checkpoint from the session event cache with the live thread index before running its ordinary filters and grouping. The checkpoint is not part of the shared index or proof of downloaded history. It stores bounded presentation facts for unencrypted rooms and event pointers for encrypted rooms. Current membership, visibility, tags, trust, redactions, and the room cache's write fences still apply. The saved scroll anchor names events rather than storing card markup. Local event reads cover visible cards, offscreen pending workflow signals, and committed search in encrypted rooms. Shared thread-list loading fetches the visible rooms' recent pages before older pages.
+Compact, Space Threads and All threads share evidence in the session event cache, not view state or SDK objects. Each list projects its live discoveries and saved rows before filtering. Room history and detached relations contribute versioned observations through the same revision resolver. Listings and standalone roots contribute even offscreen. The sidebar index stays independent. Only actual history loaders adopt SDK roots or establish downloaded coverage. Title notices retain their own store.
+
+The event repository indexes one summary per room and root by activity and referenced event IDs. Views save changed keys under room leases and reproject conflicting stored winners. Plaintext rooms keep limited preview evidence; encrypted rooms keep pointers. Receipts, membership, visibility, trust, tags and workflow remain current. Removing an event scrubs its owners in the removal transaction. Summaries count toward the room cache budget.
+
+Global cold restore selects up to 5,000 distinct roots, eligible saved anchors first, without trimming the live list or deleting older history. Room and Space read scoped pages and request more near the end. Only global position is durable. Each view owns its scroll memory, pending work and detached hydration for visible cards, waiting signals and encrypted search.
 
 ## Layout
 

@@ -31,6 +31,9 @@ import { createSyncEngine, stopSyncEngineForClient } from '../../event-store/eng
 import { useAllThreadsRooms } from './useAllThreadsRooms';
 import { ALL_THREADS_SCOPE, getAllThreadsScopeKey } from './roomCatalog';
 import { useAllThreadsController } from './useAllThreadsController';
+import { useThreadIndex, type UseThreadIndexOptions } from '../overview/useThreadIndex';
+import { createThreadRecordChanges } from '../../event-store/threads/threadRecord';
+import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { displayThreadMessageCount } from '../overview/compactThreadCardViewModel';
 import { displayThreadReplyCount } from '../threadBadgeViewModel';
 import { roomThreadFilterAtomFamily } from '../overview/roomThreadFilterState';
@@ -101,7 +104,7 @@ vi.mock('../../event-store/engine/engineContext', async () => {
     isStarted: () => true,
     persist: createEnginePersistFacade({ sessionId: SESSION }),
   };
-  return { useOptionalSyncEngine: () => engine };
+  return { useOptionalSyncEngine: () => engine, useSyncEngine: () => engine };
 });
 const SESSION = vi.hoisted(() => 'orchard-snapshot');
 const ORCHARD = '!orchard:example.org';
@@ -3194,4 +3197,206 @@ it('does not keep proposing a stale SDK root after a durable removal wins', asyn
   view.rerender(page(false, [live]));
   expect(screen.getByRole('status').textContent).toBe('empty');
   expect(await savedIds(ORCHARD)).toBeUndefined();
+});
+
+// Mount the actual list consumers, without any card or viewport. A fresh client has
+// no saved SDK sync. Leave both the room listing and /messages outstanding.
+const coldVisit = () => {
+  const client = setup();
+  const { store, roomById, mx } = client;
+  vi.mocked(mx.http.authedRequest).mockReturnValue(new Promise(() => {}));
+  const room = roomById.get(ORCHARD)!;
+  const space = new Room('!plants:example.org', mx, ME);
+  store.set(roomToParentsAtom, {
+    type: 'PUT',
+    parent: space.roomId,
+    children: [ORCHARD],
+    chatRoom: false,
+  });
+  for (const r of roomById.values())
+    vi.spyOn(r, 'fetchRoomThreads').mockReturnValue(new Promise(() => {}));
+  const wrapper = controllerWrapper(client);
+  const multi = (scope: 'space' | 'all') =>
+    renderHook(
+      () => useAllThreadsController(scope === 'all' ? ALL_THREADS_SCOPE : { kind: 'space', space }),
+      { wrapper }
+    );
+  const compact = (events: MatrixEvent[] = []) => {
+    const options: UseThreadIndexOptions = {
+      mx,
+      room,
+      threadId: undefined,
+      eventId: undefined,
+      focusedRoomOverviewRequested: false,
+      compactViewRequested: true,
+      effectiveViewMode: 'compact',
+      linkedTimelines: [],
+      renderableEventEntries: events.map((event, absoluteIndex) => ({ event, absoluteIndex })),
+      ignoredUsersSet: new Set(),
+      hideMembershipEvents: false,
+      hideNickAvatarEvents: false,
+      showHiddenEvents: false,
+      summaryMap: new Map(),
+      threadResolutionMap: new Map(),
+      currentUserId: ME,
+      requestedThreadFilterState: createDefaultThreadFilterState(),
+      threadSortFreezeState: null,
+      overviewRefreshCounter: 0,
+      overviewChanges: createThreadRecordChanges(),
+      sessionId: SESSION,
+      onStoreThreadSummary: () => undefined,
+    };
+    return renderHook(() => useThreadIndex(options), { wrapper });
+  };
+  return { room, space, multi, compact, store };
+};
+
+it('shares offscreen Compact discoveries and detached relation edits on first Space and All open', async () => {
+  const source = coldVisit();
+  const original = root();
+  const answer = reply('$answer', 200, 'Old answer');
+  listRoot(source.room, original, answer);
+  const alone = new MatrixEvent({
+    ...root().event,
+    event_id: '$standalone',
+    origin_server_ts: 150,
+  });
+  const compact = source.compact([alone]);
+  await waitFor(() => expect(compact.result.current.totalThreadCount).toBe(2));
+  const edited = (event: MatrixEvent, body: string) => {
+    const copy = new MatrixEvent(event.event);
+    copy.makeReplaced(
+      new MatrixEvent({
+        ...event.event,
+        event_id: `${event.getId()}-edit`,
+        origin_server_ts: 300,
+        content: {
+          msgtype: 'm.text',
+          body,
+          'm.new_content': { msgtype: 'm.text', body },
+          'm.relates_to': { rel_type: 'm.replace', event_id: event.getId() },
+        },
+      })
+    );
+    return copy;
+  };
+  act(() =>
+    compact.result.current.applyThreadOverviewRelationEvents({
+      room: source.room,
+      rootId: '$root',
+      rootEvent: edited(original, 'Garden plan'),
+      events: [edited(answer, 'New answer')],
+      beforeToken: 'more',
+    })
+  );
+  const record = () => compact.result.current.threadRecordMap.get('$root');
+  await waitFor(() => expect(record()?.presentation.latestReplyPreviewText).toBe('New answer'));
+  expect(record()?.presentation.rootPreviewText).toBe('Garden plan');
+  expect(record()?.cache.backwardToken).toBe('more');
+  await waitFor(async () => expect(await savedIds(ORCHARD)).toEqual(['$root', '$standalone']));
+  compact.unmount();
+  expect(original.replacingEvent()).toBeFalsy();
+  for (const scope of ['space', 'all'] as const) {
+    const target = coldVisit();
+    const view = target.multi(scope);
+    // eslint-disable-next-line no-await-in-loop
+    await waitFor(() => expect(view.result.current.displayKeys).toHaveLength(2));
+    const card = view.result.current.result.entryByKey.get(
+      getCrossRoomThreadIndexKey(ORCHARD, '$root')
+    )!;
+    expect(card.threadRecord.presentation).toMatchObject({
+      rootPreviewText: 'Garden plan',
+      latestReplyPreviewText: 'New answer',
+    });
+    expect(target.room.getThreads()).toEqual([]);
+    view.unmount();
+  }
+});
+
+it.each(['space', 'all'] as const)(
+  'reopens %s discoveries in Compact without inventing history',
+  async (scope) => {
+    const source = coldVisit();
+    const entry = listRoot(source.room, root(), reply('$answer', 300, 'Use compost'));
+    source.store.set(crossRoomThreadIndexAtom, {
+      ...source.store.get(crossRoomThreadIndexAtom),
+      entries: new Map([[entry.key, entry]]),
+    });
+    const view = source.multi(scope);
+    await waitFor(async () =>
+      expect((await savedRow())?.presentation?.preview).toBe('Use compost')
+    );
+    view.unmount();
+    const target = coldVisit();
+    const compact = target.compact();
+    await waitFor(() => expect(compact.result.current.overviewThreadRootIds).toEqual(['$root']));
+    const record = compact.result.current.threadRecordMap.get('$root')!;
+    expect(record.presentation.latestReplyPreviewText).toBe('Use compost');
+    expect(record.cache).toMatchObject({
+      eventCount: 0,
+      tailLoaded: false,
+      relationSnapshotComplete: false,
+    });
+    expect(target.room.getThreads()).toEqual([]);
+    compact.unmount();
+    const sibling = coldVisit().multi(scope === 'space' ? 'all' : 'space');
+    await waitFor(() => expect(sibling.result.current.displayKeys).toEqual([entry.key]));
+  }
+);
+
+it('picks up another visit on a warm All return without sharing position with Space', async () => {
+  await save(ORCHARD, 'First');
+  const target = coldVisit();
+  const warm = target.multi('all');
+  await waitFor(() => expect(warm.result.current.displayKeys).toHaveLength(1));
+  warm.unmount();
+  const position = { scrollTop: 456, anchors: [{ roomId: ORCHARD, rootId: '$root', offset: 1 }] };
+  await saveLocation(position);
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [fact('$more', 'Second')]);
+  const view = target.multi('all');
+  expect(view.result.current.displayKeys).toHaveLength(1);
+  await waitFor(() => expect(view.result.current.displayKeys).toHaveLength(2));
+  view.unmount();
+  const space = target.multi('space');
+  await waitFor(() => expect(space.result.current.displayKeys).toHaveLength(2));
+  expect(space.result.current.scrollMemory.get(target.space.roomId)).toBeUndefined();
+  space.result.current.checkpoint.onViewport?.(
+    { scrollTop: 12, anchors: [{ key: getCrossRoomThreadIndexKey(ORCHARD, '$more'), offset: 0 }] },
+    true
+  );
+  space.unmount();
+  expect((await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).location).toEqual(position);
+});
+
+it('reads older scoped facts only on demand and never drops live roots', async () => {
+  const rows = Array.from({ length: 620 }, (_, i) => ({
+    ...fact(`$row${i}`, `Row ${i}`),
+    activity: 1000 + i,
+  }));
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), rows);
+  const target = coldVisit();
+  const compact = target.compact([root()]);
+  await waitFor(() => expect(compact.result.current.totalThreadCount).toBe(513));
+  expect(compact.result.current.overviewThreadRootIds[0]).toBe('$row619');
+  expect(compact.result.current.threadRecordMap.has('$row0')).toBe(false);
+  await act(() => compact.result.current.standaloneRoots.loadMore());
+  await waitFor(() => expect(compact.result.current.totalThreadCount).toBe(621));
+  expect(compact.result.current.threadRecordMap.has('$root')).toBe(true);
+  compact.unmount();
+  const space = coldVisit().multi('space');
+  await waitFor(() => expect(space.result.current.displayKeys).toHaveLength(512));
+  await act(() => space.result.current.checkpoint.loadMore());
+  await waitFor(() => expect(space.result.current.displayKeys).toHaveLength(621));
+});
+
+it('includes SDK listing discoveries outside the bounded sidebar index', async () => {
+  const source = coldVisit();
+  const entry = listRoot(source.room, root(), reply('$answer', 450, 'From the listing'));
+  vi.mocked(source.room.fetchRoomThreads).mockResolvedValue(undefined);
+  const space = source.multi('space');
+  await waitFor(() => expect(roomThreadListIsListed(source.room)).toBe(true));
+  expect(source.store.get(crossRoomThreadIndexAtom).entries.size).toBe(0);
+  await waitFor(() => expect(space.result.current.displayKeys).toEqual([entry.key]));
+  space.unmount();
+  expect((await savedRow())?.presentation?.preview).toBe('From the listing');
 });

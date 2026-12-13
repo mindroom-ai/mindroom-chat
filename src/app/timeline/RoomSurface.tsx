@@ -174,6 +174,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const threadIndex = useThreadIndex({
     ...filters,
     roomOverviewReuse: props.roomOverviewReuse,
+    scrollMemory: props.compactRoomScrollStateRef?.current,
     room,
     isAgentDm,
     uncommittedBackPeek,

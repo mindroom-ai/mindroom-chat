@@ -223,6 +223,9 @@ let activeBuildContext: BuildThreadRecordContext | undefined;
 /** What each kept record was built from. */
 const recordSources = new WeakMap<ThreadRecord, ThreadRecordSources>();
 
+/** Reproject a Compact record with the same raw inputs, never its formatted text. */
+export const threadRecordInputs = (record: ThreadRecord) => recordSources.get(record)?.options;
+
 /**
  * What every record of a room reads that changes without an event of its thread: whether the
  * room's thread list is in (it decides whose reply count is used), the receipt events the room
@@ -471,7 +474,7 @@ export const buildThreadRecord = ({
       : (threadRootEvent ?? thread?.rootEvent ?? room.findEventById(threadRootId));
   const selected = evidence?.preview?.root;
   const rootRevision =
-    selected && !history?.root && !removed
+    selected && ((!history?.root && !removed) || threadRootEvent === null)
       ? selected
       : threadRootEvent === null
         ? undefined

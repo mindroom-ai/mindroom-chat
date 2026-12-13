@@ -1,3 +1,6 @@
+import { useAllThreadsCheckpoint } from '../all/useAllThreadsCheckpoint';
+import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
+import { isRestrictedTriState } from '../../event-store/threads/threadCrossRoomFilters';
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { useRoomActiveRuns } from '../../matrix/hooks/useRoomActiveRuns';
 import { useRoomBackgroundJobs } from '../../matrix/hooks/useRoomBackgroundJobs';
@@ -83,6 +86,9 @@ import {
   type IgnoredThreadEntry,
 } from '../../preferences/roamingIgnoredThreads';
 
+const NO_READS = new Map<string, number>();
+const EMPTY_MEMORY: ScrollAnchorMemory = new Map();
+
 type ThreadResolutionLike = {
   isResolved: boolean;
   tags: Record<string, unknown> | null;
@@ -111,6 +117,7 @@ type WarmThreadIndexEntry = {
   roomIgnored: Readonly<Record<string, IgnoredThreadEntry>>;
   result: Omit<
     UseThreadIndexResult,
+    | 'onViewport'
     | 'standaloneRoots'
     | 'threadListLoading'
     | 'threadListReady'
@@ -157,6 +164,7 @@ export type UseThreadIndexResult = ThreadIndexSnapshot & {
   roomSurfaceEventEntries: TimelineEventEntry[];
   visibleThreadRootData: CompactThreadRootData;
   compactThreadRootData: CompactThreadRootData;
+  onViewport?: ReturnType<typeof useAllThreadsCheckpoint>['onViewport'];
   standaloneRoots: ReturnType<typeof useRoomStandaloneRoots>;
   threadReplyCountMap: Map<string, number>;
   threadParticipantMap: Map<string, string[]>;
@@ -195,6 +203,7 @@ export type ResolveThreadIndexSnapshotOptions = {
   compactViewRequested: boolean;
   visibleThreadRootIds: string[];
   compactThreadRootIds: string[];
+  forUser?: ReadonlyMap<string, boolean>;
   compactThreadRootEventMap?: ReadonlyMap<string, MatrixEvent>;
   normalThreadRecordMap: Map<string, ThreadRecord>;
   compactThreadRecordMap: Map<string, ThreadRecord>;
@@ -289,6 +298,7 @@ export const resolveThreadIndexSnapshot = ({
   visibleThreadRootIds,
   compactThreadRootIds,
   compactThreadRootEventMap,
+  forUser,
   normalThreadRecordMap,
   compactThreadRecordMap,
   threadFilterState,
@@ -340,6 +350,7 @@ export const resolveThreadIndexSnapshot = ({
       ? normalOverviewOrdering
       : resolveThreadRecordOverviewRootIds({
           ...overviewOptions,
+          isForUser: isForUser && ((id: string) => forUser?.get(id) ?? isForUser(id)),
           threadRootIds: compactThreadRootIds,
           pinnedThreadRootIds,
           recordMap: compactThreadRecordMap,
@@ -386,6 +397,7 @@ export type UseThreadIndexOptions = {
   room: Room;
   isAgentDm?: boolean;
   roomOverviewReuse?: RoomOverviewReuse;
+  scrollMemory?: ScrollAnchorMemory;
   uncommittedBackPeek?: boolean;
   threadId: string | undefined;
   eventId: string | undefined;
@@ -416,6 +428,7 @@ export const useThreadIndex = ({
   room,
   isAgentDm = false,
   roomOverviewReuse,
+  scrollMemory = EMPTY_MEMORY,
   uncommittedBackPeek = false,
   threadId,
   eventId,
@@ -753,12 +766,58 @@ export const useThreadIndex = ({
     if (reuseCacheRef && !paused && !threadId)
       reuseCacheRef.current.baseRecordMaps = baseRecordMaps;
   }, [reuseCacheRef, paused, threadId, baseRecordMaps]);
+  // Keep reusable room inputs separate. Saved cards neither manufacture timeline events
+  // nor count as real roots for cleanup, metadata adoption or downloaded coverage.
+  const roomById = useMemo(() => new Map([[room.roomId, room]]), [room]);
+  const compact = useMemo(
+    () => ({
+      records: baseRecordMaps.compactThreadRecordMap,
+      history: cachedMetadata.rows,
+      summaries: summaryMap,
+    }),
+    [baseRecordMaps, cachedMetadata.rows, summaryMap]
+  );
+  const filter = requestedThreadFilterState;
+  const needsEvidence =
+    !!filter.freeText.trim() ||
+    !!filter.fromTerms?.length ||
+    !!filter.people?.length ||
+    filter.forMe ||
+    isRestrictedTriState(filter.agent);
+  const searchRoomIds = useMemo(
+    () => (needsEvidence ? new Set([room.roomId]) : undefined),
+    [needsEvidence, room]
+  );
+  const checkpoint = useAllThreadsCheckpoint({
+    mx,
+    roomById,
+    compact,
+    paused,
+    global: compactViewRequested && !threadId ? false : undefined,
+    scopeKey: room.roomId,
+    scrollMemory,
+    searchRoomIds,
+    roomsVersion: { metadata: trustVersion + overviewChanges.room, roomReads: NO_READS },
+  });
+  const projected = useMemo(() => {
+    const base = compact.records;
+    if (!checkpoint.entries.length) return { records: base, ids: compactThreadRootData.ids };
+    const records = new Map(base);
+    const forUser = new Map<string, boolean>();
+    for (const entry of checkpoint.entries) {
+      const { threadRootId: id, rootSenderId } = entry;
+      if (rootSenderId && ignoredUsersSet.has(rootSenderId)) continue;
+      records.set(id, entry.threadRecord);
+      forUser.set(id, entry.isForUser);
+    }
+    return { records, ids: [...records.keys()], forUser };
+  }, [compact, compactThreadRootData, checkpoint.entries, ignoredUsersSet]);
   const { records, compactRecords, snoozeNow } = useRoomWorkflowOverlay({
     room,
     mx,
     userId: currentUserId,
     records: baseRecordMaps.normalThreadRecordMap,
-    compactRecords: baseRecordMaps.compactThreadRecordMap,
+    compactRecords: projected.records,
     triggers: roomTriggers,
     roomIgnored,
     activeRunThreads,
@@ -792,7 +851,7 @@ export const useThreadIndex = ({
   const time = requestedThreadFilterState.time;
   const hasTime = time !== undefined;
   const timeRecordMap =
-    compactViewRequested && compactThreadRootData.ids.length > 0
+    compactViewRequested && projected.ids.length > 0
       ? compactThreadRecordMap
       : normalThreadRecordMap;
   const timeActivity = useMemo(
@@ -812,7 +871,8 @@ export const useThreadIndex = ({
         threadId,
         compactViewRequested,
         visibleThreadRootIds: visibleThreadRootData.ids,
-        compactThreadRootIds: compactThreadRootData.ids,
+        compactThreadRootIds: projected.ids,
+        forUser: projected.forUser,
         compactThreadRootEventMap,
         normalThreadRecordMap,
         compactThreadRecordMap,
@@ -834,7 +894,7 @@ export const useThreadIndex = ({
     threadId,
     compactViewRequested,
     visibleThreadRootData.ids,
-    compactThreadRootData.ids,
+    projected,
     compactThreadRootEventMap,
     normalThreadRecordMap,
     compactThreadRecordMap,
@@ -906,6 +966,9 @@ export const useThreadIndex = ({
     triggersFetching,
     refreshRoomThreadList,
     applyThreadOverviewRelationEvents,
-    standaloneRoots: standalone,
+    onViewport: checkpoint.onViewport,
+    standaloneRoots: checkpoint.hasMore
+      ? { ...standalone, hasMore: true, loadMore: checkpoint.loadMore }
+      : standalone,
   };
 };

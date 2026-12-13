@@ -53,6 +53,7 @@ export type CompactRoomViewProps = {
   effectiveFilterState?: ThreadFilterState;
   ignoredFilter?: ThreadFilterState['ignored'];
   listTimeBandsEnabled?: boolean;
+  onViewport?: ComponentProps<typeof CompactThreadListShell>['onViewport'];
   findListRef?: ComponentProps<typeof CompactThreadListShell>['findListRef'];
   staleCleanup?: ComponentProps<typeof CompactThreadListShell>['staleCleanup'];
   scopeStaleCleanup?: boolean;

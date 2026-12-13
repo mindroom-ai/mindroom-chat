@@ -67,6 +67,7 @@ export function CompactRoomSurface({
         room={room}
         threadRootIds={threadIndex.compactOverviewOrdering.displayOrderedIds}
         threadRecordMap={threadIndex.compactThreadRecordMap}
+        onViewport={threadIndex.onViewport}
         onThreadClick={onThreadClick}
         compactRoomScrollStateRef={compactRoomScrollStateRef}
         focusRequest={focusRequest}

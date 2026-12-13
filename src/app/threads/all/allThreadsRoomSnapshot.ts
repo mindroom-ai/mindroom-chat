@@ -221,6 +221,16 @@ export const createAllThreadsRoomSnapshot = (
     pending: new Set<string>(),
     read: (): ReadonlyMap<string, AllThreadsRow> => read(),
     retainEdits,
+    include(page: readonly AllThreadsFact[], refresh: boolean) {
+      const held = read();
+      for (const fact of page) {
+        const row = held.get(fact.id);
+        if (row && (!refresh || changed.has(fact.id))) continue;
+        held.set(fact.id, { fact });
+        lastChild = undefined;
+      }
+      if (page.length) retainEdits();
+    },
     retainEdit(id: string) {
       const row = read().get(id) ?? childRow(id);
       if (!row) return undefined;
