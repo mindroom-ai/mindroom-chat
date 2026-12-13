@@ -13,6 +13,7 @@ import {
 } from '../helpers/disposableAccounts';
 import { expectCompactCardCount } from '../helpers/compactCards';
 import { measureHitAreas } from '../helpers/hitAreas';
+import { raisedTouchConflicts } from '../helpers/raisedTouchLayers';
 import { openPaletteHistory, paletteHistoryThread } from '../helpers/paletteShortcut';
 import { openThreadsCategory } from '../helpers/threadsCategory';
 import { loginWithPassword, waitForLoggedInShell } from '../helpers/auth';
@@ -532,6 +533,7 @@ test.describe('persistent thread navigation', () => {
           );
           const { misses } = await measureHitAreas(page);
           expect(misses.filter(({ control }) => controls.has(control))).toEqual([]);
+          expect(await raisedTouchConflicts(page)).toEqual([]);
         };
         const outsideSpaces = getRoomsCategoryButton(page);
         const spaces = page.locator('button[data-category-id="home|spaces"]');
@@ -543,6 +545,16 @@ test.describe('persistent thread navigation', () => {
         await expect(outsideSpaces).toHaveAttribute('aria-expanded', 'true');
         await expect(spaces).toHaveAttribute('aria-expanded', 'true');
         await expectHeaderHitAreas();
+
+        const options = page.getByRole('button', { name: `${SPACE_NAME} options`, exact: true });
+        const spaceHeader = home.getByRole('heading').filter({ has: options });
+        await expect(options).toBeInViewport();
+        const [headerBox, optionsBox] = await Promise.all([
+          spaceHeader.boundingBox(),
+          options.boundingBox(),
+        ]);
+        expect(optionsBox!.y).toBeCloseTo(headerBox!.y, 1);
+        expect(optionsBox!.height).toBeCloseTo(headerBox!.height, 1);
 
         await page.setViewportSize({ width: 390, height: 340 });
         const agents = home.getByRole('tab', { name: /^Agents/ });
