@@ -382,11 +382,8 @@ export const resolveThreadPresentationSnapshot = ({
         (!cachedEditId || !isKnownRedactedEventId(room, cachedEditId))));
   if (allowFallback && fallbackLatestReplyPreviewText && reply) {
     const datedRetainedOwner = retainedOwner && fallbackLatestReplyTs !== undefined;
-    // Compare identities for projected owners only; keep legacy fallback elsewhere.
     const [cacheTs, comparisonTs] = replyOrderTimestamps(
-      owners?.has(reply.eventId) && fallbackReply?.ts !== undefined
-        ? fallbackReply
-        : { ts: cachedReplyTs },
+      fallbackReply?.ts !== undefined ? fallbackReply : { ts: cachedReplyTs },
       datedRetainedOwner && !cachedId ? { ts: reply.ts } : reply
     );
     if (

@@ -873,6 +873,7 @@ export const useTimelineMessageFeature = ({
         htmlReactParserOptions: rowHtmlReactParserOptions,
         linkifyOpts: rowLinkifyOpts,
       };
+      const Content = isAgentReply ? LiveReplyMessageContent : RenderMessageContent;
       const attachmentContent =
         attachmentSend &&
         renderAttachmentSendContent({
@@ -881,6 +882,7 @@ export const useTimelineMessageFeature = ({
           timelineSet,
           openThreadId: threadId,
           template: contentProps,
+          CaptionContent: Content,
           pasteAttachments: data.pasteAttachments,
           renderedEvents,
           editDraft: editing ? editDraft : undefined,
@@ -888,7 +890,6 @@ export const useTimelineMessageFeature = ({
           consumeLiveExpansion,
           isAgentReply,
         });
-      const Content = isAgentReply ? LiveReplyMessageContent : RenderMessageContent;
       const renderContent = (hydrateLongText: boolean) => (
         <PasteAttachmentsContext
           value={

@@ -214,6 +214,29 @@ describe('fresh-device bundled thread presentation', () => {
     expect(record.presentation.lastSenderId).toBe(author);
   });
 
+  it.each([
+    { bundledEdited: false, cachedTs: 1500, cachedEditTs: 5000, expected: 'Bundled answer' },
+    { bundledEdited: true, cachedTs: 2500, cachedEditTs: undefined, expected: 'Cached answer' },
+  ])('orders different reply IDs by activity (bundled edit: $bundledEdited)', (test) => {
+    const { bundledEdited, cachedTs, cachedEditTs, expected } = test;
+    const shape = summaryShape();
+    if (!bundledEdited) shape['io.mindroom.latest_reply'] = reply('$reply', 'Bundled answer', 2000);
+    const { room, root } = fixture(shape);
+    const record = buildThreadRecord({
+      room,
+      threadRootId: rootId,
+      threadRootEvent: root,
+      fallbackReply: {
+        eventId: '$cached',
+        ts: cachedTs,
+        edit:
+          cachedEditTs === undefined ? undefined : { eventId: '$cached-edit', ts: cachedEditTs },
+        text: 'Cached answer',
+      },
+    });
+    expect(record.presentation.latestReplyPreviewText).toBe(expected);
+  });
+
   it('uses a newer bundle over an older loaded reply and cached title', () => {
     const { room, root } = fixture();
     const old = new MatrixEvent({ ...reply('$old', 'Old answer', 1500), room_id: roomId });

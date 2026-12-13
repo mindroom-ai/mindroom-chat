@@ -33,6 +33,7 @@ export const renderAttachmentSendContent = ({
   timelineSet,
   openThreadId,
   template,
+  CaptionContent,
   pasteAttachments,
   renderedEvents,
   editDraft,
@@ -45,6 +46,7 @@ export const renderAttachmentSendContent = ({
   timelineSet: EventTimelineSet;
   openThreadId?: string;
   template: ComponentProps<typeof RenderMessageContent>;
+  CaptionContent: typeof RenderMessageContent;
   pasteAttachments: TimelineMessageData['pasteAttachments'];
   renderedEvents?: MatrixEvent[];
   editDraft?: MessageEditDraft;
@@ -69,8 +71,9 @@ export const renderAttachmentSendContent = ({
     );
     renderedEvents?.push(event, ...getPendingEdits(id, event, memberSet));
     const edited = !!edit || !!event.replacingEvent();
+    const Content = event === group.caption ? CaptionContent : RenderMessageContent;
     const body = (hydrateLongText: boolean, albumMore?: number) => (
-      <RenderMessageContent
+      <Content
         {...template}
         eventId={id}
         mEvent={event}

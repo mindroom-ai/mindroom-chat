@@ -1068,6 +1068,47 @@ describe('timeline message feature', () => {
     }
   );
 
+  it.each([
+    { sender: '@mindroom_agent:example.org', liveIds: ['$caption'] },
+    { sender: '@member:example.org', liveIds: [] },
+  ])(
+    'uses the live renderer only for a trusted related caption ($sender)',
+    async ({ sender, liveIds }) => {
+      const room = new Room(
+        '!room:example.org',
+        createClient({ baseUrl: 'https://example.org' }),
+        '@viewer:example.org'
+      );
+      const key = 'org.example.source_id';
+      const rows = [
+        { msgtype: 'm.text', body: 'Draft', 'io.mindroom.stream_status': 'streaming' },
+        { msgtype: 'm.file', body: 'notes.txt', url: 'mxc://example.org/file' },
+      ].map(
+        (content, index) =>
+          new MatrixEvent({
+            event_id: index === 0 ? '$caption' : '$file',
+            type: MessageEvent.RoomMessage,
+            room_id: room.roomId,
+            sender,
+            origin_server_ts: 1000,
+            content: { ...content, [key]: 'send' },
+          })
+      );
+      const sends = attachmentSendRows({ room, rows, relatedAttachments: { keys: [key] } });
+      expect(sends.hiddenEventIds.has('$file')).toBe(true);
+      const { renderer } = await mountFeature([rowFor(rows[0]!)], undefined, undefined, {
+        room,
+        attachmentSends: sends,
+      });
+      expect(
+        renderer.root.findAllByType(LiveReplyMessageContent).map(({ props }) => props.eventId)
+      ).toEqual(liveIds);
+      expect(
+        renderedContent(renderer).find(({ props }) => props.eventId === '$file')?.props
+      ).toMatchObject({ groupedAttachment: true });
+    }
+  );
+
   it('refreshes a mounted tile when its room state supplies a sender profile', async () => {
     // Keep the room state construction and sender profile update in the same millisecond.
     const now = vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
