@@ -23,14 +23,40 @@ import {
   decrypted,
 } from './test-utils/checkpointFixtures';
 
+const failDecryption = async (event: MatrixEvent) => {
+  const code = DecryptionFailureCode.MEGOLM_UNKNOWN_INBOUND_SESSION_ID;
+  const decryptEvent = vi.fn().mockRejectedValue(new DecryptionError(code, 'no key'));
+  await event.attemptDecryption({ decryptEvent } as never);
+};
+
+it('shows the sender and encrypted label for a failed summary reply before opening', async () => {
+  const room = setup();
+  enableEncryption(room);
+  const event = decrypted(new MatrixEvent({ ...root().event, sender: ME }));
+  const latest = decrypted(reply('$reply', 300, 'Water it'));
+  event.setUnsigned({ 'm.relations': { 'm.thread': { count: 1, latest_event: latest.event } } });
+  room.processListedThreadRoots([event], true, [event.event]);
+  const thread = room.getThread('$root')!;
+  await failDecryption(thread.replyToEvent!);
+  expect(thread.findEventById('$reply')).toBeUndefined();
+  const live = liveEntry(room);
+  const { entry, next } = createCheckpointRoomReader(room, ME)(undefined, live);
+  for (const card of [live, entry!]) {
+    const preview = card.threadRecord.presentation;
+    expect(preview.lastSenderId).toBe(WRITER);
+    expect(preview.latestReplyPreviewText).toBe('Encrypted message');
+    expect(preview.latestReplyPreviewLocalization).toEqual({ kind: 'encrypted' });
+    expect(preview.replySource).toBeUndefined();
+  }
+  expect(next!.fact).not.toHaveProperty('presentation');
+});
+
 it('shows but never saves the translated placeholder for a failed encrypted root', async () => {
   const room = setup();
   enableEncryption(room);
   const readable = decrypted(root());
   const failed = new MatrixEvent(readable.event);
-  const code = DecryptionFailureCode.MEGOLM_UNKNOWN_INBOUND_SESSION_ID;
-  const decryptEvent = vi.fn().mockRejectedValue(new DecryptionError(code, 'no key'));
-  await failed.attemptDecryption({ decryptEvent } as never);
+  await failDecryption(failed);
   const live = listRoot(room, failed, decrypted(reply('$reply', 300, 'Water it')));
   const read = createCheckpointRoomReader(room, ME);
   const { entry, next } = read(captureLive(room, live), live);
