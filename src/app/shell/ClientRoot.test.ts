@@ -1034,7 +1034,7 @@ describe('ClientRoot', () => {
             null,
             React.createElement(Route, {
               path: HOME_ROOM_PATH,
-              element: React.createElement(RoomRoute, { children: 'joined room' }),
+              element: React.createElement(RoomRoute, null, 'joined room'),
             })
           ),
           getHomeRoomPath(roomId)
