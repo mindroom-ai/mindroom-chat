@@ -5,6 +5,7 @@ import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
 import type { PluginEvent } from '../../plugins/messageRenderers';
 import { RenderMessageContent } from './RenderMessageContent';
+import { FileDownloadButton } from './FileHeader';
 
 const mocks = vi.hoisted(() => ({ reportBoundaryError: vi.fn(), chartRenders: vi.fn() }));
 vi.mock('../../bug-reports/error-reporting/errorReporting', async (importOriginal) => ({
@@ -112,10 +113,12 @@ describe('RenderMessageContent with client plugins', () => {
       config = {},
       original = content,
       groupedAttachment,
+      attachmentEdit,
     }: {
       config?: ClientConfig;
       original?: IContent;
       groupedAttachment?: boolean;
+      attachmentEdit?: MatrixEvent;
     } = {}
   ) => {
     const mEvent = new MatrixEvent({
@@ -135,6 +138,7 @@ describe('RenderMessageContent with client plugins', () => {
             displayName="Sender"
             msgType={String(content.msgtype)}
             groupedAttachment={groupedAttachment}
+            attachmentEdit={attachmentEdit}
             mediaAutoLoad={false}
             eventType="m.room.message"
             ts={1}
@@ -211,6 +215,50 @@ describe('RenderMessageContent with client plugins', () => {
     const recovered = update(AGENT, { ...media, explode: true }, { groupedAttachment: true });
     expect(recovered.split(`"aria-label":"Copy Link: ${body}"`)).toHaveLength(2);
     expect(recovered.split(`"aria-label":"Download ${body}"`)).toHaveLength(2);
+  });
+
+  it('uses the shown attachment revision for grouped plugin downloads', () => {
+    const original = { msgtype: 'm.file', body: 'old.zip', url: 'mxc://example.org/old' };
+    const content = {
+      ...original,
+      body: 'new.zip',
+      url: 'mxc://example.org/new',
+      'com.example.greeting': 'Preview',
+    };
+    const attachmentEdit = new MatrixEvent({
+      type: 'm.room.message',
+      room_id: '!room:example.org',
+      event_id: '$edit',
+      sender: AGENT,
+      origin_server_ts: 2,
+      content: {
+        'm.new_content': content,
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$message' },
+      },
+    });
+    const shown = render(AGENT, content, { original, attachmentEdit, groupedAttachment: true });
+    expect(shown).toContain('plugin:Preview');
+    expect(renderer!.root.findByType(FileDownloadButton).props).toMatchObject({
+      filename: 'new.zip',
+      url: content.url,
+      owner: { eventId: '$message', revisionId: '$edit', revisionTs: 2 },
+    });
+  });
+
+  it('keeps member controls when a built-in summary card replaces the file body', () => {
+    const content = {
+      msgtype: 'm.file',
+      body: 'notes.zip',
+      url: 'mxc://example.org/notes',
+      'io.mindroom.thread_summary': { version: 1, summary: 'Survey summary' },
+    };
+    const standalone = render(PERSON, content);
+    expect(standalone).toContain('Survey summary');
+    expect(standalone).not.toContain('Download notes.zip');
+    const grouped = update(PERSON, content, { groupedAttachment: true });
+    expect(grouped).toContain('Survey summary');
+    expect(grouped.split('"aria-label":"Copy Link: notes.zip"')).toHaveLength(2);
+    expect(grouped.split('"aria-label":"Download notes.zip"')).toHaveLength(2);
   });
 
   it("falls back to core when the plugin fails, and reports the failure under the plugin's tag", () => {

@@ -1,0 +1,60 @@
+// @vitest-environment jsdom
+import { renderHook } from '@testing-library/react';
+import { createClient, MatrixEvent, Room, type EventTimelineSet, type Thread } from 'matrix-js-sdk';
+import { expect, it, vi } from 'vitest';
+import { attachmentSendRows } from './attachmentSendRows';
+import { useTimelineImageSlides } from './TimelineViewport';
+
+it('reads relation-only edits for both a Classic thread-reply anchor and its folded photo', () => {
+  const sender = '@reader:example.org';
+  const mx = createClient({ baseUrl: 'https://example.org', userId: sender });
+  const room = new Room('!harbor:example.org', mx, sender);
+  const photo = (body: string) => ({
+    msgtype: 'm.image',
+    body,
+    url: `mxc://example.org/${body}`,
+    info: { mimetype: 'image/png', w: 100, h: 100 },
+  });
+  const matrixEvent = (eventId: string, ts: number, content: Record<string, unknown>) =>
+    new MatrixEvent({
+      event_id: eventId,
+      room_id: room.roomId,
+      sender,
+      type: 'm.room.message',
+      origin_server_ts: ts,
+      content,
+    });
+  const events = [0, 1].map((index) =>
+    matrixEvent(`$photo${index}`, index, {
+      ...photo(`old${index}.png`),
+      'm.relates_to': { rel_type: 'm.thread', event_id: '$thread' },
+      'io.mindroom.submission': {
+        id: 'send', version: 2, index, total: 2, role: 'attachment', more: index === 0,
+      },
+    })
+  );
+  const edits = new Map(events.map((event, index) => [
+    event.getId(),
+    matrixEvent(`$edit${index}`, index + 10, {
+      'm.relates_to': { rel_type: 'm.replace', event_id: event.getId() },
+      'm.new_content': photo(`edited${index}.png`),
+    }),
+  ]));
+  const timelineSet = {
+    relations: {
+      getChildEventsForEvent: (id: string) => ({ getRelations: () => [edits.get(id)!] }),
+    },
+  } as unknown as EventTimelineSet;
+  vi.spyOn(room, 'getThread').mockImplementation((id) =>
+    id === '$thread' ? ({ timelineSet } as Thread) : undefined
+  );
+  const { result } = renderHook(() => useTimelineImageSlides({
+    mx, room, events, rowTimelineSet: room.getUnfilteredTimelineSet(),
+    attachmentSends: attachmentSendRows({ rows: events }),
+    ignoredUsersSet: new Set(),
+  }));
+  expect(result.current().map((slide) => [slide.body, slide.owner?.revisionId])).toEqual([
+    ['edited0.png', '$edit0'],
+    ['edited1.png', '$edit1'],
+  ]);
+});

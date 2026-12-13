@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { seedSettings } from '../helpers/designChoices';
+import { fingersOn } from '../helpers/fingers';
 import {
   createPrivateRoom,
   createThreadFixture,
@@ -43,6 +44,32 @@ const footerOf = (page: Page, surface: 'room' | 'thread') =>
 const rowOf = (page: Page, eventId: string) => page.locator(`[data-message-id="${eventId}"]`);
 const copyFileLink = (row: Locator, filename: string) =>
   row.getByRole('button', { name: `Copy Link: ${filename}`, exact: true });
+const capturePageClipboard = async (page: Page) => {
+  // Other browser jobs share the machine's clipboard; capture this page's own writes.
+  await page.addInitScript(() => {
+    let copied = '';
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: (text: string) => {
+          copied = text;
+          return Promise.resolve();
+        },
+        readText: () => Promise.resolve(copied),
+      },
+    });
+  });
+};
+const holdPhotoUntil = async (page: Page, photo: Locator, action: Locator) => {
+  await photo.scrollIntoViewIfNeeded();
+  const box = (await photo.boundingBox())!;
+  const finger = await fingersOn(page);
+  await finger('touchStart', [[1, box.x + box.width / 2, box.y + box.height / 2]]);
+  try {
+    await expect(action).toBeVisible();
+  } finally {
+    await finger('touchEnd', []);
+  }
+};
 const closeThread = (page: Page) => page.getByRole('button', { name: 'Back', exact: true }).click();
 const cardOf = (page: Page, rootId: string) =>
   page.locator(`[data-compact-room-view] button[data-thread-root-id="${rootId}"]`);
@@ -285,14 +312,8 @@ test('media-only sends are one reply in an existing thread, with the member deep
   await expect(ordinary).toContainText('Are you sure that you want to delete this message?');
 });
 
-test('a grouped photo root in Threads pages through both images and counts only real replies', async ({
-  browserName,
-  context,
-  page,
-}) => {
-  await context.grantPermissions(
-    browserName === 'chromium' ? ['clipboard-read', 'clipboard-write'] : ['clipboard-read']
-  );
+test('a grouped photo root in Threads pages through both images and counts only real replies', async ({ page }) => {
+  await capturePageClipboard(page);
   const world = await setup(page, 'gallery', 'threaded');
   await sendFiles(page, footerOf(page, 'room'), [imageFile('east.png'), imageFile('west.png')]);
   const root = await eventByBody(world, 'east.png');
@@ -376,11 +397,8 @@ test('three photos use a lead tile, and a file splits two consecutive photo runs
   await expect(row.getByRole('button', { name: /more photos/ })).toHaveCount(0);
 });
 
-test('a compact photo album keeps all twenty originals in timeline order', async ({
-  context,
-  page,
-}) => {
-  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+test('a compact photo album keeps all twenty originals in timeline order', async ({ page }) => {
+  await capturePageClipboard(page);
   const world = await setup(page, 'album', 'threaded');
   const files = Array.from({ length: 20 }, (_, i) => imageFile(`album-${i + 1}.png`));
   await sendFiles(page, footerOf(page, 'room'), files);
@@ -472,10 +490,7 @@ test('a spoiler photo clips its blur until revealed', async ({ page }) => {
 test.describe('on a narrow touchscreen', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 700 } });
 
-  test('photos stay side by side and a hold reveals only that photo’s actions', async ({
-    context,
-    page,
-  }) => {
+  test('photos stay side by side and a hold reveals only that photo’s actions', async ({ page }) => {
     await seedSettings(page, { mediaAutoLoad: false });
     const world = await setup(page, 'touch', 'classic');
     await sendFiles(page, footerOf(page, 'room'), [imageFile('buoy.png'), imageFile('pier.png')]);
@@ -502,13 +517,7 @@ test.describe('on a narrow touchscreen', () => {
     expect(Math.abs(a.y - b.y)).toBeLessThan(1);
     expect(b.x).toBeGreaterThanOrEqual(a.x + a.width);
 
-    const cdp = await context.newCDPSession(page);
-    await cdp.send('Input.dispatchTouchEvent', {
-      type: 'touchStart',
-      touchPoints: [{ x: b.x + b.width / 2, y: b.y + b.height / 2 }],
-    });
-    await expect(copyFileLink(row, 'pier.png')).toBeVisible();
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await holdPhotoUntil(page, pier, copyFileLink(row, 'pier.png'));
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(page.getByRole('menuitem', { name: 'Copy Link', exact: true })).toHaveCount(0);
     await expect(copyFileLink(row, 'buoy.png')).toBeHidden();
@@ -532,10 +541,7 @@ test.describe('on a narrow touchscreen', () => {
     expect(await title.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   });
 
-  test('a held short photo keeps its center and the next file’s shortcuts tappable', async ({
-    context,
-    page,
-  }) => {
+  test('a held short photo keeps its center and the next file’s shortcuts tappable', async ({ page }) => {
     const world = await setup(page, 'short_photo_touch', 'classic');
     const filename = 'short-chart.png';
     await sendFiles(page, footerOf(page, 'room'), [
@@ -555,15 +561,7 @@ test.describe('on a narrow touchscreen', () => {
     await expect(row.locator('[data-photo-preview]')).toBeVisible();
     await expect(photoLink).toBeHidden();
     await expect(download).toBeInViewport();
-    await photo.scrollIntoViewIfNeeded();
-    const box = (await photo.boundingBox())!;
-    const cdp = await context.newCDPSession(page);
-    await cdp.send('Input.dispatchTouchEvent', {
-      type: 'touchStart',
-      touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
-    });
-    await expect(photoLink).toBeVisible();
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await holdPhotoUntil(page, photo, photoLink);
     await expect(page.getByRole('dialog')).toHaveCount(0);
     for (const action of [photo, copy, download]) {
       await expect(action).toBeInViewport({ ratio: 1 });
@@ -592,39 +590,69 @@ test.describe('on a narrow touchscreen', () => {
   }) => {
     await seedSettings(page, { mediaAutoLoad: false });
     const world = await setup(page, 'unloaded_album', 'classic');
-    const files = Array.from({ length: 5 }, (_, i) => imageFile(`unloaded-${i + 1}.png`));
+    const files = Array.from({ length: 5 }, (_, i) =>
+      imageFile(`Vacation_2026_DSC_${1042 + i}.png`)
+    );
+    const firstName = files[0]!.name;
+    const retryName = files[3]!.name;
+    const overflowName = files[4]!.name;
+    // The offline warmer can read originals before the send settles, so block media reads
+    // before uploading. Once identified, only the fourth photo stays blocked.
+    let blockedMxcPath: string | undefined;
+    const mediaReads = /\/_matrix\/(?:client|media)\/v\d+\/(?:media\/)?(?:thumbnail|download)\//;
+    await page.route(mediaReads, (route) => {
+      const request = route.request();
+      return request.method() === 'GET' &&
+        (!blockedMxcPath || new URL(request.url()).pathname.includes(blockedMxcPath))
+        ? route.abort()
+        : route.fallback();
+    });
     await sendFiles(page, footerOf(page, 'room'), files);
-    const root = await eventByBody(world, 'unloaded-1.png');
-    const fourth = await eventByBody(world, 'unloaded-4.png');
+    const root = await eventByBody(world, firstName);
+    const fourth = await eventByBody(world, retryName);
+    blockedMxcPath = String(fourth.content.url).slice('mxc://'.length);
     const row = rowOf(page, root.event_id);
-    const views = row.getByRole('button', { name: /^View unloaded-\d+\.png$/ });
+    const views = row.getByRole('button', { name: /^View Vacation_2026_DSC_\d+\.png$/ });
     await expect(views).toHaveCount(4);
-    await expect(row.getByRole('img', { name: /^unloaded-\d+\.png$/ })).toHaveCount(0);
+    await expect(row.getByRole('img', { name: /^Vacation_2026_DSC_\d+\.png$/ })).toHaveCount(0);
     for (const { name } of files.slice(0, 4)) {
-      await expect(row.getByText(name, { exact: true })).toBeVisible();
+      const label = row.getByText(name, { exact: true });
+      const download = row.getByRole('button', { name: `Download ${name}`, exact: true });
+      await expect(label).toBeVisible();
+      await expect(download).toBeVisible();
       await expect(row.getByRole('button', { name: `View ${name}`, exact: true })).toBeVisible();
+      // The real text must wrap and fit, not merely exist in an ellipsized node.
+      expect(await label.evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const bounds = element.getBoundingClientRect();
+        const lines = [...range.getClientRects()];
+        return lines.length > 1 && lines.every((line) =>
+          line.left >= bounds.left - 1 && line.right <= bounds.right + 1
+        );
+      })).toBe(true);
+      expect((await download.boundingBox())!.y).toBeGreaterThanOrEqual(
+        (await label.boundingBox())!.y + (await label.boundingBox())!.height
+      );
     }
-    await expect(row.getByText('unloaded-5.png', { exact: true })).toHaveCount(0);
-    const mxcPath = String(fourth.content.url).slice('mxc://'.length);
-    const failPhoto = (url: URL) => url.pathname.includes(mxcPath);
-    await page.route(failPhoto, (route) => route.abort());
-    await row.getByRole('button', { name: 'View unloaded-4.png', exact: true }).tap();
-    const retry = row.getByRole('button', { name: 'Retry unloaded-4.png', exact: true });
-    const fourthName = row.getByText('unloaded-4.png', { exact: true });
+    await expect(row.getByText(overflowName, { exact: true })).toHaveCount(0);
+    await row.getByRole('button', { name: `View ${retryName}`, exact: true }).tap();
+    const retry = row.getByRole('button', { name: `Retry ${retryName}`, exact: true });
+    const fourthName = row.getByText(retryName, { exact: true });
     await expect(retry).toBeVisible();
     await expect(fourthName).toBeVisible();
     const more = row.getByRole('button', { name: 'View 1 more photo', exact: true });
     await expect(more).toHaveText('+1');
     await more.tap();
-    const viewer = page.getByRole('dialog', { name: 'unloaded-4.png', exact: true });
+    const viewer = page.getByRole('dialog', { name: retryName, exact: true });
     await expect(viewer).toBeVisible();
     await viewer.getByRole('button', { name: 'Next image', exact: true }).tap();
-    const fifth = page.getByRole('dialog', { name: 'unloaded-5.png', exact: true });
+    const fifth = page.getByRole('dialog', { name: overflowName, exact: true });
     await expect(fifth.getByRole('button', { name: 'Download', exact: true })).toBeEnabled();
     await fifth.getByRole('button', { name: 'Close', exact: true }).tap();
-    await page.unroute(failPhoto);
+    await page.unroute(mediaReads);
     await retry.tap();
-    await expect(row.getByRole('img', { name: 'unloaded-4.png', exact: true })).toBeVisible();
+    await expect(row.getByRole('img', { name: retryName, exact: true })).toBeVisible();
     await expect(fourthName).toHaveCount(0);
     await expect(views).toHaveCount(3);
   });
@@ -815,19 +843,7 @@ test('the grouped row copies the full long caption from its toolbar and menu', a
 });
 
 test('two inline pastes keep their own event links beside Download', async ({ page }) => {
-  // Other browser jobs share the machine's clipboard; capture this page's own writes.
-  await page.addInitScript(() => {
-    let copied = '';
-    Object.defineProperty(navigator, 'clipboard', {
-      value: {
-        writeText: (text: string) => {
-          copied = text;
-          return Promise.resolve();
-        },
-        readText: () => Promise.resolve(copied),
-      },
-    });
-  });
+  await capturePageClipboard(page);
   const world = await setup(page, 'paste_links', 'classic');
   const footer = footerOf(page, 'room');
   const composer = editorOf(footer);
