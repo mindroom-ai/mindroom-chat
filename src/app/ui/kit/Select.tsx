@@ -82,7 +82,7 @@ export function Select({
         selected={(item) => item === value}
         onChoose={change}
         onClear={
-          clearable && value !== undefined
+          clearable && selected
             ? () => {
                 if (onClear) onClear();
                 else onChange('');

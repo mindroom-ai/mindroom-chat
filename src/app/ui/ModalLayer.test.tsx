@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { useState } from 'react';
 import { FocusTrap } from 'focus-trap-react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DialogOpenerContext, ModalLayer } from './ModalLayer';
 
@@ -115,6 +115,9 @@ describe.each(['ModalLayer', 'BottomSheet'] as const)('%s dismissal', (layer) =>
   it('leaves Escape to a composing input method and then to the nested menu', () => {
     const close = show();
     const trigger = screen.getByRole('button', { name: 'Options' });
+    const prevented = createEvent.keyDown(trigger, { key: 'Escape' });
+    prevented.preventDefault();
+    fireEvent(trigger, prevented);
     fireEvent.keyDown(trigger, { key: 'Escape', isComposing: true });
     expect(close).not.toHaveBeenCalled();
     fireEvent.click(trigger);

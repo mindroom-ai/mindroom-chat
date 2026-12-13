@@ -14,7 +14,7 @@ export const Row = style({
   alignItems: 'center',
   columnGap: config.space.S300,
   rowGap: config.space.S100,
-  '@container': { '(width < 320px)': { gridTemplateColumns: 'minmax(0, 1fr)' } },
+  '@container': { '(inline-size < 320px)': { gridTemplateColumns: 'minmax(0, 1fr)' } },
 });
 export const Term = style({ color: color.SurfaceVariant.OnContainer, overflowWrap: 'anywhere' });
 export const Value = style({ margin: 0, minInlineSize: 0, overflowWrap: 'anywhere' });

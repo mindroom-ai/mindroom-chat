@@ -5,7 +5,7 @@ import { config } from 'folds';
 export const SheetContainer = style({
   position: 'fixed',
   insetInline: 0,
-  bottom: 0,
+  insetBlockEnd: 0,
   display: 'flex',
   justifyContent: 'center',
 });
@@ -14,9 +14,13 @@ export const SheetBody = style({
   display: 'flex',
   flexDirection: 'column',
   minHeight: 0,
-  // Clear of the home indicator at the bottom of a phone.
-  paddingBottom: `calc(${config.space.S200} + env(safe-area-inset-bottom, 0px))`,
+  paddingBlockEnd: config.space.S200,
 });
+
+// The last piece of chrome clears the home indicator, whether or not there is a footer.
+const homeInset = 'env(safe-area-inset-bottom, 0px)';
+export const BodyAtEdge = style({ paddingBlockEnd: `calc(${config.space.S200} + ${homeInset})` });
+export const Footer = style({ flexShrink: 0, paddingBlockEnd: homeInset });
 
 // The sheet's title lines up with the content under it; its close button keeps to the corner.
 globalStyle(`${SheetContainer} header`, {

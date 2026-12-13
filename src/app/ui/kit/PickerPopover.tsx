@@ -48,6 +48,7 @@ function TrappedPicker({
     <FocusTrap
       focusTrapOptions={{
         initialFocus: false,
+        setReturnFocus: () => triggerRef.current ?? false,
         fallbackFocus: () => contentRef.current ?? document.body,
         escapeDeactivates: (event) => stopPropagation(event) && dismiss(),
         clickOutsideDeactivates: (event) => !isOpener(event) && dismiss(),

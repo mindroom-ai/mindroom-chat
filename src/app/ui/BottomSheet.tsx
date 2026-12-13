@@ -1,5 +1,6 @@
 import { useEffect, useRef, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { Box, config, Overlay, OverlayBackdrop, PopOutContainerProvider, Text } from 'folds';
+import classNames from 'classnames';
 import { FocusScope, mergeProps, useDialog, useModalOverlay } from 'react-aria';
 import { holdModalSheet } from '../lib/portalOverlay';
 import { DialogCloseButton } from './DialogChrome';
@@ -110,9 +111,11 @@ export function BottomSheet({
                     </Header>
                   }
                 >
-                  <div className={css.SheetBody}>{children}</div>
+                  <div className={classNames(css.SheetBody, !footer && css.BodyAtEdge)}>
+                    {children}
+                  </div>
                 </PageScroll>
-                {footer && <div style={{ flexShrink: 0 }}>{footer}</div>}
+                {footer && <div className={css.Footer}>{footer}</div>}
               </div>
             </Modal>
             <div ref={mountMenus} />
