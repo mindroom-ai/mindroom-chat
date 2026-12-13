@@ -14,6 +14,7 @@ import {
   RoomEvent,
 } from 'matrix-js-sdk';
 import { FeatureSupport, Thread, ThreadEvent } from 'matrix-js-sdk/lib/models/thread';
+import { countLoadedThreadReplies } from '../../event-store/threads/threadUtils';
 import { keepThreadReplyCounts } from '../../matrix/client/threadReplyCounts';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1523,9 +1524,12 @@ describe('thread session first paint', () => {
           },
         });
 
-      const cachedReplies = Array.from({ length: 10 }, (_, idx) =>
-        makeReplyEvent(`$r${idx + 1}`, 100 + idx + 1)
-      );
+      // Cache has $r2..$r11 (10 replies), genuinely missing older reply $r1.
+      const cachedReplies = Array.from({ length: 10 }, (_, idx) => {
+        const replyEvent = makeReplyEvent(`$r${idx + 2}`, 100 + idx + 2);
+        replyEvent.setThreadId('$a');
+        return replyEvent;
+      });
       const r10 = makeReplyEvent('$r10', 110);
       const r11 = makeReplyEvent('$r11', 111);
       const root = new MatrixEvent({
@@ -1604,6 +1608,12 @@ describe('thread session first paint', () => {
       const view = renderOpen(runtime);
       try {
         await act(async () => undefined);
+        const loadedReplyCount = countLoadedThreadReplies(
+          '$a',
+          [root, ...cachedReplies],
+          thread.events
+        );
+        expect(loadedReplyCount).toBe(10);
         expect(view.session.snapshot.history.backwardBoundaryConfirmed).toBe(false);
         expect(view.session.snapshot.history.confirmedSdkReplyCount).toBe(11);
         expect(
@@ -1612,7 +1622,7 @@ describe('thread session first paint', () => {
             history: view.session.snapshot.history,
             thread,
             liveRoot: root,
-            loadedReplyCount: 10,
+            loadedReplyCount,
             targetedOpen: false,
           })
         ).toBe(true);

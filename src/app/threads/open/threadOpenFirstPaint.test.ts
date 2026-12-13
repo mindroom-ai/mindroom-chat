@@ -1,4 +1,11 @@
-import { createClient, MatrixEvent, Room, type MatrixClient, type Thread } from 'matrix-js-sdk';
+import {
+  createClient,
+  EventStatus,
+  MatrixEvent,
+  Room,
+  type MatrixClient,
+  type Thread,
+} from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   downloadCachedAttachment,
@@ -87,6 +94,31 @@ describe('threadSeedHasGap', () => {
 
     expect(threadSeedHasGap(room, '$root', [reply(1)])).toBe(true);
     expect(threadSeedHasGap(room, '$root', [reply(1), reply(2)])).toBe(false);
+  });
+
+  it('still detects a gap when a failed local echo sits alongside a partial seed', () => {
+    const mx = createClient({ baseUrl: 'https://example.org' });
+    const room = new Room('!room:example.org', mx, '@user:example.org');
+    const rootEvent = new MatrixEvent({
+      event_id: '$root',
+      unsigned: { 'm.relations': { 'm.thread': { count: 2 } } },
+    });
+    const r2 = reply(2);
+    r2.setThreadId('$root');
+    const failedEcho = reply(99);
+    failedEcho.setThreadId('$root');
+    failedEcho.setStatus(EventStatus.NOT_SENT);
+    vi.spyOn(room, 'getThread').mockReturnValue({
+      id: '$root',
+      rootEvent,
+      events: [r2, failedEcho],
+      length: 3,
+      pendingReplyCount: 1,
+      initialEventsFetched: false,
+      getUnfilteredTimelineSet: () => room.getUnfilteredTimelineSet(),
+    } as unknown as Thread);
+
+    expect(threadSeedHasGap(room, '$root', [r2])).toBe(true);
   });
 });
 
