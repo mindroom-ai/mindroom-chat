@@ -4907,6 +4907,47 @@ describe('desktop access browser extension RPCs', () => {
     expect(request.mock.calls).toEqual([connectCall]);
   });
 
+  it('does not retry a failed Connect repair on status refresh after staging', async () => {
+    const initial = makeBaseStatus();
+    initial.browser = { ...initial.browser!, configured: true, mode: 'extension' };
+    let browserDetected = false;
+    const request = vi.fn(async (action: string) => {
+      const inspecting = action === 'inspect_browser_extension';
+      if (!browserDetected) return inspecting ? availableBundle : { installation };
+      return {
+        installation: {
+          ...installation,
+          browsers: [
+            {
+              browser_name: 'Chrome',
+              manifest_path: '/fixture-home/NativeMessagingHosts/chat.mindroom.browser.json',
+              ...(inspecting
+                ? { state: 'missing', error: { message: 'Missing manifest.' } }
+                : { state: 'write_failed', error: { message: 'Permission denied.' } }),
+            },
+          ],
+        },
+      };
+    });
+    const { access } = makeHarness(request, { saved: true, initial });
+    await access.start();
+    expect(request).toHaveBeenCalledWith('install_browser_extension', {});
+
+    browserDetected = true;
+    request.mockClear();
+    access.noteGesture();
+    const failedRepair = {
+      ok: true,
+      value: { browserExtension: { installed: true, syncError: 'Chrome: Permission denied.' } },
+    };
+    await expect(access.browserConnect(testAccountKey)).resolves.toMatchObject(failedRepair);
+    expect(request).toHaveBeenCalledWith('install_browser_extension', {});
+
+    request.mockClear();
+    await expect(access.getStatus()).resolves.toMatchObject(failedRepair);
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it('writes extension files under the test helper home, not the inherited home', async () => {
     const userDataDir = makeTempDir();
     const inheritedHome = makeTempDir();
