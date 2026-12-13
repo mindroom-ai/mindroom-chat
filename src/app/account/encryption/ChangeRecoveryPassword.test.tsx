@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { FocusTrap } from 'focus-trap-react';
+import type { Options as FocusTrapOptions } from 'focus-trap';
+import { createPortal } from 'react-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChangeRecoveryPassword } from './ChangeRecoveryPassword';
+import { NewRecoveryPasswordFields } from './NewRecoveryPasswordFields';
 import { keyFromRecoveryInput } from './recoveryInput';
 import {
   CRYPTO_NOT_FOUND,
@@ -265,7 +269,7 @@ describe('ChangeRecoveryPassword', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('can hide a revealed password after a retryable write locks the fields', async () => {
+  it('can hide and show passwords after a retryable write locks the fields', async () => {
     store.mockRejectedValueOnce(new Error(SECRET_STORAGE_INCOMPLETE));
     renderChange(false);
     const password = screen.getByLabelText<HTMLInputElement>('Recovery password');
@@ -275,12 +279,50 @@ describe('ChangeRecoveryPassword', () => {
     await chooseNewPassword();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
     expect(password.disabled).toBe(true);
+    expect(screen.getByLabelText<HTMLInputElement>('Confirm recovery password').disabled).toBe(
+      true
+    );
     const hide = screen.getByRole<HTMLButtonElement>('button', { name: 'Hide password' });
     expect(hide.disabled).toBe(false);
     fireEvent.click(hide);
     expect(password.type).toBe('password');
-    expect(screen.getAllByRole('button', { name: 'Show password' })).toContain(hide);
-    expect(hide.disabled).toBe(true);
+    const show = screen.getAllByRole<HTMLButtonElement>('button', { name: 'Show password' });
+    expect(show).toContain(hide);
+    expect(show.every((toggle) => !toggle.disabled)).toBe(true);
+    fireEvent.click(hide);
+    expect(password.type).toBe('text');
+  });
+
+  it('resumes the outer focus trap with locked fields after authentication closes', () => {
+    const options: FocusTrapOptions = {
+      initialFocus: false,
+      tabbableOptions: { displayCheck: 'none' },
+    };
+    const layers = (locked: boolean, authenticating: boolean) => (
+      <FocusTrap focusTrapOptions={options}>
+        <div>
+          <form>
+            <NewRecoveryPasswordFields disabled={locked} />
+            <button type="submit" disabled={locked}>
+              Continue
+            </button>
+          </form>
+          {authenticating &&
+            createPortal(
+              <FocusTrap focusTrapOptions={options}>
+                <div>
+                  <button type="button">Authenticate</button>
+                </div>
+              </FocusTrap>,
+              document.body
+            )}
+        </div>
+      </FocusTrap>
+    );
+    const { rerender } = render(layers(false, false));
+    rerender(layers(true, true));
+    expect(screen.getByRole('button', { name: 'Authenticate' })).toBeTruthy();
+    expect(() => rerender(layers(true, false))).not.toThrow();
   });
 
   it('keeps the dialog open while running and on the saved step, never otherwise', async () => {

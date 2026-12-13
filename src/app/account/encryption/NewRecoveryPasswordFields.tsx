@@ -35,11 +35,11 @@ function RecoveryPasswordField({
       autoComplete="new-password"
       disabled={disabled}
       after={
+        // Keep the toggle tabbable during submission so SecurityOverlay's focus trap can resume.
         <IconButton
           type="button"
           size="300"
           radii="300"
-          disabled={disabled && !visible}
           aria-label={visible ? t('sharedUi.passwordInput.hide') : t('sharedUi.passwordInput.show')}
           aria-pressed={visible}
           onClick={() => setVisible((current) => !current)}
