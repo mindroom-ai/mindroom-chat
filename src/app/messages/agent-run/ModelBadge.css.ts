@@ -101,7 +101,7 @@ export const InlineBadge = style([
     gridArea: '2 / 1',
     justifySelf: 'start',
     alignSelf: 'stretch',
-    maxInlineSize: `min(100%, ${inlineBadgeMaxWidth})`,
+    maxInlineSize: `min(100%, ${inlineBadgeMaxWidth}, var(--reading-identity-width, 100%))`,
     selectors: { '&&': { minBlockSize: 0, justifyContent: 'start', alignItems: 'start' } },
     '@media': {
       '(pointer: coarse)': {

@@ -1,9 +1,11 @@
-import { createVar, fallbackVar, globalStyle, style } from '@vanilla-extract/css';
+import { createVar, fallbackVar, globalStyle, keyframes, style } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
 import { ScrollableMenuRows } from '../ui/ScrollableMenu.css';
 import { glassDenseOverBackdrop } from '../ui/styles/Glass.css';
+import { motion } from '../ui/styles/Motion.css';
 import { touchTarget } from '../ui/styles/touchTarget';
 import { inlineBadgeGap } from './agent-run/ModelBadge.css';
+import { MESSAGE_SENDER_TARGET_PX as senderTargetPx } from './layout/config';
 
 /** The message row; its options bar is positioned against it. */
 export const MessageBase = style({
@@ -11,7 +13,7 @@ export const MessageBase = style({
   outline: 'none',
 });
 
-const senderTargetPx = 44;
+const readingIdentityMax = 'min(100%, var(--reading-identity-width, 100%))';
 /**
  * Outside phone reading, keep the header tight so the hover toolbar measures only its occupied
  * width. Reserve the sender's touch area in the row without covering links in the body.
@@ -20,7 +22,8 @@ export const SenderLine = style({
   width: 'fit-content',
   maxWidth: '100%',
 });
-globalStyle(`${SenderLine} button`, {
+// The inline pill keeps its compact button sizes. :where() leaves the identity rules' precedence.
+globalStyle(`${SenderLine} button:not(:where([data-message-toolbar] *))`, {
   '@media': {
     '(pointer: coarse)': {
       minBlockSize: senderTargetPx,
@@ -40,7 +43,7 @@ export const ReadingIdentity = style({
       gridArea: '1 / 1 / span 2',
       justifySelf: 'start',
       minInlineSize: senderTargetPx,
-      maxInlineSize: '100%',
+      maxInlineSize: readingIdentityMax,
     },
   },
 });
@@ -50,6 +53,7 @@ export const ReadingSenderLine = style({
   alignSelf: 'stretch',
   selectors: {
     '&&': {
+      position: 'relative',
       display: 'grid',
       width: '100%',
       gridTemplateColumns: `minmax(${senderTargetPx}px, 1fr) minmax(0, max-content)`,
@@ -79,7 +83,7 @@ globalStyle(`${ReadingSenderLine} > ${readingSender}, ${ReadingIdentity} > ${rea
   justifySelf: 'start',
   alignSelf: 'stretch',
   alignItems: 'center',
-  maxInlineSize: '100%',
+  maxInlineSize: readingIdentityMax,
   // Match the visual center of the avatar, whose wrapper has a 4 px top inset.
   paddingBlockStart: toRem(4),
 });
@@ -92,6 +96,8 @@ globalStyle(`${ReadingIdentity} > ${readingSender}`, {
 
 /** Let the single time control take one or both rows of the reading header. */
 export const ReadingTime = style({ selectors: { '&&': { display: 'contents' } } });
+// Keep both clock rows in layout while the pill takes their place.
+export const ReadingTimeHidden = style({ visibility: 'hidden' });
 
 /** Subtle compact timestamp in the empty avatar column of a hovered follow-up row. */
 export const CollapsedTime = style({
@@ -208,6 +214,16 @@ export const MessageOptionsBaseAbove = style({
   '@media': {
     '(pointer: coarse)': {
       insetBlockStart: toRem(-32),
+    },
+  },
+});
+
+const readingToolbarFade = keyframes({ from: { opacity: 0 } });
+export const ReadingToolbar = style({
+  selectors: { '&&': { insetBlockStart: '50%', insetInlineEnd: 0, translate: '0 -50%' } },
+  '@media': {
+    '(prefers-reduced-motion: no-preference)': {
+      animation: `${readingToolbarFade} ${motion.duration.Fast} ${motion.easing.Decelerate}`,
     },
   },
 });

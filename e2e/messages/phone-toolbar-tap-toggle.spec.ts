@@ -81,16 +81,22 @@ const run = async (browser: Browser, baseURL: string | undefined, engine: string
     const text = row.getByText(REPLY, { exact: true });
     await expect(text).toBeVisible({ timeout: 30_000 });
     const toolbar = row.getByRole('button', { name: 'Reply', exact: true });
+    const time = row.locator('[data-message-sender-line] time');
     await expect(toolbar).toHaveCount(0);
+    await expect(time).toBeVisible();
 
     await tap(page, text);
     await expect(toolbar, 'the toolbar after the first tap').toBeVisible();
+    await expect(time).toBeHidden();
 
     await tap(page, text);
     await expect(toolbar, 'the toolbar after the second tap').toHaveCount(0);
+    await expect(time).toBeVisible();
 
     await tap(page, text);
     await expect(toolbar, 'the toolbar after the third tap').toBeVisible();
+    await tap(page, row.getByRole('button', { name: 'More Options', exact: true }));
+    await expect(page.getByRole('menuitem', { name: 'Save for later' })).toBeVisible();
   } finally {
     await context.close();
   }

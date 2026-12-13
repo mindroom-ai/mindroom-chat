@@ -13,6 +13,7 @@ import { agentId, makeUiEvent, makeUiRoom, viewerId } from '../ui-actions/testUt
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
 import { MessageInlineCanvasContext } from './hoverToolbarPlacement';
 import { AvatarColumn, BubbleContent } from './layout/layout.css';
+import * as readingLayout from './layout/usePhoneReadingLayout';
 import { matrixRoute } from './reminders/__tests__/fixtures';
 import { useRemindersTransports } from './reminders/useRemindersTransport';
 import type { MessageProps } from './Message';
@@ -75,7 +76,12 @@ const mountMessage = async (
   appearance?: Partial<
     Pick<
       MessageProps,
-      'collapse' | 'embedded' | 'messageLayout' | 'canSendReaction' | 'canReplyInThread'
+      | 'collapse'
+      | 'embedded'
+      | 'groupedEventIds'
+      | 'messageLayout'
+      | 'canSendReaction'
+      | 'canReplyInThread'
     >
   >,
   eventFields?: Record<string, unknown>,
@@ -176,10 +182,11 @@ const press = async (
     // jsdom has no PointerEvent.
     const down = new MouseEvent('pointerdown', { bubbles: true, button: 0 });
     Object.defineProperty(down, 'pointerType', { value: pointerType });
+    Object.defineProperty(down, 'isPrimary', { value: true });
     target.dispatchEvent(down);
     focus?.focus();
     beforeClick?.();
-    fireEvent.click(target);
+    fireEvent.click(target, { detail: 1 });
   });
 };
 
@@ -205,6 +212,90 @@ const allowMenuFocus = () => {
 };
 
 describe('Message toolbar on a phone', () => {
+  it('reveals the compact timestamp of a grouped follow-up on keyboard focus and touch', async () => {
+    vi.spyOn(readingLayout, 'usePhoneReadingLayout').mockReturnValue(true);
+    const { text } = await mountMessage(false, undefined, undefined, {
+      collapse: true,
+      groupedEventIds: ['$event', '$other'],
+    });
+    const message = row();
+    expect(message.querySelector('time')).toBeNull();
+    act(() => message.focus());
+    expect(message.querySelector('time')).not.toBeNull();
+    act(() => message.blur());
+    expect(message.querySelector('time')).toBeNull();
+
+    mockPointerFocus(message);
+    await press(text, 'touch', message);
+    expect(message.querySelector('time')).not.toBeNull();
+    expect(toolbarShown()).toBe(false);
+  });
+
+  it('keeps keyboard focus on the legacy path and uses the menu for a pen tap without a visible header', async () => {
+    vi.spyOn(readingLayout, 'usePhoneReadingLayout').mockReturnValue(true);
+    allowMenuFocus();
+    const { text } = await mountMessage(false, undefined, undefined, { collapse: true });
+    act(() => row().focus());
+    expect(toolbarShown()).toBe(true);
+    expect(screen.queryByRole('menu')).toBeNull();
+    act(() => row().blur());
+
+    const selection = document.getSelection();
+    selection?.selectAllChildren(text);
+    await press(text, 'pen', row(), () => selection?.removeAllRanges());
+    expect(screen.queryByRole('menu')).toBeNull();
+
+    await press(text, 'pen');
+    expect(toolbarShown()).toBe(false);
+    expect(screen.getByRole('menuitem', { name: 'Reply' })).toBeTruthy();
+  });
+
+  it('leaves a headerless failed file send intact when its phone menu has no actions', async () => {
+    vi.spyOn(readingLayout, 'usePhoneReadingLayout').mockReturnValue(true);
+    allowMenuFocus();
+    const { text } = await mountMessage(
+      false,
+      undefined,
+      undefined,
+      { collapse: true },
+      { event_id: '~local', content: { msgtype: 'm.file', body: 'plain reply' } },
+      undefined,
+      EventStatus.NOT_SENT
+    );
+    await press(text, 'touch');
+    expect(row().contains(text)).toBe(true);
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(row().querySelector('[data-message-toolbar]')).toBeNull();
+  });
+
+  it('returns focus from phone Reply details without opening the floating toolbar', async () => {
+    vi.spyOn(readingLayout, 'usePhoneReadingLayout').mockReturnValue(true);
+    allowMenuFocus();
+    const { text } = await mountMessage(false, undefined, undefined, undefined, {
+      sender: agentId,
+      content: {
+        msgtype: 'm.text',
+        body: 'plain reply',
+        'io.mindroom.ai_run': { version: 1, status: 'completed', tools: { count: 3 } },
+      },
+    });
+    await press(text, 'touch');
+    await press(screen.getByRole('menuitem', { name: 'Reply details' }), 'touch');
+    const dialog = screen.getByRole('dialog', { name: 'Reply details' });
+    const close = within(dialog).getByRole('button', { name: 'Close' });
+    await waitFor(() => expect(document.activeElement).toBe(close));
+    // The trap restores focus on a timer. Flush the resulting React update before asserting.
+    vi.useFakeTimers();
+    try {
+      fireEvent.keyDown(close, { key: 'Escape' });
+      await act(async () => vi.advanceTimersByTime(0));
+      expect(document.activeElement).toBe(row());
+      expect(row().querySelector('[data-message-toolbar]')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('offers Save or Remove from Saved through the phone toolbar menu', async () => {
     allowMenuFocus();
     const { mx, text } = await mountMessage();
@@ -220,19 +311,25 @@ describe('Message toolbar on a phone', () => {
     expect(screen.getByText('Remove from Saved')).toBeTruthy();
   });
 
-  it('keeps Forward open after dismissing the phone menu and restores its opener on close', async () => {
-    allowMenuFocus();
-    const text = await renderMessage();
-    await press(text, 'touch', row());
-    const opener = screen.getByRole('button', { name: 'More Options' });
-    await press(opener, 'touch', opener);
-    fireEvent.click(screen.getByText('Forward', { exact: true }));
-    const dialog = screen.getByRole('dialog', { name: 'Forward message' });
-    expect(within(dialog).getByText('plain reply')).toBeTruthy();
-    expect(screen.queryByText('Save for later')).toBeNull();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
-    await waitFor(() => expect(document.activeElement).toBe(opener));
-  });
+  it.each([true, false])(
+    'keeps Forward open after dismissing the phone menu and restores its opener (reading=%s)',
+    async (reading) => {
+      vi.spyOn(readingLayout, 'usePhoneReadingLayout').mockReturnValue(reading);
+      allowMenuFocus();
+      const { text } = await mountMessage(false, undefined, undefined, { collapse: reading });
+      await press(text, 'touch', row());
+      const opener = reading ? row() : screen.getByRole('button', { name: 'More Options' });
+      if (!reading) await press(opener, 'touch', opener);
+      fireEvent.click(screen.getByText('Forward', { exact: true }));
+      const dialog = screen.getByRole('dialog', { name: 'Forward message' });
+      expect(within(dialog).getByText('plain reply')).toBeTruthy();
+      expect(screen.queryByText('Save for later')).toBeNull();
+      await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+      await waitFor(() => expect(document.activeElement).toBe(opener));
+      if (reading) expect(row().querySelector('[data-message-toolbar]')).toBeNull();
+    }
+  );
 
   function mockRoomAgent(hasAgent: boolean) {
     vi.spyOn(roomServer, 'useRoomMindroomServer').mockReturnValue({
