@@ -1,4 +1,12 @@
-import React, { ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
+import React, {
+  ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { Box, Button, Chip, Icon, Icons, Spinner, Text, as } from 'folds';
 import classNames from 'classnames';
@@ -21,6 +29,7 @@ import { useLongPress } from '../../lib/hooks/useLongPress';
 import { hasAttachmentLink } from '../MessageCopyLinkItem';
 import { AttachmentActions } from './AttachmentActions';
 import { ImageGallery } from './ImageGallery';
+import { ImageSlidesContext, type ImageSlide } from './imageSlides';
 import * as css from './style.css';
 
 type RenderImageContentProps = {
@@ -37,6 +46,7 @@ type RenderImageContentProps = {
 
 type ImageContentProps = {
   body: string;
+  attachmentKey: string;
   mimeType?: string;
   url: string;
   info?: IImageInfo;
@@ -96,6 +106,7 @@ export const ImageContent = as<'div', ImageContentProps>(
   (
     {
       body,
+      attachmentKey,
       url,
       mimeType,
       info,
@@ -118,7 +129,8 @@ export const ImageContent = as<'div', ImageContentProps>(
     const { t } = useTranslation();
     const filenameId = useId();
     const mx = useMatrixClient();
-    const [viewerOpen, setViewerOpen] = useState(false);
+    const imageSlides = useContext(ImageSlidesContext);
+    const [localSlide, setLocalSlide] = useState<ImageSlide>();
     const [loaded, setLoaded] = useState(false);
     const [failed, setFailed] = useState(false);
     const [spoilerRevealed, setSpoilerRevealed] = useState(!markedAsSpoiler);
@@ -198,7 +210,7 @@ export const ImageContent = as<'div', ImageContentProps>(
       if (autoPlay) load();
     }, [autoPlay, load]);
 
-    const closeViewer = useCallback(() => setViewerOpen(false), []);
+    const closeLocalViewer = useCallback(() => setLocalSlide(undefined), []);
 
     const src = srcState.status === AsyncStatus.Success ? srcState.data : undefined;
     const ready = !!src && loaded && !failed && spoilerRevealed;
@@ -206,6 +218,7 @@ export const ImageContent = as<'div', ImageContentProps>(
     const loadFailed = failed || srcState.status === AsyncStatus.Error;
     const unavailable = needsLoad || loadFailed || (!!src && !spoilerRevealed);
     const shortcuts = showAttachmentShortcuts && hasAttachmentLink(owner);
+    const viewerOpen = !!localSlide || (!!owner && owner.eventId === imageSlides?.openingEventId);
     const showActions =
       shortcuts &&
       !viewerOpen &&
@@ -226,7 +239,19 @@ export const ImageContent = as<'div', ImageContentProps>(
     const shownName = revealDirectionControls(body);
     const caption = { alt: shownName, title: shownName };
     const showViewer = () => {
-      if (spoilerRevealed) setViewerOpen(true);
+      if (!spoilerRevealed) return;
+      // The viewer loads and saves the original, never the timeline's thumbnail.
+      const slide: ImageSlide = {
+        eventId: owner?.eventId ?? '',
+        body,
+        url,
+        mimeType: mimeType ?? FALLBACK_MIMETYPE,
+        info: info ?? {},
+        encInfo,
+        owner,
+      };
+      if (owner && imageSlides?.openViewer) imageSlides.openViewer(slide, attachmentKey);
+      else setLocalSlide(slide);
     };
     const showViewerOnEnter = (evt: React.KeyboardEvent<HTMLElement>) => {
       if (evt.key !== 'Enter') return;
@@ -406,21 +431,7 @@ export const ImageContent = as<'div', ImageContentProps>(
             {unavailable && actions}
           </>
         )}
-        {viewerOpen && (
-          // The viewer loads and saves the original, never the timeline's thumbnail.
-          <ImageGallery
-            slide={{
-              eventId: owner?.eventId ?? '',
-              body,
-              url,
-              mimeType: mimeType ?? FALLBACK_MIMETYPE,
-              info: info ?? {},
-              encInfo,
-              owner,
-            }}
-            requestClose={closeViewer}
-          />
-        )}
+        {localSlide && <ImageGallery slide={localSlide} requestClose={closeLocalViewer} />}
       </>
     );
   }

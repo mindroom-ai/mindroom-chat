@@ -32,7 +32,7 @@ const slideKey = ({ eventId, owner, url, encInfo }: ImageSlide): string =>
  */
 export function ImageGallery({ slide: origin, requestClose }: ImageGalleryProps) {
   const mx = useMatrixClient();
-  const getSlides = useContext(ImageSlidesContext);
+  const getSlides = useContext(ImageSlidesContext)?.getSlides;
   const [currentId, setCurrentId] = useState(origin.eventId);
   const [attempt, setAttempt] = useState(0);
   const [original, setOriginal] = useState<Original>();

@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { buildLoginPath } from '../env';
 import { createDefaultThreadFilterState, seedRoomOverviewState } from '../helpers/matrix';
@@ -133,11 +133,8 @@ const sendWithCaption = async (page: Page, caption: string) => {
   await page.keyboard.press('Enter');
 };
 
-const naturalWidth = (page: Page, selector: string) =>
-  page
-    .locator(selector)
-    .last()
-    .evaluate((image: HTMLImageElement) => image.naturalWidth);
+const naturalWidth = (photo: Locator) =>
+  photo.evaluate((image: HTMLImageElement) => image.naturalWidth);
 
 test('pictures and files reach the other person in an encrypted room', async ({ browser }) => {
   test.skip(
@@ -160,36 +157,141 @@ test('pictures and files reach the other person in an encrypted room', async ({ 
     { name: 'harbor.jpg', mimeType: 'image/jpeg', buffer: await drawPicture(sender, 1600, 1000) },
     { name: 'tides.txt', mimeType: 'text/plain', buffer: Buffer.from(notes) },
   ]);
-  await sendWithCaption(sender, 'Survey pictures');
-  await expect(sender.getByText('Survey pictures', { exact: true })).toBeVisible({
-    timeout: 60_000,
-  });
 
-  // Both timelines show the 800 pixel thumbnail rather than the whole picture.
-  for (const page of [sender, reader]) {
-    const picture = page.locator('img[alt="harbor.jpg"]');
-    await expect(picture).toBeVisible({ timeout: 60_000 });
-    await expect.poll(() => naturalWidth(page, 'img[alt="harbor.jpg"]')).toBe(800);
+  // The encrypted requests are opaque, but the composer sends the photo and file first,
+  // then the caption. Hold that third send until the reader has opened the standalone photo.
+  let sends = 0;
+  let releaseCaption!: () => void;
+  const captionGate = new Promise<void>((resolve) => {
+    releaseCaption = resolve;
+  });
+  await sender.route(
+    (url) =>
+      url.origin === HOMESERVER &&
+      decodeURIComponent(url.pathname).includes(`/rooms/${roomId}/send/m.room.encrypted/`),
+    async (route) => {
+      if (route.request().method() === 'PUT' && ++sends === 3) await captionGate;
+      await route.continue();
+    }
+  );
+
+  const rows = reader.locator('[data-message-id]');
+  const photo = 'img[alt="harbor.jpg"]';
+  const imageRow = rows.filter({ has: reader.locator(photo) });
+  const thumbnail = imageRow.locator(photo);
+  const downloadButton = 'button[aria-label="Download tides.txt"]';
+  const fileRow = rows.filter({ has: reader.locator(downloadButton) });
+  const caption = reader.getByText('Survey pictures', { exact: true });
+  const viewer = reader.locator('[data-image-viewer]');
+  const viewerImage = viewer.locator('img');
+  const grouped = imageRow.filter({ has: reader.locator(downloadButton) }).filter({ has: caption });
+  const groupedThumbnail = grouped.locator(photo);
+  try {
+    await sendWithCaption(sender, 'Survey pictures');
+    await expect.poll(() => sends).toBe(3);
+    await expect(thumbnail).toBeVisible({ timeout: 60_000 });
+    await expect(fileRow).toBeVisible();
+    await expect(caption).toHaveCount(0);
+    await expect(grouped).toHaveCount(0);
+    await expect.poll(() => naturalWidth(thumbnail)).toBe(800);
+    const anchor = await imageRow.getAttribute('data-message-id');
+    expect(await fileRow.getAttribute('data-message-id')).not.toBe(anchor);
+    const standalone = await thumbnail.evaluateHandle((image) => image);
+
+    await thumbnail.click();
+    await expect(viewer).toBeVisible();
+    await expect.poll(() => naturalWidth(viewerImage)).toBe(1600);
+    const original = await viewerImage.evaluate((image: HTMLImageElement) => image.src);
+
+    releaseCaption();
+    await expect(grouped).toHaveAttribute('data-message-id', anchor!);
+    await expect.poll(() => naturalWidth(groupedThumbnail)).toBe(800);
+    expect(await standalone.evaluate((image) => image.isConnected)).toBe(false);
+    await expect(
+      viewer,
+      'viewer stays open after the standalone thumbnail is replaced'
+    ).toHaveCount(1);
+    await expect(viewerImage).toHaveAttribute('src', original);
+    await expect.poll(() => naturalWidth(viewerImage)).toBe(1600);
+  } finally {
+    releaseCaption();
   }
 
-  // The viewer opens the original.
-  await reader.locator('img[alt="harbor.jpg"]').click();
-  const viewer = reader.locator('[data-image-viewer]');
+  await reader.keyboard.press('Escape');
+  await expect(viewer).toHaveCount(0);
+  await groupedThumbnail.click();
   await expect(viewer).toBeVisible();
-  await expect.poll(() => naturalWidth(reader, '[data-image-viewer] img')).toBe(1600);
+  await expect.poll(() => naturalWidth(viewerImage)).toBe(1600);
   await reader.keyboard.press('Escape');
   await expect(viewer).toHaveCount(0);
 
-  // The file downloads decrypted and whole.
-  const fileRow = reader.locator('[data-message-id]').filter({ hasText: 'tides.txt' });
+  await expect(sender.getByText('Survey pictures', { exact: true })).toBeVisible();
+  await expect.poll(() => naturalWidth(sender.locator(photo))).toBe(800);
+
+  // The grouped file downloads decrypted and whole.
   const download = reader.waitForEvent('download');
-  await fileRow.getByRole('button', { name: 'Download tides.txt', exact: true }).click();
+  await grouped.locator(downloadButton).click();
   const saved = await download;
   expect(saved.suggestedFilename()).toBe('tides.txt');
   const stream = await saved.createReadStream();
   const chunks: Buffer[] = [];
   for await (const chunk of stream) chunks.push(chunk as Buffer);
   expect(Buffer.concat(chunks).toString()).toBe(notes);
+
+  // A standalone image can change without a click or a gallery step by the reader.
+  await stageFiles(sender, [
+    { name: 'beacon.jpg', mimeType: 'image/jpeg', buffer: await drawPicture(sender, 96, 60) },
+  ]);
+  await sender.locator('[data-editable-name="RoomInput"]').press('Enter');
+  const beaconSelector = 'img[alt="beacon.jpg"]';
+  const beacon = rows.locator(beaconSelector);
+  await expect.poll(() => naturalWidth(beacon)).toBe(96);
+  // Regrouping already exercises pointer input. Use the photo’s keyboard shortcut here
+  // so the edit and deletion checks do not depend on pointer hit-testing.
+  await beacon.press('Enter');
+  await expect(viewer).toBeVisible();
+  await expect.poll(() => naturalWidth(viewerImage)).toBe(96);
+  const beaconOriginal = await viewerImage.getAttribute('src');
+
+  const beaconRow = rows.filter({ has: reader.locator(beaconSelector) });
+  const beaconId = await beaconRow.getAttribute('data-message-id');
+  const senderRow = sender.locator(`[data-message-id="${beaconId}"]`);
+  const editBeacon = async () => {
+    await senderRow.hover();
+    await senderRow.getByRole('button', { name: 'Edit Message', exact: true }).click();
+  };
+  const save = senderRow.getByRole('button', { name: 'Save', exact: true });
+  await editBeacon();
+  await senderRow.locator('[data-editable-name="MediaMessageEditor"]').fill('Beacon at dusk');
+  await save.click();
+  await expect(beaconRow.locator('[data-find-searchable="caption"]')).toContainText(
+    'Beacon at dusk'
+  );
+  await expect(viewerImage).toHaveAttribute('src', beaconOriginal!);
+
+  await editBeacon();
+  await senderRow.locator('input[type="file"]').setInputFiles({
+    name: 'beacon-updated.jpg',
+    mimeType: 'image/jpeg',
+    buffer: await drawPicture(sender, 120, 75),
+  });
+  await save.click();
+  const updated = reader.locator('[data-message-id] img[alt="beacon-updated.jpg"]');
+  await expect.poll(() => naturalWidth(updated)).toBe(120);
+  await expect(viewer, 'replacing the opened attachment dismisses its viewer').toHaveCount(0);
+
+  await updated.press('Enter');
+  await expect(viewer).toBeVisible();
+  await expect.poll(() => naturalWidth(viewerImage)).toBe(120);
+  await senderRow.hover();
+  await senderRow.getByRole('button', { name: 'More Options', exact: true }).click();
+  await sender.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+  await sender
+    .getByRole('dialog', { name: 'Delete Message' })
+    .getByRole('button', { name: 'Delete', exact: true })
+    .click();
+  await expect(updated).toHaveCount(0);
+  await expect(viewer, 'deleting the opened attachment dismisses its viewer').toHaveCount(0);
 });
 
 test('spoilers stay hidden and an oversize file does not hold back the rest', async ({

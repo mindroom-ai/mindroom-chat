@@ -701,7 +701,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadEvents,
     voiceTranscripts,
   ]);
-  const getImageSlides = useTimelineImageSlides({
+  const imageSlideSource = useTimelineImageSlides({
     room,
     events: threadEvents,
     timelineSetForRow,
@@ -1475,7 +1475,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       hideRows={hideOpeningThreadRows}
       threadCount={threadEvents.length}
       threadConversationCost={threadConversationCost}
-      getImageSlides={getImageSlides}
+      imageSlideSource={imageSlideSource}
       feature={feature}
       runErrorReceiptEvents={readThreadEvents}
       secretRequestPlan={secretRequestPlan}

@@ -30,6 +30,7 @@ import {
 import type { EventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
 import { MEDIA_MAX_SIZE } from '../../event-store/timeline/timelineRowTypes';
 import { trimReplyFromBody } from '../../matrix/room';
+import { MEDIA_SPOILER_PROPERTY } from '../../matrix/send/msgContent';
 import { bytesToSize } from '../../lib/common';
 import {
   FALLBACK_MIMETYPE,
@@ -253,6 +254,23 @@ type MImageProps = {
   keepViewerOnFallback?: boolean;
   renderImageContent: (args: RenderImageContentArgs, style: CSSProperties) => ReactNode;
   outlined?: boolean;
+};
+
+/** Attachment changes reset the image and spoiler; caption changes do not. */
+export const imageAttachmentKey = (content: MessageContent): string => {
+  const file = readEncryptedFile(content);
+  const info = readInfo<IImageInfo>(content);
+  return JSON.stringify([
+    content.url,
+    file?.url,
+    file?.iv,
+    file?.hashes?.sha256,
+    info.thumbnail_url,
+    info.thumbnail_file?.url,
+    info.thumbnail_file?.iv,
+    info.mimetype,
+    content[MEDIA_SPOILER_PROPERTY] === true,
+  ]);
 };
 
 /**
