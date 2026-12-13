@@ -1,5 +1,4 @@
-import { render } from 'dom-serializer';
-import { Element, isTag, isText, type ChildNode } from 'domhandler';
+import { isTag, isText, type ChildNode } from 'domhandler';
 import MarkdownIt from 'markdown-it';
 import { EventType, RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { htmlToEditorInput } from '../../editor/input';
@@ -165,8 +164,8 @@ const codeRanges = (body: string) => {
   return [...fences, ...inline].sort((a, b) => a.start - b.start);
 };
 
-const stripPlainBlocks = (body: string): { body: string; unclosed: boolean } => {
-  if (!blockStart.test(body)) return { body, unclosed: false };
+const stripPlainBlocks = (body: string) => {
+  if (!blockStart.test(body)) return { body, removed: '', unclosed: false };
   const code = codeRanges(body);
   const open: { tag: string; start: number; keep: number }[] = [];
   const counts = new Map<string, number>();
@@ -194,22 +193,30 @@ const stripPlainBlocks = (body: string): { body: string; unclosed: boolean } => 
   }
   let offset = 0;
   let visible = '';
+  let removed = '';
   for (const [start, end] of blocks) {
     visible += body.slice(offset, start);
+    removed += body.slice(start, end);
     offset = end;
   }
-  return { body: visible + body.slice(offset), unclosed: open.length > 0 };
+  return { body: visible + body.slice(offset), removed, unclosed: open.length > 0 };
 };
 
-const stripHtmlBlocks = (html: string): HTMLTemplateElement | undefined => {
+const stripHtmlBlocks = (html: string) => {
   if (!blockStart.test(html)) return undefined;
   const template = document.createElement('template');
   // Start from the HTML the source renderer sees, keeping internal tags until subtree removal.
   template.innerHTML = sanitizeCustomHtml(html);
   const blocks = template.content.querySelectorAll(blockTags.join(','));
   if (!blocks.length) return undefined;
-  blocks.forEach((block) => block.remove());
-  return template;
+  let removed = '';
+  blocks.forEach((block) => {
+    // An outer block already accounts for its nested blocks.
+    if (!template.content.contains(block)) return;
+    removed += block.outerHTML;
+    block.remove();
+  });
+  return { template, removed };
 };
 
 const fallbackFromHtml = (template: HTMLTemplateElement): string => {
@@ -256,18 +263,8 @@ const hasQuoteContent = (nodes: ChildNode[]): boolean =>
 const prepareRecoveredToolHtml = (html: string): string => {
   const nodes = parseHtmlToDom(html);
   // Sanitization can leave empty wrappers, for example after dropping a remote image.
-  if (!hasQuoteContent(nodes)) return '';
-  if (!extractCallout(nodes)) return html;
-
-  // The generated blockquote must not turn a literal alert marker into a callout.
-  const nonBlank = (node: ChildNode) => !isText(node) || node.data.trim() !== '';
-  const first = nodes.find(nonBlank);
-  const opening = first && isTag(first) && first.name === 'p' ? first.children : nodes;
-  const index = opening.findIndex(nonBlank);
-  const marker = opening[index];
-  if (!marker || !isText(marker)) return html;
-  opening[index] = new Element('span', {}, [marker]);
-  return render(nodes, { encodeEntities: 'utf8' });
+  // Use a literal quote for alert-shaped openings: the editor drops a bare span guard.
+  return hasQuoteContent(nodes) && !extractCallout(nodes) ? html : '';
 };
 
 const unquoteText = (body: string): string | undefined => {
@@ -381,7 +378,7 @@ export function prepareForwardContent(
     const plain = mediaCaption ? stripPlainBlocks(rawBody) : { body: rawBody, unclosed: false };
     const html = mediaCaption ? getFormattedMessageBody(original) : undefined;
     const visibleHtml = html ? stripHtmlBlocks(html) : undefined;
-    const formatted = html ? sanitizeComposedHtml(visibleHtml?.innerHTML ?? html) : '';
+    const formatted = html ? sanitizeComposedHtml(visibleHtml?.template.innerHTML ?? html) : '';
     // One representation can include collapsed reasoning that the other already removed.
     const rebuild = !!visibleHtml || (!!formatted && (plain.unclosed || plain.body !== rawBody));
     const body =
@@ -414,25 +411,28 @@ export function prepareForwardContent(
     let preservedToolHtml = false;
     // These blocks are collapsed by the renderer regardless of who wrote them.
     const visibleHtml = stripHtmlBlocks(html);
-    if (visibleHtml) html = visibleHtml.innerHTML;
+    if (visibleHtml) html = visibleHtml.template.innerHTML;
     if (toolRows) {
       const plain = stripPlainBlocks(body);
-      const removedPlainBlocks = plain.body !== body;
       // If only the HTML identifies what was hidden, use its visible text for the fallback.
       body =
-        visibleHtml && (plain.unclosed || !removedPlainBlocks)
-          ? fallbackFromHtml(visibleHtml)
+        visibleHtml && (plain.unclosed || !plain.removed)
+          ? fallbackFromHtml(visibleHtml.template)
           : plain.body;
       // Forward only message text. Copy can expand a tool-only reply into its private trace.
       const markers = scanForwardToolMarkerLines(body, html || undefined);
       if (markers === 'ambiguous') throw new ForwardError('unresolvedToolRows');
       if (markers) {
         body = stripToolMarkerLines(markers);
-        // Matching tool markers does not prove the HTML is free of drafts removed only from text.
-        html = removedPlainBlocks && !visibleHtml ? '' : (markers.formattedBody ?? '');
+        // Keep rich HTML only if its removed blocks account for all drafts removed from the body.
+        const draftsMatch =
+          !plain.removed ||
+          (visibleHtml &&
+            sanitizeCustomHtml(plain.removed) === sanitizeCustomHtml(visibleHtml.removed));
+        html = draftsMatch ? (markers.formattedBody ?? '') : '';
         preservedToolHtml = !!html;
       }
-    } else if (visibleHtml) body = fallbackFromHtml(visibleHtml);
+    } else if (visibleHtml) body = fallbackFromHtml(visibleHtml.template);
     if ((visibleHtml || toolRows) && !body.trim()) throw new ForwardError('noShareableText');
     previewBody = body;
     const quoted = quoteText(body);

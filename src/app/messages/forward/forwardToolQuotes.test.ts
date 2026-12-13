@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
 
+import { isTag } from 'domhandler';
+import { createEditor, Transforms } from 'slate';
 import { expect, it } from 'vitest';
 import { sanitizeContent } from '../../matrix/protocol/untrustedContent';
+import { extractCallout } from '../../rich-text/Callout';
+import { parseHtmlToDom } from '../../rich-text/parseHtml';
+import { getEditedContent, getEditorDocument } from '../edit/editorContent';
 import { prepareForwardContent } from './forwardContent';
 
 const prepare = (content: Record<string, unknown>, note = '') =>
@@ -94,20 +99,31 @@ it('keeps the rich tail of a paragraph shared with consecutive tool markers', ()
   });
 });
 
-it('quotes literally when reasoning was stripped only from the plain body', () => {
-  const content = restoreToolReply(
-    '<think>Synthetic draft</think>\n\nAnswer',
-    '<p>&lt;think&gt;Synthetic draft&lt;/think&gt;</p><p><strong>Answer</strong></p>'
-  );
-  expect(prepare(content)).toMatchObject({
-    previewBody: 'Answer',
-    content: {
-      body: '> Answer',
-      formatted_body:
-        '<blockquote><p><span style="white-space:pre-wrap">Answer</span></p></blockquote>',
-    },
-  });
-});
+it.each([
+  ['no HTML reasoning block', '', ''],
+  [
+    'a matching HTML reasoning block',
+    '<think>Synthetic plan</think>\n\n',
+    '<think>Synthetic plan</think>',
+  ],
+  ['an unrelated HTML reasoning block', '', '<think>Synthetic plan</think>'],
+])(
+  'quotes literally when a draft was stripped only from the plain body, with %s',
+  (_, plainPrefix, htmlPrefix) => {
+    const content = restoreToolReply(
+      `${plainPrefix}<think>Synthetic draft</think>\n\nAnswer`,
+      `${htmlPrefix}<p>&lt;think&gt;Synthetic draft&lt;/think&gt;</p><p><strong>Answer</strong></p>`
+    );
+    expect(prepare(content)).toMatchObject({
+      previewBody: 'Answer',
+      content: {
+        body: '> Answer',
+        formatted_body:
+          '<blockquote><p><span style="white-space:pre-wrap">Answer</span></p></blockquote>',
+      },
+    });
+  }
+);
 
 it.each([undefined, '<p>🔧 <code>sample_check</code> [1] ⏳<br><br></p>\n'])(
   'quotes literally when stripping markers leaves no rich content: %s',
@@ -148,17 +164,27 @@ it.each([
   );
 });
 
-it.each([
-  ['<p>[!WARNING]</p>', '<p><span>[!WARNING]</span></p>'],
-  ['[!WARNING]<br>', '<span>[!WARNING]</span><br>'],
-])('keeps a leading alert marker literal in a rich quote: %s', (opening, literal) => {
-  const rest = '<p><strong>Sample</strong> details.</p>';
-  const content = restoreToolReply('[!WARNING]\n\n**Sample** details.', opening + rest);
-  expect(prepare(content).content).toMatchObject({
-    body: '> [!WARNING]\n> \n> **Sample** details.',
-    formatted_body: `<blockquote>${literal}${rest}</blockquote>`,
-  });
-});
+it.each(['<p>[!WARNING]</p>', '[!WARNING]<br>'])(
+  'keeps a leading alert marker literal after a note-only edit with Markdown off: %s',
+  (opening) => {
+    const rest = '<p><strong>Sample</strong> details.</p>';
+    const content = restoreToolReply('[!WARNING]\n\n**Sample** details.', opening + rest);
+    const forwarded = prepare(content, 'Sample note').content;
+    const editor = createEditor();
+    editor.children = getEditorDocument(forwarded, false);
+    Transforms.insertText(editor, 'Updated ', { at: { path: [0, 0], offset: 0 } });
+
+    const edited = getEditedContent(editor, false, 'm.text');
+    const hasCallout = parseHtmlToDom(edited?.formatted_body ?? '').some(
+      (node) => isTag(node) && node.name === 'blockquote' && !!extractCallout(node.children)
+    );
+    expect(hasCallout).toBe(false);
+    expect(edited?.body).toBe('Updated Sample note\n\n> [!WARNING]\n> \n> **Sample** details.');
+    expect(forwarded.formatted_body).toContain(
+      '<span style="white-space:pre-wrap">[!WARNING]</span>'
+    );
+  }
+);
 
 it('uses a literal quote if the recovered rich HTML with a note exceeds the send limit', () => {
   const content = {
