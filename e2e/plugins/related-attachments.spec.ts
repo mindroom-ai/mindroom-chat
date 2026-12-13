@@ -303,9 +303,10 @@ test('related media stays on its text in the room and thread while the plugin is
     await rootRow.hover();
     await rootRow.getByRole('button', { name: 'Edit Message', exact: true }).click();
     const editor = rootRow.getByRole('textbox', { name: 'Edit Message', exact: true });
-    await editor.press('ControlOrMeta+A');
     const updated = 'Updated harbor survey';
-    await page.keyboard.insertText(updated);
+    await expect(editor).toBeFocused();
+    await editor.fill(updated);
+    await expect(editor).toHaveText(updated);
     await Promise.all([
       page.waitForResponse(
         (response) =>
