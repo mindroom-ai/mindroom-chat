@@ -24,9 +24,13 @@ import {
 import { useLoginComplete } from './login/loginUtil';
 
 vi.mock('../../ui/styles/Glass.css', () => ({ glassOverBackdrop: 'glass-over-backdrop' }));
+const config = vi.hoisted(() => ({
+  homeserverList: ['example.org'],
+  allowCustomHomeservers: true,
+}));
 vi.mock('../../config/useClientConfig', () => ({
-  useClientConfig: () => ({ homeserverList: ['example.org'] }),
-  useOptionalClientConfig: () => ({ homeserverList: ['example.org'] }),
+  useClientConfig: () => config,
+  useOptionalClientConfig: () => config,
 }));
 // The server each discovery asked, in the order asked.
 const { discovered } = vi.hoisted(() => ({ discovered: [] as string[] }));
@@ -87,7 +91,54 @@ afterEach(() => {
   if (session) removeSession(session.sessionId);
   deleteAfterLoginRedirectPath();
   discovered.length = 0;
+  config.homeserverList = ['example.org'];
+  config.allowCustomHomeservers = true;
   window.history.replaceState(null, '', '/');
+});
+
+async function renderServerPicker() {
+  window.history.replaceState(null, '', getLoginPath('example.org'));
+  const router = createBrowserRouter([
+    { element: <AuthLayout />, children: [{ path: LOGIN_PATH, element: <p>login page</p> }] },
+  ]);
+  render(<RouterProvider router={router} />);
+  await act(async () => undefined);
+  return router;
+}
+
+it('switches between the listed servers on a locked deployment', async () => {
+  config.allowCustomHomeservers = false;
+  config.homeserverList.push('other.example.org');
+  const router = await renderServerPicker();
+  const trigger = screen.getByRole('button', { name: 'Server' });
+  const rects = vi.spyOn(trigger, 'getClientRects').mockReturnValue({ length: 1 } as DOMRectList);
+  fireEvent.click(trigger);
+  expect(screen.getByRole('menuitemradio', { name: 'example.org', checked: true })).toBeTruthy();
+  await act(() =>
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'other.example.org' }))
+  );
+  expect(router.state.location.pathname).toBe(getLoginPath('other.example.org'));
+  expect(discovered).toEqual(['example.org', 'other.example.org']);
+  rects.mockRestore();
+  router.dispose();
+});
+
+it.each(['submit', 'blur'] as const)('switches to a typed server on %s', async (action) => {
+  config.homeserverList.push('other.example.org');
+  const router = await renderServerPicker();
+  const input = screen.getByLabelText<HTMLInputElement>('Server');
+  expect(input.name).toBe('serverInput');
+  expect(input.defaultValue).toBe('example.org');
+  expect(input.autocomplete).toBe('off');
+  expect(Array.from(input.list?.options ?? [], ({ value }) => value)).toEqual(
+    config.homeserverList
+  );
+  fireEvent.change(input, { target: { value: '  custom.example.org  ' } });
+  // The browser's Enter key implicitly submits this single-field form.
+  await act(() => (action === 'submit' ? fireEvent.submit(input.form!) : fireEvent.blur(input)));
+  expect(router.state.location.pathname).toBe(getLoginPath('custom.example.org'));
+  expect(discovered).toEqual(['example.org', 'custom.example.org']);
+  router.dispose();
 });
 
 // A server entered as a full URL keeps its path as written: `%41` is no `A`, a literal `%2F` no `/`.

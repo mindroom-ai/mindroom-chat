@@ -1,14 +1,11 @@
 // Existing native exceptions only. Remove entries as each file moves to Quiet Glass.
 export const LEGACY_RAW_CONTROL_FILES = [
-  'src/app/account/auth/AuthLayout.tsx',
-  'src/app/account/encryption/NewRecoveryPasswordFields.tsx',
   'src/app/agent-audit/AgentActivityFilters.tsx',
   'src/app/approvals/SecretRequestCard.tsx',
   'src/app/command-palette/CommandPalette.tsx',
   'src/app/composer/aiEdit/ComposerAiEdit.tsx',
   'src/app/computer/ComputerPanel.tsx',
   'src/app/computer/ComputerScreen.tsx',
-  'src/app/desktop-profiles/ProfilesDialog.tsx',
   'src/app/messages/Message.tsx',
   'src/app/messages/content/voice/VoiceWaveform.tsx',
   'src/app/messages/viewers/EventSourceViewer.tsx',
@@ -34,7 +31,6 @@ export const LEGACY_FOLDS_OVERLAY_FILES = [
   'src/app/approvals/ApprovalReviewDialog.tsx',
   'src/app/command-palette/CommandPaletteRenderer.tsx',
   'src/app/composer/voice/VoiceRecorderDialog.tsx',
-  'src/app/emoji/settings/GlobalPacks.tsx',
   'src/app/members/ResizableMembersPanel.tsx',
   'src/app/members/invite/InviteUserPrompt.tsx',
   'src/app/messages/content/FileContent.tsx',
@@ -45,6 +41,4 @@ export const LEGACY_FOLDS_OVERLAY_FILES = [
   'src/app/rooms/RoomCard.tsx',
   'src/app/rooms/join/JoinAddressPrompt.tsx',
   'src/app/rooms/settings/general/OfflineRoomSettings.tsx',
-  'src/app/settings/Settings.tsx',
-  'src/app/sidebar/rail/SettingsTab.tsx',
 ];
