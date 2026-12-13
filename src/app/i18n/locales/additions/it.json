@@ -815,6 +815,8 @@
     "spaceNav": {
       "toggleSpaceRooms": "Mostra o nascondi le stanze in {{name}}",
       "allThreadsIn": "Tutte le discussioni in {{name}}",
+      "overview": "Panoramica",
+      "overviewOf": "Panoramica di {{name}}",
       "options": "Opzioni dello spazio",
       "subspaceUnread": "{{name}}, messaggi non letti",
       "backToParent": "Torna a {{name}}",
@@ -987,9 +989,7 @@
       "manage": "Gestisci"
     },
     "roomOrder": {
-      "sortRooms": "Ordina le stanze",
       "sortHeading": "Ordina le stanze",
-      "displayHeading": "Visualizzazione",
       "recentActivity": "Attività recente",
       "aToZ": "Dalla A alla Z",
       "customOrder": "Ordine personalizzato",

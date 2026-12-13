@@ -799,6 +799,8 @@
     "spaceNav": {
       "toggleSpaceRooms": "{{name}}-এর রুম দেখান বা লুকান",
       "allThreadsIn": "{{name}}-এর সব থ্রেড",
+      "overview": "সংক্ষিপ্ত বিবরণ",
+      "overviewOf": "{{name}}-এর সংক্ষিপ্ত বিবরণ",
       "options": "স্পেস বিকল্প",
       "subspaceUnread": "{{name}}, অপঠিত বার্তা",
       "backToParent": "{{name}}-এ ফিরে যান",
@@ -967,9 +969,7 @@
       "manage": "পরিচালনা করুন"
     },
     "roomOrder": {
-      "sortRooms": "রুম সাজান",
       "sortHeading": "রুম সাজান",
-      "displayHeading": "প্রদর্শন",
       "recentActivity": "সাম্প্রতিক কার্যকলাপ",
       "aToZ": "এ থেকে জেড",
       "customOrder": "নিজস্ব ক্রম",

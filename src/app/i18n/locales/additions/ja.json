@@ -783,6 +783,8 @@
     "spaceNav": {
       "toggleSpaceRooms": "{{name}} のルームを表示・非表示",
       "allThreadsIn": "{{name}} のすべてのスレッド",
+      "overview": "概要",
+      "overviewOf": "{{name}} の概要",
       "options": "スペースのオプション",
       "subspaceUnread": "{{name}}、未読メッセージあり",
       "backToParent": "{{name}} に戻る",
@@ -947,9 +949,7 @@
       "manage": "管理"
     },
     "roomOrder": {
-      "sortRooms": "ルームを並べ替え",
       "sortHeading": "ルームを並べ替え",
-      "displayHeading": "表示",
       "recentActivity": "最近のアクティビティ",
       "aToZ": "A から Z",
       "customOrder": "カスタム順",

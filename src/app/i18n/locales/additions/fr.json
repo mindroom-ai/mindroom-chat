@@ -815,6 +815,8 @@
     "spaceNav": {
       "toggleSpaceRooms": "Afficher ou masquer les salons de {{name}}",
       "allThreadsIn": "Tous les fils de {{name}}",
+      "overview": "Vue d’ensemble",
+      "overviewOf": "Vue d’ensemble de {{name}}",
       "options": "Options de l’espace",
       "subspaceUnread": "{{name}}, messages non lus",
       "backToParent": "Retour à {{name}}",
@@ -987,9 +989,7 @@
       "manage": "Gérer"
     },
     "roomOrder": {
-      "sortRooms": "Trier les salons",
       "sortHeading": "Trier les salons",
-      "displayHeading": "Affichage",
       "recentActivity": "Activité récente",
       "aToZ": "De A à Z",
       "customOrder": "Ordre personnalisé",

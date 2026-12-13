@@ -703,6 +703,15 @@ const expectEmptyRoomActionsWork = (renderer: ReactTestRenderer) => {
   expect(navigate).toHaveBeenCalledWith('/home/!joined:example.org');
 };
 
+const openHomeOptions = (renderer: ReactTestRenderer) => {
+  const trigger = renderer.root.find(
+    (node) => node.type === 'button' && node.props['aria-label'] === 'Home Options'
+  );
+  act(() => {
+    trigger.props.onClick(fakeAnchorEvent);
+  });
+};
+
 const expectPopulatedAddRoomsMenuWorks = (renderer: ReactTestRenderer) => {
   // Populated Home hides direct top Create/Join buttons until + Add rooms menu opens.
   expect(
@@ -968,11 +977,8 @@ describe('Home', () => {
 
     expect(renderer.root.findAllByProps({ 'data-empty-layout': 'true' })).toHaveLength(1);
     expect(findAllThreadsLinks(renderer)).toHaveLength(1);
-    expect(
-      renderer.root.findAll(
-        (node) => node.type === 'button' && node.props['aria-label'] === 'Sort rooms'
-      )
-    ).toHaveLength(0);
+    openHomeOptions(renderer);
+    expect(renderer.root.findAllByProps({ role: 'menuitemradio' })).toHaveLength(0);
     expectEmptyRoomActionsWork(renderer);
     const [createSpace] = homeActions(renderer, 'create-space');
     expect(textOf(createSpace!).trim()).toBe('Create Space');
@@ -1076,11 +1082,8 @@ describe('Home', () => {
     expect(
       renderer.root.findByProps({ 'data-testid': 'room-nav-category' }).props['data-section-drop']
     ).toBe('home');
-    expect(
-      renderer.root.findAll(
-        (node) => node.type === 'button' && node.props['aria-label'] === 'Sort rooms'
-      )
-    ).toHaveLength(0);
+    openHomeOptions(renderer);
+    expect(renderer.root.findAllByProps({ role: 'menuitemradio' })).toHaveLength(0);
 
     const sections = renderer.root.findAll(
       (node) => typeof node.type === 'string' && 'data-space-section' in node.props
@@ -1162,11 +1165,8 @@ describe('Home', () => {
     expect(
       renderer.root.findByProps({ 'data-testid': 'room-nav-category' }).props['data-section-drop']
     ).toBe('home');
-    expect(
-      renderer.root.findAll(
-        (node) => node.type === 'button' && node.props['aria-label'] === 'Sort rooms'
-      )
-    ).toHaveLength(0);
+    openHomeOptions(renderer);
+    expect(renderer.root.findAllByProps({ role: 'menuitemradio' })).toHaveLength(0);
 
     // Top-level spaces start collapsed; nested Design Team stays hidden inside collapsed Work.
     const sections = renderer.root.findAll(
@@ -1239,20 +1239,7 @@ describe('Home', () => {
         (node) => typeof node.type === 'string' && node.props['data-testid'] === 'room-nav-category'
       )
     ).toHaveLength(1);
-    expect(
-      renderer.root.findAll(
-        (node) => node.type === 'button' && node.props['aria-label'] === 'Sort rooms'
-      )
-    ).toHaveLength(1);
-
-    const optionsButton = renderer.root.find(
-      (node) => node.type === 'button' && node.props['aria-label'] === 'Home Options'
-    );
-    act(() => {
-      optionsButton.props.onClick({
-        currentTarget: { getBoundingClientRect: () => ({ x: 0, y: 0, width: 24, height: 24 }) },
-      });
-    });
+    openHomeOptions(renderer);
     expect(
       renderer.root.findByProps({
         'data-mark-read-rooms': '!room:example.org,!planning:example.org',
@@ -1311,12 +1298,9 @@ describe('Home', () => {
     act(() => renderer.unmount());
   });
 
-  it('opens the header Sort rooms menu, switches sort modes, toggles activity times, and disables reorder in Recent mode', () => {
+  it('sorts rooms and toggles activity times through Home Options', () => {
     const { renderer, store } = renderHome(['!room:example.org', '!beta:example.org']);
 
-    const sortTrigger = renderer.root.find(
-      (node) => node.type === 'button' && node.props['aria-label'] === 'Sort rooms'
-    );
     expect(
       renderer.root.findByProps({ 'data-sortable-list': 'home' }).props['data-reorder-disabled']
     ).toBe('false');
@@ -1329,13 +1313,14 @@ describe('Home', () => {
       ['!beta:example.org', ''],
     ]);
 
-    // Open Sort rooms popover and switch to Recent activity & toggle Show activity times.
-    act(() => {
-      sortTrigger.props.onClick({
-        currentTarget: { getBoundingClientRect: () => ({ x: 0, y: 0, width: 24, height: 24 }) },
-      });
-    });
+    // Home Options holds both the sort choices and Show activity times.
+    openHomeOptions(renderer);
     const showTimesItem = renderer.root.find((node) => node.props.role === 'menuitemcheckbox');
+    expect(
+      renderer.root.findAll(
+        (node) => node.type === 'button' && node.props['aria-label'] === 'Sort rooms'
+      )
+    ).toHaveLength(0);
     act(() => {
       showTimesItem.props.onClick();
     });
@@ -1371,11 +1356,7 @@ describe('Home', () => {
     ]);
 
     // Switching to Custom order from Recent freezes the current order.
-    act(() => {
-      sortTrigger.props.onClick({
-        currentTarget: { getBoundingClientRect: () => ({ x: 0, y: 0, width: 24, height: 24 }) },
-      });
-    });
+    openHomeOptions(renderer);
     const customItem = renderer.root.find(
       (node) => node.props.role === 'menuitemradio' && textOf(node).includes('Custom order')
     );

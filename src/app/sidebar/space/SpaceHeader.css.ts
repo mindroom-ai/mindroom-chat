@@ -1,5 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css';
-import { config, toRem } from 'folds';
+import { color, config, toRem } from 'folds';
+import { MOBILE_MAX_WIDTH } from '../../lib/screenBreakpoints';
 import { BackTarget } from '../../ui/page/PhoneBackButton.css';
 import { ListHeaderAction } from '../ListNavigation.css';
 
@@ -7,8 +8,41 @@ export const SpaceHeader = style({
   selectors: { '&&': { paddingInline: config.space.S200 } },
 });
 
+export const ShortcutRow = style({
+  display: 'grid',
+  gridTemplateColumns: 'minmax(0, 1fr) 1px minmax(0, 1fr)',
+  columnGap: config.space.S100,
+  selectors: {
+    '&::before': {
+      content: '""',
+      gridArea: '1 / 2',
+      alignSelf: 'center',
+      blockSize: toRem(16),
+      borderInlineStart: `1px solid ${color.Background.ContainerLine}`,
+    },
+  },
+});
+
+export const ShortcutItem = style({
+  // Let each link fill its target even if the neighbouring label wraps.
+  selectors: { '&&': { alignItems: 'stretch', minBlockSize: toRem(32) } },
+  '@media': {
+    [`(max-width: ${MOBILE_MAX_WIDTH}px), (pointer: coarse)`]: {
+      selectors: { '&&': { minBlockSize: '44px' } },
+    },
+  },
+});
+
 export const ShortcutContent = style({
-  selectors: { '&&': { paddingInline: toRem(6) } },
+  overflowWrap: 'anywhere',
+  selectors: {
+    '&&': {
+      minBlockSize: 0,
+      gap: config.space.S100,
+      paddingBlock: config.space.S100,
+      paddingInline: toRem(6),
+    },
+  },
 });
 
 /** Make room for the space title without shrinking the back button's touch target. */
@@ -16,7 +50,7 @@ globalStyle(`${SpaceHeader} .${BackTarget}`, {
   '@media': { '(pointer: fine)': { maxInlineSize: '2rem' } },
 });
 
-/** Keep all three trailing actions in one row, without shrinking their touch targets. */
+/** Keep the add and options actions in one row, without shrinking their touch targets. */
 export const SpaceHeaderAction = style([
   ListHeaderAction,
   {

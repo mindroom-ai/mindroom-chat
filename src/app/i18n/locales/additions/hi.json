@@ -799,6 +799,8 @@
     "spaceNav": {
       "toggleSpaceRooms": "{{name}} के कमरे दिखाएँ या छिपाएँ",
       "allThreadsIn": "{{name}} के सभी थ्रेड",
+      "overview": "अवलोकन",
+      "overviewOf": "{{name}} का अवलोकन",
       "options": "स्पेस विकल्प",
       "subspaceUnread": "{{name}}, अपठित संदेश",
       "backToParent": "{{name}} पर वापस जाएँ",
@@ -967,9 +969,7 @@
       "manage": "प्रबंधित करें"
     },
     "roomOrder": {
-      "sortRooms": "रूम क्रमबद्ध करें",
       "sortHeading": "रूम क्रमबद्ध करें",
-      "displayHeading": "प्रदर्शन",
       "recentActivity": "हाल की गतिविधि",
       "aToZ": "A से Z",
       "customOrder": "कस्टम क्रम",

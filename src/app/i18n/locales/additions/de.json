@@ -799,6 +799,8 @@
     "spaceNav": {
       "toggleSpaceRooms": "Räume in {{name}} ein- oder ausblenden",
       "allThreadsIn": "Alle Threads in {{name}}",
+      "overview": "Übersicht",
+      "overviewOf": "Übersicht über {{name}}",
       "options": "Space-Optionen",
       "subspaceUnread": "{{name}}, ungelesene Nachrichten",
       "backToParent": "Zurück zu {{name}}",
@@ -967,9 +969,7 @@
       "manage": "Verwalten"
     },
     "roomOrder": {
-      "sortRooms": "Räume sortieren",
       "sortHeading": "Räume sortieren",
-      "displayHeading": "Anzeige",
       "recentActivity": "Letzte Aktivität",
       "aToZ": "A bis Z",
       "customOrder": "Eigene Reihenfolge",

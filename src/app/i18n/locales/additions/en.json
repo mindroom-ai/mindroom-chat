@@ -799,6 +799,8 @@
     "spaceNav": {
       "toggleSpaceRooms": "Toggle rooms in {{name}}",
       "allThreadsIn": "All threads in {{name}}",
+      "overview": "Overview",
+      "overviewOf": "Overview of {{name}}",
       "options": "Space Options",
       "subspaceUnread": "{{name}}, unread messages",
       "backToParent": "Back to {{name}}",
@@ -967,9 +969,7 @@
       "manage": "Manage"
     },
     "roomOrder": {
-      "sortRooms": "Sort rooms",
       "sortHeading": "Sort rooms",
-      "displayHeading": "Display",
       "recentActivity": "Recent activity",
       "aToZ": "A to Z",
       "customOrder": "Custom order",

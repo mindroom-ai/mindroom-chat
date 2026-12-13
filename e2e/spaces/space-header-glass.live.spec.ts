@@ -89,12 +89,12 @@ for (const [themeId, width] of [
       const panel = page.getByTestId('resizable-page-nav');
       const header = panel.locator('header').filter({ hasText: 'MindRoom' });
       const scroller = panel.locator('[data-y-scrollbar-width]').first();
-      const overview = panel.getByRole('link', { name: 'Space overview', exact: true });
+      const overview = panel.getByRole('link', { name: 'Overview of MindRoom', exact: true });
       const overviewOffset = () =>
         scroller.evaluate((element) => {
           const title = element.querySelector('header')!;
           const overviewLink = Array.from(element.querySelectorAll('a')).find(
-            (link) => link.textContent?.trim() === 'Space overview'
+            (link) => link.textContent?.trim() === 'Overview'
           )!;
           return overviewLink.getBoundingClientRect().bottom - title.getBoundingClientRect().bottom;
         });

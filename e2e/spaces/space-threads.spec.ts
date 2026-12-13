@@ -28,6 +28,7 @@ import {
 import { closeFilterPopover, openFilterFacet } from '../helpers/threadOverview';
 
 const PASSWORD = 'space-threads-e2e-password';
+const SPACE_NAME = 'Dev Workspace';
 const RUN = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const SHOTS_DIR =
   process.env.CAPTURE_SHOTS === '1'
@@ -114,7 +115,7 @@ const seedWorkspace = async (): Promise<SeededWorkspace> => {
   ]);
 
   const spaceId = await createPrivateSpace(HOMESERVER, user.accessToken, {
-    name: 'Dev Workspace',
+    name: SPACE_NAME,
     topic: 'Shared engineering rooms and active threads',
   });
   const platformSpaceId = await createPrivateSpace(HOMESERVER, user.accessToken, {
@@ -242,6 +243,14 @@ const openInContext = async (
   return { context, page };
 };
 
+const spaceLinks = (page: Page) => {
+  const nav = page.getByRole('navigation', { name: SPACE_NAME, exact: true });
+  return {
+    allThreads: nav.getByRole('link', { name: `All threads in ${SPACE_NAME}`, exact: true }),
+    overview: nav.getByRole('link', { name: `Overview of ${SPACE_NAME}`, exact: true }),
+  };
+};
+
 test.describe.serial('Space Threads overview', () => {
   let workspace: SeededWorkspace;
 
@@ -262,9 +271,21 @@ test.describe.serial('Space Threads overview', () => {
       await saveShot(page, 'before-space-lobby.png');
 
       const threadsPage = page.locator('[data-space-threads-page]');
-      // Open Space Threads from the Space sidebar.
-      await page.getByRole('link', { name: 'All threads' }).click();
+      const { allThreads, overview } = spaceLinks(page);
+      await expect(allThreads).toHaveText('All threads');
+      await expect(overview).toHaveText('Overview');
+      await expect(overview).toHaveAttribute('aria-current', 'page');
+      const [threadsBox, overviewBox] = await Promise.all([
+        allThreads.boundingBox(),
+        overview.boundingBox(),
+      ]);
+      expect(threadsBox!.y).toBeCloseTo(overviewBox!.y);
+      expect(threadsBox!.x + threadsBox!.width).toBeLessThan(overviewBox!.x);
+
+      await allThreads.click();
       await expect(threadsPage).toBeVisible({ timeout: 20_000 });
+      await expect(allThreads).toHaveAttribute('aria-current', 'page');
+      await expect(overview).not.toHaveAttribute('aria-current', 'page');
 
       // All four rooms' threads, including the Platform subspace, appear with room badges.
       await expect(threadsPage.getByText('Migrate session cache to Redis cluster')).toBeVisible({
@@ -361,9 +382,9 @@ test.describe.serial('Space Threads overview', () => {
       await saveShot(page, 'after-space-threads-only.png');
 
       // Navigating out of All threads and back preserves the selected room.
-      await page.getByRole('link', { name: 'Space overview' }).click();
+      await overview.click();
       await expect(threadsPage).toBeHidden();
-      await page.getByRole('link', { name: 'All threads' }).click();
+      await allThreads.click();
       await expect(threadsPage).toBeVisible({ timeout: 20_000 });
       await expect(filtersButton).toHaveAccessibleName('Filters 1');
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('1 of 4 rooms');
@@ -497,6 +518,19 @@ test.describe.serial('Space Threads overview', () => {
       });
       await expect(phone.page.locator('[data-space-composer-picker="true"]')).toBeVisible();
       await saveShot(phone.page, 'after-space-threads-phone.png');
+
+      await phone.page.locator('#phone-nav-menu-button').tap();
+      const { allThreads, overview } = spaceLinks(phone.page);
+      await expect(allThreads).toBeVisible();
+      await expect(overview).toBeVisible();
+      const [threadsBox, overviewBox] = await Promise.all([
+        allThreads.boundingBox(),
+        overview.boundingBox(),
+      ]);
+      expect(threadsBox!.y).toBeCloseTo(overviewBox!.y);
+      expect(Math.min(threadsBox!.height, overviewBox!.height)).toBeGreaterThanOrEqual(44);
+      await overview.tap();
+      await expect(phone.page).toHaveURL(/\/lobby\/?$/);
     } finally {
       await phone.context.close();
     }
