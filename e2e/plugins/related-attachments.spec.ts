@@ -18,7 +18,6 @@ import {
   setAccountData,
 } from '../helpers/matrix';
 import { setRoomCompact } from '../helpers/roomViewSwitch';
-import { openMessageMenu } from '../helpers/messageMenu';
 import { serveBuild } from '../helpers/staticBuildServer';
 
 const KEY = 'org.example.source_id';
@@ -321,7 +320,8 @@ test('related media stays on its text in the room and thread while the plugin is
     await expect(editor).toHaveCount(0);
     await expect(rootRow.getByText(updated)).toBeVisible();
     await expect(photo(rootRow, 'east.png')).toBeVisible();
-    await openMessageMenu(page, rootRow, updated, false);
+    // Avoid stale page coordinates as the edited row shrinks.
+    await rootRow.press('Shift+F10');
     await page.getByRole('menuitem', { name: 'Delete', exact: true }).click({ timeout: 10_000 });
     const dialog = page.getByRole('dialog', { name: 'Delete Message', exact: true });
     await expect(dialog).toContainText('Are you sure that you want to delete this message?');
