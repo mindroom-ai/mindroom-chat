@@ -248,6 +248,7 @@ test('an oversize file blocks delivery until removed from the draft', async ({ b
   await expect(rows.getByText(caption, { exact: true })).toBeVisible({ timeout: 60_000 });
   await expect(rows.filter({ hasText: 'summary.txt' })).toBeVisible();
   await expect(rows.filter({ hasText: 'archive.bin' })).toHaveCount(0);
+  await expect.poll(() => sends).toEqual(['plot-twist.jpg', 'summary.txt', caption]);
 
   // The spoiler hides the picture until it is revealed.
   const reveal = rows.getByRole('button', { name: 'Spoiler', exact: true });
