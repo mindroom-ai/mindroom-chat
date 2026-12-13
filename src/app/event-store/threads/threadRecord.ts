@@ -665,7 +665,7 @@ export const buildThreadRecord = ({
       primarySummaryText: getThreadPrimarySummaryText(presentation),
       recentThreadSummaryText:
         presentation.summaryText ??
-        rootCaptionPreview ??
+        (presentation.captionSource ? presentation.rootPreviewText : rootCaptionPreview) ??
         rootPreviewText ??
         resolveRecentThreadSummaryText({
           room,

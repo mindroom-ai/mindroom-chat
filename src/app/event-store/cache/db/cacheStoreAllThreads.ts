@@ -60,6 +60,8 @@ type AllThreadsPresentation = {
   participants: string[];
   title?: ThreadSummaryInfo;
   root?: string;
+  /** A folded caption supplies the root text independently of the latest real reply. */
+  caption?: { eventId: string; edit?: ReplacementRevision };
   preview?: string;
   senderName?: string;
 };
@@ -162,6 +164,12 @@ const normalizeFact = (raw: unknown, pointersOnly: boolean): AllThreadsFact | un
     typeof p.forUser !== 'boolean'
   )
     return pointersOnly ? pointer : undefined;
+  const caption = isRecord(p.caption) ? p.caption : undefined;
+  const edit = datedEvent(caption?.edit);
+  const source =
+    caption && isEventId(caption.eventId) && (caption.edit === undefined || edit)
+      ? { eventId: caption.eventId, edit }
+      : undefined;
   return {
     ...pointer,
     presentation: {
@@ -184,7 +192,8 @@ const normalizeFact = (raw: unknown, pointersOnly: boolean): AllThreadsFact | un
       people: userIds(p.people),
       participants: userIds(p.participants),
       title: title(p.title),
-      root: text(p.root),
+      root: p.caption === undefined || source ? text(p.root) : undefined,
+      caption: source,
       preview: text(p.preview),
       senderName: text(p.senderName),
     },
@@ -262,6 +271,8 @@ const factEventIds = ({
     replyEdit?.eventId,
     typeof confirmedCount === 'object' ? confirmedCount.eventId : undefined,
     titleEditId,
+    presentation?.caption?.eventId,
+    presentation?.caption?.edit?.eventId,
     presentation?.replyParticipation?.eventId,
     presentation?.title?.eventId,
     presentation?.title?.replacingEventId,
@@ -329,8 +340,11 @@ export const scrubAllThreadsFact = (
       (titleChanged && source === fact.titleId)
     )
       delete p.replyParticipation;
-    if (rootChanged) {
+    if (rootChanged || gone(p.caption?.eventId) || gone(p.caption?.edit?.eventId)) {
       delete p.root;
+      delete p.caption;
+    }
+    if (rootChanged) {
       p.involved = false;
       p.forUser = false;
     }

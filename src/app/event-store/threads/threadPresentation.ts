@@ -47,6 +47,8 @@ import {
   type VisibleThreadEventCollectionLike,
 } from './threadUtils';
 
+type PreviewSource = { eventId: string; edit?: ReplacementRevision; encrypted: boolean };
+
 export type ThreadPresentationSnapshot = {
   summaryInfo: ThreadSummaryInfo | undefined;
   summaryText: string | undefined;
@@ -60,12 +62,24 @@ export type ThreadPresentationSnapshot = {
   messageCount: number;
   /** Matrix revisions that actually supplied the displayed text (not the newest thread event). */
   rootEdit?: ReplacementRevision;
-  replySource?: { eventId: string; edit?: ReplacementRevision; encrypted: boolean };
+  captionSource?: PreviewSource;
+  replySource?: PreviewSource;
 };
 
 const revisionOf = (edit: MatrixEvent | undefined): ReplacementRevision | undefined => {
   const eventId = edit?.getId();
   return edit && eventId ? { eventId, ts: edit.getTs() } : undefined;
+};
+
+const previewSource = (event?: MatrixEvent, edit?: MatrixEvent): PreviewSource | undefined => {
+  const eventId = event?.getId?.();
+  return eventId && event
+    ? {
+        eventId,
+        edit: revisionOf(edit),
+        encrypted: !!(event.isEncrypted?.() || edit?.isEncrypted?.()),
+      }
+    : undefined;
 };
 
 type ResolveThreadSummaryInfoOptions = {
@@ -174,7 +188,7 @@ const resolveRenderableReplyPreview = (
 /** Last usable evidence for a card, not an alternate rendered record. */
 export type ThreadPreviewEvidence = {
   threadBundle?: ThreadBundleEvidence;
-  root?: { text?: string; edit?: ReplacementRevision };
+  root?: { text?: string; edit?: ReplacementRevision; caption?: PreviewSource };
   reply?: {
     text: string;
     ts?: number;
@@ -433,29 +447,29 @@ export const resolveThreadPresentationSnapshot = ({
     bundledPreviews: bundle,
   });
   const storedRoot = evidence?.root;
-  if (
-    !rootCaption &&
-    storedRoot &&
-    (compareReplacementRevision(storedRoot.edit, primary.rootEdit) > 0 ||
-      (!primary.rootEdit && !primary.rootPreviewText && storedRoot.text !== undefined))
-  ) {
+  let captionSource =
+    rootCaption && primary.rootPreviewText === preferredRootPreviewText
+      ? previewSource(rootCaption, rootCaption.replacingEvent() ?? undefined)
+      : undefined;
+  const useStoredRoot = rootCaption
+    ? storedRoot?.caption &&
+      storedRoot.caption.eventId === captionSource?.eventId &&
+      compareReplacementRevision(storedRoot.caption.edit, captionSource.edit) > 0
+    : compareReplacementRevision(storedRoot?.edit, primary.rootEdit) > 0 ||
+      (!primary.rootEdit && !primary.rootPreviewText && storedRoot?.text !== undefined);
+  if (storedRoot && useStoredRoot) {
     primary.rootPreviewText = storedRoot.text;
     primary.rootEdit = storedRoot.edit;
+    captionSource = storedRoot.caption;
     delete primary.rootPreviewLocalization;
   }
-  const replyId = latestPreviewEvent?.getId?.();
-  const replyEdit = latestPreviewEvent && revision(latestPreviewEvent);
   const replySource =
-    replyId && latestPreviewEvent
-      ? {
-          eventId: replyId,
-          edit: revisionOf(replyEdit),
-          encrypted: !!(latestPreviewEvent.isEncrypted?.() || replyEdit?.isEncrypted?.()),
-        }
-      : cached?.source;
+    previewSource(latestPreviewEvent, latestPreviewEvent && revision(latestPreviewEvent)) ??
+    cached?.source;
 
   return {
     ...primary,
+    ...(captionSource && { captionSource }),
     latestReplyPreviewText: latestPreview?.text ?? cached?.text,
     ...(replySource && { replySource }),
     latestReplyTs: latestPreviewEvent ? latestTs : cached?.ts,

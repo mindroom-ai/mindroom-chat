@@ -434,7 +434,11 @@ export const createCheckpointRoomReader = (
           participants: retained?.participants,
           preview: {
             threadBundle,
-            root: saved && { text: saved.root, edit: fact?.rootEdit },
+            root: saved && {
+              text: saved.root,
+              edit: fact?.rootEdit,
+              caption: saved.caption && { ...saved.caption, encrypted: false },
+            },
             detachedReply: detached,
             reply:
               !superseded && saved?.preview && fact?.replyId
@@ -457,7 +461,11 @@ export const createCheckpointRoomReader = (
     if (!live || !entry || !id.startsWith('$')) return { entry, local };
 
     const { presentation: p, status } = entry.threadRecord;
-    const pointersOnly = encrypted || localTitle?.isEncrypted() || p.replySource?.encrypted;
+    const pointersOnly =
+      encrypted ||
+      localTitle?.isEncrypted() ||
+      p.replySource?.encrypted ||
+      p.captionSource?.encrypted;
     const title = p.summaryInfo;
     const keepTitle =
       pointersOnly &&
@@ -539,6 +547,10 @@ export const createCheckpointRoomReader = (
         participants: p.participantIds,
         title,
         root: p.rootPreviewText,
+        caption: p.captionSource && {
+          eventId: p.captionSource.eventId,
+          edit: p.captionSource.edit,
+        },
         preview: next.replyId ? p.latestReplyPreviewText : undefined,
         senderName:
           (p.lastSenderId ? getMemberDisplayName(room, p.lastSenderId) : undefined) ??
