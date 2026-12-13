@@ -86,6 +86,7 @@ export const Inset = style([
     },
   },
 ]);
+const quietHover = '&&:hover:where(:not(:focus-within))';
 export const Quiet = style([
   TouchControl,
   {
@@ -100,12 +101,12 @@ export const Quiet = style([
         paddingInline: toRem(6),
         font: 'inherit',
         fontSize: toRem(13),
-        boxShadow: `inset 0 -1px 0 0 color-mix(in srgb, ${color.Surface.ContainerLine} 68%, transparent)`,
+        boxShadow: 'inset 0 -1px 0 0 color-mix(in srgb, currentColor 24%, transparent)',
         transition: 'box-shadow 120ms ease',
       },
       // Keep the hover hairline less specific than the invalid hairline.
-      '&&:hover:where(:not(:focus-within))': {
-        boxShadow: `inset 0 -1px 0 0 color-mix(in srgb, ${color.Surface.OnContainer} 42%, transparent)`,
+      [quietHover]: {
+        boxShadow: 'inset 0 -1px 0 0 color-mix(in srgb, currentColor 44%, transparent)',
       },
       '&&:focus-within': {
         outline: 'none',
@@ -117,11 +118,18 @@ export const Quiet = style([
     },
     '@media': {
       '(prefers-reduced-motion: reduce)': { selectors: { '&&': { transition: 'none' } } },
+      '(prefers-contrast: more)': {
+        selectors: {
+          [`&&, ${quietHover}`]: {
+            boxShadow: 'inset 0 -1.5px 0 0 color-mix(in srgb, currentColor 72%, transparent)',
+          },
+        },
+      },
       '(forced-colors: active)': {
         selectors: {
           '&&': { borderBlockEnd: '1px solid FieldText' },
           '&&:focus-within': {
-            borderBlockEnd: '2px solid Highlight',
+            borderBlockEndColor: 'Highlight',
             outline: '2px solid Highlight',
             outlineOffset: '2px',
           },
@@ -130,6 +138,14 @@ export const Quiet = style([
     },
   },
 ]);
+globalStyle(`${Quiet} > input::placeholder`, {
+  '@media': {
+    '(prefers-contrast: more)': {
+      color: 'color-mix(in srgb, currentColor 86%, transparent)',
+      opacity: 1,
+    },
+  },
+});
 export const TextInput = style({ selectors: { '&&': { blockSize: 'auto', inlineSize: '100%' } } });
 globalStyle(`${TextInput} > input`, {
   alignSelf: 'stretch',
