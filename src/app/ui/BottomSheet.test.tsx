@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { useState } from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Text } from 'folds';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installOverlayFocus } from '../lib/overlayFocus';
 import { hasBlockingPortalOverlay } from '../lib/portalOverlay';
 import { openOverlay } from '../shortcuts/shortcutDom';
@@ -43,16 +44,80 @@ const open = () => {
   return close;
 };
 
-vi.stubGlobal(
-  'ResizeObserver',
-  class {
-    observe() {}
-    disconnect() {}
-  }
-);
-afterEach(cleanup);
+beforeEach(() => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  );
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe('BottomSheet', () => {
+  it('truncates the default title without shortening the dialog name', () => {
+    const title = 'long-unbroken-title-'.repeat(8);
+    const { container } = render(
+      <Text size="H4" truncate>
+        Reference
+      </Text>
+    );
+    render(
+      <BottomSheet title={title} closeLabel="Close" requestClose={vi.fn()}>
+        Body
+      </BottomSheet>
+    );
+    const dialog = screen.getByRole('dialog', { name: title });
+    expect(within(dialog).getByText(title).className).toBe(container.firstElementChild?.className);
+  });
+
+  it('reveals only focused editors in the scroll viewport on resize', () => {
+    const resizeViewport: Array<() => void> = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly notify: () => void) {}
+        observe(target: Element) {
+          if (target.hasAttribute('data-y-scrollbar-width')) resizeViewport.push(this.notify);
+        }
+        disconnect() {}
+      }
+    );
+    render(
+      <BottomSheet
+        title="Helper"
+        closeLabel="Close"
+        requestClose={vi.fn()}
+        footer={<input aria-label="Footer" />}
+      >
+        <input aria-label="Name" />
+        <textarea aria-label="Notes" />
+        <button type="button">Action</button>
+      </BottomSheet>
+    );
+    for (const [label, shouldScroll] of [
+      ['Name', true],
+      ['Notes', true],
+      ['Action', false],
+      ['Footer', false],
+    ] as const) {
+      const target = screen.getByRole(label === 'Action' ? 'button' : 'textbox', { name: label });
+      const scrollIntoView = vi.fn();
+      target.scrollIntoView = scrollIntoView;
+      act(() => {
+        target.focus();
+        expect(document.activeElement).toBe(target);
+        resizeViewport.forEach((notify) => notify());
+      });
+      expect(scrollIntoView).toHaveBeenCalledTimes(shouldScroll ? 1 : 0);
+      if (shouldScroll) expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+    }
+  });
+
   it('closes on Escape, but not while a menu of its content is open or a word is composed', () => {
     const close = open();
     fireEvent.click(screen.getByText('Moderator'));

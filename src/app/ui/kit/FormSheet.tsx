@@ -89,7 +89,7 @@ export function FormSheet({
   // Choose the shell on open so resizing cannot remount fields and lose unsaved edits.
   const [phone] = useState(screenSize === ScreenSize.Mobile);
   const heading = headerContent ?? (
-    <Text as="h2" size="H4">
+    <Text as="h2" size="H4" truncate>
       {title}
     </Text>
   );
