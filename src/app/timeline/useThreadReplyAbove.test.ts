@@ -507,47 +507,39 @@ describe('a reply above newer rows', () => {
     }
   );
 
-  it('reads a finish from post-commit geometry, including the last row when it mounts', () => {
+  it('reads a visible finish only after its reply belongs to history', () => {
     const reply = stream();
     edit(reply, '$finish', 120, 'completed');
-    const scroller = document.body.appendChild(document.createElement('div'));
-    const inner = scroller.appendChild(document.createElement('div'));
-    const tile = inner.appendChild(document.createElement('div'));
-    const elementsCache = new Map([['$reply', tile]]);
-    Object.defineProperty(scroller, 'clientHeight', { value: 300 });
-    scroller.getBoundingClientRect = () => new DOMRect(0, 0, 200, 300);
-    const list = {
-      ledger: { virtualInnerRef: { current: inner } },
-      virtualizer: {
-        elementsCache,
-        measurementsCache: [],
-      },
-    } as unknown as TimelineListLedger;
+    const viewport = offscreenViewport();
+    document.body.append(viewport.scroller);
     const onVisibleFinish = vi.fn();
     const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
-    const { rerender, unmount } = renderHook(() =>
-      useThreadReplyAbove({
-        ...options,
-        viewKey: '$thread',
-        enabled: true,
-        viewerId: VIEWER,
-        scrollElement: scroller,
-        list,
-        events: [reply],
-        onVisibleFinish,
-      })
+    const { rerender, unmount } = renderHook(
+      (displayOnlyEvent?: MatrixEvent) =>
+        useThreadReplyAbove({
+          ...options,
+          viewKey: '$thread',
+          enabled: true,
+          viewerId: VIEWER,
+          scrollElement: viewport.scroller,
+          list: viewport.list,
+          events: [reply],
+          displayOnlyEvent,
+          onVisibleFinish,
+        }),
+      { initialProps: reply }
     );
     try {
+      // A known off-timeline reply can have a finish and a mounted row, but cannot be read yet.
+      mountRow(viewport, '$reply', 100);
+      rerender(reply);
       expect(onVisibleFinish).not.toHaveBeenCalled();
-      const row = tile.appendChild(document.createElement('div'));
-      row.dataset.messageId = '$reply';
-      row.getBoundingClientRect = () => new DOMRect(0, 100, 200, 50);
-      rerender();
-      expect(onVisibleFinish).toHaveBeenCalledWith(reply.replacingEvent());
+      rerender(undefined);
+      expect(onVisibleFinish).toHaveBeenCalledExactlyOnceWith(reply.replacingEvent());
     } finally {
       focus.mockRestore();
       unmount();
-      scroller.remove();
+      viewport.scroller.remove();
     }
   });
 });

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Provider } from 'jotai';
+import type { ReactNode } from 'react';
 import {
   DESKTOP_PROFILE_PRESETS,
   type DesktopBridge,
@@ -9,7 +10,12 @@ import {
   type DesktopShellEvent,
 } from '../lib/desktopBridge';
 import { appJotaiStore } from '../lib/state/jotaiStore';
+import { installOverlayFocus } from '../lib/overlayFocus';
+import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
+import { Modal500 } from '../ui/Modal500';
 import { desktopProfilesModalAtom, openDesktopProfiles } from './desktopProfilesModal';
+import { Sheet } from './ProfilesDialog.css';
+import profileStyles from './ProfilesDialog.css.ts?raw';
 import ProfilesHost from './ProfilesHost';
 
 vi.mock('react-i18next', async () => {
@@ -29,10 +35,11 @@ vi.mock('focus-trap-react', async (original) => {
 });
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   appJotaiStore.set(desktopProfilesModalAtom, null);
 });
 const preview = 'data:image/png;base64,AA==';
-function setup() {
+function setup(settings?: ReactNode) {
   const list = vi.fn<DesktopProfilesBridge['list']>().mockResolvedValue({
     ok: true,
     value: {
@@ -68,6 +75,8 @@ function setup() {
   const bridge = { onShellEvent } as unknown as DesktopBridge;
   render(
     <Provider store={appJotaiStore}>
+      <button type="button">Manage profiles</button>
+      {settings}
       <ProfilesHost bridge={bridge} profiles={profiles} />
     </Provider>
   );
@@ -77,13 +86,16 @@ function setup() {
   return { profiles, emit };
 }
 const button = (name: string) => screen.getByRole('button', { name });
+const openProfiles = (opener?: HTMLElement) =>
+  act(async () => {
+    openDesktopProfiles(opener);
+    await import('./ProfilesDialog');
+  });
 
 it('opens on demand, keeps live data, and saves a chosen preset or staged image', async () => {
   const { profiles, emit } = setup();
   expect(profiles.list).not.toHaveBeenCalled();
-  await act(async () => {
-    openDesktopProfiles();
-  });
+  await openProfiles();
   await screen.findByText('Work');
   expect(
     screen.getByText('Each profile opens a separate app with its own icon and accounts.')
@@ -126,9 +138,7 @@ it('opens on demand, keeps live data, and saves a chosen preset or staged image'
 
 it('focuses the name when opening an editor and Cancel when confirming deletion', async () => {
   setup();
-  await act(async () => {
-    openDesktopProfiles();
-  });
+  await openProfiles();
   await screen.findByText('Work');
 
   const name = () => screen.getByRole('textbox', { name: 'Profile name' });
@@ -144,11 +154,107 @@ it('focuses the name when opening an editor and Cancel when confirming deletion'
   expect(document.activeElement).toBe(button('Cancel'));
 });
 
+it('selects and moves focus between presets with wrapping and RTL arrow keys', async () => {
+  setup();
+  await openProfiles();
+  await screen.findByText('Work');
+  fireEvent.click(button('New profile'));
+  const group = screen.getByRole('radiogroup');
+  const radios = within(group).getAllByRole('radio');
+  const selected = () => within(group).getByRole('radio', { checked: true });
+  expect(selected()).toBe(radios[0]);
+  selected().focus();
+
+  const move = (key: string, index: number) => {
+    fireEvent.keyDown(selected(), { key });
+    expect(document.activeElement).toBe(radios[index]);
+    expect(selected()).toBe(radios[index]);
+    expect(radios.filter((radio) => radio.tabIndex === 0)).toEqual([radios[index]]);
+  };
+  move('ArrowLeft', 5);
+  move('ArrowDown', 0);
+  group.style.direction = 'rtl';
+  move('ArrowLeft', 1);
+  move('ArrowRight', 0);
+  move('ArrowUp', 5);
+  move('Home', 0);
+  move('End', 5);
+});
+
+it('uses separate rings for a selected preset and keyboard focus', () => {
+  // Vitest does not emit vanilla-extract CSS, so check that the two states style different properties.
+  const swatch = profileStyles.split('export const Swatch = style(')[1];
+  const checked = swatch?.match(/&\[aria-checked="true"\]'\s*:\s*\{([\s\S]*?)\},/)?.[1];
+  const focused = swatch?.match(/&:focus-visible'\s*:\s*\{([\s\S]*?)\},/)?.[1];
+  expect(checked).toContain('boxShadow:');
+  expect(checked).not.toContain('outline:');
+  expect(focused).toContain('outline:');
+  expect(focused).toContain('outlineOffset:');
+});
+
+it('reserves the title bar and safe-area space for the profile sheet', async () => {
+  setup();
+  await openProfiles();
+  expect(screen.getByRole('dialog', { name: 'Profiles' }).querySelector(`.${Sheet}`)).toBeTruthy();
+  const sheet = profileStyles.split('export const Sheet = style(')[1]?.split('export const ')[0];
+  expect(sheet).toContain(
+    "marginBlockStart: 'var(--app-inset-top, env(safe-area-inset-top, 0px))'"
+  );
+  expect(sheet).toContain("marginBlockEnd: 'env(safe-area-inset-bottom, 0px)'");
+  expect(sheet).toContain(
+    'calc(100dvb - 2rem - var(--app-inset-top, env(safe-area-inset-top, 0px)) - env(safe-area-inset-bottom, 0px))'
+  );
+});
+
+it('keeps Settings open when using Profiles in a narrow desktop window', async () => {
+  vi.stubGlobal('innerWidth', 700);
+  const requestClose = vi.fn();
+  setup(
+    <ScreenSizeProvider value={ScreenSize.Mobile}>
+      <Modal500 requestClose={requestClose}>
+        <h2>Settings</h2>
+        <button type="button">Settings action</button>
+      </Modal500>
+    </ScreenSizeProvider>
+  );
+  await openProfiles();
+  await screen.findByText('Work');
+  const create = button('New profile');
+  fireEvent.pointerDown(create, { pointerType: 'mouse' });
+  fireEvent.mouseDown(create);
+  fireEvent.pointerUp(create, { pointerType: 'mouse' });
+  fireEvent.mouseUp(create);
+  fireEvent.click(create);
+
+  expect(requestClose).not.toHaveBeenCalled();
+  expect(screen.getByRole('dialog', { name: 'Settings' })).toBeTruthy();
+  expect(screen.getByRole('textbox', { name: 'Profile name' })).toBeTruthy();
+});
+
+it('returns focus to the explicit opener rather than the control focused on lazy mount', async () => {
+  setup(<button type="button">Another control</button>);
+  const stop = installOverlayFocus();
+  const rects = vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue({
+    length: 1,
+  } as DOMRectList);
+  try {
+    const opener = button('Manage profiles');
+    const other = button('Another control');
+    other.focus();
+    expect(document.activeElement).toBe(other);
+    await openProfiles(opener);
+    await waitFor(() => expect(document.activeElement).toBe(button('Close')));
+    fireEvent.click(button('Close'));
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+  } finally {
+    rects.mockRestore();
+    stop();
+  }
+});
+
 it('confirms deletion inline and keeps a running-profile rejection through list refreshes', async () => {
   const { profiles, emit } = setup();
-  await act(async () => {
-    openDesktopProfiles();
-  });
+  await openProfiles();
   await screen.findByText('Work');
   fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[1]!);
   fireEvent.click(button('Delete'));
@@ -172,9 +278,7 @@ it('confirms deletion inline and keeps a running-profile rejection through list 
 it('clears the list error when a profiles-changed refresh succeeds', async () => {
   const { profiles, emit } = setup();
   profiles.list.mockRejectedValueOnce(new Error('Registry temporarily unavailable'));
-  await act(async () => {
-    openDesktopProfiles();
-  });
+  await openProfiles();
   expect((await screen.findByRole('alert')).textContent).toBe(
     'Could not complete the profile action. Try again.'
   );

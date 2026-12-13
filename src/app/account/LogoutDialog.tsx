@@ -15,6 +15,8 @@ import { ErrorDetail } from '../ui/ErrorDetail';
 
 type EncryptionRisk = 'none' | 'unverified-device' | 'no-verification';
 
+export const LOGOUT_DIALOG_TITLE_ID = 'logout-dialog-title';
+
 /**
  * What logging out costs this device: messages it alone can decrypt are lost when cross-signing
  * is not set up, or when this device is not verified and so holds keys nobody else has.
@@ -49,8 +51,11 @@ const getStoredSessionEncryptionRisk = async (session: StoredSession): Promise<E
 
 type LogoutDialogProps = {
   handleClose: () => void;
+  /** The enclosing ModalLayer supplies the dialog role and name. */
+  inModalLayer?: boolean;
   /** An account other than the active one, to log out instead of the active one. */
   session?: StoredSession;
+  /** FocusTrap injects this ref for legacy callers such as CommandPaletteRenderer. */
   ref?: Ref<HTMLDivElement>;
 };
 
@@ -59,11 +64,13 @@ const RISK_PANEL_SHAPE: CSSProperties = {
   padding: config.space.S300,
 };
 
-/**
- * Confirms logging out, warning first when this device holds the only copy of message keys.
- * The ref reaches the dialog element, so a focus trap around it knows what counts as inside.
- */
-export function LogoutDialog({ handleClose, session, ref }: LogoutDialogProps) {
+/** Confirms logging out, warning first when this device holds the only copy of message keys. */
+export function LogoutDialog({
+  handleClose,
+  inModalLayer = false,
+  session,
+  ref,
+}: LogoutDialogProps) {
   const { t } = useTranslation();
   const client = useMatrixClient();
   const alive = useAlive();
@@ -103,13 +110,18 @@ export function LogoutDialog({ handleClose, session, ref }: LogoutDialogProps) {
   };
 
   return (
-    <Dialog ref={ref} role="dialog" aria-labelledby="logout-dialog-title" variant="Surface">
+    <Dialog
+      ref={ref}
+      role={inModalLayer ? undefined : 'dialog'}
+      aria-labelledby={inModalLayer ? undefined : LOGOUT_DIALOG_TITLE_ID}
+      variant="Surface"
+    >
       <Header
         size="500"
         style={{ paddingBlock: 0, paddingInline: `${config.space.S400} ${config.space.S200}` }}
       >
         <Box grow="Yes">
-          <Text id="logout-dialog-title" size="H4">
+          <Text id={LOGOUT_DIALOG_TITLE_ID} size="H4">
             {t('sharedUi.logoutDialog.logout')}
           </Text>
         </Box>

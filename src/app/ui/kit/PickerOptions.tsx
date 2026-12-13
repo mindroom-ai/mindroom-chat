@@ -60,7 +60,7 @@ export function PickerOptions({
 }) {
   const { t, i18n } = useTranslation();
   const [query, setQuery] = useState('');
-  const needle = query.trim().toLocaleLowerCase(i18n.language);
+  const needle = searchable ? query.trim().toLocaleLowerCase(i18n.language) : '';
   const matches = options.filter(({ label, detail }) =>
     `${label} ${detail ?? ''}`.toLocaleLowerCase(i18n.language).includes(needle)
   );

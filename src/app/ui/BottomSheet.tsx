@@ -8,6 +8,7 @@ import { DialogCloseButton } from './DialogChrome';
 import { PageScroll } from './page/PageScroll';
 import { Header, Modal } from './glass/GlassPrimitives';
 import { useNestedMenuHost } from './useNestedMenuHost';
+import { useRevealFocusedEditorOnResize } from './useRevealFocusedEditorOnResize';
 import * as css from './BottomSheet.css';
 
 export type BottomSheetProps = {
@@ -24,7 +25,8 @@ export type BottomSheetProps = {
   children: ReactNode;
 };
 
-const SHEET_HEIGHT = 'min(85svh, 700px)';
+const SHEET_HEIGHT =
+  'min(85svh, 700px, max(0px, calc(var(--app-height, 100dvh) - var(--app-inset-top, 0px))))';
 const SHEET_STYLE: CSSProperties = {
   borderStartStartRadius: config.radii.R400,
   borderStartEndRadius: config.radii.R400,
@@ -52,6 +54,8 @@ export function BottomSheet({
   children,
 }: BottomSheetProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const { menus, mountMenus, hasMenu, hadMenuOnPress } = useNestedMenuHost();
   const canDismiss = () => !busy && !hasMenu();
   const canDismissOnPress = () => canDismiss() && !hadMenuOnPress.current;
@@ -77,6 +81,7 @@ export function BottomSheet({
   const { dialogProps } = useDialog({ 'aria-label': title }, dialogRef);
   // Global shortcuts wait while it is open: a layer they opened over it would be inert.
   useEffect(() => holdModalSheet(), []);
+  useRevealFocusedEditorOnResize(scrollRef, bodyRef);
 
   return (
     <Overlay open backdrop={<OverlayBackdrop />}>
@@ -97,9 +102,16 @@ export function BottomSheet({
                 style={{ display: 'flex', flex: '1 1 auto', flexDirection: 'column', minHeight: 0 }}
               >
                 <PageScroll
+                  scrollRef={scrollRef}
                   header={
                     <Header size="500">
-                      <Box grow="Yes">{headerContent ?? <Text size="H4">{title}</Text>}</Box>
+                      <Box grow="Yes">
+                        {headerContent ?? (
+                          <Text size="H4" truncate>
+                            {title}
+                          </Text>
+                        )}
+                      </Box>
                       <DialogCloseButton
                         label={closeLabel}
                         onClick={requestClose}
@@ -108,7 +120,10 @@ export function BottomSheet({
                     </Header>
                   }
                 >
-                  <div className={classNames(css.SheetBody, !footer && css.BodyAtEdge)}>
+                  <div
+                    ref={bodyRef}
+                    className={classNames(css.SheetBody, !footer && css.BodyAtEdge)}
+                  >
                     {children}
                   </div>
                 </PageScroll>

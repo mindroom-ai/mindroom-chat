@@ -1547,14 +1547,14 @@ describe('useThreadRenderState in a fork', () => {
   });
 
   it('keeps prefix segments before own events even when clock skew gives child events earlier timestamps', () => {
-    // Grandparent on skewed HS (ts 300) -> parent (ts 200) -> child fork (ts 50, 60).
+    // Grandparent on skewed HS (ts 300) -> parent (ts 200) -> child fork (both ts 50).
     const prefix = [
       makeMessageEvent('$grandparent', 300),
       makeMessageEvent('$parent', 200),
       makeThreadReplyEvent('$p1', 210, '$parent'),
     ];
     const rootEvent = makeMessageEvent('$fork', 50);
-    const reply = makeThreadReplyEvent('$reply', 60, '$fork');
+    const reply = makeThreadReplyEvent('$a', 50, '$fork');
     const { getSnapshot, renderer } = renderHookHarness({
       room: makeRoom(rootEvent),
       roomTimelineSet: makeTimelineSet(),
@@ -1570,9 +1570,9 @@ describe('useThreadRenderState in a fork', () => {
       '$parent',
       '$p1',
       '$fork',
-      '$reply',
+      '$a',
     ]);
-    expect(ids(getSnapshot().ownThreadEvents)).toEqual(['$fork', '$reply']);
+    expect(ids(getSnapshot().ownThreadEvents)).toEqual(['$fork', '$a']);
     expect(getSnapshot().threadEventIndexMap.get('$fork')).toBe(3);
 
     renderer.unmount();
@@ -1581,10 +1581,14 @@ describe('useThreadRenderState in a fork', () => {
 
 describe('useThreadRenderState in a fork draft', () => {
   const ids = (events: readonly MatrixEvent[]) => events.map((event) => event.getId());
-  const renderDraft = (forkAt: string | undefined, prefixEvents?: MatrixEvent[]) => {
+  const renderDraft = (
+    forkAt: string | undefined,
+    prefixEvents?: MatrixEvent[],
+    firstReplyTs = 2
+  ) => {
     const rootEvent = makeMessageEvent('$root', 1);
     const replies = [
-      makeThreadReplyEvent('$a', 2, '$root'),
+      makeThreadReplyEvent('$a', firstReplyTs, '$root'),
       makeThreadReplyEvent('$b', 3, '$root'),
       makeThreadReplyEvent('$c', 4, '$root'),
     ];
@@ -1599,6 +1603,19 @@ describe('useThreadRenderState in a fork draft', () => {
       forkAt,
     });
   };
+
+  it.each([
+    [undefined, ['$root', '$a', '$b', '$c']],
+    ['$a', ['$root', '$a']],
+    ['$root', ['$root']],
+  ] as const)('renders the root before a tied reply with forkAt=%s', (forkAt, expected) => {
+    const { getSnapshot, renderer } = renderDraft(forkAt, undefined, 1);
+
+    expect(ids(getSnapshot().threadEvents)).toEqual(expected);
+    expect(getSnapshot().forkPointIndex).toBe(forkAt ? expected.length - 1 : undefined);
+
+    act(() => renderer.unmount());
+  });
 
   it('shows the thread up to the fork point and says where that is, while its own events stay whole', () => {
     const { getSnapshot, renderer } = renderDraft('$a');

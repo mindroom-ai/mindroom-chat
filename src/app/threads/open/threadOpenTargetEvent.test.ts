@@ -4,9 +4,9 @@ import {
   makeRoom,
   makeTimeline,
 } from '../../timeline/test-utils/RoomTimeline.test.shared';
-import { runThreadOpenTargetEvent } from './threadOpenTargetEvent';
+import { createThreadOpenTargetSession } from './threadOpenTargetEvent';
 
-describe('runThreadOpenTargetEvent', () => {
+describe('createThreadOpenTargetSession', () => {
   it('loads targeted event context into the thread timeline and queues pending scroll', async () => {
     const root = makeEvent('$root', { isThreadRoot: true });
     const threadTimeline = makeTimeline([]);
@@ -25,25 +25,23 @@ describe('runThreadOpenTargetEvent', () => {
       getEventTimeline: vi.fn(async () => threadTimeline),
     };
 
-    const shouldContinue = await runThreadOpenTargetEvent({
+    await createThreadOpenTargetSession({
       eventId: '$reply',
       notifyEventsChanged,
       isCurrentThreadOpen: () => true,
       mx: mx as never,
       room: room as never,
       targets: { queue: pending } as never,
-      shouldScrollToLatestOnOpen: false,
+      showDetachedTarget: vi.fn(),
       threadId: '$root',
-    });
+    }).load();
 
-    expect(shouldContinue).toBe(true);
     expect(mx.getEventTimeline).toHaveBeenCalledWith(threadTimelineSet, '$reply');
     expect(notifyEventsChanged).toHaveBeenCalledTimes(1);
     expect(pending).toHaveBeenCalledWith({
       threadId: '$root',
       eventId: '$reply',
       highlight: true,
-      onScroll: undefined,
     });
   });
 
@@ -53,30 +51,30 @@ describe('runThreadOpenTargetEvent', () => {
     const mx = { getEventTimeline: vi.fn() };
 
     await expect(
-      runThreadOpenTargetEvent({
+      createThreadOpenTargetSession({
         eventId: undefined,
         notifyEventsChanged: vi.fn(),
         isCurrentThreadOpen: () => true,
         mx: mx as never,
         room: room as never,
         targets: { queue: pending } as never,
-        shouldScrollToLatestOnOpen: true,
+        showDetachedTarget: vi.fn(),
         threadId: '$root',
-      })
-    ).resolves.toBe(true);
+      }).load()
+    ).resolves.toBeUndefined();
 
     await expect(
-      runThreadOpenTargetEvent({
+      createThreadOpenTargetSession({
         eventId: '$root',
         notifyEventsChanged: vi.fn(),
         isCurrentThreadOpen: () => true,
         mx: mx as never,
         room: room as never,
         targets: { queue: pending } as never,
-        shouldScrollToLatestOnOpen: false,
+        showDetachedTarget: vi.fn(),
         threadId: '$root',
-      })
-    ).resolves.toBe(true);
+      }).load()
+    ).resolves.toBeUndefined();
 
     expect(mx.getEventTimeline).not.toHaveBeenCalled();
     expect(pending).not.toHaveBeenCalled();
@@ -97,18 +95,17 @@ describe('runThreadOpenTargetEvent', () => {
       getEventTimeline: vi.fn(async () => makeTimeline([])),
     };
 
-    const shouldContinue = await runThreadOpenTargetEvent({
+    await createThreadOpenTargetSession({
       eventId: '$reply',
       notifyEventsChanged: vi.fn(),
       isCurrentThreadOpen: () => false,
       mx: mx as never,
       room: room as never,
       targets: { queue: pending } as never,
-      shouldScrollToLatestOnOpen: false,
+      showDetachedTarget: vi.fn(),
       threadId: '$root',
-    });
+    }).load();
 
-    expect(shouldContinue).toBe(false);
     expect(pending).not.toHaveBeenCalled();
   });
 });
