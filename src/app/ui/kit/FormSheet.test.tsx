@@ -11,7 +11,7 @@ vi.unmock('../glass/GlassPrimitives');
 
 it.each([ScreenSize.Mobile, ScreenSize.Desktop])(
   'supports header, footer and a busy lock on %s',
-  (size) => {
+  async (size) => {
     const close = vi.fn();
     const view = (busy: boolean) => (
       <ScreenSizeProvider value={size}>
@@ -40,6 +40,9 @@ it.each([ScreenSize.Mobile, ScreenSize.Desktop])(
     const input = screen.getByRole('textbox', { name: 'Title' });
     act(() => input.focus());
     fireEvent.keyDown(input, { key: 'Escape' });
+    // FocusScope tries to bring back focus on the next frame if it fell out of the sheet.
+    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    expect(document.activeElement).toBe(input.parentElement);
     expect(close).not.toHaveBeenCalled();
     fireEvent.keyDown(button, { key: 'Escape' });
     expect(close).toHaveBeenCalledTimes(1);

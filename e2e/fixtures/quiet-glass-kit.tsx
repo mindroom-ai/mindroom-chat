@@ -4,7 +4,7 @@ import { Box, Text, color, config, type RectCords } from 'folds';
 import 'folds/dist/style.css';
 import '@fontsource-variable/inter';
 import '../../src/index.css';
-import '../../src/app/i18n/i18n';
+import i18n from '../../src/app/i18n/i18n';
 import { LightTheme, THEMES } from '../../src/app/theme/useTheme';
 import { applyThemeToDom } from '../../src/app/theme/themeBootstrap';
 import { ScreenSizeProvider, useScreenSize } from '../../src/app/lib/hooks/useScreenSize';
@@ -33,7 +33,13 @@ import { TextField } from '../../src/app/ui/kit/TextField';
 const params = new URLSearchParams(location.search);
 const theme = THEMES.find(({ name }) => name === params.get('theme')) ?? LightTheme;
 applyThemeToDom(theme);
-if (params.get('dir') === 'rtl') document.documentElement.dir = 'rtl';
+if (params.get('dir') === 'rtl') {
+  const applyRtl = () => {
+    document.documentElement.dir = 'rtl';
+  };
+  applyRtl();
+  i18n.on('languageChanged', applyRtl);
+}
 
 const stages = [
   { value: 'planned', label: 'Planned', detail: 'Waiting for the next work cycle' },

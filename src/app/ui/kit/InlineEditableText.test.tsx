@@ -18,7 +18,7 @@ it('keeps a local draft, ignores composing keys, and restores the latest value o
   expect(document.activeElement).toBe(field);
   expect(field.value).toBe('Work in progress');
   fireEvent.keyDown(field, { key: 'Escape' });
-  expect(document.activeElement).not.toBe(field);
+  expect(document.activeElement).toBe(field.parentElement);
   expect(field.value).toBe('Updated elsewhere');
   expect(commit).not.toHaveBeenCalled();
 });

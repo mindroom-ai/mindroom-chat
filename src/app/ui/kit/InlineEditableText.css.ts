@@ -2,6 +2,8 @@ import { style, styleVariants } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { TouchControl } from './Fields.css';
 
+export const FocusReturn = style({ display: 'block', minInlineSize: 0, outline: 'none' });
+
 export const Text = style([
   TouchControl,
   {

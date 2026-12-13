@@ -28,47 +28,50 @@ export function InlineEditableText({
   const [draft, setDraft] = useState<string>();
   const canceled = useRef(false);
   return (
-    <input
-      type="text"
-      aria-label={label}
-      className={classNames(css.Text, css.Size[size])}
-      readOnly={readOnly}
-      disabled={disabled}
-      maxLength={maxLength}
-      placeholder={placeholder}
-      value={readOnly || disabled ? value : (draft ?? value)}
-      onFocus={() => {
-        canceled.current = false;
-        if (!readOnly) setDraft(value);
-      }}
-      onChange={(event) => setDraft(event.currentTarget.value)}
-      onBlur={() => {
-        setDraft(undefined);
-        const next = draft?.trim();
-        if (
-          !readOnly &&
-          !disabled &&
-          !canceled.current &&
-          next !== undefined &&
-          next !== value &&
-          (allowEmpty || next)
-        )
-          onCommit(next);
-      }}
-      onKeyDown={(event) => {
-        if (
-          readOnly ||
-          event.nativeEvent.isComposing ||
-          event.keyCode === 229 ||
-          event.defaultPrevented
-        )
-          return;
-        if (event.key !== 'Escape' && event.key !== 'Enter') return;
-        event.preventDefault();
-        event.stopPropagation();
-        canceled.current = event.key === 'Escape';
-        event.currentTarget.blur();
-      }}
-    />
+    <span tabIndex={-1} className={css.FocusReturn}>
+      <input
+        type="text"
+        aria-label={label}
+        className={classNames(css.Text, css.Size[size])}
+        readOnly={readOnly}
+        disabled={disabled}
+        maxLength={maxLength}
+        placeholder={placeholder}
+        value={readOnly || disabled ? value : (draft ?? value)}
+        onFocus={() => {
+          canceled.current = false;
+          if (!readOnly) setDraft(value);
+        }}
+        onChange={(event) => setDraft(event.currentTarget.value)}
+        onBlur={() => {
+          setDraft(undefined);
+          const next = draft?.trim();
+          if (
+            !readOnly &&
+            !disabled &&
+            !canceled.current &&
+            next !== undefined &&
+            next !== value &&
+            (allowEmpty || next)
+          )
+            onCommit(next);
+        }}
+        onKeyDown={(event) => {
+          if (
+            readOnly ||
+            event.nativeEvent.isComposing ||
+            event.keyCode === 229 ||
+            event.defaultPrevented
+          )
+            return;
+          if (event.key !== 'Escape' && event.key !== 'Enter') return;
+          event.preventDefault();
+          event.stopPropagation();
+          canceled.current = event.key === 'Escape';
+          // Focus stays in the sheet, so its FocusScope does not put focus back in the input.
+          event.currentTarget.parentElement?.focus({ preventScroll: true });
+        }}
+      />
+    </span>
   );
 }
