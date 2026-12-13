@@ -99,7 +99,7 @@ export const RoomCard = as<'div', RoomCardProps>(
       fallback = (
         <KitButton disabled size="sm" className={css.ActionButton}>
           <Spinner variant="Secondary" size="100" />
-          {t('sharedUi.roomCard.checkingAccess')}
+          <span className={css.ActionButtonLabel}>{t('sharedUi.roomCard.checkingAccess')}</span>
         </KitButton>
       );
     } else if (accessStatus === AsyncStatus.Error && onAccessRetry) {
@@ -112,7 +112,7 @@ export const RoomCard = as<'div', RoomCardProps>(
           tone="critical"
           className={css.ActionButton}
         >
-          {t('sharedUi.roomCard.retryRoomInfo')}
+          <span className={css.ActionButtonLabel}>{t('sharedUi.roomCard.retryRoomInfo')}</span>
         </KitButton>
       );
     }
@@ -163,7 +163,9 @@ export const RoomCard = as<'div', RoomCardProps>(
           {typeof memberCount === 'number' && (
             <Box grow="Yes" gap="100" alignItems="Center">
               <Icon size="50" src={Icons.User} />
-              <Text size="T200">{t('sharedUi.roomCard.members', { count: memberCount })}</Text>
+              <Text size="T200" style={{ overflowWrap: 'anywhere' }}>
+                {t('sharedUi.roomCard.members', { count: memberCount })}
+              </Text>
             </Box>
           )}
           {joined && verifiedRoomId ? (
@@ -173,7 +175,7 @@ export const RoomCard = as<'div', RoomCardProps>(
               size="sm"
               onClick={() => onView?.(verifiedRoomId)}
             >
-              {t('sharedUi.roomCard.view')}
+              <span className={css.ActionButtonLabel}>{t('sharedUi.roomCard.view')}</span>
             </KitButton>
           ) : (
             <RoomAccessControl
@@ -194,16 +196,18 @@ export const RoomCard = as<'div', RoomCardProps>(
                   onClick={access.activate}
                   before={access.loading ? <Spinner size="100" variant="Primary" /> : undefined}
                 >
-                  {access.loading &&
-                    (access.kind === 'knock'
-                      ? t('sharedUi.roomCard.sendingRequest')
-                      : t('sharedUi.roomCard.joining'))}
-                  {!access.loading &&
-                    (access.requested
-                      ? t('sharedUi.roomCard.requestSent')
-                      : access.kind === 'knock'
-                        ? t('sharedUi.roomCard.requestToJoin')
-                        : t('sharedUi.roomCard.join'))}
+                  <span className={css.ActionButtonLabel}>
+                    {access.loading &&
+                      (access.kind === 'knock'
+                        ? t('sharedUi.roomCard.sendingRequest')
+                        : t('sharedUi.roomCard.joining'))}
+                    {!access.loading &&
+                      (access.requested
+                        ? t('sharedUi.roomCard.requestSent')
+                        : access.kind === 'knock'
+                          ? t('sharedUi.roomCard.requestToJoin')
+                          : t('sharedUi.roomCard.join'))}
+                  </span>
                 </KitButton>
               )}
             </RoomAccessControl>
