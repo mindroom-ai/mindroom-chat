@@ -59,10 +59,10 @@ export const UploadBoard = style([
   },
 ]);
 
-// Keep the size-400 header visible; the file list is the part that can shrink.
-globalStyle(`${UploadBoardContainer} > ${UploadBoard}`, {
-  minBlockSize: '2.5rem',
-});
+const floatingBoard = `${UploadBoardContainer} > ${UploadBoard}`;
+const boardHeaderHeight = '2.5rem'; // Folds size-400 Header
+
+globalStyle(floatingBoard, { minBlockSize: boardHeaderHeight });
 
 /** In-flow variant above composers without a timeline (Home): full width, spaced above the field. */
 export const UploadBoardInline = style({
@@ -89,3 +89,12 @@ export const UploadBoardContent = style({
   flexDirection: 'column',
   gap: config.space.S200,
 });
+
+// An expanded board must keep enough of its list scrollport for the file name and actions.
+// If that minimum won't fit, the floating stack scrolls instead of clipping the list.
+globalStyle(`${floatingBoard}:has(> ${UploadBoardContent})`, {
+  minBlockSize: `calc(${boardHeaderHeight} + 3rem)`,
+});
+
+// Give any remaining shrinkage to the list viewport, not to the individual file cards.
+globalStyle(`${floatingBoard} > ${UploadBoardContent} > *`, { flexShrink: 0 });

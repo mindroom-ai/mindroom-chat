@@ -322,7 +322,8 @@ for (const phone of [false, true]) {
     await expect(boardToggle).toHaveAttribute('aria-expanded', 'true');
     if (phone) {
       await editor.focus();
-      await page.setViewportSize({ width: 390, height: 390 });
+      // Both cards' controls fit, but the long staged list still needs its own scrollport.
+      await page.setViewportSize({ width: 390, height: 440 });
       const list = board.locator(':scope > div');
       await expect
         .poll(() => list.evaluate((el) => el.scrollHeight - el.clientHeight))
@@ -369,10 +370,12 @@ test('both upload panels stay reachable above a short phone keyboard', async ({
   const row = composer.locator('[data-pending-submission="row"]');
   await expect(row).toContainText(caption);
   const staged = 'example-keyboard-followup.txt';
-  await attachFiles(page, composer, staged);
+  const discarded = 'example-keyboard-discard.txt';
+  await attachFiles(page, composer, discarded, staged);
   const board = row.locator('xpath=following-sibling::*[1]');
-  const toggle = board.getByRole('button', { name: '1 File', exact: true });
+  const toggle = board.getByRole('button', { name: '2 Files', exact: true });
   const removeAll = board.getByRole('button', { name: 'Remove All', exact: true });
+  const removeFile = board.getByRole('button', { name: 'Cancel Upload', exact: true }).first();
   const cancel = row.getByRole('button', { name: 'Cancel', exact: true });
 
   await editor.focus();
@@ -383,14 +386,15 @@ test('both upload panels stay reachable above a short phone keyboard', async ({
   expect(page.viewportSize()?.height).toBe(844);
 
   const thread = page.getByTestId('thread-column');
-  const [header, stack, jobs, cancelBox] = await Promise.all([
+  const [header, stack, jobs, cancelBox, toggleBox] = await Promise.all([
     thread.locator('[data-room-header]').boundingBox(),
     row.locator('..').boundingBox(),
     thread.locator('[data-jobs-bar]').boundingBox(),
     cancel.boundingBox(),
+    toggle.boundingBox(),
   ]);
-  if (!header || !stack || !jobs || !cancelBox) {
-    throw new Error('Expected the room header, upload stack, jobs dock and Cancel');
+  if (!header || !stack || !jobs || !cancelBox || !toggleBox) {
+    throw new Error('Expected the room chrome and both upload panels');
   }
   expect(stack.y).toBeGreaterThanOrEqual(header.y + header.height);
   expect(stack.y + stack.height).toBeLessThanOrEqual(jobs.y);
@@ -398,10 +402,16 @@ test('both upload panels stay reachable above a short phone keyboard', async ({
   await expect(cancel).toBeInViewport({ ratio: 1 });
   await expect(removeAll).not.toBeInViewport({ ratio: 1 });
   await cancel.hover();
-  await page.mouse.wheel(0, 150);
+  // At this height the staged header and file list need separate scroll positions.
+  await page.mouse.wheel(0, toggleBox.y - stack.y + (toggleBox.height - stack.height) / 2);
   await expect(toggle).toBeInViewport({ ratio: 1 });
   await expect(removeAll).toBeInViewport({ ratio: 1 });
   await removeAll.hover();
+  await page.mouse.wheel(0, 150);
+  await expect(removeFile).toBeInViewport({ ratio: 1 });
+  await removeFile.click();
+  await expect(board.getByText(discarded, { exact: true })).toHaveCount(0);
+  await expect(board.getByRole('button', { name: '1 File', exact: true })).toHaveCount(1);
   await page.mouse.wheel(0, -150);
   await expect(cancel).toBeInViewport({ ratio: 1 });
   await shot(page, 'queued-row-phone-keyboard');
