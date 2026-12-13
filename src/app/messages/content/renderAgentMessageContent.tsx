@@ -24,7 +24,7 @@ import { useToolTraceMarkerParserOptions } from '../html/HtmlBlocks';
 import type { ToolMetadataStatus } from '../../matrix/protocol/toolTrace';
 import { getAiRunInfo, isAiRunStreaming, isFinishedAgentReply } from '../../matrix/protocol/aiRun';
 import { withTextBodyHtmlFallback } from './textBodyHtmlFallback';
-import { hasLongTextMetadata, type LongTextSource } from '../../matrix/protocol/longText';
+import type { LongTextSource } from '../../matrix/protocol/longText';
 import { getRenderableLongTextSource } from './renderableLongText';
 import { useResolvedMessageContent } from './useResolvedMessageContent';
 import { PasteAttachmentContent } from './PasteAttachmentContent';
@@ -538,7 +538,7 @@ function AgentTextMessage({
       sender={mEvent?.getSender()}
       roomId={options.roomId ?? mEvent?.getRoomId()}
       eventId={options.eventId ?? mEvent?.getId()}
-      partialPreview={hasLongTextMetadata(outerContent) && !resolved.isDisplayingHydratedContent}
+      partialPreview={!resolved.isCompleteContent}
       fallback={textElement}
       highlightRegex={options.highlightRegex}
       linkifyOpts={options.linkifyOpts}

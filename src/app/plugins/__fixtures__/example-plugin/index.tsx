@@ -100,6 +100,7 @@ import { FocusTrap } from 'focus-trap-react';
 import {
   Avatar,
   Box,
+  Button,
   Icon,
   IconButton as FoldsIconButton,
   Icons,
@@ -1305,21 +1306,45 @@ function GreetingBadge({ room, threadId }: ThreadCardBadgeProps) {
 }
 
 function SaveTranscript({ transcript }: CallTranscriptActionProps) {
+  const [failed, setFailed] = useState(false);
   return (
-    <button
-      type="button"
-      onClick={() => {
-        const text = transcript.turns
-          .map(({ sender, text: turn }) => `${sender}: ${turn}`)
-          .join('\n');
-        const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
-        void saveFile(blob, 'transcript.txt').catch(() =>
-          window.alert('Could not save transcript')
-        );
-      }}
+    <Box
+      direction="Column"
+      alignItems="End"
+      gap="100"
+      style={{ marginBlockStart: config.space.S200 }}
     >
-      Save example transcript
-    </button>
+      <Button
+        type="button"
+        variant="Primary"
+        fill="Soft"
+        size="300"
+        radii="Pill"
+        style={{
+          minBlockSize: 44,
+          blockSize: 'auto',
+          maxInlineSize: '100%',
+          paddingBlock: config.space.S100,
+        }}
+        onClick={() => {
+          setFailed(false);
+          const text = transcript.turns
+            .map(({ sender, text: turn }) => `${sender}: ${turn}`)
+            .join('\n');
+          const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+          void saveFile(blob, 'transcript.txt').catch(() => setFailed(true));
+        }}
+      >
+        <Text as="span" size="B300" style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
+          Save example transcript
+        </Text>
+      </Button>
+      {failed && (
+        <Text as="span" size="T200" role="alert" style={{ color: color.Critical.Main }}>
+          Could not save the transcript. Try again.
+        </Text>
+      )}
+    </Box>
   );
 }
 

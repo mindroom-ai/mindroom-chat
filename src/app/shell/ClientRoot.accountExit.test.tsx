@@ -1,13 +1,12 @@
-import React, { useEffect } from 'react';
+import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { MatrixClient } from 'matrix-js-sdk';
 import { MemoryRouter } from 'react-router-dom';
 import { createStore, Provider } from 'jotai';
 import { ClientRoot } from './ClientRoot';
 import { ClientBindAtoms } from './ClientBindAtoms';
 import { useActiveSession } from '../matrix/session/useSessionStore';
-import { putSession, setActiveSession, type StoredSession } from '../matrix/session/sessions';
+import { putSession, type StoredSession } from '../matrix/session/sessions';
 import {
   composersHoldUnsavedWork,
   roomIdToReplyDraftAtomFamily,
@@ -21,10 +20,6 @@ import { agentCallFailureAtom } from '../calls/agent/agentCaller';
 import { initClient } from '../account/lifecycle/initMatrix';
 import { removeCurrentClientSessionAndReload } from '../account/lifecycle/sessionLifecycle';
 import { startClient } from '../matrix/client/clientSyncPolicy';
-import { ClientConfigProvider } from '../config/useClientConfig';
-import { directMindroomTransport } from '../computer/mindroomTransport';
-import { isClientClosed } from '../matrix/client/closeClient';
-import { useMindroomDeploymentServer, type MindroomServer } from '../../client-sdk/server';
 
 // What ClientRoot leaves behind when an account's session ends: a switch to another account
 // must not carry composer state over, and a server logout removes the account once.
@@ -79,6 +74,7 @@ vi.mock('./SpecVersions', () => ({
 }));
 vi.mock('./SyncStatus', () => ({ SyncStatus: () => null }));
 vi.mock('../matrix/session/useSessionStore', () => ({ useActiveSession: vi.fn() }));
+vi.mock('../config/useClientConfig', () => ({ useClientConfig: () => ({}) }));
 // The pages' account atoms are seeded by binders this fake client cannot feed; the gate's
 // teardown is what these tests follow.
 vi.mock('./useBindAtoms', () => ({ useBindAtoms: vi.fn() }));
@@ -100,7 +96,7 @@ const sessionFor = (name: string): StoredSession =>
 
 type Listener = (...args: unknown[]) => void;
 
-const createClient = (session?: StoredSession) => {
+const createClient = () => {
   const listeners = new Map<string, Set<Listener>>();
   return {
     on: vi.fn((event: string, listener: Listener) => {
@@ -116,12 +112,6 @@ const createClient = (session?: StoredSession) => {
     store: {},
     getSyncState: vi.fn(() => null),
     getRooms: vi.fn(() => []),
-    getUserId: () => session?.userId,
-    getSafeUserId: () => session?.userId,
-    getHomeserverUrl: () => session?.baseUrl,
-    getDeviceId: () => session?.deviceId,
-    getAccessToken: () => session?.accessToken,
-    http: { authedRequest: vi.fn().mockResolvedValue({ access_token: 'openid' }) },
   };
 };
 
@@ -149,17 +139,14 @@ describe('ClientRoot when an account session ends', () => {
   let store: ReturnType<typeof createStore>;
   let stopWatching: () => void;
 
-  const tree = (content?: React.ReactNode) => (
+  const tree = () => (
     <Provider store={store}>
       <MemoryRouter>
-        <ClientConfigProvider value={{}}>
-          <ClientRoot>
-            <ClientBindAtoms>
-              <div>pages</div>
-              {content}
-            </ClientBindAtoms>
-          </ClientRoot>
-        </ClientConfigProvider>
+        <ClientRoot>
+          <ClientBindAtoms>
+            <div>pages</div>
+          </ClientBindAtoms>
+        </ClientRoot>
       </MemoryRouter>
     </Provider>
   );
@@ -186,13 +173,13 @@ describe('ClientRoot when an account session ends', () => {
   });
 
   /** Signs `name` in and waits until the account's pages show. */
-  const showPagesOf = async (name: string, content?: React.ReactNode) => {
-    active = sessionFor(name);
-    const client = createClient(active);
+  const showPagesOf = async (name: string) => {
+    const client = createClient();
     vi.mocked(initClient).mockResolvedValue(client as never);
+    active = sessionFor(name);
     await act(async () => {
-      if (renderer) renderer.update(tree(content));
-      else renderer = create(tree(content));
+      if (renderer) renderer.update(tree());
+      else renderer = create(tree());
       await flush();
     });
     await act(async () => {
@@ -200,7 +187,6 @@ describe('ClientRoot when an account session ends', () => {
       await flush();
     });
     expect(textOf(renderer?.toJSON() ?? null)).toContain('pages');
-    return client as unknown as MatrixClient;
   };
 
   it('warns before unload without cancelling a submission that is preparing', async () => {
@@ -245,71 +231,6 @@ describe('ClientRoot when an account session ends', () => {
     expect(store.get(roomIdToReplyDraftAtomFamily(ROOM_ID))).toBeUndefined();
     expect(store.get(roomIdToUploadItemsAtomFamily(ROOM_ID))).toEqual([]);
     expect(store.get(voiceAutoSendPendingAtom)).toBe(false);
-  });
-
-  it('disables a retained deployment handle while the outgoing client drains its call leave', async () => {
-    const origin = 'https://deployment.example.org';
-    const leavePath = '/api/calls/leave';
-    const pluginPath = '/api/plugins/example/account';
-    let finishLeave!: (response: Response) => void;
-    const leave = new Promise<Response>((resolve) => {
-      finishLeave = resolve;
-    });
-    const request = vi.fn(async (url: string) => {
-      if (url === `${origin}${leavePath}`) return leave;
-      return Response.json({ session_token: 'session', expires_at: Date.now() / 1000 + 3600 });
-    });
-    vi.stubGlobal('fetch', request);
-    let retained: MindroomServer | undefined;
-    function PluginPage() {
-      const { server } = useMindroomDeploymentServer();
-      useEffect(() => {
-        retained = server;
-      }, [server]);
-      return null;
-    }
-    const outgoing = await showPagesOf(
-      'alice',
-      <ClientConfigProvider
-        value={{
-          homeserverList: ['https://example.org'],
-          mindroom: { computers: { apiUrl: origin } },
-        }}
-      >
-        <PluginPage />
-      </ClientConfigProvider>
-    );
-    const alice = active!;
-    const oldServer = retained;
-    if (!oldServer) throw new Error('Expected a deployment server for Alice');
-    await expect(oldServer.token()).resolves.toBe('session');
-
-    const transport = directMindroomTransport(outgoing, origin)!;
-    transport.beforeRevoke(() => transport.request(leavePath, { method: 'POST' }));
-    try {
-      await showPagesOf('bob');
-      expect(request.mock.calls.map(([url]) => url)).toEqual([
-        `${origin}/api/client-sessions`,
-        `${origin}${leavePath}`,
-      ]);
-      expect(isClientClosed(outgoing)).toBe(false);
-      await expect(oldServer.token()).rejects.toMatchObject({
-        name: 'MindroomServerError',
-        status: 0,
-      });
-      await expect(oldServer.request(pluginPath)).rejects.toMatchObject({ status: 0 });
-      await expect(oldServer.send(pluginPath)).rejects.toMatchObject({ status: 0 });
-      await expect(oldServer.openSocket(pluginPath)).rejects.toMatchObject({ status: 0 });
-      expect(request).toHaveBeenCalledTimes(2);
-
-      // Switching right back waits for a fresh client; the old handle must stay disabled.
-      setActiveSession(alice.sessionId);
-      expect(isClientClosed(outgoing)).toBe(false);
-      await expect(oldServer.token()).rejects.toMatchObject({ status: 0 });
-    } finally {
-      finishLeave(Response.json({}));
-      await vi.waitFor(() => expect(isClientClosed(outgoing)).toBe(true));
-    }
   });
 
   it("does not show the next account why the last account's agent call did not start", async () => {

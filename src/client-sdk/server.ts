@@ -3,9 +3,8 @@
 // plugin's requests and opens its websockets as the signed-in user, and the computers of the room's
 // agents. Like `/core` it only grows, and each addition raises CLIENT_PLUGIN_API_VERSION in
 // scripts/client-plugins.mjs.
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
-import { isDeploymentServer } from '../app/account/auth/unlistedServer';
 import {
   ComputerApiError,
   createComputerSession,
@@ -17,11 +16,13 @@ import { isDirectOriginEligible } from '../app/computer/mindroomTransport';
 import { useRoomAgentServers } from '../app/computer/useAgentServers';
 import { useRoomComputer } from '../app/computer/useRoomComputer';
 import { useRoomMindroomServer } from '../app/computer/useRoomMindroomServer';
-import { useOptionalClientConfig } from '../app/config/useClientConfig';
-import { trimTrailingSlash } from '../app/lib/common';
-import { getMxIdServer } from '../app/lib/matrixIds';
+import {
+  getClientConfig,
+  useOptionalClientConfig,
+  type ClientConfig,
+} from '../app/config/useClientConfig';
+import { parseHttpUrl } from '../app/lib/httpUrl';
 import { isClientDeactivated } from '../app/matrix/client/closeClient';
-import { DiscoveredHomeserverBaseUrl } from '../app/matrix/hooks/useAutoDiscoveryInfo';
 import { useMatrixClient, useOptionalMatrixClient } from '../app/matrix/hooks/useMatrixClient';
 import { useRoomMembers } from '../app/matrix/hooks/useRoomMembers';
 import { requestAudienceOpenIdToken } from '../app/matrix/openidAudience';
@@ -129,22 +130,44 @@ export const useMindroomServerStatus = (
   };
 };
 
-const isActiveDeploymentClient = (mx: MatrixClient, sessionId: string): boolean => {
+const isHomeserverBaseUrl = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  /^https?:\/\/[^/@]+(?:\/|$)/i.test(value) &&
+  !/[\s\\?#]/.test(value) &&
+  !!parseHttpUrl(value);
+
+const deploymentOrigin = (
+  mx: MatrixClient,
+  config: ClientConfig | undefined,
+  sessionId: string
+): string | undefined => {
   const active = getActiveSession();
-  return (
-    !isClientDeactivated(mx) &&
-    active?.sessionId === sessionId &&
-    active.deviceId === mx.getDeviceId() &&
-    !!mx.getAccessToken()
-  );
+  const homeservers: unknown = config?.homeserverList;
+  if (
+    isClientDeactivated(mx) ||
+    active?.sessionId !== sessionId ||
+    !active.deviceId ||
+    active.deviceId !== mx.getDeviceId() ||
+    !mx.getAccessToken() ||
+    !Array.isArray(homeservers) ||
+    !Array.from(homeservers).every(isHomeserverBaseUrl) ||
+    !homeservers.includes(mx.getHomeserverUrl())
+  ) {
+    return undefined;
+  }
+  const apiUrl: unknown = config?.mindroom?.computers?.apiUrl;
+  const origin = isHomeserverBaseUrl(apiUrl) ? resolveComputerApiUrl(apiUrl) : undefined;
+  return origin && isDirectOriginEligible(origin) ? origin : undefined;
 };
 
-const deploymentHandleAt = (mx: MatrixClient, origin: string, sessionId: string) => {
+const deploymentServerAt = (
+  mx: MatrixClient,
+  origin: string,
+  sessionId: string
+): MindroomServer => {
   const shared = serverAt(mx, origin);
-  let authorized = true;
   const assertAuthorized = () => {
-    // The registry changes before React unmounts the outgoing client, which then drains its calls.
-    if (!authorized || !isActiveDeploymentClient(mx, sessionId)) {
+    if (deploymentOrigin(mx, getClientConfig(), sessionId) !== origin) {
       throw new MindroomServerError('The MindRoom deployment server is no longer available.', 0);
     }
   };
@@ -152,11 +175,21 @@ const deploymentHandleAt = (mx: MatrixClient, origin: string, sessionId: string)
     assertAuthorized();
     return call();
   };
-  const server: MindroomServer = {
+  return {
     origin,
     request: <T>(path: string, init?: RequestInit) => guard(() => shared.request<T>(path, init)),
     send: (path, init) => guard(() => shared.send(path, init)),
-    openSocket: (path) => guard(() => shared.openSocket(path)),
+    openSocket: (path) =>
+      guard(async () => {
+        const socket = await shared.openSocket(path);
+        try {
+          assertAuthorized();
+          return socket;
+        } catch (error) {
+          socket.close();
+          throw error;
+        }
+      }),
     token: (options) =>
       guard(async () => {
         const token = await shared.token(options);
@@ -164,64 +197,25 @@ const deploymentHandleAt = (mx: MatrixClient, origin: string, sessionId: string)
         return token;
       }),
   };
-  return {
-    server,
-    activate() {
-      authorized = true;
-      return () => {
-        authorized = false;
-      };
-    },
-  };
 };
 
-/**
- * The explicitly configured direct server for the active account, without room discovery.
- * A configured Matrix server name needs an exact base URL match after well-known discovery.
- */
+/** The explicitly configured direct server for the active account, without room discovery. */
 export const useMindroomDeploymentServer = (): {
   server: MindroomServer | undefined;
   pending: boolean;
 } => {
   const mx = useOptionalMatrixClient();
-  const deployment = useOptionalClientConfig();
-  const discoveredBaseUrl = useContext(DiscoveredHomeserverBaseUrl);
-  const apiUrl: unknown = deployment?.mindroom?.computers?.apiUrl;
-  const origin = typeof apiUrl === 'string' ? resolveComputerApiUrl(apiUrl) : undefined;
+  const config = useOptionalClientConfig();
+  const baseUrl = mx?.getHomeserverUrl();
   const userId = mx?.getUserId();
-  const homeserver = getMxIdServer(userId);
-  const baseUrl = mx && trimTrailingSlash(mx.getHomeserverUrl());
-  const sessionId = baseUrl && userId ? createSessionId(baseUrl, userId) : undefined;
-  let allowedOrigin: string | undefined;
-  let pending = false;
-  if (
-    mx &&
-    deployment &&
-    origin &&
-    isDirectOriginEligible(origin) &&
-    sessionId &&
-    homeserver &&
-    isActiveDeploymentClient(mx, sessionId)
-  ) {
-    if (deployment.homeserverList?.some((entry) => trimTrailingSlash(entry.trim()) === baseUrl)) {
-      allowedOrigin = origin;
-    } else if (isDeploymentServer(deployment, homeserver)) {
-      pending = discoveredBaseUrl === undefined;
-      if (discoveredBaseUrl && trimTrailingSlash(discoveredBaseUrl) === baseUrl) {
-        allowedOrigin = origin;
-      }
-    }
-  }
-  const handle = useMemo(
-    () =>
-      mx && sessionId && allowedOrigin
-        ? deploymentHandleAt(mx, allowedOrigin, sessionId)
-        : undefined,
-    [mx, allowedOrigin, sessionId]
+  const sessionId =
+    userId && isHomeserverBaseUrl(baseUrl) ? createSessionId(baseUrl, userId) : undefined;
+  const origin = mx && sessionId ? deploymentOrigin(mx, config, sessionId) : undefined;
+  const server = useMemo(
+    () => (mx && sessionId && origin ? deploymentServerAt(mx, origin, sessionId) : undefined),
+    [mx, sessionId, origin]
   );
-  // Retire the old handle at commit, not from a render that might never show. The transport is shared.
-  useLayoutEffect(() => handle?.activate(), [handle]);
-  return { server: handle?.server, pending };
+  return { server, pending: false };
 };
 
 /** An agent of the room with a computer, as `useRoomComputers` gives it. */

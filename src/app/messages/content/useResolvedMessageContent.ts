@@ -164,8 +164,8 @@ export type UseResolvedMessageContentParams = {
 export type ResolvedMessageContent = {
   content: Record<string, unknown>;
   rawHydratedContent: Record<string, unknown> | undefined;
-  /** The current sidecar is hydrated and its content, not a preview, is being rendered. */
-  isDisplayingHydratedContent: boolean;
+  /** Inline content or the current fully hydrated sidecar, never a preview. */
+  isCompleteContent: boolean;
   toolMetadataStatus: ToolMetadataStatus | undefined;
   showLoadingIndicator: boolean;
   canFold: boolean;
@@ -333,14 +333,18 @@ export const useResolvedMessageContent = ({
       : 'unavailable'
     : undefined;
 
+  const hasPreviewMetadata = hasLongTextMetadata(sanitized);
   const previewHasText = !!trimReplyFromBody(getStringValue(displayContent, 'body') ?? '').trim();
 
   return {
     content: displayContent,
     rawHydratedContent,
-    isDisplayingHydratedContent: hydrate && rawDisplayContent === rawHydratedContent,
+    isCompleteContent:
+      !hasPreviewMetadata &&
+      ((!hasLongTextSource && !hasLongTextMetadata(outerContent)) ||
+        (hydrate && rawDisplayContent === rawHydratedContent)),
     toolMetadataStatus,
     showLoadingIndicator: hasActiveSidecar && loadingIndicatorElapsed && !previewHasText,
-    canFold: !hasActiveSidecar || !hasLongTextMetadata(sanitized),
+    canFold: !hasActiveSidecar || !hasPreviewMetadata,
   };
 };

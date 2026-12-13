@@ -516,6 +516,21 @@ describe('a voice call transcript message', () => {
       expect(renderAction).not.toHaveBeenCalled();
     });
 
+    it('does not invoke actions when the hydrated sidecar still carries nested preview metadata', async () => {
+      enableActions();
+      const preview = sidecarPreview();
+      hydrateLongText.mockResolvedValue({
+        ...transcriptContent(VALID),
+        'm.new_content': { 'io.mindroom.long_text': preview['io.mindroom.long_text'] },
+      });
+      render(preview, AGENT, /loud/i);
+      await flush();
+
+      expect(toggle()?.getAttribute('aria-expanded')).toBe('true');
+      expect(groups()).toHaveLength(4);
+      expect(renderAction).not.toHaveBeenCalled();
+    });
+
     it('shows the preview while the sidecar is not hydrated', async () => {
       render(sidecarPreview(), AGENT, undefined, false);
       await flush();
