@@ -149,6 +149,8 @@ function Inspector({ placement, onClose }: { placement: 'modal' | 'side'; onClos
   );
 }
 
+const DESCRIPTION_LIMIT = 42;
+
 function Gallery() {
   const size = useScreenSize();
   const [placement, setPlacement] = useState<'modal' | 'side'>();
@@ -160,6 +162,7 @@ function Gallery() {
     'Bring a pencil, a notebook and a spare water bottle.'
   );
   const [date, setDate] = useState('2030-06-12T10:30');
+  const descriptionOverLimit = description.length > DESCRIPTION_LIMIT;
   const choices = [{ name: 'Latest changes' }, { name: 'Oldest changes', detail: 'First to last' }];
   useEffect(() => installOverlayFocus(), []);
 
@@ -237,11 +240,14 @@ function Gallery() {
                 rows={3}
                 value={description}
                 onChange={(event) => setDescription(event.currentTarget.value)}
-                count={{ text: `${description.length} / 42`, overLimit: description.length > 42 }}
+                count={{
+                  text: `${description.length} / ${DESCRIPTION_LIMIT}`,
+                  overLimit: descriptionOverLimit,
+                }}
                 error={
-                  description.length > 42 ? (
+                  descriptionOverLimit ? (
                     <>
-                      Keep the label under <strong>42 characters</strong>.
+                      Keep the description at most <strong>{DESCRIPTION_LIMIT} characters</strong>.
                     </>
                   ) : undefined
                 }

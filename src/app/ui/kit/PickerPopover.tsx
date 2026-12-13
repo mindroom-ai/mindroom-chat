@@ -1,22 +1,44 @@
-import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import { FocusTrap } from 'focus-trap-react';
 import classNames from 'classnames';
 import { stopPropagation } from '../../lib/keyboard';
-import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { PopOut } from '../directional';
 import { Menu, Surface } from '../glass/GlassPrimitives';
 import { ScrollableMenu } from '../ScrollableMenu.css';
 import { useLiveAnchor } from '../useAnchoredCard';
 import * as css from './Picker.css';
 
-export function usePicker(disabled = false) {
+type PickerRole = 'listbox' | 'menu' | 'dialog';
+
+export function usePicker(role: PickerRole, disabled?: boolean) {
+  const id = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
+  const [requestedOpen, setOpen] = useState(false);
+  const open = requestedOpen && !disabled;
   const close = useCallback(() => setOpen(false), []);
   useEffect(() => {
     if (disabled) close();
   }, [disabled, close]);
-  return { triggerRef, open: open && !disabled, setOpen, close };
+  return {
+    triggerProps: {
+      type: 'button' as const,
+      ref: triggerRef,
+      disabled,
+      'aria-haspopup': role,
+      'aria-expanded': open,
+      'aria-controls': open ? id : undefined,
+    },
+    popoverProps: { id, role, open, close, triggerRef },
+    toggle: () => setOpen(!open),
+  };
 }
 
 function TrappedPicker({
@@ -33,12 +55,11 @@ function TrappedPicker({
   triggerRef: RefObject<HTMLButtonElement | null>;
   close: () => void;
   label: string;
-  role: 'menu' | 'dialog';
+  role: PickerRole;
   id: string;
   panelClassName?: string;
   children: ReactNode;
 }) {
-  const latestClose = useLatestRef(close);
   // Focus the popup itself, not a text field that would summon a phone keyboard.
   useEffect(() => {
     contentRef.current?.focus({ preventScroll: true });
@@ -46,7 +67,7 @@ function TrappedPicker({
   const Panel = role === 'dialog' ? Surface : Menu;
   const isOpener = (event: Event) => triggerRef.current?.contains(event.target as Node) ?? false;
   const dismiss = () => {
-    latestClose.current();
+    close();
     return true;
   };
   return (

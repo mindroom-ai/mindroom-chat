@@ -127,10 +127,13 @@ describe('shared surface import boundary', () => {
 });
 
 const appConsumer = 'src/app/example/FormConsumer.tsx';
-const isControl = ({ ruleId, message }: { ruleId: string | null; message: string }) =>
+type LintMessage = { ruleId: string | null; message: string };
+const isControl = ({ ruleId, message }: LintMessage) =>
   ruleId === 'no-restricted-syntax' && message.includes('src/app/ui/kit');
-const isOverlay = ({ ruleId, message }: { ruleId: string | null; message: string }) =>
+const isOverlay = ({ ruleId, message }: LintMessage) =>
   ruleId === 'no-restricted-imports' && message.includes('ModalLayer');
+const isDesktopBridge = ({ ruleId, message }: LintMessage) =>
+  ruleId === 'no-restricted-syntax' && message.includes('desktopBridge');
 
 describe('native Quiet Glass controls and overlay boundary', () => {
   it.each([
@@ -171,20 +174,10 @@ describe('native Quiet Glass controls and overlay boundary', () => {
     const messages = (await lint(source, appConsumer)).messages;
     expect(messages.filter(isControl)).toHaveLength(1);
     expect(messages.some(({ message }) => message.includes('right-to-left languages'))).toBe(true);
-    expect(
-      messages.some(
-        ({ ruleId, message }) =>
-          ruleId === 'no-restricted-syntax' && message.includes('desktopBridge')
-      )
-    ).toBe(true);
+    expect(messages.some(isDesktopBridge)).toBe(true);
     const jsx = (await lint(source, appConsumer.replace(/tsx$/, 'jsx'))).messages;
     expect(jsx.filter(isControl)).toHaveLength(1);
-    expect(
-      jsx.some(
-        ({ ruleId, message }) =>
-          ruleId === 'no-restricted-syntax' && message.includes('desktopBridge')
-      )
-    ).toBe(true);
+    expect(jsx.some(isDesktopBridge)).toBe(true);
   });
 
   const assertException = async (file: string, isViolation: typeof isOverlay) => {

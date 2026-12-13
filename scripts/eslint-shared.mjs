@@ -167,7 +167,18 @@ export const DIRECTIONAL_COMPONENTS = ['PopOut', 'TooltipProvider'];
 /** Raw Folds exports that have Quiet Glass or SDK replacements. */
 export const RAW_FOLDS_SURFACES = ['default', 'Menu', 'MenuItem', 'Modal', 'Dialog', 'Header'];
 export const RAW_FOLDS_OVERLAYS = ['Overlay', 'OverlayBackdrop', 'OverlayCenter'];
-export const RAW_FORM_CONTROL_SYNTAX = [
+/** Named (including default) raw imports and all deep imports except the stylesheet. */
+export const rawFoldsRestrictions = (importNames, message) => ({
+  paths: [
+    { name: 'folds', importNames, message },
+    { name: 'folds/dist', message },
+  ],
+  patterns: [
+    { group: ['folds/*', '!folds/dist', 'folds/dist/*', '!folds/dist/style.css'], message },
+  ],
+});
+
+const RAW_FORM_CONTROL_SYNTAX = [
   'JSXOpeningElement[name.name=/^(select|textarea|dialog)$/]',
   "JSXOpeningElement[name.name='input']:not(:has(> JSXAttribute[name.name='type'][value.value='file']))",
 ];
@@ -315,33 +326,25 @@ const LOGICAL_SIDES_IN_STYLE_FILES = [
 ];
 
 /**
- * The flat-config entries that find physical sides in the TypeScript files under `prefix` (such as
- * `src/`, or '' for every one) other than `ignores`. By pattern rather than the list of files on
- * disk, so text linted under a made-up path gets the rule too.
+ * Restrict physical sides and raw JSX form controls under `prefix`, carrying any base syntax
+ * selectors into every override. Patterns also cover made-up paths used by tests.
  * @param {string} prefix
  * @param {string[]} ignores
- * @param {{ base?: { selector: string, message: string }[], controls?: { ignores: string[], message: string } }} options
+ * @param {{ base?: { selector: string, message: string }[], controls: { ignores?: string[], message: string } }} options
  */
-export const logicalSidesOverrides = (prefix, ignores, { base = [], controls } = {}) => {
+export const logicalSidesOverrides = (prefix, ignores, { base = [], controls }) => {
+  const { ignores: controlIgnores = [], message } = controls;
   const syntax = (files, excluded, selectors) => ({
     files: files.map((pattern) => prefix + pattern),
     ignores: [...ignores, ...excluded],
     rules: { 'no-restricted-syntax': ['error', ...base, ...selectors] },
   });
-  const overrides = [
+  const raw = RAW_FORM_CONTROL_SYNTAX.map((selector) => ({ selector, message }));
+  return [
     syntax(['**/*.{ts,tsx}'], [], LOGICAL_SIDES_IN_STYLE_PROPS),
     // A vanilla-extract file is styles throughout, so `left` and `right` count anywhere in it.
     syntax(['**/*.css.ts'], [], LOGICAL_SIDES_IN_STYLE_FILES),
+    syntax(['**/*.tsx'], controlIgnores, [...LOGICAL_SIDES_IN_STYLE_PROPS, ...raw]),
+    syntax(['**/*.jsx'], controlIgnores, raw),
   ];
-  if (controls) {
-    const raw = RAW_FORM_CONTROL_SYNTAX.map((selector) => ({
-      selector,
-      message: controls.message,
-    }));
-    overrides.push(
-      syntax(['**/*.tsx'], controls.ignores, [...LOGICAL_SIDES_IN_STYLE_PROPS, ...raw]),
-      syntax(['**/*.jsx'], controls.ignores, raw)
-    );
-  }
-  return overrides;
 };

@@ -10,6 +10,7 @@ export function useNestedMenuHost(active = true) {
     if (node) observeLayerHost(node);
     setMenus(node);
   }, []);
+  const hasMenu = useCallback(() => !!menusRef.current?.hasChildNodes(), []);
   const hadMenuOnPress = useRef(false);
   useEffect(() => {
     if (!active || typeof window === 'undefined') return undefined;
@@ -24,14 +25,13 @@ export function useNestedMenuHost(active = true) {
     const onPointerDown = () => {
       layerWindow.clearTimeout(resetTimer);
       pointerPress = true;
-      hadMenuOnPress.current = !!menusRef.current?.hasChildNodes();
+      hadMenuOnPress.current = hasMenu();
     };
     const onMouseDown = () => {
       layerWindow.clearTimeout(resetTimer);
       // A child may already have closed on pointerdown. Keep that snapshot for the same press.
-      if (!pointerPress || menusRef.current?.hasChildNodes()) {
-        hadMenuOnPress.current = !!menusRef.current?.hasChildNodes();
-      }
+      const hasOpenMenu = hasMenu();
+      if (!pointerPress || hasOpenMenu) hadMenuOnPress.current = hasOpenMenu;
       pointerPress = false;
     };
     const scheduleReset = (delay: number) => {
@@ -59,6 +59,6 @@ export function useNestedMenuHost(active = true) {
       layerWindow.removeEventListener('mouseup', resetAfterPress, true);
       layerWindow.removeEventListener('click', resetAfterPress, true);
     };
-  }, [active]);
-  return { menus, mountMenus, menusRef, hadMenuOnPress };
+  }, [active, hasMenu]);
+  return { menus, mountMenus, hasMenu, hadMenuOnPress };
 }

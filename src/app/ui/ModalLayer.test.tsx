@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { FocusTrap } from 'focus-trap-react';
 import { cleanup, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { stopPropagation } from '../lib/keyboard';
 import { DialogOpenerContext, ModalLayer } from './ModalLayer';
 
 import { ActionDialog } from './ActionDialog';
@@ -91,11 +92,7 @@ function NestedMenu({ dismissOnDisabledPress = false }: { dismissOnDisabledPress
             onDeactivate: () => setOpen(false),
             clickOutsideDeactivates: true,
             initialFocus: false,
-            escapeDeactivates: (event) => {
-              if (event.isComposing) return false;
-              event.stopPropagation();
-              return true;
-            },
+            escapeDeactivates: stopPropagation,
           }}
         >
           <div role="menu">

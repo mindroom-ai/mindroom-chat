@@ -1,12 +1,10 @@
 import type { ComponentPropsWithRef } from 'react';
 import classNames from 'classnames';
-import { FieldChrome, type FieldFeedback } from './FieldChrome';
+import { FieldChrome, type FieldCount, type FieldFeedback } from './FieldChrome';
 import * as css from './Fields.css';
 
 export type TextAreaFieldProps = ComponentPropsWithRef<'textarea'> &
-  FieldFeedback & {
-    count?: { text: string; overLimit?: boolean };
-  };
+  FieldFeedback & { count?: FieldCount };
 
 export function TextAreaField({
   label,

@@ -25,11 +25,17 @@ export const onTabPress = (event: KeyEventLike, callback: () => void): void => {
   }
 };
 
-type EscapeEventLike = Pick<Event, 'stopPropagation'> &
-  Partial<Pick<KeyboardEvent, 'defaultPrevented' | 'keyCode'>> & {
-    /** Set while an input method composes text; Escape then cancels the composition. */
-    isComposing?: boolean;
-  };
+type ComposingEventLike = Partial<Pick<KeyboardEvent, 'isComposing' | 'keyCode'>> & {
+  nativeEvent?: Pick<KeyboardEvent, 'isComposing'>;
+};
+
+/** React exposes composition on the native event and normalizes keyCode on the synthetic event. */
+export const isComposingKey = (event: ComposingEventLike): boolean =>
+  !!(event.nativeEvent ?? event).isComposing || event.keyCode === 229;
+
+type EscapeEventLike = ComposingEventLike &
+  Pick<Event, 'stopPropagation'> &
+  Partial<Pick<Event, 'defaultPrevented'>>;
 
 /**
  * Focus-trap `escapeDeactivates` helper: closes the trap and keeps the key from reaching handlers
@@ -38,7 +44,7 @@ type EscapeEventLike = Pick<Event, 'stopPropagation'> &
  * trap open.
  */
 export const stopPropagation = (event: EscapeEventLike): boolean => {
-  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return false;
+  if (event.defaultPrevented || isComposingKey(event)) return false;
   event.stopPropagation();
   return true;
 };

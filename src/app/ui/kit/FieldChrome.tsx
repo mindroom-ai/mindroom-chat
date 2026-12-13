@@ -10,10 +10,12 @@ export type FieldFeedback = {
   ariaLabel?: string;
 };
 
+export type FieldCount = { text: string; overLimit?: boolean };
+
 type FieldChromeProps = FieldFeedback & {
   id?: string;
   describedBy?: string;
-  count?: { text: string; overLimit?: boolean };
+  count?: FieldCount;
   children: (props: {
     id: string;
     'aria-label'?: string;
@@ -38,9 +40,10 @@ export function FieldChrome({
   const hintId = hint ? `${controlId}-hint` : undefined;
   const errorId = error ? `${controlId}-error` : undefined;
   const countId = count ? `${controlId}-count` : undefined;
+  const invalid = !!error || count?.overLimit;
   return (
     <div className={css.Field}>
-      {label && (
+      {label != null && label !== false && (
         <label htmlFor={controlId} className={css.Label}>
           {label}
         </label>
@@ -50,8 +53,8 @@ export function FieldChrome({
         'aria-label': ariaLabel,
         'aria-describedby':
           [describedBy, hintId, errorId, countId].filter(Boolean).join(' ') || undefined,
-        'aria-invalid': error || count?.overLimit ? true : undefined,
-        'data-invalid': error || count?.overLimit ? '' : undefined,
+        'aria-invalid': invalid ? true : undefined,
+        'data-invalid': invalid ? '' : undefined,
       })}
       {(hint || error || count) && (
         <div className={css.FooterRow}>

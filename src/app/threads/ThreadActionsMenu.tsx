@@ -362,6 +362,13 @@ export function ThreadActionsMenu({
     );
   }
 
+  const renderRequestError = (error: unknown) => (
+    <>
+      {describeError(t, error)}
+      <ErrorDetail error={error} />
+    </>
+  );
+
   if (dialog === 'editSummary') {
     const length = Array.from(draft.trim()).length;
     return (
@@ -378,14 +385,7 @@ export function ThreadActionsMenu({
                 text: t('threadActions.length', { count: length, max: SUMMARY_MAX_LENGTH }),
                 overLimit: length > SUMMARY_MAX_LENGTH,
               }}
-              error={
-                requestError && (
-                  <>
-                    {describeError(t, requestError.error)}
-                    <ErrorDetail error={requestError.error} />
-                  </>
-                )
-              }
+              error={requestError && renderRequestError(requestError.error)}
             />
             <SheetActions>
               <KitButton size="sm" disabled={busy} onClick={closeDialog}>
@@ -461,8 +461,7 @@ export function ThreadActionsMenu({
             )}
             {requestError && (
               <Text role="alert" size="T200">
-                {describeError(t, requestError.error)}
-                <ErrorDetail error={requestError.error} />
+                {renderRequestError(requestError.error)}
               </Text>
             )}
             <SheetActions>

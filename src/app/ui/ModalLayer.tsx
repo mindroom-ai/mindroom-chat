@@ -8,6 +8,7 @@ import {
 } from 'react';
 import { FocusTrap } from 'focus-trap-react';
 import { Overlay, OverlayBackdrop, OverlayCenter, PopOutContainerProvider } from 'folds';
+import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { stopPropagation } from '../lib/keyboard';
 import { useNestedMenuHost } from './useNestedMenuHost';
 
@@ -63,12 +64,11 @@ export function ModalLayer({
 }: ModalLayerProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   // focus-trap reads its options once, when the layer opens; the handlers read the latest props.
-  const latest = useRef({ onClose, busy });
-  latest.current = { onClose, busy };
+  const latest = useLatestRef({ onClose, busy });
   // Before the first paint, so the opener is never seen behind the dialog.
   const hideOpener = useContext(DialogOpenerContext);
   useLayoutEffect(() => (open ? hideOpener?.() : undefined), [open, hideOpener]);
-  const { menus, mountMenus, menusRef, hadMenuOnPress } = useNestedMenuHost(open);
+  const { menus, mountMenus, hasMenu, hadMenuOnPress } = useNestedMenuHost(open);
   const dismiss = (): boolean => {
     if (latest.current.busy) return false;
     latest.current.onClose();
@@ -88,10 +88,8 @@ export function ModalLayer({
           focusTrapOptions={{
             ...focus,
             fallbackFocus: focus?.fallbackFocus ?? (() => dialogRef.current ?? document.body),
-            escapeDeactivates: (event) =>
-              !menusRef.current?.hasChildNodes() && stopPropagation(event) && dismiss(),
-            clickOutsideDeactivates: () =>
-              !menusRef.current?.hasChildNodes() && !hadMenuOnPress.current && dismiss(),
+            escapeDeactivates: (event) => !hasMenu() && stopPropagation(event) && dismiss(),
+            clickOutsideDeactivates: () => !hasMenu() && !hadMenuOnPress.current && dismiss(),
           }}
         >
           <div

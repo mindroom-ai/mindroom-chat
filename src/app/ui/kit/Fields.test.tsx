@@ -12,6 +12,11 @@ import { PropertyList, PropertyRow, SectionLabel, SheetActions } from './Propert
 
 vi.unmock('../glass/GlassPrimitives');
 
+it('associates a numeric zero label with its field', () => {
+  render(<TextField label={0} />);
+  expect(screen.getByRole('textbox', { name: '0' })).toBeTruthy();
+});
+
 it('connects text labels, descriptions and clear action to the actual input', () => {
   const onClear = vi.fn();
   render(

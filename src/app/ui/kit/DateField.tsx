@@ -1,7 +1,6 @@
 import {
   type ComponentPropsWithRef,
   type KeyboardEvent,
-  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -9,6 +8,7 @@ import {
 import { Icon, Icons } from 'folds';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
+import { isComposingKey } from '../../lib/keyboard';
 import { documentIsRightToLeft } from '../directional';
 import { KitButton } from './Button';
 import { FieldChrome, type FieldFeedback } from './FieldChrome';
@@ -46,9 +46,20 @@ type PopoverDateProps = DateFieldCommonProps & {
 };
 export type DateFieldProps = FieldDateProps | PopoverDateProps;
 
-type DateInputProps = Omit<ComponentPropsWithRef<'input'>, 'size' | 'type'> &
-  FieldFeedback & { mode?: DateFieldProps['mode'] };
-function DateInput({ mode, id, ariaLabel, label, hint, error, ...props }: DateInputProps) {
+type DateInputProps = Omit<ComponentPropsWithRef<'input'>, 'size' | 'type' | 'onChange'> &
+  FieldFeedback &
+  Pick<DateFieldCommonProps, 'mode' | 'onChange'>;
+
+function DateInput({
+  mode,
+  id,
+  ariaLabel,
+  label,
+  hint,
+  error,
+  onChange,
+  ...props
+}: DateInputProps) {
   return (
     <FieldChrome {...{ id, ariaLabel, label, hint, error }}>
       {(a11y) => (
@@ -56,6 +67,7 @@ function DateInput({ mode, id, ariaLabel, label, hint, error, ...props }: DateIn
           {...a11y}
           {...props}
           type={mode === 'datetime' ? 'datetime-local' : 'date'}
+          onChange={(event) => onChange(event.currentTarget.value)}
           className={classNames(fields.Inset, fields.NativeScheme, css.Input)}
         />
       )}
@@ -70,6 +82,9 @@ const localDate = (year: number, month: number, day: number): Date => {
   date.setFullYear(year, month, day);
   return date;
 };
+
+const sameMonth = (a: Date, b: Date): boolean =>
+  a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth();
 
 const isoDay = (date: Date): string =>
   [
@@ -191,7 +206,7 @@ function MonthCalendar({
   const tabStop =
     [activeDay, picked, today].find((isoDate) =>
       available.some((day) => day.isoDate === isoDate)
-    ) ?? (available.find(({ date }) => date.getMonth() === monthIndex) ?? available[0])?.isoDate;
+    ) ?? (available.find(({ date }) => sameMonth(date, month)) ?? available[0])?.isoDate;
 
   useLayoutEffect(() => {
     if (!focusOnRender.current) return;
@@ -206,8 +221,7 @@ function MonthCalendar({
   const moveDayFocus = (event: KeyboardEvent<HTMLButtonElement>, date: Date) => {
     if (
       event.defaultPrevented ||
-      event.nativeEvent.isComposing ||
-      event.keyCode === 229 ||
+      isComposingKey(event) ||
       event.altKey ||
       event.ctrlKey ||
       event.metaKey
@@ -220,7 +234,7 @@ function MonthCalendar({
     if (next.getTime() === date.getTime()) return;
     focusOnRender.current = true;
     setActiveDay(isoDay(next));
-    if (next.getMonth() !== monthIndex || next.getFullYear() !== year) onMonthChange(next);
+    if (!sameMonth(next, month)) onMonthChange(next);
   };
   const dayNumber = new Intl.NumberFormat(locale);
   return (
@@ -231,7 +245,7 @@ function MonthCalendar({
           fill="None"
           className={css.MonthButton}
           aria-label={t('sharedUi.kit.previousMonth')}
-          disabled={year === 1 && monthIndex === 0}
+          disabled={sameMonth(month, firstCalendarDay)}
           onClick={() => pageMonth(-1)}
         >
           <Icon size="100" src={Icons.ChevronLeft} data-directional aria-hidden />
@@ -242,15 +256,15 @@ function MonthCalendar({
           fill="None"
           className={css.MonthButton}
           aria-label={t('sharedUi.kit.nextMonth')}
-          disabled={year === 9999 && monthIndex === 11}
+          disabled={sameMonth(month, lastCalendarDay)}
           onClick={() => pageMonth(1)}
         >
           <Icon size="100" src={Icons.ChevronRight} data-directional aria-hidden />
         </KitButton>
       </div>
       <div className={css.Weekdays} aria-hidden>
-        {Array.from({ length: 7 }, (_, index) => start + index).map((day) => (
-          <span key={day}>{weekdayFormat.format(localDate(year, monthIndex, day))}</span>
+        {days.slice(0, 7).map(({ date }, index) => (
+          <span key={start + index}>{weekdayFormat.format(date)}</span>
         ))}
       </div>
       <div className={css.Days}>
@@ -268,7 +282,7 @@ function MonthCalendar({
               aria-pressed={isoDate === picked}
               aria-current={isToday ? 'date' : undefined}
               title={isToday ? t('sharedUi.kit.today') : undefined}
-              data-outside-month={date.getMonth() !== monthIndex ? '' : undefined}
+              data-outside-month={!sameMonth(date, month) ? '' : undefined}
               disabled={disabled}
               onFocus={() => setActiveDay(isoDate)}
               onKeyDown={(event) => moveDayFocus(event, date)}
@@ -299,9 +313,10 @@ function DatePopover({
   ...inputProps
 }: PopoverDateProps) {
   const { t } = useTranslation();
-  const id = useId();
   const inputRef = useRef<HTMLInputElement>(null);
-  const { open, close, setOpen, triggerRef } = usePicker(disabled);
+  const { triggerProps, popoverProps, toggle } = usePicker('dialog', disabled);
+  const { open, close, id } = popoverProps;
+  const valueId = `${id}-value`;
   const [draft, setDraft] = useState(value);
   const [month, setMonth] = useState(() => new Date());
   const selected = parseLocalValue(draft, mode);
@@ -333,34 +348,25 @@ function DatePopover({
   };
   return (
     <PickerPopover
-      id={id}
-      role="dialog"
+      {...popoverProps}
       label={ariaLabel}
       panelClassName={hasPresets ? css.WidePopover : css.Popover}
-      open={open}
-      close={close}
-      triggerRef={triggerRef}
       trigger={
         <button
-          type="button"
+          {...triggerProps}
           className={classNames(picker.Trigger, picker.Medium)}
-          ref={triggerRef}
-          disabled={disabled}
           aria-label={ariaLabel}
-          aria-haspopup="dialog"
-          aria-expanded={open}
-          aria-controls={open ? id : undefined}
-          aria-describedby={`${id}-value`}
+          aria-describedby={valueId}
           onClick={() => {
             if (!open) {
               setDraft(value);
               setMonth(parseLocalValue(value, mode)?.date ?? new Date());
             }
-            setOpen(!open);
+            toggle();
           }}
         >
           <Icon size="100" src={Icons.Clock} aria-hidden />
-          <span id={`${id}-value`} className={picker.Label}>
+          <span id={valueId} className={picker.Label}>
             {(displayValue ?? value) || placeholder || t('sharedUi.kit.datePlaceholder')}
           </span>
         </button>
@@ -403,10 +409,9 @@ function DatePopover({
             required={required}
             ariaLabel={ariaLabel}
             value={draft}
-            onChange={(event) => changeDraft(event.currentTarget.value)}
+            onChange={changeDraft}
             onKeyDown={(event) => {
-              if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229)
-                return;
+              if (event.key !== 'Enter' || isComposingKey(event)) return;
               event.preventDefault();
               apply();
             }}
@@ -429,6 +434,6 @@ function DatePopover({
 
 export function DateField(props: DateFieldProps) {
   if (props.variant === 'popover') return <DatePopover {...props} />;
-  const { variant, onChange, ...inputProps } = props;
-  return <DateInput {...inputProps} onChange={(event) => onChange(event.currentTarget.value)} />;
+  const { variant, ...inputProps } = props;
+  return <DateInput {...inputProps} />;
 }

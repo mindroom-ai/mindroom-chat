@@ -1,4 +1,3 @@
-import { useId } from 'react';
 import { Icon, Icons } from 'folds';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
@@ -36,40 +35,33 @@ export function Select({
   onClear,
 }: SelectProps) {
   const { t } = useTranslation();
-  const id = useId();
-  const { triggerRef, open, setOpen, close } = usePicker(disabled);
+  const { triggerProps, popoverProps, toggle } = usePicker('menu', disabled);
+  const { close, id } = popoverProps;
+  const valueId = `${id}-value`;
   const selected = options.find((option) => option.value === value);
-  const change = (next: string) => {
-    onChange(next);
+  const commit = (next?: string) => {
+    if (next === undefined && onClear) onClear();
+    else onChange(next ?? '');
     close();
   };
   return (
     <PickerPopover
-      id={id}
-      role="menu"
+      {...popoverProps}
       label={ariaLabel}
-      open={open}
-      close={close}
-      triggerRef={triggerRef}
       trigger={
         <button
-          type="button"
-          ref={triggerRef}
-          disabled={disabled}
+          {...triggerProps}
           aria-label={ariaLabel}
-          aria-haspopup="menu"
-          aria-expanded={open}
-          aria-controls={open ? id : undefined}
-          aria-describedby={`${id}-value`}
+          aria-describedby={valueId}
           className={classNames(
             css.Trigger,
             variant === 'field' && [Inset, css.FieldTrigger],
             size === 'sm' ? css.Small : css.Medium
           )}
-          onClick={() => setOpen(!open)}
+          onClick={toggle}
         >
           {selected?.icon}
-          <span id={`${id}-value`} className={css.Label}>
+          <span id={valueId} className={css.Label}>
             {selected?.label ?? placeholder ?? t('sharedUi.kit.choose')}
           </span>
           <Icon src={Icons.ChevronBottom} size="50" aria-hidden />
@@ -80,16 +72,8 @@ export function Select({
         options={options}
         searchable={searchable}
         selected={(item) => item === value}
-        onChoose={change}
-        onClear={
-          clearable && selected
-            ? () => {
-                if (onClear) onClear();
-                else onChange('');
-                close();
-              }
-            : undefined
-        }
+        onChoose={commit}
+        onClear={clearable && selected ? () => commit() : undefined}
       />
     </PickerPopover>
   );

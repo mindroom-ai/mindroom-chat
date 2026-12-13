@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import classNames from 'classnames';
+import { isComposingKey } from '../../lib/keyboard';
 import * as css from './InlineEditableText.css';
 
 export type InlineEditableTextProps = {
@@ -56,13 +57,7 @@ export function InlineEditableText({
             onCommit(next);
         }}
         onKeyDown={(event) => {
-          if (
-            readOnly ||
-            event.nativeEvent.isComposing ||
-            event.keyCode === 229 ||
-            event.defaultPrevented
-          )
-            return;
+          if (readOnly || isComposingKey(event) || event.defaultPrevented) return;
           if (event.key !== 'Escape' && event.key !== 'Enter') return;
           event.preventDefault();
           event.stopPropagation();

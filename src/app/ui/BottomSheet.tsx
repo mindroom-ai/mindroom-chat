@@ -2,6 +2,7 @@ import { useEffect, useRef, type CSSProperties, type KeyboardEvent, type ReactNo
 import { Box, config, Overlay, OverlayBackdrop, PopOutContainerProvider, Text } from 'folds';
 import classNames from 'classnames';
 import { FocusScope, mergeProps, useDialog, useModalOverlay } from 'react-aria';
+import { isComposingKey } from '../lib/keyboard';
 import { holdModalSheet } from '../lib/portalOverlay';
 import { DialogCloseButton } from './DialogChrome';
 import { PageScroll } from './page/PageScroll';
@@ -51,8 +52,8 @@ export function BottomSheet({
   children,
 }: BottomSheetProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
-  const { menus, mountMenus, menusRef, hadMenuOnPress } = useNestedMenuHost();
-  const canDismiss = () => !busy && !menusRef.current?.hasChildNodes();
+  const { menus, mountMenus, hasMenu, hadMenuOnPress } = useNestedMenuHost();
+  const canDismiss = () => !busy && !hasMenu();
   const canDismissOnPress = () => canDismiss() && !hadMenuOnPress.current;
   // Modal to assistive tech too: what is outside the sheet (and its menus) is hidden and inert.
   const { modalProps } = useModalOverlay(
@@ -68,13 +69,7 @@ export function BottomSheet({
   );
   // A menu the content opened takes Escape itself: its focus trap closes just the menu.
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (
-      menusRef.current?.hasChildNodes() ||
-      event.defaultPrevented ||
-      event.nativeEvent.isComposing ||
-      event.keyCode === 229
-    )
-      return;
+    if (hasMenu() || event.defaultPrevented || isComposingKey(event)) return;
     // Consume Escape even when busy so Android Back cannot fall through to navigation.
     modalProps.onKeyDown?.(event);
   };

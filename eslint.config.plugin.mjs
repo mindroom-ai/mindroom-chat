@@ -19,9 +19,14 @@ import {
   TYPE_AWARE_RULES,
   createCommonConfigs,
   logicalSidesOverrides,
+  rawFoldsRestrictions,
 } from './scripts/eslint-shared.mjs';
 
 const ROOT_DIR = fs.realpathSync(path.dirname(fileURLToPath(import.meta.url)));
+const GLASS_RESTRICTIONS = rawFoldsRestrictions(
+  [...RAW_FOLDS_SURFACES, ...RAW_FOLDS_OVERLAYS],
+  'Use Quiet Glass surfaces from @mindroom/client-sdk/ui.'
+);
 
 // The plugin's end-to-end specs in its e2e/ count as tests, as the app's own do.
 const TESTS = ['**/*.test.{ts,tsx,js,jsx,mjs,cjs}', '**/__tests__/**', 'e2e/**'];
@@ -82,22 +87,9 @@ export default [
       'no-restricted-imports': [
         'error',
         {
-          paths: [
-            {
-              name: 'folds',
-              importNames: [...RAW_FOLDS_SURFACES, ...RAW_FOLDS_OVERLAYS],
-              message: 'Use Quiet Glass surfaces from @mindroom/client-sdk/ui.',
-            },
-            {
-              name: 'folds/dist',
-              message: 'Use Quiet Glass surfaces from @mindroom/client-sdk/ui.',
-            },
-          ],
+          ...GLASS_RESTRICTIONS,
           patterns: [
-            {
-              group: ['folds/*', '!folds/dist', 'folds/dist/*', '!folds/dist/style.css'],
-              message: 'Use Quiet Glass surfaces from @mindroom/client-sdk/ui.',
-            },
+            ...GLASS_RESTRICTIONS.patterns,
             {
               group: ['folds'],
               importNames: DIRECTIONAL_COMPONENTS,
@@ -156,7 +148,6 @@ export default [
   },
   ...logicalSidesOverrides('', TESTS, {
     controls: {
-      ignores: [],
       message: 'Use Quiet Glass form controls from @mindroom/client-sdk/ui.',
     },
   }),

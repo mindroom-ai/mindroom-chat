@@ -1,4 +1,3 @@
-import { useId } from 'react';
 import { Icon, Icons } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { PickerOptions, type SelectOption } from './PickerOptions';
@@ -25,8 +24,7 @@ export function MultiSelect({
   disabled,
 }: MultiSelectProps) {
   const { t } = useTranslation();
-  const id = useId();
-  const { open, close, setOpen, triggerRef } = usePicker(disabled);
+  const { triggerProps, popoverProps, toggle } = usePicker('menu', disabled);
   const remove = (item: string) => onChange(value.filter((current) => current !== item));
   return (
     <div className={css.TokenList} role="group" aria-label={ariaLabel}>
@@ -43,7 +41,7 @@ export function MultiSelect({
                 aria-label={t('sharedUi.kit.remove', { label })}
                 onClick={() => {
                   remove(item);
-                  triggerRef.current?.focus();
+                  triggerProps.ref.current?.focus();
                 }}
               >
                 <Icon src={Icons.Cross} size="50" aria-hidden />
@@ -53,23 +51,10 @@ export function MultiSelect({
         );
       })}
       <PickerPopover
-        id={id}
-        role="menu"
+        {...popoverProps}
         label={ariaLabel}
-        open={open}
-        close={close}
-        triggerRef={triggerRef}
         trigger={
-          <button
-            type="button"
-            ref={triggerRef}
-            disabled={disabled}
-            aria-haspopup="menu"
-            aria-expanded={open}
-            aria-controls={open ? id : undefined}
-            className={css.AddToken}
-            onClick={() => setOpen(!open)}
-          >
+          <button {...triggerProps} className={css.AddToken} onClick={toggle}>
             {addLabel ?? t('sharedUi.kit.add')}
           </button>
         }

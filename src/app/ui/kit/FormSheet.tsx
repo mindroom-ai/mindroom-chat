@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Box, PopOutContainerProvider, Text } from 'folds';
 import classNames from 'classnames';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
+import { isComposingKey } from '../../lib/keyboard';
 import { Dialog, Header, Surface } from '../glass/GlassPrimitives';
 import { glassDenseOverBackdrop } from '../styles/Glass.css';
 import { DialogCloseButton, SheetScrollArea } from '../DialogChrome';
@@ -30,7 +31,7 @@ function SideSheet({
   children,
 }: Pick<FormSheetProps, 'title' | 'onClose' | 'busy' | 'children'>) {
   const ref = useRef<HTMLDivElement>(null);
-  const { menus, menusRef, mountMenus } = useNestedMenuHost(false);
+  const { menus, hasMenu, mountMenus } = useNestedMenuHost(false);
   useLayoutEffect(() => {
     const opener = document.activeElement;
     const sheet = ref.current;
@@ -56,9 +57,8 @@ function SideSheet({
           if (
             event.key !== 'Escape' ||
             event.defaultPrevented ||
-            event.nativeEvent.isComposing ||
-            event.keyCode === 229 ||
-            menusRef.current?.hasChildNodes()
+            isComposingKey(event) ||
+            hasMenu()
           )
             return;
           event.preventDefault();
