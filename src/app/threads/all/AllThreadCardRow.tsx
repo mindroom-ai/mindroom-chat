@@ -28,7 +28,7 @@ import { ownDirectionLine } from '../../ui/directional';
 import { RoomDot } from './RoomDot';
 import type { SpaceRoomItem, ThreadRoomItem } from './roomCatalog';
 import * as css from './SpaceThreads.css';
-import { preferCheckpointEvent } from './allThreadsCheckpointWindow';
+import { resolveThreadRevision } from '../../event-store/threads/threadRevision';
 
 type AllThreadCardRowProps = Pick<
   CompactThreadCardRowProps,
@@ -128,7 +128,7 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
     const liveRoot = getThreadRootCandidate(room, entry.threadRootId);
     const localRoot =
       !room.hasEncryptionStateEvent?.() || cachedRoot?.isEncrypted() ? cachedRoot : undefined;
-    const rootEvent = preferCheckpointEvent(liveRoot, localRoot);
+    const rootEvent = resolveThreadRevision(room, entry.threadRootId, [liveRoot, localRoot])?.event;
     const model = buildCompactThreadCardViewModelFromRecord({
       record,
       room,

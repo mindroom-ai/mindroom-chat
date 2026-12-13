@@ -19,7 +19,7 @@ import {
 } from '../../event-store/threads/streamFinish';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { getSyncedEdit } from '../../matrix/client/syncedEdits';
-import { isKnownRedactedEventId, supersedesLiveEvent } from '../../matrix/eventRevision';
+import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import type { AllThreadsLocalEvents } from '../all/allThreadsRoomSnapshot';
 import { isMainTimelineMessageUnread } from '../../matrix/mainTimelineRead';
 import {
@@ -50,7 +50,7 @@ import {
   MINDROOM_TOOL_APPROVAL_EVENT,
   parseToolApprovalExpiryTimestamp,
 } from '../../matrix/protocol/toolApproval';
-import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
+import { resolveThreadRevision } from '../../event-store/threads/threadRevision';
 import type { PluginEvent } from '../../plugins/messageRenderers';
 import type { CrossRoomThreadIndexEntry } from './crossRoomThreadIndex';
 
@@ -135,10 +135,10 @@ type Shown = {
   activityTs: number;
 };
 
-const shownOf = (event: MatrixEvent, thread: Thread | null | undefined): Shown => {
-  const id = event.getId();
-  const edit = id ? getEditedEvent(id, event, thread?.timelineSet) : undefined;
-  const content = getLatestMessageContent(event, edit);
+const shownOf = (room: Room, event: MatrixEvent, thread: Thread | null | undefined): Shown => {
+  const revision = resolveThreadRevision(room, event.getId()!, [event], undefined, thread?.timelineSet);
+  const edit = revision?.shown;
+  const content = revision?.content ?? {};
   const finish = getFinishingEdit(event, thread ?? undefined);
   const activityTs = getThreadReplyActivityTs(event, finish);
   if (!edit) return { event, content, activityTs, finish };
@@ -187,7 +187,7 @@ export const threadRootPluginEvent = (
   const thread = room.getThread(entry.threadRootId);
   const root = thread?.rootEvent ?? room.findEventById(entry.threadRootId);
   if (!root) return undefined;
-  return threadMessagePluginEvent(room.roomId, root, shownOf(root, thread).content);
+  return threadMessagePluginEvent(room.roomId, root, shownOf(room, root, thread).content);
 };
 
 const countsAsNews = (
@@ -253,40 +253,26 @@ const threadEvents = (room: Room, rootId: string, local?: LocalThreadSignalEvent
   const thread = room.getThread(rootId);
   const all = [...(thread?.events ?? [])];
   const liveRoot = thread?.rootEvent ?? room.findEventById(rootId);
-  const newerLocal = (event: MatrixEvent, live: MatrixEvent | undefined) => {
-    const id = event.getId();
-    return (
-      !!id &&
-      !isKnownRedactedEventId(room, id) &&
-      !event.isRedacted() &&
-      (!room.hasEncryptionStateEvent() || event.isEncrypted()) &&
-      supersedesLiveEvent(event, live)
-    );
-  };
-  const root = local?.root && newerLocal(local.root, liveRoot) ? local.root : liveRoot;
+  const permitted = (event?: MatrixEvent) =>
+    !room.hasEncryptionStateEvent() || event?.isEncrypted() ? event : undefined;
+  const root = resolveThreadRevision(room, rootId, [liveRoot, permitted(local?.root)])?.event;
   const selected = local?.threadBundle;
   const bundled =
     thread && hasLoadedFirstThreadPage(thread)
       ? undefined
       : getBundledThreadPreviews(room, root, selected).reply;
-  for (const reply of [selected ? selected.sdkReply : thread?.replyToEvent, bundled]) {
-    const id = reply?.getId();
-    if (!reply || !id || all.some((event) => event.getId() === id)) continue;
-    if (!isKnownRedactedEventId(room, id)) all.push(room.findEventById(id) ?? reply);
-  }
   let detached: MatrixEvent | undefined;
-  for (const event of [...(local?.waiting ?? []), local?.reply]) {
-    if (!event || event.threadRootId !== rootId) continue;
-    const id = event.getId();
+  const summary = selected ? selected.sdkReply : thread?.replyToEvent;
+  for (const event of [summary, bundled, ...(local?.waiting ?? []).map(permitted), permitted(local?.reply)]) {
+    const id = event?.getId();
+    if (!event || !id || event.threadRootId !== rootId || isKnownRedactedEventId(room, id)) continue;
     const at = all.findIndex((candidate) => candidate.getId() === id);
-    const live = (id ? room.findEventById(id) : undefined) ?? all[at];
-    if (newerLocal(event, live)) {
-      if (!live && event === local?.reply) detached = event;
-      if (at === -1) all.push(event);
-      else all[at] = event;
-    } else if (live && !live.isRedacted() && at === -1) {
-      all.push(live);
-    }
+    const live = all[at] ?? room.findEventById(id);
+    const winner = resolveThreadRevision(room, id, [live, event])?.event;
+    if (!winner) continue;
+    if (!live && winner === local?.reply) detached = winner;
+    if (at === -1) all.push(winner);
+    else all[at] = winner;
   }
   all.sort((a, b) => a.getTs() - b.getTs());
   const replies = all.filter((event) => event.getId() !== rootId && isFirstOrder(event));
@@ -362,7 +348,7 @@ export const readThreadSignals = (
   const isRelay = ({ event, content }: Shown) =>
     isAgent(event.getSender()) && typeof content[ORIGINAL_SENDER_KEY] === 'string';
   const isNews = (shown: Shown) => countsAsNews(shown, isAgent) && !isRelay(shown);
-  const shown = replies.map((event) => shownOf(event, thread));
+  const shown = replies.map((event) => shownOf(room, event, thread));
   // An edit named by a receipt can be bundled on any reply, including a correction that does
   // not advance the reply's activity. Resolve it before narrowing the Activity window.
   const targets = collectThreadReceiptEdits(shown);
@@ -475,7 +461,7 @@ export const readThreadSignals = (
 
   // A root that names the user, unread, mentions them too. The root is a main-timeline message:
   // the main timeline's receipts read it, as the room's unread state reads it.
-  const rootShown = root ? shownOf(root, thread) : undefined;
+  const rootShown = root ? shownOf(room, root, thread) : undefined;
   const rootUnread = !!root && isMainTimelineMessageUnread(room, root, userId);
   const mentionCandidates = rootShown && rootUnread ? [rootShown, ...unread] : unread;
   const mention = mentionCandidates.findLast(({ content }) => namesUser(content, userId));

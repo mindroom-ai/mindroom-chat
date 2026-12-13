@@ -25,7 +25,6 @@ import {
   buildVisibleThreadReplyCountMap,
   getKnownThreadReplyCount,
   getPreferredVisibleThreadReplyEvents,
-  getVisibleThreadEventBodyPreviewText,
   getThreadParticipantSenderId,
   getVisibleThreadMessageCount,
   getVisibleThreadParticipantIds,
@@ -47,7 +46,7 @@ import { isSeenThreadRoot } from '../../matrix/seenThreadRoots';
 import { receiptEventsVersion, type RoomReceiptLookup } from '../../matrix/receiptReadTs';
 import { getAgentTrustVersion } from '../../matrix/protocol/agentTrustStore';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
-import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
+import { resolveThreadRevision } from './threadRevision';
 import { planCompleteAttachmentSends } from '../timeline/completeAttachmentSends';
 
 const THREAD_PARTICIPANT_LIMIT = 3;
@@ -536,25 +535,26 @@ export const buildThreadRecord = ({
         {
           isAvailable: (event) => !isKnownRedactedEventId(room, event.getId()!),
           getContent: (event) =>
-            getLatestMessageContent(
-              event,
-              getEditedEvent(event.getId()!, event, thread?.timelineSet)
-            ),
+            resolveThreadRevision(room, event.getId()!, [event], undefined, thread?.timelineSet)?.content ?? {},
         }
       )
     : [];
   const foldedReplyIds = new Set<string>();
-  let rootCaption: MatrixEvent | undefined;
+  let rootCaptionId = evidence?.preview?.caption?.eventId;
   let rootMemberIds: ReadonlySet<string> | undefined;
   for (const send of completeSends) {
     const children = send.members.slice(1).map((event) => event.getId()!);
     for (const id of children) foldedReplyIds.add(id);
     if (send.anchor.getId() === threadRootId) {
-      rootCaption = send.caption;
+      rootCaptionId = send.caption?.getId();
       rootMemberIds = new Set(children);
     }
   }
-  const rootCaptionPreview = getVisibleThreadEventBodyPreviewText(rootCaption);
+  // A partial listing can prove only the retained caption's membership in the root send.
+  if (rootCaptionId && !rootMemberIds) {
+    foldedReplyIds.add(rootCaptionId);
+    rootMemberIds = new Set([rootCaptionId]);
+  }
   const presentation = resolveThreadPresentationSnapshot({
     room,
     threadRootId,
@@ -562,8 +562,8 @@ export const buildThreadRecord = ({
     rootEvent: resolvedThreadRootEvent,
     bundledPreviews,
     preferredSummaryInfo,
-    preferredRootPreviewText: rootCaptionPreview ?? rootPreviewText,
-    rootCaption,
+    preferredRootPreviewText: rootPreviewText,
+    rootCaptionId,
     rootMemberIds,
     fallbackLatestReplyPreviewText,
     fallbackLatestReplyTs,
@@ -579,9 +579,6 @@ export const buildThreadRecord = ({
     memberDisplayNameCache: context?.memberDisplayNames,
     evidence: evidence?.preview,
   });
-  // A retained root caption proves only its own membership, even when other parts are absent.
-  const caption = presentation.captionSource;
-  if (caption && !caption.encrypted) foldedReplyIds.add(caption.eventId);
   if (stats) stats.presentation_ms += performance.now() - presentationStartedAt;
   // The newest reply's sender (the server's bundled reply counts), the loaded repliers, the
   // other known writers, then the root's sender.
@@ -668,7 +665,7 @@ export const buildThreadRecord = ({
       primarySummaryText: getThreadPrimarySummaryText(presentation),
       recentThreadSummaryText:
         presentation.summaryText ??
-        (presentation.captionSource ? presentation.rootPreviewText : rootCaptionPreview) ??
+        presentation.captionSource?.text ??
         rootPreviewText ??
         resolveRecentThreadSummaryText({
           room,

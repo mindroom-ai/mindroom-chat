@@ -23,11 +23,8 @@ import {
 } from '../../event-store/threads/threadUtils';
 import type { ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
-import {
-  compareReplacementRevision,
-  supersedesLiveEvent,
-  isKnownRedactedEventId,
-} from '../../matrix/eventRevision';
+import { isKnownRedactedEventId } from '../../matrix/eventRevision';
+import { resolveThreadRevision } from '../../event-store/threads/threadRevision';
 import { getThreadSummaryEventInfo } from '../../matrix/protocol/threadSummary';
 import {
   getCrossRoomThreadIndexKey,
@@ -86,12 +83,6 @@ type CheckpointWindow = ReturnType<typeof createCheckpointWindow>;
 export const keyOf = ({ roomId, rootId }: AllThreadsLocation['anchors'][number]) =>
   getCrossRoomThreadIndexKey(roomId, rootId);
 
-/** Detached data may fill a hole or upgrade an older saved-sync copy, never a redaction. */
-export const preferCheckpointEvent = (
-  live: MatrixEvent | undefined,
-  local: MatrixEvent | undefined
-) => (local && !isUnreadableYet(local) && supersedesLiveEvent(local, live) ? local : live);
-
 /** Tagged standalones can enter the shared index without ever becoming threads. */
 export const hasCheckpointThreadEvidence = (room: Room, id: string, retained?: AllThreadsFact) => {
   const thread = room.getThread(id);
@@ -137,10 +128,9 @@ export const readCheckpointWindow = async (
     const batch = await loadCachedEventsAcrossRoomScopes(
       sessionId,
       roomId,
-      rows.flatMap(({ id, replyId, titleId, waitingIds }) => [
-        id,
-        ...(waitingIds ?? []),
-        ...(previews(id) ? [replyId, titleId].filter((id): id is string => !!id) : []),
+      rows.flatMap((fact) => [
+        ...(fact.waitingIds ?? []),
+        ...(previews(fact.id) ? previewPointers(fact).flatMap(([, id]) => id ?? []) : [fact.id]),
       ])
     );
     if (signal?.aborted || !isCacheStoreWriteLeaseCurrent(lease)) return;
@@ -170,7 +160,7 @@ export const readCheckpointWindow = async (
     for (const event of valid)
       if (!isUnreadableYet(event) && !event.isRedacted()) events.set(event.getId()!, event);
     if (signal?.aborted || !isCacheStoreWriteLeaseCurrent(lease)) return;
-    for (const { id, replyId, titleId, waitingIds } of rows) {
+    for (const { id, replyId, titleId, presentation, waitingIds } of rows) {
       if (isKnownRedactedEventId(room, id)) continue;
       const root = events.get(id);
       const related = (pointer?: string) => {
@@ -181,6 +171,7 @@ export const readCheckpointWindow = async (
       const preview = previews(id);
       const reply = preview ? related(replyId) : undefined;
       const title = preview ? related(titleId) : undefined;
+      const caption = preview ? related(presentation?.caption?.eventId) : undefined;
       const waiting = (waitingIds ?? []).flatMap((pointer) => {
         const event = related(pointer);
         return event &&
@@ -189,9 +180,10 @@ export const readCheckpointWindow = async (
           ? [event]
           : [];
       });
-      if (root || reply || title || waiting.length)
+      if (root || reply || title || caption || waiting.length)
         restored.set(getCrossRoomThreadIndexKey(roomId, id), {
           root,
+          caption,
           reply: reply && isVisibleThreadReplyEvent(reply, room) ? reply : undefined,
           title: title && getThreadSummaryEventInfo(title)?.summaryText ? title : undefined,
           waiting,
@@ -308,7 +300,7 @@ export const reportCheckpointViewport = async (
       root &&
       !root.isRedacted() &&
       !root.isSending() &&
-      root === preferCheckpointEvent(root, row?.local?.root) &&
+      root === resolveThreadRevision(room, rootId, [root, row?.local?.root])?.event &&
       (!encrypted || root.isEncrypted())
     ) {
       const persist = engine.persist.forRoom(room);
@@ -329,33 +321,15 @@ export const reportCheckpointViewport = async (
     }
     if (departing || !row || snapshot.pending.has(rootId)) return false;
     const thread = room.getThread(rootId);
-    const live = {
-      root: root ?? getThreadListRoot(room, rootId),
-      reply: getThreadSummaryReply(thread),
-      title: undefined,
-    };
-    const needed = previewPointers(row.fact).some(
-      ([field, id, revision]) =>
-        id &&
-        ![row.local?.[field], live[field], thread?.findEventById(id)].some((event) => {
-          if (
-            event?.getId() !== id ||
-            isUnreadableYet(event) ||
-            event.isRedacted() ||
-            (encrypted && !event.isEncrypted())
-          )
-            return false;
-          if (!revision) return true;
-          const edit = event.replacingEvent();
-          const eventId = edit?.getId();
-          return (
-            !!edit &&
-            !!eventId &&
-            !isUnreadableYet(edit) &&
-            compareReplacementRevision({ eventId, ts: edit.getTs() }, revision) >= 0
-          );
-        })
-    );
+    const summary = getThreadSummaryReply(thread);
+    const needed = previewPointers(row.fact).some(([field, id, edit]) => {
+      if (!id) return false;
+      const live = field === 'root' ? root ?? getThreadListRoot(room, rootId) : summary;
+      const copies = [live, row.local?.[field], thread?.findEventById(id)];
+      return !resolveThreadRevision(room, id,
+        encrypted ? copies.filter((event) => event?.isEncrypted()) : copies,
+        { eventId: id, edit })?.event;
+    });
     if (needed) {
       snapshot.pending.add(rootId);
       requested.set(key, snapshot);

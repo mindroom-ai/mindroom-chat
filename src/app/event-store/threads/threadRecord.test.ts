@@ -200,7 +200,7 @@ describe('buildThreadRecord', () => {
           reply: {
             text: 'The notes',
             senderId: '@sender:server',
-            source: { eventId: '$caption', encrypted: false },
+            eventId: '$caption',
           },
         },
       },

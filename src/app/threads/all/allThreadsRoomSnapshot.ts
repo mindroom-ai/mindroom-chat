@@ -10,18 +10,17 @@ import {
 import {
   collectEmbeddedRelationEventIds,
   compareReplacementRevision,
-  isKnownRedactedEventId,
-  supersedesLiveEvent,
   stripRedactedRelationsFromRawEvent,
 } from '../../matrix/eventRevision';
 import { directlyMentions } from '../../event-store/threads/threadInvolvement';
 import { getThreadMessagePreviewText } from '../../event-store/threads/threadMessagePreview';
 import { getSyncedEdit } from '../../matrix/client/syncedEdits';
-import { isReadableEdit } from '../../matrix/room';
+import { resolveThreadRevision, threadEditRevision } from '../../event-store/threads/threadRevision';
 
 export type AllThreadsLocalEvents = {
   root?: MatrixEvent;
   reply?: MatrixEvent;
+  caption?: MatrixEvent;
   title?: MatrixEvent;
   waiting?: MatrixEvent[];
 };
@@ -56,23 +55,26 @@ export const scrubAllThreadsLocalEvents = (
   };
   const root = scrub(local.root);
   const reply = scrub(local.reply);
+  const caption = scrub(local.caption);
   const title = scrub(local.title);
   const waiting = local.waiting?.flatMap((event) => scrub(event) ?? []);
   if (
     root === local.root &&
     reply === local.reply &&
+    caption === local.caption &&
     title === local.title &&
     waiting?.length === local.waiting?.length &&
     waiting?.every((event, i) => event === local.waiting?.[i]) !== false
   )
     return local;
-  return root || reply || title || waiting?.length ? { root, reply, title, waiting } : undefined;
+  return root || reply || caption || title || waiting?.length ? { root, reply, caption, title, waiting } : undefined;
 };
 
 export const previewPointers = (fact: AllThreadsFact) =>
   [
     ['root', fact.id, fact.rootEdit],
     ['reply', fact.replyId, fact.replyEdit],
+    ['caption', fact.presentation?.caption?.eventId, fact.presentation?.caption?.edit],
     [
       'title',
       fact.titleId,
@@ -119,18 +121,9 @@ export const createAllThreadsRoomSnapshot = (
     const { senderId, presentation } = fact;
     if (!presentation || !senderId || room.hasEncryptionStateEvent()) return;
     const edit = getSyncedEdit(fact.id, room.client);
-    const eventId = edit?.getId();
-    if (!edit || !eventId || edit.getSender() !== senderId) return;
-    const rootEdit = { eventId, ts: edit.getTs() };
-    if (
-      edit.getRoomId() !== room.roomId ||
-      edit.isEncrypted() ||
-      !Number.isFinite(rootEdit.ts) ||
-      compareReplacementRevision(rootEdit, fact.rootEdit) <= 0 ||
-      isKnownRedactedEventId(room, eventId) ||
-      !isReadableEdit(edit)
-    )
-      return;
+    if (!edit || edit.isEncrypted()) return;
+    const rootEdit = threadEditRevision(room, fact.id, senderId, edit);
+    if (!rootEdit || compareReplacementRevision(rootEdit, fact.rootEdit) <= 0) return;
     const root = presentation.caption
       ? presentation.root
       : getThreadMessagePreviewText(edit.getContent());
@@ -169,8 +162,8 @@ export const createAllThreadsRoomSnapshot = (
       let added = false;
       for (const [field, pointer] of previewPointers(row.fact)) {
         const event = local[field];
-        if (!event || event.getId() !== pointer || !supersedesLiveEvent(event, next[field]))
-          continue;
+        if (!pointer || !event || event === next[field] ||
+          resolveThreadRevision(room, pointer, [next[field], event])?.event !== event) continue;
         next[field] = event;
         added = true;
       }

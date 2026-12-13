@@ -1,6 +1,5 @@
 import { MatrixEvent, RelationType, type IEvent, type Room } from 'matrix-js-sdk';
 import { getSerializedReplacementEvent, isSameSenderEditEvent } from './editEvent';
-import { isUnreadableYet } from './decryptionWaits';
 import { getLatestEdit } from './room';
 import { threadSummaryPreviews, withoutRedactedThreadPreviews } from './threadSummaryPreviews';
 import { matchesEnum } from '../lib/matchesEnum';
@@ -627,13 +626,6 @@ export const mergeRawEventRevisions = (
         : undefined;
   return withMergedRelations(incoming, current, incoming, replacement, relationSnapshotMode);
 };
-
-export const supersedesLiveEvent = (local: MatrixEvent, live?: MatrixEvent) =>
-  !live ||
-  (!live.isRedacted() &&
-    (isUnreadableYet(live) ||
-      compareEventRevisions(describeMatrixEventRevision(local), describeMatrixEventRevision(live)) >
-        0));
 
 /** Reuse a settled in-room instance without invoking the SDK mapper's reuse path. */
 export const mapEventDetached = (
