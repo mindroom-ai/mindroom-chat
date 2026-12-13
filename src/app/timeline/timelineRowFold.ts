@@ -82,8 +82,8 @@ export const rowOwnsDate = (
 ): event is MatrixEvent => !undatedBreak && !!event?.getId() && !isRowlessTimelineEvent(event);
 
 /**
- * The reply quote state after a row. `targetId` is set while the rows down to `rowId` all reply
- * to it, starting right below it: a message, the router's transcript of it, and the agent's
+ * The reply quote state after a row. `targetId` is the displayed row ID that the rows down to
+ * `rowId` all reply to, starting right below it: a message, the router's transcript, and the agent's
  * answer to it, or two agents answering one question. A reply to `targetId` from the next row
  * continues that run, so its quote would repeat the message right above the run. `markerIds` are
  * the quiet marker rows below `rowId`: they show right above the next row too, but are no message
@@ -91,20 +91,33 @@ export const rowOwnsDate = (
  */
 type ReplyRun = { rowId?: string; targetId?: string; markerIds?: readonly string[] };
 
-/** Whether a reply to `replyId` shows its target right above, past the run's `rowId`. */
-const showsAbove = (run: ReplyRun, replyId: string): boolean =>
-  replyId === run.targetId || !!run.markerIds?.includes(replyId);
+type ReplyTargetResolver = (eventId: string) => string;
 
-/** The message a reply on `event` needs no quote for, given the run of rows above it. */
-const inPlaceReplyEventId = (run: ReplyRun, event: MatrixEvent): string | undefined => {
+/** Whether the reply's target row shows right above, possibly past other replies or markers. */
+const showsAbove = (run: ReplyRun, targetId: string | undefined): boolean =>
+  targetId !== undefined &&
+  (targetId === run.rowId || targetId === run.targetId || !!run.markerIds?.includes(targetId));
+
+/** Keep the original reply ID when its target shows above, so the renderer can match it. */
+const inPlaceReplyEventId = (
+  run: ReplyRun,
+  event: MatrixEvent,
+  resolveReplyTarget: ReplyTargetResolver
+): string | undefined => {
   const replyId = genuineReplyEventId(event);
-  return replyId !== undefined && showsAbove(run, replyId) ? replyId : run.rowId;
+  return replyId !== undefined && showsAbove(run, resolveReplyTarget(replyId))
+    ? replyId
+    : run.rowId;
 };
 
-const continueReplyRun = (run: ReplyRun, event: MatrixEvent): ReplyRun => {
+const continueReplyRun = (
+  run: ReplyRun,
+  event: MatrixEvent,
+  resolveReplyTarget: ReplyTargetResolver
+): ReplyRun => {
   const replyId = genuineReplyEventId(event);
-  const continues = replyId !== undefined && (showsAbove(run, replyId) || replyId === run.rowId);
-  return { rowId: event.getId(), targetId: continues ? replyId : undefined };
+  const targetId = replyId === undefined ? undefined : resolveReplyTarget(replyId);
+  return { rowId: event.getId(), targetId: showsAbove(run, targetId) ? targetId : undefined };
 };
 
 const passMarker = (run: ReplyRun, event: MatrixEvent): ReplyRun => ({
@@ -124,7 +137,8 @@ const primeReplyRun = (
   index: number,
   isSkipped: (event: MatrixEvent) => boolean,
   isQuietMarker: (event: MatrixEvent) => boolean,
-  isBreakRow: (index: number) => boolean
+  isBreakRow: (index: number) => boolean,
+  resolveReplyTarget: ReplyTargetResolver
 ): ReplyRun => {
   const markerIds: string[] = [];
   let rowId: string | undefined;
@@ -137,12 +151,14 @@ const primeReplyRun = (
       }
       if (isQuietMarker(event)) {
         if (rowId === undefined) markerIds.push(event.getId() ?? '');
-      } else if (rowId === undefined) {
-        rowId = event.getId();
-        targetId = genuineReplyEventId(event);
-        if (targetId === undefined) break;
-      } else if (genuineReplyEventId(event) !== targetId) {
-        break;
+      } else {
+        const replyId = genuineReplyEventId(event);
+        const resolvedTargetId = replyId === undefined ? undefined : resolveReplyTarget(replyId);
+        if (rowId === undefined) {
+          rowId = event.getId();
+          targetId = resolvedTargetId;
+          if (targetId === undefined) break;
+        } else if (resolvedTargetId !== targetId) break;
       }
     }
   }
@@ -155,6 +171,8 @@ type FoldOptions = {
   getEvent: (index: number) => MatrixEvent | undefined;
   /** Events that render nothing and do not count as the row above the next one. */
   isSkipped: (event: MatrixEvent) => boolean;
+  /** The row that displays a reply's target, possibly a grouped attachment send's anchor. */
+  resolveReplyTarget?: ReplyTargetResolver;
   /** Position of a row's event in the loaded timeline, for the unread divider. */
   getAbsoluteIndex?: (index: number) => number | undefined;
   readUptoAbsoluteIndex?: number;
@@ -212,6 +230,7 @@ export const foldTimelineRowContexts = ({
   indexes,
   getEvent,
   isSkipped,
+  resolveReplyTarget = (eventId) => eventId,
   getAbsoluteIndex,
   readUptoAbsoluteIndex,
   groupStartIndex,
@@ -291,7 +310,14 @@ export const foldTimelineRowContexts = ({
   let above: MatrixEvent | undefined;
   let aboveHasRow = false;
   let dayChanged = false;
-  let replyRun = primeReplyRun(getEvent, before, isSkipped, isQuietMarker, isBreakRow);
+  let replyRun = primeReplyRun(
+    getEvent,
+    before,
+    isSkipped,
+    isQuietMarker,
+    isBreakRow,
+    resolveReplyTarget
+  );
   let quietRun: number[] = [];
   const endQuietRun = () => {
     const [shownIndex, ...folded] = quietRun;
@@ -349,7 +375,9 @@ export const foldTimelineRowContexts = ({
         });
       const context: TimelineRowContext = {
         collapse: groupsWithAbove && !unreadDivider,
-        inPlaceReplyEventId: hasRow ? inPlaceReplyEventId(replyRun, event) : undefined,
+        inPlaceReplyEventId: hasRow
+          ? inPlaceReplyEventId(replyRun, event, resolveReplyTarget)
+          : undefined,
         dayDivider: hasRow && dayChanged,
         unreadDivider,
       };
@@ -368,7 +396,7 @@ export const foldTimelineRowContexts = ({
         if (absoluteIndex !== undefined) lastRowAbsoluteIndex = absoluteIndex;
         replyRun = isQuietMarker(event)
           ? passMarker(replyRun, event)
-          : continueReplyRun(replyRun, event);
+          : continueReplyRun(replyRun, event, resolveReplyTarget);
       }
       above = event;
       aboveHasRow = hasRow;
