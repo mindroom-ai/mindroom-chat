@@ -1191,6 +1191,33 @@ describe('SecretRequestCard', () => {
     expect(sentBody()).toEqual({ secret: 'hunter2', keep: 'disk' });
   });
 
+  it('leaves Alt+ArrowDown available to the room navigation shortcut', () => {
+    render(temporary());
+    const memory = radio('memory')!;
+    memory.focus();
+    const onKeyDown = vi.fn();
+    const event = new KeyboardEvent('keydown', {
+      key: 'ArrowDown',
+      altKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    const preventDefault = vi.spyOn(event, 'preventDefault');
+    window.addEventListener('keydown', onKeyDown);
+    try {
+      act(() => {
+        memory.dispatchEvent(event);
+      });
+      expect(document.activeElement).toBe(memory);
+      expect(memory.getAttribute('aria-checked')).toBe('true');
+      expect(radio('disk')?.getAttribute('aria-checked')).toBe('false');
+      expect(preventDefault).not.toHaveBeenCalled();
+      expect(onKeyDown).toHaveBeenCalledExactlyOnceWith(event);
+    } finally {
+      window.removeEventListener('keydown', onKeyDown);
+    }
+  });
+
   it('declines a temporary secret with no keep', async () => {
     env.send.mockResolvedValue(answer(204));
     render(temporary());

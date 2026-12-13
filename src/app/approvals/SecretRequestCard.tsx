@@ -299,6 +299,16 @@ function SecretRequestAnswer({
                 before={<Marker size={14} aria-hidden />}
                 onClick={() => setKeep(name)}
                 onKeyDown={(event) => {
+                  if (
+                    event.defaultPrevented ||
+                    event.altKey ||
+                    event.ctrlKey ||
+                    event.metaKey ||
+                    event.shiftKey ||
+                    isComposingKey(event)
+                  ) {
+                    return;
+                  }
                   const { key } = event;
                   const step =
                     key === 'ArrowDown' || key === 'ArrowRight'
@@ -306,7 +316,7 @@ function SecretRequestAnswer({
                       : key === 'ArrowUp' || key === 'ArrowLeft'
                         ? -1
                         : 0;
-                  if (!step || isComposingKey(event)) return;
+                  if (!step) return;
                   const next = keeps[(index + step + keeps.length) % keeps.length]!;
                   event.preventDefault();
                   event.stopPropagation();
