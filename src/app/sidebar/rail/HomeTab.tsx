@@ -6,7 +6,9 @@ import { MarkRoomsReadMenuItem } from '../../notifications/MarkRoomsReadMenuItem
 import { getHomePath } from '../../routes/pathUtils';
 import { useHomeRooms } from '../../matrix/state/useHomeRooms';
 import { useRailButtons } from '../../settings/railButtons';
+import { MenuGroup } from '../../ui/MenuEntry';
 import { useDirectRoomIds } from '../direct/useDirectRooms';
+import { HiddenRailPages } from '../home/HiddenRailPages';
 import { SectionTab } from './SectionTab';
 
 type HomeTabProps = {
@@ -43,7 +45,14 @@ export function HomeTab({ onSelect }: HomeTabProps) {
       label={t('nav.home')}
       icon={Icons.Home}
       rooms={roomIds}
-      menu={(close) => <MarkRoomsReadMenuItem roomIds={roomIds} onClose={close} />}
+      menu={(close) => (
+        <>
+          <MenuGroup>
+            <MarkRoomsReadMenuItem roomIds={roomIds} onClose={close} />
+          </MenuGroup>
+          <HiddenRailPages onClose={close} />
+        </>
+      )}
       onSelect={onSelect}
     />
   );
