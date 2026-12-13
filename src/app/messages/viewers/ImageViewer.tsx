@@ -75,6 +75,8 @@ type ImageViewerProps = {
   src?: string;
   /** Original attachment bytes to save when `src` is a converted display copy (e.g. HEIC). */
   downloadBlob?: Blob;
+  allowDownload?: boolean;
+  maxZoom?: number;
   requestClose: () => void;
   /** Set when the picture failed to load: the image area offers Retry in its place. */
   onRetry?: () => void;
@@ -180,6 +182,8 @@ export const ImageViewer = as<'div', ImageViewerProps>(
       alt,
       src,
       downloadBlob,
+      allowDownload = true,
+      maxZoom,
       onRetry,
       onImageError,
       position,
@@ -202,7 +206,7 @@ export const ImageViewer = as<'div', ImageViewerProps>(
     const { zoom, zoomIn, zoomOut, setZoom, zoomTargetRef, isZooming, aimed } = useZoom(
       ZOOM_STEP,
       undefined,
-      undefined,
+      maxZoom,
       (step) => {
         const image = imageRef.current;
         panning.zoomAround(
@@ -399,20 +403,22 @@ export const ImageViewer = as<'div', ImageViewerProps>(
             >
               <Icon src={Icons.Plus} size="50" />
             </IconButton>
-            <Button
-              type="button"
-              before={downloadIcon}
-              disabled={saving || (!src && !downloadBlob)}
-              onClick={() => void download()}
-              variant={downloadState === 'failed' ? 'Critical' : 'Primary'}
-              fill="Solid"
-              radii="300"
-              size="300"
-            >
-              <Text as="span" size="B300">
-                {t(DOWNLOAD_LABEL_KEY[downloadState])}
-              </Text>
-            </Button>
+            {allowDownload && (
+              <Button
+                type="button"
+                before={downloadIcon}
+                disabled={saving || (!src && !downloadBlob)}
+                onClick={() => void download()}
+                variant={downloadState === 'failed' ? 'Critical' : 'Primary'}
+                fill="Solid"
+                radii="300"
+                size="300"
+              >
+                <Text as="span" size="B300">
+                  {t(DOWNLOAD_LABEL_KEY[downloadState])}
+                </Text>
+              </Button>
+            )}
           </Box>
         </Header>
         <Box ref={stageRef} className={css.ImageViewerStage}>

@@ -46,6 +46,30 @@ afterEach(() => {
 
 const imageArea = () => screen.getByRole('img').parentElement!;
 
+it.each([
+  [undefined, '500%', true],
+  [16, '1600%', false],
+] as const)('keeps Close and zoom controls and respects maxZoom=%s', (maxZoom, zoom, download) => {
+  const requestClose = vi.fn();
+  render(
+    <ImageViewer
+      src="data:image/svg+xml;base64,PHN2Zy8+"
+      alt="Diagram"
+      requestClose={requestClose}
+      maxZoom={maxZoom}
+      allowDownload={download ? undefined : false}
+    />
+  );
+  const downloadButton = screen.queryByRole('button', { name: 'Download' });
+  expect(!!downloadButton).toBe(download);
+  expect(screen.getByRole('button', { name: 'Zoom Out' })).toBeTruthy();
+  const zoomIn = screen.getByRole('button', { name: 'Zoom In' });
+  for (let i = 0; i < 80; i += 1) fireEvent.click(zoomIn);
+  expect(screen.getByRole('button', { name: zoom })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+  expect(requestClose).toHaveBeenCalledOnce();
+});
+
 /** A one-finger drag over the image area, from x `fromX` (300) to `toX`. */
 const swipe = (toX: number, toY = 200, fromX = 300, pointerType = 'touch') => {
   const area = imageArea();
