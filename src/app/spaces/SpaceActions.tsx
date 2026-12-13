@@ -1,8 +1,9 @@
 import { Fragment, type ReactNode, Suspense, lazy, useCallback, useState } from 'react';
-import { Icons, Line } from 'folds';
+import { Icons } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
+import { Line } from '../ui/glass/GlassPrimitives';
 import { copyToClipboard } from '../lib/dom';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { usePowerLevels } from '../matrix/hooks/usePowerLevels';

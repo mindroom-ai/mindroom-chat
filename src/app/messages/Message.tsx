@@ -27,7 +27,6 @@ import {
   Icon,
   IconButton,
   Icons,
-  Line,
   Text,
   color,
   config,
@@ -37,7 +36,7 @@ import {
 } from 'folds';
 import { PopOut, revealDirectionControls } from '../ui/directional';
 import { DialogOpenerContext } from '../ui/ModalLayer';
-import { Menu } from '../ui/glass/GlassPrimitives';
+import { Line, Menu } from '../ui/glass/GlassPrimitives';
 import { ActionDialog } from '../ui/ActionDialog';
 import { MenuEntry, MenuGroup } from '../ui/MenuEntry';
 import { ForkIcon } from './ForkIcon';

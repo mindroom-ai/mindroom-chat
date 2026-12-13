@@ -1,7 +1,8 @@
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { isBundledApp } from '../../lib/nativeShell';
-import { Box, Line, Switch, Text, config } from 'folds';
+import { Box, Switch, Text, config } from 'folds';
+import { Line } from '../../ui/glass/GlassPrimitives';
 import { DialogCloseButton, SheetScrollArea } from '../../ui/DialogChrome';
 import { Modal500 } from '../../ui/Modal500';
 import { settingsAtom } from '../../preferences/settings';

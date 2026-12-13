@@ -687,6 +687,26 @@ test('outlined rail buttons drop backdrop-filter while keeping their glass rim @
   });
 });
 
+test('only horizontal menu dividers get an inline inset', async ({ page }) => {
+  await page.goto('/e2e/fixtures/glass-surfaces.html?dividers');
+  const menu = page.getByTestId('glass-menu');
+  for (const direction of ['ltr', 'rtl']) {
+    await page
+      .locator('html')
+      .evaluate((element, dir) => element.setAttribute('dir', dir), direction);
+    await expect(menu).toHaveCSS('direction', direction);
+    for (const [divider, inset] of [
+      [menu.getByTestId('menu-divider'), '12px'],
+      [menu.getByTestId('menu-vertical-divider'), '0px'],
+      [page.getByTestId('modal-divider'), '0px'],
+      [page.getByTestId('floating-card-divider'), '0px'],
+    ] as const) {
+      await expect(divider).toHaveCSS('margin-inline-start', inset);
+      await expect(divider).toHaveCSS('margin-inline-end', inset);
+    }
+  }
+});
+
 test('nested page layouts share the outer material while portal menus own a surface', async ({
   page,
 }) => {

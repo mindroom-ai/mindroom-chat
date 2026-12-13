@@ -6,6 +6,7 @@ import {
   Dialog as FoldsDialog,
   Header as FoldsHeader,
   IconButton as FoldsIconButton,
+  Line as FoldsLine,
   Menu as FoldsMenu,
   MenuItem as FoldsMenuItem,
   Modal as FoldsModal,
@@ -27,7 +28,13 @@ import {
   useScrollHeaderContext,
   useSurfaceContext,
 } from './SurfaceContext';
-import { iconButtonSurface, inheritSurface, menuItemSurface, menuSurface } from './Surface.css';
+import {
+  iconButtonSurface,
+  inheritSurface,
+  menuDividerSurface,
+  menuItemSurface,
+  menuSurface,
+} from './Surface.css';
 import { DialogNoticeSlot } from '../noticeSlots';
 import { MenuRoleProvider, useMenuBehaviour, useMenuItemRole } from './menuBehaviour';
 import { useScrolledBeneath } from './useScrolledBeneath';
@@ -284,3 +291,13 @@ export const MenuItem = as<'button', MenuItemProps>(
     />
   )
 );
+
+type LineProps = Pick<ComponentProps<typeof FoldsLine>, 'variant' | 'direction' | 'size'>;
+export const Line = as<'div', LineProps>(({ direction, className, ...props }, ref) => (
+  <FoldsLine
+    {...props}
+    direction={direction}
+    className={classNames(direction !== 'Vertical' && menuDividerSurface, className)}
+    ref={ref}
+  />
+));
