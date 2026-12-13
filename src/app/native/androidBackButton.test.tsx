@@ -647,30 +647,26 @@ describe('androidBackButton', () => {
           onClose();
           setOpen(false);
         };
-        const button = React.createElement('button', { type: 'button' }, 'OK');
-        return layer === 'ModalLayer'
-          ? React.createElement(ModalLayer, {
-              busy,
-              onClose: close,
-              children: React.createElement('div', { role: 'dialog' }, button),
-            })
-          : React.createElement(BottomSheet, {
-              busy,
-              title: 'Details',
-              closeLabel: 'Close',
-              requestClose: close,
-              children: button,
-            });
+        const button = <button type="button">OK</button>;
+        return layer === 'ModalLayer' ? (
+          <ModalLayer busy={busy} onClose={close}>
+            <div role="dialog">{button}</div>
+          </ModalLayer>
+        ) : (
+          <BottomSheet busy={busy} title="Details" closeLabel="Close" requestClose={close}>
+            {button}
+          </BottomSheet>
+        );
       }
 
       try {
-        const { rerender } = render(React.createElement(LayerHarness, { busy: true }));
+        const { rerender } = render(<LayerHarness busy />);
         handleAndroidBackButton({ canGoBack: true }, delegates);
         expect(screen.getByRole('dialog')).toBeTruthy();
         expect(onClose).not.toHaveBeenCalled();
         expect(historyBackSpy).not.toHaveBeenCalled();
 
-        rerender(React.createElement(LayerHarness, { busy: false }));
+        rerender(<LayerHarness busy={false} />);
         handleAndroidBackButton({ canGoBack: true }, delegates);
         expect(onClose).toHaveBeenCalledOnce();
         expect(screen.queryByRole('dialog')).toBeNull();
