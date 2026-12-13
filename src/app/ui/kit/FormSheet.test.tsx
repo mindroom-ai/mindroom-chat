@@ -8,7 +8,7 @@ import { layerOf, OWNS_FOCUS_ATTRIBUTE } from '../../lib/overlayFocus';
 import '../__tests__/kitSetup';
 import { ActionDialog } from '../ActionDialog';
 import { FormSheet } from './FormSheet';
-import { Side } from './FormSheet.css';
+import { Footer, Side } from './FormSheet.css';
 import { InlineEditableText } from './InlineEditableText';
 import { Select } from './Select';
 import { TextAreaField } from './TextAreaField';
@@ -61,7 +61,8 @@ it.each([ScreenSize.Mobile, ScreenSize.Desktop])(
     if (size === ScreenSize.Mobile) {
       expect((dialog.firstElementChild as HTMLElement).style.height).toBe('auto');
     }
-    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
+    const save = within(dialog).getByRole('button', { name: 'Save' });
+    expect(save.parentElement?.classList.contains(Footer)).toBe(true);
     const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Close' });
     expect(button.disabled).toBe(true);
     fireEvent.keyDown(button, { key: 'Escape' });

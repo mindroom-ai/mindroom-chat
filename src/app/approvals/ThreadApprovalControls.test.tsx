@@ -49,6 +49,9 @@ vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => ({ getUserId: () => '@alice:example.org' }),
 }));
 vi.mock('./ApprovalArguments', () => ({ ApprovalArguments: () => null }));
+vi.mock('../ui/styles/Glass.css', () => ({
+  glassDenseOverBackdrop: 'glass-dense-over-backdrop',
+}));
 vi.mock('./ThreadApprovals.css', () => ({
   Bar: 'Bar',
   BarDetail: 'BarDetail',

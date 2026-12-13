@@ -1,30 +1,30 @@
 import { globalStyle, style } from '@vanilla-extract/css';
-import { config } from 'folds';
-import { glassTopRim } from './styles/Glass.css';
+import { config, toRem } from 'folds';
 
-/** Pins the sheet to the bottom edge of the screen. */
+const edgeInset = toRem(10);
+const leftInset = `max(${edgeInset}, env(safe-area-inset-left, 0px))`;
+const rightInset = `max(${edgeInset}, env(safe-area-inset-right, 0px))`;
+export const bottomInset = `max(${edgeInset}, env(safe-area-inset-bottom, 0px))`;
+
+/** Insets the focus wrapper itself so the gutters remain part of the dismissable backdrop. */
 export const SheetContainer = style({
   position: 'fixed',
-  insetInline: 0,
-  insetBlockEnd:
-    'max(0px, calc(100% - var(--app-height, 100%) - var(--app-viewport-offset-top, 0px)))',
+  insetInlineStart: leftInset,
+  insetInlineEnd: rightInset,
+  insetBlockEnd: `calc(max(0px, 100% - var(--app-height, 100%) - var(--app-viewport-offset-top, 0px)) + ${bottomInset})`,
   display: 'flex',
-  justifyContent: 'center',
+  selectors: { '&:dir(rtl)': { insetInlineStart: rightInset, insetInlineEnd: leftInset } },
 });
-
-export const SheetModal = style([glassTopRim]);
 
 export const SheetBody = style({
   display: 'flex',
   flexDirection: 'column',
   minHeight: 0,
-  paddingBlockEnd: config.space.S200,
 });
 
-// The last piece of chrome clears the home indicator, whether or not there is a footer.
-const homeInset = 'env(safe-area-inset-bottom, 0px)';
-export const BodyAtEdge = style({ paddingBlockEnd: `calc(${config.space.S200} + ${homeInset})` });
-export const Footer = style({ flexShrink: 0, paddingBlockEnd: homeInset });
+// The card already clears the home indicator; footer content provides its own padding.
+export const BodyAtEdge = style({ paddingBlockEnd: toRem(16) });
+export const Footer = style({ flexShrink: 0 });
 
 // The sheet's title lines up with the content under it; its close button keeps to the corner.
 globalStyle(`${SheetContainer} header`, {

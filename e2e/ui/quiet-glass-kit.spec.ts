@@ -163,6 +163,13 @@ for (const phone of [false, true]) {
       await openInspector(page);
     });
 
+    test('keeps the form actions on the same surface as its fields @webkit', async ({ page }) => {
+      const save = inspector(page).getByRole('button', { name: 'Save changes' });
+      const footer = save.locator('../..');
+      await expect(footer).toHaveCSS('border-top-width', '0px');
+      await expect(footer).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    });
+
     test('commits a title on Enter and reverts Escape without dismissing the sheet @webkit', async ({
       page,
     }) => {
@@ -463,8 +470,10 @@ test('gives bare chip labels size-specific typography that scales with chip heig
   }
 });
 
-test.describe('full-bleed phone inspector', () => {
-  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+test.describe('floating phone inspector', () => {
+  const width = 390;
+  const height = 844;
+  test.use({ viewport: { width, height }, hasTouch: true });
 
   const openPhoneInspector = async (page: Page) => {
     const sheet = await openInspector(page);
@@ -476,16 +485,36 @@ test.describe('full-bleed phone inspector', () => {
     return { sheet, modal };
   };
 
-  test('fits a short form without leaving empty space above the actions @webkit', async ({
-    page,
-  }) => {
+  test('fits a short form in a rounded card with dismissable gutters @webkit', async ({ page }) => {
     await page.goto(path);
-    const { sheet } = await openPhoneInspector(page);
-    expect((await bounds(sheet)).height).toBeLessThan(Math.min(700, 844 * 0.85));
+    const { sheet, modal } = await openPhoneInspector(page);
+    const card = await bounds(sheet);
+    expect(await bounds(modal)).toEqual(card);
+    expect(card.left).toBeGreaterThanOrEqual(10);
+    expect(card.right).toBeLessThanOrEqual(width - 10);
+    expect(card.bottom).toBeLessThanOrEqual(height - 10);
+    expect(Math.abs(card.left - (width - card.right))).toBeLessThanOrEqual(1);
+    expect(card.height).toBeLessThan(Math.min(700, height * 0.85));
+    await expect(modal).toHaveCSS('transform', 'none');
+    for (const corner of ['top-left', 'top-right', 'bottom-left', 'bottom-right']) {
+      await expect(modal).toHaveCSS(`border-${corner}-radius`, '20px');
+    }
     const hint = await bounds(sheet.getByText('Shown on the trail card.', { exact: true }));
     const save = await bounds(sheet.getByRole('button', { name: 'Save changes' }));
     expect(save.top - hint.bottom).toBeGreaterThan(0);
-    expect(save.top - hint.bottom).toBeLessThan(60);
+    expect(save.top - hint.bottom).toBeLessThan(50);
+
+    const y = card.top + card.height / 2;
+    const gutters = [
+      [5, y],
+      [width - 5, y],
+      [width / 2, height - 5],
+    ] as const;
+    for (const [index, [x, tapY]] of gutters.entries()) {
+      if (index !== 0) await openPhoneInspector(page);
+      await page.touchscreen.tap(x, tapY);
+      await expect(sheet, `Dismisses on a tap at (${x}, ${tapY})`).toBeHidden();
+    }
   });
 
   test('caps a long form and scrolls its fields between pinned chrome @webkit', async ({
@@ -493,78 +522,73 @@ test.describe('full-bleed phone inspector', () => {
   }) => {
     await page.goto(`${path}?longForm`);
     const { sheet } = await openPhoneInspector(page);
-    const { height, bottom } = await bounds(sheet);
-    expect(height).toBeLessThanOrEqual(700);
-    expect(bottom).toBe(844);
+    const card = await bounds(sheet);
+    expect(card.height).toBeLessThanOrEqual(700);
+    expect(card.bottom).toBe(height - 10);
 
     const header = sheet.locator('header');
     const scroll = sheet.locator('[data-y-scrollbar-width]');
+    const notes = sheet.getByRole('textbox', { name: 'Notes' });
     const save = sheet.getByRole('button', { name: 'Save changes' });
-    const footer = await bounds(save);
-    expect(footer.top).toBeGreaterThan((await bounds(scroll)).bottom);
-    expect(bottom - footer.bottom).toBeLessThanOrEqual(16);
-    expect(
-      await scroll.evaluate((element) => element.scrollHeight - element.clientHeight)
-    ).toBeGreaterThan(0);
+    const actions = await bounds(save);
+    const viewport = await bounds(scroll);
+    expect(actions.top).toBeGreaterThan(viewport.bottom);
+    expect(card.bottom - actions.bottom).toBeLessThanOrEqual(18);
+    expect((await bounds(notes)).bottom).toBeGreaterThan(viewport.bottom);
     await scroll.evaluate((element) => {
       element.scrollTop = element.scrollHeight;
     });
-    await expect.poll(() => scroll.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
-    expect((await bounds(header)).top).toBe((await bounds(scroll)).top);
-    expect(await bounds(save)).toEqual(footer);
+    expect((await bounds(notes)).bottom).toBeLessThanOrEqual(viewport.bottom);
+    expect((await bounds(header)).top).toBe(viewport.top);
+    expect(await bounds(save)).toEqual(actions);
   });
 
   for (const theme of ['light', 'dark', 'midnight']) {
-    test(`paints only the top rim in ${theme} @webkit`, async ({ page, browserName }) => {
+    test(`paints a four-sided rim in ${theme} @webkit`, async ({ page, browserName }) => {
       await page.goto(`${path}?theme=${theme}`);
       const { modal } = await openPhoneInspector(page);
-      const material = () =>
-        modal.evaluate((element) => {
-          const css = getComputedStyle(element);
-          const rim = getComputedStyle(element, '::before');
-          return {
-            sidesAndBottom: [css.borderLeftWidth, css.borderRightWidth, css.borderBottomWidth],
-            top: Number.parseFloat(css.borderTopWidth),
-            padding: rim.padding,
-            rimDisplay: rim.display,
-            shadow: css.boxShadow,
-          };
-        });
-
-      const glass = await material();
-      expect(glass.sidesAndBottom).toEqual(['0px', '0px', '0px']);
-      expect(glass.top).toBeGreaterThan(0);
-      expect(glass.padding).toBe('1px 0px 0px');
-      expect(glass.shadow).not.toContain('inset');
-      expect(glass.shadow.match(/-?[\d.]+px -?[\d.]+px [\d.]+px [\d.]+px/g)).toEqual([
-        '0px -0.5px 0px 0px',
-        '0px -16px 48px 0px',
-        '0px -2px 8px 0px',
-      ]);
-      const { top, left, right } = await bounds(modal);
-      expect([left, right]).toEqual([0, 390]);
+      const { top, bottom, left, right } = await bounds(modal);
       const x = (left + right) / 2;
-      const y = top + 90; // Below the corners, at the empty edges of the form body.
-      const [leftEdge, leftInside, rightEdge, rightInside, topEdge, topInside] =
-        await sampleScreenshot(page, [
-          { x: left, y },
-          { x: left + 4, y },
-          { x: right - 1, y },
-          { x: right - 5, y },
-          { x, y: top },
-          { x, y: top + 5 },
-        ]);
-      expect(pixelDifference(leftEdge!, leftInside!), 'No painted left rim').toBeLessThan(9);
-      expect(pixelDifference(rightEdge!, rightInside!), 'No painted right rim').toBeLessThan(9);
-      expect(pixelDifference(topEdge!, topInside!), 'Top edge remains visible').toBeGreaterThan(9);
-
+      // At mid-height we sample the side tint, not its transition from the top highlight.
+      const y = (top + bottom) / 2;
+      const expectPaintedEdges = async (inset: number) => {
+        const edges = [
+          [
+            { x, y: top + inset },
+            { x, y: top + 5 },
+          ],
+          [
+            { x: right - 1 - inset, y },
+            { x: right - 5, y },
+          ],
+          [
+            { x, y: bottom - 1 - inset },
+            { x, y: bottom - 5 },
+          ],
+          [
+            { x: left + inset, y },
+            { x: left + 5, y },
+          ],
+        ];
+        const pixels = await sampleScreenshot(page, edges.flat());
+        for (const [index, edge] of ['top', 'right', 'bottom', 'left'].entries()) {
+          expect(
+            pixelDifference(pixels[index * 2]!, pixels[index * 2 + 1]!),
+            `${edge} rim`
+          ).toBeGreaterThan(9);
+        }
+      };
+      // The specular rim is just inside the normal border; only the border paints in opaque mode.
+      expect(await modal.evaluate((element) => getComputedStyle(element, '::before').padding)).toBe(
+        '1px'
+      );
+      await expectPaintedEdges(1);
       const expectOpaque = async () => {
-        expect(await material()).toMatchObject({
-          sidesAndBottom: glass.sidesAndBottom,
-          top: glass.top,
-          rimDisplay: 'none',
-          shadow: 'rgba(0, 0, 0, 0) 0px 0px 0px 0px',
-        });
+        await expect(modal).toHaveCSS('backdrop-filter', 'none');
+        expect(
+          await modal.evaluate((element) => getComputedStyle(element, '::before').display)
+        ).toBe('none');
+        await expectPaintedEdges(0);
       };
       await page.emulateMedia({ contrast: 'more' });
       await expectOpaque();
@@ -600,8 +624,9 @@ test.describe('phone with a keyboard-panned visual viewport', () => {
     }) => {
       await standInVisualViewport(context);
       await page.goto(form === 'long' ? `${path}?longForm` : path);
-      // Use a nonzero top inset like a native status bar so even the top edge of the header clears it.
-      await page.addStyleTag({ content: ':root { --app-inset-top: 20px; }' });
+      // A large top inset makes the available space, not the 85% cap, limit the long form.
+      const topInset = 64;
+      await page.addStyleTag({ content: `:root { --app-inset-top: ${topInset}px; }` });
       const sheet = await openInspector(page);
       const notes = sheet.getByRole('textbox', { name: 'Notes' });
       const save = sheet.getByRole('button', { name: 'Save changes' });
@@ -622,8 +647,8 @@ test.describe('phone with a keyboard-panned visual viewport', () => {
             bounds(save),
             bounds(scroller),
           ]);
-          expect(dialog.top).toBeGreaterThanOrEqual(top + 20);
-          expect(dialog.bottom).toBeLessThanOrEqual(top + 457);
+          expect(dialog.top).toBeGreaterThanOrEqual(top + topInset + 12);
+          expect(dialog.bottom).toBeLessThanOrEqual(top + 457 - 10);
           for (const control of [titleBar, field, footer]) {
             expect(control.top).toBeGreaterThan(top);
             expect(control.bottom).toBeLessThan(top + 457);
@@ -636,7 +661,7 @@ test.describe('phone with a keyboard-panned visual viewport', () => {
 
       await notes.blur();
       await page.evaluate(() => window.__setKeyboardViewport!(793, 0, 'resize'));
-      await expect.poll(async () => (await bounds(sheet)).bottom).toBe(793);
+      await expect.poll(async () => (await bounds(sheet)).bottom).toBe(783);
       await expect(page.locator('html')).toHaveCSS('--app-height', '');
       await expect(page.locator('html')).toHaveCSS('--app-viewport-offset-top', '');
 

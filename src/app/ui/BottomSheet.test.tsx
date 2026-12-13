@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useState } from 'react';
-import { Text } from 'folds';
+import { Text, toRem } from 'folds';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installOverlayFocus } from '../lib/overlayFocus';
@@ -8,7 +8,6 @@ import { hasBlockingPortalOverlay } from '../lib/portalOverlay';
 import { openOverlay } from '../shortcuts/shortcutDom';
 import { PopOut } from './directional';
 import { BottomSheet } from './BottomSheet';
-import { glassTopRim } from './styles/Glass.css';
 
 /** A filter and a menu, as the agent card has; the menu closes itself on Escape, as a trap does. */
 function Content() {
@@ -60,21 +59,47 @@ afterEach(() => {
 });
 
 describe('BottomSheet', () => {
-  it('uses the full-bleed surface and fits content only on request', () => {
+  it('sizes the rounded surface to its wrapper and fits content only on request', () => {
     const view = (fitContent?: boolean) => (
       <BottomSheet title="Helper" closeLabel="Close" requestClose={vi.fn()} fitContent={fitContent}>
         Body
       </BottomSheet>
     );
     const { rerender } = render(view());
-    const modal = screen.getByRole('dialog').firstElementChild as HTMLElement;
-    expect(modal.classList.contains(glassTopRim)).toBe(true);
+    const modal = screen.getByRole('dialog').querySelector<HTMLElement>(':scope > div')!;
+    expect(modal.style).toMatchObject({
+      borderRadius: toRem(20),
+      width: '100%',
+      maxWidth: '100%',
+    });
     const cap = modal.style.maxHeight;
-    expect(cap).toContain('min(85svh, 700px');
+    expect(cap).toContain('var(--app-height');
+    expect(cap).toContain('env(safe-area-inset-bottom, 0px)');
     expect(modal.style.height).toBe(cap);
     rerender(view(true));
     expect(modal.style.height).toBe('auto');
     expect(modal.style.maxHeight).toBe(cap);
+  });
+
+  it.each([false, true])('handles a gutter tap retargeted to a button (busy: %s)', (busy) => {
+    const close = vi.fn();
+    const action = vi.fn();
+    render(
+      <BottomSheet title="Helper" closeLabel="Close" requestClose={close} busy={busy}>
+        <button type="button" onClick={action}>
+          Action
+        </button>
+      </BottomSheet>
+    );
+    const dialog = screen.getByRole('dialog');
+    vi.spyOn(dialog, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 10, 100, 100));
+    const button = screen.getByRole('button', { name: 'Action' });
+    const touch = { clientX: 5, clientY: 40 };
+    fireEvent.touchStart(button, { touches: [touch], changedTouches: [touch] });
+    fireEvent.touchEnd(button, { touches: [], changedTouches: [touch] });
+    fireEvent.click(button, { detail: 1 });
+    expect(action).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledTimes(busy ? 0 : 1);
   });
 
   it('truncates the default title without shortening the dialog name', () => {
