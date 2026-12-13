@@ -23,31 +23,8 @@ export const Panel = style({
   rowGap: config.space.S100,
 });
 
-// The search field's colors, and the tones of the labels after an option's name.
-const searchField = {
-  line: color.SurfaceVariant.ContainerLine,
-  surface: color.Background.Container,
-  text: color.Background.OnContainer,
-};
 const markerTone = { surface: color.Secondary.Container, text: color.Secondary.OnContainer };
 const excludedTone = { surface: color.Critical.Container, text: color.Critical.OnContainer };
-
-export const Search = style({
-  height: toRem(32),
-  paddingInline: config.space.S200,
-  boxSizing: 'border-box',
-  border: `${config.borderWidth.B300} solid ${searchField.line}`,
-  borderRadius: config.radii.R300,
-  backgroundColor: searchField.surface,
-  color: searchField.text,
-  font: 'inherit',
-  fontSize: toRem(13),
-  outline: 'none',
-  selectors: {
-    '&::placeholder': { color: color.SurfaceVariant.OnContainer, opacity: 0.6 },
-    '&:focus-visible': { borderColor: color.Primary.Main },
-  },
-});
 
 export const List = style({
   maxHeight: toRem(280),

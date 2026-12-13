@@ -19,7 +19,6 @@ import { menuSurface } from '../ui/glass/Surface.css';
 // Exercise the real menu's arrow-key behavior rather than the setup's Folds double.
 vi.unmock('../ui/glass/GlassPrimitives');
 
-vi.mock('./ThreadContextBanner.css', () => ({ TagPickerInput: 'i', TagPickerInputContainer: 'c' }));
 const startFork = vi.hoisted(() => vi.fn());
 vi.mock('./fork/useStartThreadFork', () => ({ useStartThreadFork: () => startFork }));
 vi.mock('./fork/ForkToRoomDialog', () => ({
@@ -86,7 +85,12 @@ vi.mock('../matrix/session/useSessionStore', async (original) => ({
 vi.mock('../matrix/hooks/useRoomMembers', () => ({ useRoomMembers: () => state.members }));
 vi.mock('folds', async (original) => ({
   ...(await original<typeof import('folds')>()),
-  PopOut: ({ content }: { content: React.ReactNode }) => content,
+  PopOut: ({ children, content, anchor }: React.ComponentProps<typeof import('folds').PopOut>) => (
+    <>
+      {children}
+      {anchor ? content : null}
+    </>
+  ),
 }));
 vi.mock('focus-trap-react', () => ({
   FocusTrap: ({ children }: { children: React.ReactNode }) => children,

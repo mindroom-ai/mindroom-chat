@@ -33,6 +33,14 @@ const fieldCases = [
       ['Trail marker', true, true, 'slots'],
     ],
   ],
+  [
+    'keeps quiet edges flush with and without slots',
+    [
+      ['Quiet trail name', false, false],
+      ['Quiet trail code', true, true, 'input'],
+    ],
+    true,
+  ],
 ] as const;
 
 for (const phone of [false, true]) {
@@ -43,7 +51,7 @@ for (const phone of [false, true]) {
     });
 
     for (const dir of ['ltr', 'rtl']) {
-      for (const [coverage, fields] of fieldCases) {
+      for (const [coverage, fields, quiet] of fieldCases) {
         test(`TextField ${coverage} (${dir}) @webkit`, async ({ page }) => {
           await page.goto(`${path}?dir=${dir}`);
           expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(phone);
@@ -117,20 +125,21 @@ for (const phone of [false, true]) {
               expect(layout.dir).toBe(dir);
               expect(layout.inputDir).toBe(opposite === 'input' ? oppositeDir : dir);
               if (opposite === 'slots') expect(layout.slotDirs).toEqual([oppositeDir, oppositeDir]);
-              expect(layout.height).toBeGreaterThanOrEqual(phone ? 44 : 34);
+              expect(layout.height).toBeGreaterThanOrEqual(phone ? 44 : quiet ? 30 : 34);
+              const inset = quiet ? 0 : 10;
               for (const gap of layout.blockGaps) expect(gap).toBeCloseTo(0, 1);
               expect
                 .soft(layout.startInset, `${name}: start inset`)
-                .toBeCloseTo(before ? 10 : 0, 1);
-              expect.soft(layout.endInset, `${name}: end inset`).toBeCloseTo(after ? 10 : 0, 1);
+                .toBeCloseTo(before ? inset : 0, 1);
+              expect.soft(layout.endInset, `${name}: end inset`).toBeCloseTo(after ? inset : 0, 1);
               for (const gap of layout.gaps)
                 expect.soft(gap, `${name}: slot gap`).toBeCloseTo(layout.gap, 1);
               expect
                 .soft(layout.paddingInlineStart, `${name}: start padding`)
-                .toBe(before ? '0px' : '10px');
+                .toBe(`${before ? 0 : inset}px`);
               expect
                 .soft(layout.paddingInlineEnd, `${name}: end padding`)
-                .toBe(after ? '0px' : '10px');
+                .toBe(`${after ? 0 : inset}px`);
             });
           }
         });

@@ -72,9 +72,13 @@ it('validates custom days and submits an inclusive window', () => {
   const apply = within(panel).getByRole('button', { name: 'Apply' });
   fireEvent.change(input, { target: { value: '3651' } });
   fireEvent.click(apply);
-  expect(within(panel).getByRole('alert').textContent).toContain('3650');
+  const error = within(panel).getByRole('alert');
+  expect(error.textContent).toContain('3650');
+  expect(input.getAttribute('aria-describedby')).toBe(error.id);
+  expect(input.getAttribute('aria-invalid')).toBe('true');
   expect(onChange).not.toHaveBeenCalled();
   fireEvent.change(input, { target: { value: '45' } });
+  expect(input.hasAttribute('aria-invalid')).toBe(false);
   fireEvent.submit(input.closest('form')!);
   expect(onChange).toHaveBeenCalledWith({ kind: 'within', days: 45 });
 });

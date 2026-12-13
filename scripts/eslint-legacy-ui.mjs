@@ -5,12 +5,6 @@ export const LEGACY_RAW_CONTROL_FILES = [
   'src/app/messages/content/voice/VoiceWaveform.tsx',
   'src/app/messages/viewers/EventSourceViewer.tsx',
   'src/app/rich-text/TaskList.tsx',
-  'src/app/threads/InlineThreadTitleEditor.tsx',
-  'src/app/threads/overview/SavedViewsPanel.tsx',
-  'src/app/threads/overview/ThreadFilterDropdown.tsx',
-  'src/app/threads/overview/ThreadSearchBar.tsx',
-  'src/app/threads/overview/ThreadTimeFilter.tsx',
-  'src/app/threads/tags/ThreadTagPicker.tsx',
 ];
 
 export const LEGACY_FOLDS_OVERLAY_FILES = [

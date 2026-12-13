@@ -6,6 +6,7 @@ import * as css from './Fields.css';
 
 export type TextFieldProps = Omit<ComponentPropsWithRef<'input'>, 'size'> &
   FieldFeedback & {
+    appearance?: 'inset' | 'quiet';
     before?: ReactNode;
     after?: ReactNode;
     clear?: { label: string; onClear: () => void };
@@ -21,6 +22,7 @@ export function TextField({
   ariaLabel,
   hint,
   error,
+  appearance = 'inset',
   before,
   after,
   clear,
@@ -55,7 +57,11 @@ export function TextField({
           readOnly={readOnly}
           size="400"
           radii="300"
-          className={classNames(css.Inset, css.TextInput, className)}
+          className={classNames(
+            appearance === 'quiet' ? css.Quiet : css.Inset,
+            css.TextInput,
+            className
+          )}
           before={renderSlot(before)}
           after={
             // Keep the suffix mounted when the clear button appears or disappears.

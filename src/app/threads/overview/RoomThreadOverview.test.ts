@@ -510,9 +510,11 @@ describe('RoomThreadOverview', () => {
       renderer = create(React.createElement(RoomThreadOverview, defaultProps));
     });
 
-    // Initially no input
-    let inputs = renderer.root.findAll((node) => node.props['data-search-input'] === 'true');
-    expect(inputs).toHaveLength(0);
+    const inputs = () =>
+      renderer.root.findAll(
+        (node) => node.type === 'input' && node.props['data-search-input'] === 'true'
+      );
+    expect(inputs()).toHaveLength(0);
 
     // Click search toggle
     const searchBtn = renderer.root.find((node) => node.props['data-search-toggle'] === 'true');
@@ -520,9 +522,7 @@ describe('RoomThreadOverview', () => {
       searchBtn.props.onClick();
     });
 
-    // Now input should be visible
-    inputs = renderer.root.findAll((node) => node.props['data-search-input'] === 'true');
-    expect(inputs).toHaveLength(1);
+    expect(inputs()).toHaveLength(1);
 
     renderer.unmount();
   });

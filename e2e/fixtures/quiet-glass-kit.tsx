@@ -276,6 +276,15 @@ function Gallery() {
                 onChange={setDate}
               />
               <TextField label="Trail name" defaultValue="Old orchard" />
+              <TextField appearance="quiet" label="Quiet trail name" defaultValue="Old orchard" />
+              <TextField
+                appearance="quiet"
+                label="Quiet trail code"
+                before="@"
+                after=".net"
+                dir={oppositeDir}
+                defaultValue="ORC"
+              />
               <TextField label="Trail handle" before="@" defaultValue="orchard" />
               <TextField
                 label="Trail alias"

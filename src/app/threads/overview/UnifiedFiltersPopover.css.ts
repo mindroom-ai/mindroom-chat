@@ -4,7 +4,7 @@ import { menuItemRadius } from '../../ui/glass/Surface.css';
 import * as segmented from '../../ui/styles/Segmented.css';
 import { touchTarget } from '../../ui/styles/touchTarget';
 import { NARROW_BAR, SPLIT_CONTROL_SIZE, SplitFilterButton } from './RoomThreadOverview.css';
-import { Clear, Search } from './ThreadFilterDropdown.css';
+import { Clear } from './ThreadFilterDropdown.css';
 
 const visuallyHidden = {
   position: 'absolute',
@@ -68,6 +68,8 @@ export const Body = style({
   flex: '1 1 auto',
   minBlockSize: 0,
   overflowY: 'auto',
+  // Reserve the kit's 4px button focus ring at the scroll edge (fields need 3px).
+  padding: config.space.S100,
   gap: config.space.S100,
   gridTemplateColumns: 'minmax(0, 2fr) minmax(0, 3fr)',
   '@container': {
@@ -165,8 +167,9 @@ export const FooterButton = style([
 ]);
 export const FooterClear = style([FooterButton, { marginInlineStart: 'auto' }]);
 
-export const SavedViewInput = style([Search, touchBlockSize, { flex: 1, minInlineSize: 0 }]);
+export const SavedViewField = style({ flex: 1, minInlineSize: 0 });
 export const SavedViewAction = style([touchControl, { flexShrink: 0 }]);
+export const SavedViewSave = style([SavedViewAction, { alignSelf: 'stretch' }]);
 export const SavedViewApply = style([
   Clear,
   touchBlockSize,

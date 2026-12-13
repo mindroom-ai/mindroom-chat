@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest';
 import '../__tests__/kitSetup';
 import { KitButton } from './Button';
 import { Button } from './Button.css';
+import { Inset, Quiet } from './Fields.css';
 import { TextField } from './TextField';
 import { TextAreaField } from './TextAreaField';
 import { NativeSelect } from './NativeSelect';
@@ -15,6 +16,24 @@ vi.unmock('../glass/GlassPrimitives');
 it('associates a numeric zero label with its field', () => {
   render(<TextField label={0} />);
   expect(screen.getByRole('textbox', { name: '0' })).toBeTruthy();
+});
+
+it('defaults to an inset field and keeps the quiet appearance prop off the DOM', () => {
+  const { container } = render(
+    <>
+      <TextField ariaLabel="Default" />
+      <TextField ariaLabel="Inline" appearance="quiet" />
+    </>
+  );
+  const inset = screen.getByRole('textbox', { name: 'Default' }).parentElement!;
+  const quiet = screen.getByRole('textbox', { name: 'Inline' }).parentElement!;
+  const insetClasses = expect.arrayContaining(Inset.split(' '));
+  const quietClasses = expect.arrayContaining(Quiet.split(' '));
+  expect([...inset.classList]).toEqual(insetClasses);
+  expect([...inset.classList]).not.toEqual(quietClasses);
+  expect([...quiet.classList]).toEqual(quietClasses);
+  expect([...quiet.classList]).not.toEqual(insetClasses);
+  expect(container.querySelector('[appearance]')).toBeNull();
 });
 
 it('connects text labels, descriptions and clear action to the actual input', () => {

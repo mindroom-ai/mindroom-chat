@@ -6,10 +6,6 @@ import { ThreadActionsMenu } from './ThreadActionsMenu';
 import type { ThreadActionsMenuProps } from './ThreadActionsMenu';
 import { Select, type SelectProps } from '../ui/kit/Select';
 
-vi.mock('./ThreadContextBanner.css', () => ({
-  TagPickerInput: 'input',
-  TagPickerInputContainer: 'container',
-}));
 vi.mock('./fork/useStartThreadFork', () => ({ useStartThreadFork: () => () => undefined }));
 vi.mock('../matrix/hooks/useRoomThreadMode', () => ({ useRoomThreadMode: () => undefined }));
 vi.mock('../ui/styles/Motion.css', () => ({
@@ -67,7 +63,12 @@ vi.mock('focus-trap-react', () => ({
 }));
 vi.mock('folds', async (original) => ({
   ...(await original<typeof import('folds')>()),
-  PopOut: ({ content }: { content: React.ReactNode }) => content,
+  PopOut: ({ children, content, anchor }: React.ComponentProps<typeof import('folds').PopOut>) => (
+    <>
+      {children}
+      {anchor ? content : null}
+    </>
+  ),
   Overlay: ({ children }: { children: React.ReactNode }) => children,
   OverlayCenter: 'div',
   OverlayBackdrop: 'div',

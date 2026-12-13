@@ -2,7 +2,9 @@ import { Fragment, useRef, useState, type KeyboardEvent, type ReactNode } from '
 import classNames from 'classnames';
 import { IconMinus } from '@tabler/icons-react';
 import { Checkbox, config, Text, toRem } from 'folds';
+import { useTranslation } from 'react-i18next';
 import { iconSizeStyle } from '../../ui/iconSize';
+import { TextField } from '../../ui/kit/TextField';
 import * as css from './ThreadFilterDropdown.css';
 
 /** The data attribute of one part of the `name` dropdown: `data-<name>-filter-<part>`. */
@@ -61,8 +63,10 @@ export function ThreadFilterPanel({
   options,
   onToggle,
 }: ThreadFilterPanelProps) {
+  const { t } = useTranslation();
   const [query, setQuery] = useState('');
-  const panelRef = useRef<HTMLDivElement>(null);
+  const clearQuery = () => setQuery('');
+  const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const target = event.target;
@@ -73,16 +77,18 @@ export function ThreadFilterPanel({
       return;
     }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-    const stops = [...(panelRef.current?.querySelectorAll<HTMLElement>('input, button') ?? [])];
+    const list = listRef.current;
+    const search = searchRef.current;
+    if (!list || !search) return;
+    const stops = [search, ...list.querySelectorAll<HTMLElement>('input, button')];
     const at = stops.indexOf(target);
     if (at < 0) return;
     event.preventDefault();
     const next = stops[(at + (event.key === 'ArrowDown' ? 1 : -1) + stops.length) % stops.length];
     next?.focus({ preventScroll: true });
     // Scroll only the list, for the same reason the search field opens without scrolling.
-    const list = listRef.current;
     const row = next?.closest(`.${css.OptionRow}, label`);
-    if (!list || !row) return;
+    if (!row) return;
     const shown = list.getBoundingClientRect();
     const box = row.getBoundingClientRect();
     if (box.top < shown.top) list.scrollTop -= shown.top - box.top;
@@ -92,33 +98,43 @@ export function ThreadFilterPanel({
   const rows = options(query);
   return (
     <div
-      ref={panelRef}
       className={css.Panel}
       role={label ? 'group' : undefined}
       aria-label={label}
       onKeyDown={handleKeyDown}
+      onMouseDown={(event) => {
+        // Keep focus around the Clear slot so Safari does not close on blur.
+        const { target } = event;
+        if (
+          target instanceof Element &&
+          target !== searchRef.current &&
+          searchRef.current?.parentElement?.contains(target)
+        ) {
+          event.preventDefault();
+        }
+      }}
       {...dataPart(name, 'panel')}
     >
-      <input
-        className={css.Search}
+      <TextField
+        ref={searchRef}
         type="search"
+        clear={query ? { label: t('commandPalette.clearSearch'), onClear: clearQuery } : undefined}
         value={query}
         onChange={(event) => setQuery(event.target.value)}
         onKeyDown={(event) => {
           // Escape first clears the search, then closes the panel.
           if (event.key === 'Escape' && query) {
             event.stopPropagation();
-            setQuery('');
+            clearQuery();
           }
         }}
         placeholder={searchLabel}
-        aria-label={searchLabel}
+        ariaLabel={searchLabel}
         {...dataPart(name, 'search')}
       />
       <div
         ref={listRef}
         className={css.List}
-        // A press on a row keeps the focus where it is, so the panel does not close on blur.
         onMouseDown={(event) => event.preventDefault()}
         {...dataPart(name, 'list')}
       >

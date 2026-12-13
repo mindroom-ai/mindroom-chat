@@ -129,6 +129,8 @@ it('renames inline, keeps Escape inside the editor, and restores focus when dele
     ['Weekly Triage', { ...unread, forMe: true }],
   ]);
   expect(field().disabled).toBe(true);
+  const saveHint = screen.getByText('Choose filters to save a view');
+  expect(field().getAttribute('aria-describedby')).toBe(saveHint.id);
   expect(clickViewButton(button('Rename Garden Club'))).toBe(false);
   const edit = field('Rename Garden Club');
   expect(document.activeElement).toBe(edit);
