@@ -24,6 +24,7 @@ import { FailedSendActions } from '../../messages/FailedSendActions';
 import { MessageCopyLinkItem } from '../../messages/Message';
 import { captionShowsHiddenPaste, PasteAttachmentsContext } from '../../messages/pasteAttachments';
 import { revealDirectionControls } from '../../ui/directional';
+import { memberTimelineSet } from '../attachmentSendRows';
 import { CollapsibleMessage } from '../CollapsibleMessage';
 import { getSendStateEvent, PENDING_SEND_STATUSES } from '../pluginMessageGroups';
 import {
@@ -64,8 +65,7 @@ export const renderAttachmentSendContent = ({
   const members = group.members.map((event) => {
     const id = event.getId()!;
     const root = event.threadRootId;
-    const memberSet =
-      (root && root !== id ? room.getThread(root)?.timelineSet : undefined) ?? timelineSet;
+    const memberSet = memberTimelineSet(room, event, timelineSet);
     const edit = getEditedEvent(id, event, memberSet);
     const content = getLatestMessageContent(event, edit) as Record<string, unknown>;
     const sendState = getSendStateEvent(event, edit);
@@ -95,11 +95,12 @@ export const renderAttachmentSendContent = ({
     );
     return { event, id, content, body, edit, editWarning, sendState };
   });
-  const caption = group.caption ? members.pop() : undefined;
+  const caption = members.find((member) => member.event === group.caption);
+  const files = members.filter((member) => member.event !== group.caption);
   const blocks: (typeof members)[] = [];
   const inline = (id: string) =>
     !editDraft && captionShowsHiddenPaste(pasteAttachments, captionId, id);
-  for (const file of members) {
+  for (const file of files) {
     const last = blocks.at(-1);
     if (last?.[0]?.content.msgtype === 'm.image' && file.content.msgtype === 'm.image')
       last.push(file);
@@ -189,5 +190,10 @@ export const renderAttachmentSendContent = ({
       )}
     </div>
   );
-  return { node, caption, firstAttachmentName: readFileName(members[0]!.content) ?? null };
+  return {
+    node,
+    caption,
+    firstAttachmentName:
+      group.anchor === group.caption ? undefined : (readFileName(files[0]!.content) ?? null),
+  };
 };

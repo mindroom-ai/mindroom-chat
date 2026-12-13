@@ -96,6 +96,13 @@ describe('buildThreadRecordMap reuse', () => {
     expect(second.get('$b')).toBe(first.get('$b'));
   });
 
+  it('invalidates a warm record when the enabled attachment keys change, not when the list is copied', () => {
+    const before = build(undefined, { relatedAttachmentKeys: ['org.example.source_id'] });
+    const equal = build(before, { relatedAttachmentKeys: ['org.example.source_id'] });
+    expect(equal.get('$a')).toBe(before.get('$a'));
+    expect(build(equal, { relatedAttachmentKeys: [] }).get('$a')).not.toBe(equal.get('$a'));
+  });
+
   it('builds only the record of the thread a change was marked for', () => {
     const first = build();
     expect(unread(first)).toEqual([true, true]);

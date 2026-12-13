@@ -28,6 +28,7 @@ import {
   getThreadReplyEventsForRoot,
   getVisibleThreadMessageCount,
   getVisibleThreadParticipantIds,
+  isVisibleThreadReplyEvent,
   hasLoadedEveryThreadReply,
 } from './threadUtils';
 import { EMPTY_THREAD_SCHEDULED_STATUS, type ThreadScheduledStatus } from './threadScheduledStatus';
@@ -48,7 +49,10 @@ import { receiptEventsVersion, type RoomReceiptLookup } from '../../matrix/recei
 import { getAgentTrustVersion } from '../../matrix/protocol/agentTrustStore';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
-import { planCompleteAttachmentSends } from '../timeline/completeAttachmentSends';
+import {
+  planCompleteAttachmentSends,
+  relatedAttachmentIdentity,
+} from '../timeline/completeAttachmentSends';
 
 const THREAD_PARTICIPANT_LIMIT = 3;
 
@@ -58,6 +62,8 @@ type ThreadResolutionLike = {
 };
 
 type BuildThreadRecordOptions = {
+  relatedAttachmentKeys?: readonly string[];
+  relatedAttachmentFallbackReplies?: readonly MatrixEvent[];
   room: Room;
   threadRootId: string;
   threadRootEvent?: MatrixEvent;
@@ -93,6 +99,8 @@ export type ThreadRecordBuildStats = NonNullable<RoomReceiptLookup['stats']> & {
 type ThreadRecordLookup = RoomReceiptLookup & { stats?: ThreadRecordBuildStats };
 
 type BuildThreadRecordMapOptions = {
+  relatedAttachmentKeys?: readonly string[];
+  relatedAttachmentFallbackReplies?: readonly MatrixEvent[];
   room: Room;
   threadRootIds: string[];
   threadRootEventMap?: ReadonlyMap<string, MatrixEvent>;
@@ -271,6 +279,8 @@ const sameOptions = (left: BuildThreadRecordOptions, right: BuildThreadRecordOpt
   Object.is(left.fallbackLastActivityTs, right.fallbackLastActivityTs) &&
   left.isStreaming === right.isStreaming &&
   left.bundledPreviews === right.bundledPreviews &&
+  sameOption(left.relatedAttachmentKeys, right.relatedAttachmentKeys) &&
+  sameOption(left.relatedAttachmentFallbackReplies, right.relatedAttachmentFallbackReplies) &&
   sameOption(left.summaryInfo, right.summaryInfo) &&
   sameOption(left.fallbackSummaryInfo, right.fallbackSummaryInfo) &&
   sameOption(left.fallbackParticipantIds, right.fallbackParticipantIds) &&
@@ -406,6 +416,8 @@ const buildDefaultThreadCacheCoverage = (
 };
 
 export const buildThreadRecord = ({
+  relatedAttachmentKeys,
+  relatedAttachmentFallbackReplies,
   room,
   threadRootId,
   threadRootEvent,
@@ -480,30 +492,52 @@ export const buildThreadRecord = ({
   );
   const stats = context?.receiptLookup.stats;
   const presentationStartedAt = stats ? performance.now() : 0;
-  const completeSends = visibleReplyEvents.length
+  // A complete SDK history supersedes older retained Classic copies, including the count.
+  const fallbackReplies =
+    relatedAttachmentKeys?.length &&
+    relatedAttachmentFallbackReplies?.length &&
+    !hasLoadedEveryThreadReply(thread)
+      ? relatedAttachmentFallbackReplies
+      : undefined;
+  const sendReplies = fallbackReplies?.length
+    ? [...visibleReplyEvents, ...fallbackReplies]
+    : visibleReplyEvents;
+  const completeSends = sendReplies.length
     ? planCompleteAttachmentSends(
-        resolvedThreadRootEvent
-          ? [resolvedThreadRootEvent, ...visibleReplyEvents]
-          : visibleReplyEvents,
+        resolvedThreadRootEvent ? [resolvedThreadRootEvent, ...sendReplies] : sendReplies,
         {
+          relatedContentKeys: relatedAttachmentKeys,
           isAvailable: (event) => !isKnownRedactedEventId(room, event.getId()!),
           getContent: (event) =>
             getLatestMessageContent(
               event,
-              getEditedEvent(event.getId()!, event, thread?.timelineSet)
+              getEditedEvent(
+                event.getId()!,
+                event,
+                thread?.timelineSet ?? room.getUnfilteredTimelineSet()
+              )
             ),
         }
       )
     : [];
   const foldedReplyIds = new Set<string>();
+  const foldedAttachmentIds = new Set<string>();
+  const fallbackAnchorCandidates = fallbackReplies?.length ? new Set(fallbackReplies) : undefined;
+  const classicPreviewAnchors: MatrixEvent[] = [];
   let rootCaption: MatrixEvent | undefined;
   let rootMemberIds: ReadonlySet<string> | undefined;
   for (const send of completeSends) {
-    const children = send.members.slice(1).map((event) => event.getId()!);
-    for (const id of children) foldedReplyIds.add(id);
+    const children = send.members.filter((event) => event !== send.anchor);
+    for (const child of children) {
+      foldedReplyIds.add(child.getId()!);
+      if (child !== send.caption) foldedAttachmentIds.add(child.getId()!);
+    }
+    if (send.anchor === send.caption && fallbackAnchorCandidates?.has(send.anchor)) {
+      classicPreviewAnchors.push(send.anchor);
+    }
     if (send.anchor.getId() === threadRootId) {
       rootCaption = send.caption;
-      rootMemberIds = new Set(children);
+      rootMemberIds = new Set(children.map((event) => event.getId()!));
     }
   }
   const rootCaptionPreview = getVisibleThreadEventBodyPreviewText(rootCaption);
@@ -517,6 +551,7 @@ export const buildThreadRecord = ({
     preferredRootPreviewText: rootCaptionPreview ?? rootPreviewText,
     rootCaption,
     rootMemberIds,
+    foldedAttachmentIds,
     fallbackLatestReplyPreviewText,
     fallbackLatestReplyTs,
     fallbackLastActivityTs,
@@ -526,6 +561,7 @@ export const buildThreadRecord = ({
       : Math.max(fallbackMessageCount ?? 0, recordReplyCount ?? 0),
     fallbackParticipantIds,
     visibleReplyEvents,
+    classicPreviewAnchors,
     memberDisplayNameCache: context?.memberDisplayNames,
   });
   if (stats) stats.presentation_ms += performance.now() - presentationStartedAt;
@@ -668,6 +704,8 @@ export const buildThreadRecord = ({
 };
 
 export const buildThreadRecordMap = ({
+  relatedAttachmentKeys,
+  relatedAttachmentFallbackReplies,
   room,
   threadRootIds,
   threadRootEventMap,
@@ -691,6 +729,20 @@ export const buildThreadRecordMap = ({
   reuse,
 }: BuildThreadRecordMapOptions): Map<string, ThreadRecord> => {
   if (receiptLookup.stats) receiptLookup.stats.root_count += threadRootIds.length;
+  const fallbackByRoot = new Map<string, MatrixEvent[]>();
+  if (relatedAttachmentKeys?.length) {
+    for (const event of relatedAttachmentFallbackReplies ?? []) {
+      const root = event.threadRootId;
+      if (
+        !root ||
+        !isVisibleThreadReplyEvent(event, room) ||
+        !relatedAttachmentIdentity(event, relatedAttachmentKeys)
+      )
+        continue;
+      if (!fallbackByRoot.has(root)) fallbackByRoot.set(root, []);
+      fallbackByRoot.get(root)!.push(event);
+    }
+  }
   const records = new Map<string, ThreadRecord>();
   const roomSources = getRoomSources(room);
   const builtAt = reuse?.changes.count ?? 0;
@@ -736,6 +788,8 @@ export const buildThreadRecordMap = ({
     return withRoomActiveRunsSnapshot(room, () => {
       threadRootIds.forEach((threadRootId) => {
         const options: BuildThreadRecordOptions = {
+          relatedAttachmentKeys,
+          relatedAttachmentFallbackReplies: fallbackByRoot.get(threadRootId),
           room,
           threadRootId,
           threadRootEvent: threadRootEventMap?.get(threadRootId),

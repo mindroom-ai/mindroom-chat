@@ -198,6 +198,57 @@ describe('buildThreadRecord', () => {
     expect(build().foldedAttachmentReplies).toBeUndefined();
   });
 
+  it('counts a text-anchored reply once without replacing its same-timestamp preview with a file', () => {
+    const key = 'org.example.source_id';
+    const root = makeRootWithServerCount(5);
+    const reply = (id: string, content: Record<string, unknown>) =>
+      new MatrixEvent({
+        event_id: id,
+        origin_server_ts: 2000,
+        sender: '@sender:server',
+        room_id: '!room:server',
+        type: 'm.room.message',
+        content: {
+          ...content,
+          [key]: 'pair',
+          'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+        },
+      });
+    const text = reply('$description', { msgtype: 'm.text', body: 'My reply' });
+    const first = reply('$first', { msgtype: 'm.file', body: 'First', url: 'mxc://server/first' });
+    const tail = reply('$tail', { msgtype: 'm.file', body: 'Last', url: 'mxc://server/last' });
+    const replies = [first, text, tail];
+    const thread = Object.assign(makeSdkThread(root, replies, 5), { replyToEvent: tail });
+    const room = makeRoom({ rootEvent: root, thread });
+    const options = {
+      room,
+      threadRootId: '$root',
+      relatedAttachmentKeys: [key],
+      fallbackReplyCount: 5,
+    };
+    for (const record of [
+      buildThreadRecord(options),
+      buildThreadRecordMap({
+        ...options,
+        room: makeRoom({ rootEvent: root }),
+        threadRootIds: ['$root'],
+        relatedAttachmentFallbackReplies: replies,
+        fallbackReplyCountMap: new Map([['$root', 5]]),
+      }).get('$root'),
+    ]) {
+      expect(record).toMatchObject({
+        foldedAttachmentReplies: 2,
+        status: { replyCount: 5 },
+        presentation: { latestReplyPreviewText: 'My reply', messageCount: 5 },
+        cache: { expectedReplyCount: 5 },
+      });
+    }
+    expect(thread.length).toBe(5);
+    expect(
+      buildThreadRecord({ ...options, relatedAttachmentKeys: [] }).foldedAttachmentReplies
+    ).toBeUndefined();
+  });
+
   it("shows a partly loaded thread's total count on the card and the badge", () => {
     const rootEvent = makeRootWithServerCount(24);
     const room = makeRoom({

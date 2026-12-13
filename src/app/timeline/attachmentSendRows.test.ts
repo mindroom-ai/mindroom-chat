@@ -1,9 +1,12 @@
-import { MatrixEvent } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room, type EventTimelineSet } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import {
   attachmentSendRows,
   expandAttachmentSendRows,
   hiddenBeforeAttachmentSendFolding,
+  loadedRoomAttachmentSiblings,
+  memberTimelineSet,
+  ownsAttachmentSendRow,
 } from './attachmentSendRows';
 
 const makeSend = (threaded: boolean) => {
@@ -92,4 +95,79 @@ describe('hiddenBeforeAttachmentSendFolding', () => {
     expect(isHidden(idless)).toBe(false);
     expect(isHiddenWithPastes.mock.calls).toEqual([[paste], [idless]]);
   });
+});
+
+it('scans loaded room segments once and reads each Classic thread once, only after finding an enabled key', () => {
+  const [file] = makeSend(false);
+  const key = 'org.example.source_id';
+  const anchor = new MatrixEvent({
+    ...file.event,
+    event_id: '$text',
+    origin_server_ts: 7,
+    content: { msgtype: 'm.text', body: 'Text', [key]: 'joint' },
+  });
+  const sibling = new MatrixEvent({
+    ...anchor.event,
+    event_id: '$file',
+    content: { msgtype: 'm.file', body: 'File', url: 'mxc://example.org/file', [key]: 'joint' },
+  });
+  const reply = new MatrixEvent({
+    ...anchor.event,
+    event_id: '$reply',
+    content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$text' } },
+  });
+  const readSegment = vi.fn(() => [sibling, reply, file]);
+  const readTimeline = vi.fn(() => [{ getEvents: readSegment }]);
+  const live = { getNeighbouringTimeline: () => null };
+  const getThread = vi.fn(() => ({
+    events: [reply],
+    getUnfilteredTimelineSet: () => ({ getLiveTimeline: () => live }),
+  }));
+  const room = {
+    getUnfilteredTimelineSet: () => ({ getTimelines: readTimeline }),
+    getThread,
+  } as unknown as Room;
+  expect(loadedRoomAttachmentSiblings(room, [anchor], [])).toBeUndefined();
+  expect(loadedRoomAttachmentSiblings(room, [file], [key])).toBeUndefined();
+  expect(readTimeline).not.toHaveBeenCalled();
+  expect(loadedRoomAttachmentSiblings(room, [anchor, reply, reply], [key], true)).toEqual([
+    sibling,
+    reply,
+  ]);
+  expect(readTimeline).toHaveBeenCalledTimes(1);
+  expect(readSegment).toHaveBeenCalledTimes(1);
+  expect(getThread.mock.calls).toEqual([['$text']]);
+
+  const visible = (rows: MatrixEvent[], keepsRow?: (event: MatrixEvent) => boolean) =>
+    attachmentSendRows({
+      rows,
+      extraEvents: [anchor, sibling],
+      keepsRow,
+      relatedContentKeys: [key],
+    });
+  expect(visible([sibling]).hiddenEventIds.size).toBe(0);
+  expect(visible([anchor], (event) => event === sibling).byAnchor.size).toBe(0);
+  expect(expandAttachmentSendRows([anchor], visible([anchor]))).toEqual([anchor, sibling]);
+});
+
+it('resolves reactions for a room-level sibling borrowed into an open thread', () => {
+  const room = new Room(
+    '!room:example.org',
+    createClient({ baseUrl: 'https://example.org' }),
+    '@author:example.org'
+  );
+  const [, file] = makeSend(false);
+  const threadSet = {} as EventTimelineSet;
+  const ownsRow = () => ownsAttachmentSendRow(room, file, threadSet, new Set(), new Map());
+  expect(ownsRow()).toBe(false);
+  expect(memberTimelineSet(room, file, threadSet)).toBe(room.getUnfilteredTimelineSet());
+  room.relations.aggregateChildEvent(
+    new MatrixEvent({
+      type: 'm.reaction',
+      event_id: '$reaction',
+      sender: '@author:example.org',
+      content: { 'm.relates_to': { rel_type: 'm.annotation', event_id: file.getId(), key: '👍' } },
+    })
+  );
+  expect(ownsRow()).toBe(true);
 });

@@ -58,6 +58,7 @@ import {
   ImageSlidesContext,
   type ImageSlide,
 } from '../messages/content/imageSlides';
+import { memberTimelineSet } from './attachmentSendRows';
 import { forkPrefixThreadId, rowEditTimelineSet, rowEventRoom } from './forkPrefixTimelineSet';
 import { ThreadConversationCostProvider } from '../event-store/threads/useThreadConversationCost';
 import {
@@ -248,11 +249,9 @@ export const useTimelineImageSlides = (opts: {
         const prefix = s.forkPrefixEventIds
           ? forkPrefixThreadId(event, event.getId() ?? '', s.forkPrefixEventIds)
           : undefined;
-        return rowEditTimelineSet(
-          rowEventRoom(s.mx, s.room, event, prefix),
-          prefix,
-          s.rowTimelineSet
-        );
+        return prefix
+          ? rowEditTimelineSet(rowEventRoom(s.mx, s.room, event, prefix), prefix, s.rowTimelineSet)
+          : memberTimelineSet(s.room, event, s.rowTimelineSet);
       },
       s.isHiddenByPlugin ?? NEVER_HIDDEN,
       s.ignoredUsersSet

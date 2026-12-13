@@ -41,6 +41,7 @@ import { useRoomTimelineMinimap } from './useRoomTimelineMinimap';
 import { useThreadAwareTimelineRefresh } from './useThreadAwareTimelineRefresh';
 import { useTimelineDebugTraceIds } from './timelineDebugController';
 import { useThreadTimelineState } from './useThreadTimelineState';
+import { usePinnedEventIds } from '../event-store/threads/useThreadPinning';
 import { useCachedThreadRoot } from '../event-store/sdk/cachedThreadRoots';
 import { useThreadForkPrefix } from '../threads/fork/useThreadForkPrefix';
 import { ThreadForkDivider } from '../threads/fork/ThreadForkDivider';
@@ -68,9 +69,12 @@ import { usePasteAttachmentPlan } from '../messages/pasteAttachments';
 import {
   attachmentSendRows,
   EMPTY_ATTACHMENT_SEND_ROWS,
+  expandAttachmentSendRows,
   hiddenBeforeAttachmentSendFolding,
+  memberTimelineSet,
   ownsAttachmentSendRow,
 } from './attachmentSendRows';
+import { useLoadedRootAttachmentSiblings } from './useLoadedRootAttachmentSiblings';
 import { useWorkflowRunShelfPlan } from '../messages/workflow-run/workflowRunShelves';
 import { useReplyCardPlan } from './replyCards';
 import { useModelChangePlan } from '../messages/modelChanges';
@@ -99,6 +103,7 @@ import { useThreadOpenedAtLatest, useTimelineRowJumps } from './roomTimelineScro
 import { useThreadAutoPaginateBack } from './roomTimelinePaginationWindow';
 import { hasGroupRenderers, useMessageRowHidden } from '../plugins/messageRenderers';
 import { usePluginClientConfig } from '../plugins/pluginConfig';
+import { useRelatedAttachmentKeys } from '../plugins/relatedAttachments';
 import { isPluginHiddenRow } from './pluginHiddenRows';
 import {
   collectThreadSilentWakeBreaks,
@@ -448,7 +453,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       const prefix = forkPrefixThreadId(event, event.getId() ?? '', forkPrefixEventIds);
       return prefix
         ? rowEditTimelineSet(rowEventRoom(mx, room, event, prefix), prefix, rowTimelineSet)
-        : rowTimelineSet;
+        : memberTimelineSet(room, event, rowTimelineSet);
     },
     [forkPrefixEventIds, mx, room, rowTimelineSet]
   );
@@ -494,15 +499,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
         : EMPTY_IDS,
     [threadRowHidden, threadEvents, isHiddenByPlugin]
   );
-  const getImageSlides = useTimelineImageSlides({
-    mx,
-    room,
-    events: threadEvents,
-    rowTimelineSet,
-    forkPrefixEventIds,
-    isHiddenByPlugin,
-    ignoredUsersSet,
-  });
   const threadHistory = {
     sdkLoaded: session.snapshot.open.sdkReady,
     canPaginateBack: threadState.canPaginateThreadBack,
@@ -656,6 +652,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       isHiddenByPlugin,
     ]
   );
+  const roomPins = usePinnedEventIds(room);
   const forkStartId = forkPrefix.parent ? ownThreadEvents[0]?.getId() : undefined;
   const pinnedRowIds = useMemo(() => {
     const ids = new Set(revealed);
@@ -674,13 +671,34 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     }),
   });
 
+  const relatedContentKeys = useRelatedAttachmentKeys();
+  const root = ownThreadEvents[0];
+  const roomRoot =
+    relatedContentKeys.length &&
+    root?.getId() === threadId &&
+    (!root.threadRootId || root.threadRootId === threadId) &&
+    !forkPrefixEventIds.has(threadId)
+      ? root
+      : undefined;
+  const rootSiblings = useLoadedRootAttachmentSiblings(
+    mx,
+    room,
+    threadId,
+    roomRoot,
+    relatedContentKeys,
+    rowDataRevision,
+    forceDataRender
+  );
   const attachmentSends = useMemo(() => {
     if (findSearching) return EMPTY_ATTACHMENT_SEND_ROWS;
     const pinned = new Set(pinnedRowIds);
+    if (relatedContentKeys.length) roomPins.forEach((id) => pinned.add(id));
     if (findResultId) pinned.add(findResultId);
     return attachmentSendRows({
       room,
       rows: threadEvents,
+      relatedContentKeys,
+      extraEvents: rootSiblings,
       getContent: getRowContent,
       isHidden: (event) => {
         const id = event.getId() ?? '';
@@ -703,13 +721,29 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     getRowContent,
     isHiddenWithoutPastes,
     pinnedRowIds,
+    relatedContentKeys,
     replyCards,
     room,
+    roomPins,
+    rootSiblings,
     rowTimelineSet,
     secretRequestPlan.byReply,
     threadEvents,
     voiceTranscripts,
   ]);
+  const threadRowsWithAttachmentMembers = useMemo(
+    () => expandAttachmentSendRows(threadEvents, attachmentSends),
+    [attachmentSends, threadEvents]
+  );
+  const getImageSlides = useTimelineImageSlides({
+    mx,
+    room,
+    events: threadRowsWithAttachmentMembers,
+    rowTimelineSet,
+    forkPrefixEventIds,
+    isHiddenByPlugin,
+    ignoredUsersSet,
+  });
   const isHiddenBeforeFolding = useMemo(
     () => hiddenBeforeAttachmentSendFolding(attachmentSends, isHiddenWithPastes),
     [attachmentSends, isHiddenWithPastes]

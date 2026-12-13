@@ -1,3 +1,5 @@
+import { useRelatedAttachmentKeys } from '../../plugins/relatedAttachments';
+import { getHistoryReplies } from '../../event-store/timeline/classicHistoryReplies';
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { useRoomActiveRuns } from '../../matrix/hooks/useRoomActiveRuns';
 import { useRoomBackgroundJobs } from '../../matrix/hooks/useRoomBackgroundJobs';
@@ -470,11 +472,12 @@ export const useThreadIndex = ({
       }),
     [requestedThreadFilterState, effectiveViewMode]
   );
+  const relatedAttachmentKeys = useRelatedAttachmentKeys();
   const warmKey = `${sessionId}\0${
     currentUserId ?? ''
   }\0${compactViewRequested}\0${isAgentDm}\0${trustVersion}\0${threadSortControlSignature}\0${
     requestedThreadFilterState.unsupportedQuery
-  }\0${showHiddenEvents}\0${hideMembershipEvents}\0${hideNickAvatarEvents}`;
+  }\0${showHiddenEvents}\0${hideMembershipEvents}\0${hideNickAvatarEvents}\0${JSON.stringify(relatedAttachmentKeys)}`;
   const bypassWarmPeek = focusedRoomOverviewRequested || Boolean(focusEventInRoom && eventId);
   const cachedWarm =
     paused && !threadId && !bypassWarmPeek && lastWarmThreadIndex?.room === room
@@ -493,6 +496,11 @@ export const useThreadIndex = ({
     if (skipBuild) return [] as MatrixEvent[];
     return getLinkedTimelineEvents(linkedTimelines);
   }, [skipBuild, linkedTimelines]);
+  const relatedAttachmentFallbackReplies = useMemo(
+    () =>
+      !skipBuild && relatedAttachmentKeys.length ? getHistoryReplies(linkedTimelines) : undefined,
+    [linkedTimelines, relatedAttachmentKeys, skipBuild]
+  );
   const threadReplyCountMap = useMemo(() => {
     void trustVersion;
     return skipBuild
@@ -776,6 +784,8 @@ export const useThreadIndex = ({
         threadResolutionMap,
         currentUserId,
         scheduledStatusMap,
+        relatedAttachmentKeys,
+        relatedAttachmentFallbackReplies,
         previous: builtRecordMapsRef.current,
         changes: overviewChanges,
         stats,
@@ -803,6 +813,8 @@ export const useThreadIndex = ({
     threadResolutionMap,
     currentUserId,
     scheduledStatusMap,
+    relatedAttachmentKeys,
+    relatedAttachmentFallbackReplies,
     overviewRefreshCounter,
     overviewChanges,
   ]);

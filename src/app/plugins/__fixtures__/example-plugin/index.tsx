@@ -1303,6 +1303,7 @@ function GreetingBadge({ room, threadId }: ThreadCardBadgeProps) {
 }
 
 const plugin: ClientPlugin = {
+  relatedAttachmentKeys: ['org.example.source_id'],
   conversationCovers: [
     {
       covers: (room) => coveredRooms.has(room.roomId),

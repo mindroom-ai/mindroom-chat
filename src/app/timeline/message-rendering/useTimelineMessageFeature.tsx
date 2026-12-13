@@ -931,12 +931,19 @@ export const useTimelineMessageFeature = ({
         eventRoom.roomId === forkDestRoom.roomId ||
         !eventEncrypted ||
         !!forkDestRoom.hasEncryptionStateEvent?.();
-      // Both fork actions include the whole send, in the same order as the history cutoff.
+      // A native send can extend the cutoff within its thread. External files belong to the
+      // text anchor and may have arrived after intervening replies; do not move its cutoff.
       const forkPoint =
-        attachmentSend?.members.reduce(
-          (last, member) => (compareThreadRenderOrder(last, member) < 0 ? member : last),
-          event
-        ) ?? event;
+        attachmentSend && attachmentSend.anchor !== attachmentSend.caption
+          ? attachmentSend.members.reduce(
+              (last, member) =>
+                (member.threadRootId === threadId || member.getId() === threadId) &&
+                compareThreadRenderOrder(last, member) < 0
+                  ? member
+                  : last,
+              event
+            )
+          : event;
       const messageForkTarget = threadId ? forkTargetFor(forkPoint, room.roomId) : undefined;
       const forkTarget =
         messageForkTarget && forksAnswered && canForkIntoDestRoom ? messageForkTarget : undefined;

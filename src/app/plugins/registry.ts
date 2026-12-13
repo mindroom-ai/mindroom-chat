@@ -8,6 +8,7 @@ import { isMessageLink, type MessageLink } from './messageLinks';
 import type { MessageRenderer } from './messageRenderers';
 import type { PluginPage } from './pluginPages';
 import { pluginEntries, type PluginEntry } from './pluginEntries';
+import { isRelatedAttachmentKey } from './relatedAttachmentKey';
 import { isSidePanel, type SidePanel } from './sidePanels';
 import { isPluginRailTab, type PluginRailTab } from './railTabs';
 import { isPluginRoomAction, type PluginRoomAction } from './roomActions';
@@ -34,6 +35,8 @@ export type ThreadHeaderSlotComponent = ComponentType<{ room: Room; threadId: st
 /** What the entry module of a client plugin exports by default: its contributions, by kind. */
 export type ClientPlugin = {
   conversationCovers?: readonly ConversationCover[];
+  /** Original content keys that group related files with a text message (SDK 82). */
+  relatedAttachmentKeys?: readonly string[];
   messageRenderers?: readonly MessageRenderer[];
   messageBodyFormatters?: readonly MessageBodyFormatter[];
   pages?: readonly PluginPage[];
@@ -60,6 +63,7 @@ export type RegisteredPlugin = {
   readonly description?: string;
   readonly defaultEnabled: boolean;
   readonly conversationCovers: readonly ConversationCover[];
+  readonly relatedAttachmentKeys?: readonly string[];
   readonly messageRenderers: readonly MessageRenderer[];
   readonly messageBodyFormatters: readonly MessageBodyFormatter[];
   readonly pages: readonly PluginPage[];
@@ -114,6 +118,7 @@ const register = ({
 }: PluginEntry): RegisteredPlugin => {
   const displayName = optionalText(name) ?? formatPluginId(id);
   const trimmedDescription = optionalText(description);
+  const attachmentKeys = isRecord(plugin) ? plugin.relatedAttachmentKeys : undefined;
   const renderers = isRecord(plugin) ? plugin.messageRenderers : undefined;
   const formatters = isRecord(plugin) ? plugin.messageBodyFormatters : undefined;
   const pages = isRecord(plugin) ? plugin.pages : undefined;
@@ -135,6 +140,11 @@ const register = ({
     displayName,
     ...(trimmedDescription !== undefined ? { description: trimmedDescription } : {}),
     defaultEnabled: defaultEnabled !== false,
+    relatedAttachmentKeys: Object.freeze(
+      Array.isArray(attachmentKeys)
+        ? [...new Set(attachmentKeys.filter(isRelatedAttachmentKey))]
+        : []
+    ),
     // The build does not type-check plugins: anything but a list of renderers counts as none.
     messageRenderers: Object.freeze(
       Array.isArray(renderers)

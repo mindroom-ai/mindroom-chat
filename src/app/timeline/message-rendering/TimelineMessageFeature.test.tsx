@@ -1762,6 +1762,81 @@ describe('Fork from here', () => {
     ]);
   });
 
+  it.each([
+    { textAnchor: true, threadRootId: '$thread' },
+    { textAnchor: true, threadRootId: undefined },
+    { textAnchor: false, threadRootId: undefined },
+  ])('preserves the cutoff and member edit set (%j)', async ({ textAnchor, threadRootId }) => {
+    const { Message } = await import('../../messages/Message');
+    const room = makeRoom() as unknown as Room;
+    const anchor = makeEvent('$thread', {
+      ts: 1,
+      content: textAnchor
+        ? { msgtype: 'm.text', body: 'Caption' }
+        : { msgtype: 'm.file', body: 'First file', url: 'mxc://example.org/first' },
+    }) as unknown as MatrixEvent;
+    const file = makeEvent('$file', {
+      ts: 3,
+      threadRootId,
+      content: { msgtype: 'm.file', body: 'Old filename', url: 'mxc://example.org/file' },
+    }) as unknown as MatrixEvent;
+    const caption = textAnchor ? anchor : undefined;
+    const edit = new MatrixEvent({
+      event_id: '$edit',
+      type: 'm.room.message',
+      sender: file.getSender(),
+      origin_server_ts: 4,
+      content: {
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$file' },
+        'm.new_content': {
+          msgtype: 'm.file',
+          body: 'Updated filename',
+          url: 'mxc://example.org/file',
+        },
+      },
+    });
+    const relations = {
+      getChildEventsForEvent: (id: string, relation: string) =>
+        id === '$file' && relation === 'm.replace' ? { getRelations: () => [edit] } : undefined,
+    };
+    if (threadRootId) {
+      vi.spyOn(room, 'getThread').mockReturnValue({
+        timelineSet: { relations },
+      } as unknown as ReturnType<Room['getThread']>);
+    } else {
+      Object.assign(room.getUnfilteredTimelineSet(), { relations });
+    }
+    const actual = await vi.importActual<typeof roomEdits>('../../matrix/room');
+    const edited = vi.spyOn(roomEdits, 'getEditedEvent').mockImplementation(actual.getEditedEvent);
+    const content = vi
+      .spyOn(roomEdits, 'getLatestMessageContent')
+      .mockImplementation(actual.getLatestMessageContent);
+    try {
+      const { renderer } = await mountFeature([rowFor(anchor)], '$thread', undefined, {
+        room,
+        attachmentSends: {
+          byAnchor: new Map([['$thread', { anchor, caption, members: [anchor, file] }]]),
+          hiddenEventIds: new Set(['$file']),
+        },
+      });
+      const message = renderer.root.findByType(Message);
+      expect(message.props.firstAttachmentName).toBe(textAnchor ? undefined : 'First file');
+      expect(
+        renderedContent(renderer)
+          .find(({ props }) => props.eventId === '$file')
+          ?.props.getContent().body
+      ).toBe('Updated filename');
+      startFork.mockClear();
+      act(() => {
+        message.props.onForkClick?.('$thread');
+      });
+      expect(forkRefs()).toEqual([{ threadId: '$thread', eventId: '$thread' }]);
+    } finally {
+      edited.mockRestore();
+      content.mockRestore();
+    }
+  });
+
   it('is offered on messages the server confirmed inside a thread, and nowhere else', async () => {
     const { Message } = await import('../../messages/Message');
     const rows = [

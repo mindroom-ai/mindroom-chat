@@ -8,6 +8,13 @@ const entries = vi.hoisted(() => {
   const Component = (): null => null;
   const renderer = { match: () => true, Component };
   const formatter = { format: () => '<b>Example</b>' };
+  const attachmentKeys = [
+    'org.example.source_id',
+    'm.relates_to',
+    'org.example.source_id',
+    'org.example. invalid',
+    81,
+  ];
   const formatters = [formatter, null, {}, { format: true }];
   const icon = () => null;
   const panel = { id: 'notes', label: 'Notes', Component };
@@ -44,6 +51,7 @@ const entries = vi.hoisted(() => {
   return {
     renderer,
     formatter,
+    attachmentKeys,
     formatters,
     page,
     tab,
@@ -66,6 +74,7 @@ const entries = vi.hoisted(() => {
         id: 'alpha',
         version: '1.0.0',
         plugin: {
+          relatedAttachmentKeys: 'org.example.source_id',
           messageRenderers: 'not a list',
           messageBodyFormatters: formatter,
           pages: {},
@@ -87,6 +96,7 @@ const entries = vi.hoisted(() => {
         id: 'beta',
         version: '2.1.0',
         plugin: {
+          relatedAttachmentKeys: attachmentKeys,
           messageRenderers: [renderer, null, { Component }],
           messageBodyFormatters: formatters,
           pages: [page, null, { path: 'other' }, { path: 7, Component: (): null => null }],
@@ -338,4 +348,17 @@ describe('registeredPlugins', () => {
       entries.list.splice(0, entries.list.length, ...original);
     }
   });
+});
+
+it('registers a frozen snapshot of only valid attachment identity keys', () => {
+  const [alpha, beta] = registeredPlugins;
+  expect(alpha?.relatedAttachmentKeys).toEqual([]);
+  expect(Object.isFrozen(alpha?.relatedAttachmentKeys)).toBe(true);
+  expect(Object.isFrozen(beta?.relatedAttachmentKeys)).toBe(true);
+  entries.attachmentKeys.push('org.example.late');
+  try {
+    expect(beta?.relatedAttachmentKeys).toEqual(['org.example.source_id']);
+  } finally {
+    entries.attachmentKeys.pop();
+  }
 });
