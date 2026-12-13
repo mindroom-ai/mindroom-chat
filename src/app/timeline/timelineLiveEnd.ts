@@ -413,7 +413,7 @@ const hasPinLeftEdge = (
   pin: LiveEndPin | undefined,
   scrollElement: HTMLElement | null | undefined,
   latestAtTop: boolean,
-  listHeightHeld?: () => boolean,
+  listHeightHeld?: boolean,
   pendingListShrinkPx?: () => number
 ): boolean => {
   if (!pin?.followGrowth || pin.pinnedTop === undefined || !scrollElement) return false;
