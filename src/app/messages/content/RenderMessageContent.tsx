@@ -1,6 +1,6 @@
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
-import { ReactElement, ReactNode, lazy, Suspense, useMemo } from 'react';
+import { CSSProperties, ReactElement, ReactNode, lazy, Suspense, useMemo } from 'react';
 import { MatrixEvent, MsgType } from 'matrix-js-sdk';
 import type { HTMLReactParserOptions } from 'html-react-parser';
 import type { Opts as LinkifyOpts } from 'linkifyjs';
@@ -59,6 +59,7 @@ import { pluginFailure } from '../../plugins/pluginFailure';
 import { registeredPlugins } from '../../plugins/registry';
 import { reportBoundaryError } from '../../bug-reports/error-reporting/errorReporting';
 import { revealDirectionControls } from '../../ui/directional';
+import { FALLBACK_MIMETYPE } from '../../lib/mimeTypes';
 import { isPollStartEventType } from '../../event-store/polls/pollProtocol';
 
 const PollCard = lazy(async () => ({ default: (await import('./PollCard')).PollCard }));
@@ -343,8 +344,7 @@ function CoreMessageContent({
   );
 
   const renderImageContent = (
-    image: RenderImageContentArgs &
-      Pick<React.ComponentProps<typeof ImageContent>, 'style' | 'showAttachmentShortcuts'>
+    image: RenderImageContentArgs & { style?: CSSProperties; showAttachmentShortcuts?: boolean }
   ) => (
     <ImageContent
       {...image}

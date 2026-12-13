@@ -650,9 +650,15 @@ test('two inline pastes keep their own event links beside Download', async ({
   await sendReaction(HOMESERVER, world.accessToken, world.roomId, first.event_id, '👍');
   await expect(row.locator('[data-reaction-chip]')).toBeVisible();
   await expect(row.locator('[data-paste-preview]')).toHaveCount(2);
-  await expect(copyFileLink(row.locator('[data-file-actions]'), filename)).toBeVisible();
+  const card = row.locator('[data-file-actions]');
   await expect(copyFileLink(row, filename)).toHaveCount(1);
-  await expect(row.getByRole('button', { name: `Download ${filename}`, exact: true })).toHaveCount(1);
+  await expect(card.getByRole('button', { name: 'Download', exact: true })).toBeVisible();
+  const inlineDownload = row.getByRole('button', { name: `Download ${filename}`, exact: true });
+  await expect(inlineDownload).toHaveCount(0);
+  await copyFileLink(card, filename).click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toContain(first.event_id);
 });
 
 for (const surface of ['room', 'thread'] as const) {

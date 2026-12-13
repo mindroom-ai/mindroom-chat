@@ -223,115 +223,119 @@ export const ImageContent = as<'div', ImageContentProps>(
       </Box>
     );
 
+    const preview = (
+      <Box
+        className={classNames(
+          css.RelativeBase,
+          photoGesture && css.PhotoFrame,
+          shortcuts && unavailable && css.PhotoUnavailable,
+          className
+        )}
+        style={style ?? { aspectRatio }}
+        {...props}
+        {...(photoGesture && longPress)}
+        tabIndex={photoGesture ? -1 : undefined}
+        ref={ref}
+      >
+        {blurHash && !loaded && <BlurHash hash={blurHash} className={css.PhotoPreview} />}
+        {viewerOpen && (
+          // The viewer loads and saves the original, never the timeline's thumbnail.
+          <ImageGallery
+            slide={{
+              eventId: owner?.eventId ?? '',
+              body,
+              url,
+              mimeType: mimeType ?? FALLBACK_MIMETYPE,
+              info: info ?? {},
+              encInfo,
+              owner,
+            }}
+            requestClose={closeViewer}
+          />
+        )}
+        {src && (
+          <Box
+            className={classNames(
+              css.AbsoluteContainer,
+              css.PhotoPreview,
+              !spoilerRevealed && css.Blur
+            )}
+            data-photo-preview={photoGesture ? '' : undefined}
+            onContextMenu={
+              photoGesture
+                ? (evt) => {
+                    // Touch holds belong to the photo, but a desktop right-click still opens the message menu.
+                    if (
+                      ('pointerType' in evt.nativeEvent &&
+                        evt.nativeEvent.pointerType === 'touch') ||
+                      globalThis.matchMedia?.('(hover: none)').matches
+                    ) {
+                      evt.preventDefault();
+                      evt.stopPropagation();
+                    }
+                  }
+                : undefined
+            }
+          >
+            {renderImage({
+              src,
+              ...caption,
+              tabIndex: 0,
+              onClick: showViewer,
+              onKeyDown: showViewerOnEnter,
+              onLoad: () => setLoaded(true),
+              onError: () =>
+                isHeicMimeType(mimeType ?? '') && onFallbackRef.current
+                  ? onFallbackRef.current()
+                  : setFailed(true),
+            })}
+          </Box>
+        )}
+        {!spoilerRevealed && src && !loadFailed && (
+          <CenteredLayer>
+            <Chip variant="Secondary" radii="Pill" onClick={() => setSpoilerRevealed(true)}>
+              <Text size="B300">{t('sharedUi.imageContent.spoiler')}</Text>
+            </Chip>
+          </CenteredLayer>
+        )}
+        {needsLoad && (
+          <CenteredLayer>
+            <Button variant="Secondary" fill="Solid" radii="300" size="300" onClick={load}>
+              <Text size="B300">{t('sharedUi.imageContent.view')}</Text>
+            </Button>
+          </CenteredLayer>
+        )}
+        {(srcState.status === AsyncStatus.Loading || (src && !loaded && !failed)) &&
+          (spoilerRevealed || !src) && (
+            <CenteredLayer>
+              <Spinner variant="Secondary" size="400" />
+            </CenteredLayer>
+          )}
+        {loadFailed && (
+          <CenteredLayer>
+            <Button
+              variant="Critical"
+              fill="Soft"
+              radii="300"
+              size="300"
+              onClick={() => {
+                setFailed(false);
+                setLoaded(false);
+                load();
+              }}
+              before={<Icon size="50" src={Icons.Warning} />}
+            >
+              <Text size="B300">{t('sharedUi.imageContent.retry')}</Text>
+            </Button>
+          </CenteredLayer>
+        )}
+        {ready && actions}
+      </Box>
+    );
+
     return (
       <>
-        <Box
-          className={classNames(
-            css.RelativeBase,
-            photoGesture && css.PhotoFrame,
-            shortcuts && unavailable && css.PhotoUnavailable,
-            className
-          )}
-          style={style ?? { aspectRatio }}
-          {...props}
-          {...(photoGesture && longPress)}
-          tabIndex={photoGesture ? -1 : undefined}
-          ref={ref}
-        >
-          {blurHash && !loaded && <BlurHash hash={blurHash} className={css.PhotoPreview} />}
-          {viewerOpen && (
-            // The viewer loads and saves the original, never the timeline's thumbnail.
-            <ImageGallery
-              slide={{
-                eventId: owner?.eventId ?? '',
-                body,
-                url,
-                mimeType: mimeType ?? FALLBACK_MIMETYPE,
-                info: info ?? {},
-                encInfo,
-                owner,
-              }}
-              requestClose={closeViewer}
-            />
-          )}
-          {src && (
-            <Box
-              className={classNames(
-                css.AbsoluteContainer,
-                css.PhotoPreview,
-                !spoilerRevealed && css.Blur
-              )}
-              data-photo-preview={photoGesture ? '' : undefined}
-              onContextMenu={
-                photoGesture
-                  ? (evt) => {
-                      // Touch holds belong to the photo, but a desktop right-click still opens the message menu.
-                      if (
-                        ('pointerType' in evt.nativeEvent &&
-                          evt.nativeEvent.pointerType === 'touch') ||
-                        globalThis.matchMedia?.('(hover: none)').matches
-                      ) {
-                        evt.preventDefault();
-                        evt.stopPropagation();
-                      }
-                    }
-                  : undefined
-              }
-            >
-              {renderImage({
-                src,
-                ...caption,
-                tabIndex: 0,
-                onClick: showViewer,
-                onKeyDown: showViewerOnEnter,
-                onLoad: () => setLoaded(true),
-                onError: () =>
-                  isHeicMimeType(mimeType ?? '') && onFallbackRef.current
-                    ? onFallbackRef.current()
-                    : setFailed(true),
-              })}
-            </Box>
-          )}
-          {!spoilerRevealed && src && !loadFailed && (
-            <CenteredLayer>
-              <Chip variant="Secondary" radii="Pill" onClick={() => setSpoilerRevealed(true)}>
-                <Text size="B300">{t('sharedUi.imageContent.spoiler')}</Text>
-              </Chip>
-            </CenteredLayer>
-          )}
-          {needsLoad && (
-            <CenteredLayer>
-              <Button variant="Secondary" fill="Solid" radii="300" size="300" onClick={load}>
-                <Text size="B300">{t('sharedUi.imageContent.view')}</Text>
-              </Button>
-            </CenteredLayer>
-          )}
-          {(srcState.status === AsyncStatus.Loading || (src && !loaded && !failed)) &&
-            (spoilerRevealed || !src) && (
-              <CenteredLayer>
-                <Spinner variant="Secondary" size="400" />
-              </CenteredLayer>
-            )}
-          {loadFailed && (
-            <CenteredLayer>
-              <Button
-                variant="Critical"
-                fill="Soft"
-                radii="300"
-                size="300"
-                onClick={() => {
-                  setFailed(false);
-                  setLoaded(false);
-                  load();
-                }}
-                before={<Icon size="50" src={Icons.Warning} />}
-              >
-                <Text size="B300">{t('sharedUi.imageContent.retry')}</Text>
-              </Button>
-            </CenteredLayer>
-          )}
-          {ready && actions}
-        </Box>
+        {preview}
         {unavailable && actions}
       </>
     );
