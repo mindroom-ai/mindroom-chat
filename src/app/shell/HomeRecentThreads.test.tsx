@@ -48,6 +48,7 @@ describe('HomeRecentThreads', () => {
       roomName: 'Engineering',
       threadRootId: '$plan',
       summaryText: 'Plan the release',
+      isUnread: true,
       lastActivityTs: NOW - 1000,
       snoozedUntilTs: NOW + 20_000,
     } as unknown as CrossRoomThreadIndexEntry;
@@ -66,7 +67,10 @@ describe('HomeRecentThreads', () => {
     act(() => {
       vi.advanceTimersByTime(20_000);
     });
-    expect(screen.getByText('Plan the release')).toBeTruthy();
+    const row = screen.getByRole('button', {
+      name: 'Open thread: Plan the release Engineering now. Unread',
+    });
+    expect(row.textContent).toBe('Plan the release Engineering now');
   });
 
   it('removes an ignored thread from Home without an index refresh', () => {
