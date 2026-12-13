@@ -42,7 +42,7 @@ const findScroller = (row: HTMLElement): HTMLElement | undefined => {
   return undefined;
 };
 
-/** Marks a control right above a timeline's first row, such as the `[+all]` toggle. */
+/** Marks controls that message action pills must clear, including timeline sibling floats. */
 export const TIMELINE_OVERLAY_ATTRIBUTE = 'data-timeline-overlay';
 /** Marks the card of an inline canvas, not its fallback notice. */
 export const INLINE_CANVAS_ATTRIBUTE = 'data-inline-canvas';
@@ -218,7 +218,7 @@ export const useReadingToolbarFit = (
         scroll.bottom - readScrollPadding(scroller).bottom
       );
       const width = box.width - bar.width - CONTROL_GAP_PX;
-      // The unread float sits beside the scroller, above the rows and their actions.
+      // The unread and bottom action floats sit beside the scroller, over the rows.
       const floats = scroller.parentElement?.querySelectorAll(
         `:scope > [${TIMELINE_OVERLAY_ATTRIBUTE}]`
       );
