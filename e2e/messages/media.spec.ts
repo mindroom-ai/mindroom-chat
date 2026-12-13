@@ -10,7 +10,7 @@ import {
 // Attachments against the disposable homeserver of `just hs-up`: a large picture goes out with a
 // thumbnail that the timeline shows while the viewer opens the original, an encrypted room
 // decrypts both for the other person, files download whole, spoilers stay hidden until revealed,
-// and a file over the server's upload limit fails at once without holding back the rest.
+// and a draft blocked by an oversize file can be sent after removing just that file.
 const PASSWORD = 'media-spec-password';
 
 const matrix = async <T>(path: string, init: { token?: string; body?: unknown } = {}) => {
@@ -192,9 +192,7 @@ test('pictures and files reach the other person in an encrypted room', async ({ 
   expect(Buffer.concat(chunks).toString()).toBe(notes);
 });
 
-test('spoilers stay hidden and an oversize file does not hold back the rest', async ({
-  browser,
-}) => {
+test('an oversize file blocks delivery until removed from the draft', async ({ browser }) => {
   test.skip(
     !(await disposableHomeserverIsUp()),
     `No homeserver at ${HOMESERVER}; run \`just hs-up\``
@@ -210,29 +208,54 @@ test('spoilers stay hidden and an oversize file does not hold back the rest', as
   );
   await openFullRoom(page, roomId, `lena_${stamp}`);
 
+  const sends: string[] = [];
+  await page.route('**/send/m.room.message/**', async (route) => {
+    const { body } = route.request().postDataJSON() as { body: string };
+    sends.push(body);
+    await route.continue();
+  });
+
   await stageFiles(page, [
     { name: 'plot-twist.jpg', mimeType: 'image/jpeg', buffer: await drawPicture(page, 40, 30) },
     { name: 'archive.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(8_000) },
     { name: 'summary.txt', mimeType: 'text/plain', buffer: Buffer.from('All findings, short.\n') },
   ]);
-  await expect(page.getByText(/File is too large\. Maximum upload size is/)).toBeVisible();
-  await page.getByRole('button', { name: 'Spoiler', exact: true }).click();
-  await sendWithCaption(page, 'Findings attached');
+  const composer = page.locator('[data-footer-of="room"]');
+  const sizeError = composer.getByText(/File is too large\. Maximum upload size is/);
+  const spoiler = composer.getByRole('button', { name: 'Spoiler', exact: true });
+  const caption = 'Findings attached';
+  await expect(sizeError).toBeVisible();
+  await spoiler.click();
+  await sendWithCaption(page, caption);
 
-  // The caption and the files within the limit go out; the oversize file stays with its error.
-  await expect(page.getByText('Findings attached', { exact: true })).toBeVisible({
-    timeout: 60_000,
-  });
-  await expect(page.locator('[data-message-id]').filter({ hasText: 'summary.txt' })).toBeVisible();
-  await expect(page.locator('[data-message-id]').filter({ hasText: 'archive.bin' })).toHaveCount(0);
-  await expect(page.getByText(/File is too large\. Maximum upload size is/)).toBeVisible();
+  // Failed Send restores the entire draft; removing the bad file alone does not send it.
+  await expect(composer.locator('[data-editable-name="RoomInput"]')).toHaveText(caption);
+  for (const name of ['plot-twist.jpg', 'archive.bin', 'summary.txt']) {
+    await expect(composer.getByText(name, { exact: true })).toBeVisible();
+  }
+  await expect(spoiler).toHaveAttribute('aria-pressed', 'true');
+  await expect(sizeError).toBeVisible();
+  await composer
+    .getByText('archive.bin', { exact: true })
+    .locator('xpath=../..')
+    .getByRole('button', { name: 'Cancel Upload', exact: true })
+    .click();
+  await expect(sizeError).toHaveCount(0);
+  expect(sends).toEqual([]);
+  await composer.getByRole('button', { name: 'Send message', exact: true }).click();
+
+  const rows = page.locator('[data-message-id]');
+  await expect(rows.getByText(caption, { exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(rows.filter({ hasText: 'summary.txt' })).toBeVisible();
+  await expect(rows.filter({ hasText: 'archive.bin' })).toHaveCount(0);
 
   // The spoiler hides the picture until it is revealed.
-  const reveal = page
-    .locator('[data-message-id]')
-    .getByRole('button', { name: 'Spoiler', exact: true });
+  const reveal = rows.getByRole('button', { name: 'Spoiler', exact: true });
+  const picture = rows.locator('img[alt="plot-twist.jpg"]');
   await expect(reveal).toBeVisible();
+  await expect(picture.locator('xpath=..')).toHaveCSS('filter', /^blur\(/);
   await reveal.click();
   await expect(reveal).toHaveCount(0);
-  await expect(page.locator('img[alt="plot-twist.jpg"]')).toBeVisible();
+  await expect(picture).toBeVisible();
+  await expect(picture.locator('xpath=..')).toHaveCSS('filter', 'none');
 });
