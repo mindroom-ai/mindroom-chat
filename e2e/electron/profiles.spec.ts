@@ -35,15 +35,39 @@ const profileMenu = (app: ElectronApplication) =>
       ?.items[0]?.submenu?.items.find((item) => item.label === 'Profiles')
       ?.submenu?.items.map(({ label, checked }) => ({ label, checked }))
   );
-const manage = (app: ElectronApplication) =>
-  app.evaluate(({ BrowserWindow, Menu }) => {
-    if (process.platform === 'darwin') BrowserWindow.getAllWindows()[0]?.hide();
+const manage = (app: ElectronApplication, duringNavigation = false) =>
+  app.evaluate(({ BrowserWindow, Menu }, duringNavigation) => {
+    const win = BrowserWindow.getAllWindows()[0];
     const submenu = Menu.getApplicationMenu()?.items[0]?.submenu?.items.find(
       (item) => item.label === 'Profiles'
     )?.submenu;
-    submenu?.items.find((item) => item.label === 'Manage Profiles…')?.click();
-    return BrowserWindow.getAllWindows()[0]?.isVisible();
-  });
+    const item = submenu?.items.find((item) => item.label === 'Manage Profiles…');
+    if (!win || !item) throw new Error('Missing window or Manage Profiles menu item');
+    const click = () => {
+      if (process.platform === 'darwin') win.hide();
+      item.click();
+      return win.isVisible();
+    };
+    if (!duringNavigation) return click();
+
+    const contents = win.webContents;
+    const target = new URL(contents.getURL());
+    target.pathname += '/profiles-menu-same-document';
+    return new Promise<boolean>((resolve, reject) => {
+      const onNavigate = (_event: Electron.Event, url: string, isMainFrame: boolean) => {
+        if (!isMainFrame || url !== target.href) return;
+        contents.off('did-navigate-in-page', onNavigate);
+        // Click before Electron clears the loading state for the history update.
+        resolve(click());
+      };
+      contents.on('did-navigate-in-page', onNavigate);
+      contents
+        .executeJavaScript(
+          `history.replaceState(history.state, '', ${JSON.stringify(target.href)})`
+        )
+        .catch(reject);
+    });
+  }, duringNavigation);
 
 async function confirmDelete(dialog: Locator, name: string): Promise<void> {
   await dialog.getByRole('button', { name: 'Edit' }).nth(1).click();
@@ -86,6 +110,17 @@ test('the Profiles dialog keeps Close and New profile in view at 150% zoom', asy
     await expect(lastEdit).toBeInViewport({ ratio: 1 });
     await expect(closeButton).toBeInViewport({ ratio: 1 });
     await expect(createButton).toBeInViewport({ ratio: 1 });
+  } finally {
+    await close();
+  }
+});
+
+test('Manage Profiles opens during same-document navigation', async () => {
+  const { app, page, close } = await launchDesktop({ offline: true });
+  try {
+    await expect(page.locator('input[name="serverInput"]')).toBeVisible();
+    expect(await manage(app, true)).toBe(true);
+    await expect(page.getByRole('dialog', { name: 'Profiles' })).toBeVisible();
   } finally {
     await close();
   }
