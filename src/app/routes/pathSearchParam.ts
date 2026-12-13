@@ -1,5 +1,5 @@
 // Typed readers for the search parameters that app routes understand.
-import { getSpaceThreadsPath } from './pathUtils';
+import { getSpaceThreadsPath, type ActivitySearchTab } from './pathUtils';
 
 type RoomSearchParams = {
   /** Comma-separated server names to join an unknown room through. */
@@ -25,6 +25,13 @@ export const getDirectCreateSearchParams = (
 ): DirectCreateSearchParams => ({
   userId: readParam(searchParams, 'userId'),
 });
+
+export const getActivitySearchParams = (
+  searchParams: URLSearchParams
+): { tab?: ActivitySearchTab } => {
+  const tab = searchParams.get('tab');
+  return { tab: tab === 'saved' || tab === 'reminders' ? tab : undefined };
+};
 
 /** A transient projection on the space's All threads page, not a saved filter. */
 export const getSpaceThreadsSearchParams = (searchParams: URLSearchParams) => ({

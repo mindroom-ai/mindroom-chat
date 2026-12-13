@@ -3078,7 +3078,13 @@
       "goAgentActionsDescription": "Просмотрите вызовы инструментов и другие действия агентов в разных комнатах",
       "goAgentActionsKeywords": "аудит, журнал, история, вызовы инструментов, активность агентов, запись во внешние системы",
       "openCurrentRoomMindroomSettings": "Открыть настройки MindRoom комнаты",
-      "openCurrentRoomMindroomSettingsDescription": "Открыть настройки MindRoom для {{room}}"
+      "openCurrentRoomMindroomSettingsDescription": "Открыть настройки MindRoom для {{room}}",
+      "goSaved": "Открыть сохранённые",
+      "goSavedDescription": "Открыть сохранённые сообщения в разделе «Активность»",
+      "goSavedKeywords": "сохранённые сообщения, закладки, прочитать позже",
+      "goReminders": "Открыть напоминания",
+      "goRemindersDescription": "Открыть напоминания о сообщениях в разделе «Активность»",
+      "goRemindersKeywords": "напоминания, напомнить мне, срок, запланировано"
     },
     "recentVisits": {
       "recentlyOpened": "Недавно открытые",

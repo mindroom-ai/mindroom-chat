@@ -2884,7 +2884,13 @@
       "goAgentActionsDescription": "Farklı odalardaki araç çağrılarını ve ajanların diğer eylemlerini inceleyin",
       "goAgentActionsKeywords": "denetim, günlük, geçmiş, araç çağrıları, ajan etkinliği, harici sistemlere yazma",
       "openCurrentRoomMindroomSettings": "MindRoom oda ayarlarını aç",
-      "openCurrentRoomMindroomSettingsDescription": "{{room}} için MindRoom ayarlarını aç"
+      "openCurrentRoomMindroomSettingsDescription": "{{room}} için MindRoom ayarlarını aç",
+      "goSaved": "Kaydedilenlere git",
+      "goSavedDescription": "Etkinlikte kaydedilmiş mesajları aç",
+      "goSavedKeywords": "kayıtlı mesajlar, yer işaretleri, sonra oku",
+      "goReminders": "Hatırlatıcılara git",
+      "goRemindersDescription": "Etkinlikte mesaj hatırlatıcılarını aç",
+      "goRemindersKeywords": "hatırlatıcılar, bana hatırlat, zamanı gelen, bekleyen"
     },
     "recentVisits": {
       "recentlyOpened": "Son açılanlar",

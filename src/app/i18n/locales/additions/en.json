@@ -2884,7 +2884,13 @@
       "goAgentActionsDescription": "Review tool calls and other agent actions across rooms",
       "goAgentActionsKeywords": "audit, log, history, tool calls, agent activity, external writes",
       "openCurrentRoomMindroomSettings": "Open MindRoom Room Settings",
-      "openCurrentRoomMindroomSettingsDescription": "Open MindRoom settings for {{room}}"
+      "openCurrentRoomMindroomSettingsDescription": "Open MindRoom settings for {{room}}",
+      "goSaved": "Go to Saved",
+      "goSavedDescription": "Open saved messages in Activity",
+      "goSavedKeywords": "saved messages, bookmarks, read later",
+      "goReminders": "Go to Reminders",
+      "goRemindersDescription": "Open message reminders in Activity",
+      "goRemindersKeywords": "reminders, remind me, due, pending reminders"
     },
     "recentVisits": {
       "recentlyOpened": "Recently opened",

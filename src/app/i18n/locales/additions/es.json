@@ -2981,7 +2981,13 @@
       "goAgentActionsDescription": "Revisa las llamadas a herramientas y otras acciones de los agentes en distintas salas",
       "goAgentActionsKeywords": "auditoría, registro, historial, llamadas a herramientas, actividad de los agentes, cambios en sistemas externos",
       "openCurrentRoomMindroomSettings": "Abrir los ajustes de MindRoom de la sala",
-      "openCurrentRoomMindroomSettingsDescription": "Abrir los ajustes de MindRoom de {{room}}"
+      "openCurrentRoomMindroomSettingsDescription": "Abrir los ajustes de MindRoom de {{room}}",
+      "goSaved": "Ir a Guardados",
+      "goSavedDescription": "Abrir los mensajes guardados en Actividad",
+      "goSavedKeywords": "mensajes guardados, marcadores, leer después",
+      "goReminders": "Ir a Recordatorios",
+      "goRemindersDescription": "Abrir los recordatorios de mensajes en Actividad",
+      "goRemindersKeywords": "recordatorios, recuérdame, vencimiento, pendientes"
     },
     "recentVisits": {
       "recentlyOpened": "Elementos abiertos recientemente",

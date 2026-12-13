@@ -2884,7 +2884,13 @@
       "goAgentActionsDescription": "अलग-अलग रूम में टूल कॉल और एजेंट की अन्य कार्रवाइयों की समीक्षा करें",
       "goAgentActionsKeywords": "ऑडिट, लॉग, इतिहास, टूल कॉल, एजेंट की गतिविधि, बाहरी सिस्टम में बदलाव",
       "openCurrentRoomMindroomSettings": "MindRoom रूम सेटिंग्स खोलें",
-      "openCurrentRoomMindroomSettingsDescription": "{{room}} के लिए MindRoom सेटिंग्स खोलें"
+      "openCurrentRoomMindroomSettingsDescription": "{{room}} के लिए MindRoom सेटिंग्स खोलें",
+      "goSaved": "सहेजे गए संदेशों पर जाएँ",
+      "goSavedDescription": "गतिविधि में सहेजे गए संदेश खोलें",
+      "goSavedKeywords": "सहेजे गए संदेश, बुकमार्क, बाद में पढ़ें",
+      "goReminders": "रिमाइंडर पर जाएँ",
+      "goRemindersDescription": "गतिविधि में संदेशों के रिमाइंडर खोलें",
+      "goRemindersKeywords": "रिमाइंडर, मुझे याद दिलाएँ, समय सीमा, लंबित रिमाइंडर"
     },
     "recentVisits": {
       "recentlyOpened": "हाल ही में खोला गया",

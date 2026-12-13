@@ -2981,7 +2981,13 @@
       "goAgentActionsDescription": "Consultez les appels d’outils et les autres actions des agents dans les différents salons",
       "goAgentActionsKeywords": "audit, journal, historique, appels d’outils, activité des agents, modifications de systèmes externes",
       "openCurrentRoomMindroomSettings": "Ouvrir les paramètres MindRoom de la salle",
-      "openCurrentRoomMindroomSettingsDescription": "Ouvrir les paramètres MindRoom pour {{room}}"
+      "openCurrentRoomMindroomSettingsDescription": "Ouvrir les paramètres MindRoom pour {{room}}",
+      "goSaved": "Ouvrir les messages enregistrés",
+      "goSavedDescription": "Afficher les messages enregistrés dans Activité",
+      "goSavedKeywords": "messages enregistrés, favoris, lire plus tard",
+      "goReminders": "Ouvrir les rappels",
+      "goRemindersDescription": "Afficher les rappels de messages dans Activité",
+      "goRemindersKeywords": "rappels, me le rappeler, échéance, en attente"
     },
     "recentVisits": {
       "recentlyOpened": "Éléments ouverts récemment",

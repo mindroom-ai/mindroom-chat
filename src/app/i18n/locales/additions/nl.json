@@ -2884,7 +2884,13 @@
       "goAgentActionsDescription": "Bekijk toolaanroepen en andere agentacties uit verschillende kamers",
       "goAgentActionsKeywords": "audit, logboek, geschiedenis, toolaanroepen, agentactiviteit, wijzigingen in externe systemen",
       "openCurrentRoomMindroomSettings": "MindRoom-kamerinstellingen openen",
-      "openCurrentRoomMindroomSettingsDescription": "MindRoom-instellingen voor {{room}} openen"
+      "openCurrentRoomMindroomSettingsDescription": "MindRoom-instellingen voor {{room}} openen",
+      "goSaved": "Naar Opgeslagen",
+      "goSavedDescription": "Open opgeslagen berichten in Activiteit",
+      "goSavedKeywords": "opgeslagen berichten, bladwijzers, later lezen",
+      "goReminders": "Naar Herinneringen",
+      "goRemindersDescription": "Open berichtherinneringen in Activiteit",
+      "goRemindersKeywords": "herinneringen, herinner mij, gepland, in afwachting"
     },
     "recentVisits": {
       "recentlyOpened": "Recent geopend",

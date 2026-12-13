@@ -238,15 +238,17 @@ describe('MindroomNavigation', () => {
     let renderer: Renderer;
     act(() => {
       renderer = create(
-        <ScreenSizeProvider value={getScreenSize(1280)}>
-          <SpaceProvider value={{ roomId: '!resolved-space:example.org' } as Room}>
-            <NavigationProvider>
-              <SpacePageRoot nav={<aside />}>
-                <main />
-              </SpacePageRoot>
-            </NavigationProvider>
-          </SpaceProvider>
-        </ScreenSizeProvider>
+        <MemoryRouter>
+          <ScreenSizeProvider value={getScreenSize(1280)}>
+            <SpaceProvider value={{ roomId: '!resolved-space:example.org' } as Room}>
+              <NavigationProvider>
+                <SpacePageRoot nav={<aside />}>
+                  <main />
+                </SpacePageRoot>
+              </NavigationProvider>
+            </SpaceProvider>
+          </ScreenSizeProvider>
+        </MemoryRouter>
       );
     });
     expect(useNavToActivePathMapper).toHaveBeenCalledWith('!resolved-space:example.org', true);
@@ -337,6 +339,18 @@ describe('MindroomNavigation', () => {
 
     act(() => renderer.unmount());
   });
+
+  it.each(['saved', 'reminders'])(
+    'reveals Activity %s once without undoing a manual collapse',
+    async (tab) => {
+      localStorage.setItem(storageKey, 'true');
+      const renderer = renderNavigation(1280, `/activity/?tab=${tab}`);
+      expectNavigationState(renderer, false);
+      await act(() => findButtons(renderer, COLLAPSE_LABEL)[0]!.props.onClick());
+      expectNavigationState(renderer, true);
+      act(() => renderer.unmount());
+    }
+  );
 
   it('ignores malformed persisted collapse values', () => {
     localStorage.setItem(storageKey, JSON.stringify('true'));

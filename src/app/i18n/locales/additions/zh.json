@@ -2787,7 +2787,13 @@
       "goAgentActionsDescription": "查看各房间中的工具调用及智能体的其他操作",
       "goAgentActionsKeywords": "审计，日志，历史记录，工具调用，智能体活动，写入外部系统",
       "openCurrentRoomMindroomSettings": "打开 MindRoom 房间设置",
-      "openCurrentRoomMindroomSettingsDescription": "打开 {{room}} 的 MindRoom 设置"
+      "openCurrentRoomMindroomSettingsDescription": "打开 {{room}} 的 MindRoom 设置",
+      "goSaved": "前往收藏",
+      "goSavedDescription": "在动态中打开收藏的消息",
+      "goSavedKeywords": "已收藏消息, 书签, 稍后阅读",
+      "goReminders": "前往提醒",
+      "goRemindersDescription": "在动态中打开消息提醒",
+      "goRemindersKeywords": "提醒, 提醒我, 到期, 待发送提醒"
     },
     "recentVisits": {
       "recentlyOpened": "最近打开",

@@ -2787,7 +2787,13 @@
       "goAgentActionsDescription": "各ルームでのツール呼び出しやエージェントのその他の操作を確認",
       "goAgentActionsKeywords": "監査、ログ、履歴、ツール呼び出し、エージェントの活動、外部システムへの書き込み",
       "openCurrentRoomMindroomSettings": "MindRoomのルーム設定を開く",
-      "openCurrentRoomMindroomSettingsDescription": "{{room}}のMindRoom設定を開く"
+      "openCurrentRoomMindroomSettingsDescription": "{{room}}のMindRoom設定を開く",
+      "goSaved": "保存済みを開く",
+      "goSavedDescription": "アクティビティで保存済みメッセージを開く",
+      "goSavedKeywords": "保存済みメッセージ, ブックマーク, 後で読む",
+      "goReminders": "リマインダーを開く",
+      "goRemindersDescription": "アクティビティでメッセージのリマインダーを開く",
+      "goRemindersKeywords": "リマインダー, 通知予約, 期限, 予定"
     },
     "recentVisits": {
       "recentlyOpened": "最近開いた項目",

@@ -2981,7 +2981,13 @@
       "goAgentActionsDescription": "Esamina le chiamate agli strumenti e le altre azioni degli agenti in più stanze",
       "goAgentActionsKeywords": "audit, registro, cronologia, chiamate agli strumenti, attività degli agenti, modifiche a sistemi esterni",
       "openCurrentRoomMindroomSettings": "Apri le impostazioni MindRoom della stanza",
-      "openCurrentRoomMindroomSettingsDescription": "Apri le impostazioni MindRoom di {{room}}"
+      "openCurrentRoomMindroomSettingsDescription": "Apri le impostazioni MindRoom di {{room}}",
+      "goSaved": "Vai ai salvati",
+      "goSavedDescription": "Apri i messaggi salvati in Attività",
+      "goSavedKeywords": "messaggi salvati, segnalibri, leggi dopo",
+      "goReminders": "Vai ai promemoria",
+      "goRemindersDescription": "Apri i promemoria dei messaggi in Attività",
+      "goRemindersKeywords": "promemoria, ricordamelo, scadenza, in attesa"
     },
     "recentVisits": {
       "recentlyOpened": "Elementi aperti di recente",

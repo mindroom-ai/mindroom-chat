@@ -623,6 +623,8 @@ const all: CorpusCase[] = [
   { group: 'all', tab: 'all', query: 'dark', first: 'theme:dark' },
   { group: 'all', tab: 'all', query: 'logout', first: 'logout' },
   { group: 'all', tab: 'all', query: 'activity', first: 'go-activity' },
+  { group: 'fields', tab: 'actions', query: 'bookmarks', first: 'go-saved' },
+  { group: 'fields', tab: 'actions', query: 'remind me', first: 'go-reminders' },
   { group: 'all', tab: 'all', query: 'audit', shown: ['go-agent-actions'] },
   { group: 'all', tab: 'all', query: 'agent actions', shown: ['go-agent-actions'] },
   { group: 'all', tab: 'all', query: 'tool calls', shown: ['go-agent-actions'] },

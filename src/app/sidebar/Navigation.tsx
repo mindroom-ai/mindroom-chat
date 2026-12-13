@@ -5,13 +5,18 @@ import {
   useCallback,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
+import { NavigationType, useLocation, useNavigationType } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Icon, Icons } from 'folds';
 import { PageRoot } from '../ui/page/Page';
 import { SidebarAvatar, SidebarItem, SidebarItemTooltip } from '../ui/sidebar/SidebarItem';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { getActivityPath } from '../routes/pathUtils';
+import { getActivitySearchParams } from '../routes/pathSearchParam';
+import { useActivitySelected } from '../routes/useActivitySelected';
 import { useNavToActivePathMapper } from '../routes/useNavToActivePathMapper';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { hasCustomTitlebar } from '../lib/nativeShell';
@@ -55,6 +60,22 @@ export function NavigationProvider({ children }: { children: ReactNode }) {
     },
     [userId, collapsed]
   );
+  const { key, pathname, search } = useLocation();
+  const navigationType = useNavigationType();
+  const inActivity = useActivitySelected();
+  const tab = inActivity ? getActivitySearchParams(new URLSearchParams(search)).tab : undefined;
+  const lastArrival = useRef({ key: '', tab: undefined as typeof tab });
+  useLayoutEffect(() => {
+    const previous = lastArrival.current;
+    lastArrival.current = { key, tab };
+    // A palette jump to the Activity root can explicitly reopen the same tab. Permalink changes
+    // inside Activity are not new arrivals, even if they preserve the tab in the URL.
+    const paletteJump =
+      pathname === getActivityPath() &&
+      navigationType === NavigationType.Push &&
+      previous.key !== key;
+    if (tab && collapsed && (tab !== previous.tab || paletteJump)) setCollapsed(false);
+  }, [collapsed, key, navigationType, pathname, setCollapsed, tab]);
   const opened = useCallback(() => setOpening(false), []);
 
   const value = useMemo<DesktopPageNav>(

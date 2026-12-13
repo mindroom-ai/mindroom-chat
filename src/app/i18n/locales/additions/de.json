@@ -2884,7 +2884,13 @@
       "goAgentActionsDescription": "Tool-Aufrufe und andere Agentenaktionen in allen Räumen prüfen",
       "goAgentActionsKeywords": "Audit, Protokoll, Verlauf, Tool-Aufrufe, Agentenaktivität, externe Schreibvorgänge",
       "openCurrentRoomMindroomSettings": "MindRoom-Raumeinstellungen öffnen",
-      "openCurrentRoomMindroomSettingsDescription": "MindRoom-Einstellungen für {{room}} öffnen"
+      "openCurrentRoomMindroomSettingsDescription": "MindRoom-Einstellungen für {{room}} öffnen",
+      "goSaved": "Zu „Gespeichert“ wechseln",
+      "goSavedDescription": "Gespeicherte Nachrichten unter „Aktivität“ öffnen",
+      "goSavedKeywords": "gespeicherte Nachrichten, Lesezeichen, später lesen",
+      "goReminders": "Zu „Erinnerungen“ wechseln",
+      "goRemindersDescription": "Nachrichtenerinnerungen unter „Aktivität“ öffnen",
+      "goRemindersKeywords": "Erinnerungen, mich erinnern, fällig, ausstehend"
     },
     "recentVisits": {
       "recentlyOpened": "Zuletzt geöffnet",

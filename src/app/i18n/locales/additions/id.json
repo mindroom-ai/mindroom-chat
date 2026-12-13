@@ -2787,7 +2787,13 @@
       "goAgentActionsDescription": "Tinjau panggilan alat dan tindakan agen lainnya di berbagai ruang",
       "goAgentActionsKeywords": "audit, log, riwayat, panggilan alat, aktivitas agen, perubahan pada sistem eksternal",
       "openCurrentRoomMindroomSettings": "Buka pengaturan MindRoom ruang",
-      "openCurrentRoomMindroomSettingsDescription": "Buka pengaturan MindRoom untuk {{room}}"
+      "openCurrentRoomMindroomSettingsDescription": "Buka pengaturan MindRoom untuk {{room}}",
+      "goSaved": "Buka Tersimpan",
+      "goSavedDescription": "Buka pesan tersimpan di Aktivitas",
+      "goSavedKeywords": "pesan tersimpan, markah, baca nanti",
+      "goReminders": "Buka Pengingat",
+      "goRemindersDescription": "Buka pengingat pesan di Aktivitas",
+      "goRemindersKeywords": "pengingat, ingatkan saya, jatuh tempo, pengingat tertunda"
     },
     "recentVisits": {
       "recentlyOpened": "Baru dibuka",

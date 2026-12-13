@@ -22,6 +22,7 @@ import { getCanonicalAliasOrRoomId } from '../matrix/matrix';
 import { getViewedPlace } from '../navigation/viewedPlace';
 import { settingsAtom } from '../preferences/settings';
 import { useSetting } from '../preferences/useSetting';
+import { getActivitySearchParams } from '../routes/pathSearchParam';
 import {
   getActivityInvitesPath,
   getActivityRoomPath,
@@ -102,10 +103,17 @@ export function ActivityList(props: ActivityListProps) {
 
 function ActivityListWithReminders(props: ActivityListProps) {
   const candidates = useRemindersTransports();
-  const { route: selectedRoute, availability } = useRemindersRoute(candidates);
+  const { route: selectedRoute, availability, checking } = useRemindersRoute(candidates);
   const route = availability === 'available' ? selectedRoute : undefined;
   const { items } = useRemindersList(route, 'pending');
-  return <ActivityListContent {...props} route={route} pendingRemindersCount={items?.length} />;
+  return (
+    <ActivityListContent
+      {...props}
+      route={route}
+      checking={checking}
+      pendingRemindersCount={items?.length}
+    />
+  );
 }
 
 function ActivityListContent({
@@ -114,21 +122,60 @@ function ActivityListContent({
   onClose,
   onExpand,
   route,
+  checking = false,
   pendingRemindersCount,
 }: ActivityListProps & {
   route?: MindroomTransport;
+  checking?: boolean;
   pendingRemindersCount?: number;
 }) {
   const result = useActivityRows();
   const { rows, hiddenAutomations, loading = false } = result;
   const { t } = useTranslation();
   const auditAvailable = useAgentAuditAvailable();
-  const [view, setView] = useState<ActivityView>('all');
-  const activeView = view === 'reminders' && !route ? 'all' : view;
-  if (activeView !== view) setView(activeView);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const searchTab =
+    variant === 'page'
+      ? getActivitySearchParams(new URLSearchParams(location.search)).tab
+      : undefined;
+  const [view, setView] = useState<ActivityView>(searchTab ?? 'all');
+  const [previousTab, setPreviousTab] = useState(searchTab);
+  // A row can change the permalink without choosing a different list filter.
+  if (previousTab !== searchTab) {
+    setPreviousTab(searchTab);
+    if (searchTab) setView(searchTab);
+  }
+  const replaceTab = useCallback(
+    (tab: typeof searchTab) => {
+      const search = new URLSearchParams(location.search);
+      if (tab) search.set('tab', tab);
+      else search.delete('tab');
+      void navigate(
+        { pathname: location.pathname, search: search.toString(), hash: location.hash },
+        {
+          replace: true,
+          state: location.state,
+        }
+      );
+    },
+    [location, navigate]
+  );
+  const selectView = (next: ActivityView) => {
+    setView(next);
+    if (variant !== 'page') return;
+    const nextTab = isSupplementalView(next) ? next : undefined;
+    if (nextTab !== searchTab) replaceTab(nextTab);
+  };
+  const remindersUnavailable = view === 'reminders' && !route && !checking;
+  useEffect(() => {
+    if (!remindersUnavailable) return;
+    setView('all');
+    if (searchTab === 'reminders') replaceTab(undefined);
+  }, [remindersUnavailable, replaceTab, searchTab]);
+  const activeView = remindersUnavailable ? 'all' : view;
   const tab = isSupplementalView(activeView) ? 'all' : activeView;
   const mx = useMatrixClient();
-  const navigate = useNavigate();
   const [unreadOnly, setUnreadOnly] = useAtom(activityUnreadOnlyAtom);
   const [showAutomations, setShowAutomations] = useAtom(activityShowAutomationsAtom);
   const [hideActivity] = useSetting(settingsAtom, 'hideActivity');
@@ -136,7 +183,7 @@ function ActivityListContent({
 
   // Every pending invite, also those Activity leaves out as spam: the list sorts them.
   const hasInvites = useAtomValue(allInvitesAtom).length > 0;
-  const place = getViewedPlace(mx, useLocation());
+  const place = getViewedPlace(mx, location);
   // The row of the thread, or the invite's room, that the page shows beside the list.
   const { roomId: shownRoomId, threadId: shownThreadId } = place;
   const isCurrent = useCallback(
@@ -289,8 +336,8 @@ function ActivityListContent({
       <ActivityListTabs
         tab={activeView}
         unreadByTab={unreadByTab}
-        onSelectTab={setView}
-        remindersAvailable={!!route}
+        onSelectTab={selectView}
+        remindersAvailable={!!route || (activeView === 'reminders' && checking)}
         pendingRemindersCount={pendingRemindersCount}
       />
       {auditAvailable && (
@@ -312,6 +359,11 @@ function ActivityListContent({
       )}
       {activeView === 'reminders' && route ? (
         <RemindersList key={reminderRouteKey(route)} route={route} onNavigate={onNavigate} />
+      ) : activeView === 'reminders' && checking ? (
+        <div role="status" className={css.Empty}>
+          <Spinner size="400" variant="Secondary" />
+          <Text size="T200">{t('featureUi.reminders.loading')}</Text>
+        </div>
       ) : activeView === 'saved' ? (
         <SavedList onNavigate={onNavigate} />
       ) : (

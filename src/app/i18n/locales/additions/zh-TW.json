@@ -2787,7 +2787,13 @@
       "goAgentActionsDescription": "查看各聊天室中的工具呼叫及代理程式的其他操作",
       "goAgentActionsKeywords": "稽核、日誌、歷史記錄、工具呼叫、代理程式活動、寫入外部系統",
       "openCurrentRoomMindroomSettings": "開啟 MindRoom 房間設定",
-      "openCurrentRoomMindroomSettingsDescription": "開啟 {{room}} 的 MindRoom 設定"
+      "openCurrentRoomMindroomSettingsDescription": "開啟 {{room}} 的 MindRoom 設定",
+      "goSaved": "前往已儲存的訊息",
+      "goSavedDescription": "在活動中開啟已儲存的訊息",
+      "goSavedKeywords": "已已儲存訊息, 書簽, 稍後閱讀",
+      "goReminders": "前往提醒",
+      "goRemindersDescription": "在活動中開啟訊息提醒",
+      "goRemindersKeywords": "提醒, 提醒我, 到期, 待傳送提醒"
     },
     "recentVisits": {
       "recentlyOpened": "最近開啟",

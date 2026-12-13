@@ -2884,7 +2884,13 @@
       "goAgentActionsDescription": "বিভিন্ন রুমে টুল কল ও এজেন্টের অন্যান্য পদক্ষেপ পর্যালোচনা করুন",
       "goAgentActionsKeywords": "অডিট, লগ, ইতিহাস, টুল কল, এজেন্টের কার্যকলাপ, বাইরের সিস্টেমে পরিবর্তন",
       "openCurrentRoomMindroomSettings": "MindRoom রুম সেটিংস খুলুন",
-      "openCurrentRoomMindroomSettingsDescription": "{{room}} এর জন্য MindRoom সেটিংস খুলুন"
+      "openCurrentRoomMindroomSettingsDescription": "{{room}} এর জন্য MindRoom সেটিংস খুলুন",
+      "goSaved": "সংরক্ষিত তালিকায় যান",
+      "goSavedDescription": "কার্যকলাপে সংরক্ষিত বার্তা খুলুন",
+      "goSavedKeywords": "সংরক্ষিত বার্তা, বুকমার্ক, পরে পড়ুন",
+      "goReminders": "রিমাইন্ডারে যান",
+      "goRemindersDescription": "কার্যকলাপে বার্তার রিমাইন্ডার খুলুন",
+      "goRemindersKeywords": "রিমাইন্ডার, মনে করিয়ে দিন, নির্ধারিত সময়, অপেক্ষমাণ রিমাইন্ডার"
     },
     "recentVisits": {
       "recentlyOpened": "সম্প্রতি খোলা হয়েছে",

@@ -3272,7 +3272,13 @@
       "goAgentActionsDescription": "راجع استدعاءات الأدوات وإجراءات الوكلاء الأخرى في مختلف الغرف",
       "goAgentActionsKeywords": "تدقيق، سجل، تاريخ، استدعاءات الأدوات، نشاط الوكلاء، تعديلات في أنظمة خارجية",
       "openCurrentRoomMindroomSettings": "فتح إعدادات MindRoom للغرفة",
-      "openCurrentRoomMindroomSettingsDescription": "فتح إعدادات MindRoom لـ ⁨{{room}}⁩"
+      "openCurrentRoomMindroomSettingsDescription": "فتح إعدادات MindRoom لـ ⁨{{room}}⁩",
+      "goSaved": "الانتقال إلى المحفوظات",
+      "goSavedDescription": "فتح الرسائل المحفوظة في النشاط",
+      "goSavedKeywords": "رسائل محفوظة، إشارات مرجعية، قراءة لاحقًا",
+      "goReminders": "الانتقال إلى التذكيرات",
+      "goRemindersDescription": "فتح تذكيرات الرسائل في النشاط",
+      "goRemindersKeywords": "تذكيرات، ذكّرني، موعد، تذكيرات معلّقة"
     },
     "recentVisits": {
       "recentlyOpened": "المفتوحة مؤخرًا",
