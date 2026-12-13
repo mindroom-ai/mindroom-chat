@@ -185,26 +185,46 @@ it('disables calendar days outside the inclusive min and max dates', () => {
 });
 
 it.each([
-  ['de', 29],
-  ['en-US', 28],
-] as const)('starts the weekdays and the grid on the first weekday of %s', async (code, day) => {
-  const language = i18next.cloneInstance();
-  await language.changeLanguage(code);
-  render(
-    <I18nextProvider i18n={language}>
-      <DateField ariaLabel="Due" value="2030-05-15" onChange={vi.fn()} variant="popover" />
-    </I18nextProvider>
-  );
-  fireEvent.click(screen.getByRole('button', { name: 'Due' }));
-  const calendar = within(screen.getByRole('group'));
-  const firstDate = new Date(2030, 3, day, 12);
-  const weekday = new Intl.DateTimeFormat(code, { weekday: 'short' }).format(firstDate);
-  expect(calendar.getByText(weekday).previousElementSibling).toBeNull();
-  const firstCell = calendar.getAllByRole('button', { pressed: false })[0];
-  expect(firstCell?.getAttribute('aria-label')).toBe(
-    new Intl.DateTimeFormat(code, { dateStyle: 'long' }).format(firstDate)
-  );
-});
+  { code: 'de', day: 29, fallback: false },
+  { code: 'en-US', day: 28, fallback: false },
+  { code: 'ja', day: 28, fallback: true },
+  { code: 'ar', day: 27, fallback: true },
+])(
+  'starts the weekdays and the grid on the first weekday of $code (fallback: $fallback)',
+  async ({ code, day, fallback }) => {
+    const language = i18next.cloneInstance();
+    await language.changeLanguage(code);
+    const prototype = Intl.Locale.prototype;
+    const weekInfoKeys = fallback ? ['getWeekInfo', 'weekInfo'] : [];
+    const descriptors = weekInfoKeys.map(
+      (key) => [key, Object.getOwnPropertyDescriptor(prototype, key)] as const
+    );
+    try {
+      for (const key of weekInfoKeys) {
+        expect(Reflect.deleteProperty(prototype, key)).toBe(true);
+        expect(key in prototype).toBe(false);
+      }
+      render(
+        <I18nextProvider i18n={language}>
+          <DateField ariaLabel="Due" value="2030-05-15" onChange={vi.fn()} variant="popover" />
+        </I18nextProvider>
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Due' }));
+      const calendar = within(screen.getByRole('group'));
+      const firstDate = new Date(2030, 3, day, 12);
+      const weekday = new Intl.DateTimeFormat(code, { weekday: 'short' }).format(firstDate);
+      expect(calendar.getByText(weekday).previousElementSibling).toBeNull();
+      const firstCell = calendar.getAllByRole('button', { pressed: false })[0];
+      expect(firstCell?.getAttribute('aria-label')).toBe(
+        new Intl.DateTimeFormat(code, { calendar: 'gregory', dateStyle: 'long' }).format(firstDate)
+      );
+    } finally {
+      for (const [key, descriptor] of descriptors) {
+        if (descriptor) Object.defineProperty(prototype, key, descriptor);
+      }
+    }
+  }
+);
 
 it('keeps one day in the Tab order and moves focus across days, weeks and months', () => {
   const onChange = vi.fn();

@@ -92,13 +92,25 @@ const parseLocalValue = (value: string, mode: DateFieldProps['mode']) => {
 
 type WeekInfo = { firstDay: number };
 
+// CLDR 48 first-day regions for browsers without the Intl.Locale week-info API.
+const sundayFirstRegions = new Set(
+  (
+    'AG AS BD BR BS BT BW BZ CA CO DM DO ET GT GU HK HN ID IL IN IS JM JP KE KH KR LA MH MM MO ' +
+    'MT MX MZ NI NP PA PE PH PK PR PT PY SA SG SV TH TT TW UM US VE VI WS YE ZA ZW'
+  ).split(' ')
+);
+const saturdayFirstRegions = new Set('AF BH DJ DZ EG IQ IR JO KW LY OM QA SD SY'.split(' '));
+
 const firstWeekday = (language: string): number => {
   const locale = new Intl.Locale(language) as Intl.Locale & {
     getWeekInfo?: () => WeekInfo;
     weekInfo?: WeekInfo;
   };
   const day = locale.getWeekInfo?.().firstDay ?? locale.weekInfo?.firstDay;
-  return (day ?? (locale.maximize().region === 'US' ? 7 : 1)) % 7;
+  if (day !== undefined) return day % 7;
+  const region = locale.maximize().region ?? '';
+  if (sundayFirstRegions.has(region)) return 0;
+  return saturdayFirstRegions.has(region) ? 6 : 1;
 };
 
 const weekdayOffset = (date: Date, weekStart: number): number =>
