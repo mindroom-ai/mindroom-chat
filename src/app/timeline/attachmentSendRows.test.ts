@@ -1,5 +1,7 @@
 import { createClient, Direction, EventTimeline, MatrixEvent, Room } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
+import { restoreCachedRoomThreads } from '../event-store/sdk/roomTimelineSdk';
+import { buildThreadRecord } from '../event-store/threads/threadRecord';
 import { projectAttachmentSends } from '../event-store/timeline/attachmentSendPresentation';
 import {
   attachmentSendRows,
@@ -168,17 +170,52 @@ it('keeps a borrowed room file with a reaction, even from an open thread', () =>
   expect(plan().originalTextByFile.size).toBe(0);
 });
 
-it.each(['bundled', 'fallback'])('keeps a file with %s replies and no SDK thread', (source) => {
+it.each(['bundled', 'cached'])('keeps a file with %s replies and no SDK thread', (source) => {
   const room = makeRoom();
   const anchor = related('$text', text);
   const peer = related('$file', file);
   if (source === 'bundled') peer.event.unsigned = { 'm.relations': { 'm.thread': { count: 2 } } };
-  const replyCounts = source === 'fallback' ? new Map([['$file', 2]]) : undefined;
+  const threadRecords =
+    source === 'cached'
+      ? new Map([
+          [
+            '$file',
+            buildThreadRecord({
+              room,
+              threadRootId: '$file',
+              threadRootEvent: peer,
+              fallbackMessageCount: 2,
+            }),
+          ],
+        ])
+      : undefined;
   expect(room.getThread('$file')).toBeNull();
   expect(
-    projectAttachmentSends(room, [anchor, peer], { ...relatedAttachments, replyCounts })
+    projectAttachmentSends(room, [anchor, peer], { ...relatedAttachments, threadRecords })
       .originalTextByFile.size
   ).toBe(0);
+});
+
+it('keeps a room file with a restored visible reply before its server count arrives', () => {
+  const room = makeRoom();
+  vi.spyOn(room.client, 'supportsThreads').mockReturnValue(true);
+  const anchor = related('$text', text);
+  const peer = related('$file', file);
+  const latestReply = new MatrixEvent({
+    ...RELATED_MESSAGE,
+    event_id: '$reply',
+    content: { ...text, 'm.relates_to': { rel_type: 'm.thread', event_id: '$file' } },
+  });
+  const rows = [anchor, peer];
+  const plan = () => attachmentSendRows({ room, rows, relatedAttachments });
+  expect(plan().hiddenEventIds.has('$file')).toBe(true);
+
+  restoreCachedRoomThreads(room, [{ rootEvent: peer, latestReply }]);
+
+  expect(room.getThread('$file')?.length).toBe(0);
+  const record = buildThreadRecord({ room, threadRootId: '$file', threadRootEvent: peer });
+  expect(record.status.replyCount).toBe(1);
+  expect(plan().hiddenEventIds.has('$file')).toBe(false);
 });
 
 it('leaves a file standalone when the trusted text renders as a quiet trigger marker', () => {

@@ -7,13 +7,15 @@ import { isSilentScheduledEvent } from '../../matrix/protocol/silentScheduleRun'
 import { isThreadSummaryContent } from '../../matrix/protocol/threadSummary';
 import { getEditedEvent, getEventReactions, getLatestMessageContent } from '../../matrix/room';
 import { getRoomPinnedEventIds } from '../threads/threadPinning';
-import { getKnownThreadReplyCount } from '../threads/threadUtils';
+import { getKnownThreadReplyCount, getVisibleThreadMessageCount } from '../threads/threadUtils';
+import type { ThreadRecord } from '../threads/types';
 import { planCompleteAttachmentSends } from './completeAttachmentSends';
 
 export type RelatedAttachmentContext = {
   keys: readonly string[];
   forksByThread?: ReadonlyMap<string, ReadonlyMap<string, unknown>>;
-  replyCounts?: ReadonlyMap<string, number>;
+  /** The room rows can reuse counts already resolved for their thread badges. */
+  threadRecords?: ReadonlyMap<string, ThreadRecord>;
 };
 
 export const memberTimelineSet = (room: Room, event: MatrixEvent, fallback: EventTimelineSet) => {
@@ -23,7 +25,7 @@ export const memberTimelineSet = (room: Room, event: MatrixEvent, fallback: Even
     : room.getUnfilteredTimelineSet();
 };
 
-export const hasAttachmentSendRowOwner = (
+export const hasAttachmentSendReactions = (
   room: Room,
   event: MatrixEvent,
   timelineSet: EventTimelineSet
@@ -31,7 +33,6 @@ export const hasAttachmentSendRowOwner = (
   const id = event.getId()!;
   const memberSet = memberTimelineSet(room, event, timelineSet);
   return (
-    (room.getThread(id)?.length ?? 0) > 0 ||
     !!getEventReactions(timelineSet, id)?.getRelations().length ||
     (memberSet !== timelineSet && !!getEventReactions(memberSet, id)?.getRelations().length)
   );
@@ -81,12 +82,14 @@ export const projectAttachmentSends = (
     pins ??= new Set(getRoomPinnedEventIds(room));
     for (const file of files) {
       const id = file.getId()!;
+      const replyCount =
+        related?.threadRecords?.get(id)?.status.replyCount ??
+        getVisibleThreadMessageCount(room.getThread(id), getKnownThreadReplyCount(file));
       if (
         pins.has(id) ||
         related?.forksByThread?.get(file.threadRootId ?? id)?.has(id) ||
-        (related?.replyCounts?.get(id) ?? 0) > 0 ||
-        (getKnownThreadReplyCount(file) ?? 0) > 0 ||
-        hasAttachmentSendRowOwner(room, file, roomSet) ||
+        replyCount > 0 ||
+        hasAttachmentSendReactions(room, file, roomSet) ||
         isSilentScheduledEvent(file, room)
       )
         return false;

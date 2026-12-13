@@ -291,7 +291,7 @@ const sameOptions = (left: BuildThreadRecordOptions, right: BuildThreadRecordOpt
   left.bundledPreviews === right.bundledPreviews &&
   sameOption(left.relatedAttachments?.keys, right.relatedAttachments?.keys) &&
   sameOption(left.retainedAttachmentReplies, right.retainedAttachmentReplies) &&
-  left.relatedAttachments?.replyCounts === right.relatedAttachments?.replyCounts &&
+  left.relatedAttachments?.threadRecords === right.relatedAttachments?.threadRecords &&
   left.relatedAttachments?.forksByThread?.get(left.threadRootId) ===
     right.relatedAttachments?.forksByThread?.get(right.threadRootId) &&
   sameOption(left.summaryInfo, right.summaryInfo) &&

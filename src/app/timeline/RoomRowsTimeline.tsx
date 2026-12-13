@@ -331,6 +331,7 @@ export function RoomRowsTimeline({
       : new Set(membershipRevealedRef.current);
   }, [eventId, focusEventId, returnEventId]);
   const attachmentPins = relatedAttachments ? pinnedEventIds : undefined;
+  const attachmentThreadRecords = relatedAttachments ? threadIndex.threadRecordMap : undefined;
   const attachmentSends = useMemo(() => {
     void [rowDataRevision, attachmentPins];
     if (findSearching) return EMPTY_ATTACHMENT_SEND_ROWS;
@@ -338,7 +339,10 @@ export function RoomRowsTimeline({
     return attachmentSendRows({
       room,
       rows,
-      relatedAttachments,
+      relatedAttachments: relatedAttachments && {
+        ...relatedAttachments,
+        threadRecords: attachmentThreadRecords,
+      },
       loadedPeers:
         relatedAttachments &&
         loadedRoomAttachmentSiblings(
@@ -356,6 +360,7 @@ export function RoomRowsTimeline({
     });
   }, [
     attachmentPins,
+    attachmentThreadRecords,
     findResultId,
     findSearching,
     isHiddenWithoutPastes,

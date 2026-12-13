@@ -526,10 +526,9 @@ export const useThreadIndex = ({
         ? {
             keys: relatedAttachmentKeys,
             forksByThread: relatedAttachmentForksByThread,
-            replyCounts: warmPeek?.threadReplyCountMap ?? threadReplyCountMap,
           }
         : undefined,
-    [relatedAttachmentKeys, relatedAttachmentForksByThread, threadReplyCountMap, warmPeek]
+    [relatedAttachmentKeys, relatedAttachmentForksByThread]
   );
   const threadWriters = useThreadWriters(room);
   const threadParticipantMap = useMemo(() => {

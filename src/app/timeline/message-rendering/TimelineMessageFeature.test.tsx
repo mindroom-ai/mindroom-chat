@@ -1210,6 +1210,43 @@ describe('timeline message feature', () => {
     ]);
   });
 
+  it.each([
+    { view: 'room', threadId: undefined, related: true },
+    { view: 'thread reply', threadId: '$thread', related: true },
+    { view: 'open root', threadId: '$anchor', related: true },
+    { view: 'native caption', threadId: undefined, related: false },
+  ])('shows one failed grouped edit action in $view', async ({ threadId, related }) => {
+    const { FailedSendActions } = await import('../../messages/FailedSendActions');
+    const failedEdit = Object.assign(
+      makeEvent('~edit', { content: { body: 'Revised caption', msgtype: 'm.text' } }),
+      { status: EventStatus.NOT_SENT }
+    ) as unknown as MatrixEvent;
+    const threadRootId = threadId === '$thread' ? threadId : undefined;
+    const file = makeEvent(related ? '$file' : '$anchor', {
+      threadRootId,
+      content: { body: 'Photo', msgtype: 'm.image', url: 'mxc://example.org/photo' },
+    }) as unknown as MatrixEvent;
+    const caption = Object.assign(
+      makeEvent(related ? '$anchor' : '$caption', {
+        threadRootId,
+        content: { body: 'Caption', msgtype: 'm.text' },
+      }),
+      { __editedEvent: failedEdit }
+    ) as unknown as MatrixEvent;
+    const anchor = related ? caption : file;
+    const members = related ? [caption, file] : [file, caption];
+    const { renderer } = await mountFeature([rowFor(anchor)], threadId, undefined, {
+      attachmentSends: {
+        byAnchor: new Map([['$anchor', { anchor, caption, members }]]),
+        hiddenEventIds: new Set([members[1]!.getId()!]),
+      },
+    });
+
+    expect(renderer.root.findAllByType(FailedSendActions).map(({ props }) => props.event)).toEqual([
+      failedEdit,
+    ]);
+  });
+
   it('resolves edits on mutable events again when the feature rerenders', async () => {
     const event = makeEvent('$mutable', {
       content: { body: 'First', msgtype: 'm.text' },
