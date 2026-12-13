@@ -65,17 +65,18 @@ export function MenuEntry({
   const reasonId = useId();
   // A disabled entry dims its label and icon as folds dims a disabled item; its reason stays legible.
   const dimmed = disabledReason ? { opacity: config.opacity.Disabled } : undefined;
+  // Preserve the trailing icon for legacy radio rows and rows with custom leading content.
+  const iconTrails = props.role === 'menuitemradio' || before != null;
+  // Match the row's 8px leading inset by adding 4px to folds' 4px gap after a leading icon.
   const actionIcon = icon && (
     <Icon
       size="100"
       src={icon}
       aria-hidden="true"
       data-directional={directional || undefined}
-      style={dimmed}
+      style={iconTrails ? dimmed : { ...dimmed, marginInlineEnd: '0.25rem' }}
     />
   );
-  // Preserve the trailing icon for legacy radio rows and rows with custom leading content.
-  const iconTrails = props.role === 'menuitemradio' || before != null;
   const end = after ?? trailing ?? (iconTrails ? actionIcon : undefined);
   const keys = shortcut && <ShortcutHint id={shortcut} />;
   const note = disabledReason ?? description;
