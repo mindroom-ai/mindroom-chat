@@ -132,7 +132,9 @@ describe('RoomTimeline thread chip', () => {
   });
 });
 
-it('restores a run recovery receipt on reopening the Threads room view', async () => {
+const recoverySources = ['timeline', 'summary reply', 'bundled reply', 'redacted summary reply'];
+
+it.each(recoverySources)('checks the recovery receipt after room reopen: %s', async (source) => {
   const { RunErrorCard } = await import('../../messages/agent-run/RunErrorCard');
   const rootId = '$failed';
   const sender = '@agent:example.org';
@@ -189,7 +191,23 @@ it('restores a run recovery receipt on reopening the Threads room view', async (
         relation: { rel_type: 'm.thread', event_id: threadId },
         content,
       });
-      thread.events.push(sent);
+      if (source === 'timeline') thread.events.push(sent);
+      else if (source === 'bundled reply') {
+        Object.assign(thread, { findEventById: () => undefined });
+        root.setUnsigned({
+          'm.relations': {
+            'm.thread': {
+              count: 1,
+              'io.mindroom.latest_reply': {
+                ...sent.event,
+                type: sent.getType(),
+                sender: sent.getSender(),
+                content,
+              },
+            },
+          },
+        });
+      } else Object.assign(thread, { replyToEvent: sent });
       return Promise.resolve({ event_id: '$sent' });
     }
   );
@@ -211,8 +229,18 @@ it('restores a run recovery receipt on reopening the Threads room view', async (
   expect(opened.root.findByProps({ 'data-run-error-card': 'resumed' })).toBeDefined();
   await act(async () => opened.unmount());
 
+  const redacted = source === 'redacted summary reply';
+  if (redacted) {
+    const find = room.findEventById;
+    vi.spyOn(room, 'findEventById').mockImplementation((id) =>
+      id === '$sent' ? makeEvent(id, { isRedacted: true }) : find(id)
+    );
+  }
   const reopened = await renderTimeline(room);
+  if (source !== 'timeline') expect(thread.events).toEqual([]);
   expect(reopened.root.findByProps({ 'data-message-id': rootId })).toBeDefined();
   expect(reopened.root.findAllByProps({ 'data-message-id': '$sent' })).toHaveLength(0);
-  expect(reopened.root.findByProps({ 'data-run-error-card': 'resumed' })).toBeDefined();
+  expect(
+    reopened.root.findByProps({ 'data-run-error-card': redacted ? 'open' : 'resumed' })
+  ).toBeDefined();
 });

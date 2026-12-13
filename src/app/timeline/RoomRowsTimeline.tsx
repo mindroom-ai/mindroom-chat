@@ -12,7 +12,7 @@ import {
   useState,
   type MouseEvent,
 } from 'react';
-import { Direction, MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk';
+import { Direction, MatrixEventEvent, RelationType, type MatrixEvent } from 'matrix-js-sdk';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { RoomIntro } from './RoomIntro';
@@ -48,11 +48,18 @@ import {
 } from './pluginMessageGroups';
 import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { getAiRunInfo } from '../matrix/protocol/aiRun';
+import { getThreadSummaryReply } from '../matrix/client/unopenedThreadEdits';
+import { isKnownRedactedEventId } from '../matrix/eventRevision';
 import { isTimelineAtLiveEnd } from '../event-store/timeline/timelineScrollUtils';
 import { getHistoryReplies } from '../event-store/timeline/classicHistoryReplies';
 import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines';
 import { THREAD_BACK_AUTO_PAGINATE_TRIGGER_ROWS } from '../event-store/cache/preloadSettings';
-import { getKnownThreadReplyCount, isThreadReplyEvent } from '../event-store/threads/threadUtils';
+import {
+  getKnownThreadReplyCount,
+  hasLoadedEveryThreadReply,
+  isThreadReplyEvent,
+} from '../event-store/threads/threadUtils';
+import { getBundledThreadPreviews } from '../event-store/threads/threadBundledPreviews';
 import { isIgnoredFilterActive } from '../event-store/threads/roomThreadOverviewModel';
 import { useViewScopedFlag, useViewScopedState } from './roomTimelineViewScope';
 import { isNearLatestEnd, useLatestPinAsked, useTimelineRowJumps } from './roomTimelineScroll';
@@ -525,7 +532,27 @@ export function RoomRowsTimeline({
       const thread = room.getThread(id);
       if (!thread) return [];
       const content = getLatestMessageContent(event, getEditedEvent(id, event, rowTimelineSet));
-      return getAiRunInfo(content)?.error?.action ? getThreadTimelineEvents(thread) : [];
+      if (!getAiRunInfo(content)?.error?.action) return [];
+      const loaded = getThreadTimelineEvents(thread);
+      if (hasLoadedEveryThreadReply(thread, loaded)) return loaded;
+      // An unopened thread can already hold the recovery send in its summary after reload.
+      for (const reply of [
+        getThreadSummaryReply(thread),
+        getBundledThreadPreviews(room, event).reply,
+      ]) {
+        const replyId = reply?.getId();
+        if (
+          reply &&
+          replyId?.startsWith('$') &&
+          reply.isRelation(RelationType.Thread) &&
+          reply.getRelation()?.event_id === id &&
+          !isKnownRedactedEventId(room, replyId) &&
+          !loaded.some((known) => known.getId() === replyId)
+        ) {
+          loaded.push(reply);
+        }
+      }
+      return loaded;
     });
     return replies.length ? [...roomEvents, ...replies] : roomEvents;
   }, [

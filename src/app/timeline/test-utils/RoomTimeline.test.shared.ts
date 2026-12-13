@@ -9,6 +9,7 @@ import {
   Direction,
   RoomEvent,
   ThreadEvent,
+  type EventStatus,
   type MatrixEvent,
   type SyncStateData,
 } from 'matrix-js-sdk';
@@ -726,6 +727,7 @@ vi.mock('../../matrix/matrix', () => ({
 }));
 
 vi.mock('../../matrix/room', async (importOriginal) => ({
+  collectMessageEdits: () => [],
   findPlacedEvent: (await importOriginal<typeof import('../../matrix/room')>()).findPlacedEvent,
   getReadableContent: (await importOriginal<typeof import('../../matrix/room')>())
     .getReadableContent,
@@ -1419,6 +1421,7 @@ const makeEvent = (
     isRedacted?: boolean;
     isRedaction?: boolean;
     isSending?: boolean;
+    status?: EventStatus | null;
     txnId?: string;
   } = {}
 ) => {
@@ -1445,7 +1448,7 @@ const makeEvent = (
     getServerAggregatedRelation: () => undefined,
     getStateKey: () => opts.stateKey,
     isState: () => opts.stateKey !== undefined,
-    status: null,
+    status: opts.status ?? null,
     getTs: () => opts.ts ?? 0,
     localTimestamp,
     getLocalAge: () => Date.now() - localTimestamp,
