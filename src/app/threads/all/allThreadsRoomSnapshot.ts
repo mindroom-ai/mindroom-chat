@@ -18,6 +18,7 @@ import { getSyncedEdit } from '../../matrix/client/syncedEdits';
 import {
   resolveThreadRevision,
   threadEditRevision,
+  type ThreadRevision,
 } from '../../event-store/threads/threadRevision';
 
 export type AllThreadsLocalEvents = {
@@ -89,6 +90,12 @@ export const previewPointers = (fact: AllThreadsFact) =>
     ],
   ] as const;
 
+const editSlot = (fact: AllThreadsFact, id: string) => {
+  if (id === fact.id) return 'root';
+  if (id === fact.presentation?.caption?.eventId) return 'caption';
+  return id === fact.replyId ? 'reply' : undefined;
+};
+
 /** One lease for the retained facts and their detached events, including while the view is parked. */
 export const createAllThreadsRoomSnapshot = (
   room: Room,
@@ -98,7 +105,7 @@ export const createAllThreadsRoomSnapshot = (
 ) => {
   const { fence, sessionId, roomId } = lease;
   const rows = new Map<string, SnapshotRow>(facts.map((fact) => [fact.id, { fact }]));
-  let lastReply: { id: string; rootId?: string } | undefined;
+  let lastChild: { id: string; rootId?: string } | undefined;
   let version = lease.version;
   let saved: string | undefined = JSON.stringify(facts);
   const current = () => !fence.discarded && isCacheStoreWriteLeaseCurrent(lease);
@@ -107,7 +114,7 @@ export const createAllThreadsRoomSnapshot = (
     if (!current()) rows.clear();
     else if (version !== fence.version) {
       version = fence.version;
-      lastReply = undefined;
+      lastChild = undefined;
       rows.forEach(({ fact, local, replies }, id) => {
         const valid = scrubAllThreadsFact(fact, removed);
         if (!valid) rows.delete(id);
@@ -122,62 +129,78 @@ export const createAllThreadsRoomSnapshot = (
     }
     return rows;
   };
-  // A confirmed plaintext revision can update a saved preview even without its SDK event.
-  const retainEdit = (row: SnapshotRow, id: string) => {
+  // A replacement changes only the preview it names. A folded caption belongs to the
+  // file sender and supplies the root text, even when someone else has answered since.
+  const retainEdit = (row: SnapshotRow, id: string, selected?: ThreadRevision) => {
+    const edit = selected ? selected.shown : getSyncedEdit(id, room.client);
+    if (!edit) return;
     const { fact } = row;
-    const { presentation } = fact;
-    const root = id === fact.id;
-    const sender = root ? fact.senderId : presentation?.latestSender;
-    if (!presentation || !sender || room.hasEncryptionStateEvent()) return;
-    const edit = getSyncedEdit(id, room.client);
-    if (!edit || edit.isEncrypted()) return;
-    const revision = threadEditRevision(room, id, sender, edit);
-    const previous = root ? fact.rootEdit : fact.replyEdit;
-    if (!revision || compareReplacementRevision(revision, previous) <= 0) return;
-    const text = getThreadMessagePreviewText(edit.getContent());
-    const involved = sender === room.myUserId || directlyMentions(edit, room.myUserId);
-    if (root) {
-      row.fact = {
-        ...fact,
-        rootEdit: revision,
-        presentation: {
-          ...presentation,
-          root: presentation.caption ? presentation.root : text,
-          involved,
-        },
-      };
-    } else {
-      const proof = presentation.replyParticipation;
-      const replyParticipation = involved
-        ? { eventId: id, senderId: sender }
-        : proof?.eventId === id && !proof.agentId
-          ? undefined
-          : proof;
-      row.fact = {
-        ...fact,
-        replyEdit: revision,
-        presentation: { ...presentation, preview: text, replyParticipation },
-      };
-    }
+    const p = fact.presentation;
+    const slot = editSlot(fact, id);
+    if (!slot) return;
+    const local = selected?.event ?? row.local?.[slot];
+    const target = local?.getId() === id ? local : undefined;
+    const sender = (slot === 'reply' ? p?.latestSender : fact.senderId) ?? target?.getSender();
+    if (!sender || sender !== edit.getSender()) return;
+    const revision = selected
+      ? selected.source.edit
+      : threadEditRevision(room, id, sender, edit, target?.getType());
+    const previous =
+      slot === 'root' ? fact.rootEdit : slot === 'reply' ? fact.replyEdit : p?.caption?.edit;
+    if (
+      !revision ||
+      removed(revision.eventId) ||
+      compareReplacementRevision(revision, previous) <= 0
+    )
+      return;
+    const next = { ...fact };
+    if (slot === 'root') next.rootEdit = revision;
+    if (slot === 'reply') next.replyEdit = revision;
+    if (p) {
+      if (
+        room.hasEncryptionStateEvent() ||
+        edit.isEncrypted() ||
+        target?.isEncrypted() ||
+        selected?.source.encrypted
+      )
+        return;
+      const text = getThreadMessagePreviewText(selected?.content ?? edit.getContent());
+      const involved = sender === room.myUserId || directlyMentions(edit, room.myUserId);
+      next.presentation = { ...p };
+      if (slot === 'caption') next.presentation.caption = { eventId: id, edit: revision };
+      if (slot === 'reply') next.presentation.preview = text;
+      else if (!p.caption || slot === 'caption') next.presentation.root = text;
+      if (slot === 'root') next.presentation.involved = involved;
+      else {
+        const proof = p.replyParticipation;
+        if (involved && (!proof || proof.agentId))
+          next.presentation.replyParticipation = { eventId: id, senderId: sender };
+        else if (!involved && proof?.eventId === id && !proof.agentId)
+          delete next.presentation.replyParticipation;
+      }
+    } else if (!target?.isEncrypted()) return;
+    row.fact = next;
     dirtyRooms.add(roomId);
   };
   const retainEdits = () =>
     read().forEach((row) => {
       retainEdit(row, row.fact.id);
+      const caption = row.fact.presentation?.caption;
+      if (caption) retainEdit(row, caption.eventId);
       if (row.fact.replyId) retainEdit(row, row.fact.replyId);
     });
   // A detached edit has no thread relation. Reuse the last target (including a miss)
   // through a stream instead of searching the catalogue on every token.
-  const replyRow = (id: string) => {
-    if (lastReply?.id !== id) {
-      lastReply = { id };
+  const childRow = (id: string) => {
+    if (lastChild?.id !== id) {
+      lastChild = { id };
       for (const { fact } of rows.values()) {
-        if (fact.replyId !== id) continue;
-        lastReply.rootId = fact.id;
+        if (!editSlot(fact, id)) continue;
+        lastChild.rootId = fact.id;
         break;
       }
     }
-    return lastReply.rootId ? rows.get(lastReply.rootId) : undefined;
+    return lastChild.rootId ? rows.get(lastChild.rootId) : undefined;
   };
   retainEdits();
   return {
@@ -187,18 +210,22 @@ export const createAllThreadsRoomSnapshot = (
     read: (): ReadonlyMap<string, AllThreadsRow> => read(),
     retainEdits,
     retainEdit(id: string) {
-      const row = read().get(id) ?? replyRow(id);
+      const row = read().get(id) ?? childRow(id);
       if (!row) return undefined;
       const previous = row.fact;
       retainEdit(row, id);
-      const event = id === previous.id ? row.local?.root : row.local?.reply;
-      return event || previous !== row.fact ? previous : undefined;
+      const slot = editSlot(previous, id);
+      return (slot && row.local?.[slot]) || previous !== row.fact ? previous : undefined;
     },
     commit(id: string, next?: AllThreadsRow) {
       if (!current()) return;
       const previous = read().get(id);
       if (previous === next) return;
-      if (previous?.fact.replyId !== next?.fact.replyId) lastReply = undefined;
+      if (
+        previous?.fact.replyId !== next?.fact.replyId ||
+        previous?.fact.presentation?.caption?.eventId !== next?.fact.presentation?.caption?.eventId
+      )
+        lastChild = undefined;
       if (next) rows.set(id, next);
       else rows.delete(id);
       if (previous?.fact !== next?.fact) dirtyRooms.add(roomId);
@@ -210,13 +237,10 @@ export const createAllThreadsRoomSnapshot = (
       let added = false;
       for (const [field, pointer] of previewPointers(row.fact)) {
         const event = local[field];
-        if (
-          !pointer ||
-          !event ||
-          event === next[field] ||
-          resolveThreadRevision(room, pointer, [next[field], event])?.event !== event
-        )
-          continue;
+        if (!pointer || !event || event === next[field]) continue;
+        const selected = resolveThreadRevision(room, pointer, [next[field], event]);
+        if (selected?.event !== event) continue;
+        if (field !== 'title') retainEdit(row, pointer, selected);
         next[field] = event;
         added = true;
       }
