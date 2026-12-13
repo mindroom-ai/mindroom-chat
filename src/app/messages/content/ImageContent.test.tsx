@@ -85,6 +85,10 @@ vi.mock('./style.css', () => ({
   PhotoFrame: 'PhotoFrame',
   PhotoUnavailable: 'PhotoUnavailable',
   PhotoActions: 'PhotoActions',
+  AlbumPhoto: 'AlbumPhoto',
+  PhotoMore: 'PhotoMore',
+  PhotoMoreOverlay: 'PhotoMoreOverlay',
+  AbovePhotoMore: 'AbovePhotoMore',
 }));
 
 vi.mock('focus-trap-react', () => ({
@@ -149,10 +153,18 @@ describe('ImageContent', () => {
     mimeType,
     info = { w: 4, h: 3 },
     onFallbackToFile,
+    autoPlay,
+    albumMore,
+    markedAsSpoiler,
+    fallback,
   }: {
     mimeType?: string;
     info?: IImageInfo;
     onFallbackToFile?: () => void;
+    autoPlay?: boolean;
+    albumMore?: number;
+    markedAsSpoiler?: boolean;
+    fallback?: React.ReactNode;
   }) => {
     act(() => {
       renderer = create(
@@ -164,6 +176,10 @@ describe('ImageContent', () => {
           encInfo: FILE,
           owner: OWNER,
           onFallbackToFile,
+          autoPlay,
+          albumMore,
+          markedAsSpoiler,
+          fallback,
           renderImage: ({ onClick, ...props }) =>
             React.createElement('button', { ...props, 'data-role': 'image', onClick }),
         })
@@ -227,6 +243,42 @@ describe('ImageContent', () => {
 
     act(() => {
       gallery.props.requestClose();
+    });
+    expect(tree.root.findAllByType(ImageGallery)).toHaveLength(0);
+  });
+
+  it.each(['unloaded', 'failed', 'HEIC file fallback'] as const)(
+    'opens the album on its fourth original when the thumbnail state is %s',
+    (state) => {
+      const unloaded = state === 'unloaded';
+      mocks.srcState = {
+        status: unloaded ? AsyncStatus.Idle : AsyncStatus.Error,
+        data: '',
+      };
+      const fallback = state === 'HEIC file fallback' ? <span>File card</span> : undefined;
+      const tree = renderImageContent({ autoPlay: !unloaded, albumMore: 16, fallback });
+      if (unloaded) expect(mocks.loadSrc).not.toHaveBeenCalled();
+      const more = tree.root
+        .findAllByType('button')
+        .find((button) => button.props['aria-label'] === 'View 16 more photos');
+      expect(more).toBeDefined();
+      act(() => {
+        more!.props.onClick();
+      });
+      expect(tree.root.findByType(ImageGallery).props.slide).toMatchObject({
+        eventId: '$image',
+        owner: OWNER,
+      });
+    }
+  );
+
+  it('does not offer an overflow or open the viewer before a spoiler is revealed', () => {
+    const tree = renderImageContent({ markedAsSpoiler: true, albumMore: 1 });
+    expect(tree.root.findAllByProps({ 'aria-label': 'View 1 more photo' })).toHaveLength(0);
+    const preview = tree.root.findByProps({ 'data-role': 'image' });
+    expect(preview.props.tabIndex).toBe(-1);
+    act(() => {
+      preview.props.onClick();
     });
     expect(tree.root.findAllByType(ImageGallery)).toHaveLength(0);
   });

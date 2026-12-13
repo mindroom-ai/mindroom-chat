@@ -193,6 +193,7 @@ export type RenderImageContentArgs = {
   encInfo?: EncryptedAttachmentInfo;
   /** Switches the timeline tile to a file row when the picture cannot be decoded. */
   onFallbackToFile?: () => void;
+  fallback?: ReactNode;
 };
 
 /**
@@ -249,6 +250,7 @@ export function visibleAttachmentFilename(content: MessageContent): string | und
 type MImageProps = {
   content: MessageContent;
   renderAsFile: () => ReactNode;
+  keepViewerOnFallback?: boolean;
   renderImageContent: (args: RenderImageContentArgs, style: CSSProperties) => ReactNode;
   outlined?: boolean;
 };
@@ -281,14 +283,25 @@ export const readImageAttachment = (
 };
 
 /** An image, or a file row for types a browser should not render (SVG) or fails to decode. */
-export function MImage({ content, renderAsFile, renderImageContent, outlined }: MImageProps) {
+export function MImage({
+  content,
+  renderAsFile,
+  renderImageContent,
+  outlined,
+  keepViewerOnFallback,
+}: MImageProps) {
   const image = readImageAttachment(content);
   const [failedKey, setFailedKey] = useState<string>();
   if (!image) return <BrokenContent />;
   const sourceKey = image === 'file' ? undefined : `${image.url}|${image.mimeType}`;
-  if (image === 'file' || failedKey === sourceKey) return <>{renderAsFile()}</>;
+  if (image === 'file' || (failedKey === sourceKey && !keepViewerOnFallback))
+    return <>{renderAsFile()}</>;
   return renderImageContent(
-    { ...image, onFallbackToFile: () => setFailedKey(sourceKey) },
+    {
+      ...image,
+      onFallbackToFile: () => setFailedKey(sourceKey),
+      ...(failedKey === sourceKey && { fallback: renderAsFile() }),
+    },
     {
       height: 'auto',
       ...mediaBoxStyle(image.info),

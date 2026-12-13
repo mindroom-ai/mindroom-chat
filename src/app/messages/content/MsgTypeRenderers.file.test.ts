@@ -199,7 +199,7 @@ describe('MImage', () => {
     act(() => renderer.unmount());
   });
 
-  it('falls back to the file row when onFallbackToFile is triggered', () => {
+  it.each([false, true])('renders the file fallback (keep viewer: %s)', (keepViewerOnFallback) => {
     let fallback: (() => void) | undefined;
     let renderer!: ReturnType<typeof create>;
     act(() => {
@@ -212,9 +212,10 @@ describe('MImage', () => {
             info: { mimetype: 'image/heic' },
           },
           renderAsFile: () => React.createElement('div', { 'data-renderer': 'file' }),
-          renderImageContent: ({ onFallbackToFile }) => {
+          keepViewerOnFallback,
+          renderImageContent: ({ onFallbackToFile, fallback: file }) => {
             fallback = onFallbackToFile;
-            return React.createElement('div', { 'data-renderer': 'image' });
+            return React.createElement('div', { 'data-renderer': 'image' }, file);
           },
         })
       );
@@ -222,6 +223,9 @@ describe('MImage', () => {
     expect(JSON.stringify(renderer.toJSON())).toContain(`"data-renderer":"image"`);
     act(() => fallback?.());
     expect(JSON.stringify(renderer.toJSON())).toContain(`"data-renderer":"file"`);
+    expect(renderer.root.findAllByProps({ 'data-renderer': 'image' })).toHaveLength(
+      keepViewerOnFallback ? 1 : 0
+    );
     act(() => renderer.unmount());
   });
 });

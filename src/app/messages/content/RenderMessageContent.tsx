@@ -1,11 +1,10 @@
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
-import { CSSProperties, ReactElement, ReactNode, lazy, Suspense, useMemo } from 'react';
+import { CSSProperties, ReactNode, lazy, Suspense, useMemo } from 'react';
 import { MatrixEvent, MsgType } from 'matrix-js-sdk';
 import type { HTMLReactParserOptions } from 'html-react-parser';
 import type { Opts as LinkifyOpts } from 'linkifyjs';
 import { Box, Text } from 'folds';
-import { ErrorBoundary } from 'react-error-boundary';
 import {
   MAudio,
   MBadEncrypted,
@@ -17,8 +16,6 @@ import {
   MText,
   MVideo,
   UnsupportedContent,
-  readFileName,
-  readMediaSource,
 } from './MsgTypeRenderers';
 import { RenderBody } from './RenderBody';
 import { FileDownloadButton } from './FileHeader';
@@ -38,7 +35,10 @@ import { MessageEditedContent } from './FallbackContent';
 import type { IEncryptedFile, IImageInfo } from '../../matrix/types/common';
 import { getMessageStateSuffixRenderer } from './messageStateSuffix';
 import { getMediaCaption } from './bodyUrls';
-import { getEventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
+import {
+  getEventAttachmentOwner,
+  getEventAttachmentOwnerForRevision,
+} from '../../matrix/protocol/eventAttachments';
 import { isVisibleRouterVoiceEcho } from '../../matrix/protocol/transcribingPlaceholder';
 import { hasMindroomAgentMessageMetadata } from '../../matrix/protocol/agentIdentity';
 import { MessageEvent } from '../../matrix/types/room';
@@ -49,17 +49,11 @@ import { readCallRow } from '../../matrix/protocol/callRow';
 import { LazyCallRow } from '../../calls/transcription/LazyCallRow';
 import { useMessageBodyFormatter } from '../../plugins/messageBodyFormatters';
 import { useMessageLinkMatcher } from '../../plugins/messageLinks';
-import {
-  useMessageRenderer,
-  type MatchedRenderer,
-  type PluginEvent,
-} from '../../plugins/messageRenderers';
+import { useMessageRenderer, type PluginEvent } from '../../plugins/messageRenderers';
+import { PluginMessageContent } from './PluginMessageContent';
 import { usePluginClientConfig } from '../../plugins/pluginConfig';
-import { pluginFailure } from '../../plugins/pluginFailure';
 import { registeredPlugins } from '../../plugins/registry';
-import { reportBoundaryError } from '../../bug-reports/error-reporting/errorReporting';
 import { revealDirectionControls } from '../../ui/directional';
-import { FALLBACK_MIMETYPE } from '../../lib/mimeTypes';
 import { isPollStartEventType } from '../../event-store/polls/pollProtocol';
 
 const PollCard = lazy(async () => ({ default: (await import('./PollCard')).PollCard }));
@@ -99,6 +93,9 @@ type RenderMessageContentProps = BodyOptions & {
   autoPreview?: boolean;
   /** A member of a complete attachment send has no individual message menu. */
   groupedAttachment?: boolean;
+  attachmentEdit?: MatrixEvent;
+  /** Present for a cropped album tile; nonzero only on the last visible tile. */
+  albumMore?: number;
   /** Fold a text file's caption separately from its drawer in the timeline. */
   wrapFileCaption?: (caption: ReactNode) => ReactNode;
   /** Fold plain timeline text without clipping the previews it renders below the body. */
@@ -144,6 +141,8 @@ function CoreMessageContent({
   mediaAutoLoad,
   autoPreview,
   groupedAttachment,
+  attachmentEdit,
+  albumMore,
   wrapFileCaption,
   wrapTextBody,
   urlPreview,
@@ -254,7 +253,10 @@ function CoreMessageContent({
     );
   }
 
-  const owner = getEventAttachmentOwner(mEvent);
+  const owner =
+    mEvent && attachmentEdit
+      ? getEventAttachmentOwnerForRevision(mEvent, attachmentEdit.getId() ?? '', attachmentEdit)
+      : getEventAttachmentOwner(mEvent);
   const renderStateSuffix = getMessageStateSuffixRenderer({
     edited: showEdited,
     pendingSend,
@@ -349,6 +351,7 @@ function CoreMessageContent({
     <ImageContent
       {...image}
       owner={owner}
+      albumMore={albumMore}
       autoPlay={mediaAutoLoad}
       markedAsSpoiler={content[MEDIA_SPOILER_PROPERTY] === true}
       renderImage={(props) => <Image {...props} />}
@@ -390,17 +393,19 @@ function CoreMessageContent({
         info?.mimetype,
         content[MEDIA_SPOILER_PROPERTY] === true,
       ]);
-      return withCaption(
+      const photo = (
         <MImage
           key={imageKey}
           content={content}
           outlined={outlineAttachment}
           renderAsFile={renderFile}
+          keepViewerOnFallback={!!albumMore}
           renderImageContent={(image, style) =>
             renderImageContent({ ...image, style, showAttachmentShortcuts: true })
           }
         />
       );
+      return albumMore === undefined ? withCaption(photo) : photo;
     }
     case MsgType.Video:
       return withCaption(
@@ -473,65 +478,6 @@ function CoreMessageContent({
   }
 }
 
-/** A client plugin's rendering of a message; if it fails, `fallback` (core's) shows instead. */
-function PluginMessageContent({
-  tag,
-  renderer: { Component },
-  event,
-  fallback,
-  wrapBody,
-  actions,
-}: MatchedRenderer & {
-  event: PluginEvent;
-  fallback: ReactElement;
-  actions?: ReactNode;
-  wrapBody?: RenderMessageContentProps['wrapTextBody'];
-}) {
-  const body = <Component event={event} />;
-  return (
-    <ErrorBoundary
-      fallbackRender={() => fallback}
-      // After a failure the plugin tries again once another renderer or other content comes along,
-      // as a reply streams in, not each time the timeline draws the same message again.
-      resetKeys={[Component, JSON.stringify(event.content)]}
-      onError={(thrown: unknown, info) => {
-        // eslint-disable-next-line no-console
-        console.error(`[plugin ${tag}] failed to render a message; core renders it`, thrown);
-        reportBoundaryError(pluginFailure(tag, thrown), info.componentStack);
-      }}
-    >
-      {wrapBody ? wrapBody(body) : body}
-      {actions}
-    </ErrorBoundary>
-  );
-}
-
-/** A plugin supplies the body, but grouped members still need the host's actions. */
-function GroupedPluginAttachmentActions({
-  content,
-  mEvent,
-}: {
-  content: Content;
-  mEvent?: MatrixEvent;
-}) {
-  const owner = getEventAttachmentOwner(mEvent);
-  const filename = readFileName(content) ?? '';
-  const source = readMediaSource(content);
-  return (
-    <Box alignItems="Center" gap="100">
-      <AttachmentCopyLinkButton owner={owner} name={filename} />
-      {source && (
-        <FileDownloadButton
-          {...source}
-          owner={owner}
-          filename={filename}
-          mimeType={FALLBACK_MIMETYPE}
-        />
-      )}
-    </Box>
-  );
-}
-
 /**
  * The body of one timeline event: a client plugin's rendering when one of its message renderers
  * takes the event (src/app/plugins/messageRenderers.ts), else the app's own.
@@ -558,11 +504,8 @@ export function RenderMessageContent(props: RenderMessageContentProps) {
       event={event}
       fallback={core}
       wrapBody={props.wrapTextBody}
-      actions={
-        props.groupedAttachment && (
-          <GroupedPluginAttachmentActions content={event.content} mEvent={mEvent} />
-        )
-      }
+      groupedAttachment={props.groupedAttachment}
+      mEvent={mEvent}
     />
   ) : (
     core

@@ -338,6 +338,91 @@ test('a grouped photo root in Threads pages through both images and counts only 
   expect(remaining.content.body).toBe('west.png');
 });
 
+test('three photos use a lead tile, and a file splits two consecutive photo runs', async ({
+  page,
+}) => {
+  const world = await setup(page, 'split_album', 'classic');
+  const names = Array.from({ length: 7 }, (_, i) => `survey-${i + 1}.png`);
+  await sendFiles(page, footerOf(page, 'room'), [
+    ...names.slice(0, 3).map((name) => imageFile(name)),
+    zipFile('survey.zip'),
+    ...names.slice(3).map((name) => imageFile(name)),
+  ]);
+  const root = await eventByBody(world, names[0]!);
+  const row = rowOf(page, root.event_id);
+  const photos = row.getByRole('img', { name: /^survey-\d+\.png$/ });
+  await expect(photos).toHaveCount(7);
+  const boxes = await Promise.all(
+    names.slice(0, 4).map((name) => row.getByRole('img', { name, exact: true }).boundingBox())
+  );
+  const [lead, top, bottom, next] = boxes.map((box) => box!);
+  expect(lead!.y).toBe(top!.y);
+  expect(bottom!.x).toBe(top!.x);
+  expect(bottom!.y).toBeGreaterThanOrEqual(top!.y + top!.height);
+  expect(lead!.y + lead!.height).toBe(bottom!.y + bottom!.height);
+  const file = (await row
+    .getByRole('button', { name: 'Download survey.zip', exact: true })
+    .boundingBox())!;
+  expect(file.y).toBeGreaterThanOrEqual(lead!.y + lead!.height);
+  expect(next!.y).toBeGreaterThan(file.y + file.height);
+  await expect(row.getByRole('button', { name: /more photos/ })).toHaveCount(0);
+});
+
+test('a compact photo album keeps all twenty originals in timeline order', async ({
+  context,
+  page,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const world = await setup(page, 'album', 'threaded');
+  const mediaRequests: string[] = [];
+  page.on('request', (request) => {
+    if (/\/(download|thumbnail)\//.test(request.url()))
+      mediaRequests.push(new URL(request.url()).pathname);
+  });
+  const files = Array.from({ length: 20 }, (_, i) => imageFile(`album-${i + 1}.png`));
+  await sendFiles(page, footerOf(page, 'room'), files);
+  const root = await eventByBody(world, 'album-1.png');
+  const last = await eventByBody(world, 'album-20.png');
+  const row = rowOf(page, root.event_id);
+  const photos = row.getByRole('img', { name: /^album-\d+\.png$/ });
+  await expect(photos).toHaveCount(4);
+  const [a, b, c, d] = await Promise.all(
+    [0, 1, 2, 3].map(async (i) => (await photos.nth(i).boundingBox())!)
+  );
+  expect(mediaRequests).not.toContainEqual(
+    expect.stringContaining(String(last.content.url).slice('mxc://'.length))
+  );
+  expect(a!.y).toBe(b!.y);
+  expect(c!.y).toBe(d!.y);
+  expect(c!.y).toBeGreaterThanOrEqual(a!.y + a!.height);
+  expect(a!.x).toBe(c!.x);
+  expect(b!.x).toBe(d!.x);
+  expect(a!.height).toBe(d!.height);
+  const more = row.getByRole('button', { name: 'View 16 more photos', exact: true });
+  await expect(more).toHaveText('+16');
+  await photos.nth(3).click();
+  const fourth = page.getByRole('dialog', { name: 'album-4.png', exact: true });
+  await expect(fourth).toBeVisible();
+  await fourth.getByRole('button', { name: 'Close', exact: true }).click();
+  await more.press('Enter');
+  await expect(fourth).toBeVisible();
+  const viewer = page.getByRole('dialog');
+  const next = viewer.getByRole('button', { name: 'Next image', exact: true });
+  for (const { name } of files.slice(4)) {
+    await next.click();
+    await expect(viewer).toHaveAccessibleName(name);
+  }
+  await copyFileLink(viewer, 'album-20.png').click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toContain(last.event_id);
+  const saved = page.waitForEvent('download');
+  await viewer.getByRole('button', { name: 'Download', exact: true }).click();
+  expect((await saved).suggestedFilename()).toBe('album-20.png');
+  await viewer.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(photos).toHaveCount(4);
+});
+
 test('a short photo keeps View and the loaded preview clickable at their centers', async ({
   page,
 }) => {
@@ -408,6 +493,9 @@ test.describe('on a narrow touchscreen', () => {
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(page.getByRole('menuitem', { name: 'Copy Link', exact: true })).toHaveCount(0);
     await expect(copyFileLink(row, 'buoy.png')).toBeHidden();
+    const heldDownload = page.waitForEvent('download');
+    await row.getByRole('button', { name: 'Download pier.png', exact: true }).tap();
+    expect((await heldDownload).suggestedFilename()).toBe('pier.png');
     await buoy.tap();
     const viewer = page.getByRole('dialog', { name: 'buoy.png', exact: true });
     const title = viewer.getByText('buoy.png', { exact: true });
@@ -416,8 +504,47 @@ test.describe('on a narrow touchscreen', () => {
     await expect(download).toBeInViewport({ ratio: 1 });
     await page.evaluate(() => document.fonts.ready);
     const titleBox = (await title.boundingBox())!;
-    expect((await download.boundingBox())!.y).toBeGreaterThanOrEqual(titleBox.y + titleBox.height);
+    for (const action of [download, copyFileLink(viewer, 'buoy.png')]) {
+      const box = (await action.boundingBox())!;
+      expect(box.y).toBeGreaterThanOrEqual(titleBox.y + titleBox.height);
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+    }
     expect(await title.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  });
+
+  test('the overflow opens an unloaded album without taking the View or Retry hitbox', async ({
+    page,
+  }) => {
+    await seedSettings(page, { mediaAutoLoad: false });
+    const world = await setup(page, 'unloaded_album', 'classic');
+    const files = Array.from({ length: 5 }, (_, i) => imageFile(`unloaded-${i + 1}.png`));
+    await sendFiles(page, footerOf(page, 'room'), files);
+    const root = await eventByBody(world, 'unloaded-1.png');
+    const fourth = await eventByBody(world, 'unloaded-4.png');
+    const row = rowOf(page, root.event_id);
+    const views = row.getByRole('button', { name: 'View', exact: true });
+    await expect(views).toHaveCount(4);
+    await expect(row.getByRole('img', { name: /^unloaded-\d+\.png$/ })).toHaveCount(0);
+    const mxcPath = String(fourth.content.url).slice('mxc://'.length);
+    const failPhoto = (url: URL) => url.pathname.includes(mxcPath);
+    await page.route(failPhoto, (route) => route.abort());
+    await views.nth(3).tap();
+    const retry = row.getByRole('button', { name: 'Retry', exact: true });
+    await expect(retry).toBeVisible();
+    const more = row.getByRole('button', { name: 'View 1 more photo', exact: true });
+    await expect(more).toHaveText('+1');
+    await more.tap();
+    const viewer = page.getByRole('dialog', { name: 'unloaded-4.png', exact: true });
+    await expect(viewer).toBeVisible();
+    await viewer.getByRole('button', { name: 'Next image', exact: true }).tap();
+    const fifth = page.getByRole('dialog', { name: 'unloaded-5.png', exact: true });
+    await expect(fifth.getByRole('button', { name: 'Download', exact: true })).toBeEnabled();
+    await fifth.getByRole('button', { name: 'Close', exact: true }).tap();
+    await page.unroute(failPhoto);
+    await retry.tap();
+    await expect(row.getByRole('img', { name: 'unloaded-4.png', exact: true })).toBeVisible();
+    await expect(views).toHaveCount(3);
   });
 });
 

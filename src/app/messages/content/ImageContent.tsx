@@ -45,6 +45,8 @@ type ImageContentProps = {
   autoPlay?: boolean;
   markedAsSpoiler?: boolean;
   onFallbackToFile?: () => void;
+  fallback?: ReactNode;
+  albumMore?: number;
   renderImage: (props: RenderImageContentProps) => ReactNode;
 };
 
@@ -69,9 +71,13 @@ const getImageThumbnail = (info: IImageInfo | undefined): ImageThumbnail | undef
 };
 
 /** A layer over the whole image box that centres what it holds, such as a button or spinner. */
-function CenteredLayer({ children }: { children: ReactNode }) {
+function CenteredLayer({ children, aboveBadge }: { children: ReactNode; aboveBadge?: boolean }) {
   return (
-    <Box className={css.AbsoluteContainer} alignItems="Center" justifyContent="Center">
+    <Box
+      className={classNames(css.AbsoluteContainer, aboveBadge && css.AbovePhotoMore)}
+      alignItems="Center"
+      justifyContent="Center"
+    >
       {children}
     </Box>
   );
@@ -95,6 +101,8 @@ export const ImageContent = as<'div', ImageContentProps>(
       autoPlay = true,
       markedAsSpoiler = false,
       onFallbackToFile,
+      fallback,
+      albumMore,
       renderImage,
       className,
       style,
@@ -203,7 +211,9 @@ export const ImageContent = as<'div', ImageContentProps>(
     // viewer gets it as it is, to show it the same way and save the file under it.
     const shownName = revealDirectionControls(body);
     const caption = { alt: shownName, title: shownName };
-    const showViewer = () => setViewerOpen(true);
+    const showViewer = () => {
+      if (spoilerRevealed) setViewerOpen(true);
+    };
     const showViewerOnEnter = (evt: React.KeyboardEvent<HTMLElement>) => {
       if (evt.key !== 'Enter') return;
       evt.preventDefault();
@@ -223,36 +233,38 @@ export const ImageContent = as<'div', ImageContentProps>(
       </Box>
     );
 
+    const more = !!albumMore && !markedAsSpoiler && (
+      <Button
+        type="button"
+        variant="Secondary"
+        fill="None"
+        radii="Pill"
+        size="300"
+        className={classNames(css.PhotoMore, !fallback && css.PhotoMoreOverlay)}
+        aria-label={t('sharedUi.imageContent.viewMorePhotos', { count: albumMore })}
+        onClick={showViewer}
+      >
+        <Text size="B300" dir="ltr">
+          {t('sharedUi.imageContent.morePhotos', { count: albumMore })}
+        </Text>
+      </Button>
+    );
     const preview = (
       <Box
         className={classNames(
           css.RelativeBase,
           photoGesture && css.PhotoFrame,
           shortcuts && unavailable && css.PhotoUnavailable,
+          albumMore !== undefined && css.AlbumPhoto,
           className
         )}
-        style={style ?? { aspectRatio }}
+        style={albumMore === undefined ? (style ?? { aspectRatio }) : undefined}
         {...props}
         {...(photoGesture && longPress)}
         tabIndex={photoGesture ? -1 : undefined}
         ref={ref}
       >
         {blurHash && !loaded && <BlurHash hash={blurHash} className={css.PhotoPreview} />}
-        {viewerOpen && (
-          // The viewer loads and saves the original, never the timeline's thumbnail.
-          <ImageGallery
-            slide={{
-              eventId: owner?.eventId ?? '',
-              body,
-              url,
-              mimeType: mimeType ?? FALLBACK_MIMETYPE,
-              info: info ?? {},
-              encInfo,
-              owner,
-            }}
-            requestClose={closeViewer}
-          />
-        )}
         {src && (
           <Box
             className={classNames(
@@ -280,7 +292,7 @@ export const ImageContent = as<'div', ImageContentProps>(
             {renderImage({
               src,
               ...caption,
-              tabIndex: 0,
+              tabIndex: spoilerRevealed ? 0 : -1,
               onClick: showViewer,
               onKeyDown: showViewerOnEnter,
               onLoad: () => setLoaded(true),
@@ -299,7 +311,7 @@ export const ImageContent = as<'div', ImageContentProps>(
           </CenteredLayer>
         )}
         {needsLoad && (
-          <CenteredLayer>
+          <CenteredLayer aboveBadge={!!more}>
             <Button variant="Secondary" fill="Solid" radii="300" size="300" onClick={load}>
               <Text size="B300">{t('sharedUi.imageContent.view')}</Text>
             </Button>
@@ -312,7 +324,7 @@ export const ImageContent = as<'div', ImageContentProps>(
             </CenteredLayer>
           )}
         {loadFailed && (
-          <CenteredLayer>
+          <CenteredLayer aboveBadge={!!more}>
             <Button
               variant="Critical"
               fill="Soft"
@@ -330,13 +342,38 @@ export const ImageContent = as<'div', ImageContentProps>(
           </CenteredLayer>
         )}
         {ready && actions}
+        {more}
       </Box>
     );
 
     return (
       <>
-        {preview}
-        {unavailable && actions}
+        {fallback ? (
+          <>
+            {fallback}
+            {more}
+          </>
+        ) : (
+          <>
+            {preview}
+            {unavailable && actions}
+          </>
+        )}
+        {viewerOpen && (
+          // The viewer loads and saves the original, never the timeline's thumbnail.
+          <ImageGallery
+            slide={{
+              eventId: owner?.eventId ?? '',
+              body,
+              url,
+              mimeType: mimeType ?? FALLBACK_MIMETYPE,
+              info: info ?? {},
+              encInfo,
+              owner,
+            }}
+            requestClose={closeViewer}
+          />
+        )}
       </>
     );
   }

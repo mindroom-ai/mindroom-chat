@@ -1,4 +1,4 @@
-import type { ComponentProps } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { EventStatus, type EventTimelineSet, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import type { CompleteAttachmentSend } from '../../event-store/timeline/completeAttachmentSends';
 import {
@@ -9,11 +9,12 @@ import {
 } from '../../matrix/room';
 import { RenderMessageContent } from '../../messages/content/RenderMessageContent';
 import { MessageEditNotDecryptedContent } from '../../messages/content/FallbackContent';
-import { readFileName, readImageAttachment } from '../../messages/content/MsgTypeRenderers';
+import { readFileName } from '../../messages/content/MsgTypeRenderers';
 import { MessageEditor } from '../../messages/edit/MessageEditor';
 import type { MessageEditDraft } from '../../messages/edit/useMessageEditDraft';
 import { FailedSendActions } from '../../messages/FailedSendActions';
 import { captionShowsHiddenPaste, PasteAttachmentsContext } from '../../messages/pasteAttachments';
+import { attachmentSendMemberTimelineSet } from '../attachmentSendRows';
 import { CollapsibleMessage } from '../CollapsibleMessage';
 import { getSendStateEvent, PENDING_SEND_STATUSES } from '../pluginMessageGroups';
 import {
@@ -21,6 +22,7 @@ import {
   getCollapsibleMessageMode,
   shouldForceCollapsibleMessageOverflow,
 } from '../threadCollapsibleMessages';
+import { AttachmentSendFiles } from './AttachmentSendFiles';
 import type { TimelineMessageData } from './types';
 import * as css from './attachmentSendContent.css';
 
@@ -54,8 +56,7 @@ export const renderAttachmentSendContent = ({
   const members = group.members.map((event) => {
     const id = event.getId()!;
     const root = event.threadRootId;
-    const memberSet =
-      (root && root !== id ? room.getThread(root)?.timelineSet : undefined) ?? timelineSet;
+    const memberSet = attachmentSendMemberTimelineSet(room, event, timelineSet);
     const edit = getEditedEvent(id, event, memberSet);
     const content = getLatestMessageContent(event, edit) as Record<string, unknown>;
     const sendState = getSendStateEvent(event, edit);
@@ -65,7 +66,8 @@ export const renderAttachmentSendContent = ({
       </div>
     );
     renderedEvents?.push(event, ...getPendingEdits(id, event, memberSet));
-    const body = (hydrateLongText: boolean) => (
+    const edited = !!edit || !!event.replacingEvent();
+    const body = (hydrateLongText: boolean, albumMore?: number) => (
       <RenderMessageContent
         {...template}
         eventId={id}
@@ -75,37 +77,35 @@ export const renderAttachmentSendContent = ({
         ts={event.getTs()}
         threadId={root && root !== id ? root : template.threadId}
         getContent={(() => content) as <T>() => T}
-        edited={!!edit || !!event.replacingEvent()}
+        edited={edited}
+        attachmentEdit={edit}
+        albumMore={albumMore}
         pendingSend={PENDING_SEND_STATUSES.has(sendState.status)}
         failedSend={sendState.status === EventStatus.NOT_SENT}
         hydrateLongText={hydrateLongText}
-        groupedAttachment={id !== captionId}
+        groupedAttachment={event !== group.caption}
         wrapFileCaption={undefined}
         wrapTextBody={undefined}
       />
     );
     const shownInCaption = !editDraft && captionShowsHiddenPaste(pasteAttachments, captionId, id);
-    return { event, id, content, body, edit, editWarning, sendState, shownInCaption };
-  });
-  const caption = group.caption ? members.pop() : undefined;
-  const blocks: (typeof members)[] = [];
-  const isPhoto = (content: Record<string, unknown>) => {
-    if (content.msgtype !== 'm.image') return false;
-    const image = readImageAttachment(content);
-    return !!image && image !== 'file';
-  };
-  for (const file of members) {
-    const last = blocks.at(-1);
-    if (last?.[0] && isPhoto(last[0].content) && isPhoto(file.content)) last.push(file);
-    else blocks.push([file]);
-  }
-  const drawFile = ({ id, body, editWarning, shownInCaption }: (typeof members)[number]) =>
-    (!shownInCaption || editWarning) && (
-      <div key={id} className={css.file}>
-        {!shownInCaption && body(true)}
+    const retry = event !== group.anchor &&
+      !(event === group.caption && editDraft) &&
+      !template.readOnly &&
+      sendState.status === EventStatus.NOT_SENT && (
+        <FailedSendActions room={room} event={sendState} />
+      );
+    const after: ReactNode = (editWarning || retry) && (
+      <>
         {editWarning}
-      </div>
+        {retry}
+      </>
     );
+    const plain = !edited && !editWarning && !sendState.status && !shownInCaption;
+    return { event, id, content, body, edit, after, shownInCaption, plain };
+  });
+  const caption = members.find((member) => member.event === group.caption);
+  const files = members.filter((member) => member.event !== group.caption);
   const captionBody = () => {
     if (!caption) return null;
     const { event, id, content, edit, body } = caption;
@@ -144,24 +144,16 @@ export const renderAttachmentSendContent = ({
           >
             {captionBody()}
           </PasteAttachmentsContext>
-          {caption.editWarning}
-          {!editDraft &&
-            !template.readOnly &&
-            caption.sendState.status === EventStatus.NOT_SENT && (
-              <FailedSendActions room={room} event={caption.sendState} />
-            )}
+          {caption.after}
         </div>
       )}
-      {blocks.map((block) =>
-        block.length === 1 ? (
-          drawFile(block[0]!)
-        ) : (
-          <div key={block[0]!.id} className={css.gallery}>
-            {block.map(drawFile)}
-          </div>
-        )
-      )}
+      <AttachmentSendFiles files={files} roomId={room.roomId} />
     </div>
   );
-  return { node, caption, firstAttachmentName: readFileName(members[0]!.content) ?? null };
+  return {
+    node,
+    caption,
+    firstAttachmentName:
+      group.anchor === group.caption ? undefined : (readFileName(files[0]?.content ?? {}) ?? null),
+  };
 };

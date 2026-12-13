@@ -69,6 +69,18 @@ export const attachmentSendRows = ({
   return byAnchor.size ? { byAnchor, hiddenEventIds } : EMPTY_ATTACHMENT_SEND_ROWS;
 };
 
+/** A folded child still takes edits from the set that owns it. */
+export const attachmentSendMemberTimelineSet = (
+  room: Room,
+  event: MatrixEvent,
+  fallback: EventTimelineSet
+) => {
+  const root = event.threadRootId;
+  return (
+    (root && root !== event.getId() ? room.getThread(root)?.timelineSet : undefined) ?? fallback
+  );
+};
+
 /** Include a drawn anchor's members for gallery and paste matching, once each. */
 export const expandAttachmentSendRows = (
   rows: readonly MatrixEvent[],

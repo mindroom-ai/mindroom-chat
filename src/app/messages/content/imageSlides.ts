@@ -4,6 +4,7 @@ import type { EncryptedAttachmentInfo } from 'browser-encrypt-attachment';
 import type { IImageInfo } from '../../matrix/types/common';
 import {
   getEventAttachmentOwner,
+  getEventAttachmentOwnerForRevision,
   type EventAttachmentOwner,
 } from '../../matrix/protocol/eventAttachments';
 import { MEDIA_SPOILER_PROPERTY } from '../../matrix/send/msgContent';
@@ -50,6 +51,8 @@ export const buildImageSlides = (
     if (content.msgtype !== MsgType.Image || content[MEDIA_SPOILER_PROPERTY] === true) return [];
     const image = readImageAttachment(content);
     if (!image || image === 'file' || isHidden(event)) return [];
-    const owner = edit ? getEventAttachmentOwner(edit, event) : getEventAttachmentOwner(event);
+    const owner = edit
+      ? getEventAttachmentOwnerForRevision(event, edit.getId() ?? '', edit)
+      : getEventAttachmentOwner(event);
     return [{ eventId, ...image, owner }];
   });

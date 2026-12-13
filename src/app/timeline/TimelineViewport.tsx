@@ -58,6 +58,11 @@ import {
   ImageSlidesContext,
   type ImageSlide,
 } from '../messages/content/imageSlides';
+import {
+  attachmentSendMemberTimelineSet,
+  expandAttachmentSendRows,
+  type AttachmentSendRows,
+} from './attachmentSendRows';
 import { forkPrefixThreadId, rowEditTimelineSet, rowEventRoom } from './forkPrefixTimelineSet';
 import { ThreadConversationCostProvider } from '../event-store/threads/useThreadConversationCost';
 import {
@@ -235,6 +240,7 @@ export const useTimelineImageSlides = (opts: {
   room: Room;
   events: readonly MatrixEvent[];
   rowTimelineSet: EventTimelineSet;
+  attachmentSends: AttachmentSendRows;
   forkPrefixEventIds?: ReadonlySet<string>;
   isHiddenByPlugin?: (event: MatrixEvent) => boolean;
   ignoredUsersSet: ReadonlySet<string>;
@@ -243,16 +249,20 @@ export const useTimelineImageSlides = (opts: {
   return useCallback(() => {
     const s = sourceRef.current;
     return buildImageSlides(
-      s.events,
+      expandAttachmentSendRows(s.events, s.attachmentSends),
       (event) => {
         const prefix = s.forkPrefixEventIds
           ? forkPrefixThreadId(event, event.getId() ?? '', s.forkPrefixEventIds)
           : undefined;
-        return rowEditTimelineSet(
-          rowEventRoom(s.mx, s.room, event, prefix),
-          prefix,
-          s.rowTimelineSet
-        );
+        if (prefix)
+          return rowEditTimelineSet(
+            rowEventRoom(s.mx, s.room, event, prefix),
+            prefix,
+            s.rowTimelineSet
+          );
+        return s.attachmentSends.hiddenEventIds.has(event.getId() ?? '')
+          ? attachmentSendMemberTimelineSet(s.room, event, s.rowTimelineSet)
+          : s.rowTimelineSet;
       },
       s.isHiddenByPlugin ?? NEVER_HIDDEN,
       s.ignoredUsersSet

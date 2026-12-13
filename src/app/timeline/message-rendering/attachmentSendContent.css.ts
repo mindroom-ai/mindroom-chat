@@ -7,6 +7,13 @@ export const gallery = style({
   gap: toRem(6),
   gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
   inlineSize: 'min(100%, 28rem)',
-  alignItems: 'start',
 });
 export const file = style({ minInlineSize: 0 });
+export const tile = style([
+  file,
+  {
+    display: 'flex',
+    flexDirection: 'column',
+    selectors: { [`${gallery}[data-photo-count="3"] > &:first-child`]: { gridRow: 'span 2' } },
+  },
+]);

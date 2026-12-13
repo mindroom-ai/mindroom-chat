@@ -1,5 +1,5 @@
 import { createContainer, style } from '@vanilla-extract/css';
-import { config, DefaultReset } from 'folds';
+import { color, config, DefaultReset, toRem } from 'folds';
 import { glassSurface } from '../../ui/styles/Glass.css';
 
 // Layers over an image or video thumbnail: the media fills the base, overlays sit on top.
@@ -49,3 +49,22 @@ export const PhotoActions = style([
     },
   },
 ]);
+
+export const AlbumPhoto = style({
+  blockSize: 'auto',
+  minBlockSize: '5rem',
+  aspectRatio: '4 / 3',
+  flex: '1 0 auto',
+  borderRadius: config.radii.R400,
+});
+
+export const PhotoMore = style([
+  glassSurface({ level: 'overlay', variant: 'Surface' }),
+  { alignSelf: 'end', marginBlockStart: 'auto', color: color.Surface.OnContainer },
+]);
+export const PhotoMoreOverlay = style({
+  position: 'absolute',
+  insetBlockEnd: toRem(6),
+  insetInlineEnd: toRem(6),
+});
+export const AbovePhotoMore = style({ insetBlockEnd: toRem(38) });
