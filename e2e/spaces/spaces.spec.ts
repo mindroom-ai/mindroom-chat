@@ -102,7 +102,7 @@ test('a space is created from the rail and filled from its lobby', async ({ page
   });
 
   // Add -> Add Existing Room: pick one of the user's rooms.
-  await nav.getByRole('link', { name: 'Space overview', exact: true }).click();
+  await nav.getByRole('link', { name: 'Overview of Garden club', exact: true }).click();
   await expect(lobbyCard(page, 'Seedlings')).toBeVisible();
   await page.getByRole('button', { name: 'Add', exact: true }).first().click();
   await page.getByRole('menuitem', { name: 'Add Existing Room', exact: true }).click();

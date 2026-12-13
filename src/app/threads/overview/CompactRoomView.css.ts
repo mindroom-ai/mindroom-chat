@@ -9,7 +9,12 @@ import {
 import { DefaultReset, color, config, toRem } from 'folds';
 import { TABLET_MAX_WIDTH } from '../../lib/screenBreakpoints';
 import { Viewport } from '../../ui/InsetScrollbar.css';
-import { footerInset, overviewInset, topInset, Scroll } from '../../ui/styles/RoomOverlay.css';
+import {
+  footerInset,
+  overviewInset,
+  topInset,
+  ScrollViewport,
+} from '../../ui/styles/RoomOverlay.css';
 import { motion } from '../../ui/styles/Motion.css';
 import { transition } from '../../ui/styles/transition';
 import { COMPACT_COLUMN_MIN_WIDTH_PX } from './compactColumnsLayout';
@@ -45,7 +50,7 @@ const roomInsets = {
 };
 const pageTopPadding = `calc(${overviewInset} + ${config.space.S100})`;
 
-export const View = style([ViewBase, Scroll, roomInsets]);
+export const View = style([ViewBase, ScrollViewport, roomInsets]);
 export const ViewPage = style([
   ViewBase,
   Viewport,

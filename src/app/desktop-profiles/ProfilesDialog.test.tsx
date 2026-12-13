@@ -49,7 +49,7 @@ function setup() {
   const profiles = {
     currentId: 'default',
     list,
-    open: vi.fn<DesktopProfilesBridge['open']>(),
+    open: vi.fn<DesktopProfilesBridge['open']>().mockResolvedValue({ ok: true, value: undefined }),
     save: vi.fn<DesktopProfilesBridge['save']>().mockResolvedValue({ ok: true, value: 'new' }),
     remove: vi
       .fn<DesktopProfilesBridge['remove']>()
@@ -85,6 +85,16 @@ it('opens on demand, keeps live data, and saves a chosen preset or staged image'
     openDesktopProfiles();
   });
   await screen.findByText('Work');
+  expect(
+    screen.getByText('Each profile opens a separate app with its own icon and accounts.')
+  ).toBeTruthy();
+  const current = screen.getByText('Current').closest('li')!;
+  expect(within(current).getByText('Default')).toBeTruthy();
+  expect(within(current).queryByRole('button', { name: 'Open' })).toBeNull();
+  await act(async () => {
+    fireEvent.click(button('Open'));
+  });
+  expect(profiles.open).toHaveBeenCalledExactlyOnceWith('work');
   await act(async () => {
     emit({ type: 'profiles-changed' });
   });
@@ -103,7 +113,7 @@ it('opens on demand, keeps live data, and saves a chosen preset or staged image'
     icon: { preset: 'cobalt' },
     openOnLaunch: true,
   });
-  fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]!);
+  fireEvent.click(within(current).getByRole('button', { name: 'Edit' }));
   expect(screen.queryByRole('checkbox')).toBeNull();
   await act(() => fireEvent.click(button('Choose image…')));
   await act(() => fireEvent.click(button('Save')));

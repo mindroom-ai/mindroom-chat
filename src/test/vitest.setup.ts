@@ -159,6 +159,7 @@ vi.mock('../app/ui/styles/RoomOverlay.css', () => ({
   DockBars: 'room-dock-bars',
   Overview: 'room-overview',
   overviewZIndex: 5,
+  ScrollViewport: 'room-scroll-viewport',
   Scroll: 'room-scroll',
   Scrollbar: 'room-scrollbar',
   headerInset: 'var(--room-header-height, 0px)',

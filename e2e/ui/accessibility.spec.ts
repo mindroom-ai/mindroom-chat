@@ -313,11 +313,12 @@ test.describe.serial('keyboard and accessibility', () => {
 
   test('a menu opened with Enter takes focus, and Escape gives it back to its button', async () => {
     const homeOptions = page.getByRole('button', { name: 'Home Options', exact: true });
+    const homeMenu = page.getByRole('menu', { name: 'Home Options', exact: true });
     await homeOptions.focus();
     await page.keyboard.press('Enter');
-    await expect(page.getByRole('menuitem', { name: 'Mark as Read' })).toBeFocused();
+    await expect(homeMenu.getByRole('menuitemradio', { name: 'Recent activity' })).toBeFocused();
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('menuitem', { name: 'Mark as Read' })).toHaveCount(0);
+    await expect(homeMenu).toHaveCount(0);
     await expect(homeOptions).toBeFocused();
 
     await openRoom(page);

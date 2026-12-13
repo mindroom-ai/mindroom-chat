@@ -14,6 +14,19 @@ export const MermaidViewport = style({
   overscrollBehaviorInline: 'contain',
 });
 
+export const MermaidButton = style({
+  display: 'flex',
+  justifyContent: 'center',
+  inlineSize: '100%',
+  padding: 0,
+  border: 0,
+  background: 'transparent',
+  color: 'inherit',
+  font: 'inherit',
+  cursor: 'zoom-in',
+  selectors: { '&:focus-visible': { outline: '2px solid currentColor', outlineOffset: 2 } },
+});
+
 export const MermaidSvg = style({
   display: 'flex',
   justifyContent: 'center',

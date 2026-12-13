@@ -249,7 +249,7 @@ test("a card opens the plugin's panel with its request, which stays open in its 
     await expect(panel(page)).toHaveCount(0);
 
     // Another account in this browser never sees it; back on the first, it is still open.
-    await chooseFromAccountMenu(page, 'Add Account');
+    await chooseFromAccountMenu(page, 'Add account');
     await loginWithPassword(page, { homeserver: HOMESERVER, ...bob, addAccount: true });
     await page.goto(threadPath);
     await card(page, 1);

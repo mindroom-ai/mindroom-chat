@@ -89,6 +89,19 @@ export const RecentHeader = style({
 
 export const ThreadList = style({ listStyle: 'none', margin: 0, padding: 0 });
 
+export const ThreadItem = style({ position: 'relative' });
+
+// The decorative face sits in the row's first column, outside the button's label.
+export const ThreadAvatar = style({
+  position: 'absolute',
+  insetBlock: `0 ${config.borderWidth.B300}`,
+  insetInlineStart: config.space.S100,
+  display: 'flex',
+  alignItems: 'center',
+  pointerEvents: 'none',
+  '@media': { [PHONE]: { insetBlockStart: config.space.S200, alignItems: 'start' } },
+});
+
 // The notices under the list (`account/onboarding/WelcomeNotice.css.ts`) line up with these
 // columns: avatar 1.25rem, dot slot 0.375rem, gaps 0.625rem.
 export const ThreadRow = style({
@@ -111,7 +124,7 @@ export const ThreadRow = style({
   '@media': { [PHONE]: { alignItems: 'start' } },
 });
 
-export const ThreadDotSlot = style({ display: 'flex', justifyContent: 'center' });
+export const ThreadDotSlot = style({ gridColumn: 2, display: 'flex', justifyContent: 'center' });
 
 export const ThreadDot = style({
   width: toRem(6),

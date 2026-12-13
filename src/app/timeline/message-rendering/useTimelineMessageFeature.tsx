@@ -63,8 +63,8 @@ import { MessageLayout, settingsAtom, type Settings } from '../../preferences/se
 import { composerReplyDraftAtom } from '../../composer/roomInputDrafts';
 import { ConversationViewContext } from '../../navigation/conversationView';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
+import { canEditMessageEvent } from '../../messages/edit/canEditMessageEvent';
 import {
-  canEditEvent,
   getEditedEvent,
   getEventReactions,
   getLatestMessageContent,
@@ -161,15 +161,15 @@ type UseTimelineMessageFeatureOptions = TimelineSettings & {
 };
 
 /**
- * The user's latest text message among `events` (newest last), a long text sent as a file
- * included, when the server has confirmed it. While the latest is still sending there is none:
+ * The user's latest editable message among `events` (newest last), when the server has
+ * confirmed it. While the latest is still sending there is none:
  * the message before it is not the one the user means, and an edit would overwrite it.
  */
 const latestConfirmedOwnMessage = (
   client: MatrixClient,
   events: MatrixEvent[]
 ): MatrixEvent | undefined => {
-  const latest = [...events].reverse().find((event) => canEditEvent(client, event));
+  const latest = [...events].reverse().find((event) => canEditMessageEvent(client, event));
   return latest && isConfirmedMatrixEventId(latest.getId()) ? latest : undefined;
 };
 

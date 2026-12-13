@@ -1082,7 +1082,7 @@ describe('DesktopAccessModal', () => {
       screen.queryByText('Shell ready - Waiting for macOS screen & input permissions')
     ).toBeNull();
     expect(
-      screen.getByText(
+      await screen.findByText(
         'code can see your screen, control every app, and run shell commands as your macOS user without asking, including after restart. Stop anytime from the menu bar.'
       )
     ).toBeTruthy();

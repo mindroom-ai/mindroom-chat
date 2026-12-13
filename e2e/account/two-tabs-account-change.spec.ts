@@ -60,7 +60,7 @@ const bothTabsFollow = async (context: BrowserContext, browserName: string) => {
   const one = await context.newPage();
   await loginWithPassword(one, { homeserver: HOMESERVER, ...first });
   await expectShellOf(one, first, firstRoom);
-  await chooseFromAccountMenu(one, 'Add Account');
+  await chooseFromAccountMenu(one, 'Add account');
   await loginWithPassword(one, { homeserver: HOMESERVER, ...second, addAccount: true });
   await expectShellOf(one, second, secondRoom);
 

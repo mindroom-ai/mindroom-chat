@@ -537,10 +537,9 @@
   "featureUi": {
     "desktopProfiles": {
       "title": "Profiles",
-      "manage": "Profiles…",
       "close": "Close",
-      "description": "Profiles run as separate MindRoom app instances, each with its own app icon (in the Dock on macOS) and its own accounts. Use Accounts to switch sign-ins within one profile.",
-      "current": "This profile",
+      "description": "Each profile opens a separate app with its own icon and accounts.",
+      "current": "Current",
       "open": "Open",
       "edit": "Edit",
       "name": "Profile name",
@@ -799,6 +798,8 @@
     "spaceNav": {
       "toggleSpaceRooms": "Toggle rooms in {{name}}",
       "allThreadsIn": "All threads in {{name}}",
+      "overview": "Overview",
+      "overviewOf": "Overview of {{name}}",
       "options": "Space Options",
       "subspaceUnread": "{{name}}, unread messages",
       "backToParent": "Back to {{name}}",
@@ -964,12 +965,11 @@
     "accountMenu": {
       "open": "Open account menu for {{name}}",
       "otherAccounts": "Other accounts",
-      "manage": "Manage"
+      "manage": "Manage",
+      "logOut": "Log out"
     },
     "roomOrder": {
-      "sortRooms": "Sort rooms",
       "sortHeading": "Sort rooms",
-      "displayHeading": "Display",
       "recentActivity": "Recent activity",
       "aToZ": "A to Z",
       "customOrder": "Custom order",

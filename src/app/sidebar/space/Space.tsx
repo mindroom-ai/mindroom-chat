@@ -1,6 +1,5 @@
 import { type ReactNode, useRef } from 'react';
-import { Box, Icon, Icons, Text } from 'folds';
-import type { IconSrc } from 'folds';
+import { Box, Icon, Icons, Line, Text, type IconSrc } from 'folds';
 import { Navigate, useLocation, useMatch, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
@@ -56,11 +55,11 @@ import {
 } from '../../navigation/routeVisibility';
 import { useJoinedParentSpaces } from '../../matrix/state/useSpaceSearchRooms';
 import { BackToListButton } from '../../ui/page/PhoneBackButton';
-import { RoomSortMenu } from '../room-nav/RoomSortMenu';
+import { RoomSortMenuContent } from '../room-nav/RoomSortMenuContent';
 import { SortableRoomGroup } from '../room-nav/SortableRoomList';
 import { SpaceRoomSection, type SpaceSortControl, useSpaceRoomSections } from './SpaceRoomSection';
 import { makeNavScrollMemoryKey, useNavScrollPosition } from '../../ui/nav/navScrollMemory';
-import { AllThreadsLink, TopNavCategory } from '../home/HomeSections.css';
+import { TopNavCategory } from '../home/HomeSections.css';
 import { AllThreadsIcon } from '../home/HomeSectionChrome';
 import { ListChrome, ListInset, ListNavigation } from '../ListNavigation.css';
 import * as spaceHeaderCss from './SpaceHeader.css';
@@ -164,7 +163,7 @@ function ParentSpaceBack({ parent, others }: { parent: Room; others: Room[] }) {
   );
 }
 
-/** The space's title bar: its name, sort menu, quick add menu when allowed, and space options menu. */
+/** The space's title bar: its name, quick add menu when allowed, and space options menu. */
 function SpaceHeader({ roomIds, parents, sort }: SpaceHeaderProps) {
   const { t } = useTranslation();
   const space = useSpace();
@@ -193,14 +192,6 @@ function SpaceHeader({ roomIds, parents, sort }: SpaceHeaderProps) {
           </Text>
         </Box>
         <Box alignItems="Center" gap="100" shrink="No">
-          <RoomSortMenu
-            mode={sort.mode}
-            showTimes={sort.showTimes}
-            hasSavedOrder={sort.hasSavedOrder}
-            onModeChange={sort.setMode}
-            onShowTimesChange={sort.setShowTimes}
-            buttonClassName={spaceHeaderCss.SpaceHeaderAction}
-          />
           {permissions.canAdd && (
             <NavOptionsMenu
               icon={Icons.Plus}
@@ -223,18 +214,30 @@ function SpaceHeader({ roomIds, parents, sort }: SpaceHeaderProps) {
           <NavOptionsMenu
             label={t('featureUi.spaceNav.options')}
             width={220}
+            menuRole="menu"
             buttonClassName={spaceHeaderCss.SpaceHeaderAction}
           >
             {(close) => (
-              <SpaceMenuGroups
-                space={space}
-                permissions={permissions}
-                dialogs={dialogs}
-                onClose={close}
-                showAdd={false}
-                pinMode="toggle"
-                beforeMain={<MarkRoomsReadMenuItem roomIds={roomIds} onClose={close} />}
-              />
+              <>
+                <RoomSortMenuContent
+                  mode={sort.mode}
+                  showTimes={sort.showTimes}
+                  hasSavedOrder={sort.hasSavedOrder}
+                  onModeChange={sort.setMode}
+                  onShowTimesChange={sort.setShowTimes}
+                  onClose={close}
+                />
+                <Line size="300" />
+                <SpaceMenuGroups
+                  space={space}
+                  permissions={permissions}
+                  dialogs={dialogs}
+                  onClose={close}
+                  showAdd={false}
+                  pinMode="toggle"
+                  beforeMain={<MarkRoomsReadMenuItem roomIds={roomIds} onClose={close} />}
+                />
+              </>
             )}
           </NavOptionsMenu>
         </Box>
@@ -244,17 +247,22 @@ function SpaceHeader({ roomIds, parents, sort }: SpaceHeaderProps) {
   );
 }
 
-/** A shortcut row at the top of the space navigation, linking to one of the space's pages. */
-type SpacePageLinkProps = { icon: IconSrc; label: string; to: string; selected?: boolean };
+type SpacePageLinkProps = {
+  icon: IconSrc;
+  label: string;
+  scopedLabel: string;
+  to: string;
+  selected: boolean;
+};
 
 /** One of the shortcuts above the space's rooms, linking to one of its pages. */
-function SpacePageLink({ icon, label, to, selected }: SpacePageLinkProps) {
+function SpacePageLink({ icon, label, scopedLabel, to, selected }: SpacePageLinkProps) {
   return (
-    <NavItem aria-selected={selected} radii="400" variant="Background">
-      <NavLink className={AllThreadsLink} to={to}>
+    <NavItem aria-selected={selected} radii="300" className={spaceHeaderCss.ShortcutItem}>
+      <NavLink to={to} aria-label={scopedLabel} title={scopedLabel}>
         <NavItemContent as="span" className={spaceHeaderCss.ShortcutContent}>
-          <Icon size="100" src={icon} aria-hidden />
-          <Text as="span" size="Inherit" truncate>
+          <Icon className={spaceHeaderCss.ShortcutIcon} size="50" src={icon} aria-hidden />
+          <Text as="span" size="Inherit">
             {label}
           </Text>
         </NavItemContent>
@@ -333,18 +341,22 @@ export function Space() {
             <SpaceHeader roomIds={spaceRooms} parents={parents} sort={sort} />
             <NavCategory className={TopNavCategory}>
               {!phone && <CommandPaletteSearchField className={searchFieldCss.NavSearchField} />}
-              <SpacePageLink
-                icon={AllThreadsIcon}
-                label={t('featureUi.spaceNav.allThreadsIn', { name: title })}
-                to={getSpaceThreadsPath(spaceIdOrAlias)}
-                selected={threadsSelected}
-              />
-              <SpacePageLink
-                icon={Icons.Category}
-                label={t('sharedUi.space.overview')}
-                to={getSpaceLobbyPath(spaceIdOrAlias)}
-                selected={lobbySelected}
-              />
+              <div className={spaceHeaderCss.ShortcutRow}>
+                <SpacePageLink
+                  icon={AllThreadsIcon}
+                  label={t('home.recent.allThreads')}
+                  scopedLabel={t('featureUi.spaceNav.allThreadsIn', { name: title })}
+                  to={getSpaceThreadsPath(spaceIdOrAlias)}
+                  selected={threadsSelected}
+                />
+                <SpacePageLink
+                  icon={Icons.Category}
+                  label={t('featureUi.spaceNav.overview')}
+                  scopedLabel={t('featureUi.spaceNav.overviewOf', { name: title })}
+                  to={getSpaceLobbyPath(spaceIdOrAlias)}
+                  selected={lobbySelected}
+                />
+              </div>
             </NavCategory>
           </div>
         }

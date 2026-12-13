@@ -177,7 +177,7 @@ vi.mock('../../account/switcher/AccountMenu', () => ({
         })
       ),
       React.createElement('button', { 'aria-label': 'Add account', onClick: onAddAccount }),
-      React.createElement('button', { 'aria-label': 'Logout', onClick: onSignOut })
+      React.createElement('button', { 'aria-label': 'Log out', onClick: onSignOut })
     ),
 }));
 
@@ -313,7 +313,7 @@ describe('SettingsTab', () => {
     expect(store.get(settingsModalAtom)).toBeUndefined();
   });
 
-  it('opens the shared active-account logout confirmation from Logout and closes it on cancel', async () => {
+  it('opens the shared active-account logout confirmation from Log out and closes it on cancel', async () => {
     const { renderer } = renderSettingsTab([activeSession]);
     openAccountMenu(renderer);
     const dialogs = () =>
@@ -322,7 +322,7 @@ describe('SettingsTab', () => {
       );
 
     await act(async () => {
-      findButtonByAriaLabel(renderer, 'Logout')!.props.onClick();
+      findButtonByAriaLabel(renderer, 'Log out')!.props.onClick();
     });
 
     expect(dialogs()).toHaveLength(1);

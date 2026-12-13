@@ -593,10 +593,9 @@
   "featureUi": {
     "desktopProfiles": {
       "title": "الملفات الشخصية",
-      "manage": "الملفات الشخصية…",
       "close": "إغلاق",
-      "description": "يعمل كل ملف شخصي في نسخة مستقلة من MindRoom بأيقونة تطبيق خاصة به (في شريط Dock على macOS) وحساباته الخاصة. استخدم «الحسابات» للتبديل بين تسجيلات الدخول داخل الملف الشخصي نفسه.",
-      "current": "هذا الملف الشخصي",
+      "description": "يفتح كل ملف شخصي تطبيقًا منفصلًا بأيقونته وحساباته الخاصة.",
+      "current": "الحالي",
       "open": "فتح",
       "edit": "تعديل",
       "name": "اسم الملف الشخصي",
@@ -862,7 +861,9 @@
     },
     "spaceNav": {
       "toggleSpaceRooms": "إظهار غرف ⁨{{name}}⁩ أو طيّها",
-      "allThreadsIn": "كل المواضيع في ⁨{{name}}⁩",
+      "allThreadsIn": "كل سلاسل الرسائل في ⁨{{name}}⁩",
+      "overview": "نظرة عامة",
+      "overviewOf": "نظرة عامة على ⁨{{name}}⁩",
       "options": "خيارات المساحة",
       "subspaceUnread": "⁨{{name}}⁩، رسائل غير مقروءة",
       "backToParent": "العودة إلى ⁨{{name}}⁩",
@@ -1044,12 +1045,11 @@
     "accountMenu": {
       "open": "فتح قائمة حساب ⁨{{name}}⁩",
       "otherAccounts": "حسابات أخرى",
-      "manage": "إدارة"
+      "manage": "إدارة",
+      "logOut": "تسجيل الخروج"
     },
     "roomOrder": {
-      "sortRooms": "ترتيب الغرف",
       "sortHeading": "ترتيب الغرف",
-      "displayHeading": "العرض",
       "recentActivity": "النشاط الأخير",
       "aToZ": "من أ إلى ي",
       "customOrder": "ترتيب مخصص",

@@ -28,6 +28,7 @@ import {
 import { closeFilterPopover, openFilterFacet } from '../helpers/threadOverview';
 
 const PASSWORD = 'space-threads-e2e-password';
+const SPACE_NAME = 'Dev Workspace';
 const RUN = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const SHOTS_DIR =
   process.env.CAPTURE_SHOTS === '1'
@@ -114,7 +115,7 @@ const seedWorkspace = async (): Promise<SeededWorkspace> => {
   ]);
 
   const spaceId = await createPrivateSpace(HOMESERVER, user.accessToken, {
-    name: 'Dev Workspace',
+    name: SPACE_NAME,
     topic: 'Shared engineering rooms and active threads',
   });
   const platformSpaceId = await createPrivateSpace(HOMESERVER, user.accessToken, {
@@ -242,6 +243,14 @@ const openInContext = async (
   return { context, page };
 };
 
+const spaceLinks = (page: Page) => {
+  const nav = page.getByRole('navigation', { name: SPACE_NAME, exact: true });
+  return {
+    allThreads: nav.getByRole('link', { name: `All threads in ${SPACE_NAME}`, exact: true }),
+    overview: nav.getByRole('link', { name: `Overview of ${SPACE_NAME}`, exact: true }),
+  };
+};
+
 test.describe.serial('Space Threads overview', () => {
   let workspace: SeededWorkspace;
 
@@ -262,9 +271,21 @@ test.describe.serial('Space Threads overview', () => {
       await saveShot(page, 'before-space-lobby.png');
 
       const threadsPage = page.locator('[data-space-threads-page]');
-      // Open Space Threads from the Space sidebar.
-      await page.getByRole('link', { name: 'All threads' }).click();
+      const { allThreads, overview } = spaceLinks(page);
+      await expect(allThreads).toHaveText('All threads');
+      await expect(overview).toHaveText('Overview');
+      await expect(overview).toHaveAttribute('aria-current', 'page');
+      const [threadsBox, overviewBox] = await Promise.all([
+        allThreads.boundingBox(),
+        overview.boundingBox(),
+      ]);
+      expect(threadsBox!.y).toBeCloseTo(overviewBox!.y);
+      expect(threadsBox!.x + threadsBox!.width).toBeLessThan(overviewBox!.x);
+
+      await allThreads.click();
       await expect(threadsPage).toBeVisible({ timeout: 20_000 });
+      await expect(allThreads).toHaveAttribute('aria-current', 'page');
+      await expect(overview).not.toHaveAttribute('aria-current', 'page');
 
       // All four rooms' threads, including the Platform subspace, appear with room badges.
       await expect(threadsPage.getByText('Migrate session cache to Redis cluster')).toBeVisible({
@@ -361,9 +382,9 @@ test.describe.serial('Space Threads overview', () => {
       await saveShot(page, 'after-space-threads-only.png');
 
       // Navigating out of All threads and back preserves the selected room.
-      await page.getByRole('link', { name: 'Space overview' }).click();
+      await overview.click();
       await expect(threadsPage).toBeHidden();
-      await page.getByRole('link', { name: 'All threads' }).click();
+      await allThreads.click();
       await expect(threadsPage).toBeVisible({ timeout: 20_000 });
       await expect(filtersButton).toHaveAccessibleName('Filters 1');
       await expect(page.locator('[data-space-rooms-badge="true"]')).toHaveText('1 of 4 rooms');
@@ -485,7 +506,12 @@ test.describe.serial('Space Threads overview', () => {
   });
 
   test('renders cleanly in phone layout', async ({ browser }) => {
-    const phone = await openInContext(browser, PHONE, 'dark-theme', workspace.user);
+    const phone = await openInContext(
+      browser,
+      { ...PHONE, viewport: { width: 320, height: 700 } },
+      'dark-theme',
+      workspace.user
+    );
     try {
       await phone.page.goto(`/${encodeURIComponent(workspace.spaceId)}/threads`);
       const threadsPage = phone.page.locator('[data-space-threads-page]');
@@ -498,13 +524,54 @@ test.describe.serial('Space Threads overview', () => {
       await expect(phone.page.locator('[data-space-composer-picker="true"]')).toBeVisible();
       await saveShot(phone.page, 'after-space-threads-phone.png');
 
-      await phone.page.setViewportSize({ width: 390, height: 450 });
-      const list = threadsPage.locator('[data-space-threads-list]');
-      const bar = threadsPage.locator('[data-room-thread-overview]');
+      await phone.page.locator('#phone-nav-menu-button').tap();
+      const { allThreads, overview } = spaceLinks(phone.page);
+      await expect(allThreads).toBeVisible();
+      await expect(overview).toBeVisible();
+      const [threadsBox, overviewBox] = await Promise.all([
+        allThreads.boundingBox(),
+        overview.boundingBox(),
+      ]);
+      expect(threadsBox!.y).toBeCloseTo(overviewBox!.y);
+      expect(Math.min(threadsBox!.height, overviewBox!.height)).toBeGreaterThanOrEqual(44);
+      await phone.page.evaluate(() => document.fonts.ready.then(() => undefined));
+      for (const [link, label] of [
+        [allThreads, 'All threads'],
+        [overview, 'Overview'],
+      ] as const) {
+        const lines = await link.getByText(label, { exact: true }).evaluate((text) => {
+          const range = document.createRange();
+          range.selectNodeContents(text);
+          return new Set(Array.from(range.getClientRects(), (rect) => rect.top)).size;
+        });
+        expect.soft(lines, `"${label}" fits on one line at 320px`).toBe(1);
+      }
+      await overview.tap();
+      await expect(phone.page).toHaveURL(/\/lobby\/?$/);
+    } finally {
+      await phone.context.close();
+    }
+  });
+
+  test('keeps the phone list in place when opening and closing empty search', async ({
+    browser,
+  }) => {
+    const { context, page } = await openInContext(
+      browser,
+      { ...PHONE, viewport: { width: 390, height: 450 } },
+      'dark-theme',
+      workspace.user
+    );
+    try {
+      await page.goto(`/${encodeURIComponent(workspace.spaceId)}/threads`);
+      const main = page.getByRole('main');
+      const list = main.locator('[data-space-threads-list]');
+      const bar = main.locator('[data-room-thread-overview]');
       const search = bar.locator('[data-search-input]');
       const padding = () =>
         list.evaluate((el) => Number.parseFloat(getComputedStyle(el).paddingTop));
-      await phone.page.evaluate(() => document.fonts.ready.then(() => undefined));
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      await expect(list.locator('[data-thread-root-id]').first()).toBeVisible();
       await expect(list).not.toHaveAttribute('data-cards-pending');
       // Record transient jumps too: a later commit can put the list back where it started.
       const offsets = await list.evaluateHandle((el) => {
@@ -524,7 +591,7 @@ test.describe.serial('Space Threads overview', () => {
       expect(await list.evaluate((el) => el.scrollTop)).toBe(150);
       expect(await offsets.evaluate((seen) => [...seen])).toEqual([150]);
     } finally {
-      await phone.context.close();
+      await context.close();
     }
   });
 

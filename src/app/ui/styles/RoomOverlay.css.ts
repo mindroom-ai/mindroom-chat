@@ -97,11 +97,17 @@ export const Overview = style([
     display: 'flow-root',
   },
 ]);
-export const Scroll = style([
+export const ScrollViewport = style([
   Viewport,
   {
     scrollPaddingTop: topInset,
     scrollPaddingBottom: footerInset,
+  },
+]);
+export const Scroll = style([
+  ScrollViewport,
+  {
+    overflowAnchor: 'none',
   },
 ]);
 export const Scrollbar = style({ top: controlsTopInset, bottom: footerInset, zIndex: 3 });
