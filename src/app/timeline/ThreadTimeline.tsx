@@ -1294,8 +1294,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     timelineAtLiveEnd,
   });
 
-  const threadPaginatingBack = threadPagination.isPending('backward');
-  const loadingOlderHistory = threadPaginatingBack || initialBackwardLoading;
+  const loadingOlderHistory = threadPagination.isPending('backward') || initialBackwardLoading;
   const makeFindEntries = useCallback(() => {
     void rowDataRevision;
     void membershipRevision;
@@ -1363,7 +1362,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     older: {
       auto: !forkAt,
       hasMore: !forkAt && showThreadLoadOlder,
-      pending: threadPaginatingBack,
+      pending: loadingOlderHistory,
       count: ownThreadEvents.length,
       cursor: threadState.threadBackwardPaginationToken,
       load: threadPagination.paginateBackForFind,
