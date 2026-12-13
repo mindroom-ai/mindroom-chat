@@ -3,6 +3,7 @@ import { Direction, type MatrixClient, type MatrixEvent, type Room } from 'matri
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import to from 'await-to-js';
 import {
+  confirmBackwardStart,
   hasLoadedFirstThreadPage,
   readSdkBackwardToken,
 } from '../../event-store/sdk/threadBootstrapSdk';
@@ -223,12 +224,9 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
         if (live !== paginatedWindow) return false;
         const backwardStart = getFirstLinkedTimeline(live, Direction.Backward);
         const token = readSdkBackwardToken(thread, backwardStart, true);
-        if (token === null && backwardStart.getPaginationToken(Direction.Backward) !== null) {
-          backwardStart.setPaginationToken(null, Direction.Backward);
-        }
         const committed = session.commitPage(lease, {
           kind: 'back-network',
-          confirmedBackwardStart: token === null ? backwardStart : undefined,
+          confirmedBackwardStart: confirmBackwardStart(backwardStart, token),
         });
         if (committed) countCacheProbe('threadPaginateBackNetworkCommits');
         return committed;

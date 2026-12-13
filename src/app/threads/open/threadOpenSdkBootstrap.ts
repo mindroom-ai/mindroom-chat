@@ -28,6 +28,7 @@ import { threadSeedHasGap } from './threadOpenFirstPaint';
 import { isThreadNotFoundError } from './threadBootstrap';
 import {
   appendThreadBootstrapRelations,
+  confirmBackwardStart,
   createInitializedThreadForRoot,
   fetchThreadBootstrapRelations,
   hasLoadedFirstThreadPage,
@@ -35,6 +36,7 @@ import {
 } from '../../event-store/sdk/threadBootstrapSdk';
 
 import type { PersistThreadEventCache } from '../../event-store/engine/enginePersistFacade';
+import type { HydratedThreadCachePage } from '../../event-store/threads/types';
 
 type ThreadBootstrapObservation =
   | { kind: 'root-ready'; empty?: boolean }
@@ -309,11 +311,9 @@ export const runThreadOpenSdkBootstrap = async ({
     threadModel.rootEvent,
     sdkBackwardToken
   );
-  if (sdkBackwardToken === null) {
-    if (firstThreadTimeline.getPaginationToken(Direction.Backward) !== null) {
-      firstThreadTimeline.setPaginationToken(null, Direction.Backward);
-    }
-    onBootstrap({ kind: 'backward-boundary', confirmedBackwardStart: firstThreadTimeline });
+  const confirmedBackwardStart = confirmBackwardStart(firstThreadTimeline, sdkBackwardToken);
+  if (confirmedBackwardStart) {
+    onBootstrap({ kind: 'backward-boundary', confirmedBackwardStart });
   }
 
   // Newly created models still need the caller's history refresh to exhaust
@@ -321,23 +321,16 @@ export const runThreadOpenSdkBootstrap = async ({
   return true;
 };
 
-export const reconcileCachedThreadBackwardToken = ({
-  earliestCachedEvent,
-  backwardToken,
-  firstThreadTimeline,
-  threadEvents,
-  threadId,
-}: {
-  earliestCachedEvent: Parameters<typeof getThreadCursorAnchor>[0];
-  backwardToken: string | null | undefined;
-  firstThreadTimeline?: EventTimeline;
-  threadEvents: MatrixEvent[];
-  threadId: string;
-}): void => {
-  const cachedEarliestAnchor = getThreadCursorAnchor(earliestCachedEvent);
+export const reconcileCachedThreadBackwardToken = (
+  firstThreadTimeline: EventTimeline,
+  page: HydratedThreadCachePage,
+  threadEvents: MatrixEvent[],
+  threadId: string
+): void => {
+  const { backwardToken } = page.cacheCoverage;
+  const cachedEarliestAnchor = getThreadCursorAnchor(page.events[0]);
   const threadTimelineAnchor = getEarliestLoadedReplyAnchor(threadEvents, threadId);
   if (
-    firstThreadTimeline &&
     backwardToken !== undefined &&
     cachedEarliestAnchor &&
     (!threadTimelineAnchor ||

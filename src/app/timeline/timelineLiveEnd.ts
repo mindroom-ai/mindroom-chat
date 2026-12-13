@@ -3,11 +3,16 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
+  type Dispatch,
   type MutableRefObject,
   type RefObject,
+  type SetStateAction,
 } from 'react';
 import type { VirtualItem, Virtualizer } from '@tanstack/react-virtual';
-import { shouldPinThreadToBottomOnOpen } from '../event-store/threads/threadRenderUtils';
+import {
+  shouldPinThreadToBottomOnOpen,
+  type ThreadInitialRenderMode,
+} from '../event-store/threads/threadRenderUtils';
 import {
   isAtLatestEdge,
   TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX,
@@ -21,10 +26,7 @@ import { scrollToBottom } from '../lib/dom';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import type { LiveReplyStore } from '../messages/live/liveReplyStore';
 import { isDisclosureRevealActive } from '../ui/disclosureReveal';
-import type {
-  RoomFocusScrollControllerOptions,
-  RoomTimelineFocusItem,
-} from './roomFocusScrollController';
+import type { RoomTimelineFocusItem } from './roomFocusScrollController';
 import { READER_INTENT_EVENTS } from './scrollQuiescence';
 import { listShrinkNotRendered } from './timelineListShrink';
 import type {
@@ -237,27 +239,36 @@ const followDirectLiveEnd = (
   return writeScrollTop(bottom);
 };
 
-export type ThreadOpeningPinOptions = Pick<
-  RoomFocusScrollControllerOptions,
-  | 'contentRef'
-  | 'listHeightHeld'
-  | 'pendingListShrinkPx'
-  | 'readMeasurementCorrectionPx'
-  | 'registerLiveEndPin'
-  | 'startAligned'
-  | 'isThreadOpenBottomPinSuppressed'
-  | 'requestThreadOpenBottomPin'
-  | 'scrollRef'
-  | 'scrollThreadToEnd'
-  | 'setAtBottom'
-  | 'threadEventsLength'
-  | 'threadId'
-  | 'threadInitialRenderMode'
-  | 'threadLatestOpenPending'
-  | 'threadOpenedAtLatest'
-  | 'threadUserScrolled'
-  | 'widthReflowRef'
->;
+export interface TimelinePinGeometry {
+  /** Scroll movement owned by row measurement, including already rendered corrections. */
+  readMeasurementCorrectionPx?: () => number;
+  /** Whether this commit keeps the list's old height over rows that changed size. */
+  listHeightHeld?: boolean;
+  /** Unrendered row shrink still included in the held list height (`listShrinkNotRendered`). */
+  pendingListShrinkPx?: () => number;
+  /** Registers an active opening bottom pin for direct ResizeObserver placement. */
+  registerLiveEndPin?: TimelineScrollLedgerController['registerLiveEndPin'];
+  widthReflowRef?: RefObject<WidthReflowControl>;
+  /** Scroll content container used to subtract short-list slack when sizing the held spacer. */
+  contentRef?: RefObject<HTMLElement | null>;
+  /** Whether the list is start-aligned inside `contentRef`. */
+  startAligned?: boolean;
+}
+
+export interface ThreadOpeningPinOptions extends TimelinePinGeometry {
+  isThreadOpenBottomPinSuppressed: () => boolean;
+  requestThreadOpenBottomPin: () => boolean;
+  scrollRef: MutableRefObject<HTMLDivElement | null>;
+  /** When provided (open thread), routes bottom pins through virtualizer.scrollToEnd(). */
+  scrollThreadToEnd?: (smooth?: boolean) => void;
+  setAtBottom: Dispatch<SetStateAction<boolean>>;
+  threadEventsLength: number;
+  threadId?: string;
+  threadInitialRenderMode: ThreadInitialRenderMode;
+  threadLatestOpenPending: boolean;
+  threadOpenedAtLatest: boolean;
+  threadUserScrolled: boolean;
+}
 
 const readThreadOpeningPinArea = (o: ThreadOpeningPinOptions): HTMLElement | null => {
   const scrollArea = o.scrollRef.current;
@@ -370,13 +381,11 @@ export type TimelineLiveEndViewState = {
   roomId: string | undefined;
 };
 
-export type TimelineLiveEndOptions = {
+export interface TimelineLiveEndOptions extends TimelinePinGeometry {
   /** The rows pinned at the latest end: the room's, an open thread's once scrolled, or none. */
   surface?: 'room' | 'thread';
   itemCount?: number;
   virtualizer?: Pick<Virtualizer<HTMLDivElement, Element>, 'scrollToIndex' | 'cancelScroll'>;
-  /** Whether this commit keeps the list's old height over rows that changed size. */
-  listHeightHeld?: boolean;
   /** Whether opening this room shows its newest row (not its unread marker or an event). */
   opensAtLatest?: boolean;
   /** Whether a same-room view or sort change opens at latest rather than keeping an event in view. */
@@ -387,26 +396,12 @@ export type TimelineLiveEndOptions = {
   scrollElement: HTMLElement | null;
   /** The bottom pins asked for: each new `count` that a commit sees asks for the newest row. */
   scrollToBottomRef?: MutableRefObject<ScrollToBottomState>;
-  widthReflowRef?: RefObject<WidthReflowControl>;
-  /** Registers active live-end pin ownership for direct ResizeObserver placement. */
-  registerLiveEndPin?: TimelineScrollLedgerController['registerLiveEndPin'];
-  /** Whether the list is start-aligned inside `contentRef` (for held spacer slack). */
-  startAligned?: boolean;
   committedView?: string;
   /** Persistent committed view/room state across remounts (e.g. RoomSurface ↔ Compact switches). */
   viewStateRef?: MutableRefObject<TimelineLiveEndViewState>;
   focusItem?: RoomTimelineFocusItem;
   /** Runs at each gesture or scroll that hands the position to the reader in the room view. */
   onReaderGesture?: () => void;
-  /**
-   * The room that rows which shrank still take in the list until React renders it
-   * (`listShrinkNotRendered`).
-   */
-  pendingListShrinkPx?: () => number;
-  /** Applied upward row-measurement scroll corrections (`timelineScrollLedgerController`). */
-  readMeasurementCorrectionPx?: () => number;
-  /** Scroll content container observed for streaming-growth follow and end clamping. */
-  contentRef?: RefObject<HTMLElement | null>;
   /** Footer height probe observed alongside `contentRef` to clamp past-end scroll positions. */
   footerProbeRef?: RefObject<HTMLElement | null>;
   bottomFollow?: BottomFollowOwner;
@@ -415,7 +410,7 @@ export type TimelineLiveEndOptions = {
   atLiveEndRef?: MutableRefObject<boolean>;
   /** Live streaming reply frame store for the current client. */
   liveReplies?: LiveReplyStore;
-};
+}
 
 type LiveEndPin = {
   count: number;
@@ -458,33 +453,31 @@ const hasPinLeftEdge = (
  * - one late passive ResizeObserver that follows live streaming growth and then clamps past-end
  *   scroll positions against unrendered list shrink.
  */
-export const useTimelineLiveEnd = ({
-  surface,
-  itemCount = 0,
-  virtualizer,
-  listHeightHeld,
-  opensAtLatest = false,
-  sameRoomOpensAtLatest = true,
-  latestAtTop = false,
-  roomId,
-  scrollElement,
-  scrollToBottomRef,
-  widthReflowRef,
-  registerLiveEndPin,
-  startAligned = false,
-  committedView,
-  viewStateRef,
-  focusItem,
-  onReaderGesture,
-  pendingListShrinkPx,
-  readMeasurementCorrectionPx,
-  contentRef,
-  footerProbeRef,
-  bottomFollow: sharedBottomFollow,
-  matchesReply,
-  atLiveEndRef,
-  liveReplies,
-}: TimelineLiveEndOptions): void => {
+export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
+  const {
+    surface,
+    itemCount = 0,
+    virtualizer,
+    listHeightHeld,
+    opensAtLatest = false,
+    sameRoomOpensAtLatest = true,
+    latestAtTop = false,
+    roomId,
+    scrollElement,
+    scrollToBottomRef,
+    widthReflowRef,
+    registerLiveEndPin,
+    startAligned = false,
+    committedView,
+    viewStateRef,
+    focusItem,
+    pendingListShrinkPx,
+    contentRef,
+    footerProbeRef,
+    bottomFollow: sharedBottomFollow,
+    atLiveEndRef,
+    liveReplies,
+  } = options;
   const fallbackOwner = useRef<BottomFollowOwner>(undefined);
   fallbackOwner.current ??= createBottomFollowOwner(() => scrollToBottomRef?.current.count ?? 0);
   const bottomFollow = sharedBottomFollow ?? fallbackOwner.current;
@@ -495,20 +488,7 @@ export const useTimelineLiveEnd = ({
   const seenFocusRef = useRef(focusItem);
   const internalViewStateRef = useRef<TimelineLiveEndViewState>({ view: committedView, roomId });
   const activeViewStateRef = viewStateRef ?? internalViewStateRef;
-  const latestRef = useLatestRef({
-    surface,
-    itemCount,
-    virtualizer,
-    onReaderGesture,
-    latestAtTop,
-    pendingListShrinkPx,
-    readMeasurementCorrectionPx,
-    scrollToBottomRef,
-    widthReflowRef,
-    matchesReply,
-    contentRef,
-    startAligned,
-  });
+  const latestRef = useLatestRef({ ...options, itemCount, latestAtTop, startAligned });
 
   const resolveActivePin = useCallback(
     (
@@ -658,22 +638,15 @@ export const useTimelineLiveEnd = ({
     }
     if (!bottomFollow.isArmed() && !pinRef.current?.followGrowth) pinRef.current = undefined;
     if (virtualizer) clearVirtualizerHoldOffset(virtualizer);
+    // At the end of a held list, the row correction has already put the reader where the
+    // list will end after shrink renders. Pinning to the current end would reveal a blank band.
     if (surface === 'room' && latestAtTop) {
       virtualizer?.cancelScroll();
       scrollElement?.scrollTo({ top: 0 });
-      markPinned(scrollElement);
-      return;
+    } else if (!isAtHeldListEnd(scrollElement, listHeightHeld, pendingListShrinkPx)) {
+      if (surface === 'room') virtualizer?.scrollToIndex(itemCount - 1, { align: 'end' });
+      else if (scrollElement) scrollToBottom(scrollElement, 'instant');
     }
-    // A commit that holds the list's height over rows that shrank ends the list below its newest
-    // row (`listShrinkNotRendered`). A reader the correction for those rows left where the list
-    // will end is at the newest row: the end the list has now would show a blank band above the
-    // composer for a frame. Any other reader is brought to the end the list has.
-    if (isAtHeldListEnd(scrollElement, listHeightHeld, pendingListShrinkPx)) {
-      markPinned(scrollElement);
-      return;
-    }
-    if (surface === 'room') virtualizer?.scrollToIndex(itemCount - 1, { align: 'end' });
-    else if (scrollElement) scrollToBottom(scrollElement, 'instant');
     markPinned(scrollElement);
   });
 
@@ -767,11 +740,11 @@ export const useTimelineLiveEnd = ({
         const held = latestRef.current.widthReflowRef?.current.ownsHeldOffset?.();
         if (follow) {
           const entry = entries.find(({ target }) => target === content);
+          recordScrollGeometry();
           if (entry) {
             const grew = contentHeight !== undefined && entry.contentRect.height > contentHeight;
             const shrank = contentHeight !== undefined && entry.contentRect.height < contentHeight;
             contentHeight = entry.contentRect.height;
-            recordScrollGeometry();
             if (isDisclosureRevealActive(scrollElement)) {
               framesAtGesture = roomFrameCount();
               pinRef.current = undefined;
@@ -797,8 +770,6 @@ export const useTimelineLiveEnd = ({
               pinned = followsNow();
             }
             atObservedEdge = isAtLatestEdge(scrollElement, latestRef.current.latestAtTop);
-          } else {
-            recordScrollGeometry();
           }
         }
         if (probe && !held) {

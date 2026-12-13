@@ -280,16 +280,13 @@ export const setupFocusObserver = (opts: {
   }
 
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
-  let hardTimer: ReturnType<typeof setTimeout> | undefined;
   let rafId: number | undefined;
   let done = false;
-
-  let ro: ResizeObserver | undefined;
 
   const finish = () => {
     if (done) return;
     done = true;
-    ro?.disconnect();
+    ro.disconnect();
     if (idleTimer) clearTimeout(idleTimer);
     if (hardTimer) clearTimeout(hardTimer);
     if (rafId !== undefined) cancelAnimationFrame(rafId);
@@ -306,12 +303,12 @@ export const setupFocusObserver = (opts: {
     });
   };
 
-  ro = new ResizeObserver(scheduleRecenter);
+  const ro = new ResizeObserver(scheduleRecenter);
   ro.observe(opts.target);
   ro.observe(opts.scrollContainer);
 
   idleTimer = setTimeout(finish, opts.idleMs ?? ROOM_FOCUS_OBSERVER_IDLE_MS);
-  hardTimer = setTimeout(() => {
+  const hardTimer = setTimeout(() => {
     opts.onRecenter();
     finish();
   }, opts.hardMs ?? ROOM_FOCUS_OBSERVER_HARD_TIMEOUT_MS);

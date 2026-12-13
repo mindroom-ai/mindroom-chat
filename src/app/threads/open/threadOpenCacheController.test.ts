@@ -189,7 +189,7 @@ describe('hydrateThreadFromCache', () => {
         relationSnapshotComplete: false,
         tailLoaded: true,
       },
-    } as unknown as ThreadCachedSnapshot);
+    });
 
     const room = {
       roomId: ROOM_ID,
@@ -258,13 +258,8 @@ describe('hydrateThreadFromCache', () => {
       backwardToken: undefined,
     });
 
-    reconcileCachedThreadBackwardToken({
-      earliestCachedEvent: hydrated?.events[0],
-      backwardToken: hydrated?.cacheCoverage.backwardToken,
-      firstThreadTimeline: timeline,
-      threadEvents: [cachedReplies[29]!],
-      threadId: THREAD_ID,
-    });
+    expect(hydrated).toBeDefined();
+    reconcileCachedThreadBackwardToken(timeline, hydrated!, [cachedReplies[29]!], THREAD_ID);
 
     expect(timeline.getPaginationToken(Direction.Backward)).toBe('valid-server-older');
   });

@@ -23,7 +23,10 @@ import {
   isCompleteFetchedThreadSnapshot,
 } from '../../event-store/cache/threadCacheSnapshot';
 import { buildThreadCacheCoverage } from '../../event-store/cache/threadCacheCoverage';
-import { readSdkBackwardToken } from '../../event-store/sdk/threadBootstrapSdk';
+import {
+  confirmBackwardStart,
+  readSdkBackwardToken,
+} from '../../event-store/sdk/threadBootstrapSdk';
 import { saveThreadOpenSeedSnapshot } from '../../event-store/cache/threadOpenSeedCache';
 import { getThreadRootCandidate } from '../../event-store/threads/threadUtils';
 import type { HydratedThreadCachePage } from '../../event-store/threads/types';
@@ -224,12 +227,7 @@ export const refreshLatestThreadSlice = async (
     );
   }
 
-  if (
-    backwardToken === null &&
-    firstThreadTimeline.getPaginationToken(Direction.Backward) !== null
-  ) {
-    firstThreadTimeline.setPaginationToken(null, Direction.Backward);
-  }
+  const confirmedBackwardStart = confirmBackwardStart(firstThreadTimeline, backwardToken);
 
   logTimelineDebug(debugTraceId, 'thread-refresh-latest-complete', {
     snapshotComplete,
@@ -238,8 +236,5 @@ export const refreshLatestThreadSlice = async (
     threadId: expectedThreadId,
     backwardTokenPresent: typeof backwardToken === 'string',
   });
-  return {
-    events: allEvents,
-    confirmedBackwardStart: backwardToken === null ? firstThreadTimeline : undefined,
-  };
+  return { events: allEvents, confirmedBackwardStart };
 };

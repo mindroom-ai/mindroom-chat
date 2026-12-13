@@ -628,7 +628,7 @@ export const useTimelineScrollLedgerController = ({
   const staleKeys =
     historyPlan?.staleKeys ??
     (threadId && !reflowRebuild && !resettingView && prev
-      ? boundarySizeEvictions(before.inlineBoundaryKey, inlineBoundaryKey, prev.itemSizeCache)
+      ? boundarySizeEvictions(before, currentFolds, prev.itemSizeCache)
       : undefined);
   const { survivingAnchor, replaceCoreAnchor, savePrependAnchor } = historyPlan ?? {};
   const unrenderedRowMove = useCallback(

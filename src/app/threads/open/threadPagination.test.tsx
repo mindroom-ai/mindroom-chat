@@ -31,7 +31,6 @@ const page = (id: string): Page => ({
   status: 'cache-hit',
   events: [new MatrixEvent({ event_id: id })],
   cachedPage: { events: [], hasMoreBefore: true },
-  hasMoreCachedBack: true,
 });
 const scrollRoot = {
   getBoundingClientRect: () => ({ top: 100, bottom: 500 }),
@@ -146,6 +145,44 @@ beforeEach(() => {
   vi.mocked(waitForScrollQuiescence).mockReset();
 });
 describe('thread pagination request ownership', () => {
+  it.each([
+    ['terminal', null, true],
+    ['unknown', undefined, true],
+    ['cursor', 'cached-older', true],
+    ['terminal without a model', null, false],
+    ['cursor without a model', 'cached-older', false],
+  ] as const)('commits a cached page with a %s boundary', async (_, beforeToken, withModel) => {
+    const f = fixture();
+    if (withModel) f.useNetwork();
+    const live = f.room.getLiveTimeline();
+    live.setPaginationToken(withModel ? null : 'room-older', Direction.Backward);
+    const cached = {
+      ...page('$cached-reply'),
+      cachedPage: { events: [], hasMoreBefore: false, beforeToken },
+    };
+    vi.mocked(loadThreadCachedPaginationSnapshot).mockResolvedValueOnce(cached);
+    const commit = vi.spyOn(f.current().commands, 'commitPage');
+    try {
+      await act(async () => {
+        expect(await f.current().paginateBackForFind()).toBe(true);
+      });
+      expect(f.paginate).not.toHaveBeenCalled();
+      expect(live.getPaginationToken(Direction.Backward)).toBe(
+        withModel ? (beforeToken ?? null) : 'room-older'
+      );
+      expect(commit).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+        kind: 'back-cache',
+        events: cached.events,
+        unbackedBackwardGap: !withModel && typeof beforeToken === 'string',
+        hasOlderCachedPages: false,
+        confirmedBackwardStart: withModel && beforeToken === null ? live : undefined,
+      });
+      expect(f.runtime.render.append).toHaveBeenCalledExactlyOnceWith('$a', cached.events);
+    } finally {
+      f.unmount();
+    }
+  });
+
   it.each(['older', 'exhausted', 'repeated-cursor'] as const)(
     'crosses server pages already present in the rendered window until %s',
     async (ending) => {
@@ -245,7 +282,6 @@ describe('thread pagination request ownership', () => {
       const cached = {
         ...page('$cached-start'),
         cachedPage: { events: [], hasMoreBefore: false, beforeToken: null },
-        hasMoreCachedBack: false,
       };
       vi.mocked(loadThreadCachedPaginationSnapshot).mockResolvedValueOnce(cached);
       const commit = vi.spyOn(f.current().commands, 'commitPage');
@@ -383,7 +419,6 @@ describe('thread pagination request ownership', () => {
       status: 'cache-miss',
       events: [],
       cachedPage: { events: [], hasMoreBefore: false, beforeToken: 'cached-token' },
-      hasMoreCachedBack: true,
     });
     const f = fixture();
     f.useNetwork();

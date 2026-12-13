@@ -56,15 +56,6 @@ describe('ThreadTimeline Find during cold open', () => {
     Object.assign(document, { addEventListener: vi.fn(), removeEventListener: vi.fn() });
 
     try {
-      const { reconcileThreadBackwardPagination } =
-        await import('../../event-store/timeline/threadPaginationUtils');
-      const paginationUtils = await vi.importActual<
-        typeof import('../../event-store/timeline/threadPaginationUtils')
-      >('../../event-store/timeline/threadPaginationUtils');
-      vi.mocked(reconcileThreadBackwardPagination).mockImplementation(
-        paginationUtils.reconcileThreadBackwardPagination
-      );
-
       const { RoomTimeline } = await import('../RoomTimeline');
       const { TimelineViewport } = await import('../TimelineViewport');
 

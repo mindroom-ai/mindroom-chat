@@ -6,7 +6,6 @@ import {
   useState,
   type Dispatch,
   type MutableRefObject,
-  type RefObject,
   type SetStateAction,
 } from 'react';
 import type { MatrixEvent } from 'matrix-js-sdk';
@@ -18,12 +17,12 @@ import {
 } from './useVirtualPaginator';
 import { scrollToBottom } from '../lib/dom';
 import { isLatestAnchorInReach, scrollToLatestEnd } from './roomTimelineScroll';
-import { isAtHeldListEnd, useThreadOpeningPin } from './timelineLiveEnd';
+import {
+  isAtHeldListEnd,
+  useThreadOpeningPin,
+  type ThreadOpeningPinOptions,
+} from './timelineLiveEnd';
 import type { BottomFollowOwner, ScrollToBottomState } from './bottomFollowOwner';
-import type {
-  TimelineScrollLedgerController,
-  WidthReflowControl,
-} from './timelineScrollLedgerController';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import type { ThreadTargetCommands } from '../threads/open/threadSessionTypes';
 import type { ThreadInitialRenderMode } from '../event-store/threads/threadRenderUtils';
@@ -58,20 +57,7 @@ export type RoomTimelineFocusItem = {
   offset?: number;
 };
 
-export type RoomFocusScrollControllerOptions = {
-  /** Scroll movement owned by row measurement, including already rendered corrections. */
-  readMeasurementCorrectionPx?: () => number;
-  /** Whether this commit keeps the list's old height over rows that changed size. */
-  listHeightHeld?: boolean;
-  /** Unrendered row shrink still included in the held list height (`listShrinkNotRendered`). */
-  pendingListShrinkPx?: () => number;
-  /** Registers an active opening bottom pin for direct ResizeObserver placement. */
-  registerLiveEndPin?: TimelineScrollLedgerController['registerLiveEndPin'];
-  widthReflowRef?: RefObject<WidthReflowControl>;
-  /** Scroll content container used to subtract short-list slack when sizing the held spacer. */
-  contentRef?: RefObject<HTMLElement | null>;
-  /** Whether the list is start-aligned inside `contentRef`. */
-  startAligned?: boolean;
+export interface RoomFocusScrollControllerOptions extends ThreadOpeningPinOptions {
   cancelThreadBottomSettle?: () => void;
   alive: () => boolean;
   atBottomAnchorRef: MutableRefObject<HTMLElement | null>;
@@ -84,40 +70,28 @@ export type RoomFocusScrollControllerOptions = {
   pendingThreadOpenTick: number;
   retryPagination: (opts?: RetryPaginationOptions) => void;
   roomId: string;
-  scrollRef: MutableRefObject<HTMLDivElement | null>;
   /** Runs before an explicit bottom/top pin writes scrollTop (clears held virtualizer offset). */
   onBottomPin?: () => void;
   ownsHeldOffset?: () => boolean;
   bottomFollow?: BottomFollowOwner;
-  /** When provided (open thread), routes bottom pins through virtualizer.scrollToEnd(). */
-  scrollThreadToEnd?: (smooth?: boolean) => void;
   scrollThreadEventIntoView?: (eventId: string) => boolean;
   scrollToBottomRef: MutableRefObject<ScrollToBottomState>;
   /** Cancels any active far-row alignment loop when a live/explicit bottom pin takes over. */
   cancelRowJump?: () => void;
   scrollToElement: ScrollToElement;
   scrollToItem: ScrollToItem;
-  setAtBottom: Dispatch<SetStateAction<boolean>>;
   setFocusItem: Dispatch<SetStateAction<RoomTimelineFocusItem | undefined>>;
   suppressFocusPaginationRef: MutableRefObject<boolean>;
-  isThreadOpenBottomPinSuppressed: () => boolean;
-  requestThreadOpenBottomPin: () => boolean;
   threadEventIndexMapRef: MutableRefObject<Map<string, number>>;
-  threadEventsLength: number;
   threadFilteredEvents: MatrixEvent[];
   threadFilteredEventsRef: MutableRefObject<MatrixEvent[]>;
   /** The row of each loaded event that a closed fold of the room's rows holds, by event ID. */
   foldedRows?: ReadonlyMap<string, number>;
-  threadId?: string;
-  threadInitialRenderMode: ThreadInitialRenderMode;
-  threadLatestOpenPending: boolean;
-  threadOpenedAtLatest: boolean;
-  threadUserScrolled: boolean;
   threadTimelineTick: number;
   timelineAtLiveEnd: boolean;
   unreadInfo?: { inLiveTimeline: boolean; readUptoEventId: string; scrollTo?: boolean };
   unreadScrollAnchorIndex?: number;
-};
+}
 
 type Options = RoomFocusScrollControllerOptions;
 

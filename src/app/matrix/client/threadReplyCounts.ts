@@ -102,41 +102,31 @@ export const readConfirmedSdkThreadReplyCount = (
       confirmedInEvents += 1;
     }
   }
+  let adjustedReplyCount = sdkReplyCount;
   if (!hasSdkReplyCounter) {
-    return {
-      count: Math.max(
-        confirmedInEvents,
-        thread.length - Math.max(pendingCounter, pendingEvents.length)
-      ),
-      pendingEvents,
-    };
-  }
-  if (pendingEvents.length === 0) {
-    return {
-      count: Math.max(confirmedInEvents, sdkReplyCount),
-      pendingEvents,
-    };
-  }
-  let pendingCountedInReplyCount = 0;
-  const { summaryLatest } = counter;
-  for (const event of pendingEvents) {
-    // Mirrors the SDK's Thread.isCountedBySummary.
-    if (!(
-      summaryLatest &&
-      (event.getId() === summaryLatest.id || event.getTs() < summaryLatest.ts)
-    )) {
-      pendingCountedInReplyCount += 1;
+    adjustedReplyCount = thread.length - Math.max(pendingCounter, pendingEvents.length);
+  } else if (pendingEvents.length > 0) {
+    let pendingCountedInReplyCount = 0;
+    const { summaryLatest } = counter;
+    for (const event of pendingEvents) {
+      // Mirrors the SDK's Thread.isCountedBySummary.
+      if (!(
+        summaryLatest &&
+        (event.getId() === summaryLatest.id || event.getTs() < summaryLatest.ts)
+      )) {
+        pendingCountedInReplyCount += 1;
+      }
     }
+    const withoutTimelinePending = sdkReplyCount - pendingCountedInReplyCount;
+    const summary = readSummary(thread.rootEvent);
+    adjustedReplyCount = summary
+      ? Math.min(
+          sdkReplyCount,
+          Math.max(impliedReplyCount(thread, summary), withoutTimelinePending)
+        )
+      : withoutTimelinePending;
   }
-  const withoutTimelinePending = sdkReplyCount - pendingCountedInReplyCount;
-  const summary = readSummary(thread.rootEvent);
-  const adjustedReplyCount = summary
-    ? Math.min(sdkReplyCount, Math.max(impliedReplyCount(thread, summary), withoutTimelinePending))
-    : withoutTimelinePending;
-  return {
-    count: Math.max(confirmedInEvents, adjustedReplyCount),
-    pendingEvents,
-  };
+  return { count: Math.max(confirmedInEvents, adjustedReplyCount), pendingEvents };
 };
 
 export const confirmedSdkThreadReplyCount = (

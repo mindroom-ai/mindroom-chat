@@ -45,11 +45,14 @@ vi.mock('../../event-store/cache/eventRepository', async (original) => ({
       return list
         ? {
             events: list,
-            beforeToken: null,
-            hasMoreBefore: false,
-            expectedReplyCount: list.filter((event) => event.getId() !== '$p').length,
-            snapshotComplete: true,
-            tailLoaded: true,
+            cachedPage: {
+              events: [],
+              beforeToken: null,
+              hasMoreBefore: false,
+              expectedReplyCount: list.filter((event) => event.getId() !== '$p').length,
+              snapshotComplete: true,
+              tailLoaded: true,
+            },
           }
         : undefined;
     }

@@ -1249,7 +1249,6 @@ vi.mock('../../event-store/cache/db', async (importOriginal) => {
 
 vi.mock('../../event-store/timeline/threadPaginationUtils', () => ({
   findEarliestLoadedThreadReplyByCacheOrder: () => undefined,
-  reconcileThreadBackwardPagination: vi.fn(),
 }));
 
 vi.mock('../../event-store/cache/eventCacheEditUtils', async (importOriginal) => ({

@@ -26,15 +26,6 @@ type Options = {
   prependAnchor?: { key: RowKey; index: number };
 };
 
-type HistoryAnchor = {
-  key: RowKey;
-  oldIndex: number;
-  newIndex: number;
-  oldStart: number;
-  anchorOffset: number;
-  baseOffset: number;
-};
-
 const sameRowKeySet = (before: ReadonlySet<RowKey>, after: ReadonlySet<RowKey>): boolean => {
   if (before === after) return true;
   if (before.size !== after.size) return false;
@@ -45,10 +36,10 @@ const sameRowKeySet = (before: ReadonlySet<RowKey>, after: ReadonlySet<RowKey>):
 };
 
 export const boundarySizeEvictions = (
-  before: RowKey | undefined,
-  after: RowKey | undefined,
-  cached: ReadonlyMap<RowKey, number>
-): Set<RowKey> | undefined => {
+  { inlineBoundaryKey: before }: ThreadHistoryFolds,
+  { inlineBoundaryKey: after }: ThreadHistoryFolds,
+  cached: Options['cached']
+) => {
   if (before === after) return undefined;
   const staleKeys = new Set<RowKey>();
   for (const key of [before, after]) {
@@ -57,12 +48,7 @@ export const boundarySizeEvictions = (
   return staleKeys.size ? staleKeys : undefined;
 };
 
-const foldSizeEvictions = (
-  before: ThreadHistoryFolds,
-  after: ThreadHistoryFolds,
-  cached: Options['cached'],
-  foldsChanged: boolean
-) => {
+const foldSizeEvictions = ({ before, after, cached }: Options, foldsChanged: boolean) => {
   const staleKeys = new Set<RowKey>();
   if (cached.size < after.foldedRowKeys.size) {
     for (const [key, size] of cached) {
@@ -80,12 +66,7 @@ const foldSizeEvictions = (
     for (const key of before.closedBreakKeys)
       if (!after.closedBreakKeys.has(key) && cached.has(key)) staleKeys.add(key);
   }
-  for (const key of boundarySizeEvictions(
-    before.inlineBoundaryKey,
-    after.inlineBoundaryKey,
-    cached
-  ) ?? [])
-    staleKeys.add(key);
+  for (const key of boundarySizeEvictions(before, after, cached) ?? []) staleKeys.add(key);
   return staleKeys;
 };
 
@@ -124,56 +105,8 @@ const reheaderedRows = (
   return reheaderedKeys;
 };
 
-const resolveDefaultAnchorIndex = ({
-  measurements,
-  itemCount,
-  getItemKey,
-  firstIndex,
-  baseOffset,
-  viewportHeight,
-  scrollHeight,
-  holdOffset,
-  anchorSkipLeading,
-}: Pick<
-  Options,
-  | 'measurements'
-  | 'itemCount'
-  | 'getItemKey'
-  | 'firstIndex'
-  | 'baseOffset'
-  | 'viewportHeight'
-  | 'scrollHeight'
-  | 'holdOffset'
-  | 'anchorSkipLeading'
->) => {
-  // A tall root is reading material; an underfilled stub has no displaced place to recover.
-  const underfilled =
-    viewportHeight > 0 &&
-    scrollHeight <= viewportHeight &&
-    (measurements.at(-1)?.end ?? 0) <= viewportHeight + 0.5 &&
-    holdOffset === 0;
-  let index = firstIndex;
-  while (
-    !underfilled &&
-    index < itemCount &&
-    index < anchorSkipLeading &&
-    measurements[index]?.key === getItemKey(index) &&
-    (measurements[index + 1]?.start ?? Infinity) < baseOffset + viewportHeight / 2
-  )
-    index += 1;
-  return { index, underfilled };
-};
-
-type ThreadHistoryAnchorPlan = {
-  reheaderedKeys: ReadonlySet<RowKey>;
-  staleKeys: ReadonlySet<RowKey>;
-  survivingAnchor: HistoryAnchor | undefined;
-  replaceCoreAnchor: boolean;
-  savePrependAnchor: boolean;
-};
-
 /** Work out which old measurements can survive an automatic history transition. */
-export const planThreadHistoryAnchor = (options: Options): ThreadHistoryAnchorPlan | undefined => {
+export const planThreadHistoryAnchor = (options: Options) => {
   const {
     before,
     after,
@@ -181,15 +114,33 @@ export const planThreadHistoryAnchor = (options: Options): ThreadHistoryAnchorPl
     cached,
     itemCount,
     getItemKey,
+    firstIndex,
     baseOffset,
+    viewportHeight,
+    scrollHeight,
+    holdOffset,
     anchorSkipLeading,
     prependAnchor,
   } = options;
   const foldsChanged =
     !sameRowKeySet(before.foldedRowKeys, after.foldedRowKeys) ||
     !sameRowKeySet(before.closedBreakKeys, after.closedBreakKeys);
-  const staleKeys = foldSizeEvictions(before, after, cached, foldsChanged);
-  const { index: defaultIndex, underfilled } = resolveDefaultAnchorIndex(options);
+  const staleKeys = foldSizeEvictions(options, foldsChanged);
+  // A tall root is reading material; an underfilled stub has no displaced place to recover.
+  const underfilled =
+    viewportHeight > 0 &&
+    scrollHeight <= viewportHeight &&
+    (measurements.at(-1)?.end ?? 0) <= viewportHeight + 0.5 &&
+    holdOffset === 0;
+  let defaultIndex = firstIndex;
+  while (
+    !underfilled &&
+    defaultIndex < itemCount &&
+    defaultIndex < anchorSkipLeading &&
+    measurements[defaultIndex]?.key === getItemKey(defaultIndex) &&
+    (measurements[defaultIndex + 1]?.start ?? Infinity) < baseOffset + viewportHeight / 2
+  )
+    defaultIndex += 1;
   const defaultAnchor = measurements[defaultIndex];
   // Stable anchors don't need a key index, including pure live appends.
   if (
@@ -242,27 +193,29 @@ export const planThreadHistoryAnchor = (options: Options): ThreadHistoryAnchorPl
     }
   }
 
-  let survivingAnchor: HistoryAnchor | undefined;
-  for (; index < measurements.length; index += 1) {
-    const { key, start, size } = measurements[index]!;
-    const newIndex = indexes.get(key);
-    if (size <= 0 || newIndex === undefined || after.foldedRowKeys.has(key) || newlyClosed(key))
-      continue;
-    const candidate = {
+  const anchorAt = (oldIndex: number) => {
+    const { key, start: oldStart } = measurements[oldIndex]!;
+    return {
       key,
-      oldIndex: index,
-      newIndex,
-      oldStart: start,
-      anchorOffset: baseOffset - start,
+      oldIndex,
+      newIndex: indexes.get(key)!,
+      oldStart,
+      anchorOffset: baseOffset - oldStart,
       baseOffset,
     };
+  };
+  let survivorIndex: number | undefined;
+  for (; index < measurements.length; index += 1) {
+    const { key, size } = measurements[index]!;
+    if (size <= 0 || collapsing(key)) continue;
     if (!reheaderedKeys.has(key)) {
-      survivingAnchor = candidate;
+      survivorIndex = index;
       break;
     }
     // If the final answer reheaders with no stable row below it, keep its top as a fallback.
-    survivingAnchor ??= candidate;
+    survivorIndex ??= index;
   }
+  const survivingAnchor = survivorIndex === undefined ? undefined : anchorAt(survivorIndex);
 
   const replaceCoreAnchor =
     !!survivingAnchor &&

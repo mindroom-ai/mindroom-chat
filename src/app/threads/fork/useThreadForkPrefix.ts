@@ -48,7 +48,7 @@ const resolveHopRoom = (
 ): Room | undefined => {
   if (hopRoomId === currentRoom.roomId) return currentRoom;
   const candidate = mx.getRoom(hopRoomId);
-  return isJoinedRoom(candidate) ? candidate ?? undefined : undefined;
+  return isJoinedRoom(candidate) ? (candidate ?? undefined) : undefined;
 };
 
 const uniqueEvents = (events: (MatrixEvent | null | undefined)[]): MatrixEvent[] => {
@@ -80,22 +80,23 @@ const cachedThreadEvents = async (
     shouldContinue: isCurrent,
   }).catch(() => undefined);
   if (!snapshot || !holds(snapshot.events, forkPointId)) return undefined;
+  const { cachedPage, events } = snapshot;
   const whole = isCompleteCachedThreadSnapshot({
     room,
     threadId,
     rootEvent: room.getThread(threadId)?.rootEvent ?? room.findEventById(threadId),
-    cachedRootEvent: snapshot.events.find((event) => event.getId() === threadId),
-    cachedEvents: snapshot.events,
-    beforeToken: snapshot.beforeToken,
-    hasMoreBefore: snapshot.hasMoreBefore,
-    expectedReplyCount: snapshot.expectedReplyCount,
-    snapshotComplete: snapshot.snapshotComplete === true,
-    tailLoaded: snapshot.tailLoaded === true,
+    cachedRootEvent: events.find((event) => event.getId() === threadId),
+    cachedEvents: events,
+    beforeToken: cachedPage.beforeToken,
+    hasMoreBefore: cachedPage.hasMoreBefore,
+    expectedReplyCount: cachedPage.expectedReplyCount,
+    snapshotComplete: cachedPage.snapshotComplete === true,
+    tailLoaded: cachedPage.tailLoaded === true,
     // Fork prefixes only need the root through `forkPointId`; a newer confirmed SDK reply after
     // the fork point must not disqualify a cached parent prefix that already holds it.
     checkLiveSdkReplyCount: false,
   });
-  return whole ? snapshot.events : undefined;
+  return whole ? events : undefined;
 };
 
 /**
