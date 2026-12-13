@@ -1,4 +1,4 @@
-import { type ReactNode, useLayoutEffect, useRef } from 'react';
+import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Box, PopOutContainerProvider, Text } from 'folds';
 import classNames from 'classnames';
@@ -85,7 +85,9 @@ export function FormSheet({
   busy,
   children,
 }: FormSheetProps) {
-  const phone = useScreenSizeContext() === ScreenSize.Mobile;
+  const screenSize = useScreenSizeContext();
+  // Choose the shell on open so resizing cannot remount fields and lose unsaved edits.
+  const [phone] = useState(screenSize === ScreenSize.Mobile);
   const ref = useRef<HTMLDivElement>(null);
   const heading = headerContent ?? (
     <Text as="h2" size="H4">

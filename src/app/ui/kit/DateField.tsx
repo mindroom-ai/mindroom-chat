@@ -66,8 +66,20 @@ function DatePopover({
     onChange(next);
     close();
   };
-  const apply = () => {
-    if (inputRef.current?.reportValidity()) commit(draft);
+  const apply = (preset?: string) => {
+    const input = inputRef.current;
+    if (!input) return;
+    if (preset !== undefined) {
+      const previous = input.value;
+      input.value = preset;
+      // The browser sanitizes malformed dates to empty. Do not treat those presets as Clear.
+      if (preset && !input.value) {
+        input.value = previous;
+        return;
+      }
+      setDraft(input.value);
+    }
+    if (input.reportValidity()) commit(input.value);
   };
   return (
     <PickerPopover
@@ -104,7 +116,7 @@ function DatePopover({
         {!!presets?.length && (
           <div className={css.Presets}>
             {presets.map((preset) => (
-              <KitButton key={preset.value} size="sm" onClick={() => commit(preset.value)}>
+              <KitButton key={preset.value} size="sm" onClick={() => apply(preset.value)}>
                 {preset.label}
               </KitButton>
             ))}
@@ -125,7 +137,7 @@ function DatePopover({
         />
         <SheetActions>
           {clearable && <KitButton onClick={() => commit('')}>{t('sharedUi.kit.clear')}</KitButton>}
-          <KitButton tone="primary" onClick={apply}>
+          <KitButton tone="primary" onClick={() => apply()}>
             {t('sharedUi.kit.apply')}
           </KitButton>
         </SheetActions>

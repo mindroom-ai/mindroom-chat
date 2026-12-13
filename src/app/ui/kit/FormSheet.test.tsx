@@ -6,6 +6,7 @@ import '../__tests__/kitSetup';
 import { FormSheet } from './FormSheet';
 import { InlineEditableText } from './InlineEditableText';
 import { Select } from './Select';
+import { TextAreaField } from './TextAreaField';
 
 vi.unmock('../glass/GlassPrimitives');
 
@@ -48,6 +49,27 @@ it.each([ScreenSize.Mobile, ScreenSize.Desktop])(
     expect(close).toHaveBeenCalledTimes(1);
   }
 );
+
+it.each([
+  [ScreenSize.Desktop, ScreenSize.Mobile],
+  [ScreenSize.Mobile, ScreenSize.Desktop],
+])('keeps uncontrolled edits when resizing from %s to %s', (from, to) => {
+  const close = vi.fn();
+  const view = (size: ScreenSize) => (
+    <ScreenSizeProvider value={size}>
+      <FormSheet title="Inspector" closeLabel="Close" onClose={close}>
+        <TextAreaField label="Notes" defaultValue="Original notes" />
+      </FormSheet>
+    </ScreenSizeProvider>
+  );
+  const { rerender } = render(view(from));
+  const notes = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Notes' });
+  fireEvent.change(notes, { target: { value: 'Unsaved draft' } });
+  rerender(view(to));
+  const resizedNotes = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Notes' });
+  expect(resizedNotes.value).toBe('Unsaved draft');
+  expect(resizedNotes).toBe(notes);
+});
 
 it('opens a non-modal side inspector with focus and closes its nested menu first', () => {
   const close = vi.fn();

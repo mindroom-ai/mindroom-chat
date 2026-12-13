@@ -40,7 +40,6 @@ export function InlineEditableText({
         value={readOnly || disabled ? value : (draft ?? value)}
         onFocus={() => {
           canceled.current = false;
-          if (!readOnly) setDraft(value);
         }}
         onChange={(event) => setDraft(event.currentTarget.value)}
         onBlur={() => {

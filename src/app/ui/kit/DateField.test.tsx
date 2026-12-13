@@ -63,3 +63,36 @@ it('discards changes on Escape, commits on Enter, and offers preset and Clear sh
   fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
   expect(onChange).toHaveBeenLastCalledWith('');
 });
+
+it('rejects presets that violate the native input constraints without closing the picker', () => {
+  const onChange = vi.fn();
+  render(
+    <DateField
+      ariaLabel="Due"
+      value="2030-05-05"
+      min="2030-05-05"
+      onChange={onChange}
+      variant="popover"
+      presets={[
+        { label: 'Too early', value: '2030-05-04' },
+        { label: 'Malformed', value: 'not a date' },
+      ]}
+    />
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Due' }));
+  const popup = screen.getByRole('dialog', { name: 'Due' });
+  const field = within(popup).getByLabelText<HTMLInputElement>('Due');
+  fireEvent.click(within(popup).getByRole('button', { name: 'Malformed' }));
+  expect(onChange).not.toHaveBeenCalled();
+  expect(field.value).toBe('2030-05-05');
+  fireEvent.click(within(popup).getByRole('button', { name: 'Too early' }));
+  expect(onChange).not.toHaveBeenCalled();
+  expect(screen.getByRole('dialog', { name: 'Due' })).toBe(popup);
+  expect(field.validity.rangeUnderflow).toBe(true);
+  fireEvent.keyDown(field, { key: 'Enter' });
+  expect(onChange).not.toHaveBeenCalled();
+  fireEvent.change(field, { target: { value: '2030-05-06' } });
+  fireEvent.click(within(popup).getByRole('button', { name: 'Apply' }));
+  expect(onChange).toHaveBeenCalledExactlyOnceWith('2030-05-06');
+  expect(popup.isConnected).toBe(false);
+});

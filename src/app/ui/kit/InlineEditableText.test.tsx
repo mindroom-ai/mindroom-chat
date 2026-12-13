@@ -23,6 +23,17 @@ it('keeps a local draft, ignores composing keys, and restores the latest value o
   expect(commit).not.toHaveBeenCalled();
 });
 
+it('does not commit a stale value on blur when the focused field was not edited', () => {
+  const commit = vi.fn();
+  const view = render(<InlineEditableText label="Heading" value="Original" onCommit={commit} />);
+  const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'Heading' });
+  act(() => field.focus());
+  view.rerender(<InlineEditableText label="Heading" value="Updated elsewhere" onCommit={commit} />);
+  act(() => field.blur());
+  expect(commit).not.toHaveBeenCalled();
+  expect(field.value).toBe('Updated elsewhere');
+});
+
 it('commits Enter without submitting and declines a blank title unless allowed', () => {
   const commit = vi.fn();
   const view = render(<InlineEditableText label="Heading" value="Original" onCommit={commit} />);
