@@ -24,9 +24,14 @@ vi.mock('../matrix/hooks/useMatrixClient', () => ({
   })(),
 }));
 vi.mock('../sidebar/threads/ThreadNavItem', () => ({
-  useThreadEntryRow: () => ({ room: {}, relativeTime: 'now', open: vi.fn() }),
+  useThreadEntryRow: () => ({
+    room: {},
+    relativeTime: 'now',
+    viewModel: { participants: [{ userId: '@ada:example.org', displayName: 'Ada' }] },
+    open: vi.fn(),
+  }),
 }));
-vi.mock('./HomeAsk', () => ({ Badge: () => null }));
+vi.mock('./HomeAsk', () => ({ Badge: () => <span aria-hidden="true">A</span> }));
 
 const NOW = 60_000_000;
 
@@ -70,6 +75,9 @@ describe('HomeRecentThreads', () => {
     const row = screen.getByRole('button', {
       name: 'Open thread: Plan the release Engineering now. Unread',
     });
+    const initials = screen.getByText('A');
+    expect(row.closest('li')?.contains(initials)).toBe(true);
+    expect(row.contains(initials)).toBe(false);
     expect(row.textContent).toBe('Plan the release Engineering now');
   });
 
