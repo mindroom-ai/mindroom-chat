@@ -38,22 +38,32 @@ it('keeps known People and For Me when the server only rediscovers the latest re
   expect(merged.entry).toMatchObject({ isInvolved: true, isForUser: true });
 });
 
-it('keeps a read detached reply in Quiet across a partial thread replay', async () => {
+it.each(['$reply', '$finish'])('keeps %s read in Quiet across a partial replay', async (id) => {
   const warm = setup();
   const event = new MatrixEvent({ ...root().event, sender: ME });
   const cachedReply = reply('$reply', 300, 'Water the lavender');
+  const edit = (editId: string, ts: number, done: boolean) =>
+    reply(editId, ts, '* Water daily', {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+      'm.new_content': { msgtype: 'm.text', body: done ? 'Water daily' : 'Water twice daily' },
+      ...(done && { 'io.mindroom.stream_status': 'completed' }),
+    });
+  if (id === '$finish')
+    cachedReply.setUnsigned({ 'm.relations': { 'm.replace': edit(id, 350, true).event } });
   listRoot(warm, event, cachedReply);
   const receipt = (scope: { thread_id?: string } = {}) =>
     new MatrixEvent({
       room_id: ROOM,
       type: 'm.receipt',
-      content: { $reply: { 'm.read': { [ME]: { ...scope, ts: 500 } } } },
+      content: { [id]: { 'm.read': { [ME]: { ...scope, ts: 500 } } } },
     });
   warm.addReceipt(receipt({ thread_id: '$root' }));
   const now = 10 * 86400000;
   const reader = createThreadSignalsReader();
   const readEntry = liveEntry(warm, event);
   const fact = captureLive(warm, readEntry);
+  expect(fact).toMatchObject({ replyId: '$reply', replyTs: id === '$finish' ? 350 : 300 });
+  expect(fact.unreadReply).toBeUndefined();
   const group = (
     room: Room,
     entry: CrossRoomThreadIndexEntry,
@@ -77,16 +87,17 @@ it('keeps a read detached reply in Quiet across a partial thread replay', async 
   const cold = setup();
   const local = {
     root: new MatrixEvent(event.event),
-    reply: reply('$reply', 300, 'Water the lavender'),
+    reply: new MatrixEvent(cachedReply.event),
   };
-  const project = () => {
+  const project = (saved = fact) => {
     const live = cold.getThread('$root') ? liveEntry(cold) : undefined;
-    return createCheckpointRoomReader(cold, ME)(fact, live, local);
+    return createCheckpointRoomReader(cold, ME)(saved, live, local);
   };
   const expectQuiet = () => {
     const row = project();
     expect(row.entry?.isUnread).toBe(false);
     expect.soft(group(cold, row.entry!, row.local)).toEqual(before);
+    return row;
   };
   expect(cold.getThread('$root')).toBeFalsy();
   expectQuiet();
@@ -111,6 +122,19 @@ it('keeps a read detached reply in Quiet across a partial thread replay', async 
     },
   });
   expectQuiet();
+  if (id === '$finish') {
+    expect(fact.replyEdit?.eventId).toBe('$finish');
+    local.reply.makeReplaced(edit('$correction', 410, false));
+    const corrected = expectQuiet().next!.fact;
+    expect(corrected.replyEdit?.eventId).toBe('$correction');
+    local.reply.makeReplaced(edit('$retry', 420, true));
+    const fresh = project(corrected);
+    for (const row of [fresh, project(fresh.next!.fact)]) {
+      expect(row.entry?.isUnread).toBe(true);
+      expect(reader.read(cold, row.entry!, ME, now, row.local).newCount).toBe(1);
+    }
+    return;
+  }
   const stop = keepUnthreadedReceiptEvents(cold.client);
   cold.client.reEmitter.reEmit(cold, [RoomEvent.Receipt]);
   try {

@@ -420,10 +420,10 @@ export const readThreadSignals = (
       )
     : undefined;
   const counted = contenders.filter((reply) => (!included || included.has(reply)) && isNews(reply));
-  const isUnread = ({ event, finish }: Shown) => {
+  const isUnread = ({ event }: Shown) => {
     // A partial replay may have neither the preview nor its receipt. Only that missing
-    // reply inherits the checkpoint read, never an SDK event or a later finish.
-    if (!thread || (event === detached && !finish && readState?.readUpToTs === undefined))
+    // reply inherits the projected read state, which already accounts for new finishes.
+    if (!thread || (event === detached && readState?.readUpToTs === undefined))
       return local?.repliesRead !== true && event.getSender() !== userId;
     return isReplyUnread(thread, userId, event, readState);
   };
