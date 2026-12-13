@@ -17,7 +17,7 @@ describe('useThreadOverviewCachedMetadata', () => {
     const firstRoom = makeRoom('!first:server');
     const snapshots: ThreadOverviewCachedMetadataController[] = [];
     const Harness = ({ room }: { room: Room }) => {
-      snapshots.push(useThreadOverviewCachedMetadata(room));
+      snapshots.push(useThreadOverviewCachedMetadata(room, 'overview'));
       return null;
     };
     let renderer!: ReturnType<typeof create>;
@@ -52,7 +52,7 @@ describe('useThreadOverviewCachedMetadata', () => {
     const room = makeRoom('!trust:server');
     let current!: ThreadOverviewCachedMetadataController;
     const Harness = () => {
-      current = useThreadOverviewCachedMetadata(room);
+      current = useThreadOverviewCachedMetadata(room, 'overview');
       return null;
     };
     let renderer!: ReturnType<typeof create>;
@@ -87,7 +87,7 @@ describe('useThreadOverviewCachedMetadata', () => {
     const room = makeRoom('!back:server');
     let shown: ThreadOverviewCachedMetadataController | undefined;
     const Harness = () => {
-      shown = useThreadOverviewCachedMetadata(room);
+      shown = useThreadOverviewCachedMetadata(room, 'overview');
       return null;
     };
     let renderer!: ReturnType<typeof create>;
@@ -103,7 +103,7 @@ describe('useThreadOverviewCachedMetadata', () => {
 
     let first: ThreadOverviewCachedMetadataController | undefined;
     const Again = () => {
-      const metadata = useThreadOverviewCachedMetadata(room);
+      const metadata = useThreadOverviewCachedMetadata(room, 'overview');
       first ??= metadata;
       return null;
     };
@@ -116,7 +116,7 @@ describe('useThreadOverviewCachedMetadata', () => {
     const otherRoom = makeRoom('!other:server');
     let other: ThreadOverviewCachedMetadataController | undefined;
     const Other = () => {
-      other = useThreadOverviewCachedMetadata(otherRoom);
+      other = useThreadOverviewCachedMetadata(otherRoom, 'overview');
       return null;
     };
     await act(async () => {
@@ -130,7 +130,7 @@ describe('useThreadOverviewCachedMetadata', () => {
     const room = makeRoom('!trust-remount:server');
     const snapshots: ThreadOverviewCachedMetadataController[] = [];
     const Harness = () => {
-      snapshots.push(useThreadOverviewCachedMetadata(room));
+      snapshots.push(useThreadOverviewCachedMetadata(room, 'overview'));
       return null;
     };
     let renderer!: ReturnType<typeof create>;

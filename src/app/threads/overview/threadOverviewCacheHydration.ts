@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MatrixEvent, type IEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
-import { getAgentTrustVersion } from '../../matrix/protocol/agentTrustStore';
 import { waitForInteractionIdle } from '../../navigation/interactionIdle';
 import {
   getThreadSummaryInfosFromEventSources,
@@ -257,7 +256,8 @@ export const useThreadOverviewCacheHydration = ({
     rows,
     compactRootPreviewAttemptCountsRef,
     inheritedRootIdsRef,
-    trustVersion,
+    lease,
+    isCurrent,
     applyUpdates,
   } = cachedMetadata;
   const preferImmediatePublicationRef = useRef(false);
@@ -313,14 +313,14 @@ export const useThreadOverviewCacheHydration = ({
     const controller = new AbortController();
     const { signal } = controller;
     // Pending raw reads can be shared, but derived values and retry bookkeeping cannot.
-    const isObsolete = () => signal.aborted || getAgentTrustVersion(room.roomId) !== trustVersion;
+    const isObsolete = () => signal.aborted || !isCurrent();
     let hasBufferedUpdates = false;
     let publicationTimer: ReturnType<typeof setTimeout> | undefined;
     let finishPublicationWait: (() => void) | undefined;
 
     const pendingReads = pendingThreadReadsRef.current;
     const readKey = (rootId: string) =>
-      `${sessionId}|${room.roomId}|${OVERVIEW_CACHE_EVENT_LIMIT}|${rootId}|${changedThreads.get(rootId) ?? 0}`;
+      `${sessionId}|${room.roomId}|${lease.generation}|${lease.roomGeneration}|${rootId}|${changedThreads.get(rootId) ?? 0}`;
     const loadCachedThreadOverviewRecords = async () => {
       const startedAt = performance.now();
       const nextUpdates: CachedOverviewUpdate[] = [];
@@ -457,14 +457,15 @@ export const useThreadOverviewCacheHydration = ({
     showCompactRoomView,
     threadId,
     threadRecordMap,
-    trustVersion,
+    lease,
+    isCurrent,
   ]);
 };
 
 export const useThreadOverviewRelationUpdates = ({
   sessionId,
   threadId,
-  cachedMetadata: { applyUpdates, rows },
+  cachedMetadata: { applyUpdates, rows, isCurrent },
   onStoreThreadSummary,
 }: Pick<
   UseThreadOverviewCacheHydrationOptions,
@@ -472,11 +473,11 @@ export const useThreadOverviewRelationUpdates = ({
 >) =>
   useCallback(
     (options: FetchedRelationOverviewUpdateOptions) => {
-      if (threadId) return;
+      if (threadId || !isCurrent()) return;
 
       const update = resolveFetchedRelationOverviewUpdate(options);
       applyUpdates([update]);
       publishSummaries(sessionId, options.room.roomId, onStoreThreadSummary, rows, [update]);
     },
-    [applyUpdates, onStoreThreadSummary, rows, sessionId, threadId]
+    [applyUpdates, isCurrent, onStoreThreadSummary, rows, sessionId, threadId]
   );

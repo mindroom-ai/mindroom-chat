@@ -31,7 +31,7 @@ it('a list mounted again shows what its room had read, then reads its threads ag
   const storeSummary = () => {};
   const shown: (string | undefined)[] = [];
   function Harness() {
-    const cachedMetadata = useThreadOverviewCachedMetadata(room);
+    const cachedMetadata = useThreadOverviewCachedMetadata(room, sessionId);
     shown.push(cachedMetadata.rows.get(rootId)?.reply?.text);
     useThreadOverviewCacheHydration({
       overviewThreadRootIds: roots,

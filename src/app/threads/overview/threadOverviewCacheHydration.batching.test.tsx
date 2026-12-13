@@ -7,6 +7,7 @@ import {
   loadLatestCachedThreadEventsBatch,
   type CachedThreadEventPage,
 } from '../../event-store/cache/eventRepository';
+import { revokeRoomCacheStoreWrites } from '../../event-store/cache/db/cacheStoreDb';
 import { notifyThreadCacheChanged } from '../../event-store/cache/threadCacheChanges';
 import { useThreadOverviewCachedMetadata } from './threadOverviewCacheMetadata';
 import { useThreadOverviewCacheHydration } from './threadOverviewCacheHydration';
@@ -97,7 +98,7 @@ const mount = async ({
       () => (overviewRefreshCounter ? new Map(records) : records),
       [overviewRefreshCounter, records]
     );
-    const cachedMetadata = useThreadOverviewCachedMetadata(activeRoom);
+    const cachedMetadata = useThreadOverviewCachedMetadata(activeRoom, sessionId);
     replyPreviews = new Map(
       [...cachedMetadata.rows].flatMap(([id, row]) =>
         row.reply?.text ? [[id, row.reply.text] as const] : []
@@ -340,6 +341,31 @@ describe('overview cache publication', () => {
     expect(loadBatch.mock.calls.filter((call) => call[2][0] === '$root-2')).toHaveLength(2);
     expect(loadBatch.mock.calls.filter((call) => call[2][0] === '$root-4')).toHaveLength(1);
   });
+
+  it.each([false, true])(
+    'rejects pending reads after a room clear (restart: %s)',
+    async (restart) => {
+      let finish!: (pages: Map<string, CachedThreadEventPage>) => void;
+      loadBatch
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finish = resolve;
+            })
+        )
+        .mockResolvedValue(new Map());
+      const { refresh, roots, storeSummary, publishedSizes } = await mount({
+        rootCount: 3,
+        batchSize: 3,
+      });
+      revokeRoomCacheStoreWrites('batching', '!room:example.org');
+      if (restart) await refresh();
+      await act(async () => finish(pagesWithReply(roots, true)));
+      expect.soft(storeSummary).not.toHaveBeenCalled();
+      expect(publishedSizes).toEqual([0]);
+      if (restart) expect(loadBatch).toHaveBeenCalledTimes(2);
+    }
+  );
 
   it('keeps shared pending observations independent of newer live records', async () => {
     vi.spyOn(performance, 'now').mockReturnValue(0);

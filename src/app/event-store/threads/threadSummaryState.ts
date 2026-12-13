@@ -4,6 +4,8 @@ import { loadCachedThreadSummaries, saveCachedThreadSummaries } from '../cache/d
 import {
   captureCacheStoreWriteLease,
   isCacheStoreWriteLeaseCurrent,
+  subscribeCacheStoreRevocation,
+  type CacheStoreWriteLease,
 } from '../cache/db/cacheStoreDb';
 import {
   areThreadSummaryValuesEqual,
@@ -25,6 +27,7 @@ type ThreadSummaryBatch = {
 };
 
 type RoomThreadSummaryState = {
+  lease: CacheStoreWriteLease;
   summaryMap: Map<string, ThreadSummaryInfo>;
   listeners: Set<ThreadSummaryListener>;
   batch?: ThreadSummaryBatch;
@@ -42,11 +45,13 @@ const getStateKey = (sessionId: string, roomId: string): string => `${sessionId}
 const getOrCreateState = (sessionId: string, roomId: string): RoomThreadSummaryState => {
   const stateKey = getStateKey(sessionId, roomId);
   const existingState = roomThreadSummaryStates.get(stateKey);
-  if (existingState) return existingState;
+  if (existingState && isCacheStoreWriteLeaseCurrent(existingState.lease)) return existingState;
 
+  // Keep mounted readers, never the old titles or an in-flight disk load after a clear.
   const nextState: RoomThreadSummaryState = {
     summaryMap: new Map(),
-    listeners: new Set(),
+    lease: captureCacheStoreWriteLease(sessionId, roomId),
+    listeners: existingState?.listeners ?? new Set(),
   };
   roomThreadSummaryStates.set(stateKey, nextState);
   return nextState;
@@ -116,11 +121,14 @@ export const subscribeToThreadSummaryState = (
 ) => {
   if (!sessionId || !roomId) return () => undefined;
 
-  const state = getOrCreateState(sessionId, roomId);
-  state.listeners.add(listener);
-
+  const { listeners } = getOrCreateState(sessionId, roomId);
+  listeners.add(listener);
+  const stop = subscribeCacheStoreRevocation(sessionId, (id) => {
+    if (!id || id === roomId) listener();
+  });
   return () => {
-    state.listeners.delete(listener);
+    stop();
+    listeners.delete(listener);
   };
 };
 
@@ -132,13 +140,15 @@ export const getThreadSummaryStateSnapshot = (
   return getOrCreateState(sessionId, roomId).summaryMap;
 };
 
-export const isThreadSummaryStateLoaded = (sessionId: string, roomId: string): boolean =>
-  roomThreadSummaryStates.get(getStateKey(sessionId, roomId))?.hasLoaded === true;
+export const isThreadSummaryStateLoaded = (sessionId: string, roomId: string): boolean => {
+  const state = roomThreadSummaryStates.get(getStateKey(sessionId, roomId));
+  return !!state?.hasLoaded && isCacheStoreWriteLeaseCurrent(state.lease);
+};
 
 export const ensureThreadSummaryStateLoaded = async (sessionId: string, roomId: string) => {
   const state = getOrCreateState(sessionId, roomId);
   if (state.loadPromise) return state.loadPromise;
-  const lease = captureCacheStoreWriteLease(sessionId, roomId);
+  const { lease } = state;
   // Preserve the full evidence while a disk read is pending. Reducing live
   // batches before this merge could resurrect a legacy record with a skewed
   // metadata clock after its newer replacement has already been published.

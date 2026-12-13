@@ -7,6 +7,7 @@ import {
   Direction,
   EventStatus,
   EventTimelineSet,
+  type IEvent,
   KnownMembership,
   MatrixEvent,
   MatrixEventEvent,
@@ -32,7 +33,10 @@ import { useAllThreadsRooms } from './useAllThreadsRooms';
 import { ALL_THREADS_SCOPE, getAllThreadsScopeKey } from './roomCatalog';
 import { useAllThreadsController } from './useAllThreadsController';
 import { useThreadIndex, type UseThreadIndexOptions } from '../overview/useThreadIndex';
-import { createThreadRecordChanges } from '../../event-store/threads/threadRecord';
+import { useRoomStaleThreads } from '../overview/useRoomStaleThreads';
+import { useThreadOverviewRefreshCounter } from '../overview/threadOverviewRefreshCounter';
+import { useRoomThreadSummaryState } from '../../event-store/threads/useRoomThreadSummaryState';
+import { clearThreadSummarySharedState } from '../../event-store/threads/threadSummaryState';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { displayThreadMessageCount } from '../overview/compactThreadCardViewModel';
 import { displayThreadReplyCount } from '../threadBadgeViewModel';
@@ -66,6 +70,7 @@ import {
   loadCachedThreadRootsForRoom,
   deleteRoomEventsFromCache,
   saveRoomEventsToCache,
+  saveThreadEventsToCache,
   saveAllThreadsFacts,
   type AllThreadsFact,
   saveAllThreadsLocation,
@@ -303,6 +308,7 @@ const viewerMatches = (room: Room, entry: CrossRoomThreadIndexEntry) =>
 beforeEach(() => vi.stubGlobal('indexedDB', new IDBFactory()));
 afterEach(() => {
   cleanup();
+  clearThreadSummarySharedState(SESSION);
   resetCacheStoreForTesting();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -3228,7 +3234,7 @@ const coldVisit = () => {
       { wrapper }
     );
   const compact = (events: MatrixEvent[] = []) => {
-    const options: UseThreadIndexOptions = {
+    const options = {
       mx,
       room,
       threadId: undefined,
@@ -3242,19 +3248,29 @@ const coldVisit = () => {
       hideMembershipEvents: false,
       hideNickAvatarEvents: false,
       showHiddenEvents: false,
-      summaryMap: new Map(),
       threadResolutionMap: new Map(),
       currentUserId: ME,
       requestedThreadFilterState: createDefaultThreadFilterState(),
       threadSortFreezeState: null,
-      overviewRefreshCounter: 0,
-      overviewChanges: createThreadRecordChanges(),
       sessionId: SESSION,
-      onStoreThreadSummary: () => undefined,
-    };
-    return renderHook(() => useThreadIndex(options), { wrapper });
+    } satisfies Partial<UseThreadIndexOptions>;
+    return renderHook(
+      () => {
+        const { summaryMap, storeThreadSummary } = useRoomThreadSummaryState({
+          roomId: ORCHARD,
+          sessionId: SESSION,
+        });
+        return useThreadIndex({
+          ...options,
+          ...useThreadOverviewRefreshCounter(room, undefined),
+          summaryMap,
+          onStoreThreadSummary: storeThreadSummary,
+        });
+      },
+      { wrapper }
+    );
   };
-  return { room, space, multi, compact, store };
+  return { room, space, multi, compact, store, wrapper };
 };
 
 const edited = (event: MatrixEvent, body: string) => {
@@ -3491,4 +3507,149 @@ it('adopts a concurrent newer edit in Compact without recapturing every other ro
   const saved = (await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).facts.get(ORCHARD)!;
   expect(saved).toHaveLength(32);
   expect(saved.find((row) => row.id === '$root')?.rootEdit?.eventId).toBe('$winning');
+});
+
+it.each([true, false])(
+  'never republishes cleared Compact history or titles in the same SDK room (remount: %s)',
+  async (remount) => {
+    const source = coldVisit();
+    await saveThreadEventsToCache(SESSION, ORCHARD, '$root', [
+      reply('$cached', 200, 'Downloaded answer').event,
+      reply('$title', 300, 'Downloaded title', {
+        msgtype: 'm.notice',
+        'io.mindroom.thread_summary': true,
+      }).event,
+    ]);
+    const events = [root()];
+    const first = source.compact(events);
+    await waitFor(async () =>
+      expect((await savedRow())?.presentation).toMatchObject({
+        preview: 'Downloaded answer',
+        title: { summaryText: 'Downloaded title' },
+      })
+    );
+    if (remount) first.unmount();
+    expect(source.room.getThreads()).toEqual([]);
+    await act(async () => {
+      await clearRoomCachedContent(SESSION, ORCHARD);
+    });
+    expect(await savedRow()).toBeUndefined();
+    const next = remount ? source.compact(events) : first;
+    if (!remount)
+      act(() =>
+        next.result.current.applyThreadOverviewRelationEvents({
+          room: source.room,
+          rootId: '$root',
+          rootEvent: events[0],
+          events: [],
+        })
+      );
+    await waitFor(async () => expect((await savedRow())?.id).toBe('$root'));
+    const card = next.result.current.threadRecordMap.get('$root')!.presentation;
+    expect.soft(card.latestReplyPreviewText).toBeUndefined();
+    expect.soft(card.summaryInfo).toBeUndefined();
+    const saved = await savedRow();
+    expect.soft(saved?.replyId).toBeUndefined();
+    expect(saved?.titleId).toBeUndefined();
+  }
+);
+
+it('updates only the Compact checkpoint root named by a later threaded receipt', async () => {
+  const source = coldVisit();
+  const { room } = source;
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    {
+      ...fact('$root', 'Orchard bench'),
+      indexed: true,
+      replyCount: 1,
+      unreadReply: { eventId: '$reply', ts: 200 },
+      replyTs: 200,
+      replyId: '$reply',
+    },
+    fact('$other', 'Other bench'),
+  ]);
+  const receipt = (ts: number) =>
+    new MatrixEvent({
+      type: 'm.receipt',
+      room_id: ORCHARD,
+      content: { $reply: { 'm.read': { [ME]: { thread_id: '$root', ts } } } },
+    });
+  const stop = keepUnthreadedReceiptEvents(room.client);
+  room.on(RoomEvent.Receipt, (event, target) => room.client.emit(RoomEvent.Receipt, event, target));
+  try {
+    room.addReceipt(receipt(100));
+    expect(room.getOldestThreadedReceiptTs()).toBe(100);
+    const view = source.compact();
+    const card = (id: string) => view.result.current.threadRecordMap.get(id);
+    await waitFor(() => expect(card('$root')?.status.isUnread).toBe(true));
+    expect(room.getThreads()).toEqual([]);
+    const other = card('$other');
+    expect(other).toBeDefined();
+    act(() => room.addReceipt(receipt(300)));
+    expect(card('$root')?.status.isUnread).toBe(false);
+    expect(card('$other')).toBe(other);
+  } finally {
+    stop();
+  }
+});
+
+it('pages real standalone history alongside a duplicate Compact checkpoint page', async () => {
+  const source = coldVisit();
+  const { room } = source;
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    ...Array.from({ length: 512 }, (_, i) => ({
+      ...fact(`$row${i}`, `Row ${i}`),
+      activity: 1000 + i,
+    })),
+    fact('$root', 'Already listed'),
+  ]);
+  room.getLiveTimeline().setPaginationToken('edge', Direction.Backward);
+  // A repeated token stops the initial scan with a partial catalogue and a real cursor.
+  const request = vi
+    .spyOn(room.client, 'createMessagesRequest')
+    .mockResolvedValueOnce({ start: 'edge', end: 'next', chunk: [] })
+    .mockResolvedValueOnce({ start: 'next', end: 'edge', chunk: [] })
+    .mockResolvedValueOnce({
+      start: 'edge',
+      end: 'more',
+      chunk: [{ ...root().event, event_id: '$older' } as IEvent],
+    });
+  const compact = source.compact([root()]);
+  await waitFor(() => {
+    expect(compact.result.current.totalThreadCount).toBe(513);
+    expect(compact.result.current.standaloneRoots.settled).toBe(true);
+  });
+  const read = vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint');
+  await act(() => compact.result.current.standaloneRoots.loadMore());
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(request).toHaveBeenCalledTimes(3);
+  expect(compact.result.current.threadRecordMap.has('$older')).toBe(true);
+});
+
+it('keeps checkpoint-only Compact cards out of stale cleanup and its scoped dialog recheck', async () => {
+  const source = coldVisit();
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    fact('$retained', 'Saved, not listed'),
+  ]);
+  const compact = source.compact([new MatrixEvent({ ...root().event, sender: ME })]);
+  await waitFor(() => expect(compact.result.current.totalThreadCount).toBe(2));
+  const { compactThreadRecordMap, compactThreadRootData, pinnedEventIds, snoozeNow } =
+    compact.result.current;
+  const cleanup = renderHook(
+    () =>
+      useRoomStaleThreads({
+        room: source.room,
+        records: compactThreadRecordMap,
+        rootIndex: compactThreadRootData.indexMap,
+        pinnedEventIds,
+        snoozeNow,
+        enabled: true,
+      }),
+    { wrapper: source.wrapper }
+  );
+  const live = new Set(['$root']);
+  expect.soft(cleanup.result.current.eligibleIds).toEqual(live);
+  expect(
+    cleanup.result.current.classifyForDays(14, new Set(compactThreadRecordMap.keys())).eligibleIds
+  ).toEqual(live);
 });

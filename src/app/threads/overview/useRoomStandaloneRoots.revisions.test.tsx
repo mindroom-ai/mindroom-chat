@@ -44,6 +44,7 @@ import {
   useThreadOverviewCachedMetadata,
 } from './threadOverviewCacheMetadata';
 import { useRoomStandaloneRoots } from './useRoomStandaloneRoots';
+import { fetchAndPersistThreadContent } from '../open/threadContentPrefetch';
 import { withStandaloneThreadRoots } from './useThreadIndex';
 import {
   buildStandaloneIndexRecord,
@@ -344,7 +345,7 @@ it.each(['notice', 'replacement'])(
     );
     const writer = vi.fn();
     const { result } = renderHook(() => {
-      const cachedMetadata = useThreadOverviewCachedMetadata(room);
+      const cachedMetadata = useThreadOverviewCachedMetadata(room, sessionId);
       const apply = useThreadOverviewRelationUpdates({
         sessionId,
         cachedMetadata,
@@ -364,8 +365,22 @@ it.each(['notice', 'replacement'])(
     });
     expect.soft(threadRecordSearchText(record)).not.toContain('Retired title');
     expect.soft(record.presentation.summaryText).toBe('Retained title');
-    act(() => result.current.apply({ room, rootId, events: [other, retired] }));
+    vi.spyOn(mx, 'fetchRelations').mockResolvedValue({
+      chunk: [other.event as IEvent, retired.event as IEvent],
+    });
+    await act(async () => {
+      await fetchAndPersistThreadContent({
+        room,
+        mx,
+        threadId: rootId,
+        scheduler: createBackfillScheduler({ mx }),
+        priority: 2,
+        beginThreadCacheWrite: () => vi.fn(),
+        onApplyThreadRelations: result.current.apply,
+      });
+    });
     expect(writer).toHaveBeenCalledWith(rootId, getThreadSummaryEventInfo(other));
+    expect(writer).toHaveBeenCalledOnce();
   }
 );
 
@@ -659,7 +674,7 @@ it.each(['mounted', 'unmounted'])(
       renderHook(
         () => ({
           ...useRoomStandaloneRoots(room, true),
-          cachedMetadata: useThreadOverviewCachedMetadata(room),
+          cachedMetadata: useThreadOverviewCachedMetadata(room, sessionId),
         }),
         { wrapper }
       );

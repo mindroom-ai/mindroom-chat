@@ -55,7 +55,7 @@ it('reads later overview batches even when the first threads have no cached repl
   let previews: ReadonlyMap<string, string> = new Map();
   function Harness() {
     const { storeThreadSummary } = useRoomThreadSummaryState({ sessionId, roomId: room.roomId });
-    const cachedMetadata = useThreadOverviewCachedMetadata(room);
+    const cachedMetadata = useThreadOverviewCachedMetadata(room, sessionId);
     previews = new Map(
       [...cachedMetadata.rows].flatMap(([id, row]) =>
         row.reply?.text ? [[id, row.reply.text] as const] : []

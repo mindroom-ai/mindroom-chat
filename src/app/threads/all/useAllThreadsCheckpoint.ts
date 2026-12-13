@@ -71,11 +71,13 @@ const NO_PRIORITY: readonly string[] = [];
 
 type Candidate = { snapshot: RoomSnapshot; id: string; row?: AllThreadsRow };
 type Compact = {
+  revisions: ReadonlyMap<string, number>;
   records: ReadonlyMap<string, ThreadRecord>;
   history: ReadonlyMap<string, ThreadHistory>;
   summaries: ReadonlyMap<string, ThreadSummaryInfo>;
 };
 type Projection = {
+  threadVersion?: number;
   listed?: boolean;
   live?: CrossRoomThreadIndexEntry;
   record?: ThreadRecord;
@@ -134,7 +136,7 @@ export function useAllThreadsCheckpoint({
   global?: boolean;
   scrollMemory: ScrollAnchorMemory;
   scopeKey: string;
-  roomsVersion: { metadata: number; roomReads: ReadonlyMap<string, number> };
+  roomsVersion: { metadata: number; roomReads?: ReadonlyMap<string, number> };
   pinnedByRoom?: ReadonlyMap<string, readonly string[]>;
   memberVersion?: number;
   searchRoomIds?: ReadonlySet<string>;
@@ -362,7 +364,7 @@ export function useAllThreadsCheckpoint({
         roomActiveRuns(room).nextExpiryTs ?? Infinity
       );
       const membersLoaded = room.membersLoaded();
-      const readVersion = roomReads.get(roomId);
+      const readVersion = roomReads?.get(roomId);
       let bucket = projections.get(room);
       if (!bucket || bucket.membersLoaded !== membersLoaded || bucket.readVersion !== readVersion) {
         bucket = { membersLoaded, readVersion, rows: new WeakMap() };
@@ -376,6 +378,8 @@ export function useAllThreadsCheckpoint({
         const { fact, local, replies } = row ?? {};
         const summary = room.getThread(id)?.serverThreadSummary;
         const listed = !compact && !live && discovered.has(id);
+        // A checkpoint-only root has no base record to replace on a threaded receipt.
+        const threadVersion = compact?.revisions.get(id);
         const record = compact?.records.get(id);
         const history = compact?.history.get(id);
         const title = compact?.summaries.get(id);
@@ -384,6 +388,7 @@ export function useAllThreadsCheckpoint({
           !cached ||
           cached.live !== live ||
           cached.listed !== listed ||
+          cached.threadVersion !== threadVersion ||
           cached.record !== record ||
           cached.history !== history ||
           cached.title !== title ||
@@ -399,7 +404,17 @@ export function useAllThreadsCheckpoint({
             compact && { record, history, summary: title },
             listed ? id : undefined
           );
-          cached = { live, listed, record, history, title, restored: local, summary, result };
+          cached = {
+            live,
+            listed,
+            threadVersion,
+            record,
+            history,
+            title,
+            restored: local,
+            summary,
+            result,
+          };
           const key = result.next?.fact ?? fact;
           if (key) cachedRows.set(key, cached);
         }

@@ -91,7 +91,6 @@ import {
   type IgnoredThreadEntry,
 } from '../../preferences/roamingIgnoredThreads';
 
-const NO_READS = new Map<string, number>();
 const EMPTY_MEMORY: ScrollAnchorMemory = new Map();
 
 type ThreadResolutionLike = {
@@ -479,7 +478,9 @@ export const useThreadIndex = ({
     mx,
     relatedAttachmentKeys.length > 0 && !threadId
   );
-  const warmKey = `${sessionId}\0${
+  const cachedMetadata = useThreadOverviewCachedMetadata(room, sessionId);
+  const { generation, roomGeneration } = cachedMetadata.lease;
+  const warmKey = `${sessionId}\0${generation}\0${roomGeneration}\0${
     currentUserId ?? ''
   }\0${compactViewRequested}\0${isAgentDm}\0${trustVersion}\0${threadSortControlSignature}\0${
     requestedThreadFilterState.unsupportedQuery
@@ -727,7 +728,6 @@ export const useThreadIndex = ({
     threadReplyCountMap,
     trustVersion,
   ]);
-  const cachedMetadata = useThreadOverviewCachedMetadata(room);
 
   const compactThreadRootEventMap = compactThreadRootData.eventMap;
   const { jobs } = useRoomBackgroundJobs(room);
@@ -814,8 +814,9 @@ export const useThreadIndex = ({
       records: baseRecordMaps.compactThreadRecordMap,
       history: cachedMetadata.rows,
       summaries: summaryMap,
+      revisions: overviewChanges.threads,
     }),
-    [baseRecordMaps, cachedMetadata.rows, summaryMap]
+    [baseRecordMaps, cachedMetadata.rows, summaryMap, overviewChanges.threads]
   );
   const filter = requestedThreadFilterState;
   const needsEvidence =
@@ -837,7 +838,7 @@ export const useThreadIndex = ({
     scopeKey: room.roomId,
     scrollMemory,
     searchRoomIds,
-    roomsVersion: { metadata: trustVersion + overviewChanges.room, roomReads: NO_READS },
+    roomsVersion: { metadata: trustVersion + overviewChanges.room },
   });
   const projected = useMemo(() => {
     const base = compact.records;
@@ -1011,7 +1012,14 @@ export const useThreadIndex = ({
     applyThreadOverviewRelationEvents,
     onViewport: checkpoint.onViewport,
     standaloneRoots: checkpoint.hasMore
-      ? { ...standalone, hasMore: true, loadMore: checkpoint.loadMore }
+      ? {
+          ...standalone,
+          hasMore: true,
+          loadMore: async () => {
+            // Each end approach can advance both cursors, even if the saved page is all duplicates.
+            await Promise.allSettled([standalone.loadMore(), checkpoint.loadMore()]);
+          },
+        }
       : standalone,
   };
 };

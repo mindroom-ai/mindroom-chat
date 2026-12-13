@@ -16,12 +16,15 @@ import { useQuietClock, useQuietClockDeadline } from './useQuietClock';
 export function useRoomStaleThreads({
   room,
   records,
+  rootIndex,
   pinnedEventIds,
   enabled,
   snoozeNow,
 }: {
   room: Room;
   records: ReadonlyMap<string, ThreadRecord>;
+  /** Compact also presents saved cards with no live root to check before resolving. */
+  rootIndex?: ReadonlyMap<string, number>;
   pinnedEventIds: readonly string[];
   enabled: boolean;
   snoozeNow: number;
@@ -53,8 +56,9 @@ export function useRoomStaleThreads({
       const { myUserId } = room;
       const reader = getThreadSignalsReader(room.client);
       const liveEntries = store.get(entriesAtom);
-      const scopedRecords = scopeIds
-        ? [...scopeIds].flatMap((id) => records.get(id) ?? [])
+      const ids = scopeIds ?? rootIndex?.keys();
+      const scopedRecords = ids
+        ? [...ids].flatMap((id) => (rootIndex && !rootIndex.has(id) ? [] : (records.get(id) ?? [])))
         : records.values();
       return classifyStaleThreads({
         records: scopedRecords,
@@ -73,7 +77,7 @@ export function useRoomStaleThreads({
         },
       });
     },
-    [enabled, entries, entriesAtom, now, pinnedIds, records, room, store, version]
+    [enabled, entries, entriesAtom, now, pinnedIds, records, rootIndex, room, store, version]
   );
   const classification = useMemo(
     () => (enabled ? classifyForDays(DEFAULT_STALE_THREAD_DAYS) : undefined),

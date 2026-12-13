@@ -525,7 +525,6 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
           !isAgentDm &&
           isRestrictedTriState(viewState.requestedThreadFilterState.agent))),
     onApplyThreadRelations: applyThreadRelations,
-    onStoreThreadSummary: props.onStoreThreadSummary,
     beginThreadCacheWrite,
   });
   const showingCompactCards = compactCards && threadIndex.showCompactRoomView;
@@ -536,7 +535,6 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     compactViewRequested,
     debugTraceId: roomDebugTraceId,
     mx,
-    onStoreThreadSummary: props.onStoreThreadSummary,
     onApplyThreadRelations: applyThreadRelations,
     beginThreadCacheWrite,
     newestFirst: threadIndex.roomOverviewOrderActive && sortedNewestFirst,
@@ -637,6 +635,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const { staleCleanup, staleDialog } = useStaleCleanupDialog({
     room,
     records: overviewRecords,
+    rootIndex: compactCards ? threadIndex.compactThreadRootData.indexMap : undefined,
     pinnedEventIds: threadIndex.pinnedEventIds,
     enabled:
       canToggle &&

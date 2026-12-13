@@ -11,6 +11,10 @@ import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { getAgentTrustVersion } from '../../matrix/protocol/agentTrustStore';
 import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
 import type { ThreadHistory } from '../../event-store/threads/threadRecord';
+import {
+  captureCacheStoreWriteLease,
+  isCacheStoreWriteLeaseCurrent,
+} from '../../event-store/cache/eventRepository';
 import { mergeThreadSources } from '../../event-store/threads/threadRevision';
 
 type HistoryRows = ReadonlyMap<string, ThreadHistory>;
@@ -18,7 +22,8 @@ export type ThreadOverviewCachedMetadataUpdate = ThreadHistory & { rootId: strin
 
 export type ThreadOverviewCachedMetadataController = {
   rows: HistoryRows;
-  trustVersion: number;
+  lease: ReturnType<typeof captureCacheStoreWriteLease>;
+  isCurrent: () => boolean;
   compactRootPreviewAttemptCountsRef: MutableRefObject<Map<string, number>>;
   /**
    * Threads carried over from an earlier mount or an Activity hide, until hydration re-reads them.
@@ -60,6 +65,7 @@ export const applyThreadOverviewCachedMetadataUpdates = (
 type RoomSnapshot = {
   room: Room;
   trustVersion: number;
+  lease: ThreadOverviewCachedMetadataController['lease'];
   rows: HistoryRows;
 };
 
@@ -70,72 +76,77 @@ type RoomSnapshot = {
  */
 const roomSnapshots = new WeakMap<Room, RoomSnapshot>();
 
-const retainedRoomSnapshot = (room: Room, trustVersion: number): RoomSnapshot | undefined => {
-  const kept = roomSnapshots.get(room);
-  return kept?.trustVersion === trustVersion ? kept : undefined;
-};
-
-const snapshotOf = (room: Room, trustVersion: number): RoomSnapshot =>
-  retainedRoomSnapshot(room, trustVersion) ?? {
-    room,
-    trustVersion,
-    rows: new Map(),
-  };
-
 export const useThreadOverviewCachedMetadata = (
-  room: Room
+  room: Room,
+  sessionId: string
 ): ThreadOverviewCachedMetadataController => {
   const trustVersion = useAgentTrustVersion(room.roomId);
-  const [entry, setEntry] = useState(() => snapshotOf(room, trustVersion));
-  let current = entry;
-  if (entry.room !== room || entry.trustVersion !== trustVersion) {
-    // Do not render old fallbacks while the new version's cache reads are pending.
-    current = snapshotOf(room, trustVersion);
-    setEntry(current);
-  }
-  const { rows } = current;
+  const matches = (snapshot?: RoomSnapshot): snapshot is RoomSnapshot =>
+    snapshot?.room === room &&
+    snapshot.trustVersion === trustVersion &&
+    snapshot.lease.sessionId === sessionId &&
+    isCacheStoreWriteLeaseCurrent(snapshot.lease);
+  const snapshotOf = (): RoomSnapshot => {
+    const kept = roomSnapshots.get(room);
+    return matches(kept)
+      ? kept
+      : {
+          room,
+          trustVersion,
+          lease: captureCacheStoreWriteLease(sessionId, room.roomId),
+          rows: new Map(),
+        };
+  };
+  const [entry, setEntry] = useState(snapshotOf);
+  // Never lend revoked history to a fresh checkpoint writer, even for the same SDK room.
+  const current = matches(entry) ? entry : snapshotOf();
+  if (entry !== current) setEntry(current);
+  const { rows, lease } = current;
+  const isCurrent = useCallback(
+    () =>
+      isCacheStoreWriteLeaseCurrent(lease) && getAgentTrustVersion(room.roomId) === trustVersion,
+    [lease, room, trustVersion]
+  );
   const compactRootPreviewAttemptCountsRef = useRef(new Map<string, number>());
   const inheritedRootIdsRef = useRef(new Set<string>());
-  const connected = useRef<Pick<RoomSnapshot, 'room' | 'trustVersion'>>(undefined);
+  const connected = useRef<typeof lease>(undefined);
   useLayoutEffect(() => {
-    if (connected.current?.room !== room || connected.current.trustVersion !== trustVersion) {
+    if (connected.current !== lease) {
       compactRootPreviewAttemptCountsRef.current = new Map();
-      connected.current = { room, trustVersion };
+      connected.current = lease;
     }
     // Activity reconnects before hydration's passive effects. Recheck the cache as on a remount.
-    const kept = retainedRoomSnapshot(room, trustVersion);
-    inheritedRootIdsRef.current = new Set(kept?.rows.keys());
-  }, [room, trustVersion]);
+    const kept = roomSnapshots.get(room);
+    inheritedRootIdsRef.current = new Set(kept?.lease === lease ? kept.rows.keys() : undefined);
+  }, [room, lease]);
   const published = useRef<RoomSnapshot>(undefined);
   useLayoutEffect(() => {
     // Reconnecting the same snapshot must not overwrite another mount's newer cache reads.
-    if (published.current === current || getAgentTrustVersion(room.roomId) !== current.trustVersion)
-      return;
+    if (published.current === current || !isCurrent()) return;
     roomSnapshots.set(room, current);
     published.current = current;
-  }, [room, current]);
+  }, [room, current, isCurrent]);
 
   const applyUpdates = useCallback(
     (updates: ThreadOverviewCachedMetadataUpdate[]) => {
-      // Async work can finish after trust changes but before React cleans up the old effect.
-      if (getAgentTrustVersion(room.roomId) !== trustVersion) return;
       setEntry((previous) => {
-        if (previous.room !== room || previous.trustVersion !== trustVersion) return previous;
+        if (previous.lease !== lease || !isCurrent()) return previous;
         const next = applyThreadOverviewCachedMetadataUpdates(room, previous.rows, updates);
         return next === previous.rows ? previous : { ...previous, rows: next };
       });
     },
-    [room, trustVersion]
+    [room, lease, isCurrent]
   );
 
   return useMemo(
     () => ({
       rows,
-      trustVersion,
+      lease,
+      isCurrent,
       compactRootPreviewAttemptCountsRef,
       inheritedRootIdsRef,
       applyUpdates,
     }),
-    [applyUpdates, rows, trustVersion]
+    [applyUpdates, rows, lease, isCurrent]
   );
 };

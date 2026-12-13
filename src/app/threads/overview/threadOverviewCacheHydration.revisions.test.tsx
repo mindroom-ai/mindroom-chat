@@ -331,7 +331,7 @@ it.each(modes)('updates a cache-only reply after a write while %s', async (mode)
   let overviewRootCached = false;
   let revision: string | undefined;
   function Harness() {
-    const cachedMetadata = useThreadOverviewCachedMetadata(room);
+    const cachedMetadata = useThreadOverviewCachedMetadata(room, sessionId);
     const row = cachedMetadata.rows.get(rootId);
     const card = buildThreadRecord({ room, threadRootId: rootId, history: row });
     preview = card.presentation.latestReplyPreviewText;
