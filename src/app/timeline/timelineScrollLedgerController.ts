@@ -630,14 +630,24 @@ export const useTimelineScrollLedgerController = ({
       ? boundarySizeEvictions(before.inlineBoundaryKey, inlineBoundaryKey, prev.itemSizeCache)
       : undefined);
   const { survivingAnchor, replaceCoreAnchor, prependAnchorKey } = historyPlan ?? {};
+  const unrenderedRowMove = useCallback(
+    () => unrenderedRowMoveRef.current || rowReportRef.current.held,
+    []
+  );
+  const unrenderedRewrap = useCallback(() => unrenderedRewrapRef.current, []);
+  const unrenderedInRowReport = useCallback(
+    () => unrenderedInRowReportRef.current || rowReportRef.current.held,
+    []
+  );
   const prevItemCountRef = useRef(itemCount);
-  // Mirror useHeldRowsLayout's `canHoldWithSpacer` hold so a commit that keeps the sizer held
-  // with a React-rendered `heldEndSpacer` during an active row report is not clobbered to 0px.
+  // Mirror useHeldRowsLayout's `canHoldWithSpacer` hold (including `rowReportRef.current.held`
+  // after direct placement clears the raw flags) so a commit that keeps the sizer held with a
+  // React-rendered `heldEndSpacer` during an active row report is not clobbered to 0px.
   const heldWithSpacer =
     !latestAtTop &&
-    unrenderedRowMoveRef.current &&
-    unrenderedInRowReportRef.current &&
-    !unrenderedRewrapRef.current &&
+    unrenderedRowMove() &&
+    unrenderedInRowReport() &&
+    !unrenderedRewrap() &&
     itemCount > 0 &&
     prevItemCountRef.current > 0 &&
     Boolean(virtualInnerRef.current?.style.height);
@@ -959,15 +969,6 @@ export const useTimelineScrollLedgerController = ({
 
   const measurementCorrectionPxRef = useRef(0);
   const readMeasurementCorrectionPx = useCallback(() => measurementCorrectionPxRef.current, []);
-  const unrenderedRowMove = useCallback(
-    () => unrenderedRowMoveRef.current || rowReportRef.current.held,
-    []
-  );
-  const unrenderedRewrap = useCallback(() => unrenderedRewrapRef.current, []);
-  const unrenderedInRowReport = useCallback(
-    () => unrenderedInRowReportRef.current || rowReportRef.current.held,
-    []
-  );
   const rowReportHoldActive = useCallback(() => rowReportRef.current.held, []);
   const rowReportWindowMoved = useCallback(() => rowReportRef.current.windowMoved, []);
   const unrenderedRowMovesPxRef = useRef(0);

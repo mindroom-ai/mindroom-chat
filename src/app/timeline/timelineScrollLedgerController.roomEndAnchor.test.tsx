@@ -695,6 +695,40 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     expect(scrollElement.scrollTop).toBe(3520);
   });
 
+  it('keeps the held end spacer when an itemCount commit lands after a single RO pass microtask before release', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const initialKeys = Array.from({ length: 40 }, (_, i) => `$ev-${i}`);
+    const { scrollElement, fireRowBatch, getVirtualizer, getSpacer, getInnerHeight, render } =
+      await mountRoom({ initialKeys, initialScrollTop: 3400, withHeldEndSpacer: true });
+    const v = getVirtualizer();
+    const row24 = scrollElement.querySelector('[data-index="24"]')!;
+    v.itemSizeCache.set('$ev-24', ROW_HEIGHT);
+
+    // Single RO pass microtask grows the spacer imperatively to 80px, sets rowReportRef.held =
+    // true, and clears the raw unrenderedRowMove/unrenderedInRowReport flags before release.
+    fireRowBatch([{ target: row24, height: ROW_HEIGHT + 80 }]);
+    await Promise.resolve();
+    const spacer = getSpacer()!;
+    expect(spacer.style.height).toBe('80px');
+    expect(scrollElement.scrollTop).toBe(3480);
+
+    // Without any second RO pass, an itemCount commit lands while rowReportRef.held is still true:
+    // useHeldRowsLayout freezes the sizer at 4000px and renders heldEndSpacer = 180px (80 + 100);
+    // ledger cleanup must preserve that spacer instead of zeroing it to 0px and clamping.
+    render([...initialKeys, '$ev-40']);
+    expect(getInnerHeight()).toBe('4000px');
+    expect(spacer.style.height).toBe('180px');
+    expect(spacer.hasAttribute('data-held-end-spacer')).toBe(true);
+    expect(scrollElement.scrollTop).toBe(3480);
+
+    // Once the release timer runs, the sizer grows to 4180px and the spacer resets to 0px.
+    vi.advanceTimersByTime(0);
+    await vi.waitFor(() => expect(spacer.style.height).toBe('0px'));
+    expect(getInnerHeight()).toBe('4180px');
+    expect(spacer.hasAttribute('data-held-end-spacer')).toBe(false);
+    expect(scrollElement.scrollTop).toBe(3480);
+  });
+
   it('applies active width-session anchor correction before the release task when a row above grows in a same-width RO pass', async () => {
     vi.useFakeTimers({
       toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'],

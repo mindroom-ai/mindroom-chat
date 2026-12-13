@@ -138,16 +138,6 @@ describe('useTimelineReadReceiptController', () => {
 
 type ControllerOptions = Parameters<typeof useTimelineReadReceiptController>[0];
 
-/** An observer double that also keeps the options it was built with. */
-class RecordingObserver extends FakeObserver {
-  constructor(
-    report: IntersectionObserverCallback,
-    readonly options?: IntersectionObserverInit
-  ) {
-    super(report);
-  }
-}
-
 /** The four sides of a CSS margin shorthand, as top, right, bottom and left. */
 const marginSides = (margin = '') => {
   const [top = '0px', right = top, bottom = top, left = right] = margin.trim().split(/\s+/);
@@ -242,7 +232,7 @@ describe('useTimelineReadReceiptController bottom detection and receipts', () =>
     observers.length = 0;
     frames = [];
     vi.clearAllMocks();
-    vi.stubGlobal('IntersectionObserver', RecordingObserver);
+    vi.stubGlobal('IntersectionObserver', FakeObserver);
     vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => frames.push(frame));
     vi.spyOn(document, 'hasFocus').mockReturnValue(true);
   });
