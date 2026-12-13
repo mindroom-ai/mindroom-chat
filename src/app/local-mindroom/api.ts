@@ -27,7 +27,9 @@ export type LocalMindroomPairDevice = {
 
 export type LocalMindroomConnectionsResponse = {
   connections: LocalMindroomConnection[];
-  /** Exact agent Matrix IDs eligible for desktop pairing by this caller, not connections. */
+  /** Shared agents eligible for desktop pairing by this caller, not connections. */
+  desktop_pairing_shares?: { user_id: string; agent_name: string; namespace: string }[];
+  /** Legacy plain agent IDs, including the plain entries in desktop_pairing_shares. */
   desktop_pairing_grants?: string[];
 };
 

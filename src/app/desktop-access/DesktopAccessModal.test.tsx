@@ -422,12 +422,16 @@ describe('DesktopAccessModal', () => {
 
   it('offers only the shared agent in a mixed room and discloses its operator before approval', async () => {
     makeDesktopAccessMock(makeSnapshot({ userId: SHARED_VIEWER }));
-    const sharedId = '@mindroom_lark:mindroom.chat';
-    listing = () => Response.json({ connections: [], desktop_pairing_grants: [sharedId] });
+    const sharedId = '@mindroom_lark_ab12cd34:mindroom.chat';
+    listing = () =>
+      Response.json({
+        connections: [],
+        desktop_pairing_shares: [{ user_id: sharedId, agent_name: 'lark', namespace: 'ab12cd34' }],
+      });
     mocks.mx = makeRoomClient(
       [
         { userId: sharedId, name: 'Shared Lark' },
-        { userId: '@mindroom_lark_helper:mindroom.chat', name: 'Other Lark' },
+        { userId: '@mindroom_lark_ef56abcd:mindroom.chat', name: 'Other Lark' },
       ],
       { viewerUserId: SHARED_VIEWER }
     );
@@ -1220,8 +1224,12 @@ describe('DesktopAccessModal', () => {
   it('relays a shared agent with disclosure and 6-digit SAS, then refreshes its roster', async () => {
     mocks.bridge = undefined;
     mocks.macDevices = [{ device_id: 'MAC1', label: 'Studio Mac', updated_at: 1000 }];
-    const userId = '@mindroom_code:mindroom.chat';
-    listing = () => Response.json({ connections: [], desktop_pairing_grants: [userId] });
+    const userId = '@mindroom_code_ab12cd34:mindroom.chat';
+    listing = () =>
+      Response.json({
+        connections: [],
+        desktop_pairing_shares: [{ user_id: userId, agent_name: 'code', namespace: 'ab12cd34' }],
+      });
     mocks.mx = makeRoomClient([{ userId, name: 'Code' }], { viewerUserId: SHARED_VIEWER });
 
     const travel = {
@@ -2294,10 +2302,10 @@ describe('IncomingPairInviteModal', () => {
         ...sampleIncoming.invite,
         v: 3 as const,
         user_id: SHARED_VIEWER,
-        agent_user_id: '@mindroom_code:mindroom.chat',
+        agent_user_id: '@mindroom_code_ab12cd34:mindroom.chat',
         controller: {
           ...sampleIncoming.invite.controller,
-          user_id: '@mindroom_code:mindroom.chat',
+          user_id: '@mindroom_code_ab12cd34:mindroom.chat',
         },
       },
     };
