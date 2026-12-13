@@ -26,10 +26,7 @@ import {
   readThreadSignals,
   threadRootPluginEvent,
 } from './threadSignals';
-import {
-  buildCrossRoomThreadIndexEntry,
-  type CrossRoomThreadIndexEntry,
-} from './crossRoomThreadIndex';
+import { buildCrossRoomThreadIndexEntry } from './crossRoomThreadIndex';
 import { createThreadSignalsReader } from './threadSignalsReader';
 
 const ROOM_ID = '!signals:example.org';
@@ -1208,10 +1205,11 @@ describe('readThreadSignals in a loaded thread with edits', () => {
     const fix = edit('$fix', ROOT, 3000, { body: 'Hello', ...card });
     room.getUnfilteredTimelineSet().addLiveEvent(fix, { addToState: false });
     const entry = (summaryText?: string) =>
-      ({ threadRootId: ROOT, threadRecord: { presentation: { summaryText } } }) as Pick<
-        CrossRoomThreadIndexEntry,
-        'threadRecord' | 'threadRootId'
-      >;
+      buildCrossRoomThreadIndexEntry({
+        room,
+        threadRootId: ROOT,
+        summaryInfo: summaryText ? { summaryText } : undefined,
+      })!;
 
     expect(threadRootPluginEvent(room, entry())).toMatchObject({
       eventId: ROOT,

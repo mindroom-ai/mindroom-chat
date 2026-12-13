@@ -17,7 +17,7 @@ import { restoreCachedRoomThreads } from '../../event-store/sdk/roomTimelineSdk'
 import type { LocalThreadSignalEvents } from '../cross-room/threadSignals';
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { createCheckpointRoomReader } from './allThreadsCheckpointModel';
-import { liveEntry, reply, root, setup } from './test-utils/checkpointFixtures';
+import { liveEntry, reply, root, saved, setup } from './test-utils/checkpointFixtures';
 import { AllThreadCardRow } from './AllThreadCardRow';
 import { makeSpaceThreadEntry } from './allThreads.test.shared';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
@@ -144,6 +144,26 @@ it('shows renderer previews in the card and its accessible name, but keeps AI ti
   expect(
     screen.getByRole('button', { name: /Open thread: Studio notes.*Voice message/ })
   ).toBeTruthy();
+});
+
+it('does not render a plugin preview from an SDK reply superseded by a saved clear', async () => {
+  const { room, userId, card } = makeCardFixture();
+  const original = reply('$reply', 300, 'Old answer', { 'com.example.preview': 'Old renderer' });
+  await room.addLiveEvents([root(), original], { addToState: false, fromCache: true });
+  const row = createCheckpointRoomReader(room, userId)(
+    {
+      ...saved,
+      replyEdit: { eventId: '$clear', ts: 400 },
+      presentation: { ...saved.presentation!, preview: undefined },
+    },
+    liveEntry(room)
+  );
+  expect(row.entry?.searchableText).not.toContain('old answer');
+  render(card(row.entry!, {}, row.local));
+  expect(
+    screen.getByRole('button', { name: /Open thread:/ }).getAttribute('aria-label')
+  ).not.toContain('Old renderer');
+  expect(screen.queryByText(/Old renderer/)).toBeNull();
 });
 
 it('uses the listed root edit even when the SDK keeps a more recent reply', async () => {

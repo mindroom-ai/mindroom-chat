@@ -63,6 +63,7 @@ export type ThreadPreview =
   | { kind: 'voice' | 'image' | 'video' | 'file' };
 export type ThreadReply = {
   eventId: string;
+  editId?: string;
   senderId: string;
   ts: number;
   preview: ThreadPreview;
@@ -225,11 +226,12 @@ export const threadRootPluginEvent = (
   root?: LocalThreadSignalEvents['root'] | null
 ): PluginEvent | undefined => {
   // The index's `summaryText` falls back to the root's text; the AI title is the presentation's.
-  if (!room || entry.threadRecord.presentation.summaryText !== undefined) {
+  const { summaryText, rootSource, captionSource } = entry.threadRecord.presentation;
+  if (!room || summaryText !== undefined || captionSource?.text) {
     return undefined;
   }
   const selected = root === undefined ? threadRootForDisplay(room, entry.threadRootId) : root;
-  return selected?.event
+  return selected?.event && selected.source.edit?.eventId === rootSource?.edit?.eventId
     ? threadMessagePluginEvent(room.roomId, selected.event, selected.content ?? {})
     : undefined;
 };
@@ -274,10 +276,11 @@ const previewOf = (content: Record<string, unknown>): ThreadPreview => {
   };
 };
 
-const toReply = (roomId: string, { event, content }: Shown): ThreadReply => {
+const toReply = (roomId: string, { event, content, edit }: Shown): ThreadReply => {
   const pluginEvent = threadMessagePluginEvent(roomId, event, content);
   return {
     eventId: pluginEvent.eventId ?? '',
+    editId: edit?.getId(),
     senderId: pluginEvent.sender,
     ts: event.getTs(),
     preview: previewOf(content),

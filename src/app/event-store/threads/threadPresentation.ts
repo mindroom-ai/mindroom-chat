@@ -310,7 +310,9 @@ export const resolveThreadPresentationSnapshot = ({
       : revision.source.ts;
     if (reply && (ts ?? 0) <= (reply.ts ?? 0)) return;
     const preview = threadPreviewSource(revision);
-    if (preview.text) reply = { ...preview, ts };
+    // A readable edit can intentionally clear the preview. Retain its revision even
+    // then, so a later pass cannot revive an older copy of the same reply.
+    if (preview.text || preview.edit) reply = { ...preview, ts };
   };
   for (let i = replyEvents.length - 1; i >= 0; i -= 1) {
     const event = replyEvents[i]!;

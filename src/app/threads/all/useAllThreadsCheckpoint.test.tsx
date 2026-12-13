@@ -2367,6 +2367,29 @@ it('keeps a cleared plaintext reply preview over the original after sync is gone
   expect(row.isForUser).toBe(false);
 });
 
+it('captures the revision of a reply cleared by a detached copy, not its older live text', async () => {
+  const room = setup().roomById.get(ORCHARD)!;
+  const original = reply('$reply', 200, 'Clay pot');
+  await room.addLiveEvents([root(), original], { addToState: false, fromCache: true });
+  const live = liveEntry(room);
+  const detached = new MatrixEvent(original.event);
+  detached.makeReplaced(
+    reply('$clear', 300, '* ---', {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+      'm.new_content': { msgtype: 'm.text', body: '---' },
+    })
+  );
+  const read = checkpointModel.createCheckpointRoomReader(room, ME);
+  const { entry, next } = read(captureLive(room, live), live, { reply: detached });
+  const winner = entry!.threadRecord.presentation.replySource!;
+  expect(winner?.edit?.eventId).toBe('$clear');
+  expect(winner.text).toBeUndefined();
+  expect(next?.fact.replyEdit).toEqual(winner.edit);
+  expect(next?.fact.replyTs).toBe(200);
+  expect(read(next!.fact, live).entry?.searchableText).not.toContain('clay pot');
+  expect(original.replacingEvent()).toBeFalsy();
+});
+
 it('refreshes a mounted detached reply on sync before the thread loads', async () => {
   const warm = setup().roomById.get(ORCHARD)!;
   const original = reply('$reply', 200, 'Lavender');
