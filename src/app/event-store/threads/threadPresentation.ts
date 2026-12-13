@@ -49,6 +49,16 @@ export type CachedThreadReply = Partial<
 const replyRevisionTs = (source?: CachedThreadReply) =>
   source?.edit ? Math.max(source.ts ?? 0, source.edit.ts) : source?.ts;
 
+/** Only activity can put one identified reply ahead of another. */
+export const replyOrderTimestamps = (candidate?: CachedThreadReply, current?: CachedThreadReply) =>
+  candidate?.eventId &&
+  current?.eventId &&
+  candidate.eventId !== current.eventId &&
+  candidate.ts !== undefined &&
+  current.ts !== undefined
+    ? ([candidate.ts, current.ts] as const)
+    : ([replyRevisionTs(candidate), replyRevisionTs(current)] as const);
+
 export type ThreadPresentationSnapshot = {
   summaryInfo: ThreadSummaryInfo | undefined;
   summaryText: string | undefined;
@@ -358,7 +368,6 @@ export const resolveThreadPresentationSnapshot = ({
       ? owner.getId()
       : undefined;
   };
-  const revisionTs = replyRevisionTs(reply);
   const cachedId = fallbackReply?.eventId;
   const cachedEditId = fallbackReply?.edit?.eventId;
   const allowFallback =
@@ -369,25 +378,26 @@ export const resolveThreadPresentationSnapshot = ({
       (!originalTextByFile.has(cachedId) &&
         !isKnownRedactedEventId(room, cachedId) &&
         (!cachedEditId || !isKnownRedactedEventId(room, cachedEditId))));
-  const datedRetainedOwner = retainedOwner && fallbackLatestReplyTs !== undefined;
-  // Only revisions of the same reply compete by revision time. An ID-less fallback retains
-  // the legacy ordering against a retained owner, without guessing it is an edit of that owner.
-  const compareActivity = datedRetainedOwner && cachedId !== reply?.eventId;
-  const comparisonTs = compareActivity ? reply?.ts : revisionTs;
-  const cacheTs = compareActivity ? (fallbackReply?.ts ?? cachedReplyTs) : cachedReplyTs;
-  if (
-    allowFallback &&
-    fallbackLatestReplyPreviewText &&
-    reply &&
-    (cacheTs === undefined ? !replyEvents.length : cacheTs > (comparisonTs ?? 0)) &&
-    (datedRetainedOwner ||
-      reply.eventId === cacheAnchorId(summaryReply) ||
-      (cacheAnchorId(bundledReply) &&
-        !knownReplies.some(
-          (event) => event && event.getId() === bundledReply?.getId() && isFolded(event)
-        )))
-  )
-    reply = undefined;
+  if (allowFallback && fallbackLatestReplyPreviewText && reply) {
+    const datedRetainedOwner = retainedOwner && fallbackLatestReplyTs !== undefined;
+    // Compare identities for projected owners only; keep legacy fallback elsewhere.
+    const [cacheTs, comparisonTs] = replyOrderTimestamps(
+      owners?.has(reply.eventId) && fallbackReply?.ts !== undefined
+        ? fallbackReply
+        : { ts: cachedReplyTs },
+      datedRetainedOwner && !cachedId ? { ts: reply.ts } : reply
+    );
+    if (
+      (cacheTs === undefined ? !replyEvents.length : cacheTs > (comparisonTs ?? 0)) &&
+      (datedRetainedOwner ||
+        reply.eventId === cacheAnchorId(summaryReply) ||
+        (cacheAnchorId(bundledReply) &&
+          !knownReplies.some(
+            (event) => event && event.getId() === bundledReply?.getId() && isFolded(event)
+          )))
+    )
+      reply = undefined;
+  }
   const fallback = !reply && allowFallback;
   const text = reply?.text ?? (fallback ? fallbackLatestReplyPreviewText : undefined);
   const placeholder = text ? undefined : failedReply;
@@ -438,7 +448,7 @@ export const resolveThreadPresentationSnapshot = ({
     }),
     latestReplyPreviewText: text ?? display?.text,
     ...(reply && { replySource: reply }),
-    latestReplyTs: reply ? revisionTs : fallback ? fallbackLatestReplyTs : undefined,
+    latestReplyTs: reply ? replyRevisionTs(reply) : fallback ? fallbackLatestReplyTs : undefined,
     ...(display?.localization && { latestReplyPreviewLocalization: display.localization }),
     lastSenderId,
     lastSenderDisplayName,

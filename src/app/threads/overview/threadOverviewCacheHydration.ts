@@ -24,6 +24,7 @@ import {
 } from '../../event-store/cache/eventRepository';
 import { hasLikelyIncompleteStreamingBody } from '../../event-store/threads/threadEditBackfill';
 import {
+  replyOrderTimestamps,
   resolveThreadPresentationSnapshot,
   type ThreadPresentationSnapshot,
 } from '../../event-store/threads/threadPresentation';
@@ -139,32 +140,27 @@ export const buildCachedOverviewCoverage = (
 
 const cacheReply = (
   { replySource, latestReplyPreviewText, latestReplyTs, lastSenderId }: ThreadPresentationSnapshot,
-  current: ThreadPresentationSnapshot | undefined,
-  activityTs: number | undefined,
-  liveActivityTs: number
+  currentRecord: ThreadRecord | undefined,
+  activityTs: number | undefined
 ) => {
-  const currentSource = current?.replySource;
-  // An edit changes the text of one reply, not its place among other replies.
-  const compareActivity =
-    replySource?.ts !== undefined &&
-    currentSource?.ts !== undefined &&
-    replySource.eventId !== currentSource.eventId &&
-    replySource.ts !== currentSource.ts;
-  const candidateTs = compareActivity ? replySource.ts : latestReplyTs;
-  const currentTs = compareActivity ? currentSource.ts : current?.latestReplyTs;
+  const current = currentRecord?.presentation;
+  const candidate = replySource ?? {
+    text: latestReplyPreviewText,
+    ts: latestReplyTs,
+    senderId: lastSenderId,
+  };
+  const [candidateTs, currentTs] = replyOrderTimestamps(
+    candidate,
+    current?.replySource ?? { ts: current?.latestReplyTs }
+  );
   const behind =
     currentTs === undefined
-      ? activityTs === undefined || activityTs < liveActivityTs
+      ? activityTs === undefined || activityTs < (currentRecord?.status.lastActivityTs ?? 0)
       : candidateTs === undefined || candidateTs < currentTs;
-  if (current?.latestReplyPreviewText && behind) return undefined;
   // Keep the source even when its preview is already shown, since another copy of the root
   // might not carry the bundle the card is showing.
-  return (
-    replySource ??
-    (latestReplyPreviewText || lastSenderId
-      ? { text: latestReplyPreviewText, ts: latestReplyTs, senderId: lastSenderId }
-      : undefined)
-  );
+  if (!(current?.latestReplyPreviewText && behind) && (candidate.text || candidate.senderId))
+    return candidate;
 };
 
 export const resolveFetchedRelationOverviewUpdate = ({
@@ -192,12 +188,7 @@ export const resolveFetchedRelationOverviewUpdate = ({
     thread: { room, events, timeline: events },
     rootEvent: rootEvent ?? undefined,
   });
-  const nextReply = cacheReply(
-    cachedPresentation,
-    currentRecord?.presentation,
-    fetchedActivityTs,
-    liveActivityTs
-  );
+  const nextReply = cacheReply(cachedPresentation, currentRecord, fetchedActivityTs);
   const currentMessageCount =
     currentRecord?.presentation.messageCount ?? currentRecord?.status.replyCount ?? 0;
   const nextMessageCount =
@@ -298,12 +289,7 @@ export const resolveCachedOverviewUpdate = ({
     thread: { room, events: cachedEvents, timeline: cachedEvents },
     rootEvent: cachedEvents.find((event) => event.getId() === rootId) ?? currentRootEvent,
   });
-  const nextReply = cacheReply(
-    cachedPresentation,
-    currentRecord?.presentation,
-    cachedActivityTs,
-    liveActivityTs
-  );
+  const nextReply = cacheReply(cachedPresentation, currentRecord, cachedActivityTs);
   const currentMessageCount =
     currentRecord?.presentation.messageCount ?? currentRecord?.status.replyCount ?? 0;
   const nextMessageCount =

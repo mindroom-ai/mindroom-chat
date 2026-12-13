@@ -8,7 +8,7 @@ import {
 } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildThreadRecord } from './threadRecord';
-import { resolveThreadPresentationSnapshot } from './threadPresentation';
+import { resolveThreadPresentationSnapshot, type CachedThreadReply } from './threadPresentation';
 import { MINDROOM_SECRET_REQUEST_KEY } from '../../matrix/protocol/secretRequest';
 import {
   secretRequestEditContent,
@@ -441,11 +441,12 @@ describe('dated cached previews with related files', () => {
         redacts: newer.event_id,
         content: { redacts: newer.event_id },
       });
-    const record = (useRelated = true, cached = cache) =>
+    const record = (useRelated = true, cached = cache, fallbackReply?: CachedThreadReply) =>
       buildThreadRecord({
         room,
         threadRootId: rootId,
         ...cached,
+        fallbackReply,
         relatedAttachments: useRelated ? { keys: [key] } : undefined,
       });
     return { room, mx, thread, newer, cache, ingest, redactNewer, record };
@@ -467,7 +468,7 @@ describe('dated cached previews with related files', () => {
     }
   );
 
-  it('uses the live second edit of a loaded owner instead of its first cached edit', async () => {
+  it('orders cached replies against a loaded attachment owner independently of edits', async () => {
     const { thread, cache, ingest, record } = await setup();
     const edit = (body: string, ts: number) =>
       ingest({
@@ -492,6 +493,20 @@ describe('dated cached previews with related files', () => {
       foldedAttachmentReplies: 1,
       presentation: { latestReplyPreviewText: 'Second edit', latestReplyTs: 4000 },
     });
+
+    const preview = (fallback: CachedThreadReply) => record(true, cache, fallback).presentation;
+    expect(
+      preview({ eventId: '$newer', ts: 3000, text: 'Separate reply', senderId: author })
+    ).toMatchObject({ latestReplyPreviewText: 'Separate reply', latestReplyTs: 3000 });
+    expect(
+      preview({
+        eventId: '$description',
+        ts: 2000,
+        edit: { eventId: '$edit-5000', ts: 5000 },
+        text: 'Third edit',
+        senderId: author,
+      })
+    ).toMatchObject({ latestReplyPreviewText: 'Third edit', latestReplyTs: 5000 });
   });
 
   it('ignores a deleted cached reply in partial history without a bundle', async () => {
