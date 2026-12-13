@@ -9,18 +9,12 @@ import {
 } from 'matrix-js-sdk';
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { SUBMISSION_CONTENT_KEY } from '../../matrix/protocol/submission';
 import { installEventContentGuard } from '../../matrix/protocol/untrustedContent';
-import { canEditEvent } from '../../matrix/room';
 import { canEditMessageEvent, isEditableMediaContent } from './canEditMessageEvent';
 
-// Row test suites can stub only the text eligibility function from the room module.
-vi.mock('../../matrix/room', () => ({
-  canEditEvent: vi.fn(),
-}));
-
 beforeAll(installEventContentGuard);
-afterEach(() => vi.resetAllMocks());
 
 const me = '@me:example.org';
 const client = { getUserId: () => me } as MatrixClient;
@@ -36,9 +30,24 @@ describe('edit eligibility', () => {
   it.each([
     media,
     { msgtype: MsgType.File, file: { url: 'mxc://example.org/encrypted' } },
-    { ...media, 'io.mindroom.submission': { id: 'send', more: false } },
+    { ...media, [SUBMISSION_CONTENT_KEY]: { id: 'sub-1', more: false } },
   ])('allows an own standalone attachment with an MXC source (%j)', (content) => {
     expect(canEditMessageEvent(client, message(content))).toBe(true);
+  });
+
+  it('does not offer a multipart attachment as a standalone edit', () => {
+    const event = message({
+      ...media,
+      [SUBMISSION_CONTENT_KEY]: {
+        id: 'sub-2',
+        more: true,
+        version: 2,
+        index: 0,
+        total: 2,
+        role: 'attachment',
+      },
+    });
+    expect(canEditMessageEvent(client, event)).toBe(false);
   });
 
   it.each([
@@ -181,10 +190,19 @@ describe('edit eligibility', () => {
   it.each([
     { msgtype: MsgType.Text, body: 'Text' },
     { msgtype: MsgType.File, 'io.mindroom.long_text': {} },
+    {
+      msgtype: MsgType.Text,
+      body: 'Caption',
+      [SUBMISSION_CONTENT_KEY]: {
+        id: 'sub-2',
+        more: false,
+        version: 2,
+        index: 1,
+        total: 2,
+        role: 'caption',
+      },
+    },
   ])('defers to text/long-text editing before checking media rules (%j)', (content) => {
-    vi.mocked(canEditEvent).mockReturnValue(true);
-    const event = new MatrixEvent({ content });
-    expect(canEditMessageEvent(client, event)).toBe(true);
-    expect(canEditEvent).toHaveBeenCalledWith(client, event);
+    expect(canEditMessageEvent(client, message(content))).toBe(true);
   });
 });

@@ -340,14 +340,14 @@ export const useTimelineScrollLedgerController = ({
     getPinnedSelectionRange: readSelectionRange,
     isSelectionDragging,
   } = useTimelineSelectionRange({
-      innerRef: virtualInnerRef,
-      getScrollElement,
-      viewKey,
-      count: itemCount,
-      getItemKey,
-      minSelectableIndex,
-      canLoadOlder,
-    });
+    innerRef: virtualInnerRef,
+    getScrollElement,
+    viewKey,
+    count: itemCount,
+    getItemKey,
+    minSelectableIndex,
+    canLoadOlder,
+  });
   const [retainedRow, setRetainedRow] = useViewScopedState<{ key: VirtualItemKey } | undefined>(
     viewKey,
     () => undefined

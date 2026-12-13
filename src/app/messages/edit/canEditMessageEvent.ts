@@ -12,6 +12,7 @@ import {
   getPasteAttachmentFile,
   MINDROOM_PASTE_ATTACHMENT_CONTENT_KEY,
 } from '../../matrix/protocol/pasteAttachmentMarker';
+import { readSubmissionPart, SUBMISSION_CONTENT_KEY } from '../../matrix/protocol/submission';
 import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import { canEditEvent } from '../../matrix/room';
 import { MessageEvent } from '../../matrix/types/room';
@@ -51,9 +52,11 @@ export const canEditMessageEvent = (mx: MatrixClient, mEvent: MatrixEvent): bool
   ) {
     return false;
   }
+  const original = mEvent.getOriginalContent();
+  if (readSubmissionPart(original[SUBMISSION_CONTENT_KEY])) return false;
   const relations: unknown[] = [
     mEvent.getWireContent?.()?.['m.relates_to'],
-    mEvent.getOriginalContent()['m.relates_to'],
+    original['m.relates_to'],
   ];
   if (
     relations.some(
