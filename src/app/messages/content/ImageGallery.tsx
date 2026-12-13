@@ -3,8 +3,8 @@ import { AttachmentByteLimitError } from '../../event-store/cache/attachmentRepo
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { revokeBlobUrl } from '../../lib/hooks/useBlobUrlCleanup';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
-import { AttachmentCopyLinkButton, hasAttachmentLink } from '../MessageCopyLinkItem';
-import { FileDownloadButton } from './FileHeader';
+import { hasAttachmentLink } from '../MessageCopyLinkItem';
+import { AttachmentActions } from './AttachmentActions';
 import { ImageOverlay } from './ImageOverlay';
 import { ImageSlidesContext, type ImageSlide } from './imageSlides';
 import { HeicDecodeError, loadImageOriginal } from './imageOriginal';
@@ -60,11 +60,10 @@ export function ImageGallery({ slide: origin, requestClose }: ImageGalleryProps)
     const target = currentRef.current;
     if (!target) return undefined;
     const controller = new AbortController();
-    let live = true;
     let objectUrl: string | undefined;
     loadImageOriginal(mx, { ...target, signal: controller.signal }).then(
       ({ src, downloadBlob }) => {
-        if (!live) {
+        if (controller.signal.aborted) {
           revokeBlobUrl(src);
           return;
         }
@@ -72,7 +71,7 @@ export function ImageGallery({ slide: origin, requestClose }: ImageGalleryProps)
         setOriginal({ key, src, downloadBlob });
       },
       (error: unknown) => {
-        if (!live) return;
+        if (controller.signal.aborted) return;
         const downloadBlob = error instanceof HeicDecodeError ? error.originalBlob : undefined;
         setOriginal({
           key,
@@ -82,7 +81,6 @@ export function ImageGallery({ slide: origin, requestClose }: ImageGalleryProps)
       }
     );
     return () => {
-      live = false;
       controller.abort();
       if (objectUrl) revokeBlobUrl(objectUrl);
       // Coming back to this picture loads it again rather than show the revoked URL.
@@ -107,8 +105,7 @@ export function ImageGallery({ slide: origin, requestClose }: ImageGalleryProps)
     setOriginal({ key, downloadBlob: shown?.downloadBlob, failed: 'preview' });
   // Over-budget previews have no blob. Only an explicit Download fetches the uncapped original.
   const downloadFile = shown?.failed === 'limit';
-  const { body, owner, url, mimeType, encInfo } = current;
-  const copyLink = hasAttachmentLink(owner);
+  const { body, url, owner } = current;
 
   return (
     <ImageOverlay
@@ -118,20 +115,13 @@ export function ImageGallery({ slide: origin, requestClose }: ImageGalleryProps)
       allowDownload={!downloadFile}
       alt={body}
       headerActions={
-        (copyLink || downloadFile) && (
-          <>
-            {copyLink && <AttachmentCopyLinkButton owner={owner} name={body} />}
-            {downloadFile && (
-              <FileDownloadButton
-                key={key}
-                filename={body}
-                url={url}
-                mimeType={mimeType}
-                encInfo={encInfo}
-                owner={owner}
-              />
-            )}
-          </>
+        (hasAttachmentLink(owner) || downloadFile) && (
+          <AttachmentActions
+            {...current}
+            key={key}
+            filename={body}
+            url={downloadFile ? url : undefined}
+          />
         )
       }
       requestClose={requestClose}

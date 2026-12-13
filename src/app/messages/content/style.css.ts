@@ -29,6 +29,7 @@ export const PhotoTraySpace = style({
   selectors: { [`&:has(> ${PhotoFrame})`]: { minBlockSize: shortPhotoSpace } },
 });
 export const PhotoUnavailable = style({ minBlockSize: '2.5rem' });
+export const PhotoFilename = style({ display: 'block', overflowWrap: 'anywhere' });
 
 export const PhotoActions = style([
   glassSurface({ level: 'overlay', variant: 'Surface' }),
@@ -47,7 +48,10 @@ export const PhotoActions = style([
     },
     // In the reserved space for a short photo; at the top edge otherwise (including albums).
     '@container': {
-      [`${photoFrame} (min-height: ${shortPhotoSpace})`]: { insetBlockStart: 0, insetBlockEnd: 'auto' },
+      [`${photoFrame} (min-height: ${shortPhotoSpace})`]: {
+        insetBlockStart: 0,
+        insetBlockEnd: 'auto',
+      },
     },
     '@media': {
       '(hover: hover)': {
@@ -62,7 +66,7 @@ export const PhotoActions = style([
 
 export const AlbumPhoto = style({
   blockSize: 'auto',
-  minBlockSize: '5rem',
+  minBlockSize: shortPhotoSpace,
   aspectRatio: '4 / 3',
   flex: '1 0 auto',
   borderRadius: config.radii.R400,

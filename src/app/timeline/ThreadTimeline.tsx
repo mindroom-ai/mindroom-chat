@@ -702,10 +702,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     voiceTranscripts,
   ]);
   const getImageSlides = useTimelineImageSlides({
-    mx,
     room,
     events: threadEvents,
-    rowTimelineSet,
+    timelineSetForRow,
     attachmentSends,
     forkPrefixEventIds,
     isHiddenByPlugin,

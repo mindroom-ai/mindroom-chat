@@ -312,7 +312,9 @@ test('media-only sends are one reply in an existing thread, with the member deep
   await expect(ordinary).toContainText('Are you sure that you want to delete this message?');
 });
 
-test('a grouped photo root in Threads pages through both images and counts only real replies', async ({ page }) => {
+test('a grouped photo root in Threads pages through both images and counts only real replies', async ({
+  page,
+}) => {
   await capturePageClipboard(page);
   const world = await setup(page, 'gallery', 'threaded');
   await sendFiles(page, footerOf(page, 'room'), [imageFile('east.png'), imageFile('west.png')]);
@@ -490,7 +492,9 @@ test('a spoiler photo clips its blur until revealed', async ({ page }) => {
 test.describe('on a narrow touchscreen', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 700 } });
 
-  test('photos stay side by side and a hold reveals only that photo’s actions', async ({ page }) => {
+  test('photos stay side by side and a hold reveals only that photo’s actions', async ({
+    page,
+  }) => {
     await seedSettings(page, { mediaAutoLoad: false });
     const world = await setup(page, 'touch', 'classic');
     await sendFiles(page, footerOf(page, 'room'), [imageFile('buoy.png'), imageFile('pier.png')]);
@@ -541,7 +545,9 @@ test.describe('on a narrow touchscreen', () => {
     expect(await title.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   });
 
-  test('a held short photo keeps its center and the next file’s shortcuts tappable', async ({ page }) => {
+  test('a held short photo keeps its center and the next file’s shortcuts tappable', async ({
+    page,
+  }) => {
     const world = await setup(page, 'short_photo_touch', 'classic');
     const filename = 'short-chart.png';
     await sendFiles(page, footerOf(page, 'room'), [
@@ -598,7 +604,7 @@ test.describe('on a narrow touchscreen', () => {
     const overflowName = files[4]!.name;
     // The offline warmer can read originals before the send settles, so block media reads
     // before uploading. Once identified, only the fourth photo stays blocked.
-    let blockedMxcPath: string | undefined;
+    let blockedMxcPath = '';
     const mediaReads = /\/_matrix\/(?:client|media)\/v\d+\/(?:media\/)?(?:thumbnail|download)\//;
     await page.route(mediaReads, (route) => {
       const request = route.request();
@@ -622,15 +628,18 @@ test.describe('on a narrow touchscreen', () => {
       await expect(download).toBeVisible();
       await expect(row.getByRole('button', { name: `View ${name}`, exact: true })).toBeVisible();
       // The real text must wrap and fit, not merely exist in an ellipsized node.
-      expect(await label.evaluate((element) => {
-        const range = document.createRange();
-        range.selectNodeContents(element);
-        const bounds = element.getBoundingClientRect();
-        const lines = [...range.getClientRects()];
-        return lines.length > 1 && lines.every((line) =>
-          line.left >= bounds.left - 1 && line.right <= bounds.right + 1
-        );
-      })).toBe(true);
+      expect(
+        await label.evaluate((element) => {
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          const bounds = element.getBoundingClientRect();
+          const lines = [...range.getClientRects()];
+          return (
+            lines.length > 1 &&
+            lines.every((line) => line.left >= bounds.left - 1 && line.right <= bounds.right + 1)
+          );
+        })
+      ).toBe(true);
       expect((await download.boundingBox())!.y).toBeGreaterThanOrEqual(
         (await label.boundingBox())!.y + (await label.boundingBox())!.height
       );

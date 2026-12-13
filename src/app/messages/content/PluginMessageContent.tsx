@@ -1,15 +1,8 @@
 import type { ReactElement, ReactNode } from 'react';
-import type { MatrixEvent } from 'matrix-js-sdk';
-import { Box } from 'folds';
 import { ErrorBoundary } from 'react-error-boundary';
 import { reportBoundaryError } from '../../bug-reports/error-reporting/errorReporting';
-import { FALLBACK_MIMETYPE } from '../../lib/mimeTypes';
-import { getEventAttachmentOwner } from '../../matrix/protocol/eventAttachments';
 import { pluginFailure } from '../../plugins/pluginFailure';
 import type { MatchedRenderer, PluginEvent } from '../../plugins/messageRenderers';
-import { AttachmentCopyLinkButton } from '../MessageCopyLinkItem';
-import { FileDownloadButton } from './FileHeader';
-import { readFileName, readMediaSource } from './MsgTypeRenderers';
 
 /** A client plugin's rendering of a message; if it fails, `fallback` (core's) shows instead. */
 export function PluginMessageContent({
@@ -18,13 +11,11 @@ export function PluginMessageContent({
   event,
   fallback,
   wrapBody,
-  groupedAttachment,
-  mEvent,
+  fallbackActions,
 }: MatchedRenderer & {
   event: PluginEvent;
   fallback: ReactElement;
-  groupedAttachment?: boolean;
-  mEvent?: MatrixEvent;
+  fallbackActions?: ReactNode;
   wrapBody?: (body: ReactNode) => ReactNode;
 }) {
   const body = <Component event={event} />;
@@ -41,35 +32,7 @@ export function PluginMessageContent({
       }}
     >
       {wrapBody ? wrapBody(body) : body}
-      {groupedAttachment && (
-        <GroupedPluginAttachmentActions content={event.content} mEvent={mEvent} />
-      )}
+      {fallbackActions}
     </ErrorBoundary>
-  );
-}
-
-/** A plugin supplies the body, but grouped members still need the host's actions. */
-function GroupedPluginAttachmentActions({
-  content,
-  mEvent,
-}: {
-  content: PluginEvent['content'];
-  mEvent?: MatrixEvent;
-}) {
-  const owner = getEventAttachmentOwner(mEvent);
-  const filename = readFileName(content) ?? '';
-  const source = readMediaSource(content);
-  return (
-    <Box alignItems="Center" gap="100">
-      <AttachmentCopyLinkButton owner={owner} name={filename} />
-      {source && (
-        <FileDownloadButton
-          {...source}
-          owner={owner}
-          filename={filename}
-          mimeType={FALLBACK_MIMETYPE}
-        />
-      )}
-    </Box>
   );
 }

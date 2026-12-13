@@ -8,8 +8,7 @@ import { CodeBlockView } from '../../rich-text/code/CodeBlockView';
 import * as code from '../../rich-text/CustomHtml.css';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import { PasteAttachmentsContext, type PasteAttachmentMatch } from '../pasteAttachments';
-import { AttachmentCopyLinkButton } from '../MessageCopyLinkItem';
-import { FileDownloadButton } from './FileHeader';
+import { AttachmentActions } from './AttachmentActions';
 import {
   InlineTextAttachmentLoading,
   inlineTextAttachmentKey,
@@ -82,16 +81,13 @@ function PastePreview({
           <div className={code.CodeBlockActions} data-code-block-actions="">
             {actions}
             {showFileActions && (
-              <>
-                <AttachmentCopyLinkButton owner={owner} name={fileName} />
-                <FileDownloadButton
-                  filename={fileName}
-                  url={url}
-                  mimeType={mimeType}
-                  encInfo={encInfo}
-                  owner={owner}
-                />
-              </>
+              <AttachmentActions
+                filename={fileName}
+                url={url}
+                mimeType={mimeType}
+                encInfo={encInfo}
+                owner={owner}
+              />
             )}
           </div>
         )}

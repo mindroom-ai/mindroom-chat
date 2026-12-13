@@ -3,7 +3,7 @@ import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AttachmentByteLimitError } from '../../event-store/cache/attachmentRepository';
 import { AsyncStatus } from '../../lib/hooks/useAsyncCallback';
-import type { IImageInfo } from '../../matrix/types/common';
+import { FileDownloadButton } from './FileHeader';
 import { ImageContent } from './ImageContent';
 import { ImageGallery } from './ImageGallery';
 import { MAX_HEIC_BYTES } from './imageOriginal';
@@ -85,6 +85,7 @@ vi.mock('./style.css', () => ({
   RelativeBase: 'RelativeBase',
   PhotoPreview: 'PhotoPreview',
   PhotoFrame: 'PhotoFrame',
+  PhotoTraySpace: 'PhotoTraySpace',
   PhotoUnavailable: 'PhotoUnavailable',
   PhotoActions: 'PhotoActions',
   AlbumPhoto: 'AlbumPhoto',
@@ -153,36 +154,29 @@ describe('ImageContent', () => {
   let renderer: ReactTestRenderer | undefined;
 
   const renderImageContent = ({
-    mimeType,
     info = { w: 4, h: 3 },
-    onFallbackToFile,
-    autoPlay,
-    albumMore,
-    markedAsSpoiler,
-    fallback,
-  }: {
-    mimeType?: string;
-    info?: IImageInfo;
-    onFallbackToFile?: () => void;
-    autoPlay?: boolean;
-    albumMore?: number;
-    markedAsSpoiler?: boolean;
-    fallback?: React.ReactNode;
-  }) => {
+    ...options
+  }: Pick<
+    React.ComponentProps<typeof ImageContent>,
+    | 'mimeType'
+    | 'info'
+    | 'onFallbackToFile'
+    | 'autoPlay'
+    | 'albumMore'
+    | 'markedAsSpoiler'
+    | 'fallback'
+    | 'showAttachmentShortcuts'
+    | 'groupedAttachment'
+  >) => {
     act(() => {
       renderer = create(
         React.createElement(ImageContent, {
           body: 'Test image',
-          mimeType,
           url: 'mxc://mindroom/image',
           info,
           encInfo: FILE,
           owner: OWNER,
-          onFallbackToFile,
-          autoPlay,
-          albumMore,
-          markedAsSpoiler,
-          fallback,
+          ...options,
           renderImage: ({ onClick, ...props }) =>
             React.createElement('button', { ...props, 'data-role': 'image', onClick }),
         })
@@ -285,6 +279,18 @@ describe('ImageContent', () => {
     });
     expect(tree.root.findAllByType(ImageGallery)).toHaveLength(0);
   });
+
+  it.each([false, true])(
+    'offers a loaded spoiler download before reveal only when grouped (%s)',
+    (groupedAttachment) => {
+      const tree = renderImageContent({
+        markedAsSpoiler: true,
+        showAttachmentShortcuts: true,
+        groupedAttachment,
+      });
+      expect(tree.root.findAllByType(FileDownloadButton)).toHaveLength(groupedAttachment ? 1 : 0);
+    }
+  );
 
   it('opens the viewer on Enter', () => {
     const tree = renderImageContent({ mimeType: 'image/png' });

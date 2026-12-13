@@ -18,8 +18,8 @@ import { revealDirectionControls } from '../../ui/directional';
 import { getBlobSafeMimeType, FALLBACK_MIMETYPE, isHeicMimeType } from '../../lib/mimeTypes';
 import { HeicDecodeError, loadImageOriginal } from './imageOriginal';
 import { useLongPress } from '../../lib/hooks/useLongPress';
-import { AttachmentCopyLinkButton, hasAttachmentLink } from '../MessageCopyLinkItem';
-import { FileDownloadButton } from './FileHeader';
+import { hasAttachmentLink } from '../MessageCopyLinkItem';
+import { AttachmentActions } from './AttachmentActions';
 import { ImageGallery } from './ImageGallery';
 import * as css from './style.css';
 
@@ -44,6 +44,7 @@ type ImageContentProps = {
   owner?: EventAttachmentOwner;
   /** Show contextual attachment actions on Matrix photos, not stickers. */
   showAttachmentShortcuts?: boolean;
+  groupedAttachment?: boolean;
   /** Load the image right away instead of on a click. */
   autoPlay?: boolean;
   markedAsSpoiler?: boolean;
@@ -101,6 +102,7 @@ export const ImageContent = as<'div', ImageContentProps>(
       encInfo,
       owner,
       showAttachmentShortcuts,
+      groupedAttachment,
       autoPlay = true,
       markedAsSpoiler = false,
       onFallbackToFile,
@@ -204,7 +206,11 @@ export const ImageContent = as<'div', ImageContentProps>(
     const loadFailed = failed || srcState.status === AsyncStatus.Error;
     const unavailable = needsLoad || loadFailed || (!!src && !spoilerRevealed);
     const shortcuts = showAttachmentShortcuts && hasAttachmentLink(owner);
-    const showFilename = shortcuts && !viewerOpen && (needsLoad || loadFailed);
+    const showActions =
+      shortcuts &&
+      !viewerOpen &&
+      (spoilerRevealed || groupedAttachment || (!autoPlay && (needsLoad || loadFailed)));
+    const showFilename = showActions && (needsLoad || loadFailed);
     const photoGesture = ready && shortcuts;
     const longPress = useLongPress(
       (_x, _y, element) => element.focus({ preventScroll: true }),
@@ -228,22 +234,28 @@ export const ImageContent = as<'div', ImageContentProps>(
       showViewer();
     };
 
-    const actions = shortcuts && (ready || unavailable) && !viewerOpen && (
-      <Box className={unavailable ? undefined : css.PhotoActions} alignItems="Center" gap="100">
+    const actions = showActions && (
+      <>
         {showFilename && (
-          <Text as="span" id={filenameId} size="T200" truncate title={shownName}>
+          <Text as="span" id={filenameId} size="T200" className={css.PhotoFilename}>
             {shownName}
           </Text>
         )}
-        <AttachmentCopyLinkButton owner={owner} name={body} />
-        <FileDownloadButton
-          filename={body}
-          url={url}
-          mimeType={mimeType ?? FALLBACK_MIMETYPE}
-          encInfo={encInfo}
-          owner={owner}
-        />
-      </Box>
+        <Box
+          className={unavailable ? undefined : css.PhotoActions}
+          alignItems="Center"
+          gap="100"
+          data-file-actions=""
+        >
+          <AttachmentActions
+            filename={body}
+            url={url}
+            mimeType={mimeType ?? FALLBACK_MIMETYPE}
+            encInfo={encInfo}
+            owner={owner}
+          />
+        </Box>
+      </>
     );
 
     const more = !!albumMore && !markedAsSpoiler && (
@@ -292,10 +304,12 @@ export const ImageContent = as<'div', ImageContentProps>(
               photoGesture
                 ? (evt) => {
                     // Touch holds belong to the photo, but a desktop right-click still opens the message menu.
+                    const { nativeEvent } = evt;
+                    const pointer = 'pointerType' in nativeEvent && nativeEvent.pointerType;
                     if (
-                      ('pointerType' in evt.nativeEvent &&
-                        evt.nativeEvent.pointerType === 'touch') ||
-                      globalThis.matchMedia?.('(hover: none)').matches
+                      pointer
+                        ? pointer === 'touch'
+                        : globalThis.matchMedia?.('(hover: none)').matches
                     ) {
                       evt.preventDefault();
                       evt.stopPropagation();

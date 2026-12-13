@@ -63,7 +63,6 @@ import {
   expandAttachmentSendRows,
   type AttachmentSendRows,
 } from './attachmentSendRows';
-import { forkPrefixThreadId, rowEditTimelineSet, rowEventRoom } from './forkPrefixTimelineSet';
 import { ThreadConversationCostProvider } from '../event-store/threads/useThreadConversationCost';
 import {
   InlineSecretRequestsContext,
@@ -107,7 +106,6 @@ import type { ThreadRecord } from '../event-store/threads/types';
 import type { Timeline } from '../event-store/timeline/timelinePagination';
 import { JumpToLatestAction, footerProbeStyle } from './RoomTimelineOverlays';
 
-const NEVER_HIDDEN = () => false;
 const EMPTY_IDS: ReadonlySet<string> = new Set();
 const EMPTY_MESSAGE_DATA = {
   threadRecordMap: new Map<string, ThreadRecord>(),
@@ -236,13 +234,12 @@ export const roomExpectsVoiceAnswer = (
 
 /** Stable getter for the open conversation's image slides. */
 export const useTimelineImageSlides = (opts: {
-  mx: MatrixClient;
   room: Room;
   events: readonly MatrixEvent[];
-  rowTimelineSet: EventTimelineSet;
+  timelineSetForRow: (event: MatrixEvent) => EventTimelineSet;
   attachmentSends: AttachmentSendRows;
   forkPrefixEventIds?: ReadonlySet<string>;
-  isHiddenByPlugin?: (event: MatrixEvent) => boolean;
+  isHiddenByPlugin: (event: MatrixEvent) => boolean;
   ignoredUsersSet: ReadonlySet<string>;
 }): (() => readonly ImageSlide[]) => {
   const sourceRef = useLatestRef(opts);
@@ -251,20 +248,14 @@ export const useTimelineImageSlides = (opts: {
     return buildImageSlides(
       expandAttachmentSendRows(s.events, s.attachmentSends),
       (event) => {
-        const prefix = s.forkPrefixEventIds
-          ? forkPrefixThreadId(event, event.getId() ?? '', s.forkPrefixEventIds)
-          : undefined;
-        if (prefix)
-          return rowEditTimelineSet(
-            rowEventRoom(s.mx, s.room, event, prefix),
-            prefix,
-            s.rowTimelineSet
-          );
-        return s.attachmentSends.hiddenEventIds.has(event.getId() ?? '')
-          ? attachmentSendMemberTimelineSet(s.room, event, s.rowTimelineSet)
-          : s.rowTimelineSet;
+        const id = event.getId() ?? '';
+        const timelineSet = s.timelineSetForRow(event);
+        return !s.forkPrefixEventIds?.has(id) &&
+          (s.attachmentSends.byAnchor.has(id) || s.attachmentSends.hiddenEventIds.has(id))
+          ? attachmentSendMemberTimelineSet(s.room, event, timelineSet)
+          : timelineSet;
       },
-      s.isHiddenByPlugin ?? NEVER_HIDDEN,
+      s.isHiddenByPlugin,
       s.ignoredUsersSet
     );
   }, [sourceRef]);

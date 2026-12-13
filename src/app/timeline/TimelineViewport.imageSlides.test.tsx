@@ -29,32 +29,50 @@ it('reads relation-only edits for both a Classic thread-reply anchor and its fol
       ...photo(`old${index}.png`),
       'm.relates_to': { rel_type: 'm.thread', event_id: '$thread' },
       'io.mindroom.submission': {
-        id: 'send', version: 2, index, total: 2, role: 'attachment', more: index === 0,
+        id: 'send',
+        version: 2,
+        index,
+        total: 2,
+        role: 'attachment',
+        more: index === 0,
       },
     })
   );
-  const edits = new Map(events.map((event, index) => [
-    event.getId(),
-    matrixEvent(`$edit${index}`, index + 10, {
-      'm.relates_to': { rel_type: 'm.replace', event_id: event.getId() },
-      'm.new_content': photo(`edited${index}.png`),
-    }),
-  ]));
+  const edits = new Map(
+    events.map((event, index) => [
+      event.getId(),
+      matrixEvent(`$edit${index}`, index + 10, {
+        'm.relates_to': { rel_type: 'm.replace', event_id: event.getId() },
+        'm.new_content': photo(`edited${index}.png`),
+      }),
+    ])
+  );
   const timelineSet = {
     relations: {
       getChildEventsForEvent: (id: string) => ({ getRelations: () => [edits.get(id)!] }),
     },
   } as unknown as EventTimelineSet;
   vi.spyOn(room, 'getThread').mockImplementation((id) =>
-    id === '$thread' ? ({ timelineSet } as Thread) : undefined
+    id === '$thread' ? ({ timelineSet } as Thread) : null
   );
-  const { result } = renderHook(() => useTimelineImageSlides({
-    mx, room, events, rowTimelineSet: room.getUnfilteredTimelineSet(),
-    attachmentSends: attachmentSendRows({ rows: events }),
-    ignoredUsersSet: new Set(),
-  }));
+  const { result, rerender } = renderHook(
+    (forkPrefixEventIds: ReadonlySet<string>) =>
+      useTimelineImageSlides({
+        room,
+        events,
+        timelineSetForRow: () => room.getUnfilteredTimelineSet(),
+        isHiddenByPlugin: () => false,
+        forkPrefixEventIds,
+        attachmentSends: attachmentSendRows({ rows: events }),
+        ignoredUsersSet: new Set(),
+      }),
+    { initialProps: new Set<string>() }
+  );
   expect(result.current().map((slide) => [slide.body, slide.owner?.revisionId])).toEqual([
     ['edited0.png', '$edit0'],
     ['edited1.png', '$edit1'],
   ]);
+  // If the row uses a fork-prefix set, it wins over the grouped member's thread lookup.
+  rerender(new Set(['$photo0']));
+  expect(result.current().map((slide) => slide.body)).toEqual(['old0.png', 'edited1.png']);
 });
