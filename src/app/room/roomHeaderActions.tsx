@@ -137,7 +137,7 @@ export function HeaderActionEntry({
   const toggle = pressed !== undefined && {
     role: 'menuitemcheckbox',
     'aria-checked': pressed,
-    after: pressed ? <Icon size="100" src={Icons.Check} aria-hidden="true" /> : undefined,
+    trailing: pressed ? <Icon size="100" src={Icons.Check} aria-hidden="true" /> : undefined,
   };
   return (
     <MenuEntry

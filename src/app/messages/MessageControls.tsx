@@ -236,7 +236,7 @@ export function DownloadOriginalMenuItem({
       label={label}
       icon={state === 'failed' ? Icons.Warning : Icons.Download}
       critical={state === 'failed'}
-      after={state === 'saving' ? <Spinner size="100" variant="Secondary" /> : undefined}
+      trailing={state === 'saving' ? <Spinner size="100" variant="Secondary" /> : undefined}
       aria-busy={state === 'saving'}
       onSelect={() => {
         void handleClick();

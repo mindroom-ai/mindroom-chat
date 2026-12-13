@@ -809,6 +809,15 @@ describe('Home', () => {
   const textOf = (node: ReactTestInstance | string): string =>
     typeof node === 'string' ? node : node.children.map((child) => textOf(child)).join(' ');
 
+  const isSortRoomsTrigger = (node: ReactTestInstance) =>
+    node.type === 'button' && textOf(node).startsWith('Sort rooms');
+
+  const expectNoHomeSort = (renderer: ReactTestRenderer) => {
+    openHomeOptions(renderer);
+    const menu = renderer.root.findByProps({ role: 'menu', 'aria-label': 'Home Options' });
+    expect(menu.findAll(isSortRoomsTrigger)).toHaveLength(0);
+  };
+
   const selectTab = (renderer: ReactTestRenderer, id: string) => {
     const tab = renderer.root.findByProps({ role: 'tab', 'data-home-tab': id });
     act(() => {
@@ -977,8 +986,7 @@ describe('Home', () => {
 
     expect(renderer.root.findAllByProps({ 'data-empty-layout': 'true' })).toHaveLength(1);
     expect(findAllThreadsLinks(renderer)).toHaveLength(1);
-    openHomeOptions(renderer);
-    expect(renderer.root.findAllByProps({ role: 'menuitemradio' })).toHaveLength(0);
+    expectNoHomeSort(renderer);
     expectEmptyRoomActionsWork(renderer);
     const [createSpace] = homeActions(renderer, 'create-space');
     expect(textOf(createSpace!).trim()).toBe('Create Space');
@@ -1082,8 +1090,7 @@ describe('Home', () => {
     expect(
       renderer.root.findByProps({ 'data-testid': 'room-nav-category' }).props['data-section-drop']
     ).toBe('home');
-    openHomeOptions(renderer);
-    expect(renderer.root.findAllByProps({ role: 'menuitemradio' })).toHaveLength(0);
+    expectNoHomeSort(renderer);
 
     const sections = renderer.root.findAll(
       (node) => typeof node.type === 'string' && 'data-space-section' in node.props
@@ -1158,8 +1165,7 @@ describe('Home', () => {
     expect(
       renderer.root.findByProps({ 'data-testid': 'room-nav-category' }).props['data-section-drop']
     ).toBe('home');
-    openHomeOptions(renderer);
-    expect(renderer.root.findAllByProps({ role: 'menuitemradio' })).toHaveLength(0);
+    expectNoHomeSort(renderer);
 
     // Top-level spaces start collapsed; nested Design Team stays hidden inside collapsed Work.
     const sections = renderer.root.findAll(
@@ -1308,9 +1314,7 @@ describe('Home', () => {
 
     // Home Options holds both the sort choices and Show activity times.
     const expandSort = () => {
-      const sort = renderer.root.find(
-        (node) => node.type === 'button' && textOf(node).startsWith('Sort rooms')
-      );
+      const sort = renderer.root.find(isSortRoomsTrigger);
       act(() => {
         sort.props.onClick();
       });

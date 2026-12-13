@@ -153,10 +153,14 @@ a handshake it refused shows only as a socket that closes before it opens, so th
 ### `ui`
 
 `ui` has the app's own components, with the app's props, so a plugin's menus, dialogs, pop-outs and rows look like the app's, in its theme: the glass `Menu`, `Dialog`, `Header` and `IconButton`;
-`MenuEntry` and `MenuGroup`, the room menu's rows and the groups they come in. An action icon (`icon` or custom `before` content) leads its label in reading order, while shortcuts and `after` indicators trail it;
+`MenuEntry` and `MenuGroup`, the room menu's rows and the groups they come in;
 `NavItem`, `NavButton` and `NavItemContent`, the sidebar's rows;
 `PopOut`, folds' pop-out placed in reading order, so on a right-to-left page its `position` `Left` and `Right` trade places, and so do its `align` `Start` and `End` along the anchor's top or bottom;
 and `IconTooltip`, an icon button's tooltip, placed so too.
+
+In SDK version 81, `MenuEntry`'s `icon` is optional and normally leads the label; use `before` for custom leading content.
+A non-nullish `after` still replaces the `icon` with trailing content. For `menuitemradio` rows without a replacement, the `icon` still trails the label.
+Use `trailing` to show a value, status or selection indicator after the shortcut without replacing a leading icon. Declare `apiVersion` 81 or higher to omit `icon` or use `trailing`.
 
 #### Text as the app shows it
 
@@ -220,7 +224,7 @@ one that uses `useMindroomServer`, `useMindroomServerStatus` or `useRoomComputer
 
 ## SDK versions
 
-`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 80), naming the plugin.
+`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 81), naming the plugin.
 The SDK only grows: nothing a plugin uses is changed or removed, and each addition raises that version, a new export as well as a new kind of contribution in `ClientPlugin` or a new field of the declaration, so a plugin built for an older SDK still builds and one that uses a newer addition never builds into a client that would ignore it.
 
 ### What each version added
@@ -304,6 +308,7 @@ The SDK only grows: nothing a plugin uses is changed or removed, and each additi
 - version 78 `ui`'s `useThemeName` and `ThemeName`
 - version 79 `matrix`'s `isRoomMindroomAgent`, `hasActiveRoomMindroomAgent`, `useRoomMindroomAgent`, `useHasActiveRoomMindroomAgent` and `useAgentTrustVersion`
 - version 80 `ui`'s `useThemePalette` and `ThemePalette`
+- version 81 optional `icon` and `trailing` on `ui`'s `MenuEntry`
 
 ## Page zoom
 

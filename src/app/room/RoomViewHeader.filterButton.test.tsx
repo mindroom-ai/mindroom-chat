@@ -592,21 +592,18 @@ describe("the room header's actions", () => {
     });
     openMenu();
     expect(button('More Options')['aria-expanded']).toBe(true);
-    const checks = () =>
-      renderer?.root
-        .findAll(
-          (node) =>
-            node.props.role === 'menuitemcheckbox' && 'label' in node.props && 'after' in node.props
-        )
-        .map((node) => !!node.props.after);
-    expect(checks()).toEqual([false]);
+    const panelIcons = () =>
+      buttons((node) => node.props.role === 'menuitemcheckbox' && textOf(node) === 'Notes').map(
+        (node) => node.findAllByType('svg').length
+      );
+    expect(panelIcons()).toEqual([1]);
 
     renderHeader({
       pluginPanels: [{ id: 'notes/panel', label: 'Notes' }],
       shownPanel: 'notes/panel',
     });
     openMenu();
-    expect(checks()).toEqual([true]);
+    expect(panelIcons()).toEqual([2]);
   });
 
   it('opens the pinned messages from the row and from the room menu', () => {

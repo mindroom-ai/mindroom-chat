@@ -35,7 +35,7 @@ export function ArchiveRoomMenuItem({ room, onClose }: ArchiveRoomMenuItemProps)
       <MenuEntry
         label={archived ? t('archivedRooms.restore') : t('archivedRooms.archive')}
         icon={ArchiveBoxIcon}
-        after={busy ? <Spinner size="100" /> : undefined}
+        trailing={busy ? <Spinner size="100" /> : undefined}
         disabled={busy}
         aria-busy={busy}
         onSelect={() => {

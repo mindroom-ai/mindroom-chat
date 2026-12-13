@@ -36,7 +36,7 @@ const expectNoHomeSort = async (page: Page) => {
   await homeNav(page).getByRole('button', { name: 'Home Options', exact: true }).click();
   const menu = page.getByRole('menu', { name: 'Home Options', exact: true });
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole('menuitemradio')).toHaveCount(0);
+  await expect(menu.getByRole('menuitem', { name: /^Sort rooms/ })).toHaveCount(0);
   await page.keyboard.press('Escape');
 };
 

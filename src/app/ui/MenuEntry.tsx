@@ -21,8 +21,10 @@ type MenuEntryProps = Omit<
   icon?: IconSrc;
   /** Custom leading content instead of the action icon. */
   before?: ReactNode;
-  /** A trailing value, status or selection indicator, after any shortcut. */
+  /** Replaces the action icon with trailing content. */
   after?: ReactNode;
+  /** A trailing value, status or selection indicator that keeps the leading icon. */
+  trailing?: ReactNode;
   onSelect: MouseEventHandler<HTMLButtonElement>;
   critical?: boolean;
   /** The icon points along the reading direction, so right-to-left languages mirror it. */
@@ -46,12 +48,13 @@ const labelStyle = { flexGrow: 1, textAlign: 'start' } as const;
 // space above and below.
 const reasonColumnStyle = { minWidth: 0, textAlign: 'start', whiteSpace: 'normal' } as const;
 
-/** One menu row: action icon, label, then shortcut keys and any trailing indicators. */
+/** One menu row: an optional leading icon, label, then shortcut keys and trailing content. */
 export function MenuEntry({
   label,
   icon,
   before,
   after,
+  trailing,
   onSelect,
   critical,
   directional,
@@ -64,7 +67,7 @@ export function MenuEntry({
   const reasonId = useId();
   // A disabled entry dims its label and icon as folds dims a disabled item; its reason stays legible.
   const dimmed = disabledReason ? { opacity: config.opacity.Disabled } : undefined;
-  const leadingIcon = icon && (
+  const actionIcon = icon && (
     <Icon
       size="100"
       src={icon}
@@ -73,6 +76,9 @@ export function MenuEntry({
       style={dimmed}
     />
   );
+  // Legacy radio rows use the trailing icon as their check and `after` to replace it.
+  const radio = props.role === 'menuitemradio';
+  const end = after ?? trailing ?? (radio ? actionIcon : undefined);
   const keys = shortcut && <ShortcutHint id={shortcut} />;
   const note = disabledReason ?? description;
   const labelText = (
@@ -90,15 +96,15 @@ export function MenuEntry({
         disabledReason && css.Unavailable,
         description && css.Described
       )}
-      before={before ?? leadingIcon}
+      before={before ?? (!radio && after == null ? actionIcon : undefined)}
       after={
-        keys && after ? (
+        keys && end != null ? (
           <Box as="span" alignItems="Center" gap="200">
             {keys}
-            {after}
+            {end}
           </Box>
         ) : (
-          (keys ?? after)
+          (keys ?? end)
         )
       }
       onClick={disabledReason ? undefined : onSelect}
