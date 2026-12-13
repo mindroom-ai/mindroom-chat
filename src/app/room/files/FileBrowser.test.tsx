@@ -87,11 +87,11 @@ it('navigates by ID, aborts the old cursor chain and falls back to root on a del
   rerender(<Browser revision={1} />);
   expect(folderCall?.[2].aborted).toBe(true);
   pending.resolve({ entries: [entry], next_cursor: null });
-  await waitFor(() =>
+  await waitFor(() => {
     expect(screen.getByRole('button', { name: 'Root' }).getAttribute('aria-current')).toBe(
       'location'
-    )
-  );
+    );
+    expect(api.entries).toHaveBeenLastCalledWith(null, null, expect.any(AbortSignal));
+  });
   expect(screen.queryByText(entry.name)).toBeNull();
-  expect(api.entries).toHaveBeenLastCalledWith(null, null, expect.any(AbortSignal));
 });
