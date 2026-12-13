@@ -303,12 +303,15 @@ it('keeps a standalone root edit until live catches up and persists the newer re
   );
 });
 
-it('saves the name shown after member hydration without rebuilding the live index entry', () => {
+it.each([false, true])('saves a hydrated name without reindexing (listed: %s)', (listed) => {
   const room = setup();
-  const live = listRoot(room, root(), reply('$reply', 300, 'Use the wooden planter'));
+  const answer = reply('$reply', 300, 'Use the wooden planter');
+  if (!listed) room.createThread('$root', root(), [], false).addEvents([answer], false);
+  const live = listed ? listRoot(room, root(), answer) : liveEntry(room);
   expect(live.threadRecord.presentation.lastSenderDisplayName).toBe(WRITER);
   setWriterName(room, 'Garden Writer');
   const fact = captureLive(room, live);
+  if (!listed) expect(fact.confirmedCount).toBeUndefined();
   const restored = createCheckpointRoomReader(setup(), ME)(fact, undefined, undefined).entry!;
   expect(restored.threadRecord.presentation.lastSenderDisplayName).toBe('Garden Writer');
 });

@@ -216,7 +216,6 @@ type BuildThreadRecordContext = {
   currentUserId: string | undefined;
   serverListed: boolean;
   mainTimelineReadTs?: number;
-  hasMainTimelineReadTs?: boolean;
   pendingByThread?: ReadonlyMap<string, MatrixEvent[]> | null;
   memberDisplayNames: Map<string, string | undefined>;
   receiptLookup: ThreadRecordLookup;
@@ -616,28 +615,22 @@ export const buildThreadRecord = ({
       getEffectiveThreadRootActivityTs(resolvedThreadRootEvent)
     ) || undefined;
   // An unread root counts toward the room's unread badge, so its thread is unread too.
-  let isUnread = false;
-  if (currentUserId) {
-    if (thread && getThreadUnread(thread, currentUserId, context?.receiptLookup)) {
-      isUnread = true;
-    } else if (resolvedThreadRootEvent) {
-      let mainTimelineReadTs: number | undefined;
+  let isUnread = evidence?.unread;
+  if (isUnread === undefined && currentUserId) {
+    if (thread) isUnread = getThreadUnread(thread, currentUserId, context?.receiptLookup);
+    if (!isUnread && resolvedThreadRootEvent) {
       if (context) {
-        if (!context.hasMainTimelineReadTs) {
-          context.mainTimelineReadTs = getMainTimelineReadTs(
-            room,
-            currentUserId,
-            context.receiptLookup
-          );
-          context.hasMainTimelineReadTs = true;
-        }
-        mainTimelineReadTs = context.mainTimelineReadTs;
+        context.mainTimelineReadTs ??= getMainTimelineReadTs(
+          room,
+          currentUserId,
+          context.receiptLookup
+        );
       }
       isUnread = isMainTimelineMessageUnread(
         room,
         resolvedThreadRootEvent,
         currentUserId,
-        mainTimelineReadTs
+        context?.mainTimelineReadTs
       );
     }
   }
@@ -684,7 +677,7 @@ export const buildThreadRecord = ({
       isKnownThreadRoot,
       replyCount: recordReplyCount ?? 0,
       ...getThreadResolutionStatus(threadResolution),
-      isUnread: evidence?.unread ?? isUnread,
+      isUnread: isUnread ?? false,
       isStreaming,
       hasPendingSend,
       hasFailedSend,

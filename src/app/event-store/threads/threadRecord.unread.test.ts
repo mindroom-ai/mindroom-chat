@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { keepUnthreadedReceiptEvents } from '../../matrix/receiptReadTs';
 import { getThreadUnread } from './roomThreadList';
 import {
+  buildThreadRecord,
   buildThreadRecordMap,
   buildThreadUnreadMap,
   createThreadRecordChanges,
@@ -78,6 +79,17 @@ const checkedBy = <T>(run: () => T): [T, string[]] => {
   const result = run();
   return [result, vi.mocked(getThreadUnread).mock.calls.map(([checked]) => checked.id)];
 };
+
+it('uses projected unread without checking the thread or root receipts again', () => {
+  const receipts = vi.spyOn(room, 'getLastUnthreadedReceiptFor');
+  const options = { room, threadRootId: '$a', currentUserId: ME };
+  const read = (unread?: boolean) =>
+    checkedBy(() => buildThreadRecord({ ...options, evidence: { unread } }).status.isUnread);
+  expect(read(false)).toEqual([false, []]);
+  expect(read(true)).toEqual([true, []]);
+  expect(receipts).not.toHaveBeenCalled();
+  expect(read()).toEqual([true, ['$a']]);
+});
 
 describe('buildThreadUnreadMap reuse', () => {
   it('keeps the map itself when no mark changed', () => {

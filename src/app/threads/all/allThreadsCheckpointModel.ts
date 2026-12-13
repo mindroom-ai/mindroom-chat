@@ -536,9 +536,9 @@ export const createCheckpointRoomReader = (
         },
         preview: reply?.text,
         senderName:
-          (p.lastSenderId ? getMemberDisplayName(room, p.lastSenderId) : undefined) ??
-          (p.lastSenderId === saved?.latestSender ? saved?.senderName : undefined) ??
-          p.lastSenderDisplayName,
+          entry === live && p.lastSenderId
+            ? (getMemberDisplayName(room, p.lastSenderId) ?? p.lastSenderDisplayName)
+            : p.lastSenderDisplayName,
       };
     }
     const signals =
