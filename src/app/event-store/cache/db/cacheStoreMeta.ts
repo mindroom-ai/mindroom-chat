@@ -9,6 +9,7 @@ import { isCacheWritable, reportCacheWriteError } from '../cacheHealth';
 import {
   buildMetaKey,
   buildRedactedRelationMetaKey,
+  buildRedactedRelationMetaRange,
   META_STORE,
   type CachedMetaRecord,
   type RoomOfflineProgress,
@@ -34,6 +35,31 @@ export const loadKnownRedactedRelationEventIds = (
     };
     request.onerror = () => onError(request.error);
   }
+};
+
+/** The enclosing checkpoint transaction handles request errors and aborts. */
+export const loadBatchRedactions = (
+  store: IDBObjectStore,
+  roomId: string,
+  candidates: ReadonlySet<string>,
+  current: ReadonlySet<string>,
+  accept: (removed: ReadonlySet<string>) => void
+) => {
+  const byId = () =>
+    loadKnownRedactedRelationEventIds(store, roomId, candidates, current, accept, () => {});
+  if (candidates.size <= 1) return byId();
+  const request = store.getAllKeys(buildRedactedRelationMetaRange(roomId), candidates.size);
+  request.onsuccess = () => {
+    // A full page can hide later matches, even if none of these keys are valid markers.
+    if (request.result.length === candidates.size) return byId();
+    if (!request.result.length) return accept(current);
+    const keys = new Set(request.result);
+    const removed = new Set(current);
+    for (const id of candidates) {
+      if (keys.has(buildRedactedRelationMetaKey(roomId, id))) removed.add(id);
+    }
+    accept(removed);
+  };
 };
 
 const CACHE_STORE_UNAVAILABLE_MESSAGE = 'Cache store meta storage is unavailable.';

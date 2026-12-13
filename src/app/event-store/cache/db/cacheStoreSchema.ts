@@ -321,4 +321,10 @@ export const estimateRawEventBytes = (rawEvent: Partial<IEvent>): number => {
 export const buildRedactedRelationMetaKey = (roomId: string, eventId: string): string =>
   buildMetaKey(roomId, `__redactedRelation:${encodeURIComponent(eventId)}`);
 
+export const buildRedactedRelationMetaRange = (roomId: string): IDBKeyRange => {
+  const prefix = buildRedactedRelationMetaKey(roomId, '');
+  // The prefix ends in ':', so its exclusive upper bound ends in ';'.
+  return IDBKeyRange.bound(prefix, `${prefix.slice(0, -1)};`, false, true);
+};
+
 export const ENCRYPTED_THREAD_SUMMARY_META_PREFIX = '__threadSummary:';

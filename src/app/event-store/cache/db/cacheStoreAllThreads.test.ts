@@ -29,7 +29,7 @@ import {
   saveThreadEventsToCache,
 } from './cacheStoreEvents';
 import { CacheStoreMetaUnavailableError, readMetaRecord, updateMetaRecord } from './cacheStoreMeta';
-import { buildMetaKey } from './cacheStoreSchema';
+import { buildMetaKey, buildRedactedRelationMetaKey } from './cacheStoreSchema';
 import { reportCacheWriteError, resetCacheHealthForTesting } from '../cacheHealth';
 import { loadCachedThreadSnapshot } from '../eventRepository';
 
@@ -68,6 +68,7 @@ beforeEach(() => {
   resetCacheHealthForTesting();
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   resetCacheStoreForTesting();
   vi.unstubAllGlobals();
 });
@@ -345,29 +346,55 @@ it('filters durable redactions on both load and save after a fresh room fence', 
       content: {},
     },
   ]);
-  revokeCacheStoreWrites(SESSION);
   const stale = fact();
   const valid = fact('$bench', false);
-  await updateMetaRecord(SESSION, ORCHARD, SCOPE, (_row, store) =>
+  await save(GARDEN, stale);
+  await updateMetaRecord(SESSION, ORCHARD, SCOPE, (_row, store) => {
+    store.put({ metaKey: `${buildRedactedRelationMetaKey(ORCHARD, '')}%` });
     store.put({
       metaKey: buildMetaKey(ORCHARD, SCOPE),
       roomId: ORCHARD,
       scope: SCOPE,
       allThreads: { v: 2, facts: [stale, valid] },
-    })
-  );
+    });
+  });
+  resetCacheStoreForTesting();
   const check = (rows: AllThreadsFact[] | undefined) => {
     expect(rows?.map(({ id }) => id)).toEqual(['$gate', '$bench']);
     expect(rows?.[0]?.replyEdit).toBeUndefined();
     expect(rows?.[0]?.presentation?.preview).toBeUndefined();
     expect(rows?.[1]).toEqual(valid);
   };
-  check((await load(ORCHARD)).facts.get(ORCHARD));
+  const get = vi.spyOn(IDBObjectStore.prototype, 'get');
+  const scans = vi.spyOn(IDBObjectStore.prototype, 'getAllKeys');
+  const { facts } = await load(ORCHARD, GARDEN);
+  check(facts.get(ORCHARD));
+  expect(facts.get(GARDEN)).toEqual([stale]);
   expect(await save(ORCHARD, stale, valid)).toBe(true);
+  expect(get).not.toHaveBeenCalledWith(expect.stringContaining('__redactedRelation:'));
+  expect(scans).toHaveBeenCalledTimes(3);
   expect((await readMetaRecord(SESSION, ORCHARD, SCOPE))?.allThreads?.facts).toEqual(
     (await load(ORCHARD)).facts.get(ORCHARD)
   );
   check((await load(ORCHARD)).facts.get(ORCHARD));
+});
+
+it('bounds dense marker reads by distinct candidates and still finds a late edit', async () => {
+  const edited = { ...fact(), replyId: '$reply', waitingIds: ['$reply'] };
+  await save(ORCHARD, edited, fact('$bench', false));
+  const key = (id: string) => buildRedactedRelationMetaKey(ORCHARD, id);
+  await updateMetaRecord(SESSION, ORCHARD, SCOPE, (_row, store) => {
+    for (const metaKey of [`${key('')}%`, key('$a'), key('$b'), key('$c'), key('$edit')])
+      store.put({ metaKey });
+  });
+  resetCacheStoreForTesting();
+  const scans = vi.spyOn(IDBObjectStore.prototype, 'getAllKeys');
+  const get = vi.spyOn(IDBObjectStore.prototype, 'get');
+  const stale = (await load(ORCHARD)).facts.get(ORCHARD)![0]!;
+  expect(stale).toMatchObject({ id: '$gate', replyId: '$reply' });
+  expect(stale.presentation?.preview).toBeUndefined();
+  expect(scans).toHaveBeenCalledExactlyOnceWith(expect.any(IDBKeyRange), 4);
+  expect(get).toHaveBeenCalledWith(key('$edit'));
 });
 
 it('notifies sessions without a lease only after all session leases are revoked', () => {

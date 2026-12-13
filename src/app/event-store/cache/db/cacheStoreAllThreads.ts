@@ -14,11 +14,7 @@ import {
   type CacheStoreWriteLease,
 } from './cacheStoreDb';
 import { isEncryptedRoom } from './cacheStoreEncryptedRooms';
-import {
-  loadKnownRedactedRelationEventIds,
-  readMetaRecords,
-  updateMetaRecord,
-} from './cacheStoreMeta';
+import { loadBatchRedactions, readMetaRecords, updateMetaRecord } from './cacheStoreMeta';
 import { transactionComplete } from './cacheStorePages';
 import { buildMetaKey, META_STORE, type CachedMetaRecord } from './cacheStoreSchema';
 
@@ -517,13 +513,9 @@ const readFacts = (
 ) => {
   const { sessionId, roomId, fence } = reader;
   const facts = normalizeFacts(raw, isEncryptedRoom(sessionId, roomId));
-  loadKnownRedactedRelationEventIds(
-    store,
-    roomId,
-    new Set(facts.flatMap(factEventIds)),
-    fence.removed,
-    (ids) => accept(scrubFacts(facts, ids)),
-    () => {}
+  const candidates = new Set(facts.flatMap(factEventIds));
+  loadBatchRedactions(store, roomId, candidates, fence.removed, (ids) =>
+    accept(scrubFacts(facts, ids))
   );
 };
 
