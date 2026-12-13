@@ -1851,51 +1851,85 @@ it.each(['wire timestamp', 'legacy undated pointer'] as const)(
   }
 );
 
-it('reopens encrypted edits stored separately from their checkpoint targets', async () => {
-  const warm = setup();
-  const room = warm.roomById.get(ORCHARD)!;
-  enableEncryption(room);
-  const originals = [root(), reply('$reply', 200, 'Clay pot')];
-  const edits = originals.map((event, i) =>
-    reply(`$edit${i}`, 300 + i, '* Rosemary', {
-      'm.relates_to': { rel_type: 'm.replace', event_id: event.getId() },
-      'm.new_content': { msgtype: 'm.text', body: `Rosemary ${i}` },
-    })
-  );
-  await room.addLiveEvents(originals.map(decrypted), { addToState: false, fromCache: true });
-  const stop = keepSyncedEdits(warm.mx);
-  try {
-    edits.forEach((edit) => warm.mx.emit(ClientEvent.Event, decrypted(edit)));
-    const row = captureLive(room, liveEntry(room));
-    expect(row.rootEdit?.eventId).toBe('$edit0');
-    expect(row.replyEdit?.eventId).toBe('$edit1');
-    expect(row.presentation).toBeUndefined();
-    await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [row]);
-  } finally {
-    stop();
-  }
-  for (const events of [originals, edits])
-    await saveRoomEventsToCache(
-      SESSION,
-      ORCHARD,
-      events.map((e) => decrypted(e).event)
+it.each(['$root', '$reply'])(
+  'reopens encrypted edits stored separately after a checkpoint-only %s update',
+  async (target) => {
+    const warm = setup();
+    const room = warm.roomById.get(ORCHARD)!;
+    enableEncryption(room);
+    const originals = [root(), reply('$reply', 200, 'Clay pot')];
+    const edits = originals.map((event, i) =>
+      reply(`$edit${i}`, 300 + i, '* Rosemary', {
+        'm.relates_to': { rel_type: 'm.replace', event_id: event.getId() },
+        'm.new_content': { msgtype: 'm.text', body: `Rosemary ${i}` },
+      })
     );
-  const cold = setup(false, 'Rosemary');
-  enableEncryption(cold.roomById.get(ORCHARD)!);
-  vi.spyOn(cold.mx, 'getCrypto').mockReturnValue(
-    {} as NonNullable<ReturnType<typeof cold.mx.getCrypto>>
-  );
-  vi.spyOn(cold.mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
-    const clear = [...originals, ...edits].find((e) => e.getId() === event.getId())!;
-    event['setClearData']({ clearEvent: { type: clear.getType(), content: clear.getContent() } });
-  });
-  render(cold.page(false));
-  await waitFor(() => expect(screen.getByRole('status').dataset.preview).toBeDefined());
-  expect(cold.entry(ORCHARD)?.threadRecord.presentation).toMatchObject({
-    rootPreviewText: 'Rosemary 0',
-    latestReplyPreviewText: 'Rosemary 1',
-  });
-});
+    await room.addLiveEvents(originals.map(decrypted), { addToState: false, fromCache: true });
+    const stop = keepSyncedEdits(warm.mx);
+    try {
+      edits.forEach((edit) => warm.mx.emit(ClientEvent.Event, decrypted(edit)));
+      const row = captureLive(room, liveEntry(room));
+      expect(row.rootEdit?.eventId).toBe('$edit0');
+      expect(row.replyEdit?.eventId).toBe('$edit1');
+      expect(row.presentation).toBeUndefined();
+      await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [row]);
+    } finally {
+      stop();
+    }
+    for (const events of [originals, edits])
+      await saveRoomEventsToCache(
+        SESSION,
+        ORCHARD,
+        events.map((e) => decrypted(e).event)
+      );
+    const update = reply('$new', 400, '* Sage', {
+      'm.relates_to': { rel_type: 'm.replace', event_id: target },
+      'm.new_content': { msgtype: 'm.text', body: 'Sage' },
+    });
+    const reopen = async () => {
+      const cold = setup(false, 'Sage');
+      enableEncryption(cold.roomById.get(ORCHARD)!);
+      vi.spyOn(cold.mx, 'getCrypto').mockReturnValue(
+        {} as NonNullable<ReturnType<typeof cold.mx.getCrypto>>
+      );
+      vi.spyOn(cold.mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+        const clear = [...originals, ...edits, update].find((e) => e.getId() === event.getId())!;
+        event['setClearData']({ clearEvent: { type: clear.getType(), content: clear.getContent() } });
+      });
+      const view = render(cold.page(false));
+      const preview = () => cold.entry(ORCHARD)?.threadRecord.presentation;
+      await waitFor(() => expect(preview()?.latestReplyPreviewText).toBeDefined());
+      expect(cold.roomById.get(ORCHARD)!.findEventById(target)).toBeFalsy();
+      return { ...view, mx: cold.mx, preview };
+    };
+    const mounted = await reopen();
+    expect(mounted.preview()).toMatchObject({
+      rootPreviewText: 'Rosemary 0',
+      latestReplyPreviewText: 'Rosemary 1',
+    });
+    const before = await savedRow();
+    const stopEdits = keepSyncedEdits(mounted.mx);
+    const expected = {
+      rootPreviewText: target === '$root' ? 'Sage' : 'Rosemary 0',
+      latestReplyPreviewText: target === '$reply' ? 'Sage' : 'Rosemary 1',
+    };
+    try {
+      await saveRoomEventsToCache(SESSION, ORCHARD, [decrypted(update).event]);
+      act(() => {
+        mounted.mx.emit(ClientEvent.Event, decrypted(update));
+      });
+      expect(mounted.preview()).toMatchObject(expected);
+    } finally {
+      mounted.unmount();
+      stopEdits();
+    }
+    expect.soft(await savedRow()).toEqual({
+      ...before,
+      [target === '$root' ? 'rootEdit' : 'replyEdit']: { eventId: '$new', ts: 400 },
+    });
+    expect((await reopen()).preview()).toMatchObject(expected);
+  }
+);
 
 it.each(['reply', 'edit'])(
   'keeps the newer encrypted %s across saved sync, scrolling and cold reopen',
