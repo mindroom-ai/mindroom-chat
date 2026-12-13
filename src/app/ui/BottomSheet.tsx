@@ -47,7 +47,7 @@ export function BottomSheet({
   title,
   closeLabel,
   requestClose,
-  fitContent,
+  fitContent = false,
   headerContent,
   footer,
   busy = false,
@@ -93,6 +93,7 @@ export function BottomSheet({
         >
           <PopOutContainerProvider value={menus ?? undefined}>
             <Modal
+              className={css.SheetModal}
               size="500"
               flexHeight
               variant="Background"

@@ -104,6 +104,7 @@ export function FormSheet({
         title={title}
         closeLabel={closeLabel}
         requestClose={onClose}
+        fitContent
         headerContent={heading}
         footer={foot}
         busy={busy}

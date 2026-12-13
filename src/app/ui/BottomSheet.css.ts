@@ -1,5 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { config } from 'folds';
+import { glassTopRim } from './styles/Glass.css';
 
 /** Pins the sheet to the bottom edge of the screen. */
 export const SheetContainer = style({
@@ -10,6 +11,8 @@ export const SheetContainer = style({
   display: 'flex',
   justifyContent: 'center',
 });
+
+export const SheetModal = style([glassTopRim]);
 
 export const SheetBody = style({
   display: 'flex',

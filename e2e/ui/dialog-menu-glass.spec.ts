@@ -100,7 +100,7 @@ for (const theme of ['silver', 'dark']) {
     await expect(title).toHaveCSS('background-color', /^rgb\(/);
   });
 
-  test(`scrolling titles leave the panel rim sharp in ${theme}`, async ({ page }) => {
+  test(`scrolling titles leave the panel rim sharp in ${theme} @webkit`, async ({ page }) => {
     test.skip(theme !== 'dark', "Silver's rim is too close to its background to measure");
     await page.setViewportSize({ width: 390, height: 480 });
     await page.goto(`/e2e/fixtures/glass-surfaces.html?menus&theme=${theme}`);
@@ -116,13 +116,13 @@ for (const theme of ['silver', 'dark']) {
     );
     await page.mouse.move(1, 1);
     const bounds = (await title.boundingBox())!;
-    // Chromium's title blur otherwise smears the panel's 1px rim into a band along the edge.
-    // Sample below the title text and clear of the rounded corner.
-    const y = bounds.y + bounds.height - 10;
+    // Title blur must not smear the 1px top rim into a band. The rim crosses the top of the
+    // header just inside the modal border. Sample clear of the title text and rounded corners.
+    const x = bounds.x + bounds.width / 2;
     const [rim, edge, inner] = await sampleScreenshot(page, [
-      { x: bounds.x, y },
-      { x: bounds.x + 3, y },
-      { x: bounds.x + 24, y },
+      { x, y: bounds.y },
+      { x, y: bounds.y + 3 },
+      { x, y: bounds.y + 8 },
     ]);
     expect(pixelDifference(rim!, inner!), 'Rim is drawn crisply over the title').toBeGreaterThan(
       60

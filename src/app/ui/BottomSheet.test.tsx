@@ -8,6 +8,7 @@ import { hasBlockingPortalOverlay } from '../lib/portalOverlay';
 import { openOverlay } from '../shortcuts/shortcutDom';
 import { PopOut } from './directional';
 import { BottomSheet } from './BottomSheet';
+import { glassTopRim } from './styles/Glass.css';
 
 /** A filter and a menu, as the agent card has; the menu closes itself on Escape, as a trap does. */
 function Content() {
@@ -59,6 +60,23 @@ afterEach(() => {
 });
 
 describe('BottomSheet', () => {
+  it('uses the full-bleed surface and fits content only on request', () => {
+    const view = (fitContent?: boolean) => (
+      <BottomSheet title="Helper" closeLabel="Close" requestClose={vi.fn()} fitContent={fitContent}>
+        Body
+      </BottomSheet>
+    );
+    const { rerender } = render(view());
+    const modal = screen.getByRole('dialog').firstElementChild as HTMLElement;
+    expect(modal.classList.contains(glassTopRim)).toBe(true);
+    const cap = modal.style.maxHeight;
+    expect(cap).toContain('min(85svh, 700px');
+    expect(modal.style.height).toBe(cap);
+    rerender(view(true));
+    expect(modal.style.height).toBe('auto');
+    expect(modal.style.maxHeight).toBe(cap);
+  });
+
   it('truncates the default title without shortening the dialog name', () => {
     const title = 'long-unbroken-title-'.repeat(8);
     const { container } = render(

@@ -20,7 +20,9 @@ const outerHairline = createVar();
 export const glassShadow = createVar();
 
 const backdropSupport = '(backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))';
-const maskedRimSupport = `(${backdropSupport}) and ((mask-composite: exclude) or (-webkit-mask-composite: xor))`;
+const maskCompositeSupport = '(mask-composite: exclude) or (-webkit-mask-composite: xor)';
+const maskedRimSupport = `(${backdropSupport}) and (${maskCompositeSupport})`;
+const unmaskedRimSupport = `(${backdropSupport}) and (not (${maskCompositeSupport}))`;
 const opaqueGlassMedia =
   '(prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active)';
 const backdropTint = `color-mix(in srgb, ${surfaceContainer} ${surfaceTint}, transparent)`;
@@ -195,6 +197,37 @@ export const glassExpanded = style({
       '@media': {
         [opaqueGlassMedia]: { selectors: { [expanded]: { backgroundColor: surfaceActive } } },
       },
+    },
+  },
+});
+
+const topRimElevation = `0 -0.5px 0 ${outerHairline}, 0 -16px 48px rgb(0 0 0 / 18%), 0 -2px 8px rgb(0 0 0 / 8%)`;
+const opaqueTopRim = {
+  [opaqueGlassMedia]: {
+    selectors: {
+      '&&&': { vars: { [glassShadow]: '0 0 0 transparent' } },
+      '&&&::before': { display: 'none' },
+    },
+  },
+};
+
+// A full-bleed bottom sheet meets the viewport on three sides. Only its rounded top is exposed.
+export const glassTopRim = style({
+  selectors: { '&&&': { borderInline: 0, borderBlockEnd: 0 } },
+  '@supports': {
+    [maskedRimSupport]: {
+      selectors: {
+        '&&&': { vars: { [glassShadow]: topRimElevation } },
+        '&&&::before': { paddingBlockStart: 1, paddingInline: 0, paddingBlockEnd: 0 },
+      },
+      '@media': opaqueTopRim,
+    },
+    [unmaskedRimSupport]: {
+      selectors: {
+        '&&&': { vars: { [glassShadow]: `inset 0 1px 0 ${rimTop}, ${topRimElevation}` } },
+      },
+      // Keep the opaque override after the supported shadow, as for glassExpanded.
+      '@media': opaqueTopRim,
     },
   },
 });

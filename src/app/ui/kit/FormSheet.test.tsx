@@ -56,9 +56,11 @@ it.each([ScreenSize.Mobile, ScreenSize.Desktop])(
       </ScreenSizeProvider>
     );
     const { rerender } = render(view(true));
-    expect(
-      screen.getByRole('dialog', { name: 'Inspector' }).contains(screen.getByText('Custom heading'))
-    ).toBe(true);
+    const dialog = screen.getByRole('dialog', { name: 'Inspector' });
+    expect(dialog.contains(screen.getByText('Custom heading'))).toBe(true);
+    if (size === ScreenSize.Mobile) {
+      expect((dialog.firstElementChild as HTMLElement).style.height).toBe('auto');
+    }
     expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
     const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Close' });
     expect(button.disabled).toBe(true);

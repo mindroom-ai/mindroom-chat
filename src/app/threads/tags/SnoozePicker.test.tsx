@@ -167,6 +167,7 @@ describe('SnoozePicker', () => {
 
     const sheet = document.querySelector('[role="dialog"]');
     expect(sheet?.getAttribute('aria-label')).toBe('Snooze until');
+    expect(sheet?.querySelector<HTMLElement>(':scope > div')?.style.height).toBe('auto');
     expect(document.querySelector('[role="menu"]')).toBeNull();
     expect(sheet?.querySelector('input[type="datetime-local"]')).not.toBeNull();
 
