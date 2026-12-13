@@ -354,7 +354,7 @@ for (const phone of [false, true]) {
   });
 }
 
-test('the phone keyboard leaves Cancel reachable on a tall queued row', async ({
+test('both upload panels stay reachable above a short phone keyboard', async ({
   page,
   context,
 }) => {
@@ -368,39 +368,47 @@ test('the phone keyboard leaves Cancel reachable on a tall queued row', async ({
   const { releaseUpload, sends } = await queueUpload(page, composer, editor, ...moreNames);
   const row = composer.locator('[data-pending-submission="row"]');
   await expect(row).toContainText(caption);
+  const staged = 'example-keyboard-followup.txt';
+  await attachFiles(page, composer, staged);
+  const board = row.locator('xpath=following-sibling::*[1]');
+  const toggle = board.getByRole('button', { name: '1 File', exact: true });
+  const removeAll = board.getByRole('button', { name: 'Remove All', exact: true });
+  const cancel = row.getByRole('button', { name: 'Cancel', exact: true });
+
   await editor.focus();
-  await page.evaluate(() => window.__setKeyboardViewport?.(360, 0, 'resize'));
+  await page.evaluate(() => window.__setKeyboardViewport?.(310, 0, 'resize'));
   await expect
     .poll(() => page.locator('#root').evaluate((root) => root.getBoundingClientRect().height))
-    .toBe(360);
+    .toBe(310);
   expect(page.viewportSize()?.height).toBe(844);
 
   const thread = page.getByTestId('thread-column');
-  const header = thread.locator('[data-room-header]');
-  const jobs = thread.locator('[data-jobs-bar]');
-  // The viewport units still see 844px, but the row must fit inside the shorter room area.
-  await expect
-    .poll(async () => {
-      const [rowBox, headerBox, jobsBox] = await Promise.all([
-        row.boundingBox(),
-        header.boundingBox(),
-        jobs.boundingBox(),
-      ]);
-      return !!(
-        rowBox &&
-        headerBox &&
-        jobsBox &&
-        rowBox.y >= headerBox.y + headerBox.height &&
-        rowBox.y + rowBox.height < jobsBox.y
-      );
-    })
-    .toBe(true);
-  const cancel = row.getByRole('button', { name: 'Cancel', exact: true });
+  const [header, stack, jobs, cancelBox] = await Promise.all([
+    thread.locator('[data-room-header]').boundingBox(),
+    row.locator('..').boundingBox(),
+    thread.locator('[data-jobs-bar]').boundingBox(),
+    cancel.boundingBox(),
+  ]);
+  if (!header || !stack || !jobs || !cancelBox) {
+    throw new Error('Expected the room header, upload stack, jobs dock and Cancel');
+  }
+  expect(stack.y).toBeGreaterThanOrEqual(header.y + header.height);
+  expect(stack.y + stack.height).toBeLessThanOrEqual(jobs.y);
+  expect(cancelBox.y).toBeGreaterThanOrEqual(header.y + header.height);
+  await expect(cancel).toBeInViewport({ ratio: 1 });
+  await expect(removeAll).not.toBeInViewport({ ratio: 1 });
+  await cancel.hover();
+  await page.mouse.wheel(0, 150);
+  await expect(toggle).toBeInViewport({ ratio: 1 });
+  await expect(removeAll).toBeInViewport({ ratio: 1 });
+  await removeAll.hover();
+  await page.mouse.wheel(0, -150);
   await expect(cancel).toBeInViewport({ ratio: 1 });
   await shot(page, 'queued-row-phone-keyboard');
   await cancel.click();
   await expect(row).toHaveCount(0);
   await expect(editor).toHaveText(caption);
+  await expect(composer.getByText(staged, { exact: true })).toBeVisible();
   releaseUpload('ok');
   expect(sends).toEqual([]);
 });

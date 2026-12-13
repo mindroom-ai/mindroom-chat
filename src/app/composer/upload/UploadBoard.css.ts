@@ -13,6 +13,7 @@ export const UploadBoardBase = style([
 // timeline and the composer; its height is the footer inset minus the composer's
 // (ConversationLayout). The panels rise above the dock without covering its controls.
 const dockHeight = 'calc(var(--room-footer-height, 0px) - var(--room-composer-height, 0px))';
+const panelGutter = config.space.S200;
 
 /** Stacks the panels at the inline end above the dock, clear of the room header. */
 export const UploadBoardContainer = style([
@@ -21,14 +22,19 @@ export const UploadBoardContainer = style([
     display: 'flex',
     flexDirection: 'column',
     alignItems: 'flex-end',
-    // If not even the controls fit, overflow away from the dock rather than covering it.
-    justifyContent: 'end',
-    gap: config.space.S200,
+    gap: panelGutter,
     position: 'absolute',
-    insetInline: 0,
-    bottom: `calc(${config.space.S200} + ${dockHeight})`,
+    bottom: dockHeight,
+    // Leave room for the cards' shadows without moving them out of line with the composer.
+    insetInline: `calc(-1 * ${panelGutter})`,
+    padding: panelGutter,
+    boxSizing: 'border-box',
     // The room's size container shrinks with the keyboard even when the layout viewport doesn't.
-    maxHeight: `min(50dvh, calc(100cqh - var(--room-header-height, 0px) - var(--room-footer-height, 0px) - ${config.space.S400}))`,
+    maxHeight: `min(calc(50dvh + 2 * ${panelGutter}), calc(100cqh - var(--room-header-height, 0px) - var(--room-footer-height, 0px)))`,
+    // The lists shrink first. Scroll the stack only when even the controls don't fit.
+    overflowX: 'hidden',
+    overflowY: 'auto',
+    overscrollBehaviorY: 'contain',
   },
 ]);
 
