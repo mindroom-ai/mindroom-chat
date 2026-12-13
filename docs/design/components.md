@@ -73,7 +73,42 @@ export function SortPicker() {
 }
 ```
 
-For actions, replace the `ChoiceMenu` with a glass `Menu` and `MenuGroup` of `MenuEntry` rows and let a `FocusTrap` dismiss it on Escape and outside press. See `ThreadActionsMenuContent.tsx` for grouped actions; use `ChoiceMenu` when the rows show the current setting.
+For actions, plug this content into the same `PopOut` and give the trigger the matching accessible name. See `ThreadActionsMenuContent.tsx` for more groups.
+
+```tsx
+import { FocusTrap } from 'focus-trap-react';
+import { Icons } from 'folds';
+import { stopPropagation } from './app/lib/keyboard';
+import { Menu } from './app/ui/glass/GlassPrimitives';
+import { MenuEntry, MenuGroup } from './app/ui/MenuEntry';
+
+export function BoardActions({ onArchive, close }: { onArchive: () => void; close: () => void }) {
+  return (
+    <FocusTrap
+      focusTrapOptions={{
+        initialFocus: false,
+        escapeDeactivates: stopPropagation,
+        clickOutsideDeactivates: true,
+        onDeactivate: close,
+      }}
+    >
+      <Menu aria-label="Board actions">
+        <MenuGroup label="Board">
+          <MenuEntry
+            label="Archive"
+            icon={Icons.Delete}
+            critical
+            onSelect={() => {
+              close();
+              onArchive();
+            }}
+          />
+        </MenuGroup>
+      </Menu>
+    </FocusTrap>
+  );
+}
+```
 
 ### Quick form in an ActionDialog
 

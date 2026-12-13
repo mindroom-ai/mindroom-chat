@@ -119,6 +119,7 @@ describe.each(['ModalLayer', 'BottomSheet'] as const)('%s dismissal', (layer) =>
     prevented.preventDefault();
     fireEvent(trigger, prevented);
     fireEvent.keyDown(trigger, { key: 'Escape', isComposing: true });
+    fireEvent.keyDown(trigger, { key: 'Escape', keyCode: 229 });
     expect(close).not.toHaveBeenCalled();
     fireEvent.click(trigger);
     const option = screen.getByRole('menuitem');

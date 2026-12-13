@@ -26,7 +26,7 @@ export const onTabPress = (event: KeyEventLike, callback: () => void): void => {
 };
 
 type EscapeEventLike = Pick<Event, 'stopPropagation'> &
-  Partial<Pick<Event, 'defaultPrevented'>> & {
+  Partial<Pick<KeyboardEvent, 'defaultPrevented' | 'keyCode'>> & {
     /** Set while an input method composes text; Escape then cancels the composition. */
     isComposing?: boolean;
   };
@@ -38,7 +38,7 @@ type EscapeEventLike = Pick<Event, 'stopPropagation'> &
  * trap open.
  */
 export const stopPropagation = (event: EscapeEventLike): boolean => {
-  if (event.defaultPrevented || event.isComposing) return false;
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return false;
   event.stopPropagation();
   return true;
 };
