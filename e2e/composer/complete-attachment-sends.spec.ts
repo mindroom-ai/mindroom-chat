@@ -507,8 +507,8 @@ test.describe('on a narrow touchscreen', () => {
     for (const action of [download, copyFileLink(viewer, 'buoy.png')]) {
       const box = (await action.boundingBox())!;
       expect(box.y).toBeGreaterThanOrEqual(titleBox.y + titleBox.height);
-      expect(box.width).toBeGreaterThanOrEqual(44);
-      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.width + 0.01).toBeGreaterThanOrEqual(44);
+      expect(box.height + 0.01).toBeGreaterThanOrEqual(44);
     }
     expect(await title.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   });

@@ -8,6 +8,7 @@ import {
   persistAttachmentEvents,
   saveAttachmentOwner,
 } from './__tests__/attachmentFixtures';
+import { SUBMISSION_CONTENT_KEY } from '../../matrix/protocol/submission';
 import { writeCachedSpecVersions } from '../../matrix/cachedSpecVersions';
 import { createSessionId } from '../../matrix/session/sessions';
 import * as cacheDb from './db';
@@ -736,6 +737,42 @@ describe('bounded attachment transport', () => {
     clearAttachmentRepositoryMemory();
   });
   afterEach(() => vi.unstubAllGlobals());
+
+  it('defers automatic downloads of album overflow but saves it on explicit request', async () => {
+    const mx = createAccountClient('@batch:test');
+    const photos = [3, 4].map(
+      (index) =>
+        new MatrixEvent({
+          event_id: `$photo${index}`,
+          room_id: '!album:test',
+          origin_server_ts: 1,
+          type: 'm.room.message',
+          content: {
+            msgtype: 'm.image',
+            url: `mxc://test/photo${index}`,
+            info: { size: 3 },
+            [SUBMISSION_CONTENT_KEY]: {
+              version: 2,
+              id: 'album',
+              index,
+              total: 5,
+              role: 'attachment',
+              more: index < 4,
+            },
+          },
+        })
+    );
+    await persistAttachmentEvents(mx, photos);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('img'))
+    );
+    await prefetchEventAttachments(mx, photos, { tier: 'media' });
+    expect(await getCachedAttachmentCacheMetadata(mx, 'mxc://test/photo3')).toBeDefined();
+    expect(await getCachedAttachmentCacheMetadata(mx, 'mxc://test/photo4')).toBeUndefined();
+    await prefetchEventAttachments(mx, photos);
+    expect(await getCachedAttachmentCacheMetadata(mx, 'mxc://test/photo4')).toBeDefined();
+  });
 
   it('stops scanning attachment metadata when admission ends a batch', async () => {
     const mx = createAccountClient('@batch:test');
