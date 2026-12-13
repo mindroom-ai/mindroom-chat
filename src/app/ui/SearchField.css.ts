@@ -32,7 +32,7 @@ export const SearchField = style([
 ]);
 
 /** The placeholder, which gives way first when the field is narrow. */
-export const SearchPlaceholder = style({ flexGrow: 1, minInlineSize: 0, opacity: 0.7 });
+export const SearchPlaceholder = style({ flexGrow: 1, minInlineSize: 0, opacity: 0.89 });
 
 /** In a sidebar list: the rows' width, a little apart from the first row below it. */
 export const NavSearchField = style({ inlineSize: '100%', marginBlockEnd: config.space.S200 });

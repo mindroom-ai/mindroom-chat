@@ -36,6 +36,7 @@ const plugin = (
   slashCommands: [],
   roomActions: [],
   messageLinks,
+  callTranscriptActions: [],
   threadCardBadges: [],
   threadDetails: [],
 });

@@ -46,6 +46,8 @@ import { RoomSettingsPage } from '../../navigation/roomSettingsState';
 import { NO_VOICE_TRANSCRIPTS } from '../../messages/voiceTranscripts';
 import { NO_MODEL_CHANGES } from '../../messages/modelChanges';
 import { ROOM_THREAD_MODE_EVENT } from '../../matrix/protocol/roomThreadMode';
+import { SUBMISSION_CONTENT_KEY } from '../../matrix/protocol/submission';
+import { attachmentSendRows } from '../attachmentSendRows';
 
 const startFork = vi.hoisted(() => vi.fn());
 vi.mock('../../threads/fork/useStartThreadFork', () => ({ useStartThreadFork: () => startFork }));
@@ -980,6 +982,7 @@ describe('timeline message feature', () => {
           attachmentSends: {
             byAnchor: new Map([['$file', { anchor, caption, members: [anchor, caption] }]]),
             hiddenEventIds: new Set(['$caption']),
+            anchorByTail: new Map([['$caption', '$file']]),
           },
         }
       );
@@ -996,6 +999,50 @@ describe('timeline message feature', () => {
       expect(fold().props.collapseMode).toBe('default');
     }
   );
+
+  it('quotes a grouped caption only when another message separates it from the reply', async () => {
+    const events = ['$file', '$caption', '$first', '$aside', '$later'].map((id, index) => {
+      const isReply = id === '$first' || id === '$later';
+      return new MatrixEvent({
+        event_id: id,
+        type: MessageEvent.RoomMessage,
+        room_id: '!room:example.org',
+        sender: '@reader:example.org',
+        origin_server_ts: Date.UTC(2026, 5, 1, 12, 0, index),
+        content: {
+          msgtype: index === 0 ? 'm.file' : 'm.text',
+          body: index === 0 ? 'harbor.txt' : id,
+          ...(index === 0 && { url: 'mxc://example.org/harbor' }),
+          ...(index < 2 && {
+            [SUBMISSION_CONTENT_KEY]: {
+              id: 'send',
+              version: 2,
+              more: index === 0,
+              index,
+              total: 2,
+              role: index === 0 ? 'attachment' : 'caption',
+            },
+          }),
+          'm.relates_to': {
+            rel_type: 'm.thread',
+            event_id: '$root',
+            is_falling_back: !isReply,
+            ...(isReply && { 'm.in_reply_to': { event_id: '$caption' } }),
+          },
+        },
+      });
+    });
+    const { renderer } = await mountFeature(
+      events.map((event, index) => rowFor(event, index)),
+      '$root',
+      undefined,
+      { tilePlacement: { start: 0 }, attachmentSends: attachmentSendRows({ rows: events }) }
+    );
+    const reply = (id: string) => renderer.root.findByProps({ 'data-message-id': id }).props.reply;
+    expect(renderer.root.findAllByProps({ 'data-message-id': '$caption' })).toHaveLength(0);
+    expect(reply('$later')?.props.replyEventId).toBe('$caption');
+    expect(reply('$first')).toBeUndefined();
+  });
 
   it('refreshes a mounted tile when its room state supplies a sender profile', async () => {
     // Keep the room state construction and sender profile update in the same millisecond.

@@ -1,4 +1,10 @@
-import { createContext, createElement, useContext, useLayoutEffect, type ReactNode } from 'react';
+import {
+  createContext,
+  createElement,
+  useContext,
+  useInsertionEffect,
+  type ReactNode,
+} from 'react';
 
 const configContext = createContext<ClientConfig | undefined>(undefined);
 configContext.displayName = 'ClientConfig';
@@ -10,8 +16,7 @@ const mountedProviders: { config: ClientConfig | undefined; depth: number }[] = 
 
 /**
  * Supplies the loaded `config.json` to everything rendered below it, and to `getClientConfig()`
- * while it is mounted: from before the `useEffect` mount effects of what it renders run, though
- * after their layout effects.
+ * while it is mounted, including during its descendants’ layout effects.
  */
 export function ClientConfigProvider({
   value,
@@ -21,7 +26,7 @@ export function ClientConfigProvider({
   children?: ReactNode;
 }) {
   const depth = useContext(depthContext) + 1;
-  useLayoutEffect(() => {
+  useInsertionEffect(() => {
     const entry = { config: value, depth };
     mountedProviders.push(entry);
     return () => {

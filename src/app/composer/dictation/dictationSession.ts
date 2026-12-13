@@ -717,24 +717,35 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
     let awaitingFirstFrame = traceStartup;
     if (traceStartup) recordDeepTraceEvent('dictation.start.capture_request');
 
+    const acceptFrame = (frame: Float32Array) => {
+      const pos = segmenter?.pushFrame(frame);
+      if (pos === null || pos === undefined) return;
+      if (
+        awaitingFirstFrame &&
+        captureGeneration === activeCaptureGen &&
+        !flushingCapture &&
+        frame.length > 0
+      ) {
+        awaitingFirstFrame = false;
+        recordDeepTraceEvent('dictation.start.first_pcm_frame');
+      }
+      checkpointer.pushTailFrame(frame, pos);
+    };
+
     try {
       const handle = await captureFactory({
         onFrame: (frame) => {
           if (generation === activeGen && (snapshot.phase === 'recording' || flushingCapture)) {
-            const pos = segmenter?.pushFrame(frame);
-            if (pos !== null && pos !== undefined) {
-              if (
-                awaitingFirstFrame &&
-                captureGeneration === activeCaptureGen &&
-                snapshot.phase === 'recording' &&
-                !flushingCapture &&
-                frame.length > 0
-              ) {
-                awaitingFirstFrame = false;
-                recordDeepTraceEvent('dictation.start.first_pcm_frame');
-              }
-              checkpointer.pushTailFrame(frame, pos);
-            }
+            acceptFrame(frame);
+          }
+        },
+        onFirstBrowserFrame: (frame) => {
+          if (
+            generation === activeGen &&
+            captureGeneration === activeCaptureGen &&
+            snapshot.phase === 'requesting'
+          ) {
+            acceptFrame(frame);
           }
         },
         onTrackEnded: () => {

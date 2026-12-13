@@ -29,6 +29,7 @@ import {
 } from 'matrix-js-sdk';
 import { Box, Scroll, config } from 'folds';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { useAlive } from '../lib/hooks/useAlive';
 import { useForceUpdate } from '../lib/hooks/useForceUpdate';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
@@ -53,6 +54,8 @@ import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { roomBoundRoster } from '../matrix/protocol/roomAgentTrust';
 import { trustedRoomAccountIds } from '../matrix/protocol/routerBinding';
 import { MediaEditScope, useMediaEditScope } from '../messages/edit/mediaEditScope';
+import { ImageGallery } from '../messages/content/ImageGallery';
+import { imageAttachmentKey, readImageAttachment } from '../messages/content/MsgTypeRenderers';
 import {
   buildImageSlides,
   ImageSlidesContext,
@@ -88,7 +91,7 @@ import {
   useTimelineScrollElement,
   useViewportAtBottomNow,
 } from './roomTimelineScroll';
-import type { ViewScopedFlag } from './roomTimelineViewScope';
+import { useViewScopedState, type ViewScopedFlag } from './roomTimelineViewScope';
 import type { ThreadBackPaginationController } from './threadBackPaginationController';
 import {
   useTimelineScrollLedgerController,
@@ -232,8 +235,7 @@ export const roomExpectsVoiceAnswer = (
       ({ userId }) => !ignored.has(userId) && isTrustedMindroomResponder(userId, viewerId, room)
     );
 
-/** Stable getter for the open conversation's image slides. */
-export const useTimelineImageSlides = (opts: {
+type TimelineImageSlideOptions = {
   room: Room;
   events: readonly MatrixEvent[];
   timelineSetForRow: (event: MatrixEvent) => EventTimelineSet;
@@ -241,24 +243,53 @@ export const useTimelineImageSlides = (opts: {
   forkPrefixEventIds?: ReadonlySet<string>;
   isHiddenByPlugin: (event: MatrixEvent) => boolean;
   ignoredUsersSet: ReadonlySet<string>;
-}): (() => readonly ImageSlide[]) => {
+};
+
+const imageTimelineSet = (s: TimelineImageSlideOptions, event: MatrixEvent) => {
+  const id = event.getId() ?? '';
+  const timelineSet = s.timelineSetForRow(event);
+  return !s.forkPrefixEventIds?.has(id) &&
+    (s.attachmentSends.byAnchor.has(id) || s.attachmentSends.hiddenEventIds.has(id))
+    ? attachmentSendMemberTimelineSet(s.room, event, timelineSet)
+    : timelineSet;
+};
+
+/** Stable readers for gallery navigation and the attachment that owns the open session. */
+export const useTimelineImageSlides = (opts: TimelineImageSlideOptions) => {
   const sourceRef = useLatestRef(opts);
-  return useCallback(() => {
-    const s = sourceRef.current;
-    return buildImageSlides(
-      expandAttachmentSendRows(s.events, s.attachmentSends),
-      (event) => {
-        const id = event.getId() ?? '';
-        const timelineSet = s.timelineSetForRow(event);
-        return !s.forkPrefixEventIds?.has(id) &&
-          (s.attachmentSends.byAnchor.has(id) || s.attachmentSends.hiddenEventIds.has(id))
-          ? attachmentSendMemberTimelineSet(s.room, event, timelineSet)
-          : timelineSet;
+  return useMemo(
+    () => ({
+      getSlides: () => {
+        const s = sourceRef.current;
+        return buildImageSlides(
+          expandAttachmentSendRows(s.events, s.attachmentSends),
+          (event) => imageTimelineSet(s, event),
+          s.isHiddenByPlugin,
+          s.ignoredUsersSet
+        );
       },
-      s.isHiddenByPlugin,
-      s.ignoredUsersSet
-    );
-  }, [sourceRef]);
+      getAttachmentKey: (id: string) => {
+        const s = sourceRef.current;
+        const { anchorByTail, byAnchor } = s.attachmentSends;
+        const members = byAnchor.get(anchorByTail.get(id) ?? id)?.members;
+        const event = (members ?? s.events).find((candidate) => candidate.getId() === id);
+        if (!event || event.isRedacted()) return undefined;
+        const content = getLatestMessageContent(
+          event,
+          getEditedEvent(id, event, imageTimelineSet(s, event))
+        );
+        // Revealed spoilers and stickers can open viewers without joining the gallery list.
+        if (event.getType() !== 'm.sticker') {
+          if (event.getType() !== 'm.room.message' || content.msgtype !== 'm.image')
+            return undefined;
+          const image = readImageAttachment(content);
+          if (!image || image === 'file') return undefined;
+        }
+        return imageAttachmentKey(content);
+      },
+    }),
+    [sourceRef]
+  );
 };
 
 /**
@@ -379,6 +410,7 @@ export const timelineFocusBase = (
 ) => ({
   ...timelinePinBase(scroll, list),
   readMeasurementCorrectionPx: list.ledger.readMeasurementCorrectionPx,
+  widthReflowRef: scroll.widthReflowRef,
   alive: env.alive,
   atBottomAnchorRef: scroll.atBottomAnchorRef,
   editId: feature.editingEventId,
@@ -499,7 +531,7 @@ export type TimelineViewportProps = {
   threadCount?: number;
   virtualInnerTestId?: string;
   threadConversationCost?: ComponentProps<typeof ThreadConversationCostProvider>['value'];
-  getImageSlides: () => readonly ImageSlide[];
+  imageSlideSource: ReturnType<typeof useTimelineImageSlides>;
   feature: Pick<
     ReturnType<typeof useTimelineMessageFeature>,
     | 'renderEvent'
@@ -553,6 +585,28 @@ export function TimelineViewport(p: TimelineViewportProps) {
     p.tiles.rowDataRevision
   );
   const mediaEditScope = useMediaEditScope(mx, room, threadId, list.ledger.retainRow);
+  // Rows can be replaced by late attachment grouping while the conversation stays open.
+  const [gallery, setGallery] = useViewScopedState<
+    { slide: ImageSlide; attachmentKey: string } | undefined
+  >(`${room.roomId}|${threadId ?? ''}`, () => undefined);
+  const openGallery = useCallback(
+    (slide: ImageSlide, attachmentKey: string) =>
+      setGallery((open) => open ?? { slide, attachmentKey }),
+    [setGallery]
+  );
+  const closeGallery = useCallback(() => setGallery(undefined), [setGallery]);
+  const { getSlides, getAttachmentKey } = p.imageSlideSource;
+  // Check the opening attachment, not the row that drew it or the edit's revision ID.
+  const gallerySlide =
+    gallery && getAttachmentKey(gallery.slide.eventId) === gallery.attachmentKey
+      ? gallery.slide
+      : undefined;
+  if (gallery && !gallerySlide) closeGallery();
+  const openingEventId = gallerySlide?.eventId;
+  const imageSlides = useMemo(
+    () => ({ getSlides, openViewer: openGallery, openingEventId }),
+    [getSlides, openGallery, openingEventId]
+  );
   const hasStickyTop = Boolean(p.stickyTop);
   const consumedReveal = useRef<Partial<Record<FindRevealConsumer, number>>>({});
   const request = find?.revealRequest;
@@ -642,7 +696,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
         >
           {p.contentTop}
           <ThreadConversationCostProvider value={p.threadConversationCost}>
-            <ImageSlidesContext.Provider value={p.getImageSlides}>
+            <ImageSlidesContext value={imageSlides}>
               {feature.wrapExpansion(
                 <div
                   ref={list.ledger.virtualInnerRef}
@@ -670,7 +724,8 @@ export function TimelineViewport(p: TimelineViewportProps) {
                   </InlineSecretRequestsContext.Provider>
                 </div>
               )}
-            </ImageSlidesContext.Provider>
+              {gallerySlide && <ImageGallery slide={gallerySlide} requestClose={closeGallery} />}
+            </ImageSlidesContext>
           </ThreadConversationCostProvider>
           {p.contentBottom}
         </Box>

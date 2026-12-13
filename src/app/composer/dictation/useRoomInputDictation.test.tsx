@@ -160,7 +160,9 @@ vi.mock('../../ui/glass/liquid/useLiquidGlass', () => ({
 }));
 
 vi.mock('../../messages/content/voice/VoiceWaveform', () => ({
-  VoiceWaveform: () => <div data-testid="waveform" />,
+  VoiceWaveform: ({ liveSampleCount, dimmed }: { liveSampleCount?: number; dimmed?: boolean }) => (
+    <div data-testid="waveform" data-live={liveSampleCount} data-dimmed={dimmed} />
+  ),
 }));
 
 vi.mock('../../ui/IconTooltip', () => ({
@@ -542,12 +544,21 @@ describe('useRoomInputDictation', () => {
     };
   };
 
-  it.each(['live PCM', 'flush only', 'cancelled', 'mic denied', 'trace disabled'])(
+  const startupModes = [
+    'live PCM',
+    'cancelled',
+    'mic denied',
+    'trace disabled',
+    'cancel waiting for PCM',
+  ];
+  it.each(startupModes)(
     'exports the accepted Dictate click and startup milestones: %s',
     async (mode) => {
       const disposeTrace = initializeDeepTraceRecorder();
       let session: DictationSession | undefined;
       const pcm = new Float32Array(DICTATION_FRAME_SAMPLES);
+      const nextPcm = new Float32Array(DICTATION_FRAME_SAMPLES).fill(0.25);
+      const score = vi.fn(async (_frame: Float32Array) => 0);
       const deliver = (data: unknown) => port.onmessage?.(new MessageEvent('message', { data }));
       const port = {
         onmessage: null as ((event: MessageEvent<unknown>) => void) | null,
@@ -569,7 +580,11 @@ describe('useRoomInputDictation', () => {
         openMic = resolve;
       });
       const getUserMedia = vi.fn(() => mic);
-      const stream = { getAudioTracks: () => [], getTracks: () => [] } as unknown as MediaStream;
+      const track = { stop: vi.fn() };
+      const stream = {
+        getAudioTracks: () => [],
+        getTracks: () => [track],
+      } as unknown as MediaStream;
       const node = () => ({ connect: vi.fn(), disconnect: vi.fn() });
       const context = {
         state: 'running',
@@ -595,7 +610,7 @@ describe('useRoomInputDictation', () => {
               createAudioContext: () => context,
               getUserMedia,
               loadVad: async () => ({
-                score: async () => 0,
+                score,
                 reset: vi.fn(),
                 release: async () => undefined,
               }),
@@ -629,6 +644,8 @@ describe('useRoomInputDictation', () => {
         );
         if (mode === 'cancelled' || denied) {
           expect(session?.getSnapshot().phase).toBe('idle');
+          expect(track.stop).toHaveBeenCalledTimes(denied ? 0 : 1);
+          expect(context.close).toHaveBeenCalledOnce();
           expect((await startupEvents()).map(({ name, data }) => [name, data])).toEqual(
             denied
               ? [
@@ -640,25 +657,83 @@ describe('useRoomInputDictation', () => {
           );
           return;
         }
-        expect(session?.getSnapshot().phase).toBe('recording');
-        if (mode !== 'flush only') {
-          deliver(pcm);
-          deliver(pcm);
+        const acquired = [...pending, ['dictation.start.browser.mic_settled', { ok: true }]];
+        expect(port.onmessage).not.toBeNull();
+        expect(session?.getSnapshot()).toMatchObject({
+          phase: 'requesting',
+          elapsedMs: 0,
+          sampleCount: 0,
+        });
+        const pause = screen.getByRole('button', { name: 'composer.dictation.pause' });
+        expect(pause.getAttribute('aria-busy')).toBe('true');
+        expect(screen.getByRole('status').textContent).toBe('composer.dictation.statusStarting');
+        expect(screen.getByTestId('waveform').getAttribute('data-live')).toBeNull();
+        expect(screen.getByTestId('waveform').getAttribute('data-dimmed')).toBe('true');
+        expect((await startupEvents()).map(({ name, data }) => [name, data])).toEqual(
+          enabled ? acquired : []
+        );
+
+        const staleDelivery = port.onmessage;
+        if (mode === 'cancel waiting for PCM') {
+          await act(async () =>
+            fireEvent.click(screen.getByRole('button', { name: 'composer.dictation.cancel' }))
+          );
+          expect(store.get(liveCaptureAtom)).toBeUndefined();
+          expect(track.stop).toHaveBeenCalledOnce();
+          expect(context.close).toHaveBeenCalledOnce();
+          expect(port.onmessage).toBeNull();
+          await act(async () =>
+            fireEvent.click(screen.getByRole('button', { name: 'composer.dictation.label' }))
+          );
+          await act(async () => staleDelivery?.(new MessageEvent('message', { data: nextPcm })));
+          expect(session?.getSnapshot().phase).toBe('requesting');
         }
+
+        // A silent frame is enough, but a non-PCM acknowledgement is not.
+        await act(async () => deliver({ type: 'stopped' }));
+        expect(session?.getSnapshot().phase).toBe('requesting');
+        await act(async () => deliver(pcm));
+        expect(session?.getSnapshot().phase).toBe('recording');
+        expect(
+          screen.getByRole('button', { name: 'composer.dictation.pause' }).hasAttribute('aria-busy')
+        ).toBe(false);
+        expect(screen.getByRole('status').textContent).toBe('composer.dictation.statusListening');
+        expect(screen.getByTestId('waveform').getAttribute('data-live')).toBe('1');
+        act(() => deliver(nextPcm));
         await act(async () => session?.pause());
+        // The segmenter sees the first frame once, then normal PCM, then the final worklet tail.
+        expect(score.mock.calls).toEqual([[pcm], [nextPcm], [pcm]]);
+        if (mode === 'cancel waiting for PCM') return;
         const events = await startupEvents();
         expect(events.map(({ name, data }) => [name, data])).toEqual(
           enabled
             ? [
-                ...pending,
-                ['dictation.start.browser.mic_settled', { ok: true }],
+                ...acquired,
+                ['dictation.start.first_pcm_frame', undefined],
                 ['dictation.start.recording_ready', undefined],
-                ...(mode === 'live PCM' ? [['dictation.start.first_pcm_frame', undefined]] : []),
               ]
             : []
         );
         const times = events.map(({ monotonicMs }) => monotonicMs);
         expect(times).toEqual([...times].sort((a, b) => a - b));
+
+        if (mode === 'live PCM') {
+          const paused = session?.getSnapshot();
+          await act(async () =>
+            fireEvent.click(screen.getByRole('button', { name: 'composer.dictation.resume' }))
+          );
+          expect(session?.getSnapshot()).toMatchObject({
+            phase: 'requesting',
+            elapsedMs: paused?.elapsedMs,
+            sampleCount: paused?.sampleCount,
+          });
+          expect(screen.getByTestId('waveform').getAttribute('data-live')).toBeNull();
+          await act(async () => deliver(nextPcm.buffer));
+          expect(session?.getSnapshot().phase).toBe('recording');
+          await act(async () => staleDelivery?.(new MessageEvent('message', { data: nextPcm })));
+          await act(async () => session?.finish());
+          expect(score.mock.calls).toEqual([[pcm], [nextPcm], [pcm], [nextPcm], [pcm]]);
+        }
       } finally {
         openMic(stream);
         act(() => session?.reset());

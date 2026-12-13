@@ -20,6 +20,7 @@ import {
 import { MatrixClientProvider } from '../app/matrix/hooks/useMatrixClient';
 import { withReasoning } from '../app/messages/agent-run/Reasoning';
 import { pdfFrameUrl as appPdfFrameUrl } from '../app/messages/viewers/pdfFrame';
+import { saveFile as appSaveFile } from '../app/native/nativeFileSave';
 import { ALL_THEME_NAMES } from '../app/preferences/themeNames';
 import { PluginSidePanel } from '../app/room/PluginSidePanel';
 import { applyAppTheme } from '../app/theme/appliedTheme';
@@ -152,6 +153,7 @@ describe('@mindroom/client-sdk/ui', () => {
       NavItem,
       NavItemContent,
       PopOut,
+      saveFile: appSaveFile,
     };
     const text = [
       'MarkdownContent',

@@ -36,6 +36,13 @@ export const tokenError = (error: unknown): MindroomServerError => {
 };
 
 type ClientSession = { token: string; expiresAt: number };
+
+/** Optional authority for one caller of a shared direct session. */
+export type DispatchAuthority = () => boolean;
+
+export const assertDispatchAuthorized = (authorize?: DispatchAuthority) => {
+  if (authorize && !authorize()) throw cancelled();
+};
 const signInRefusal = (status: number, body?: unknown) =>
   new MindroomServerError(`MindRoom refused the sign-in (${status}).`, status, body);
 
@@ -69,7 +76,12 @@ export class ClientSessions {
 
   private session?: ClientSession;
 
-  private signingIn?: { stop: AbortController; promise: Promise<ClientSession>; refusal?: number };
+  private signingIn?: {
+    stop: AbortController;
+    promise: Promise<ClientSession>;
+    authorities: Set<DispatchAuthority | undefined>;
+    refusal?: number;
+  };
 
   /** The session a websocket offered and that closed before it opened, which may have ended. */
   private unverified?: ClientSession;
@@ -123,13 +135,15 @@ export class ClientSessions {
 
   private async signIn(
     stop: AbortController,
-    onRefusal: (status: number) => void
+    onRefusal: (status: number) => void,
+    authorize: DispatchAuthority
   ): Promise<ClientSession> {
     const timer = setTimeout(() => stop.abort(), SIGN_IN_TIMEOUT_MS);
     try {
-      return await this.exchange(stop.signal, onRefusal);
+      return await this.exchange(stop.signal, onRefusal, authorize);
     } catch (error) {
-      if (isMindroomAbort(error)) throw noAnswer('MindRoom sign-in timed out.');
+      if (stop.signal.aborted && isMindroomAbort(error))
+        throw noAnswer('MindRoom sign-in timed out.');
       throw error;
     } finally {
       clearTimeout(timer);
@@ -138,15 +152,18 @@ export class ClientSessions {
 
   private async exchange(
     signal: AbortSignal,
-    onRefusal: (status: number) => void
+    onRefusal: (status: number) => void,
+    authorize: DispatchAuthority
   ): Promise<ClientSession> {
     const openIdToken = await untilAborted(this.getOpenIdToken(), signal).catch(
       (error: unknown) => {
         throw tokenError(error);
       }
     );
+    assertDispatchAuthorized(authorize);
     const response = await this.fetch(`${this.apiUrl}${SESSIONS_PATH}`, {
       method: 'POST',
+      redirect: 'error',
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       body: JSON.stringify({ openid_token: openIdToken }),
       signal,
@@ -167,7 +184,11 @@ export class ClientSessions {
    * The session to send, signing in when there is none or it is about to run out. Requests at the
    * same time share one sign-in; a failed one is not kept, so the next request signs in again.
    */
-  private currentSession(signal?: AbortSignal): Promise<ClientSession> {
+  private currentSession(
+    signal?: AbortSignal,
+    authorize?: DispatchAuthority
+  ): Promise<ClientSession> {
+    assertDispatchAuthorized(authorize);
     if (this.revoked) return Promise.reject(noAnswer('Signed out of MindRoom.'));
     if (this.session && this.session.expiresAt - SESSION_RENEW_MARGIN_MS > Date.now()) {
       return Promise.resolve(this.session);
@@ -175,13 +196,21 @@ export class ClientSessions {
     // Before a sign-in starts that no one would wait for.
     if (signal?.aborted) return Promise.reject(cancelled());
     this.session = undefined;
+    const authority = authorize && (() => !signal?.aborted && authorize());
     if (!this.signingIn) {
       const stop = new AbortController();
+      const authorities = new Set([authority]);
       const pending: NonNullable<ClientSessions['signingIn']> = {
         stop,
-        promise: this.signIn(stop, (status) => {
-          pending.refusal = status;
-        })
+        authorities,
+        // A revoked deployment caller must not block other users of the same sign-in.
+        promise: this.signIn(
+          stop,
+          (status) => {
+            pending.refusal = status;
+          },
+          () => [...authorities].some((allowed) => !allowed || allowed())
+        )
           .then((session) => {
             if (stop.signal.aborted || this.revoked) {
               void this.sendNow(SESSIONS_PATH, { method: 'DELETE' }, session);
@@ -203,6 +232,7 @@ export class ClientSessions {
       this.signingIn = pending;
     }
     const signingIn = this.signingIn;
+    signingIn.authorities.add(authority);
     return untilAborted(signingIn.promise, signal).catch((error: unknown) => {
       // A waiter can time out reading the diagnostic body after receiving a refusal.
       if (signal?.aborted && signingIn.refusal !== undefined)
@@ -220,23 +250,29 @@ export class ClientSessions {
   async send(
     path: string,
     init: RequestInit = {},
-    onSignInFailure?: () => void
+    onSignInFailure?: () => void,
+    authorize?: DispatchAuthority
   ): Promise<Response> {
     const url = this.url(path).href;
     for (let attempt = 0; ; attempt += 1) {
       if (init.signal?.aborted) throw cancelled();
       let session: ClientSession;
       try {
-        session = await this.currentSession(init.signal ?? undefined);
+        session = await this.currentSession(init.signal ?? undefined, authorize);
       } catch (error) {
         // After any target dispatch the transport must not choose another carrier for a mutation.
         if (attempt === 0) onSignInFailure?.();
         throw error;
       }
       if (init.signal?.aborted) throw cancelled();
+      assertDispatchAuthorized(authorize);
       let response: Response;
       try {
-        response = await this.fetch(url, { ...init, headers: bearer(init, session) });
+        response = await this.fetch(url, {
+          ...init,
+          ...(authorize ? { redirect: 'error' } : {}),
+          headers: bearer(init, session),
+        });
       } catch (error) {
         if (isMindroomAbort(error) && !isMindroomRead(init.method ?? 'GET')) throw cancelled(true);
         throw error;
@@ -259,11 +295,13 @@ export class ClientSessions {
    */
   async token(
     { signal, refused }: { signal?: AbortSignal; refused?: string } = {},
-    onSignIn?: () => void
+    onSignIn?: () => void,
+    authorize?: DispatchAuthority
   ): Promise<string> {
+    assertDispatchAuthorized(authorize);
     if (this.session && this.session.token === refused) this.forget(this.session);
     const cached = this.session;
-    const session = await this.currentSession(signal);
+    const session = await this.currentSession(signal, authorize);
     if (cached !== session) onSignIn?.();
     return session.token;
   }
@@ -331,17 +369,23 @@ export class ClientSessions {
    * signs in again only on a 401: a refused origin or membership never ends the user's other
    * sessions through repeated sign-ins.
    */
-  async openSocket(path: string, signal?: AbortSignal): Promise<WebSocket> {
+  async openSocket(
+    path: string,
+    signal?: AbortSignal,
+    authorize?: DispatchAuthority
+  ): Promise<WebSocket> {
     if (signal?.aborted) throw cancelled();
+    assertDispatchAuthorized(authorize);
     const url = this.url(path);
     if (this.session && this.session === this.unverified) {
       this.unverified = undefined;
-      await this.send('/api/plugins', { signal }).catch(() => undefined);
+      await this.send('/api/plugins', { signal }, undefined, authorize).catch(() => undefined);
       if (signal?.aborted) throw cancelled();
     }
-    const session = await this.currentSession(signal);
+    const session = await this.currentSession(signal, authorize);
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
     if (signal?.aborted) throw cancelled();
+    assertDispatchAuthorized(authorize);
     const socket = new WebSocket(url, [SESSION_PROTOCOL, `${SESSION_PROTOCOL}.${session.token}`]);
     let opened = false;
     socket.addEventListener('open', () => {

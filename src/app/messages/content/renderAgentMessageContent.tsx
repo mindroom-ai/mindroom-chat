@@ -1,9 +1,10 @@
 import { useContext, useMemo, type JSX, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { MsgType, type MatrixEvent } from 'matrix-js-sdk';
+import { MsgType, RelationType, type MatrixEvent } from 'matrix-js-sdk';
 import { Box, Icon, Icons, Spinner, Text as FText, config } from 'folds';
 import type { ChildNode } from 'domhandler';
 import type { HTMLReactParserOptions } from 'html-react-parser';
+import { isEventId } from '../../lib/matrixIds';
 import {
   resolveHtmlReactParserOptions,
   type HtmlReactParserOptionsSource,
@@ -536,11 +537,24 @@ function AgentTextMessage({
     </>
   );
 
+  const sourceEventId = callTranscript && mEvent && !mEvent.status ? mEvent.getId() : undefined;
+  // Search renders a standalone edit under the original message's ID.
+  const targetEventId = options.eventId;
+  const replacement =
+    isEventId(sourceEventId) && isEventId(targetEventId) && targetEventId !== sourceEventId
+      ? mEvent?.getRelation()
+      : undefined;
+  const originalEventId =
+    replacement?.rel_type === RelationType.Replace && replacement.event_id === targetEventId
+      ? targetEventId
+      : sourceEventId;
   return callTranscript ? (
     <CallTranscriptCard
       transcript={callTranscript}
       sender={mEvent?.getSender()}
       roomId={options.roomId ?? mEvent?.getRoomId()}
+      eventId={isEventId(sourceEventId) ? originalEventId : undefined}
+      partialPreview={!resolved.isCompleteContent}
       fallback={textElement}
       highlightRegex={options.highlightRegex}
       linkifyOpts={options.linkifyOpts}

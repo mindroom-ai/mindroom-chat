@@ -358,6 +358,43 @@ describe('foldTimelineRowContexts', () => {
       expect(quotingFromEveryStart(answered)).toEqual(fromEveryStart(answered, []));
     });
 
+    it('treats grouped attachment members as one reply target until another message intervenes', () => {
+      const events = [
+        message('$file', '@alice:x', 0),
+        message('$caption', '@alice:x', 0),
+        message('$first', '@bob:x', 1, { replyTo: '$caption' }),
+        marker('$title', 2, '$first'),
+        message('$second', '@bob:x', 3, { replyTo: '$caption' }),
+        message('$third', '@bob:x', 4, { replyTo: '$file' }),
+        message('$fourth', '@bob:x', 5, { replyTo: '$caption' }),
+        message('$aside', '@alice:x', 6),
+        message('$later', '@bob:x', 7, { replyTo: '$caption' }),
+      ].map(toEvent);
+      const indexes = events.map((_, index) => index);
+      const options = {
+        getEvent: (index: number) => events[index],
+        isSkipped: (event: MatrixEvent) => event.getId() === '$caption',
+        isQuietMarker: (event: MatrixEvent) => event.getId() === '$title',
+        resolveReplyTarget: (id: string) => (id === '$caption' ? '$file' : id),
+      };
+      const whole = foldTimelineRowContexts({ ...options, indexes });
+      const replies = [2, 4, 5, 6, 8];
+      expect(replies.map((index) => whole.get(index)?.inPlaceReplyEventId)).toEqual([
+        '$caption',
+        '$caption',
+        '$file',
+        '$caption',
+        '$aside',
+      ]);
+      for (const indexes of [
+        [2, 5, 8],
+        [2, 6, 8],
+      ]) {
+        const mounted = foldMountedTimelineRowContexts({ ...options, indexes });
+        for (const index of indexes) expect(mounted.get(index)).toEqual(whole.get(index));
+      }
+    });
+
     it('show it past the same notices where they render as full rows, as in a room', () => {
       const rows = answered.map((row) => ({ ...row, quiet: false }));
       expect(quotingFromEveryStart(rows)).toEqual(fromEveryStart(rows, ['$answer']));

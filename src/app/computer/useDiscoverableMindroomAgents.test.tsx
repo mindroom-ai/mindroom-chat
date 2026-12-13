@@ -42,7 +42,8 @@ const send = vi.hoisted(() =>
   vi.fn<(origin: string, path: string, init: MindroomRequestInit) => Promise<Response>>()
 );
 const probe = vi.hoisted(() => vi.fn<() => Promise<Response>>());
-vi.mock('./clientSessions', () => ({
+vi.mock('./clientSessions', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./clientSessions')>()),
   clientSessions: (_mx: MatrixClient, origin: string) => ({
     send: (path: string, init: MindroomRequestInit) => send(origin, path, init),
     probe,

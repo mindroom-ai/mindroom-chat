@@ -763,12 +763,16 @@ export const renderTimelineTiles = (p: {
       })
     );
   };
+  const anchorByTail = messageData.attachmentSends?.anchorByTail;
   const rowContexts = foldMountedTimelineRowContexts({
     indexes: p.virtualItems
       .filter((item) => item.index >= leadingOffset)
       .map((item) => item.index - leadingOffset),
     getEvent: getRowEvent,
     isSkipped: isRowHidden,
+    resolveReplyTarget: anchorByTail?.size
+      ? (eventId) => anchorByTail.get(eventId) ?? eventId
+      : undefined,
     isFoldBreak: (index) => foldAt(getRowEvent(index))?.open === false,
     isDatedFold: (index) => isDatedFold(foldAt(getRowEvent(index))),
     getDatedRowBeforeWindow: threadId

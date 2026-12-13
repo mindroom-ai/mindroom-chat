@@ -1,11 +1,12 @@
 import { createVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, DefaultReset, toRem } from 'folds';
+import { DARK_THEMES } from '../../preferences/themeNames';
 import { glassFlat, glassFloating, glassSurface } from '../../ui/styles/Glass.css';
 import { touchTarget } from '../../ui/styles/touchTarget';
 import { Segment, Segments } from '../../ui/styles/Segmented.css';
 import { NavSearchField } from '../../ui/SearchField.css';
 import { transition } from '../../ui/styles/transition';
-import { ListChrome, listInset } from '../ListNavigation.css';
+import { listInset } from '../ListNavigation.css';
 
 export const AllThreadsLink = style(touchTarget('22px', '', { blockReach: toRem(4) }));
 
@@ -41,7 +42,6 @@ export const TopNavCategory = style([
   glassSurface({ level: 'panel', variant: 'Background' }),
   glassFlat,
   glassFloating,
-  ListChrome,
   {
     display: 'flex',
     flexDirection: 'column',
@@ -51,7 +51,6 @@ export const TopNavCategory = style([
 ]);
 
 globalStyle(`${TopNavCategory} > ${NavSearchField}`, {
-  backgroundColor: `color-mix(in srgb, ${color.Background.ContainerHover} 55%, ${color.SurfaceVariant.Container})`,
   borderRadius: toRem(8),
   marginBlockEnd: config.space.S100,
 });
@@ -67,9 +66,12 @@ export const HomeTabs = style([
     columnGap: 0,
     marginBlock: config.space.S100,
     borderRadius: toRem(9),
-    backgroundColor: `color-mix(in srgb, ${color.SurfaceVariant.Container} 60%, ${color.Background.ContainerHover})`,
+    backgroundColor: color.Background.ContainerHover,
     vars: { [tabOffset]: '0', [tabUnit]: '100%' },
     selectors: {
+      [`${DARK_THEMES} &`]: {
+        backgroundColor: `color-mix(in srgb, ${color.SurfaceVariant.Container} 60%, ${color.Background.ContainerHover})`,
+      },
       '&[data-active-tab=dms]': { vars: { [tabOffset]: '1' } },
       '&[data-active-tab=agents]': { vars: { [tabOffset]: '2' } },
       '&:dir(rtl)': { vars: { [tabUnit]: '-100%' } },

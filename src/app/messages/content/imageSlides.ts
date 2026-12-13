@@ -21,13 +21,18 @@ export type ImageSlide = {
   owner?: EventAttachmentOwner;
 };
 
+type ImageSlidesScope = {
+  getSlides: () => readonly ImageSlide[];
+  openViewer?: (slide: ImageSlide, attachmentKey: string) => void;
+  /** The photo whose shortcuts stay hidden until the viewer closes, even while paging. */
+  openingEventId?: string;
+};
+
 /**
- * The open conversation's pictures, read when the viewer opens and on each step. Without one
- * (search results, pins, a sub-agent's view), the viewer shows only the picture it opened on.
+ * The open conversation's pictures and viewer. Without a scope (search results, pins, a
+ * sub-agent's view), the viewer shows only the picture it opened on.
  */
-export const ImageSlidesContext = createContext<(() => readonly ImageSlide[]) | undefined>(
-  undefined
-);
+export const ImageSlidesContext = createContext<ImageSlidesScope | undefined>(undefined);
 
 /**
  * The pictures among `events`, in their order, as the timeline shows them: at their newest edit

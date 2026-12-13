@@ -87,7 +87,7 @@ function Conversation({ slides, origin }: { slides?: ImageSlide[]; origin: Image
   };
   const gallery = open && <ImageGallery slide={origin} requestClose={close} />;
   return slides ? (
-    <ImageSlidesContext value={getSlides}>{gallery}</ImageSlidesContext>
+    <ImageSlidesContext value={{ getSlides }}>{gallery}</ImageSlidesContext>
   ) : (
     <>{gallery}</>
   );
@@ -404,10 +404,11 @@ describe('ImageGallery', () => {
     expect(downloads.calls).toHaveLength(1);
   });
 
-  it('revokes the shown blob when it closes', async () => {
-    render(<Conversation slides={[A]} origin={A} />);
+  it.each(['close', 'unmount'])('revokes the shown blob on %s', async (dismissal) => {
+    const { unmount } = render(<Conversation slides={[A]} origin={A} />);
     await finish(A.url);
-    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    if (dismissal === 'close') fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    else unmount();
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:1');
   });
 
