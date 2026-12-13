@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAtomValue } from 'jotai';
-import { Avatar, Box, Button, Checkbox, Icon, Icons, Input, Text } from 'folds';
+import { Avatar, Box, Button, Checkbox, Icon, Icons, Input, Switch, Text } from 'folds';
 import { MatrixEventEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import classNames from 'classnames';
 import { RoomAvatar, RoomIcon } from '../../avatars/RoomAvatar';
@@ -29,6 +29,7 @@ import {
   ForwardError,
   type ForwardErrorCode,
   getForwardSource,
+  getForwardSourceRef,
   isEncryptedForwardSource,
   prepareForwardContent,
 } from './forwardContent';
@@ -87,11 +88,13 @@ function TargetAvatar({ target, useAuth }: { target: ForwardTarget; useAuth: boo
 export function ForwardMessageDialog({
   room,
   event,
+  sourceIsThreadRoot,
   opener,
   onClose,
 }: {
   room: Room;
   event: MatrixEvent;
+  sourceIsThreadRoot?: boolean;
   opener?: HTMLElement;
   onClose: () => void;
 }) {
@@ -107,6 +110,8 @@ export function ForwardMessageDialog({
   const [roomId, setRoomId] = useState<string>();
   const [threadId, setThreadId] = useState('');
   const [note, setNote] = useState('');
+  const [sourceLinkChoice, setSourceLinkChoice] = useState<boolean>();
+  const sourceDisclosureId = useId();
   const [agentConsent, setAgentConsent] = useState<{ room: Room; threadId: string }>();
   const agentDisclosureId = useId();
   const [sending, setSending] = useState(false);
@@ -148,6 +153,27 @@ export function ForwardMessageDialog({
   const resolved = useLongTextResolvedContent(longText, !sourceEncrypted);
   const hydrated = longText && getCachedLongTextContent(longText, mx);
   const toolRows = isTrustedMindroomAgent(currentEvent.getSender(), mx.getUserId(), room);
+  const filtered = useMemo(
+    () => getForwardTargets(mx, roomIds, dmIds, sourceEncrypted, query),
+    [mx, roomIds, dmIds, sourceEncrypted, query]
+  );
+  const selected = filtered.find((target) => target.room.roomId === roomId);
+  const targetRoom = selected?.room;
+  const sameRoom = targetRoom?.roomId === room.roomId;
+  const includeSourceLink = !!targetRoom && (sourceLinkChoice ?? sameRoom);
+  const members = useRoomMembers(mx, targetRoom?.roomId);
+  useAgentTrustVersion(targetRoom?.roomId, mx);
+  const agentRoom = hasActiveRoomAgentForForward(targetRoom, members) ? targetRoom : undefined;
+  const allowAgentTrigger =
+    !!agentConsent && agentConsent.room === agentRoom && agentConsent.threadId === threadId;
+  if (agentConsent && !allowAgentTrigger) setAgentConsent(undefined);
+  const selectRoom = (id?: string) => {
+    if (roomId !== id || threadId) setSourceLinkChoice(undefined);
+    setRoomId(id);
+    setThreadId('');
+    setError(undefined);
+  };
+  if (roomId && !selected) selectRoom();
   let warning: ForwardErrorCode | undefined;
   let preview: string | undefined;
   try {
@@ -159,6 +185,9 @@ export function ForwardMessageDialog({
       hydrated,
       toolRows,
       targetThreadRootId: threadId || undefined,
+      sourceRef: includeSourceLink
+        ? getForwardSourceRef(room, currentEvent, sourceIsThreadRoot)
+        : undefined,
       linkSchemes,
     };
     preview = prepareForwardContent(source, options).previewBody;
@@ -167,24 +196,6 @@ export function ForwardMessageDialog({
     warning = problem instanceof ForwardError ? problem.code : 'failed';
   }
 
-  const filtered = useMemo(
-    () => getForwardTargets(mx, roomIds, dmIds, sourceEncrypted, query),
-    [mx, roomIds, dmIds, sourceEncrypted, query]
-  );
-  const selected = filtered.find((target) => target.room.roomId === roomId);
-  const targetRoom = selected?.room;
-  const members = useRoomMembers(mx, targetRoom?.roomId);
-  useAgentTrustVersion(targetRoom?.roomId, mx);
-  const agentRoom = hasActiveRoomAgentForForward(targetRoom, members) ? targetRoom : undefined;
-  const allowAgentTrigger =
-    !!agentConsent && agentConsent.room === agentRoom && agentConsent.threadId === threadId;
-  if (agentConsent && !allowAgentTrigger) setAgentConsent(undefined);
-  const selectRoom = (id?: string) => {
-    setRoomId(id);
-    setThreadId('');
-    setError(undefined);
-  };
-  if (roomId && !selected) selectRoom();
   const [threadRevision, setThreadRevision] = useState(0);
   useEffect(() => {
     if (!targetRoom || selected?.blockedReason) return undefined;
@@ -219,6 +230,7 @@ export function ForwardMessageDialog({
     !warning && !unavailableThread && !selected?.blockedReason && (!agentRoom || allowAgentTrigger)
       ? selected
       : undefined;
+  const feedback = warning ?? error;
   const close = () => {
     const current = attempt.current;
     if (current?.dispatched) return;
@@ -240,11 +252,13 @@ export function ForwardMessageDialog({
     try {
       await sendForward(mx, {
         sourceEvent: currentEvent,
+        sourceIsThreadRoot,
         targetRoomId: sendTarget.room.roomId,
         targetThreadRootId: threadId || undefined,
         note,
         linkSchemes,
         allowAgentTrigger,
+        includeSourceLink,
         uploadLimit: mediaConfig['m.upload.size'],
         getActiveClient: () => active.current,
         signal: controller.signal,
@@ -284,162 +298,187 @@ export function ForwardMessageDialog({
           onClick={close}
         />
       </Header>
-      <div className={css.Fields}>
-        {preview !== undefined && (
-          <Text
-            size="T200"
-            priority="300"
-            aria-label={t('featureUi.forwardMessage.preview')}
-            className={css.Preview}
-            {...ownDirectionLine}
-          >
-            {revealDirectionControls(preview)}
-          </Text>
-        )}
-        {warning && (
-          <Text size="T200" role="status" className={css.Warning}>
-            {t(errorKeys[warning])}
-          </Text>
-        )}
-        <Input
-          ref={searchRef}
-          type="search"
-          className={chrome.InsetField}
-          size="400"
-          aria-label={t('featureUi.forwardMessage.search')}
-          placeholder={t('featureUi.forwardMessage.search')}
-          value={query}
-          disabled={sending}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-      </div>
-      <SheetScrollArea className={css.Scroll}>
-        {filtered.length === 0 && <Text size="T200">{t('featureUi.forwardMessage.empty')}</Text>}
-        {[false, true].map((dm) => {
-          const group = filtered.filter((target) => target.dm === dm);
-          if (!group.length) return null;
-          return (
-            <section
-              key={String(dm)}
-              aria-label={
-                dm ? t('featureUi.forwardMessage.directs') : t('featureUi.forwardMessage.rooms')
-              }
-            >
-              <Text as="h3" size="L400" className={chrome.SheetSectionLabel}>
-                {dm ? t('featureUi.forwardMessage.directs') : t('featureUi.forwardMessage.rooms')}
+      <div className={css.Destinations}>
+        <SheetScrollArea className={css.Scroll}>
+          <div className={css.Fields}>
+            {preview !== undefined && (
+              <Text
+                size="T200"
+                priority="300"
+                aria-label={t('featureUi.forwardMessage.preview')}
+                className={css.Preview}
+                {...ownDirectionLine}
+              >
+                {revealDirectionControls(preview)}
               </Text>
-              {group.map((target) => {
-                const id = target.room.roomId;
-                const chosen = id === roomId;
-                return (
-                  <div
-                    key={id}
-                    className={classNames(chrome.SheetRow, css.Row, chosen && css.Selected)}
-                  >
-                    <TargetAvatar target={target} useAuth={useAuth} />
-                    <Box direction="Column" className={css.TargetText}>
-                      <Text as="span" size="T300" truncate {...ownDirectionLine}>
-                        {revealDirectionControls(target.name)}
-                      </Text>
-                      {target.blockedReason && (
-                        <Text as="span" size="T200" className={css.Warning}>
-                          {t(errorKeys[target.blockedReason])}
-                        </Text>
-                      )}
-                    </Box>
-                    {target.encrypted && (
-                      <Icon
-                        size="100"
-                        src={Icons.Lock}
-                        role="img"
-                        aria-label={t('featureUi.forwardMessage.encrypted')}
-                      />
-                    )}
-                    <Button
-                      size="300"
-                      variant={chosen ? 'Primary' : 'Secondary'}
-                      fill="Soft"
-                      className={classNames(
-                        chrome.SheetRowAction,
-                        !chosen && chrome.SheetRowActionIdle
-                      )}
-                      aria-label={revealDirectionControls(target.name)}
-                      aria-pressed={chosen}
-                      disabled={sending || !!target.blockedReason}
-                      onClick={() => selectRoom(id)}
+            )}
+            <Input
+              ref={searchRef}
+              type="search"
+              className={chrome.InsetField}
+              size="400"
+              aria-label={t('featureUi.forwardMessage.search')}
+              placeholder={t('featureUi.forwardMessage.search')}
+              value={query}
+              disabled={sending}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
+          {filtered.length === 0 && <Text size="T200">{t('featureUi.forwardMessage.empty')}</Text>}
+          {[false, true].map((dm) => {
+            const group = filtered.filter((target) => target.dm === dm);
+            if (!group.length) return null;
+            return (
+              <section
+                key={String(dm)}
+                aria-label={
+                  dm ? t('featureUi.forwardMessage.directs') : t('featureUi.forwardMessage.rooms')
+                }
+              >
+                <Text as="h3" size="L400" className={chrome.SheetSectionLabel}>
+                  {dm ? t('featureUi.forwardMessage.directs') : t('featureUi.forwardMessage.rooms')}
+                </Text>
+                {group.map((target) => {
+                  const id = target.room.roomId;
+                  const chosen = id === roomId;
+                  return (
+                    <div
+                      key={id}
+                      className={classNames(chrome.SheetRow, css.Row, chosen && css.Selected)}
                     >
-                      <Text size="B300">
-                        {dm ? t('featureUi.forwardMessage.dm') : t('featureUi.forwardMessage.room')}
-                      </Text>
-                    </Button>
-                  </div>
-                );
-              })}
-            </section>
-          );
-        })}
-      </SheetScrollArea>
+                      <TargetAvatar target={target} useAuth={useAuth} />
+                      <Box direction="Column" className={css.TargetText}>
+                        <Text as="span" size="T300" truncate {...ownDirectionLine}>
+                          {revealDirectionControls(target.name)}
+                        </Text>
+                        {target.blockedReason && (
+                          <Text as="span" size="T200" className={css.Warning}>
+                            {t(errorKeys[target.blockedReason])}
+                          </Text>
+                        )}
+                      </Box>
+                      {target.encrypted && (
+                        <Icon
+                          size="100"
+                          src={Icons.Lock}
+                          role="img"
+                          aria-label={t('featureUi.forwardMessage.encrypted')}
+                        />
+                      )}
+                      <Button
+                        size="300"
+                        variant={chosen ? 'Primary' : 'Secondary'}
+                        fill="Soft"
+                        className={classNames(
+                          chrome.SheetRowAction,
+                          !chosen && chrome.SheetRowActionIdle
+                        )}
+                        aria-label={revealDirectionControls(target.name)}
+                        aria-pressed={chosen}
+                        disabled={sending || !!target.blockedReason}
+                        onClick={() => selectRoom(id)}
+                      >
+                        <Text size="B300">
+                          {dm
+                            ? t('featureUi.forwardMessage.dm')
+                            : t('featureUi.forwardMessage.room')}
+                        </Text>
+                      </Button>
+                    </div>
+                  );
+                })}
+              </section>
+            );
+          })}
+        </SheetScrollArea>
+        <SheetScrollArea className={css.Scroll}>
+          <Box direction="Column" gap="200" className={css.Options}>
+            {selected && (
+              <select
+                className={css.Thread}
+                aria-label={t('featureUi.forwardMessage.thread')}
+                value={threadId}
+                disabled={sending}
+                onChange={(e) => {
+                  setThreadId(e.target.value);
+                  setSourceLinkChoice(undefined);
+                }}
+              >
+                <option value="">{t('featureUi.forwardMessage.timeline')}</option>
+                {unavailableThread && (
+                  <option value={threadId} disabled>
+                    {t('featureUi.forwardMessage.invalidTarget')}
+                  </option>
+                )}
+                {threads?.map(({ id, title }) => (
+                  <option value={id} key={id}>
+                    {title
+                      ? revealDirectionControls(title)
+                      : t('featureUi.forwardMessage.untitledThread')}
+                  </option>
+                ))}
+              </select>
+            )}
+            <Input
+              size="400"
+              className={chrome.InsetField}
+              dir="auto"
+              aria-label={t('featureUi.forwardMessage.note')}
+              placeholder={t('featureUi.forwardMessage.note')}
+              value={note}
+              disabled={sending}
+              onChange={(e) => setNote(e.target.value)}
+            />
+            {selected && (
+              <Box alignItems="Center" justifyContent="SpaceBetween" gap="200">
+                <Text size="T200">{t('featureUi.forwardMessage.includeSourceLink')}</Text>
+                <Switch
+                  variant="Primary"
+                  aria-label={t('featureUi.forwardMessage.includeSourceLink')}
+                  aria-describedby={sameRoom ? undefined : sourceDisclosureId}
+                  value={includeSourceLink}
+                  onChange={setSourceLinkChoice}
+                  disabled={sending}
+                />
+              </Box>
+            )}
+            {agentRoom && (
+              <Box direction="Column" gap="100">
+                <Text id={agentDisclosureId} size="T200">
+                  {t('featureUi.forwardMessage.agentDisclosure')}
+                </Text>
+                <Box as="label" alignItems="Center" gap="200">
+                  <Checkbox
+                    variant="Primary"
+                    size="200"
+                    checked={allowAgentTrigger}
+                    disabled={sending}
+                    aria-describedby={agentDisclosureId}
+                    readOnly
+                    onClick={() =>
+                      setAgentConsent(allowAgentTrigger ? undefined : { room: agentRoom, threadId })
+                    }
+                  />
+                  <Text as="span" size="T200">
+                    {t('featureUi.forwardMessage.allowAgentTrigger')}
+                  </Text>
+                </Box>
+              </Box>
+            )}
+          </Box>
+        </SheetScrollArea>
+      </div>
       <div className={chrome.SheetFooter}>
         <Box direction="Column" gap="200">
-          {selected && (
-            <select
-              className={css.Thread}
-              aria-label={t('featureUi.forwardMessage.thread')}
-              value={threadId}
-              disabled={sending}
-              onChange={(e) => setThreadId(e.target.value)}
-            >
-              <option value="">{t('featureUi.forwardMessage.timeline')}</option>
-              {unavailableThread && (
-                <option value={threadId} disabled>
-                  {t('featureUi.forwardMessage.invalidTarget')}
-                </option>
-              )}
-              {threads?.map(({ id, title }) => (
-                <option value={id} key={id}>
-                  {title
-                    ? revealDirectionControls(title)
-                    : t('featureUi.forwardMessage.untitledThread')}
-                </option>
-              ))}
-            </select>
+          {/* Keep cross-room disclosure visible with Send, outside the scrolling options. */}
+          {selected && !sameRoom && (
+            <Text size="T200" priority="300" id={sourceDisclosureId}>
+              {t('featureUi.forwardMessage.sourceLinkDisclosure')}
+            </Text>
           )}
-          <Input
-            size="400"
-            className={chrome.InsetField}
-            dir="auto"
-            aria-label={t('featureUi.forwardMessage.note')}
-            placeholder={t('featureUi.forwardMessage.note')}
-            value={note}
-            disabled={sending}
-            onChange={(e) => setNote(e.target.value)}
-          />
-          {agentRoom && (
-            <Box direction="Column" gap="100">
-              <Text id={agentDisclosureId} size="T200">
-                {t('featureUi.forwardMessage.agentDisclosure')}
-              </Text>
-              <Box as="label" alignItems="Center" gap="200">
-                <Checkbox
-                  variant="Primary"
-                  size="200"
-                  checked={allowAgentTrigger}
-                  disabled={sending}
-                  aria-describedby={agentDisclosureId}
-                  readOnly
-                  onClick={() =>
-                    setAgentConsent(allowAgentTrigger ? undefined : { room: agentRoom, threadId })
-                  }
-                />
-                <Text as="span" size="T200">
-                  {t('featureUi.forwardMessage.allowAgentTrigger')}
-                </Text>
-              </Box>
-            </Box>
-          )}
-          {error && (
-            <Text size="T200" role="alert" className={css.Warning}>
-              {t(errorKeys[error])}
+          {feedback && (
+            <Text size="T200" role={warning ? 'status' : 'alert'} className={css.Warning}>
+              {t(errorKeys[feedback])}
             </Text>
           )}
           <Button
