@@ -426,7 +426,12 @@ it.each(['$caption', '$edit', 'encrypted caption', 'encrypted edit'])(
     expect.soft(visible.entry?.summaryText).toBe(title);
     const listed = (count: number) => {
       const room = setup().roomById.get(ORCHARD)!;
-      const live = listRoot(room, new MatrixEvent(file.event), new MatrixEvent(answer.event), count);
+      const live = listRoot(
+        room,
+        new MatrixEvent(file.event),
+        new MatrixEvent(answer.event),
+        count
+      );
       return checkpointModel.createCheckpointRoomReader(room, ME)(row, live);
     };
     expect.soft(cold(listed(2).next!.fact).entry?.summaryText).toBe(title);
