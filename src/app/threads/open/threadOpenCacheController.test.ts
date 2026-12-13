@@ -31,6 +31,7 @@ const makeTimeline = (initialBackwardToken: string | null) => {
     getPaginationToken: vi.fn((dir: Direction) =>
       dir === Direction.Backward ? backwardToken : null
     ),
+    getBackwardPaginationTokenForCache: vi.fn((): string | null | undefined => backwardToken),
     setPaginationToken: vi.fn((token: string | null, dir: Direction) => {
       if (dir === Direction.Backward) backwardToken = token;
     }),
@@ -122,6 +123,29 @@ describe('refreshLatestThreadSlice', () => {
     expect(tailLoaded).toBe(true);
     expect(snapshotComplete).toBe(true);
     expect(result?.hasMoreCachedBack).toBe(false);
+  });
+
+  it('does not persist a continuation that resumes inside a reconnected segment', async () => {
+    const { mx, room, timeline, rootEvent, replyEvent, paginateEventTimeline } = setup('interior');
+    timeline.getBackwardPaginationTokenForCache.mockReturnValue(undefined);
+    paginateEventTimeline.mockResolvedValueOnce(false);
+    const persistThreadEventCache = vi.fn();
+
+    await refreshLatestThreadSlice(
+      { mx, room, persistThreadEventCache, shouldAbortRefresh: () => false },
+      THREAD_ID
+    );
+
+    expect(paginateEventTimeline).toHaveBeenCalledOnce();
+    expect(persistThreadEventCache).toHaveBeenCalledExactlyOnceWith(
+      THREAD_ID,
+      [replyEvent],
+      rootEvent,
+      undefined,
+      true,
+      false
+    );
+    expect(timeline.getPaginationToken(Direction.Backward)).toBe('interior');
   });
 
   it('skips pagination entirely when the SDK has no backward token', async () => {
