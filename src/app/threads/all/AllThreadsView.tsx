@@ -1,5 +1,5 @@
 import { useThreadListFind } from '../overview/useThreadListFind';
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Text, config } from 'folds';
 import { useLocation } from 'react-router-dom';
@@ -10,6 +10,7 @@ import { addTagFilter, removeTagFilter } from '../../event-store/threads/roomThr
 import type { ScopeRuleId } from '../../event-store/threads/threadFilterScope';
 import { toggleThreadPerson } from '../../event-store/threads/threadPeopleFilter';
 import { usePanePaused, usePassivePeek } from '../../lib/hooks/usePaneCollapsed';
+import { FilterBarSlot, overviewInsetStyle } from '../../ui/FilterBarSlot';
 import { NoticeSlot } from '../../ui/noticeSlots';
 import { Page } from '../../ui/page/Page';
 import { RoomThreadOverview } from '../overview/RoomThreadOverview';
@@ -85,9 +86,11 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     checkpoint,
   } = useAllThreadsController(scope, needsYouOutside);
   const pageRef = useRef<HTMLDivElement>(null);
+  const [barHeight, setBarHeight] = useState<number>();
+  const showOverview = !outsideView && (rooms.length > 0 || scopeActive);
   const find = useThreadListFind({
     containerRef: pageRef,
-    enabled: !paused && !outsideView && (rooms.length > 0 || scopeActive),
+    enabled: !paused && showOverview,
     scopeKey,
     flushSearch,
   });
@@ -132,9 +135,13 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
         totalRoomCount={rooms.length}
       />
 
-      <div key={scopeKey} className={css.ThreadListHost}>
-        {!outsideView && (rooms.length > 0 || scopeActive) && (
-          <div className={css.OverviewSlot}>
+      <div
+        key={scopeKey}
+        className={css.ThreadPage}
+        style={showOverview && barHeight !== undefined ? overviewInsetStyle(barHeight) : undefined}
+      >
+        {showOverview && (
+          <FilterBarSlot onHeight={setBarHeight}>
             <RoomThreadOverview
               crossRoomDsl
               view="space"
@@ -207,20 +214,20 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
                   : undefined
               }
             />
-          </div>
-        )}
-
-        {!outsideView && allIgnored && (
-          <div className={overviewCss.EmptyState} data-space-threads-empty="all-ignored">
-            <Text size="T200">{t('allThreads.allIgnored')}</Text>
-            <button
-              type="button"
-              className={overviewCss.ResetLink}
-              onClick={() => updateFilter((prev) => ({ ...prev, ignored: 'any' }))}
-            >
-              <Text size="T200">{t('threadFilters.showIgnored')}</Text>
-            </button>
-          </div>
+            {/* Keep the reset below the controls, within the measured inset. */}
+            {allIgnored && (
+              <div className={overviewCss.EmptyState} data-space-threads-empty="all-ignored">
+                <Text size="T200">{t('allThreads.allIgnored')}</Text>
+                <button
+                  type="button"
+                  className={overviewCss.ResetLink}
+                  onClick={() => updateFilter((prev) => ({ ...prev, ignored: 'any' }))}
+                >
+                  <Text size="T200">{t('threadFilters.showIgnored')}</Text>
+                </button>
+              </div>
+            )}
+          </FilterBarSlot>
         )}
 
         <AllThreadsList

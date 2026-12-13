@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useInRouterContext } from 'react-router-dom';
 import { Button, Text } from 'folds';
@@ -27,8 +28,13 @@ import {
   removeExcerptDraft,
   type ExcerptDraft,
 } from './segments';
-import { createExcerptSender, ShareTargetError, validateShareTarget } from './sendExcerpt';
-import { shareStrings as s } from './strings';
+import {
+  createExcerptSender,
+  ShareTargetError,
+  translateShareError,
+  type ShareErrorCode,
+  validateShareTarget,
+} from './sendExcerpt';
 import * as css from './CallTranscriptShareDialog.css';
 
 type DialogProps = {
@@ -51,7 +57,9 @@ type SharePhase =
   | { kind: 'deliver'; items: readonly ShareItem[]; sending: boolean };
 
 type ExcerptDelivery =
-  { status: 'sending' } | { status: 'sent'; eventId: string } | { status: 'failed'; error: string };
+  | { status: 'sending' }
+  | { status: 'sent'; eventId: string }
+  | { status: 'failed'; error: ShareErrorCode };
 
 function OpenRoom({
   roomId,
@@ -64,6 +72,7 @@ function OpenRoom({
   close: () => void;
   disabled: boolean;
 }) {
+  const { t } = useTranslation();
   const { navigateRoomFocusEvent } = useRoomNavigate();
   return (
     <Button
@@ -76,7 +85,7 @@ function OpenRoom({
         navigateRoomFocusEvent(roomId, eventId);
       }}
     >
-      {s.openRoom}
+      {t('featureUi.transcriptSharing.openRoom')}
     </Button>
   );
 }
@@ -88,10 +97,13 @@ function ShareDialogSession({
   opener,
   requestClose,
 }: DialogProps & { mx: MatrixClient }) {
+  const { t, i18n } = useTranslation();
   const routed = useInRouterContext();
   // Keep draft turn indices tied to the transcript that opened this session.
   const [sessionTranscript] = useState(transcript);
-  const [drafts, setDrafts] = useState(() => createInitialDrafts(sessionTranscript.turns.length));
+  const [drafts, setDrafts] = useState(() =>
+    createInitialDrafts(t, sessionTranscript.turns.length)
+  );
   const [activeId, setActiveId] = useState(drafts[0]!.id);
   const nextId = useRef(drafts[0]!.id + 1);
   const activeIndex = Math.max(
@@ -175,7 +187,7 @@ function ShareDialogSession({
     for (const item of drafts) {
       const room = reviewRoom(item);
       if (!room) return;
-      const content = formatExcerpt(sourceRoom, sessionTranscript, item);
+      const content = formatExcerpt(t, sourceRoom, sessionTranscript, item, i18n.language);
       snapshot.push({
         id: item.id,
         room,
@@ -186,11 +198,11 @@ function ShareDialogSession({
     setPhase({ kind: 'confirm', items: snapshot });
   };
 
-  const targetError = (roomId: string): string | undefined => {
+  const targetError = (roomId: string): ShareErrorCode | undefined => {
     try {
       validateShareTarget(mx, sourceRoom.roomId, roomId);
     } catch (error) {
-      return error instanceof ShareTargetError ? error.message : s.unavailable;
+      return error instanceof ShareTargetError ? error.code : 'unavailable';
     }
     return undefined;
   };
@@ -199,7 +211,7 @@ function ShareDialogSession({
       ? new Map<number, string>(
           phase.items.flatMap(({ id, room }) => {
             const error = targetError(room.roomId);
-            return error === undefined ? [] : [[id, error]];
+            return error === undefined ? [] : [[id, translateShareError(t, error)]];
           })
         )
       : undefined;
@@ -229,7 +241,7 @@ function ShareDialogSession({
         } catch (error) {
           update(item.id, {
             status: 'failed',
-            error: error instanceof ShareTargetError ? error.message : s.failed,
+            error: error instanceof ShareTargetError ? error.code : 'failed',
           });
         }
       }
@@ -251,13 +263,21 @@ function ShareDialogSession({
     <Modal500 opener={opener} requestClose={close} closeDisabled={isSending} fillPhoneScreen>
       <Header size="500" className={`${SheetTitleBar} ${css.Header}`}>
         <Text as="h2" size="H5" data-dialog-title="">
-          {s.dialog}
+          {t('featureUi.transcriptSharing.dialog')}
         </Text>
-        <DialogCloseButton label={s.close} onClick={close} disabled={isSending} />
+        <DialogCloseButton
+          label={t('featureUi.transcriptSharing.close')}
+          onClick={close}
+          disabled={isSending}
+        />
       </Header>
       {phase.kind === 'edit' && (
         <div className={css.TabBar}>
-          <div role="tablist" aria-label={s.excerpts} className={`${Segments} ${css.Tabs}`}>
+          <div
+            role="tablist"
+            aria-label={t('featureUi.transcriptSharing.excerpts')}
+            className={`${Segments} ${css.Tabs}`}
+          >
             {drafts.map((item, index) => (
               <button
                 key={item.id}
@@ -272,7 +292,8 @@ function ShareDialogSession({
                 onClick={() => setActiveId(item.id)}
                 onKeyDown={(event) => switchTab(event, index)}
               >
-                {item.title.trim() || s.excerptTitle(item.id)}
+                {item.title.trim() ||
+                  t('featureUi.transcriptSharing.excerptTitle', { number: item.id })}
               </button>
             ))}
           </div>
@@ -284,11 +305,11 @@ function ShareDialogSession({
             onClick={() => {
               const id = nextId.current;
               nextId.current += 1;
-              setDrafts((previous) => addExcerptDraft(previous, id));
+              setDrafts((previous) => addExcerptDraft(t, previous, id));
               setActiveId(id);
             }}
           >
-            {s.addExcerpt}
+            {t('featureUi.transcriptSharing.addExcerpt')}
           </Button>
           {drafts.length > 1 && (
             <Button
@@ -304,7 +325,7 @@ function ShareDialogSession({
                 document.getElementById(tabId(next.id))?.focus();
               }}
             >
-              {s.removeExcerpt}
+              {t('featureUi.transcriptSharing.removeExcerpt')}
             </Button>
           )}
         </div>
@@ -329,11 +350,13 @@ function ShareDialogSession({
             <>
               {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Keep a tab stop for the focus trap while sending disables every button. */}
               <h3 ref={phaseHeading} tabIndex={isSending ? 0 : -1}>
-                {s.confirmHint}
+                {t('featureUi.transcriptSharing.confirmHint')}
               </h3>
               {sessionTranscript.moreTurns !== undefined && (
                 <Text as="p" size="T200">
-                  {s.missingTurns(sessionTranscript.moreTurns)}
+                  {t('featureUi.transcriptSharing.missingTurns', {
+                    count: sessionTranscript.moreTurns,
+                  })}
                 </Text>
               )}
               {phase.items.map((item) => {
@@ -341,15 +364,16 @@ function ShareDialogSession({
                 return (
                   <section key={item.id} className={`${SheetRow} ${css.Stack}`}>
                     <Text as="h4" size="H6">
-                      {s.destination}: <ShareRoomLabel room={item.room} />
+                      {t('featureUi.transcriptSharing.destination')}:{' '}
+                      <ShareRoomLabel room={item.room} />
                     </Text>
                     <ExcerptPreview content={item.content} />
                     <div className={css.Controls}>
                       <Text as="p" size="T200" role="status">
                         {phase.kind === 'confirm' && confirmErrors?.get(item.id)}
-                        {result?.status === 'sending' && s.sending}
-                        {result?.status === 'sent' && s.sent}
-                        {result?.status === 'failed' && result.error}
+                        {result?.status === 'sending' && t('featureUi.transcriptSharing.sending')}
+                        {result?.status === 'sent' && t('featureUi.transcriptSharing.sent')}
+                        {result?.status === 'failed' && translateShareError(t, result.error)}
                       </Text>
                       {result?.status === 'sent' && routed && (
                         <OpenRoom
@@ -371,10 +395,10 @@ function ShareDialogSession({
         {phase.kind === 'edit' ? (
           <>
             <Text as="p" size="T200">
-              {s.reviewHint}
+              {t('featureUi.transcriptSharing.reviewHint')}
             </Text>
             <Button type="button" variant="Primary" disabled={!canReview} onClick={prepareReview}>
-              {s.review}
+              {t('featureUi.transcriptSharing.review')}
             </Button>
           </>
         ) : phase.kind === 'confirm' ? (
@@ -385,7 +409,7 @@ function ShareDialogSession({
               fill="Soft"
               onClick={() => setPhase({ kind: 'edit' })}
             >
-              {s.back}
+              {t('featureUi.transcriptSharing.back')}
             </Button>
             <Button
               type="button"
@@ -393,7 +417,7 @@ function ShareDialogSession({
               disabled={Boolean(confirmErrors?.size)}
               onClick={() => void deliver(phase.items)}
             >
-              {s.confirm}
+              {t('featureUi.transcriptSharing.confirm')}
             </Button>
           </>
         ) : (
@@ -404,7 +428,7 @@ function ShareDialogSession({
               disabled={isSending}
               onClick={() => void deliver(phase.items, failed)}
             >
-              {s.retry}
+              {t('featureUi.transcriptSharing.retry')}
             </Button>
           )
         )}

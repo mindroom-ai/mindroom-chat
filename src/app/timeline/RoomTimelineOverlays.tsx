@@ -1,22 +1,17 @@
-import {
-  useLayoutEffect,
-  useRef,
-  type CSSProperties,
-  type MouseEvent,
-  type ReactNode,
-} from 'react';
+import type { CSSProperties, MouseEvent, ReactNode } from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { Box, Chip, Icon, Icons, Spinner, Text, color, config, toRem, type IconSrc } from 'folds';
 import { getEventElementById } from '../event-store/timeline/timelineScrollUtils';
 import * as css from './RoomTimeline.css';
+import { overviewInsetStyle } from '../ui/FilterBarSlot';
 import * as overlay from '../ui/styles/RoomOverlay.css';
 import { ThreadStreamingDot } from '../threads/ThreadStreamingDot';
 import type { ThreadReplyAboveStatus } from './useThreadReplyAbove';
 
 /**
- * What the room timeline lays over and around its rows: the floating pills, the slot of the
- * thread filter bar, the expand-all toggle, a thread's loading lines, and the boxes' insets.
+ * What the room timeline lays over and around its rows: the floating pills, the expand-all
+ * toggle, a thread's loading lines, and the boxes' insets.
  */
 
 /**
@@ -27,16 +22,13 @@ import type { ThreadReplyAboveStatus } from './useThreadReplyAbove';
  * small wheel turn and loads its older rows only when the reader reaches its top
  * (live/room-load-older-keeps-reader).
  */
-const ROOM_GAP_BELOW_HEADER = config.space.S400;
-const roomViewStyle = {
+const roomViewStyle: CSSProperties = {
   minHeight: 0,
   position: 'relative',
-  '--room-overview-height': ROOM_GAP_BELOW_HEADER,
-} as CSSProperties;
+  ...overviewInsetStyle(config.space.S400),
+};
 export const roomViewStyleUnder = (barHeight: number | null): CSSProperties =>
-  barHeight === null
-    ? roomViewStyle
-    : ({ ...roomViewStyle, '--room-overview-height': `${barHeight}px` } as CSSProperties);
+  barHeight === null ? roomViewStyle : { ...roomViewStyle, ...overviewInsetStyle(barHeight) };
 export const threadViewStyle: CSSProperties = { minHeight: 0, position: 'relative' };
 
 /** A pagination sentinel at the top of the virtual list, where its first row is, taking no place. */
@@ -196,42 +188,6 @@ export function ReplyAboveAction({
           <Icon src={Icons.Cross} size="50" aria-hidden />
         </Chip>
       )}
-    </div>
-  );
-}
-
-/**
- * Holds the thread filter bar where it floats, under the room header, and reports the height it
- * takes there (margins included) whenever that changes.
- */
-export function FilterBarSlot({
-  onHeight,
-  children,
-}: {
-  onHeight: (height: number) => void;
-  children: ReactNode;
-}) {
-  const slotRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const slot = slotRef.current;
-    if (!slot) return undefined;
-    let lastHeight: number | undefined;
-    // A slot that has no layout (hidden, or a test document) leaves the inset at its gap.
-    const report = () => {
-      const next = slot.offsetHeight;
-      if (next > 0 && next !== lastHeight) {
-        lastHeight = next;
-        onHeight(next);
-      }
-    };
-    report();
-    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(report);
-    observer?.observe(slot);
-    return () => observer?.disconnect();
-  }, [onHeight]);
-  return (
-    <div ref={slotRef} className={overlay.Overview}>
-      {children}
     </div>
   );
 }

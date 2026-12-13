@@ -41,7 +41,7 @@ export const ListHeaderAction = style([
   PairedTouchTarget,
   {
     selectors: {
-      '&&[aria-expanded=false]:not([data-active=true]):not(:is(:hover, :focus-visible, :active))': {
+      '&&[aria-expanded=false]:not(:is(:hover, :focus-visible, :active))': {
         backgroundColor: 'transparent',
       },
     },

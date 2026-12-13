@@ -107,7 +107,7 @@ vi.mock('../../computer/useRoomMindroomServer', () => {
   const routes = new Map();
   return {
     useRoomMindroomServer: () => ({ pending: false }),
-    useRoomMindroomServerMap: () => routes,
+    useRoomMindroomServerMap: () => ({ routes, pending: false }),
   };
 });
 

@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next';
 import {
   EventStatus,
   EventType,
@@ -15,9 +16,25 @@ import { getStateEvent } from '../../../matrix/room';
 import { isJoined } from '../../../matrix/state/roomList';
 import { needsLongTextSidecar, type ExcerptContent } from './formatExcerpt';
 import { isBlockedByE2ee, isShareDestination } from './roomCandidates';
-import { shareStrings as s } from './strings';
 
-export class ShareTargetError extends Error {}
+type ShareTargetErrorCode = 'unavailable' | 'blocked';
+
+export class ShareTargetError extends Error {
+  constructor(readonly code: ShareTargetErrorCode) {
+    super(code);
+  }
+}
+
+const shareErrorKeys = {
+  unavailable: 'featureUi.transcriptSharing.unavailable',
+  blocked: 'featureUi.transcriptSharing.blocked',
+  failed: 'featureUi.transcriptSharing.failed',
+} as const;
+
+export type ShareErrorCode = keyof typeof shareErrorKeys;
+
+export const translateShareError = (t: TFunction, code: ShareErrorCode): string =>
+  t(shareErrorKeys[code]);
 
 /** Decide from live SDK state, never from a picker row or a previously confirmed snapshot. */
 export const validateShareTarget = (mx: MatrixClient, sourceRoomId: string, destRoomId: string) => {
@@ -39,10 +56,10 @@ export const validateShareTarget = (mx: MatrixClient, sourceRoomId: string, dest
     !isJoined(source) ||
     !isShareDestination(destination, userId)
   ) {
-    throw new ShareTargetError(s.unavailable);
+    throw new ShareTargetError('unavailable');
   }
   if (isBlockedByE2ee(source.hasEncryptionStateEvent(), destination.hasEncryptionStateEvent())) {
-    throw new ShareTargetError(s.blocked);
+    throw new ShareTargetError('blocked');
   }
   return destination;
 };
@@ -67,7 +84,7 @@ export const createExcerptSender = (
     isCurrent: () => boolean = () => true
   ): Promise<string> {
     const validate = () => {
-      if (!isCurrent()) throw new ShareTargetError(s.unavailable);
+      if (!isCurrent()) throw new ShareTargetError('unavailable');
       return validateShareTarget(mx, sourceRoomId, destRoomId);
     };
     let destination = validate();
@@ -83,7 +100,7 @@ export const createExcerptSender = (
         );
         destination = validate();
         if (destination.hasEncryptionStateEvent() !== encrypted)
-          throw new ShareTargetError(s.unavailable);
+          throw new ShareTargetError('unavailable');
       }
       prepared = {
         txnId: mx.makeTxnId(),
@@ -95,7 +112,7 @@ export const createExcerptSender = (
     const syncedId = echo?.status === null ? echo.getId() : undefined;
     if (syncedId) return syncedId;
     // A different encryption policy can change both the send endpoint and the sidecar.
-    if (prepared.encrypted !== encrypted) throw new ShareTargetError(s.unavailable);
+    if (prepared.encrypted !== encrypted) throw new ShareTargetError('unavailable');
 
     try {
       // SDK cancellation hides the echo but keeps its transaction registered for /sync.

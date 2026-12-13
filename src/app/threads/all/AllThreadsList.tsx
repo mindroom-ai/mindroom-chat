@@ -22,6 +22,7 @@ import * as compactCss from '../../threads/overview/CompactRoomView.css';
 import { CompactThreadListShell } from '../overview/CompactThreadListShell';
 import { setThreadResolved, unsnoozeThread } from '../../threads/tags/useMutateThreadTags';
 import type { ReportScrollViewport, ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
+import { overviewInsetStop, Scrollbar } from '../../ui/styles/RoomOverlay.css';
 import { AllThreadCardRow } from './AllThreadCardRow';
 import { useIsAllThreadsPassive } from './allThreadsPassiveContext';
 import type { SpaceRoomItem, ThreadRoomItem } from './roomCatalog';
@@ -236,6 +237,8 @@ export function AllThreadsList({
       }}
       variant="page"
       hostClassName={css.ThreadListHost}
+      scrollbarClassName={Scrollbar}
+      contentStyle={overviewInsetStop}
       scopeKey={scrollMemoryKey}
       itemIds={entryKeys}
       pinnedIds={pinnedKeys}

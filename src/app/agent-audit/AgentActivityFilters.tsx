@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { useId, type KeyboardEvent } from 'react';
 import { Button, Text } from 'folds';
 import {
@@ -7,7 +8,6 @@ import {
   isActionStatus,
   type AgentActionFilters,
 } from './agentAuditTypes';
-import { auditStrings as s, categoryLabels, statusLabels } from './strings';
 import * as css from './agentAudit.css';
 
 type Props = {
@@ -37,6 +37,7 @@ export function AgentActivityFilters({
   refresh,
   refreshDisabled,
 }: Props) {
+  const { t } = useTranslation();
   const errorId = useId();
   const applyOnEnter = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
@@ -45,7 +46,7 @@ export function AgentActivityFilters({
   };
   return (
     <form
-      aria-label={s.filters}
+      aria-label={t('featureUi.agentAudit.filters')}
       className={css.Filters}
       onSubmit={(event) => {
         event.preventDefault();
@@ -55,7 +56,7 @@ export function AgentActivityFilters({
       <div className={css.FilterGrid}>
         {origins.length > 1 && (
           <label className={css.Field}>
-            {s.server}
+            {t('featureUi.agentAudit.server')}
             <select
               className={css.Control}
               value={origin}
@@ -70,13 +71,13 @@ export function AgentActivityFilters({
           </label>
         )}
         <label className={css.Field}>
-          {s.room}
+          {t('featureUi.agentAudit.room')}
           <select
             className={css.Control}
             value={draft.room_id ?? ''}
             onChange={(event) => update({ room_id: event.target.value })}
           >
-            <option value="">{s.allRooms}</option>
+            <option value="">{t('featureUi.agentAudit.allRooms')}</option>
             {rooms.map(({ value, label }) => (
               <option key={value} value={value}>
                 {label}
@@ -85,7 +86,7 @@ export function AgentActivityFilters({
           </select>
         </label>
         <label className={css.Field}>
-          {s.agent}
+          {t('featureUi.agentAudit.agent')}
           <input
             className={css.Control}
             maxLength={128}
@@ -95,7 +96,7 @@ export function AgentActivityFilters({
           />
         </label>
         <label className={css.Field}>
-          {s.search}
+          {t('featureUi.agentAudit.search')}
           <input
             className={css.Control}
             type="search"
@@ -106,7 +107,7 @@ export function AgentActivityFilters({
           />
         </label>
         <label className={css.Field}>
-          {s.category}
+          {t('featureUi.agentAudit.category')}
           <select
             className={css.Control}
             value={draft.category ?? ''}
@@ -115,16 +116,16 @@ export function AgentActivityFilters({
               update({ category: isActionCategory(value) ? value : undefined });
             }}
           >
-            <option value="">{s.allCategories}</option>
+            <option value="">{t('featureUi.agentAudit.allCategories')}</option>
             {ACTION_CATEGORIES.map((value) => (
               <option key={value} value={value}>
-                {categoryLabels[value]}
+                {t(`featureUi.agentAudit.categories.${value}`)}
               </option>
             ))}
           </select>
         </label>
         <label className={css.Field}>
-          {s.status}
+          {t('featureUi.agentAudit.status')}
           <select
             className={css.Control}
             value={draft.status ?? ''}
@@ -133,17 +134,17 @@ export function AgentActivityFilters({
               update({ status: isActionStatus(value) ? value : undefined });
             }}
           >
-            <option value="">{s.allStatuses}</option>
+            <option value="">{t('featureUi.agentAudit.allStatuses')}</option>
             {ACTION_STATUSES.map((value) => (
               <option key={value} value={value}>
-                {statusLabels[value]}
+                {t(`featureUi.agentAudit.statuses.${value}`)}
               </option>
             ))}
           </select>
         </label>
         {(['since', 'until'] as const).map((key) => (
           <label key={key} className={css.Field}>
-            {s[key]}
+            {t(`featureUi.agentAudit.${key}`)}
             <input
               className={css.Control}
               type="datetime-local"
@@ -162,7 +163,7 @@ export function AgentActivityFilters({
       )}
       <div className={css.Inline}>
         <Button type="button" variant="Secondary" fill="Soft" radii="300" onClick={reset}>
-          <Text size="B400">{s.reset}</Text>
+          <Text size="B400">{t('featureUi.agentAudit.reset')}</Text>
         </Button>
         <Button
           type="button"
@@ -172,7 +173,7 @@ export function AgentActivityFilters({
           disabled={refreshDisabled}
           onClick={refresh}
         >
-          <Text size="B400">{s.refresh}</Text>
+          <Text size="B400">{t('featureUi.agentAudit.refresh')}</Text>
         </Button>
       </div>
     </form>

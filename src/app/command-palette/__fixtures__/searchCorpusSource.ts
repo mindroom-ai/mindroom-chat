@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next';
 import englishCatalog, { mergeLocaleTrees, type LocaleTree } from '../../i18n/englishResources';
 import { APP_LANGUAGES } from '../../i18n/i18nLanguages';
+import { splitLocalizedKeywords } from '../../i18n/splitLocalizedKeywords';
 import { DEFAULT_SETTINGS } from '../../preferences/settings';
 import {
   getShownSettings,
@@ -291,12 +292,23 @@ const buildSource = (language: CorpusLanguage): CorpusSource => {
     [
       ['viewSwitch', 'mindroomUi.threads.mindroomRoomViewHeader.compactView'],
       ['toolCalls', 'mindroomUi.messages.showToolCalls'],
+      [
+        'files',
+        'featureUi.roomFiles.files',
+        'featureUi.roomFiles.commandKeywords',
+        'featureUi.roomFiles.title',
+      ],
+      ['createPoll', 'featureUi.polls.createTitle', 'featureUi.polls.commandKeywords'],
     ] as const
-  ).map(([id, key]): CommandPaletteActionItem => ({
+  ).map(([id, key, keywords, fullTitle]): CommandPaletteActionItem => ({
     id: `room-command:${id}`,
     kind: 'action',
     title: translate(key),
     description: 'General',
+    keywords: keywords && [
+      ...(fullTitle ? [translate(fullTitle)] : []),
+      ...splitLocalizedKeywords(translate(keywords)),
+    ],
     sortRank: 45,
   }));
   const shortcutRows = (

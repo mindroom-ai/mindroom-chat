@@ -1,11 +1,22 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  createEvent,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { color } from 'folds';
 import parse from 'html-react-parser';
 import type { MatrixClient } from 'matrix-js-sdk';
+import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyAppTheme } from '../../theme/appliedTheme';
 import { LightTheme, MidnightTheme } from '../../theme/useTheme';
+import { collectPaneFindRanges } from '../../timeline/find/timelineFindHighlights';
+import type { ImageOverlay } from '../content/ImageOverlay';
 import { getReactCustomHtmlParser, LINKIFY_OPTS } from './react-custom-html-parser';
 import {
   buildMermaidPolicy,
@@ -21,12 +32,15 @@ import {
 const clipboardMocks = vi.hoisted(() => ({
   copyToClipboard: vi.fn<(text: string) => Promise<boolean>>(),
 }));
+const overlay = vi.hoisted(() =>
+  vi.fn(({ src, alt }: ComponentProps<typeof ImageOverlay>) => <img src={src} alt={alt} />)
+);
 
 vi.mock('../../lib/dom', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/dom')>()),
   copyToClipboard: clipboardMocks.copyToClipboard,
 }));
-vi.mock('../content/ImageOverlay', () => ({ ImageOverlay: () => null }));
+vi.mock('../content/ImageOverlay', () => ({ ImageOverlay: overlay }));
 vi.mock('../../rich-text/CustomHtml.css', () => ({
   ...Object.fromEntries(
     [
@@ -57,7 +71,9 @@ vi.mock('../../rich-text/CustomHtml.css', () => ({
 }));
 vi.mock('./MermaidBlock.css', () =>
   Object.fromEntries(
-    ['MermaidViewport', 'MermaidSvg', 'MermaidToggle', 'MermaidStatus'].map((n) => [n, n])
+    ['MermaidViewport', 'MermaidButton', 'MermaidSvg', 'MermaidToggle', 'MermaidStatus'].map(
+      (n) => [n, n]
+    )
   )
 );
 vi.mock('../../rich-text/matrixMath.css', () => ({
@@ -72,6 +88,12 @@ type RenderHandler = (source: string, theme: MermaidThemeConfig) => Promise<stri
 
 const sampleSvg = (label: string) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 40"><g><text>${label}</text></g></svg>`;
+// Mermaid 12.4.1's `info` diagram emits no height or viewBox.
+const infoSvg =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="100%" style="max-width: 400px;">' +
+  '<g><text x="100" y="100">v12.4.1</text></g></svg>';
+const diagramTrigger = () => screen.findByRole('button', { name: 'Mermaid diagram' });
+const viewerImage = () => screen.queryByRole('img', { name: 'Mermaid diagram' });
 
 /**
  * Drives the real `lazyMermaid.ts` `MessageChannel` handshake for any sandboxed Mermaid iframe
@@ -144,6 +166,7 @@ let sandboxDriver: ReturnType<typeof installSandboxDriver>;
 beforeEach(() => {
   resetMermaidSandbox();
   clipboardMocks.copyToClipboard.mockReset();
+  overlay.mockClear();
   sandboxRenderMock = vi.fn<RenderHandler>();
   sandboxDriver = installSandboxDriver((source, theme) => sandboxRenderMock(source, theme));
   applyAppTheme(LightTheme);
@@ -153,6 +176,7 @@ afterEach(() => {
   cleanup();
   resetMermaidSandbox();
   sandboxDriver.restore();
+  vi.unstubAllGlobals();
   document.documentElement.className = '';
   delete document.documentElement.dataset.themeKind;
   document.body.className = '';
@@ -201,6 +225,110 @@ describe('Mermaid sandbox policy and document', () => {
 });
 
 describe('MermaidBlock', () => {
+  it.each([
+    ['pointer', 1, 'requestClose'],
+    ['keyboard', 0, 'onImageError'],
+  ] as const)(
+    'opens the existing viewer on %s activation and can dismiss it',
+    async (_input, detail, close) => {
+      const createObjectURL = vi.fn();
+      vi.stubGlobal(
+        'URL',
+        class extends URL {
+          static override createObjectURL = createObjectURL;
+        }
+      );
+      sandboxRenderMock.mockResolvedValue(sampleSvg('A to B'));
+      renderMessageHtml('<pre><code class="language-mermaid">graph TD\n  A --&gt; B</code></pre>');
+
+      const trigger = await diagramTrigger();
+      expect(trigger).toBeInstanceOf(HTMLButtonElement);
+      expect(overlay).not.toHaveBeenCalled();
+      // jsdom does not synthesize the native button click (detail: 0) from Enter or Space.
+      const click = createEvent.click(trigger, { detail });
+      const stopPropagation = vi.spyOn(click, 'stopPropagation');
+      expect(fireEvent(trigger, click)).toBe(false);
+      expect(stopPropagation).toHaveBeenCalledOnce();
+      const props = overlay.mock.lastCall?.[0];
+      expect(props).toMatchObject({
+        src: expect.stringMatching(/^data:image\/svg\+xml;base64,/),
+        alt: 'Mermaid diagram',
+        allowDownload: false,
+        maxZoom: 16,
+      });
+      expect(sandboxRenderMock).toHaveBeenCalledOnce();
+      expect(createObjectURL).not.toHaveBeenCalled();
+
+      act(() => props?.[close]?.());
+      expect(viewerImage()).toBeNull();
+    }
+  );
+
+  it('finds the rendered diagram label without matching the code-block controls', async () => {
+    sandboxRenderMock.mockResolvedValue(sampleSvg('Source'));
+    const { container } = renderMessageHtml(
+      '<div data-message-id="$row"><div data-find-searchable="body">' +
+        '<pre><code class="language-mermaid">flowchart LR\n  A[Source]</code></pre>' +
+        '</div></div>'
+    );
+    const trigger = await diagramTrigger();
+    expect(screen.getByRole('button', { name: 'Show source' }).textContent).toBe('Source');
+
+    const { all, activeRange } = collectPaneFindRanges(container, 'Source', {
+      eventId: '$row',
+      field: 'body',
+      occurrenceInField: 0,
+      occurrenceInEvent: 0,
+    });
+
+    expect(all.map(String)).toEqual(['Source']);
+    expect(activeRange).toBe(all[0]);
+    expect(activeRange?.startContainer.parentElement).toBe(trigger.querySelector('svg text'));
+  });
+
+  it('uses the rendered SVG viewport to open the info diagram without intrinsic size', async () => {
+    sandboxRenderMock.mockResolvedValue(infoSvg);
+    renderMessageHtml('<pre><code class="language-mermaid">info</code></pre>');
+
+    const trigger = await diagramTrigger();
+    const svg = trigger.querySelector('svg')!;
+    const measure = vi
+      .spyOn(svg, 'getBoundingClientRect')
+      .mockReturnValue(new DOMRect(0, 0, 237.5, 150));
+    expect(measure).not.toHaveBeenCalled();
+    expect(viewerImage()).toBeNull();
+
+    fireEvent.click(trigger);
+
+    const src = viewerImage()?.getAttribute('src');
+    expect(src).toMatch(/^data:image\/svg\+xml;base64,/);
+    const root = new DOMParser().parseFromString(
+      atob(src!.split(',')[1]!),
+      'image/svg+xml'
+    ).documentElement;
+    expect(root.getAttribute('viewBox')).toBe('0 0 237.5 150');
+    expect(root.getAttribute('width')).toBe('237.5');
+    expect(root.getAttribute('height')).toBe('150');
+    expect(svg.getAttribute('width')).toBe('100%');
+    expect(svg.hasAttribute('viewBox')).toBe(false);
+    expect(sandboxRenderMock).toHaveBeenCalledOnce();
+  });
+
+  it('reports an unavailable zoom when the info diagram has no measurable viewport', async () => {
+    sandboxRenderMock.mockResolvedValue(infoSvg);
+    renderMessageHtml('<pre><code class="language-mermaid">info</code></pre>');
+
+    const trigger = await diagramTrigger();
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    // jsdom returns zero dimensions without a layout engine.
+    fireEvent.click(trigger);
+
+    expect(viewerImage()).toBeNull();
+    expect(screen.getByRole('alert').textContent).toBe('Failed to load image!');
+    expect(trigger.isConnected).toBe(true);
+  });
+
   it('lazily creates one hidden sandboxed iframe and ignores non-mermaid blocks', async () => {
     sandboxRenderMock.mockResolvedValue(sampleSvg('Flow A to B'));
 
@@ -262,10 +390,12 @@ describe('MermaidBlock', () => {
       '<pre><code class="language-mermaid">sequenceDiagram\n  Alice-&gt;&gt;Bob: Hi</code></pre>'
     );
 
-    await screen.findByRole('region', { name: 'Mermaid diagram' });
+    fireEvent.click(await diagramTrigger());
+    expect(viewerImage()).not.toBeNull();
     expect(screen.queryByRole('button', { name: 'Wrap lines' })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Show source' }));
+    expect(viewerImage()).toBeNull();
     expect(screen.queryByRole('region', { name: 'Mermaid diagram' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Wrap lines' })).toBeTruthy();
     expect(screen.getByText(/Alice->>Bob: Hi/)).toBeTruthy();
@@ -276,7 +406,8 @@ describe('MermaidBlock', () => {
     });
 
     fireEvent.click(screen.getByRole('button', { name: 'Show diagram' }));
-    await screen.findByRole('region', { name: 'Mermaid diagram' });
+    await diagramTrigger();
+    expect(viewerImage()).toBeNull();
   });
 
   it('falls back to Source immediately when initial render or a later edit fails (no stale SVG)', async () => {
@@ -296,9 +427,12 @@ describe('MermaidBlock', () => {
     await waitFor(() => {
       expect(screen.getByRole('region', { name: 'Mermaid diagram' }).innerHTML).toContain('A B');
     });
+    fireEvent.click(await diagramTrigger());
+    expect(viewerImage()).not.toBeNull();
 
     // Editing to invalid syntax clears the stale SVG immediately and shows Source.
     view.rerender(makeTree('graph TD\n  A --&gt; B\n  B --&gt;'));
+    expect(viewerImage()).toBeNull();
     await screen.findByText('Showing source');
     expect(screen.queryByRole('region', { name: 'Mermaid diagram' })).toBeNull();
     expect(view.container.querySelector('code')?.textContent).toContain('B -->');
@@ -308,6 +442,7 @@ describe('MermaidBlock', () => {
     await waitFor(() => {
       expect(screen.getByRole('region', { name: 'Mermaid diagram' }).innerHTML).toContain('A B C');
     });
+    expect(viewerImage()).toBeNull();
   });
 
   it('shows Source view automatically when searchMatch is true and returns to Diagram when search clears', async () => {
@@ -334,7 +469,13 @@ describe('MermaidBlock', () => {
     expect(sandboxRenderMock).not.toHaveBeenCalled();
 
     view.rerender(makeTree(undefined));
-    await screen.findByRole('region', { name: 'Mermaid diagram' });
+    fireEvent.click(await diagramTrigger());
+    expect(viewerImage()).not.toBeNull();
+    view.rerender(makeTree(/Pay/gi));
+    expect(viewerImage()).toBeNull();
+    view.rerender(makeTree(undefined));
+    await diagramTrigger();
+    expect(viewerImage()).toBeNull();
   });
 
   it('re-renders with updated darkMode and computed palette themeVariables on applyAppTheme', async () => {
@@ -352,6 +493,9 @@ describe('MermaidBlock', () => {
       'graph LR\n  X --> Y',
       expect.objectContaining({ darkMode: false })
     );
+    fireEvent.click(await diagramTrigger());
+    const image = screen.getByRole('img', { name: 'Mermaid diagram' });
+    const initialSrc = image.getAttribute('src');
 
     act(() => {
       if (primaryVar) document.body.style.setProperty(primaryVar, '#7aa2f7');
@@ -360,7 +504,9 @@ describe('MermaidBlock', () => {
 
     await waitFor(() => {
       expect(sandboxRenderMock).toHaveBeenCalledTimes(2);
+      expect(image.getAttribute('src')).not.toBe(initialSrc);
     });
+    expect(viewerImage()).toBe(image);
     expect(sandboxRenderMock).toHaveBeenLastCalledWith(
       'graph LR\n  X --> Y',
       expect.objectContaining({

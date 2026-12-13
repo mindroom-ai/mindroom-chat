@@ -45,26 +45,23 @@ function RecentThreadRow({
     viewModel?.participants.find((person) => person.userId !== mx.getUserId()) ??
     viewModel?.participants[0];
   const roomName = revealDirectionControls(entry.roomName);
+  // Keep the visible label together for voice control, with unread status after it.
+  const label = [t('thread.aria.openThread', { title }), roomName, relativeTime]
+    .filter(Boolean)
+    .join(' ');
   return (
-    <li>
+    <li className={css.ThreadItem}>
+      {face && (
+        <span className={css.ThreadAvatar}>
+          <Badge id={face.userId} name={face.displayName} src={face.avatarUrl} />
+        </span>
+      )}
       <button
         type="button"
         className={css.ThreadRow}
         onClick={open}
-        aria-label={[
-          t('thread.aria.openThread', { title }),
-          entry.isUnread && t('home.recent.unread'),
-          roomName,
-          relativeTime,
-        ]
-          .filter(Boolean)
-          .join('. ')}
+        aria-label={entry.isUnread ? `${label}. ${t('home.recent.unread')}` : label}
       >
-        {face ? (
-          <Badge id={face.userId} name={face.displayName} src={face.avatarUrl} />
-        ) : (
-          <span className={css.PickerAvatar} />
-        )}
         <span className={css.ThreadDotSlot} aria-hidden="true">
           {entry.isUnread && <span className={css.ThreadDot} />}
         </span>
@@ -78,7 +75,7 @@ function RecentThreadRow({
             {...ownDirectionLine}
           >
             {title}
-          </Text>
+          </Text>{' '}
           <Text
             as="span"
             size="T200"
@@ -88,7 +85,7 @@ function RecentThreadRow({
           >
             {roomName}
           </Text>
-        </span>
+        </span>{' '}
         <Text as="span" size="T200" priority="300" className={css.ThreadTime}>
           {relativeTime}
         </Text>

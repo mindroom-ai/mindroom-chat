@@ -13,6 +13,12 @@ type Scheduler = {
 
 type HostChannel = { closed: boolean; severed: boolean };
 
+type CreateWakeupScheduler = (
+  performWork: () => void,
+  setTimer: (callback: () => void, delay: number) => number,
+  now: () => number
+) => () => void;
+
 const require = createRequire(import.meta.url);
 
 /**
@@ -25,11 +31,19 @@ const require = createRequire(import.meta.url);
  */
 const createSchedulerHost = (
   build: string,
-  { timersFirst = false, closeDropsQueued = true, dispatch = 'record' } = {}
+  {
+    timersFirst = false,
+    closeDropsQueued = true,
+    dispatch = 'record',
+    failFirstChannel = false,
+  } = {}
 ) => {
   let now = 0;
   let nextTimerId = 1;
-  let failNextChannel = false;
+  let failNextChannel = failFirstChannel;
+  let failNextPost = false;
+  let brokerWedged = false;
+  let workWakeups = 0;
   const timers = new Map<number, { at: number; callback: () => void }>();
   const messageTasks: Array<{ channel: HostChannel; run: () => void }> = [];
   const channels: HostChannel[] = [];
@@ -55,8 +69,14 @@ const createSchedulerHost = (
       this.port2 = {
         close,
         postMessage: () => {
-          if (channel.closed || channel.severed) return;
-          messageTasks.push({ channel, run: () => this.port1.onmessage?.() });
+          if (failNextPost) {
+            failNextPost = false;
+            throw new Error('postMessage failed');
+          }
+          if (channel.closed || channel.severed || brokerWedged) return;
+          // Even detaching onmessage cannot stop a task that already captured it.
+          const handler = this.port1.onmessage;
+          if (handler) messageTasks.push({ channel, run: handler });
         },
       };
     }
@@ -112,7 +132,7 @@ const createSchedulerHost = (
     }
   };
   /** Moves the clock forward, running timers as they come due. */
-  const advance = (ms: number, { deliver = true } = {}) => {
+  const advance = (ms: number) => {
     const target = now + ms;
     for (;;) {
       const next = [...timers.values()].reduce<number | undefined>(
@@ -123,16 +143,11 @@ const createSchedulerHost = (
         undefined
       );
       if (next === undefined) break;
-      now = next;
-      if (deliver) {
-        drain();
-      } else {
-        const timer = takeDueTimer();
-        if (timer) runTask(timer.callback);
-      }
+      now = Math.max(now, next);
+      drain();
     }
-    now = target;
-    if (deliver) drain();
+    now = Math.max(now, target);
+    drain();
   };
 
   const eventApi =
@@ -177,7 +192,18 @@ const createSchedulerHost = (
       sandbox
     ) as (exports: unknown, require: unknown, module: unknown) => void;
     factory(module.exports, requireInHost, module);
-    return module.exports;
+    if (specifier !== './mindroom-wakeup.js') return module.exports;
+    const createWakeupScheduler = module.exports as CreateWakeupScheduler;
+    const counted: CreateWakeupScheduler = (performWork, setTimer, clock) =>
+      createWakeupScheduler(
+        () => {
+          workWakeups += 1;
+          performWork();
+        },
+        setTimer,
+        clock
+      );
+    return counted;
   };
   vm.runInContext(`(function (exports, require) {${readFileSync(buildPath, 'utf8')}\n})`, sandbox)(
     context.exports,
@@ -202,8 +228,15 @@ const createSchedulerHost = (
     failNextChannel: () => {
       failNextChannel = true;
     },
+    failNextPost: () => {
+      failNextPost = true;
+    },
     pendingTimerCount: () => timers.size,
     replacements,
+    setBrokerWedged: (wedged: boolean) => {
+      brokerWedged = wedged;
+    },
+    workWakeupCount: () => workWakeups,
     severPorts: () => {
       channels.forEach((channel) => {
         channel.severed = true;
@@ -289,40 +322,135 @@ describe.each(BUILDS)('React Scheduler MessagePort loss (%s)', (build) => {
     expect(slices).toBe(10);
   });
 
-  it('keeps the message loop running after a scheduled callback throws', () => {
-    const host = createSchedulerHost(build);
+  it('runs continuously through 24 seconds of non-delivery without retrying while idle', () => {
+    const host = createSchedulerHost(build, { timersFirst: true });
     const { scheduler } = host;
-    const ran: string[] = [];
+    let slices = 0;
+    let callbacks = 0;
+    const work: SchedulerCallback = () => {
+      slices += 1;
+      host.elapse(4);
+      return slices < 100 ? work : undefined;
+    };
 
-    scheduler.unstable_scheduleCallback(scheduler.unstable_NormalPriority, () => {
-      throw new Error('render failed');
-    });
-    scheduler.unstable_scheduleCallback(scheduler.unstable_NormalPriority, () => {
-      ran.push('after throw');
-    });
-    host.drain();
+    host.setBrokerWedged(true);
+    scheduler.unstable_scheduleCallback(scheduler.unstable_NormalPriority, work);
+    for (let second = 0; second < 24; second += 1) {
+      scheduler.unstable_scheduleCallback(scheduler.unstable_NormalPriority, () => {
+        callbacks += 1;
+      });
+      host.advance(1000);
+    }
 
-    expect(host.errors).toHaveLength(1);
-    expect(ran).toEqual(['after throw']);
-    expect(host.channelCount()).toBe(1);
-    expect(host.replacements).toEqual([]);
+    expect({ slices, callbacks, replacements: host.replacements.length }).toEqual({
+      slices: 100,
+      callbacks: 24,
+      replacements: 1,
+    });
+    expect(host.replacements).toEqual([{ elapsedMs: 250 }]);
+    expect(host.openChannelCount()).toBe(0);
+    expect(host.pendingTimerCount()).toBe(0);
+    const channels = host.channelCount();
+    expect(channels).toBeLessThan(8);
+    host.advance(60_000);
+    expect(host.channelCount()).toBe(channels);
+    expect(host.pendingTimerCount()).toBe(0);
   });
 
-  it('retries replacement when creating a channel fails', () => {
+  it('recovers after cooldown without letting a probe run timer-owned work', () => {
     const host = createSchedulerHost(build);
     const { scheduler } = host;
     let runs = 0;
+    const schedule = () =>
+      scheduler.unstable_scheduleCallback(scheduler.unstable_NormalPriority, () => {
+        runs += 1;
+      });
+
+    host.setBrokerWedged(true);
+    schedule();
+    host.advance(500);
+    expect(runs).toBe(1);
+    host.setBrokerWedged(false);
+    host.advance(1999);
+    schedule();
+    host.drain();
+    expect(runs).toBe(2);
+    expect(host.channelCount()).toBe(2);
+    expect(host.openChannelCount()).toBe(0);
+
+    host.advance(1);
+    schedule();
+    host.deliverOneMessage(); // Deliver the health ping before the work timer.
+    expect(host.openChannelCount()).toBe(1);
+    expect(host.workWakeupCount()).toBe(2);
+    host.drain();
+    expect(runs).toBe(3);
+    schedule();
+    host.deliverOneMessage();
+    expect(runs).toBe(4);
+    expect(host.channelCount()).toBe(3);
 
     host.severPorts();
-    scheduler.unstable_scheduleCallback(scheduler.unstable_NormalPriority, () => {
-      runs += 1;
-    });
-    host.failNextChannel();
-
-    host.advance(1000);
-    expect(host.errors).toHaveLength(1);
-    expect(runs).toBe(1);
+    schedule();
+    host.advance(500);
+    expect(runs).toBe(5);
+    expect(host.replacements).toEqual([{ elapsedMs: 250 }, { elapsedMs: 250 }]);
   });
+
+  it.each([false, true])(
+    'keeps the message loop running after a scheduled callback throws (fallback: %s)',
+    (fallback) => {
+      const host = createSchedulerHost(build);
+      const { scheduler } = host;
+      const ran: string[] = [];
+
+      host.setBrokerWedged(fallback);
+      scheduler.unstable_scheduleCallback(scheduler.unstable_NormalPriority, () => {
+        throw new Error('render failed');
+      });
+      scheduler.unstable_scheduleCallback(scheduler.unstable_NormalPriority, () => {
+        ran.push('after throw');
+      });
+      host.advance(fallback ? 250 : 0);
+
+      expect(host.errors).toHaveLength(1);
+      expect(ran).toEqual(['after throw']);
+      expect(host.replacements).toEqual(fallback ? [{ elapsedMs: 250 }] : []);
+    }
+  );
+
+  it.each(['startup', 'work post', 'probe creation', 'probe post'] as const)(
+    'uses timers and then recovers when MessageChannel throws (%s)',
+    (failure) => {
+      const host = createSchedulerHost(build, { failFirstChannel: failure === 'startup' });
+      const { scheduler } = host;
+      let runs = 0;
+      const schedule = () =>
+        scheduler.unstable_scheduleCallback(scheduler.unstable_NormalPriority, () => {
+          runs += 1;
+        });
+
+      if (failure.startsWith('probe')) host.severPorts();
+      if (failure === 'work post') host.failNextPost();
+      schedule();
+      if (failure === 'probe creation') host.failNextChannel();
+      if (failure === 'probe post') host.failNextPost();
+
+      host.advance(failure.startsWith('probe') ? 250 : 0);
+      expect(host.errors).toEqual([]);
+      expect(runs).toBe(1);
+      expect(host.openChannelCount()).toBe(0);
+
+      host.advance(2000);
+      schedule();
+      host.drain();
+      expect(host.openChannelCount()).toBe(1);
+      schedule();
+      host.deliverOneMessage();
+      expect(runs).toBe(3);
+      expect(host.errors).toEqual([]);
+    }
+  );
 
   it.each([false, true])(
     'keeps one channel through continuous work longer than the grace period (timers first: %s)',
@@ -393,7 +521,7 @@ describe.each(BUILDS)('React Scheduler MessagePort loss (%s)', (build) => {
     }
   );
 
-  it('runs work once when a closed channel still delivers its queued wakeup', () => {
+  it('wakes Scheduler only once when a closed channel still delivers its queued message', () => {
     const host = createSchedulerHost(build, { timersFirst: true, closeDropsQueued: false });
     const { scheduler } = host;
     let runs = 0;
@@ -403,6 +531,8 @@ describe.each(BUILDS)('React Scheduler MessagePort loss (%s)', (build) => {
     });
     host.elapse(400);
     host.drain();
+    // An extra performWork call can be a no-op when Scheduler's queue is empty.
+    expect(host.workWakeupCount()).toBe(1);
     expect(runs).toBe(1);
     expect(host.channelCount()).toBe(2);
 

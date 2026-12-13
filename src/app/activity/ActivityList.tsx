@@ -52,12 +52,12 @@ import {
   ActivityListHeader,
   ActivityListTabs,
   isSupplementalView,
-  type ActivityView,
 } from './ActivityListChrome';
 import { RemindersList } from './reminders/RemindersList';
 import { SavedList } from './saved/SavedList';
 import { ActivityRowItem } from './ActivityRowItem';
 import { ActivityInvitesRow, INVITES_GATHERED_FROM } from './ActivityInvitesRow';
+import { useActivityViewTab } from './useActivityViewTab';
 import * as css from './ActivityList.css';
 
 const PAGE_SIZE = 40;
@@ -101,11 +101,19 @@ export function ActivityList(props: ActivityListProps) {
 }
 
 function ActivityListWithReminders(props: ActivityListProps) {
-  const candidates = useRemindersTransports();
-  const { route: selectedRoute, availability } = useRemindersRoute(candidates);
+  const { candidates, discoveryPending } = useRemindersTransports();
+  const { route: selectedRoute, availability, checking } = useRemindersRoute(candidates);
   const route = availability === 'available' ? selectedRoute : undefined;
   const { items } = useRemindersList(route, 'pending');
-  return <ActivityListContent {...props} route={route} pendingRemindersCount={items?.length} />;
+  return (
+    <ActivityListContent
+      {...props}
+      route={route}
+      remindersLoading={discoveryPending || checking}
+      remindersUnavailable={!!selectedRoute && availability === undefined}
+      pendingRemindersCount={items?.length}
+    />
+  );
 }
 
 function ActivityListContent({
@@ -114,21 +122,23 @@ function ActivityListContent({
   onClose,
   onExpand,
   route,
+  remindersLoading = false,
+  remindersUnavailable = false,
   pendingRemindersCount,
 }: ActivityListProps & {
   route?: MindroomTransport;
+  remindersLoading?: boolean;
+  remindersUnavailable?: boolean;
   pendingRemindersCount?: number;
 }) {
   const result = useActivityRows();
   const { rows, hiddenAutomations, loading = false } = result;
   const { t } = useTranslation();
   const auditAvailable = useAgentAuditAvailable();
-  const [view, setView] = useState<ActivityView>('all');
-  const activeView = view === 'reminders' && !route ? 'all' : view;
-  if (activeView !== view) setView(activeView);
-  const tab = isSupplementalView(activeView) ? 'all' : activeView;
-  const mx = useMatrixClient();
+  const location = useLocation();
   const navigate = useNavigate();
+  const { activeView, selectView, tab } = useActivityViewTab(variant === 'page');
+  const mx = useMatrixClient();
   const [unreadOnly, setUnreadOnly] = useAtom(activityUnreadOnlyAtom);
   const [showAutomations, setShowAutomations] = useAtom(activityShowAutomationsAtom);
   const [hideActivity] = useSetting(settingsAtom, 'hideActivity');
@@ -136,7 +146,7 @@ function ActivityListContent({
 
   // Every pending invite, also those Activity leaves out as spam: the list sorts them.
   const hasInvites = useAtomValue(allInvitesAtom).length > 0;
-  const place = getViewedPlace(mx, useLocation());
+  const place = getViewedPlace(mx, location);
   // The row of the thread, or the invite's room, that the page shows beside the list.
   const { roomId: shownRoomId, threadId: shownThreadId } = place;
   const isCurrent = useCallback(
@@ -289,8 +299,8 @@ function ActivityListContent({
       <ActivityListTabs
         tab={activeView}
         unreadByTab={unreadByTab}
-        onSelectTab={setView}
-        remindersAvailable={!!route}
+        onSelectTab={selectView}
+        remindersAvailable={!!route || activeView === 'reminders'}
         pendingRemindersCount={pendingRemindersCount}
       />
       {auditAvailable && (
@@ -312,6 +322,19 @@ function ActivityListContent({
       )}
       {activeView === 'reminders' && route ? (
         <RemindersList key={reminderRouteKey(route)} route={route} onNavigate={onNavigate} />
+      ) : activeView === 'reminders' ? (
+        <div role="status" className={css.Empty}>
+          {remindersLoading && <Spinner size="400" variant="Secondary" />}
+          <Text size="T200">
+            {t(
+              remindersLoading
+                ? 'featureUi.reminders.loading'
+                : remindersUnavailable
+                  ? 'featureUi.reminders.errors.unavailable'
+                  : 'featureUi.reminders.errors.unsupported'
+            )}
+          </Text>
+        </div>
       ) : activeView === 'saved' ? (
         <SavedList onNavigate={onNavigate} />
       ) : (

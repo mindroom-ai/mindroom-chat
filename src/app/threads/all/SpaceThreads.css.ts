@@ -1,6 +1,7 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { Anchor as AiEditAnchor, PhoneSelection } from '../../composer/aiEdit/ComposerAiEdit.css';
+import { overviewInset, overviewZIndex } from '../../ui/styles/RoomOverlay.css';
 
 const PillBase = style({
   display: 'inline-flex',
@@ -17,13 +18,6 @@ const OutlinedPill = style([
     color: color.SurfaceVariant.OnContainer,
   },
 ]);
-
-const overviewZIndex = 5;
-export const OverviewSlot = style({
-  flexShrink: 0,
-  position: 'relative',
-  zIndex: overviewZIndex,
-});
 
 export const HeaderBadge = style([
   OutlinedPill,
@@ -96,14 +90,17 @@ export const RoomDot = style({
   flexShrink: 0,
 });
 
-export const ThreadListHost = style({
+const ThreadRegion = style({
+  position: 'relative',
   display: 'flex',
   flexDirection: 'column',
   flex: '1 1 auto',
-  minBlockSize: 0,
   minInlineSize: 0,
   overflow: 'hidden',
 });
+export const ThreadPage = style([ThreadRegion, { minBlockSize: 0 }]);
+// If the list has to collapse, keep the in-flow composer below the floating filters.
+export const ThreadListHost = style([ThreadRegion, { minBlockSize: overviewInset }]);
 
 export const RoomBadge = style([
   OutlinedPill,

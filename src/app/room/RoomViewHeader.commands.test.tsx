@@ -203,6 +203,43 @@ describe("the room header's commands", () => {
     expect(ids).toContain('panel:notes/panel');
   });
 
+  it.each(['Desktop', 'Mobile'] as const)(
+    'offers the same Files command and keywords on %s',
+    (size) => {
+      screen.size = size;
+      const onPanelToggle = vi.fn();
+      renderHeader({ filesPanelRoomId: '!room:example.org', onPanelToggle, shownPanel: 'files' });
+      const files = commandById('files');
+      expect(files).toMatchObject({
+        label: 'Files',
+        pressed: true,
+        keywords: expect.arrayContaining(['attachments', 'uploads']),
+      });
+      files?.run();
+      expect(onPanelToggle).toHaveBeenCalledWith('files');
+
+      renderHeader({ filesPanelRoomId: '!other:example.org', onPanelToggle });
+      expect(commandById('files')).toBeUndefined();
+    }
+  );
+
+  it('offers Create poll only to the palette, with the active opener and search terms', () => {
+    const openPoll = vi.fn();
+    renderHeader({ openPoll, hasMindroomAgents: false });
+    const command = commandById('createPoll');
+    expect(command).toMatchObject({
+      label: 'Create poll',
+      requiresSameRun: true,
+      keywords: expect.arrayContaining(['vote', 'survey']),
+      run: openPoll,
+    });
+    expect(renderer?.root.findAllByProps({ 'aria-label': 'Create poll' })).toHaveLength(0);
+    command?.run();
+    expect(openPoll).toHaveBeenCalledOnce();
+    renderHeader();
+    expect(commandById('createPoll')).toBeUndefined();
+  });
+
   it('are none once the header unmounts', () => {
     renderHeader();
     act(() => renderer?.unmount());

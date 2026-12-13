@@ -16,6 +16,8 @@ export type ColumnViewport = {
 
 export type ScrollAnchorSnapshot = {
   scrollTop: number;
+  /** Applied padding when saved. Explicit destinations omit this to keep their viewport offset. */
+  paddingTop?: number;
   /** The rows that were in view, so the list can reopen on them after rows reorder. */
   anchors: ScrollAnchor[];
   columns?: ColumnViewport;
@@ -26,6 +28,11 @@ export type ScrollAnchorMemory = Map<string, ScrollAnchorSnapshot>;
 
 type RowKey = (row: Element) => string | undefined;
 const getAnchorKey: RowKey = (row) => row.getAttribute(SCROLL_ANCHOR_ATTRIBUTE) ?? undefined;
+const readPaddingTop = (view: HTMLElement) =>
+  Number.parseFloat(getComputedStyle(view).paddingTop) || 0;
+
+export const scrollAnchorPaddingDelta = (view: HTMLElement, snapshot?: ScrollAnchorSnapshot) =>
+  snapshot?.paddingTop === undefined ? 0 : readPaddingTop(view) - snapshot.paddingTop;
 
 // Rows render top to bottom, so the rows in view end at the first one below it.
 export const captureScrollAnchors = (
@@ -40,7 +47,8 @@ export const captureScrollAnchors = (
     if (rect.top >= bottom) break;
     if (key !== undefined && rect.bottom > top) anchors.push({ key, offset: rect.top - top });
   }
-  return { scrollTop: view.scrollTop, anchors };
+  if (anchors.length === 0) return { scrollTop: view.scrollTop, anchors };
+  return { scrollTop: view.scrollTop, paddingTop: readPaddingTop(view), anchors };
 };
 
 type RowPlacement = {
@@ -65,12 +73,14 @@ const placeRows = (
 
   const offsets = new Map(snapshot.anchors.map((anchor) => [anchor.key, anchor.offset]));
   const viewTop = view.getBoundingClientRect().top;
+  const paddingDelta = scrollAnchorPaddingDelta(view, snapshot);
   const candidates: RowPlacement[] = [];
   view.querySelectorAll(SCROLL_ANCHOR_SELECTOR).forEach((row) => {
     const key = getRowId(row);
     const offset = key === undefined ? undefined : offsets.get(key);
     if (key === undefined || offset === undefined) return;
-    const scrollTop = view.scrollTop + row.getBoundingClientRect().top - viewTop - offset;
+    const scrollTop =
+      view.scrollTop + row.getBoundingClientRect().top - viewTop - offset - paddingDelta;
     const candidate = candidates.find((entry) => Math.abs(entry.scrollTop - scrollTop) <= 1);
     if (candidate) candidate.rows.push(key);
     else candidates.push({ scrollTop, rows: [key] });
@@ -228,8 +238,8 @@ export function useScrollAnchorMemory({
       const rowOrder = getRowKeys(view, getRowId);
       // A reader who left at the top stays at the top, where rows that moved
       // up show; one who scrolled since the last write keeps their place.
-      // Late layout moves the placed rows together (the header padding
-      // settling, cards loading above). Rows that move apart or change order
+      // Late layout moves the placed rows together (cards loading above).
+      // Rows that move apart or change order
       // are the list changing under the reader, such as a card leaving or a
       // thread sorting first, and stay where they land.
       if (

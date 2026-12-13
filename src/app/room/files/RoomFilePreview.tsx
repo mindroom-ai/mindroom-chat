@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import {
   useEffect,
   useId,
@@ -34,7 +35,6 @@ import { decodeInlineContent, type RoomFilesApi } from './api';
 import { FileTabs } from './controls';
 import { FileDownloadAction, useFileDownload } from './FileDownload';
 import { classifyPreview } from './previewClassifier';
-import { filesText as s } from './strings';
 import {
   RoomFilesError,
   type EntryInfo,
@@ -145,19 +145,21 @@ export function RoomFilePreview(props: PreviewProps) {
 }
 
 function PreviewFailure({ retry }: { retry: () => void }) {
+  const { t } = useTranslation();
   return (
     <>
       <Text role="alert" size="T300">
-        {s.previewFailed}
+        {t('featureUi.roomFiles.previewFailed')}
       </Text>
       <Chip type="button" onClick={retry}>
-        {s.retry}
+        {t('featureUi.roomFiles.retry')}
       </Chip>
     </>
   );
 }
 
 function PreviewContents({ api, entry, version, quota, onBack }: PreviewProps) {
+  const { t } = useTranslation();
   const folded = usePanelFrame()?.layout === 'folded';
   const { entry_id: id, name } = entry;
   const { version_number: number, size_bytes: size } = version;
@@ -169,11 +171,9 @@ function PreviewContents({ api, entry, version, quota, onBack }: PreviewProps) {
   const imageType = classification.kind === 'image' ? classification.mime : undefined;
   const [loaded, setLoaded] = useState<Loaded>();
   const [attempt, setAttempt] = useState(0);
-  const [mode, setMode] = useState<typeof s.rendered | typeof s.raw>(
-    kind === 'markdown' ? s.rendered : s.raw
-  );
+  const [mode, setMode] = useState<'rendered' | 'raw'>(kind === 'markdown' ? 'rendered' : 'raw');
   const tabId = useId();
-  const choices = kind === 'html' ? [s.raw, s.rendered] : [s.rendered, s.raw];
+  const choices = kind === 'html' ? (['raw', 'rendered'] as const) : (['rendered', 'raw'] as const);
   const rich = kind === 'markdown' || kind === 'html';
   const retry = () => setAttempt((value) => value + 1);
 
@@ -245,7 +245,7 @@ function PreviewContents({ api, entry, version, quota, onBack }: PreviewProps) {
   if (loaded?.kind === 'text' && 'lang' in classification) {
     const { text } = loaded;
     const showTabs = rich && (kind === 'html' || text.length <= MAX_TEXT_HIGHLIGHT_LENGTH);
-    const rendered = showTabs && mode === s.rendered;
+    const rendered = showTabs && mode === 'rendered';
     return (
       <TextViewer
         className={css.viewer}
@@ -256,13 +256,14 @@ function PreviewContents({ api, entry, version, quota, onBack }: PreviewProps) {
         subheader={
           <div className={`${css.row} ${css.strip}`}>
             <Chip type="button" onClick={onBack}>
-              {s.back}
+              {t('featureUi.roomFiles.back')}
             </Chip>
             {showTabs && (
               <FileTabs
                 id={tabId}
-                label={s.previewMode}
+                label={t('featureUi.roomFiles.previewMode')}
                 choices={choices}
+                getLabel={(choice) => t(`featureUi.roomFiles.${choice}`)}
                 value={mode}
                 setValue={setMode}
               />
@@ -306,12 +307,12 @@ function PreviewContents({ api, entry, version, quota, onBack }: PreviewProps) {
       />
     );
   else if (kind === 'binary' || loaded?.kind === 'binary')
-    content = <Text size="T300">{s.binary}</Text>;
+    content = <Text size="T300">{t('featureUi.roomFiles.binary')}</Text>;
   else if (loaded?.kind === 'error') content = <PreviewFailure retry={retry} />;
   else
     content = (
       <Text role="status" size="T300">
-        {s.loadingItems}
+        {t('featureUi.roomFiles.loadingItems')}
       </Text>
     );
 
@@ -319,7 +320,7 @@ function PreviewContents({ api, entry, version, quota, onBack }: PreviewProps) {
     <PageScroll contentClassName={css.body}>
       <div className={css.row}>
         <Chip type="button" onClick={onBack}>
-          {s.back}
+          {t('featureUi.roomFiles.back')}
         </Chip>
         {/* ImageViewer provides its own download once the image bytes are available. */}
         {(kind !== 'image' || loaded) && download}
@@ -329,7 +330,7 @@ function PreviewContents({ api, entry, version, quota, onBack }: PreviewProps) {
           {name}
         </Text>
         <Text size="T300">
-          {s.version(number)} · {bytesToSize(size)} · {version.mime_type}
+          {t('featureUi.roomFiles.version', { number })} · {bytesToSize(size)} · {version.mime_type}
         </Text>
         {content}
       </div>

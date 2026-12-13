@@ -22,7 +22,6 @@ import {
 } from '../../rich-text/sanitize';
 import { getFormattedMessageBody, getMediaCaption } from '../content/bodyUrls';
 import { scanForwardToolMarkerLines, stripToolMarkerLines } from '../messageCopyText';
-import type { forwardStrings } from './strings';
 
 const TEXT = ['m.text', 'm.notice', 'm.emote'] as const;
 const MEDIA = ['m.image', 'm.file', 'm.video', 'm.audio'] as const;
@@ -31,8 +30,25 @@ type MediaType = (typeof MEDIA)[number];
 const listed = <T extends string>(types: readonly T[], value: unknown): value is T =>
   typeof value === 'string' && types.some((type) => type === value);
 
+export type ForwardErrorCode =
+  | 'agentConfirmationRequired'
+  | 'encrypted_to_plaintext'
+  | 'encryptedText'
+  | 'longTextLoading'
+  | 'longTextUnavailable'
+  | 'tooLarge'
+  | 'mediaTooLarge'
+  | 'invalidMedia'
+  | 'noShareableText'
+  | 'unresolvedToolRows'
+  | 'invalidSource'
+  | 'invalidTarget'
+  | 'inactive'
+  | 'busy'
+  | 'failed';
+
 export class ForwardError extends Error {
-  constructor(readonly code: keyof typeof forwardStrings) {
+  constructor(readonly code: ForwardErrorCode) {
     super(code);
   }
 }

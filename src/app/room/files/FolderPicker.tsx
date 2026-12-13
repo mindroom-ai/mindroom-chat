@@ -1,10 +1,10 @@
+import { useTranslation } from 'react-i18next';
 import { useCallback } from 'react';
 import { Icon, Text } from 'folds';
 import { Chip } from '../../ui/glass/GlassPrimitives';
 import type { RoomFilesApi } from './api';
 import { Breadcrumbs, PageMore } from './controls';
 import { FolderIcon } from './RoomFilesIcons';
-import { filesText as s } from './strings';
 import type { EntryInfo } from './types';
 import { useFolderEntries, useFolderPath } from './useRoomFiles';
 import * as css from './RoomFiles.css';
@@ -22,6 +22,7 @@ export function FolderPicker({
   disabled: boolean;
   choose: (parent: string | null) => void;
 }) {
+  const { t } = useTranslation();
   const path = useFolderPath();
   const { crumbs, parent, enter, goTo } = path;
   // Never allow entering the excluded folder, so its descendants cannot be selected either.
@@ -32,11 +33,11 @@ export function FolderPicker({
   const page = useFolderEntries(api, path, revision, keep);
 
   return (
-    <div className={css.stack} aria-label={s.destination}>
+    <div className={css.stack} aria-label={t('featureUi.roomFiles.destination')}>
       <Breadcrumbs crumbs={crumbs} goTo={goTo} />
       <div className={css.row}>
         <Chip type="button" disabled={disabled} onClick={() => choose(null)}>
-          {s.chooseRoot}
+          {t('featureUi.roomFiles.chooseRoot')}
         </Chip>
         {parent !== null && (
           <Chip
@@ -44,7 +45,7 @@ export function FolderPicker({
             disabled={disabled || page.busy || Boolean(page.error)}
             onClick={() => choose(parent)}
           >
-            {s.chooseFolder}
+            {t('featureUi.roomFiles.chooseFolder')}
           </Chip>
         )}
       </div>
@@ -62,7 +63,7 @@ export function FolderPicker({
         ))}
       </ul>
       {!page.busy && !page.error && !page.items.length && !page.next && (
-        <Text size="T300">{s.noFolders}</Text>
+        <Text size="T300">{t('featureUi.roomFiles.noFolders')}</Text>
       )}
       <PageMore {...page} />
     </div>

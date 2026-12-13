@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { Fragment, useId, useMemo, useState, type KeyboardEvent } from 'react';
 import { Avatar, Text } from 'folds';
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
@@ -16,7 +17,6 @@ import { usePollState } from '../../event-store/polls/usePollState';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { PollEditorDialog } from './PollEditorDialog';
 import * as css from './PollCard.css';
-import { pollStrings as s } from './pollStrings';
 
 type PollCardProps = {
   mEvent: MatrixEvent;
@@ -45,6 +45,7 @@ export function PollCard({
   pendingSend = false,
   failedSend = false,
 }: PollCardProps) {
+  const { t } = useTranslation();
   const mx = useMatrixClient();
   const viewerId = mx.getUserId() ?? undefined;
   const eventRoomId = mEvent.getRoomId() ?? roomId;
@@ -62,8 +63,8 @@ export function PollCard({
   const pollId = mEvent.getId();
   if (!room || !parsed || !results) {
     return (
-      <section className={css.Card} aria-label={s.poll}>
-        <p className={css.Warning}>{s.unavailable}</p>
+      <section className={css.Card} aria-label={t('featureUi.polls.poll')}>
+        <p className={css.Warning}>{t('featureUi.polls.unavailable')}</p>
       </section>
     );
   }
@@ -133,7 +134,7 @@ export function PollCard({
     <>
       <section
         className={css.Card}
-        aria-label={s.poll}
+        aria-label={t('featureUi.polls.poll')}
         data-poll-card
         data-poll-ended={results.isEnded}
       >
@@ -142,15 +143,19 @@ export function PollCard({
             {revealDirectionControls(parsed.question)}
           </h3>
           <div className={css.Meta}>
-            <span className={css.Badge}>{s.choices(parsed.maxSelections)}</span>
-            {results.isEnded && <span className={css.Badge}>{s.ended}</span>}
-            {edited && <span className={css.Badge}>{s.edited}</span>}
+            <span className={css.Badge}>
+              {parsed.maxSelections === 1
+                ? t('featureUi.polls.singleChoice')
+                : t('featureUi.polls.upToChoices', { count: parsed.maxSelections })}
+            </span>
+            {results.isEnded && <span className={css.Badge}>{t('featureUi.polls.ended')}</span>}
+            {edited && <span className={css.Badge}>{t('featureUi.polls.edited')}</span>}
           </div>
         </header>
         <div
           className={css.Options}
           role={multi ? 'group' : 'radiogroup'}
-          aria-label={s.pollAnswers}
+          aria-label={t('featureUi.polls.pollAnswers')}
         >
           {rows.map(({ answer, tally }, index) => {
             const isSelected = selected.includes(answer.id);
@@ -184,7 +189,11 @@ export function PollCard({
                 </span>
                 {tally && (
                   <span className={css.Tally} id={`${labelId}-count`}>
-                    {s.tally(tally.count, tally.percent, isWinner)}
+                    {t('featureUi.polls.tally', {
+                      count: tally.count,
+                      percent: Math.round(tally.percent),
+                    })}
+                    {isWinner && <> · {t('featureUi.polls.winner')}</>}
                   </span>
                 )}
                 {tally && tally.voters.length > 0 && (
@@ -219,7 +228,7 @@ export function PollCard({
           })}
         </div>
         {parsed.kind === 'undisclosed' && !results.isEnded && (
-          <p className={css.Status}>{s.hiddenResults}</p>
+          <p className={css.Status}>{t('featureUi.polls.hiddenResults')}</p>
         )}
         {isConfirmedMatrixEventId(pollId) &&
           !pendingSend &&
@@ -228,22 +237,22 @@ export function PollCard({
           !responsesLoaded &&
           !loadFailed && (
             <p className={css.Status} role="status">
-              {s.loading}
+              {t('featureUi.polls.loading')}
             </p>
           )}
         {showIncomplete && (
           <div className={css.Warning} role="status">
-            {s.incomplete}
+            {t('featureUi.polls.incomplete')}
             {loadFailed && (
               <button className={css.Button} type="button" onClick={retry}>
-                {s.retry}
+                {t('featureUi.polls.retry')}
               </button>
             )}
           </div>
         )}
         {voteFailed && (
           <p className={css.Error} role="alert">
-            {s.voteError}
+            {t('featureUi.polls.voteError')}
           </p>
         )}
 
@@ -255,7 +264,7 @@ export function PollCard({
               disabled={votePending}
               onClick={() => void submitVote([])}
             >
-              {s.removeVote}
+              {t('featureUi.polls.removeVote')}
             </button>
           )}
           {results.showResults && results.totalVoters > 0 && (
@@ -266,12 +275,12 @@ export function PollCard({
               aria-controls={votersId}
               onClick={() => setVotersOpen((value) => !value)}
             >
-              {votersOpen ? s.hideVoters : s.viewVoters}
+              {votersOpen ? t('featureUi.polls.hideVoters') : t('featureUi.polls.viewVoters')}
             </button>
           )}
           {canEdit && (
             <button className={css.Button} type="button" onClick={() => setEditing(true)}>
-              {s.editTitle}
+              {t('featureUi.polls.editTitle')}
             </button>
           )}
           {mayClose && (
@@ -284,22 +293,27 @@ export function PollCard({
                 setConfirmEnd(true);
               }}
             >
-              {s.closePoll}
+              {t('featureUi.polls.closePoll')}
             </button>
           )}
           {votePending && (
             <span className={css.Status} role="status">
-              {s.sendingVote}
+              {t('featureUi.polls.sendingVote')}
             </span>
           )}
           {endPending && (
             <span className={css.Status} role="status">
-              {s.closing}
+              {t('featureUi.polls.closing')}
             </span>
           )}
         </footer>
         {votersOpen && results.showResults && (
-          <div id={votersId} className={css.VoterList} role="region" aria-label={s.viewVoters}>
+          <div
+            id={votersId}
+            className={css.VoterList}
+            role="region"
+            aria-label={t('featureUi.polls.viewVoters')}
+          >
             {rows.map(({ answer, tally }) => (
               <div className={css.VoterGroup} key={answer.id}>
                 <strong {...ownDirectionLine}>{revealDirectionControls(answer.text)}:</strong>{' '}
@@ -313,7 +327,7 @@ export function PollCard({
                     </Fragment>
                   ))
                 ) : (
-                  <span>{s.noVoters}</span>
+                  <span>{t('featureUi.polls.noVoters')}</span>
                 )}
               </div>
             ))}
@@ -324,22 +338,22 @@ export function PollCard({
         <PollEditorDialog
           mode="edit"
           initial={parsed}
-          disabledReason={!canEdit ? s.cannotEdit : undefined}
+          disabledReason={!canEdit ? t('featureUi.polls.cannotEdit') : undefined}
           onClose={() => setEditing(false)}
           onSubmit={saveEdit}
         />
       )}
       {confirmEnd && (
         <ActionDialog
-          label={s.closePollTitle}
+          label={t('featureUi.polls.closePollTitle')}
           onClose={() => setConfirmEnd(false)}
           busy={endPending}
           initialFocus="[data-poll-cancel]"
         >
-          <p>{s.closePollDescription}</p>
+          <p>{t('featureUi.polls.closePollDescription')}</p>
           {endFailed && (
             <p className={css.Error} role="alert">
-              {s.closeError}
+              {t('featureUi.polls.closeError')}
             </p>
           )}
           <div className={css.Actions}>
@@ -350,7 +364,7 @@ export function PollCard({
               disabled={endPending}
               onClick={() => setConfirmEnd(false)}
             >
-              {s.cancel}
+              {t('featureUi.polls.cancel')}
             </button>
             <button
               className={css.Button}
@@ -358,7 +372,7 @@ export function PollCard({
               disabled={endPending || !canClose}
               onClick={() => void closePoll()}
             >
-              {s.closePoll}
+              {t('featureUi.polls.closePoll')}
             </button>
           </div>
         </ActionDialog>

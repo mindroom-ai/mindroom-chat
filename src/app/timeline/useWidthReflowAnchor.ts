@@ -45,6 +45,7 @@ export type WidthReflowControl = {
 };
 
 type TimelineVirtualizer = ReactVirtualizer<HTMLDivElement, Element>;
+type OnClampedWrite = (top: number, scrollEl: HTMLDivElement, inner: HTMLDivElement) => boolean;
 type Options = {
   virtualizerRef: RefObject<TimelineVirtualizer>;
   virtualInnerRef: RefObject<HTMLDivElement | null>;
@@ -140,6 +141,89 @@ export const useWidthReflowAnchor = ({
       return scroll.scrollTop;
     },
     [noteWrite]
+  );
+  const applySessionAnchor = useCallback(
+    (
+      v: TimelineVirtualizer,
+      scrollEl: HTMLDivElement,
+      inner: HTMLDivElement,
+      session: WidthReflowSession,
+      options: {
+        viewTop?: number;
+        commitOnHoldAdjustment: boolean;
+        onClampedWrite?: OnClampedWrite;
+      }
+    ) => {
+      const measurements = readVirtualizerMeasurements(v);
+      const held = readVirtualizerHoldOffset(v);
+      const logicalTop = scrollEl.scrollTop + held;
+      const pinnedTop = pinsTop(session, latestAtTopRef.current);
+      const writable = canWriteScroll(v);
+      const layout =
+        !writable && !pinnedTop ? measureUnshiftedListLayout(v, scrollEl, inner) : undefined;
+      const listTop = layout?.listTop ?? committedListTopRef.current;
+      const element = session.kind === 'row' ? session.element : undefined;
+      const elementTop =
+        element?.isConnected && inner.contains(element)
+          ? element.getBoundingClientRect().top
+          : undefined;
+      const clip = element?.closest(COLLAPSED_MESSAGE_SELECTOR);
+      let target: number | undefined;
+      if (session.kind === 'row') {
+        if (
+          element &&
+          elementTop !== undefined &&
+          (!clip || !inner.contains(clip) || elementTop < clip.getBoundingClientRect().bottom)
+        ) {
+          target = solveWidthReflowElementOffset(session, v, inner, element, elementTop, listTop);
+          if (target === undefined && writable) {
+            const viewTop = options.viewTop ?? scrollEl.getBoundingClientRect().top;
+            target = Math.max(0, logicalTop + elementTop - viewTop - session.anchorY);
+          }
+        }
+        target ??= solveWidthReflowOffset(session, measurements, listTop);
+      } else {
+        target = layout?.maxScroll ?? (pinnedTop ? 0 : bottomOffset(scrollEl)) + held;
+      }
+      if (target !== undefined) {
+        if (!writable) {
+          // Inertia owns the DOM offset. Replace only the not-yet-applied part of the hold.
+          v.scrollOffset = logicalTop;
+          if (layout) {
+            const delta = Math.min(layout.maxScroll, target) - logicalTop;
+            if (
+              Math.abs(delta) > 0.01 &&
+              applyVirtualizerScrollAdjustment(v, delta) &&
+              options.commitOnHoldAdjustment
+            ) {
+              requestCommit();
+            }
+          }
+        } else {
+          const desiredTop = Math.max(0, target - held);
+          let written = writeTop(scrollEl, desiredTop);
+          if (written < desiredTop - 0.5 && options.onClampedWrite?.(desiredTop, scrollEl, inner)) {
+            written = writeTop(scrollEl, desiredTop);
+          }
+          v.scrollOffset = written + held;
+        }
+      }
+      if (committed.current?.scroll === scrollEl) committed.current.scrollTop = scrollEl.scrollTop;
+    },
+    [latestAtTopRef, requestCommit, writeTop]
+  );
+  const applyDirectAnchor = useCallback(
+    (v: TimelineVirtualizer, onClampedWrite: OnClampedWrite) => {
+      const session = sessionRef.current;
+      const scrollEl = getScrollElement();
+      const inner = virtualInnerRef.current;
+      if (!session || !ownsOffset() || !scrollEl || !inner) return;
+      applySessionAnchor(v, scrollEl, inner, session, {
+        commitOnHoldAdjustment: false,
+        onClampedWrite,
+      });
+    },
+    [applySessionAnchor, getScrollElement, ownsOffset, virtualInnerRef]
   );
   const syncListTop = useCallback(
     (scroll: HTMLElement, viewTop = scroll.getBoundingClientRect().top) => {
@@ -351,7 +435,6 @@ export const useWidthReflowAnchor = ({
       scrollHeight - (Number.parseFloat(inner.style?.height ?? '') || 0)
     );
     const beforeList = inner.previousElementSibling;
-    const element = session?.kind === 'row' ? session.element : undefined;
     const syncGeometry =
       resettingView ||
       widthChangedInRender ||
@@ -388,47 +471,10 @@ export const useWidthReflowAnchor = ({
       return;
     }
     // The new row positions and list height are in the DOM; don't clamp to the old sizer.
-    const held = readVirtualizerHoldOffset(v);
-    const logicalTop = scroll.scrollTop + held;
-    const pinnedTop = pinsTop(session, latestAtTop);
-    const writable = canWriteScroll(v);
-    const layout =
-      !writable && !pinnedTop ? measureUnshiftedListLayout(v, scroll, inner) : undefined;
-    const listTop = layout?.listTop ?? committedListTopRef.current;
-    const elementTop =
-      element?.isConnected && inner.contains(element)
-        ? element.getBoundingClientRect().top
-        : undefined;
-    const clip = element?.closest(COLLAPSED_MESSAGE_SELECTOR);
-    let target: number | undefined;
-    if (session.kind === 'row') {
-      if (
-        element &&
-        elementTop !== undefined &&
-        (!clip || !inner.contains(clip) || elementTop < clip.getBoundingClientRect().bottom)
-      ) {
-        target = solveWidthReflowElementOffset(session, v, inner, element, elementTop, listTop);
-        if (target === undefined && writable) {
-          target = Math.max(0, logicalTop + elementTop - (view?.top ?? 0) - session.anchorY);
-        }
-      }
-      target ??= solveWidthReflowOffset(session, v.measurementsCache, listTop);
-    } else {
-      target = layout?.maxScroll ?? (pinnedTop ? 0 : bottomOffset(scroll)) + held;
-    }
-    if (target !== undefined) {
-      if (!writable) {
-        // Inertia owns the DOM offset. Replace only the not-yet-applied part of the hold.
-        v.scrollOffset = logicalTop;
-        if (layout) {
-          const delta = Math.min(layout.maxScroll, target) - logicalTop;
-          if (Math.abs(delta) > 0.01 && applyVirtualizerScrollAdjustment(v, delta)) requestCommit();
-        }
-      } else {
-        v.scrollOffset = writeTop(scroll, Math.max(0, target - held)) + held;
-      }
-    }
-    committed.current.scrollTop = scroll.scrollTop;
+    applySessionAnchor(v, scroll, inner, session, {
+      viewTop: view?.top ?? 0,
+      commitOnHoldAdjustment: true,
+    });
     if (session.settled) finish(scroll);
   };
 
@@ -551,12 +597,14 @@ export const useWidthReflowAnchor = ({
       getKind,
       elementNeedsCorrection,
       ownsOffset,
+      applyDirectAnchor,
       writeTop,
       syncListTop,
       committedListTopRef,
       readCommittedListTop,
     }),
     [
+      applyDirectAnchor,
       ensure,
       getKind,
       elementNeedsCorrection,

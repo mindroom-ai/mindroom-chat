@@ -1,9 +1,16 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { Text } from 'folds';
 import { saveFile } from '../../native/nativeFileSave';
 import { Chip } from '../../ui/glass/GlassPrimitives';
 import { DOWNLOAD_TYPE, type RoomFilesApi } from './api';
-import { filesText as s } from './strings';
 import type { VersionInfo } from './types';
 import * as css from './RoomFiles.css';
 
@@ -59,15 +66,24 @@ type FileDownloads = ReturnType<typeof useFileDownloads>;
 const FileDownloadsContext = createContext<FileDownloads | undefined>(undefined);
 
 /** List rows can disappear during refresh. Their transfers belong to the panel's access scope. */
-export function FileDownloadsProvider({ api, children }: { api: RoomFilesApi; children: ReactNode }) {
+export function FileDownloadsProvider({
+  api,
+  children,
+}: {
+  api: RoomFilesApi;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation();
   const downloads = useFileDownloads(api);
   return (
     <FileDownloadsContext value={downloads}>
       {downloads.failure && (
         <div role="alert" className={`${css.row} ${css.notice}`}>
-          <Text size="T300">{s.downloadNamedFailed(downloads.failure.name)}</Text>
+          <Text size="T300">
+            {t('featureUi.roomFiles.downloadNamedFailed', { name: downloads.failure.name })}
+          </Text>
           <Chip type="button" onClick={downloads.dismissFailure}>
-            {s.dismiss}
+            {t('featureUi.roomFiles.dismiss')}
           </Chip>
         </div>
       )}
@@ -92,14 +108,15 @@ export function FileDownloadAction({
   failed?: boolean;
   download: () => Promise<void>;
 }) {
+  const { t } = useTranslation();
   return (
     <div className={css.row}>
       <Chip type="button" disabled={busy} onClick={() => void download()}>
-        {busy ? s.downloading : s.download}
+        {busy ? t('featureUi.roomFiles.downloading') : t('featureUi.roomFiles.download')}
       </Chip>
       {failed && (
         <Text role="alert" size="T300">
-          {s.downloadFailed}
+          {t('featureUi.roomFiles.downloadFailed')}
         </Text>
       )}
     </div>

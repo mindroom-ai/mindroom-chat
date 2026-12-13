@@ -1,3 +1,4 @@
+import { getActivitySearchParams } from './pathSearchParam';
 import { describe, expect, it } from 'vitest';
 import {
   getActivityInvitesPath,
@@ -18,6 +19,8 @@ import { HOME_PATH, THREADS_PATH } from './paths';
 describe('Activity and Threads paths', () => {
   it('addresses the sections and their invite list', () => {
     expect(getActivityPath()).toBe('/activity/');
+    expect(getActivityPath('saved')).toBe('/activity/?tab=saved');
+    expect(getActivityPath('reminders')).toBe('/activity/?tab=reminders');
     expect(getActivityInvitesPath()).toBe('/activity/invites/');
     expect(getUsagePath()).toBe('/usage/');
   });
@@ -83,4 +86,11 @@ describe('isRoomIdOrAliasSegment', () => {
     expect(isRoomIdOrAliasSegment('threads')).toBe(false);
     expect(isRoomIdOrAliasSegment('')).toBe(false);
   });
+});
+
+it('reads only the supported Activity tab values', () => {
+  expect(getActivitySearchParams(new URLSearchParams('tab=saved&focusEvent=1')).tab).toBe('saved');
+  expect(getActivitySearchParams(new URLSearchParams('tab=reminders')).tab).toBe('reminders');
+  expect(getActivitySearchParams(new URLSearchParams('tab=mentions')).tab).toBeUndefined();
+  expect(getActivitySearchParams(new URLSearchParams()).tab).toBeUndefined();
 });

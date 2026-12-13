@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Room } from 'matrix-js-sdk';
 import { createInstance } from 'i18next';
 import { I18nextProvider } from 'react-i18next';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { Link, MemoryRouter, useLocation } from 'react-router-dom';
 import { ExploreTab } from './rail/ExploreTab';
 import { NavToActivePathProvider } from '../routes/useNavToActivePath';
 import { makeNavToActivePathAtom } from '../routes/navToActivePath';
@@ -121,6 +121,7 @@ const navigationAtWidth = (width: number, initialPath = '/home/') => (
           <SectionPageRoot nav={<aside data-testid="page-nav" />}>
             <main data-testid="page-content" />
             <LocationProbe />
+            <Link to="/activity?tab=saved">Go to Saved</Link>
           </SectionPageRoot>
         </NavigationProvider>
       </ScreenSizeProvider>
@@ -238,15 +239,17 @@ describe('MindroomNavigation', () => {
     let renderer: Renderer;
     act(() => {
       renderer = create(
-        <ScreenSizeProvider value={getScreenSize(1280)}>
-          <SpaceProvider value={{ roomId: '!resolved-space:example.org' } as Room}>
-            <NavigationProvider>
-              <SpacePageRoot nav={<aside />}>
-                <main />
-              </SpacePageRoot>
-            </NavigationProvider>
-          </SpaceProvider>
-        </ScreenSizeProvider>
+        <MemoryRouter>
+          <ScreenSizeProvider value={getScreenSize(1280)}>
+            <SpaceProvider value={{ roomId: '!resolved-space:example.org' } as Room}>
+              <NavigationProvider>
+                <SpacePageRoot nav={<aside />}>
+                  <main />
+                </SpacePageRoot>
+              </NavigationProvider>
+            </SpaceProvider>
+          </ScreenSizeProvider>
+        </MemoryRouter>
       );
     });
     expect(useNavToActivePathMapper).toHaveBeenCalledWith('!resolved-space:example.org', true);
@@ -335,6 +338,38 @@ describe('MindroomNavigation', () => {
     expectNavigationState(renderer, false);
     expect(localStorage.getItem(storageKey)).toBe('false');
 
+    act(() => renderer.unmount());
+  });
+
+  it.each(['saved', 'reminders'])(
+    'reveals Activity %s once without undoing a manual collapse',
+    async (tab) => {
+      localStorage.setItem(storageKey, 'true');
+      const renderer = renderNavigation(1280, `/activity/?tab=${tab}`);
+      expectNavigationState(renderer, false);
+      await act(() => findButtons(renderer, COLLAPSE_LABEL)[0]!.props.onClick());
+      expectNavigationState(renderer, true);
+      act(() => renderer.unmount());
+    }
+  );
+
+  it('reveals a collapsed panel when pushing the same tab to the slashless Activity index', async () => {
+    const renderer = renderNavigation(1280, '/activity/?tab=saved');
+    await act(() => findButtons(renderer, COLLAPSE_LABEL)[0]!.props.onClick());
+    expectNavigationState(renderer, true);
+    const jump = renderer.root.findByType(Link).findByType('a');
+    await act(() => jump.props.onClick({ button: 0, preventDefault: () => undefined }));
+    expectNavigationState(renderer, false);
+    act(() => renderer.unmount());
+  });
+
+  it('ignores the tab on a room URL but reveals the Activity index when asked', async () => {
+    localStorage.setItem(storageKey, 'true');
+    const renderer = renderNavigation(1280, '/activity/!room:example.org?tab=saved');
+    expectNavigationState(renderer, true);
+    const jump = renderer.root.findByType(Link).findByType('a');
+    await act(() => jump.props.onClick({ button: 0, preventDefault: () => undefined }));
+    expectNavigationState(renderer, false);
     act(() => renderer.unmount());
   });
 

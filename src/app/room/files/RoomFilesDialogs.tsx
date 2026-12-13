@@ -1,9 +1,9 @@
+import { useTranslation } from 'react-i18next';
 import { useState } from 'react';
 import { Input, Text } from 'folds';
 import type { RoomFilesApi } from './api';
 import { ConfirmButtons, FileDialog } from './controls';
 import { FolderPicker } from './FolderPicker';
-import { filesText as s } from './strings';
 import type { EntryInfo, RoomFilesError } from './types';
 import { isPanelNoticeError, type Mutation, type RoomFilesMutations } from './useRoomFiles';
 import * as css from './RoomFiles.css';
@@ -15,18 +15,20 @@ export const suggestedName = (error: RoomFilesError) =>
   typeof error.extra.suggested_name === 'string' ? error.extra.suggested_name : undefined;
 
 export function ChangeError({ error }: { error?: RoomFilesError }) {
+  const { t } = useTranslation();
   if (!error || isPanelNoticeError(error)) return null;
   return (
     <Text role="alert" size="T300">
-      {typeof error.detail === 'string' ? error.detail : s.failed}
+      {typeof error.detail === 'string' ? error.detail : t('featureUi.roomFiles.failed')}
     </Text>
   );
 }
 
 export function NameInput({ name, setName }: { name: string; setName: (name: string) => void }) {
+  const { t } = useTranslation();
   return (
     <label className={css.stack}>
-      <Text size="L400">{s.name}</Text>
+      <Text size="L400">{t('featureUi.roomFiles.name')}</Text>
       <Input
         type="text"
         size="300"
@@ -53,17 +55,18 @@ export function RoomFilesDialogs({
   changes: RoomFilesMutations;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const [name, setName] = useState(dialog.kind === 'rename' ? dialog.entry.name : '');
   const [error, setError] = useState<RoomFilesError>();
   const { kind } = dialog;
   const title =
     kind === 'create'
-      ? s.createFolder
+      ? t('featureUi.roomFiles.createFolder')
       : kind === 'rename'
-        ? s.rename
+        ? t('featureUi.roomFiles.rename')
         : kind === 'move'
-          ? s.move
-          : s.trashEntry;
+          ? t('featureUi.roomFiles.move')
+          : t('featureUi.roomFiles.trashEntry');
   const submit = async (action: Mutation) => {
     const result = await changes.mutate(action);
     if (result.kind === 'failed' && !isPanelNoticeError(result.error)) setError(result.error);
@@ -108,7 +111,9 @@ export function RoomFilesDialogs({
           }}
         >
           {kind === 'trash' ? (
-            <Text size="T300">{s.trashConfirm(dialog.entry.name)}</Text>
+            <Text size="T300">
+              {t('featureUi.roomFiles.trashConfirm', { name: dialog.entry.name })}
+            </Text>
           ) : (
             <NameInput name={name} setName={setName} />
           )}

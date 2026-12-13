@@ -204,7 +204,10 @@ export const getThreadsPath = (): string => THREADS_PATH;
 export const getThreadsRoomPath = (roomIdOrAlias: string, eventId?: string): string =>
   roomInSectionPath(THREADS_ROOM_PATH, roomIdOrAlias, eventId);
 
-export const getActivityPath = fixedPath(ACTIVITY_PATH);
+export type ActivitySearchTab = 'saved' | 'reminders';
+
+export const getActivityPath = (tab?: ActivitySearchTab): string =>
+  withSearchParam(ACTIVITY_PATH, { tab });
 export const getActivityInvitesPath = fixedPath(ACTIVITY_INVITES_PATH);
 export const getActivityRoomPath = (roomIdOrAlias: string, eventId?: string): string =>
   roomInSectionPath(ACTIVITY_ROOM_PATH, roomIdOrAlias, eventId);

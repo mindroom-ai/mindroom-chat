@@ -826,18 +826,25 @@ describe('useMediaCompression', () => {
     expect(harness.store.get(targetAtom)[1]?.file).toBe(zippedTxt);
   });
 
-  const runAutoZip = (h: ReturnType<typeof renderHook>, file: File, room: Room) => {
+  const runAutoZip = (
+    h: ReturnType<typeof renderHook>,
+    file: File,
+    room: Room,
+    options?: { ignoreMinSize?: boolean }
+  ) => {
     const atom = h.getTargetAtom(ROOM_ID);
     h.store.set(atom, { type: 'DELETE', item: h.store.get(atom) });
-    const job = h.api.createPendingAutoZip(file, room, ROOM_ID)!;
+    const job = h.api.createPendingAutoZip(file, room, ROOM_ID, options);
+    if (!job) throw new Error('Expected a pending auto-zip job');
     h.store.set(atom, { type: 'PUT', item: job.placeholder });
     job.start();
     return { job, current: () => h.store.get(atom)[0]! };
   };
 
-  it('auto-zips sub-limit files with Use original (post-zip & mid-zip) and falls back silently on no-savings', async () => {
+  it('can auto-zip files under 1 MB with Use original (post-zip & mid-zip) and fall back silently on no-savings', async () => {
     const encRoom = makeRoom(ROOM_ID, true);
     const h = renderHook({ room: encRoom, maxUploadSize: 50 * 1024 * 1024 });
+    const options = { ignoreMinSize: true };
     expect(
       h.api.createPendingAutoZip(
         makeSizedFile('s.json', 'application/json', 512 * 1024),
@@ -853,10 +860,10 @@ describe('useMediaCompression', () => {
       )
     ).toBeUndefined();
 
-    const rawJson = makeSizedFile('diag.json', 'application/json', 2 * 1024 * 1024);
+    const rawJson = makeSizedFile('diag.json', 'application/json', 512 * 1024);
     const zippedJson = makeSizedFile('diag.json.zip', 'application/zip', 180 * 1024);
     const encZip = makeSizedFile('diag.json.zip', 'application/octet-stream', 180 * 1024);
-    const encRaw = makeSizedFile('diag.json', 'application/octet-stream', 2 * 1024 * 1024);
+    const encRaw = makeSizedFile('diag.json', 'application/octet-stream', 512 * 1024);
     const prepSpy = vi
       .spyOn(uploadPreparation, 'createRoomUploadItems')
       .mockImplementation(async (files, _r, getMeta) =>
@@ -873,7 +880,7 @@ describe('useMediaCompression', () => {
       expect(opts.maxOutputBytes).toBeUndefined();
       return zipOk(rawJson, zippedJson);
     });
-    const first = runAutoZip(h, rawJson, encRoom);
+    const first = runAutoZip(h, rawJson, encRoom, options);
     expect(
       first.job.placeholder.compression?.status === 'compressing' &&
         first.job.placeholder.compression.useOriginal
@@ -894,7 +901,7 @@ describe('useMediaCompression', () => {
     });
 
     // 2. Mid-zip Use original aborts zipFile ({ status: 'aborted' }) and still restores rawFile.
-    const rawCsv = makeSizedFile('report.csv', 'text/csv', 2 * 1024 * 1024);
+    const rawCsv = makeSizedFile('report.csv', 'text/csv', 512 * 1024);
     let signal: AbortSignal | undefined;
     mockZipFile.mockImplementationOnce(async (_f: File, opts: { signal?: AbortSignal }) => {
       signal = opts.signal;
@@ -903,7 +910,7 @@ describe('useMediaCompression', () => {
       );
       return { status: 'aborted' as const };
     });
-    const second = runAutoZip(h, rawCsv, encRoom);
+    const second = runAutoZip(h, rawCsv, encRoom, options);
     await vi.waitFor(() => expect(signal).toBeDefined());
     await h.api.useOriginal(second.job.placeholder);
     expect(signal?.aborted).toBe(true);
@@ -911,28 +918,29 @@ describe('useMediaCompression', () => {
     expect(second.current().originalFile).toBe(rawCsv);
 
     // 3. Sub-limit no-savings falls back silently with compression: undefined.
-    const randomBin = makeSizedFile('random.bin', 'application/octet-stream', 2 * 1024 * 1024);
+    const tinyJson = new File(['{}'], 'tiny.json', { type: 'application/json' });
     mockZipFile.mockResolvedValueOnce({ status: 'no-savings' });
-    const third = runAutoZip(h, randomBin, encRoom);
+    const third = runAutoZip(h, tinyJson, encRoom, options);
     await vi.waitFor(() => expect(third.current().compression).toBeUndefined());
-    expect(third.current().originalFile).toBe(randomBin);
+    expect(third.current().originalFile).toBe(tinyJson);
     expect(isUploadItemReady(third.current())).toBe(true);
     prepSpy.mockRestore();
   });
 
   it('auto-zips oversized files without Use original, commits zipFailed when incompressible, and defers Home Ask encryption', async () => {
-    const limit = 10 * 1024 * 1024;
+    const limit = 256 * 1024;
+    const options = { ignoreMinSize: true };
     const room = makeRoom(ROOM_ID, false);
     const h = renderHook({ room, maxUploadSize: limit });
 
     // 1. Oversized compressible JSON zips with maxOutputBytes and omits useOriginal/sourceFile.
-    const bigJson = makeSizedFile('huge.json', 'application/json', 20 * 1024 * 1024);
-    const zippedJson = makeSizedFile('huge.json.zip', 'application/zip', 2 * 1024 * 1024);
+    const bigJson = makeSizedFile('large.json', 'application/json', 512 * 1024);
+    const zippedJson = makeSizedFile('large.json.zip', 'application/zip', 128 * 1024);
     mockZipFile.mockImplementationOnce(async (_f: File, opts: { maxOutputBytes?: number }) => {
       expect(opts.maxOutputBytes).toBe(limit);
       return zipOk(bigJson, zippedJson);
     });
-    const ok = runAutoZip(h, bigJson, room);
+    const ok = runAutoZip(h, bigJson, room, options);
     expect(
       ok.job.placeholder.compression?.status === 'compressing'
         ? ok.job.placeholder.compression.useOriginal
@@ -947,9 +955,9 @@ describe('useMediaCompression', () => {
     const encRoom = makeRoom(ROOM_ID, true);
     const encHarness = renderHook({ room: encRoom, maxUploadSize: limit });
     const prepareSpy = vi.spyOn(uploadPreparation, 'createRoomUploadItems');
-    const bigBin = makeSizedFile('random.bin', 'application/octet-stream', 20 * 1024 * 1024);
+    const bigBin = makeSizedFile('random.bin', 'application/octet-stream', 512 * 1024);
     mockZipFile.mockResolvedValueOnce({ status: 'too-large' });
-    const fail = runAutoZip(encHarness, bigBin, encRoom);
+    const fail = runAutoZip(encHarness, bigBin, encRoom, options);
     await vi.waitFor(() =>
       expect(fail.current().compression).toEqual({ status: 'zipFailed', reason: 'too-large' })
     );
@@ -967,7 +975,7 @@ describe('useMediaCompression', () => {
     encHarness.unmount();
 
     // 3. Deferred Home Ask preserves .zip without encrypting until Send.
-    const deferred = renderHook({ room: encRoom, deferUpload: true, maxUploadSize: limit });
+    const deferred = renderHook({ room: encRoom, deferUpload: true });
     const homeJson = makeSizedFile('logs.json', 'application/json', 2 * 1024 * 1024);
     const homeZip = makeSizedFile('logs.json.zip', 'application/zip', 150 * 1024);
     mockZipFile.mockResolvedValueOnce(zipOk(homeJson, homeZip));

@@ -145,7 +145,6 @@ import { PluginSidePanel } from './PluginSidePanel';
 import { MessageLinkCards } from './MessageLinkCards';
 import { usePluginPanel } from './usePluginPanel';
 import { RoomFilesPanelPart, useRoomFilesPanel } from './files/useRoomFilesPanel';
-import { filesText } from './files/strings';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useAlive } from '../lib/hooks/useAlive';
 import {
@@ -687,7 +686,7 @@ function RoomContent() {
       open: filesPanel.open,
       show: filesPanel.show,
       close: filesPanel.close,
-      label: filesText.title,
+      label: t('featureUi.roomFiles.title'),
       covers: mobile,
       render: () => (
         <ResizablePanel
@@ -697,8 +696,8 @@ function RoomContent() {
           minContentWidth={CONVERSATION_MIN_WIDTH}
           maxPanelWidth={SIDE_PANEL_MAX_WIDTH}
           passthrough={mobile}
-          resizeLabel={filesText.resize}
-          collapseLabel={filesText.close}
+          resizeLabel={t('featureUi.roomFiles.resize')}
+          collapseLabel={t('featureUi.roomFiles.close')}
           onCollapse={filesPanel.close}
           testId="resizable-room-files-panel"
         >

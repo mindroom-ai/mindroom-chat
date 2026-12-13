@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { SWIPE_LOCK_SLOP_PX } from '../../navigation/interactiveSwipeMath';
 
-/** The topmost anchor rows, their tops on screen, the scroll offset and the order then. */
+/** The topmost anchor rows, their tops excluding layout padding, the scroll offset and the order. */
 type RowsInView = {
   anchors: { id: string; top: number }[];
   scrollTop: number;
@@ -21,17 +21,18 @@ type RowsInView = {
   firstBottom: number;
 };
 
-const readAnchorLayout = (
-  view: HTMLElement,
-  elements = Array.from(view.querySelectorAll<HTMLElement>(ANCHOR_ROWS))
-) => ({
-  elements,
-  sections: elements.filter((element) => element.hasAttribute('data-compact-section')),
-  scrollPaddingTop: elements.length
-    ? Number.parseFloat(getComputedStyle(view).scrollPaddingTop) || 0
-    : 0,
-  scrollHeight: view.scrollHeight,
-});
+const readAnchorLayout = (view: HTMLElement) => {
+  const elements = Array.from(view.querySelectorAll<HTMLElement>(ANCHOR_ROWS));
+  const style = elements.length ? getComputedStyle(view) : undefined;
+  return {
+    elements,
+    sections: elements.filter((element) => element.hasAttribute('data-compact-section')),
+    scrollPaddingTop: Number.parseFloat(style?.scrollPaddingTop ?? '') || 0,
+    // The measured toolbar can update scroll-padding before layout applies the actual padding.
+    paddingTop: Number.parseFloat(style?.paddingTop ?? '') || 0,
+    scrollHeight: view.scrollHeight,
+  };
+};
 type AnchorLayout = ReturnType<typeof readAnchorLayout>;
 
 type SectionRowKey = (section: string) => string;
@@ -53,7 +54,7 @@ const anchorKey = (
 
 const rowsInView = (
   view: HTMLElement,
-  { elements, scrollPaddingTop }: AnchorLayout,
+  { elements, paddingTop, scrollPaddingTop }: AnchorLayout,
   viewTop: number,
   order: readonly string[],
   sectionRowKey?: SectionRowKey,
@@ -82,7 +83,7 @@ const rowsInView = (
     if (!id && index !== low) continue;
     const rect = element.getBoundingClientRect();
     if (index === low) firstBottom = rect.bottom;
-    if (id) anchors.push({ id, top: rect.top });
+    if (id) anchors.push({ id, top: rect.top - paddingTop });
   }
   return anchors.length > 0
     ? { anchors, scrollTop: view.scrollTop, viewTop, order, low, prevBottom, firstBottom }
@@ -154,7 +155,8 @@ export const useCompactScrollFallback = (
       layoutRef.current = rowsInViewRef.current = undefined;
       return;
     }
-    const elements = Array.from(view.querySelectorAll<HTMLElement>(ANCHOR_ROWS));
+    const layout = readAnchorLayout(view);
+    const { elements, paddingTop } = layout;
     const before = rowsInViewRef.current;
     if (before && view.scrollTop === before.scrollTop) {
       const stationary =
@@ -168,10 +170,12 @@ export const useCompactScrollFallback = (
         .find(({ element }) => element);
       // WebKit can parse overflow-anchor without keeping these rows in place. Read the anchor's
       // geometry before checking the offset again so native anchoring can finish first.
-      const moved = anchor?.element ? anchor.element.getBoundingClientRect().top - anchor.top : 0;
+      const moved = anchor?.element
+        ? anchor.element.getBoundingClientRect().top - paddingTop - anchor.top
+        : 0;
       if (Math.abs(moved) >= 0.5 && view.scrollTop === before.scrollTop) view.scrollTop += moved;
     }
-    layoutRef.current = readAnchorLayout(view, elements);
+    layoutRef.current = layout;
     rowsInViewRef.current =
       view.scrollTop > 0 && elements.length > 0
         ? rowsInView(

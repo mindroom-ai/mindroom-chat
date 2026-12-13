@@ -1,5 +1,6 @@
+import type { TFunction } from 'i18next';
 import type { CallTranscriptTurn } from '../../../matrix/protocol/callTranscript';
-import { shareStrings as s } from './strings';
+import { stripBidiControls } from '../../../rich-text/linkDestination';
 
 export type ExcerptDraft = {
   id: number;
@@ -50,20 +51,24 @@ export const selectUnassignedTurns = (
   return next;
 };
 
-const makeDraft = (id: number, turnCount: number): ExcerptDraft => ({
+const makeDraft = (t: TFunction, id: number, turnCount: number): ExcerptDraft => ({
   id,
-  title: s.excerptTitle(id),
+  // Strip only the generated title's UI isolates, not anything the person types into the draft.
+  title: stripBidiControls(t('featureUi.transcriptSharing.excerptTitle', { number: id })),
   note: '',
   selectedIndices: selectAllTurns(turnCount),
   destinationRoomId: null,
 });
 
-export const createInitialDrafts = (turnCount: number): ExcerptDraft[] => [makeDraft(1, turnCount)];
-
-export const addExcerptDraft = (drafts: readonly ExcerptDraft[], id: number): ExcerptDraft[] => [
-  ...drafts,
-  makeDraft(id, 0),
+export const createInitialDrafts = (t: TFunction, turnCount: number): ExcerptDraft[] => [
+  makeDraft(t, 1, turnCount),
 ];
+
+export const addExcerptDraft = (
+  t: TFunction,
+  drafts: readonly ExcerptDraft[],
+  id: number
+): ExcerptDraft[] => [...drafts, makeDraft(t, id, 0)];
 
 export const removeExcerptDraft = (drafts: ExcerptDraft[], id: number): ExcerptDraft[] =>
   drafts.length > 1 ? drafts.filter((draft) => draft.id !== id) : drafts;

@@ -12,7 +12,7 @@ export const footerInset = 'var(--room-footer-height, 0px)';
 export const jumpLane = createVar();
 export const overviewInset = 'var(--room-overview-height, 0px)';
 /**
- * For the container of a room's rows or cards, which reads no inset. The room's box sets the
+ * For the container of rows or cards, which reads no inset. The room or All Threads page sets the
  * overview inset for its whole view, and a custom property is inherited: without a fixed value
  * here, every change of the filter bar's height would restyle each row and card below. A new
  * reader of the inset must not render inside the Compact card list or the room's virtual inner
@@ -85,6 +85,7 @@ export const DockBars = style({
   pointerEvents: 'none',
 });
 globalStyle(`${DockBars} > *`, { pointerEvents: 'auto' });
+export const overviewZIndex = 5;
 export const Overview = style([
   glassFadeDown,
   {
@@ -92,15 +93,21 @@ export const Overview = style([
     insetInline: 0,
     top: headerInset,
     // Holds the fade behind the bar but above the timeline.
-    zIndex: 5,
+    zIndex: overviewZIndex,
     display: 'flow-root',
   },
 ]);
-export const Scroll = style([
+export const ScrollViewport = style([
   Viewport,
   {
     scrollPaddingTop: topInset,
     scrollPaddingBottom: footerInset,
+  },
+]);
+export const Scroll = style([
+  ScrollViewport,
+  {
+    overflowAnchor: 'none',
   },
 ]);
 export const Scrollbar = style({ top: controlsTopInset, bottom: footerInset, zIndex: 3 });

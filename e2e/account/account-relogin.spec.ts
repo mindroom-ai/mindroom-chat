@@ -37,7 +37,7 @@ test('re-logging the same account through Add account does not create duplicates
 
   const initialSession = await getStoredSessionByUsername(page, primaryCredentials.username);
 
-  await chooseFromAccountMenu(page, 'Add Account');
+  await chooseFromAccountMenu(page, 'Add account');
   await expect(page).toHaveURL(/addAccount=1/);
 
   await loginWithPassword(page, {

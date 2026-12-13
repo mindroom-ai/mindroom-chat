@@ -50,9 +50,7 @@ describe('excerpt delivery', () => {
   it('blocks an encrypted source to a plaintext target before any network operation', async () => {
     const { mx, source, send } = setup();
     encryptRoom(source);
-    await expect(createExcerptSender(mx, SOURCE, FIRST, large)()).rejects.toThrow(
-      'only be shared to an encrypted room'
-    );
+    await expect(createExcerptSender(mx, SOURCE, FIRST, large)()).rejects.toThrow('blocked');
     expect(upload).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();
   });
@@ -64,8 +62,8 @@ describe('excerpt delivery', () => {
       encryptRoom(source);
       return file;
     });
-    await expect(attempt()).rejects.toThrow('only be shared to an encrypted room');
-    await expect(attempt()).rejects.toThrow('only be shared to an encrypted room');
+    await expect(attempt()).rejects.toThrow('blocked');
+    await expect(attempt()).rejects.toThrow('blocked');
     expect(upload).toHaveBeenCalledTimes(1);
     expect(send).not.toHaveBeenCalled();
     encryptRoom(dest);
@@ -79,7 +77,7 @@ describe('excerpt delivery', () => {
       encryptRoom(dest);
       return file;
     });
-    await expect(createExcerptSender(mx, SOURCE, FIRST, large)()).rejects.toThrow('have changed');
+    await expect(createExcerptSender(mx, SOURCE, FIRST, large)()).rejects.toThrow('unavailable');
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -90,24 +88,24 @@ describe('excerpt delivery', () => {
     const attempt = createExcerptSender(mx, SOURCE, FIRST, large);
     await expect(attempt()).rejects.toThrow('Response lost');
     encryptRoom(dest);
-    await expect(attempt()).rejects.toThrow('have changed');
+    await expect(attempt()).rejects.toThrow('unavailable');
     expect(upload).toHaveBeenCalledTimes(1);
     expect(send).toHaveBeenCalledTimes(1);
   });
 
   it('fails closed if the client is stopped, a room is unavailable or no longer joined, or permissions change', () => {
     const { mx, source, dest } = setup();
-    expect(() => validateShareTarget(mx, SOURCE, '!missing:example.org')).toThrow('have changed');
+    expect(() => validateShareTarget(mx, SOURCE, '!missing:example.org')).toThrow('unavailable');
     vi.mocked(mx.getSyncState).mockReturnValueOnce(SyncState.Stopped);
-    expect(() => validateShareTarget(mx, SOURCE, FIRST)).toThrow('have changed');
+    expect(() => validateShareTarget(mx, SOURCE, FIRST)).toThrow('unavailable');
     source.updateMyMembership('leave');
-    expect(() => validateShareTarget(mx, SOURCE, FIRST)).toThrow('have changed');
+    expect(() => validateShareTarget(mx, SOURCE, FIRST)).toThrow('unavailable');
     source.updateMyMembership('join');
     dest.updateMyMembership('invite');
-    expect(() => validateShareTarget(mx, SOURCE, FIRST)).toThrow('have changed');
+    expect(() => validateShareTarget(mx, SOURCE, FIRST)).toThrow('unavailable');
     dest.updateMyMembership('join');
     seedState(dest, 'm.room.power_levels', { events_default: 50 });
-    expect(() => validateShareTarget(mx, SOURCE, FIRST)).toThrow('have changed');
+    expect(() => validateShareTarget(mx, SOURCE, FIRST)).toThrow('unavailable');
   });
 
   it.each([false, true])(

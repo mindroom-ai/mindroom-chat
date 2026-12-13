@@ -20,7 +20,6 @@ import {
   version,
 } from './fixtures.test.shared';
 import { RoomFilesPanel } from './RoomFilesPanel';
-import { filesText } from './strings';
 
 const request = vi.hoisted(() => vi.fn());
 const picker = vi.hoisted(() => vi.fn<(files: File[]) => void>());
@@ -145,7 +144,9 @@ it.each(['Files', 'Versions'])(
       const current = await screen.findByRole('heading', { name: 'Version 2 · Current' });
       fireEvent.click(within(current.closest('li')!).getByRole('button', { name: 'Preview' }));
     } else fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
-    expect(await screen.findByText(filesText.binary)).toBeTruthy();
+    expect(
+      await screen.findByText('No inline preview is available for this version.')
+    ).toBeTruthy();
 
     currentStatus = { ...status, quota: null };
     await act(async () => upload.resolve(entry));
@@ -177,7 +178,7 @@ it.each(['Files', 'Versions'])(
     expect(await screen.findAllByRole('button', { name: 'Preview' })).toHaveLength(
       from === 'Versions' ? 2 : 1
     );
-    expect(screen.queryByText(filesText.binary)).toBeNull();
+    expect(screen.queryByText('No inline preview is available for this version.')).toBeNull();
   }
 );
 
@@ -191,7 +192,9 @@ it('lets the user dismiss the uncertain mutation notice', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Upload files' }));
   act(() => picker([new File(['one'], 'unrelated.txt')]));
 
-  const message = await screen.findByText(filesText.uncertain);
+  const message = await screen.findByText(
+    'The change may have completed. Room files were refreshed. Check the result before trying again.'
+  );
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
   expect(message.isConnected).toBe(false);
 });
@@ -356,7 +359,7 @@ it('lets the user dismiss the failure of a list download', async () => {
   render(view());
   fireEvent.click(await screen.findByRole('button', { name: 'Download' }));
   const alert = await screen.findByRole('alert');
-  expect(alert.textContent).toContain(filesText.downloadNamedFailed(entry.name));
+  expect(alert.textContent).toContain(`Could not download ${entry.name}.`);
   fireEvent.click(within(alert).getByRole('button', { name: 'Dismiss' }));
   expect(screen.queryByRole('alert')).toBeNull();
   expect(saveFile).not.toHaveBeenCalled();

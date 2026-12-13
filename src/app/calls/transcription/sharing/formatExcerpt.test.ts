@@ -1,11 +1,21 @@
 // @vitest-environment jsdom
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Room } from 'matrix-js-sdk';
+import i18n from '../../../i18n/i18n';
+import ar from '../../../i18n/locales/additions/ar.json';
+import { localDigits } from '../../../lib/localDigits';
 import { getMatrixToRoom, getMatrixToRoomEvent } from '../../../matrix/matrix-to';
 import { getMemberDisplayName } from '../../../matrix/room';
 import { MAX_EVENT_CONTENT_BYTES } from '../../../matrix/protocol/longText';
+import {
+  getReactCustomHtmlParser,
+  LINKIFY_OPTS,
+} from '../../../messages/html/react-custom-html-parser';
+import { parseHtml } from '../../../rich-text/parseHtml';
 import { getHomeRoomPath, getSpaceRoomPath } from '../../../routes/pathUtils';
 import { excerptSpeakerResolver, formatExcerpt, needsLongTextSidecar } from './formatExcerpt';
+import { createInitialDrafts } from './segments';
 import {
   AGENT,
   ME,
@@ -19,7 +29,7 @@ import {
 
 const draft = { title: 'Call excerpt', note: '', selectedIndices: new Set([2, 0, 1]) };
 const formatNote = (note: string, room: Room) =>
-  formatExcerpt(room, transcript, { ...draft, note, selectedIndices: new Set() });
+  formatExcerpt(i18n.t, room, transcript, { ...draft, note, selectedIndices: new Set() });
 const eventHash = `$${'Ab0+/'.repeat(8)}abc`;
 const roomHash = `!${'Ab0_-'.repeat(8)}abc`;
 const standaloneIds = [
@@ -40,7 +50,7 @@ describe('excerpt formatting', () => {
     const room = makeRoom(makeClient(), SOURCE, 'Private planning room');
     addSpeaker(room, AGENT, 'Reader');
     expect(getMemberDisplayName(room, ME)).toContain(ME);
-    const result = formatExcerpt(room, transcript, draft);
+    const result = formatExcerpt(i18n.t, room, transcript, draft);
     expect(result).toEqual({
       msgtype: 'm.text',
       body: '### Call excerpt\n\nCall duration: 2 min\n\n**Reader (0:00):** Opening point\n\n**Reader:** Follow-up detail\n\n**Reader (1:00):** Discussion point',
@@ -49,6 +59,35 @@ describe('excerpt formatting', () => {
         '<h3>Call excerpt</h3>\n<p>Call duration: 2 min</p>\n<p><strong>Reader (0:00):</strong> Opening point</p>\n<p><strong>Reader:</strong> Follow-up detail</p>\n<p><strong>Reader (1:00):</strong> Discussion point</p>',
       'm.mentions': {},
     });
+  });
+
+  it('shares the Arabic title and duration without isolates, leaving spoken text intact', () => {
+    const locale = i18n.cloneInstance({ forkResourceStore: true });
+    locale.addResourceBundle('ar', 'translation', ar);
+    const t = locale.getFixedT('ar');
+    const mx = makeClient();
+    const room = makeRoom(mx, SOURCE, 'Private planning room');
+    const text = 'Spoken \u2068aside\u2069';
+    const result = formatExcerpt(
+      t,
+      room,
+      { durationSeconds: 180, turns: [{ sender: ME, text }] },
+      createInitialDrafts(t, 1)[0]!,
+      'ar'
+    );
+    const title = `المقتطف ${localDigits('1', 'ar')}`;
+    const minutes = new Intl.NumberFormat('ar', { style: 'unit', unit: 'minute' }).format(3);
+    const duration = `مدة المكالمة: ${minutes}`;
+    expect(result.body).toBe(`### ${title}\n\n${duration}\n\n**Reader:** ${text}`);
+
+    const options = getReactCustomHtmlParser(mx, room.roomId, { linkifyOpts: LINKIFY_OPTS });
+    const markup = renderToStaticMarkup(parseHtml(result.formatted_body, options));
+    const rendered = new DOMParser().parseFromString(markup, 'text/html');
+    expect(rendered.querySelector('h3')?.textContent).toBe(title);
+    expect(Array.from(rendered.querySelectorAll('p'), ({ textContent }) => textContent)).toEqual([
+      duration,
+      'Reader: Spoken <U+2068>aside<U+2069>',
+    ]);
   });
 
   it('scrubs source metadata, standalone identifiers and permalinks from all editable and spoken content', () => {
@@ -61,6 +100,7 @@ describe('excerpt formatting', () => {
     const words =
       'Ask (@extra:example.org), !other:server.test, #build:example.org, #extra:example.org, !opaqueSource or https://matrix.to/#/%40reader%3Aexample.org from Private planning room. Email work_call+notes@example.org.';
     const result = formatExcerpt(
+      i18n.t,
       room,
       { ...transcript, turns: [{ sender: AGENT, text: words }] },
       {
@@ -91,6 +131,7 @@ describe('excerpt formatting', () => {
     const email = 'work_call+notes@example.org';
     const publicUrl = 'https://docs.example.org/guide';
     const result = formatExcerpt(
+      i18n.t,
       room,
       {
         ...transcript,
@@ -121,6 +162,7 @@ describe('excerpt formatting', () => {
     expect(copyLink).toContain('/%23design(review):example.org');
     const text = 'See #notes(review):example.org or ask work_call+notes@example.org.';
     const result = formatExcerpt(
+      i18n.t,
       room,
       { ...transcript, turns: [{ sender: ME, text }] },
       { ...draft, note: `See (${copyLink}).` }
@@ -401,6 +443,7 @@ describe('excerpt formatting', () => {
     room.recalculate();
     expect(room.name).toBe('Helper');
     const result = formatExcerpt(
+      i18n.t,
       room,
       { ...transcript, turns: [{ sender: AGENT, text: 'Ask Helper to check the notes.' }] },
       draft
@@ -415,6 +458,7 @@ describe('excerpt formatting', () => {
     const room = makeRoom(makeClient(), SOURCE, 'Design');
     seedState(room, 'm.room.canonical_alias', { alias: '#desk:example.org' });
     const result = formatExcerpt(
+      i18n.t,
       room,
       {
         ...transcript,
@@ -449,7 +493,12 @@ describe('excerpt formatting', () => {
   ])('matches room %j when it is spoken as %j', (name, spoken, expected) => {
     const room = makeRoom(makeClient(), SOURCE, name);
     const text = `We discussed the rollout in ${spoken} yesterday`;
-    const result = formatExcerpt(room, { ...transcript, turns: [{ sender: ME, text }] }, draft);
+    const result = formatExcerpt(
+      i18n.t,
+      room,
+      { ...transcript, turns: [{ sender: ME, text }] },
+      draft
+    );
     const markdown = expected.replace('[redacted]', String.raw`\[redacted\]`);
     expect(result.body).toContain(`We discussed the rollout in ${markdown} yesterday`);
     expect(result.formatted_body).toContain(`We discussed the rollout in ${expected} yesterday`);
@@ -487,7 +536,7 @@ describe('excerpt formatting', () => {
   it('removes hidden name disguises and falls back to a localpart, never a full ID', () => {
     const room = makeRoom(makeClient(), SOURCE, 'Private room');
     addSpeaker(room, AGENT, '\u200b@someone:example.org');
-    const speaker = excerptSpeakerResolver(room);
+    const speaker = excerptSpeakerResolver(i18n.t, room);
     expect(speaker(AGENT)).toBe('mindroom_helper');
     expect(speaker('@former:example.org')).toBe('former');
   });
@@ -496,6 +545,7 @@ describe('excerpt formatting', () => {
     const room = makeRoom(makeClient(), SOURCE, 'Private room');
     addSpeaker(room, AGENT, '*Helper* <b>');
     const result = formatExcerpt(
+      i18n.t,
       room,
       {
         durationSeconds: 7,
@@ -517,9 +567,14 @@ describe('excerpt formatting', () => {
 
   it('keeps full speech and indicates when the serialized event needs a sidecar', () => {
     const room = makeRoom(makeClient(), SOURCE, 'Private room');
-    expect(needsLongTextSidecar(formatExcerpt(room, transcript, draft))).toBe(false);
+    expect(needsLongTextSidecar(formatExcerpt(i18n.t, room, transcript, draft))).toBe(false);
     const text = `${'é'.repeat(MAX_EVENT_CONTENT_BYTES / 4)} final words`;
-    const full = formatExcerpt(room, { ...transcript, turns: [{ sender: ME, text }] }, draft);
+    const full = formatExcerpt(
+      i18n.t,
+      room,
+      { ...transcript, turns: [{ sender: ME, text }] },
+      draft
+    );
     expect(full.body).toContain(text);
     expect(full.formatted_body).toContain(text);
     expect(needsLongTextSidecar(full)).toBe(true);

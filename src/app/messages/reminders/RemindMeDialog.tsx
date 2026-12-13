@@ -1,6 +1,7 @@
 import { useId, useRef, useState, type FormEvent } from 'react';
 import { Box, Button, Chip, Input, Text, TextArea } from 'folds';
 import classNames from 'classnames';
+import { reminderErrorKind } from './api';
 import { useTranslation } from 'react-i18next';
 import type { MindroomTransport } from '../../computer/mindroomTransport';
 import { DialogCloseButton, SheetScrollArea } from '../../ui/DialogChrome';
@@ -17,7 +18,6 @@ import {
   reminderPresetTime,
   type ReminderPresetId,
 } from './reminderPresets';
-import { reminderErrorText, reminderStrings as strings } from './strings';
 import { useCreateReminder, useUpdateReminder } from './useReminders';
 import * as css from './RemindMeDialog.css';
 
@@ -29,7 +29,7 @@ type RemindMeDialogProps = {
 
 export function RemindMeDialog(props: RemindMeDialogProps) {
   const { route, opener, onClose } = props;
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation();
   const original = props.mode === 'edit' ? props.reminder : undefined;
   const initialDue = original ? new Date(original.due_at) : undefined;
   const initialTime = initialDue ? formatDateTimeLocalValue(initialDue) : '';
@@ -37,7 +37,7 @@ export function RemindMeDialog(props: RemindMeDialogProps) {
   const [preset, setPreset] = useState<{ id: ReminderPresetId; due: Date }>();
   const initialNote = original?.note ?? '';
   const [note, setNote] = useState(initialNote);
-  const [timeError, setTimeError] = useState<string>();
+  const [timeError, setTimeError] = useState<'tooSoon' | 'timeInvalid'>();
   const create = useCreateReminder(route);
   const update = useUpdateReminder(route);
   const { available, mutation } = original ? update : create;
@@ -70,9 +70,10 @@ export function RemindMeDialog(props: RemindMeDialogProps) {
     event.preventDefault();
     if (submitting.current || locked || noChange) return;
     const now = new Date();
-    const due = preset && isRelativePreset(preset.id) ? reminderPresetTime(preset.id, now) : dueTime;
+    const due =
+      preset && isRelativePreset(preset.id) ? reminderPresetTime(preset.id, now) : dueTime;
     if (!due || (changedTime && due.getTime() - now.getTime() < 30_000)) {
-      setTimeError(due ? strings.tooSoon : strings.timeInvalid);
+      setTimeError(due ? 'tooSoon' : 'timeInvalid');
       return;
     }
     setTimeError(undefined);
@@ -96,7 +97,7 @@ export function RemindMeDialog(props: RemindMeDialogProps) {
       submitting.current = false;
     }
   };
-  const title = original ? strings.edit : strings.create;
+  const title = original ? t('featureUi.reminders.editReminder') : t('featureUi.reminders.create');
   const confirmedTime = mutation.data ? new Date(mutation.data.due_at) : undefined;
   const shownTime = confirmedTime ?? dueTime;
   return (
@@ -114,7 +115,7 @@ export function RemindMeDialog(props: RemindMeDialogProps) {
           </Text>
         </Box>
         <DialogCloseButton
-          label={strings.close}
+          label={t('featureUi.reminders.close')}
           aria-disabled={mutation.isPending}
           onClick={close}
         />
@@ -122,7 +123,11 @@ export function RemindMeDialog(props: RemindMeDialogProps) {
       <form className={css.Form} onSubmit={(event) => void submit(event)} noValidate>
         <SheetScrollArea>
           <div className={css.Fields}>
-            <div className={css.Presets} role="group" aria-label={strings.presetsLabel}>
+            <div
+              className={css.Presets}
+              role="group"
+              aria-label={t('featureUi.reminders.presetsLabel')}
+            >
               {PRESET_IDS.map((id) => (
                 <Chip
                   key={id}
@@ -133,12 +138,12 @@ export function RemindMeDialog(props: RemindMeDialogProps) {
                   aria-pressed={preset?.id === id}
                   onClick={() => selectPreset(id)}
                 >
-                  <Text size="T200">{strings.presets[id]}</Text>
+                  <Text size="T200">{t(`featureUi.reminders.presets.${id}`)}</Text>
                 </Chip>
               ))}
             </div>
             <Text as="label" htmlFor={timeId} size="T200">
-              {strings.time}
+              {t('featureUi.reminders.time')}
             </Text>
             <Input
               id={timeId}
@@ -162,7 +167,7 @@ export function RemindMeDialog(props: RemindMeDialogProps) {
             )}
             {timeError && (
               <Text id={timeErrorId} size="T200" role="alert">
-                {timeError}
+                {t(`featureUi.reminders.${timeError}`)}
               </Text>
             )}
             <TextArea
@@ -171,8 +176,8 @@ export function RemindMeDialog(props: RemindMeDialogProps) {
               className={classNames(chrome.InsetField, css.Note)}
               dir="auto"
               maxLength={500}
-              aria-label={strings.note}
-              placeholder={strings.note}
+              aria-label={t('featureUi.reminders.note')}
+              placeholder={t('featureUi.reminders.note')}
               value={note}
               disabled={locked}
               onChange={(event) => setNote(event.target.value)}
@@ -182,15 +187,23 @@ export function RemindMeDialog(props: RemindMeDialogProps) {
         <div className={chrome.SheetFooter}>
           <Box direction="Column" gap="200">
             <Text size="T200" role="status" className={css.Confirmation}>
-              {mutation.isSuccess ? (original ? strings.updated : strings.created) : null}
+              {mutation.isSuccess
+                ? original
+                  ? t('featureUi.reminders.updated')
+                  : t('featureUi.reminders.created')
+                : null}
             </Text>
             {mutation.error && (
               <Text size="T200" role="alert">
-                {reminderErrorText(mutation.error)}
+                {t(`featureUi.reminders.errors.${reminderErrorKind(mutation.error)}`)}
               </Text>
             )}
             <Button type="submit" variant="Primary" disabled={locked || noChange}>
-              <Text size="B300">{mutation.isPending ? strings.saving : strings.save}</Text>
+              <Text size="B300">
+                {mutation.isPending
+                  ? t('featureUi.reminders.saving')
+                  : t('featureUi.reminders.save')}
+              </Text>
             </Button>
           </Box>
         </div>

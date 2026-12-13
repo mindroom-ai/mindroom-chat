@@ -158,6 +158,8 @@ vi.mock('../app/ui/styles/RoomOverlay.css', () => ({
   DockRow: 'room-dock-row',
   DockBars: 'room-dock-bars',
   Overview: 'room-overview',
+  overviewZIndex: 5,
+  ScrollViewport: 'room-scroll-viewport',
   Scroll: 'room-scroll',
   Scrollbar: 'room-scrollbar',
   headerInset: 'var(--room-header-height, 0px)',
@@ -165,6 +167,7 @@ vi.mock('../app/ui/styles/RoomOverlay.css', () => ({
   jumpLane: 'var(--room-jump-lane)',
   topInset: '0px',
   controlsTopInset: '0px',
+  overviewInset: 'var(--room-overview-height, 0px)',
   overviewInsetStop: {},
 }));
 

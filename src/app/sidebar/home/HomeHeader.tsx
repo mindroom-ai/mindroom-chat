@@ -1,11 +1,11 @@
-import { Box, Text } from 'folds';
+import { Box, Line, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { MarkRoomsReadMenuItem } from '../../notifications/MarkRoomsReadMenuItem';
 import { MenuGroup } from '../../ui/MenuEntry';
 import { NavOptionsMenu } from '../../ui/nav/NavOptionsMenu';
 import { PageNavHeader } from '../../ui/page/Page';
 import type { RoomOrder } from '../room-nav/roomOrder';
-import { RoomSortMenu } from '../room-nav/RoomSortMenu';
+import { RoomSortMenuContent } from '../room-nav/RoomSortMenuContent';
 import { ListChrome, ListHeaderAction } from '../ListNavigation.css';
 import { HiddenRailPages } from './HiddenRailPages';
 import { MacAppMenuEntry } from './MacAppMenuEntry';
@@ -15,7 +15,7 @@ export type HomeHeaderProps = {
   sort?: Pick<RoomOrder, 'mode' | 'showTimes' | 'hasSavedOrder' | 'setMode' | 'setShowTimes'>;
 };
 
-/** Home sidebar header with room sort menu, Mark as Read, and hidden rail page entries. */
+/** Home sidebar header and options: sort rooms, mark as read, and reach hidden rail pages. */
 export function HomeHeader({ roomIds, sort }: HomeHeaderProps) {
   const { t } = useTranslation();
   return (
@@ -26,34 +26,35 @@ export function HomeHeader({ roomIds, sort }: HomeHeaderProps) {
             {t('nav.home')}
           </Text>
         </Box>
-        <Box alignItems="Center" gap="100" shrink="No">
-          {sort && (
-            <RoomSortMenu
-              mode={sort.mode}
-              showTimes={sort.showTimes}
-              hasSavedOrder={sort.hasSavedOrder}
-              onModeChange={sort.setMode}
-              onShowTimesChange={sort.setShowTimes}
-              buttonClassName={ListHeaderAction}
-            />
+        <NavOptionsMenu
+          label={t('featureUi.homeNav.options')}
+          width={220}
+          menuRole="menu"
+          buttonClassName={ListHeaderAction}
+        >
+          {(close) => (
+            <>
+              {sort && (
+                <>
+                  <RoomSortMenuContent
+                    mode={sort.mode}
+                    showTimes={sort.showTimes}
+                    hasSavedOrder={sort.hasSavedOrder}
+                    onModeChange={sort.setMode}
+                    onShowTimesChange={sort.setShowTimes}
+                    onClose={close}
+                  />
+                  <Line size="300" />
+                </>
+              )}
+              <MenuGroup>
+                <MarkRoomsReadMenuItem roomIds={roomIds} onClose={close} />
+              </MenuGroup>
+              <HiddenRailPages onClose={close} />
+              <MacAppMenuEntry onClose={close} />
+            </>
           )}
-          {/* Its own name, so it is not taken for a room's More Options button. */}
-          <NavOptionsMenu
-            label={t('featureUi.homeNav.options')}
-            width={200}
-            buttonClassName={ListHeaderAction}
-          >
-            {(close) => (
-              <>
-                <MenuGroup>
-                  <MarkRoomsReadMenuItem roomIds={roomIds} onClose={close} />
-                </MenuGroup>
-                <HiddenRailPages onClose={close} />
-                <MacAppMenuEntry onClose={close} />
-              </>
-            )}
-          </NavOptionsMenu>
-        </Box>
+        </NavOptionsMenu>
       </Box>
     </PageNavHeader>
   );
