@@ -268,6 +268,37 @@ it('keeps an independently unread reply when the approval is removed from the se
   expect(refreshed.entry?.isUnread).toBe(false);
 });
 
+it.each([false, true])('follows a reply mention edited only in a listing (now %s)', async (now) => {
+  const mentions = { 'm.mentions': { user_ids: [ME] } };
+  const original = reply('$reply', 200, 'Lavender', now ? {} : mentions);
+  const warm = setup();
+  await warm.addLiveEvents([root(), original], { addToState: false, fromCache: true });
+  const initial = captureLive(warm, liveEntry(warm));
+  const reopen = createCheckpointRoomReader(setup(), ME);
+  expect(reopen(initial).entry?.isForUser).toBe(!now);
+
+  const edit = reply('$edit', 300, '* Rosemary', {
+    'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+    'm.new_content': { msgtype: 'm.text', body: 'Rosemary', ...(now && mentions) },
+  });
+  const updated = { ...original.event, unsigned: { 'm.relations': { 'm.replace': edit.event } } };
+  const list = (fact: typeof initial, latest: MatrixEvent['event']) => {
+    const room = setup();
+    const listed = root();
+    const bundle = { count: 1, latest_event: latest };
+    listed.setUnsigned({ 'm.relations': { 'm.thread': bundle } });
+    room.processListedThreadRoots([listed], true, [listed.event]);
+    expect(room.getThread('$root')!.findEventById('$reply')).toBeUndefined();
+    return createCheckpointRoomReader(room, ME)(fact, liveEntry(room, listed));
+  };
+  const fresh = list(initial, updated);
+  const saved = fresh.next!.fact;
+  for (const row of [fresh, reopen(saved), list(saved, original.event)]) {
+    expect(row.entry?.threadRecord.presentation.latestReplyPreviewText).toBe('Rosemary');
+    expect.soft(row.entry).toMatchObject({ isInvolved: now, isForUser: now });
+  }
+});
+
 it('drops a standalone mention when a readable root edit removes it', () => {
   const room = setup();
   const original = root();
