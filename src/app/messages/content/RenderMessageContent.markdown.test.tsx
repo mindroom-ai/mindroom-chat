@@ -149,11 +149,44 @@ describe('RenderMessageContent with a plain body', () => {
       expect(edited?.body.split('\n').slice(-lines.length)).toEqual(
         lines.map((line) => `> ${line}`)
       );
-      // The Markdown serializer turns the blank line into a paragraph boundary.
-      const quote = markdown
-        ? /<blockquote>\s*<p>First line<\/p>\s*<p>Second line<br\s*\/?>\s*Third line<\/p>\s*<\/blockquote>/
-        : /<blockquote>First line<br\/><br\/> {2}Second line<br\/>\tThird line<br\/><\/blockquote>/;
-      expect(edited?.formatted_body).toMatch(quote);
+      if (markdown) {
+        // The Markdown serializer turns the blank line into a paragraph boundary.
+        expect(edited?.formatted_body).toMatch(
+          /<blockquote>\s*<p>First line<\/p>\s*<p>Second line<br\s*\/?>\s*Third line<\/p>\s*<\/blockquote>/
+        );
+      } else {
+        expect(edited).not.toHaveProperty('formatted_body');
+      }
+    }
+  );
+
+  it('keeps a forwarded indented code line intact when editing its note in Markdown mode', () => {
+    const editor = openForwardEdit('    return my_value', true, 'Original note');
+    Transforms.insertText(editor, 'Updated note', { at: Editor.range(editor, [0]) });
+
+    const edited = getEditedContent(editor, true, 'm.text');
+    expect(edited?.body).toBe('Updated note\n\n>     return my_value');
+    expect(edited?.formatted_body).toContain('<pre><code>return my_value\n</code></pre>');
+  });
+
+  it.each(['  aligned\n[!WARNING]\nWatch out', '[!WARNING]\n  aligned\nWatch out'])(
+    'keeps alignment and alert markers literal on a plain note edit: %j',
+    (body) => {
+      const editor = openForwardEdit(body, false, 'Original note');
+      Transforms.insertText(editor, 'Updated note', { at: Editor.range(editor, [0]) });
+
+      const edited = getEditedContent(editor, false, 'm.text');
+      expect(edited?.body).toBe(
+        `Updated note\n\n${body
+          .split('\n')
+          .map((line) => `> ${line}`)
+          .join('\n')}`
+      );
+      expect(edited).not.toHaveProperty('formatted_body');
+      expect(render(PERSON, edited).findAllByType('aside')).toHaveLength(0);
+      const rendered = JSON.stringify(renderer!.toJSON());
+      expect(rendered).toContain('  aligned');
+      expect(rendered).toContain('[!WARNING]');
     }
   );
 

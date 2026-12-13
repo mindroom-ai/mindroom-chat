@@ -237,6 +237,38 @@ const textParagraph = (value: string, quoted = false): string => {
 const quoteText = (body: string): string => `> ${body.replace(LINE_BREAK, '$&> ')}`;
 const quoteHtml = (html: string): string => `<blockquote>${html}</blockquote>`;
 
+const unquoteText = (body: string): string | undefined => {
+  const lines = body.split(LINE_BREAK);
+  if (!lines.every((line) => line.startsWith('> '))) return undefined;
+  return lines.map((line) => line.slice(2)).join('\n');
+};
+
+/** True only when the HTML is the display projection of a plain-text forward. */
+export function matchesPlainForwardHtml(body: string, html: string): boolean {
+  const rendered = html.trimEnd();
+  if (!rendered.endsWith('</p></blockquote>')) return false;
+  const quoteStart = rendered.lastIndexOf('<blockquote><p>');
+  if (quoteStart < 0) return false;
+  const quote = rendered.slice(quoteStart);
+  const quoteLineCount = (quote.match(/<br>/g)?.length ?? 0) + 1;
+  // Count from the end: the note can contain its own paragraphs or quoted lines.
+  const breaks = [...body.matchAll(LINE_BREAK)];
+  if (breaks.length < quoteLineCount - 1) return false;
+  const boundary = breaks.at(-quoteLineCount);
+  const bodyQuoteStart = boundary ? boundary.index + boundary[0].length : 0;
+  const plain = unquoteText(body.slice(bodyQuoteStart));
+  if (plain === undefined || quoteHtml(textParagraph(plain, true)) !== quote) return false;
+  if (quoteStart === 0) return bodyQuoteStart === 0;
+  if (bodyQuoteStart < 2 || body.slice(bodyQuoteStart - 2, bodyQuoteStart) !== '\n\n') return false;
+
+  const note = body.slice(0, bodyQuoteStart - 2);
+  const quoteNote = rendered.startsWith('<blockquote>');
+  const caption = quoteNote ? unquoteText(note) : note;
+  if (!caption || caption.trim() !== caption) return false;
+  const noteHtml = textParagraph(caption, quoteNote);
+  return (quoteNote ? quoteHtml(noteHtml) : noteHtml) === rendered.slice(0, quoteStart);
+}
+
 function stripReply(content: Record<string, unknown>, hasReply?: boolean): string {
   const body = text(content.body);
   const hasMxReply =
