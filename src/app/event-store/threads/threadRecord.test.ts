@@ -361,7 +361,11 @@ describe('buildThreadRecord', () => {
               ...options,
               mapper: (raw) => new MatrixEvent(raw),
               cachedPage: {
-                events: edit ? [event.event, edit.event] : [event.event],
+                events: (edit ? [event, edit] : [event]).map((entry) => ({
+                  ...entry.event,
+                  event_id: entry.getId()!,
+                  origin_server_ts: entry.getTs(),
+                })),
                 hasMoreBefore: false,
               },
               showCompactRoomView: true,
