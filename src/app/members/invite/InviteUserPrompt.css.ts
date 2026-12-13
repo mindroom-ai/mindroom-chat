@@ -25,8 +25,9 @@ export const ViewportCenter = style({
 });
 
 export const Dialog = style({
-  width: '100%',
-  maxWidth: toRem(520),
+  selectors: {
+    '&&': { inlineSize: `min(${toRem(520)}, calc(100vi - 2rem))`, maxInlineSize: 'none' },
+  },
   maxHeight: `min(${toRem(640)}, calc(var(--app-height, 100dvh) - ${toRem(48)}))`,
   display: 'flex',
   flexDirection: 'column',
@@ -126,10 +127,10 @@ export const RowError = style({
 export const RowAction = style([SheetRowAction, { minInlineSize: toRem(80) }]);
 
 export const RowActionSent = style({
-  vars: { [config.opacity.Disabled]: '1' },
   selectors: {
     '&&[aria-disabled="true"]': {
       cursor: 'default',
+      borderRadius: config.radii.Pill,
       border: `${config.borderWidth.B300} solid color-mix(in srgb, ${color.Success.ContainerLine} 70%, transparent)`,
       backgroundColor: color.Success.Container,
       color: color.Success.OnContainer,

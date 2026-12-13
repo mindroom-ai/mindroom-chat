@@ -61,6 +61,18 @@ describe('ModalLayer in a pop-out that opened it', () => {
   });
 });
 
+it('can fill a custom overlay center instead of sizing to its children', () => {
+  render(
+    <ModalLayer aria-label="Details" onClose={vi.fn()} centerClassName="phone-center" fillFrame>
+      <div>Details</div>
+    </ModalLayer>
+  );
+
+  const dialog = screen.getByRole('dialog', { name: 'Details' });
+  expect(dialog.parentElement?.classList.contains('phone-center')).toBe(true);
+  expect(dialog.style).toMatchObject({ display: 'flex', width: '100%', height: '100%' });
+});
+
 it.each([
   { target: 'the named dialog', focus: undefined },
   { target: 'the supplied fallback', focus: { fallbackFocus: '#save-status' } },

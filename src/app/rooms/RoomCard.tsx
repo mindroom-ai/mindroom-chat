@@ -1,30 +1,18 @@
 import { ReactNode, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
-import { FocusTrap } from 'focus-trap-react';
-import {
-  Avatar,
-  Box,
-  Button,
-  Icon,
-  Icons,
-  Overlay,
-  OverlayBackdrop,
-  OverlayCenter,
-  Spinner,
-  Text,
-  as,
-} from 'folds';
+import { Avatar, Box, Icon, Icons, Spinner, Text, as } from 'folds';
 import { JoinRule } from 'matrix-js-sdk';
 import { RoomAvatar } from '../avatars/RoomAvatar';
 import { getRoomIconSrc } from '../avatars/roomIconSrc';
 import { RoomAccessControl, type RoomAccessJoinRule } from './RoomAccessControl';
 import { AsyncStatus } from '../lib/hooks/useAsyncCallback';
 import { isRoomId } from '../matrix/matrix';
-import { stopPropagation } from '../lib/keyboard';
 import { cardActionProps, pressCardAction } from '../lib/cardAction';
 import * as css from './RoomCard.css';
 import { revealDirectionControls } from '../ui/directional';
+import { ModalLayer } from '../ui/ModalLayer';
+import { KitButton } from '../ui/kit/Button';
 
 export const RoomCardGrid = as<'div'>(({ className, ...props }, ref) => (
   <div {...props} className={classNames(css.CardGrid, className)} ref={ref} />
@@ -109,28 +97,27 @@ export const RoomCard = as<'div', RoomCardProps>(
     let fallback: ReactNode = null;
     if (accessStatus === AsyncStatus.Loading) {
       fallback = (
-        <Button disabled size="300" fill="Soft" variant="Secondary" className={css.ActionButton}>
+        <KitButton disabled size="sm" className={css.ActionButton}>
           <Spinner variant="Secondary" size="100" />
           <Text truncate size="B300">
             {t('sharedUi.roomCard.checkingAccess')}
           </Text>
-        </Button>
+        </KitButton>
       );
     } else if (accessStatus === AsyncStatus.Error && onAccessRetry) {
       fallback = (
-        <Button
+        <KitButton
           {...cardActionProps}
           before={<Icon src={Icons.Warning} size="50" />}
           onClick={onAccessRetry}
-          size="300"
-          fill="Soft"
-          variant="Critical"
+          size="sm"
+          tone="critical"
           className={css.ActionButton}
         >
           <Text truncate size="B300">
             {t('sharedUi.roomCard.retryRoomInfo')}
           </Text>
-        </Button>
+        </KitButton>
       );
     }
 
@@ -167,20 +154,13 @@ export const RoomCard = as<'div', RoomCardProps>(
             </Text>
           )}
           {shownTopic && topicOpen && (
-            <Overlay open backdrop={<OverlayBackdrop />}>
-              <OverlayCenter>
-                <FocusTrap
-                  focusTrapOptions={{
-                    onDeactivate: () => setTopicOpen(false),
-                    escapeDeactivates: stopPropagation,
-                    clickOutsideDeactivates: true,
-                    initialFocus: false,
-                  }}
-                >
-                  {renderTopicViewer(roomName, shownTopic, () => setTopicOpen(false))}
-                </FocusTrap>
-              </OverlayCenter>
-            </Overlay>
+            <ModalLayer
+              aria-label={roomName}
+              onClose={() => setTopicOpen(false)}
+              focus={{ initialFocus: false }}
+            >
+              {renderTopicViewer(roomName, shownTopic, () => setTopicOpen(false))}
+            </ModalLayer>
           )}
         </Box>
         <Box gap="200" alignItems="Center">
@@ -191,18 +171,16 @@ export const RoomCard = as<'div', RoomCardProps>(
             </Box>
           )}
           {joined && verifiedRoomId ? (
-            <Button
+            <KitButton
               {...cardActionProps}
               className={css.ActionButton}
-              variant="Secondary"
-              fill="Soft"
-              size="300"
+              size="sm"
               onClick={() => onView?.(verifiedRoomId)}
             >
               <Text size="B300" truncate>
                 {t('sharedUi.roomCard.view')}
               </Text>
-            </Button>
+            </KitButton>
           ) : (
             <RoomAccessControl
               roomIdOrAlias={roomIdOrAlias}
@@ -213,12 +191,11 @@ export const RoomCard = as<'div', RoomCardProps>(
               fallback={fallback}
             >
               {(access) => (
-                <Button
+                <KitButton
                   {...cardActionProps}
                   className={css.ActionButton}
-                  variant={access.requested ? 'Secondary' : 'Primary'}
-                  fill={access.requested ? 'Soft' : 'Solid'}
-                  size="300"
+                  tone={access.requested ? 'neutral' : 'primary'}
+                  size="sm"
                   disabled={access.loading || access.requested}
                   onClick={access.activate}
                   before={access.loading ? <Spinner size="100" variant="Primary" /> : undefined}
@@ -235,7 +212,7 @@ export const RoomCard = as<'div', RoomCardProps>(
                           ? t('sharedUi.roomCard.requestToJoin')
                           : t('sharedUi.roomCard.join'))}
                   </Text>
-                </Button>
+                </KitButton>
               )}
             </RoomAccessControl>
           )}

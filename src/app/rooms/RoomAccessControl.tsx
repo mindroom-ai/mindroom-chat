@@ -8,21 +8,15 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { FocusTrap } from 'focus-trap-react';
 import { EventType, JoinRule, MatrixEvent, Room, RoomEvent, RoomStateEvent } from 'matrix-js-sdk';
-import {
-  Box,
-  Button,
-  Overlay,
-  OverlayBackdrop,
-  OverlayCenter,
-  Spinner,
-  Text,
-  TextArea,
-  color,
-  config,
-} from 'folds';
+import { Box, Spinner, Text, config } from 'folds';
+import { DialogCloseButton } from '../ui/DialogChrome';
+import { SheetTitleBar } from '../ui/DialogChrome.css';
 import { Dialog, Header } from '../ui/glass/GlassPrimitives';
+import { ModalLayer } from '../ui/ModalLayer';
+import { KitButton } from '../ui/kit/Button';
+import { SheetActions } from '../ui/kit/PropertyList';
+import { TextAreaField } from '../ui/kit/TextAreaField';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { JoinRule as RoomJoinRule, Membership } from '../matrix/types/room';
 import { isRoomId } from '../matrix/matrix';
@@ -285,43 +279,7 @@ function RoomAccessRequestDialog({
 }: RoomAccessRequestDialogProps) {
   const { t } = useTranslation();
   const titleId = useId();
-  const messageId = useId();
-  const dialogRef = useRef<HTMLDivElement>(null);
   const messageRef = useRef<HTMLTextAreaElement>(null);
-  const loadingRef = useRef(loading);
-  loadingRef.current = loading;
-
-  useEffect(() => {
-    if (typeof document === 'undefined') return undefined;
-    // Test environments can provide a document without the DOM element classes.
-    const active: unknown = document.activeElement;
-    const trigger =
-      typeof HTMLElement !== 'undefined' && active instanceof HTMLElement ? active : null;
-    (messageRef.current ?? dialogRef.current)?.focus();
-    return () => {
-      if (trigger?.isConnected) trigger.focus();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (typeof document === 'undefined') return undefined;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !loadingRef.current) {
-        event.stopPropagation();
-        requestClose();
-      }
-    };
-    const handlePointerDown = (event: MouseEvent) => {
-      const target = event.target as Node | null;
-      if (!loadingRef.current && target && !dialogRef.current?.contains(target)) requestClose();
-    };
-    document.addEventListener('keydown', handleKeyDown);
-    document.addEventListener('mousedown', handlePointerDown);
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown);
-      document.removeEventListener('mousedown', handlePointerDown);
-    };
-  }, [requestClose]);
 
   const handleSubmit: FormEventHandler<HTMLFormElement> = (event) => {
     event.preventDefault();
@@ -336,95 +294,75 @@ function RoomAccessRequestDialog({
     error === undefined ? undefined : (knownError ?? errorMessage(error) ?? fallbackErrorMessage);
 
   return (
-    <Overlay open backdrop={<OverlayBackdrop />}>
-      <OverlayCenter>
-        {/* Only keeps Tab inside the dialog: the effects above own focus, Escape and outside
-            clicks. Nothing in the dialog is hidden, so the visibility check can be skipped. */}
-        <FocusTrap
-          focusTrapOptions={{
-            initialFocus: false,
-            fallbackFocus: () => dialogRef.current ?? document.body,
-            returnFocusOnDeactivate: false,
-            escapeDeactivates: false,
-            allowOutsideClick: true,
-            tabbableOptions: { displayCheck: 'none' },
-          }}
+    <ModalLayer
+      aria-labelledby={titleId}
+      busy={loading}
+      onClose={requestClose}
+      focus={{ initialFocus: () => messageRef.current ?? false }}
+    >
+      <Dialog
+        style={{
+          inlineSize: 'min(26rem, calc(100vi - 2rem))',
+          maxInlineSize: 'none',
+          maxBlockSize: 'calc(100dvb - 2rem)',
+          overflow: 'auto',
+        }}
+      >
+        <Header size="500" className={SheetTitleBar}>
+          <Text id={titleId} as="h2" size="H4" truncate style={{ flexGrow: 1 }}>
+            {t('sharedUi.roomAccessControl.requestToJoinValue1', { value1: roomName })}
+          </Text>
+          <DialogCloseButton
+            label={t('sharedUi.textViewer.close')}
+            disabled={loading}
+            onClick={requestClose}
+          />
+        </Header>
+        <Box
+          as="form"
+          direction="Column"
+          gap="400"
+          style={{ padding: config.space.S400 }}
+          onSubmit={handleSubmit}
         >
-          <Dialog
-            ref={dialogRef}
-            variant="Surface"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby={titleId}
-            tabIndex={-1}
-          >
-            <Header style={{ padding: `0 ${config.space.S400}` }} size="500">
-              <Text id={titleId} as="h2" size="H4" truncate>
-                {t('sharedUi.roomAccessControl.requestToJoinValue1', { value1: roomName })}
-              </Text>
-            </Header>
-            <Box
-              as="form"
-              direction="Column"
-              gap="400"
-              style={{ padding: config.space.S400 }}
-              onSubmit={handleSubmit}
-            >
-              <Text size="T300" priority="400">
-                {t('sharedUi.roomAccessControl.anAdminWillReviewYourRequest')}
-              </Text>
-              <Box direction="Column" gap="100">
-                <Text as="label" htmlFor={messageId} size="L400">
-                  {t('sharedUi.roomAccessControl.messageOptional')}
-                </Text>
-                <TextArea
-                  ref={messageRef}
-                  id={messageId}
-                  name="reasonInput"
-                  variant="Background"
-                  rows={3}
-                  maxLength={500}
-                  readOnly={loading}
-                />
-              </Box>
-              {shownError && (
-                <Text role="alert" size="T200" style={{ color: color.Critical.Main }}>
+          <Text size="T300" priority="400">
+            {t('sharedUi.roomAccessControl.anAdminWillReviewYourRequest')}
+          </Text>
+          <TextAreaField
+            ref={messageRef}
+            name="reasonInput"
+            label={t('sharedUi.roomAccessControl.messageOptional')}
+            rows={3}
+            maxLength={500}
+            readOnly={loading}
+            error={
+              shownError && (
+                <>
                   {shownError}
                   {knownError !== undefined && <ErrorDetail error={error} />}
-                </Text>
-              )}
-              <Box gap="200" justifyContent="End">
-                <Button
-                  type="button"
-                  variant="Secondary"
-                  fill="Soft"
-                  size="400"
-                  disabled={loading}
-                  onClick={requestClose}
-                >
-                  <Text size="B400">{t('sharedUi.roomAccessControl.cancel')}</Text>
-                </Button>
-                <Button
-                  type="submit"
-                  variant="Primary"
-                  size="400"
-                  disabled={loading}
-                  before={
-                    loading ? <Spinner size="100" variant="Primary" fill="Solid" /> : undefined
-                  }
-                >
-                  <Text size="B400">
-                    {loading
-                      ? t('sharedUi.roomAccessControl.sendingRequest')
-                      : t('sharedUi.roomAccessControl.sendRequest')}
-                  </Text>
-                </Button>
-              </Box>
-            </Box>
-          </Dialog>
-        </FocusTrap>
-      </OverlayCenter>
-    </Overlay>
+                </>
+              )
+            }
+          />
+          <SheetActions>
+            <KitButton tone="neutral" disabled={loading} onClick={requestClose}>
+              {t('sharedUi.roomAccessControl.cancel')}
+            </KitButton>
+            <KitButton
+              type="submit"
+              tone="primary"
+              fill="Solid"
+              disabled={loading}
+              before={loading ? <Spinner size="100" variant="Primary" fill="Solid" /> : undefined}
+            >
+              {loading
+                ? t('sharedUi.roomAccessControl.sendingRequest')
+                : t('sharedUi.roomAccessControl.sendRequest')}
+            </KitButton>
+          </SheetActions>
+        </Box>
+      </Dialog>
+    </ModalLayer>
   );
 }
 

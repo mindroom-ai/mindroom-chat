@@ -79,6 +79,9 @@ describe('RoomAccessControl request dialog', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([
+      new DOMRect(),
+    ] as unknown as DOMRectList);
     vi.mocked(mx.getRoom).mockReturnValue(null);
     vi.mocked(mx.getRooms).mockReturnValue([]);
     container = document.createElement('div');
@@ -103,6 +106,7 @@ describe('RoomAccessControl request dialog', () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+    vi.restoreAllMocks();
   });
 
   it('does not submit when the user cancels', () => {
@@ -135,24 +139,10 @@ describe('RoomAccessControl request dialog', () => {
       await Promise.resolve();
     });
 
-    expect(container.querySelector('[role="alert"]')?.textContent).toBe('Requests are paused');
-  });
-
-  it('moves focus from the trigger into the request dialog', async () => {
-    const trigger = getButton(container, 'Request to join');
-    trigger.focus();
-
-    act(() => trigger.click());
-    await act(async () => {
-      await vi.waitFor(() => {
-        const dialog = container.querySelector('[role="dialog"]');
-        expect(dialog?.contains(document.activeElement)).toBe(true);
-      });
-    });
-
-    const dialog = container.querySelector('[role="dialog"]');
-    expect(document.activeElement).not.toBe(trigger);
-    expect(dialog?.contains(document.activeElement)).toBe(true);
+    const alerts = container.querySelectorAll('[role="alert"]');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]?.textContent).toBe('Requests are paused');
+    expect(message?.getAttribute('aria-describedby')).toBe(alerts[0]?.id);
   });
 
   it('starts a fresh access session when the target room changes', async () => {
@@ -767,6 +757,9 @@ describe('RoomAccessControl request dialog', () => {
 
     expect(container.querySelector('form')).not.toBeNull();
     expect(getButton(container, 'Sending request').disabled).toBe(true);
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label="Close"]')?.disabled).toBe(
+      true
+    );
   });
 
   it('dismisses an idle request with Escape while the message is focused', async () => {
@@ -775,7 +768,7 @@ describe('RoomAccessControl request dialog', () => {
     if (!message) throw new Error('Missing request message');
     act(() => message.focus());
     await act(() =>
-      document.dispatchEvent(
+      message.dispatchEvent(
         new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true })
       )
     );
