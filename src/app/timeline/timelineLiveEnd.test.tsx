@@ -3,11 +3,7 @@ import { useLayoutEffect, useReducer } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import type { VirtualItem } from '@tanstack/react-virtual';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  createBottomFollowOwner,
-  requestBottomPin,
-  requestLiveBottomPin,
-} from './bottomFollowOwner';
+import { createBottomFollowOwner, requestBottomPin } from './bottomFollowOwner';
 import { LiveReplyStore } from '../messages/live/liveReplyStore';
 import { isDisclosureRevealActive } from '../ui/disclosureReveal';
 import { READER_INTENT_EVENTS } from './scrollQuiescence';
@@ -585,7 +581,7 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
     // 2. Short top-level message arrives and settles at the bottom.
     itemCount = 11;
     scroller.scrollHeight = 1060;
-    requestLiveBottomPin(scrollToBottomRef, true);
+    requestBottomPin(scrollToBottomRef, true, { followGrowth: true });
     act(() => renderer?.update(<ClassicRoom />));
     act(() => ro.resize?.(contentResizeEntries(content, 1060)));
     expect(scroller.scrollTop).toBe(660);
@@ -595,7 +591,7 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
     // Commit 1 renders the new text before TanStack's row ResizeObserver measures the taller row.
     scroller.scrollTo.mockClear();
     virtualizer.scrollToIndex.mockClear();
-    requestLiveBottomPin(scrollToBottomRef, false);
+    requestBottomPin(scrollToBottomRef, false, { followGrowth: true });
     act(() => renderer?.update(<ClassicRoom />));
     expect(scroller.scrollTop).toBe(660);
 
@@ -608,7 +604,7 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
     expect(scroller.scrollTop).toBe(900);
 
     // 3b. A one-shot footer correction during the edit must not clear the active edit pin.
-    requestBottomPin(scrollToBottomRef, false, false);
+    requestBottomPin(scrollToBottomRef, false, { footerPinDeferred: false });
     act(() => renderer?.update(<ClassicRoom />));
 
     // 4. Subsequent RO-only growth (e.g. async media/layout inside the edited message, no commit,
@@ -681,7 +677,7 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
     act(() => scroller.dispatch('wheel'));
 
     // Edit Commit 1 arrives while at the exact bottom edge.
-    requestLiveBottomPin(scrollToBottomRef, false);
+    requestBottomPin(scrollToBottomRef, false, { followGrowth: true });
     act(() => renderer?.update(<ClassicRoom />));
     scroller.scrollTo.mockClear();
     virtualizer.scrollToIndex.mockClear();
@@ -747,7 +743,7 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
 
     // Live edit arrives while at the bottom edge (scrollTop 600 -> grows to 619).
     scroller.scrollHeight = 1019;
-    requestLiveBottomPin(scrollToBottomRef, false);
+    requestBottomPin(scrollToBottomRef, false, { followGrowth: true });
     act(() => renderer?.update(<ClassicRoom />));
     expect(scroller.scrollTop).toBe(619);
 
@@ -823,7 +819,7 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
     act(() => {
       renderer = create(<RoomWithCaptureSelection renderTick={tick} />);
     });
-    requestLiveBottomPin(scrollToBottomRef, false);
+    requestBottomPin(scrollToBottomRef, false, { followGrowth: true });
     tick += 1;
     act(() => renderer?.update(<RoomWithCaptureSelection renderTick={tick} />));
     virtualizer.scrollToIndex.mockClear();
@@ -946,7 +942,7 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
     expect(bottomFollow.isArmed()).toBe(false);
 
     // Arm an unarmed followGrowth pin at the latest edge (scrollTop = 600, listHeightHeld = false).
-    requestLiveBottomPin(scrollToBottomRef, false);
+    requestBottomPin(scrollToBottomRef, false, { followGrowth: true });
     act(() => renderer?.update(<ClassicRoom />));
     expect(scroller.scrollTop).toBe(600);
     virtualizer.scrollToIndex.mockClear();
@@ -1035,7 +1031,7 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
 
       // Gappy sync reset requests a live bottom pin while an intermediate commit hides RoomIntro
       // (-144 px) under a held sizer (592 px), clamping scrollTop from 14 to 0 before relink arrives.
-      requestLiveBottomPin(scrollToBottomRef, false);
+      requestBottomPin(scrollToBottomRef, false, { followGrowth: true });
       pendingShrink = 144;
       listHeightHeld = true;
       if (order === 'scroll-before-commit') {
@@ -1171,7 +1167,7 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
     expect(bottomFollow.isArmed()).toBe(false);
 
     // Arm an unarmed live pin at scrollTop = 15 (scrollHeight 799, clientHeight 784).
-    requestLiveBottomPin(scrollToBottomRef, false);
+    requestBottomPin(scrollToBottomRef, false, { followGrowth: true });
     act(() => renderer?.update(<Room itemCount={11} />));
     expect(scroller.scrollTop).toBe(15);
     virtualizer.scrollToIndex.mockClear();
@@ -1244,7 +1240,7 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
     act(() => scroller.dispatch('pointerdown'));
     expect(bottomFollow.isArmed()).toBe(false);
 
-    requestLiveBottomPin(scrollToBottomRef, false);
+    requestBottomPin(scrollToBottomRef, false, { followGrowth: true });
     act(() => renderer?.update(<Room />));
     expect(scroller.scrollTop).toBe(2030);
 

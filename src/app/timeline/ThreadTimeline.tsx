@@ -1,4 +1,4 @@
-import { requestLiveBottomPin } from './bottomFollowOwner';
+import { requestBottomPin } from './bottomFollowOwner';
 import { useTimelineFind } from './find/useTimelineFind';
 import { timelineFindEntries } from './find/timelineFindEntries';
 import { usePhoneReadingLayout } from '../messages/layout/usePhoneReadingLayout';
@@ -1087,7 +1087,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       !canWriteScroll(virtualizerRef.current)
     )
       return;
-    requestLiveBottomPin(scrollToBottomRef);
+    requestBottomPin(scrollToBottomRef, false, { followGrowth: true });
   }, [atLiveEndRef, bottomFollow, scrollRef, scrollToBottomRef, virtualizerRef]);
   const scrollThreadToEnd = useCallback(
     (smooth = false) => {

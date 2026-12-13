@@ -321,7 +321,7 @@ export const useTimelineScrollSetup = ({
   const followLatestRows = useCallback(
     (deferredForHold: boolean) => {
       if (latestAtTopRef.current) return;
-      requestBottomPin(scrollToBottomRef, false, deferredForHold);
+      requestBottomPin(scrollToBottomRef, false, { footerPinDeferred: deferredForHold });
     },
     [latestAtTopRef, scrollToBottomRef]
   );
@@ -386,7 +386,6 @@ export const useTimelineListLedger = (
   });
   const gesturePins = useGestureBottomPins({
     backController,
-    scrollToBottomRef: scroll.scrollToBottomRef,
     readerScrolledRef,
     onFirstGesture: forceRender,
     bottomFollow: scroll.bottomFollow,
@@ -438,7 +437,6 @@ export const timelineFocusBase = (
   onBottomPin: list.clearHoldOffset,
   ownsHeldOffset: () => scroll.widthReflowRef.current.ownsHeldOffset?.() ?? false,
   bottomFollow: scroll.bottomFollow,
-  shouldApplyThreadBottomPin: list.gesturePins.shouldApplyBottomPin,
 });
 
 /** Shared base fields for `useTimelineLiveEnd` from viewport setup. */
@@ -453,7 +451,6 @@ export const timelineLiveEndBase = (
   widthReflowRef: scroll.widthReflowRef,
   onReaderGesture: list.gesturePins.onRoomGesture,
   bottomFollow: scroll.bottomFollow,
-  shouldApplyBottomPin: list.gesturePins.shouldApplyBottomPin,
   footerProbeRef: scroll.footerProbeRef,
   liveReplies: getLiveReplyStore(mx),
 });

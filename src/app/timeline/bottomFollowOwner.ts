@@ -15,20 +15,9 @@ export type ScrollToBottomState = {
 export const requestBottomPin = (
   ref: MutableRefObject<ScrollToBottomState>,
   smooth = false,
-  footerPinDeferred?: boolean
-): number => {
-  const count = ref.current.count + 1;
-  ref.current = { count, smooth, footerPinDeferred };
-  return count;
-};
-
-export const requestLiveBottomPin = (
-  ref: MutableRefObject<ScrollToBottomState>,
-  smooth = false
-): number => {
-  const count = ref.current.count + 1;
-  ref.current = { count, smooth, followGrowth: true };
-  return count;
+  extra?: Pick<ScrollToBottomState, 'footerPinDeferred' | 'followGrowth'>
+): void => {
+  ref.current = { count: ref.current.count + 1, smooth, ...extra };
 };
 
 type Geometry = Parameters<typeof isAtLatestEdge>[0];

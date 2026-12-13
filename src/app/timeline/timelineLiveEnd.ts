@@ -410,7 +410,6 @@ export type TimelineLiveEndOptions = {
   /** Footer height probe observed alongside `contentRef` to clamp past-end scroll positions. */
   footerProbeRef?: RefObject<HTMLElement | null>;
   bottomFollow?: BottomFollowOwner;
-  shouldApplyBottomPin?: (count: number) => boolean;
   matchesReply?: (replyId: string) => boolean;
   /** Whether the timeline is currently at its live end (not scrolled into older history). */
   atLiveEndRef?: MutableRefObject<boolean>;
@@ -452,17 +451,6 @@ const hasPinLeftEdge = (
   return top < pin.pinnedTop + correctionDelta - 1;
 };
 
-const recordPinPosition = (
-  pin: LiveEndPin | undefined,
-  scrollElement: HTMLElement | null | undefined,
-  readMeasurementCorrectionPx?: () => number
-): void => {
-  if (!pin?.followGrowth || !scrollElement) return;
-  pin.pinnedTop = scrollElement.scrollTop;
-  pin.pinnedClientHeight = scrollElement.clientHeight;
-  pin.pinnedCorrection = readMeasurementCorrectionPx?.() ?? 0;
-};
-
 /**
  * Owns staying pinned at the timeline's live end across commits and ResizeObserver passes:
  * - pre-paint latest-row pin while a request holds (open, Jump to Latest, send, live follow),
@@ -493,7 +481,6 @@ export const useTimelineLiveEnd = ({
   contentRef,
   footerProbeRef,
   bottomFollow: sharedBottomFollow,
-  shouldApplyBottomPin,
   matchesReply,
   atLiveEndRef,
   liveReplies,
@@ -501,7 +488,6 @@ export const useTimelineLiveEnd = ({
   const fallbackOwner = useRef<BottomFollowOwner>(undefined);
   fallbackOwner.current ??= createBottomFollowOwner(() => scrollToBottomRef?.current.count ?? 0);
   const bottomFollow = sharedBottomFollow ?? fallbackOwner.current;
-  const canApplyPin = (count: number) => (shouldApplyBottomPin ?? bottomFollow.shouldApply)(count);
   const openingRef = useRef(opensAtLatest && !focusItem?.scrollTo);
   const pinRef = useRef<LiveEndPin>(undefined);
   const initialOpenRef = useRef(true);
@@ -520,10 +506,54 @@ export const useTimelineLiveEnd = ({
     scrollToBottomRef,
     widthReflowRef,
     matchesReply,
-    shouldApplyBottomPin,
     contentRef,
     startAligned,
   });
+
+  const resolveActivePin = useCallback(
+    (
+      scrollEl: HTMLElement | null,
+      pendingShrink: (() => number) | undefined,
+      growthOnly = false
+    ): boolean => {
+      const cur = latestRef.current;
+      const pin = pinRef.current;
+      if (pin && (!growthOnly || pin.followGrowth)) {
+        const leftEdge =
+          !bottomFollow.isArmed() &&
+          hasPinLeftEdge(
+            pin,
+            scrollEl,
+            cur.latestAtTop,
+            pendingShrink,
+            cur.readMeasurementCorrectionPx
+          );
+        if (!leftEdge && bottomFollow.shouldApply(pin.count)) return true;
+        pinRef.current = undefined;
+        // Passive growth validates the committed growth pin before considering a newer request.
+        if (growthOnly) return false;
+      }
+      const pending = cur.scrollToBottomRef?.current;
+      return (
+        pending !== undefined &&
+        (!growthOnly || !!pending.followGrowth) &&
+        pending.count !== seenCountRef.current &&
+        pending.footerPinDeferred === undefined &&
+        bottomFollow.shouldApply(pending.count)
+      );
+    },
+    [bottomFollow, latestRef]
+  );
+  const markPinned = useCallback(
+    (scrollEl: HTMLElement | null) => {
+      const pin = pinRef.current;
+      if (!pin?.followGrowth || !scrollEl) return;
+      pin.pinnedTop = scrollEl.scrollTop;
+      pin.pinnedClientHeight = scrollEl.clientHeight;
+      pin.pinnedCorrection = latestRef.current.readMeasurementCorrectionPx?.() ?? 0;
+    },
+    [latestRef]
+  );
 
   useLayoutEffect(() => {
     if (!registerLiveEndPin) return undefined;
@@ -535,8 +565,6 @@ export const useTimelineLiveEnd = ({
         pinRef.current = undefined;
         return false;
       }
-      const canApply = cur.shouldApplyBottomPin ?? bottomFollow.shouldApply;
-      const pin = pinRef.current;
       let cachedTargetSpacer: number | undefined;
       let hasTargetSpacer = false;
       const readTargetSpacer = () => {
@@ -559,32 +587,15 @@ export const useTimelineLiveEnd = ({
             : Math.max(0, ctx.spacerHeight - Math.max(0, Math.ceil(targetSpacer)));
         return listShrink + spacerShrink;
       };
-      const pinLeft =
-        !bottomFollow.isArmed() &&
-        hasPinLeftEdge(
-          pin,
-          ctx.scrollElement,
-          cur.latestAtTop,
-          pendingShrink,
-          cur.readMeasurementCorrectionPx
-        );
-      const pinAllowed = pin !== undefined && !pinLeft && canApply(pin.count);
-      if (!pinAllowed) pinRef.current = undefined;
-      const pending = cur.scrollToBottomRef?.current;
-      const pendingAllowed =
-        pending !== undefined &&
-        pending.count !== seenCountRef.current &&
-        pending.footerPinDeferred === undefined &&
-        canApply(pending.count);
-      const hasRequest =
-        (openingRef.current && bottomFollow.isArmed()) || pinAllowed || pendingAllowed;
-      if (!hasRequest) return false;
+      const hasPin = resolveActivePin(ctx.scrollElement, pendingShrink);
+      if (!hasPin && !(openingRef.current && bottomFollow.isArmed())) return false;
       followDirectLiveEnd(ctx, readTargetSpacer());
-      recordPinPosition(pinRef.current, ctx.scrollElement, cur.readMeasurementCorrectionPx);
+      markPinned(ctx.scrollElement);
       return true;
     });
-  }, [bottomFollow, latestRef, registerLiveEndPin]);
+  }, [bottomFollow, latestRef, markPinned, registerLiveEndPin, resolveActivePin]);
 
+  const surfaceAtLastCommitRef = useRef(surface);
   useLayoutEffect(() => {
     if (activeViewStateRef.current.view !== committedView) {
       const sameRoom = activeViewStateRef.current.roomId === roomId;
@@ -599,65 +610,40 @@ export const useTimelineLiveEnd = ({
       initialOpenRef.current = false;
       if (openingRef.current) bottomFollow.arm();
     }
-  }, [
-    activeViewStateRef,
-    bottomFollow,
-    committedView,
-    focusItem,
-    opensAtLatest,
-    roomId,
-    sameRoomOpensAtLatest,
-    surface,
-  ]);
 
-  // Every commit compares the count as it is then: a render that React bails out of keeps the
-  // count it read without running its effects, so effect dependencies would miss that pin.
-  useLayoutEffect(() => {
-    if (!scrollToBottomRef) return;
-    const { count, footerPinDeferred, followGrowth } = scrollToBottomRef.current;
-    if (count === seenCountRef.current) return;
-    seenCountRef.current = count;
-    // Footer requests are one-shot geometry corrections owned by the focus controller.
-    if (footerPinDeferred !== undefined) return;
-    pinRef.current = canApplyPin(count) ? { count, followGrowth: !!followGrowth } : undefined;
-  });
-
-  useLayoutEffect(() => {
-    const prevFocus = seenFocusRef.current;
-    if (prevFocus === focusItem) return;
-    seenFocusRef.current = focusItem;
-    // A jump to an event owns the position, but tracking an expired focus does not.
-    if (
-      focusItem &&
-      (prevFocus?.eventId !== focusItem.eventId || focusItem.scrollTo || focusItem.highlight)
-    ) {
-      openingRef.current = false;
-      pinRef.current = undefined;
-      bottomFollow.disarm();
+    // A count can change after React renders. Read it at commit, not in effect dependencies.
+    const request = scrollToBottomRef?.current;
+    if (request && request.count !== seenCountRef.current) {
+      const { count, footerPinDeferred, followGrowth } = request;
+      seenCountRef.current = count;
+      // Footer requests are one-shot geometry corrections owned by the focus controller.
+      if (footerPinDeferred === undefined) {
+        pinRef.current = bottomFollow.shouldApply(count)
+          ? { count, followGrowth: !!followGrowth }
+          : undefined;
+      }
     }
-  }, [bottomFollow, focusItem]);
 
-  // Switching to a thread must not carry over the room's opening pin.
-  const surfaceAtLastCommitRef = useRef(surface);
-  useLayoutEffect(() => {
-    if (surfaceAtLastCommitRef.current === surface) return;
-    surfaceAtLastCommitRef.current = surface;
-    if (surface === 'thread') openingRef.current = false;
-  });
+    const prevFocus = seenFocusRef.current;
+    if (prevFocus !== focusItem) {
+      seenFocusRef.current = focusItem;
+      // A jump to an event owns the position, but tracking an expired focus does not.
+      if (
+        focusItem &&
+        (prevFocus?.eventId !== focusItem.eventId || focusItem.scrollTo || focusItem.highlight)
+      ) {
+        openingRef.current = false;
+        pinRef.current = undefined;
+        bottomFollow.disarm();
+      }
+    }
 
-  useLayoutEffect(() => {
-    const pin = pinRef.current;
-    const pinLeft =
-      !bottomFollow.isArmed() &&
-      hasPinLeftEdge(
-        pin,
-        scrollElement,
-        latestAtTop,
-        pendingListShrinkPx,
-        readMeasurementCorrectionPx
-      );
-    const requestAllowed = pin !== undefined && !pinLeft && canApplyPin(pin.count);
-    if (!requestAllowed) pinRef.current = undefined;
+    // Switching to a thread must not carry over the room's opening pin.
+    if (surfaceAtLastCommitRef.current !== surface) {
+      surfaceAtLastCommitRef.current = surface;
+      if (surface === 'thread') openingRef.current = false;
+    }
+    const requestAllowed = resolveActivePin(scrollElement, pendingListShrinkPx);
     if (
       !surface ||
       itemCount === 0 ||
@@ -670,12 +656,12 @@ export const useTimelineLiveEnd = ({
       pinRef.current = undefined;
       return;
     }
-    if (!bottomFollow.isArmed() && !pin?.followGrowth) pinRef.current = undefined;
+    if (!bottomFollow.isArmed() && !pinRef.current?.followGrowth) pinRef.current = undefined;
     if (virtualizer) clearVirtualizerHoldOffset(virtualizer);
     if (surface === 'room' && latestAtTop) {
       virtualizer?.cancelScroll();
       scrollElement?.scrollTo({ top: 0 });
-      recordPinPosition(pinRef.current, scrollElement, readMeasurementCorrectionPx);
+      markPinned(scrollElement);
       return;
     }
     // A commit that holds the list's height over rows that shrank ends the list below its newest
@@ -683,12 +669,12 @@ export const useTimelineLiveEnd = ({
     // will end is at the newest row: the end the list has now would show a blank band above the
     // composer for a frame. Any other reader is brought to the end the list has.
     if (isAtHeldListEnd(scrollElement, listHeightHeld, pendingListShrinkPx)) {
-      recordPinPosition(pinRef.current, scrollElement, readMeasurementCorrectionPx);
+      markPinned(scrollElement);
       return;
     }
     if (surface === 'room') virtualizer?.scrollToIndex(itemCount - 1, { align: 'end' });
     else if (scrollElement) scrollToBottom(scrollElement, 'instant');
-    recordPinPosition(pinRef.current, scrollElement, readMeasurementCorrectionPx);
+    markPinned(scrollElement);
   });
 
   useEffect(() => {
@@ -710,33 +696,8 @@ export const useTimelineLiveEnd = ({
       (liveReplies?.hasFrameSince(roomId, framesAtGesture, latestRef.current.matchesReply) ??
         false);
     const followsNow = () => bottomFollow.isFollowing(scrollElement, latestRef.current.latestAtTop);
-    const hasLivePin = () => {
-      const cur = latestRef.current;
-      const canApply = cur.shouldApplyBottomPin ?? bottomFollow.shouldApply;
-      const pin = pinRef.current;
-      if (pin?.followGrowth) {
-        const pinLeft =
-          !bottomFollow.isArmed() &&
-          hasPinLeftEdge(
-            pin,
-            scrollElement,
-            cur.latestAtTop,
-            cur.pendingListShrinkPx,
-            cur.readMeasurementCorrectionPx
-          );
-        const allowed = !pinLeft && canApply(pin.count);
-        if (!allowed) pinRef.current = undefined;
-        return allowed;
-      }
-      const pending = cur.scrollToBottomRef?.current;
-      return (
-        pending !== undefined &&
-        !!pending.followGrowth &&
-        pending.count !== seenCountRef.current &&
-        pending.footerPinDeferred === undefined &&
-        canApply(pending.count)
-      );
-    };
+    const hasLivePin = () =>
+      resolveActivePin(scrollElement, latestRef.current.pendingListShrinkPx, true);
     let pinned = followsNow();
     let contentHeight: number | undefined;
     let framesAtGesture = roomFrameCount();
@@ -788,11 +749,7 @@ export const useTimelineLiveEnd = ({
       const layoutScroll = clientHeight !== lastViewportHeight || ownedWrite || pendingShrink;
       if (!atEdge && away && !clampedInGrowth && !layoutScroll) release();
       else if (atEdge || pendingShrink) {
-        recordPinPosition(
-          pinRef.current,
-          scrollElement,
-          latestRef.current.readMeasurementCorrectionPx
-        );
+        markPinned(scrollElement);
       }
       if (!grew) atObservedEdge = atEdge;
       lastTop = top;
@@ -827,11 +784,7 @@ export const useTimelineLiveEnd = ({
                   top: latestRef.current.latestAtTop ? 0 : listEnd(),
                   behavior: 'instant',
                 });
-                recordPinPosition(
-                  pinRef.current,
-                  scrollElement,
-                  latestRef.current.readMeasurementCorrectionPx
-                );
+                markPinned(scrollElement);
                 if (framed) {
                   bottomFollow.onSettledAtEnd();
                   openingRef.current = false;
@@ -852,11 +805,7 @@ export const useTimelineLiveEnd = ({
           const end = listEnd();
           if (scrollElement.scrollTop > end) {
             scrollElement.scrollTop = end;
-            recordPinPosition(
-              pinRef.current,
-              scrollElement,
-              latestRef.current.readMeasurementCorrectionPx
-            );
+            markPinned(scrollElement);
           }
         }
       });
@@ -912,6 +861,8 @@ export const useTimelineLiveEnd = ({
     bottomFollow,
     latestRef,
     liveReplies,
+    markPinned,
+    resolveActivePin,
     roomId,
     scrollElement,
   ]);

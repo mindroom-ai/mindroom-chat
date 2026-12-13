@@ -55,7 +55,6 @@ import {
 import { useRoomLocalEchoRefresh } from './roomLocalEchoRefresh';
 import {
   requestBottomPin,
-  requestLiveBottomPin,
   type BottomFollowOwner,
   type ScrollToBottomState,
 } from './bottomFollowOwner';
@@ -331,9 +330,10 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
       followsLatest(scrollRef.current)
     ) {
       // Streamed edits follow without an animation; own local-echo edits stay put.
-      requestLiveBottomPin(
+      requestBottomPin(
         scrollToBottomRef,
-        event.getRelation()?.rel_type === THREAD_RELATION_TYPE.name
+        event.getRelation()?.rel_type === THREAD_RELATION_TYPE.name,
+        { followGrowth: true }
       );
     }
   };
@@ -417,7 +417,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
         atLiveEndRef.current &&
         followsLatest(scrollRef.current)
       )
-        requestLiveBottomPin(scrollToBottomRef, !isEdit(event));
+        requestBottomPin(scrollToBottomRef, !isEdit(event), { followGrowth: true });
       if (!isEdit(event)) readClassicReply(event);
       return;
     }
@@ -461,14 +461,14 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
         !o.ignoredUsersSet.has(event.getSender() ?? '') &&
         followsLiveEnd
       ) {
-        requestLiveBottomPin(scrollToBottomRef, false);
+        requestBottomPin(scrollToBottomRef, false, { followGrowth: true });
       }
       return;
     }
     // A filtered overview already holds every matching row, so its range stays.
     if (o.roomThreadFilterActive) repaint();
     else grow();
-    if (followsLiveEnd) requestLiveBottomPin(scrollToBottomRef, true);
+    if (followsLiveEnd) requestBottomPin(scrollToBottomRef, true, { followGrowth: true });
   };
 
   const followedSendsRef = useRef(new WeakSet<MatrixEvent>());

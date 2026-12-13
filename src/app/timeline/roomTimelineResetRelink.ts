@@ -1,4 +1,4 @@
-import { requestLiveBottomPin, type ScrollToBottomState } from './bottomFollowOwner';
+import { requestBottomPin, type ScrollToBottomState } from './bottomFollowOwner';
 import {
   useEffect,
   useRef,
@@ -42,7 +42,7 @@ export const useRoomTimelineResetRelink = ({
       // Close the duplicate-reset window before React commits the state update.
       viewRef.current = { ...view, timeline: rebuiltTimeline };
       if (isViewportAtBottomNow()) {
-        requestLiveBottomPin(scrollToBottomRef);
+        requestBottomPin(scrollToBottomRef, false, { followGrowth: true });
       }
       setTimeline(rebuiltTimeline);
     };

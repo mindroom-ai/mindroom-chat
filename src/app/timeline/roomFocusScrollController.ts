@@ -102,9 +102,6 @@ export type RoomFocusScrollControllerOptions = {
   suppressFocusPaginationRef: MutableRefObject<boolean>;
   isThreadOpenBottomPinSuppressed: () => boolean;
   requestThreadOpenBottomPin: () => boolean;
-  /** Ends the thread's opening pin on reader gestures when `useTimelineLiveEnd` does not own them. */
-  cancelThreadOpenBottomPin?: () => void;
-  shouldApplyThreadBottomPin: (count: number) => boolean;
   threadEventIndexMapRef: MutableRefObject<Map<string, number>>;
   threadEventsLength: number;
   threadFilteredEvents: MatrixEvent[];
@@ -548,12 +545,12 @@ const finishSmoothBottomPin = (scrollArea: HTMLElement, wanted: () => boolean) =
  */
 const useBottomPinRequests = (o: Options, endMarkerOpening: () => void) => {
   const seenCountRef = useRef(o.scrollToBottomRef.current.count);
-  const guardRef = useLatestRef(o.shouldApplyThreadBottomPin);
+  const bottomFollowRef = useLatestRef(o.bottomFollow);
   useLayoutEffect(() => {
     const request = o.scrollToBottomRef.current;
     const { count, smooth } = request;
     if (count === seenCountRef.current) return undefined;
-    if (count <= 0 || !o.shouldApplyThreadBottomPin(count)) {
+    if (count <= 0 || !(o.bottomFollow?.shouldApply(count) ?? true)) {
       seenCountRef.current = count;
       return undefined;
     }
@@ -584,7 +581,9 @@ const useBottomPinRequests = (o: Options, endMarkerOpening: () => void) => {
       if (smooth && !latestAtTop) {
         finishSmoothBottomPin(
           scrollArea,
-          () => o.scrollToBottomRef.current.count === count && guardRef.current(count)
+          () =>
+            o.scrollToBottomRef.current.count === count &&
+            (bottomFollowRef.current?.shouldApply(count) ?? true)
         );
       }
     };
@@ -608,7 +607,7 @@ const useBottomPinRequests = (o: Options, endMarkerOpening: () => void) => {
           current !== request
         )
           return;
-        if (!o.shouldApplyThreadBottomPin(count)) {
+        if (!(o.bottomFollow?.shouldApply(count) ?? true)) {
           seenCountRef.current = count;
           return;
         }
@@ -623,51 +622,24 @@ const useBottomPinRequests = (o: Options, endMarkerOpening: () => void) => {
   });
 };
 
-/** The gesture listeners on a scroll area, what they were attached for, and what removes them. */
-type GestureListeners = {
-  scrollArea: HTMLElement;
-  threadId?: string;
-  cancelThreadOpenBottomPin?: () => void;
-  detach: () => void;
-};
-
-/**
- * The reader's gestures on the scroll area: in an open thread they end its opening pin, in the
- * room view they end the aiming at the unread marker.
- */
-const useReaderGestures = (
-  { cancelThreadOpenBottomPin, scrollRef, threadId }: Options,
-  endMarkerOpening: () => void
-) => {
-  const [listening] = useState<{ listeners?: GestureListeners }>({});
+/** Room gestures end unread-marker tracking. The live-end hook owns thread gestures. */
+const useReaderGestures = ({ scrollRef, threadId }: Options, endMarkerOpening: () => void) => {
+  const [listening] = useState<{ listeners?: { scrollArea: HTMLElement; detach: () => void } }>({});
   // Checked after every commit: the scroll area can mount after its view (Compact has none).
   useEffect(() => {
     const scrollArea = scrollRef.current;
     const attached = listening.listeners;
-    if (
-      attached?.scrollArea === scrollArea &&
-      attached.threadId === threadId &&
-      attached.cancelThreadOpenBottomPin === cancelThreadOpenBottomPin
-    ) {
-      return;
-    }
+    if (!threadId && attached?.scrollArea === scrollArea) return;
     attached?.detach();
     listening.listeners = undefined;
-    const onGesture = threadId
-      ? cancelThreadOpenBottomPin
-        ? () => cancelThreadOpenBottomPin()
-        : undefined
-      : endMarkerOpening;
-    if (!scrollArea || !onGesture) return;
+    if (!scrollArea || threadId) return;
     READER_GESTURES.forEach((type) =>
-      scrollArea.addEventListener(type, onGesture, { passive: true })
+      scrollArea.addEventListener(type, endMarkerOpening, { passive: true })
     );
     listening.listeners = {
       scrollArea,
-      threadId,
-      cancelThreadOpenBottomPin,
       detach: () => {
-        READER_GESTURES.forEach((type) => scrollArea.removeEventListener(type, onGesture));
+        READER_GESTURES.forEach((type) => scrollArea.removeEventListener(type, endMarkerOpening));
       },
     };
   });

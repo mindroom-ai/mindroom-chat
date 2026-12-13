@@ -219,14 +219,12 @@ export const useFlickStop = (getScrollElement: () => HTMLElement | null): (() =>
  */
 export const useGestureBottomPins = ({
   backController,
-  scrollToBottomRef,
   readerScrolledRef,
   onFirstGesture,
   onThreadTakeover,
   bottomFollow,
 }: {
   backController?: ThreadBackPaginationController;
-  scrollToBottomRef: MutableRefObject<ScrollToBottomState>;
   /** Whether the reader has scrolled the view shown now. */
   readerScrolledRef: MutableRefObject<ViewScopedFlag>;
   /** Runs once per view, at the reader's first gesture. */
@@ -245,16 +243,10 @@ export const useGestureBottomPins = ({
   const onThreadGesture = useCallback(() => {
     bottomFollow.disarm();
     onThreadTakeoverRef.current?.();
-    const { count } = scrollToBottomRef.current;
-    backController?.cancelOpenBottomPin(count);
+    backController?.suppressOpenBottomPin();
     onRoomGesture();
-  }, [backController, bottomFollow, onRoomGesture, onThreadTakeoverRef, scrollToBottomRef]);
-  const shouldApplyBottomPin = useCallback(
-    (count: number) =>
-      bottomFollow.shouldApply(count) && (backController?.shouldApplyBottomPin(count) ?? true),
-    [backController, bottomFollow]
-  );
-  return { onThreadGesture, onRoomGesture, shouldApplyBottomPin };
+  }, [backController, bottomFollow, onRoomGesture, onThreadTakeoverRef]);
+  return { onThreadGesture, onRoomGesture };
 };
 
 /**

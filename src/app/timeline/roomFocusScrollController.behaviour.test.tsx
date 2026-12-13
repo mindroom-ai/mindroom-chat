@@ -72,7 +72,6 @@ const setup = (scrollArea: HTMLDivElement | null, overrides: Partial<Options> = 
     scrollToItem: vi.fn<Options['scrollToItem']>(() => true),
     setAtBottom: vi.fn<Options['setAtBottom']>(),
     setFocusItem: vi.fn<Options['setFocusItem']>(),
-    cancelThreadOpenBottomPin: vi.fn<NonNullable<Options['cancelThreadOpenBottomPin']>>(),
   };
   const rows = overrides.threadFilteredEvents ?? [];
   const options: Options = {
@@ -87,7 +86,6 @@ const setup = (scrollArea: HTMLDivElement | null, overrides: Partial<Options> = 
     suppressFocusPaginationRef: { current: false },
     isThreadOpenBottomPinSuppressed: () => false,
     requestThreadOpenBottomPin: () => false,
-    shouldApplyThreadBottomPin: () => true,
     threadEventIndexMapRef: { current: new Map<string, number>() },
     threadEventsLength: 0,
     threadFilteredEvents: rows,
@@ -469,14 +467,41 @@ describe('reader gestures', () => {
   it('end the opening pin of an open thread once each, until the thread closes or unmounts', () => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     const area = makeScrollArea();
-    const { options, mocks } = setup(area, { threadId: '$thread' });
+    const { options } = setup(area, { threadId: '$thread' });
+    const onThreadTakeover = vi.fn();
+    const bottomFollow = createBottomFollowOwner(() => options.scrollToBottomRef.current.count);
+    function GestureHarness({ current }: { current: Options }) {
+      const backController = useThreadBackPaginationController();
+      const readerScrolledRef = useViewScopedFlag(`${ROOM}|${current.threadId ?? ''}`);
+      const gestures = useGestureBottomPins({
+        backController,
+        readerScrolledRef,
+        onThreadTakeover,
+        bottomFollow,
+        onFirstGesture: () => undefined,
+      });
+      useRoomFocusScrollController({
+        ...current,
+        bottomFollow,
+        isThreadOpenBottomPinSuppressed: backController.isOpenBottomPinSuppressed,
+        requestThreadOpenBottomPin: () =>
+          backController.requestOpenBottomPin(current.scrollToBottomRef),
+      });
+      useTimelineLiveEnd({
+        scrollElement: area,
+        bottomFollow,
+        scrollToBottomRef: current.scrollToBottomRef,
+        onReaderGesture: current.threadId ? gestures.onThreadGesture : gestures.onRoomGesture,
+      });
+      return null;
+    }
     // A react-dom root: StrictMode mounts the effects, unmounts them and mounts them again.
     const root = createRoot(document.createElement('div'));
     const show = (current: Options) =>
       actInDom(() =>
         root.render(
           <StrictMode>
-            <Harness options={current} />
+            <GestureHarness current={current} />
           </StrictMode>
         )
       );
@@ -488,19 +513,19 @@ describe('reader gestures', () => {
     show(options);
     gesture('touchmove');
     gesture('scroll');
-    expect(mocks.cancelThreadOpenBottomPin).toHaveBeenCalledTimes(1);
+    expect(onThreadTakeover).toHaveBeenCalledTimes(1);
 
     show({ ...options, threadId: undefined });
     gesture('wheel');
-    expect(mocks.cancelThreadOpenBottomPin).toHaveBeenCalledTimes(1);
+    expect(onThreadTakeover).toHaveBeenCalledTimes(1);
 
     show(options);
     gesture('pointerdown');
-    expect(mocks.cancelThreadOpenBottomPin).toHaveBeenCalledTimes(2);
+    expect(onThreadTakeover).toHaveBeenCalledTimes(2);
 
     actInDom(() => root.unmount());
     gesture('keydown');
-    expect(mocks.cancelThreadOpenBottomPin).toHaveBeenCalledTimes(2);
+    expect(onThreadTakeover).toHaveBeenCalledTimes(2);
   });
 
   it('keeps streaming follow after a no-op wheel or touchmove at the thread bottom when mounted with useTimelineLiveEnd', () => {
@@ -552,7 +577,6 @@ describe('reader gestures', () => {
       threadId: '$thread',
       bottomFollow,
       scrollToBottomRef: pins,
-      cancelThreadOpenBottomPin: undefined,
     });
     baseFocusOptions.scrollRef = scrollRef;
     let backControllerRef: ReturnType<typeof useThreadBackPaginationController> | undefined;
@@ -564,7 +588,6 @@ describe('reader gestures', () => {
       const [, setTick] = useState(0);
       const gesturePins = useGestureBottomPins({
         backController,
-        scrollToBottomRef: pins,
         readerScrolledRef,
         onFirstGesture: () => setTick((n) => n + 1),
         onThreadTakeover,
@@ -574,7 +597,6 @@ describe('reader gestures', () => {
         ...baseFocusOptions,
         isThreadOpenBottomPinSuppressed: backController.isOpenBottomPinSuppressed,
         requestThreadOpenBottomPin: () => backController.requestOpenBottomPin(pins),
-        shouldApplyThreadBottomPin: gesturePins.shouldApplyBottomPin,
       });
       useTimelineLiveEnd({
         surface: readerScrolledRef.current.value ? 'thread' : undefined,
@@ -588,7 +610,6 @@ describe('reader gestures', () => {
         scrollToBottomRef: pins,
         committedView: `${ROOM}|$thread|threaded`,
         bottomFollow,
-        shouldApplyBottomPin: gesturePins.shouldApplyBottomPin,
         onReaderGesture: gesturePins.onThreadGesture,
         liveReplies,
         matchesReply: (id) => id === '$reply',
@@ -1163,7 +1184,6 @@ describe('bottom-pin requests', () => {
       const { options } = setup(area, { ownsHeldOffset });
       const bottomFollow = createBottomFollowOwner(() => options.scrollToBottomRef.current.count);
       options.bottomFollow = bottomFollow;
-      options.shouldApplyThreadBottomPin = bottomFollow.shouldApply;
       function FooterHarness() {
         useRoomFocusScrollController(options);
         useTimelineLiveEnd({
@@ -1181,7 +1201,9 @@ describe('bottom-pin requests', () => {
       const renderer = render(<FooterHarness />);
       try {
         height += 70;
-        requestBottomPin(options.scrollToBottomRef, false, result === 'first commit is release');
+        requestBottomPin(options.scrollToBottomRef, false, {
+          footerPinDeferred: result === 'first commit is release',
+        });
         if (result !== 'first commit is release') act(() => renderer.update(<FooterHarness />));
         expect(scrollToIndex).not.toHaveBeenCalled();
         expect(scrollTo).not.toHaveBeenCalled();
@@ -1251,7 +1273,7 @@ describe('bottom-pin requests', () => {
     Object.defineProperties(area, { scrollHeight: { value: 1040 }, clientHeight: { value: 400 } });
     const { options } = setup(area, { ownsHeldOffset: () => false });
     const renderer = render(<Harness options={options} />);
-    requestBottomPin(options.scrollToBottomRef, false, false);
+    requestBottomPin(options.scrollToBottomRef, false, { footerPinDeferred: false });
     act(() => renderer.update(<Harness options={options} />));
     expect(area.scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 640, behavior: 'instant' });
     act(() => renderer.update(<Harness options={options} />));
@@ -1296,12 +1318,13 @@ describe('bottom-pin requests', () => {
     const sizes = { scrollHeight: 2000, clientHeight: 500 };
     const { nextFrame } = geometry(area, sizes);
     area.scrollTop = 1400;
-    const settled = { ...opened.options, threadLatestOpenPending: false };
+    const bottomFollow = createBottomFollowOwner(() => opened.pins.current.count);
+    const settled = { ...opened.options, bottomFollow, threadLatestOpenPending: false };
     act(() => opened.renderer.update(<Harness options={settled} />));
     opened.scrollTo.mockClear();
     opened.pins.current = { count: opened.pins.current.count + 1, smooth: true };
     act(() => opened.renderer.update(<Harness options={{ ...settled }} />));
-    return { ...opened, nextFrame, settled, sizes };
+    return { ...opened, nextFrame, settled, sizes, bottomFollow };
   };
 
   it('finishes a smooth pin at once when it stops short of the end', () => {
@@ -1328,12 +1351,7 @@ describe('bottom-pin requests', () => {
 
     const gesture = smoothPin();
     gesture.area.scrollTop = 1424;
-    const count = gesture.pins.current.count;
-    act(() =>
-      gesture.renderer.update(
-        <Harness options={{ ...gesture.settled, shouldApplyThreadBottomPin: (c) => c !== count }} />
-      )
-    );
+    gesture.bottomFollow.disarm();
     [1, 2, 3, 4].forEach(gesture.nextFrame);
     expect(gesture.scrollTo).toHaveBeenCalledTimes(1);
     act(() => gesture.renderer.unmount());
@@ -1348,19 +1366,16 @@ describe('bottom-pin requests', () => {
     expect(jumped.scrollTo).toHaveBeenCalledTimes(1);
   });
 
-  it('skips a request the guard refuses', () => {
+  it('skips a request the shared bottom-follow owner canceled', () => {
     const { options, pins, renderer, scrollTo } = openThread();
     const settled = { ...options, threadLatestOpenPending: false };
     act(() => renderer.update(<Harness options={settled} />));
     scrollTo.mockClear();
 
     pins.current = { count: pins.current.count + 1, smooth: false };
-    const refused = pins.current.count;
-    const guarded = {
-      ...settled,
-      shouldApplyThreadBottomPin: (count: number) => count !== refused,
-    };
-    act(() => renderer.update(<Harness options={guarded} />));
+    const bottomFollow = createBottomFollowOwner(() => pins.current.count);
+    bottomFollow.disarm();
+    act(() => renderer.update(<Harness options={{ ...settled, bottomFollow }} />));
     expect(scrollTo).not.toHaveBeenCalled();
   });
 });

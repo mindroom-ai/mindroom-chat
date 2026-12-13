@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { _resetIOSDetectionForTests } from '@tanstack/react-virtual';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { requestLiveBottomPin, type ScrollToBottomState } from './bottomFollowOwner';
+import { requestBottomPin, type ScrollToBottomState } from './bottomFollowOwner';
 import { ROOM_INTRO_KEY } from './roomTimelineRows';
 import { useTimelineRowJumps } from './roomTimelineScroll';
 import { useHeldRowsLayout, useThreadOpeningPin, useTimelineLiveEnd } from './timelineLiveEnd';
@@ -1116,7 +1116,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     // A clamped gesture at the bottom disarms bottomFollow, then a live edit arms an unarmed
     // followGrowth pin at the latest edge (scrollTop = 3400, listHeightHeld = false).
     scrollElement.dispatchEvent(new Event('pointerdown'));
-    requestLiveBottomPin(pins, false);
+    requestBottomPin(pins, false, { followGrowth: true });
     render();
     expect(scrollElement.scrollTop).toBe(3400);
     expect(getTileTop('$ev-39')! - scrollElement.scrollTop).toBe(500);

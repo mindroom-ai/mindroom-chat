@@ -159,7 +159,6 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       const gesturePins = useGestureBottomPins({
         bottomFollow,
         backController,
-        scrollToBottomRef: pins,
         readerScrolledRef,
         onFirstGesture: forceRender,
         onThreadTakeover: () => controller.virtualizer.cancelScroll(),
@@ -190,7 +189,6 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         suppressFocusPaginationRef: { current: false },
         isThreadOpenBottomPinSuppressed: backController.isOpenBottomPinSuppressed,
         requestThreadOpenBottomPin: () => backController.requestOpenBottomPin(pins),
-        shouldApplyThreadBottomPin: gesturePins.shouldApplyBottomPin,
         threadEventIndexMapRef: { current: new Map(keys.map((id, i) => [id, i])) },
         threadEventsLength: keys.length,
         threadFilteredEvents: [],
