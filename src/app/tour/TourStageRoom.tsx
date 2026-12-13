@@ -2,17 +2,7 @@ import { useLayoutEffect, useRef, type RefObject } from 'react';
 import classNames from 'classnames';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
-import {
-  Avatar,
-  AvatarFallback,
-  Box,
-  Icon,
-  IconButton,
-  Icons,
-  Line,
-  Text,
-  type IconSrc,
-} from 'folds';
+import { Avatar, AvatarFallback, Box, Icon, IconButton, Icons, Text, type IconSrc } from 'folds';
 import { ActivityBadge } from '../activity/ActivityBadge';
 import * as activityCss from '../activity/ActivityList.css';
 import {
@@ -68,7 +58,7 @@ import * as bannerCss from '../threads/ThreadContextBanner.css';
 import { ThreadRootTitle } from '../threads/ThreadRootTitle';
 import { ThreadStreamingDot } from '../threads/ThreadStreamingDot';
 import { DialogCloseButton } from '../ui/DialogChrome';
-import { Header, Menu } from '../ui/glass/GlassPrimitives';
+import { Header, Line, Menu } from '../ui/glass/GlassPrimitives';
 import { MenuGroup, MenuSwitchEntry } from '../ui/MenuEntry';
 import { PageHeader } from '../ui/page/Page';
 import * as scrollableMenuCss from '../ui/ScrollableMenu.css';

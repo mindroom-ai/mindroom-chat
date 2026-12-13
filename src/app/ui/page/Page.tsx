@@ -1,7 +1,7 @@
 import { ComponentProps, ReactNode, RefObject } from 'react';
 import classNames from 'classnames';
-import { Box, Line, Text, as, color, config } from 'folds';
-import { Header } from '../glass/GlassPrimitives';
+import { Box, Text, as, color, config } from 'folds';
+import { Header, Line } from '../glass/GlassPrimitives';
 import { useSurfaceContext } from '../glass/SurfaceContext';
 import { inheritSurface } from '../glass/Surface.css';
 import { NoticeSlot } from '../noticeSlots';

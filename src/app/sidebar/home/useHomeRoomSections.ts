@@ -113,7 +113,7 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
   const roomsCategoryId = makeNavCategoryId('home', 'room');
   const roomsClosed = closedCategories.has(roomsCategoryId);
   const unspacedMode = roomOrders.modeOf(HOME_ROOM_LIST);
-  const unspacedShowTimes = roomOrders.showTimesOf(HOME_ROOM_LIST);
+  const { showTimes } = roomOrders;
 
   const unspacedList = useMemo(() => {
     void activityVersion;
@@ -148,14 +148,14 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
   const roomOrder = useMemo<RoomOrder>(
     () => ({
       mode: unspacedMode,
-      showTimes: unspacedShowTimes,
+      showTimes,
       hasSavedOrder: roomOrders.hasSavedOrder(HOME_ROOM_LIST),
       save: (order: string[]) => roomOrders.save(HOME_ROOM_LIST, order),
       setMode: (nextMode: RoomSortMode) =>
         roomOrders.setMode(HOME_ROOM_LIST, nextMode, unspacedList.orderedTop),
-      setShowTimes: (show: boolean) => roomOrders.setShowTimes(HOME_ROOM_LIST, show),
+      setShowTimes: roomOrders.setShowTimes,
     }),
-    [roomOrders, unspacedMode, unspacedShowTimes, unspacedList.orderedTop]
+    [roomOrders, unspacedMode, showTimes, unspacedList.orderedTop]
   );
 
   const sectionsRef = useRef<RenderedSpaceRoomSection[]>([]);
@@ -216,12 +216,12 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
     () => [
       toActivityTrackedSection({
         mode: unspacedMode,
-        showTimes: unspacedShowTimes,
+        showTimes,
         ...unspacedList,
       }),
       ...sections.map(toActivityTrackedSection),
     ],
-    [unspacedMode, unspacedShowTimes, unspacedList, sections]
+    [unspacedMode, showTimes, unspacedList, sections]
   );
   useRoomActivityListener(trackedSections, bumpActivity);
 

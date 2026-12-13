@@ -1552,6 +1552,7 @@ describe('dictationSendHandoff', () => {
   it('surfaces off-thread empty transcription in detachedDictationErrorAtom without sending', async () => {
     const store = createStore();
     const root = new MatrixEvent({
+      event_id: '$threadA',
       type: 'm.room.message',
       content: { msgtype: 'm.text', body: 'Release notes' },
     });
@@ -2365,7 +2366,10 @@ describe('dictationSendHandoff', () => {
       getDetached(store, ownerKey)!.sendAsVoice();
       await vi.waitFor(() => expect(mocks.deleteCapture).toHaveBeenCalledWith(journalId));
       expect(send.session.completeVoiceFallback).toHaveBeenCalledTimes(1);
-      expect(getDetached(store, ownerKey)).toMatchObject({ roomId: room.roomId, status: 'sending' });
+      expect(getDetached(store, ownerKey)).toMatchObject({
+        roomId: room.roomId,
+        status: 'sending',
+      });
       expect(store.get(draft)).toEqual([]);
       expect(store.get(destination)).toBeUndefined();
 

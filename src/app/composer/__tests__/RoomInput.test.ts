@@ -5649,7 +5649,7 @@ describe("RoomInput as Home's ask field", () => {
       'm.mentions': { user_ids: [HELPER] },
     });
 
-    // File paste + large-text paste chip + caption -> all mention agent; room files/draft stay intact.
+    // File paste + large-text paste chip + caption -> all mention agent; attachments and draft stay intact.
     const pastedFile = new File(['pdf'], 'spec.pdf', { type: 'application/pdf' });
     await act(async () => {
       await customEditorState.props!.onPaste?.({

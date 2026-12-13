@@ -3,9 +3,18 @@ import { act, createRef } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot, Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Dialog, Header, IconButton, Menu, MenuItem, Modal, Surface } from './GlassPrimitives';
+import {
+  Dialog,
+  Header,
+  IconButton,
+  Line,
+  Menu,
+  MenuItem,
+  Modal,
+  Surface,
+} from './GlassPrimitives';
 import { ScrollHeaderProvider } from './SurfaceContext';
-import { iconButtonSurface, menuItemSurface, menuSurface } from './Surface.css';
+import { iconButtonSurface, menuDividerSurface, menuItemSurface, menuSurface } from './Surface.css';
 
 vi.unmock('./GlassPrimitives');
 vi.mock('../styles/ContainerColor.css', () => ({
@@ -117,6 +126,23 @@ describe('shared surface appearance', () => {
       false,
       false,
     ]);
+  });
+
+  it.each([undefined, 'Horizontal'] as const)(
+    'applies the menu divider surface before the caller class for direction %s',
+    (direction) => {
+      act(() => root.render(<Line direction={direction} className="caller-style" />));
+      expect(container.firstElementChild?.className.split(' ').slice(-2)).toEqual([
+        menuDividerSurface,
+        'caller-style',
+      ]);
+    }
+  );
+
+  it('keeps the caller class without the menu divider surface on vertical lines', () => {
+    act(() => root.render(<Line direction="Vertical" className="caller-style" />));
+    expect(container.firstElementChild?.classList.contains(menuDividerSurface)).toBe(false);
+    expect(container.firstElementChild?.classList.contains('caller-style')).toBe(true);
   });
 
   it('inherits nested headers, honors explicit overrides, and gives portal menus their own glass', () => {

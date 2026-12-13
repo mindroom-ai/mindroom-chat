@@ -715,6 +715,13 @@
     },
     "imageContent": {
       "view": "عرض",
+      "morePhotos": "+⁨{{count}}⁩",
+      "viewMorePhotos_one": "عرض صورة إضافية (⁨{{count}}⁩)",
+      "viewMorePhotos_other": "عرض ⁨{{count}}⁩ صورة إضافية",
+      "viewMorePhotos_few": "عرض ⁨{{count}}⁩ صور إضافية",
+      "viewMorePhotos_many": "عرض ⁨{{count}}⁩ صورة إضافية",
+      "viewMorePhotos_two": "عرض صورتين إضافيتين (⁨{{count}}⁩)",
+      "viewMorePhotos_zero": "عرض ⁨{{count}}⁩ صور إضافية",
       "spoiler": "محتوى مخفي",
       "failedToLoadImage": "تعذر تحميل الصورة!",
       "retry": "إعادة المحاولة"

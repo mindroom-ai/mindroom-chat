@@ -2257,9 +2257,12 @@
     },
     "imageContent": {
       "failedToLoadImage": "ছবি লোড করতে ব্যর্থ!",
+      "morePhotos": "+{{count}}",
       "retry": "আবার চেষ্টা করুন",
       "spoiler": "স্পয়লার",
-      "view": "দেখুন"
+      "view": "দেখুন",
+      "viewMorePhotos_one": "আরও {{count}}টি ছবি দেখুন",
+      "viewMorePhotos_other": "আরও {{count}}টি ছবি দেখুন"
     },
     "imageEditor": {
       "imageEditor": "ইমেজ এডিটর",

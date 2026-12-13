@@ -203,7 +203,7 @@ export function useSpaceRoomSections(
   const rootSection = sections.find((section) => section.isRoot);
   const sort: SpaceSortControl = {
     mode: roomOrders.modeOf(spaceId, rootInheritFrom),
-    showTimes: roomOrders.showTimesOf(spaceId, rootInheritFrom),
+    showTimes: roomOrders.showTimes,
     hasSavedOrder: roomOrders.hasSavedOrder(spaceId),
     setMode: (nextMode) =>
       roomOrders.setMode(
@@ -214,7 +214,7 @@ export function useSpaceRoomSections(
           ? collectInheritedOrders(sections, spaceId, roomOrders.hasExplicitMode)
           : undefined
       ),
-    setShowTimes: (show) => roomOrders.setShowTimes(spaceId, show, rootInheritFrom),
+    setShowTimes: roomOrders.setShowTimes,
   };
 
   return {

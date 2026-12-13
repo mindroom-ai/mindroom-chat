@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useState } from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Menu } from '../../ui/glass/GlassPrimitives';
 import { RoomSortMenuContent } from './RoomSortMenuContent';
@@ -75,17 +75,14 @@ describe('RoomSortMenuContent', () => {
 
   it('renders Match space radio option for sub-space menus and handles override vs inherit state', () => {
     const onModeChange = vi.fn();
-    const onShowTimesChange = vi.fn();
     const onReset = vi.fn();
 
     const options = (overridden: boolean) => (
       <Menu>
         <RoomSortMenuContent
           mode="recent"
-          showTimes={false}
           hasSavedOrder
           onModeChange={onModeChange}
-          onShowTimesChange={onShowTimesChange}
           inherit={{ mode: 'recent', overridden, onReset }}
           onClose={() => undefined}
         />
@@ -93,6 +90,7 @@ describe('RoomSortMenuContent', () => {
     );
     const { rerender } = render(options(false));
 
+    expect(screen.queryByRole('menuitemcheckbox')).toBeNull();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Sort rooms Match space (Recent)' }));
     const matchSpace = screen.getByRole('menuitemradio', { name: 'Match space (Recent)' });
     expect(matchSpace.getAttribute('aria-checked')).toBe('true');
@@ -118,5 +116,32 @@ describe('RoomSortMenuContent', () => {
     ).toBe('true');
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'Match space (Recent)' }));
     expect(onReset).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers radio choices immediately in a labeled sort-only group', () => {
+    const onModeChange = vi.fn();
+    const onClose = vi.fn();
+    render(
+      <Menu>
+        <RoomSortMenuContent
+          mode="manual"
+          hasSavedOrder
+          onModeChange={onModeChange}
+          onClose={onClose}
+          collapsible={false}
+        />
+      </Menu>
+    );
+
+    const choices = within(screen.getByRole('group', { name: 'Sort rooms' }));
+    expect(choices.getAllByRole('menuitemradio')).toHaveLength(3);
+    expect(
+      choices.getByRole('menuitemradio', { name: 'Custom order', checked: true })
+    ).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: /^Sort rooms/ })).toBeNull();
+    expect(screen.queryByRole('menuitemcheckbox')).toBeNull();
+    fireEvent.click(choices.getByRole('menuitemradio', { name: 'A to Z' }));
+    expect(onModeChange).toHaveBeenCalledWith('name');
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

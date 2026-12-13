@@ -32,11 +32,19 @@ test.beforeEach(async () => {
 
 const homeNav = (page: Page) => page.getByRole('navigation', { name: 'Home', exact: true });
 
-const expectNoHomeSort = async (page: Page) => {
+const openHomeOptions = async (page: Page) => {
   await homeNav(page).getByRole('button', { name: 'Home Options', exact: true }).click();
   const menu = page.getByRole('menu', { name: 'Home Options', exact: true });
   await expect(menu).toBeVisible();
   await expect(menu.getByRole('menuitem', { name: /^Sort rooms/ })).toHaveCount(0);
+  return menu.getByRole('menuitemcheckbox', { name: 'Show activity times' });
+};
+
+const expectAllSpacedOptions = async (page: Page, showTimes: boolean) => {
+  await expect(homeNav(page).getByRole('button', { name: 'Outside spaces options' })).toHaveCount(
+    0
+  );
+  await expect(await openHomeOptions(page)).toHaveAttribute('aria-checked', String(showTimes));
   await page.keyboard.press('Escape');
 };
 
@@ -105,6 +113,10 @@ test('default-collapses mixed Home spaces with unread roll-up, nests sub-spaces,
   await addRoomToSpace(HOMESERVER, account.accessToken, designTeam, sketches);
   await addRoomToSpace(HOMESERVER, account.accessToken, gardenClub, plantCare);
 
+  await sendRoomMessage(HOMESERVER, account.accessToken, personalNotes, {
+    msgtype: 'm.text',
+    body: 'A note',
+  });
   await sendRoomMessage(HOMESERVER, account.accessToken, weeklyPlanning, {
     msgtype: 'm.text',
     body: 'Agenda ready',
@@ -236,21 +248,27 @@ test('default-collapses mixed Home spaces with unread roll-up, nests sub-spaces,
   await page.getByRole('menuitem', { name: 'Message Search', exact: true }).click();
   await expect(page).toHaveURL(/\/home\/search/);
 
+  const showTimesToggle = await openHomeOptions(page);
+  await showTimesToggle.click();
+  await expect(showTimesToggle).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Escape');
+
   // 5. A top-level Space has no inherited sort, but does have shortcut and overview actions.
   await homeNav(page).locator('[data-space-focus]').filter({ hasText: 'Work' }).hover();
   await homeNav(page).getByRole('button', { name: 'Work options' }).click();
   await expect(page.getByRole('menuitem', { name: 'Pin to Sidebar', exact: true })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: 'Space overview', exact: true })).toBeVisible();
 
-  const showTimesToggle = page.getByRole('menuitemcheckbox', { name: 'Show activity times' });
-  await showTimesToggle.click();
-  await expect(showTimesToggle).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByRole('menuitemcheckbox', { name: 'Show activity times' })).toHaveCount(0);
   const sortRooms = page.getByRole('menuitem', { name: /^Sort rooms/ });
   await sortRooms.click();
   await expect(page.getByRole('menuitemradio', { name: /Match space/ })).toHaveCount(0);
   await page.getByRole('menuitemradio', { name: 'Recent activity' }).click();
 
   await page.mouse.move(0, 0);
+  await expect(
+    homeNav(page).locator(`[data-room-id="${personalNotes}"] [data-room-activity-time]`)
+  ).toBeVisible();
   await expect(weeklyRow.locator('[data-room-activity-time]')).toBeVisible();
   // Mark Sketches read by opening it briefly (its unread count badge takes the trailing slot while unread).
   await homeNav(page).locator(`[data-room-id="${sketches}"]`).click();
@@ -265,6 +283,7 @@ test('default-collapses mixed Home spaces with unread roll-up, nests sub-spaces,
   // Sub-space menu DOES show Match space (Recent), Pin to Sidebar, and Space overview.
   await homeNav(page).locator('[data-space-focus]').filter({ hasText: 'Design Team' }).hover();
   await homeNav(page).getByRole('button', { name: 'Design Team options' }).click();
+  await expect(page.getByRole('menuitemcheckbox', { name: 'Show activity times' })).toHaveCount(0);
   await expect(sortRooms).toHaveText(/Match space \(Recent\)/);
   await sortRooms.click();
   await expect(page.getByRole('menuitemradio', { name: 'Match space (Recent)' })).toHaveAttribute(
@@ -275,7 +294,7 @@ test('default-collapses mixed Home spaces with unread roll-up, nests sub-spaces,
   await expect(page.getByRole('menuitem', { name: 'Space overview', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
 
-  // 6. With no unspaced rooms, Home keeps an empty drop target and offers no Home sort.
+  // 6. With no unspaced rooms, Home keeps an empty drop target and the global toggle.
   await page.goto('/home');
   await expect(homeNav(page)).toBeVisible({ timeout: 30_000 });
   await addRoomToSpace(HOMESERVER, account.accessToken, gardenClub, personalNotes);
@@ -285,7 +304,7 @@ test('default-collapses mixed Home spaces with unread roll-up, nests sub-spaces,
   await expect(
     homeNav(page).getByTestId('room-nav-category').locator('[data-room-id]')
   ).toHaveCount(0);
-  await expectNoHomeSort(page);
+  await expectAllSpacedOptions(page, true);
   await expect(homeNav(page).getByText('No Rooms')).toHaveCount(0);
   await gardenCategory.click();
   await expect
@@ -325,7 +344,7 @@ test('opens a single-space all-spaced Home expanded by default with an empty Roo
   await expect(
     homeNav(page).getByTestId('room-nav-category').locator('[data-room-id]')
   ).toHaveCount(0);
-  await expectNoHomeSort(page);
+  await expectAllSpacedOptions(page, false);
   await expect(homeNav(page).getByText('No Rooms')).toHaveCount(0);
 
   const studioCategory = homeNav(page).locator(`button[data-category-id="home|space|${studio}"]`);

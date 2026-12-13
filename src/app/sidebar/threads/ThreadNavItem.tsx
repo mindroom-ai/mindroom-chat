@@ -10,9 +10,10 @@ import { TooltipProvider, ownDirectionLine, revealDirectionControls } from '../.
 import { NavButton, NavItem, NavItemContent } from '../../ui/nav/NavItem';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useSyncEngine } from '../../event-store/engine/engineContext';
-import { loadCachedThreadRootsByIds } from '../../event-store/cache/eventRepository';
-import { releaseDetachedDecryptionsOnAbort } from '../../matrix/client/detachedEventDecryption';
-import { decryptLoadedEvent } from '../../event-store/cache/useRoomEvent';
+import {
+  decryptDetachedEvents,
+  loadCachedThreadRootsByIds,
+} from '../../event-store/cache/eventRepository';
 import { getSerializedReplacementEvent, isSameSenderEditEvent } from '../../matrix/editEvent';
 import { createIsKnownRedacted } from '../../matrix/eventRevision';
 import { resolveMessageEdits } from '../../matrix/room';
@@ -92,10 +93,7 @@ export const useThreadEntryRow = (
         const edit = getSerializedReplacementEvent(root);
         const isRedacted = createIsKnownRedacted(request.room, new Set());
         const edits = isSameSenderEditEvent(root, edit) && !isRedacted(edit) ? [edit] : [];
-        const copies = [root, ...edits].filter((event) => event.isEncrypted());
-        const decryptions = copies.map((event) => decryptLoadedEvent(request.mx, event));
-        if (copies.length) releaseDetachedDecryptionsOnAbort(request.mx, copies, signal);
-        await Promise.all(decryptions);
+        await decryptDetachedEvents(request.mx, [root, ...edits], signal);
         if (signal.aborted || isRedacted(root)) return;
         const content = resolveMessageEdits(
           root,

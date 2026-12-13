@@ -1,14 +1,14 @@
 import { Fragment, useCallback, useId, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Editor, Transforms } from 'slate';
-import { config, Line, Text } from 'folds';
+import { config, Text } from 'folds';
 import { AutocompleteMenu } from '../../editor/autocomplete/AutocompleteMenu';
 import {
   AutocompletePrefix,
   type AutocompleteQuery,
 } from '../../editor/autocomplete/autocompleteQuery';
 import { pickOnTab, useAutocompletePick } from '../../editor/autocomplete/useAutocompletePick';
-import { MenuItem } from '../../ui/glass/GlassPrimitives';
+import { Line, MenuItem } from '../../ui/glass/GlassPrimitives';
 import { getCommandSuggestions } from '../slashCommandQuery';
 import { agentCommandDescription, type AgentCommandItem } from './agentCommands';
 

@@ -15,8 +15,8 @@ type ImageFile = {
 export type LoadedImageOriginal = {
   /** Blob URL the caller revokes once the picture leaves the screen. */
   src: string;
-  /** Original attachment bytes to save when `src` is a converted copy (such as HEIC to JPEG). */
-  downloadBlob?: Blob;
+  /** Original attachment bytes, independent of whether the display can decode them. */
+  downloadBlob: Blob;
 };
 
 /** Max HEIC byte size rendered inline; larger files render as a file row to download. */
@@ -26,7 +26,7 @@ export const MAX_HEIC_BYTES = 30 * 1024 * 1024;
 export class HeicDecodeError extends Error {
   constructor(
     message: string,
-    readonly originalBlob?: Blob,
+    readonly originalBlob: Blob,
     cause?: unknown
   ) {
     super(message, { cause });
@@ -112,7 +112,7 @@ const convertHeicForDisplay = async (
 
 /**
  * Loads an `m.image` attachment's original picture through the attachment cache, under the
- * event that owns it, and returns a displayable blob URL plus the original bytes when converted.
+ * event that owns it, and returns a blob URL for display and the original bytes for saving.
  */
 export const loadImageOriginal = async (
   mx: MatrixClient,
@@ -127,19 +127,17 @@ export const loadImageOriginal = async (
     encryptedFile: encInfo ? { ...encInfo, url } : undefined,
     mimeType: safeMimeType,
   };
-  const blob = await (heic
-    ? downloadCachedAttachment(mx, source, { signal, maxBytes: MAX_HEIC_BYTES }).catch((error) => {
-        if (error instanceof Error && /exceeds the [0-9]+ byte limit/.test(error.message)) {
-          throw new HeicDecodeError(error.message, undefined, error);
-        }
-        throw error;
-      })
-    : downloadCachedAttachment(mx, source, signal ? { signal } : undefined));
-  if (!heic && !isHeicMimeType(blob.type)) return { src: URL.createObjectURL(blob) };
+  const blob = await downloadCachedAttachment(
+    mx,
+    source,
+    heic ? { signal, maxBytes: MAX_HEIC_BYTES } : signal ? { signal } : undefined
+  );
+  if (!heic && !isHeicMimeType(blob.type))
+    return { src: URL.createObjectURL(blob), downloadBlob: blob };
   if (blob.size > MAX_HEIC_BYTES) {
     throw new HeicDecodeError(`HEIC image exceeds ${MAX_HEIC_BYTES} byte decode limit`, blob);
   }
-  if (await canDecodeNatively(blob)) return { src: URL.createObjectURL(blob) };
+  if (await canDecodeNatively(blob)) return { src: URL.createObjectURL(blob), downloadBlob: blob };
   try {
     // An encrypted file's key and IV are part of the cache key, so a wrong key never reuses another event's pixels.
     const key = `${url}|${encInfo?.hashes?.sha256 ?? ''}|${encInfo?.key?.k ?? ''}|${encInfo?.iv ?? ''}`;

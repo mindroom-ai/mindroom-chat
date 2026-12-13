@@ -24,7 +24,8 @@ import {
 
 const ROOT_DIR = fs.realpathSync(path.dirname(fileURLToPath(import.meta.url)));
 const GLASS_RESTRICTIONS = rawFoldsRestrictions(
-  [...RAW_FOLDS_SURFACES, ...RAW_FOLDS_OVERLAYS],
+  // Line has a native wrapper but no SDK export. Plugins can still use the Folds divider.
+  [...RAW_FOLDS_SURFACES.filter((name) => name !== 'Line'), ...RAW_FOLDS_OVERLAYS],
   'Use Quiet Glass surfaces from @mindroom/client-sdk/ui.'
 );
 

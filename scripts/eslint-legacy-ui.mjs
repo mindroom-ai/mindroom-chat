@@ -4,7 +4,6 @@ export const LEGACY_RAW_CONTROL_FILES = [
   'src/app/account/encryption/NewRecoveryPasswordFields.tsx',
   'src/app/agent-audit/AgentActivityFilters.tsx',
   'src/app/approvals/SecretRequestCard.tsx',
-  'src/app/calls/transcription/sharing/ExcerptEditor.tsx',
   'src/app/command-palette/CommandPalette.tsx',
   'src/app/composer/aiEdit/ComposerAiEdit.tsx',
   'src/app/computer/ComputerPanel.tsx',

@@ -1,8 +1,8 @@
 import { Fragment, Suspense, useCallback, useState, type ReactNode, type Ref } from 'react';
 import { ErrorBoundary } from 'react-error-boundary';
 import { useTranslation } from 'react-i18next';
-import { Line, toRem } from 'folds';
-import { Menu } from '../ui/glass/GlassPrimitives';
+import { toRem } from 'folds';
+import { Line, Menu } from '../ui/glass/GlassPrimitives';
 import { MenuEntry, MenuGroup } from '../ui/MenuEntry';
 import { reportBoundaryError } from '../bug-reports/error-reporting/errorReporting';
 import { usePluginClientConfig } from '../plugins/pluginConfig';

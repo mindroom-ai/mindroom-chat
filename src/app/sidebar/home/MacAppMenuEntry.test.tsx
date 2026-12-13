@@ -15,7 +15,7 @@ vi.mock('react-i18next', async () => {
   const { translateFromEn } = await import('../../../test/utils/i18n');
   return { useTranslation: () => ({ t: translateFromEn }) };
 });
-vi.mock('folds', () => ({ Line: () => null }));
+vi.mock('../../ui/glass/GlassPrimitives', () => ({ Line: () => null }));
 vi.mock('../../ui/MenuEntry', () => ({
   MenuGroup: ({ children }: { children: React.ReactNode }) =>
     React.createElement('div', null, children),

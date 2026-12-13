@@ -1,8 +1,8 @@
 import { MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSlate } from 'slate-react';
-import { Box, Icon, Icons, IconSrc, Line } from 'folds';
-import { IconButton } from '../ui/glass/GlassPrimitives';
+import { Box, Icon, Icons, IconSrc } from 'folds';
+import { IconButton, Line } from '../ui/glass/GlassPrimitives';
 import { BlockType, MarkType } from '../editor/types';
 import { isMarkActive, toggleMark } from '../editor/keyboard';
 import { getActiveBlockFormat, toggleBlockFormat } from '../editor/blockFormat';

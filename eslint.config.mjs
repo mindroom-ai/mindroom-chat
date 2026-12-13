@@ -39,8 +39,8 @@ function typeScriptFiles() {
   ].filter((file) => /\.tsx?$/.test(file));
 }
 
-// Menus, dialogs, modals and headers come from the glass primitives, which give every surface
-// the same material; only the adapter itself may use the raw folds components.
+// Glass primitives share surface material and menu styling. Only the adapter itself may use
+// the corresponding raw folds components.
 const GLASS_RESTRICTIONS = rawFoldsRestrictions(
   RAW_FOLDS_SURFACES,
   'Use the shared surface from src/app/ui/glass/GlassPrimitives instead of the raw folds component.'

@@ -165,7 +165,7 @@ export const createCommonConfigs = ({
 export const DIRECTIONAL_COMPONENTS = ['PopOut', 'TooltipProvider'];
 
 /** Raw Folds exports that have Quiet Glass or SDK replacements. */
-export const RAW_FOLDS_SURFACES = ['default', 'Menu', 'MenuItem', 'Modal', 'Dialog', 'Header'];
+export const RAW_FOLDS_SURFACES = ['default', 'Menu', 'MenuItem', 'Modal', 'Dialog', 'Header', 'Line'];
 export const RAW_FOLDS_OVERLAYS = ['Overlay', 'OverlayBackdrop', 'OverlayCenter'];
 /** Named (including default) raw imports and all deep imports except the stylesheet. */
 export const rawFoldsRestrictions = (importNames, message) => ({

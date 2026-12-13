@@ -373,10 +373,10 @@ export function RoomRowsTimeline({
     [attachmentSends, loadedRoomRows, showThreadRepliesInRoom]
   );
   const getImageSlides = useTimelineImageSlides({
-    mx,
     room,
-    events: roomRowsWithAttachmentMembers,
-    rowTimelineSet,
+    events: loadedRoomRows,
+    timelineSetForRow,
+    attachmentSends,
     isHiddenByPlugin: isHiddenByThreadIgnore,
     ignoredUsersSet,
   });

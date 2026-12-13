@@ -5,6 +5,7 @@ import { useActiveSession } from '../../matrix/session/useSessionStore';
 import { hydrateCachedEvents } from '../cache/eventCacheEditUtils';
 import {
   createPreferLiveEventMapper,
+  loadCachedRoomEvent,
   loadCachedThreadEvent,
   loadCachedThreadRootsByIds,
 } from '../cache/eventRepository';
@@ -121,8 +122,9 @@ export const useCachedThreadRoot = (
     if (!wanted || !sessionId) return undefined;
     let active = true;
     loadCachedThreadEvent(sessionId, room.roomId, threadId, threadId)
-      .then(async (raw) => {
-        if (!raw) return;
+      .then(async (threadRoot) => {
+        const raw = threadRoot ?? (await loadCachedRoomEvent(sessionId, room.roomId, threadId));
+        if (!raw || !active) return;
         const root = await hydrateLoadedEvent(mx, { room_id: room.roomId, ...raw });
         if (active) setCached({ room, threadId, root });
       })

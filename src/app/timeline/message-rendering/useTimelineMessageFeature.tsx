@@ -885,7 +885,14 @@ export const useTimelineMessageFeature = ({
       const Content = isAgentReply ? LiveReplyMessageContent : RenderMessageContent;
       const renderContent = (hydrateLongText: boolean) => (
         <PasteAttachmentsContext
-          value={inlinePastes && { pastes: inlinePastes, autoPreview: !!mediaAutoLoad }}
+          value={
+            inlinePastes &&
+            data.pasteAttachments && {
+              pastes: inlinePastes,
+              autoPreview: !!mediaAutoLoad,
+              hiddenEventIds: data.pasteAttachments.hiddenEventIds,
+            }
+          }
         >
           <Content {...contentProps} hydrateLongText={hydrateLongText} />
         </PasteAttachmentsContext>
