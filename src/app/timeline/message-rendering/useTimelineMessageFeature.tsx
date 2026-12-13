@@ -951,7 +951,8 @@ export const useTimelineMessageFeature = ({
         threadId && attachmentSend && attachmentSend.anchor !== attachmentSend.caption
           ? attachmentSend.members.reduce(
               (last, member) =>
-                eventBelongsToThread(member, threadId) && compareThreadRenderOrder(last, member) < 0
+                eventBelongsToThread(member, threadId) &&
+                compareThreadRenderOrder(last, member, threadId) < 0
                   ? member
                   : last,
               event

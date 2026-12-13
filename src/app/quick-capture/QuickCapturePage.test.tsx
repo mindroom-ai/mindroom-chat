@@ -351,9 +351,9 @@ describe('QuickCapturePage room picker', () => {
     expect(rig.actions()).toEqual([{ kind: 'selectRoom', roomId: '!mind' }]);
   });
 
-  it('moves with the arrows and says when nothing matches', () => {
+  it('moves with the arrows and restores rooms and focus when a search is cleared', () => {
     const rig = setup({ ...roomState([]), roomId: null });
-    const field = screen.getByLabelText('Search rooms');
+    const field = screen.getByRole<HTMLInputElement>('combobox', { name: 'Search rooms' });
     press(field, 'ArrowDown');
     press(field, 'ArrowDown');
     press(field, 'ArrowUp');
@@ -361,6 +361,26 @@ describe('QuickCapturePage room picker', () => {
     expect(rig.actions()).toEqual([{ kind: 'selectRoom', roomId: '!code' }]);
     type(field, 'zzz');
     expect(screen.getByText('No rooms match')).toBeTruthy();
+    const clear = screen.getByRole('button', { name: 'Clear' });
+    act(() => clear.focus());
+    fireEvent.click(clear);
+    expect(field.value).toBe('');
+    expect(document.activeElement).toBe(field);
+    expect(screen.getAllByRole('option')).toHaveLength(ROOMS.length);
+    expect(field.getAttribute('aria-activedescendant')).toBe(
+      screen.getByRole('option', { name: /Inbox/ }).id
+    );
+  });
+
+  it('announces a failed room pick on the search field', async () => {
+    const rig = setup({ ...roomState([]), roomId: null });
+    const field = screen.getByRole('combobox', { name: 'Search rooms' });
+    press(field, 'Enter');
+    await rig.respond({ ok: false, error: 'no-room' });
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toBe('This room is no longer available');
+    expect(field.getAttribute('aria-describedby')).toBe(alert.id);
+    expect(document.activeElement).toBe(field);
   });
 
   it('keeps the highlighted room when a new state moves it, and Enter picks that room', () => {
@@ -896,6 +916,9 @@ describe('QuickCapturePage list', () => {
     ]);
     await rig.respond({ ok: true });
     expect((field as HTMLInputElement).value).toBe('');
+    press(field, 'Escape');
+    expect(screen.queryByRole('textbox', { name: 'Reply in this thread' })).toBeNull();
+    expect(document.activeElement).toBe(row('Why does slot 27 flake'));
   });
 
   it('copies the reply on c', async () => {

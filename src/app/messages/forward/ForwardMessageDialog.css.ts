@@ -1,20 +1,22 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { SheetRow } from '../../ui/DialogChrome.css';
 
-// Both sections can scroll, leaving the disclosure and Send reachable on short screens.
-export const Destinations = style({
-  display: 'grid',
-  flex: '1 1 0',
-  minBlockSize: 0,
-  gridTemplateRows: 'minmax(0, 1fr) fit-content(50%)',
-});
-export const Options = style({ paddingBlock: config.space.S300 });
-export const Scroll = style({ paddingInline: config.space.S400 });
 export const Fields = style({
   display: 'grid',
+  gridTemplateColumns: 'minmax(0, 1fr)',
   gap: config.space.S200,
-  paddingBlock: config.space.S300,
 });
+// Bound long lists without creating a second scroll area for the usual handful of rooms.
+export const Destinations = style({ maxBlockSize: 'clamp(12rem, 38svh, 16rem)' });
+export const Group = style({
+  display: 'grid',
+  gridTemplateColumns: 'minmax(0, 1fr)',
+  gap: config.space.S100,
+  paddingInlineEnd: config.space.S300,
+  selectors: { '& + &': { marginBlockStart: config.space.S200 } },
+});
+globalStyle(`${Group} h3`, { color: color.Surface.OnContainer });
 export const Preview = style({
   overflow: 'hidden',
   overflowWrap: 'anywhere',
@@ -23,24 +25,29 @@ export const Preview = style({
   WebkitLineClamp: 3,
   WebkitBoxOrient: 'vertical',
 });
-export const Row = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: config.space.S300,
-  minBlockSize: toRem(44),
-  paddingBlock: config.space.S100,
-  paddingInline: config.space.S200,
-});
-export const TargetText = style({ minInlineSize: 0, flexGrow: 1, overflowWrap: 'anywhere' });
-export const Selected = style({ backgroundColor: color.Primary.Container });
-export const Warning = style({ color: color.Warning.OnContainer, overflowWrap: 'anywhere' });
-export const Thread = style({
-  inlineSize: '100%',
-  minBlockSize: toRem(36),
-  border: `1px solid ${color.Surface.ContainerLine}`,
+export const Row = style([
+  SheetRow,
+  {
+    display: 'flex',
+    alignItems: 'center',
+    gap: config.space.S200,
+    minBlockSize: toRem(44),
+    padding: config.space.S100,
+    border: `1px solid ${color.Surface.ContainerLine}`,
+    selectors: {
+      '&[data-selected], &[data-selected]:is(:hover, :focus-within)': {
+        backgroundColor: color.Primary.Container,
+        color: color.Primary.OnContainer,
+        borderColor: color.Primary.ContainerLine,
+      },
+    },
+  },
+]);
+export const TargetText = style({ minInlineSize: 0, flexGrow: 1 });
+export const Warning = style({
+  backgroundColor: color.Warning.Container,
+  color: color.Warning.OnContainer,
   borderRadius: config.radii.R300,
-  paddingInline: config.space.S200,
-  color: color.Background.OnContainer,
-  background: color.Background.Container,
+  padding: config.space.S100,
+  overflowWrap: 'anywhere',
 });

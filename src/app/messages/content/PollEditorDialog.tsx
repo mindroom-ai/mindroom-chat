@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
-import { useMemo, useState, type KeyboardEvent, type SubmitEvent } from 'react';
+import { useId, useMemo, useState, type KeyboardEvent, type SubmitEvent } from 'react';
+import { Icon, IconButton, Icons } from 'folds';
 import type { PollDraft } from '../../event-store/polls/pollTypes';
 import {
   MAX_POLL_ANSWERS,
@@ -7,10 +8,13 @@ import {
   newPollAnswerId,
   validatePollDraft,
 } from '../../event-store/polls/pollProtocol';
-import { DialogCloseButton, SheetScrollArea } from '../../ui/DialogChrome';
-import * as segmented from '../../ui/styles/Segmented.css';
+import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { ownDirectionLine } from '../../ui/directional';
-import { Modal500 } from '../../ui/Modal500';
+import { KitButton } from '../../ui/kit/Button';
+import { FormSheet } from '../../ui/kit/FormSheet';
+import { SheetActions } from '../../ui/kit/PropertyList';
+import { TextField } from '../../ui/kit/TextField';
+import * as segmented from '../../ui/styles/Segmented.css';
 import * as css from './PollEditorDialog.css';
 
 type PollEditorDialogProps = {
@@ -49,16 +53,17 @@ export function PollEditorDialog({
   initialQuestion,
 }: PollEditorDialogProps) {
   const { t } = useTranslation();
+  const screenSize = useScreenSizeContext();
+  const formId = useId();
   const [draft, setDraft] = useState<PollDraft>(() => initial ?? newDraft(initialQuestion));
   const [attempted, setAttempted] = useState(false);
   const [requestError, setRequestError] = useState<'createError' | 'editError'>();
   const [busy, setBusy] = useState(false);
   const [multiple, setMultiple] = useState(draft.maxSelections > 1);
-  const validation = useMemo(() => {
-    const issue =
-      multiple && draft.maxSelections < 2 ? 'maxSelections' : validatePollDraft(draft, mode);
-    return issue;
-  }, [draft, mode, multiple]);
+  const validation = useMemo(
+    () => (multiple && draft.maxSelections < 2 ? 'maxSelections' : validatePollDraft(draft, mode)),
+    [draft, mode, multiple]
+  );
   const error = attempted ? validation : undefined;
   const update = (patch: Partial<PollDraft>) => setDraft((current) => ({ ...current, ...patch }));
   const setAnswer = (id: string, text: string) =>
@@ -69,7 +74,6 @@ export function PollEditorDialog({
   };
   const moveAnswer = (index: number, offset: -1 | 1) => {
     const target = index + offset;
-    if (target < 0 || target >= draft.answers.length) return;
     const answers = [...draft.answers];
     const first = answers[index];
     const second = answers[target];
@@ -99,186 +103,181 @@ export function PollEditorDialog({
       setBusy(false);
     }
   };
+  const renderRadios = <Value extends string | boolean>(
+    label: string,
+    selected: Value,
+    options: readonly (readonly [value: Value, label: string])[],
+    onSelect: (value: Value) => void
+  ) => (
+    <div className={segmented.Segments} role="radiogroup" aria-label={label}>
+      {options.map(([value, text]) => (
+        <KitButton
+          key={String(value)}
+          className={css.Segment}
+          size="sm"
+          fill="None"
+          role="radio"
+          aria-checked={selected === value}
+          tabIndex={selected === value ? 0 : -1}
+          onKeyDown={arrowToggle}
+          disabled={busy}
+          onClick={() => onSelect(value)}
+        >
+          {text}
+        </KitButton>
+      ))}
+    </div>
+  );
+  const answerLabels = (number: number) => {
+    const label = t('featureUi.polls.answer', { number });
+    return { ariaLabel: label, placeholder: label };
+  };
   const heading =
     mode === 'create' ? t('featureUi.polls.createTitle') : t('featureUi.polls.editTitle');
 
   return (
-    <Modal500 requestClose={onClose} narrow fitContent fillPhoneScreen closeDisabled={busy}>
+    <FormSheet
+      title={heading}
+      onClose={onClose}
+      busy={busy}
+      closeLabel={t('featureUi.polls.editorClose')}
+      footer={
+        <SheetActions>
+          <KitButton onClick={onClose} disabled={busy}>
+            {t('featureUi.polls.cancel')}
+          </KitButton>
+          <KitButton type="submit" form={formId} tone="primary" disabled={busy || !!disabledReason}>
+            {mode === 'create' ? t('featureUi.polls.createTitle') : t('featureUi.polls.editSubmit')}
+          </KitButton>
+        </SheetActions>
+      }
+    >
       <form
+        id={formId}
+        aria-label={heading}
         className={css.Form}
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Keep keyboard scrolling available when all controls are disabled.
+        tabIndex={busy ? 0 : undefined}
         noValidate
         onSubmit={(event) => void submit(event)}
-        aria-label={heading}
       >
-        <header className={css.TitleBar}>
-          <h2 data-dialog-title className={css.Title}>
-            {heading}
-          </h2>
-          <DialogCloseButton
-            label={t('featureUi.polls.editorClose')}
-            onClick={onClose}
-            disabled={busy}
-          />
-        </header>
-        <SheetScrollArea tabIndex={0}>
-          <div className={css.Scroll}>
-            <label className={css.Field}>
-              <span className={css.Label}>{t('featureUi.polls.question')}</span>
-              <input
-                autoFocus
-                className={css.Input}
-                disabled={busy}
-                aria-label={t('featureUi.polls.question')}
-                {...ownDirectionLine}
-                value={draft.question}
-                onChange={(event) => update({ question: event.currentTarget.value })}
-              />
-            </label>
-            <fieldset className={css.Fieldset}>
-              <legend className={css.Label}>{t('featureUi.polls.answers')}</legend>
-              <div className={css.Answers}>
-                {draft.answers.map((answer, index) => (
-                  <div className={css.AnswerRow} key={answer.id}>
-                    <input
-                      className={css.Input}
-                      disabled={busy}
-                      aria-label={t('featureUi.polls.answer', { number: index + 1 })}
-                      {...ownDirectionLine}
-                      value={answer.text}
-                      onChange={(event) => setAnswer(answer.id, event.currentTarget.value)}
-                    />
-                    <button
-                      className={css.Button}
-                      type="button"
-                      aria-label={t('featureUi.polls.moveUp', { number: index + 1 })}
-                      disabled={index === 0 || busy}
-                      onClick={() => moveAnswer(index, -1)}
-                    >
-                      ↑
-                    </button>
-                    <button
-                      className={css.Button}
-                      type="button"
-                      aria-label={t('featureUi.polls.moveDown', { number: index + 1 })}
-                      disabled={index === draft.answers.length - 1 || busy}
-                      onClick={() => moveAnswer(index, 1)}
-                    >
-                      ↓
-                    </button>
-                    <button
-                      className={`${css.Button} ${css.Remove}`}
-                      type="button"
-                      aria-label={t('featureUi.polls.removeAnswer', { number: index + 1 })}
-                      disabled={draft.answers.length <= MIN_POLL_ANSWERS || busy}
-                      onClick={() => {
-                        const answers = draft.answers.filter((a) => a.id !== answer.id);
-                        update({
-                          answers,
-                          maxSelections: Math.min(draft.maxSelections, answers.length),
-                        });
-                      }}
-                    >
-                      ×
-                    </button>
-                  </div>
-                ))}
+        <TextField
+          label={t('featureUi.polls.question')}
+          autoFocus={screenSize !== ScreenSize.Mobile}
+          disabled={busy}
+          {...ownDirectionLine}
+          value={draft.question}
+          onChange={(event) => update({ question: event.currentTarget.value })}
+        />
+        <fieldset className={css.Fieldset}>
+          <legend className={css.Legend}>{t('featureUi.polls.answers')}</legend>
+          <div className={css.Answers}>
+            {draft.answers.map((answer, index) => (
+              <div className={css.AnswerRow} key={answer.id}>
+                <TextField
+                  disabled={busy}
+                  {...answerLabels(index + 1)}
+                  {...ownDirectionLine}
+                  value={answer.text}
+                  onChange={(event) => setAnswer(answer.id, event.currentTarget.value)}
+                />
+                <IconButton
+                  size="300"
+                  variant="SurfaceVariant"
+                  fill="None"
+                  type="button"
+                  aria-label={t('featureUi.polls.moveUp', { number: index + 1 })}
+                  disabled={index === 0 || busy}
+                  onClick={() => moveAnswer(index, -1)}
+                >
+                  <Icon size="100" src={Icons.ArrowTop} aria-hidden />
+                </IconButton>
+                <IconButton
+                  size="300"
+                  variant="SurfaceVariant"
+                  fill="None"
+                  type="button"
+                  aria-label={t('featureUi.polls.moveDown', { number: index + 1 })}
+                  disabled={index === draft.answers.length - 1 || busy}
+                  onClick={() => moveAnswer(index, 1)}
+                >
+                  <Icon size="100" src={Icons.ArrowBottom} aria-hidden />
+                </IconButton>
+                <IconButton
+                  size="300"
+                  variant="Critical"
+                  fill="Soft"
+                  type="button"
+                  aria-label={t('featureUi.polls.removeAnswer', { number: index + 1 })}
+                  disabled={draft.answers.length <= MIN_POLL_ANSWERS || busy}
+                  onClick={() => {
+                    const answers = draft.answers.filter((a) => a.id !== answer.id);
+                    update({
+                      answers,
+                      maxSelections: Math.min(draft.maxSelections, answers.length),
+                    });
+                  }}
+                >
+                  <Icon size="100" src={Icons.Cross} aria-hidden />
+                </IconButton>
               </div>
-              <button
-                className={css.Button}
-                type="button"
-                onClick={addAnswer}
-                disabled={draft.answers.length >= MAX_POLL_ANSWERS || busy}
-              >
-                {t('featureUi.polls.addAnswer')}
-              </button>
-            </fieldset>
-            <fieldset className={css.Fieldset}>
-              <legend className={css.Label}>{t('featureUi.polls.selection')}</legend>
-              <div
-                className={segmented.Segments}
-                role="radiogroup"
-                aria-label={t('featureUi.polls.selection')}
-              >
-                {[false, true].map((value) => (
-                  <button
-                    key={String(value)}
-                    className={segmented.Segment}
-                    type="button"
-                    role="radio"
-                    aria-checked={multiple === value}
-                    tabIndex={multiple === value ? 0 : -1}
-                    onKeyDown={arrowToggle}
-                    disabled={busy}
-                    onClick={() => changeMultiple(value)}
-                  >
-                    {value
-                      ? t('featureUi.polls.multipleChoice')
-                      : t('featureUi.polls.singleChoice')}
-                  </button>
-                ))}
-              </div>
-              {multiple && (
-                <label className={css.Field}>
-                  <span className={css.Label}>{t('featureUi.polls.maxSelections')}</span>
-                  <input
-                    className={css.Input}
-                    disabled={busy}
-                    type="number"
-                    min={2}
-                    max={draft.answers.length}
-                    value={draft.maxSelections || ''}
-                    onChange={(event) =>
-                      update({ maxSelections: Number(event.currentTarget.value) })
-                    }
-                  />
-                </label>
-              )}
-            </fieldset>
-            <fieldset className={css.Fieldset}>
-              <legend className={css.Label}>{t('featureUi.polls.visibility')}</legend>
-              <div
-                className={segmented.Segments}
-                role="radiogroup"
-                aria-label={t('featureUi.polls.visibility')}
-              >
-                {(['disclosed', 'undisclosed'] as const).map((kind) => (
-                  <button
-                    key={kind}
-                    className={segmented.Segment}
-                    type="button"
-                    role="radio"
-                    disabled={busy}
-                    aria-checked={draft.kind === kind}
-                    tabIndex={draft.kind === kind ? 0 : -1}
-                    onKeyDown={arrowToggle}
-                    onClick={() => update({ kind })}
-                  >
-                    {kind === 'disclosed'
-                      ? t('featureUi.polls.disclosed')
-                      : t('featureUi.polls.undisclosed')}
-                  </button>
-                ))}
-              </div>
-              <p className={css.Note}>{t(`featureUi.polls.visibilityNote.${draft.kind}`)}</p>
-            </fieldset>
-            {(error || disabledReason || requestError) && (
-              <p className={css.Error} role="alert">
-                {error
-                  ? t(`featureUi.polls.validation.${error}`)
-                  : (disabledReason ?? (requestError && t(`featureUi.polls.${requestError}`)))}
-              </p>
-            )}
+            ))}
           </div>
-        </SheetScrollArea>
-        <footer className={css.Footer}>
-          <button className={css.Button} type="button" onClick={onClose} disabled={busy}>
-            {t('featureUi.polls.cancel')}
-          </button>
-          <button className={css.Button} type="submit" disabled={busy || !!disabledReason}>
-            {mode === 'create' ? t('featureUi.polls.createTitle') : t('featureUi.polls.editSubmit')}
-          </button>
-        </footer>
+          <div>
+            <KitButton
+              size="sm"
+              before={<Icon size="50" src={Icons.Plus} aria-hidden />}
+              onClick={addAnswer}
+              disabled={draft.answers.length >= MAX_POLL_ANSWERS || busy}
+            >
+              {t('featureUi.polls.addAnswer')}
+            </KitButton>
+          </div>
+        </fieldset>
+        <fieldset className={css.Fieldset}>
+          <legend className={css.Legend}>{t('featureUi.polls.selection')}</legend>
+          {renderRadios(
+            t('featureUi.polls.selection'),
+            multiple,
+            [
+              [false, t('featureUi.polls.singleChoice')],
+              [true, t('featureUi.polls.multipleChoice')],
+            ],
+            changeMultiple
+          )}
+          {multiple && (
+            <TextField
+              label={t('featureUi.polls.maxSelections')}
+              disabled={busy}
+              type="number"
+              min={2}
+              max={draft.answers.length}
+              value={draft.maxSelections || ''}
+              onChange={(event) => update({ maxSelections: Number(event.currentTarget.value) })}
+            />
+          )}
+        </fieldset>
+        <fieldset className={css.Fieldset}>
+          <legend className={css.Legend}>{t('featureUi.polls.visibility')}</legend>
+          {renderRadios<PollDraft['kind']>(
+            t('featureUi.polls.visibility'),
+            draft.kind,
+            [
+              ['disclosed', t('featureUi.polls.disclosed')],
+              ['undisclosed', t('featureUi.polls.undisclosed')],
+            ],
+            (kind) => update({ kind })
+          )}
+          <p className={css.Note}>{t(`featureUi.polls.visibilityNote.${draft.kind}`)}</p>
+        </fieldset>
+        {(error || disabledReason || requestError) && (
+          <p className={css.Error} role="alert">
+            {error
+              ? t(`featureUi.polls.validation.${error}`)
+              : (disabledReason ?? (requestError && t(`featureUi.polls.${requestError}`)))}
+          </p>
+        )}
       </form>
-    </Modal500>
+    </FormSheet>
   );
 }

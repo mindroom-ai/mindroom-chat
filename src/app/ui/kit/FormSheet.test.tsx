@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
+import { Text } from 'folds';
 import { expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { layerOf, OWNS_FOCUS_ATTRIBUTE } from '../../lib/overlayFocus';
@@ -13,6 +14,28 @@ import { Select } from './Select';
 import { TextAreaField } from './TextAreaField';
 
 vi.unmock('../glass/GlassPrimitives');
+
+it.each([ScreenSize.Mobile, ScreenSize.Desktop])(
+  'truncates the default heading on %s and keeps the full dialog name',
+  (size) => {
+    const title = 'long-unbroken-title-'.repeat(8);
+    const { container } = render(
+      <Text as="h2" size="H4" truncate>
+        Reference
+      </Text>
+    );
+    render(
+      <ScreenSizeProvider value={size}>
+        <FormSheet title={title} closeLabel="Close" onClose={vi.fn()}>
+          Body
+        </FormSheet>
+      </ScreenSizeProvider>
+    );
+    const dialog = screen.getByRole('dialog', { name: title });
+    const heading = within(dialog).getByRole('heading', { name: title, level: 2 });
+    expect(heading.className).toBe(container.firstElementChild?.className);
+  }
+);
 
 it.each([ScreenSize.Mobile, ScreenSize.Desktop])(
   'supports header, footer and a busy lock on %s',

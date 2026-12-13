@@ -16,7 +16,7 @@ import {
   reconcileCachedThreadBackwardToken,
   runThreadOpenSdkBootstrap,
 } from './threadOpenSdkBootstrap';
-import { runThreadOpenTargetEvent } from './threadOpenTargetEvent';
+import { createThreadOpenTargetSession } from './threadOpenTargetEvent';
 import {
   createThreadContentWarmup,
   createThreadFirstPaintGate,
@@ -349,6 +349,20 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             if (cacheComplete) firstPaint.ready();
           });
 
+        const targetSession = createThreadOpenTargetSession({
+          eventId,
+          isForkDraft: runtime.isForkDraft,
+          isCurrentThreadOpen: () => isCurrentThreadOpen() && routeRef.current.eventId === eventId,
+          mx,
+          room,
+          threadId,
+          notifyEventsChanged,
+          targets,
+          onThreadLoadError: runtime.onThreadLoadError,
+          showDetachedTarget: (detachedTarget) =>
+            publish((current) => ({ ...current, open: { ...current.open, detachedTarget } })),
+        });
+
         // Storage can stall independently of the homeserver. Start server loading now;
         // only a cache result already available at the join may guide pagination.
         const load = async () => {
@@ -361,7 +375,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               shouldScrollToLatestOnOpen,
               isMounted: isCurrentThreadOpen,
               pinThreadToBottomOnOpen,
-              onThreadLoadError: runtime.onThreadLoadError,
+              onHistoryUnavailable: targetSession.onHistoryUnavailable,
               persistThreadEventCache,
               setSupplementalThreadEvents: appendOpenRows,
               onBootstrap: (observation) => {
@@ -465,18 +479,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               threadId,
             });
             if (shouldScrollToLatestOnOpen && hasForwardGap) pinThreadToBottomOnOpen();
-            if (!shouldScrollToLatestOnOpen && eventId && eventId !== threadId) {
-              await runThreadOpenTargetEvent({
-                eventId,
-                notifyEventsChanged,
-                isCurrentThreadOpen,
-                mx,
-                room,
-                targets,
-                shouldScrollToLatestOnOpen,
-                threadId,
-              });
-            }
+            if (!shouldScrollToLatestOnOpen) await targetSession.load();
           } finally {
             logTimelineDebug(debugTraceId, 'thread-open-settled', {
               current: isCurrentThreadOpen(),
@@ -506,10 +509,20 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           warmup.cancel();
           firstPaint.cancel();
           threadOpenSeedSession.cleanup();
+          targetSession.cleanup();
         };
       },
     };
     return { commands, targets };
   });
-  return { snapshot: { ...state, route }, ...operations };
+  const { open } = state;
+  const target = open.detachedTarget;
+  const scopedOpen =
+    target &&
+    (target.getId() !== route.eventId ||
+      target.getRoomId() !== route.roomId ||
+      target.threadRootId !== route.threadId)
+      ? { ...open, detachedTarget: undefined }
+      : open;
+  return { snapshot: { ...state, open: scopedOpen, route }, ...operations };
 };

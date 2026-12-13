@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import type { FocusTrap } from 'focus-trap-react';
 import { createStore, useAtom } from 'jotai';
-import type { ReactNode } from 'react';
+import type { ComponentProps } from 'react';
 import { Node } from 'slate';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
@@ -15,10 +16,18 @@ import { clearAllThreadsLastDestinationStore } from './allThreadsLastDestination
 import { cleanupDock, draftKey, makeDock, ME } from './test-utils/allThreadsComposerDock';
 import { makeFakeRoom } from './test-utils/fakeRoom';
 
-// jsdom doesn't lay out the room menu's focus targets.
-vi.mock('focus-trap-react', () => ({
-  FocusTrap: ({ children }: { children: ReactNode }) => children,
-}));
+// Exercise the real keyboard navigation without requiring layout in jsdom.
+vi.mock('focus-trap-react', async (importOriginal) => {
+  const { FocusTrap: RealTrap } = await importOriginal<{ FocusTrap: typeof FocusTrap }>();
+  return {
+    FocusTrap: ({ focusTrapOptions, ...props }: ComponentProps<typeof FocusTrap>) => (
+      <RealTrap
+        {...props}
+        focusTrapOptions={{ ...focusTrapOptions, tabbableOptions: { displayCheck: 'none' } }}
+      />
+    ),
+  };
+});
 
 vi.mock('../../matrix/hooks/useRoomThreadMode', () => ({
   useRoomThreadMode: (roomId: string) => (roomId === '!room-mode' ? 'room' : undefined),
@@ -76,6 +85,39 @@ it('offers and sends only to surviving destinations after the chosen room is exc
   view.rerender(dock(rooms, []));
   expect(screen.queryByRole('button', { name: /^Send/ })).toBeNull();
   expect(screen.getByRole('status').textContent).toContain('No rooms in the current scope.');
+});
+
+it('filters destinations, skips Clear on ArrowDown, and restores results and focus on click', () => {
+  const { dock } = makeDock();
+  const rooms = ['!workshop', ...Array.from({ length: 10 }, (_, index) => `!room-${index}`)];
+  const workshop = makeFakeRoom('!workshop', 'Workshop', { canonicalAlias: '#wood:example.org' });
+  render(dock(rooms, rooms, workshop));
+  fireEvent.click(screen.getByRole('button', { name: /^Post to / }));
+  const search = screen.getByRole<HTMLInputElement>('searchbox', { name: 'Search destinations' });
+  expect(screen.getAllByRole('menuitemradio')).toHaveLength(rooms.length);
+
+  for (const value of ['workshop', '#wood']) {
+    fireEvent.change(search, { target: { value } });
+    expect(screen.getAllByRole('menuitemradio')).toEqual([
+      screen.getByRole('menuitemradio', { name: '!workshop' }),
+    ]);
+  }
+  const clear = screen.getByRole('button', { name: 'Clear' });
+  expect(clear.tabIndex).toBe(-1);
+  act(() => search.focus());
+  fireEvent.keyDown(search, { key: 'ArrowDown' });
+  expect(document.activeElement).toBe(screen.getByRole('menuitemradio', { name: '!workshop' }));
+
+  fireEvent.change(search, { target: { value: 'no destination' } });
+  expect(screen.queryAllByRole('menuitemradio')).toHaveLength(0);
+  expect(screen.getByRole('status').textContent).toBe('No destinations match your search.');
+
+  act(() => clear.focus());
+  fireEvent.click(clear);
+  expect(search.value).toBe('');
+  expect(document.activeElement).toBe(search);
+  expect(screen.queryByRole('status')).toBeNull();
+  expect(screen.getAllByRole('menuitemradio')).toHaveLength(rooms.length);
 });
 
 it.each(['leaves the scope', 'loses send permissions'])(
