@@ -1,4 +1,4 @@
-import React, { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import React, { ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Box, Button, Chip, Icon, Icons, Spinner, Text, as } from 'folds';
 import classNames from 'classnames';
@@ -114,6 +114,7 @@ export const ImageContent = as<'div', ImageContentProps>(
     ref
   ) => {
     const { t } = useTranslation();
+    const filenameId = useId();
     const mx = useMatrixClient();
     const [viewerOpen, setViewerOpen] = useState(false);
     const [loaded, setLoaded] = useState(false);
@@ -203,6 +204,7 @@ export const ImageContent = as<'div', ImageContentProps>(
     const loadFailed = failed || srcState.status === AsyncStatus.Error;
     const unavailable = needsLoad || loadFailed || (!!src && !spoilerRevealed);
     const shortcuts = showAttachmentShortcuts && hasAttachmentLink(owner);
+    const showFilename = shortcuts && !viewerOpen && (needsLoad || loadFailed);
     const photoGesture = ready && shortcuts;
     const longPress = useLongPress(
       (_x, _y, element) => element.focus({ preventScroll: true }),
@@ -227,7 +229,12 @@ export const ImageContent = as<'div', ImageContentProps>(
     };
 
     const actions = shortcuts && (ready || unavailable) && !viewerOpen && (
-      <Box className={unavailable ? undefined : css.PhotoActions} gap="100">
+      <Box className={unavailable ? undefined : css.PhotoActions} alignItems="Center" gap="100">
+        {showFilename && (
+          <Text as="span" id={filenameId} size="T200" truncate title={shownName}>
+            {shownName}
+          </Text>
+        )}
         <AttachmentCopyLinkButton owner={owner} name={body} />
         <FileDownloadButton
           filename={body}
@@ -320,8 +327,17 @@ export const ImageContent = as<'div', ImageContentProps>(
         )}
         {needsLoad && (
           <CenteredLayer aboveBadge={!!more}>
-            <Button variant="Secondary" fill="Solid" radii="300" size="300" onClick={load}>
-              <Text size="B300">{t('sharedUi.imageContent.view')}</Text>
+            <Button
+              variant="Secondary"
+              fill="Solid"
+              radii="300"
+              size="300"
+              aria-labelledby={showFilename ? `${filenameId}-view ${filenameId}` : undefined}
+              onClick={load}
+            >
+              <Text id={`${filenameId}-view`} size="B300">
+                {t('sharedUi.imageContent.view')}
+              </Text>
             </Button>
           </CenteredLayer>
         )}
@@ -338,6 +354,7 @@ export const ImageContent = as<'div', ImageContentProps>(
               fill="Soft"
               radii="300"
               size="300"
+              aria-labelledby={showFilename ? `${filenameId}-retry ${filenameId}` : undefined}
               onClick={() => {
                 setFailed(false);
                 setLoaded(false);
@@ -345,7 +362,9 @@ export const ImageContent = as<'div', ImageContentProps>(
               }}
               before={<Icon size="50" src={Icons.Warning} />}
             >
-              <Text size="B300">{t('sharedUi.imageContent.retry')}</Text>
+              <Text id={`${filenameId}-retry`} size="B300">
+                {t('sharedUi.imageContent.retry')}
+              </Text>
             </Button>
           </CenteredLayer>
         )}

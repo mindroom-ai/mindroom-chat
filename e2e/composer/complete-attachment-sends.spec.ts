@@ -433,7 +433,7 @@ test('a short photo keeps View and the loaded preview clickable at their centers
   const event = await eventByBody(world, filename);
   const row = rowOf(page, event.event_id);
   await expect(copyFileLink(row, filename)).toBeVisible();
-  await row.getByRole('button', { name: 'View', exact: true }).click();
+  await row.getByRole('button', { name: `View ${filename}`, exact: true }).click();
 
   const photo = row.getByRole('img', { name: filename, exact: true });
   await expect(photo).toBeVisible();
@@ -481,15 +481,15 @@ test.describe('on a narrow touchscreen', () => {
     await sendFiles(page, footerOf(page, 'room'), [imageFile('buoy.png'), imageFile('pier.png')]);
     const first = await eventByBody(world, 'buoy.png');
     const row = rowOf(page, first.event_id);
-    const buttons = row.getByRole('button', { name: 'View', exact: true });
+    const buttons = row.getByRole('button', { name: /^View (buoy|pier)\.png$/ });
     await expect(buttons).toHaveCount(2);
     await expect(copyFileLink(row, 'buoy.png')).toBeVisible();
     const saved = page.waitForEvent('download');
     await row.getByRole('button', { name: 'Download buoy.png', exact: true }).tap();
     expect((await saved).suggestedFilename()).toBe('buoy.png');
-    await buttons.first().tap();
+    await row.getByRole('button', { name: 'View buoy.png', exact: true }).tap();
     await expect(buttons).toHaveCount(1);
-    await buttons.first().tap();
+    await row.getByRole('button', { name: 'View pier.png', exact: true }).tap();
 
     const buoy = row.getByRole('img', { name: 'buoy.png', exact: true });
     const pier = row.getByRole('img', { name: 'pier.png', exact: true });
@@ -597,15 +597,22 @@ test.describe('on a narrow touchscreen', () => {
     const root = await eventByBody(world, 'unloaded-1.png');
     const fourth = await eventByBody(world, 'unloaded-4.png');
     const row = rowOf(page, root.event_id);
-    const views = row.getByRole('button', { name: 'View', exact: true });
+    const views = row.getByRole('button', { name: /^View unloaded-\d+\.png$/ });
     await expect(views).toHaveCount(4);
     await expect(row.getByRole('img', { name: /^unloaded-\d+\.png$/ })).toHaveCount(0);
+    for (const { name } of files.slice(0, 4)) {
+      await expect(row.getByText(name, { exact: true })).toBeVisible();
+      await expect(row.getByRole('button', { name: `View ${name}`, exact: true })).toBeVisible();
+    }
+    await expect(row.getByText('unloaded-5.png', { exact: true })).toHaveCount(0);
     const mxcPath = String(fourth.content.url).slice('mxc://'.length);
     const failPhoto = (url: URL) => url.pathname.includes(mxcPath);
     await page.route(failPhoto, (route) => route.abort());
-    await views.nth(3).tap();
-    const retry = row.getByRole('button', { name: 'Retry', exact: true });
+    await row.getByRole('button', { name: 'View unloaded-4.png', exact: true }).tap();
+    const retry = row.getByRole('button', { name: 'Retry unloaded-4.png', exact: true });
+    const fourthName = row.getByText('unloaded-4.png', { exact: true });
     await expect(retry).toBeVisible();
+    await expect(fourthName).toBeVisible();
     const more = row.getByRole('button', { name: 'View 1 more photo', exact: true });
     await expect(more).toHaveText('+1');
     await more.tap();
@@ -618,6 +625,7 @@ test.describe('on a narrow touchscreen', () => {
     await page.unroute(failPhoto);
     await retry.tap();
     await expect(row.getByRole('img', { name: 'unloaded-4.png', exact: true })).toBeVisible();
+    await expect(fourthName).toHaveCount(0);
     await expect(views).toHaveCount(3);
   });
 });
