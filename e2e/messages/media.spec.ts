@@ -245,17 +245,18 @@ test('an oversize file blocks delivery until removed from the draft', async ({ b
   await composer.getByRole('button', { name: 'Send message', exact: true }).click();
 
   const rows = page.locator('[data-message-id]');
-  await expect(rows.getByText(caption, { exact: true })).toBeVisible({ timeout: 60_000 });
-  await expect(rows.filter({ hasText: 'summary.txt' })).toBeVisible();
+  const delivery = rows.filter({ has: page.getByText(caption, { exact: true }) });
+  await expect(delivery).toBeVisible({ timeout: 60_000 });
+  await expect(delivery.getByText('summary.txt', { exact: true })).toBeVisible();
   await expect(rows.filter({ hasText: 'archive.bin' })).toHaveCount(0);
   await expect.poll(() => sends).toEqual(['plot-twist.jpg', 'summary.txt', caption]);
 
-  // The spoiler hides the picture until it is revealed.
-  const reveal = rows.getByRole('button', { name: 'Spoiler', exact: true });
-  const picture = rows.locator('img[alt="plot-twist.jpg"]');
+  // Reveal in the confirmed group, without scrolling the tiny photo's clipped button for a click.
+  const reveal = delivery.getByRole('button', { name: 'Spoiler', exact: true });
+  const picture = delivery.locator('img[alt="plot-twist.jpg"]');
   await expect(reveal).toBeVisible();
   await expect(picture.locator('xpath=..')).toHaveCSS('filter', /^blur\(/);
-  await reveal.click();
+  await reveal.press('Enter');
   await expect(reveal).toHaveCount(0);
   await expect(picture).toBeVisible();
   await expect(picture.locator('xpath=..')).toHaveCSS('filter', 'none');
