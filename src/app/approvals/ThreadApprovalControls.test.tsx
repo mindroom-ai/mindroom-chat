@@ -502,8 +502,11 @@ it('asks for a reason only after Deny all, then denies every call with it', asyn
     await act(async () => button('Deny all 2')?.click());
     expect(button('Deny all 2')).toBeUndefined();
     expect(fiveMinutes()).toBeUndefined();
-    await act(async () => button('Cancel')?.click());
+    const cancel = button('Cancel')!;
+    cancel.focus();
+    await act(async () => cancel.click());
     expect(reasonInput()).toBeNull();
+    expect(document.activeElement).toBe(button('Deny all 2'));
     expect(submit).not.toHaveBeenCalled();
     await act(async () => button('Deny all 2')?.click());
     const input = reasonInput();

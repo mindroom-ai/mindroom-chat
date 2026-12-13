@@ -128,6 +128,8 @@ export function ApprovalReviewGroup({
   const [reason, setReason] = useState('');
   const [denyingAll, setDenyingAll] = useState(false);
   const reasonInput = useRef<HTMLTextAreaElement>(null);
+  const denyTrigger = useRef<HTMLButtonElement>(null);
+  const restoreDenyFocus = useRef(false);
   const callsId = useId();
   const records0 = records[0];
   const availableCount = context
@@ -141,6 +143,10 @@ export function ApprovalReviewGroup({
   const [showCalls, setShowCalls] = useState(availableCount <= 1);
   useEffect(() => {
     if (denyingAll) reasonInput.current?.focus();
+    else if (restoreDenyFocus.current) {
+      restoreDenyFocus.current = false;
+      denyTrigger.current?.focus();
+    }
   }, [denyingAll]);
   if (!context || !records0) return null;
   const { approval } = records0;
@@ -237,7 +243,7 @@ export function ApprovalReviewGroup({
                 })}
               </KitButton>
             )}
-            <KitButton tone="critical" onClick={() => setDenyingAll(true)}>
+            <KitButton ref={denyTrigger} tone="critical" onClick={() => setDenyingAll(true)}>
               {t('mindroomUi.messages.threadApprovalControls.denyAll', {
                 count: available.length,
               })}
@@ -274,6 +280,7 @@ export function ApprovalReviewGroup({
               </KitButton>
               <KitButton
                 onClick={() => {
+                  restoreDenyFocus.current = true;
                   setDenyingAll(false);
                   setReason('');
                 }}
