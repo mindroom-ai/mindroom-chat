@@ -1386,7 +1386,7 @@ const verifyDatabaseWritable = async () => {
         releaseDatabase(opening);
       });
       assertCurrentOpening(opening, databaseOpening);
-      return db;
+      return { db, opening };
     } catch (error) {
       releaseDatabase(opening);
       if (
@@ -1418,19 +1418,69 @@ const replaceAbnormalTrace = async (
   ]);
 };
 
+const readLiveArchiveEvents = async (
+  opening: DatabaseOpening,
+  db: IDBPDatabase<DeepTraceDB>
+): Promise<StoredDeepTraceEvent[]> => {
+  assertCurrentOpening(opening, databaseOpening);
+  const read = db.transaction(EVENT_STORE, 'readonly');
+  void read.done.catch(() => undefined);
+  const reading = Promise.all([read.store.getAll(), read.done]);
+  const [stored] = await withIdbTimeout(reading, 'archive-read', () => {
+    abortTransaction(read);
+    releaseDatabase(opening);
+  });
+  return stored;
+};
+
 const preserveAbnormalTraceIfNeeded = async (
   target: Runtime,
   activationSequence: number,
+  opening: DatabaseOpening,
   liveDb: IDBPDatabase<DeepTraceDB>
 ): Promise<void> => {
   const abnormal = readAbnormalFlightRecorderSession(target.storage);
   if (!abnormal) return;
 
   const { sessionId: abnormalSessionId, startedAt, detectedAt } = abnormal;
-  // Queue the read before activation resumes writes, independently of the abnormal database.
-  const read = liveDb.transaction(EVENT_STORE, 'readonly');
-  void read.done.catch(() => undefined);
-  const [stored] = await Promise.all([read.store.getAll(), read.done]);
+  let stored: StoredDeepTraceEvent[];
+  try {
+    // Queue the read before activation resumes writes, independently of the abnormal database.
+    stored = await readLiveArchiveEvents(opening, liveDb);
+  } catch (error) {
+    releaseDatabase(opening);
+    if (
+      !ownsActivation(target, activationSequence) ||
+      !(isErrorName(error, 'TimeoutError') || isErrorName(error, 'InvalidStateError'))
+    ) {
+      throw error;
+    }
+    const retryOpening = getDatabase();
+    retryOpening.pendingReads += 1;
+    try {
+      let reading: Promise<StoredDeepTraceEvent[]>;
+      try {
+        const retryDb = await retryOpening.promise;
+        if (!ownsActivation(target, activationSequence)) return;
+        reading = readLiveArchiveEvents(retryOpening, retryDb);
+      } finally {
+        // Once queued, IndexedDB orders the read ahead of subsequent writes.
+        retryOpening.pendingReads -= 1;
+        if (
+          runtime === target &&
+          !target.disposed &&
+          !target.unavailable &&
+          hasQueuedEvents(target)
+        ) {
+          scheduleFlush(target);
+        }
+      }
+      stored = await reading;
+    } catch (retryError) {
+      releaseDatabase(retryOpening);
+      throw retryError;
+    }
+  }
   if (!ownsActivation(target, activationSequence)) return;
 
   // v1 uses independent session IDs. Use only the interval from session start to reload.
@@ -1491,9 +1541,9 @@ const activate = (target: Runtime): Promise<boolean> => {
     return Promise.resolve(true);
   }
 
-  const ready = verifyDatabaseWritable().then((db) => {
+  const ready = verifyDatabaseWritable().then(({ db, opening }) => {
     if (!ownsActivation(target, activationSequence) || !getDeepTraceEnabled(target.storage)) return;
-    const copying = preserveAbnormalTraceIfNeeded(target, activationSequence, db).catch(
+    const copying = preserveAbnormalTraceIfNeeded(target, activationSequence, opening, db).catch(
       (error: unknown) => {
         if (ownsActivation(target, activationSequence)) retainFailure(target, 'activation', error);
       }

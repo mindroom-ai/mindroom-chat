@@ -12,6 +12,7 @@ import {
   readAbnormalDeepTraceSnapshot,
   readDeepTraceSnapshot,
   readDeepTraceMemorySnapshot,
+  type DeepTraceHealthSnapshot,
   type DeepTraceSnapshot,
 } from './deepTrace';
 import {
@@ -116,10 +117,10 @@ export const buildDiagnosticsPayload = async (
     includeDeepTrace && abnormalSessionId ? collectAbnormalDeepTrace(abnormalSessionId) : null,
     collectNativeDiagnostics(),
   ]);
-  const deepTraceHealth = includeDeepTrace
+  const deepTraceHealth: DeepTraceHealthSnapshot = includeDeepTrace
     ? getDeepTraceHealthSnapshot()
     : {
-        status: 'disabled' as const,
+        status: 'disabled',
         pendingEventCount: 0,
         pendingBytes: 0,
         flushing: false,

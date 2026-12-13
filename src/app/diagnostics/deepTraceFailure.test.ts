@@ -1321,6 +1321,45 @@ describe('deep diagnostic trace storage failure', () => {
       expect(await archive!.count('meta')).toBe(0);
     });
 
+    it('aborts a wedged live archive read and preserves the crash on a fresh connection', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+      const tracked = await trackLiveDatabase();
+      const aborted = vi.fn();
+      let holdReadLock = true;
+      const stalled = vi.spyOn(IDBObjectStore.prototype, 'getAll').mockImplementationOnce(function (
+        this: IDBObjectStore
+      ) {
+        this.transaction.addEventListener('abort', aborted, { once: true });
+        // Keep the real readonly transaction active while its getAll never settles.
+        const hold = () => {
+          if (holdReadLock) this.count().onsuccess = hold;
+        };
+        hold();
+        return new IDBRequest();
+      });
+      const enabling = trace.setDeepTraceEnabled(true);
+      try {
+        await vi.waitFor(() => expect(stalled).toHaveBeenCalledOnce());
+        const close = vi.spyOn(tracked.database, 'close');
+        trace.recordDeepTraceEvent('test.after_stalled_archive_read', undefined, { flush: true });
+        await vi.advanceTimersByTimeAsync(10_000);
+        await vi.waitFor(() => expect(aborted).toHaveBeenCalledOnce());
+        expect(close).toHaveBeenCalledOnce();
+        await vi.advanceTimersByTimeAsync(2_000);
+        await expect(enabling).resolves.toBe(true);
+        await vi.waitFor(() => expect(trace.getDeepTraceHealthSnapshot().flushing).toBe(false));
+        expect(trace.getDeepTraceRuntimeStatus()).toBe('recording');
+        expect((await trace.readDeepTraceSnapshot()).events).toContainEqual(
+          expect.objectContaining({ name: 'test.after_stalled_archive_read' })
+        );
+        // With the fake clock stopped, this can complete only if preservation settles.
+        expect((await trace.readAbnormalDeepTraceSnapshot())?.events).toEqual([preCrash]);
+        expect(tracked.openLive).toHaveBeenCalledTimes(2);
+      } finally {
+        holdReadLock = false;
+      }
+    });
+
     it.each([false, true])(
       'preserves the evicted pre-crash tail after a 12 s archive open (export eviction: %s)',
       async (evictOpening) => {
