@@ -32,6 +32,7 @@ export const getRoomDerivedThreadSnapshotState = ({
 };
 
 export const isCompleteCachedThreadSnapshot = ({
+  room,
   threadId,
   rootEvent,
   cachedRootEvent,
@@ -57,11 +58,14 @@ export const isCompleteCachedThreadSnapshot = ({
     return false;
   }
 
-  const authoritativeExpectedReplyCount = getAuthoritativeCachedThreadReplyCount({
-    rootEvent,
-    cachedRootEvent,
-    expectedReplyCount,
-  });
+  const authoritativeExpectedReplyCount = resolveExpectedThreadReplyCount(
+    getAuthoritativeCachedThreadReplyCount({
+      rootEvent,
+      cachedRootEvent,
+      expectedReplyCount,
+    }),
+    room.getThread?.(threadId)?.length
+  );
   if (typeof authoritativeExpectedReplyCount !== 'number') {
     return snapshotComplete;
   }

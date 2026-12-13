@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest';
-import { planThreadHistoryAnchor, type ThreadHistoryFolds } from './threadHistoryAnchorPlan';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  canSkipThreadHistoryAnchorPlan,
+  planThreadHistoryAnchor,
+  type ThreadHistoryFolds,
+} from './threadHistoryAnchorPlan';
 
 type Options = Parameters<typeof planThreadHistoryAnchor>[0];
 const noFolds: ThreadHistoryFolds = { foldedRowKeys: new Set(), closedBreakKeys: new Set() };
@@ -113,5 +117,111 @@ describe('planThreadHistoryAnchor', () => {
     expect(result.staleKeys.has('$answer')).toBe(true);
     expect(result.replaceCoreAnchor).toBe(true);
     expect(result.survivingAnchor?.key).toBe('$answer');
+  });
+
+  it('does not call estimateSize across unmeasured rows when fold-set contents are unchanged', () => {
+    const count = 10_000;
+    const keys = Array.from({ length: count }, (_, i) => `$row-${i}`);
+    const measurements = keys.map((key, i) => ({
+      key,
+      size: 100,
+      start: i * 100,
+      end: (i + 1) * 100,
+    }));
+    const cached = new Map(keys.slice(0, 40).map((key) => [key, key === '$row-5' ? 0 : 100]));
+    const estimateSize = vi.fn(() => 100);
+
+    const result = planThreadHistoryAnchor({
+      before: {
+        foldedRowKeys: new Set(['$row-5']),
+        closedBreakKeys: new Set(['$row-4']),
+      },
+      after: {
+        foldedRowKeys: new Set(['$row-5']),
+        closedBreakKeys: new Set(['$row-4']),
+      },
+      keys,
+      measurements,
+      cached,
+      estimateSize,
+      firstIndex: 5_000,
+      baseOffset: 500_000,
+      viewportHeight: 600,
+      scrollHeight: count * 100,
+      holdOffset: 0,
+      anchorSkipLeading: 1,
+    });
+
+    expect(estimateSize).not.toHaveBeenCalled();
+    expect(result.reheaderedKeys.size).toBe(0);
+    expect(result.replaceCoreAnchor).toBe(false);
+  });
+
+  it('fast-paths unchanged fold-set contents and tail appends without skipping prepends or folds', () => {
+    const count = 10_000;
+    const keys = Array.from({ length: count }, (_, i) => `$row-${i}`);
+    const measurements = keys.map((key, i) => ({
+      key,
+      size: key === '$row-5' ? 0 : 100,
+      start: i * 100,
+      end: (i + 1) * 100,
+    }));
+    const cached = new Map<string, number>([
+      ['$row-4', 42],
+      ['$row-5', 0],
+    ]);
+    const base = {
+      before: { foldedRowKeys: new Set(['$row-5']), closedBreakKeys: new Set(['$row-4']) },
+      after: { foldedRowKeys: new Set(['$row-5']), closedBreakKeys: new Set(['$row-4']) },
+      measurements,
+      cached,
+      firstIndex: 5_000,
+      baseOffset: 500_000,
+      viewportHeight: 600,
+      scrollHeight: count * 100,
+      holdOffset: 0,
+      anchorSkipLeading: 1,
+    };
+
+    // Pure tail append with fresh identical fold Sets skips planning in O(1).
+    const withTail = [...keys, '$row-10000'];
+    expect(
+      canSkipThreadHistoryAnchorPlan({
+        ...base,
+        itemCount: withTail.length,
+        getItemKey: (i) => withTail[i]!,
+      })
+    ).toBe(true);
+
+    // Prepending an older row shifts the default anchor key -> must NOT skip.
+    const withPrepend = ['$row-0', '$older', ...keys.slice(1)];
+    expect(
+      canSkipThreadHistoryAnchorPlan({
+        ...base,
+        itemCount: withPrepend.length,
+        getItemKey: (i) => withPrepend[i]!,
+      })
+    ).toBe(false);
+
+    // Changing fold-set contents or inline boundary -> must NOT skip.
+    expect(
+      canSkipThreadHistoryAnchorPlan({
+        ...base,
+        after: {
+          foldedRowKeys: new Set(['$row-5', '$row-6']),
+          closedBreakKeys: new Set(['$row-4']),
+        },
+        itemCount: keys.length,
+        getItemKey: (i) => keys[i]!,
+      })
+    ).toBe(false);
+    expect(
+      canSkipThreadHistoryAnchorPlan({
+        ...base,
+        after: { ...base.after, inlineBoundaryKey: '$row-0' },
+        itemCount: keys.length,
+        getItemKey: (i) => keys[i]!,
+      })
+    ).toBe(false);
   });
 });

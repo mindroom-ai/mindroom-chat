@@ -17,6 +17,7 @@ import {
   hasThreadCacheBackwardGap,
   isCompleteThreadCacheCoverage,
 } from '../../event-store/cache/threadCacheCoverage';
+import { buildThreadReplyCountMap } from '../../event-store/threads/threadUtils';
 import { createThreadOpenSeedSession } from './threadOpenSeedController';
 import { runThreadOpenCacheFirst } from './threadOpenCacheFirst';
 import {
@@ -61,8 +62,8 @@ const initialState = {
 type ThreadSessionState = typeof initialState & {
   history: {
     cacheCoverage?: ThreadCacheCoverage;
-    /** Complete cache is independent of first-page initialization, but not a room sync gap. */
-    completeCacheRoomWindow?: EventTimeline;
+    /** Complete cache is independent of first-page initialization, but not a room sync gap or newer SDK state. */
+    completeCacheProof?: { roomWindow: EventTimeline; replyCount: number };
     /** The oldest segment that proved exhaustion, or null for an empty root without a model. */
     confirmedBackwardStart?: EventTimeline | null;
     failedBackward?: {
@@ -402,8 +403,13 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         let liveProgressed = false;
         let networkLoadError = false;
         let cacheComplete = false;
+        let cacheReplyCount = 0;
+        const cacheCoversThreadLength = () => {
+          const threadLength = room.getThread(threadId)?.length;
+          return threadLength === undefined || cacheReplyCount >= threadLength;
+        };
         const cacheCompleteForWindow = () =>
-          cacheComplete && cacheRoomWindow === room.getLiveTimeline();
+          cacheComplete && cacheRoomWindow === room.getLiveTimeline() && cacheCoversThreadLength();
         let hydratedPage: HydratedThreadCachePage | undefined;
         let sdkBackwardStart: EventTimeline | null | undefined;
         const missingKnownReplies = () =>
@@ -440,17 +446,21 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               return page;
             },
             onCacheHydrated: (complete) => {
+              cacheReplyCount = hydratedPage?.hydratedEvents
+                ? (buildThreadReplyCountMap(hydratedPage.hydratedEvents).get(threadId) ?? 0)
+                : 0;
               cacheComplete = complete;
               const coverage = hydratedPage?.cacheCoverage;
               const hasOlderCachedPages = hydratedPage ? hydratedPage.hasMoreBefore : false;
               const hasMoreCachedBack = !!coverage && hasThreadCacheBackwardGap(coverage);
               const confirmed =
-                complete ||
-                (!!coverage &&
-                  isCompleteThreadCacheCoverage({
-                    coverage,
-                    hasLocalSnapshot: coverage.eventCount > 0,
-                  }));
+                (complete ||
+                  (!!coverage &&
+                    isCompleteThreadCacheCoverage({
+                      coverage,
+                      hasLocalSnapshot: coverage.eventCount > 0,
+                    }))) &&
+                cacheCoversThreadLength();
               // Capture ownership before React batches this with the SDK's update.
               const completeForWindow = cacheCompleteForWindow();
               const cacheHasTail = completeForWindow && !liveProgressed;
@@ -463,6 +473,8 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                   !hasOpenBackwardCursor &&
                   (current.history.confirmedBackwardStart === null ||
                     current.history.confirmedBackwardStart === openBackwardStart);
+                const clearsCachedBack =
+                  completeForWindow && !(liveProgressed && hasOpenBackwardCursor);
                 return {
                   ...current,
                   timelineRevision: current.timelineRevision + Number(reviseTimeline),
@@ -474,12 +486,14 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                   history: {
                     ...current.history,
                     cacheCoverage: coverage,
-                    failedBackward: completeForWindow ? undefined : current.history.failedBackward,
+                    failedBackward: clearsCachedBack ? undefined : current.history.failedBackward,
                     hasOlderCachedPages,
                     tailLoaded: current.history.tailLoaded || cacheHasTail,
-                    completeCacheRoomWindow: confirmed ? cacheRoomWindow : undefined,
+                    completeCacheProof: confirmed
+                      ? { roomWindow: cacheRoomWindow, replyCount: cacheReplyCount }
+                      : undefined,
                     hasMoreCachedBack:
-                      !completeForWindow &&
+                      !clearsCachedBack &&
                       !boundaryAlreadyConfirmed &&
                       (current.history.hasMoreCachedBack || hasMoreCachedBack),
                   },
@@ -589,9 +603,14 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               });
             }
             if (cacheOnly) {
+              const keptSdkCursor =
+                typeof firstTimeline?.getPaginationToken(Direction.Backward) === 'string';
               publish((current) => ({
                 ...current,
                 open: { ...current.open, sdkReady: true },
+                history: keptSdkCursor
+                  ? { ...current.history, hasMoreCachedBack: true }
+                  : current.history,
                 timelineRevision: current.timelineRevision + 1,
               }));
               return;
@@ -677,7 +696,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
   });
   const {
     openInFlight,
-    history: { confirmedBackwardStart, completeCacheRoomWindow, failedBackward, ...history },
+    history: { confirmedBackwardStart, completeCacheProof, failedBackward, ...history },
     ...rest
   } = state;
   const thread = route.threadId ? runtimeRef.current?.room.getThread(route.threadId) : undefined;
@@ -740,11 +759,15 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
     !!failedBackward?.retryableCursor &&
     failedBackward.start === backwardStart &&
     hasSdkBackwardCursor;
+  const completeCacheValid =
+    !!completeCacheProof &&
+    completeCacheProof.roomWindow === runtimeRef.current?.room.getLiveTimeline() &&
+    (thread?.length === undefined || completeCacheProof.replyCount >= thread.length);
   const backwardBoundaryConfirmed =
-    (!hasSdkBackwardCursor &&
-      (confirmedBackwardStart === null || confirmedBackwardStart === backwardStart)) ||
-    (!!completeCacheRoomWindow &&
-      completeCacheRoomWindow === runtimeRef.current?.room.getLiveTimeline());
+    !hasSdkBackwardCursor &&
+    (confirmedBackwardStart === null ||
+      confirmedBackwardStart === backwardStart ||
+      completeCacheValid);
   return {
     snapshot: {
       ...rest,

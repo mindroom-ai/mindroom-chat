@@ -1,7 +1,16 @@
 import { Direction, MatrixEvent } from 'matrix-js-sdk';
 import type { EventTimeline, MatrixClient, Room } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
-import { refreshLatestThreadSlice } from './threadOpenCacheController';
+import { hydrateThreadFromCache, refreshLatestThreadSlice } from './threadOpenCacheController';
+import {
+  loadThreadCachedSnapshot,
+  type ThreadCachedSnapshot,
+} from '../../event-store/cache/eventRepository';
+
+vi.mock('../../event-store/cache/eventRepository', async (original) => ({
+  ...(await original<typeof import('../../event-store/cache/eventRepository')>()),
+  loadThreadCachedSnapshot: vi.fn(),
+}));
 
 const ROOM_ID = '!room:example.org';
 const THREAD_ID = '$thread-root:example.org';
@@ -161,5 +170,48 @@ describe('refreshLatestThreadSlice', () => {
       true,
       false
     );
+  });
+});
+
+describe('hydrateThreadFromCache', () => {
+  it('does not treat a stale root-only cache as complete when live Thread.length is higher', async () => {
+    const rootEvent = makeMessageEvent(THREAD_ID, 1_000);
+    rootEvent.setUnsigned({ 'm.relations': { 'm.thread': { count: 0 } } });
+    vi.mocked(loadThreadCachedSnapshot).mockResolvedValueOnce({
+      events: [rootEvent],
+      cachedPage: {
+        events: [],
+        rootEvent: rootEvent.event,
+        beforeToken: undefined,
+        hasMoreBefore: false,
+        expectedReplyCount: 0,
+        snapshotComplete: true,
+        relationSnapshotComplete: false,
+        tailLoaded: true,
+      },
+    } as unknown as ThreadCachedSnapshot);
+
+    const room = {
+      roomId: ROOM_ID,
+      getThread: vi.fn((threadId: string) =>
+        threadId === THREAD_ID ? { length: 4, rootEvent } : null
+      ),
+      findEventById: vi.fn((eventId: string) => (eventId === THREAD_ID ? rootEvent : undefined)),
+    } as unknown as Room;
+    const mx = {
+      getEventMapper: () => (event: ConstructorParameters<typeof MatrixEvent>[0]) =>
+        new MatrixEvent(event),
+    } as unknown as MatrixClient;
+
+    const hydrated = await hydrateThreadFromCache(
+      { mx, room, sessionId: 'session', isCurrentThread: () => true },
+      THREAD_ID
+    );
+
+    expect(hydrated?.cacheCoverage).toMatchObject({
+      snapshotComplete: false,
+      expectedReplyCount: 4,
+      backwardToken: undefined,
+    });
   });
 });

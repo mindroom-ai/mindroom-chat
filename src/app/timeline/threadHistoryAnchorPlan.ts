@@ -33,6 +33,15 @@ type HistoryAnchor = {
   baseOffset: number;
 };
 
+export const sameRowKeySet = (before: ReadonlySet<RowKey>, after: ReadonlySet<RowKey>): boolean => {
+  if (before === after) return true;
+  if (before.size !== after.size) return false;
+  for (const key of before) {
+    if (!after.has(key)) return false;
+  }
+  return true;
+};
+
 export const boundarySizeEvictions = (
   before: RowKey | undefined,
   after: RowKey | undefined,
@@ -49,17 +58,26 @@ export const boundarySizeEvictions = (
 const foldSizeEvictions = (
   before: ThreadHistoryFolds,
   after: ThreadHistoryFolds,
-  cached: Options['cached']
+  cached: Options['cached'],
+  foldsChanged: boolean
 ) => {
   const staleKeys = new Set<RowKey>();
-  for (const key of after.foldedRowKeys)
-    if (cached.has(key) && cached.get(key) !== 0) staleKeys.add(key);
-  for (const key of before.foldedRowKeys)
-    if (!after.foldedRowKeys.has(key) && cached.get(key) === 0) staleKeys.add(key);
-  for (const key of after.closedBreakKeys)
-    if (!before.closedBreakKeys.has(key) && cached.has(key)) staleKeys.add(key);
-  for (const key of before.closedBreakKeys)
-    if (!after.closedBreakKeys.has(key) && cached.has(key)) staleKeys.add(key);
+  if (cached.size < after.foldedRowKeys.size) {
+    for (const [key, size] of cached) {
+      if (size !== 0 && after.foldedRowKeys.has(key)) staleKeys.add(key);
+    }
+  } else {
+    for (const key of after.foldedRowKeys)
+      if (cached.has(key) && cached.get(key) !== 0) staleKeys.add(key);
+  }
+  if (foldsChanged) {
+    for (const key of before.foldedRowKeys)
+      if (!after.foldedRowKeys.has(key) && cached.get(key) === 0) staleKeys.add(key);
+    for (const key of after.closedBreakKeys)
+      if (!before.closedBreakKeys.has(key) && cached.has(key)) staleKeys.add(key);
+    for (const key of before.closedBreakKeys)
+      if (!after.closedBreakKeys.has(key) && cached.has(key)) staleKeys.add(key);
+  }
   for (const key of boundarySizeEvictions(
     before.inlineBoundaryKey,
     after.inlineBoundaryKey,
@@ -103,6 +121,120 @@ const reheaderedRows = (
   return reheaderedKeys;
 };
 
+const resolveDefaultAnchorIndex = ({
+  measurements,
+  getItemKey,
+  firstIndex,
+  baseOffset,
+  viewportHeight,
+  scrollHeight,
+  holdOffset,
+  anchorSkipLeading,
+}: {
+  measurements: readonly Measurement[];
+  getItemKey: (index: number) => RowKey | undefined;
+  firstIndex: number;
+  baseOffset: number;
+  viewportHeight: number;
+  scrollHeight: number;
+  holdOffset: number;
+  anchorSkipLeading: number;
+}) => {
+  // A tall root is reading material; an underfilled stub has no displaced place to recover.
+  const underfilled =
+    viewportHeight > 0 &&
+    scrollHeight <= viewportHeight &&
+    (measurements.at(-1)?.end ?? 0) <= viewportHeight + 0.5 &&
+    holdOffset === 0;
+  let index = firstIndex;
+  while (
+    !underfilled &&
+    index < anchorSkipLeading &&
+    measurements[index]?.key === getItemKey(index) &&
+    (measurements[index + 1]?.start ?? Infinity) < baseOffset + viewportHeight / 2
+  )
+    index += 1;
+  return { index, underfilled };
+};
+
+/**
+ * O(1) fast path for transitions with unchanged fold contents and boundary where the default
+ * anchor (and any active prepend anchor) stays at the same index, such as ordinary live tail
+ * appends or renders with fresh `Set`/`getItemKey` references.
+ */
+export const canSkipThreadHistoryAnchorPlan = ({
+  before,
+  after,
+  measurements,
+  cached,
+  itemCount,
+  getItemKey,
+  firstIndex,
+  baseOffset,
+  viewportHeight,
+  scrollHeight,
+  holdOffset,
+  anchorSkipLeading,
+  prependAnchor,
+}: {
+  before: ThreadHistoryFolds;
+  after: ThreadHistoryFolds;
+  measurements: readonly Measurement[];
+  cached: ReadonlyMap<RowKey, number>;
+  itemCount: number;
+  getItemKey: (index: number) => RowKey;
+  firstIndex: number;
+  baseOffset: number;
+  viewportHeight: number;
+  scrollHeight: number;
+  holdOffset: number;
+  anchorSkipLeading: number;
+  prependAnchor?: { key: RowKey; index: number };
+}): boolean => {
+  if (
+    before.inlineBoundaryKey !== after.inlineBoundaryKey ||
+    !sameRowKeySet(before.foldedRowKeys, after.foldedRowKeys) ||
+    !sameRowKeySet(before.closedBreakKeys, after.closedBreakKeys)
+  ) {
+    return false;
+  }
+  if (cached.size < after.foldedRowKeys.size) {
+    for (const [key, size] of cached) {
+      if (size !== 0 && after.foldedRowKeys.has(key)) return false;
+    }
+  } else {
+    for (const key of after.foldedRowKeys) {
+      if (cached.has(key) && cached.get(key) !== 0) return false;
+    }
+  }
+  if (
+    prependAnchor !== undefined &&
+    (prependAnchor.index >= itemCount ||
+      getItemKey(prependAnchor.index) !== prependAnchor.key ||
+      after.foldedRowKeys.has(prependAnchor.key))
+  ) {
+    return false;
+  }
+  const { index } = resolveDefaultAnchorIndex({
+    measurements,
+    getItemKey: (i) => (i < itemCount ? getItemKey(i) : undefined),
+    firstIndex,
+    baseOffset,
+    viewportHeight,
+    scrollHeight,
+    holdOffset,
+    anchorSkipLeading,
+  });
+  const defaultAnchor = measurements[index];
+  return (
+    defaultAnchor !== undefined &&
+    defaultAnchor.size > 0 &&
+    !after.foldedRowKeys.has(defaultAnchor.key) &&
+    index < itemCount &&
+    getItemKey(index) === defaultAnchor.key
+  );
+};
+
 /** Work out which old measurements can survive an automatic history transition. */
 export const planThreadHistoryAnchor = (options: Options) => {
   const {
@@ -118,32 +250,35 @@ export const planThreadHistoryAnchor = (options: Options) => {
     anchorSkipLeading,
     prependAnchor,
   } = options;
-  const staleKeys = foldSizeEvictions(before, after, cached);
-  const reheaderedKeys = reheaderedRows(options, staleKeys);
+  const foldsChanged =
+    !sameRowKeySet(before.foldedRowKeys, after.foldedRowKeys) ||
+    !sameRowKeySet(before.closedBreakKeys, after.closedBreakKeys);
+  const staleKeys = foldSizeEvictions(before, after, cached, foldsChanged);
+  // When fold-set contents are unchanged, no neighbor was hidden or revealed by a fold.
+  const reheaderedKeys = foldsChanged ? reheaderedRows(options, staleKeys) : new Set<RowKey>();
   for (const key of reheaderedKeys) if (cached.has(key)) staleKeys.add(key);
 
   const indexes = new Map(keys.map((key, index) => [key, index]));
   const newlyClosed = (key: RowKey) =>
-    after.closedBreakKeys.has(key) && !before.closedBreakKeys.has(key);
+    foldsChanged && after.closedBreakKeys.has(key) && !before.closedBreakKeys.has(key);
   const newlyCollapsed = (key: RowKey) =>
-    (after.foldedRowKeys.has(key) && !before.foldedRowKeys.has(key)) || newlyClosed(key);
+    foldsChanged &&
+    ((after.foldedRowKeys.has(key) && !before.foldedRowKeys.has(key)) || newlyClosed(key));
   const collapsing = (key: RowKey) =>
     !indexes.has(key) || after.foldedRowKeys.has(key) || newlyClosed(key);
 
-  // A tall root is reading material; an underfilled stub has no displaced place to recover.
-  const underfilled =
-    viewportHeight > 0 &&
-    scrollHeight <= viewportHeight &&
-    (measurements.at(-1)?.end ?? 0) <= viewportHeight + 0.5 &&
-    holdOffset === 0;
-  let index = options.firstIndex;
-  while (
-    !underfilled &&
-    index < anchorSkipLeading &&
-    measurements[index]?.key === keys[index] &&
-    (measurements[index + 1]?.start ?? Infinity) < baseOffset + viewportHeight / 2
-  )
-    index += 1;
+  const resolved = resolveDefaultAnchorIndex({
+    measurements,
+    getItemKey: (i) => keys[i],
+    firstIndex: options.firstIndex,
+    baseOffset,
+    viewportHeight,
+    scrollHeight,
+    holdOffset,
+    anchorSkipLeading,
+  });
+  const underfilled = resolved.underfilled;
+  let index = resolved.index;
   const defaultAnchor = measurements[index];
 
   let relatedFold = false;
@@ -188,9 +323,19 @@ export const planThreadHistoryAnchor = (options: Options) => {
       staleKeys.size > 0 ||
       (!!defaultAnchor &&
         (collapsing(defaultAnchor.key) || reheaderedKeys.has(defaultAnchor.key))));
+  const survivingAnchorIndex = survivingAnchor ? indexes.get(survivingAnchor.key) : undefined;
   const prependAnchorKey =
-    survivingAnchor && (relatedFold || indexes.get(survivingAnchor.key)! > survivingAnchor.oldIndex)
+    survivingAnchor &&
+    (relatedFold ||
+      (survivingAnchorIndex !== undefined && survivingAnchorIndex > survivingAnchor.oldIndex))
       ? survivingAnchor.key
       : undefined;
-  return { reheaderedKeys, staleKeys, survivingAnchor, replaceCoreAnchor, prependAnchorKey };
+  return {
+    reheaderedKeys,
+    staleKeys,
+    survivingAnchor,
+    survivingAnchorIndex,
+    replaceCoreAnchor,
+    prependAnchorKey,
+  };
 };

@@ -33,7 +33,9 @@ import {
 import { planRoomLedgerRender, type RoomLedgerAnchor } from './roomScrollLedger';
 import {
   boundarySizeEvictions,
+  canSkipThreadHistoryAnchorPlan,
   planThreadHistoryAnchor,
+  sameRowKeySet,
   type ThreadHistoryFolds,
 } from './threadHistoryAnchorPlan';
 import type { BottomFollowOwner } from './bottomFollowOwner';
@@ -580,15 +582,20 @@ export const useTimelineScrollLedgerController = ({
     previousOptions.getItemKey(itemCount - 1) === getItemKey(itemCount - 1);
   const currentFolds = { foldedRowKeys, closedBreakKeys, explicitFoldIntent, inlineBoundaryKey };
   const committedFolds = useRef(currentFolds);
-  const survivorAnchorKeyRef = useRef<VirtualItemKey>(undefined);
-  const prependAnchorKeyRef = useRef<VirtualItemKey>(undefined);
+  const survivorAnchorRef = useRef<
+    { key: VirtualItemKey; index: number; missingIn?: readonly VirtualItem[] } | undefined
+  >(undefined);
+  const prependAnchorRef = useRef<{ key: VirtualItemKey; index: number } | undefined>(undefined);
   const clearHistoryAnchors = useCallback(() => {
-    survivorAnchorKeyRef.current = undefined;
-    prependAnchorKeyRef.current = undefined;
+    survivorAnchorRef.current = undefined;
+    prependAnchorRef.current = undefined;
   }, []);
   const before = committedFolds.current;
   const explicitToggle = before.explicitFoldIntent !== explicitFoldIntent;
   const boundaryChanged = before.inlineBoundaryKey !== inlineBoundaryKey;
+  const foldsChanged =
+    !sameRowKeySet(before.foldedRowKeys, foldedRowKeys) ||
+    !sameRowKeySet(before.closedBreakKeys, closedBreakKeys);
   let historyPlan: ReturnType<typeof planThreadHistoryAnchor> | undefined;
   if (
     threadId &&
@@ -598,31 +605,52 @@ export const useTimelineScrollLedgerController = ({
     !explicitToggle &&
     prev?.measurementsCache.length &&
     (boundaryChanged ||
-      before.foldedRowKeys !== foldedRowKeys ||
-      before.closedBreakKeys !== closedBreakKeys ||
+      foldsChanged ||
       prev.options.count !== itemCount ||
       prev.measurementsCache.length !== itemCount ||
-      (prev.options.getItemKey !== getItemKey &&
-        prev.measurementsCache.some((item, index) => item.key !== getItemKey(index))))
+      prev.options.getItemKey !== getItemKey)
   ) {
     const el = prev.scrollElement;
     const baseOffset = readUnseenLiveOffset(prev) ?? prev.scrollOffset ?? el?.scrollTop ?? 0;
     const firstIndex = prev.getVirtualItemForOffset(baseOffset)?.index ?? 0;
-    historyPlan = planThreadHistoryAnchor({
-      before,
-      after: currentFolds,
-      measurements: prev.measurementsCache,
-      cached: prev.itemSizeCache,
-      keys: Array.from({ length: itemCount }, (_, index) => getItemKey(index)),
-      estimateSize,
-      firstIndex,
-      baseOffset,
-      viewportHeight: el?.clientHeight ?? 0,
-      scrollHeight: el?.scrollHeight ?? 0,
-      holdOffset: readVirtualizerHoldOffset(prev),
-      anchorSkipLeading,
-      prependAnchor: prependAnchorKeyRef.current,
-    });
+    const viewportHeight = el?.clientHeight ?? 0;
+    const scrollHeight = el?.scrollHeight ?? 0;
+    const holdOffset = readVirtualizerHoldOffset(prev);
+    const skipPlan =
+      !boundaryChanged &&
+      !foldsChanged &&
+      canSkipThreadHistoryAnchorPlan({
+        before,
+        after: currentFolds,
+        measurements: prev.measurementsCache,
+        cached: prev.itemSizeCache,
+        itemCount,
+        getItemKey,
+        firstIndex,
+        baseOffset,
+        viewportHeight,
+        scrollHeight,
+        holdOffset,
+        anchorSkipLeading,
+        prependAnchor: prependAnchorRef.current,
+      });
+    if (!skipPlan) {
+      historyPlan = planThreadHistoryAnchor({
+        before,
+        after: currentFolds,
+        measurements: prev.measurementsCache,
+        cached: prev.itemSizeCache,
+        keys: Array.from({ length: itemCount }, (_, index) => getItemKey(index)),
+        estimateSize,
+        firstIndex,
+        baseOffset,
+        viewportHeight,
+        scrollHeight,
+        holdOffset,
+        anchorSkipLeading,
+        prependAnchor: prependAnchorRef.current?.key,
+      });
+    }
   }
   // Evict a removed/added inline boundary tile's cached size even when history anchoring is
   // suspended (e.g. open-at-latest unpinning the offscreen root once the final page lands).
@@ -631,7 +659,8 @@ export const useTimelineScrollLedgerController = ({
     (threadId && !reflowRebuild && !resettingView && prev
       ? boundarySizeEvictions(before.inlineBoundaryKey, inlineBoundaryKey, prev.itemSizeCache)
       : undefined);
-  const { survivingAnchor, replaceCoreAnchor, prependAnchorKey } = historyPlan ?? {};
+  const { survivingAnchor, survivingAnchorIndex, replaceCoreAnchor, prependAnchorKey } =
+    historyPlan ?? {};
   const unrenderedRowMove = useCallback(
     () => unrenderedRowMoveRef.current || rowReportRef.current.held,
     []
@@ -766,12 +795,19 @@ export const useTimelineScrollLedgerController = ({
     // Core can preserve the estimated prepend while measurements above that anchor are offscreen
     // relative to the new scroll offset. Keep those deltas anchored too, not just fold evictions.
     // Row measurement refs run before layout effects, so they need this anchor now.
-    survivorAnchorKeyRef.current = survivingAnchor.key;
+    survivorAnchorRef.current = {
+      key: survivingAnchor.key,
+      index: survivingAnchorIndex ?? survivingAnchor.oldIndex,
+    };
   }
   // Align before this render's getVirtualItems() so the right rows mount on the first frame.
   if (replaceCoreAnchor && survivingAnchor) {
     const { key, oldStart, baseOffset, anchorOffset } = survivingAnchor;
-    const anchor = readVirtualizerMeasurements(virtualizer).find((item) => item.key === key);
+    const measurements = readVirtualizerMeasurements(virtualizer);
+    const anchor =
+      (survivingAnchorIndex !== undefined && measurements[survivingAnchorIndex]?.key === key
+        ? measurements[survivingAnchorIndex]
+        : undefined) ?? measurements.find((item) => item.key === key);
     if (anchor) {
       const newOffset = Math.max(0, anchor.start + anchorOffset);
       const delta = newOffset - baseOffset;
@@ -784,7 +820,9 @@ export const useTimelineScrollLedgerController = ({
     }
   }
   useLayoutEffect(() => {
-    if (prependAnchorKey !== undefined) prependAnchorKeyRef.current = prependAnchorKey;
+    if (prependAnchorKey !== undefined && survivingAnchorIndex !== undefined) {
+      prependAnchorRef.current = { key: prependAnchorKey, index: survivingAnchorIndex };
+    }
     committedFolds.current = currentFolds;
   });
   useInsertionEffect(() => {
@@ -818,11 +856,11 @@ export const useTimelineScrollLedgerController = ({
     }
   }, [getItemKey, requestCommit, staleKeys, virtualizer]);
   useLayoutEffect(() => {
-    if (survivorAnchorKeyRef.current === undefined) return undefined;
+    if (survivorAnchorRef.current === undefined) return undefined;
     // First paint and its ResizeObserver cascade can still measure prepended rows.
     let frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => {
-        survivorAnchorKeyRef.current = undefined;
+        survivorAnchorRef.current = undefined;
       });
     });
     return () => cancelAnimationFrame(frame);
@@ -1075,11 +1113,22 @@ export const useTimelineScrollLedgerController = ({
         if (fromObserver) tx.visibleInset = { scroll: scrollElement, top: visibleTop };
         foldOffset += visibleTop - listTop;
       }
-      const survivor = survivorAnchorKeyRef.current;
-      const survivorIndex =
-        survivor === undefined
-          ? -1
-          : instance.measurementsCache.findIndex((row) => row.key === survivor);
+      const survivor = survivorAnchorRef.current;
+      let survivorIndex = -1;
+      if (survivor !== undefined) {
+        const cache = instance.measurementsCache;
+        if (cache[survivor.index]?.key === survivor.key) {
+          survivorIndex = survivor.index;
+        } else if (survivor.missingIn !== cache) {
+          survivorIndex = cache.findIndex((row) => row.key === survivor.key);
+          if (survivorIndex >= 0) {
+            survivor.index = survivorIndex;
+            survivor.missingIn = undefined;
+          } else {
+            survivor.missingIn = cache;
+          }
+        }
+      }
       const staleKey = Boolean(staleKeysRef.current?.has(item.key));
       suppressExternalHoldRef.current = staleKey;
       const above =

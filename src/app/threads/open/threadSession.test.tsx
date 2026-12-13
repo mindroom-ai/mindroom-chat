@@ -338,7 +338,7 @@ describe('thread session opening', () => {
     }
   );
 
-  it('does not advertise a stale server cursor after a validated cache hit', async () => {
+  it('keeps the server cursor actionable when a count-proven cache starts after the loaded replies', async () => {
     const fixture = openFixture();
     const bootstrap = deferred<boolean>();
     fixture.bootstrap.mockReturnValue(bootstrap.promise);
@@ -360,9 +360,19 @@ describe('thread session opening', () => {
       await act(async () => bootstrap.resolve(false));
       expect(fixture.timeline.getPaginationToken(Direction.Backward)).toBe('server-older');
       expect(view.session.snapshot.history).toMatchObject({
-        backwardBoundaryConfirmed: true,
-        hasMoreCachedBack: false,
+        backwardBoundaryConfirmed: false,
+        hasMoreCachedBack: true,
       });
+      expect(
+        showThreadLoadOlderMessages({
+          token: fixture.timeline.getPaginationToken(Direction.Backward),
+          history: view.session.snapshot.history,
+          thread: fixture.runtime.room.getThread('$a'),
+          liveRoot: fixture.root,
+          loadedReplyCount: 1,
+          targetedOpen: false,
+        })
+      ).toBe(true);
     } finally {
       view.unmount();
     }
@@ -453,8 +463,8 @@ describe('thread session opening', () => {
         expect(fixture.timeline.getPaginationToken(Direction.Backward)).toBe('server-older');
         expect(view.session.snapshot.history).toMatchObject({
           tailLoaded: true,
-          backwardBoundaryConfirmed: complete,
-          hasMoreCachedBack: !complete,
+          backwardBoundaryConfirmed: false,
+          hasMoreCachedBack: true,
         });
         expect(fixture.rendered.get('$reply')).toBe(fixture.reply);
 
@@ -1017,6 +1027,101 @@ describe('thread session opening', () => {
       }
     }
   );
+
+  it('does not let a stale root-only cache hide Load Older when the SDK has a backward cursor or higher thread length', async () => {
+    const fixture = openFixture();
+    fixture.root.setUnsigned({ 'm.relations': { 'm.thread': { count: 0 } } });
+    const rootOnlyCache = {
+      events: [fixture.root],
+      cachedPage: {
+        events: [],
+        rootEvent: fixture.root.event,
+        hasMoreBefore: false,
+        beforeToken: undefined,
+        tailLoaded: true,
+        snapshotComplete: true,
+        relationSnapshotComplete: false,
+        expectedReplyCount: 0,
+      },
+    } as unknown as ThreadCachedSnapshot;
+
+    // First: stale root-only cache hydrates when the SDK already knows the thread gained replies
+    // and holds a valid backward pagination token.
+    Object.assign(fixture.thread, { length: 5 });
+    fixture.timeline.setPaginationToken('server-older', Direction.Backward);
+    vi.mocked(loadThreadCachedSnapshot).mockResolvedValueOnce(rootOnlyCache);
+    const bootstrap = deferred<boolean>();
+    fixture.bootstrap.mockReturnValueOnce(bootstrap.promise);
+    const view1 = renderOpen(fixture.runtime);
+    try {
+      await act(async () => undefined);
+      await act(async () => bootstrap.resolve(false));
+      expect(view1.session.snapshot.history.backwardBoundaryConfirmed).toBe(false);
+      expect(
+        showThreadLoadOlderMessages({
+          token: fixture.timeline.getPaginationToken(Direction.Backward),
+          history: view1.session.snapshot.history,
+          thread: fixture.runtime.room.getThread('$a'),
+          liveRoot: fixture.root,
+          loadedReplyCount: 1,
+          targetedOpen: false,
+        })
+      ).toBe(true);
+    } finally {
+      view1.unmount();
+    }
+
+    // Second: root-only cache wins before an SDK thread model exists; once the thread model
+    // arrives with higher Thread.length (with or without a cursor), Load Older must not stay hidden.
+    const fixture2 = openFixture();
+    fixture2.root.setUnsigned({ 'm.relations': { 'm.thread': { count: 0 } } });
+    fixture2.getThread.mockReturnValue(null);
+    Object.assign(fixture2.thread, { length: 4, events: [] });
+    vi.mocked(loadThreadCachedSnapshot).mockResolvedValueOnce({
+      ...rootOnlyCache,
+      events: [fixture2.root],
+      cachedPage: { ...rootOnlyCache.cachedPage, rootEvent: fixture2.root.event },
+    });
+    const view2 = renderOpen(fixture2.runtime);
+    try {
+      await act(async () => undefined);
+      expect(view2.session.snapshot.history.backwardBoundaryConfirmed).toBe(true);
+
+      act(() => {
+        fixture2.getThread.mockReturnValue(fixture2.thread as never);
+        view2.session.commands.notifyEventsChanged();
+      });
+      expect(view2.session.snapshot.history.backwardBoundaryConfirmed).toBe(false);
+      expect(
+        showThreadLoadOlderMessages({
+          token: null,
+          history: view2.session.snapshot.history,
+          thread: fixture2.runtime.room.getThread('$a'),
+          liveRoot: fixture2.root,
+          loadedReplyCount: 0,
+          targetedOpen: false,
+        })
+      ).toBe(true);
+
+      act(() => {
+        fixture2.timeline.setPaginationToken('server-older', Direction.Backward);
+        view2.session.commands.notifyEventsChanged();
+      });
+      expect(view2.session.snapshot.history.backwardBoundaryConfirmed).toBe(false);
+      expect(
+        showThreadLoadOlderMessages({
+          token: 'server-older',
+          history: view2.session.snapshot.history,
+          thread: fixture2.runtime.room.getThread('$a'),
+          liveRoot: fixture2.root,
+          loadedReplyCount: 1,
+          targetedOpen: false,
+        })
+      ).toBe(true);
+    } finally {
+      view2.unmount();
+    }
+  });
 
   it('reopens the boundary when the same window gains a live backward cursor', async () => {
     vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(undefined);

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -16,6 +16,7 @@ import {
   ROOM_INTRO_KEY,
   THREAD_LOAD_OLDER_KEY,
 } from './roomTimelineRows';
+import * as threadHistoryAnchorPlan from './threadHistoryAnchorPlan';
 import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
 import {
   applyVirtualizerScrollAdjustment,
@@ -156,6 +157,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     suspendThreadHistoryAnchor = false,
     heightFor = () => ROW_HEIGHT,
     estimateHeightFor = (key, height) => height - (key === '$question' ? 18 : 0),
+    stableKeyExtractor = false,
   }: {
     initialKeys: string[];
     initialScrollTop?: number;
@@ -168,6 +170,7 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     suspendThreadHistoryAnchor?: boolean;
     heightFor?: (key: string) => number;
     estimateHeightFor?: (key: string, height: number) => number;
+    stableKeyExtractor?: boolean;
   }) => {
     const leadingKey = thread ? THREAD_LOAD_OLDER_KEY : ROOM_INTRO_KEY;
     const leadingHeight = thread ? THREAD_LOAD_OLDER_PX : EXPAND_ALL_LINE_ESTIMATE_PX;
@@ -202,6 +205,8 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     let canLoadOlder = initialCanLoadOlder ?? !latestAtTop;
     function Harness({ keys }: { keys: string[] }) {
       const getScrollElement = useCallback(() => scrollElement, []);
+      const keysRef = useRef(keys);
+      keysRef.current = keys;
       const tileHeight = (key: string) => {
         if (folded.has(key)) return 0;
         if (closed.has(key)) return 42;
@@ -209,16 +214,24 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
         if (key === '$thread-root') return rootHeight + (boundary ? THREAD_LOAD_OLDER_PX : 0);
         return heightFor(key);
       };
+      const stableGetItemKey = useCallback((index: number) => keysRef.current[index] ?? index, []);
+      const stableEstimateSize = useCallback((index = 0) => {
+        const key = keysRef.current[index] ?? '';
+        if (key === leadingKey) return leadingHeight + 0.5;
+        return estimateHeightFor(key, tileHeight(key));
+      }, []);
       const controller = useTimelineScrollLedgerController({
-        estimateSize: (index = 0) => {
-          const key = keys[index] ?? '';
-          if (key === leadingKey) return leadingHeight + 0.5;
-          return estimateHeightFor(key, tileHeight(key));
-        },
+        estimateSize: stableKeyExtractor
+          ? stableEstimateSize
+          : (index = 0) => {
+              const key = keys[index] ?? '';
+              if (key === leadingKey) return leadingHeight + 0.5;
+              return estimateHeightFor(key, tileHeight(key));
+            },
         foldedRowKeys: folded,
         closedBreakKeys: closed,
         inlineBoundaryKey: boundary ? '$thread-root' : undefined,
-        getItemKey: (index) => keys[index] ?? index,
+        getItemKey: stableKeyExtractor ? stableGetItemKey : (index) => keys[index] ?? index,
         getScrollElement,
         itemCount: keys.length,
         latestAtTop,
@@ -1005,5 +1018,65 @@ describe('stable leading tile prepend anchoring in oldest-first timelines', () =
     await flushKeys(initialKeys);
     expect(scrollElement.scrollTop).toBe(0);
     expect(readVirtualizerHoldOffset(v)).toBe(-80);
+  });
+
+  it('skips thread history planning and unmeasured re-estimation on unchanged fold Sets and tail appends', async () => {
+    const initialKeys = ['$thread-root', ...rangeKeys('$ev-', 500)];
+    const estimateSpy = vi.fn((_key: string, height: number) => height);
+    const planSpy = vi.spyOn(threadHistoryAnchorPlan, 'planThreadHistoryAnchor');
+    try {
+      const { flushKeys } = await mountTimeline({
+        initialKeys,
+        initialScrollTop: 12_000,
+        thread: true,
+        estimateHeightFor: estimateSpy,
+        stableKeyExtractor: true,
+      });
+
+      // Fresh folded/closed Set objects with identical contents must not plan or re-estimate.
+      estimateSpy.mockClear();
+      planSpy.mockClear();
+      await flushKeys(initialKeys, { fold: [], close: [] });
+      expect(planSpy).not.toHaveBeenCalled();
+      expect(estimateSpy).not.toHaveBeenCalled();
+
+      // Appending a single reply at the tail must skip full-history planning (no extra reheader pass).
+      estimateSpy.mockClear();
+      planSpy.mockClear();
+      const withTail = [...initialKeys, '$tail-new'];
+      await flushKeys(withTail, { fold: [], close: [] });
+      expect(planSpy).not.toHaveBeenCalled();
+      const callsByKey = new Map<string, number>();
+      for (const [key] of estimateSpy.mock.calls) {
+        callsByKey.set(key, (callsByKey.get(key) ?? 0) + 1);
+      }
+      expect(Math.max(0, ...callsByKey.values())).toBeLessThanOrEqual(1);
+    } finally {
+      planSpy.mockRestore();
+    }
+  });
+
+  it('resolves the active prepend survivor without linearly rescanning measurementsCache on every row resize', async () => {
+    const initialKeys = ['$thread-root', ...rangeKeys('$ev-', 80)];
+    const { flushKeys, getVirtualizer } = await mountTimeline({
+      initialKeys,
+      initialScrollTop: 1_500,
+      thread: true,
+    });
+
+    // Prepend 40 older rows so survivorAnchorRef is active during settlement.
+    const prepended = ['$thread-root', ...rangeKeys('$older-', 40), ...initialKeys.slice(1)];
+    await flushKeys(prepended);
+
+    const v = getVirtualizer();
+    const findIndexSpy = vi.spyOn(Array.prototype, 'findIndex');
+    try {
+      for (let index = 1; index <= 10; index += 1) {
+        v.resizeItem(index, 120);
+      }
+      expect(findIndexSpy).not.toHaveBeenCalled();
+    } finally {
+      findIndexSpy.mockRestore();
+    }
   });
 });

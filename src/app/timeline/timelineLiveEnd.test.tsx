@@ -1182,9 +1182,11 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
       getBoundingClientRect: () => ({ top: 0, bottom: 2814 }),
       querySelectorAll: () => [newestTile],
     } as unknown as HTMLDivElement;
-    const measurements = Array.from({ length: 50 }, (_, index) =>
-      makeVirtualItem(index, (index + 1) * 38.68)
-    );
+    const measurements: VirtualItem[] = Array.from({ length: 50 }, (_, index) => {
+      const start = index < 49 ? index * 39 : 1900;
+      const size = index < 48 ? 39 : index === 48 ? 28 : 34;
+      return { index, key: index, start, size, end: start + size, lane: 0 };
+    });
     const writeScrollTop = vi.fn((target: number) => {
       scroller.setScrollTopSilent(target);
       return target;

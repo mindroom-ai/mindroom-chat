@@ -67,10 +67,19 @@ export const hasUnloadedOlderThreadSlice = ({
   expectedReplyCount?: number;
   firstPageLoaded: boolean;
   targetedOpen: boolean;
-}): boolean =>
-  !targetedOpen &&
-  !firstPageLoaded &&
-  !(coverage && hasThreadCacheKnownBackwardStart(coverage)) &&
-  typeof expectedReplyCount === 'number' &&
-  expectedReplyCount > 0 &&
-  loadedReplyCount < expectedReplyCount;
+}): boolean => {
+  const cacheCoversExpected =
+    coverage !== undefined &&
+    hasThreadCacheKnownBackwardStart(coverage) &&
+    (typeof expectedReplyCount !== 'number' ||
+      typeof coverage.expectedReplyCount !== 'number' ||
+      coverage.expectedReplyCount >= expectedReplyCount);
+  return (
+    !targetedOpen &&
+    !firstPageLoaded &&
+    !cacheCoversExpected &&
+    typeof expectedReplyCount === 'number' &&
+    expectedReplyCount > 0 &&
+    loadedReplyCount < expectedReplyCount
+  );
+};
