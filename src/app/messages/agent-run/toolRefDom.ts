@@ -240,8 +240,6 @@ export type RenderedToolRefs = {
   iconCount: number;
   /** 🔧 icons inside the tool-block markers. */
   toolBlockIconCount: number;
-  /** The remaining DOM, when requested. Use only after proving the markers match the body. */
-  markerlessDom?: ChildNode[];
 };
 
 /**
@@ -251,41 +249,24 @@ export type RenderedToolRefs = {
  * and headings with its own options, so markers there stay text; wrappers it
  * leaves alone (`div`, `details`) do show nested markers, which this skips.
  */
-export const getRenderedToolRefs = (
-  html: string,
-  includeMarkerlessDom = false
-): RenderedToolRefs => {
+export const getRenderedToolRefs = (html: string): RenderedToolRefs => {
   const toolBlocks: ToolRefParseResult[] = [];
-  const markerlessDom: ChildNode[] | undefined = includeMarkerlessDom ? [] : undefined;
   let toolBlockIconCount = 0;
-  const nodes = parseHtmlToDom(html) as ChildNode[];
-  for (const node of nodes) {
-    // Checking the text first is far cheaper than scanning for a marker prefix.
-    if (
-      isDomElementNode(node) &&
-      extractTextFromChildren(node.children).trimStart().startsWith(MINDROOM_TOOL_REF_ICON)
-    ) {
-      const { trailing, count } = splitLeadingToolRefs(node, (html) => {
-        const toolRef = parseToolBlockMarker(html);
-        if (!toolRef) return false;
+  const visit = (node: ChildNode) => {
+    if (!isDomElementNode(node)) return;
+    // Necessary for a match, and far cheaper than the prefix scan.
+    const text = extractTextFromChildren(node.children);
+    if (!text.trimStart().startsWith(MINDROOM_TOOL_REF_ICON)) return;
 
-        toolBlocks.push(toolRef);
-        toolBlockIconCount += countToolRefIcons(html);
-        return true;
-      });
-      if (markerlessDom && count > 0) {
-        const hasContent = trailing.some((child) =>
-          isDomTextNode(child)
-            ? !!child.data.trim()
-            : isDomElementNode(child) && child.name !== 'br'
-        );
-        // Re-wrap the tail without metadata from the container that held the markers.
-        if (hasContent) markerlessDom.push(new Element(node.name, {}, trailing));
-        continue;
-      }
-    }
-    markerlessDom?.push(node);
-  }
+    takeLeadingToolRefs(node, (html) => {
+      const toolRef = parseToolBlockMarker(html);
+      if (!toolRef) return false;
+
+      toolBlocks.push(toolRef);
+      toolBlockIconCount += countToolRefIcons(html);
+      return true;
+    });
+  };
 
   const countAttributeIcons = (nodes: ChildNode[]): number =>
     nodes.reduce(
@@ -298,10 +279,11 @@ export const getRenderedToolRefs = (
       0
     );
 
+  const nodes = parseHtmlToDom(html) as ChildNode[];
+  nodes.forEach(visit);
   return {
     toolBlocks,
     iconCount: countToolRefIcons(extractTextFromChildren(nodes)) + countAttributeIcons(nodes),
     toolBlockIconCount,
-    markerlessDom,
   };
 };

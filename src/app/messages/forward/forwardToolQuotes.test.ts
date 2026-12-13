@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
 
-import { isTag } from 'domhandler';
 import { createEditor, Transforms } from 'slate';
 import { expect, it } from 'vitest';
+import { withInlineElements } from '../../editor/utils';
+import toolPositions from '../../matrix/protocol/__fixtures__/tool-positions-v1.json';
 import { sanitizeContent } from '../../matrix/protocol/untrustedContent';
-import { extractCallout } from '../../rich-text/Callout';
-import { parseHtmlToDom } from '../../rich-text/parseHtml';
 import { getEditedContent, getEditorDocument } from '../edit/editorContent';
 import { prepareForwardContent } from './forwardContent';
 
@@ -24,180 +23,161 @@ const restoreToolReply = (body: string, formatted_body: string) =>
       formatted_body,
       'io.mindroom.tool_trace': {
         version: 3,
-        events: [{ type: 'tool_call_completed', tool_name: 'sample_check', body_line: 0, at: 0 }],
-      },
-    },
-    true
-  );
-
-it('forwards rich text from a v3 tool reply like the same message without tool calls', () => {
-  const body = '- **Plan**\n- [Guide](https://example.org/guide)\n\nRun `demo`.';
-  const control = {
-    msgtype: 'm.text',
-    body,
-    format: 'org.matrix.custom.html',
-    formatted_body:
-      '<ul><li><strong>Plan</strong></li><li><a href="https://example.org/guide">Guide</a></li></ul>\n' +
-      '<p>Run <code>demo</code>.</p>',
-  };
-  const draft = '<think>Synthetic draft</think>';
-  const restored = sanitizeContent(
-    {
-      ...control,
-      body: `${draft}\n\n${body}`,
-      formatted_body: draft + control.formatted_body.replace('<a ', '<a onclick="synthetic()" '),
-      'io.mindroom.tool_trace': {
-        version: 3,
         events: [
           {
             type: 'tool_call_completed',
-            tool_name: 'sample_lookup',
-            body_line: 2,
-            at: 1,
+            tool_name: 'sample_check',
+            body_line: 0,
+            at: 0,
             args_preview: 'synthetic arguments',
             result_preview: 'synthetic result',
           },
-          { type: 'tool_call_started', tool_name: 'sample_check', body_line: 5, at: 2 },
         ],
       },
-      'io.mindroom.reasoning': 'synthetic reasoning',
+      'io.mindroom.reasoning': { text: 'synthetic reasoning' },
       'm.mentions': { room: true },
     },
     true
   );
-  expect(restored.body).toContain('🔧 `sample_check` [2] ⏳');
-  expect(restored.formatted_body).toContain('<p>🔧 <code>sample_lookup</code> [1]</p>');
-  const forward = prepare(restored);
-  // Restored marker paragraphs add a newline of insignificant HTML block whitespace.
-  const formatted_body = String(forward.content.formatted_body).replace('\n\n', '\n');
-  expect({ ...forward, content: { ...forward.content, formatted_body } }).toEqual({
-    previewBody: body,
+
+const richBody = [
+  '- **Plan** with Ada',
+  '- [Guide](https://example.org/guide)',
+  '',
+  'Run `demo`:',
+  '',
+  '```sh',
+  '  echo hello',
+  '```',
+];
+const richHtml =
+  '<ul><li><strong>Plan</strong> with <a href="https://matrix.to/#/@ada:example.org">Ada</a></li>' +
+  '<li><a href="https://example.org/guide" onclick="sample()">Guide</a></li></ul>' +
+  '<p>Run <code>demo</code>:</p><pre><code class="language-sh">  echo hello\n</code></pre>';
+const richReply = () => restoreToolReply(richBody.join('\n'), richHtml);
+const quotedRichBody = richBody.map((line) => `> ${line}`).join('\n');
+
+it('sends visible v3 formatting without forwarding tool or reasoning metadata', () => {
+  const restored = richReply();
+  expect(restored.body).toContain('🔧 `sample_check` [1]');
+  expect(restored.formatted_body).toContain('<p>🔧 <code>sample_check</code> [1]</p>');
+  expect(prepare(restored, '!help')).toEqual({
+    previewBody: richBody.join('\n'),
     content: {
       msgtype: 'm.text',
-      body: `> ${body.replaceAll('\n', '\n> ')}`,
+      body: `> !help\n\n${quotedRichBody}`,
       format: 'org.matrix.custom.html',
-      formatted_body: `<blockquote>${control.formatted_body}</blockquote>`,
+      formatted_body:
+        '<blockquote><p><span style="white-space:pre-wrap">!help</span></p></blockquote>' +
+        `<blockquote>${richHtml.replace(' onclick="sample()"', '')}</blockquote>`,
       'm.mentions': {},
       'io.mindroom.exact_mentions': true,
+      'io.mindroom.edit_as_source': true,
     },
   });
 });
 
-it('keeps the rich tail of a paragraph shared with consecutive tool markers', () => {
-  const content = {
-    msgtype: 'm.text',
-    body: '🔧 `sample_a` [1]\n🔧 `sample_b` [2] ⏳\n**Show** `<plan>`.',
-    format: 'org.matrix.custom.html',
-    formatted_body:
-      '<p data-md="synthetic marker metadata">🔧 <code>sample_a</code> [1]<br>' +
-      '🔧 <code>sample_b</code> [2] ⏳<br><strong>Show</strong> <code>&lt;plan&gt;</code>.</p>',
-  };
-  expect(prepare(content).content).toMatchObject({
-    body: '> **Show** `<plan>`.',
-    formatted_body:
-      '<blockquote><p><strong>Show</strong> <code>&lt;plan&gt;</code>.</p></blockquote>',
-  });
-});
-
-it.each([
-  ['no HTML reasoning block', '', ''],
-  [
-    'a matching HTML reasoning block',
-    '<think>Synthetic plan</think>\n\n',
-    '<think>Synthetic plan</think>',
-  ],
-  ['an unrelated HTML reasoning block', '', '<think>Synthetic plan</think>'],
-])(
-  'quotes literally when a draft was stripped only from the plain body, with %s',
-  (_, plainPrefix, htmlPrefix) => {
-    const content = restoreToolReply(
-      `${plainPrefix}<think>Synthetic draft</think>\n\nAnswer`,
-      `${htmlPrefix}<p>&lt;think&gt;Synthetic draft&lt;/think&gt;</p><p><strong>Answer</strong></p>`
-    );
-    expect(prepare(content)).toMatchObject({
-      previewBody: 'Answer',
-      content: {
-        body: '> Answer',
-        formatted_body:
-          '<blockquote><p><span style="white-space:pre-wrap">Answer</span></p></blockquote>',
-      },
-    });
-  }
-);
-
-it.each([undefined, '<p>🔧 <code>sample_check</code> [1] ⏳<br><br></p>\n'])(
-  'quotes literally when stripping markers leaves no rich content: %s',
-  (formatted_body) => {
-    const body = '**Show** `<plan>`.';
-    const content = {
-      msgtype: 'm.text',
-      body: `🔧 \`sample_check\` [1] ⏳\n\n${body}`,
-      ...(formatted_body && { format: 'org.matrix.custom.html', formatted_body }),
-    };
-    expect(prepare(content).content).toMatchObject({
-      body: `> ${body}`,
-      formatted_body:
-        '<blockquote><p><span style="white-space:pre-wrap">**Show** `&lt;plan&gt;`.</span></p></blockquote>',
-    });
-  }
-);
-
-it('quotes the Markdown image literally when sanitization leaves an empty paragraph', () => {
-  const body = '![Diagram](https://example.org/diagram.png)';
-  const content = restoreToolReply(
-    body,
-    '<p><img src="https://example.org/diagram.png" alt="Diagram"></p>'
-  );
-  expect(prepare(content).content).toMatchObject({
-    body: `> ${body}`,
-    formatted_body: `<blockquote><p><span style="white-space:pre-wrap">${body}</span></p></blockquote>`,
-  });
-});
-
-it.each([
-  ['![Diagram](mxc://example.org/diagram)', '<p><img src="mxc://example.org/diagram" /></p>'],
-  ['$x^2$', '<p><span data-mx-maths="x^2"></span></p>'],
-  ['---', '<hr />'],
-])('keeps rich quotes with visible non-text content: %s', (body, html) => {
-  expect(prepare(restoreToolReply(body, html)).content.formatted_body).toBe(
-    `<blockquote>${html}</blockquote>`
-  );
-});
-
-it.each(['<p>[!WARNING]</p>', '[!WARNING]<br>'])(
-  'keeps a leading alert marker literal after a note-only edit with Markdown off: %s',
-  (opening) => {
-    const rest = '<p><strong>Sample</strong> details.</p>';
-    const content = restoreToolReply('[!WARNING]\n\n**Sample** details.', opening + rest);
-    const forwarded = prepare(content, 'Sample note').content;
-    const editor = createEditor();
-    editor.children = getEditorDocument(forwarded, false);
+it.each([false, true])(
+  'edits a forward note without pinging Ada or losing fence source (Markdown: %s)',
+  (markdown) => {
+    const { content } = prepare(richReply(), 'Sample note');
+    const editor = withInlineElements(createEditor());
+    editor.children = getEditorDocument(content, markdown);
     Transforms.insertText(editor, 'Updated ', { at: { path: [0, 0], offset: 0 } });
 
-    const edited = getEditedContent(editor, false, 'm.text');
-    const hasCallout = parseHtmlToDom(edited?.formatted_body ?? '').some(
-      (node) => isTag(node) && node.name === 'blockquote' && !!extractCallout(node.children)
-    );
-    expect(hasCallout).toBe(false);
-    expect(edited?.body).toBe('Updated Sample note\n\n> [!WARNING]\n> \n> **Sample** details.');
-    expect(forwarded.formatted_body).toContain(
-      '<span style="white-space:pre-wrap">[!WARNING]</span>'
-    );
+    const edited = getEditedContent(editor, markdown, 'm.text');
+    expect(edited?.body).toBe(`Updated Sample note\n\n${quotedRichBody}`);
+    expect(edited?.['m.mentions']).toEqual({});
   }
 );
 
-it('uses a literal quote if the recovered rich HTML with a note exceeds the send limit', () => {
-  const content = {
+it('keeps the list and the exact code from the shared backend wire fixture', () => {
+  const fixture = toolPositions.cases.find(({ name }) =>
+    name.startsWith('a list and a code block')
+  );
+  if (!fixture?.wire) throw new Error('Expected the shared v3 list and code fixture');
+  const { body, formatted_body, at, body_line } = fixture.wire;
+  const restored = sanitizeContent(
+    {
+      msgtype: 'm.text',
+      format: 'org.matrix.custom.html',
+      body,
+      formatted_body,
+      'io.mindroom.tool_trace': {
+        version: 3,
+        events: fixture.sent.events.map((event, index) => ({
+          ...event,
+          at: at[index],
+          body_line: body_line[index],
+        })),
+      },
+    },
+    true
+  );
+  const forward = prepare(restored);
+  expect(forward.previewBody).toBe('Steps:\n\n- one\n- two\n\n```\nx\n\ny\n```\n\nDone.');
+  const quote = document.createElement('template');
+  quote.innerHTML = String(forward.content.formatted_body);
+  expect(
+    [...quote.content.querySelectorAll('blockquote > ul > li')].map((li) => li.textContent)
+  ).toEqual(['one', 'two']);
+  expect(quote.content.querySelector('blockquote > pre > code')?.textContent).toBe('x\n\ny\n');
+  expect(quote.content.textContent).not.toContain('🔧');
+});
+
+it.each([
+  [
+    '<think>Draft</think>\n\n**Answer**',
+    '<p>&lt;think&gt;Draft&lt;/think&gt;</p><p><strong>Answer</strong></p>',
+    '**Answer**',
+  ],
+  [
+    '<think>Draft</think>\n\n**Answer**',
+    '<think>Draft</think><p><strong>Answer</strong></p>',
+    '**Answer**',
+  ],
+  ['[!WARNING]\nDetails', '<p>[!WARNING]</p><p>Details</p>', '[!WARNING]|Details'],
+  [
+    '![Diagram](https://example.org/sample.png)',
+    '<p><img src="https://example.org/sample.png" alt="Diagram"></p>',
+    '![Diagram](https://example.org/sample.png)',
+  ],
+])('keeps unsafe or invisible recovery literal: %s / %s', (body, html, literal) => {
+  const { content } = prepare(restoreToolReply(body, html));
+  expect(content.formatted_body).toBe(
+    `<blockquote><p>${literal
+      .split('|')
+      .map((line) => `<span style="white-space:pre-wrap">${line}</span>`)
+      .join('<br>')}</p></blockquote>`
+  );
+  expect(content).not.toHaveProperty('io.mindroom.edit_as_source');
+});
+
+it('does not try to recover HTML shared by a legacy marker and visible text', () => {
+  const { content } = prepare({
     msgtype: 'm.text',
-    body: '🔧 `sample_lookup` [1]\n\nGuide',
+    body: '🔧 `sample_check` [1]\n**Answer**',
     format: 'org.matrix.custom.html',
-    formatted_body:
-      '<p>🔧 <code>sample_lookup</code> [1]</p>' +
-      `<p><a href="https://example.org/${'x'.repeat(38_500)}">Guide</a></p>`,
-  };
-  const note = 'x'.repeat(1000);
-  expect(prepare(content, note).content).toMatchObject({
-    body: `${note}\n\n> Guide`,
-    formatted_body: `<p>${note}</p><blockquote><p><span style="white-space:pre-wrap">Guide</span></p></blockquote>`,
+    formatted_body: '<p>🔧 <code>sample_check</code> [1]<br><strong>Answer</strong></p>',
   });
+  expect(content.body).toBe('> **Answer**');
+  expect(content.formatted_body).toBe(
+    '<blockquote><p><span style="white-space:pre-wrap">**Answer**</span></p></blockquote>'
+  );
+  expect(content).not.toHaveProperty('io.mindroom.edit_as_source');
+});
+
+it('uses a literal quote when adding the edit hint would make an otherwise fitting event too large', () => {
+  const note = 'N';
+  // The rich event is 39,978 bytes before the hint and 40,012 with it.
+  const path = 'x'.repeat(39_750);
+  const { content } = prepare(
+    restoreToolReply('Guide', `<p><a href="https://example.org/${path}">Guide</a></p>`),
+    note
+  );
+  expect(content.body).toBe('N\n\n> Guide');
+  expect(content.formatted_body).toBe(
+    '<p>N</p><blockquote><p><span style="white-space:pre-wrap">Guide</span></p></blockquote>'
+  );
+  expect(content).not.toHaveProperty('io.mindroom.edit_as_source');
 });

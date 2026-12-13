@@ -7,6 +7,7 @@ import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteU
 import { isRecord } from '../../lib/isRecord';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { getMimeTypeBase } from '../../lib/mimeTypes';
+import { EDIT_AS_SOURCE_KEY } from '../../matrix/protocol/editAsSource';
 import {
   contentBytes,
   getLongTextSource,
@@ -17,13 +18,14 @@ import { getEditedEvent, getLatestMessageContent, trimReplyFromBody } from '../.
 import { getMessageRelation } from '../../matrix/send/composeMessageRelation';
 import { MEDIA_SPOILER_PROPERTY } from '../../matrix/send/msgContent';
 import { extractCallout } from '../../rich-text/Callout';
-import { findInlineMDSpans } from '../../rich-text/markdown/inline/parser';
 import { parseHtmlToDom } from '../../rich-text/parseHtml';
+import { findInlineMDSpans } from '../../rich-text/markdown/inline/parser';
 import {
   customHtmlSanitizerPolicy,
   sanitizeComposedHtml,
   sanitizeCustomHtml,
 } from '../../rich-text/sanitize';
+import { parseToolBlockMarker } from '../agent-run/toolRefDom';
 import { getFormattedMessageBody, getMediaCaption } from '../content/bodyUrls';
 import { scanForwardToolMarkerLines, stripToolMarkerLines } from '../messageCopyText';
 
@@ -164,8 +166,8 @@ const codeRanges = (body: string) => {
   return [...fences, ...inline].sort((a, b) => a.start - b.start);
 };
 
-const stripPlainBlocks = (body: string) => {
-  if (!blockStart.test(body)) return { body, removed: '', unclosed: false };
+const stripPlainBlocks = (body: string): { body: string; unclosed: boolean } => {
+  if (!blockStart.test(body)) return { body, unclosed: false };
   const code = codeRanges(body);
   const open: { tag: string; start: number; keep: number }[] = [];
   const counts = new Map<string, number>();
@@ -193,30 +195,22 @@ const stripPlainBlocks = (body: string) => {
   }
   let offset = 0;
   let visible = '';
-  let removed = '';
   for (const [start, end] of blocks) {
     visible += body.slice(offset, start);
-    removed += body.slice(start, end);
     offset = end;
   }
-  return { body: visible + body.slice(offset), removed, unclosed: open.length > 0 };
+  return { body: visible + body.slice(offset), unclosed: open.length > 0 };
 };
 
-const stripHtmlBlocks = (html: string) => {
+const stripHtmlBlocks = (html: string): HTMLTemplateElement | undefined => {
   if (!blockStart.test(html)) return undefined;
   const template = document.createElement('template');
   // Start from the HTML the source renderer sees, keeping internal tags until subtree removal.
   template.innerHTML = sanitizeCustomHtml(html);
   const blocks = template.content.querySelectorAll(blockTags.join(','));
   if (!blocks.length) return undefined;
-  let removed = '';
-  blocks.forEach((block) => {
-    // An outer block already accounts for its nested blocks.
-    if (!template.content.contains(block)) return;
-    removed += block.outerHTML;
-    block.remove();
-  });
-  return { template, removed };
+  blocks.forEach((block) => block.remove());
+  return template;
 };
 
 const fallbackFromHtml = (template: HTMLTemplateElement): string => {
@@ -260,11 +254,21 @@ const hasQuoteContent = (nodes: ChildNode[]): boolean =>
     );
   });
 
-const prepareRecoveredToolHtml = (html: string): string => {
-  const nodes = parseHtmlToDom(html);
-  // Sanitization can leave empty wrappers, for example after dropping a remote image.
-  // Use a literal quote for alert-shaped openings: the editor drops a bare span guard.
-  return hasQuoteContent(nodes) && !extractCallout(nodes) ? html : '';
+/** Retain sender HTML only when every proved marker occupies its own v3-style paragraph. */
+const recoverToolQuoteHtml = (html: string, markerCount: number): string => {
+  const template = document.createElement('template');
+  template.innerHTML = sanitizeCustomHtml(html);
+  const paragraphs = [...template.content.children].filter(
+    (node) =>
+      node.localName === 'p' && !node.hasAttributes() && parseToolBlockMarker(node.innerHTML)
+  );
+  if (paragraphs.length !== markerCount) return '';
+  paragraphs.forEach((paragraph) => paragraph.remove());
+
+  const formatted = sanitizeComposedHtml(template.innerHTML).trim();
+  const nodes = parseHtmlToDom(formatted);
+  // Wrapping a literal [!NOTE] in a blockquote would reinterpret it as an alert.
+  return hasQuoteContent(nodes) && !extractCallout(nodes) ? formatted : '';
 };
 
 const unquoteText = (body: string): string | undefined => {
@@ -378,7 +382,7 @@ export function prepareForwardContent(
     const plain = mediaCaption ? stripPlainBlocks(rawBody) : { body: rawBody, unclosed: false };
     const html = mediaCaption ? getFormattedMessageBody(original) : undefined;
     const visibleHtml = html ? stripHtmlBlocks(html) : undefined;
-    const formatted = html ? sanitizeComposedHtml(visibleHtml?.template.innerHTML ?? html) : '';
+    const formatted = html ? sanitizeComposedHtml(visibleHtml?.innerHTML ?? html) : '';
     // One representation can include collapsed reasoning that the other already removed.
     const rebuild = !!visibleHtml || (!!formatted && (plain.unclosed || plain.body !== rawBody));
     const body =
@@ -408,31 +412,30 @@ export function prepareForwardContent(
     const display = source.longText && hydrated ? hydrated : original;
     let body = stripReply(display, source.hasReply);
     let html = getFormattedMessageBody(display) ?? '';
-    let preservedToolHtml = false;
+    let recoveredToolHtml = '';
     // These blocks are collapsed by the renderer regardless of who wrote them.
     const visibleHtml = stripHtmlBlocks(html);
-    if (visibleHtml) html = visibleHtml.template.innerHTML;
+    if (visibleHtml) html = visibleHtml.innerHTML;
     if (toolRows) {
       const plain = stripPlainBlocks(body);
+      const needsReasoningCleanup = !!visibleHtml || plain.unclosed || plain.body !== body;
       // If only the HTML identifies what was hidden, use its visible text for the fallback.
       body =
-        visibleHtml && (plain.unclosed || !plain.removed)
-          ? fallbackFromHtml(visibleHtml.template)
+        visibleHtml && (plain.unclosed || plain.body === body)
+          ? fallbackFromHtml(visibleHtml)
           : plain.body;
       // Forward only message text. Copy can expand a tool-only reply into its private trace.
       const markers = scanForwardToolMarkerLines(body, html || undefined);
       if (markers === 'ambiguous') throw new ForwardError('unresolvedToolRows');
       if (markers) {
+        // Don't compare drafts across representations or recover from HTML used as a fallback.
+        if (html && !source.longText && !needsReasoningCleanup) {
+          recoveredToolHtml = recoverToolQuoteHtml(html, markers.toolRefs.filter(Boolean).length);
+        }
         body = stripToolMarkerLines(markers);
-        // Keep rich HTML only if its removed blocks account for all drafts removed from the body.
-        const draftsMatch =
-          !plain.removed ||
-          (visibleHtml &&
-            sanitizeCustomHtml(plain.removed) === sanitizeCustomHtml(visibleHtml.removed));
-        html = draftsMatch ? (markers.formattedBody ?? '') : '';
-        preservedToolHtml = !!html;
+        html = '';
       }
-    } else if (visibleHtml) body = fallbackFromHtml(visibleHtml.template);
+    } else if (visibleHtml) body = fallbackFromHtml(visibleHtml);
     if ((visibleHtml || toolRows) && !body.trim()) throw new ForwardError('noShareableText');
     previewBody = body;
     const quoted = quoteText(body);
@@ -441,25 +444,25 @@ export function prepareForwardContent(
     content.body = caption ? `${quoteNote ? quoteText(caption) : caption}\n\n${quoted}` : quoted;
     // A sidecar is forwarded as text, never as its original file or nested content.
     if (!source.longText) {
-      const sanitized = html && sanitizeComposedHtml(html);
-      const formatted =
-        preservedToolHtml && sanitized ? prepareRecoveredToolHtml(sanitized) : sanitized;
       const noteHtml = caption ? textParagraph(caption, quoteNote) : '';
       const withQuote = (quote: string) => ({
         ...content,
         format: 'org.matrix.custom.html',
         formatted_body: `${quoteNote ? quoteHtml(noteHtml) : noteHtml}${quoteHtml(quote)}`,
       });
-      const richContent = formatted ? withQuote(formatted) : undefined;
-      if (
-        richContent &&
-        (!preservedToolHtml || contentBytes(richContent) <= MAX_EVENT_CONTENT_BYTES)
-      ) {
-        content = richContent;
+      const recovered = recoveredToolHtml && {
+        ...withQuote(recoveredToolHtml),
+        [EDIT_AS_SOURCE_KEY]: true,
+      };
+      if (recovered && contentBytes(recovered) <= MAX_EVENT_CONTENT_BYTES) {
+        content = recovered;
       } else {
-        // A forward that used to fit should still fit if the HTML quote is too large.
-        const literalContent = withQuote(textParagraph(body, true));
-        if (contentBytes(literalContent) <= MAX_EVENT_CONTENT_BYTES) content = literalContent;
+        // If recovery doesn't fit, the same literal or body-only forward as before can still fit.
+        const formatted = html && sanitizeComposedHtml(html);
+        const formattedContent = withQuote(formatted || textParagraph(body, true));
+        if (formatted || contentBytes(formattedContent) <= MAX_EVENT_CONTENT_BYTES) {
+          content = formattedContent;
+        }
       }
     }
   }
