@@ -103,7 +103,8 @@ export function ImageGallery({ slide: origin, requestClose }: ImageGalleryProps)
     if (next) setCurrentId(next.eventId);
   };
   const retry = () => setAttempt((count) => count + 1);
-  const failDecode = () => setOriginal({ key, downloadBlob: shown?.downloadBlob, failed: 'preview' });
+  const failDecode = () =>
+    setOriginal({ key, downloadBlob: shown?.downloadBlob, failed: 'preview' });
   // Over-budget previews have no blob. Only an explicit Download fetches the uncapped original.
   const downloadFile = shown?.failed === 'limit';
   const { body, owner, url, mimeType, encInfo } = current;
