@@ -109,13 +109,19 @@ export const attachmentSendRows = ({
   editingEventId?: string;
   forksByPoint?: ReadonlyMap<string, unknown>;
 }): AttachmentSendRows => {
-  // Loaded peers come first so moving the window cannot reorder a send's media.
+  // Drawn related captions supply their edits; loaded peers still set the media order.
+  const captions = loadedPeers?.length
+    ? rows.filter((row) => {
+        const original = row.getOriginalContent();
+        return original.msgtype === 'm.text' && !Object.hasOwn(original, SUBMISSION_CONTENT_KEY);
+      })
+    : [];
   const children = includeNativeChildren
     ? rows.flatMap((row) => loadedAttachmentSendChildren(room, row) ?? [])
     : [];
   const events =
     loadedPeers?.length || children.length
-      ? [...new Set([...(loadedPeers ?? []), ...rows, ...children])]
+      ? [...new Set([...captions, ...(loadedPeers ?? []), ...rows, ...children])]
       : rows;
   const { sends } = projectAttachmentSends(room, events, relatedAttachments, timelineSet);
   if (!sends.length) return EMPTY_ATTACHMENT_SEND_ROWS;

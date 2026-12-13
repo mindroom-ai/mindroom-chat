@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { restoreCachedRoomThreads } from '../event-store/sdk/roomTimelineSdk';
 import { buildThreadRecord } from '../event-store/threads/threadRecord';
 import { projectAttachmentSends } from '../event-store/timeline/attachmentSendPresentation';
+import { getEditedEvent } from '../matrix/room';
 import {
   attachmentSendRows,
   EMPTY_ATTACHMENT_SEND_ROWS,
@@ -315,6 +316,42 @@ it('keeps eligible related files grouped without taking over a sibling reserved 
   expect([...plan.hiddenEventIds]).toEqual(['$photo']);
   expect(hiddenBeforeAttachmentSendFolding(plan, isHidden)(audio)).toBe(true);
   expect(projectAttachmentSends(room, rows, relatedAttachments).sends[0]?.members).toEqual(rows);
+});
+
+it('keeps the drawn caption’s newer bundled edit without reordering loaded media', async () => {
+  const room = makeRoom();
+  const first = related('$first', file);
+  const stale = related('$text', text);
+  const last = related('$last', file);
+  const bundle = (ts: number, body: string) => ({
+    'm.relations': {
+      'm.replace': {
+        ...RELATED_MESSAGE,
+        event_id: `$edit-${ts}`,
+        origin_server_ts: ts,
+        content: {
+          ...text,
+          body: `* ${body}`,
+          'm.new_content': { ...text, body },
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$text' },
+        },
+      },
+    },
+  });
+  stale.setUnsigned(bundle(8, 'Old caption'));
+  const drawn = new MatrixEvent({ ...stale.event, unsigned: bundle(9, 'New caption') });
+  await room.addLiveEvents([first, stale, last], { addToState: false });
+  const rows = [drawn, last];
+  const { byAnchor } = attachmentSendRows({
+    room,
+    rows,
+    relatedAttachments,
+    loadedPeers: loadedRoomAttachmentSiblings(room, rows, [KEY]),
+  });
+  const group = byAnchor.get('$text')!;
+  const edit = getEditedEvent('$text', group.caption!, room.getUnfilteredTimelineSet());
+  expect(edit?.getId()).toBe('$edit-9');
+  expect(group.members).toEqual([drawn, first, last]);
 });
 
 it('keeps loaded media in order across windows, including disconnected room history', () => {
