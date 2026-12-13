@@ -100,19 +100,27 @@ describe('audit query encoding', () => {
 });
 
 describe('audit responses', () => {
-  const expiredRefusal = { loc: ['query', 'status'], input: 'expired', type: 'enum' };
+  const expiredRefusal = {
+    type: 'literal_error',
+    loc: ['query', 'status'],
+    msg: "Input should be 'completed', 'approved', 'denied', 'failed' or 'running'",
+  };
 
-  it('shows an empty page when an older server only rejects the expired status', async () => {
-    const route = transport(() => Response.json({ detail: [expiredRefusal] }, { status: 422 }));
-    await expect(fetchAgentActions(route, { status: 'expired' })).resolves.toEqual({
-      ok: true,
-      data: { items: [], next_cursor: null, has_more: false },
-    });
-  });
+  it.each([expiredRefusal, { ...expiredRefusal, input: 'expired' }])(
+    'shows an empty page when an older server only rejects the expired status: %j',
+    async (error) => {
+      const route = transport(() => Response.json({ detail: [error] }, { status: 422 }));
+      await expect(fetchAgentActions(route, { status: 'expired' })).resolves.toEqual({
+        ok: true,
+        data: { items: [], next_cursor: null, has_more: false },
+      });
+    }
+  );
 
   it.each([
-    { detail: [expiredRefusal, { loc: ['query', 'room_id'], input: '' }] },
+    { detail: [expiredRefusal, { type: 'literal_error', loc: ['query', 'category'] }] },
     { detail: [{ ...expiredRefusal, input: 'failed' }] },
+    { detail: [{ ...expiredRefusal, type: 'missing' }] },
     { detail: [] },
   ])('keeps a real 422 for an expired query: %j', async (body) => {
     const route = transport(() => Response.json(body, { status: 422 }));

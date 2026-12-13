@@ -228,7 +228,9 @@ const textParagraph = (value: string, quoted = false): string => {
   // Spans preserve literal text (including alert markers); sibling breaks remain editor lines.
   const lines = value
     .split(LINE_BREAK)
-    .map((line) => (line ? `<span style="white-space:pre-wrap">${escapeHtmlText(line)}</span>` : ''));
+    .map((line) =>
+      line ? `<span style="white-space:pre-wrap">${escapeHtmlText(line)}</span>` : ''
+    );
   return `<p>${lines.join('<br>')}</p>`;
 };
 

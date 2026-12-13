@@ -145,7 +145,9 @@ describe('RenderMessageContent with a plain body', () => {
       });
       const edited = getEditedContent(editor, markdown, 'm.text');
       expect(edited?.body).toMatch(/^Updated note\n/);
-      expect(edited?.body.split('\n').slice(-lines.length)).toEqual(lines.map((line) => `> ${line}`));
+      expect(edited?.body.split('\n').slice(-lines.length)).toEqual(
+        lines.map((line) => `> ${line}`)
+      );
       if (!edited) throw new Error('Expected an edited message');
       const root = render(PERSON, edited);
       expect(root.findAllByType('aside')).toHaveLength(0);

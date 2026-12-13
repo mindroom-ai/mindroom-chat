@@ -62,9 +62,7 @@ const textToCustomHtml = (node: FormattedText, renderLine?: RenderLine): string 
   if (literal === '') return literal;
   const { open, close } = textMarkTags(node);
   const html =
-    open && !node.code && !node.preWrap && renderLine
-      ? renderLine([{ text: node.text }])
-      : literal;
+    open && !node.code && !node.preWrap && renderLine ? renderLine([{ text: node.text }]) : literal;
   const marked = open + html + close;
   return node.preWrap ? `<span style="white-space:pre-wrap">${marked}</span>` : marked;
 };

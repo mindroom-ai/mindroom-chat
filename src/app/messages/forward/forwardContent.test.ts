@@ -18,7 +18,9 @@ import {
 const plain = { sourceEncrypted: false };
 const noMentions = { 'm.mentions': {}, 'io.mindroom.exact_mentions': true };
 const literalQuote = (...escapedLines: string[]): string => {
-  const lines = escapedLines.map((line) => line && `<span style="white-space:pre-wrap">${line}</span>`);
+  const lines = escapedLines.map(
+    (line) => line && `<span style="white-space:pre-wrap">${line}</span>`
+  );
   return `<blockquote><p>${lines.join('<br>')}</p></blockquote>`;
 };
 const quotedLines = (body: string) => `> ${body.replace(/\r?\n/g, '$&> ')}`;

@@ -159,7 +159,7 @@ const endpointFailureKind = (status: number, endpoint: AuditEndpoint): FailureKi
   }
 };
 
-// Older servers reject the expired enum before running the query.
+// Older servers reject expired, and MindRoom's validation handler strips the rejected input.
 const isLegacyExpiredRefusal = (raw: unknown): boolean =>
   isRecord(raw) &&
   Array.isArray(raw.detail) &&
@@ -167,7 +167,8 @@ const isLegacyExpiredRefusal = (raw: unknown): boolean =>
   raw.detail.every(
     (error: unknown) =>
       isRecord(error) &&
-      error.input === 'expired' &&
+      error.type === 'literal_error' &&
+      (error.input === undefined || error.input === 'expired') &&
       Array.isArray(error.loc) &&
       error.loc.length === 2 &&
       error.loc[0] === 'query' &&
