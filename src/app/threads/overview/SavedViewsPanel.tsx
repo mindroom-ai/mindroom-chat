@@ -1,6 +1,6 @@
 import { IconCheck, IconPencil, IconStar, IconTrash, IconX } from '@tabler/icons-react';
 import { Text } from 'folds';
-import { useRef, useState, type KeyboardEvent, type SubmitEvent } from 'react';
+import { useId, useRef, useState, type KeyboardEvent, type SubmitEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   createDefaultThreadFilterState,
@@ -69,6 +69,7 @@ export function SavedViewsPanel({
   const [editingId, setEditingId] = useState<string>();
   const [error, setError] = useState<ViewError>();
   const saveInput = useRef<HTMLInputElement>(null);
+  const saveHintId = useId();
   const firstPreset = useRef<HTMLButtonElement>(null);
   const clearError = () => setError(undefined);
   const editView = (id?: string) => {
@@ -206,9 +207,8 @@ export function SavedViewsPanel({
             ref={saveInput}
             disabled={!canSave}
             ariaLabel={t('allThreads.views.name')}
-            placeholder={
-              canSave ? t('allThreads.views.saveCurrent') : t('threadFilter.saveCurrentHint')
-            }
+            placeholder={canSave ? t('allThreads.views.saveCurrent') : undefined}
+            aria-describedby={canSave ? undefined : saveHintId}
             data-initial-focus={autoFocusSave ? '' : undefined}
           />
         </div>
@@ -222,6 +222,11 @@ export function SavedViewsPanel({
           {saveLabel}
         </KitButton>
       </form>
+      {!canSave && (
+        <Text as="div" id={saveHintId} size="T200">
+          {t('threadFilter.saveCurrentHint')}
+        </Text>
+      )}
       {error && (
         <Text as="p" size="T200" role="alert">
           {t(errors[error], {

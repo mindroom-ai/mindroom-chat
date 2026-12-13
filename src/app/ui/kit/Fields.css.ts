@@ -73,7 +73,8 @@ export const Inset = style([
       [`${invalid}:focus-within`]: {
         boxShadow: `inset 0 0 0 1.5px ${color.Critical.Main}, 0 0 0 2px color-mix(in srgb, ${color.Critical.Main} 18%, transparent)`,
       },
-      '&:disabled, &:has(> input:disabled)': { opacity: 0.6 },
+      // Folds already dims the native input inside a TextField.
+      '&:disabled': { opacity: 0.6 },
     },
     '@media': {
       '(prefers-reduced-motion: reduce)': { selectors: { '&&': { transition: 'none' } } },
@@ -114,7 +115,6 @@ export const Quiet = style([
       },
       [invalid]: { boxShadow: `inset 0 -1.5px 0 0 ${color.Critical.Main}` },
       [`${invalid}:focus-within`]: { boxShadow: `inset 0 -2px 0 0 ${color.Critical.Main}` },
-      '&:disabled, &:has(> input:disabled)': { opacity: 0.6 },
     },
     '@media': {
       '(prefers-reduced-motion: reduce)': { selectors: { '&&': { transition: 'none' } } },
@@ -139,10 +139,11 @@ export const Quiet = style([
   },
 ]);
 globalStyle(`${Inset}::placeholder, ${Inset} > input::placeholder, ${Quiet} > input::placeholder`, {
+  color: 'color-mix(in srgb, currentColor 89%, transparent)',
+  opacity: 1,
   '@media': {
     '(prefers-contrast: more)': {
       color: 'color-mix(in srgb, currentColor 90%, transparent)',
-      opacity: 1,
     },
   },
 });
