@@ -6,6 +6,7 @@ import type { ThreadRecord } from '../../event-store/threads/types';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
 import type { Unread } from '../../matrix/types/room';
+import { buildRoomThreadSignalsEntry } from '../cross-room/crossRoomThreadIndex';
 import { noEntriesAtom, roomEntriesAtom } from '../cross-room/roomThreadEntries';
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { getRoomThreadTagSnapshotMap } from '../tags/threadTagSnapshots';
@@ -106,7 +107,18 @@ export const useCompactThreadSections = ({
       recordMap: threadRecordMap,
       entryOf: (rootId) => entries.get(rootId),
       resolvedTsOf: (rootId) => tagSnapshots?.get(rootId)?.resolvedTs,
-      signalsOf: (entry) => reader.read(room, entry, room.myUserId, quietNow),
+      signalsOf: (entry, item) => {
+        const target =
+          entry ??
+          buildRoomThreadSignalsEntry(
+            room,
+            item.threadRootId,
+            room.myUserId,
+            item,
+            tagSnapshots?.get(item.threadRootId)?.resolvedTs
+          );
+        return target ? reader.read(room, target, room.myUserId, quietNow) : undefined;
+      },
       pinnedRootIds,
       now,
       quietNow,

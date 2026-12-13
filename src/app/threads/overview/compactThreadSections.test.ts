@@ -52,7 +52,7 @@ const build = ({
     recordMap: records,
     entryOf: (rootId) => entries.get(rootId) as CrossRoomThreadIndexEntry | undefined,
     resolvedTsOf,
-    signalsOf: (entry) => signals.get(entry.threadRootId) as ThreadSignals | undefined,
+    signalsOf: (_entry, item) => signals.get(item.threadRootId) as ThreadSignals | undefined,
     pinnedRootIds,
     now: NOW,
   }).sections.map(({ id, rootIds }) => [id, rootIds]);
@@ -201,7 +201,7 @@ describe('buildCompactThreadSections', () => {
       threadRootIds: [snoozed.threadRootId, trigger.threadRootId],
       recordMap: recordsOf(snoozed, trigger),
       entryOf: (threadRootId) => ({ threadRootId }) as CrossRoomThreadIndexEntry,
-      signalsOf: ({ threadRootId }) => {
+      signalsOf: (_entry, { threadRootId }) => {
         reads.push(threadRootId);
         return undefined;
       },
@@ -364,14 +364,14 @@ describe('buildCompactThreadSections', () => {
       record('$done', { isResolved: true })
     );
     const entries = new Map([['$waiting-old', { threadRootId: '$waiting-old' }]]);
-    let signalReads = 0;
+    const signalReads: [string | undefined, string][] = [];
     const result = buildCompactThreadSections({
       threadRootIds: [...records.keys()],
       recordMap: records,
       entryOf: (rootId) => entries.get(rootId) as CrossRoomThreadIndexEntry | undefined,
-      signalsOf: (entry) => {
-        signalReads += 1;
-        return entry.threadRootId === '$waiting-old'
+      signalsOf: (entry, item) => {
+        signalReads.push([entry?.threadRootId, item.threadRootId]);
+        return entry?.threadRootId === '$waiting-old'
           ? ({
               pendingQuestion: {},
               waitsUntil: now + 50,
@@ -392,7 +392,32 @@ describe('buildCompactThreadSections', () => {
       ['done', ['$done']],
     ]);
     expect(result.nextQuietWakeTs).toBe(now + 50);
-    expect(signalReads).toBe(1);
+    expect(signalReads).toEqual([
+      [undefined, '$active'],
+      [undefined, '$pinned-old'],
+      [undefined, '$unread-old'],
+      ['$waiting-old', '$waiting-old'],
+      [undefined, '$quiet-older'],
+      [undefined, '$quiet-newer'],
+    ]);
+  });
+
+  it('folds an old thread with replies and no index entry only if live signals show it is quiet', () => {
+    const stale = record('$stale', { lastActivityTs: 1, replyCount: 2, isUnread: false });
+    const sections = (signals: ThreadSignals | undefined) =>
+      buildCompactThreadSections({
+        threadRootIds: [stale.threadRootId],
+        recordMap: recordsOf(stale),
+        entryOf: () => undefined,
+        signalsOf: () => signals,
+        pinnedRootIds: [],
+        now: 1 + QUIET_AFTER_MS,
+      }).sections;
+
+    expect(
+      sections({ mentionedMe: false, newCount: 0, newSenderIds: [], automation: false })
+    ).toEqual([{ id: 'quiet', rootIds: ['$stale'] }]);
+    expect(sections(undefined)).toEqual([{ id: 'needsYou', rootIds: ['$stale'] }]);
   });
 
   it('orders non-empty sections by custom sectionOrder and appends any omitted buckets', () => {

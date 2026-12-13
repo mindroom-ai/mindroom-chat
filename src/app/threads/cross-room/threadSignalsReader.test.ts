@@ -1,10 +1,16 @@
 import { EventEmitter } from 'events';
-import { ClientEvent, MatrixEventEvent, RoomEvent, RoomMemberEvent } from 'matrix-js-sdk';
-import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  MatrixEvent,
+  MatrixEventEvent,
+  RoomEvent,
+  RoomMemberEvent,
+} from 'matrix-js-sdk';
+import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { closeClient } from '../../matrix/client/closeClient';
 import { forgetReadThreadRoots, rememberSeenThreadRoot } from '../../matrix/seenThreadRoots';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { CrossRoomThreadIndexEntry } from './crossRoomThreadIndex';
+import type { CrossRoomThreadIndexEntry, ThreadSignalsEntry } from './crossRoomThreadIndex';
 import type { ThreadSignals } from './threadSignals';
 import {
   createThreadSignalsReader,
@@ -47,7 +53,13 @@ const entry = (generation = 1, isInvolved = true) =>
   }) as CrossRoomThreadIndexEntry;
 
 const makeRoom = () => {
-  const thread = { events: [{ getId: () => '$a' }] };
+  const thread: {
+    events: { getId: () => string }[];
+    rootEvent?: MatrixEvent;
+    replyToEvent?: MatrixEvent;
+  } = {
+    events: [{ getId: () => '$a' }],
+  };
   const counts = { highlight: 0 };
   const room = {
     roomId: '!r:x',
@@ -84,6 +96,29 @@ describe('createThreadSignalsReader', () => {
     thread.events.push({ getId: () => '$reaction' });
     reader.read(room, entry(), '@me:x', NOW);
     expect(mocks.read).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads again when the root, summary reply or its edit arrives without a timeline change', () => {
+    mocks.read.mockReturnValue(quiet);
+    const { room, thread } = makeRoom();
+    const reader = createThreadSignalsReader();
+    const target = entry(0);
+    const read = () => reader.read(room, target, '@me:x', NOW);
+    read();
+    thread.rootEvent = new MatrixEvent({ event_id: '$root' });
+    read();
+    expect(mocks.read).toHaveBeenCalledTimes(2);
+
+    const reply = new MatrixEvent({ event_id: '$summary-reply' });
+    thread.replyToEvent = reply;
+    read();
+    expect(mocks.read).toHaveBeenCalledTimes(3);
+
+    reply.makeReplaced(new MatrixEvent({ event_id: '$reply-edit' }));
+    read();
+    expect(mocks.read).toHaveBeenCalledTimes(4);
+    read();
+    expect(mocks.read).toHaveBeenCalledTimes(4);
   });
 
   it('reads again once the count of changes of its thread goes up, in its room', () => {
@@ -158,6 +193,27 @@ describe('createThreadSignalsReader', () => {
     );
   });
 
+  it('shows a pending question when replacing a fallback entry with an involved index entry', () => {
+    const question = {
+      eventId: '$q',
+      senderId: '@mindroom_a:x',
+      text: 'Which color?',
+      options: [],
+    };
+    mocks.read.mockReturnValue({ ...quiet, pendingQuestion: question });
+    const { room } = makeRoom();
+    const reader = createThreadSignalsReader();
+    const fallback: ThreadSignalsEntry = {
+      key: 'k',
+      threadRootId: '$root',
+      generation: 0,
+      isInvolved: false,
+    };
+
+    expect(reader.read(room, fallback, '@me:x', NOW).pendingQuestion).toBeUndefined();
+    expect(reader.read(room, entry(0), '@me:x', NOW).pendingQuestion).toBe(question);
+  });
+
   it('tells the signals when the thread was resolved, so a request asked before waits no more', () => {
     mocks.read.mockReturnValue(quiet);
     const { room } = makeRoom();
@@ -169,6 +225,29 @@ describe('createThreadSignalsReader', () => {
     reader.read(room, resolved(2, NOW - 1), '@me:x', NOW);
     reader.read(room, resolved(3), '@me:x', NOW);
     expect(mocks.read.mock.calls.map((call) => call[4])).toEqual([undefined, NOW - 1, Infinity]);
+  });
+
+  it('reads again when the resolve time changes without a generation change', () => {
+    mocks.read.mockReturnValue(quiet);
+    const { room } = makeRoom();
+    const reader = createThreadSignalsReader();
+    const target = { ...entry(0), isResolved: true, resolvedTs: NOW - 2 };
+    reader.read(room, target, '@me:x', NOW);
+    reader.read(room, { ...target, resolvedTs: NOW - 1 }, '@me:x', NOW);
+    expect(mocks.read.mock.calls.map((call) => call[4])).toEqual([NOW - 2, NOW - 1]);
+  });
+
+  it('reads again when the same detached bundle is marked read', () => {
+    mocks.read.mockReturnValue(quiet);
+    const { room } = makeRoom();
+    const reader = createThreadSignalsReader();
+    const target = { ...entry(0), threadBundle: { bundle: {} }, isUnread: true };
+    reader.read(room, target, '@me:x', NOW);
+    reader.read(room, { ...target, isUnread: false }, '@me:x', NOW);
+    expect(mocks.read.mock.calls.map((call) => call[5])).toEqual([
+      { threadBundle: target.threadBundle, repliesRead: false },
+      { threadBundle: target.threadBundle, repliesRead: true },
+    ]);
   });
 
   it('forgets threads the index no longer lists', () => {

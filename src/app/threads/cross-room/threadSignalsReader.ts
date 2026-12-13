@@ -8,7 +8,7 @@ import {
   RoomMemberEvent,
 } from 'matrix-js-sdk';
 import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
-import type { CrossRoomThreadIndexEntry } from './crossRoomThreadIndex';
+import type { ThreadSignalsEntry } from './crossRoomThreadIndex';
 import {
   createThreadRecordChanges,
   markThreadRecordChange,
@@ -35,7 +35,7 @@ export type ThreadSignalsReader = {
   /** The thread's signals, read again only when something they depend on changed. */
   read: (
     room: Room,
-    entry: CrossRoomThreadIndexEntry,
+    entry: ThreadSignalsEntry,
     userId: string,
     now: number,
     local?: LocalThreadSignalEvents
@@ -75,9 +75,14 @@ export const createThreadSignalsReader = (
       };
       // Detached All threads events belong to this visit, never the shared signals cache.
       if (local) return readSignals();
-      const events = room.getThread(entry.threadRootId)?.events ?? [];
+      const thread = room.getThread(entry.threadRootId);
+      const events = thread?.events ?? [];
       const key = [
         entry.generation,
+        // A live fallback and an index entry can have the same generation.
+        Number(entry.isInvolved),
+        resolvedTs ?? '',
+        bundle ? Number(Boolean(entry.isUnread)) : '',
         getAgentTrustVersion(room.roomId),
         threadChanges(room, entry.threadRootId),
         // A root this device took for read, which sends no receipt and so no room event.
@@ -89,6 +94,11 @@ export const createThreadSignalsReader = (
         room.getOldestThreadedReceiptTs(),
         // The server's count of the thread's mentions, which a sync changes with no event.
         room.getThreadUnreadNotificationCount(entry.threadRootId, NotificationCountType.Highlight),
+        thread?.rootEvent?.getId?.() ?? '',
+        thread?.replyToEvent?.getId?.() ?? '',
+        thread?.replyToEvent?.replacingEvent?.()?.getId?.() ??
+          thread?.replyToEvent?.replacingEventId?.() ??
+          '',
         events.length,
         events.at(-1)?.getId() ?? '',
       ].join(':');
