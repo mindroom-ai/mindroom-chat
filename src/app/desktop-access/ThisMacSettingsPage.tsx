@@ -430,9 +430,12 @@ function ThisMacSettings({
               <PermissionsRow
                 snapshot={deviceSnapshot}
                 showWhenAllGranted
-                offerDirectCapture={Object.values(deviceSnapshot.accounts).some(({ status }) =>
-                  hasDesktopGuiPolicy(status.config)
-                )}
+                offerDirectCapture={
+                  busyKey === null &&
+                  Object.values(deviceSnapshot.accounts).some(({ status }) =>
+                    hasDesktopGuiPolicy(status.config)
+                  )
+                }
               />
             </SettingsSection>
           )}

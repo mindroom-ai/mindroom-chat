@@ -417,8 +417,12 @@ describe('ThisMacSettingsPage', () => {
     const access = installDesktopAccess(deviceSnapshot);
     const remaining = { ...accounts };
     delete remaining[otherKey];
-    vi.mocked(access.revokeAccount).mockImplementationOnce(async () =>
-      pushStatus({ ...deviceSnapshot, accounts: remaining })
+    let finishRevoke!: () => void;
+    vi.mocked(access.revokeAccount).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishRevoke = () => resolve(pushStatus({ ...deviceSnapshot, accounts: remaining }));
+        })
     );
     // A stale mutation reply must not restore accounts cleared by the live push.
     vi.mocked(access.revokeAll).mockImplementationOnce(async () =>
@@ -456,10 +460,15 @@ describe('ThisMacSettingsPage', () => {
     fireEvent.click(
       screen.getByRole('button', { name: `Revoke access for ${otherUserId} (${otherHomeserver})` })
     );
-    await waitFor(() => expect(screen.queryByText(otherUserId)).toBeNull());
+    expect(access.revokeAccount).toHaveBeenCalledExactlyOnceWith(otherKey);
+    expect(screen.getByText(otherUserId)).toBeTruthy();
+    expect(screen.getByText('Screen Recording')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
+
+    await act(async () => finishRevoke());
+    expect(screen.queryByText(otherUserId)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
     expect(access.checkDirectCapture).not.toHaveBeenCalled();
-    expect(access.revokeAccount).toHaveBeenCalledExactlyOnceWith(otherKey);
     expect(access.revokeAll).not.toHaveBeenCalled();
     expect(screen.getAllByRole('button', { name: 'Manage' })).toHaveLength(2);
     expect(screen.getByText(sessionOnlyUserId)).toBeTruthy();
