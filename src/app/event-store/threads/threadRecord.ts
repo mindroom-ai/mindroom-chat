@@ -94,6 +94,7 @@ type BuildThreadRecordOptions = {
 };
 
 export type ThreadCardEvidence = {
+  visibleReplies?: MatrixEvent[];
   preview?: ThreadPreviewEvidence;
   rootSender?: string;
   indexed?: boolean;
@@ -491,7 +492,7 @@ export const buildThreadRecord = ({
   const thread = room.getThread(threadRootId);
   // Share this snapshot only within this synchronous build; SDK events can
   // change in place between updates through edits, decryption and redaction.
-  const loaded = getPreferredVisibleThreadReplyEvents(thread);
+  const loaded = evidence?.visibleReplies ?? getPreferredVisibleThreadReplyEvents(thread);
   const removed = history?.removed;
   const visibleReplyEvents = removed
     ? loaded.filter((event) => !removed.includes(event.getId()!))

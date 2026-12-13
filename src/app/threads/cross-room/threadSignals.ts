@@ -51,6 +51,7 @@ import {
   parseToolApprovalExpiryTimestamp,
 } from '../../matrix/protocol/toolApproval';
 import {
+  mentionsViewer,
   resolveThreadRevision,
   type ThreadRevision,
 } from '../../event-store/threads/threadRevision';
@@ -119,9 +120,6 @@ export const QUESTION_WAITS_MS = 7 * 24 * 60 * 60 * 1000;
 const STOPPED_STATUSES = new Set(['cancelled', 'error', 'interrupted', 'failed', 'stopped']);
 const FINISHED_STATUSES = new Set(['completed', 'complete', 'done', 'cached']);
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === 'object' && !Array.isArray(value);
-
 /** An event of the thread itself: not an edit, a reaction or a redaction of another event. */
 const isFirstOrder = (event: MatrixEvent): boolean => {
   if (event.getType() === 'm.reaction' || event.isRedaction()) return false;
@@ -187,6 +185,7 @@ const threadMessagePluginEvent = (
 export type LocalThreadSignalEvents = {
   root?: Pick<ThreadRevision, 'source' | 'event' | 'content'>;
   reply?: MatrixEvent;
+  replySource?: ThreadRevision['source'];
   waiting?: MatrixEvent[];
   threadBundle?: ThreadBundleEvidence;
 };
@@ -286,7 +285,12 @@ const toReply = (roomId: string, { event, content, edit }: Shown): ThreadReply =
 /** The loaded thread events (including edits) and its own replies, including the server's summary. */
 const threadEvents = (room: Room, rootId: string, local?: LocalThreadSignalEvents) => {
   const thread = room.getThread(rootId);
-  const loaded = thread?.events ?? [];
+  const through = local?.threadBundle?.through;
+  let loaded = thread?.events ?? [];
+  if (through !== undefined)
+    loaded = loaded.filter(
+      (event) => event.status !== null || event.getTs() <= through || !isFirstOrder(event)
+    );
   const all = [...loaded];
   const permitted = (event?: MatrixEvent) =>
     !event || event.isEncrypted() || !room.hasEncryptionStateEvent() ? event : undefined;
@@ -363,13 +367,6 @@ const readOutcome = ({ event, content, editTs, finish }: Shown): ThreadOutcome |
     return { kind: 'finished', ...base };
   }
   return undefined;
-};
-
-const namesUser = (content: Record<string, unknown>, userId: string): boolean => {
-  const mentions = content['m.mentions'];
-  return (
-    isRecord(mentions) && Array.isArray(mentions.user_ids) && mentions.user_ids.includes(userId)
-  );
 };
 
 /**
@@ -514,9 +511,14 @@ export const readThreadSignals = (
   // A root that names the user, unread, mentions them too. The root is a main-timeline message:
   // the main timeline's receipts read it, as the room's unread state reads it.
   const mention =
-    unread.findLast(({ content }) => namesUser(content, userId))?.event ??
+    unread.findLast(({ event, content }) => {
+      const source = local?.replySource;
+      return source && source.eventId === event.getId()
+        ? source.mentionsViewer
+        : mentionsViewer(content, userId);
+    })?.event ??
     (root &&
-    namesUser(rootRevision?.content ?? {}, userId) &&
+    mentionsViewer(rootRevision?.content, userId) &&
     isMainTimelineMessageUnread(room, root, userId)
       ? root
       : undefined);

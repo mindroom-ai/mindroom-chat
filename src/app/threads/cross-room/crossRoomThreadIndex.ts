@@ -335,7 +335,7 @@ export const buildCrossRoomThreadIndexEntry = ({
     currentUserId,
   });
   const rootPreviewText = record.presentation.rootPreviewText ?? summaryInfo?.summaryText ?? '';
-  const visibleReplies = getPreferredVisibleThreadReplyEvents(thread);
+  const visibleReplies = evidence?.visibleReplies ?? getPreferredVisibleThreadReplyEvents(thread);
   // Checkpoint evidence is only used in view-local projections, never in the shared reverse index.
   // Authorship is on the wire even when no readable revision can supply mentions.
   const rootSenderId = resolvedRootEvent?.getSender?.() ?? evidence?.rootSender;

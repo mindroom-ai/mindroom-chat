@@ -83,6 +83,10 @@ export const reconcileThreadReplyCount = (
   const server = thread?.serverThreadSummary;
   if (!server && !retained) return undefined;
   const sent = thread ? confirmedReplies(thread) : [];
+  // restoreCachedRoomThreads can seed an empty timeline with one unbound preview.
+  // Unlike a reply the SDK added to the thread, it cannot extend a confirmed count.
+  const first = sent[0];
+  if (first && !first.getThread() && thread?.events[0] === first) sent.shift();
   const latest = server?.latest_event;
   const serverPoint =
     thread && latest?.event_id && Number.isFinite(latest.origin_server_ts)

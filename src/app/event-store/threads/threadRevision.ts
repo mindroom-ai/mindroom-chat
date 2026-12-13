@@ -1,4 +1,5 @@
 import { MatrixEvent, type EventTimelineSet, type Room } from 'matrix-js-sdk';
+import { isRecord } from '../../lib/isRecord';
 import { getSyncedEdit } from '../../matrix/client/syncedEdits';
 import { getSerializedReplacementEventId } from '../../matrix/editEvent';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
@@ -13,15 +14,26 @@ import { hasLikelyIncompleteStreamingBody } from './threadEditBackfill';
 import { getEventPreviewContent } from './threadUtils';
 import { resolveThreadPreview, type ThreadPreviewLocalization } from './threadMessagePreview';
 
+export const mentionsViewer = (content: unknown, userId: string): boolean => {
+  if (!isRecord(content)) return false;
+  const edited = content['m.new_content'];
+  const mentions = (isRecord(edited) ? edited : content)['m.mentions'];
+  return (
+    isRecord(mentions) && Array.isArray(mentions.user_ids) && mentions.user_ids.includes(userId)
+  );
+};
+
 /** The activity of a reply and the revision of its text are different clocks. */
 export type ThreadSource = {
   eventId: string;
   edit?: ReplacementRevision;
   ts?: number;
+  originalTs?: number;
   encrypted?: boolean;
   /** Failed decryption is a display hint, not a readable revision. */
   unreadable?: true;
   senderId?: string;
+  mentionsViewer?: boolean;
   text?: string;
   localization?: ThreadPreviewLocalization;
 };
@@ -67,7 +79,11 @@ export const mergeThreadSources = (
   if (fallback !== isPreviewFallback(incoming)) return fallback ? incoming : current;
   if (!same) return (incoming.ts ?? 0) > (current.ts ?? 0) ? incoming : current;
   if (current.unreadable) return incoming;
-  return comparePreviewRevision(incoming, current) > 0 ? incoming : current;
+  const order = comparePreviewRevision(incoming, current);
+  // A saved preview can tie the page that produced it without its per-event mention evidence.
+  if (order === 0 && current.mentionsViewer === undefined && incoming.mentionsViewer !== undefined)
+    return incoming;
+  return order > 0 ? incoming : current;
 };
 
 export const threadEditRevision = (
@@ -134,7 +150,9 @@ export const resolveThreadRevision = (
       source: {
         eventId: id,
         edit,
+        originalTs: event.getTs?.(),
         senderId: event.getSender?.(),
+        mentionsViewer: content && mentionsViewer(content, room.myUserId),
         encrypted: !!event.isEncrypted?.() || edits.some((edit) => edit.isEncrypted()),
       },
     };
