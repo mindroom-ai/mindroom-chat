@@ -246,7 +246,10 @@ test('pictures and files reach the other person in an encrypted room', async ({ 
   const beaconSelector = 'img[alt="beacon.jpg"]';
   const beacon = rows.locator(beaconSelector);
   await expect.poll(() => naturalWidth(beacon)).toBe(96);
-  await beacon.click();
+  // Regrouping already exercises pointer input. Use the photo’s keyboard shortcut here
+  // so the edit and deletion checks do not depend on pointer hit-testing.
+  await beacon.press('Enter');
+  await expect(viewer).toBeVisible();
   await expect.poll(() => naturalWidth(viewerImage)).toBe(96);
   const beaconOriginal = await viewerImage.getAttribute('src');
 
@@ -277,7 +280,8 @@ test('pictures and files reach the other person in an encrypted room', async ({ 
   await expect.poll(() => naturalWidth(updated)).toBe(120);
   await expect(viewer, 'replacing the opened attachment dismisses its viewer').toHaveCount(0);
 
-  await updated.click();
+  await updated.press('Enter');
+  await expect(viewer).toBeVisible();
   await expect.poll(() => naturalWidth(viewerImage)).toBe(120);
   await senderRow.hover();
   await senderRow.getByRole('button', { name: 'More Options', exact: true }).click();
