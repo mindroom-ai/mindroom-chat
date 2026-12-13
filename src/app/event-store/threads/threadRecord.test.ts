@@ -252,13 +252,33 @@ describe('buildThreadRecord', () => {
         cache: { expectedReplyCount: 5 },
       });
     }
-    const cached = buildThreadRecordMap({
-      ...retainedOptions,
-      fallbackLatestReplyPreviewMap: new Map([['$root', 'Newer ordinary reply']]),
-      fallbackLatestReplyTsMap: new Map([['$root', 3000]]),
-      fallbackLastSenderIdMap: new Map([['$root', '@replier:example.org']]),
-    }).get('$root');
-    expect(cached).toMatchObject({
+    const retainedText = new MatrixEvent({ ...text.event });
+    retainedText.makeReplaced(
+      new MatrixEvent({
+        ...text.event,
+        event_id: '$description-edit',
+        origin_server_ts: 4000,
+        content: {
+          msgtype: 'm.text',
+          body: '* Edited reply',
+          'm.new_content': { msgtype: 'm.text', body: 'Edited reply', [key]: 'pair' },
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$description' },
+        },
+      })
+    );
+    const withCachedReply = (preview: string, ts: number, sender: string) =>
+      buildThreadRecordMap({
+        ...retainedOptions,
+        retainedAttachmentReplies: [first, retainedText, tail],
+        fallbackLatestReplyPreviewMap: new Map([['$root', preview]]),
+        fallbackLatestReplyTsMap: new Map([['$root', ts]]),
+        fallbackLastSenderIdMap: new Map([['$root', sender]]),
+      }).get('$root');
+    expect(withCachedReply('Last', 2000, '@sender:server')?.presentation).toMatchObject({
+      latestReplyPreviewText: 'Edited reply',
+      latestReplyTs: 4000,
+    });
+    expect(withCachedReply('Newer ordinary reply', 3000, '@replier:example.org')).toMatchObject({
       foldedAttachmentReplies: 2,
       status: { replyCount: 5 },
       presentation: {
