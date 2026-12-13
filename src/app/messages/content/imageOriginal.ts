@@ -24,11 +24,7 @@ export const MAX_HEIC_BYTES = 30 * 1024 * 1024;
 
 /** A HEIC/HEIF picture could not be decoded or exceeded the decode size budget. */
 export class HeicDecodeError extends Error {
-  constructor(
-    message: string,
-    readonly originalBlob?: Blob,
-    cause?: unknown
-  ) {
+  constructor(message: string, readonly originalBlob: Blob, cause?: unknown) {
     super(message, { cause });
     this.name = 'HeicDecodeError';
   }
@@ -127,14 +123,11 @@ export const loadImageOriginal = async (
     encryptedFile: encInfo ? { ...encInfo, url } : undefined,
     mimeType: safeMimeType,
   };
-  const blob = await (heic
-    ? downloadCachedAttachment(mx, source, { signal, maxBytes: MAX_HEIC_BYTES }).catch((error) => {
-        if (error instanceof Error && /exceeds the [0-9]+ byte limit/.test(error.message)) {
-          throw new HeicDecodeError(error.message, undefined, error);
-        }
-        throw error;
-      })
-    : downloadCachedAttachment(mx, source, signal ? { signal } : undefined));
+  const blob = await downloadCachedAttachment(
+    mx,
+    source,
+    heic ? { signal, maxBytes: MAX_HEIC_BYTES } : signal ? { signal } : undefined
+  );
   if (!heic && !isHeicMimeType(blob.type))
     return { src: URL.createObjectURL(blob), downloadBlob: blob };
   if (blob.size > MAX_HEIC_BYTES) {

@@ -1,10 +1,12 @@
 import React from 'react';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AttachmentByteLimitError } from '../../event-store/cache/attachmentRepository';
 import { AsyncStatus } from '../../lib/hooks/useAsyncCallback';
 import type { IImageInfo } from '../../matrix/types/common';
 import { ImageContent } from './ImageContent';
 import { ImageGallery } from './ImageGallery';
+import { MAX_HEIC_BYTES } from './imageOriginal';
 
 const mocks = vi.hoisted(() => ({
   downloadCachedAttachment: vi.fn(),
@@ -119,7 +121,8 @@ vi.mock('../../lib/hooks/useBlobUrlCleanup', () => ({
   useBlobUrlCleanup: () => undefined,
 }));
 
-vi.mock('../../event-store/cache/attachmentRepository', () => ({
+vi.mock('../../event-store/cache/attachmentRepository', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../event-store/cache/attachmentRepository')>()),
   downloadCachedAttachment: mocks.downloadCachedAttachment,
 }));
 
@@ -318,7 +321,7 @@ describe('ImageContent', () => {
     expect(onFallbackToFile).not.toHaveBeenCalled();
 
     mocks.downloadCachedAttachment.mockRejectedValueOnce(
-      new Error('Attachment exceeds the 31457280 byte limit')
+      new AttachmentByteLimitError(MAX_HEIC_BYTES)
     );
     await expect(mocks.loadSrcCallback?.()).rejects.toThrow(/exceeds/);
     expect(onFallbackToFile).toHaveBeenCalledOnce();

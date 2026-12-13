@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { MEDIA_SPOILER_PROPERTY } from '../../matrix/send/msgContent';
+import { loadedImage } from './__tests__/imageFixtures';
 import { RenderMessageContent } from './RenderMessageContent';
 import { HeicDecodeError, loadImageOriginal } from './imageOriginal';
 
@@ -147,7 +148,7 @@ const revealAndOpenImage = async () => {
 };
 
 it('keeps the image viewer and revealed spoiler mounted when an applied edit changes only the caption', async () => {
-  vi.mocked(loadImageOriginal).mockResolvedValueOnce({ src: 'blob:old' });
+  vi.mocked(loadImageOriginal).mockResolvedValueOnce(loadedImage('blob:old'));
   const event = mediaEvent({ ...spoilerImage, body: 'Old caption' });
   const { rerender } = render(pictureEvent(event));
   const image = await revealAndOpenImage();
@@ -165,8 +166,8 @@ it('keeps the image viewer and revealed spoiler mounted when an applied edit cha
 
 it('resets the image viewer and spoiler and cleans up when the encrypted attachment changes', async () => {
   vi.mocked(loadImageOriginal)
-    .mockResolvedValueOnce({ src: 'blob:old' })
-    .mockResolvedValueOnce({ src: 'blob:new' });
+    .mockResolvedValueOnce(loadedImage('blob:old'))
+    .mockResolvedValueOnce(loadedImage('blob:new'));
   const event = mediaEvent(spoilerImage);
   const { rerender } = render(pictureEvent(event));
   await revealAndOpenImage();
@@ -181,7 +182,7 @@ it('resets the image viewer and spoiler and cleans up when the encrypted attachm
 });
 
 it('leaves sticker touch holds to the message row', async () => {
-  vi.mocked(loadImageOriginal).mockResolvedValueOnce({ src: 'blob:sticker' });
+  vi.mocked(loadImageOriginal).mockResolvedValueOnce(loadedImage('blob:sticker'));
   const sticker = { ...spoilerImage, [MEDIA_SPOILER_PROPERTY]: false };
   render(
     picture(sticker, {
@@ -240,8 +241,8 @@ it('preserves the PDF opener for caption edits and remounts it for a replacement
 
 it('tries the new revision after an earlier HEIC decode failure had switched MImage to a file', async () => {
   vi.mocked(loadImageOriginal)
-    .mockRejectedValueOnce(new HeicDecodeError('Cannot decode old attachment'))
-    .mockResolvedValueOnce({ src: 'blob:replacement' });
+    .mockRejectedValueOnce(new HeicDecodeError('Cannot decode old attachment', new Blob(['old'])))
+    .mockResolvedValueOnce(loadedImage('blob:replacement'));
   const first = {
     ...original,
     filename: 'scan.heic',

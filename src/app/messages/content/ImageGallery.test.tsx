@@ -2,22 +2,34 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { type ReactNode, useCallback, useRef, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  AttachmentByteLimitError,
+  type CachedAttachmentSource,
+  type CachedAttachmentDownloadOptions,
+} from '../../event-store/cache/attachmentRepository';
 import { getMatrixToRoomEvent } from '../../matrix/matrix-to';
 import { ImageGallery } from './ImageGallery';
 import { ImageSlidesContext, type ImageSlide } from './imageSlides';
+import { MAX_HEIC_BYTES } from './imageOriginal';
 
 const downloads = vi.hoisted(() => ({
   calls: [] as {
-    source: { mxcUri: string; owner?: unknown; encryptedFile?: unknown; mimeType?: string };
+    source: CachedAttachmentSource;
+    options?: CachedAttachmentDownloadOptions;
     resolve: (blob: Blob) => void;
     reject: (error: Error) => void;
   }[],
 }));
 
-vi.mock('../../event-store/cache/attachmentRepository', () => ({
-  downloadCachedAttachment: (_mx: unknown, source: (typeof downloads.calls)[number]['source']) =>
+vi.mock('../../event-store/cache/attachmentRepository', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../event-store/cache/attachmentRepository')>()),
+  downloadCachedAttachment: (
+    _mx: unknown,
+    source: CachedAttachmentSource,
+    options?: CachedAttachmentDownloadOptions
+  ) =>
     new Promise<Blob>((resolve, reject) => {
-      downloads.calls.push({ source, resolve, reject });
+      downloads.calls.push({ source, options, resolve, reject });
     }),
 }));
 const client = vi.hoisted(() => ({ getRoom: () => null }));
@@ -342,6 +354,45 @@ describe('ImageGallery', () => {
       expect(saveFile.mock.calls[0]?.[0]?.size).toBe(original.size);
     }
   );
+
+  it('downloads the selected overflow HEIC on demand after its preview hits the byte limit', async () => {
+    saveFile.mockClear();
+    const fourth = slide('$d');
+    const fifth = {
+      ...slide('$e', true),
+      body: 'e.heic',
+      mimeType: 'image/heic',
+      owner: { roomId: ROOM, eventId: '$e', revisionId: '$edit', revisionTs: 2 },
+    };
+    render(<Conversation slides={[A, B, C, fourth, fifth]} origin={fourth} />);
+
+    press('ArrowRight');
+    expect(screen.getByText('5 / 5')).toBeTruthy();
+    const preview = downloads.calls.at(-1);
+    expect(preview?.options?.maxBytes).toBe(MAX_HEIC_BYTES);
+    await act(async () => preview?.reject(new AttachmentByteLimitError(MAX_HEIC_BYTES)));
+
+    expect(downloads.calls).toHaveLength(2);
+    expect(screen.queryByRole('img')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Copy Link: e.heic' })).toBeTruthy();
+    const download = screen.getByRole('button', { name: 'Download e.heic' });
+    fireEvent.click(download);
+    expect(downloads.calls).toHaveLength(3);
+    const original = downloads.calls.at(-1);
+    expect(original?.options?.maxBytes).toBeUndefined();
+    expect(original?.source).toEqual({
+      mxcUri: fifth.url,
+      mimeType: 'application/octet-stream',
+      encryptedFile: { ...FILE, url: fifth.url },
+      owner: fifth.owner,
+    });
+    const blob = new Blob(['original HEIC'], { type: 'application/octet-stream' });
+    await act(async () => original?.resolve(blob));
+    expect(saveFile).toHaveBeenCalledExactlyOnceWith(blob, fifth.body);
+
+    press('ArrowLeft');
+    expect(screen.queryByRole('button', { name: 'Download e.heic' })).toBeNull();
+  });
 
   it('shows only its own picture outside a conversation, without a counter or arrows', async () => {
     render(<Conversation origin={B} />);

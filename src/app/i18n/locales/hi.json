@@ -2257,9 +2257,12 @@
     },
     "imageContent": {
       "failedToLoadImage": "छवि लोड करने में विफल!",
+      "morePhotos": "+{{count}}",
       "retry": "पुन: प्रयास करें",
       "spoiler": "स्पॉइलर",
-      "view": "देखें"
+      "view": "देखें",
+      "viewMorePhotos_one": "{{count}} और फ़ोटो देखें",
+      "viewMorePhotos_other": "{{count}} और फ़ोटो देखें"
     },
     "imageEditor": {
       "imageEditor": "छवि संपादक",

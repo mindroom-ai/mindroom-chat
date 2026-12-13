@@ -1,8 +1,10 @@
 import { useContext, useEffect, useState } from 'react';
+import { AttachmentByteLimitError } from '../../event-store/cache/attachmentRepository';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { revokeBlobUrl } from '../../lib/hooks/useBlobUrlCleanup';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { AttachmentCopyLinkButton, hasAttachmentLink } from '../MessageCopyLinkItem';
+import { FileDownloadButton } from './FileHeader';
 import { ImageOverlay } from './ImageOverlay';
 import { ImageSlidesContext, type ImageSlide } from './imageSlides';
 import { HeicDecodeError, loadImageOriginal } from './imageOriginal';
@@ -14,7 +16,7 @@ type ImageGalleryProps = {
 };
 
 /** A slide's loaded original, for the slide `key` names. */
-type Original = { key: string; src?: string; downloadBlob?: Blob; failed?: boolean };
+type Original = { key: string; src?: string; downloadBlob?: Blob; failed?: 'preview' | 'limit' };
 
 /** What a slide's original is loaded from: its event's revision and its file. */
 const slideKey = ({ eventId, owner, url, encInfo }: ImageSlide): string =>
@@ -72,7 +74,11 @@ export function ImageGallery({ slide: origin, requestClose }: ImageGalleryProps)
       (error: unknown) => {
         if (!live) return;
         const downloadBlob = error instanceof HeicDecodeError ? error.originalBlob : undefined;
-        setOriginal({ key, downloadBlob, failed: true });
+        setOriginal({
+          key,
+          downloadBlob,
+          failed: error instanceof AttachmentByteLimitError ? 'limit' : 'preview',
+        });
       }
     );
     return () => {
@@ -97,17 +103,34 @@ export function ImageGallery({ slide: origin, requestClose }: ImageGalleryProps)
     if (next) setCurrentId(next.eventId);
   };
   const retry = () => setAttempt((count) => count + 1);
-  const failDecode = () => setOriginal({ key, downloadBlob: shown?.downloadBlob, failed: true });
+  const failDecode = () => setOriginal({ key, downloadBlob: shown?.downloadBlob, failed: 'preview' });
+  // Over-budget previews have no blob. Only an explicit Download fetches the uncapped original.
+  const downloadFile = shown?.failed === 'limit';
+  const { body, owner, url, mimeType, encInfo } = current;
+  const copyLink = hasAttachmentLink(owner);
 
   return (
     <ImageOverlay
       openWhileLoading
       src={shown?.src}
       downloadBlob={shown?.downloadBlob}
-      alt={current.body}
+      allowDownload={!downloadFile}
+      alt={body}
       headerActions={
-        hasAttachmentLink(current.owner) && (
-          <AttachmentCopyLinkButton owner={current.owner} name={current.body} />
+        (copyLink || downloadFile) && (
+          <>
+            {copyLink && <AttachmentCopyLinkButton owner={owner} name={body} />}
+            {downloadFile && (
+              <FileDownloadButton
+                key={key}
+                filename={body}
+                url={url}
+                mimeType={mimeType}
+                encInfo={encInfo}
+                owner={owner}
+              />
+            )}
+          </>
         )
       }
       requestClose={requestClose}

@@ -703,6 +703,8 @@
     },
     "imageContent": {
       "view": "查看",
+      "morePhotos": "+{{count}}",
+      "viewMorePhotos_other": "再查看 {{count}} 张照片",
       "spoiler": "剧透",
       "failedToLoadImage": "加载图片失败！",
       "retry": "重试"

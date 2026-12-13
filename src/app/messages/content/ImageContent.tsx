@@ -9,7 +9,10 @@ import { BlurHash, getInfoBlurHash } from '../../ui/media/BlurHash';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { AsyncStatus, useAsyncCallback } from '../../lib/hooks/useAsyncCallback';
 import { revokeBlobUrl, useBlobUrlCleanup } from '../../lib/hooks/useBlobUrlCleanup';
-import { downloadCachedAttachment } from '../../event-store/cache/attachmentRepository';
+import {
+  AttachmentByteLimitError,
+  downloadCachedAttachment,
+} from '../../event-store/cache/attachmentRepository';
 import { canUseServerThumbnail, loadServerScaledPicture } from './serverThumbnail';
 import { revealDirectionControls } from '../../ui/directional';
 import { getBlobSafeMimeType, FALLBACK_MIMETYPE, isHeicMimeType } from '../../lib/mimeTypes';
@@ -153,7 +156,10 @@ export const ImageContent = as<'div', ImageContentProps>(
         });
         return src;
       } catch (error) {
-        if (error instanceof HeicDecodeError && !controller.signal.aborted) {
+        if (
+          !controller.signal.aborted &&
+          (error instanceof HeicDecodeError || error instanceof AttachmentByteLimitError)
+        ) {
           onFallbackRef.current?.();
         }
         throw error;

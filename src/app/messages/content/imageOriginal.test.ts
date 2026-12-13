@@ -1,5 +1,6 @@
 import type { MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AttachmentByteLimitError } from '../../event-store/cache/attachmentRepository';
 import {
   HeicDecodeError,
   loadImageOriginal,
@@ -8,7 +9,8 @@ import {
 } from './imageOriginal';
 
 const mocks = vi.hoisted(() => ({ downloadCachedAttachment: vi.fn(), decodeHeicBlob: vi.fn() }));
-vi.mock('../../event-store/cache/attachmentRepository', () => ({
+vi.mock('../../event-store/cache/attachmentRepository', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../event-store/cache/attachmentRepository')>()),
   downloadCachedAttachment: mocks.downloadCachedAttachment,
 }));
 vi.mock('./heicDecode', () => ({ decodeHeicBlob: mocks.decodeHeicBlob }));
@@ -138,7 +140,7 @@ describe('imageOriginal', () => {
     expect(mocks.decodeHeicBlob).toHaveBeenCalledTimes(5);
   });
 
-  it('wraps decode/budget errors in HeicDecodeError without caching and preserves network errors', async () => {
+  it('wraps decode errors with the original and preserves byte-limit and network errors', async () => {
     const corrupt = makeHeicBlob();
     mocks.downloadCachedAttachment.mockResolvedValueOnce(corrupt);
     mocks.decodeHeicBlob.mockRejectedValueOnce(new Error('Invalid HEIF box'));
@@ -147,10 +149,9 @@ describe('imageOriginal', () => {
     expect((decodeErr as HeicDecodeError).message).toBe('Invalid HEIF box');
     expect((decodeErr as HeicDecodeError).originalBlob).toBe(corrupt);
 
-    mocks.downloadCachedAttachment.mockRejectedValueOnce(
-      new Error(`Attachment exceeds the ${MAX_HEIC_BYTES} byte limit`)
-    );
-    await expect(load('mxc://ex/huge')).rejects.toBeInstanceOf(HeicDecodeError);
+    const limit = new AttachmentByteLimitError(MAX_HEIC_BYTES);
+    mocks.downloadCachedAttachment.mockRejectedValueOnce(limit);
+    await expect(load('mxc://ex/huge')).rejects.toBe(limit);
 
     mocks.downloadCachedAttachment.mockRejectedValueOnce(new Error('offline'));
     const netErr = await load('mxc://ex/net').catch((e: unknown) => e);
