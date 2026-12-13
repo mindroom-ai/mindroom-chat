@@ -429,11 +429,11 @@ export function ThreadActionsMenu({
         <Text role="status" size="T300">
           {t('threadActions.requested')}
         </Text>
-        <Box justifyContent="End">
-          <Button ref={doneRef} type="button" size="300" variant="Primary" onClick={closeDialog}>
-            <Text size="B300">{t('threadActions.done')}</Text>
-          </Button>
-        </Box>
+        <SheetActions layout="stacked">
+          <KitButton ref={doneRef} tone="primary" onClick={closeDialog}>
+            {t('threadActions.done')}
+          </KitButton>
+        </SheetActions>
       </ActionDialog>
     );
   }

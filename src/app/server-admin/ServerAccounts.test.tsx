@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   client: { getUserId: () => '@alice:example.com' },
 }));
 
-vi.mock('folds', () => {
+vi.mock('folds', async (original) => {
   const tag =
     (name: string) =>
     ({ children, ...props }: { children?: ReactNode } & Record<string, unknown>) => {
@@ -26,6 +26,7 @@ vi.mock('folds', () => {
       return React.createElement(name, kept, children);
     };
   return {
+    ...(await original<typeof import('folds')>()),
     Badge: tag('mark'),
     Box: tag('div'),
     Button: tag('button'),
@@ -36,7 +37,6 @@ vi.mock('folds', () => {
       React.createElement('input', { value, onChange }),
     Spinner: () => React.createElement('progress'),
     Text: tag('span'),
-    color: { Critical: { Main: 'red' } },
   };
 });
 vi.mock('./ServerAccounts.css', () => ({ AccountRow: 'AccountRow' }));

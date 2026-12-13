@@ -9,6 +9,8 @@ import { mDirectAtom } from '../matrix/state/mDirectList';
 import { ActionDialog } from '../ui/ActionDialog';
 import { ErrorDetail } from '../ui/ErrorDetail';
 import { SettingTile } from '../ui/SettingTile';
+import { KitButton } from '../ui/kit/Button';
+import { SheetActions } from '../ui/kit/PropertyList';
 import { SettingsCard } from '../ui/settings/SettingsCard';
 import { CopyInvitation } from './CopyInvitation';
 import { InviteDialog } from './InviteDialog';
@@ -36,6 +38,7 @@ function ConfirmDelete({ email, onClose, onDone }: ConfirmDeleteProps) {
   const alive = useAlive();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const label = t('serverAccounts.invites.delete');
 
   const run = () => {
@@ -52,7 +55,12 @@ function ConfirmDelete({ email, onClose, onDone }: ConfirmDeleteProps) {
   };
 
   return (
-    <ActionDialog label={label} onClose={onClose} busy={busy}>
+    <ActionDialog
+      label={label}
+      onClose={onClose}
+      busy={busy}
+      initialFocus={() => cancelRef.current ?? false}
+    >
       <Text size="T300">{t('serverAccounts.invites.confirmDelete', { email })}</Text>
       {error !== undefined && (
         <Text role="alert" size="T200" style={{ color: color.Critical.Main }}>
@@ -60,30 +68,20 @@ function ConfirmDelete({ email, onClose, onDone }: ConfirmDeleteProps) {
           <ErrorDetail error={error} />
         </Text>
       )}
-      <Box justifyContent="End" gap="200">
-        <Button
-          type="button"
-          size="300"
-          variant="Secondary"
-          fill="Soft"
-          radii="300"
-          disabled={busy}
-          onClick={onClose}
-        >
-          <Text size="B300">{t('threadActions.cancel')}</Text>
-        </Button>
-        <Button
-          type="button"
-          size="300"
-          variant="Critical"
-          radii="300"
+      <SheetActions layout="stacked">
+        <KitButton
+          tone="critical"
+          fill="Solid"
           disabled={busy}
           data-confirm-delete=""
           onClick={run}
         >
-          <Text size="B300">{label}</Text>
-        </Button>
-      </Box>
+          {label}
+        </KitButton>
+        <KitButton ref={cancelRef} tone="neutral" disabled={busy} onClick={onClose}>
+          {t('threadActions.cancel')}
+        </KitButton>
+      </SheetActions>
     </ActionDialog>
   );
 }

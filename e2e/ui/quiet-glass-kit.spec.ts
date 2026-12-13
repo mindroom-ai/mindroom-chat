@@ -403,9 +403,66 @@ test('the end-docked inspector closes child pickers first, while the page stays 
 
 const bounds = (target: Locator) =>
   target.evaluate((element) => {
-    const { top, bottom, left, right, height } = element.getBoundingClientRect();
-    return { top, bottom, left, right, height };
+    const { top, bottom, left, right, height, width } = element.getBoundingClientRect();
+    return { top, bottom, left, right, height, width };
   });
+
+for (const phone of [false, true]) {
+  test.describe(phone ? 'phone confirmation' : 'desktop confirmation', () => {
+    test.use({
+      viewport: phone ? { width: 390, height: 844 } : { width: 1200, height: 820 },
+      hasTouch: phone,
+      reducedMotion: 'reduce',
+    });
+
+    test('stacks full-width actions in focus order with room for the focus ring @webkit', async ({
+      page,
+    }) => {
+      await page.goto(path);
+      await page.getByRole('button', { name: 'Archive trail' }).click();
+      const dialog = page.getByRole('dialog', { name: 'Archive this trail?' });
+      const archive = dialog.getByRole('button', { name: 'Archive', exact: true });
+      const cancel = dialog.getByRole('button', { name: 'Cancel' });
+      await expect(cancel).toBeFocused();
+      await expect(dialog.getByRole('button')).toHaveText(['Archive', 'Cancel']);
+
+      const [top, bottom] = await Promise.all([bounds(archive), bounds(cancel)]);
+      expect(bottom.top - top.bottom).toBeCloseTo(8);
+      expect(top.left).toBeCloseTo(bottom.left, 0);
+      expect(top.width).toBeCloseTo(bottom.width, 0);
+      if (!phone) {
+        expect(top.height).toBeGreaterThanOrEqual(36);
+        expect(bottom.height).toBeGreaterThanOrEqual(36);
+      }
+      await pressTab(page, true);
+      await expect(archive).toBeFocused();
+      await pressTab(page);
+      await expect(cancel).toBeFocused();
+
+      const body = cancel.locator('xpath=../..');
+      await expect(body).toHaveCSS('overflow-y', 'auto');
+      for (const fontSize of ['16px', '8px']) {
+        await page.evaluate((size) => {
+          document.documentElement.style.fontSize = size;
+        }, fontSize);
+        await expect(cancel).toHaveCSS('box-shadow', /0px 0px 0px 4px/);
+        const [button, clip] = await Promise.all([bounds(cancel), bounds(body)]);
+        const clearance = {
+          top: button.top - clip.top,
+          bottom: clip.bottom - button.bottom,
+          left: button.left - clip.left,
+          right: clip.right - button.right,
+        };
+        for (const [side, distance] of Object.entries(clearance)) {
+          expect(distance, `${fontSize} ${side} clearance`).toBeGreaterThanOrEqual(4);
+        }
+      }
+
+      await page.keyboard.press('Enter');
+      await expect(dialog).toBeHidden();
+    });
+  });
+}
 
 test('aligns the sort trigger with its toolbar buttons and changes the order @webkit', async ({
   page,

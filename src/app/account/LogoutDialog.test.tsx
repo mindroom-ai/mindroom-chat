@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { useState } from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { FocusTrap } from 'focus-trap-react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { LogoutDialog } from './LogoutDialog';
+import { ModalLayer } from '../ui/ModalLayer';
+import { LOGOUT_DIALOG_TITLE_ID, LogoutDialog } from './LogoutDialog';
 
 vi.unmock('../ui/glass/GlassPrimitives');
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
@@ -13,7 +14,27 @@ vi.mock('../matrix/hooks/useMatrixClient', () => ({
     getDeviceId: () => 'EXAMPLE',
   }),
 }));
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+it('focuses the header Cancel when hosted in a ModalLayer with default focus', async () => {
+  vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([
+    new DOMRect(),
+  ] as unknown as DOMRectList);
+  const close = vi.fn();
+  render(
+    <ModalLayer aria-labelledby={LOGOUT_DIALOG_TITLE_ID} onClose={close}>
+      <LogoutDialog inModalLayer handleClose={close} />
+    </ModalLayer>
+  );
+  const dialog = within(screen.getByRole('dialog', { name: 'Logout' }));
+  const [closeButton, cancel] = dialog.getAllByRole('button', { name: 'Cancel' });
+  const confirm = dialog.getByRole('button', { name: 'Logout' });
+  expect(dialog.getAllByRole('button')).toEqual([closeButton, confirm, cancel]);
+  await waitFor(() => expect(document.activeElement).toBe(closeButton));
+});
 
 function LegacyLogout() {
   const [open, setOpen] = useState(true);
