@@ -1,9 +1,15 @@
-import { globalStyle, style } from '@vanilla-extract/css';
+import { createVar, globalStyle, style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import { DefaultReset, color, config, toRem } from 'folds';
 import { DARK_THEMES } from '../../preferences/themeNames';
 import { InlineBadge, inlineBadgeGap } from '../agent-run/ModelBadge.css';
 import { MESSAGE_AVATAR_WIDTH_PX } from './config';
+
+const gutterHover =
+  '[data-y-scrollbar-width="0"] [data-timeline-rows] &:not([data-fork-draft-prefix] *):hover';
+const gutterOffset = createVar();
+const gutterShadow = `${gutterOffset} 0 ${color.Surface.ContainerHover}`;
+const focusRing = `inset 0 0 0 ${config.borderWidth.B600} ${color.Primary.Main}`;
 
 export const MessageBase = recipe({
   base: [
@@ -15,7 +21,7 @@ export const MessageBase = recipe({
       outline: 'none',
       selectors: {
         '&:focus-visible': {
-          boxShadow: `inset 0 0 0 ${config.borderWidth.B600} ${color.Primary.Main}`,
+          boxShadow: focusRing,
         },
       },
     },
@@ -34,6 +40,7 @@ export const MessageBase = recipe({
     },
     embedded: {
       true: { marginTop: 0, paddingInline: 0, paddingBlock: toRem(2) },
+      false: {},
     },
     highlight: {
       true: { backgroundColor: color.Primary.Container },
@@ -57,8 +64,29 @@ export const MessageBase = recipe({
         },
       },
     },
+    {
+      variants: { embedded: false, highlight: false, selected: false },
+      style: {
+        '@media': {
+          '(hover: hover)': {
+            selectors: {
+              // An unblurred shadow carries the rounded fill across Folds Scroll size 300's
+              // S200 gutter without changing hit areas, scroll widths or stacking.
+              [gutterHover]: {
+                vars: { [gutterOffset]: config.space.S200 },
+                boxShadow: gutterShadow,
+              },
+              [`${gutterHover}:dir(rtl)`]: {
+                vars: { [gutterOffset]: `calc(-1 * ${config.space.S200})` },
+              },
+              [`${gutterHover}:focus-visible`]: { boxShadow: `${focusRing}, ${gutterShadow}` },
+            },
+          },
+        },
+      },
+    },
   ],
-  defaultVariants: { space: '400', highlight: false, selected: false },
+  defaultVariants: { space: '400', embedded: false, highlight: false, selected: false },
 });
 
 export const AvatarBase = style({
