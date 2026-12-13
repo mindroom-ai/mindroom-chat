@@ -1,4 +1,5 @@
 import { useRelatedAttachmentKeys } from '../../plugins/relatedAttachments';
+import { useRoomThreadForks } from '../fork/useThreadForks';
 import { getHistoryReplies } from '../../event-store/timeline/classicHistoryReplies';
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { useRoomActiveRuns } from '../../matrix/hooks/useRoomActiveRuns';
@@ -116,6 +117,7 @@ type WarmThreadIndexEntry = {
   freeze: ThreadSortFreezeState | null;
   ignored: Set<string>;
   roomIgnored: Readonly<Record<string, IgnoredThreadEntry>>;
+  relatedAttachmentForksByThread: ReturnType<typeof useRoomThreadForks>;
   result: Omit<
     UseThreadIndexResult,
     | 'standaloneRoots'
@@ -473,6 +475,11 @@ export const useThreadIndex = ({
     [requestedThreadFilterState, effectiveViewMode]
   );
   const relatedAttachmentKeys = useRelatedAttachmentKeys();
+  const relatedAttachmentForksByThread = useRoomThreadForks(
+    room,
+    mx,
+    relatedAttachmentKeys.length > 0 && !threadId
+  );
   const warmKey = `${sessionId}\0${
     currentUserId ?? ''
   }\0${compactViewRequested}\0${isAgentDm}\0${trustVersion}\0${threadSortControlSignature}\0${
@@ -488,6 +495,7 @@ export const useThreadIndex = ({
     cachedWarm.key === warmKey &&
     cachedWarm.freeze === threadSortFreezeState &&
     cachedWarm.roomIgnored === roomIgnored &&
+    cachedWarm.relatedAttachmentForksByThread === relatedAttachmentForksByThread &&
     sameSet(cachedWarm.ignored, ignoredUsersSet)
       ? cachedWarm.result
       : undefined;
@@ -790,6 +798,7 @@ export const useThreadIndex = ({
         scheduledStatusMap,
         relatedAttachmentKeys,
         relatedAttachmentFallbackReplies,
+        relatedAttachmentForksByThread,
         previous: builtRecordMapsRef.current,
         changes: overviewChanges,
         stats,
@@ -819,6 +828,7 @@ export const useThreadIndex = ({
     scheduledStatusMap,
     relatedAttachmentKeys,
     relatedAttachmentFallbackReplies,
+    relatedAttachmentForksByThread,
     attachmentPins,
     overviewRefreshCounter,
     overviewChanges,
@@ -971,6 +981,7 @@ export const useThreadIndex = ({
       freeze: threadSortFreezeState,
       ignored: ignoredUsersSet,
       roomIgnored,
+      relatedAttachmentForksByThread,
       result: data,
     };
   });

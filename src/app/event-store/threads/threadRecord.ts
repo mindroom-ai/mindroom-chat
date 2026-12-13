@@ -66,6 +66,7 @@ type ThreadResolutionLike = {
 type BuildThreadRecordOptions = {
   relatedAttachmentKeys?: readonly string[];
   relatedAttachmentFallbackReplies?: readonly MatrixEvent[];
+  relatedAttachmentForks?: ReadonlyMap<string, unknown>;
   room: Room;
   threadRootId: string;
   threadRootEvent?: MatrixEvent;
@@ -103,6 +104,8 @@ type ThreadRecordLookup = RoomReceiptLookup & { stats?: ThreadRecordBuildStats }
 type BuildThreadRecordMapOptions = {
   relatedAttachmentKeys?: readonly string[];
   relatedAttachmentFallbackReplies?: readonly MatrixEvent[];
+  /** Immutable per-thread fork snapshots, compared by identity when reusing records. */
+  relatedAttachmentForksByThread?: ReadonlyMap<string, ReadonlyMap<string, unknown>>;
   room: Room;
   threadRootIds: string[];
   threadRootEventMap?: ReadonlyMap<string, MatrixEvent>;
@@ -294,6 +297,7 @@ const sameOptions = (left: BuildThreadRecordOptions, right: BuildThreadRecordOpt
   left.bundledPreviews === right.bundledPreviews &&
   sameOption(left.relatedAttachmentKeys, right.relatedAttachmentKeys) &&
   sameOption(left.relatedAttachmentFallbackReplies, right.relatedAttachmentFallbackReplies) &&
+  left.relatedAttachmentForks === right.relatedAttachmentForks &&
   sameOption(left.summaryInfo, right.summaryInfo) &&
   sameOption(left.fallbackSummaryInfo, right.fallbackSummaryInfo) &&
   sameOption(left.fallbackParticipantIds, right.fallbackParticipantIds) &&
@@ -431,6 +435,7 @@ const buildDefaultThreadCacheCoverage = (
 export const buildThreadRecord = ({
   relatedAttachmentKeys,
   relatedAttachmentFallbackReplies,
+  relatedAttachmentForks,
   room,
   threadRootId,
   threadRootEvent,
@@ -542,10 +547,12 @@ export const buildThreadRecord = ({
     const children = send.members.filter((event) => event !== send.anchor);
     const textAnchored = send.anchor === send.caption;
     if (textAnchored) {
-      attachmentPins ??= new Set(getRoomPinnedEventIds(room));
+      const pinned = (attachmentPins ??= new Set(getRoomPinnedEventIds(room)));
       const roomSet = room.getUnfilteredTimelineSet();
       if (
-        children.some((event) => hasAttachmentSendRowOwner(room, event, roomSet, attachmentPins!))
+        children.some((event) =>
+          hasAttachmentSendRowOwner(room, event, roomSet, pinned, relatedAttachmentForks)
+        )
       )
         continue;
       children.forEach((event) => foldedAttachmentIds.add(event.getId()!));
@@ -725,6 +732,7 @@ export const buildThreadRecord = ({
 export const buildThreadRecordMap = ({
   relatedAttachmentKeys,
   relatedAttachmentFallbackReplies,
+  relatedAttachmentForksByThread,
   room,
   threadRootIds,
   threadRootEventMap,
@@ -810,6 +818,7 @@ export const buildThreadRecordMap = ({
         const options: BuildThreadRecordOptions = {
           relatedAttachmentKeys,
           relatedAttachmentFallbackReplies: fallbackByRoot.get(threadRootId),
+          relatedAttachmentForks: relatedAttachmentForksByThread?.get(threadRootId),
           room,
           threadRootId,
           threadRootEvent: threadRootEventMap?.get(threadRootId),

@@ -1,4 +1,4 @@
-import type { EventTimelineSet, MatrixEvent, Room } from 'matrix-js-sdk';
+import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import {
   planCompleteAttachmentSends,
   relatedAttachmentIdentity,
@@ -142,11 +142,4 @@ export const expandAttachmentSendRows = (
 };
 
 /** Keep reactions, forks and independently started threads on their own addressable rows. */
-export const ownsAttachmentSendRow = (
-  room: Room,
-  event: MatrixEvent,
-  timelineSet: EventTimelineSet,
-  pinned: ReadonlySet<string>,
-  forks: ReadonlyMap<string, unknown>
-): boolean =>
-  forks.has(event.getId()!) || hasAttachmentSendRowOwner(room, event, timelineSet, pinned);
+export const ownsAttachmentSendRow = hasAttachmentSendRowOwner;

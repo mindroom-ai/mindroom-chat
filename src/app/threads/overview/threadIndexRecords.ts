@@ -42,6 +42,7 @@ export type BuildThreadIndexRecordMapsOptions = {
   currentUserId: string | undefined;
   relatedAttachmentKeys?: readonly string[];
   relatedAttachmentFallbackReplies?: readonly MatrixEvent[];
+  relatedAttachmentForksByThread?: ReadonlyMap<string, ReadonlyMap<string, unknown>>;
   scheduledStatusMap: ReadonlyMap<string, ThreadScheduledStatus>;
   /** The maps of the build before, whose records are kept for the threads without a change. */
   previous?: ThreadIndexRecordMaps;
@@ -73,6 +74,7 @@ export const buildThreadIndexRecordMaps = ({
   scheduledStatusMap,
   relatedAttachmentKeys,
   relatedAttachmentFallbackReplies,
+  relatedAttachmentForksByThread,
   previous,
   changes,
   stats,
@@ -102,6 +104,7 @@ export const buildThreadIndexRecordMaps = ({
     scheduledStatusMap,
     relatedAttachmentKeys,
     relatedAttachmentFallbackReplies,
+    relatedAttachmentForksByThread,
     cacheCoverageMap: cachedMetadata.coverageMap,
     // The normal and Compact maps resolve receipt targets against the same synchronous snapshot.
     receiptLookup: { room, targets: new Map<string, MatrixEvent | null>(), stats },

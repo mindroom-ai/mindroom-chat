@@ -211,8 +211,19 @@ test('related media stays on its text in the room and thread while the plugin is
     await expect(copy('west.png')).toBeVisible();
     await page.getByRole('button', { name: 'Back', exact: true }).click();
 
+    const fork = await sendRoomMessage(HOMESERVER, user.accessToken, roomId, {
+      msgtype: 'm.text',
+      body: 'Follow up on the detail photo',
+      'io.mindroom.fork': { thread_id: root, event_id: detail },
+    });
+    await expect(chip.getByText('4 replies', { exact: true })).toBeVisible();
+    await chip.click();
+    await expect(row(detail)).toBeVisible();
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
     await setRoomCompact(page, true);
     const card = page.locator(`[data-compact-room-view] button[data-thread-root-id="${root}"]`);
+    await expect(card.getByTitle('4 msgs')).toBeVisible();
+    await redactEvent(HOMESERVER, user.accessToken, roomId, fork, 'Remove fork');
     await expect(card.getByTitle('2 msgs')).toBeVisible();
     await expect(card.locator('[data-compact-card-preview]')).toContainText(
       'Survey answer with charts'
@@ -273,11 +284,6 @@ test('related media stays on its text in the room and thread while the plugin is
     await page.reload();
     await expect(copy('east.png')).toBeVisible();
 
-    const menu = async (name: string) => {
-      await rootRow.hover();
-      await rootRow.getByRole('button', { name: 'More Options', exact: true }).click();
-      await page.getByRole('menuitem', { name, exact: true }).click();
-    };
     await rootRow.hover();
     await rootRow.getByRole('button', { name: 'Edit Message', exact: true }).click();
     const editor = rootRow.getByRole('textbox', { name: 'Edit Message', exact: true });
@@ -286,7 +292,11 @@ test('related media stays on its text in the room and thread while the plugin is
     await rootRow.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(rootRow).toContainText('Updated harbor survey');
     await expect(copy('east.png')).toBeVisible();
-    await menu('Delete');
+    await rootRow.getByText('Updated harbor survey').hover();
+    await rootRow
+      .getByRole('button', { name: 'More Options', exact: true })
+      .click({ timeout: 10_000 });
+    await page.getByRole('menuitem', { name: 'Delete', exact: true }).click({ timeout: 10_000 });
     const dialog = page.getByRole('dialog', { name: 'Delete Message', exact: true });
     await expect(dialog).toContainText('Are you sure that you want to delete this message?');
     const deleted = page.waitForResponse(

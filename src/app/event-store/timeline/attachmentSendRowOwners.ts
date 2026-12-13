@@ -13,10 +13,11 @@ export const hasAttachmentSendRowOwner = (
   room: Room,
   event: MatrixEvent,
   timelineSet: EventTimelineSet,
-  pinned: ReadonlySet<string>
+  pinned: ReadonlySet<string>,
+  forksByPoint?: ReadonlyMap<string, unknown>
 ): boolean => {
   const id = event.getId()!;
-  if (pinned.has(id) || (room.getThread(id)?.length ?? 0) > 0) return true;
+  if (pinned.has(id) || forksByPoint?.has(id) || (room.getThread(id)?.length ?? 0) > 0) return true;
   const memberSet = memberTimelineSet(room, event, timelineSet);
   return (
     !!getEventReactions(timelineSet, id)?.getRelations().length ||
