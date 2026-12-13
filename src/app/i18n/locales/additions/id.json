@@ -782,6 +782,8 @@
     "spaceNav": {
       "toggleSpaceRooms": "Tampilkan atau sembunyikan ruang di {{name}}",
       "allThreadsIn": "Semua utas di {{name}}",
+      "overview": "Ikhtisar",
+      "overviewOf": "Ikhtisar {{name}}",
       "options": "Opsi space",
       "subspaceUnread": "{{name}}, pesan belum dibaca",
       "backToParent": "Kembali ke {{name}}",
@@ -947,9 +949,7 @@
       "logOut": "Keluar"
     },
     "roomOrder": {
-      "sortRooms": "Urutkan ruang",
       "sortHeading": "Urutkan ruang",
-      "displayHeading": "Tampilan",
       "recentActivity": "Aktivitas terbaru",
       "aToZ": "A ke Z",
       "customOrder": "Urutan kustom",

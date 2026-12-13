@@ -814,6 +814,8 @@
     "spaceNav": {
       "toggleSpaceRooms": "Mostrar u ocultar las salas de {{name}}",
       "allThreadsIn": "Todos los hilos de {{name}}",
+      "overview": "Resumen",
+      "overviewOf": "Resumen de {{name}}",
       "options": "Opciones del espacio",
       "subspaceUnread": "{{name}}, mensajes sin leer",
       "backToParent": "Volver a {{name}}",
@@ -987,9 +989,7 @@
       "logOut": "Cerrar sesión"
     },
     "roomOrder": {
-      "sortRooms": "Ordenar salas",
       "sortHeading": "Ordenar salas",
-      "displayHeading": "Visualización",
       "recentActivity": "Actividad reciente",
       "aToZ": "De la A a la Z",
       "customOrder": "Orden personalizado",

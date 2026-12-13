@@ -782,6 +782,8 @@
     "spaceNav": {
       "toggleSpaceRooms": "{{name}}의 방 펼치기 또는 접기",
       "allThreadsIn": "{{name}}의 모든 스레드",
+      "overview": "개요",
+      "overviewOf": "{{name}} 개요",
       "options": "스페이스 옵션",
       "subspaceUnread": "{{name}}, 읽지 않은 메시지",
       "backToParent": "{{name}}(으)로 돌아가기",
@@ -947,9 +949,7 @@
       "logOut": "로그아웃"
     },
     "roomOrder": {
-      "sortRooms": "방 정렬",
       "sortHeading": "방 정렬",
-      "displayHeading": "표시",
       "recentActivity": "최근 활동",
       "aToZ": "가나다순",
       "customOrder": "사용자 지정 순서",

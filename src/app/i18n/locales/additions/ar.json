@@ -861,7 +861,9 @@
     },
     "spaceNav": {
       "toggleSpaceRooms": "إظهار غرف ⁨{{name}}⁩ أو طيّها",
-      "allThreadsIn": "كل المواضيع في ⁨{{name}}⁩",
+      "allThreadsIn": "كل سلاسل الرسائل في ⁨{{name}}⁩",
+      "overview": "نظرة عامة",
+      "overviewOf": "نظرة عامة على ⁨{{name}}⁩",
       "options": "خيارات المساحة",
       "subspaceUnread": "⁨{{name}}⁩، رسائل غير مقروءة",
       "backToParent": "العودة إلى ⁨{{name}}⁩",
@@ -1047,9 +1049,7 @@
       "logOut": "تسجيل الخروج"
     },
     "roomOrder": {
-      "sortRooms": "ترتيب الغرف",
       "sortHeading": "ترتيب الغرف",
-      "displayHeading": "العرض",
       "recentActivity": "النشاط الأخير",
       "aToZ": "من أ إلى ي",
       "customOrder": "ترتيب مخصص",

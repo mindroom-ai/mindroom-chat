@@ -782,6 +782,8 @@
     "spaceNav": {
       "toggleSpaceRooms": "展開或收合 {{name}} 中的聊天室",
       "allThreadsIn": "{{name}} 中的所有討論串",
+      "overview": "概覽",
+      "overviewOf": "{{name}} 的概覽",
       "options": "空間選項",
       "subspaceUnread": "{{name}}，有未讀訊息",
       "backToParent": "返回 {{name}}",
@@ -947,9 +949,7 @@
       "logOut": "登出"
     },
     "roomOrder": {
-      "sortRooms": "排序房間",
       "sortHeading": "排序房間",
-      "displayHeading": "顯示",
       "recentActivity": "最近動態",
       "aToZ": "A 到 Z",
       "customOrder": "自訂順序",

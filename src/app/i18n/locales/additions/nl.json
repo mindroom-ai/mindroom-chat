@@ -798,6 +798,8 @@
     "spaceNav": {
       "toggleSpaceRooms": "Kamers in {{name}} tonen of verbergen",
       "allThreadsIn": "Alle threads in {{name}}",
+      "overview": "Overzicht",
+      "overviewOf": "Overzicht van {{name}}",
       "options": "Opties voor space",
       "subspaceUnread": "{{name}}, ongelezen berichten",
       "backToParent": "Terug naar {{name}}",
@@ -967,9 +969,7 @@
       "logOut": "Uitloggen"
     },
     "roomOrder": {
-      "sortRooms": "Kamers sorteren",
       "sortHeading": "Kamers sorteren",
-      "displayHeading": "Weergave",
       "recentActivity": "Recente activiteit",
       "aToZ": "A tot Z",
       "customOrder": "Aangepaste volgorde",

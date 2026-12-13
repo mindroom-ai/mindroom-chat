@@ -782,6 +782,8 @@
     "spaceNav": {
       "toggleSpaceRooms": "展开或折叠 {{name}} 中的房间",
       "allThreadsIn": "{{name}} 中的所有话题",
+      "overview": "概览",
+      "overviewOf": "{{name}} 的概览",
       "options": "空间选项",
       "subspaceUnread": "{{name}}，有未读消息",
       "backToParent": "返回 {{name}}",
@@ -947,9 +949,7 @@
       "logOut": "退出登录"
     },
     "roomOrder": {
-      "sortRooms": "排序房间",
       "sortHeading": "排序房间",
-      "displayHeading": "显示",
       "recentActivity": "最近活跃",
       "aToZ": "A 到 Z",
       "customOrder": "自定义顺序",

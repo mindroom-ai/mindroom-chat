@@ -829,7 +829,9 @@
     },
     "spaceNav": {
       "toggleSpaceRooms": "Показать или скрыть комнаты в {{name}}",
-      "allThreadsIn": "Все ветки в {{name}}",
+      "allThreadsIn": "Все треды в пространстве «{{name}}»",
+      "overview": "Обзор",
+      "overviewOf": "Обзор пространства «{{name}}»",
       "options": "Параметры пространства",
       "subspaceUnread": "{{name}}, непрочитанные сообщения",
       "backToParent": "Назад в {{name}}",
@@ -1007,9 +1009,7 @@
       "logOut": "Выйти"
     },
     "roomOrder": {
-      "sortRooms": "Сортировка комнат",
       "sortHeading": "Сортировка комнат",
-      "displayHeading": "Отображение",
       "recentActivity": "Недавняя активность",
       "aToZ": "От А до Я",
       "customOrder": "Свой порядок",
