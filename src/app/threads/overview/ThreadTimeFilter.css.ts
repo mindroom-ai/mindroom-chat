@@ -36,5 +36,5 @@ export const Custom = style({
   columnGap: config.space.S100,
   padding: config.space.S100,
   borderBlockStart: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
-  fontSize: toRem(13),
 });
+export const Apply = style({ minBlockSize: toRem(34) });

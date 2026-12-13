@@ -451,33 +451,21 @@ export const InfoSectionDivider = style({
 
 export const SearchContainer = style({
   display: 'inline-flex',
-  placeItems: 'center',
-  flexShrink: 0,
+  alignItems: 'center',
+  gap: config.space.S100,
+  maxInlineSize: '100%',
 });
-
 export const SearchInput = style({
-  position: 'relative',
-  border: 'none',
-  background: 'none',
-  color: color.SurfaceVariant.OnContainer, // only the underline marks the field
-  font: 'inherit',
-  fontSize: toRem(13),
-  outline: 'none',
-  width: toRem(140),
-  maxWidth: toRem(200),
-  padding: `0 ${config.space.S200}`,
-  height: TOOLBAR_CONTROL_SIZE,
-  borderBottom: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
-  boxSizing: 'border-box',
-  selectors: {
-    '&::placeholder': {
-      color: color.SurfaceVariant.OnContainer,
-      opacity: '0.5',
-    },
-    '&:focus': {
-      borderBottomColor: color.Primary.Main,
+  '@media': {
+    'not all and (pointer: coarse)': {
+      selectors: { '&&': { minBlockSize: TOOLBAR_CONTROL_SIZE } },
     },
   },
+});
+// Size the FieldChrome wrapper, not the input inside it.
+globalStyle(`${SearchContainer} > :has(> ${SearchInput})`, {
+  flex: `1 1 ${toRem(140)}`,
+  inlineSize: toRem(140),
 });
 
 // ─── Empty state ────────────────────────────────────────────────────────────

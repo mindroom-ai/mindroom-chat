@@ -106,7 +106,9 @@ export const Day = style([
     fontVariantNumeric: 'tabular-nums',
     cursor: 'pointer',
     selectors: {
-      '&[data-outside-month]': { opacity: 0.36 },
+      '&[data-outside-month]': {
+        color: `color-mix(in srgb, ${color.Surface.OnContainer} 65%, transparent)`,
+      },
       '&[aria-current="date"]': {
         boxShadow: `inset 0 0 0 1px ${color.Primary.Main}`,
         color: color.Primary.Main,

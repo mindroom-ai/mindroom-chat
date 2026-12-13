@@ -16,7 +16,10 @@ vi.mock('./summary/threadSummaryActions', async (original) => ({
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useOptionalMatrixClient: () => state.client,
 }));
-vi.mock('./ThreadContextBanner.css', () => ({ TitleInput: 'TitleInput' }));
+vi.mock('./ThreadContextBanner.css', () => ({
+  TitleEditor: 'TitleEditor',
+  TitleInput: 'TitleInput',
+}));
 vi.mock('react-i18next', async () => {
   const { translateFromEn } = await import('../../test/utils/i18n');
   return { useTranslation: () => ({ t: translateFromEn }) };
@@ -99,6 +102,7 @@ describe('InlineThreadTitleEditor', () => {
     expect(renderer.root.findAllByProps({ 'data-title': '' })).toHaveLength(0);
     expect(input(renderer).props.value).toBe('image.png and the rest of the first message');
     expect(input(renderer).props['aria-label']).toBe('Summary');
+    expect(input(renderer).props.dir).toBe('auto');
     expect(focus).toHaveBeenCalledWith({ preventScroll: true });
   });
 
@@ -220,6 +224,7 @@ describe('InlineThreadTitleEditor', () => {
     await press(renderer, 'Enter');
     expect(state.save).not.toHaveBeenCalled();
     expect(input(renderer).props.value).toBe(long);
+    expect(input(renderer).props['aria-invalid']).toBe(true);
     expect(alerts(renderer)[0]?.children).toEqual(['301 / 300 characters']);
   });
 

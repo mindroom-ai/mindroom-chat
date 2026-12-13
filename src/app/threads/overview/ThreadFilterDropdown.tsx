@@ -3,6 +3,7 @@ import classNames from 'classnames';
 import { IconMinus } from '@tabler/icons-react';
 import { Checkbox, config, Text, toRem } from 'folds';
 import { iconSizeStyle } from '../../ui/iconSize';
+import { TextField } from '../../ui/kit/TextField';
 import * as css from './ThreadFilterDropdown.css';
 
 /** The data attribute of one part of the `name` dropdown: `data-<name>-filter-<part>`. */
@@ -99,8 +100,7 @@ export function ThreadFilterPanel({
       onKeyDown={handleKeyDown}
       {...dataPart(name, 'panel')}
     >
-      <input
-        className={css.Search}
+      <TextField
         type="search"
         value={query}
         onChange={(event) => setQuery(event.target.value)}
@@ -112,7 +112,7 @@ export function ThreadFilterPanel({
           }
         }}
         placeholder={searchLabel}
-        aria-label={searchLabel}
+        ariaLabel={searchLabel}
         {...dataPart(name, 'search')}
       />
       <div
