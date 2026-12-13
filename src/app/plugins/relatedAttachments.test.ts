@@ -9,7 +9,7 @@ vi.mock('./pluginEntries', () => ({
     {
       id: 'two',
       defaultEnabled: false,
-      plugin: { relatedAttachmentKeys: ['org.example.first', 'org.example.second'] },
+      plugin: { relatedAttachmentKeys: ['org.example.second', 'org.example.first'] },
     },
   ],
 }));
@@ -39,7 +39,7 @@ it('keeps enabled keys in build order, honoring the effective config and sharing
     );
   expect(keys([])).toEqual(['org.example.first']);
   expect(keys(['two'])).toEqual(['org.example.first', 'org.example.second']);
-  expect(keys(['two'], ['one'])).toEqual(['org.example.first', 'org.example.second']);
+  expect(keys(['two'], ['one'])).toEqual(['org.example.second', 'org.example.first']);
   const empty = keys([], ['one']);
   expect(empty).toEqual([]);
   expect(Object.isFrozen(empty)).toBe(true);

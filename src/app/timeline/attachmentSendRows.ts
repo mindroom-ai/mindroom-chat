@@ -123,25 +123,25 @@ export const attachmentSendRows = ({
   const hiddenEventIds = new Set<string>();
   for (const send of sends) {
     const id = send.anchor.getId()!;
-    if (!rowIds.has(id) || send.members.some((event) => isHidden?.(event))) continue;
+    if (!rowIds.has(id) || isHidden?.(send.anchor)) continue;
     const isRelated = send.anchor === send.caption;
     const tail = send.members.slice(1);
+    const excluded = (event: MatrixEvent) => isHidden?.(event) || keepIds?.has(event.getId()!);
     if (
       !isRelated &&
       tail.some((event) => {
         const memberId = event.getId()!;
         return (
-          keepIds?.has(memberId) ||
+          excluded(event) ||
           forksByPoint?.has(memberId) ||
           hasAttachmentSendRowOwner(room, event, timelineSet, room.getThread(memberId)?.length ?? 0)
         );
       })
     )
       continue;
-    const attached =
-      isRelated && (keepIds?.size || editingEventId)
-        ? tail.filter((event) => event.getId() !== editingEventId && !keepIds?.has(event.getId()!))
-        : tail;
+    const attached = isRelated
+      ? tail.filter((event) => event.getId() !== editingEventId && !excluded(event))
+      : tail;
     if (!attached.length) continue;
     byAnchor.set(
       id,

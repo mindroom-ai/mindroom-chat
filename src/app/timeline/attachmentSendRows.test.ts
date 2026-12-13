@@ -80,6 +80,16 @@ describe('attachmentSendRows', () => {
     expect(plan()).toEqual({ byAnchor: new Map(), hiddenEventIds: new Set() });
   });
 
+  it('keeps native sends ungrouped when a member is hidden', () => {
+    const rows = makeSend(false);
+    const plan = attachmentSendRows({
+      room: makeRoom(),
+      rows,
+      isHidden: (event) => event === rows[1],
+    });
+    expect(plan.byAnchor.size).toBe(0);
+  });
+
   it('borrows loaded native thread children but keeps a revealed member standalone', () => {
     const room = makeRoom();
     const [anchor, next] = makeSend(true);
@@ -270,6 +280,33 @@ it('leaves a file standalone when the trusted text renders as a quiet trigger ma
   const plan = (room: Room) => projectAttachmentSends(room, [anchor, peer], relatedAttachments);
   expect(plan(makeRoom('')).originalTextByFile.get('$file')).toBe(anchor);
   expect(plan(makeRoom()).originalTextByFile.size).toBe(0);
+});
+
+it('does not fold files onto a text summary card', () => {
+  const anchor = related('$summary', {
+    ...text,
+    'io.mindroom.thread_summary': { version: 1, summary: 'Summary' },
+  });
+  const peer = related('$file', file);
+  expect(projectAttachmentSends(makeRoom(), [anchor, peer], relatedAttachments).sends).toEqual([]);
+});
+
+it('keeps eligible related files grouped without taking over a sibling reserved by the view', () => {
+  const room = makeRoom();
+  const anchor = related('$text', text);
+  const audio = related('$audio', {
+    msgtype: 'm.audio',
+    body: 'Audio',
+    url: 'mxc://example.org/audio',
+  });
+  const photo = related('$photo', file);
+  const rows = [anchor, audio, photo];
+  const isHidden = (event: MatrixEvent) => event === audio;
+  const plan = attachmentSendRows({ room, rows, isHidden, relatedAttachments });
+  expect(plan.byAnchor.get('$text')?.members).toEqual([anchor, photo]);
+  expect([...plan.hiddenEventIds]).toEqual(['$photo']);
+  expect(hiddenBeforeAttachmentSendFolding(plan, isHidden)(audio)).toBe(true);
+  expect(projectAttachmentSends(room, rows, relatedAttachments).sends[0]?.members).toEqual(rows);
 });
 
 it('keeps loaded media in order across windows, including disconnected room history', () => {

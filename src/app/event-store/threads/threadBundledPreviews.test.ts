@@ -15,6 +15,7 @@ import {
   secretRequestPayload,
 } from '../../matrix/protocol/secretRequest.test.shared';
 import { getBundledThreadPreviews, getThreadPreviewRevisionTs } from './threadBundledPreviews';
+import { hasLoadedEveryThreadReply } from './threadUtils';
 import { buildCompactThreadCardViewModelFromRecord } from '../../threads/overview/compactThreadCardViewModel';
 import { buildThreadHeaderViewModelFromRecord } from '../../threads/threadHeaderViewModel';
 import { buildCrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
@@ -380,6 +381,99 @@ describe('fresh-device bundled thread presentation', () => {
     const { room, root } = fixture(shape);
     expect(presentation(room, root).summaryText).toBeUndefined();
     expect(presentation(room, root).latestReplyPreviewText).toBeUndefined();
+  });
+});
+
+describe('dated cached previews with a bundled related file', () => {
+  const support = Thread.hasServerSideSupport;
+  afterEach(() => {
+    Thread.hasServerSideSupport = support;
+    vi.restoreAllMocks();
+  });
+
+  const setup = async () => {
+    const key = 'org.example.source_id';
+    const text = reply('$description', 'Older description', 2000);
+    text.content[key] = 'pair';
+    const file = reply('$file', 'notes.txt', 2000);
+    Object.assign(file.content, {
+      msgtype: 'm.file',
+      url: 'mxc://example.org/file',
+      [key]: 'pair',
+    });
+    const cache = {
+      fallbackLatestReplyPreviewText: 'Newer ordinary reply',
+      fallbackLatestReplyTs: 3000,
+      fallbackLastSenderId: '@writer:example.org',
+    };
+    const newer = {
+      ...reply('$newer', cache.fallbackLatestReplyPreviewText, cache.fallbackLatestReplyTs),
+      sender: cache.fallbackLastSenderId,
+    };
+    // The server bundle and loaded page predate the reply held in the overview cache.
+    const { room, root, mx } = fixture({
+      ...summaryShape(),
+      latest_event: file,
+      'io.mindroom.latest_reply': file,
+    });
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    vi.spyOn(mx, 'getRoom').mockReturnValue(room);
+    vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(root.event);
+    vi.spyOn(mx, 'fetchRelations')
+      .mockResolvedValueOnce({
+        chunk: [file, text].map((event) => ({ ...event, room_id: roomId })),
+        next_batch: 'older',
+      })
+      .mockResolvedValueOnce({ chunk: [] });
+    Thread.hasServerSideSupport = FeatureSupport.Stable;
+    room.processThreadRoots([root], true);
+    const thread = room.getThread(rootId)!;
+    await thread.initialize();
+    expect(thread.events.map((event) => event.getId())).toEqual(['$description', '$file']);
+    const record = (useRelated = true) => {
+      const options = {
+        room,
+        threadRootId: rootId,
+        ...cache,
+        relatedAttachments: useRelated ? { keys: [key] } : undefined,
+      };
+      return buildThreadRecord(options);
+    };
+    return { room, mx, thread, newer, record };
+  };
+
+  it.each([false, true])(
+    'keeps the newer dated cache over a loaded bundled file (related attachments: %s)',
+    async (useRelated) => {
+      const { record } = await setup();
+      const result = record(useRelated);
+      if (useRelated) expect(result.foldedAttachmentReplies).toBe(1);
+      expect(result.presentation).toMatchObject({
+        latestReplyPreviewText: 'Newer ordinary reply',
+        latestReplyTs: 3000,
+        lastSenderId: '@writer:example.org',
+      });
+    }
+  );
+
+  it('does not revive a stale cached reply after it is redacted from fully loaded history', async () => {
+    const { room, mx, thread, newer, record } = await setup();
+    const ingest = (raw: IEvent) =>
+      room.addLiveEvents([mx.getEventMapper()({ ...raw, room_id: roomId })], { addToState: false });
+    await ingest(newer);
+    await mx.paginateEventTimeline(thread.liveTimeline, { backwards: true });
+    await ingest({
+      ...reply('$redaction', '', 4000),
+      sender: newer.sender,
+      type: 'm.room.redaction',
+      redacts: newer.event_id,
+      content: { redacts: newer.event_id },
+    });
+    expect(hasLoadedEveryThreadReply(thread)).toBe(true);
+    expect(record()).toMatchObject({
+      foldedAttachmentReplies: 1,
+      presentation: { latestReplyPreviewText: 'Older description', latestReplyTs: 2000 },
+    });
   });
 });
 

@@ -4,7 +4,7 @@ import { readAgentNotice } from '../../matrix/protocol/agentNotices';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { isFoldedSecretRequestEvent } from '../../matrix/protocol/secretRequestPreview';
 import { isSilentScheduledEvent } from '../../matrix/protocol/silentScheduleRun';
-import { isThreadSummaryContent } from '../../matrix/protocol/threadSummary';
+import { getThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
 import { getEditedEvent, getEventReactions, getLatestMessageContent } from '../../matrix/room';
 import { getRoomPinnedEventIds } from '../threads/threadPinning';
 import { getKnownThreadReplyCount, getVisibleThreadMessageCount } from '../threads/threadUtils';
@@ -45,11 +45,10 @@ export const hasAttachmentSendRowOwner = (
 
 const isOrdinaryText = (room: Room, event: MatrixEvent, content: Record<string, unknown>) => {
   return (
-    ![event.getOriginalContent(), content].some(
-      (version) =>
-        isThreadSummaryContent(version) ||
-        // A control acknowledgment is not an ordinary text message.
-        Object.hasOwn(version, 'io.mindroom.model_selection_result')
+    !getThreadSummaryInfo(content) &&
+    // A control acknowledgment is not an ordinary text message.
+    ![event.getOriginalContent(), content].some((version) =>
+      Object.hasOwn(version, 'io.mindroom.model_selection_result')
     ) &&
     !isSilentScheduledEvent(event, room) &&
     !isFoldedSecretRequestEvent(event, room.myUserId, room) &&

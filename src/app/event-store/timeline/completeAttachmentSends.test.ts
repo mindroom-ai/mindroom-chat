@@ -177,12 +177,7 @@ describe('planCompleteAttachmentSends', () => {
 
 const KEY = 'org.example.source_id';
 const SECOND = 'org.example.other_id';
-const related = (
-  id: string,
-  text = false,
-  options: Partial<IEvent> = {},
-  extra = options.content
-) =>
+const related = (id: string, text = false, options: Partial<IEvent> = {}) =>
   new MatrixEvent({
     event_id: id,
     type: 'm.room.message',
@@ -195,7 +190,7 @@ const related = (
       body: id,
       ...(text ? {} : { url: 'mxc://example.org/file' }),
       [KEY]: 'message',
-      ...extra,
+      ...options.content,
     },
   });
 const plan = (...events: MatrixEvent[]) =>

@@ -11,6 +11,7 @@ import { isConfirmedMatrixEventId } from '../threads/threadRouteUtils';
 
 export type CompleteAttachmentSend = {
   anchor: MatrixEvent;
+  /** A related send uses its original text as both the anchor and caption. */
   caption: MatrixEvent | undefined;
   /** Anchor first, followed by the other members in display order. */
   members: readonly MatrixEvent[];

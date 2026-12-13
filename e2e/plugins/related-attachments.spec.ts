@@ -11,11 +11,11 @@ import {
 } from '../helpers/disposableAccounts';
 import {
   createPrivateRoom,
-  matrixFetch,
   redactEvent,
   seedRoomOverviewState,
   sendReaction,
   sendRoomMessage,
+  setAccountData,
 } from '../helpers/matrix';
 import { setRoomCompact } from '../helpers/roomViewSwitch';
 import { serveBuild } from '../helpers/staticBuildServer';
@@ -250,15 +250,9 @@ test('related media stays on its text in the room and thread while the plugin is
     await redactEvent(HOMESERVER, user.accessToken, roomId, replyReaction, 'Remove reaction');
     await expect(card.getByTitle('2 msgs')).toBeVisible();
     const preferExample = (enabled: boolean) =>
-      matrixFetch(
-        HOMESERVER,
-        `/user/${encodeURIComponent(user.userId)}/account_data/io.mindroom.settings`,
-        {
-          method: 'PUT',
-          accessToken: user.accessToken,
-          body: JSON.stringify({ disabledPlugins: enabled ? [] : ['example'] }),
-        }
-      );
+      setAccountData(HOMESERVER, user.accessToken, user.userId, 'io.mindroom.settings', {
+        disabledPlugins: enabled ? [] : ['example'],
+      });
     await preferExample(false);
     await expect(card.getByTitle('4 msgs')).toBeVisible();
     await preferExample(true);
