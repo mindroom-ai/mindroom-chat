@@ -335,8 +335,11 @@ export const useTimelineScrollLedgerController = ({
     },
     [reflow, renderRowMoveBeforePaint]
   );
-  const { mergeRange, getPinnedSelectionRange: readSelectionRange, isSelectionDragging } =
-    useTimelineSelectionRange({
+  const {
+    mergeRange,
+    getPinnedSelectionRange: readSelectionRange,
+    isSelectionDragging,
+  } = useTimelineSelectionRange({
       innerRef: virtualInnerRef,
       getScrollElement,
       viewKey,
