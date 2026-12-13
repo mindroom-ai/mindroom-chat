@@ -1,6 +1,7 @@
 import { style } from '@vanilla-extract/css';
 import { color, config } from 'folds';
 import { Viewport } from '../ui/InsetScrollbar.css';
+import { UploadBoardContainer } from './upload/UploadBoard.css';
 
 export const Pane = style({
   display: 'flex',
@@ -12,8 +13,12 @@ export const FullPane = style({ flex: '1 1 auto' });
 export const DockedPane = style({ maxBlockSize: '55dvh' });
 export const RowPane = style({
   minBlockSize: 0,
-  // Override the shared upload surface's maxHeight independently of CSS load order.
-  selectors: { '&&': { maxBlockSize: '30dvh' } },
+  selectors: {
+    // Override the shared upload surface's maxHeight independently of CSS load order.
+    '&&': { maxBlockSize: '30dvh' },
+    // The floating queue's status can wrap; leave room for it and Cancel above the scrollport.
+    [`${UploadBoardContainer} > &&`]: { minBlockSize: config.size.X500 },
+  },
 });
 export const ScrollableBody = style([
   Viewport,
@@ -27,6 +32,11 @@ export const ScrollableBody = style([
   },
 ]);
 export const FullPaneBody = style({ flex: '1 1 auto' });
+export const RowStatus = style({
+  flexShrink: 0,
+  paddingBlockStart: config.space.S200,
+  paddingInline: config.space.S300,
+});
 export const Row = style({ paddingBlock: config.space.S200, paddingInline: config.space.S300 });
 
 export const PaneFooter = style({

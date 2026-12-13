@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
+import { standInVisualViewport } from '../helpers/keyboardViewport';
 import {
   allowBackgroundJobsState,
   createThreadFixture,
@@ -108,7 +109,12 @@ const openFixture = async (
   return { composer, editor, fixture, user };
 };
 
-const attachFile = async (page: Page, composer: Locator, name: string) => {
+const attachFiles = async (
+  page: Page,
+  composer: Locator,
+  firstName: string,
+  ...moreNames: string[]
+) => {
   const chooser = page.waitForEvent('filechooser');
   const more = composer.getByRole('button', { name: 'More actions', exact: true });
   if (await more.isVisible()) {
@@ -119,15 +125,22 @@ const attachFile = async (page: Page, composer: Locator, name: string) => {
   }
   await (
     await chooser
-  ).setFiles({
-    name,
-    mimeType: 'text/plain',
-    buffer: Buffer.from('Example file contents.'),
-  });
-  await expect(composer.getByText(name, { exact: true })).toBeVisible();
+  ).setFiles(
+    [firstName, ...moreNames].map((name) => ({
+      name,
+      mimeType: 'text/plain',
+      buffer: Buffer.from('Example file contents.'),
+    }))
+  );
+  await expect(composer.getByText(firstName, { exact: true })).toBeVisible();
 };
 
-const queueUpload = async (page: Page, composer: Locator, editor: Locator) => {
+const queueUpload = async (
+  page: Page,
+  composer: Locator,
+  editor: Locator,
+  ...moreNames: string[]
+) => {
   let releaseUpload!: (outcome: 'ok' | 'error') => void;
   const upload = new Promise<'ok' | 'error'>((resolve) => {
     releaseUpload = resolve;
@@ -143,7 +156,7 @@ const queueUpload = async (page: Page, composer: Locator, editor: Locator) => {
     sends.push(body);
     await route.continue();
   });
-  await attachFile(page, composer, file);
+  await attachFiles(page, composer, file, ...moreNames);
   await editor.fill(caption);
   await composer.getByRole('button', { name: 'Send message', exact: true }).click();
   return { releaseUpload, sends };
@@ -297,9 +310,31 @@ for (const phone of [false, true]) {
     expect(parseFloat(surface.maxBlockSize)).toBeCloseTo((phone ? 844 : 800) * 0.3, 0);
 
     const staged = 'example-followup.txt';
-    await attachFile(page, composer, staged);
+    const followups = phone
+      ? Array.from({ length: 14 }, (_, i) => `example-followup-${i + 1}.txt`)
+      : [];
+    await attachFiles(page, composer, staged, ...followups);
     const board = row.locator('xpath=following-sibling::*[1]');
-    await expect(board.getByText(staged, { exact: true })).toBeVisible();
+    const boardToggle = board.getByRole('button', {
+      name: phone ? `${followups.length + 1} Files` : '1 File',
+      exact: true,
+    });
+    await expect(boardToggle).toHaveAttribute('aria-expanded', 'true');
+    if (phone) {
+      await editor.focus();
+      await page.setViewportSize({ width: 390, height: 390 });
+      const list = board.locator(':scope > div');
+      await expect
+        .poll(() => list.evaluate((el) => el.scrollHeight - el.clientHeight))
+        .toBeGreaterThan(0);
+    }
+    const cancel = row.getByRole('button', { name: 'Cancel', exact: true });
+    await expect(cancel).toBeInViewport({ ratio: 1 });
+    await expect(row.getByRole('status')).toBeInViewport({ ratio: 1 });
+    await expect(boardToggle).toBeInViewport({ ratio: 1 });
+    await expect(board.getByRole('button', { name: 'Remove All', exact: true })).toBeInViewport({
+      ratio: 1,
+    });
     const [rowBox, boardBox, jobsBox] = await Promise.all([
       row.boundingBox(),
       board.boundingBox(),
@@ -309,7 +344,7 @@ for (const phone of [false, true]) {
     expect(rowBox.y + rowBox.height).toBeLessThan(boardBox.y);
     expect(boardBox.y + boardBox.height).toBeLessThan(jobsBox.y);
 
-    await row.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await cancel.click();
     await expect(row).toHaveCount(0);
     await expect(editor).toHaveText(caption);
     await expect(composer.getByText(staged, { exact: true })).toBeVisible();
@@ -317,6 +352,54 @@ for (const phone of [false, true]) {
     expect(sends).toEqual([]);
   });
 }
+
+test('the phone keyboard leaves Cancel reachable on a tall queued row', async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await standInVisualViewport(context);
+  const { composer, editor } = await openFixture(page, 'phone_keyboard', {
+    inThread: true,
+    populated: true,
+  });
+  const moreNames = Array.from({ length: 7 }, (_, i) => `example-appendix-${i + 1}.txt`);
+  const { releaseUpload, sends } = await queueUpload(page, composer, editor, ...moreNames);
+  const row = composer.locator('[data-pending-submission="row"]');
+  await expect(row).toContainText(caption);
+  await editor.focus();
+  await page.evaluate(() => window.__setKeyboardViewport?.(360, 0, 'resize'));
+  await expect
+    .poll(() => page.locator('#root').evaluate((root) => root.getBoundingClientRect().height))
+    .toBe(360);
+  expect(page.viewportSize()?.height).toBe(844);
+
+  const thread = page.getByTestId('thread-column');
+  const header = thread.locator('[data-room-header]');
+  const jobs = thread.locator('[data-jobs-bar]');
+  // The viewport units still see 844px, but the row must fit inside the shorter room area.
+  await expect
+    .poll(async () => {
+      const [rowBox, headerBox, jobsBox] = await Promise.all([
+        row.boundingBox(),
+        header.boundingBox(),
+        jobs.boundingBox(),
+      ]);
+      return !!(
+        rowBox &&
+        headerBox &&
+        jobsBox &&
+        rowBox.y >= headerBox.y + headerBox.height &&
+        rowBox.y + rowBox.height < jobsBox.y
+      );
+    })
+    .toBe(true);
+  const cancel = row.getByRole('button', { name: 'Cancel', exact: true });
+  await expect(cancel).toBeInViewport({ ratio: 1 });
+  await shot(page, 'queued-row-phone-keyboard');
+  await cancel.click();
+  await expect(row).toHaveCount(0);
+  await expect(editor).toHaveText(caption);
+  releaseUpload('ok');
+  expect(sends).toEqual([]);
+});
 
 test('leaving a thread destroys its board but the queued batch still sends', async ({ page }) => {
   const { releaseUpload, sends, composer } = await start(page, 'leave', true);

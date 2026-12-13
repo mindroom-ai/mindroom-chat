@@ -83,6 +83,21 @@ export function PendingSubmissionPane({
       {t('threadActions.cancel')}
     </Chip>
   );
+  const status = (
+    <Box
+      className={!back ? css.RowStatus : undefined}
+      alignItems="Center"
+      justifyContent="SpaceBetween"
+      gap="200"
+    >
+      <Text size="T200" role="status">
+        {pending.cancellable
+          ? t('composer.pendingSubmission.queuedUntilUploadsFinish')
+          : t('featureUi.quickCapture.input.sending')}
+      </Text>
+      {!back && cancel}
+    </Box>
+  );
   const className = classNames(
     css.Pane,
     back ? (docked ? css.DockedPane : css.FullPane) : css.RowPane,
@@ -101,6 +116,7 @@ export function PendingSubmissionPane({
           </Text>
         </Header>
       )}
+      {!back && status}
       <div
         className={classNames(
           css.ScrollableBody,
@@ -108,14 +124,7 @@ export function PendingSubmissionPane({
           back && !docked && css.FullPaneBody
         )}
       >
-        <Box alignItems="Center" justifyContent="SpaceBetween" gap="200">
-          <Text size="T200" role="status">
-            {pending.cancellable
-              ? t('composer.pendingSubmission.queuedUntilUploadsFinish')
-              : t('featureUi.quickCapture.input.sending')}
-          </Text>
-          {!back && cancel}
-        </Box>
+        {back && status}
         {pending.caption && (
           <Text as="bdi" size="B300" truncate>
             {revealDirectionControls(pending.caption)}

@@ -41,9 +41,10 @@ describe('PendingSubmissionPane', () => {
           ...(inline ? [uploadCss.UploadBoardInline] : []),
         ].join(' ')
       );
+      expect(row.findByProps({ className: css.RowStatus }).findAllByType('button')).toHaveLength(1);
       expect(
         row.findByProps({ className: `${css.ScrollableBody} ${css.Row}` }).findAllByType('button')
-      ).toHaveLength(1);
+      ).toHaveLength(0);
     }
   );
 

@@ -1,4 +1,4 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 import { DefaultReset, color, config } from 'folds';
 import { glassFloating, glassSurface } from '../../ui/styles/Glass.css';
 
@@ -21,11 +21,14 @@ export const UploadBoardContainer = style([
     display: 'flex',
     flexDirection: 'column',
     alignItems: 'flex-end',
+    // If not even the controls fit, overflow away from the dock rather than covering it.
+    justifyContent: 'end',
     gap: config.space.S200,
     position: 'absolute',
     insetInline: 0,
     bottom: `calc(${config.space.S200} + ${dockHeight})`,
-    maxHeight: `min(50dvh, calc(100dvh - var(--room-header-height, 0px) - var(--room-footer-height, 0px) - ${config.space.S400}))`,
+    // The room's size container shrinks with the keyboard even when the layout viewport doesn't.
+    maxHeight: `min(50dvh, calc(100cqh - var(--room-header-height, 0px) - var(--room-footer-height, 0px) - ${config.space.S400}))`,
   },
 ]);
 
@@ -49,6 +52,11 @@ export const UploadBoard = style([
     pointerEvents: 'auto',
   },
 ]);
+
+// Keep the size-400 header visible; the file list is the part that can shrink.
+globalStyle(`${UploadBoardContainer} > ${UploadBoard}`, {
+  minBlockSize: config.size.X400,
+});
 
 /** In-flow variant above composers without a timeline (Home): full width, spaced above the field. */
 export const UploadBoardInline = style({
