@@ -220,12 +220,56 @@ export const FreeTextInput = style({ flex: '1 1 auto', minInlineSize: 0 });
 
 // Expanded shelves contain real message rows whose hover actions must not be clipped.
 export const Shelf = style([Surface, { overflow: 'visible' }]);
+export const ShelfItem = style({
+  overflow: 'visible',
+  selectors: { '& + &': { borderBlockStart: hairline } },
+});
 export const Nested = style({ minInlineSize: 0, maxInlineSize: '100%' });
-export const ReceiptHeader = style({ display: 'flex', alignItems: 'center', minInlineSize: 0 });
-export const Toggle = style([disclosure.Header, { flex: 1, minInlineSize: 0 }]);
-export const ShelfToggle = style([
-  Toggle,
+export const ReceiptHeader = style({
+  display: 'flex',
+  alignItems: 'center',
+  minInlineSize: 0,
+  position: 'relative',
+  isolation: 'isolate',
+});
+export const Toggle = style([
+  disclosure.Header,
   {
+    flex: 1,
+    minInlineSize: 0,
+    selectors: {
+      // Extend the toggle's hit area behind the sibling Graph button.
+      '&::before': {
+        content: '""',
+        position: 'absolute',
+        inset: 0,
+        zIndex: -1,
+        borderRadius: 'inherit',
+      },
+      '&:hover': { background: 'transparent' },
+      '&:hover::before': { background: disclosure.HeaderHoverBackground },
+      '&:focus-visible': { outline: 'none' },
+      '&:focus-visible::before': {
+        outline: `2px solid ${color.Primary.Main}`,
+        outlineOffset: '-2px',
+      },
+      [`${Surface} > ${ReceiptHeader} > &`]: {
+        borderStartStartRadius: radii.R400,
+        borderStartEndRadius: radii.R400,
+      },
+      [`${Surface} > ${ReceiptHeader} > &[aria-expanded="false"], ${ShelfItem}:last-child &[aria-expanded="false"]`]:
+        {
+          borderEndStartRadius: radii.R400,
+          borderEndEndRadius: radii.R400,
+        },
+    },
+  },
+]);
+export const ShelfToggle = style([
+  disclosure.Header,
+  {
+    flex: 1,
+    minInlineSize: 0,
     paddingBlock: toRem(9),
     borderRadius: radii.R400,
     overflow: 'hidden',
@@ -236,7 +280,9 @@ export const ShelfToggle = style([
 ]);
 export const GraphAction = style({
   flexShrink: 0,
-  selectors: { [`${ReceiptHeader} &`]: { marginInlineEnd: space.S200 } },
+  selectors: {
+    [`${ReceiptHeader} &`]: { position: 'relative', zIndex: 1, marginInlineEnd: space.S200 },
+  },
 });
 export const HeaderText = style({ flex: 1, minInlineSize: 0 });
 export const ReceiptTitle = style({
@@ -281,10 +327,6 @@ export const Body = style({
   paddingBlock: `${space.S100} ${space.S200}`,
 });
 export const ShelfBody = style({ borderBlockStart: hairline });
-export const ShelfItem = style({
-  overflow: 'visible',
-  selectors: { '& + &': { borderBlockStart: hairline } },
-});
 export const DotRow = style({ ...headerRow, flex: 'none', maxInlineSize: '100%', gap: toRem(3) });
 export const MoreDots = style([
   Pill,
