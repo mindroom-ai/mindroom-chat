@@ -94,6 +94,21 @@ it('keeps the rich tail of a paragraph shared with consecutive tool markers', ()
   });
 });
 
+it('quotes literally when reasoning was stripped only from the plain body', () => {
+  const content = restoreToolReply(
+    '<think>Synthetic draft</think>\n\nAnswer',
+    '<p>&lt;think&gt;Synthetic draft&lt;/think&gt;</p><p><strong>Answer</strong></p>'
+  );
+  expect(prepare(content)).toMatchObject({
+    previewBody: 'Answer',
+    content: {
+      body: '> Answer',
+      formatted_body:
+        '<blockquote><p><span style="white-space:pre-wrap">Answer</span></p></blockquote>',
+    },
+  });
+});
+
 it.each([undefined, '<p>🔧 <code>sample_check</code> [1] ⏳<br><br></p>\n'])(
   'quotes literally when stripping markers leaves no rich content: %s',
   (formatted_body) => {

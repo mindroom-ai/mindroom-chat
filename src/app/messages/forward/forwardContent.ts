@@ -417,9 +417,10 @@ export function prepareForwardContent(
     if (visibleHtml) html = visibleHtml.innerHTML;
     if (toolRows) {
       const plain = stripPlainBlocks(body);
+      const removedPlainBlocks = plain.body !== body;
       // If only the HTML identifies what was hidden, use its visible text for the fallback.
       body =
-        visibleHtml && (plain.unclosed || plain.body === body)
+        visibleHtml && (plain.unclosed || !removedPlainBlocks)
           ? fallbackFromHtml(visibleHtml)
           : plain.body;
       // Forward only message text. Copy can expand a tool-only reply into its private trace.
@@ -427,7 +428,8 @@ export function prepareForwardContent(
       if (markers === 'ambiguous') throw new ForwardError('unresolvedToolRows');
       if (markers) {
         body = stripToolMarkerLines(markers);
-        html = markers.formattedBody ?? '';
+        // Matching tool markers does not prove the HTML is free of drafts removed only from text.
+        html = removedPlainBlocks && !visibleHtml ? '' : (markers.formattedBody ?? '');
         preservedToolHtml = !!html;
       }
     } else if (visibleHtml) body = fallbackFromHtml(visibleHtml);
