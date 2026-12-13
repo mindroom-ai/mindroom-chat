@@ -159,8 +159,9 @@ const cacheReply = (
       : candidateTs === undefined || candidateTs < currentTs;
   // Keep the source even when its preview is already shown, since another copy of the root
   // might not carry the bundle the card is showing.
-  if (!(current?.latestReplyPreviewText && behind) && (candidate.text || candidate.senderId))
-    return candidate;
+  return !(current?.latestReplyPreviewText && behind) && (candidate.text || candidate.senderId)
+    ? candidate
+    : undefined;
 };
 
 export const resolveFetchedRelationOverviewUpdate = ({
