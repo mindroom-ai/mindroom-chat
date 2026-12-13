@@ -140,7 +140,7 @@ const SURFACES: Record<string, { size: typeof DESKTOP; open: (page: Page) => Pro
       const option = palette.getByRole('option').first();
       await expect(option).toBeVisible();
       return {
-        surface: await surfaceOf(page, palette),
+        surface: await surfaceOf(page, palette.locator('[data-command-palette-shell]')),
         text: option,
         close: () => page.keyboard.press('Escape'),
       };

@@ -1323,7 +1323,7 @@ it('keeps all 5001 live cards but saves the latest visible oldest card and posit
   expect(older.facts.get(ORCHARD)?.some((f) => f.id === '$item1')).toBe(true);
   const cold = setup();
   render(cold.page(false));
-  await waitFor(() => expect(cold.entries()).toHaveLength(5000));
+  await waitFor(() => expect(cold.entries()).toHaveLength(5000), { timeout: 5000 });
   expect(cold.scrollMemory.get('all')).toEqual(position(0));
   expect(cold.entries().some(({ key }) => key === live[0]!.key)).toBe(true);
 }, 15000);

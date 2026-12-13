@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { JoinRule, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 
@@ -8,9 +8,6 @@ import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { AsyncStatus } from '../../lib/hooks/useAsyncCallback';
 import { RoomCard } from '../RoomCard';
 import { renderTopicText } from './exploreRoomCard';
-
-// The Explore card's full topic, in the card's real focus trap: the trap holds the dialog itself,
-// so Escape, a press outside and Close each close it.
 
 vi.unmock('../../ui/glass/GlassPrimitives');
 vi.mock('../../avatars/RoomAvatar', () => ({
@@ -21,6 +18,7 @@ const mx = {
   getRoom: vi.fn(() => null),
   getRooms: vi.fn(() => []),
   getUserId: vi.fn(() => '@viewer:example.org'),
+  joinRoom: vi.fn(),
   on: vi.fn(),
   removeListener: vi.fn(),
 } as unknown as MatrixClient;
@@ -68,6 +66,16 @@ it('closes the full topic on Escape, on a press outside and on Close', async () 
   await waitFor(() => expect(topic()).toBeNull());
 
   await openTopic();
-  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-  await waitFor(() => expect(topic()).toBeNull());
+  const dialog = screen.getByRole('dialog', { name: 'Open Studio' });
+  expect(screen.getAllByRole('dialog')).toEqual([dialog]);
+  expect(within(dialog).getByRole('heading', { name: 'Open Studio' })).toBeTruthy();
+  const close = within(dialog).getAllByRole('button', { name: 'Close' });
+  expect(close).toHaveLength(2);
+  fireEvent.click(close[0]!);
+  expect(topic()).toBeNull();
+
+  await openTopic();
+  fireEvent.click(within(topic()!).getAllByRole('button', { name: 'Close' })[1]!);
+  expect(topic()).toBeNull();
+  expect(mx.joinRoom).not.toHaveBeenCalled();
 });

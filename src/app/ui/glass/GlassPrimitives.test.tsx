@@ -14,7 +14,13 @@ import {
   Surface,
 } from './GlassPrimitives';
 import { ScrollHeaderProvider } from './SurfaceContext';
-import { iconButtonSurface, menuDividerSurface, menuItemSurface, menuSurface } from './Surface.css';
+import {
+  iconButtonSurface,
+  menuDividerSurface,
+  menuItemSurface,
+  menuSurface,
+  overlaySurface,
+} from './Surface.css';
 
 vi.unmock('./GlassPrimitives');
 vi.mock('../styles/ContainerColor.css', () => ({
@@ -99,6 +105,33 @@ describe('shared surface appearance', () => {
       'caller-style',
     ]);
   });
+
+  describe.each(['glass', 'plain', 'inherit'] as const)(
+    'Surface with %s appearance',
+    (appearance) => {
+      it('applies the overlay shape before the caller class for default and explicit overlay levels', () => {
+        act(() =>
+          root.render(
+            <>
+              <Surface appearance={appearance} className="caller-style" />
+              <Surface appearance={appearance} level="overlay" className="caller-style" />
+            </>
+          )
+        );
+        expect(
+          Array.from(container.children, (element) => element.className.split(' ').slice(-2))
+        ).toEqual([
+          [overlaySurface, 'caller-style'],
+          [overlaySurface, 'caller-style'],
+        ]);
+      });
+
+      it.each(['panel', 'control'] as const)('omits the overlay shape at level %s', (level) => {
+        act(() => root.render(<Surface appearance={appearance} level={level} />));
+        expect(container.firstElementChild?.classList.contains(overlaySurface)).toBe(false);
+      });
+    }
+  );
 
   it.each(['glass', 'plain', 'inherit'] as const)('applies the menu shape in %s', (appearance) => {
     act(() => root.render(<Menu appearance={appearance} className="caller-style" />));

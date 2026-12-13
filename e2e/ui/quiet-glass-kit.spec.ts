@@ -15,6 +15,139 @@ const openInspector = async (
   return sheet;
 };
 
+const fieldCases = [
+  [
+    'uses its full inset hit area',
+    [
+      ['Trail name', false, false],
+      ['Board name', false, true],
+      ['Trail handle', true, false],
+      ['Distance', true, true],
+    ],
+  ],
+  [
+    'keeps text and mixed-direction slot insets',
+    [
+      ['Trail alias', true, true],
+      ['Trail code', false, true, 'input'],
+      ['Trail marker', true, true, 'slots'],
+    ],
+  ],
+  [
+    'keeps quiet edges flush with and without slots',
+    [
+      ['Quiet trail name', false, false],
+      ['Quiet trail code', true, true, 'input'],
+    ],
+    true,
+  ],
+] as const;
+
+for (const phone of [false, true]) {
+  test.describe(phone ? 'phone fields' : 'desktop fields', () => {
+    test.use({
+      viewport: phone ? { width: 390, height: 844 } : { width: 1200, height: 820 },
+      hasTouch: phone,
+    });
+
+    for (const dir of ['ltr', 'rtl']) {
+      for (const [coverage, fields, quiet] of fieldCases) {
+        test(`TextField ${coverage} (${dir}) @webkit`, async ({ page }) => {
+          await page.goto(`${path}?dir=${dir}`);
+          expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(phone);
+
+          for (const [name, before, after, opposite] of fields) {
+            await test.step(name, async () => {
+              const input = page.getByRole('textbox', { name, exact: true });
+              await input.scrollIntoViewIfNeeded();
+              const layout = await input.evaluate((node) => {
+                const wrapper = node.parentElement!;
+                const box = wrapper.getBoundingClientRect();
+                const rect = node.getBoundingClientRect();
+                const style = getComputedStyle(wrapper);
+                const inputStyle = getComputedStyle(node);
+                const { paddingLeft, paddingRight } = inputStyle;
+                const rtl = style.direction === 'rtl';
+                const start = (bounds: DOMRect) => (rtl ? -bounds.right : bounds.left);
+                const end = (bounds: DOMRect) => (rtl ? -bounds.left : bounds.right);
+                const children = [...wrapper.childNodes].map((child) => {
+                  if (child instanceof Element) return child.getBoundingClientRect();
+                  const range = document.createRange();
+                  range.selectNodeContents(child);
+                  return range.getBoundingClientRect();
+                });
+                // Hit-test just inside the painted wrapper, not relative to the native input.
+                const y = box.top + box.height / 2;
+                const point = (x: number) => ({
+                  x,
+                  y,
+                  hit: document.elementFromPoint(x, y)?.tagName,
+                });
+                return {
+                  dir: style.direction,
+                  height: box.height,
+                  blockGaps: [rect.top - box.top, box.bottom - rect.bottom],
+                  startInset: start(children[0]!) - start(box),
+                  endInset: end(box) - end(children.at(-1)!),
+                  inputDir: inputStyle.direction,
+                  slotDirs: [...wrapper.querySelectorAll('bdi')].map(
+                    (slot) => getComputedStyle(slot).direction
+                  ),
+                  paddingInlineStart: rtl ? paddingRight : paddingLeft,
+                  paddingInlineEnd: rtl ? paddingLeft : paddingRight,
+                  gaps: children.slice(1).map((child, i) => start(child) - end(children[i]!)),
+                  gap: parseFloat(style.columnGap),
+                  start: point(rtl ? box.right - 3 : box.left + 3),
+                  end: point(rtl ? box.left + 3 : box.right - 3),
+                };
+              });
+
+              for (const edge of ['start', 'end'] as const) {
+                if (edge === 'start' ? before : after) continue;
+                const { x, y, hit } = layout[edge];
+                expect.soft(hit, `${name}: ${edge} edge hit target`).toBe('INPUT');
+                await input.evaluate((node) => node.blur());
+                const press = () => (phone ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
+                await press();
+                await expect
+                  .soft(input, `${name}: focus at ${edge} edge`)
+                  .toBeFocused({ timeout: 1000 });
+                if (!before && !after) {
+                  await input.focus();
+                  await press();
+                  await expect
+                    .soft(input, `${name}: keeps focus at ${edge} edge`)
+                    .toBeFocused({ timeout: 1000 });
+                }
+              }
+
+              const oppositeDir = dir === 'rtl' ? 'ltr' : 'rtl';
+              expect(layout.dir).toBe(dir);
+              expect(layout.inputDir).toBe(opposite === 'input' ? oppositeDir : dir);
+              if (opposite === 'slots') expect(layout.slotDirs).toEqual([oppositeDir, oppositeDir]);
+              expect(layout.height).toBeGreaterThanOrEqual(phone ? 44 : quiet ? 30 : 34);
+              const inset = quiet ? 0 : 10;
+              for (const gap of layout.blockGaps) expect(gap).toBeCloseTo(0, 1);
+              expect
+                .soft(layout.startInset, `${name}: start inset`)
+                .toBeCloseTo(before ? inset : 0, 1);
+              expect.soft(layout.endInset, `${name}: end inset`).toBeCloseTo(after ? inset : 0, 1);
+              for (const gap of layout.gaps)
+                expect.soft(gap, `${name}: slot gap`).toBeCloseTo(layout.gap, 1);
+              expect
+                .soft(layout.paddingInlineStart, `${name}: start padding`)
+                .toBe(`${before ? 0 : inset}px`);
+              expect
+                .soft(layout.paddingInlineEnd, `${name}: end padding`)
+                .toBe(`${after ? 0 : inset}px`);
+            });
+          }
+        });
+      }
+    }
+  });
+}
+
 for (const phone of [false, true]) {
   test.describe(phone ? 'phone bottom sheet' : 'desktop modal', () => {
     test.use({
@@ -140,6 +273,34 @@ for (const phone of [false, true]) {
   });
 }
 
+test('sizes the modal inspector like the side dock and fits it after resize @webkit', async ({
+  page,
+}) => {
+  const desktop = { width: 1200, height: 820 };
+  const fullWidth = 480; // 30rem at the default root font size.
+  await page.setViewportSize(desktop);
+  await page.goto(path);
+  await openInspector(page);
+  const sheet = inspector(page);
+  // The modal role is on the focus wrapper, not the Folds dialog surface inside it.
+  const modal = sheet.locator(':scope > *').first();
+  await expect.poll(async () => (await modal.boundingBox())?.width).toBe(fullWidth);
+
+  await page.setViewportSize({ ...desktop, width: 420 });
+  await expect.poll(async () => (await modal.boundingBox())?.width).toBe(388);
+  await expect(modal).toBeInViewport({ ratio: 1 });
+
+  await sheet.getByRole('button', { name: 'Close inspector' }).click();
+  await expect(sheet).toBeHidden();
+  await page.setViewportSize(desktop);
+  await openInspector(page, 'side');
+  const dock = sheet.locator('xpath=..');
+  expect(await sheet.boundingBox()).toMatchObject({
+    width: fullWidth,
+    height: (await dock.boundingBox())!.height,
+  });
+});
+
 test('scrolls to the date input and actions past wrapped presets in a short viewport @webkit', async ({
   page,
 }) => {
@@ -148,6 +309,7 @@ test('scrolls to the date input and actions past wrapped presets in a short view
   await openInspector(page);
   await inspector(page).getByRole('button', { name: 'Due date' }).click();
   const popup = inspector(page).getByRole('dialog', { name: 'Due date' });
+  await expect(popup).toHaveCSS('border-radius', '14px');
   const apply = popup.getByRole('button', { name: 'Apply', exact: true });
   await expect(apply).not.toBeInViewport({ ratio: 1 });
 

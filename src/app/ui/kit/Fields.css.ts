@@ -1,4 +1,4 @@
-import { globalStyle, style } from '@vanilla-extract/css';
+import { createVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { DARK_THEMES } from '../../preferences/themeNames';
 import { touchTarget } from '../styles/touchTarget';
@@ -47,9 +47,12 @@ export const ControlFocus = style({
   },
 });
 const invalid = '&&:is([data-invalid], :has(input[data-invalid]))';
+// The appearance supplies the inset; TextInput puts it on the input or occupied slot edge.
+export const textFieldInset = createVar();
 export const Inset = style([
   TouchControl,
   {
+    vars: { [textFieldInset]: toRem(10) },
     minBlockSize: toRem(34),
     minInlineSize: 0,
     border: 0,
@@ -57,23 +60,24 @@ export const Inset = style([
     selectors: {
       '&&': {
         borderRadius: toRem(10),
-        paddingInline: toRem(10),
+        paddingInline: textFieldInset,
         font: 'inherit',
         fontSize: toRem(13),
-        backgroundColor: `color-mix(in srgb, ${color.Background.Container} 66%, transparent)`,
-        boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${color.Surface.ContainerLine} 78%, transparent)`,
+        backgroundColor: `color-mix(in srgb, ${color.Background.Container} 46%, transparent)`,
+        boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${color.Surface.ContainerLine} 72%, transparent)`,
         transition: 'box-shadow 120ms ease, background-color 120ms ease',
       },
       '&&:focus-within': {
         outline: 'none',
-        backgroundColor: `color-mix(in srgb, ${color.Background.Container} 92%, transparent)`,
-        boxShadow: `inset 0 0 0 1px ${color.Primary.Main}, 0 0 0 3px ${color.Other.FocusRing}`,
+        backgroundColor: `color-mix(in srgb, ${color.Background.Container} 66%, transparent)`,
+        boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${color.Primary.Main} 88%, transparent), 0 0 0 2px color-mix(in srgb, ${color.Primary.Main} 16%, transparent)`,
       },
       [invalid]: { boxShadow: `inset 0 0 0 1.5px ${color.Critical.Main}` },
       [`${invalid}:focus-within`]: {
-        boxShadow: `inset 0 0 0 1.5px ${color.Critical.Main}, 0 0 0 3px color-mix(in srgb, ${color.Critical.Main} 28%, transparent)`,
+        boxShadow: `inset 0 0 0 1.5px ${color.Critical.Main}, 0 0 0 2px color-mix(in srgb, ${color.Critical.Main} 18%, transparent)`,
       },
-      '&:disabled, &:has(> input:disabled)': { opacity: 0.6 },
+      // Folds already dims the native input inside a TextField.
+      '&:disabled': { opacity: 0.6 },
     },
     '@media': {
       '(prefers-reduced-motion: reduce)': { selectors: { '&&': { transition: 'none' } } },
@@ -86,12 +90,95 @@ export const Inset = style([
     },
   },
 ]);
-export const TextInput = style({ selectors: { '&&': { blockSize: 'auto', inlineSize: '100%' } } });
+const quietHover = '&&:hover:where(:not(:focus-within))';
+export const Quiet = style([
+  TouchControl,
+  {
+    vars: { [textFieldInset]: '0px' },
+    minBlockSize: toRem(30),
+    minInlineSize: 0,
+    border: 0,
+    color: 'inherit',
+    selectors: {
+      '&&': {
+        backgroundColor: 'transparent',
+        borderRadius: 0,
+        font: 'inherit',
+        fontSize: toRem(13),
+        boxShadow: 'inset 0 -1px 0 0 color-mix(in srgb, currentColor 24%, transparent)',
+        transition: 'box-shadow 120ms ease',
+      },
+      // Keep the hover hairline less specific than the invalid hairline.
+      [quietHover]: {
+        boxShadow: 'inset 0 -1px 0 0 color-mix(in srgb, currentColor 44%, transparent)',
+      },
+      '&&:focus-within': {
+        outline: 'none',
+        boxShadow: `inset 0 -1.5px 0 0 ${color.Primary.Main}`,
+      },
+      [invalid]: { boxShadow: `inset 0 -1.5px 0 0 ${color.Critical.Main}` },
+      [`${invalid}:focus-within`]: { boxShadow: `inset 0 -2px 0 0 ${color.Critical.Main}` },
+    },
+    '@media': {
+      '(prefers-reduced-motion: reduce)': { selectors: { '&&': { transition: 'none' } } },
+      '(prefers-contrast: more)': {
+        selectors: {
+          [`&&, ${quietHover}`]: {
+            boxShadow: 'inset 0 -1.5px 0 0 color-mix(in srgb, currentColor 72%, transparent)',
+          },
+        },
+      },
+      '(forced-colors: active)': {
+        selectors: {
+          '&&': { borderBlockEnd: '1px solid FieldText' },
+          '&&:focus-within': {
+            borderBlockEndColor: 'Highlight',
+            outline: '2px solid Highlight',
+            outlineOffset: '2px',
+          },
+        },
+      },
+    },
+  },
+]);
+globalStyle(`${Inset}::placeholder, ${Inset} > input::placeholder, ${Quiet} > input::placeholder`, {
+  color: 'color-mix(in srgb, currentColor 89%, transparent)',
+  opacity: 1,
+  '@media': {
+    '(prefers-contrast: more)': {
+      color: 'color-mix(in srgb, currentColor 90%, transparent)',
+    },
+  },
+});
+const inputStartPadding = createVar();
+const inputEndPadding = createVar();
+export const TextInput = style({
+  vars: { [inputStartPadding]: textFieldInset, [inputEndPadding]: textFieldInset },
+  selectors: {
+    '&&': { blockSize: 'auto', inlineSize: '100%' },
+    // Beat both Inset and Folds' slot-specific padding, regardless of stylesheet order.
+    '&&&': { padding: 0 },
+    // A slot may render bare text. Keep occupied edge insets on the wrapper, using Folds' slot flags.
+    '&&&[data-ui-before=true]': {
+      paddingInlineStart: textFieldInset,
+      vars: { [inputStartPadding]: '0px' },
+    },
+    '&&&[data-ui-after=true]': {
+      paddingInlineEnd: textFieldInset,
+      vars: { [inputEndPadding]: '0px' },
+    },
+  },
+});
 globalStyle(`${TextInput} > input`, {
   alignSelf: 'stretch',
   blockSize: 'auto',
   minInlineSize: 0,
   fontSize: 'inherit',
+  paddingInline: `${inputStartPadding} ${inputEndPadding}`,
+});
+// Keep the padding on the wrapper's edges without overriding the input's text direction.
+globalStyle(`${TextInput}:dir(ltr) > input:dir(rtl), ${TextInput}:dir(rtl) > input:dir(ltr)`, {
+  paddingInline: `${inputEndPadding} ${inputStartPadding}`,
 });
 globalStyle(`${TextInput} input::-webkit-search-cancel-button`, { display: 'none' });
 export const ClearButton = style([

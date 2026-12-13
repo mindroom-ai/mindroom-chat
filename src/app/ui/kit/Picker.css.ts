@@ -1,6 +1,5 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { menuRadius } from '../glass/Surface.css';
 import { touchTarget } from '../styles/touchTarget';
 import { ControlFocus, TouchControl } from './Fields.css';
 
@@ -43,7 +42,6 @@ export const Menu = style({
   padding: config.space.S100,
 });
 export const DialogPanel = style({
-  borderRadius: menuRadius,
   inlineSize: 'auto',
   maxInlineSize: 'min(26rem, calc(100vi - 2rem))',
   padding: 0,

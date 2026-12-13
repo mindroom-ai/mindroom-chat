@@ -121,9 +121,13 @@ const expectThreadEventCount = (page: Page, count: number) =>
   expect(page.locator(`[data-thread-count="${count}"]`)).toBeAttached({ timeout: 30_000 });
 
 /** Signs the reader in and opens the seeded thread at its end, all of it loaded and still. */
-const openThread = async (browser: Browser, key: string, baseURL?: string) => {
+const openThread = async (browser: Browser, key: string, baseURL?: string, touch = false) => {
   const world = await seed(key);
-  const context = await browser.newContext({ viewport: { width: 1600, height: 1000 }, baseURL });
+  const context = await browser.newContext({
+    viewport: { width: 1600, height: 1000 },
+    baseURL,
+    ...(touch ? { hasTouch: true, isMobile: true } : {}),
+  });
   await context.route('**/v1/local-mindroom/connections', (route) =>
     route.fulfill({ json: { connections: [] } })
   );
@@ -157,6 +161,20 @@ const openThread = async (browser: Browser, key: string, baseURL?: string) => {
   return { world, context, page, banner, field, editTitle };
 };
 
+// The chrome's inset needs to be part of the native input, not a separate click target.
+const pressTitleInset = async (page: Page, field: Locator, touch = false) => {
+  const point = await field.evaluate((input) => {
+    const { left, top, height } = input.parentElement!.getBoundingClientRect();
+    const x = left + 4;
+    const y = top + height / 2;
+    return { x, y, hitsInput: document.elementFromPoint(x, y) === input };
+  });
+  expect(point.hitsInput).toBe(true);
+  if (touch) await page.touchscreen.tap(point.x, point.y);
+  else await page.mouse.click(point.x, point.y);
+  await expect(field).toBeFocused();
+};
+
 const checkTyping = async (browser: Browser, engine: string, baseURL?: string) => {
   const { context, page, banner, field, editTitle } = await openThread(
     browser,
@@ -186,6 +204,8 @@ const checkTyping = async (browser: Browser, engine: string, baseURL?: string) =
     offsets.map((offset) => Math.abs(offset) <= 1),
     `px the timeline scrolled up after each typed character: ${offsets.join(', ')}`
   ).toEqual(offsets.map(() => true));
+  await pressTitleInset(page, field);
+  await expect(field).toHaveValue(`${ROOT}${TYPED}`);
   await page.keyboard.press('Escape');
   await expect(field).toHaveCount(0);
   await expect.poll(async () => (await timeline(banner)).padding).toBe(padding);
@@ -289,3 +309,20 @@ for (const [name, check] of [
     }
   });
 }
+
+test('tapping inside the title inset keeps editing on a coarse pointer', async ({
+  browser,
+  baseURL,
+}) => {
+  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+  const { context, page, field, editTitle } = await openThread(browser, 'ct', baseURL, true);
+  try {
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+    await editTitle();
+    await field.fill(`${ROOT}${TYPED}`);
+    await pressTitleInset(page, field, true);
+    await expect(field).toHaveValue(`${ROOT}${TYPED}`);
+  } finally {
+    await context.close();
+  }
+});

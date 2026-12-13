@@ -133,6 +133,23 @@ vi.mock('folds', async () => {
     Button: button,
     Icon: passthrough,
     IconButton: button,
+    Input: ({
+      before,
+      after,
+      inputSize,
+      variant: _variant,
+      size: _size,
+      radii: _radii,
+      outlined: _outlined,
+      ...props
+    }: React.ComponentProps<typeof import('folds').Input>) =>
+      reactModule.createElement(
+        'div',
+        null,
+        before,
+        reactModule.createElement('input', { ...props, size: inputSize }),
+        after
+      ),
     DefaultReset: 'reset',
     color: {
       Critical: { Main: '#f00' },
@@ -148,6 +165,8 @@ vi.mock('folds', async () => {
       Check: 'Check',
       ChevronBottom: 'ChevronBottom',
       ChevronTop: 'ChevronTop',
+      Cross: 'Cross',
+      Filter: 'Filter',
       Hash: 'Hash',
       Link: 'Link',
       Message: 'Message',
@@ -1391,7 +1410,8 @@ describe('Home', () => {
     const { renderer, store } = renderHome([roomId, spaceId]);
     const buttons = () =>
       renderer.root.findAll(
-        (node) => node.type === 'button' && node.props['aria-label'] === outsideOptions['aria-label']
+        (node) =>
+          node.type === 'button' && node.props['aria-label'] === outsideOptions['aria-label']
       );
     const menuProps = { role: 'menu', ...outsideOptions };
     const updateSpaceChildren = (children: string[]) =>

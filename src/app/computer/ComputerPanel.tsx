@@ -22,6 +22,7 @@ import type { ComputerAgent, ComputerStatus, ComputerStreamConnection } from './
 import { sendComputerContinuation } from './continuation';
 import { hasCoarsePointer } from './computerFocus';
 import { IconTooltip } from '../ui/IconTooltip';
+import { Select } from '../ui/kit/Select';
 import { PanelHeaderControls } from '../ui/panels/PanelFrame';
 import { usePanelFrame } from '../ui/panels/panelFrameContext';
 import { ExpandIcon, ShrinkIcon } from '../ui/panels/panelIcons';
@@ -604,6 +605,12 @@ export function ComputerPanel({
     setPhase('disconnected');
   };
 
+  const chooseAgent = (value: string) => {
+    const nextAgentId = value || undefined;
+    setChosenAgentId(nextAgentId);
+    if (nextAgentId !== activeAgentId) setActiveAgentId(undefined);
+  };
+
   const statusText = phaseLabel(phase, status, connected);
   const connectingScreen = !stream && (phase === 'connecting' || phase === 'reconnecting');
   // Only a class changes, so the screen is never remounted when the layout switches.
@@ -650,27 +657,20 @@ export function ComputerPanel({
 
         <div className={css.Body}>
           {(agents.length > 1 || !selectedAgent) && (
-            <label className={css.AgentField} htmlFor="mindroom-computer-agent">
-              <Text size="L400">Agent</Text>
-              <select
-                id="mindroom-computer-agent"
-                className={css.AgentSelect}
-                aria-label="Agent"
-                value={chosenAgent?.userId ?? ''}
-                onChange={(event) => {
-                  const nextAgentId = event.currentTarget.value || undefined;
-                  setChosenAgentId(nextAgentId);
-                  if (nextAgentId !== activeAgentId) setActiveAgentId(undefined);
-                }}
-              >
-                <option value="">Choose an agent</option>
-                {agents.map((agent) => (
-                  <option key={agent.userId} value={agent.userId}>
-                    {agent.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <div className={css.AgentField}>
+              <Text as="span" size="L400">
+                Agent
+              </Text>
+              <Select
+                ariaLabel="Agent"
+                placeholder="Choose an agent"
+                value={chosenAgent?.userId}
+                clearable
+                onChange={chooseAgent}
+                onClear={() => chooseAgent('')}
+                options={agents.map((agent) => ({ value: agent.userId, label: agent.name }))}
+              />
+            </div>
           )}
 
           {stream && (
