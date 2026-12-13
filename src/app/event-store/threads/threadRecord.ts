@@ -53,7 +53,11 @@ import {
   planCompleteAttachmentSends,
   relatedAttachmentIdentity,
 } from '../timeline/completeAttachmentSends';
-import { hasAttachmentSendRowOwner, memberTimelineSet } from '../timeline/attachmentSendRowOwners';
+import {
+  hasAttachmentSendRowOwner,
+  isQuietAttachmentAnchor,
+  memberTimelineSet,
+} from '../timeline/attachmentSendRowOwners';
 import { getThreadTimelineEvents } from '../timeline/linkedTimelines';
 import { getRoomPinnedEventIds } from './threadPinning';
 
@@ -534,19 +538,18 @@ export const buildThreadRecord = ({
     linkedReplies.length || fallbackReplies?.length
       ? [...linkedReplies, ...visibleReplyEvents, ...(fallbackReplies ?? [])]
       : visibleReplyEvents;
+  const getAttachmentContent = (event: MatrixEvent) => {
+    const fallback = thread?.timelineSet ?? room.getUnfilteredTimelineSet();
+    const set = relatedAttachmentKeys?.length ? memberTimelineSet(room, event, fallback) : fallback;
+    return getLatestMessageContent(event, getEditedEvent(event.getId()!, event, set));
+  };
   const completeSends = sendReplies.length
     ? planCompleteAttachmentSends(
         resolvedThreadRootEvent ? [resolvedThreadRootEvent, ...sendReplies] : sendReplies,
         {
           relatedContentKeys: relatedAttachmentKeys,
           isAvailable: (event) => !isKnownRedactedEventId(room, event.getId()!),
-          getContent: (event) => {
-            const fallback = thread?.timelineSet ?? room.getUnfilteredTimelineSet();
-            const set = relatedAttachmentKeys?.length
-              ? memberTimelineSet(room, event, fallback)
-              : fallback;
-            return getLatestMessageContent(event, getEditedEvent(event.getId()!, event, set));
-          },
+          getContent: getAttachmentContent,
         }
       )
     : [];
@@ -560,6 +563,10 @@ export const buildThreadRecord = ({
     const children = send.members.filter((event) => event !== send.anchor);
     const textAnchored = send.anchor === send.caption;
     if (textAnchored) {
+      if (
+        isQuietAttachmentAnchor(room, send.anchor, getAttachmentContent(send.anchor), currentUserId)
+      )
+        continue;
       const pinned = (attachmentPins ??= new Set(getRoomPinnedEventIds(room)));
       const roomSet = room.getUnfilteredTimelineSet();
       if (

@@ -209,6 +209,17 @@ test('related media stays on its text in the room and thread while the plugin is
     await expect(copy('west.png')).toHaveCount(0);
     await redactEvent(HOMESERVER, user.accessToken, roomId, reaction, 'Remove reaction');
     await expect(copy('west.png')).toBeVisible();
+    const photoFork = await sendRoomMessage(HOMESERVER, user.accessToken, roomId, {
+      msgtype: 'm.text',
+      body: 'A conversation about the west photo',
+      'io.mindroom.fork': { thread_id: west, event_id: west },
+    });
+    await expect(copy('west.png')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
+    await expect(row(west)).toBeVisible();
+    await chip.click();
+    await redactEvent(HOMESERVER, user.accessToken, roomId, photoFork, 'Remove photo fork');
+    await expect(copy('west.png')).toBeVisible();
     await page.getByRole('button', { name: 'Back', exact: true }).click();
 
     const fork = await sendRoomMessage(HOMESERVER, user.accessToken, roomId, {

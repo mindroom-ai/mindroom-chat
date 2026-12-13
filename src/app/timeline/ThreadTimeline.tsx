@@ -44,6 +44,7 @@ import { useThreadTimelineState } from './useThreadTimelineState';
 import { usePinnedEventIds } from '../event-store/threads/useThreadPinning';
 import { useCachedThreadRoot } from '../event-store/sdk/cachedThreadRoots';
 import { useThreadForkPrefix } from '../threads/fork/useThreadForkPrefix';
+import { useRoomThreadForks } from '../threads/fork/useThreadForks';
 import { ThreadForkDivider } from '../threads/fork/ThreadForkDivider';
 import { ForkDraftPrefixRow } from './RoomTimeline.css';
 import { useThreadSession } from '../threads/open/useThreadSession';
@@ -92,6 +93,7 @@ import {
 import { isLocalEchoEventId } from '../event-store/threads/threadRouteUtils';
 import { eventBelongsToThread, getKnownThreadReplyCount } from '../event-store/threads/threadUtils';
 import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines';
+import { isQuietAttachmentAnchor } from '../event-store/timeline/attachmentSendRowOwners';
 import { useRoomBackgroundJobs } from '../matrix/hooks/useRoomBackgroundJobs';
 import { roomTrustContextFor } from '../matrix/protocol/agentTrustStore';
 import { isSilentScheduledWakeCandidate } from '../matrix/protocol/silentScheduleRun';
@@ -689,6 +691,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     rowDataRevision,
     forceDataRender
   );
+  const relatedAttachmentForks = useRoomThreadForks(room, mx, !!rootSiblings?.length);
   const attachmentSends = useMemo(() => {
     if (findSearching) return EMPTY_ATTACHMENT_SEND_ROWS;
     const pinned = new Set(pinnedRowIds);
@@ -700,6 +703,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       relatedContentKeys,
       extraEvents: rootSiblings,
       getContent: getRowContent,
+      keepsTextAnchorRow: (event) =>
+        modelChanges.byMarkerId.has(event.getId()!) ||
+        modelChanges.hiddenEventIds.has(event.getId()!) ||
+        isQuietAttachmentAnchor(room, event, getRowContent(event), viewerId),
       isHidden: (event) => {
         const id = event.getId() ?? '';
         return (
@@ -714,6 +721,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       keepsRow: (event, group) =>
         ownsAttachmentSendRow(room, event, rowTimelineSet, pinned, {
           forksByPoint,
+          forksByThread: relatedAttachmentForks,
           textAnchored: group.anchor === group.caption,
         }),
     });
@@ -724,7 +732,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     forksByPoint,
     getRowContent,
     isHiddenWithoutPastes,
+    modelChanges,
     pinnedRowIds,
+    relatedAttachmentForks,
     relatedContentKeys,
     replyCards,
     room,
@@ -733,6 +743,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     rowTimelineSet,
     secretRequestPlan.byReply,
     threadEvents,
+    viewerId,
     voiceTranscripts,
   ]);
   const threadRowsWithAttachmentMembers = useMemo(

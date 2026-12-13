@@ -388,10 +388,8 @@ export function RoomRowsTimeline({
         const textAnchored = group.anchor === group.caption;
         return ownsAttachmentSendRow(room, event, rowTimelineSet, pinned, {
           textAnchored,
-          forksByPoint:
-            (showThreadRepliesInRoom && textAnchored
-              ? relatedAttachmentForksByThread?.get(event.threadRootId ?? '')
-              : undefined) ?? feature.forksByPoint,
+          forksByPoint: feature.forksByPoint,
+          forksByThread: relatedAttachmentForksByThread,
           fallbackReplyCount: textAnchored
             ? Math.max(
                 attachmentReplyCounts?.get(id) ?? 0,

@@ -4,7 +4,10 @@ import {
   relatedAttachmentIdentity,
   type CompleteAttachmentSend,
 } from '../event-store/timeline/completeAttachmentSends';
-import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines';
+import {
+  getLinkedTimelines,
+  getThreadTimelineEvents,
+} from '../event-store/timeline/linkedTimelines';
 import { hasAttachmentSendRowOwner } from '../event-store/timeline/attachmentSendRowOwners';
 import { isThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { isKnownRedactedEventId } from '../matrix/eventRevision';
@@ -60,7 +63,13 @@ export const loadedRoomAttachmentSiblings = (
   const matches = (event: MatrixEvent) => times.get(event.getSender() ?? '')?.has(event.getTs());
   // Prefer the full history projection's order, including replies retained only by Classic.
   const siblings = orderedRows?.filter(matches) ?? [];
-  for (const timeline of room.getUnfilteredTimelineSet().getTimelines()) {
+  const roomSet = room.getUnfilteredTimelineSet();
+  // The SDK registers segments in creation order, not history order.
+  const timelines = new Set([
+    ...getLinkedTimelines(roomSet.getLiveTimeline()),
+    ...roomSet.getTimelines(),
+  ]);
+  for (const timeline of timelines) {
     for (const event of timeline.getEvents()) {
       if (!isThreadReplyEvent(event.getId() ?? '', event.threadRootId) && matches(event)) {
         siblings.push(event);
@@ -87,6 +96,7 @@ export const attachmentSendRows = ({
   extraEvents,
   getContent,
   isHidden,
+  keepsTextAnchorRow,
   keepsRow,
   room,
 }: {
@@ -96,6 +106,7 @@ export const attachmentSendRows = ({
   loadedChildren?: (anchor: MatrixEvent) => readonly MatrixEvent[] | undefined;
   getContent?: (event: MatrixEvent) => Record<string, unknown>;
   isHidden?: (event: MatrixEvent) => boolean;
+  keepsTextAnchorRow?: (event: MatrixEvent) => boolean;
   keepsRow?: (event: MatrixEvent, group: CompleteAttachmentSend) => boolean;
   room?: Room;
 }): AttachmentSendRows => {
@@ -120,8 +131,10 @@ export const attachmentSendRows = ({
   const hiddenEventIds = new Set<string>();
   for (const group of groups) {
     const id = group.anchor.getId()!;
+    if (!rowIds.has(id) || (group.anchor === group.caption && keepsTextAnchorRow?.(group.anchor)))
+      continue;
     const tail = group.members.filter((event) => event !== group.anchor);
-    if (!rowIds.has(id) || tail.some((event) => keepsRow?.(event, group))) continue;
+    if (tail.some((event) => keepsRow?.(event, group))) continue;
     byAnchor.set(id, group);
     tail.forEach((event) => hiddenEventIds.add(event.getId()!));
   }

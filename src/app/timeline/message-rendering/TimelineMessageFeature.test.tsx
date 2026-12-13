@@ -56,6 +56,7 @@ const forksByPoint = vi.hoisted(() => ({
   empty: new Map(),
 }));
 vi.mock('../../threads/fork/useThreadForks', () => ({
+  useRoomThreadForks: () => undefined,
   useThreadForks: (room: { roomId: string }, threadId: string | undefined) => {
     forksByPoint.asked.push([room.roomId, threadId]);
     return threadId ? forksByPoint.value : forksByPoint.empty;
