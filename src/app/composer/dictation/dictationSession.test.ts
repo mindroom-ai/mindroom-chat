@@ -64,7 +64,7 @@ type FakeCaptureRig = {
   captureFactory: DictationCaptureFactory;
   pushFrame: (frame: Float32Array) => void;
   triggerTrackEnded: () => void;
-  stopAndFlush: ReturnType<typeof vi.fn>;
+  stopAndFlush: ReturnType<typeof vi.fn<() => Promise<void>>>;
   dispose: ReturnType<typeof vi.fn>;
   setTailOnStop: (frames: Float32Array[]) => void;
 };
@@ -524,6 +524,39 @@ describe('createDictationSession', () => {
     });
     expect(rig.stopAndFlush).toHaveBeenCalledTimes(1);
     expect(transcribe).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['park', 'finish'])('keeps the Pause tail when %s cancels Resume', async (action) => {
+    const rig = createFakeCaptureRig();
+    const session = createDictationSession({
+      client: { transcribe: vi.fn(async () => ({ text: 'Tail captured.', seconds: 0.3 })) },
+      loadVad: async () => makeVad(),
+      captureFactory: rig.captureFactory,
+    });
+    let settleStop!: () => void;
+    const stopping = new Promise<void>((resolve) => {
+      settleStop = resolve;
+    });
+    rig.stopAndFlush.mockImplementationOnce(async () => {
+      await stopping;
+      rig.pushFrame(makeFrame(0.3));
+    });
+
+    await session.start();
+    rig.pushFrame(makeFrame(0.3));
+    const pausing = session.pause();
+    const resuming = session.resume();
+    expect(session.getSnapshot().phase).toBe('requesting');
+    if (action === 'park') session.park();
+    const finishing = action === 'finish' ? session.finish() : undefined;
+    settleStop();
+
+    await pausing;
+    await expect(resuming).resolves.toBe(false);
+    await expect(finishing ?? session.finish()).resolves.toEqual({
+      status: 'completed',
+      text: 'Tail captured.',
+    });
   });
 
   it('pauses visibly and flushes captured speech when track.onended fires unexpectedly', async () => {
