@@ -266,11 +266,20 @@ test(
       view.scrollTop = 2500;
     });
     await expect.poll(async () => (await readFrames(page)).at(-1)?.cards[0]).toContain('planting');
-    // Includes SDK sync-store's normal save delay and the continuous viewport checkpoint.
-    await page.waitForTimeout(2_000);
+    await Promise.all(
+      rooms.map((roomId) =>
+        expect.poll(() => readJoinedRoomFromSavedSync(page, roomId)).toBeDefined()
+      )
+    );
     const warm = (await readFrames(page)).at(-1)!;
     expect(warm.keys.length).toBeGreaterThan(1);
     expect(warm.scrollTop).toBeGreaterThan(2000);
+    await expect
+      .poll(async () => (await readCheckpointRow(page, LOCATION))?.allThreads?.location)
+      .toMatchObject({
+        scrollTop: warm.scrollTop,
+        anchors: warm.keys.map((rootId) => ({ rootId })),
+      });
     await shot(page, 'warm');
     const savedPosition = await readCheckpointRow(page, LOCATION);
     await test.info().attach('saved-position', {
@@ -330,8 +339,18 @@ test(
       expect(Math.abs(returned.offset - first.offset)).toBeLessThanOrEqual(2);
       expect(gate.requests).toBeGreaterThan(0);
       expect(gate.responses).toBe(0);
-      const replied = cold.waitForResponse(
-        (response) => response.url().includes('/threads?') && response.ok()
+      const replied = Promise.all(
+        rooms.map((roomId) =>
+          cold.waitForResponse((response) => {
+            const url = new URL(response.url());
+            return (
+              response.ok() &&
+              url.origin === HOMESERVER &&
+              url.searchParams.get('include') !== 'participated' &&
+              decodeURIComponent(url.pathname).endsWith(`/rooms/${roomId}/threads`)
+            );
+          })
+        )
       );
       gate.release();
       await replied;
@@ -483,6 +502,20 @@ test.describe('Encrypted All threads', () => {
       await expect(card).toBeInViewport();
       await afterPaint(cold);
       checkView((await readFrames(cold)).at(-1)!);
+
+      // The two oldest hits, one in each field, are outside both sync and the saved viewport.
+      const view = cold.locator(LIST);
+      await view.evaluate((el) => {
+        el.scrollTop = el.scrollHeight;
+      });
+      await expect
+        .poll(async () => (await readFrames(cold)).at(-1)?.keys.slice(-2))
+        .toEqual([rows[1]!.id, rows[0]!.id]);
+      await expect(view.locator(`[data-thread-root-id="${rows[2]!.id}"]`)).toHaveCount(0);
+      await view.evaluate((el, top) => {
+        el.scrollTop = top;
+      }, warm.scrollTop);
+      await expect.poll(async () => (await readFrames(cold)).at(-1)?.keys).toEqual(warm.keys);
 
       // A real change while held distinguishes convergence from just retaining the same frame.
       await tagThread(reader, roomId, target.id, 'blooming');
