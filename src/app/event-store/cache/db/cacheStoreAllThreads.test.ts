@@ -685,3 +685,18 @@ it('ranks a stale dependency by surviving activity when filling the cold window'
   const page = await loadAllThreadsCheckpoint(SESSION, [ORCHARD], { global: true, limit: 1 });
   expect(page.facts.get(ORCHARD)?.map((f) => f.id)).toEqual(['$younger']);
 });
+
+it('skips ineligible anchors and resumes at newest after an anchor-only page', async () => {
+  await save(ORCHARD, fact('$recent'), fact('$deep', false));
+  const deep = { roomId: ORCHARD, rootId: '$deep' };
+  const global = await loadAllThreadsCheckpoint(SESSION, [ORCHARD], {
+    global: true,
+    limit: 1,
+    anchors: [{ ...deep, roomId: GARDEN }, { ...deep, rootId: 'invalid' }, deep],
+  });
+  expect.soft(global.facts.get(ORCHARD)).toEqual([fact('$deep', false)]);
+  const page = await loadAllThreadsCheckpoint(SESSION, [ORCHARD], { limit: 1, anchors: [deep] });
+  expect(page.next).toBeDefined();
+  const recent = await loadAllThreadsCheckpoint(SESSION, [ORCHARD], { limit: 1, after: page.next });
+  expect(recent.facts.get(ORCHARD)).toEqual([fact('$recent')]);
+});

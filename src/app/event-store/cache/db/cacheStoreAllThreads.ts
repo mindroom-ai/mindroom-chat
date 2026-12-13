@@ -365,12 +365,13 @@ export const loadAllThreadsCheckpoint = async (
       )
         location = normalizeLocation(row.allThreads.location);
     }
-    const requested = query.anchors ?? location?.anchors;
+    const requested = (query.anchors ?? location?.anchors)?.filter(
+      ({ roomId, rootId }) => leases.has(roomId) && isEventId(rootId)
+    );
     if (requested?.length)
       await Promise.all(
         requested.slice(0, limit).map(async ({ roomId, rootId }) => {
-          const lease = leases.get(roomId);
-          if (!lease || !isEventId(rootId)) return;
+          const lease = leases.get(roomId)!;
           const row = await requestResult<Row | undefined>(meta.get(factKey(roomId, rootId)));
           if (!row) return;
           const [fact] = await validate(lease, [row]);
@@ -378,7 +379,12 @@ export const loadAllThreadsCheckpoint = async (
         })
       );
     let needed = limit - anchors.size;
-    if (!needed || !leases.size) return;
+    if (!needed) {
+      // Anchors consumed no activity. Resume at the prior cursor or above every finite timestamp.
+      next = query.after ?? { roomId: '', activity: Infinity, id: '' };
+      return;
+    }
+    if (!leases.size) return;
     let size = Math.ceil(limit / leases.size);
     const fill = async (lease: Lease, start: IDBValidKey) => {
       const range = IDBKeyRange.bound(start, [lease.roomId, ''], true, true);
