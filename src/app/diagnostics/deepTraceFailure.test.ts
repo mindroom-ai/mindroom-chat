@@ -612,6 +612,36 @@ describe('deep diagnostic trace storage failure', () => {
         expect(close).toHaveBeenCalledOnce();
       };
     };
+    const seedLiveRing = async (eventCount = 1) => {
+      const { openDB } = await vi.importActual<typeof import('idb')>('idb');
+      const db = await openDB(trace.DEEP_TRACE_DB_NAME, 1, {
+        upgrade(upgrading) {
+          upgrading.createObjectStore('events', { autoIncrement: true });
+          upgrading.createObjectStore('meta');
+        },
+      });
+      await db.add('events', {
+        schemaVersion: 1,
+        sessionId: 'earlier-session',
+        sequence: 1,
+        at: 1,
+        monotonicMs: 1,
+        name: 'test.seeded',
+        bytes: 100,
+      });
+      await db.put(
+        'meta',
+        {
+          eventCount,
+          byteCount: 100,
+          droppedEventCount: 0,
+          oldestAt: 1,
+          newestAt: 1,
+        },
+        'stats'
+      );
+      return db;
+    };
     const unhandled = vi.fn();
     let dispose: () => void;
 
@@ -731,9 +761,9 @@ describe('deep diagnostic trace storage failure', () => {
         expect(tracked.openLive).toHaveBeenCalledOnce();
         await vi.advanceTimersByTimeAsync(1);
         await vi.waitFor(() => expect(trace.getDeepTraceHealthSnapshot().flushing).toBe(false));
-        hung.resolve(1);
-        await nextTurn();
-        done.reject(new DOMException('Late abort', 'AbortError'));
+        // Real IndexedDB rejects requests that were pending when the transaction aborted.
+        hung.reject(new DOMException('Late request abort', 'AbortError'));
+        done.reject(new DOMException('Late transaction abort', 'AbortError'));
         await nextTurn();
         expect(openCursor).not.toHaveBeenCalled();
         expect(put).not.toHaveBeenCalled();
@@ -986,6 +1016,117 @@ describe('deep diagnostic trace storage failure', () => {
       expect(tracked.openLive).toHaveBeenCalledTimes(2);
       expect((await trace.readDeepTraceSnapshot()).events).toEqual([]);
       expect(await trace.readAbnormalDeepTraceSnapshot()).toBeNull();
+    });
+
+    it('keeps cleared ring stats when Clear joins an activation waiting for open', async () => {
+      const db = await seedLiveRing(trace.DEEP_TRACE_MAX_EVENTS);
+      const opening = deferred<IDBPDatabase>();
+      mocks.openDB.mockReturnValueOnce(opening.promise);
+      try {
+        const enabling = trace.setDeepTraceEnabled(true);
+        const clearing = trace.clearDeepTrace();
+        opening.resolve(db);
+        await Promise.all([enabling, clearing]);
+        trace.recordDeepTraceEvent('test.after_startup_clear', undefined, { flush: true });
+        expect(await trace.readDeepTraceSnapshot()).toMatchObject({
+          stats: { eventCount: 1 },
+          events: [expect.objectContaining({ name: 'test.after_startup_clear' })],
+        });
+      } finally {
+        opening.resolve(db);
+      }
+    });
+
+    it.each(['closed', 'timed out'])(
+      'retries activation when a reused opener is %s',
+      async (failure) => {
+        const tracked = await trackLiveDatabase();
+        let reading: PromiseLike<unknown> | undefined;
+        if (failure === 'closed') {
+          await trace.readDeepTraceSnapshot();
+          forceCloseDatabase(unwrap(tracked.database) as never);
+        } else {
+          tracked.openLive.mockReturnValueOnce(deferred<IDBPDatabase>().promise);
+          reading = expect(trace.readDeepTraceSnapshot()).rejects.toMatchObject({
+            name: 'TimeoutError',
+          });
+          await vi.waitFor(() => expect(tracked.openLive).toHaveBeenCalledOnce());
+        }
+        const enabling = trace.setDeepTraceEnabled(true);
+        if (reading) {
+          await vi.advanceTimersByTimeAsync(10_000);
+          await reading;
+        }
+        await expect(enabling).resolves.toBe(true);
+        expect(trace.getDeepTraceRuntimeStatus()).toBe('recording');
+        expect(tracked.openLive).toHaveBeenCalledTimes(2);
+      }
+    );
+
+    it('finishes the Debug Mode off wipe when the live opener resolves at 12 s', async () => {
+      const { DEBUG_MODE_KEY, setDebugModeEnabled } = await import('./debugMode');
+      const { buildDiagnosticsPayload } = await import('./diagnosticsExport');
+      const { openDB } = await vi.importActual<typeof import('idb')>('idb');
+      const db = await seedLiveRing();
+      const slow = await openDB(trace.DEEP_TRACE_DB_NAME);
+      const close = vi.spyOn(slow, 'close');
+      const opening = deferred<IDBPDatabase>();
+      mocks.openDB.mockReturnValueOnce(opening.promise);
+      window.localStorage.setItem(DEBUG_MODE_KEY, '1');
+      const settled = vi.fn();
+      void setDebugModeEnabled(false).then(settled, settled);
+      try {
+        await nextTurn(); // Debug Mode off awaits opt-out before starting the wipe.
+        // Let the independent archive wipe settle without advancing the open deadline.
+        expect(await trace.readAbnormalDeepTraceSnapshot()).toBeNull();
+        await vi.advanceTimersByTimeAsync(9_999);
+        expect(settled).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(settled).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ name: 'TimeoutError' })
+        );
+        expect(window.localStorage.getItem(DEBUG_MODE_KEY)).toBeNull();
+        expect(await db.count('events')).toBe(1);
+        await vi.advanceTimersByTimeAsync(2_000);
+        opening.resolve(slow);
+        await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+        expect(await db.count('events')).toBe(0);
+        expect((await buildDiagnosticsPayload(12_000)).deepTrace.events).toEqual([]);
+      } finally {
+        opening.resolve(slow);
+        db.close();
+      }
+    });
+
+    it('does not wipe a post-clear write when the old live opener resolves late', async () => {
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+      const tracked = await trackLiveDatabase();
+      await trace.setDeepTraceEnabled(true);
+      const { openDB } = await vi.importActual<typeof import('idb')>('idb');
+      const slow = await openDB(trace.DEEP_TRACE_DB_NAME);
+      const close = vi.spyOn(slow, 'close');
+      unwrap(tracked.database).dispatchEvent(new IDBVersionChangeEvent('versionchange'));
+      const opening = deferred<IDBPDatabase>();
+      tracked.openLive.mockReturnValueOnce(opening.promise);
+      try {
+        const clearing = expect(trace.clearDeepTrace()).rejects.toMatchObject({
+          name: 'TimeoutError',
+        });
+        expect(await trace.readAbnormalDeepTraceSnapshot()).toBeNull();
+        await vi.advanceTimersByTimeAsync(10_000);
+        await clearing;
+        await vi.advanceTimersByTimeAsync(1_000);
+        trace.recordDeepTraceEvent('test.write_on_replacement', undefined, { flush: true });
+        const kept = expect.objectContaining({ name: 'test.write_on_replacement' });
+        expect((await trace.readDeepTraceSnapshot()).events).toContainEqual(kept);
+        await vi.advanceTimersByTimeAsync(1_000);
+        opening.resolve(slow);
+        await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+        expect((await trace.readDeepTraceSnapshot()).events).toContainEqual(kept);
+        expect(tracked.openLive).toHaveBeenCalledTimes(3);
+      } finally {
+        opening.resolve(slow);
+      }
     });
 
     it('releases a blocking connection before the next flush', async () => {

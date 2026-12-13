@@ -39,6 +39,7 @@ const MAX_DATA_FIELDS = Math.max(
 );
 
 const DEEP_TRACE_DB_VERSION = 1;
+const DEEP_TRACE_ABNORMAL_DB_VERSION = 1;
 const EVENT_STORE = 'events';
 const META_STORE = 'meta';
 const STATS_KEY = 'stats';
@@ -210,11 +211,13 @@ const EMPTY_STATS: DeepTraceStats = {
 type DatabaseOpening = {
   promise: Promise<IDBPDatabase<DeepTraceDB>>;
   close: () => void;
+  beforeClose: Set<(db: IDBPDatabase<DeepTraceDB>) => Promise<void>>;
   pendingReads: number;
 };
 type AbnormalDatabasePromise = Promise<IDBPDatabase<AbnormalDeepTraceDB>>;
 
 let databaseOpening: DatabaseOpening | undefined;
+let liveWriteSequence = 0;
 let abnormalDatabasePromise: AbnormalDatabasePromise | undefined;
 let runtime: Runtime | undefined;
 let requestSequence = 0;
@@ -457,12 +460,7 @@ const isErrorName = (error: unknown, name: string): boolean =>
 const timeoutError = (label: string): DOMException =>
   new DOMException(`Deep trace ${label} timed out`, 'TimeoutError');
 
-const withIdbTimeout = <T>(
-  work: Promise<T>,
-  label: string,
-  onTimeout: () => void,
-  timeoutMs = IDB_OPERATION_TIMEOUT_MS
-): Promise<T> =>
+const withIdbTimeout = <T>(work: Promise<T>, label: string, onTimeout: () => void): Promise<T> =>
   new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       try {
@@ -470,7 +468,7 @@ const withIdbTimeout = <T>(
       } finally {
         reject(timeoutError(label));
       }
-    }, timeoutMs);
+    }, IDB_OPERATION_TIMEOUT_MS);
     void work.then(resolve, reject).finally(() => clearTimeout(timer));
   });
 
@@ -487,14 +485,20 @@ const openDatabase = (): DatabaseOpening => {
     'database open',
     () => releaseDatabase(opening)
   );
-  let closed = false;
   const opening: DatabaseOpening = {
     promise,
     pendingReads: 0,
+    beforeClose: new Set(),
     close: () => {
-      if (closed) return;
-      closed = true;
-      void rawPromise.then((db) => db.close()).catch(() => undefined);
+      void rawPromise
+        .then(async (db) => {
+          try {
+            for (const work of opening.beforeClose) await work(db).catch(() => undefined);
+          } finally {
+            db.close();
+          }
+        })
+        .catch(() => undefined);
     },
   };
   void promise.catch(() => undefined);
@@ -508,10 +512,14 @@ const hasPendingReads = (): boolean => (databaseOpening?.pendingReads ?? 0) > 0;
 const getAbnormalDatabase = (): AbnormalDatabasePromise => {
   if (abnormalDatabasePromise) return abnormalDatabasePromise;
   // Background archive writes and wipes still need to finish after an export stops waiting.
-  const promise = openDB<AbnormalDeepTraceDB>(DEEP_TRACE_ABNORMAL_DB_NAME, DEEP_TRACE_DB_VERSION, {
-    upgrade: createDeepTraceStores,
-    blocking: () => releaseAbnormalDatabase(promise),
-  });
+  const promise = openDB<AbnormalDeepTraceDB>(
+    DEEP_TRACE_ABNORMAL_DB_NAME,
+    DEEP_TRACE_ABNORMAL_DB_VERSION,
+    {
+      upgrade: createDeepTraceStores,
+      blocking: () => releaseAbnormalDatabase(promise),
+    }
+  );
   abnormalDatabasePromise = promise;
   void promise.catch(() => {
     if (abnormalDatabasePromise === promise) abnormalDatabasePromise = undefined;
@@ -543,17 +551,16 @@ const appendStoredEvents = (
       const db = await opening.promise;
       if (!isActive()) return;
       assertCurrentOpening(opening, databaseOpening);
+      liveWriteSequence += 1;
       tx = db.transaction(TRACE_STORES, 'readwrite');
       // A failed request can skip the await below, but done still rejects with it.
       void tx.done.catch(() => undefined);
       const eventStore = tx.objectStore(EVENT_STORE);
       const metaStore = tx.objectStore(META_STORE);
       const stats = { ...((await metaStore.get(STATS_KEY)) ?? EMPTY_STATS) };
-      if (!isActive()) return;
       stats.droppedEventCount = (stats.droppedEventCount ?? 0) + droppedEventCount;
 
       await Promise.all(events.map((stored) => eventStore.add(stored)));
-      if (!isActive()) return;
       for (const stored of events) {
         stats.eventCount += 1;
         stats.byteCount += stored.bytes;
@@ -562,7 +569,6 @@ const appendStoredEvents = (
       }
 
       let cursor = await eventStore.openCursor();
-      if (!isActive()) return;
       while (
         cursor &&
         (stats.eventCount > DEEP_TRACE_MAX_EVENTS || stats.byteCount > DEEP_TRACE_MAX_BYTES)
@@ -570,15 +576,12 @@ const appendStoredEvents = (
         stats.eventCount -= 1;
         stats.byteCount = Math.max(0, stats.byteCount - cursor.value.bytes);
         await cursor.delete();
-        if (!isActive()) return;
         cursor = await cursor.continue();
-        if (!isActive()) return;
       }
       stats.oldestAt = cursor?.value.at ?? (stats.eventCount > 0 ? stats.newestAt : null);
       if (stats.eventCount === 0) stats.newestAt = null;
 
       await metaStore.put(stats, STATS_KEY);
-      if (!isActive()) return;
       await tx.done;
     } finally {
       if (!timedOut && !isCurrent()) abortTransaction(tx);
@@ -1364,32 +1367,36 @@ const markUnavailable = (target: Runtime): void => {
 };
 
 const verifyDatabaseWritable = async () => {
-  const opening = getDatabase();
-  let activeTx: AbortableTransaction | undefined;
-  let timedOut = false;
-  try {
-    const db = await opening.promise;
-    assertCurrentOpening(opening, databaseOpening);
-    const work = async () => {
-      const readTx = (activeTx = db.transaction(META_STORE, 'readonly'));
-      void readTx.done.catch(() => undefined);
-      const [current = EMPTY_STATS] = await Promise.all([readTx.store.get(STATS_KEY), readTx.done]);
-      if (timedOut || opening !== databaseOpening) return;
-      const writeTx = (activeTx = db.transaction(META_STORE, 'readwrite'));
-      void writeTx.done.catch(() => undefined);
-      const stats = { ...current, droppedEventCount: current.droppedEventCount ?? 0 };
-      await Promise.all([writeTx.store.put(stats, STATS_KEY), writeTx.done]);
-    };
-    await withIdbTimeout(work(), 'activation', () => {
-      timedOut = true;
-      abortTransaction(activeTx);
+  for (let attempt = 0; ; attempt += 1) {
+    const reusedOpening = databaseOpening !== undefined;
+    const opening = getDatabase();
+    try {
+      const db = await opening.promise;
+      assertCurrentOpening(opening, databaseOpening);
+      // Clear must order before or after this whole probe, not between the read and put.
+      const tx = db.transaction(META_STORE, 'readwrite');
+      void tx.done.catch(() => undefined);
+      const normalizeStats = async () => {
+        const current = (await tx.store.get(STATS_KEY)) ?? EMPTY_STATS;
+        const stats = { ...current, droppedEventCount: current.droppedEventCount ?? 0 };
+        await Promise.all([tx.store.put(stats, STATS_KEY), tx.done]);
+      };
+      await withIdbTimeout(normalizeStats(), 'activation', () => {
+        abortTransaction(tx);
+        releaseDatabase(opening);
+      });
+      assertCurrentOpening(opening, databaseOpening);
+      return db;
+    } catch (error) {
       releaseDatabase(opening);
-    });
-    assertCurrentOpening(opening, databaseOpening);
-    return db;
-  } catch (error) {
-    releaseDatabase(opening);
-    throw error;
+      if (
+        attempt !== 0 ||
+        !reusedOpening ||
+        !(isErrorName(error, 'InvalidStateError') || isErrorName(error, 'TimeoutError'))
+      ) {
+        throw error;
+      }
+    }
   }
 };
 
@@ -1602,25 +1609,42 @@ export const setDeepTraceEnabled = async (
   return activate(target);
 };
 
+const wipeLiveDatabase = async (db: IDBPDatabase<DeepTraceDB>): Promise<void> => {
+  const tx = db.transaction(TRACE_STORES, 'readwrite');
+  void tx.done.catch(() => undefined);
+  await Promise.all([
+    tx.objectStore(EVENT_STORE).clear(),
+    tx.objectStore(META_STORE).put(EMPTY_STATS, STATS_KEY),
+    tx.done,
+  ]);
+};
+
 const clearLiveStore = async (): Promise<void> => {
+  const writeSeq = liveWriteSequence;
   // The abandoned flush cannot recover a closed connection, so retry the wipe once.
   for (const retryOnClose of [true, false]) {
     const opening = getDatabase();
+    let shouldWipeOnLateOpen = true;
+    const lateWipe = async (db: IDBPDatabase<DeepTraceDB>) => {
+      // An ordinary release can see the raw open settle before the bounded open.
+      // Let the normal clear path disarm this callback if the open did not time out.
+      await opening.promise.catch(() => undefined);
+      if (shouldWipeOnLateOpen && liveWriteSequence === writeSeq) await wipeLiveDatabase(db);
+    };
+    const disarmLateWipe = () => {
+      shouldWipeOnLateOpen = false;
+      opening.beforeClose.delete(lateWipe);
+    };
+    opening.beforeClose.add(lateWipe);
     try {
       const db = await opening.promise;
+      disarmLateWipe();
       assertCurrentOpening(opening, databaseOpening);
-      const tx = db.transaction(TRACE_STORES, 'readwrite');
-      void tx.done.catch(() => undefined);
-      const clearing = Promise.all([
-        tx.objectStore(EVENT_STORE).clear(),
-        tx.objectStore(META_STORE).put(EMPTY_STATS, STATS_KEY),
-        tx.done,
-      ]);
-      void clearing.catch(() => undefined);
       // Closing evicts this connection without cancelling the queued wipe.
-      await withIdbTimeout(clearing, 'clear', () => releaseDatabase(opening));
+      await withIdbTimeout(wipeLiveDatabase(db), 'clear', () => releaseDatabase(opening));
       return;
     } catch (error) {
+      if (!isErrorName(error, 'TimeoutError')) disarmLateWipe();
       releaseDatabase(opening);
       if (!retryOnClose || !isErrorName(error, 'InvalidStateError')) throw error;
     }
