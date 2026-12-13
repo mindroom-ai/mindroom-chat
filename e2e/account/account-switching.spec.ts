@@ -41,7 +41,7 @@ test('restores per-account routes, survives reload, and removes an inactive acco
   await page.goto('/home/create/');
   await expect(page).toHaveURL(/\/home\/create\/?$/);
 
-  await chooseFromAccountMenu(page, 'Add Account');
+  await chooseFromAccountMenu(page, 'Add account');
   await expect(page).toHaveURL(/addAccount=1/);
 
   await loginWithPassword(page, {

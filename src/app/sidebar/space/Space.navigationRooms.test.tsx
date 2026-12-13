@@ -14,7 +14,13 @@ import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
 import { seedSidebarFolds } from '../../../test/utils/sidebarFolds';
 import { makeClosedNavCategoriesAtom, makeNavCategoryId } from '../../ui/nav/closedNavCategories';
 import { ClosedNavCategoriesProvider } from '../../ui/nav/useClosedNavCategories';
-import { getHomeRoomPath, getSpacePath, getSpaceRoomPath } from '../../routes/pathUtils';
+import {
+  getHomeRoomPath,
+  getSpaceLobbyPath,
+  getSpacePath,
+  getSpaceRoomPath,
+  getSpaceThreadsPath,
+} from '../../routes/pathUtils';
 
 // Integration tests for Space sidebar navigation: inline collapsible sub-space sections, persisted
 // collapse state, scoped collapsed unread indicators, single shortcut hook, and atomic sort reset.
@@ -103,7 +109,7 @@ const {
     activeSpace: { roomId: ids.space },
     activityByRoom: activity,
     editableSpaces: editable,
-    focusRoute: { pathname: '/home/', navigate: vi.fn() },
+    focusRoute: { pathname: '/home/', search: '', navigate: vi.fn() },
     stateListeners: listeners,
     timelineListeners: timeline,
     moveSpaceRoomMock: vi.fn(async (): Promise<void> => undefined),
@@ -161,13 +167,21 @@ const client = {
   },
 };
 
-vi.mock('react-router-dom', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('react-router-dom')>()),
-  useNavigate: () => focusRoute.navigate,
-  useLocation: () => ({ pathname: focusRoute.pathname, search: '', hash: '' }),
-  useMatch: () => null,
-  useSearchParams: () => [new URLSearchParams()],
-}));
+vi.mock('react-router-dom', async (importOriginal) => {
+  const router = await importOriginal<typeof import('react-router-dom')>();
+  return {
+    ...router,
+    Link: ({ to, children, ...props }: React.ComponentProps<'a'> & { to: string }) => (
+      <a href={to} {...props}>
+        {children}
+      </a>
+    ),
+    useNavigate: () => focusRoute.navigate,
+    useLocation: () => ({ ...focusRoute, hash: '' }),
+    useMatch: (pattern: string) => router.matchPath(pattern, focusRoute.pathname),
+    useSearchParams: () => [new URLSearchParams(focusRoute.search)],
+  };
+});
 vi.mock('focus-trap-react', () => ({ FocusTrap: passthrough }));
 vi.mock('../../ui/page/Page', () => ({
   PageNav: passthrough,
@@ -184,13 +198,6 @@ vi.mock('../../ui/page/Page', () => ({
     </div>
   ),
   PageNavHeader: passthrough,
-}));
-vi.mock('../../ui/nav/NavItem', () => ({
-  NavButton: passthrough,
-  NavCategory: passthrough,
-  NavItem: passthrough,
-  NavItemContent: passthrough,
-  NavLink: passthrough,
 }));
 vi.mock('../../ui/nav/NavCategoryHeader', () => ({
   NavCategoryHeader: function MockNavCategoryHeader({
@@ -213,19 +220,18 @@ vi.mock('../../ui/directional', async (importOriginal) => ({
 vi.mock('../../ui/nav/NavOptionsMenu', () => ({
   NavOptionsMenu: ({
     label,
-    active,
     children,
   }: {
     label: string;
-    active?: boolean;
     children: (close: () => void) => React.ReactNode;
   }) => (
-    <div data-nav-options={label} aria-label={label} data-active={active ? 'true' : undefined}>
+    <div data-nav-options={label} aria-label={label}>
       {children(() => undefined)}
     </div>
   ),
 }));
-vi.mock('../../ui/MenuEntry', () => ({
+vi.mock('../../ui/MenuEntry', async (original) => ({
+  ...(await original<typeof import('../../ui/MenuEntry')>()),
   MenuGroup: passthrough,
   MenuEntry: ({ label, onSelect }: { label: string; onSelect: () => void }) => (
     <button type="button" data-menu-entry={label} onClick={onSelect}>
@@ -458,6 +464,7 @@ describe('Space navigation', () => {
     activeSpace.roomId = rooms.ids.space;
     activityByRoom.clear();
     focusRoute.pathname = '/home/';
+    focusRoute.search = '';
     focusRoute.navigate.mockReset();
     editableSpaces.clear();
     stateListeners.clear();
@@ -485,6 +492,8 @@ describe('Space navigation', () => {
     renderer!.root.findAll(
       (node) => typeof node.type === 'string' && 'data-row-room' in node.props
     );
+
+  const headerOptions = () => renderer!.root.findByProps({ 'data-nav-options': 'Space Options' });
 
   const sectionButtons = () =>
     renderer!.root.findAll((node) => node.type === 'button' && 'data-section-button' in node.props);
@@ -535,6 +544,37 @@ describe('Space navigation', () => {
     screen.size = 'Mobile';
     renderSpace([rooms.ids.space]);
     expect(findFields()).toHaveLength(0);
+  });
+
+  it('labels both page links for this space and selects only the matching scoped page', () => {
+    const { space } = rooms.ids;
+    const overviewPath = getSpaceLobbyPath(space);
+    const threadsPath = getSpaceThreadsPath(space);
+    focusRoute.pathname = overviewPath;
+    const { rerender } = renderSpace([space]);
+    const link = (href: string) => renderer!.root.findByProps({ href });
+    const current = () =>
+      [threadsPath, overviewPath].map((href) => link(href).props['aria-current']);
+
+    expect(textOf(link(threadsPath)).trim()).toBe('All threads');
+    expect(textOf(link(overviewPath)).trim()).toBe('Overview');
+    expect(link(threadsPath).props).toMatchObject({
+      'aria-label': 'All threads in garden',
+      title: 'All threads in garden',
+    });
+    expect(link(overviewPath).props).toMatchObject({
+      'aria-label': 'Overview of garden',
+      title: 'Overview of garden',
+    });
+    expect(current()).toEqual([undefined, 'page']);
+
+    focusRoute.pathname = threadsPath;
+    rerender();
+    expect(current()).toEqual(['page', undefined]);
+
+    focusRoute.search = '?needsYouOutside=1';
+    rerender();
+    expect(current()).toEqual([undefined, undefined]);
   });
 
   it('lists joined rooms under the space route and marks nested sub-rooms', () => {
@@ -690,7 +730,7 @@ describe('Space navigation', () => {
     expect(store.get(closedAtom).has(categoryId)).toBe(true);
   });
 
-  it('switches sort modes via the Space header Sort rooms menu while preserving saved custom order', () => {
+  it('switches sort modes via Space Options while preserving saved custom order', () => {
     const { space, joined, invited, design, designReview, iconSketches } = rooms.ids;
     accountData.content = {
       lists: {
@@ -713,15 +753,14 @@ describe('Space navigation', () => {
       iconSketches,
     ]);
 
-    const headerSortMenu = () => renderer!.root.findByProps({ 'data-nav-options': 'Sort rooms' });
-
     // Switch Space to A to Z: compost (invited) sorts before seedlings (joined), lists stay intact.
-    const aToZ = headerSortMenu().find(
+    const aToZ = headerOptions().find(
       (node) => node.props.role === 'menuitemradio' && textOf(node).includes('A to Z')
     );
     act(() => {
       aToZ.props.onClick();
     });
+    expect(renderer!.root.findAllByProps({ 'data-nav-options': 'Sort rooms' })).toHaveLength(0);
 
     expect(accountData.setAccountData).toHaveBeenCalledWith('io.mindroom.room_order', {
       lists: {
@@ -738,7 +777,7 @@ describe('Space navigation', () => {
     ]);
 
     // Switching back to Custom order restores the preserved custom list without losing it.
-    const custom = headerSortMenu().find(
+    const custom = headerOptions().find(
       (node) => node.props.role === 'menuitemradio' && textOf(node).includes('Custom order')
     );
     expect(textOf(custom)).toContain('Saved');
@@ -771,13 +810,12 @@ describe('Space navigation', () => {
     });
     expect(timelineListeners.size).toBe(0);
 
-    // Enable Show activity times and switch to Recent activity via the Space header Sort rooms menu.
-    const headerSortMenu = () => renderer!.root.findByProps({ 'data-nav-options': 'Sort rooms' });
-    const showTimesRow = headerSortMenu().find((node) => node.props.role === 'menuitemcheckbox');
+    // Enable Show activity times and switch to Recent activity via Space Options.
+    const showTimesRow = headerOptions().find((node) => node.props.role === 'menuitemcheckbox');
     act(() => {
       showTimesRow.props.onClick();
     });
-    const recentItem = headerSortMenu().find(
+    const recentItem = headerOptions().find(
       (node) => node.props.role === 'menuitemradio' && textOf(node).includes('Recent activity')
     );
     act(() => {
@@ -937,8 +975,14 @@ describe('Space navigation', () => {
     expect(
       rows().find((node) => node.props['data-row-room'] === iconSketches)!.props['data-activity-ts']
     ).toBe(4000);
-    const sortMenu = renderer!.root.findByProps({ 'data-nav-options': 'Sort rooms' });
-    expect(sortMenu.props['data-active']).toBe('true');
+    const options = headerOptions();
+    expect(
+      options.find(
+        (node) => node.props.role === 'menuitemradio' && textOf(node).includes('Recent activity')
+      ).props['aria-checked']
+    ).toBe(true);
+    const showTimes = options.find((node) => node.props.role === 'menuitemcheckbox');
+    expect(showTimes.props['aria-checked']).toBe(true);
   });
 
   it('inherits sort mode and showTimes across a hidden empty organizer sub-space', () => {

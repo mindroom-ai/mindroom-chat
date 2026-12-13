@@ -211,7 +211,7 @@
     "openSettingsAria": "{{name}} の設定を開く",
     "switchAria": "アカウント {{name}} ({{userId}}) に切り替えます",
     "manageAccounts": "アカウントの管理",
-    "addAccount": "アカウントの追加",
+    "addAccount": "アカウントを追加",
     "addAccountAria": "アカウントを追加"
   },
   "commandPalette": {

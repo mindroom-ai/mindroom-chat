@@ -168,10 +168,26 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   document.documentElement.style.removeProperty('user-select');
   document.documentElement.style.removeProperty('-webkit-user-select');
   document.documentElement.style.removeProperty('-webkit-touch-callout');
 });
+
+it.each([
+  ['web', undefined, false],
+  ['shell without profiles', {}, false],
+  ['desktop with profiles', { profiles: { currentId: 'default' } }, true],
+] as const)(
+  'only offers Profiles with the desktop capability (%s)',
+  (_shell, bridge, available) => {
+    vi.stubGlobal('mindroomDesktop', bridge);
+    renderTab({}, [activeSession]);
+    fireEvent.click(screen.getByRole('button', { name: 'Open account menu for Alice' }));
+    expect(screen.getByRole('menuitem', { name: 'Settings' })).toBeTruthy();
+    expect(Boolean(screen.queryByRole('menuitem', { name: 'Profiles' }))).toBe(available);
+  }
+);
 
 describe('SettingsTab hold-and-swipe account switch', () => {
   it.each([

@@ -16,7 +16,7 @@ import type { Room } from 'matrix-js-sdk';
 import { SpaceAvatar, useSpaceAvatarSrc } from '../../avatars/SpaceAvatar';
 import { NavCategoryHeader } from '../../ui/nav/NavCategoryHeader';
 import { RoomNavCategoryButton } from '../room-nav/RoomNavCategoryButton';
-import { type RoomSortInheritOption, RoomSortMenuContent } from '../room-nav/RoomSortMenu';
+import { type RoomSortInheritOption, RoomSortMenuContent } from '../room-nav/RoomSortMenuContent';
 import type { RoomSortMode } from '../room-nav/roomOrder';
 import { UnreadBadge, UnreadBadgeCenter } from '../../ui/UnreadBadge';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
@@ -437,23 +437,10 @@ export function SpaceSectionHeader({
                     mode={sort.mode}
                     showTimes={sort.showTimes}
                     hasSavedOrder={sort.hasSavedOrder}
-                    inherit={
-                      sort.inherit
-                        ? {
-                            ...sort.inherit,
-                            onReset: () => {
-                              sort.inherit!.onReset();
-                              closeMenu();
-                            },
-                          }
-                        : undefined
-                    }
-                    onModeChange={(nextMode) => {
-                      sort.onModeChange(nextMode);
-                      closeMenu();
-                    }}
+                    inherit={sort.inherit}
+                    onModeChange={sort.onModeChange}
                     onShowTimesChange={sort.onShowTimesChange}
-                    inlineDisplay
+                    onClose={closeMenu}
                   />
                   <Line size="300" />
                 </>

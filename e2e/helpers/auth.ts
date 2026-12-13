@@ -43,7 +43,7 @@ export const openAccountMenu = async (page: Page) => {
   await expect(page.getByRole('menuitem', { name: 'Settings', exact: true })).toBeVisible();
 };
 
-/** Opens the account menu and chooses an entry: Settings, Manage, an account, Add Account, Logout. */
+/** Opens the account menu and chooses an entry: Settings, Manage, an account, Add account, Log out. */
 export const chooseFromAccountMenu = async (page: Page, name: string | RegExp) => {
   await openAccountMenu(page);
   await page.getByRole('menuitem', { name, exact: typeof name === 'string' }).click();
@@ -51,7 +51,7 @@ export const chooseFromAccountMenu = async (page: Page, name: string | RegExp) =
 
 /**
  * Expects `count` account controls, which is the number of signed-in accounts plus one: the
- * rail's account button and, in its menu, one entry per other account and Add Account. Closes
+ * rail's account button and, in its menu, one entry per other account and Add account. Closes
  * the menu again.
  */
 export const expectAccountRailCount = async (page: Page, count: number) => {
@@ -60,7 +60,7 @@ export const expectAccountRailCount = async (page: Page, count: number) => {
     page
       .getByRole('button', { name: activeAccountButtonNamePattern })
       .or(page.getByRole('menuitem', { name: /^Switch to account / }))
-      .or(page.getByRole('menuitem', { name: 'Add Account', exact: true }))
+      .or(page.getByRole('menuitem', { name: 'Add account', exact: true }))
   ).toHaveCount(count);
   await page.keyboard.press('Escape');
   await expect(page.getByRole('menuitem')).toHaveCount(0);

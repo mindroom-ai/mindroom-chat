@@ -38,7 +38,7 @@ test('deactivating the active account removes only that account and leaves the o
   await expectLoggedInShellStable(page);
   await expectActiveStoredUsername(page, primaryCredentials.username);
 
-  await chooseFromAccountMenu(page, 'Add Account');
+  await chooseFromAccountMenu(page, 'Add account');
   await loginWithPassword(page, {
     homeserver,
     username: deactivationCredentials!.username,
@@ -62,7 +62,7 @@ test('deactivating the active account removes only that account and leaves the o
     })
     .toEqual([expect.stringMatching(new RegExp(`^@${primaryCredentials.username}:`))]);
 
-  await chooseFromAccountMenu(page, 'Add Account');
+  await chooseFromAccountMenu(page, 'Add account');
   await expect(page.locator('input[name="serverInput"]')).toHaveValue(homeserver);
   await page.locator('input[name="usernameInput"]').fill(deactivationCredentials!.username);
   await page.locator('input[name="passwordInput"]').fill(deactivationCredentials!.password);

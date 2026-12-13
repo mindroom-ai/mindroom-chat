@@ -551,10 +551,9 @@
   "featureUi": {
     "desktopProfiles": {
       "title": "Profili",
-      "manage": "Profili…",
       "close": "Chiudi",
-      "description": "Ogni profilo viene eseguito in un’istanza separata di MindRoom, con la propria icona (nel Dock su macOS) e i propri account. Usa Account per cambiare sessione all’interno di un profilo.",
-      "current": "Questo profilo",
+      "description": "Ogni profilo apre un’app separata con la propria icona e i propri account.",
+      "current": "Attuale",
       "open": "Apri",
       "edit": "Modifica",
       "name": "Nome del profilo",
@@ -815,6 +814,8 @@
     "spaceNav": {
       "toggleSpaceRooms": "Mostra o nascondi le stanze in {{name}}",
       "allThreadsIn": "Tutte le discussioni in {{name}}",
+      "overview": "Panoramica",
+      "overviewOf": "Panoramica di {{name}}",
       "options": "Opzioni dello spazio",
       "subspaceUnread": "{{name}}, messaggi non letti",
       "backToParent": "Torna a {{name}}",
@@ -984,12 +985,11 @@
     "accountMenu": {
       "open": "Apri il menu dell'account di {{name}}",
       "otherAccounts": "Altri account",
-      "manage": "Gestisci"
+      "manage": "Gestisci",
+      "logOut": "Disconnetti"
     },
     "roomOrder": {
-      "sortRooms": "Ordina le stanze",
       "sortHeading": "Ordina le stanze",
-      "displayHeading": "Visualizzazione",
       "recentActivity": "Attività recente",
       "aToZ": "Dalla A alla Z",
       "customOrder": "Ordine personalizzato",

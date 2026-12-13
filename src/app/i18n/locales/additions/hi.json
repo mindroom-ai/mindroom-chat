@@ -537,10 +537,9 @@
   "featureUi": {
     "desktopProfiles": {
       "title": "प्रोफ़ाइल",
-      "manage": "प्रोफ़ाइल…",
       "close": "बंद करें",
-      "description": "हर प्रोफ़ाइल MindRoom के अलग इंस्टेंस में चलती है। उसका अपना ऐप आइकन (macOS के Dock में) और अपने खाते होते हैं। एक ही प्रोफ़ाइल में साइन-इन बदलने के लिए खातों का इस्तेमाल करें।",
-      "current": "यह प्रोफ़ाइल",
+      "description": "हर प्रोफ़ाइल अपने आइकन और खातों के साथ एक अलग ऐप खोलती है।",
+      "current": "मौजूदा",
       "open": "खोलें",
       "edit": "बदलें",
       "name": "प्रोफ़ाइल का नाम",
@@ -799,6 +798,8 @@
     "spaceNav": {
       "toggleSpaceRooms": "{{name}} के कमरे दिखाएँ या छिपाएँ",
       "allThreadsIn": "{{name}} के सभी थ्रेड",
+      "overview": "अवलोकन",
+      "overviewOf": "{{name}} का अवलोकन",
       "options": "स्पेस विकल्प",
       "subspaceUnread": "{{name}}, अपठित संदेश",
       "backToParent": "{{name}} पर वापस जाएँ",
@@ -964,12 +965,11 @@
     "accountMenu": {
       "open": "{{name}} के लिए खाता मेनू खोलें",
       "otherAccounts": "अन्य खाते",
-      "manage": "प्रबंधित करें"
+      "manage": "प्रबंधित करें",
+      "logOut": "लॉग आउट"
     },
     "roomOrder": {
-      "sortRooms": "रूम क्रमबद्ध करें",
       "sortHeading": "रूम क्रमबद्ध करें",
-      "displayHeading": "प्रदर्शन",
       "recentActivity": "हाल की गतिविधि",
       "aToZ": "A से Z",
       "customOrder": "कस्टम क्रम",
