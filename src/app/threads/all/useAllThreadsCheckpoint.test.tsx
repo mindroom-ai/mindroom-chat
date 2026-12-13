@@ -428,6 +428,7 @@ it.each(['$caption', '$edit', 'encrypted caption', 'encrypted edit'])(
     const row = await savedRow();
     if (source.startsWith('encrypted')) {
       expect(JSON.stringify(row)).not.toContain('Lavender');
+      expect(row?.presentation).toBeUndefined();
       return;
     }
     const cold = checkpointModel.createCheckpointRoomReader(setup().roomById.get(ORCHARD)!, ME);
@@ -476,7 +477,8 @@ it.each(['$caption', '$edit', 'encrypted caption', 'encrypted edit'])(
     expect.soft(after.summaryText).not.toContain('Lavender');
     expect.soft(after.searchableText).not.toContain('lavender');
     expect(after.threadRecord.presentation.latestReplyPreviewText).toBe('Bring a spade');
-    expect.soft(counts(after), 'after redaction').toMatchObject({ card: 1, badge: 1 });
+    const raw = edited ? 2 : 1;
+    expect(counts(after)).toEqual({ rawMessages: raw, rawReplies: raw, card: 1, badge: 1 });
   }
 );
 

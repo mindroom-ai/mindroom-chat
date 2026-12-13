@@ -429,6 +429,7 @@ export const createCheckpointRoomReader = (
           unread,
           exactReplyCount: exactCount,
           replyCount: fact?.replyCount,
+          foldedAttachmentReplies: retained?.foldedAttachmentReplies,
           indexed,
           activity: decreased ? undefined : fact?.activity,
           involved,
@@ -463,7 +464,7 @@ export const createCheckpointRoomReader = (
     }
     if (!live || !entry || !id.startsWith('$')) return { entry, local };
 
-    const { presentation: p, status } = entry.threadRecord;
+    const { presentation: p, status, foldedAttachmentReplies } = entry.threadRecord;
     const pointersOnly =
       encrypted ||
       localTitle?.isEncrypted() ||
@@ -554,6 +555,12 @@ export const createCheckpointRoomReader = (
           eventId: p.captionSource.eventId,
           edit: p.captionSource.edit,
         },
+        foldedAttachmentReplies:
+          foldedAttachmentReplies &&
+          !root?.replacingEvent()?.isEncrypted() &&
+          !visible.some((event) => event.isEncrypted() || event.replacingEvent()?.isEncrypted())
+            ? foldedAttachmentReplies
+            : undefined,
         preview: next.replyId ? p.latestReplyPreviewText : undefined,
         senderName:
           (p.lastSenderId ? getMemberDisplayName(room, p.lastSenderId) : undefined) ??

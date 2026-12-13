@@ -90,6 +90,7 @@ export type ThreadCardEvidence = {
   indexed?: boolean;
   replyCount?: number;
   exactReplyCount?: number;
+  foldedAttachmentReplies?: number;
   people?: readonly string[];
   participants?: readonly string[];
   unread?: boolean;
@@ -554,6 +555,11 @@ export const buildThreadRecord = ({
       rootMemberIds = new Set(children);
     }
   }
+  // The loaded sends may already be part of the saved adjustment. Never subtract them twice.
+  const foldedAttachmentReplies = Math.max(
+    foldedReplyIds.size,
+    evidence?.foldedAttachmentReplies ?? 0
+  );
   const rootCaptionPreview = getVisibleThreadEventBodyPreviewText(rootCaption);
   const presentation = resolveThreadPresentationSnapshot({
     room,
@@ -659,7 +665,7 @@ export const buildThreadRecord = ({
     roomId: room.roomId,
     threadRootId,
     rootEventId: resolvedThreadRootEvent?.getId(),
-    ...(foldedReplyIds.size > 0 && { foldedAttachmentReplies: foldedReplyIds.size }),
+    ...(foldedAttachmentReplies > 0 && { foldedAttachmentReplies }),
     presentation: {
       ...presentation,
       primarySummaryText: getThreadPrimarySummaryText(presentation),
