@@ -482,6 +482,34 @@ it.each(['$caption', '$edit', 'encrypted caption', 'encrypted edit'])(
   }
 );
 
+it('counts the surviving file reply when a folded pair loses its last file', async () => {
+  const file = (index: number) =>
+    reply(`$file${index}`, 200 + index, `notes${index}.txt`, {
+      msgtype: 'm.file',
+      url: `mxc://example.org/notes${index}`,
+      'io.mindroom.submission': {
+        id: 'send',
+        version: 2,
+        total: 2,
+        index,
+        role: 'attachment',
+        more: index === 0,
+      },
+    });
+  const warm = setup().roomById.get(ORCHARD)!;
+  await warm.addLiveEvents([root(), file(0), file(1)], { addToState: false, fromCache: true });
+  const live = liveEntry(warm);
+  expect(displayThreadReplyCount(live.threadRecord)).toBe(1);
+  const fact = captureLive(warm, live);
+  const cold = setup().roomById.get(ORCHARD)!;
+  cold.redactedBundledEdits.add('$file1');
+  const listed = listRoot(cold, root(), file(0), 1);
+  const read = checkpointModel.createCheckpointRoomReader(cold, ME);
+  const record = read(fact, listed).entry!.threadRecord;
+  expect(record.status.replyCount).toBe(1);
+  expect(displayThreadReplyCount(record)).toBe(1);
+});
+
 it('keeps a checkpoint-only thread after its preview reply is redacted before listing', async () => {
   const older = reply('$older', 200, 'Use the clay pot');
   const latest = reply('$latest', 300, 'Use the wooden planter');
