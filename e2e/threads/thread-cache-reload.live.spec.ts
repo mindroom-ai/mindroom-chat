@@ -272,26 +272,28 @@ const expectNoneStreaming = async (page: Page, streams: Stream[], label: string)
 };
 
 type Watch = {
-  holdLists: () => () => void;
+  holdRepair: () => () => void;
   /** The page's single-event requests for the agents' replies. */
   replyRequests: string[];
   /** The room's /threads requests (`include` and `from`). */
   listRequests: string[];
 };
 
-/** Counts the requests that matter, and makes /threads pages and single events slow. */
-const watchRequests = async (page: Page, world: World, replyIds: Set<string>): Promise<Watch> => {
-  let listGate: Promise<void> | undefined;
+/** Counts requests at start and delays replies from the server, including repair on demand. */
+const watchRequests = async (page: Page, world: World, streams: Stream[]): Promise<Watch> => {
+  const replyIds = new Set(streams.map(({ replyId }) => replyId));
+  const repairEventIds = new Set(streams.flatMap(({ rootId, replyId }) => [rootId, replyId]));
+  let repairGate: Promise<void> | undefined;
   const watch: Watch = {
     replyRequests: [],
     listRequests: [],
-    holdLists: () => {
+    holdRepair: () => {
       let release!: () => void;
-      listGate = new Promise<void>((resolve) => {
+      repairGate = new Promise<void>((resolve) => {
         release = resolve;
       });
       return () => {
-        listGate = undefined;
+        repairGate = undefined;
         release();
       };
     },
@@ -318,7 +320,14 @@ const watchRequests = async (page: Page, world: World, replyIds: Set<string>): P
     },
     async (route) => {
       const path = decodeURIComponent(new URL(route.request().url()).pathname);
-      if (path.endsWith('/threads') || path.includes('/relations/')) await listGate;
+      const eventId = path.match(/\/event\/([^/]+)$/)?.[1];
+      // Scrolling can initialize a card. Its root response can bundle the title and edited reply.
+      if (
+        (eventId && repairEventIds.has(eventId)) ||
+        path.endsWith('/threads') ||
+        path.includes('/relations/')
+      )
+        await repairGate;
       await new Promise((resolve) => {
         setTimeout(resolve, SLOW_MS);
       });
@@ -423,14 +432,14 @@ const check = async (page: Page, world: World, engine: string) => {
     });
 
   // Two reloads, with the server's thread list and single events slow.
-  const watch = await watchRequests(page, world, new Set(streams.map((s) => s.replyId)));
+  const watch = await watchRequests(page, world, streams);
   for (const pass of ['first', 'second']) {
     const before = {
       replies: watch.replyRequests.length,
       lists: watch.listRequests.length,
       ends: listEnds.count,
     };
-    const releaseLists = watch.holdLists();
+    const releaseRepair = watch.holdRepair();
     try {
       await openRoom(page, world);
       await expectCompactCardCount(view, THREADS, { timeout: 60_000 });
@@ -438,7 +447,7 @@ const check = async (page: Page, world: World, engine: string) => {
       await shot(page, `${engine}-reload-${pass}`);
       // These older cards stayed outside the viewport while the replies finished. A title notice
       // is the thread's newest event, so only the card's cached reply preview can show the answer.
-      // Read the cards in their own windows while list and relations repair are still blocked.
+      // Read the cards in their own windows while the server's repair responses are still blocked.
       for (const stream of previewStreams) {
         const selector = cardSelector(stream.rootId);
         await walkCompactCards(view, selector);
@@ -458,7 +467,7 @@ const check = async (page: Page, world: World, engine: string) => {
       const otherRoots = live.slice(4, 8).map(({ rootId }) => rootId);
       expect(await walkCompactCards(view, otherRoots)).toEqual(expect.arrayContaining(otherRoots));
     } finally {
-      releaseLists();
+      releaseRepair();
     }
     await expectWholeList(listEnds, before.ends, `${engine} ${pass} reload`);
     await expectNoneStreaming(page, streams, `${engine} ${pass} reload`);
