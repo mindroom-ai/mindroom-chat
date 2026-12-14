@@ -82,10 +82,10 @@ export function SignedInChrome() {
     <ClientBindAtoms>
       <ClientShell>
         <NavigationProvider>
-          <DesktopTitlebarControls />
           <FloatingCardsContext value={floating}>
             <MembersOverlayFollowsNavigation />
             <ClientLayout
+              Chrome={DesktopTitlebarControls}
               nav={<RailBesidePage rail={nav} />}
               phoneTopBar={<PhoneTopBar />}
               phoneNavDrawer={<PhoneNavDrawer nav={nav} />}

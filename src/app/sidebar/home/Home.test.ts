@@ -989,6 +989,14 @@ describe('Home', () => {
     act(() => renderer.unmount());
   });
 
+  it('leaves Find anything to the custom titlebar without hiding its other shortcuts', () => {
+    vi.stubGlobal('mindroomDesktop', { customTitlebar: true });
+    const { renderer } = renderHome(['!room:example.org']);
+    expect(findFields(renderer)).toHaveLength(0);
+    expect(findAllThreadsLinks(renderer)).toHaveLength(1);
+    act(() => renderer.unmount());
+  });
+
   it('offers create and join from the Outside spaces header when rooms exist', () => {
     const { renderer } = renderHome(['!room:example.org']);
 

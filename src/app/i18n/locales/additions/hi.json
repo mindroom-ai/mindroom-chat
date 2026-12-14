@@ -1724,7 +1724,9 @@
   "mindroomUi": {
     "titlebar": {
       "back": "वापस",
-      "forward": "आगे"
+      "forward": "आगे",
+      "recentlyOpenedEmpty": "आप जो जगहें खोलेंगे, वे यहाँ दिखेंगी।",
+      "roomOverview": "रूम का अवलोकन"
     },
     "messages": {
       "messageModerationActions": {

@@ -1696,7 +1696,9 @@
   "mindroomUi": {
     "titlebar": {
       "back": "后退",
-      "forward": "前进"
+      "forward": "前进",
+      "recentlyOpenedEmpty": "打开过的位置会显示在这里。",
+      "roomOverview": "房间概览"
     },
     "messages": {
       "messageModerationActions": {

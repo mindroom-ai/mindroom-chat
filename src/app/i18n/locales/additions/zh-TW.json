@@ -1696,7 +1696,9 @@
   "mindroomUi": {
     "titlebar": {
       "back": "返回",
-      "forward": "前進"
+      "forward": "前進",
+      "recentlyOpenedEmpty": "開啟過的位置會顯示在這裡。",
+      "roomOverview": "房間概覽"
     },
     "messages": {
       "messageModerationActions": {

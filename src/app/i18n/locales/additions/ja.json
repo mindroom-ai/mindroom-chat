@@ -1696,7 +1696,9 @@
   "mindroomUi": {
     "titlebar": {
       "back": "戻る",
-      "forward": "進む"
+      "forward": "進む",
+      "recentlyOpenedEmpty": "開いた場所がここに表示されます。",
+      "roomOverview": "ルームの概要"
     },
     "messages": {
       "messageModerationActions": {

@@ -49,7 +49,12 @@ import { useEdgeSwipeBack } from '../navigation/useEdgeSwipeBack';
 import { useEdgeSwipeForward } from '../navigation/useEdgeSwipeForward';
 import { lastExitedThreadAtom } from '../threads/lastExitedThread';
 import { loadLatestCachedThreadEvents } from '../event-store/cache/eventRepository';
-import { bumpRecentThread } from '../event-store/threads/recentThreads';
+import {
+  bumpRecentThread,
+  rekeyRecentThread,
+  updateRecentThreadSummary,
+} from '../event-store/threads/recentThreads';
+import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import { getCompactRoomSectionsAtom } from '../threads/overview/compactRoomSections';
 import {
   useRoomViewThreadState,
@@ -79,12 +84,18 @@ const navigation = vi.hoisted(() => ({
 vi.mock('../navigation/useRoomNavigate', () => ({ useRoomNavigate: () => navigation }));
 vi.mock('../navigation/useEdgeSwipeBack', () => ({ useEdgeSwipeBack: vi.fn() }));
 vi.mock('../navigation/useEdgeSwipeForward', () => ({ useEdgeSwipeForward: vi.fn() }));
-vi.mock('../event-store/threads/recentThreads', () => ({ bumpRecentThread: vi.fn() }));
-vi.mock('../event-store/threads/recentThreadSummaryUtils', () => ({
-  resolveRecentThreadSummaryText: () => 'Root',
+vi.mock('../event-store/threads/recentThreads', () => ({
+  bumpRecentThread: vi.fn(),
+  rekeyRecentThread: vi.fn(),
+  updateRecentThreadSummary: vi.fn(),
 }));
+vi.mock('../event-store/threads/recentThreadSummaryUtils', () => ({
+  resolveRecentThreadSummaryText: ({ summaryInfo }: { summaryInfo?: ThreadSummaryInfo }) =>
+    summaryInfo?.summaryText ?? 'Root',
+}));
+const summaries = vi.hoisted(() => new Map<string, ThreadSummaryInfo>());
 vi.mock('../event-store/threads/useRoomThreadSummaryState', () => ({
-  useRoomThreadSummaryState: () => ({ summaryMap: new Map(), storeThreadSummary: vi.fn() }),
+  useRoomThreadSummaryState: () => ({ summaryMap: summaries, storeThreadSummary: vi.fn() }),
 }));
 const resolvedThreadRoot = vi.hoisted(() => ({ current: undefined as string | undefined }));
 vi.mock('../threads/useThreadRootEvent', () => ({
@@ -134,6 +145,7 @@ afterEach(() => {
   skipActiveLiveSlide();
   document.body.replaceChildren();
   resolvedThreadRoot.current = undefined;
+  summaries.clear();
   vi.clearAllMocks();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -152,6 +164,7 @@ const mountThreadState = ({
 }: {
   columnsAvailable?: boolean;
   eventId?: string;
+  forkAt?: string;
   hasMindroomAgents?: boolean;
   threadBodySwipeWithin?: RefObject<Element | null>;
   threadId?: string;
@@ -294,6 +307,38 @@ describe('useRoomViewThreadState', () => {
     mountThreadState({ threadId: '$root' });
 
     expect(bumpRecentThread).toHaveBeenCalledWith(ROOM_ID, '$root', undefined, 'Root');
+  });
+
+  it('records an open parent thread, not a return to its fork draft from elsewhere', () => {
+    const { rerender } = mountThreadState({ threadId: '$root', forkAt: '$point' });
+    expect(bumpRecentThread).not.toHaveBeenCalled();
+
+    rerender({ forkAt: undefined });
+    expect(bumpRecentThread).toHaveBeenCalledExactlyOnceWith(ROOM_ID, '$root', undefined, 'Root');
+  });
+
+  it('updates a new summary without bumping the thread until it is revisited', () => {
+    const { rerender } = mountThreadState({ threadId: '$root' });
+    summaries.set('$root', { summaryText: 'New summary' });
+    rerender();
+    expect(bumpRecentThread).toHaveBeenCalledOnce();
+    expect(updateRecentThreadSummary).toHaveBeenCalledExactlyOnceWith(
+      ROOM_ID,
+      '$root',
+      'New summary'
+    );
+
+    rerender({ threadId: undefined });
+    rerender({ threadId: '$root' });
+    expect(bumpRecentThread).toHaveBeenCalledTimes(2);
+  });
+
+  it('rekeys a permalink once its canonical root is known without bumping it', () => {
+    const { rerender } = mountThreadState({ threadId: '$reply' });
+    resolvedThreadRoot.current = '$root';
+    rerender();
+    expect(bumpRecentThread).toHaveBeenCalledExactlyOnceWith(ROOM_ID, '$reply', undefined, 'Root');
+    expect(rekeyRecentThread).toHaveBeenCalledExactlyOnceWith(ROOM_ID, '$reply', '$root');
   });
 
   it('remembers no thread another joined room holds', () => {
