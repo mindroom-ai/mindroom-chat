@@ -67,6 +67,7 @@ import { useRoomNavigate } from '../navigation/useRoomNavigate';
 import { useHour24Clock } from '../preferences/useHour24Clock';
 import { withSearchParam } from '../routes/pathUtils';
 import { useThreadSignalsVersion } from '../threads/cross-room/threadSignalsReader';
+import { useThreadResolution } from '../threads/tags/useRoomThreadTags';
 import { LiveReplyMessageContent } from '../timeline/message-rendering/LiveReplyMessageContent';
 import { ownDirectionBlock, revealDirectionControls, textDirection } from '../ui/directional';
 import * as css from './ThreadPeek.css';
@@ -235,6 +236,7 @@ export function ThreadPeek({
     ? (mxcUrlToHttp(mx, avatarMxc, authenticated, 32, 32, 'crop') ?? undefined)
     : undefined;
   const working = useThreadStreamingState(room, threadId);
+  const { isResolved } = useThreadResolution(room, threadId);
   const count = Math.max(
     getVisibleThreadMessageCount(thread, (root && getKnownThreadReplyCount(root)) ?? 0) -
       foldedReplyIds.size,
@@ -306,7 +308,13 @@ export function ThreadPeek({
             <Icon size="50" src={Icons.Hash} aria-hidden />
             <bdi className={css.Ellipsis}>{revealDirectionControls(room.name)}</bdi>
           </div>
-          {working && <span className={css.Activity}>{t('thread.workflow.working')}</span>}
+          {working && <span className={css.Working}>{t('thread.workflow.working')}</span>}
+          {isResolved && (
+            <span className={css.Activity}>
+              <Icon size="50" src={Icons.Check} aria-hidden />
+              {t('thread.resolved')}
+            </span>
+          )}
         </div>
         <h2 id={titleId} className={css.Title} {...ownDirectionBlock}>
           {revealDirectionControls(title)}
