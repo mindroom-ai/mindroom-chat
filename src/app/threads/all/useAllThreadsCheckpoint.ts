@@ -390,13 +390,16 @@ export function useAllThreadsCheckpoint({
         }
         // Space adds missing cards only. Even a live stub owns its signals and counts.
         if (live && !global) return;
+        const roomRoot = room.findEventById(id);
         const timeline = thread?.getUnfilteredTimelineSet().getLiveTimeline();
         const source = [
           live,
           changes(roomId, id),
           thread?.rootEvent,
           // The revision reader also considers off-timeline roots learned by Compact.
-          room.findEventById(id),
+          roomRoot,
+          // Pin revalidation can redact the held event in place without a sync notification.
+          roomRoot?.isRedacted() === true || room.redactedBundledEdits?.has(id) === true,
           summary,
           getThreadListRoot(room, id),
           timeline,

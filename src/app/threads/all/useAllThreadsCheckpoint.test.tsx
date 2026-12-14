@@ -3982,6 +3982,65 @@ it('refreshes a standalone learned off-timeline by Compact on Back without repro
   expect(new Set(projected)).toEqual(new Set(['$root']));
 });
 
+it('drops a held pin redacted by Compact on Back without reprojecting its sibling', async () => {
+  const { room, store, multi, compact } = coldVisit();
+  const raw = root().event;
+  const held = room.addKnownEvent(room.client.getEventMapper({ decrypt: false })(raw));
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      ...raw,
+      event_id: '$pins',
+      type: StateEvent.RoomPinnedEvents,
+      state_key: '',
+      content: { pinned: ['$root'] },
+    }),
+  ]);
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    { ...fact('$root', 'Plant the lavender'), senderId: held.getSender(), rootTs: held.getTs() },
+    fact('$sibling', 'Orchard gate'),
+  ]);
+  store.set(roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE)), {
+    ...createDefaultThreadFilterState(),
+    freeText: 'lavender',
+  });
+  const key = getCrossRoomThreadIndexKey(ORCHARD, '$root');
+  const view = multi('all');
+  await waitFor(() => expect(view.result.current.displayKeys).toEqual([key]));
+  expect(view.result.current.checkpoint.entries).toHaveLength(2);
+  view.unmount();
+
+  vi.spyOn(room.client, 'fetchRoomEvent').mockResolvedValue({
+    ...raw,
+    content: {},
+    unsigned: {
+      redacted_because: {
+        ...raw,
+        event_id: '$redact',
+        type: 'm.room.redaction',
+        redacts: '$root',
+        content: {},
+        origin_server_ts: 200,
+      },
+    },
+  });
+  const visit = compact();
+  await waitFor(() => expect(held.isRedacted()).toBe(true));
+  visit.unmount();
+  expect(room.findEventById('$root')).toBe(held);
+  expect(room.getUnfilteredTimelineSet().findEventById('$root')).toBeUndefined();
+  expect(await savedIds(ORCHARD)).toEqual(['$root', '$sibling']);
+
+  const projected = trackCheckpointProjections();
+  const back = multi('all');
+  expect
+    .soft(back.result.current.checkpoint.entries.map(({ threadRootId }) => threadRootId))
+    .toEqual(['$sibling']);
+  expect.soft(back.result.current.displayKeys).toEqual([]);
+  expect(new Set(projected)).toEqual(new Set(['$root']));
+  back.unmount();
+  await waitFor(async () => expect(await savedIds(ORCHARD)).toEqual(['$sibling']));
+});
+
 it('picks up another visit on a warm All return without sharing position with Space', async () => {
   await save(ORCHARD, 'First');
   const target = coldVisit();
