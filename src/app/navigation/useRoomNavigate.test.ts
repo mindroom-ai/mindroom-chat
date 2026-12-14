@@ -1,3 +1,4 @@
+import { MatrixEvent } from 'matrix-js-sdk';
 import React from 'react';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -51,11 +52,20 @@ const mocks = vi.hoisted(() => ({
   canonicalAliases: new Map<string, string>(),
   memberships: new Map<string, string>(),
   mx: {
+    fetchRoomEvent: vi.fn(),
     getRoom: (roomId: string) => {
       const membership = mocks.memberships.get(roomId);
       return {
+        roomId,
         isSpaceRoom: () => mocks.spaces.has(roomId),
-        findEventById: (id: string) => (id === '$in-a' ? { threadRootId: '$a' } : undefined),
+        getThread: () => undefined,
+        findEventById: (id: string) =>
+          id === '$in-a'
+            ? new MatrixEvent({
+                event_id: id,
+                content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$a' } },
+              })
+            : undefined,
         ...(membership ? { getMyMembership: () => membership } : {}),
       };
     },
@@ -205,6 +215,7 @@ describe('useRoomNavigate', () => {
     mocks.isNativeIOS.mockReset();
     mocks.isNativeIOS.mockReturnValue(false);
     mocks.navigate.mockReset();
+    mocks.mx.fetchRoomEvent.mockReset();
     mocks.replaceState.mockReset();
     mocks.roomToParents.clear();
     mocks.mDirects.clear();
@@ -224,6 +235,7 @@ describe('useRoomNavigate', () => {
     mocks.location.search = '';
     mocks.location.hash = '';
     mocks.location.state = null;
+    Reflect.deleteProperty(window, 'mindroomDesktop');
   });
 
   describe('in-thread links that opt into an overview origin', () => {
@@ -306,6 +318,46 @@ describe('useRoomNavigate', () => {
       });
       navigateRoom(roomA, '$in-a', optIn);
       expect(lastOptions()?.replace).toBe(true);
+      expect(mocks.mx.fetchRoomEvent).not.toHaveBeenCalled();
+      renderer.unmount();
+    });
+
+    it.each([
+      ['$a', true],
+      ['$b', undefined],
+    ] as const)(
+      'uses a fetched reply’s root %s to decide whether to replace',
+      async (root, replace) => {
+        mocks.memberships.set(roomA, 'join');
+        mocks.mx.fetchRoomEvent.mockResolvedValue({
+          content: { 'm.relates_to': { rel_type: 'm.thread', event_id: root } },
+        });
+        openFrom('/threads/');
+        const { getSnapshot, renderer } = renderHookHarness();
+        await act(async () => getSnapshot().navigateRoom(roomA, '$older', optIn));
+        expect(mocks.mx.fetchRoomEvent).toHaveBeenCalledExactlyOnceWith(roomA, '$older');
+        expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith(
+          withSearchParam(getHomeRoomPath(roomA, '$older'), { threadId: root }),
+          expect.any(Object)
+        );
+        expect(lastOptions()?.replace).toBe(replace);
+        renderer.unmount();
+      }
+    );
+
+    it('does not open an unresolved link after leaving its history entry', async () => {
+      mocks.memberships.set(roomA, 'join');
+      mocks.mx.fetchRoomEvent.mockResolvedValue({
+        content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$a' } },
+      });
+      openFrom('/threads/');
+      const { getSnapshot, renderer } = renderHookHarness();
+      await act(async () => {
+        getSnapshot().navigateRoom(roomA, '$older', optIn);
+        Object.assign(window.history, { state: { key: 'new-entry' } });
+      });
+      expect(mocks.mx.fetchRoomEvent).toHaveBeenCalledOnce();
+      expect(mocks.navigate).not.toHaveBeenCalled();
       renderer.unmount();
     });
 
@@ -318,6 +370,16 @@ describe('useRoomNavigate', () => {
       expect(lastOptions()?.replace).toBe(true);
       navigateRoom(roomB, '$event', optIn);
       expect(lastOptions()?.replace).toBe(true);
+      renderer.unmount();
+    });
+
+    it('keeps a history entry for a direct thread hop in narrow Electron', () => {
+      Object.defineProperty(window, 'mindroomDesktop', { configurable: true, value: {} });
+      mocks.memberships.set(roomB, 'join');
+      openFrom('/threads/');
+      const { getSnapshot, renderer } = renderHookHarness(ScreenSize.Mobile);
+      getSnapshot().navigateRoomThread(roomB, '$b', undefined, optIn);
+      expect(lastOptions()?.replace).not.toBe(true);
       renderer.unmount();
     });
 

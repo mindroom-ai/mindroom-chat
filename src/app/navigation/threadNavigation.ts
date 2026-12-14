@@ -2,6 +2,7 @@ import type { Location, NavigateOptions, Path } from 'react-router-dom';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { isRecord } from '../lib/isRecord';
+import { isDesktopApp } from '../lib/nativeShell';
 import { onNextFrame } from '../lib/nextPaint';
 import { getActiveSession } from '../matrix/session/sessions';
 import { isInSpace } from '../matrix/state/spaceAncestors';
@@ -40,9 +41,11 @@ export type NavigateRoomThreadOptions = NavigateOptions & {
   preserveOverviewOrigin?: boolean;
 };
 
-/** Phones and mobile apps keep one step back to the overview for swipes and hardware Back. */
-export const useDesktopThreadHistory = (): boolean =>
-  useScreenSizeContext() !== ScreenSize.Mobile && !isMobileTouchPlatform();
+/** Electron has browser history controls at any width; phones keep a one-step swipe/Back. */
+export const useDesktopThreadHistory = (): boolean => {
+  const screenSize = useScreenSizeContext();
+  return isDesktopApp() || (screenSize !== ScreenSize.Mobile && !isMobileTouchPlatform());
+};
 
 type OverviewRoute = {
   mx: MatrixClient;

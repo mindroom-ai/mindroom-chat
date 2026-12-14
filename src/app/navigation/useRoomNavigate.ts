@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from 'react';
 import { NavigateOptions, useLocation, useNavigate } from 'react-router-dom';
 import { useAtomValue } from 'jotai';
-import type { MatrixClient } from 'matrix-js-sdk';
+import { RelationType, type MatrixClient } from 'matrix-js-sdk';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { getActiveSession } from '../matrix/session/sessions';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -30,6 +30,7 @@ import {
   type NavigateRoomThreadOptions,
 } from './threadNavigation';
 import { withPendingThreadOriginState } from '../routes/roomNavigateState';
+import { fetchRoomEventThreadTarget, getRoomEventThreadOpenTarget } from '../routes/roomDeepLink';
 import { resolveKnownRoomId } from './useResolvedRoomIdOrAlias';
 import { useRoomRouteParams } from './useRoomRouteParams';
 import { isJoinedRoom } from './routeVisibility';
@@ -181,50 +182,6 @@ export const useRoomNavigate = ({ keepHomeDms = false }: { keepHomeDms?: boolean
     [navigate]
   );
 
-  /** Opens a room, at `eventId` when given, in the section `roomPath` picks for it. */
-  const navigateRoom = useCallback(
-    (roomId: string, eventId?: string, opts?: NavigateRoomOptions): void => {
-      const { preserveOverviewOrigin, ...routerOpts } = opts ?? {};
-      const origin =
-        eventId && preserveOverviewOrigin
-          ? resolveInheritableOverviewOrigin(
-              {
-                mx: client,
-                roomToParents,
-                directRooms: directChats,
-                location: locationRef.current,
-              },
-              roomId,
-              getActiveSession()?.sessionId
-            )
-          : undefined;
-      if (eventId && origin) {
-        const { exitPath, useHistoryBack, sessionId } = origin;
-        const replace =
-          routerOpts.replace ||
-          !desktopThreadHistory ||
-          (origin.roomId === roomId &&
-            (eventId === origin.threadId ||
-              client.getRoom(roomId)?.findEventById(eventId)?.threadRootId === origin.threadId));
-        // The event resolver replaces this route with its thread; the click owns the history entry.
-        void navigate(roomPath(roomId, eventId), {
-          ...routerOpts,
-          replace,
-          state: withPendingThreadOriginState(routerOpts.state, {
-            roomId,
-            eventId,
-            exitPath,
-            useHistoryBack,
-            sessionId,
-          }),
-        });
-        return;
-      }
-      void navigate(roomPath(roomId, eventId), opts ? routerOpts : undefined);
-    },
-    [client, desktopThreadHistory, directChats, locationRef, navigate, roomPath, roomToParents]
-  );
-
   /** Opens a space's own page, addressed by its canonical alias when it has one. */
   const navigateSpace = useCallback(
     (spaceId: string, opts?: NavigateOptions) => {
@@ -273,6 +230,78 @@ export const useRoomNavigate = ({ keepHomeDms = false }: { keepHomeDms?: boolean
       directChats,
       locationRef,
       navigateRoomThreadDirect,
+      roomToParents,
+    ]
+  );
+
+  /** Opens a room, at `eventId` when given, in the section `roomPath` picks for it. */
+  const navigateRoom = useCallback(
+    (roomId: string, eventId?: string, opts?: NavigateRoomOptions): void => {
+      const { preserveOverviewOrigin, ...routerOpts } = opts ?? {};
+      const location = locationRef.current;
+      const activeSessionId = preserveOverviewOrigin ? getActiveSession()?.sessionId : undefined;
+      const origin =
+        eventId && preserveOverviewOrigin
+          ? resolveInheritableOverviewOrigin(
+              { mx: client, roomToParents, directRooms: directChats, location },
+              roomId,
+              activeSessionId
+            )
+          : undefined;
+      const path = roomPath(roomId, eventId);
+      if (!eventId || !origin) {
+        void navigate(path, opts ? routerOpts : undefined);
+        return;
+      }
+
+      const { exitPath, useHistoryBack, sessionId } = origin;
+      const openEventRoute = (replace: boolean) => {
+        // The event resolver replaces this route with its thread; the click owns the entry.
+        void navigate(path, {
+          ...routerOpts,
+          replace,
+          state: withPendingThreadOriginState(routerOpts.state, {
+            roomId,
+            eventId,
+            exitPath,
+            useHistoryBack,
+            sessionId,
+          }),
+        });
+      };
+      const sameRoom = origin.roomId === roomId;
+      const replace =
+        routerOpts.replace || !desktopThreadHistory || (sameRoom && eventId === origin.threadId);
+      const room = sameRoom ? client.getRoom(roomId) : null;
+      if (replace || !room) {
+        openEventRoute(replace);
+        return;
+      }
+
+      const target = getRoomEventThreadOpenTarget({ room, eventId });
+      const loaded = room.findEventById(eventId);
+      if (target || (loaded && loaded.getRelation()?.rel_type !== RelationType.Replace)) {
+        openEventRoute(target?.threadId === origin.threadId);
+        return;
+      }
+
+      // Resolve a cold same-room permalink before committing history. It may be a jump within
+      // the open thread rather than a hop to another thread.
+      void fetchRoomEventThreadTarget(client, room, eventId).then((resolved) => {
+        const key: unknown = window.history.state?.key;
+        if (key !== location.key || getActiveSession()?.sessionId !== activeSessionId) return;
+        if (resolved) navigateRoomThread(roomId, resolved.threadId, resolved.eventId, opts);
+        else openEventRoute(false);
+      });
+    },
+    [
+      client,
+      desktopThreadHistory,
+      directChats,
+      locationRef,
+      navigate,
+      navigateRoomThread,
+      roomPath,
       roomToParents,
     ]
   );

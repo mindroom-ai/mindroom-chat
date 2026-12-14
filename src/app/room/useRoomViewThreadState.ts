@@ -273,10 +273,9 @@ export const useRoomViewThreadState = ({
     // may have replaced the entry that recorded it. Before the history recorder's passive effect
     // records a newly mounted thread, fall back to the exit target recorded on the location.
     const recordedPath = exitTarget?.exitPath;
+    // A resize can change the layout, but not the overview that opened this chain of threads.
     const recordedPage =
-      desktopThreadHistory && exitTarget?.returnToOrigin && recordedPath
-        ? historyPageOf(recordedPath)
-        : undefined;
+      exitTarget?.returnToOrigin && recordedPath ? historyPageOf(recordedPath) : undefined;
     const overview = recordedPage && isThreadOverviewPage(recordedPage) ? recordedPage : undefined;
     const currentEntry = currentHistoryLocation();
     const origin =
@@ -313,16 +312,7 @@ export const useRoomViewThreadState = ({
       returnsToOverview,
       returnsToSpaceThreads,
     };
-  }, [
-    desktopThreadHistory,
-    effectiveThreadId,
-    locationKey,
-    locationState,
-    mx,
-    roomId,
-    sessionId,
-    threadId,
-  ]);
+  }, [effectiveThreadId, locationKey, locationState, mx, roomId, sessionId, threadId]);
 
   const leaveThread = useCallback(
     (toRoom: () => void) => {
