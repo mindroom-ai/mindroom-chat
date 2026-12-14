@@ -594,7 +594,7 @@ test.describe.serial('Space Threads overview', () => {
     const names = [
       'Start here',
       'Architecture and infrastructure planning for next quarter',
-      'Booking and coordination for the design and engineering workshops',
+      'BookingAndCoordinationForTheDesignAndEngineeringWorkshopsProduction',
       'Lab',
     ] as const;
     await Promise.all(
@@ -613,6 +613,21 @@ test.describe.serial('Space Threads overview', () => {
       await page.goto(`/${encodeURIComponent(spaceId)}/threads`);
       const composer = page.locator('[data-space-composer]');
       await composer.locator('[data-space-composer-picker] button').tap();
+      for (const name of [names[1], names[2]]) {
+        const row = page.getByRole('menuitemradio', { name, exact: true });
+        expect(
+          await row.getByText(name, { exact: true }).evaluate((el) => {
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            const bounds = range.getBoundingClientRect();
+            const { right, bottom } = el.closest('button')!.getBoundingClientRect();
+            return (
+              range.getClientRects().length > 1 && bounds.right <= right && bounds.bottom <= bottom
+            );
+          }),
+          `the full destination ${name} wraps without clipping`
+        ).toBe(true);
+      }
       await page.getByRole('menuitemradio', { name: names[0], exact: true }).tap();
       const shortcuts = composer.getByRole('group', { name: 'Recent' });
       for (const name of names.slice(1)) {

@@ -4,6 +4,7 @@ import { Anchor as AiEditAnchor, PhoneSelection } from '../../composer/aiEdit/Co
 import { Editor, EditorGrid } from '../../editor/Editor.css';
 import { touchInlineReach } from '../../ui/kit/Button.css';
 import { ClearButton } from '../../ui/kit/Fields.css';
+import { Label as MenuEntryLabel } from '../../ui/MenuEntry.css';
 import { overviewInset, overviewZIndex } from '../../ui/styles/RoomOverlay.css';
 
 const PillBase = style({
@@ -243,8 +244,18 @@ export const ComposerRoomOptions = style({
   display: 'flex',
   flexDirection: 'column',
   gap: config.space.S100,
-  inlineSize: 'min(18rem, calc(100vw - 2rem))',
-  selectors: { '[role="dialog"] &': { inlineSize: '100%' } },
+  minInlineSize: 'min(18rem, calc(100vw - 2rem))',
+  maxInlineSize: 'min(32rem, calc(100vw - 2rem))',
+  selectors: {
+    '[role="dialog"] &': { inlineSize: '100%', minInlineSize: 0, maxInlineSize: 'none' },
+  },
+});
+globalStyle(`${ComposerRoomOptions} > [role="menuitemradio"]`, { height: 'auto' });
+globalStyle(`${ComposerRoomOptions} ${MenuEntryLabel}`, {
+  whiteSpace: 'normal',
+  overflowWrap: 'anywhere',
+  textOverflow: 'clip',
+  paddingBlock: config.space.S100,
 });
 export const ComposerRoomSearch = style({ padding: config.space.S100 });
 export const ComposerSearchClear = style([
