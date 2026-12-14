@@ -7,6 +7,8 @@ import {
   createClient,
   type MatrixClient,
   MatrixEvent,
+  MatrixEventEvent,
+  RelationType,
   Room,
   RoomEvent,
 } from 'matrix-js-sdk';
@@ -430,6 +432,68 @@ it.each(['$thread-root', '$audit-event'])(
     expect(mocks.send).toHaveBeenCalledOnce();
   }
 );
+
+it('withdraws a bundled edit from the title while the audit is open', async () => {
+  const rootId = '$root';
+  const editId = '$edit';
+  const original = 'Original thread title';
+  const edited = 'Edited thread title';
+  mocks.send.mockResolvedValue(page([{ ...action, thread_id: rootId, event_id: rootId }]));
+  const { mx } = renderAudit();
+  const room = mx.getRoom(roomId);
+  if (!room) throw new Error('Expected a joined room');
+  const edit = {
+    event_id: editId,
+    type: 'm.room.message',
+    room_id: roomId,
+    sender: userId,
+    origin_server_ts: 101,
+    content: {
+      msgtype: 'm.text',
+      body: `* ${edited}`,
+      'm.new_content': { msgtype: 'm.text', body: edited },
+      'm.relates_to': { rel_type: RelationType.Replace, event_id: rootId },
+    },
+  };
+  const root = new MatrixEvent({
+    event_id: rootId,
+    type: 'm.room.message',
+    room_id: roomId,
+    sender: userId,
+    origin_server_ts: 100,
+    content: { msgtype: 'm.text', body: original },
+    unsigned: { 'm.relations': { [RelationType.Replace]: edit } },
+  });
+  root.makeReplaced(new MatrixEvent(edit));
+  mx.reEmitter.reEmit(root, [MatrixEventEvent.Replaced]);
+  const roomRedaction = vi.fn();
+  room.on(RoomEvent.Redaction, roomRedaction);
+  await room.addLiveEvents([root], { addToState: false });
+  expect(room.findEventById(editId)).toBeUndefined();
+  await screen.findByText(edited);
+
+  await act(() =>
+    room.addLiveEvents(
+      [
+        new MatrixEvent({
+          event_id: '$redaction',
+          type: 'm.room.redaction',
+          room_id: roomId,
+          sender: userId,
+          origin_server_ts: 102,
+          redacts: editId,
+          content: { redacts: editId },
+        }),
+      ],
+      { addToState: false }
+    )
+  );
+  expect(roomRedaction).not.toHaveBeenCalled();
+  expect(root.replacingEvent()).toBeNull();
+  expect(screen.queryByText(edited)).toBeNull();
+  expect(screen.getByText(original)).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Thread' })).toBeTruthy();
+});
 
 it('uses the cached thread title on later pages without reloading room summaries', async () => {
   const sessionId = 'audit-pagination';

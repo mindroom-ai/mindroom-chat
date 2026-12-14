@@ -16,6 +16,7 @@ import {
   type MatrixSession,
 } from '../helpers/matrix';
 import { pressPaletteShortcut } from '../helpers/paletteShortcut';
+import { expectRoomCompact, setRoomCompact } from '../helpers/roomViewSwitch';
 
 const apiUrl = 'http://127.0.0.1:29598';
 const auditPath = '/api/audit/agent-actions';
@@ -306,6 +307,69 @@ test('hides the bell entry on a 404 but shows the fallback at the direct address
   expect(hits.detail).toHaveLength(0);
 });
 
+const inviteWorkshopAgent = async (roomId: string, user: MatrixSession) => {
+  const agent = await registerAgentAccount(HOMESERVER, 'maker');
+  await matrixFetch(HOMESERVER, `/profile/${encodeURIComponent(agent.userId)}/displayname`, {
+    method: 'PUT',
+    accessToken: agent.accessToken,
+    body: JSON.stringify({ displayname: 'Mira' }),
+  });
+  await matrixFetch(HOMESERVER, `/rooms/${encodeURIComponent(roomId)}/invite`, {
+    method: 'POST',
+    accessToken: user.accessToken,
+    body: JSON.stringify({ user_id: agent.userId }),
+  });
+  await joinRoom(HOMESERVER, agent.accessToken, roomId);
+  await sendStateEvent(
+    HOMESERVER,
+    agent.accessToken,
+    roomId,
+    'io.mindroom.server',
+    agent.userId,
+    { api_origin: apiUrl }
+  );
+  return agent;
+};
+
+const sendWorkshopApproval = async (
+  roomId: string,
+  user: MatrixSession,
+  agent: MatrixSession,
+  threadId?: string
+) => {
+  const card = await matrixFetch<{ event_id: string }>(
+    HOMESERVER,
+    `/rooms/${encodeURIComponent(roomId)}/send/io.mindroom.tool_approval/checklist-approval`,
+    {
+      method: 'PUT',
+      accessToken: agent.accessToken,
+      body: JSON.stringify({
+        msgtype: 'io.mindroom.tool_approval',
+        body: 'Approval required: gmail_send',
+        approval_id: 'checklist-approval',
+        tool_name: 'gmail_send',
+        agent_name: 'maker',
+        status: 'pending',
+        approvable: true,
+        requester_id: user.userId,
+        approver_user_id: user.userId,
+        arguments: { subject: 'Supply checklist' },
+        requested_at: new Date().toISOString(),
+        expires_at: new Date(Date.now() + 600_000).toISOString(),
+        ...(threadId && {
+          thread_id: threadId,
+          'm.relates_to': {
+            rel_type: 'm.thread',
+            event_id: threadId,
+            'm.in_reply_to': { event_id: threadId },
+          },
+        }),
+      }),
+    }
+  );
+  return card.event_id;
+};
+
 test('shows a grouped timeline with local context and opens the original approval card', async ({
   page,
 }) => {
@@ -358,26 +422,7 @@ test('shows a grouped timeline with local context and opens the original approva
       };
     },
     async (roomId, user) => {
-      const agent = await registerAgentAccount(HOMESERVER, 'maker');
-      await matrixFetch(HOMESERVER, `/profile/${encodeURIComponent(agent.userId)}/displayname`, {
-        method: 'PUT',
-        accessToken: agent.accessToken,
-        body: JSON.stringify({ displayname: 'Mira' }),
-      });
-      await matrixFetch(HOMESERVER, `/rooms/${encodeURIComponent(roomId)}/invite`, {
-        method: 'POST',
-        accessToken: user.accessToken,
-        body: JSON.stringify({ user_id: agent.userId }),
-      });
-      await joinRoom(HOMESERVER, agent.accessToken, roomId);
-      await sendStateEvent(
-        HOMESERVER,
-        agent.accessToken,
-        roomId,
-        'io.mindroom.server',
-        agent.userId,
-        { api_origin: apiUrl }
-      );
+      const agent = await inviteWorkshopAgent(roomId, user);
       threadId = await sendRoomMessage(HOMESERVER, user.accessToken, roomId, {
         msgtype: 'm.text',
         body: 'Make a list for the workshop',
@@ -395,35 +440,7 @@ test('shows a grouped timeline with local context and opens the original approva
           message_count: 1,
         }
       );
-      const card = await matrixFetch<{ event_id: string }>(
-        HOMESERVER,
-        `/rooms/${encodeURIComponent(roomId)}/send/io.mindroom.tool_approval/checklist-approval`,
-        {
-          method: 'PUT',
-          accessToken: agent.accessToken,
-          body: JSON.stringify({
-            msgtype: 'io.mindroom.tool_approval',
-            body: 'Approval required: gmail_send',
-            approval_id: 'checklist-approval',
-            tool_name: 'gmail_send',
-            agent_name: 'maker',
-            status: 'pending',
-            approvable: true,
-            requester_id: user.userId,
-            approver_user_id: user.userId,
-            arguments: { subject: 'Supply checklist' },
-            requested_at: new Date().toISOString(),
-            expires_at: new Date(Date.now() + 600_000).toISOString(),
-            thread_id: threadId,
-            'm.relates_to': {
-              rel_type: 'm.thread',
-              event_id: threadId,
-              'm.in_reply_to': { event_id: threadId },
-            },
-          }),
-        }
-      );
-      approvalId = card.event_id;
+      approvalId = await sendWorkshopApproval(roomId, user, agent, threadId);
     }
   );
   await page.goto('/audit/');
@@ -473,4 +490,53 @@ test('shows a grouped timeline with local context and opens the original approva
   await expect(originalCard.getByRole('button', { name: 'Approve', exact: true })).toBeVisible();
   await expect(originalCard).toBeInViewport();
   expect(hits.detail).toHaveLength(0);
+});
+
+test('Review opens a standalone approval from a populated Compact room', async ({ page }) => {
+  let approvalId = '';
+  let rootId = '';
+  const { auditView, roomId } = await signInForActivity(
+    page,
+    (_url, action) => ({
+      json: {
+        items: [
+          {
+            ...action,
+            action_id: 'approval:standalone',
+            agent_name: 'maker',
+            category: 'approval',
+            status: 'running',
+            source_kind: 'approval',
+            tool_name: 'gmail_send',
+            summary: 'Tool approval requested',
+            event_id: approvalId,
+          },
+        ],
+        has_more: false,
+        next_cursor: null,
+      },
+    }),
+    async (id, user) => {
+      const agent = await inviteWorkshopAgent(id, user);
+      rootId = await sendRoomMessage(HOMESERVER, user.accessToken, id, {
+        msgtype: 'm.text',
+        body: 'An unrelated room message',
+      });
+      approvalId = await sendWorkshopApproval(id, user, agent);
+    }
+  );
+
+  const roomPath = `/home/${encodeURIComponent(roomId)}`;
+  await page.goto(roomPath);
+  await setRoomCompact(page, true);
+  const compactCard = page.locator(`[data-thread-root-id="${rootId}"]`);
+  await expect(compactCard).toBeVisible();
+  await page.goto('/audit/');
+  await auditView.getByRole('button', { name: 'Review', exact: true }).click();
+  const originalCard = page.locator(`[data-message-id="${approvalId}"]`);
+  await expect(originalCard.getByRole('button', { name: 'Approve', exact: true })).toBeVisible();
+  await expect(originalCard).toBeInViewport();
+  await page.goto(roomPath);
+  await expectRoomCompact(page, true);
+  await expect(compactCard).toBeVisible();
 });
