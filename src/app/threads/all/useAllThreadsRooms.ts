@@ -176,19 +176,6 @@ export const useAllThreadsRooms = (
   }, [latest, mx, refreshStandalone]);
   useWorkflowDeadline(refreshExpired, nextExpiryTs);
 
-  // New catalog rooms are scanned once; metadata changes and index updates don't rescan them.
-  useEffect(() => {
-    if (passive || indexOnly) return;
-    const previous = standaloneCache.current;
-    const missing = conversationRooms.filter((room) => previous.get(room.roomId)?.room !== room);
-    if (missing.length === 0 && previous.size === roomById.size) return;
-    refreshStandalone(
-      roomById,
-      missing.map((room) => room.roomId),
-      mx.getSafeUserId()
-    );
-  }, [conversationRooms, indexOnly, mx, passive, refreshStandalone, roomById]);
-
   useEffect(() => {
     if (passive && indexOnly) return undefined;
     const myUserId = mx.getSafeUserId();
@@ -361,6 +348,28 @@ export const useAllThreadsRooms = (
     };
   }, [indexOnly, latest, mx, passive, refreshStandalone, store]);
 
+  // New catalog rooms are scanned once; metadata changes and index updates don't rescan them.
+  useEffect(() => {
+    // Outside does not subscribe to standalone updates and cannot reuse this snapshot.
+    if (indexOnly) {
+      if (standaloneCache.current.size) {
+        const empty = new Map<string, StandaloneRoomEntries>();
+        standaloneCache.current = empty;
+        setStandalone(empty);
+      }
+      return;
+    }
+    if (passive) return;
+    const previous = standaloneCache.current;
+    const missing = conversationRooms.filter((room) => previous.get(room.roomId)?.room !== room);
+    if (missing.length === 0 && previous.size === roomById.size) return;
+    refreshStandalone(
+      roomById,
+      missing.map((room) => room.roomId),
+      mx.getSafeUserId()
+    );
+  }, [conversationRooms, indexOnly, mx, passive, refreshStandalone, roomById]);
+
   // The SDK emits Summary on the room, not on the client.
   useEffect(() => {
     if (passive) return undefined;
@@ -387,5 +396,6 @@ export const useAllThreadsRooms = (
     metaVersion,
     checkpointVersion: { metadata: metaVersion + trustVersion, roomReads },
     standalone,
+    standalonesReady: conversationRooms.every((room) => standalone.get(room.roomId)?.room === room),
   };
 };

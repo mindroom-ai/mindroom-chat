@@ -69,7 +69,7 @@ export function useAllThreadsCheckpoint({
   global,
   space,
   showLiveWhileRestoring = false,
-  standalonesReady = true,
+  scopedInputsReady = true,
   scrollMemory,
   scopeKey,
   roomsVersion: { metadata, roomReads },
@@ -84,7 +84,7 @@ export function useAllThreadsCheckpoint({
   global?: boolean;
   space?: Room;
   showLiveWhileRestoring?: boolean;
-  standalonesReady?: boolean;
+  scopedInputsReady?: boolean;
   scrollMemory: ScrollAnchorMemory;
   scopeKey: string;
   roomsVersion: { metadata: number; roomReads?: number };
@@ -96,22 +96,21 @@ export function useAllThreadsCheckpoint({
   const engine = global !== undefined && providedEngine?.isStarted?.() ? providedEngine : undefined;
   const sessionId = engine?.sessionId;
   const current = useLatestRef({ paused, roomById, searchRoomIds });
-  const { visit, warmSpace } = useMemo(() => {
+  const visit = useMemo(() => {
     void scopeKey; // Changing scope starts a new mounted visit.
     const { roomById, searchRoomIds } = current.current;
-    const visit = openCheckpointVisit(mx, engine, global, space, roomById, searchRoomIds);
-    return { visit, warmSpace: !!space && retainsSpaceVisit(mx, visit) };
+    return openCheckpointVisit(mx, engine, global, space, roomById, searchRoomIds);
   }, [current, engine, global, mx, scopeKey, space]);
   useLayoutEffect(() => {
     if (sessionId && global) retainGlobalVisit(mx, visit);
   }, [global, mx, sessionId, visit]);
   const [windowVersion, refreshWindow] = useReducer((n: number) => n + 1, 0);
   const ready =
-    (!warmSpace || standalonesReady) &&
-    (!!visit.placement ||
-      !visit.locationLease ||
-      !isCacheStoreWriteLeaseCurrent(visit.locationLease) ||
-      [...roomById.values()].every((room) => visit.rooms.get(room.roomId)?.room === room));
+    !visit.locationLease ||
+    !isCacheStoreWriteLeaseCurrent(visit.locationLease) ||
+    (scopedInputsReady &&
+      (!!visit.placement ||
+        [...roomById.values()].every((room) => visit.rooms.get(room.roomId)?.room === room)));
   const userId = engine ? mx.getSafeUserId() : '';
   const subscribe = useCallback(
     (notify: () => void) =>
@@ -133,16 +132,11 @@ export function useAllThreadsCheckpoint({
     let work = new AbortController();
     const current = () =>
       !work.signal.aborted && engine.isStarted() && isCacheStoreWriteLeaseCurrent(locationLease);
-    const read = async (
+    const read = (
       page?: Map<string, AllThreadsFact[]>,
       anchors: AllThreadsLocation['anchors'] = []
-    ) => {
-      const searchRoomIds = visit.searchRooms;
-      const searched =
-        space && searchRoomIds && mx.getCrypto()
-          ? new Set([...searchRoomIds].filter((id) => roomById.get(id)?.hasEncryptionStateEvent()))
-          : undefined;
-      const events = await readCheckpointWindow(
+    ) =>
+      readCheckpointWindow(
         mx,
         sessionId,
         roomById,
@@ -151,10 +145,8 @@ export function useAllThreadsCheckpoint({
           page
             ? (page.get(id) ?? [])
             : Array.from(visit.rooms.get(id)?.read().values() ?? [], ({ fact }) => fact),
-        { includeOffscreenSignals: !!page, searchRoomIds, signal: work.signal }
+        { includeOffscreenSignals: !!page, searchRoomIds: visit.searchRooms, signal: work.signal }
       ).catch(() => undefined);
-      return events && { events, searched };
-    };
     onSearch.current = () => {
       work.abort();
       work = new AbortController();

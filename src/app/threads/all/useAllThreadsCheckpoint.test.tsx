@@ -2910,30 +2910,43 @@ it.each([
   }
 );
 
+const encryptedParticipationVisit = async () => {
+  const visit = coldVisit([ORCHARD, GARDEN]);
+  const { room } = visit;
+  const mx = room.client;
+  enableEncryption(room);
+  const alice = '@alice:example.org';
+  const event = decrypted(root());
+  const raw = reply('$detail', 300, 'Grow mint here', { 'm.mentions': { user_ids: [ME] } }).event;
+  const detail = decrypted(new MatrixEvent({ ...raw, sender: alice }));
+  await saveRoomEventsToCache(SESSION, ORCHARD, [event.event, detail.event]);
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    {
+      id: '$root',
+      indexed: true,
+      activity: 300,
+      senderId: event.getSender(),
+      rootTs: 100,
+      replyId: '$detail',
+      unread: false,
+    },
+  ]);
+  vi.spyOn(mx, 'getCrypto').mockReturnValue({} as NonNullable<ReturnType<typeof mx.getCrypto>>);
+  const giveKey = (event: MatrixEvent) => {
+    const source = event.getId() === '$detail' ? detail : new MatrixEvent(root().event);
+    event['setClearData']({
+      clearEvent: { type: source.getType(), content: source.getContent() },
+    });
+  };
+  return { ...visit, alice, mx, giveKey };
+};
+
 it.each(['people', 'from', 'negated from', 'for me', 'unfiltered', 'Space Back'] as const)(
   'uses available keys for offscreen encrypted participation (%s)',
   async (mode) => {
-    const { room, space, store, wrapper } = coldVisit([ORCHARD, GARDEN]);
-    const mx = room.client;
+    const { room, space, store, wrapper, alice, mx, giveKey } = await encryptedParticipationVisit();
     const interrupted = mode === 'Space Back';
     const scope = interrupted ? ({ kind: 'space', space } as const) : ALL_THREADS_SCOPE;
-    enableEncryption(room);
-    const alice = '@alice:example.org';
-    const event = decrypted(root());
-    const raw = reply('$detail', 300, 'Grow mint here', { 'm.mentions': { user_ids: [ME] } }).event;
-    const detail = decrypted(new MatrixEvent({ ...raw, sender: alice }));
-    await saveRoomEventsToCache(SESSION, ORCHARD, [event.event, detail.event]);
-    await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
-      {
-        id: '$root',
-        indexed: true,
-        activity: 300,
-        senderId: event.getSender(),
-        rootTs: 100,
-        replyId: '$detail',
-        unread: false,
-      },
-    ]);
     const filter = {
       ...createDefaultThreadFilterState(),
       ...(mode === 'people' && { people: [alice] }),
@@ -2946,17 +2959,13 @@ it.each(['people', 'from', 'negated from', 'for me', 'unfiltered', 'Space Back']
     };
     const filterAtom = roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(scope));
     store.set(filterAtom, filter);
-    vi.spyOn(mx, 'getCrypto').mockReturnValue({} as NonNullable<ReturnType<typeof mx.getCrypto>>);
     let release!: () => void;
     const blocked = new Promise<void>((resolve) => {
       release = resolve;
     });
     const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
       if (interrupted) await blocked;
-      const source = event.getId() === '$detail' ? detail : new MatrixEvent(root().event);
-      event['setClearData']({
-        clearEvent: { type: source.getType(), content: source.getContent() },
-      });
+      giveKey(event);
     });
     const Results = () => {
       const { result, checkpoint } = useAllThreadsController(scope);
@@ -3017,6 +3026,44 @@ it.each(['people', 'from', 'negated from', 'for me', 'unfiltered', 'Space Back']
     }
   }
 );
+
+it('requires a new Space search read after a missing key, then reuses readable evidence', async () => {
+  const { space, store, multi, alice, mx, giveKey } = await encryptedParticipationVisit();
+  store.set(roomThreadFilterAtomFamily(ME, space.roomId), {
+    ...createDefaultThreadFilterState(),
+    people: [alice],
+  });
+  const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+    if (event.getId() !== '$detail') giveKey(event);
+  });
+  const first = multi('space');
+  await waitFor(() => expect(first.result.current.checkpoint.restored).toBe(true));
+  expect(decrypt.mock.calls.map(([event]) => event.getId())).toContain('$detail');
+  expect(first.result.current.displayKeys).toEqual([]);
+  first.unmount();
+  decrypt.mockImplementation(async (event) => giveKey(event));
+
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const load = eventRepository.loadAllThreadsCheckpoint;
+  const read = vi
+    .spyOn(eventRepository, 'loadAllThreadsCheckpoint')
+    .mockImplementationOnce(async (...args) => {
+      await blocked;
+      return load(...args);
+    });
+  const back = multi('space');
+  expect(back.result.current.checkpoint.ready).toBe(false);
+  release();
+  await waitFor(() => expect(back.result.current.displayKeys).toHaveLength(1));
+  back.unmount();
+  read.mockReturnValueOnce(new Promise(() => {}));
+  const warm = multi('space');
+  expect(warm.result.current.checkpoint.ready).toBe(true);
+  expect(warm.result.current.displayKeys).toHaveLength(1);
+});
 
 it('removes a checkpoint-only thread from Resolved when pinned before it is listed', async () => {
   const client = setup();
@@ -3461,16 +3508,17 @@ const coldVisit = (children = [ORCHARD]) => {
   const wrapper = controllerWrapper(client);
   const multi = (scope: 'space' | 'all', target = space, readyCounts?: number[]) =>
     renderHook(
-      () => {
+      (outside: boolean) => {
         const view = useAllThreadsController(
-          scope === 'all' ? ALL_THREADS_SCOPE : { kind: 'space', space: target }
+          scope === 'all' ? ALL_THREADS_SCOPE : { kind: 'space', space: target },
+          outside ? target.roomId : undefined
         );
         useLayoutEffect(() => {
-          if (view.checkpoint.ready) readyCounts?.push(view.displayKeys.length);
+          if (!outside && view.checkpoint.ready) readyCounts?.push(view.displayKeys.length);
         });
         return view;
       },
-      { wrapper }
+      { wrapper, initialProps: false }
     );
   const compact = (events: MatrixEvent[] = [], ignoredUsersSet = new Set<string>()) => {
     const options = {
@@ -4443,34 +4491,42 @@ it.each(['scope', 'Space object', 'room object', 'room set', 'room lease'] as co
   }
 );
 
-it('counts newly synced standalones in the first ready frame of a warm Space search', async () => {
-  await save(ORCHARD, 'Stored orchard notes');
-  const { room, space, store, multi } = coldVisit();
-  store.set(roomThreadFilterAtomFamily(ME, space.roomId), {
-    ...createDefaultThreadFilterState(),
-    freeText: 'Orchard bench',
-  });
-  const first = multi('space');
-  await waitFor(() => expect(first.result.current.checkpoint.restored).toBe(true));
-  expect(first.result.current.result.scopedTotalCount).toBe(1);
-  expect(first.result.current.displayKeys).toEqual([]);
-  first.unmount();
+it.each(['remount', 'Outside'] as const)(
+  'counts newly synced standalones in the first ready frame after %s',
+  async (path) => {
+    await save(ORCHARD, 'Stored orchard notes');
+    const { room, space, store, multi } = coldVisit();
+    store.set(roomThreadFilterAtomFamily(ME, space.roomId), {
+      ...createDefaultThreadFilterState(),
+      freeText: 'Orchard bench',
+    });
+    const readyCounts: number[] = [];
+    const first = multi('space', space, readyCounts);
+    await waitFor(() => expect(first.result.current.checkpoint.restored).toBe(true));
+    expect(first.result.current.result.scopedTotalCount).toBe(1);
+    expect(first.result.current.displayKeys).toEqual([]);
+    if (path === 'Outside') first.rerender(true);
+    else first.unmount();
 
-  const live = liveBench(room);
-  const standalone = liveBench(room, '$standalone', 'Second orchard bench');
-  store.set(crossRoomThreadIndexAtom, {
-    ...store.get(crossRoomThreadIndexAtom),
-    entries: new Map([[live.key, live]]),
-  });
-  const read = vi
-    .spyOn(eventRepository, 'loadAllThreadsCheckpoint')
-    .mockReturnValueOnce(new Promise(() => {}));
-  const readyCounts: number[] = [];
-  const warm = multi('space', space, readyCounts);
-  expect(read).toHaveBeenCalledOnce();
-  expect(readyCounts[0]).toBe(2);
-  expect(new Set(warm.result.current.displayKeys)).toEqual(new Set([live.key, standalone.key]));
-});
+    const live = liveBench(room);
+    const standalone = liveBench(room, '$standalone', 'Second orchard bench');
+    act(() =>
+      store.set(crossRoomThreadIndexAtom, {
+        ...store.get(crossRoomThreadIndexAtom),
+        entries: new Map([[live.key, live]]),
+      })
+    );
+    const read = vi
+      .spyOn(eventRepository, 'loadAllThreadsCheckpoint')
+      .mockReturnValueOnce(new Promise(() => {}));
+    readyCounts.length = 0;
+    const warm = path === 'Outside' ? first : multi('space', space, readyCounts);
+    if (path === 'Outside') warm.rerender(false);
+    expect(read).toHaveBeenCalledOnce();
+    expect(readyCounts[0]).toBe(2);
+    expect(new Set(warm.result.current.displayKeys)).toEqual(new Set([live.key, standalone.key]));
+  }
+);
 
 const stubResizeObserver = () =>
   vi.stubGlobal(
