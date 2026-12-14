@@ -3,7 +3,9 @@ import { I18nextProvider } from 'react-i18next';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import en from '../i18n/locales/en.json';
+import { ApprovalArgumentFields } from './ApprovalArgumentFields';
 import { ApprovalArguments } from './ApprovalArguments';
+import { toToolArgumentFields } from './argumentFields';
 import { parseToolApprovalContent } from '../matrix/protocol/toolApproval';
 
 const mocks = vi.hoisted(() => ({ download: vi.fn(), mx: {} }));
@@ -199,9 +201,25 @@ it('shows a command as code and preserves its exact spacing in the preview and f
   const code = () => renderer.root.findByType('pre');
   expect(code().children).toEqual([command]);
   expect(code().props.className).toBe('Code Clamped');
+  expect(code().props['data-own-direction']).toBeUndefined();
   await toggle(true);
   expect(code().children).toEqual([command]);
   expect(code().props.className).toBe('Code');
+});
+
+it('keeps indented tool-call JSON out of interface-direction text alignment', () => {
+  const steps = [{ name: 'مراجعة' }, { name: 'Publish' }];
+  act(() => {
+    renderer = create(
+      <ApprovalArgumentFields
+        value={`steps=${JSON.stringify(steps)}`}
+        parse={toToolArgumentFields}
+      />
+    );
+  });
+  const code = renderer.root.findByType('pre');
+  expect(code.children).toEqual([JSON.stringify(steps, null, 2)]);
+  expect(code.props['data-own-direction']).toBeUndefined();
 });
 
 it('expands JSON objects into nested fields for non-contact tools', async () => {
