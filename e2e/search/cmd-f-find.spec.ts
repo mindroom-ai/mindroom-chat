@@ -330,9 +330,10 @@ test('keeps Classic room history anchored when Find opens, resizes and closes', 
     await expectStationary();
     const paddingBefore = await paddingTop();
     const growth = await bar.evaluate((element) => {
-      const height = element.offsetHeight;
+      const height = () => Math.round(element.getBoundingClientRect().height);
+      const before = height();
       element.style.paddingBlockEnd = '60px';
-      return element.offsetHeight - height;
+      return height() - before;
     });
     expect(growth).toBeGreaterThan(0);
     await expect.poll(paddingTop).toBeCloseTo(paddingBefore + growth, 0);
