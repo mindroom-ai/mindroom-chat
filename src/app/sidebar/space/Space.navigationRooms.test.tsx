@@ -6,6 +6,7 @@ import { createStore, Provider } from 'jotai';
 import { MatrixEvent, RelationType, RoomEvent, RoomStateEvent } from 'matrix-js-sdk';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { Space } from './Space';
+import { SpaceHeaderLoneAction, SpaceHeaderPairedAction } from './SpaceHeader.css';
 import { type RenderedSpaceRoomSection, SpaceRoomSection } from './SpaceRoomSection';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { mDirectAtom } from '../../matrix/state/mDirectList';
@@ -14,6 +15,7 @@ import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
 import { seedSidebarFolds } from '../../../test/utils/sidebarFolds';
 import { makeClosedNavCategoriesAtom, makeNavCategoryId } from '../../ui/nav/closedNavCategories';
 import { ClosedNavCategoriesProvider } from '../../ui/nav/useClosedNavCategories';
+import { LoneTouchTarget, PairedTouchTarget } from '../../ui/styles/TouchTarget.css';
 import {
   getHomeRoomPath,
   getSpaceLobbyPath,
@@ -222,12 +224,14 @@ vi.mock('../../ui/directional', async (importOriginal) => ({
 vi.mock('../../ui/nav/NavOptionsMenu', () => ({
   NavOptionsMenu: ({
     label,
+    buttonClassName,
     children,
   }: {
     label: string;
+    buttonClassName?: string;
     children: (close: () => void) => React.ReactNode;
   }) => (
-    <div data-nav-options={label} aria-label={label}>
+    <div data-nav-options={label} aria-label={label} className={buttonClassName}>
       {children(() => undefined)}
     </div>
   ),
@@ -546,6 +550,20 @@ describe('Space navigation', () => {
     });
     return { store, closedAtom, rerender: () => act(() => renderer!.update(element())) };
   };
+
+  it.each([true, false])('sets the header action reach when canAdd is %s', (canAdd) => {
+    const { space } = rooms.ids;
+    if (canAdd) editableSpaces.add(space);
+    renderSpace([space]);
+
+    const className = canAdd ? SpaceHeaderPairedAction : SpaceHeaderLoneAction;
+    const add = renderer!.root.findAllByProps({ 'data-nav-options': 'Add to garden' });
+    expect(headerOptions().props.className).toBe(className);
+    expect(add.map((node) => node.props.className)).toEqual(canAdd ? [className] : []);
+    const classes = className.split(' ');
+    expect(classes).toContain(canAdd ? PairedTouchTarget : LoneTouchTarget);
+    expect(classes).not.toContain(canAdd ? LoneTouchTarget : PairedTouchTarget);
+  });
 
   it('puts the Find anything field atop the list, and leaves it to the top bar on a phone', () => {
     const findFields = () =>
