@@ -4,7 +4,10 @@ import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { isRecord } from '../lib/isRecord';
 import { decodeRouteParam, isRoomIdOrAliasSegment, matchesIndexPath } from './pathUtils';
 import { ACTIVITY_PATH, DIRECT_PATH, HOME_PATH, THREADS_PATH } from './paths';
-import { getRoomThreadExitTargetFromHistoryState } from './roomNavigateState';
+import {
+  getRoomThreadExitTargetFromHistoryState,
+  type RoomThreadExitTarget,
+} from './roomNavigateState';
 
 /** A page of this tab's history: its path and its query. */
 export type HistoryPage = { pathname: string; search: string };
@@ -14,7 +17,7 @@ type HistoryEntry = HistoryPage & {
   key: string;
   hash: string;
   sessionId?: string;
-  returnToOrigin?: boolean;
+  threadExitTarget?: RoomThreadExitTarget;
 };
 
 /** The entries of this tab's history the app has shown, and which one is current. */
@@ -82,23 +85,21 @@ let current = emptyHistoryStack;
 export const useHistoryStackRecorder = (sessionId: string | undefined): void => {
   const { key, pathname, search, hash, state } = useLocation();
   const action = useNavigationType();
-  const openedFromOutside = isOpenedFromOutside(state);
-  const returnToOrigin =
-    getRoomThreadExitTargetFromHistoryState({ usr: state })?.returnToOrigin === true;
   // Read as a page is shown, not recorded on a change of its own: a switch of accounts also
   // moves to the new account's page, which is the first one it shows.
   const sessionRef = useLatestRef(sessionId);
   useEffect(() => {
+    const threadExitTarget = getRoomThreadExitTargetFromHistoryState({ usr: state });
     const entry: HistoryEntry = {
       key,
       pathname,
       search,
       hash,
       sessionId: sessionRef.current,
-      ...(returnToOrigin ? { returnToOrigin: true } : {}),
+      ...(threadExitTarget?.returnToOrigin ? { threadExitTarget } : {}),
     };
-    current = advanceHistoryStack(current, entry, action, openedFromOutside);
-  }, [key, pathname, search, hash, action, openedFromOutside, returnToOrigin, sessionRef]);
+    current = advanceHistoryStack(current, entry, action, isOpenedFromOutside(state));
+  }, [key, pathname, search, hash, state, action, sessionRef]);
 };
 
 /**
@@ -112,7 +113,12 @@ export const previousHistoryPathname = (): string | undefined =>
   current.entries[current.index - 1]?.pathname;
 
 /** Where a page that is left by stepping back in history leads, and how many steps back that is. */
-export type HistoryOrigin = { steps: number; path: string; returnToOrigin?: boolean };
+export type HistoryOrigin = {
+  steps: number;
+  path: string;
+  /** The exit target on the entry that started the run of pages being left. */
+  threadExitTarget?: RoomThreadExitTarget;
+};
 
 /**
  * The newest entry of `stack` before the current one that `isElsewhere` accepts: the page a room or
@@ -126,10 +132,11 @@ export const findHistoryOrigin = (
   for (let index = stack.index - 1; index >= 0; index -= 1) {
     const entry = stack.entries[index];
     if (entry && isElsewhere(entry)) {
+      const threadExitTarget = stack.entries[index + 1]?.threadExitTarget;
       return {
         steps: stack.index - index,
         path: `${entry.pathname}${entry.search}`,
-        ...(stack.entries[index + 1]?.returnToOrigin ? { returnToOrigin: true } : {}),
+        ...(threadExitTarget ? { threadExitTarget } : {}),
       };
     }
   }

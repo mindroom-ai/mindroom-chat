@@ -134,13 +134,14 @@ describe('roomNavigateState', () => {
     expect(getRoomThreadExitTargetFromHistoryState({})).toBeUndefined();
   });
 
-  it('round-trips returnToOrigin in router usr state and sessionStorage', () => {
+  it('round-trips the overview origin and index in router usr state and sessionStorage', () => {
     const target = {
       exitPath: '/!space:example.org/threads/',
       roomId: '!room',
       threadId: '$thread',
       useHistoryBack: true,
       returnToOrigin: true,
+      overviewHistoryIndex: 0,
     };
     expect(
       getRoomThreadExitTargetFromHistoryState({
@@ -156,7 +157,13 @@ describe('roomNavigateState', () => {
   });
 
   it('carries a pending origin only in router state, and removes it without altering other state', () => {
-    const pending = { roomId: '!room', eventId: '$event', exitPath: '/threads/', sessionId: 'a' };
+    const pending = {
+      roomId: '!room',
+      eventId: '$event',
+      exitPath: '/threads/',
+      sessionId: 'a',
+      overviewHistoryIndex: 2,
+    };
     const state = withPendingThreadOriginState({ source: 'mention' }, pending);
     const location = {
       pathname: '/home/!room/%24event',

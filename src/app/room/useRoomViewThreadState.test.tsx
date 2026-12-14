@@ -256,30 +256,39 @@ describe('useRoomViewThreadState', () => {
     expect(store.get(lastExitedThreadAtom)).toEqual({ roomId: ROOM_ID, threadId: '$a' });
   });
 
-  it('steps Back to the /threads overview', () => {
-    const savedHistoryState: unknown = window.history.state;
-    window.history.replaceState(
-      {
-        usr: withRoomThreadExitTargetState(undefined, {
-          exitPath: '/threads',
-          roomId: ROOM_ID,
-          threadId: '$thread',
-          useHistoryBack: true,
-          returnToOrigin: true,
-        }),
-      },
-      ''
-    );
-    const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
-    try {
-      const { current } = mountThreadState({ threadId: '$thread' });
-      act(() => current().handleExitThread());
-      expect(back).toHaveBeenCalledOnce();
-      expect(navigation.navigateRoomFocusEvent).not.toHaveBeenCalled();
-    } finally {
-      window.history.replaceState(savedHistoryState, '');
+  it.each([
+    ['a legacy overview marker', undefined],
+    ['a saved overview index', 0],
+  ] as const)(
+    'steps Back to /threads with %s and no recorded history',
+    (_, overviewHistoryIndex) => {
+      const savedHistoryState: unknown = window.history.state;
+      window.history.replaceState(
+        {
+          idx: 1,
+          usr: withRoomThreadExitTargetState(undefined, {
+            exitPath: '/threads',
+            roomId: ROOM_ID,
+            threadId: '$thread',
+            useHistoryBack: true,
+            returnToOrigin: true,
+            ...(overviewHistoryIndex === undefined ? {} : { overviewHistoryIndex }),
+          }),
+        },
+        ''
+      );
+      const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+      try {
+        const { current } = mountThreadState({ threadId: '$thread' });
+        act(() => current().handleExitThread());
+        expect(back).toHaveBeenCalledOnce();
+        expect(navigation.navigatePath).not.toHaveBeenCalled();
+        expect(navigation.navigateRoomFocusEvent).not.toHaveBeenCalled();
+      } finally {
+        window.history.replaceState(savedHistoryState, '');
+      }
     }
-  });
+  );
 
   it('remembers a thread opened in its room as recent', () => {
     mountThreadState({ threadId: '$root' });
@@ -1117,16 +1126,23 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
       const threadPath = (threadId: string) =>
         `/home/${encodeURIComponent(ROOM_ID)}/?threadId=${encodeURIComponent(threadId)}`;
       const overview = { ...historyStack.historyPageOf(exitPath), key: 'overview', hash: '' };
+      const threadExitTarget = {
+        roomId: ROOM_ID,
+        threadId: '$linked',
+        exitPath,
+        returnToOrigin: true,
+      };
       const source = {
         ...historyStack.historyPageOf(threadPath('$source')),
         key: 'source',
         hash: '',
-        returnToOrigin: true,
+        threadExitTarget: { ...threadExitTarget, threadId: '$source' },
       };
       const replacement = {
         ...source,
         ...historyStack.historyPageOf(threadPath('$linked')),
         key: 'linked',
+        threadExitTarget,
       };
       const opened = historyStack.advanceHistoryStack(
         historyStack.advanceHistoryStack(historyStack.emptyHistoryStack, overview, 'POP'),
