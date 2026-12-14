@@ -76,7 +76,7 @@ export function FieldChrome({
           )}
           {count && (
             <span className={classNames(css.Count, count.overLimit && css.ErrorText)}>
-              <Text as="bdi" dir="ltr" id={countId} size="T200">
+              <Text as="bdi" id={countId} size="T200">
                 {count.text}
               </Text>
             </span>

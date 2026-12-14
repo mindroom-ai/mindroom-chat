@@ -208,7 +208,7 @@ it('inherits RTL direction on the counter flex item while isolating the describe
   expect(item?.getAttribute('dir')).toBeNull();
   expect(item).toBe(count.parentElement);
   expect(count.tagName).toBe('BDI');
-  expect(count.dir).toBe('ltr');
+  expect(count.getAttribute('dir')).toBeNull();
   expect(count.id).toBe('draft-count');
   expect(screen.getByRole('textbox', { name: 'Draft' }).getAttribute('aria-describedby')).toBe(
     count.id

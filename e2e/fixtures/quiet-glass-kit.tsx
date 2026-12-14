@@ -304,6 +304,13 @@ function Gallery() {
                   ) : undefined
                 }
               />
+              {params.has('localizedCount') && (
+                <TextAreaField
+                  label="Arabic summary"
+                  defaultValue="Orchard path"
+                  count={{ text: '\u206812\u2069 / \u2068200\u2069 حرفًا' }}
+                />
+              )}
               <NativeSelect label="Reminder" defaultValue="1">
                 <option value="0">None</option>
                 <option value="1">One hour before</option>

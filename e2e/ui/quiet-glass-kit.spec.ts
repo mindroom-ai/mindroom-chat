@@ -607,7 +607,7 @@ test('keeps RTL counters and English punctuation isolated on a narrow viewport @
   page,
 }) => {
   await page.setViewportSize({ width: 430, height: 820 });
-  await page.goto(`${path}?dir=rtl`);
+  await page.goto(`${path}?dir=rtl&localizedCount`);
   const description = page.getByRole('textbox', { name: 'Description' });
   await expect(description).toHaveCSS('resize', 'none');
   const count = page.getByText('52 / 42', { exact: true });
@@ -625,6 +625,26 @@ test('keeps RTL counters and English punctuation isolated on a narrow viewport @
     await expect(inline).toHaveCSS('direction', 'ltr');
     await expect(inline).toHaveCSS('unicode-bidi', 'isolate');
   }
+  const localizedCount = page.getByText(/حرفًا$/);
+  await expect(localizedCount).toHaveCSS('unicode-bidi', 'isolate');
+  const leftToRight = await localizedCount.evaluate(
+    (counter, parts) => {
+      const text = counter.firstChild as Text;
+      const range = document.createRange();
+      return parts
+        .map((part) => {
+          const start = text.data.indexOf(part);
+          range.setStart(text, start);
+          range.setEnd(text, start + part.length);
+          return { part, left: range.getBoundingClientRect().left };
+        })
+        .sort((a, b) => a.left - b.left)
+        .map(({ part }) => part);
+    },
+    ['12', '200', 'حرفًا']
+  );
+  expect(leftToRight).toEqual(['حرفًا', '200', '12']);
+  await expect(localizedCount).toHaveCSS('direction', 'rtl');
   const prefixes = page.getByText('@', { exact: true });
   await expect(prefixes).toHaveCount(3);
   for (const prefix of await prefixes.all())
