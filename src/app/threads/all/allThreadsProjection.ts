@@ -39,6 +39,7 @@ const roomInputs = (
   return {
     userId,
     removalVersion: snapshot.removalVersion(),
+    redactionVersion: room.redactionVersion,
     state: room.currentState,
     name: room.name,
     membersLoaded: room.membersLoaded(),
@@ -130,9 +131,8 @@ export const createCheckpointProjections = () => {
       const runs = roomActiveRuns(room);
       const inputs = roomInputs(snapshot, userId, runs);
       const pins = getRoomPinnedEventIds(room);
-      // An off-timeline tombstone may name a reply, edit or title only present in
-      // an SDK bundle, not in either fact. Compare the SDK evidence once per room.
-      const redactions = [...room.redactedBundledEdits, ...room.getKnownEventRedactions()];
+      // A tombstone can name content only present in an SDK bundle, not in either fact.
+      const redactions = [...room.redactedBundledEdits];
       let bucket = rooms.get(snapshot);
       if (
         !bucket ||

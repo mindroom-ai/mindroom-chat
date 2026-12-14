@@ -24,6 +24,7 @@ import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { MINDROOM_TOOL_APPROVAL_RESPONSE_EVENT } from '../../matrix/protocol/toolApproval';
 import { keepUnthreadedReceiptEvents } from '../../matrix/receiptReadTs';
+import { keepCachedHistoryReplies } from '../../event-store/cache/cachedHistoryReplies';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { keepThreadReplyCounts } from '../../matrix/client/threadReplyCounts';
 import * as engineContext from '../../event-store/engine/engineContext';
@@ -4078,6 +4079,94 @@ it('refreshes a standalone learned off-timeline by Compact on Back without repro
   expect(new Set(projected)).toEqual(new Set(['$root']));
 });
 
+const redactedCopy = (event: MatrixEvent) => ({
+  ...event.event,
+  content: {},
+  unsigned: {
+    redacted_because: {
+      event_id: '$redact',
+      type: 'm.room.redaction',
+      room_id: event.getRoomId(),
+      sender: event.getSender()!,
+      redacts: event.getId(),
+      content: {},
+      unsigned: {},
+      origin_server_ts: 300,
+    },
+  },
+});
+
+it('drops a placed reply preview on warm Back after cached history redacts it in place', async () => {
+  const { mx, roomById, page, entries } = setup(false, 'lavender');
+  const room = roomById.get(ORCHARD)!;
+  const event = root();
+  event.event.content = { msgtype: 'm.text', body: 'Orchard tools' };
+  const answer = reply('$answer', 200, 'Water the lavender');
+  const title = reply('$title', 250, 'Garden plan', {
+    msgtype: 'm.notice',
+    'io.mindroom.thread_summary': { version: 1, summary: 'Garden plan' },
+  });
+  event.setUnsigned({
+    'm.relations': {
+      'm.thread': { count: 2, latest_event: title.event, 'io.mindroom.latest_reply': answer.event },
+    },
+  });
+  // A prior launch persisted the tombstone, but the saved SDK sync still has the older reply.
+  await saveThreadEventsToCache(SESSION, ORCHARD, '$root', [redactedCopy(answer)]);
+  resetCacheStoreForTesting();
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    {
+      ...fact('$root', 'Orchard tools'),
+      indexed: true,
+      replyCount: 2,
+      senderId: event.getSender(),
+    },
+  ]);
+  await seedFacts(captureAllThreadsWriteLease(SESSION, GARDEN), [fact('$sibling', 'Garden gate')]);
+
+  const stopCounts = keepThreadReplyCounts(mx);
+  const onRedaction = vi.fn();
+  room.on(RoomEvent.Redaction, onRedaction);
+  const preview = () => entries().find(({ threadRootId }) => threadRootId === '$root');
+  const placed = () => room.getThread('$root')?.findEventById('$answer');
+  const open = () => render(page(false));
+  try {
+    await room.addLiveEvents([event, answer], { addToState: false, fromCache: true });
+    expect(placed()).toBe(answer);
+    expect(room.getKnownEvent('$answer')).toBeUndefined();
+    const first = open();
+    await waitFor(() => expect(first.getByRole('status').dataset.count).toBe('1'));
+    expect(preview()?.threadRecord.presentation.latestReplyPreviewText).toBe('Water the lavender');
+    first.unmount();
+
+    const projected = trackCheckpointProjections();
+    const unchanged = open();
+    expect(unchanged.getByRole('status').dataset.count).toBe('1');
+    unchanged.unmount();
+    expect(projected).toEqual([]);
+
+    await keepCachedHistoryReplies({
+      timeline: room.getLiveTimeline(),
+      mx,
+      sessionId: SESSION,
+      room,
+      from: { eventId: '$root', ts: event.getTs() },
+    });
+    expect(placed()).toBe(answer);
+    expect(answer.isRedacted()).toBe(true);
+    expect(onRedaction).not.toHaveBeenCalled();
+
+    const back = open();
+    expect.soft(preview()?.threadRecord.presentation.latestReplyPreviewText).toBeUndefined();
+    expect.soft(preview()?.searchableText).not.toContain('water the lavender');
+    expect.soft(back.getByRole('status').dataset.count).toBe('0');
+    expect(new Set(projected)).toEqual(new Set(['$root']));
+  } finally {
+    room.off(RoomEvent.Redaction, onRedaction);
+    stopCounts();
+  }
+});
+
 it.each(['root', 'saved reply', 'listed reply'] as const)(
   'scrubs a pinned %s redacted by Compact on Back without reprojecting another room',
   async (target) => {
@@ -4152,22 +4241,7 @@ it.each(['root', 'saved reply', 'listed reply'] as const)(
     view.unmount();
     expect(room.findEventById(id)).toBe(held);
 
-    vi.spyOn(room.client, 'fetchRoomEvent').mockResolvedValue({
-      ...raw,
-      content: {},
-      unsigned: {
-        redacted_because: {
-          event_id: '$redact',
-          type: 'm.room.redaction',
-          room_id: room.roomId,
-          sender: pinned.getSender()!,
-          redacts: id,
-          content: {},
-          unsigned: {},
-          origin_server_ts: 300,
-        },
-      },
-    });
+    vi.spyOn(room.client, 'fetchRoomEvent').mockResolvedValue(redactedCopy(pinned));
     const visit = compact();
     await waitFor(() => expect(room.findEventById(id)?.isRedacted()).toBe(true));
     visit.unmount();
