@@ -290,7 +290,12 @@ export const useThreadOverviewCacheHydration = ({
       }, OVERVIEW_CACHE_PUBLICATION_INTERVAL_MS);
     };
     const unsubscribe = subscribeThreadCacheChanges(sessionId, room.roomId, markChanged);
-    const waitingForKeys = watchCachedOverviewKeys(mx, room.roomId, markChanged);
+    const waitingForKeys = watchCachedOverviewKeys(
+      mx,
+      room.roomId,
+      overviewThreadMetadataCacheLimit,
+      markChanged
+    );
     waitingForKeysRef.current = waitingForKeys;
     return () => {
       unsubscribe();
@@ -298,7 +303,7 @@ export const useThreadOverviewCacheHydration = ({
       waitingForKeysRef.current = undefined;
       clearTimeout(timer);
     };
-  }, [mx, room, sessionId]);
+  }, [mx, overviewThreadMetadataCacheLimit, room, sessionId]);
 
   useEffect(() => {
     if (

@@ -18,14 +18,14 @@ import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 
 export const OVERVIEW_CACHE_EVENT_LIMIT = 32;
 
-// Keep bounded key-retry signals, not decrypted pages or a second preview publisher.
-const MAX_PENDING_CACHED_EVENTS = 1024;
-
 export const watchCachedOverviewKeys = (
   mx: MatrixClient,
   roomId: string,
-  onReady: (rootId: string, event: MatrixEvent) => void
+  metadataWindowSize: number,
+  onReady: (rootId: string) => void
 ) => {
+  // Budget one metadata window: a page tail and root, with at most one edit bundle per row.
+  const maxPending = metadataWindowSize * (OVERVIEW_CACHE_EVENT_LIMIT + 1) * 2;
   const pending = new Map<string, { event: MatrixEvent; rootId: string }>();
   const forget = (event: MatrixEvent) => {
     event.off(MatrixEventEvent.Decrypted, onDecrypted);
@@ -35,24 +35,26 @@ export const watchCachedOverviewKeys = (
     if (event.isDecryptionFailure()) return;
     const rootId = pending.get(event.getId()!)?.rootId;
     forget(event);
-    if (rootId) onReady(rootId, event);
+    if (rootId) onReady(rootId);
   };
   return {
     retain: (rootId: string, event: MatrixEvent): boolean => {
       const id = event.getId();
       const relation = event.getRelation();
       if (
+        maxPending <= 0 ||
         !id ||
         pending.has(id) ||
         event.getRoomId() !== roomId ||
         event.isRedacted() ||
         !event.isDecryptionFailure() ||
+        typeof event.getWireContent().session_id !== 'string' ||
         !relation?.event_id ||
         (relation.rel_type !== RelationType.Replace &&
           !(relation.rel_type === RelationType.Thread && relation.event_id === rootId))
       )
         return false;
-      if (pending.size === MAX_PENDING_CACHED_EVENTS) {
+      if (pending.size === maxPending) {
         const { event: oldest } = pending.values().next().value!;
         forget(oldest);
         releaseDetachedDecryptionsOnAbort(mx, [oldest], AbortSignal.abort());
@@ -117,13 +119,12 @@ export const mapCachedPagesForOverview = async (
     }
   }
   const bundles = new Map<MatrixEvent, MatrixEvent>();
-  const detached = new Map(copies);
-  for (const [event, rootId] of copies) {
+  for (const [event, rootId] of [...copies]) {
     try {
       const edit = readBundle(room, event);
       if (edit) {
         bundles.set(event, edit);
-        detached.set(edit, rootId);
+        copies.set(edit, rootId);
       }
     } catch {
       // A bad bundle must not block the original or other cached rows.
@@ -131,7 +132,7 @@ export const mapCachedPagesForOverview = async (
   }
 
   const lifetime = combineAbortSignals(signal);
-  const events = [...detached.keys()];
+  const events = [...copies.keys()];
   let release = events;
   try {
     await decryptDetachedEvents(mx, events, lifetime.signal);
@@ -139,7 +140,7 @@ export const mapCachedPagesForOverview = async (
       // Do not hand off copies the following hydration pass may redact and strip of key metadata.
       const removed = new Set([...pages.values()].flatMap((page) => [...(page.removed ?? [])]));
       release = events.filter(
-        (event) => removed.has(event.getId()!) || !retainMissingKey(detached.get(event)!, event)
+        (event) => removed.has(event.getId()!) || !retainMissingKey(copies.get(event)!, event)
       );
     }
   } finally {

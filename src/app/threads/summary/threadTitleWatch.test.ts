@@ -33,8 +33,7 @@ import { relistThreadsAfterGaps } from '../../matrix/client/threadListGaps';
 import { getNoticeTitle } from '../../matrix/protocol/threadSummary';
 import { getAppliedEdit, installEventContentGuard } from '../../matrix/protocol/untrustedContent';
 import { keepThreadTitles } from './threadTitleWatch';
-import { resolveCachedOverviewUpdate } from '../overview/threadOverviewCacheHydration';
-import { mapCachedPagesForOverview } from '../overview/threadOverviewCachedReplay';
+import { mapCachedPagesForWriters } from '../overview/useThreadWritersBackfill';
 import { defined } from '../../../test/utils/defined';
 
 const {
@@ -42,7 +41,6 @@ const {
   ensureThreadSummaryStateLoaded,
   forgetRedactedThreadSummaries,
   getThreadSummaryStateSnapshot,
-  storeThreadSummaryInState,
   subscribeToThreadSummaryState,
 } = threadSummaryState;
 
@@ -727,28 +725,25 @@ describe('thread titles a device did not see arrive', () => {
     expect(pending.listenerCount(MatrixEventEvent.Decrypted)).toBe(0);
   });
 
-  it('does not republish a redacted title from its detached overview copy', async () => {
+  it('does not republish a redacted older title read by the writers scan', async () => {
     const f = await loadedThread();
     await f.deliver([], [encryption()]);
     const wire = encrypted(titleNotice());
     vi.spyOn(f.mx, 'decryptEventIfNeeded').mockImplementation((event) =>
-      decrypt(event, titleNotice())
+      event.isEncrypted() ? decrypt(event, titleNotice()) : Promise.resolve()
     );
     f.watch();
-    const room = f.room();
-    const cachedPage = { events: [wire], hasMoreBefore: false };
-    const mapper = await mapCachedPagesForOverview(
-      f.mx,
-      room,
-      new Map([[rootId, cachedPage]]),
-      new AbortController().signal
-    );
+    const newer = Array.from({ length: 32 }, (_, index) => ({
+      ...wire,
+      event_id: `$newer-${index}`,
+      type: 'm.room.message',
+      content: { msgtype: 'm.text', body: 'Reply' },
+    }));
+    const mapper = await mapCachedPagesForWriters(f.mx, f.room(), [
+      { events: [wire, ...newer], hasMoreBefore: false },
+    ]);
     const detached = mapper(wire);
     expect(detached.getThread()).toBeUndefined();
-    expect(stored()).toBeUndefined();
-    // Cache hydration publishes the title directly, not via the SDK client.
-    const update = resolveCachedOverviewUpdate({ room, rootId, mapper, cachedPage });
-    storeThreadSummaryInState(sessionId, roomId, rootId, ...(update?.summaryCandidates ?? []));
     expect(stored()?.summaryText).toBe(TITLE);
     const canonical = new MatrixEvent(structuredClone(wire));
     canonical.setThread(f.thread);

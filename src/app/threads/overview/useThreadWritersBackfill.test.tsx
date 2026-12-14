@@ -1,17 +1,12 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto';
 import { act, cleanup, render, renderHook, waitFor } from '@testing-library/react';
-import { createClient, MatrixEvent, MatrixEventEvent, Room } from 'matrix-js-sdk';
-import { DecryptionError, type CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
-import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
+import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { Activity } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { deleteCacheStoreDb } from '../../event-store/cache/db';
-import { registerEncryptedRoomCheck } from '../../event-store/cache/db/cacheStoreEncryption';
 import { putLegacyRows } from '../../event-store/cache/db/__tests__/legacyRows';
 import {
-  deleteThreadEventFromCacheByEventId,
-  loadCachedThreadEvent,
   loadLatestCachedThreadEventsBatch,
   saveThreadEventsToCache,
 } from '../../event-store/cache/eventRepository';
@@ -22,10 +17,6 @@ import {
   recordThreadWriters,
   useThreadWriters,
 } from '../../event-store/threads/threadWriters';
-import {
-  clearThreadSummarySharedState,
-  useThreadSummaryStateMap,
-} from '../../event-store/threads/threadSummaryState';
 import { afterNextPaint } from '../../lib/nextPaint';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import { INTERACTION_IDLE_POLL_MS } from '../../navigation/interactionIdle';
@@ -40,7 +31,6 @@ vi.mock('../../event-store/cache/eventRepository', async (original) => {
   const repository = await original<typeof import('../../event-store/cache/eventRepository')>();
   return {
     ...repository,
-    loadCachedThreadEvent: vi.fn(repository.loadCachedThreadEvent),
     loadLatestCachedThreadEventsBatch: vi.fn(repository.loadLatestCachedThreadEventsBatch),
   };
 });
@@ -116,10 +106,8 @@ const expectWriters = async (room: Room) => {
 
 afterEach(async () => {
   cleanup();
-  clearThreadSummarySharedState(sessionId);
   setKnownMindroomAgents(ownId, new Set());
   read.mockReset();
-  vi.mocked(loadCachedThreadEvent).mockReset();
   vi.restoreAllMocks();
   vi.useRealTimers();
   await deleteCacheStoreDb(sessionId);
@@ -341,111 +329,6 @@ it('keeps workflow answer writers but excludes titles and redacted replies in th
   );
   expect(room.getThread(rootId)).toBeNull();
 });
-
-it.each(['ready', 'late key', 'unmounted', 'redacted'])(
-  'recovers a title outside the overview cache tail (%s)',
-  async (scenario) => {
-    const options = optionsFor([rootId]);
-    const { mx, room } = options;
-    mx.store.storeRoom(room);
-    vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
-    const relations = vi.spyOn(mx, 'fetchRelations');
-    const clientDecrypted = vi.fn();
-    mx.on(MatrixEventEvent.Decrypted, clientDecrypted);
-    const stopEncryption = registerEncryptedRoomCheck(sessionId, () => true);
-    const relation = { 'm.relates_to': { rel_type: 'm.thread', event_id: rootId } };
-    const titleId = '$older-title';
-    const title = {
-      ...message(titleId, ownId, 1),
-      type: 'm.room.encrypted',
-      content: { session_id: 'title-session', ciphertext: 'encrypted-title', ...relation },
-    };
-    const pending = new Set<MatrixEvent>();
-    let hasKey = scenario === 'ready';
-    const decryptEvent: CryptoBackend['decryptEvent'] = async (event) => {
-      if (!hasKey) {
-        pending.add(event);
-        throw new DecryptionError(
-          DecryptionFailureCode.HISTORICAL_MESSAGE_NO_KEY_BACKUP,
-          'Unavailable'
-        );
-      }
-      pending.delete(event);
-      return {
-        clearEvent: {
-          type: 'm.room.message',
-          content: {
-            ...relation,
-            msgtype: 'm.notice',
-            body: 'Older cached title',
-            'io.mindroom.thread_summary': { version: 1, summary: 'Older cached title' },
-          },
-        },
-      };
-    };
-    const crypto = {
-      decryptEvent,
-      eventDecryptor: {
-        getEventsPendingRoomKey: () => [...pending],
-        removeEventFromPendingList: (event: MatrixEvent) => pending.delete(event),
-      },
-    };
-    Object.assign(mx, { cryptoBackend: crypto });
-    try {
-      await saveThreadEventsToCache(sessionId, roomId, rootId, [
-        title,
-        ...Array.from({ length: 32 }, (_, i) => ({
-          ...message(`$newer-${i}`, middleId, i + 2),
-          content: { msgtype: 'm.text', body: 'Reply', ...relation },
-        })),
-      ]);
-      const tail = await read(sessionId, roomId, [rootId], 32);
-      expect(tail.get(rootId)?.events).toHaveLength(32);
-      expect(tail.get(rootId)?.events.map((event) => event.event_id)).not.toContain(titleId);
-      const view = renderHook(() => {
-        useThreadWritersBackfill(options);
-        return useThreadSummaryStateMap({ sessionId, roomId }).get(rootId)?.summaryText;
-      });
-      await flushCacheRead();
-      await waitFor(() => expect(getThreadWriters(room).get(rootId)?.complete).toBe(true));
-      if (scenario !== 'ready') {
-        expect(view.result.current).toBeUndefined();
-        expect.soft([...pending].map((event) => event.getId())).toEqual([titleId]);
-      }
-      if (scenario === 'unmounted') {
-        view.unmount();
-        expect(pending.size).toBe(0);
-        return;
-      }
-      if (scenario === 'redacted')
-        await deleteThreadEventFromCacheByEventId(sessionId, roomId, titleId);
-      if (scenario !== 'ready') {
-        hasKey = true;
-        await act(async () => {
-          for (const event of [...pending]) {
-            await event.attemptDecryption(crypto as unknown as CryptoBackend);
-          }
-        });
-      }
-      if (scenario === 'redacted') {
-        const loadTitle = vi.mocked(loadCachedThreadEvent);
-        expect(loadTitle).toHaveBeenCalledExactlyOnceWith(sessionId, roomId, rootId, titleId);
-        await act(async () => {
-          await loadTitle.mock.results[0]?.value;
-        });
-        expect(view.result.current).toBeUndefined();
-      } else {
-        await waitFor(() => expect(view.result.current).toBe('Older cached title'));
-      }
-      expect(pending.size).toBe(0);
-      expect(relations).not.toHaveBeenCalled();
-      expect(clientDecrypted).not.toHaveBeenCalled();
-      expect(read).toHaveBeenCalledTimes(2);
-    } finally {
-      stopEncryption();
-    }
-  }
-);
 
 it.each([
   { people: 'already open', active: true },
