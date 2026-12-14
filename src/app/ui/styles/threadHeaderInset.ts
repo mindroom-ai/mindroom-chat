@@ -30,7 +30,7 @@ export const readTopInset = (scroller: Element): number => {
   // Some tests stand in a computed style with the padding alone.
   if (typeof style.getPropertyValue !== 'function') return top;
   if (!style.getPropertyValue(HEADER_OUT_OF_PADDING).trim()) {
-    return scroller.hasAttribute(TIMELINE_SELECTION_DRAG_ATTRIBUTE)
+    return scroller.hasAttribute?.(TIMELINE_SELECTION_DRAG_ATTRIBUTE)
       ? top + readBottomGap(scroller)
       : top;
   }
@@ -49,7 +49,7 @@ export const readVisibleTopInset = (scroller: Element): number => {
 export const readScrollPadding = (scrollElement: HTMLElement): { top: number; bottom: number } => {
   if (typeof getComputedStyle !== 'function') return { top: 0, bottom: 0 };
   const style = getComputedStyle(scrollElement);
-  const footer = scrollElement.hasAttribute(TIMELINE_SELECTION_DRAG_ATTRIBUTE)
+  const footer = scrollElement.hasAttribute?.(TIMELINE_SELECTION_DRAG_ATTRIBUTE)
     ? style.getPropertyValue?.('--room-footer-height').trim()
     : '';
   const bottom = Number.parseFloat(footer || style.scrollPaddingBottom || '');
