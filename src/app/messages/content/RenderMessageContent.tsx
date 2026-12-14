@@ -39,7 +39,7 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { renderAgentMessageContent } from './renderAgentMessageContent';
 import { MessageEditedContent } from './FallbackContent';
 import { getMessageStateSuffixRenderer } from './messageStateSuffix';
-import { getMediaCaption } from './bodyUrls';
+import { getFormattedMessageBody, getMediaCaption } from './bodyUrls';
 import {
   getEventAttachmentOwner,
   getEventAttachmentOwnerForEdit,
@@ -478,9 +478,11 @@ function CoreMessageContent({
 
 function PassiveMessagePreview({ content }: { content: Content }) {
   const { t } = useTranslation();
+  // The plain fallback can expose text the formatted body keeps hidden.
+  const previewContent = getFormattedMessageBody(content) ? { msgtype: content.msgtype } : content;
   return (
     <Text size="T300" dir="auto">
-      {getLocalizedThreadMessagePreviewText(content, t) ?? t('thread.peekUnavailable')}
+      {getLocalizedThreadMessagePreviewText(previewContent, t) ?? t('thread.peekUnavailable')}
     </Text>
   );
 }
