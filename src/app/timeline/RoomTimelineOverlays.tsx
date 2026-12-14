@@ -1,4 +1,11 @@
-import type { CSSProperties, MouseEvent, ReactNode } from 'react';
+import {
+  useLayoutEffect,
+  useRef,
+  type CSSProperties,
+  type MouseEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { Box, Chip, Icon, Icons, Spinner, Text, color, config, toRem, type IconSrc } from 'folds';
@@ -88,16 +95,67 @@ export function JumpToLatestAction({
   up = false,
   replyAbove,
   showLatest = true,
+  mousePoint,
+  scrollRef,
 }: {
   onSelect: () => void;
   up?: boolean;
   replyAbove?: ReactNode;
   showLatest?: boolean;
+  mousePoint?: RefObject<{ x: number; y: number } | null>;
+  scrollRef?: RefObject<HTMLElement | null>;
 }) {
   const { t } = useTranslation();
   const label = t('mindroomUi.threads.mindroomRoomTimeline.jumpToLatest');
+  const floatRef = useRef<HTMLDivElement>(null);
+  const latestRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const float = floatRef.current;
+    const latest = latestRef.current;
+    const point = mousePoint?.current;
+    if (!showLatest || !float || !latest || !point) return;
+    const doc = float.ownerDocument;
+    if (!doc.defaultView?.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+
+    // Before the first paint, check the real hit stack, including the float's own hit area.
+    const hits = doc.elementsFromPoint(point.x, point.y);
+    const takesHit = (el: Element) => el === float || latest.contains(el);
+    if (!hits[0] || !takesHit(hits[0])) return;
+    const link = hits.find((el) => !takesHit(el))?.closest('a[href]');
+    if (!link || !scrollRef?.current?.contains(link) || !link.matches(':hover')) return;
+
+    float.dataset.deferJumpToLatest = '';
+    const deferred = new AbortController();
+    const reveal = () => {
+      delete float.dataset.deferJumpToLatest;
+      deferred.abort();
+    };
+    const checkPointer = (event: PointerEvent) => {
+      if (
+        event.pointerType !== 'mouse' ||
+        !(event.target instanceof Node) ||
+        !link.contains(event.target)
+      ) {
+        reveal();
+        return;
+      }
+      // With Reply Above the wrapper is already transparent to pointer events.
+      const footprint = float.classList.contains(css.ReplyAboveFloat) ? latest : float;
+      const { left, right, top, bottom } = footprint.getBoundingClientRect();
+      const { clientX: x, clientY: y } = event;
+      if (x < left || x >= right || y < top || y >= bottom) reveal();
+    };
+    const options = { capture: true, signal: deferred.signal };
+    doc.addEventListener('pointermove', checkPointer, options);
+    doc.addEventListener('pointerover', checkPointer, options);
+    link.addEventListener('pointerleave', reveal, { signal: deferred.signal });
+    latest.addEventListener('focus', reveal, { signal: deferred.signal });
+    return reveal;
+  }, [mousePoint, scrollRef, showLatest]);
+
   return (
     <div
+      ref={floatRef}
       data-timeline-overlay="latest"
       data-jump-to-latest={showLatest ? '' : undefined}
       className={classNames(
@@ -108,6 +166,7 @@ export function JumpToLatestAction({
       {replyAbove}
       {showLatest && (
         <Chip
+          ref={latestRef}
           className={classNames(css.FloatingAction, css.JumpToLatestButton)}
           onClick={onSelect}
           variant="SurfaceVariant"

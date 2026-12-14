@@ -1,0 +1,96 @@
+import { mockAdapter, removeAdapter, setAdapter } from '@vanilla-extract/css/adapter';
+import { type StyleRule } from '@vanilla-extract/css';
+import chroma from 'chroma-js';
+import { color } from 'folds';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { ALL_THEME_NAMES, DARK_THEME_NAMES, DARK_THEMES } from '../preferences/themeNames';
+
+// Read the actual rules and resolved palette values, not a second table of expected colors.
+const rules = new Map<string, StyleRule>();
+let themeClasses: typeof import('./colors.css').themeClasses;
+let buttonClass: typeof import('../ui/kit/Button.css').Button;
+let pillClass: string;
+let tagHueVar: string;
+
+beforeAll(async () => {
+  setAdapter({
+    ...mockAdapter,
+    appendCss(css) {
+      if (css.type === 'global' || css.type === 'local') rules.set(css.selector, css.rule);
+    },
+  });
+  try {
+    ({ themeClasses } = await import('./colors.css'));
+    ({ Button: buttonClass } = await import('../ui/kit/Button.css'));
+    ({ PillTag: pillClass, TAG_HUE: tagHueVar } =
+      await import('../threads/tags/ThreadTagPill.css'));
+  } finally {
+    removeAdapter();
+  }
+});
+
+const isDark = (name: string) => DARK_THEME_NAMES.some((dark) => dark === name);
+const contrast = (text: string, background: string, context: string) => {
+  expect(chroma.contrast(text, background), context).toBeGreaterThanOrEqual(4.5);
+};
+const neutralGroups = [color.Background, color.Surface, color.SurfaceVariant];
+
+describe.each(ALL_THEME_NAMES)('%s Quiet Glass contrast', (name) => {
+  const resolve = (value: string) => {
+    const selector = themeClasses[name];
+    const vars = (rules.get(selector) ?? rules.get(`.${selector}`))?.vars;
+    if (!vars) throw new Error(`Missing ${name} theme rule`);
+    return vars[value] ?? vars[value.slice(4, -1)] ?? value;
+  };
+
+  it.each(['primary', 'critical'] as const)(
+    'keeps %s text and all solid button states readable',
+    (tone) => {
+      const accent = tone === 'primary' ? color.Primary : color.Critical;
+      for (const { Container } of neutralGroups) {
+        contrast(resolve(accent.Main), resolve(Container), `${name} ${Container}`);
+      }
+      const classes = buttonClass({ tone, fill: 'Solid' }).split(' ');
+      const solid = classes
+        .map((cls) => rules.get(cls))
+        .find((rule) => rule?.color === accent.OnMain);
+      if (!solid) throw new Error(`Missing solid ${tone} recipe`);
+      for (const state of ['', ':not(:disabled):hover', ':not(:disabled):active']) {
+        const selector = `&${state}`;
+        const dark = isDark(name) ? solid.selectors?.[`${DARK_THEMES} ${selector}`] : undefined;
+        const foreground = isDark(name)
+          ? (solid.selectors?.[`${DARK_THEMES} &`]?.color ?? solid.color)
+          : solid.color;
+        const fill =
+          dark?.backgroundColor ??
+          (state ? solid.selectors?.[selector]?.backgroundColor : solid.backgroundColor);
+        if (typeof foreground !== 'string' || typeof fill !== 'string')
+          throw new Error(`Missing ${tone} colors`);
+        contrast(resolve(foreground), resolve(fill), `${name} ${tone} ${state || 'rest'}`);
+      }
+    }
+  );
+
+  if (isDark(name)) {
+    it('keeps all 360 translucent tag hues readable over neutral surfaces', () => {
+      const pill = rules.get(pillClass)?.selectors?.[`${DARK_THEMES} &`];
+      const { color: foreground, backgroundColor: fill } = pill ?? {};
+      if (typeof foreground !== 'string' || typeof fill !== 'string')
+        throw new Error('Missing dark pill colors');
+      const painted = neutralGroups.flatMap(({ Container, ContainerHover, ContainerActive }) =>
+        [Container, ContainerHover, ContainerActive].map((token) => chroma(resolve(token)))
+      );
+      // Alpha compositing an HSL chip over the surface takes place in sRGB, before WCAG luminance.
+      let worst = Infinity;
+      for (const hue of Array.from({ length: 360 }, (_, index) => index)) {
+        const fg = chroma(foreground.replace(`var(${tagHueVar})`, String(hue)));
+        const bg = chroma(fill.replace(`var(${tagHueVar})`, String(hue)));
+        for (const surface of painted) {
+          const composite = chroma.mix(surface, bg, bg.alpha(), 'rgb');
+          worst = Math.min(worst, chroma.contrast(fg, composite));
+        }
+      }
+      expect(worst, name).toBeGreaterThanOrEqual(4.5);
+    });
+  }
+});

@@ -26,11 +26,13 @@ import {
   hasThreadCacheBackwardGap,
   isCompleteThreadCacheCoverage,
 } from '../../event-store/cache/threadCacheCoverage';
+import { mergeThreadBackfillEvents } from '../../event-store/cache/threadCacheSnapshot';
 import { buildThreadReplyCountMap } from '../../event-store/threads/threadUtils';
 import {
   pendingThreadReplyCount,
   readConfirmedSdkThreadReplyCount,
 } from '../../matrix/client/threadReplyCounts';
+import { isSilentScheduledEvent } from '../../matrix/protocol/silentScheduleRun';
 import { createThreadOpenSeedSession } from './threadOpenSeedController';
 import { runThreadOpenCacheFirst } from './threadOpenCacheFirst';
 import {
@@ -42,6 +44,7 @@ import {
   createThreadContentWarmup,
   createThreadFirstPaintGate,
   getTailLongTextSources,
+  hasColdLongTextSource,
   threadSeedHasGap,
   warmThreadContentCache,
 } from './threadOpenFirstPaint';
@@ -478,11 +481,26 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           shouldScrollToLatestOnOpen,
           threadId,
         });
+        const readTail = () => {
+          const rows = readRows();
+          // Unapplied seed events have not passed the renderer's visibility check yet.
+          const pending = threadOpenSeedSession
+            .getPendingInitialEvents()
+            .filter((event) => !isSilentScheduledEvent(event, room));
+          // The SDK shares relation aggregations between the room and thread timeline sets.
+          return getTailLongTextSources(
+            pending.length > 0 ? mergeThreadBackfillEvents(rows, pending) : rows,
+            readTimelineSet()
+          );
+        };
+        const hasReplyGap = shouldScrollToLatestOnOpen && threadOpenSeedSession.hasGap();
+        const hasColdInitialTail =
+          shouldScrollToLatestOnOpen && !hasReplyGap && hasColdLongTextSource(readTail(), mx);
         // Hold partial first paint until known replies arrive and the shown tail's long texts load.
         const firstPaint = createThreadFirstPaintGate({
-          held: shouldScrollToLatestOnOpen && threadOpenSeedSession.hasGap(),
+          held: hasReplyGap || hasColdInitialTail,
           mx,
-          readTail: () => getTailLongTextSources(readRows(), readTimelineSet()),
+          readTail,
           onRelease: () => {
             if (!isCurrentThreadOpen()) return;
             publish((current) => ({ ...current, firstPaintHeld: false }));
@@ -738,7 +756,13 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         };
         const startWork = () => {
           if (!isCurrentThreadOpen()) return;
-          threadOpenSeedSession.startUntargetedSeedPrewarmWait(isCurrentThreadOpen);
+          if (hasColdInitialTail) {
+            // This seed has no known gap. Publish it behind the hold without waiting for prewarm.
+            threadOpenSeedSession.applyInitialUntargetedThreadSeed();
+            firstPaint.ready();
+          } else {
+            threadOpenSeedSession.startUntargetedSeedPrewarmWait(isCurrentThreadOpen);
+          }
           if (!shouldScrollToLatestOnOpen) threadOpenSeedSession.applyInitialRoomThreadSeed();
           void startCache().catch(() =>
             logTimelineDebug(debugTraceId, 'thread-cache-hydrate-error')

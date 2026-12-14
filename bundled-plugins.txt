@@ -6,9 +6,9 @@
 
 # GitHub pull request links, which a click opens in the pull request side panel, a thread's pull requests
 # with their hover cards and its worktree branch (also in its details), and the side panel itself.
-https://github.com/mindroom-ai/pull-request-client-plugin d6ac7fb839841f4bf70c5d90edbe3a21e50d837f
+https://github.com/mindroom-ai/pull-request-client-plugin 93bc475c4bc3b5943d9b8242501e4d6c7db5eda5
 
 # Quiet per-thread AI cost, token count, models used, and context window telemetry on Compact cards
 # and in thread details (hover card, thread menu, and sidebar hover card); off by default until
 # enabled in Settings -> Plugins.
-https://github.com/mindroom-ai/thread-usage-client-plugin 23d4c6e1366bb6ff9f47f8f04ed476f9c3f7230c
+https://github.com/mindroom-ai/thread-usage-client-plugin f010c740a093a2f7cb35a005a665f5409eab01cf

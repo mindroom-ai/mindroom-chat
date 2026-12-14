@@ -1236,6 +1236,7 @@
         "relayDescription": "{{mac}} cihazına bir eşleştirme isteği gönderin. Mac'inizde 6 haneli kodu onaylayıp Tam Erişim veya sınırları seçeceksiniz.",
         "selectMac": "Bir Mac seçin",
         "sendToMac": "{{mac}} cihazına gönder",
+        "sessionId": "Oturum kimliği",
         "waitingOnMac": "{{mac}} üzerinde onay bekleniyor..."
       },
       "browserControl": {
@@ -1310,6 +1311,7 @@
         "statusRuntimeMissing": "Çalışma zamanı eksik"
       },
       "consent": {
+        "externalOperator": "Harici operatör",
         "sharedDisclosure": "Bu paylaşılan ajanı harici bir operatör çalıştırır. Yalnızca operatöre güveniyorsanız erişime izin verin.",
         "fullDisclosure": "{{agent}} ekranınızı görebilir, her uygulamayı kontrol edebilir ve yeniden başlatmadan sonra bile macOS kullanıcınız olarak kabuk komutları çalıştırabilir. MindRoom her seferinde izin istemez. macOS ekran erişimi için yine de izin isteyebilir. Erişimi istediğiniz zaman menü çubuğundan durdurabilirsiniz.",
         "reconnectDescription": "Bu bağlantı MindRoom’un eski bir sürümüyle kuruldu. Kalıcı Tam Erişimi yeniden etkinleştirmek için {{agent}} ile bir kez yeniden bağlantı kurun.",
@@ -1322,15 +1324,14 @@
       "incoming": {
         "controllerDevice": "Cihaz: {{device}}",
         "decline": "Reddet",
-        "failedTitle": "{{agent}} eşleştirilemedi",
+        "failedTitle": "Eşleştirme başarısız",
         "sasHint": "Onaylamadan önce bu 6 haneli kodun {{requester}} ile eşleştiğinden emin olun.",
-        "title": "{{requester}} üzerinden {{agent}} eşleştirilsin mi?"
+        "title": "Eşleştirme isteği"
       },
       "limits": {
         "addFolder": "Klasör ekle...",
         "allowShellOnMac": "Bu Mac'te kabuk komutlarına izin ver",
         "foldersLabel": "Salt okunur klasörler",
-        "fullNote": "İptal edilene kadar Tam Erişim, iptal edilene dek tam ekran kontrolünü ve otomatik onaylı kabuğu etkinleştirir.",
         "fullReconnectNote": "Kalıcı Tam Erişimi etkinleştirmek için bir kez yeniden bağlanmanız gerekir (tam ekran denetimi ve iptal edilene kadar kabuk komutlarının otomatik onayı).",
         "fullScreen": "Tam ekran (primary-screen)",
         "gui15m": "15 dk kontrol izni ver",
@@ -1344,7 +1345,7 @@
         "needCapability": "Tam ekranı, en az bir uygulamayı, bir klasörü veya kabuk komutlarını etkinleştirin.",
         "noAppsFound": "Yüklü Mac uygulaması bulunamadı.",
         "noFolders": "Salt okunur klasör eklenmedi.",
-        "perAgentHeading": "{{agent}} için kontrol ve kabuk onayı (ajan başına)",
+        "perAgentHeading": "Ajana özel sınırlar",
         "removeFolder": "Kaldır",
         "save": "Sınırlarla izin ver",
         "saveChanges": "Sınırları kaydet",
@@ -1460,13 +1461,10 @@
         "signingIn": "Bu Mac'te oturum açılıyor..."
       },
       "title": {
-        "allowFull": "{{agent}} ajanına bu Mac için tam erişim verilsin mi?",
-        "browserPair": "{{agent}} ajanına Mac'inize erişim verin",
-        "chooseLimits": "{{agent}} için sınırları seçin",
+        "chooseLimits": "Sınırları seç",
         "default": "Mac Bilgisayar Erişimi",
-        "editLimits": "{{agent}} için sınırları düzenleyin",
-        "manageAgent": "Bu Mac'te {{agent}}",
-        "pickAgent": "Bir ajana bu Mac için erişim verin"
+        "editLimits": "Sınırları düzenle",
+        "manageAgent": "Bu Mac'te {{agent}}"
       },
       "unavailable": {
         "description": "Mac Bilgisayar Erişimi bu cihazda kullanılamıyor."
@@ -1922,12 +1920,12 @@
         "hide_other": "{{count}} mesajı gizle"
       },
       "silentRun": {
-        "checks_one": "{{count, number}} sessiz kontrol",
+        "checks_one": "{{count, number}} sessiz çalıştırma",
         "errors_one": "{{count, number}} araç hatası",
-        "checks_other": "{{count, number}} sessiz kontrol",
+        "checks_other": "{{count, number}} sessiz çalıştırma",
         "errors_other": "{{count, number}} araç hatası",
         "showAll": "{{count, number}} çalıştırmanın tümünü göster",
-        "noReport": "Rapor yok",
+        "noReport": "Yanıt yok",
         "suppressed": "Hook ile gizlendi",
         "truncated": "Bazı ayrıntılar kısaltıldı."
       },
@@ -2856,6 +2854,7 @@
     }
   },
   "thread": {
+    "peekUnavailable": "Yanıt önizlemesi kullanılamıyor.",
     "triggers": {
       "count_one": "{{count}} tetikleyici",
       "count_other": "{{count}} tetikleyici",
@@ -3400,7 +3399,6 @@
   },
   "roomTriggers": {
     "title": "Tetikleyiciler",
-    "openLabel": "Tetikleyiciler ({{total}})",
     "loading": "Yükleniyor…",
     "empty": "Bu odada tetikleyici yok.",
     "emptyHint": "Bu oda için ayarlanan tetikleyiciler burada görünür.",
@@ -3411,7 +3409,9 @@
       "room_message": "Oda izleme",
       "external_event": "Olay aboneliği",
       "thread_tag": "Konu etiketi",
-      "unknown": "Tetikleyici"
+      "unknown": "Tetikleyici",
+      "github_pr": "GitHub çekme isteği",
+      "script_check": "Betik denetimi"
     },
     "watchingRoom": "Bu odayı izliyor",
     "stateOn": "Açık",
@@ -3435,7 +3435,43 @@
     "keep": "Kalsın",
     "deleteTrigger": "Tetikleyiciyi sil",
     "deleting": "Siliniyor...",
-    "deleteError": "Tetikleyici silinemedi. Tekrar deneyin."
+    "deleteError": "Tetikleyici silinemedi. Tekrar deneyin.",
+    "openActiveLabel": "Tetikleyiciler ({{total}} etkin)",
+    "openOffLabel": "Tetikleyiciler ({{total}} kapalı)",
+    "filterAll": "Tümü",
+    "filterActive": "Etkin",
+    "filterLabel": "Tetikleyicileri duruma göre filtrele",
+    "searchLabel": "Tetikleyicileri ara",
+    "searchPlaceholder": "Tetikleyicileri ara…",
+    "clearSearch": "Aramayı temizle",
+    "noMatches": "Eşleşen tetikleyici yok",
+    "noMatchesHint": "Farklı bir arama yapın veya başka bir durum seçin.",
+    "showAllMatches": "Tümünü göster ({{count}})",
+    "statePaused": "Duraklatıldı",
+    "pausedNotice": "Duraklatıldı: {{reason}}",
+    "disabledPrClosed": "Çekme isteği kapatıldı",
+    "disabledManual": "Elle devre dışı bırakıldı",
+    "expiredCannotEnable": "Etkinleştirmeden önce geçerlilik süresini uzatın.",
+    "copyFailed": "Kopyalanamadı. Ayrıntılar bölümünde tetikleyici kimliğini seçin.",
+    "triggerId": "Tetikleyici kimliği",
+    "status": "Durum",
+    "kindLabel": "Tür",
+    "relation": "İlişki",
+    "agent": "Aracı",
+    "executingAgent": "Çalıştıran aracı",
+    "owner": "Tetikleyici sahibi",
+    "options": "Seçenekler",
+    "optionOnce": "Tek kullanımlık",
+    "optionDraftOnly": "Yalnızca taslak",
+    "optionReopen": "Konuyu yeniden açar",
+    "lastFiredLabel": "Son tetiklenme",
+    "expires": "Geçerlilik sonu",
+    "checkInterval": "Kontrol aralığı",
+    "lastChecked": "Son kontrol",
+    "consecutiveErrors": "Ardışık hatalar",
+    "autoWakes": "Otomatik uyandırmalar",
+    "errorCount_one": "{{count}} hata",
+    "errorCount_other": "{{count}} hata"
   },
   "home": {
     "greeting": {

@@ -45,6 +45,7 @@ import { receiptEventsVersion, type RoomReceiptLookup } from '../../matrix/recei
 import { getAgentTrustVersion } from '../../matrix/protocol/agentTrustStore';
 import { relatedAttachmentIdentity } from '../timeline/completeAttachmentSends';
 import {
+  getFoldedAttachmentReplies,
   projectAttachmentSends,
   type RelatedAttachmentContext,
 } from '../timeline/attachmentSendPresentation';
@@ -583,7 +584,7 @@ export const buildThreadRecord = ({
     keys?.length && retainedAttachmentReplies && !hasLoadedEveryThreadReply(thread)
       ? linkedPeers.concat(retainedAttachmentReplies)
       : linkedPeers;
-  const { sends, originalTextByFile } = projectAttachmentSends(
+  const attachments = projectAttachmentSends(
     room,
     [
       ...(resolvedThreadRootEvent ? [resolvedThreadRootEvent] : []),
@@ -608,18 +609,14 @@ export const buildThreadRecord = ({
       );
     }
   );
-  const foldedReplyIds = new Set(originalTextByFile.keys());
-  let rootCaptionId = evidence?.preview?.caption?.eventId;
-  let rootMemberIds: ReadonlySet<string> | undefined;
-  for (const send of sends) {
-    if (send.anchor === send.caption) continue;
-    const children = send.members.slice(1).map((event) => event.getId()!);
-    for (const id of children) foldedReplyIds.add(id);
-    if (send.anchor.getId() === threadRootId) {
-      rootCaptionId = send.caption?.getId();
-      rootMemberIds = new Set(children);
-    }
-  }
+  const { originalTextByFile } = attachments;
+  const folded = getFoldedAttachmentReplies(
+    attachments,
+    threadRootId,
+    evidence?.preview?.caption?.eventId
+  );
+  const { foldedReplyIds, rootCaptionId } = folded;
+  let { rootMemberIds } = folded;
   // A partial listing can prove only the retained caption's membership in the root send.
   if (rootCaptionId && !rootMemberIds) {
     foldedReplyIds.add(rootCaptionId);

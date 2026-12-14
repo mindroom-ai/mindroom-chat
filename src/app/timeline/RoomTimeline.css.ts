@@ -121,6 +121,13 @@ export const JumpToLatestButton = style([
   },
 ]);
 
+// Keep the dock geometry and tab stop; focusing the button reveals it before paint.
+globalStyle('[data-defer-jump-to-latest]', { pointerEvents: 'none' });
+globalStyle(`[data-defer-jump-to-latest] ${JumpToLatestButton}`, {
+  opacity: 0,
+  pointerEvents: 'none',
+});
+
 /** Visually hidden in compact panes while keeping the button's accessible name intact. */
 export const JumpToLatestLabel = style({
   textWrap: 'balance',

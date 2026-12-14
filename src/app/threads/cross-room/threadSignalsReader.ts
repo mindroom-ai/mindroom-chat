@@ -27,9 +27,19 @@ import {
 } from './threadSignals';
 
 type Cached = {
-  key: string;
   signals: ThreadSignals;
-  bundle?: LocalThreadSignalEvents['threadBundle'];
+  bundle?: WeakRef<NonNullable<LocalThreadSignalEvents['threadBundle']>>;
+  involved: boolean;
+  resolvedTs?: number;
+  repliesRead?: boolean;
+};
+
+type CachedThread = {
+  key: string;
+  room: WeakRef<Room>;
+  userId: string;
+  live?: Cached;
+  checkpoint?: Cached;
 };
 
 export type ThreadSignalsReader = {
@@ -56,7 +66,7 @@ export type ThreadSignalsReader = {
 export const createThreadSignalsReader = (
   threadChanges: (room: Room, threadRootId: string) => number = () => 0
 ): ThreadSignalsReader => {
-  const cache = new Map<string, Cached>();
+  const cache = new Map<string, CachedThread>();
   return {
     read: (room, entry, userId, now, local) => {
       const bundle = entry.threadBundle;
@@ -76,17 +86,17 @@ export const createThreadSignalsReader = (
       };
       // Detached All threads events belong to this visit, never the shared signals cache.
       if (local) return readSignals();
+      const variant = entry.generation < 0 ? 'checkpoint' : 'live';
+      const repliesRead = bundle ? !entry.isUnread : undefined;
       const thread = room.getThread(entry.threadRootId);
+      const sdkRoot = thread?.rootEvent;
       const root =
-        thread?.rootEvent ?? room.getUnfilteredTimelineSet?.()?.findEventById?.(entry.threadRootId);
+        sdkRoot ?? room.getUnfilteredTimelineSet?.()?.findEventById?.(entry.threadRootId);
       const replyToEvent = thread?.replyToEvent;
       const events = thread?.events ?? [];
       const key = [
-        entry.generation,
-        // A live fallback and an index entry can have the same generation.
-        Number(entry.isInvolved),
-        resolvedTs ?? '',
-        bundle ? Number(Boolean(entry.isUnread)) : '',
+        // The checkpoint encodes the same live generation as -(generation + 1).
+        variant === 'checkpoint' ? -entry.generation - 1 : entry.generation,
         getAgentTrustVersion(room.roomId),
         threadChanges(room, entry.threadRootId),
         // A root this device took for read, which sends no receipt and so no room event.
@@ -98,7 +108,7 @@ export const createThreadSignalsReader = (
         room.getOldestThreadedReceiptTs(),
         // The server's count of the thread's mentions, which a sync changes with no event.
         room.getThreadUnreadNotificationCount(entry.threadRootId, NotificationCountType.Highlight),
-        thread?.rootEvent?.getId?.() ?? '',
+        sdkRoot?.getId?.() ?? '',
         replyToEvent?.getId?.() ?? '',
         replyToEvent?.replacingEvent?.()?.getId?.() ?? replyToEvent?.replacingEventId?.() ?? '',
         // A thread listing can refresh the conversational reply while the SDK still shows a title.
@@ -106,13 +116,32 @@ export const createThreadSignalsReader = (
         events.length,
         events.at(-1)?.getId() ?? '',
       ].join(':');
-      const previous = cache.get(entry.key);
+      let cached = cache.get(entry.key);
+      // A change in shared evidence invalidates both slots, even if the key later returns.
+      if (cached?.key !== key || cached.room.deref() !== room || cached.userId !== userId) {
+        cached = { key, room: new WeakRef(room), userId };
+        cache.set(entry.key, cached);
+      }
+      const previous = cached[variant];
       const waitsUntil = previous?.signals.waitsUntil;
       const lapsed = waitsUntil !== undefined && now >= waitsUntil;
-      if (previous && previous.key === key && previous.bundle === bundle && !lapsed)
+      if (
+        previous &&
+        (bundle ? previous.bundle?.deref() === bundle : !previous.bundle) &&
+        previous.involved === entry.isInvolved &&
+        previous.resolvedTs === resolvedTs &&
+        previous.repliesRead === repliesRead &&
+        !lapsed
+      )
         return previous.signals;
       const signals = readSignals();
-      cache.set(entry.key, { key, signals, bundle });
+      cached[variant] = {
+        signals,
+        bundle: bundle && new WeakRef(bundle),
+        involved: entry.isInvolved,
+        resolvedTs,
+        repliesRead,
+      };
       return signals;
     },
     prune: (keep) => {

@@ -159,6 +159,8 @@ export type UseResolvedMessageContentParams = {
   fromMindroomAgent: boolean;
   namedAsAgent?: boolean;
   hydrate?: boolean;
+  /** Read a warm sidecar but never request hydration (unlike normal timeline overscan). */
+  readCachedOnly?: boolean;
 };
 
 export type ResolvedMessageContent = {
@@ -183,8 +185,10 @@ export const useResolvedMessageContent = ({
   longTextSource,
   fromMindroomAgent,
   namedAsAgent = fromMindroomAgent,
-  hydrate = true,
+  hydrate: hydrateRequested = true,
+  readCachedOnly = false,
 }: UseResolvedMessageContentParams): ResolvedMessageContent => {
+  const hydrate = hydrateRequested && !readCachedOnly;
   const mx = useOptionalMatrixClient();
   const activeSidecar = mx && longTextSource ? { mx, source: longTextSource } : undefined;
   const hasActiveSidecar = activeSidecar !== undefined;
@@ -199,7 +203,7 @@ export const useResolvedMessageContent = ({
   const warmCachedContent = activeSidecar
     ? getCachedLongTextContent(activeSidecar.source, activeSidecar.mx)
     : undefined;
-  const warmResolvedContent = hydrate ? warmCachedContent : undefined;
+  const warmResolvedContent = hydrate || readCachedOnly ? warmCachedContent : undefined;
 
   const hydrationInputRef = useRef(
     activeSidecar ? { content, source: activeSidecar.source } : undefined
@@ -209,7 +213,7 @@ export const useResolvedMessageContent = ({
   );
   const [settledHydrationIdentity, setSettledHydrationIdentity] = useState<string>();
   const [loadingIndicatorElapsed, setLoadingIndicatorElapsed] = useState(false);
-  // Prewarmed rows render hydrated on first paint when hydrate=true; overscan rows keep preview.
+  // Active and cache-only views show warm content immediately; overscan rows keep the preview.
   const [resolvedContent, setResolvedContent] = useState<Record<string, unknown> | undefined>(() =>
     activeSidecar ? (warmResolvedContent ?? content) : undefined
   );
@@ -237,7 +241,7 @@ export const useResolvedMessageContent = ({
   hydrationInputRef.current = activeSidecar ? { content, source: activeSidecar.source } : undefined;
 
   useEffect(() => {
-    if (!hydrationIdentity || !sourceIdentity || !mx) {
+    if (readCachedOnly || !hydrationIdentity || !sourceIdentity || !mx) {
       setLoading(false);
       return undefined;
     }
@@ -291,7 +295,7 @@ export const useResolvedMessageContent = ({
     return () => {
       cancelled = true;
     };
-  }, [hydrate, hydrationIdentity, mx, sourceIdentity]);
+  }, [hydrate, hydrationIdentity, mx, readCachedOnly, sourceIdentity]);
 
   useEffect(() => {
     if (!loading) {
@@ -303,7 +307,7 @@ export const useResolvedMessageContent = ({
   }, [loading]);
 
   const rawDisplayContent = activeSidecar
-    ? (warmResolvedContent ?? resolvedContent ?? content)
+    ? (warmResolvedContent ?? (readCachedOnly ? content : resolvedContent) ?? content)
     : content;
   const rawHydratedContent =
     warmCachedContent ??
@@ -327,7 +331,8 @@ export const useResolvedMessageContent = ({
     [hasActiveSidecar, hasLongTextSource, sanitized, outerContent]
   );
   const toolMetadataStatus: ToolMetadataStatus | undefined = hasActiveSidecar
-    ? !warmResolvedContent &&
+    ? !readCachedOnly &&
+      !warmResolvedContent &&
       (loading || !hydrate || settledHydrationIdentity !== hydrationIdentity)
       ? 'loading'
       : 'unavailable'
@@ -342,7 +347,7 @@ export const useResolvedMessageContent = ({
     isCompleteContent:
       !hasPreviewMetadata &&
       ((!hasLongTextSource && !hasLongTextMetadata(outerContent)) ||
-        (hydrate && rawDisplayContent === rawHydratedContent)),
+        ((hydrate || readCachedOnly) && rawDisplayContent === rawHydratedContent)),
     toolMetadataStatus,
     showLoadingIndicator: hasActiveSidecar && loadingIndicatorElapsed && !previewHasText,
     canFold: !hasActiveSidecar || !hasPreviewMetadata,

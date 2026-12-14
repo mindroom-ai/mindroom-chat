@@ -76,12 +76,13 @@ const applyEdit = (event: MatrixEvent, content: MediaContent, id: string) =>
     )
   );
 
-const pictureEvent = (event: MatrixEvent) =>
+const pictureEvent = (event: MatrixEvent, passive = false) =>
   picture(event.getContent<MediaContent>(), {
     mEvent: event,
     getContent: <T,>() => event.getContent() as T,
     edited: event.replacingEvent() !== null,
     mediaAutoLoad: true,
+    passive,
   });
 
 beforeEach(() => {
@@ -162,6 +163,27 @@ it('keeps the image viewer and revealed spoiler mounted when an applied edit cha
   expect(screen.queryByRole('button', { name: 'Spoiler' })).toBeNull();
   expect(screen.getByRole('img', { name: original.filename })).toBe(image);
   expect(loadImageOriginal).toHaveBeenCalledOnce();
+});
+
+it('keeps the spoiler in an edited image caption out of passive previews', () => {
+  const event = mediaEvent({ ...original, body: 'A plain caption' });
+  const { rerender } = render(pictureEvent(event, true));
+  expect(screen.getByText('A plain caption')).toBeDefined();
+
+  applyEdit(
+    event,
+    {
+      ...original,
+      body: 'Ending: ||the comet returns||',
+      format: 'org.matrix.custom.html',
+      formatted_body: '<p>Ending: <span data-mx-spoiler>the comet returns</span></p>',
+    },
+    '$caption-edit'
+  );
+  rerender(pictureEvent(event, true));
+  expect(screen.queryByText(/the comet returns/)).toBeNull();
+  expect(screen.getByText('Image')).toBeDefined();
+  expect(screen.queryByRole('button')).toBeNull();
 });
 
 it('resets the image viewer and spoiler and cleans up when the encrypted attachment changes', async () => {

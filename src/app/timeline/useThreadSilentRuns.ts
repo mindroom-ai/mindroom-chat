@@ -11,6 +11,10 @@ import {
   type RoomEventHandlerMap,
 } from 'matrix-js-sdk';
 import { fetchThreadRelationPage } from '../event-store/engine/threadRelationsFetcher';
+import {
+  isUnreadableSilentRunCandidate,
+  registerThreadSilentRunsLoader,
+} from '../event-store/threads/loadedThreadSilentRuns';
 import { compareThreadRenderOrder } from '../event-store/threads/threadRenderUtils';
 import { matchesEnum } from '../lib/matchesEnum';
 import {
@@ -24,6 +28,8 @@ import {
 import { planSilentRunFolds, projectRoomRows, viewMembershipFolds } from './membershipFolds';
 
 const EMPTY: MatrixEvent[] = [];
+// Count only detached targets installed by this hook, not other users of the room lookup.
+const knownTargetUsersByRoom = new WeakMap<Room, WeakMap<MatrixEvent, number>>();
 
 /** Reference history is separate from thread replies; fetch it on open, then follow Matrix sync. */
 export function useThreadSilentRuns(room: Room, threadId: string | undefined): MatrixEvent[] {
@@ -35,22 +41,46 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
   }>();
   useEffect(() => {
     if (!threadId || threadId.startsWith('~') || !mx?.fetchRelations) return undefined;
+    const loader = registerThreadSilentRunsLoader(room, threadId);
     let controller = new AbortController();
     const byId = new Map<string, MatrixEvent>();
     const visible = new Map<string, MatrixEvent>();
     const detached = new Map<string, MatrixEvent>();
-    const owned = new Map<string, MatrixEvent>();
+    const knownTargetUsers = knownTargetUsersByRoom.get(room) ?? new WeakMap<MatrixEvent, number>();
+    knownTargetUsersByRoom.set(room, knownTargetUsers);
+    const owned = new Map<MatrixEvent, string>();
     const pendingRedactions = new Map<string, Set<MatrixEvent>>();
     const deleted = new Set<string>();
     const watched = new Set<MatrixEvent>();
     let historyComplete = false;
-    let requested = new WeakSet<MatrixEvent>();
-    const publish = () => setSnapshot({ room, threadId, events: [...visible.values()] });
+    let exhausted = false;
+    let failed = false;
+    let trackedLive = new WeakSet<MatrixEvent>();
+    let decryptingPage: MatrixEvent[] | undefined;
+    const publishStore = () => {
+      const complete =
+        exhausted &&
+        !failed &&
+        ![...detached].some(
+          ([id, event]) =>
+            !deleted.has(id) && !event.isRedacted() && isUnreadableSilentRunCandidate(event)
+        );
+      const events = [...byId.values()];
+      visible.forEach((event, id) => {
+        if (!byId.has(id)) events.push(event);
+      });
+      loader.update(events, complete);
+    };
+    const publish = () => {
+      setSnapshot({ room, threadId, events: [...visible.values()] });
+      publishStore();
+    };
     const forgetRedacted = (target: MatrixEvent, id: string) => {
       if (!target.isRedacted()) return;
       deleted.add(id);
       byId.delete(id);
       if (visible.delete(id)) publish();
+      else if (detached.has(id)) publishStore();
     };
     const onBeforeRedaction = (target: MatrixEvent) => {
       const id = target.getId();
@@ -68,7 +98,13 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
     const register = (event: MatrixEvent, id: string): MatrixEvent => {
       const alreadyKnown = room.getKnownEvent(id);
       const target = room.addKnownEvent(event);
-      if (!alreadyKnown && room.getKnownEvent(id) === target) owned.set(id, target);
+      if (!owned.has(target) && room.getKnownEvent(id) === target) {
+        const users = knownTargetUsers.get(target) ?? 0;
+        if (users > 0 || !alreadyKnown) {
+          knownTargetUsers.set(target, users + 1);
+          owned.set(target, id);
+        }
+      }
       watch(target);
       return target;
     };
@@ -78,10 +114,15 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
         target.off(MatrixEventEvent.BeforeRedaction, onBeforeRedaction);
         watched.delete(target);
       }
-      for (const [id, event] of owned) {
+      for (const [event, id] of owned) {
         if (keep(event)) continue;
-        if (room.getKnownEvent(id) === event) room.forgetKnownEvent(id);
-        owned.delete(id);
+        owned.delete(event);
+        const users = knownTargetUsers.get(event)! - 1;
+        if (users > 0) knownTargetUsers.set(event, users);
+        else {
+          knownTargetUsers.delete(event);
+          if (room.getKnownEvent(id) === event) room.forgetKnownEvent(id);
+        }
       }
     };
     const adjudicate = (target: MatrixEvent, id: string, redaction: MatrixEvent) => {
@@ -143,16 +184,17 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
       const id = event.getId();
       if (
         id &&
-        event.isEncrypted() &&
-        !event.getClearContent() &&
+        isUnreadableSilentRunCandidate(event) &&
         !event.isRedacted() &&
         !deleted.has(id) &&
-        !requested.has(event) &&
+        !trackedLive.has(event) &&
         silentRunWireReference(event) === threadId
       ) {
-        requested.add(event);
+        trackedLive.add(event);
         const target = track(event, id);
-        if (!target.isRedacted()) void mx.decryptEventIfNeeded(target).catch(() => undefined);
+        if (exhausted) publishStore();
+        if (!target.isRedacted() && !target.getClearContent())
+          void mx.decryptEventIfNeeded(target).catch(() => undefined);
       }
     };
     const publishLive = (event: MatrixEvent) => {
@@ -170,29 +212,32 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
     };
     const onDecrypted = (event: MatrixEvent) => {
       const id = event.getId();
-      if (
-        event.getType() === SILENT_SCHEDULE_RUN_EVENT_TYPE &&
-        event.getRoomId() === room.roomId &&
-        id
-      ) {
-        if (requested.has(event) || room.findTimelineEventById(id) === event) onEvent(event);
-        else if (detached.get(id) === event) {
+      if (!id || event.getRoomId() !== room.roomId) return;
+      const isDetached = detached.get(id) === event;
+      const isRun = event.getType() === SILENT_SCHEDULE_RUN_EVENT_TYPE;
+      if (!isRun && !isDetached) return;
+      const isLive = trackedLive.has(event) || room.findTimelineEventById(id) === event;
+      // This page will publish as a batch. Live events and earlier-page keys still publish now.
+      if (isDetached && !isLive && decryptingPage?.includes(event)) return;
+      if (isRun) {
+        if (isLive) onEvent(event);
+        else if (isDetached) {
           remember(event);
           if (historyComplete || failed) publishLive(event);
         }
       }
+      if (isDetached) publishStore();
     };
 
     const map = mx.getEventMapper({ decrypt: false });
     const seenTokens = new Set<string>();
     let from: string | undefined;
-    let failed = false;
     let reconnects = 0;
     // Only exhausted history can replace the snapshot. Partial history adds verified runs
     // without dropping earlier rows or their redaction listeners.
-    const publishHistory = (exhausted = false) => {
-      if (!exhausted && !byId.size) return;
-      if (exhausted) {
+    const publishHistory = (replace = false) => {
+      if (!replace && !byId.size) return publishStore();
+      if (replace) {
         visible.clear();
         releaseTargets((event) => {
           const id = event.getId();
@@ -222,22 +267,32 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
           )
           .map((raw) => track(map({ ...raw, room_id: room.roomId }), raw.event_id))
           .filter((event) => !event.isRedacted());
-        // eslint-disable-next-line no-await-in-loop
-        await Promise.allSettled(events.map((event) => mx.decryptEventIfNeeded(event)));
+        decryptingPage = events;
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          await Promise.allSettled(events.map((event) => mx.decryptEventIfNeeded(event)));
+        } finally {
+          if (decryptingPage === events) decryptingPage = undefined;
+        }
         if (signal.aborted) return;
         events.forEach(remember);
         from = page.next_batch ?? undefined;
         if (!from || seenTokens.has(from)) {
+          // A repeated cursor ends paging without proving that reference history was exhausted.
           historyComplete = true;
+          exhausted = !from && !failed;
           pendingRedactions.clear();
           publishHistory(!from);
           return;
         }
+        publishStore();
         seenTokens.add(from);
       } while (!signal.aborted);
     };
     const start = () => {
       failed = false;
+      exhausted = false;
+      publishStore();
       const attempt = reconnects;
       const { signal } = controller;
       void load(signal).catch(() => {
@@ -255,15 +310,17 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
     };
     const onReset: RoomEventHandlerMap[RoomEvent.TimelineReset] = (_room, timelineSet) => {
       if (timelineSet !== room.getUnfilteredTimelineSet()) return;
+      exhausted = false;
       controller.abort();
       controller = new AbortController();
       for (const [id, event] of visible) forgetRedacted(event, id);
       releaseTargets((event) => visible.get(event.getId() ?? '') === event);
       byId.clear();
       detached.clear();
+      decryptingPage = undefined;
       pendingRedactions.clear();
       historyComplete = false;
-      requested = new WeakSet();
+      trackedLive = new WeakSet();
       seenTokens.clear();
       from = undefined;
       room.getLiveTimeline().getEvents().forEach(ingest);
@@ -287,6 +344,7 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
       mx.off(MatrixEventEvent.Decrypted, onDecrypted);
       mx.off(ClientEvent.Sync, onSync);
       releaseTargets();
+      loader.dispose();
     };
   }, [mx, room, threadId]);
   return snapshot?.room === room && snapshot.threadId === threadId ? snapshot.events : EMPTY;

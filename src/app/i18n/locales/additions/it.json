@@ -1256,6 +1256,7 @@
         "relayDescription": "Invia una richiesta di associazione a {{mac}}. Confermerai il codice a 6 cifre e sceglierai accesso completo o limiti sul tuo Mac.",
         "selectMac": "Scegli un Mac",
         "sendToMac": "Invia a {{mac}}",
+        "sessionId": "ID sessione",
         "waitingOnMac": "In attesa di conferma su {{mac}}..."
       },
       "browserControl": {
@@ -1332,6 +1333,7 @@
         "statusRuntimeMissing": "Runtime mancante"
       },
       "consent": {
+        "externalOperator": "Operatore esterno",
         "sharedDisclosure": "Un operatore esterno gestisce questo agente condiviso. Consenti l’accesso solo se ti fidi dell’operatore.",
         "fullDisclosure": "{{agent}} può vedere il tuo schermo, controllare ogni app ed eseguire comandi shell come il tuo utente macOS, anche dopo il riavvio. MindRoom non chiederà conferma ogni volta. macOS può comunque chiedere l’accesso allo schermo. Puoi interrompere l’accesso in qualsiasi momento dalla barra dei menu.",
         "reconnectDescription": "Questa connessione è stata configurata con una versione precedente di MindRoom. Riconnetti {{agent}} una volta per riattivare l’accesso completo persistente.",
@@ -1344,15 +1346,14 @@
       "incoming": {
         "controllerDevice": "Dispositivo: {{device}}",
         "decline": "Rifiuta",
-        "failedTitle": "Impossibile associare {{agent}}",
+        "failedTitle": "Impossibile effettuare l’associazione",
         "sasHint": "Assicurati che questo codice a 6 cifre corrisponda a {{requester}} prima di approvare.",
-        "title": "Associare {{agent}} da {{requester}}?"
+        "title": "Richiesta di associazione"
       },
       "limits": {
         "addFolder": "Aggiungi cartella...",
         "allowShellOnMac": "Consenti comandi shell su questo Mac",
         "foldersLabel": "Cartelle in sola lettura",
-        "fullNote": "L'accesso completo fino alla revoca abilita il controllo a schermo intero e la shell approvata automaticamente fino alla revoca.",
         "fullReconnectNote": "Prima di attivare l’accesso completo persistente, riconnetti l’agente una volta (controllo dell’intero schermo e approvazione automatica dei comandi shell fino alla revoca).",
         "fullScreen": "Schermo intero (primary-screen)",
         "gui15m": "Consenti controllo per 15 min",
@@ -1366,7 +1367,7 @@
         "needCapability": "Abilita schermo intero, almeno un'app, una cartella o i comandi shell.",
         "noAppsFound": "Nessuna app Mac installata trovata.",
         "noFolders": "Nessuna cartella in sola lettura aggiunta.",
-        "perAgentHeading": "Controllo e approvazione shell per {{agent}} (per agente)",
+        "perAgentHeading": "Limiti per agente",
         "removeFolder": "Rimuovi",
         "save": "Consenti con limiti",
         "saveChanges": "Salva limiti",
@@ -1484,13 +1485,10 @@
         "signingIn": "Accesso su questo Mac..."
       },
       "title": {
-        "allowFull": "Consentire a {{agent}} l'accesso completo a questo Mac?",
-        "browserPair": "Dai a {{agent}} accesso al tuo Mac",
-        "chooseLimits": "Scegli limiti per {{agent}}",
+        "chooseLimits": "Scegli limiti",
         "default": "Accesso al Mac",
-        "editLimits": "Modifica limiti per {{agent}}",
-        "manageAgent": "{{agent}} su questo Mac",
-        "pickAgent": "Dai accesso a un agente a questo Mac"
+        "editLimits": "Modifica limiti",
+        "manageAgent": "{{agent}} su questo Mac"
       },
       "unavailable": {
         "description": "L'accesso al Mac non è disponibile su questo dispositivo."
@@ -1956,14 +1954,14 @@
         "hide_other": "Nascondi {{count}} messaggi"
       },
       "silentRun": {
-        "checks_many": "{{count, number}} controlli silenziosi",
+        "checks_many": "{{count, number}} esecuzioni silenziose",
         "errors_many": "{{count, number}} errori degli strumenti",
-        "checks_one": "{{count, number}} controllo silenzioso",
+        "checks_one": "{{count, number}} esecuzione silenziosa",
         "errors_one": "{{count, number}} errore dello strumento",
-        "checks_other": "{{count, number}} controlli silenziosi",
+        "checks_other": "{{count, number}} esecuzioni silenziose",
         "errors_other": "{{count, number}} errori degli strumenti",
         "showAll": "Mostra tutte le {{count, number}} esecuzioni",
-        "noReport": "Nessun rapporto",
+        "noReport": "Nessuna risposta",
         "suppressed": "Nascosto dall’hook",
         "truncated": "Alcuni dettagli sono stati troncati."
       },
@@ -2949,6 +2947,7 @@
     }
   },
   "thread": {
+    "peekUnavailable": "Nessuna anteprima della risposta disponibile.",
     "triggers": {
       "count_many": "{{count}} trigger",
       "count_one": "{{count}} trigger",
@@ -3521,7 +3520,6 @@
   },
   "roomTriggers": {
     "title": "Trigger",
-    "openLabel": "Trigger ({{total}})",
     "loading": "Caricamento…",
     "empty": "Nessun trigger in questa stanza.",
     "emptyHint": "I trigger configurati per questa stanza compaiono qui.",
@@ -3532,7 +3530,9 @@
       "room_message": "Monitoraggio stanza",
       "external_event": "Sottoscrizione eventi",
       "thread_tag": "Tag thread",
-      "unknown": "Trigger"
+      "unknown": "Trigger",
+      "github_pr": "Pull request GitHub",
+      "script_check": "Controllo tramite script"
     },
     "watchingRoom": "Monitora questa stanza",
     "stateOn": "Attivo",
@@ -3556,7 +3556,44 @@
     "keep": "Mantieni",
     "deleteTrigger": "Elimina trigger",
     "deleting": "Eliminazione...",
-    "deleteError": "Impossibile eliminare il trigger. Riprova."
+    "deleteError": "Impossibile eliminare il trigger. Riprova.",
+    "openActiveLabel": "Trigger ({{total}} attivi)",
+    "openOffLabel": "Trigger ({{total}} disattivati)",
+    "filterAll": "Tutti",
+    "filterActive": "Attivi",
+    "filterLabel": "Filtra i trigger per stato",
+    "searchLabel": "Cerca trigger",
+    "searchPlaceholder": "Cerca trigger…",
+    "clearSearch": "Cancella ricerca",
+    "noMatches": "Nessun trigger corrispondente",
+    "noMatchesHint": "Prova un’altra ricerca o seleziona un altro stato.",
+    "showAllMatches": "Mostra tutti ({{count}})",
+    "statePaused": "In pausa",
+    "pausedNotice": "In pausa: {{reason}}",
+    "disabledPrClosed": "Pull request chiusa",
+    "disabledManual": "Disattivato manualmente",
+    "expiredCannotEnable": "Prolunga la scadenza prima di attivarlo.",
+    "copyFailed": "Impossibile copiare. Seleziona l’ID del trigger nei dettagli.",
+    "triggerId": "ID del trigger",
+    "status": "Stato",
+    "kindLabel": "Tipo",
+    "relation": "Relazione",
+    "agent": "Agente",
+    "executingAgent": "Agente esecutore",
+    "owner": "Proprietario del trigger",
+    "options": "Opzioni",
+    "optionOnce": "Monouso",
+    "optionDraftOnly": "Solo bozza",
+    "optionReopen": "Riapre la discussione",
+    "lastFiredLabel": "Ultima attivazione",
+    "expires": "Scadenza",
+    "checkInterval": "Intervallo di controllo",
+    "lastChecked": "Ultimo controllo",
+    "consecutiveErrors": "Errori consecutivi",
+    "autoWakes": "Riattivazioni automatiche",
+    "errorCount_one": "{{count}} errore",
+    "errorCount_other": "{{count}} errori",
+    "errorCount_many": "{{count}} errori"
   },
   "home": {
     "greeting": {

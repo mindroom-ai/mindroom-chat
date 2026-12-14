@@ -54,7 +54,10 @@ vi.mock('folds', async (original) => ({
   Box: 'div',
   Text: 'span',
 }));
-vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mx }));
+vi.mock('../matrix/hooks/useMatrixClient', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../matrix/hooks/useMatrixClient')>()),
+  useMatrixClient: () => mx,
+}));
 vi.mock('../matrix/hooks/useIgnoredUsers', () => ({ useIgnoredUsers: () => ignored }));
 vi.mock('../event-store/engine', () => ({
   enqueueThreadApprovalBackfill: approvalHistory.load,

@@ -46,13 +46,21 @@ test.beforeEach(async () => {
   );
 });
 
-test('a theme from the Theme page', async ({ page }) => {
+test('a theme from the Theme page, with an unclipped page chip @webkit', async ({ page }) => {
   test.setTimeout(120_000);
   await signIn(page, await register('theme'));
   await pressPaletteShortcut(page);
   await findRow(page, 'theme', 'page-theme');
   await page.keyboard.press('Enter');
-  await expect(palette(page).locator('[data-page-chip]')).toHaveText('Theme');
+  const title = palette(page)
+    .locator('[data-page-chip="theme"]')
+    .getByText('Theme', { exact: true });
+  await expect(title).toBeVisible();
+  await expect
+    .poll(() => title.evaluate((element) => element.scrollWidth - element.clientWidth), {
+      message: 'The full Theme chip title fits at desktop width',
+    })
+    .toBeLessThanOrEqual(0);
   await expect(palette(page).getByRole('tab')).toHaveCount(0);
 
   await findRow(page, 'dracula', 'theme:dracula-theme');

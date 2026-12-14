@@ -143,9 +143,10 @@ describe('LeaveRoomPrompt', () => {
     expect(alert?.querySelector('bdi')?.textContent).toBe('Olm machine not ready');
   });
 
-  it('closes from its close button without leaving', () => {
+  it('closes from Cancel without leaving and has no header close button', () => {
     const { requestClose } = show();
-    act(() => document.querySelector<HTMLButtonElement>('button[aria-label="Close"]')?.click());
+    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(requestClose).toHaveBeenCalledOnce();
     expect(leave).not.toHaveBeenCalled();
   });
@@ -183,7 +184,6 @@ describe('LeaveRoomPrompt', () => {
     fireEvent.keyDown(dialog, { key: 'Escape' });
     pressBackdrop();
     for (const button of [
-      screen.getByRole('button', { name: 'Close' }),
       screen.getByRole('button', { name: 'Cancel' }),
       screen.getByRole('switch', { name: 'Forget this room' }),
       leaveButton,

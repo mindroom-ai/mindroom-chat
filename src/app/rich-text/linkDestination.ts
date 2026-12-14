@@ -56,6 +56,15 @@ const claimedSite = (text: string): string | undefined => {
   }
 };
 
+/** The address as the browser will open it, so an encoded or punycode host shows as such. */
+export const displayAddress = (href: string): string => {
+  try {
+    return new URL(href).href;
+  } catch {
+    return href;
+  }
+};
+
 /**
  * Whether a link's visible text reads as a web address on another site than the one the link
  * opens, as in `<a href="https://evil.example/">https://example.org</a>`. Text that does not read

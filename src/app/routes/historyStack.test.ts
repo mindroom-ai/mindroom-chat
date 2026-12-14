@@ -276,22 +276,19 @@ describe('isSpaceThreadsPage', () => {
   });
 });
 
-describe('returnToOrigin propagation', () => {
-  const entryWithOrigin = (
-    key: string,
-    pathname: string,
-    search = '',
-    returnToOrigin?: boolean
-  ) => ({
+describe('thread exit target propagation', () => {
+  const room = '!harbor:example.org';
+  const exitPath = '/!space:example.org/threads/';
+  const target = { roomId: room, threadId: '$root', exitPath, returnToOrigin: true };
+  const entryWithOrigin = (key: string, pathname: string, search = '', marked?: boolean) => ({
     key,
     pathname,
     search,
     hash: '',
-    ...(returnToOrigin ? { returnToOrigin: true } : {}),
+    ...(marked ? { threadExitTarget: target } : {}),
   });
 
-  it('propagates returnToOrigin across 1-step and multi-step thread entries and omits it when unmarked', () => {
-    const room = '!harbor:example.org';
+  it('reports the exit target from the first entry of a thread, if marked', () => {
     const inThread = (candidate: { pathname: string; search: string }) =>
       showsRoom(candidate, [room], ['$root']);
 
@@ -304,8 +301,8 @@ describe('returnToOrigin propagation', () => {
     };
     expect(findHistoryOrigin(oneStep, (candidate) => !inThread(candidate))).toEqual({
       steps: 1,
-      path: '/!space:example.org/threads/',
-      returnToOrigin: true,
+      path: exitPath,
+      threadExitTarget: target,
     });
 
     const multiStep: HistoryStack = {
@@ -318,8 +315,8 @@ describe('returnToOrigin propagation', () => {
     };
     expect(findHistoryOrigin(multiStep, (candidate) => !inThread(candidate))).toEqual({
       steps: 2,
-      path: '/!space:example.org/threads/',
-      returnToOrigin: true,
+      path: exitPath,
+      threadExitTarget: target,
     });
 
     const unmarked: HistoryStack = {
@@ -335,7 +332,7 @@ describe('returnToOrigin propagation', () => {
     });
   });
 
-  it('records returnToOrigin from router navigation state via useHistoryStackRecorder', async () => {
+  it('records the marked thread exit target from router navigation state', async () => {
     let navigate: NavigateFunction | undefined;
     function Recorder() {
       useHistoryStackRecorder('@alice:example.org');
@@ -352,14 +349,10 @@ describe('returnToOrigin propagation', () => {
         )
       );
     });
-    const room = '!harbor:example.org';
+    const threadExitTarget = { ...target, useHistoryBack: false };
     await act(async () => {
       void navigate?.(`/!space:example.org/${encodeURIComponent(room)}/?threadId=%24root`, {
-        state: withRoomThreadExitTargetState(undefined, {
-          roomId: room,
-          threadId: '$root',
-          returnToOrigin: true,
-        }),
+        state: withRoomThreadExitTargetState(undefined, threadExitTarget),
       });
     });
     await act(async () => {
@@ -368,8 +361,8 @@ describe('returnToOrigin propagation', () => {
 
     expect(previousHistoryOrigin((candidate) => !showsRoom(candidate, [room], ['$root']))).toEqual({
       steps: 2,
-      path: '/!space:example.org/threads/',
-      returnToOrigin: true,
+      path: exitPath,
+      threadExitTarget,
     });
     tree?.unmount();
   });

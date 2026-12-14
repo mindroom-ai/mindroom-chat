@@ -1216,6 +1216,7 @@
         "relayDescription": "向 {{mac}} 发送配对请求。你将在 Mac 上确认 6 位验证码，并选择完全访问或设置限制。",
         "selectMac": "选择一台 Mac",
         "sendToMac": "发送到 {{mac}}",
+        "sessionId": "会话 ID",
         "waitingOnMac": "正在等待 {{mac}} 确认..."
       },
       "browserControl": {
@@ -1288,6 +1289,7 @@
         "statusRuntimeMissing": "缺少运行时"
       },
       "consent": {
+        "externalOperator": "外部运营方",
         "sharedDisclosure": "此共享代理由外部运营方运行。只有在你信任该运营方时才允许访问。",
         "fullDisclosure": "{{agent}} 可以查看你的屏幕、控制所有应用，并以你的 macOS 用户身份运行 Shell 命令，重启后也可以。MindRoom 不会每次都询问，但 macOS 仍可能请求屏幕访问权限。你可以随时从菜单栏停止访问。",
         "reconnectDescription": "此连接是使用旧版 MindRoom 设置的。请重新连接 {{agent}} 一次，以恢复持续的完全访问。",
@@ -1300,15 +1302,14 @@
       "incoming": {
         "controllerDevice": "设备：{{device}}",
         "decline": "拒绝",
-        "failedTitle": "无法配对 {{agent}}",
+        "failedTitle": "无法配对",
         "sasHint": "批准前请确保此 6 位验证码与 {{requester}} 一致。",
-        "title": "是否接受来自 {{requester}} 的 {{agent}} 配对请求？"
+        "title": "配对请求"
       },
       "limits": {
         "addFolder": "添加文件夹...",
         "allowShellOnMac": "允许在此 Mac 上运行 Shell 命令",
         "foldersLabel": "只读文件夹",
-        "fullNote": "“撤销前完全访问”会启用全屏控制和自动批准 Shell 命令，直到你撤销为止。",
         "fullReconnectNote": "启用持续的完全访问前，需要重新连接一次（控制整个屏幕，并在撤销前自动批准 Shell 命令）。",
         "fullScreen": "全屏 (primary-screen)",
         "gui15m": "允许控制 15 分钟",
@@ -1322,7 +1323,7 @@
         "needCapability": "请至少启用全屏、一个应用、一个文件夹或 Shell 命令。",
         "noAppsFound": "未找到已安装的 Mac 应用。",
         "noFolders": "尚未添加只读文件夹。",
-        "perAgentHeading": "{{agent}} 的控制与 Shell 审批（按智能体）",
+        "perAgentHeading": "各智能体的限制",
         "removeFolder": "移除",
         "save": "按限制允许",
         "saveChanges": "保存限制",
@@ -1436,13 +1437,10 @@
         "signingIn": "正在此 Mac 上登录..."
       },
       "title": {
-        "allowFull": "允许 {{agent}} 完全访问此 Mac？",
-        "browserPair": "授予 {{agent}} 访问你的 Mac 的权限",
-        "chooseLimits": "为 {{agent}} 选择限制",
+        "chooseLimits": "选择限制",
         "default": "Mac 电脑访问",
-        "editLimits": "编辑 {{agent}} 的限制",
-        "manageAgent": "此 Mac 上的 {{agent}}",
-        "pickAgent": "授予智能体访问此 Mac 的权限"
+        "editLimits": "编辑限制",
+        "manageAgent": "此 Mac 上的 {{agent}}"
       },
       "unavailable": {
         "description": "此设备不支持 Mac 电脑访问。"
@@ -1888,10 +1886,10 @@
         "hide_other": "隐藏 {{count}} 条消息"
       },
       "silentRun": {
-        "checks_other": "{{count, number}} 次静默检查",
+        "checks_other": "{{count, number}} 次静默运行",
         "errors_other": "{{count, number}} 个工具错误",
         "showAll": "显示全部 {{count, number}} 次运行",
-        "noReport": "无报告",
+        "noReport": "无回复",
         "suppressed": "由钩子隐藏",
         "truncated": "部分详情已截断。"
       },
@@ -2763,6 +2761,7 @@
     }
   },
   "thread": {
+    "peekUnavailable": "没有可用的回复预览。",
     "triggers": {
       "count_other": "{{count}} 个触发器",
       "activeCount_other": "{{count}} 个活跃触发器",
@@ -3279,7 +3278,6 @@
   },
   "roomTriggers": {
     "title": "触发器",
-    "openLabel": "触发器 ({{total}})",
     "loading": "正在加载…",
     "empty": "此房间没有触发器。",
     "emptyHint": "为此房间配置的触发器会显示在这里。",
@@ -3290,7 +3288,9 @@
       "room_message": "房间监听",
       "external_event": "事件订阅",
       "thread_tag": "话题标签",
-      "unknown": "触发器"
+      "unknown": "触发器",
+      "github_pr": "GitHub PR",
+      "script_check": "脚本检查"
     },
     "watchingRoom": "正在监听此房间",
     "stateOn": "已开启",
@@ -3314,7 +3314,42 @@
     "keep": "保留",
     "deleteTrigger": "删除触发器",
     "deleting": "正在删除...",
-    "deleteError": "无法删除触发器，请重试。"
+    "deleteError": "无法删除触发器，请重试。",
+    "openActiveLabel": "触发器（{{total}} 个启用）",
+    "openOffLabel": "触发器（{{total}} 个停用）",
+    "filterAll": "全部",
+    "filterActive": "启用",
+    "filterLabel": "按状态筛选触发器",
+    "searchLabel": "搜索触发器",
+    "searchPlaceholder": "搜索触发器…",
+    "clearSearch": "清除搜索",
+    "noMatches": "没有匹配的触发器",
+    "noMatchesHint": "试试其他搜索词或选择其他状态。",
+    "showAllMatches": "显示全部（{{count}}）",
+    "statePaused": "已暂停",
+    "pausedNotice": "已暂停：{{reason}}",
+    "disabledPrClosed": "PR 已关闭",
+    "disabledManual": "已手动停用",
+    "expiredCannotEnable": "请延长有效期后再启用。",
+    "copyFailed": "无法复制。请在详情中选择触发器 ID。",
+    "triggerId": "触发器 ID",
+    "status": "状态",
+    "kindLabel": "类型",
+    "relation": "关联",
+    "agent": "代理",
+    "executingAgent": "执行代理",
+    "owner": "触发器所有者",
+    "options": "选项",
+    "optionOnce": "仅触发一次",
+    "optionDraftOnly": "仅草稿",
+    "optionReopen": "重新打开话题",
+    "lastFiredLabel": "上次触发",
+    "expires": "到期时间",
+    "checkInterval": "检查间隔",
+    "lastChecked": "上次检查",
+    "consecutiveErrors": "连续错误数",
+    "autoWakes": "自动唤醒次数",
+    "errorCount_other": "{{count}} 个错误"
   },
   "home": {
     "greeting": {

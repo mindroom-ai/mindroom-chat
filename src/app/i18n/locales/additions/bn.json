@@ -1236,6 +1236,7 @@
         "relayDescription": "{{mac}}-এ একটি পেয়ারিং অনুরোধ পাঠান। আপনি আপনার Mac-এ ৬-অঙ্কের কোড নিশ্চিত করবেন এবং সম্পূর্ণ অ্যাক্সেস বা সীমা বেছে নেবেন।",
         "selectMac": "একটি Mac বেছে নিন",
         "sendToMac": "{{mac}}-এ পাঠান",
+        "sessionId": "অধিবেশন ID",
         "waitingOnMac": "{{mac}}-এ নিশ্চিতকরণের জন্য অপেক্ষা করা হচ্ছে..."
       },
       "browserControl": {
@@ -1310,6 +1311,7 @@
         "statusRuntimeMissing": "রানটাইম অনুপস্থিত"
       },
       "consent": {
+        "externalOperator": "বাইরের অপারেটর",
         "sharedDisclosure": "এই শেয়ার করা এজেন্টটি একজন বাইরের অপারেটর চালান। অপারেটরকে বিশ্বাস করলেই শুধু অ্যাক্সেস দিন।",
         "fullDisclosure": "{{agent}} রিস্টার্টের পরেও আপনার স্ক্রিন দেখতে, প্রতিটি অ্যাপ নিয়ন্ত্রণ করতে এবং আপনার macOS ব্যবহারকারী হিসেবে শেল কমান্ড চালাতে পারবে। MindRoom প্রতিবার অনুমতি চাইবে না। তবে macOS স্ক্রিন অ্যাক্সেসের অনুমতি চাইতে পারে। মেনু বার থেকে যেকোনো সময় অ্যাক্সেস বন্ধ করতে পারেন।",
         "reconnectDescription": "এই সংযোগটি MindRoom-এর একটি পুরোনো সংস্করণে সেট আপ করা হয়েছিল। স্থায়ী সম্পূর্ণ অ্যাক্সেস আবার চালু করতে {{agent}}-এর সঙ্গে একবার পুনরায় সংযোগ করুন।",
@@ -1322,15 +1324,14 @@
       "incoming": {
         "controllerDevice": "ডিভাইস: {{device}}",
         "decline": "প্রত্যাখ্যান করুন",
-        "failedTitle": "{{agent}} পেয়ার করা যায়নি",
+        "failedTitle": "পেয়ার করা যায়নি",
         "sasHint": "অনুমোদন করার আগে নিশ্চিত করুন যে এই ৬-অঙ্কের কোডটি {{requester}}-এর সাথে মেলে।",
-        "title": "{{requester}} থেকে {{agent}} পেয়ার করবেন?"
+        "title": "পেয়ার করার অনুরোধ"
       },
       "limits": {
         "addFolder": "ফোল্ডার যোগ করুন...",
         "allowShellOnMac": "এই Mac-এ শেল কমান্ডের অনুমতি দিন",
         "foldersLabel": "শুধুমাত্র পঠনযোগ্য ফোল্ডার",
-        "fullNote": "বাতিল না করা পর্যন্ত সম্পূর্ণ অ্যাক্সেস বাতিল না হওয়া পর্যন্ত ফুল-স্ক্রিন নিয়ন্ত্রণ এবং স্বয়ংক্রিয়ভাবে অনুমোদিত শেল সক্রিয় করে।",
         "fullReconnectNote": "স্থায়ী সম্পূর্ণ অ্যাক্সেস চালু করতে এই সংযোগটি একবার পুনরায় স্থাপন করতে হবে (পুরো স্ক্রিন নিয়ন্ত্রণ এবং বাতিল না করা পর্যন্ত শেল কমান্ডের স্বয়ংক্রিয় অনুমোদন)।",
         "fullScreen": "সম্পূর্ণ স্ক্রিন (primary-screen)",
         "gui15m": "১৫ মিনিটের জন্য নিয়ন্ত্রণের অনুমতি দিন",
@@ -1344,7 +1345,7 @@
         "needCapability": "সম্পূর্ণ স্ক্রিন, অন্তত একটি অ্যাপ, একটি ফোল্ডার অথবা শেল কমান্ড সক্রিয় করুন।",
         "noAppsFound": "কোনো ইনস্টল করা Mac অ্যাপ পাওয়া যায়নি।",
         "noFolders": "কোনো শুধুমাত্র পঠনযোগ্য ফোল্ডার যোগ করা হয়নি।",
-        "perAgentHeading": "{{agent}}-এর জন্য নিয়ন্ত্রণ ও শেল অনুমোদন (প্রতি এজেন্ট)",
+        "perAgentHeading": "প্রতি এজেন্টের সীমা",
         "removeFolder": "অপসারণ করুন",
         "save": "সীমাসহ অনুমতি দিন",
         "saveChanges": "সীমা সংরক্ষণ করুন",
@@ -1460,13 +1461,10 @@
         "signingIn": "এই Mac-এ সাইন ইন করা হচ্ছে..."
       },
       "title": {
-        "allowFull": "{{agent}}-কে এই Mac-এ সম্পূর্ণ অ্যাক্সেসের অনুমতি দেবেন?",
-        "browserPair": "{{agent}}-কে আপনার Mac-এর অ্যাক্সেস দিন",
-        "chooseLimits": "{{agent}}-এর জন্য সীমা বেছে নিন",
+        "chooseLimits": "সীমা নির্ধারণ করুন",
         "default": "Mac কম্পিউটার অ্যাক্সেস",
-        "editLimits": "{{agent}}-এর সীমা সম্পাদনা করুন",
-        "manageAgent": "এই Mac-এ {{agent}}",
-        "pickAgent": "একটি এজেন্টকে এই Mac-এর অ্যাক্সেস দিন"
+        "editLimits": "সীমা সম্পাদনা করুন",
+        "manageAgent": "এই Mac-এ {{agent}}"
       },
       "unavailable": {
         "description": "এই ডিভাইসে Mac কম্পিউটার অ্যাক্সেস উপলব্ধ নয়।"
@@ -1922,12 +1920,12 @@
         "hide_other": "{{count}}টি বার্তা লুকান"
       },
       "silentRun": {
-        "checks_one": "{{count, number}}টি নীরব পরীক্ষা",
+        "checks_one": "{{count, number}}টি নীরব রান",
         "errors_one": "{{count, number}}টি টুল ত্রুটি",
-        "checks_other": "{{count, number}}টি নীরব পরীক্ষা",
+        "checks_other": "{{count, number}}টি নীরব রান",
         "errors_other": "{{count, number}}টি টুল ত্রুটি",
         "showAll": "সব {{count, number}}টি রান দেখান",
-        "noReport": "কোনো প্রতিবেদন নেই",
+        "noReport": "কোনো উত্তর নেই",
         "suppressed": "হুক দিয়ে লুকানো",
         "truncated": "কিছু বিবরণ ছাঁটাই করা হয়েছে।"
       },
@@ -2856,6 +2854,7 @@
     }
   },
   "thread": {
+    "peekUnavailable": "উত্তরের প্রিভিউ পাওয়া যাচ্ছে না।",
     "triggers": {
       "count_one": "{{count}}টি ট্রিগার",
       "count_other": "{{count}}টি ট্রিগার",
@@ -3400,7 +3399,6 @@
   },
   "roomTriggers": {
     "title": "ট্রিগার",
-    "openLabel": "ট্রিগার ({{total}})",
     "loading": "লোড হচ্ছে…",
     "empty": "এই রুমে কোনো ট্রিগার নেই।",
     "emptyHint": "এই রুমের জন্য সেট করা ট্রিগারগুলো এখানে দেখা যাবে।",
@@ -3411,7 +3409,9 @@
       "room_message": "রুম পর্যবেক্ষণ",
       "external_event": "ইভেন্ট সাবস্ক্রিপশন",
       "thread_tag": "থ্রেড ট্যাগ",
-      "unknown": "ট্রিগার"
+      "unknown": "ট্রিগার",
+      "github_pr": "GitHub পুল রিকোয়েস্ট",
+      "script_check": "স্ক্রিপ্ট পরীক্ষা"
     },
     "watchingRoom": "এই রুম পর্যবেক্ষণ করছে",
     "stateOn": "চালু",
@@ -3435,7 +3435,43 @@
     "keep": "রেখে দিন",
     "deleteTrigger": "ট্রিগার মুছুন",
     "deleting": "মুছে ফেলা হচ্ছে...",
-    "deleteError": "ট্রিগার মুছে ফেলা যায়নি। আবার চেষ্টা করুন।"
+    "deleteError": "ট্রিগার মুছে ফেলা যায়নি। আবার চেষ্টা করুন।",
+    "openActiveLabel": "ট্রিগার ({{total}} সক্রিয়)",
+    "openOffLabel": "ট্রিগার ({{total}} বন্ধ)",
+    "filterAll": "সব",
+    "filterActive": "সক্রিয়",
+    "filterLabel": "অবস্থা অনুযায়ী ট্রিগার ছাঁকুন",
+    "searchLabel": "ট্রিগার খুঁজুন",
+    "searchPlaceholder": "ট্রিগার খুঁজুন…",
+    "clearSearch": "অনুসন্ধান মুছুন",
+    "noMatches": "মিলে যাওয়া ট্রিগার নেই",
+    "noMatchesHint": "অন্য কিছু খুঁজুন বা অন্য অবস্থা বেছে নিন।",
+    "showAllMatches": "সব দেখান ({{count}})",
+    "statePaused": "স্থগিত",
+    "pausedNotice": "স্থগিত: {{reason}}",
+    "disabledPrClosed": "পুল রিকোয়েস্ট বন্ধ",
+    "disabledManual": "নিজ হাতে বন্ধ করা হয়েছে",
+    "expiredCannotEnable": "চালু করার আগে মেয়াদ বাড়ান।",
+    "copyFailed": "কপি করা যায়নি। বিবরণে ট্রিগার আইডি নির্বাচন করুন।",
+    "triggerId": "ট্রিগার আইডি",
+    "status": "অবস্থা",
+    "kindLabel": "ধরন",
+    "relation": "সম্পর্ক",
+    "agent": "এজেন্ট",
+    "executingAgent": "কার্যনির্বাহী এজেন্ট",
+    "owner": "ট্রিগারের মালিক",
+    "options": "বিকল্প",
+    "optionOnce": "একবার মাত্র",
+    "optionDraftOnly": "শুধু খসড়া",
+    "optionReopen": "থ্রেড আবার খোলে",
+    "lastFiredLabel": "শেষবার চালু হয়েছে",
+    "expires": "মেয়াদ শেষ",
+    "checkInterval": "পরীক্ষার ব্যবধান",
+    "lastChecked": "শেষ পরীক্ষা",
+    "consecutiveErrors": "পরপর ত্রুটি",
+    "autoWakes": "স্বয়ংক্রিয় জাগরণ",
+    "errorCount_one": "{{count}}টি ত্রুটি",
+    "errorCount_other": "{{count}}টি ত্রুটি"
   },
   "home": {
     "greeting": {

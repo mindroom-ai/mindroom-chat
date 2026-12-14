@@ -1216,6 +1216,7 @@
         "relayDescription": "{{mac}} にペアリングリクエストを送信します。Mac で 6 桁のコードを確認し、フルアクセスまたは制限を選択します。",
         "selectMac": "Mac を選択",
         "sendToMac": "{{mac}} に送信",
+        "sessionId": "セッション ID",
         "waitingOnMac": "{{mac}} での確認を待機しています..."
       },
       "browserControl": {
@@ -1288,6 +1289,7 @@
         "statusRuntimeMissing": "ランタイムが見つかりません"
       },
       "consent": {
+        "externalOperator": "外部の運用者",
         "sharedDisclosure": "この共有エージェントは外部の運用者が管理しています。その運用者を信頼できる場合にのみアクセスを許可してください。",
         "fullDisclosure": "{{agent}} は再起動後も、あなたの画面を表示し、すべてのアプリを操作し、macOS ユーザーとしてシェルコマンドを実行できます。MindRoom はその都度確認しません。macOS が画面へのアクセス許可を求めることはあります。メニューバーからいつでもアクセスを停止できます。",
         "reconnectDescription": "この接続は以前のバージョンの MindRoom で設定されました。永続的なフルアクセスを再び有効にするには、{{agent}} に一度再接続してください。",
@@ -1300,15 +1302,14 @@
       "incoming": {
         "controllerDevice": "デバイス：{{device}}",
         "decline": "拒否",
-        "failedTitle": "{{agent}} をペアリングできませんでした",
+        "failedTitle": "ペアリングできませんでした",
         "sasHint": "承認する前に、この 6 桁のコードが {{requester}} と一致していることを確認してください。",
-        "title": "{{requester}} から {{agent}} をペアリングしますか？"
+        "title": "ペアリングのリクエスト"
       },
       "limits": {
         "addFolder": "フォルダを追加...",
         "allowShellOnMac": "この Mac でシェルコマンドを許可",
         "foldersLabel": "読み取り専用フォルダ",
-        "fullNote": "取り消すまでフルアクセスを有効にすると、取り消すまでフルスクリーン操作とシェルの自動承認が有効になります。",
         "fullReconnectNote": "永続的なフルアクセス（画面全体の操作と、取り消すまでのシェルコマンドの自動承認）を有効にするには、一度再接続が必要です。",
         "fullScreen": "フルスクリーン (primary-screen)",
         "gui15m": "15 分間操作を許可",
@@ -1322,7 +1323,7 @@
         "needCapability": "フルスクリーン、1 つ以上のアプリ、フォルダ、またはシェルコマンドを有効にしてください。",
         "noAppsFound": "インストール済みの Mac アプリが見つかりません。",
         "noFolders": "読み取り専用フォルダは追加されていません。",
-        "perAgentHeading": "{{agent}} の操作とシェル承認 (エージェント別)",
+        "perAgentHeading": "エージェント別の制限",
         "removeFolder": "削除",
         "save": "制限付きで許可",
         "saveChanges": "制限を保存",
@@ -1436,13 +1437,10 @@
         "signingIn": "この Mac でサインイン中..."
       },
       "title": {
-        "allowFull": "{{agent}} にこの Mac へのフルアクセスを許可しますか？",
-        "browserPair": "{{agent}} に Mac へのアクセスを許可",
-        "chooseLimits": "{{agent}} の制限を選択",
+        "chooseLimits": "制限を選択",
         "default": "Mac コンピューターアクセス",
-        "editLimits": "{{agent}} の制限を編集",
-        "manageAgent": "この Mac の {{agent}}",
-        "pickAgent": "エージェントにこの Mac へのアクセスを許可"
+        "editLimits": "制限を編集",
+        "manageAgent": "この Mac の {{agent}}"
       },
       "unavailable": {
         "description": "このデバイスでは Mac コンピューターアクセスを利用できません。"
@@ -1888,10 +1886,10 @@
         "hide_other": "{{count}} 件のメッセージを非表示"
       },
       "silentRun": {
-        "checks_other": "サイレントチェック {{count, number}} 件",
+        "checks_other": "サイレント実行 {{count, number}} 件",
         "errors_other": "ツールエラー {{count, number}} 件",
         "showAll": "全 {{count, number}} 件の実行を表示",
-        "noReport": "報告なし",
+        "noReport": "返信なし",
         "suppressed": "フックで非表示",
         "truncated": "一部の詳細は省略されています。"
       },
@@ -2763,6 +2761,7 @@
     }
   },
   "thread": {
+    "peekUnavailable": "返信のプレビューはありません。",
     "triggers": {
       "count_other": "{{count}}件のトリガー",
       "activeCount_other": "{{count}}件の有効なトリガー",
@@ -3279,7 +3278,6 @@
   },
   "roomTriggers": {
     "title": "トリガー",
-    "openLabel": "トリガー ({{total}})",
     "loading": "読み込み中…",
     "empty": "このルームにトリガーはありません。",
     "emptyHint": "このルームに設定されたトリガーがここに表示されます。",
@@ -3290,7 +3288,9 @@
       "room_message": "ルーム監視",
       "external_event": "イベント購読",
       "thread_tag": "スレッドタグ",
-      "unknown": "トリガー"
+      "unknown": "トリガー",
+      "github_pr": "GitHub PR",
+      "script_check": "スクリプトチェック"
     },
     "watchingRoom": "このルームを監視中",
     "stateOn": "オン",
@@ -3314,7 +3314,42 @@
     "keep": "残す",
     "deleteTrigger": "トリガーを削除",
     "deleting": "削除中...",
-    "deleteError": "トリガーを削除できませんでした。もう一度お試しください。"
+    "deleteError": "トリガーを削除できませんでした。もう一度お試しください。",
+    "openActiveLabel": "トリガー（{{total}} 件有効）",
+    "openOffLabel": "トリガー（{{total}} 件無効）",
+    "filterAll": "すべて",
+    "filterActive": "有効",
+    "filterLabel": "トリガーを状態で絞り込む",
+    "searchLabel": "トリガーを検索",
+    "searchPlaceholder": "トリガーを検索…",
+    "clearSearch": "検索をクリア",
+    "noMatches": "一致するトリガーがありません",
+    "noMatchesHint": "別のキーワードで検索するか、別の状態を選択してください。",
+    "showAllMatches": "すべて表示（{{count}} 件）",
+    "statePaused": "一時停止中",
+    "pausedNotice": "一時停止中：{{reason}}",
+    "disabledPrClosed": "PR はクローズ済み",
+    "disabledManual": "手動で無効化",
+    "expiredCannotEnable": "有効にする前に有効期限を延長してください。",
+    "copyFailed": "コピーできませんでした。詳細からトリガー ID を選択してください。",
+    "triggerId": "トリガー ID",
+    "status": "状態",
+    "kindLabel": "種類",
+    "relation": "関連",
+    "agent": "エージェント",
+    "executingAgent": "実行エージェント",
+    "owner": "トリガーの所有者",
+    "options": "オプション",
+    "optionOnce": "一度だけ実行",
+    "optionDraftOnly": "下書きのみ",
+    "optionReopen": "スレッドを再開",
+    "lastFiredLabel": "最終発火",
+    "expires": "有効期限",
+    "checkInterval": "チェック間隔",
+    "lastChecked": "最終チェック",
+    "consecutiveErrors": "連続エラー",
+    "autoWakes": "自動起動回数",
+    "errorCount_other": "エラー {{count}} 件"
   },
   "home": {
     "greeting": {

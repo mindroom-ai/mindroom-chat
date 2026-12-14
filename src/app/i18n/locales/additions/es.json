@@ -1256,6 +1256,7 @@
         "relayDescription": "Envía una solicitud de emparejamiento a {{mac}}. Confirmarás el código de 6 dígitos y elegirás acceso completo o límites en tu Mac.",
         "selectMac": "Elegir un Mac",
         "sendToMac": "Enviar a {{mac}}",
+        "sessionId": "ID de sesión",
         "waitingOnMac": "Esperando confirmación en {{mac}}..."
       },
       "browserControl": {
@@ -1332,6 +1333,7 @@
         "statusRuntimeMissing": "Falta el entorno de ejecución"
       },
       "consent": {
+        "externalOperator": "Operador externo",
         "sharedDisclosure": "Un operador externo gestiona este agente compartido. Permite el acceso solo si confías en el operador.",
         "fullDisclosure": "{{agent}} podrá ver tu pantalla, controlar cualquier app y ejecutar comandos de shell como tu usuario de macOS, incluso tras reiniciar. MindRoom no te preguntará cada vez. macOS aún puede pedir acceso a la pantalla. Puedes detener el acceso en cualquier momento desde la barra de menús.",
         "reconnectDescription": "Esta conexión se configuró con una versión anterior de MindRoom. Vuelve a conectar con {{agent}} una vez para reactivar el acceso completo persistente.",
@@ -1344,15 +1346,14 @@
       "incoming": {
         "controllerDevice": "Dispositivo: {{device}}",
         "decline": "Rechazar",
-        "failedTitle": "No se pudo emparejar a {{agent}}",
+        "failedTitle": "No se pudo emparejar",
         "sasHint": "Asegúrate de que este código de 6 dígitos coincida con {{requester}} antes de aprobar.",
-        "title": "¿Emparejar a {{agent}} desde {{requester}}?"
+        "title": "Solicitud de emparejamiento"
       },
       "limits": {
         "addFolder": "Añadir carpeta...",
         "allowShellOnMac": "Permitir comandos de shell en este Mac",
         "foldersLabel": "Carpetas de solo lectura",
-        "fullNote": "El acceso completo hasta revocación habilita el control de pantalla completa y la shell autoaprobada hasta que lo revoques.",
         "fullReconnectNote": "Debes volver a conectar una vez antes de activar el acceso completo persistente (control de toda la pantalla y aprobación automática de comandos de shell hasta que se revoque).",
         "fullScreen": "Pantalla completa (primary-screen)",
         "gui15m": "Permitir control durante 15 min",
@@ -1366,7 +1367,7 @@
         "needCapability": "Activa pantalla completa, al menos una app, una carpeta o comandos de shell.",
         "noAppsFound": "No se encontraron apps de Mac instaladas.",
         "noFolders": "No se han añadido carpetas de solo lectura.",
-        "perAgentHeading": "Control y aprobación de shell para {{agent}} (por agente)",
+        "perAgentHeading": "Límites por agente",
         "removeFolder": "Quitar",
         "save": "Permitir con límites",
         "saveChanges": "Guardar límites",
@@ -1484,13 +1485,10 @@
         "signingIn": "Iniciando sesión en este Mac..."
       },
       "title": {
-        "allowFull": "¿Permitir a {{agent}} acceso completo a este Mac?",
-        "browserPair": "Dar a {{agent}} acceso a tu Mac",
-        "chooseLimits": "Elegir límites para {{agent}}",
+        "chooseLimits": "Elegir límites",
         "default": "Acceso al Mac",
-        "editLimits": "Editar límites para {{agent}}",
-        "manageAgent": "{{agent}} en este Mac",
-        "pickAgent": "Dar acceso a un agente a este Mac"
+        "editLimits": "Editar límites",
+        "manageAgent": "{{agent}} en este Mac"
       },
       "unavailable": {
         "description": "El acceso al Mac no está disponible en este dispositivo."
@@ -1956,14 +1954,14 @@
         "hide_other": "Ocultar {{count}} mensajes"
       },
       "silentRun": {
-        "checks_many": "{{count, number}} comprobaciones silenciosas",
+        "checks_many": "{{count, number}} ejecuciones silenciosas",
         "errors_many": "{{count, number}} errores de herramienta",
-        "checks_one": "{{count, number}} comprobación silenciosa",
+        "checks_one": "{{count, number}} ejecución silenciosa",
         "errors_one": "{{count, number}} error de herramienta",
-        "checks_other": "{{count, number}} comprobaciones silenciosas",
+        "checks_other": "{{count, number}} ejecuciones silenciosas",
         "errors_other": "{{count, number}} errores de herramienta",
         "showAll": "Mostrar las {{count, number}} ejecuciones",
-        "noReport": "Sin informe",
+        "noReport": "Sin respuesta",
         "suppressed": "Ocultado por el hook",
         "truncated": "Se han truncado algunos detalles."
       },
@@ -2949,6 +2947,7 @@
     }
   },
   "thread": {
+    "peekUnavailable": "No hay vista previa de la respuesta.",
     "triggers": {
       "count_many": "{{count}} disparadores",
       "count_one": "{{count}} disparador",
@@ -3521,7 +3520,6 @@
   },
   "roomTriggers": {
     "title": "Activadores",
-    "openLabel": "Activadores ({{total}})",
     "loading": "Cargando…",
     "empty": "No hay activadores en esta sala.",
     "emptyHint": "Los activadores configurados para esta sala aparecen aquí.",
@@ -3532,7 +3530,9 @@
       "room_message": "Vigilancia de sala",
       "external_event": "Suscripción de eventos",
       "thread_tag": "Etiqueta de hilo",
-      "unknown": "Activador"
+      "unknown": "Activador",
+      "github_pr": "Solicitud de cambios de GitHub",
+      "script_check": "Comprobación con script"
     },
     "watchingRoom": "Vigilando esta sala",
     "stateOn": "Activo",
@@ -3556,7 +3556,44 @@
     "keep": "Conservar",
     "deleteTrigger": "Eliminar activador",
     "deleting": "Eliminando...",
-    "deleteError": "No se pudo eliminar el activador. Inténtalo de nuevo."
+    "deleteError": "No se pudo eliminar el activador. Inténtalo de nuevo.",
+    "openActiveLabel": "Activadores ({{total}} activos)",
+    "openOffLabel": "Activadores ({{total}} desactivados)",
+    "filterAll": "Todos",
+    "filterActive": "Activos",
+    "filterLabel": "Filtrar activadores por estado",
+    "searchLabel": "Buscar activadores",
+    "searchPlaceholder": "Buscar activadores…",
+    "clearSearch": "Borrar búsqueda",
+    "noMatches": "No hay resultados",
+    "noMatchesHint": "Prueba otra búsqueda o consulta otro estado.",
+    "showAllMatches": "Mostrar todos ({{count}})",
+    "statePaused": "En pausa",
+    "pausedNotice": "En pausa: {{reason}}",
+    "disabledPrClosed": "Solicitud de cambios cerrada",
+    "disabledManual": "Desactivado manualmente",
+    "expiredCannotEnable": "Amplía la caducidad antes de activarlo.",
+    "copyFailed": "No se pudo copiar. Selecciona el ID del activador en Detalles.",
+    "triggerId": "ID del activador",
+    "status": "Estado",
+    "kindLabel": "Tipo",
+    "relation": "Relación",
+    "agent": "Agente",
+    "executingAgent": "Agente ejecutor",
+    "owner": "Propietario del activador",
+    "options": "Opciones",
+    "optionOnce": "Un solo uso",
+    "optionDraftOnly": "Solo borrador",
+    "optionReopen": "Reabre el hilo",
+    "lastFiredLabel": "Última activación",
+    "expires": "Caducidad",
+    "checkInterval": "Intervalo de comprobación",
+    "lastChecked": "Última comprobación",
+    "consecutiveErrors": "Errores consecutivos",
+    "autoWakes": "Reactivaciones automáticas",
+    "errorCount_one": "{{count}} error",
+    "errorCount_other": "{{count}} errores",
+    "errorCount_many": "{{count}} errores"
   },
   "home": {
     "greeting": {

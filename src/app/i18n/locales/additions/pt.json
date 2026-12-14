@@ -1256,6 +1256,7 @@
         "relayDescription": "Envie um pedido de emparelhamento para {{mac}}. Vai confirmar o código de 6 dígitos e escolher acesso total ou limites no seu Mac.",
         "selectMac": "Escolher um Mac",
         "sendToMac": "Enviar para {{mac}}",
+        "sessionId": "ID da sessão",
         "waitingOnMac": "Aguardando confirmação em {{mac}}..."
       },
       "browserControl": {
@@ -1332,6 +1333,7 @@
         "statusRuntimeMissing": "Runtime ausente"
       },
       "consent": {
+        "externalOperator": "Operador externo",
         "sharedDisclosure": "Um operador externo gerencia este agente compartilhado. Permita o acesso somente se você confiar nesse operador.",
         "fullDisclosure": "{{agent}} pode ver o seu ecrã, controlar qualquer app e executar comandos shell como o seu utilizador macOS, mesmo após reiniciar. O MindRoom não pergunta de cada vez. O macOS ainda pode pedir acesso ao ecrã. Pode interromper o acesso a qualquer momento a partir da barra de menus.",
         "reconnectDescription": "Esta ligação foi configurada com uma versão anterior do MindRoom. Volte a ligar {{agent}} uma vez para reativar o acesso total persistente.",
@@ -1344,15 +1346,14 @@
       "incoming": {
         "controllerDevice": "Dispositivo: {{device}}",
         "decline": "Recusar",
-        "failedTitle": "Não foi possível emparelhar {{agent}}",
+        "failedTitle": "Não foi possível emparelhar",
         "sasHint": "Certifique-se de que este código de 6 dígitos corresponde a {{requester}} antes de aprovar.",
-        "title": "Emparelhar {{agent}} de {{requester}}?"
+        "title": "Pedido de emparelhamento"
       },
       "limits": {
         "addFolder": "Adicionar pasta...",
         "allowShellOnMac": "Permitir comandos shell neste Mac",
         "foldersLabel": "Pastas só de leitura",
-        "fullNote": "O acesso total até revogação ativa o controlo de ecrã inteiro e a shell aprovada automaticamente até ser revogado.",
         "fullReconnectNote": "É necessário voltar a ligar uma vez antes de ativar o acesso total persistente (controlo de todo o ecrã e aprovação automática de comandos de shell até à revogação).",
         "fullScreen": "Ecrã inteiro (primary-screen)",
         "gui15m": "Permitir controlo por 15 min",
@@ -1366,7 +1367,7 @@
         "needCapability": "Ative ecrã inteiro, pelo menos uma app, uma pasta ou comandos shell.",
         "noAppsFound": "Nenhuma app Mac instalada encontrada.",
         "noFolders": "Nenhuma pasta só de leitura adicionada.",
-        "perAgentHeading": "Controlo e aprovação de shell para {{agent}} (por agente)",
+        "perAgentHeading": "Limites por agente",
         "removeFolder": "Remover",
         "save": "Permitir com limites",
         "saveChanges": "Guardar limites",
@@ -1484,13 +1485,10 @@
         "signingIn": "A iniciar sessão neste Mac..."
       },
       "title": {
-        "allowFull": "Permitir a {{agent}} acesso total a este Mac?",
-        "browserPair": "Dar acesso do seu Mac a {{agent}}",
-        "chooseLimits": "Escolher limites para {{agent}}",
+        "chooseLimits": "Escolher limites",
         "default": "Acesso ao computador Mac",
-        "editLimits": "Editar limites para {{agent}}",
-        "manageAgent": "{{agent}} neste Mac",
-        "pickAgent": "Dar a um agente acesso a este Mac"
+        "editLimits": "Editar limites",
+        "manageAgent": "{{agent}} neste Mac"
       },
       "unavailable": {
         "description": "O acesso ao computador Mac não está disponível neste dispositivo."
@@ -1956,14 +1954,14 @@
         "hide_other": "Ocultar {{count}} mensagens"
       },
       "silentRun": {
-        "checks_many": "{{count, number}} verificações silenciosas",
+        "checks_many": "{{count, number}} execuções silenciosas",
         "errors_many": "{{count, number}} erros de ferramentas",
-        "checks_one": "{{count, number}} verificação silenciosa",
+        "checks_one": "{{count, number}} execução silenciosa",
         "errors_one": "{{count, number}} erro de ferramenta",
-        "checks_other": "{{count, number}} verificações silenciosas",
+        "checks_other": "{{count, number}} execuções silenciosas",
         "errors_other": "{{count, number}} erros de ferramentas",
         "showAll": "Mostrar todas as {{count, number}} execuções",
-        "noReport": "Sem relatório",
+        "noReport": "Sem resposta",
         "suppressed": "Ocultado pelo hook",
         "truncated": "Alguns detalhes foram truncados."
       },
@@ -2949,6 +2947,7 @@
     }
   },
   "thread": {
+    "peekUnavailable": "Não há prévia da resposta disponível.",
     "triggers": {
       "count_many": "{{count}} gatilhos",
       "count_one": "{{count}} gatilho",
@@ -3521,7 +3520,6 @@
   },
   "roomTriggers": {
     "title": "Gatilhos",
-    "openLabel": "Gatilhos ({{total}})",
     "loading": "Carregando…",
     "empty": "Nenhum gatilho nesta sala.",
     "emptyHint": "Os gatilhos configurados para esta sala aparecem aqui.",
@@ -3532,7 +3530,9 @@
       "room_message": "Monitoramento da sala",
       "external_event": "Assinatura de eventos",
       "thread_tag": "Tag de tópico",
-      "unknown": "Gatilho"
+      "unknown": "Gatilho",
+      "github_pr": "Pull request do GitHub",
+      "script_check": "Verificação por script"
     },
     "watchingRoom": "Monitorando esta sala",
     "stateOn": "Ativo",
@@ -3556,7 +3556,44 @@
     "keep": "Manter",
     "deleteTrigger": "Excluir gatilho",
     "deleting": "Excluindo...",
-    "deleteError": "Não foi possível excluir o gatilho. Tente novamente."
+    "deleteError": "Não foi possível excluir o gatilho. Tente novamente.",
+    "openActiveLabel": "Gatilhos ({{total}} ativos)",
+    "openOffLabel": "Gatilhos ({{total}} desativados)",
+    "filterAll": "Todos",
+    "filterActive": "Ativos",
+    "filterLabel": "Filtrar gatilhos por status",
+    "searchLabel": "Buscar gatilhos",
+    "searchPlaceholder": "Buscar gatilhos…",
+    "clearSearch": "Limpar busca",
+    "noMatches": "Nenhum gatilho encontrado",
+    "noMatchesHint": "Tente outra busca ou selecione outro status.",
+    "showAllMatches": "Mostrar todos ({{count}})",
+    "statePaused": "Pausado",
+    "pausedNotice": "Pausado: {{reason}}",
+    "disabledPrClosed": "Pull request fechado",
+    "disabledManual": "Desativado manualmente",
+    "expiredCannotEnable": "Prorrogue a validade antes de ativar.",
+    "copyFailed": "Não foi possível copiar. Selecione o ID do gatilho nos detalhes.",
+    "triggerId": "ID do gatilho",
+    "status": "Status",
+    "kindLabel": "Tipo",
+    "relation": "Relação",
+    "agent": "Agente",
+    "executingAgent": "Agente executor",
+    "owner": "Proprietário do gatilho",
+    "options": "Opções",
+    "optionOnce": "Uso único",
+    "optionDraftOnly": "Apenas rascunho",
+    "optionReopen": "Reabre a conversa",
+    "lastFiredLabel": "Último disparo",
+    "expires": "Expiração",
+    "checkInterval": "Intervalo de verificação",
+    "lastChecked": "Última verificação",
+    "consecutiveErrors": "Erros consecutivos",
+    "autoWakes": "Reativações automáticas",
+    "errorCount_one": "{{count}} erro",
+    "errorCount_other": "{{count}} erros",
+    "errorCount_many": "{{count}} erros"
   },
   "home": {
     "greeting": {

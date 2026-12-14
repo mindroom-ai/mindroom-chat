@@ -213,6 +213,7 @@ export const glassFloating = style({
 // tinted nearly opaque, so what passes behind never competes with it, even where no blur is drawn
 // (Playwright's WebKit leaves backdrop filters out of its screenshots).
 const denseTint = { light: '94%', dark: '90%' };
+const overlayTint = { light: 95, dark: 92 };
 
 // Full-width chrome keeps the material without raised edges or highlights. Content scrolls beneath
 // it (a room's timeline under its header), so its tint is dense: a lighter one let the messages
@@ -297,9 +298,9 @@ export const glassOverBackdrop = style({
 // but tint them nearly opaque so the page behind does not compete with what they say.
 export const glassDenseOverBackdrop = style({
   selectors: {
-    '&&&': { vars: { [surfaceTint]: denseTint.light } },
+    '&&&': { vars: { [surfaceTint]: `${overlayTint.light}%` } },
     [`${DARK_THEMES} &&&`]: {
-      vars: { [surfaceTint]: denseTint.dark },
+      vars: { [surfaceTint]: `${overlayTint.dark}%` },
     },
   },
 });
@@ -340,11 +341,11 @@ export const glassSurface = recipe({
         // Vertical lighting and corner gleams catch the edge while the sides recede. Menus,
         // popovers and dialogs hold text over the page, so their glass is tinted nearly opaque.
         material(
-          88,
+          overlayTint.light,
           16,
           `inset 0 1px 0 ${rimTop}, inset 0 -1px 0 ${rimBottom}, 0 0 0 0.5px ${outerHairline}, 0 16px 48px rgb(0 0 0 / 18%), 0 2px 8px rgb(0 0 0 / 8%)`,
           `0 0 0 0.5px ${outerHairline}, 0 16px 48px rgb(0 0 0 / 18%), 0 2px 8px rgb(0 0 0 / 8%)`,
-          88
+          overlayTint.dark
         ),
         { selectors: { '&&': { boxShadow: glassShadow } } },
       ],

@@ -1,6 +1,6 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import classNames from 'classnames';
-import { Box, Button, Checkbox, Icon, Icons, Spinner, Switch, Text } from 'folds';
+import { Box, Switch, Text } from 'folds';
 import {
   hasSharedFullAccessCapabilities,
   PRIMARY_SCREEN,
@@ -10,16 +10,26 @@ import type { DesktopAccessMode, InstalledMacApp } from '../lib/desktopBridge';
 import { resolveSharedDesktopCapabilities } from '../lib/desktopSharedCapabilities';
 import { errorMessage } from '../lib/errorMessage';
 import { desktopBridge } from '../lib/nativeShell';
+import { SheetRow } from '../ui/DialogChrome.css';
+import { SectionLabel } from '../ui/kit/PropertyList';
+import { LimitsResources } from './LimitsResources';
+import { MacAccessChoices } from './MacAccessChoices';
+import {
+  MacAccessButton,
+  MacAccessNotice,
+  MacAccessPanel,
+  MacAccessProgress,
+} from './MacAccessPanel';
 import {
   requireDesktopAccess,
   unwrapDesktopResult,
   type DesktopAccessLimits,
 } from './desktopAccessController';
-import { isControllerFullAccess, useDesktopT } from './desktopAccessHelpers';
+import { fullAccessDisclosure, isControllerFullAccess, useDesktopT } from './desktopAccessHelpers';
 import * as css from './desktopAccess.css';
 
-export type GuiControlChoice = 'observe' | '15m' | '1h' | 'full';
-export type ShellApprovalChoice = 'ask' | '15m' | '1h' | 'until_revoked';
+type GuiControlChoice = 'observe' | '15m' | '1h' | 'full';
+type ShellApprovalChoice = 'ask' | '15m' | '1h' | 'until_revoked';
 
 export type ChooseLimitsResult = {
   mode: DesktopAccessMode;
@@ -28,7 +38,7 @@ export type ChooseLimitsResult = {
 
 type ChooseLimitsFormProps = {
   agentName: string;
-  agentUserId: string;
+  intro?: ReactNode;
   snapshot: ScopedDesktopAccess | null;
   controllerKey?: string;
   reviewingResume?: boolean;
@@ -87,85 +97,25 @@ const buildResult = (
   shellApproval: ShellApprovalChoice,
   limits: { allowedAppIds: string[]; fileRoots: string[]; shellEnabled: boolean }
 ): ChooseLimitsResult => {
-  if (guiChoice === 'full') {
-    return { mode: 'full', limits: { ...limits, shellAutoApproveUntilRevoked: true } };
-  }
-  const { shellEnabled } = limits;
   const controlDurationSeconds =
     guiChoice === '15m' ? FIFTEEN_MINUTES : guiChoice === '1h' ? ONE_HOUR : undefined;
   const shellAutoApproveSeconds =
-    shellEnabled && shellApproval === '15m'
-      ? FIFTEEN_MINUTES
-      : shellEnabled && shellApproval === '1h'
-        ? ONE_HOUR
-        : undefined;
+    shellApproval === '15m' ? FIFTEEN_MINUTES : shellApproval === '1h' ? ONE_HOUR : undefined;
   return {
-    mode: 'restricted',
+    mode: guiChoice === 'full' ? 'full' : 'restricted',
     limits: {
       ...limits,
       ...(controlDurationSeconds !== undefined ? { controlDurationSeconds } : {}),
       ...(shellAutoApproveSeconds !== undefined ? { shellAutoApproveSeconds } : {}),
-      ...(shellEnabled && shellApproval === 'until_revoked'
-        ? { shellAutoApproveUntilRevoked: true }
-        : {}),
+      ...(shellApproval === 'until_revoked' ? { shellAutoApproveUntilRevoked: true } : {}),
     },
   };
 };
 
-function ChoiceGroup<V extends string>({
-  label,
-  value,
-  options,
-  disabled,
-  hint,
-  onChange,
-}: {
-  label: string;
-  value: V;
-  options: Array<{ value: V; label: string }>;
-  disabled: boolean;
-  hint?: string;
-  onChange: (value: V) => void;
-}) {
-  return (
-    <div className={css.LimitsSubsection}>
-      <Text size="T200" className={css.LimitsSubsectionTitle}>
-        {label}
-      </Text>
-      <div className={css.LimitsChoiceGrid} role="radiogroup" aria-label={label}>
-        {options.map((option) => {
-          const selected = option.value === value;
-          return (
-            <button
-              key={option.value}
-              type="button"
-              role="radio"
-              aria-checked={selected}
-              disabled={disabled}
-              className={classNames(css.LimitsOptionButton, selected && css.LimitsOptionSelected)}
-              onClick={() => onChange(option.value)}
-            >
-              <Text as="span" size="T300">
-                {option.label}
-              </Text>
-              {selected && <Icon size="100" src={Icons.Check} />}
-            </button>
-          );
-        })}
-      </div>
-      {hint && (
-        <Text size="T200" priority="400">
-          {hint}
-        </Text>
-      )}
-    </div>
-  );
-}
-
 /** Per-agent control/shell approval limits and apps, folders & shell shared by the account. */
 export function ChooseLimitsForm({
   agentName,
-  agentUserId,
+  intro,
   snapshot,
   controllerKey,
   reviewingResume = false,
@@ -184,14 +134,13 @@ export function ChooseLimitsForm({
   const fullScreenLabelId = useId();
   const shellEnabledLabelId = useId();
   const browserSettingsNoteId = useId();
-  const appIdPrefix = useId();
   const config = snapshot?.status?.config;
   const savedApps = config?.allowed_app_ids ?? [];
 
-  const [guiChoice, setGuiChoice] = useState<GuiControlChoice>(() =>
+  const [draftGuiChoice, setGuiChoice] = useState<GuiControlChoice>(() =>
     initialGuiChoice(snapshot, reviewingResume, controllerKey)
   );
-  const [shellApproval, setShellApproval] = useState<ShellApprovalChoice>(() =>
+  const [draftShellApproval, setShellApproval] = useState<ShellApprovalChoice>(() =>
     initialShellApproval(snapshot, controllerKey)
   );
   const [draftShellEnabled, setShellEnabled] = useState<boolean>(
@@ -202,25 +151,30 @@ export function ChooseLimitsForm({
       ? savedApps.includes(PRIMARY_SCREEN)
       : config?.state !== 'ready' || !config.enabled
   );
-  const fullAccess = guiChoice === 'full';
+  const fullAccess = draftGuiChoice === 'full';
   const enablesSharedCapabilities = fullAccess && !hasSharedFullAccessCapabilities(config);
-  const {
-    locked: sharedCapabilitiesLocked,
-    shellEnabled,
-    fullScreen,
-  } = resolveSharedDesktopCapabilities(
+  // Resolve the restricted settings before overlaying Full Access. Only these settings
+  // can support a timed GUI choice, even when the Full Access preview shows all apps.
+  const restricted = resolveSharedDesktopCapabilities(
     config,
     {
-      mode: fullAccess ? 'full' : 'restricted',
+      mode: 'restricted',
       controllerKey,
       shellEnabled: draftShellEnabled,
       fullScreen: draftFullScreen,
     },
     Object.keys(snapshot?.consent ?? {})
   );
+  const sharedCapabilitiesLocked = restricted.locked;
+  const shellEnabled = fullAccess || restricted.shellEnabled;
+  const fullScreen = fullAccess || restricted.fullScreen;
+  const shellApproval = fullAccess ? 'until_revoked' : shellEnabled ? draftShellApproval : 'ask';
   const [selectedAppIds, setSelectedAppIds] = useState<string[]>(() =>
     savedApps.filter((id) => id !== PRIMARY_SCREEN)
   );
+  const hasRestrictedGui = restricted.fullScreen || selectedAppIds.length > 0;
+  const guiChoice = fullAccess || hasRestrictedGui ? draftGuiChoice : 'observe';
+  const allowedAppIds = fullScreen ? [PRIMARY_SCREEN, ...selectedAppIds] : selectedAppIds;
   const [fileRoots, setFileRoots] = useState<string[]>(() => [
     ...(snapshot?.status?.config.file_roots ?? []),
   ]);
@@ -259,31 +213,23 @@ export function ChooseLimitsForm({
     return [...installedApps, ...extras];
   }, [installedApps, selectedAppIds]);
 
-  const handleGuiChange = (next: GuiControlChoice) => {
-    setGuiChoice(next);
-    if (next === 'full') {
-      setShellEnabled(true);
-      setShellApproval('until_revoked');
-      setFullScreen(true);
-    }
-  };
-
   const handleShellApprovalChange = (next: ShellApprovalChoice) => {
+    if (fullAccess) {
+      if (next === 'until_revoked') return;
+      setGuiChoice('observe');
+      if (!restricted.shellEnabled) setShellEnabled(true);
+    }
     setShellApproval(next);
-    if (guiChoice === 'full' && next !== 'until_revoked') setGuiChoice('1h');
   };
 
   const handleShellEnabledChange = (next: boolean) => {
     setShellEnabled(next);
-    if (guiChoice === 'full' && !next) setGuiChoice('1h');
+    if (fullAccess) setGuiChoice('observe');
   };
 
   const handleFullScreenChange = (next: boolean) => {
     setFullScreen(next);
-    if (!next) {
-      if (selectedAppIds.length === 0) setGuiChoice('observe');
-      else if (guiChoice === 'full') setGuiChoice('1h');
-    }
+    if (fullAccess || (!next && selectedAppIds.length === 0)) setGuiChoice('observe');
   };
 
   const toggleApp = (bundleId: string) => {
@@ -291,9 +237,7 @@ export function ChooseLimitsForm({
       ? selectedAppIds.filter((id) => id !== bundleId)
       : [...selectedAppIds, bundleId];
     setSelectedAppIds(next);
-    if (!fullScreen && next.length === 0 && guiChoice !== 'observe') {
-      setGuiChoice('observe');
-    }
+    if (!restricted.fullScreen && next.length === 0) setGuiChoice('observe');
   };
 
   const addFolder = async () => {
@@ -341,370 +285,216 @@ export function ChooseLimitsForm({
     },
   ];
 
-  const hasCapability =
-    guiChoice === 'full' ||
-    fullScreen ||
-    selectedAppIds.length > 0 ||
-    fileRoots.length > 0 ||
-    shellEnabled;
-  const reconnectForFull = guiChoice === 'full' && needsReconnectForFull;
-  const hasStatusBanner = Boolean(progressText || error || pickerError || !hasCapability);
+  const hasCapability = allowedAppIds.length > 0 || fileRoots.length > 0 || shellEnabled;
+  const reconnectForFull = fullAccess && needsReconnectForFull;
+  const saveLabel = reconnectForFull
+    ? dt('featureUi.desktopAccess.actions.reconnectForFull', 'Reconnect for Full Access')
+    : (submitLabel ??
+      (fullAccess
+        ? dt('featureUi.desktopAccess.actions.allowFullAccess', 'Allow Full Access')
+        : dt('featureUi.desktopAccess.limits.save', 'Allow with limits')));
+  const guiLabel = dt('featureUi.desktopAccess.limits.guiLabel', 'Screen & input control');
+  const shellLabel = dt('featureUi.desktopAccess.limits.shellApprovalLabel', 'Shell approval');
 
   return (
-    <>
-      <div className={css.ModalBody}>
-        <div className={css.LimitsSection} data-testid="limits-per-agent-section">
-          <Text size="L400" style={{ fontWeight: 600 }}>
-            {dt(
-              'featureUi.desktopAccess.limits.perAgentHeading',
-              'Control & shell approval for {{agent}} (per-agent)',
-              { agent: agentName }
-            )}
-          </Text>
-          <Text size="T200" priority="300" className={css.MonospaceText} dir="ltr">
-            {agentUserId}
-          </Text>
-          <ChoiceGroup
-            label={dt('featureUi.desktopAccess.limits.guiLabel', 'Screen & input control')}
-            value={guiChoice}
-            options={guiOptions}
-            disabled={busy}
-            hint={
-              guiChoice === 'full'
-                ? reconnectForFull
-                  ? dt(
-                      'featureUi.desktopAccess.limits.fullReconnectNote',
-                      'This connection needs a one-time reconnect before enabling persistent Full Access (full-screen control and auto-approved shell until revoked).'
-                    )
-                  : dt(
-                      'featureUi.desktopAccess.limits.fullNote',
-                      'Full Access until revoked enables full-screen control and auto-approved shell until revoked.'
-                    )
-                : undefined
-            }
-            onChange={handleGuiChange}
-          />
-          <ChoiceGroup
-            label={dt('featureUi.desktopAccess.limits.shellApprovalLabel', 'Shell approval')}
-            value={shellApproval}
-            options={shellApprovalOptions}
-            disabled={busy || !shellEnabled}
-            hint={
-              !shellEnabled
-                ? dt(
-                    'featureUi.desktopAccess.limits.shellDisabledHint',
-                    'Turn on "Allow shell commands on this Mac" below to configure shell approval.'
-                  )
-                : undefined
-            }
-            onChange={handleShellApprovalChange}
-          />
-        </div>
-
-        <div className={css.LimitsSection}>
-          <Box alignItems="Center" justifyContent="SpaceBetween" gap="200" wrap="Wrap">
-            <Box direction="Column" gap="100">
-              <Text size="L400" style={{ fontWeight: 600 }}>
-                {dt('featureUi.desktopAccess.browserControl.sectionTitle', 'Browser Control')}
-              </Text>
-              {config?.state === 'ready' && (
-                <Text size="T200" priority="400">
-                  {snapshot?.status?.browser?.configured
-                    ? dt('featureUi.desktopAccess.browserControl.limitsOn', 'On for this account')
-                    : dt(
-                        'featureUi.desktopAccess.browserControl.limitsOff',
-                        'Off for this account'
-                      )}
-                </Text>
-              )}
-              <Text id={browserSettingsNoteId} size="T200" priority="400">
-                {onOpenBrowserSettings
-                  ? dt(
-                      'featureUi.desktopAccess.browserControl.limitsOpenNote',
-                      'Opening Settings closes this dialog without saving limits.'
-                    )
-                  : dt(
-                      'featureUi.desktopAccess.browserControl.limitsSetupNote',
-                      'After pairing, manage browser control in Settings → This Mac.'
-                    )}
-              </Text>
-            </Box>
-            {onOpenBrowserSettings && (
-              <Button
-                type="button"
-                size="300"
-                radii="300"
-                variant="Secondary"
-                fill="Soft"
-                disabled={busy}
-                aria-describedby={browserSettingsNoteId}
-                onClick={onOpenBrowserSettings}
-              >
-                <Text size="B300">
-                  {dt('featureUi.desktopAccess.browserControl.limitsOpenSettings', 'Open Settings')}
-                </Text>
-              </Button>
-            )}
-          </Box>
-        </div>
-
-        <div className={css.LimitsSection} data-testid="limits-shared-section">
-          <Box direction="Column" gap="100">
-            <Text size="L400" style={{ fontWeight: 600 }}>
-              {dt(
-                'featureUi.desktopAccess.limits.accountSharedHeading',
-                'Shared apps, folders & shell (applies to all paired agents for this account)'
-              )}
-            </Text>
-            {enablesSharedCapabilities ? (
-              <Text size="T200" priority="400">
-                {dt(
-                  'featureUi.desktopAccess.limits.accountSharedFullAccessEnables',
-                  'Saving Full Access turns on shell commands and full-screen access for all paired agents for this account.'
-                )}
-              </Text>
-            ) : (
-              sharedCapabilitiesLocked && (
-                <Text size="T200" priority="400">
-                  {dt(
-                    'featureUi.desktopAccess.limits.sharedFullAccessLock',
-                    'Shell and full-screen settings stay unchanged because another paired agent has Full Access. You can still set control and shell approval for this agent.'
-                  )}
-                </Text>
-              )
-            )}
-          </Box>
-
-          <div className={css.LimitsToggleGroup}>
-            <div className={css.LimitsToggleRow}>
-              <Text id={shellEnabledLabelId} size="T300">
-                {dt(
-                  'featureUi.desktopAccess.limits.allowShellOnMac',
-                  'Allow shell commands on this Mac'
-                )}
-              </Text>
-              <Switch
-                variant="Primary"
-                aria-labelledby={shellEnabledLabelId}
-                value={shellEnabled}
-                disabled={busy || sharedCapabilitiesLocked}
-                onChange={handleShellEnabledChange}
-              />
-            </div>
-
-            <div className={css.LimitsToggleRow}>
-              <Text id={fullScreenLabelId} size="T300">
-                {dt('featureUi.desktopAccess.limits.fullScreen', 'Full screen (primary-screen)')}
-              </Text>
-              <Switch
-                variant="Primary"
-                aria-labelledby={fullScreenLabelId}
-                value={fullScreen}
-                disabled={busy || sharedCapabilitiesLocked}
-                onChange={handleFullScreenChange}
-              />
-            </div>
-          </div>
-
-          <div className={css.LimitsSubsection}>
-            <Text size="T200" className={css.LimitsSubsectionTitle}>
-              {dt('featureUi.desktopAccess.limits.installedApps', 'Allowed Mac apps')}
-            </Text>
-            {fullAccess ? (
-              <Text size="T200" priority="400">
-                {dt(
-                  'featureUi.desktopAccess.limits.fullAccessAppsNote',
-                  'Full Access includes every app on this Mac, except MindRoom and protected macOS apps such as Passwords and Keychain Access.'
-                )}
-              </Text>
-            ) : loadingApps ? (
-              <Box alignItems="Center" gap="200">
-                <Spinner size="100" />
-                <Text size="T200" priority="400">
-                  {dt('featureUi.desktopAccess.limits.loadingApps', 'Loading installed apps...')}
-                </Text>
-              </Box>
-            ) : appEntries.length === 0 ? (
-              <Text size="T200" priority="400">
-                {dt('featureUi.desktopAccess.limits.noAppsFound', 'No installed Mac apps found.')}
-              </Text>
-            ) : (
-              <div className={css.ChecklistBox}>
-                {appEntries.map((app, index) => {
-                  const checkboxId = `${appIdPrefix}-app-${index}`;
-                  return (
-                    <label
-                      key={app.bundleId}
-                      htmlFor={checkboxId}
-                      className={css.ChecklistRow}
-                      data-disabled={busy || undefined}
-                    >
-                      <Checkbox
-                        id={checkboxId}
-                        variant="Primary"
-                        size="200"
-                        checked={selectedAppIds.includes(app.bundleId)}
-                        aria-label={app.name}
-                        readOnly
-                        disabled={busy}
-                        onClick={() => toggleApp(app.bundleId)}
-                      />
-                      <span className={css.ChecklistRowText}>
-                        <Text as="span" size="T300" truncate>
-                          {app.name}
-                        </Text>
-                        <Text as="span" size="T200" priority="400" truncate>
-                          {app.bundleId}
-                        </Text>
-                      </span>
-                    </label>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          <div className={css.LimitsSubsection}>
-            <Box alignItems="Center" justifyContent="SpaceBetween" gap="200">
-              <Text size="T200" className={css.LimitsSubsectionTitle}>
-                {dt('featureUi.desktopAccess.limits.foldersLabel', 'Read-only folders')}
-              </Text>
-              <Button
-                type="button"
-                size="300"
-                radii="300"
-                variant="Secondary"
-                fill="Soft"
-                disabled={busy}
-                onClick={() => void addFolder()}
-              >
-                <Text size="B300">
-                  {dt('featureUi.desktopAccess.limits.addFolder', 'Add folder...')}
-                </Text>
-              </Button>
-            </Box>
-            {fileRoots.length === 0 ? (
-              <Text size="T200" priority="400">
-                {dt('featureUi.desktopAccess.limits.noFolders', 'No read-only folders added.')}
-              </Text>
-            ) : (
-              <Box direction="Column" gap="100">
-                {fileRoots.map((folder) => (
-                  <div key={folder} className={css.FolderRow}>
-                    <Text size="T200" className={classNames(css.MonospaceText, css.FolderPath)}>
-                      {folder}
-                    </Text>
-                    <Button
-                      type="button"
-                      size="300"
-                      radii="300"
-                      variant="Secondary"
-                      fill="None"
-                      disabled={busy}
-                      onClick={() => setFileRoots((prev) => prev.filter((item) => item !== folder))}
-                    >
-                      <Text size="B300">
-                        {dt('featureUi.desktopAccess.limits.removeFolder', 'Remove')}
-                      </Text>
-                    </Button>
-                  </div>
-                ))}
-              </Box>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {hasStatusBanner && (
-        <div className={css.ModalStatusBar}>
-          {progressText && (
-            <Box alignItems="Center" gap="200" role="status">
-              <Spinner size="100" />
-              <Text size="T200" priority="300">
-                {progressText}
-              </Text>
-            </Box>
-          )}
-          {error && (
-            <div
-              role="alert"
-              className={classNames(css.StatusBanner, css.StatusBannerTone.critical)}
-            >
-              <Icon size="100" src={Icons.Warning} />
-              <Text size="T200">{error}</Text>
-            </div>
-          )}
-          {pickerError && (
-            <div
-              role="alert"
-              className={classNames(css.StatusBanner, css.StatusBannerTone.critical)}
-            >
-              <Icon size="100" src={Icons.Warning} />
-              <Text size="T200">{pickerError}</Text>
-            </div>
-          )}
+    <MacAccessPanel
+      feedback={
+        <>
+          <MacAccessProgress>{progressText}</MacAccessProgress>
+          {error && <MacAccessNotice tone="critical">{error}</MacAccessNotice>}
+          {pickerError && <MacAccessNotice tone="critical">{pickerError}</MacAccessNotice>}
           {!hasCapability && (
-            <Text size="T200" priority="400">
+            <Text size="T200" priority="300">
               {dt(
                 'featureUi.desktopAccess.limits.needCapability',
                 'Enable full screen, at least one app, a folder, or shell commands.'
               )}
             </Text>
           )}
-        </div>
-      )}
-
-      <div className={css.ModalFooter}>
-        {onRetry && (
-          <Button
-            type="button"
-            size="400"
-            radii="300"
-            variant="Secondary"
-            fill="Soft"
-            disabled={busy}
-            onClick={onRetry}
+        </>
+      }
+      footer={
+        <>
+          <MacAccessButton
+            tone="primary"
+            disabled={busy || saveDisabled || !hasCapability}
+            pending={busy}
+            onClick={() =>
+              onSave(
+                buildResult(guiChoice, shellApproval, { allowedAppIds, fileRoots, shellEnabled })
+              )
+            }
           >
-            <Text size="B400">{dt('featureUi.desktopAccess.actions.tryAgain', 'Try again')}</Text>
-          </Button>
-        )}
-        <Button
-          type="button"
-          size="400"
-          radii="300"
-          variant="Secondary"
-          fill="None"
-          disabled={busy}
-          onClick={onCancel}
-        >
-          <Text size="B400">{dt('featureUi.desktopAccess.actions.cancel', 'Cancel')}</Text>
-        </Button>
-        <Button
-          type="button"
-          size="400"
-          radii="300"
-          variant="Primary"
-          fill="Solid"
-          disabled={busy || saveDisabled || !hasCapability}
-          before={busy ? <Spinner size="100" /> : undefined}
-          onClick={() =>
-            hasCapability &&
-            onSave(
-              buildResult(guiChoice, shellApproval, {
-                allowedAppIds: fullScreen ? [PRIMARY_SCREEN, ...selectedAppIds] : selectedAppIds,
-                fileRoots,
-                shellEnabled,
-              })
-            )
-          }
-        >
-          <Text size="B400">
-            {reconnectForFull
-              ? dt('featureUi.desktopAccess.actions.reconnectForFull', 'Reconnect for Full Access')
-              : (submitLabel ?? dt('featureUi.desktopAccess.limits.save', 'Allow with limits'))}
+            {saveLabel}
+          </MacAccessButton>
+          {onRetry && (
+            <MacAccessButton disabled={busy} onClick={onRetry}>
+              {dt('featureUi.desktopAccess.actions.tryAgain', 'Try again')}
+            </MacAccessButton>
+          )}
+          <MacAccessButton fill="None" disabled={busy} onClick={onCancel}>
+            {dt('featureUi.desktopAccess.actions.cancel', 'Cancel')}
+          </MacAccessButton>
+        </>
+      }
+    >
+      {intro}
+      <section className={css.LimitsSection} data-testid="limits-per-agent-section">
+        <SectionLabel>
+          {dt('featureUi.desktopAccess.limits.perAgentHeading', 'Per-agent limits')}
+        </SectionLabel>
+        <Box direction="Column" gap="200">
+          <Text size="T300">{guiLabel}</Text>
+          <MacAccessChoices
+            label={guiLabel}
+            value={guiChoice}
+            options={
+              hasRestrictedGui
+                ? guiOptions
+                : guiOptions.filter(({ value }) => value === 'observe' || value === 'full')
+            }
+            disabled={busy}
+            onChange={setGuiChoice}
+          />
+          {fullAccess && (
+            <>
+              {reconnectForFull && (
+                <Text size="T200" priority="300">
+                  {dt(
+                    'featureUi.desktopAccess.limits.fullReconnectNote',
+                    'This connection needs a one-time reconnect before enabling persistent Full Access (full-screen control and auto-approved shell until revoked).'
+                  )}
+                </Text>
+              )}
+              <Text size="T200" priority="300">
+                {fullAccessDisclosure(dt, agentName)}
+              </Text>
+            </>
+          )}
+        </Box>
+        <Box direction="Column" gap="200">
+          <Text size="T300">{shellLabel}</Text>
+          <MacAccessChoices
+            label={shellLabel}
+            value={shellApproval}
+            options={shellApprovalOptions}
+            disabled={busy || (sharedCapabilitiesLocked ? !restricted.shellEnabled : !shellEnabled)}
+            onChange={handleShellApprovalChange}
+          />
+          {!shellEnabled && (
+            <Text size="T200" priority="300">
+              {dt(
+                'featureUi.desktopAccess.limits.shellDisabledHint',
+                'Turn on "Allow shell commands on this Mac" below to configure shell approval.'
+              )}
+            </Text>
+          )}
+        </Box>
+      </section>
+
+      <section className={css.LimitsSection}>
+        <SectionLabel>
+          {dt('featureUi.desktopAccess.browserControl.sectionTitle', 'Browser Control')}
+        </SectionLabel>
+        <div className={css.Row}>
+          <Box direction="Column" gap="100" className={css.RowText}>
+            {config?.state === 'ready' && (
+              <Text size="T300">
+                {snapshot?.status?.browser?.configured
+                  ? dt('featureUi.desktopAccess.browserControl.limitsOn', 'On for this account')
+                  : dt('featureUi.desktopAccess.browserControl.limitsOff', 'Off for this account')}
+              </Text>
+            )}
+            <Text id={browserSettingsNoteId} size="T200" priority="300">
+              {onOpenBrowserSettings
+                ? dt(
+                    'featureUi.desktopAccess.browserControl.limitsOpenNote',
+                    'Opening Settings closes this dialog without saving limits.'
+                  )
+                : dt(
+                    'featureUi.desktopAccess.browserControl.limitsSetupNote',
+                    'After pairing, manage browser control in Settings → This Mac.'
+                  )}
+            </Text>
+          </Box>
+          {onOpenBrowserSettings && (
+            <MacAccessButton
+              size="sm"
+              disabled={busy}
+              aria-describedby={browserSettingsNoteId}
+              onClick={onOpenBrowserSettings}
+            >
+              {dt('featureUi.desktopAccess.browserControl.limitsOpenSettings', 'Open Settings')}
+            </MacAccessButton>
+          )}
+        </div>
+      </section>
+
+      <section className={css.LimitsSection} data-testid="limits-shared-section">
+        <SectionLabel>
+          {dt(
+            'featureUi.desktopAccess.limits.accountSharedHeading',
+            'Shared apps, folders & shell (applies to all paired agents for this account)'
+          )}
+        </SectionLabel>
+        {(enablesSharedCapabilities || sharedCapabilitiesLocked) && (
+          <Text size="T200" priority="300">
+            {enablesSharedCapabilities
+              ? dt(
+                  'featureUi.desktopAccess.limits.accountSharedFullAccessEnables',
+                  'Saving Full Access turns on shell commands and full-screen access for all paired agents for this account.'
+                )
+              : dt(
+                  'featureUi.desktopAccess.limits.sharedFullAccessLock',
+                  'Shell and full-screen settings stay unchanged because another paired agent has Full Access. You can still set control and shell approval for this agent.'
+                )}
           </Text>
-        </Button>
-      </div>
-    </>
+        )}
+        <div>
+          <div className={classNames(css.Row, SheetRow)}>
+            <Text id={shellEnabledLabelId} size="T300" className={css.RowText}>
+              {dt(
+                'featureUi.desktopAccess.limits.allowShellOnMac',
+                'Allow shell commands on this Mac'
+              )}
+            </Text>
+            <Switch
+              variant="Primary"
+              aria-labelledby={shellEnabledLabelId}
+              value={shellEnabled}
+              disabled={busy || sharedCapabilitiesLocked}
+              onChange={handleShellEnabledChange}
+            />
+          </div>
+          <div className={classNames(css.Row, SheetRow)}>
+            <Text id={fullScreenLabelId} size="T300" className={css.RowText}>
+              {dt('featureUi.desktopAccess.limits.fullScreen', 'Full screen (primary-screen)')}
+            </Text>
+            <Switch
+              variant="Primary"
+              aria-labelledby={fullScreenLabelId}
+              value={fullScreen}
+              disabled={busy || sharedCapabilitiesLocked}
+              onChange={handleFullScreenChange}
+            />
+          </div>
+        </div>
+        <LimitsResources
+          {...{
+            busy,
+            fullAccess,
+            loadingApps,
+            appEntries,
+            selectedAppIds,
+            fileRoots,
+            toggleApp,
+            addFolder,
+          }}
+          onRemoveFolder={(folder) =>
+            setFileRoots((prev) => prev.filter((item) => item !== folder))
+          }
+        />
+      </section>
+    </MacAccessPanel>
   );
 }

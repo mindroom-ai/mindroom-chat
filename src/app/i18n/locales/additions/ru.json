@@ -1276,6 +1276,7 @@
         "relayDescription": "Отправьте запрос на связывание на {{mac}}. Вы подтвердите 6-значный код и выберете полный доступ или ограничения на вашем Mac.",
         "selectMac": "Выберите Mac",
         "sendToMac": "Отправить на {{mac}}",
+        "sessionId": "ID сеанса",
         "waitingOnMac": "Ожидание подтверждения на {{mac}}..."
       },
       "browserControl": {
@@ -1354,6 +1355,7 @@
         "statusRuntimeMissing": "Среда выполнения отсутствует"
       },
       "consent": {
+        "externalOperator": "Внешний оператор",
         "sharedDisclosure": "Этим общим агентом управляет внешний оператор. Разрешайте доступ, только если доверяете оператору.",
         "fullDisclosure": "{{agent}} сможет видеть ваш экран, управлять любыми приложениями и выполнять команды оболочки от имени вашего пользователя macOS, в том числе после перезагрузки. MindRoom не будет каждый раз запрашивать разрешение. macOS всё ещё может запросить доступ к экрану. Доступ можно остановить в любой момент в строке меню.",
         "reconnectDescription": "Это подключение было настроено в более ранней версии MindRoom. Переподключите агента {{agent}} один раз, чтобы снова включить постоянный полный доступ.",
@@ -1366,15 +1368,14 @@
       "incoming": {
         "controllerDevice": "Устройство: {{device}}",
         "decline": "Отклонить",
-        "failedTitle": "Не удалось связать {{agent}}",
+        "failedTitle": "Не удалось выполнить сопряжение",
         "sasHint": "Перед одобрением убедитесь, что этот 6-значный код совпадает с кодом на {{requester}}.",
-        "title": "Связать {{agent}} по запросу {{requester}}?"
+        "title": "Запрос на сопряжение"
       },
       "limits": {
         "addFolder": "Добавить папку...",
         "allowShellOnMac": "Разрешить команды оболочки на этом Mac",
         "foldersLabel": "Папки только для чтения",
-        "fullNote": "Полный доступ до отзыва включает управление всем экраном и автоматическое одобрение команд оболочки до отзыва.",
         "fullReconnectNote": "Для включения постоянного полного доступа нужно один раз переподключить агента (управление всем экраном и автоматическое одобрение команд оболочки до отзыва).",
         "fullScreen": "Весь экран (primary-screen)",
         "gui15m": "Разрешить управление на 15 мин",
@@ -1388,7 +1389,7 @@
         "needCapability": "Включите весь экран, хотя бы одно приложение, папку или команды оболочки.",
         "noAppsFound": "Установленные приложения Mac не найдены.",
         "noFolders": "Папки только для чтения не добавлены.",
-        "perAgentHeading": "Управление и одобрение оболочки для {{agent}} (для агента)",
+        "perAgentHeading": "Ограничения для агента",
         "removeFolder": "Удалить",
         "save": "Разрешить с ограничениями",
         "saveChanges": "Сохранить ограничения",
@@ -1508,13 +1509,10 @@
         "signingIn": "Вход на этом Mac..."
       },
       "title": {
-        "allowFull": "Предоставить {{agent}} полный доступ к этому Mac?",
-        "browserPair": "Дать {{agent}} доступ к вашему Mac",
-        "chooseLimits": "Выбрать ограничения для {{agent}}",
+        "chooseLimits": "Выбрать ограничения",
         "default": "Доступ к компьютеру Mac",
-        "editLimits": "Изменить ограничения для {{agent}}",
-        "manageAgent": "{{agent}} на этом Mac",
-        "pickAgent": "Дать агенту доступ к этому Mac"
+        "editLimits": "Изменить ограничения",
+        "manageAgent": "{{agent}} на этом Mac"
       },
       "unavailable": {
         "description": "Доступ к компьютеру Mac недоступен на этом устройстве."
@@ -1990,16 +1988,16 @@
         "hide_other": "Скрыть {{count}} сообщения"
       },
       "silentRun": {
-        "checks_few": "{{count, number}} тихие проверки",
+        "checks_few": "{{count, number}} тихих запуска",
         "errors_few": "{{count, number}} ошибки инструментов",
-        "checks_many": "{{count, number}} тихих проверок",
+        "checks_many": "{{count, number}} тихих запусков",
         "errors_many": "{{count, number}} ошибок инструментов",
-        "checks_one": "{{count, number}} тихая проверка",
+        "checks_one": "{{count, number}} тихий запуск",
         "errors_one": "{{count, number}} ошибка инструмента",
-        "checks_other": "{{count, number}} тихой проверки",
+        "checks_other": "{{count, number}} тихого запуска",
         "errors_other": "{{count, number}} ошибки инструмента",
         "showAll": "Показать все запуски ({{count, number}})",
-        "noReport": "Нет отчёта",
+        "noReport": "Нет ответа",
         "suppressed": "Скрыто хуком",
         "truncated": "Некоторые детали были обрезаны."
       },
@@ -3042,6 +3040,7 @@
     }
   },
   "thread": {
+    "peekUnavailable": "Предпросмотр ответа недоступен.",
     "triggers": {
       "count_few": "{{count}} триггера",
       "count_many": "{{count}} триггеров",
@@ -3642,7 +3641,6 @@
   },
   "roomTriggers": {
     "title": "Триггеры",
-    "openLabel": "Триггеры ({{total}})",
     "loading": "Загрузка…",
     "empty": "В этой комнате нет триггеров.",
     "emptyHint": "Здесь отображаются триггеры, настроенные для этой комнаты.",
@@ -3653,7 +3651,9 @@
       "room_message": "Отслеживание комнаты",
       "external_event": "Подписка на события",
       "thread_tag": "Тег ветки",
-      "unknown": "Триггер"
+      "unknown": "Триггер",
+      "github_pr": "Запрос на слияние GitHub",
+      "script_check": "Проверка скриптом"
     },
     "watchingRoom": "Отслеживает эту комнату",
     "stateOn": "Вкл",
@@ -3677,7 +3677,45 @@
     "keep": "Оставить",
     "deleteTrigger": "Удалить триггер",
     "deleting": "Удаление...",
-    "deleteError": "Не удалось удалить триггер. Попробуйте снова."
+    "deleteError": "Не удалось удалить триггер. Попробуйте снова.",
+    "openActiveLabel": "Триггеры (активно: {{total}})",
+    "openOffLabel": "Триггеры (выключено: {{total}})",
+    "filterAll": "Все",
+    "filterActive": "Активные",
+    "filterLabel": "Фильтр триггеров по состоянию",
+    "searchLabel": "Поиск триггеров",
+    "searchPlaceholder": "Поиск триггеров…",
+    "clearSearch": "Очистить поиск",
+    "noMatches": "Подходящих триггеров нет",
+    "noMatchesHint": "Попробуйте другой запрос или выберите другое состояние.",
+    "showAllMatches": "Показать все ({{count}})",
+    "statePaused": "Приостановлен",
+    "pausedNotice": "Приостановлен: {{reason}}",
+    "disabledPrClosed": "Запрос на слияние закрыт",
+    "disabledManual": "Отключён вручную",
+    "expiredCannotEnable": "Продлите срок действия перед включением.",
+    "copyFailed": "Не удалось скопировать. Выделите ID триггера в сведениях.",
+    "triggerId": "ID триггера",
+    "status": "Состояние",
+    "kindLabel": "Тип",
+    "relation": "Связь",
+    "agent": "Агент",
+    "executingAgent": "Агент-исполнитель",
+    "owner": "Владелец триггера",
+    "options": "Параметры",
+    "optionOnce": "Одноразовый",
+    "optionDraftOnly": "Только черновик",
+    "optionReopen": "Открывает ветку заново",
+    "lastFiredLabel": "Последнее срабатывание",
+    "expires": "Истекает",
+    "checkInterval": "Интервал проверки",
+    "lastChecked": "Последняя проверка",
+    "consecutiveErrors": "Ошибки подряд",
+    "autoWakes": "Автоматические пробуждения",
+    "errorCount_one": "{{count}} ошибка",
+    "errorCount_other": "Ошибки: {{count}}",
+    "errorCount_few": "{{count}} ошибки",
+    "errorCount_many": "{{count}} ошибок"
   },
   "home": {
     "greeting": {

@@ -290,6 +290,7 @@ function SecretRequestAnswer({
               <KitButton
                 key={name}
                 size="sm"
+                tone={selected ? 'primary' : 'neutral'}
                 fill={selected ? 'Soft' : 'None'}
                 role="radio"
                 aria-checked={selected}

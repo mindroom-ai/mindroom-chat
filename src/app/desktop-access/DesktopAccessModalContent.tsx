@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useSetAtom } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { AuthenticationCancelled } from '../account/uia/useAuthenticatedAction';
@@ -26,12 +26,13 @@ import {
 import {
   controllerNeedsReconnectForFullAccess,
   findPairedController,
+  isControllerFullAccess,
   resolveRoomAgents,
   useDesktopT,
   type RoomAgentMember,
   type RoomMindroomAgent,
 } from './desktopAccessHelpers';
-import { DesktopAccessModalHeader } from './DesktopAccessModalHeader';
+import { DesktopAccessModalHeader, MacAccessIdentity } from './DesktopAccessModalHeader';
 import {
   desktopAccessProgressText,
   DesktopAccessAgentPicker,
@@ -66,6 +67,20 @@ export function DesktopAccessModalContent({
   onLimitsOpenChange,
 }: DesktopAccessModalContentProps) {
   const dt = useDesktopT();
+  // The dialog keeps this label reference when its heading moves into the Manage scroll area.
+  const titleId = useId();
+  // The Close button remounts when the header moves. Only restore focus if it was on Close.
+  const restoreCloseFocus = useRef(false);
+  const closeRef = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    if (restoreCloseFocus.current) {
+      restoreCloseFocus.current = false;
+      button.focus({ preventScroll: true });
+    }
+    return () => {
+      restoreCloseFocus.current = button.ownerDocument.activeElement === button;
+    };
+  }, []);
   const setSettingsModal = useSetAtom(settingsModalAtom);
   const desktopAvailable = isDesktopAccessAvailable();
   const accountKey = activeDesktopAccountKey(mx);
@@ -115,6 +130,7 @@ export function DesktopAccessModalContent({
     ? findPairedController(snapshot, activeAgent.userId, requesterId, resumeKey)
     : undefined;
   const busy = busyAction !== null;
+  const pairing = busyAction === 'pair' || busyAction === 'reconnect';
   const {
     section: roster,
     hasOtherComputer,
@@ -129,7 +145,7 @@ export function DesktopAccessModalContent({
     snapshot,
     pairedController,
     busy,
-    pairing: busyAction === 'pair',
+    pairing,
     runMutation,
     onDisconnected: (warning) => {
       setJustPaired(false);
@@ -182,7 +198,7 @@ export function DesktopAccessModalContent({
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
-    setBusyAction('pair');
+    setBusyAction(mode === 'full' && needsReconnectForFull ? 'reconnect' : 'pair');
     setError(null);
     setStep('requesting_offer');
     try {
@@ -214,7 +230,7 @@ export function DesktopAccessModalContent({
   };
 
   async function runMutation(
-    kind: Exclude<DesktopAccessBusyAction, 'pair'>,
+    kind: Exclude<DesktopAccessBusyAction, 'pair' | 'reconnect'>,
     action: () => Promise<void>,
     describeError = errorMessage
   ) {
@@ -276,6 +292,26 @@ export function DesktopAccessModalContent({
     'featureUi.desktopAccess.ownership.unowned',
     'This agent does not belong to your account or a linked Local MindRoom installation.'
   );
+  const restriction =
+    unavailable ??
+    (ownedAgent
+      ? undefined
+      : ownership.kind === 'error'
+        ? ownershipError
+        : ownership.kind === 'loading'
+          ? loadingLabel
+          : unownedAgent);
+  const canEdit = !restriction && (!justPaired || pairingMissing);
+  // Use the same gate for the Manage upgrade action and its approval summary.
+  const canUpgrade =
+    canEdit &&
+    !pairingMissing &&
+    pairedController !== undefined &&
+    !isControllerFullAccess(snapshot, pairedController.controller_key) &&
+    busyAction !== 'pair';
+  const showApprovalSummary =
+    desktopAvailable &&
+    (limitsOpen || (pairedController ? canUpgrade : !resumeKey && !unavailable && !!ownedAgent));
   const openLimits = () => {
     if (!activeAgent) return;
     setSelectedAgent(activeAgent);
@@ -300,40 +336,53 @@ export function DesktopAccessModalContent({
     !relayTarget &&
     !limitsOpen &&
     (agents.length === 0 || (activeAgent && !ownedAgent && !pairedController));
-  const title = showBlockedAgent
-    ? dt('featureUi.desktopAccess.title.default', 'Mac Computer Access')
-    : !activeAgent
-      ? dt('featureUi.desktopAccess.title.pickAgent', 'Give an agent access to this Mac')
-      : !desktopAvailable
-        ? dt('featureUi.desktopAccess.title.browserPair', 'Give {{agent}} access to your Mac', {
-            agent: activeAgent.displayName,
-          })
-        : limitsOpen
-          ? pairedController
-            ? dt('featureUi.desktopAccess.title.editLimits', 'Edit limits for {{agent}}', {
-                agent: activeAgent.displayName,
-              })
-            : dt('featureUi.desktopAccess.title.chooseLimits', 'Choose limits for {{agent}}', {
-                agent: activeAgent.displayName,
-              })
-          : pairedController || resumeKey
-            ? dt('featureUi.desktopAccess.title.manageAgent', '{{agent}} on this Mac', {
-                agent: activeAgent.displayName,
-              })
-            : dt(
-                'featureUi.desktopAccess.title.allowFull',
-                'Allow {{agent}} full access to this Mac?',
-                { agent: activeAgent.displayName }
-              );
+  const manage = Boolean(desktopAvailable && pairedController && !limitsOpen && !showBlockedAgent);
+  const scrollTitle = manage && !showApprovalSummary;
+  const title = limitsOpen
+    ? pairedController
+      ? dt('featureUi.desktopAccess.title.editLimits', 'Edit limits')
+      : dt('featureUi.desktopAccess.title.chooseLimits', 'Choose limits')
+    : dt('featureUi.desktopAccess.title.default', 'Mac Computer Access');
+  const identity = activeAgent && {
+    agent: activeAgent.displayName,
+    agentUserId: showApprovalSummary ? undefined : activeAgent.userId,
+    agentDeviceId: pairedController?.device_id,
+    installName: ownedAgent?.installName,
+    shared,
+  };
+  const intro = identity && <MacAccessIdentity {...identity} />;
+  const header = (
+    <DesktopAccessModalHeader
+      title={title}
+      titleId={titleId}
+      identity={
+        activeAgent && {
+          agentName: activeAgent.displayName,
+          agentUserId: activeAgent.userId,
+          shared,
+        }
+      }
+      manage={manage}
+      showApprovalSummary={showApprovalSummary}
+      closeRef={closeRef}
+      onClose={handleClose}
+    />
+  );
 
   const rosterView = roster && (
-    <PairedComputersSection key={activeAgent?.userId} {...roster} showEmpty={!!pairedController} />
+    <PairedComputersSection
+      key={activeAgent?.userId}
+      {...roster}
+      showEmpty={!!pairedController}
+      manage={manage}
+    />
   );
 
   const renderContent = () => {
     if (resumeKey && !pairedController) {
       return (
         <DesktopAccessBlocked
+          intro={intro}
           message={
             !loading
               ? dt(
@@ -365,6 +414,7 @@ export function DesktopAccessModalContent({
                 );
       return (
         <DesktopAccessBlocked
+          intro={intro}
           message={message}
           loading={loading}
           warning={failed}
@@ -397,6 +447,7 @@ export function DesktopAccessModalContent({
       return (
         <BrowserPairSection
           key={activeAgent.userId}
+          intro={intro}
           mx={mx}
           agent={activeAgent}
           requireShared={shared || undefined}
@@ -417,7 +468,9 @@ export function DesktopAccessModalContent({
     }
 
     if (unavailable && !pairedController) {
-      return <DesktopAccessBlocked message={unavailable} warning onClose={handleClose} />;
+      return (
+        <DesktopAccessBlocked intro={intro} message={unavailable} warning onClose={handleClose} />
+      );
     }
 
     const progressText = step ? desktopAccessProgressText(dt, step, activeAgent.displayName) : null;
@@ -426,7 +479,7 @@ export function DesktopAccessModalContent({
         <ChooseLimitsForm
           key={activeAgent.userId}
           agentName={activeAgent.displayName}
-          agentUserId={activeAgent.userId}
+          intro={intro}
           snapshot={snapshot}
           controllerKey={pairedController?.controller_key}
           reviewingResume={limitsMode === 'resume'}
@@ -440,7 +493,7 @@ export function DesktopAccessModalContent({
           submitLabel={
             pairedController
               ? dt('featureUi.desktopAccess.limits.saveChanges', 'Save limits')
-              : dt('featureUi.desktopAccess.limits.save', 'Allow with limits')
+              : undefined
           }
           onSave={handleSaveLimits}
           onCancel={() => {
@@ -451,19 +504,11 @@ export function DesktopAccessModalContent({
       );
     }
 
-    if (pairedController && snapshot) {
-      const restriction =
-        unavailable ??
-        (ownedAgent
-          ? undefined
-          : ownership.kind === 'error'
-            ? ownershipError
-            : ownership.kind === 'loading'
-              ? loadingLabel
-              : unownedAgent);
+    if (pairedController && snapshot && identity) {
       return (
         <DesktopAccessManage
-          agent={activeAgent.displayName}
+          header={scrollTitle ? header : undefined}
+          identity={identity}
           controllerKey={pairedController.controller_key}
           snapshot={snapshot}
           restriction={restriction}
@@ -471,7 +516,8 @@ export function DesktopAccessModalContent({
           needsReconnectForFull={needsReconnectForFull}
           progressText={progressText}
           onRetry={!unavailable && ownership.kind === 'error' ? ownership.retry : undefined}
-          justPaired={justPaired}
+          canEdit={canEdit}
+          canUpgrade={canUpgrade}
           busyAction={busyAction}
           error={error}
           onClose={handleClose}
@@ -488,9 +534,10 @@ export function DesktopAccessModalContent({
 
     return (
       <DesktopAccessConsent
+        intro={intro}
         agent={activeAgent.displayName}
         busy={busy}
-        pairing={busyAction === 'pair'}
+        pairing={pairing}
         progressText={progressText}
         error={error}
         roster={rosterView}
@@ -504,13 +551,7 @@ export function DesktopAccessModalContent({
 
   return (
     <>
-      <DesktopAccessModalHeader
-        title={title}
-        agentUserId={activeAgent?.userId}
-        installName={ownedAgent ? ownedAgent.installName : undefined}
-        shared={shared}
-        onClose={handleClose}
-      />
+      {!scrollTitle && header}
       {renderContent()}
     </>
   );

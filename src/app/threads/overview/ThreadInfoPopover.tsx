@@ -36,7 +36,7 @@ export function ThreadInfoPopover({
   tagCounts?: Record<string, number>;
   threadCount: number;
   totalThreadCount: number;
-  /** Global catalogue; keep its count slot the same width before and after restore. */
+  /** Cross-room catalogue; keep its count slot the same width before and after restore. */
   countPending?: boolean | undefined;
   staleCleanup?: StaleCleanupAction | undefined;
 }) {

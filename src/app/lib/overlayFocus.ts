@@ -6,11 +6,9 @@
  *   When Enter, Space, Shift+F10 or ContextMenu opens a layer and focus stays on its opener,
  *   focus moves to the layer's first control.
  * - A dialog or alert dialog takes focus as it opens, however it was opened, so a screen reader
- *   announces it and Tab starts inside it: an alert dialog on itself (its name and question are
- *   read, and Enter confirms nothing by accident), any other dialog on its first control. When that
- *   control is a text field, the dialog takes focus itself instead: no on-screen keyboard covers
- *   it, and a key such as Settings' `/` still finds no text field focused. A dialog that wants its
- *   field focused (Invite, Join a Room) focuses it itself.
+ *   announces it and Tab starts inside it. The dialog itself takes focus so Enter confirms nothing
+ *   by accident, no keyboard covers an editable field, and no button gets a focus ring until Tab.
+ *   A dialog that wants its field focused (Invite, Join a Room) focuses it itself.
  * - Tab never leaves an open dialog: when it would (Safari's Option+Tab, which some focus scopes let
  *   through, or plain Tab skipping the buttons with Safari's default setting), focus wraps around to
  *   the dialog's other end.
@@ -47,14 +45,6 @@ const PASSIVE_ROLES = new Set(['tooltip', 'status', 'alert', 'log', 'presentatio
 const OPENER_SELECTOR = 'button, [role="button"], [role="menuitem"], [role="tab"], a[href]';
 
 const DIALOG_SELECTOR = '[role="dialog"], [role="alertdialog"]';
-
-/** Fields that bring up an on-screen keyboard when they take focus. */
-const isTextEntry = (element: HTMLElement): boolean =>
-  element.matches('textarea, [contenteditable="true"]') ||
-  (element.matches('input') &&
-    !['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color', 'file'].includes(
-      element.type
-    ));
 
 type Doc = Document & { defaultView: (Window & typeof globalThis) | null };
 
@@ -167,14 +157,6 @@ const dialogOf = (layer: Element): HTMLElement | undefined => {
   return dialog instanceof (layer.ownerDocument.defaultView?.HTMLElement ?? HTMLElement)
     ? dialog
     : undefined;
-};
-
-/** Where a dialog's focus starts; see the module comment. */
-const dialogFocusTarget = (dialog: HTMLElement): HTMLElement => {
-  if (dialog.getAttribute('role') === 'alertdialog') return dialog;
-  const first = firstTabbable(dialog);
-  if (!first || isTextEntry(first)) return dialog;
-  return first;
 };
 
 /** A press that may open a layer: the control it was on and the layer that held that control. */
@@ -349,9 +331,8 @@ export const installOverlayFocus = (doc: Document = document): (() => void) => {
     // A focus trap that moves focus itself does so in a timeout of its own, which runs first.
     win.setTimeout(() => {
       if (!layer.isConnected || layer.contains(doc.activeElement)) return;
-      const target = dialogFocusTarget(dialog);
-      if (target === dialog && !dialog.hasAttribute('tabindex')) dialog.tabIndex = -1;
-      target.focus({ preventScroll: true });
+      if (!dialog.hasAttribute('tabindex')) dialog.tabIndex = -1;
+      dialog.focus({ preventScroll: true });
     }, 0);
   };
 
