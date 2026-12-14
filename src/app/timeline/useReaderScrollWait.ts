@@ -37,9 +37,9 @@ export function useReaderScrollWait(
         requestBottomPin(scrollToBottomRef, false, { followGrowth: true });
       }
     };
-    const start = () => {
+    const start = (initialWheel = false) => {
       if (pending.current) return;
-      const rest = waitForScrollQuiescence(scroller, { maxWaitMs: Infinity });
+      const rest = waitForScrollQuiescence(scroller, { maxWaitMs: Infinity, initialWheel });
       const wait = { rest, preserveLiveEnd };
       pending.current = wait;
       void rest.then(() => {
@@ -47,15 +47,16 @@ export function useReaderScrollWait(
       });
     };
     const onWheel = (event: WheelEvent) => {
-      if (!pending.current && wheelCanScroll(scroller, event)) start();
+      if (!pending.current && wheelCanScroll(scroller, event)) start(true);
     };
     scroller.addEventListener('wheel', onWheel, { passive: true, capture: true });
     // A touchmove can precede the first native scroll report. A pan confined to a descendant
     // may also start this wait, but it settles when the touch ends without a timeline scrollend.
-    scroller.addEventListener('touchmove', start, { passive: true, capture: true });
+    const onTouchMove = () => start();
+    scroller.addEventListener('touchmove', onTouchMove, { passive: true, capture: true });
     return () => {
       scroller.removeEventListener('wheel', onWheel, true);
-      scroller.removeEventListener('touchmove', start, true);
+      scroller.removeEventListener('touchmove', onTouchMove, true);
       pending.current = undefined;
     };
   }, [scroller, atLiveEndRef, latestAtTopRef, scrollToBottomRef]);

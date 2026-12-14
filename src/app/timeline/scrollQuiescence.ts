@@ -60,6 +60,8 @@ export type WaitForScrollQuiescenceOptions = {
   // setTimeout clamps int32-overflowing delays to 0, turning the cap
   // into an immediate fire — a real bug the ios-momentum e2e caught.)
   maxWaitMs?: number;
+  // A qualifying wheel started this wait before its listeners were installed.
+  initialWheel?: boolean;
 };
 
 // Window-level active-touch tracker (greptile P1 on PR #75): a wait
@@ -134,7 +136,11 @@ export const wheelCanScroll = (scroller: HTMLElement, event: WheelEvent): boolea
 
 export const waitForScrollQuiescence = (
   scrollElement: HTMLElement | null,
-  { idleMs = SCROLL_QUIESCENCE_IDLE_MS, maxWaitMs = 2500 }: WaitForScrollQuiescenceOptions = {}
+  {
+    idleMs = SCROLL_QUIESCENCE_IDLE_MS,
+    maxWaitMs = 2500,
+    initialWheel,
+  }: WaitForScrollQuiescenceOptions = {}
 ): Promise<void> => {
   // Detached elements can't scroll and their touchend may never fire —
   // resolve immediately (gemini on PR #75).
@@ -235,6 +241,7 @@ export const waitForScrollQuiescence = (
     if (Number.isFinite(maxWaitMs)) {
       capTimer = setTimeout(settle, maxWaitMs);
     }
-    armIdleTimer();
+    if (initialWheel) onActivity();
+    else armIdleTimer();
   });
 };

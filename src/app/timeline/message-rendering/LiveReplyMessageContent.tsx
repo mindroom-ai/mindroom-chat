@@ -65,10 +65,12 @@ export function LiveReplyMessageContent({
   const rest = identity && before?.identity === identity ? getReaderScrollWait?.() : undefined;
   const hold =
     rest &&
+    before &&
+    readReplyPhase(before.content) === 'live' &&
     readReplyPhase(durableContent) === 'live' &&
     readReplyPhase(latest.content) === 'live' &&
     isTrustedMindroomAgent(mEvent?.getSender(), mx.getUserId(), roomId) &&
-    !isEditRedacted(mx, roomId, before?.edit)
+    !isEditRedacted(mx, roomId, before.edit)
       ? rest
       : undefined;
   const held = hold ? before : undefined;

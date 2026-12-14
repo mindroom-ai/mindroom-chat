@@ -242,6 +242,21 @@ describe('LiveReplyMessageContent', () => {
     expect(shown().getContent().body).toBe('Third line');
   });
 
+  it('holds a checkpoint when the first wheel scroll report is delayed', async () => {
+    vi.stubGlobal('onscrollend', null);
+    expect('onscrollend' in window).toBe(true);
+    render(durable('streaming', 'First checkpoint'), true);
+    wheel();
+    render(durable('streaming', 'Latest checkpoint'), true);
+    await advance(1_000);
+    expect(shown().getContent().body).toBe('First checkpoint');
+
+    scroll();
+    scroller.dispatchEvent(new Event('scrollend'));
+    await advance(SCROLL_QUIESCENCE_IDLE_MS);
+    expect(shown().getContent().body).toBe('Latest checkpoint');
+  });
+
   it.each([
     { gap: 0, atLiveEnd: true, updated: true, follows: true },
     { gap: 40, atLiveEnd: true, updated: true, follows: false },
@@ -348,6 +363,7 @@ describe('LiveReplyMessageContent', () => {
     code.scrollLeft = 40;
     code.dispatchEvent(new Event('scroll'));
     render(durable('streaming', 'Latest checkpoint'), true);
+    expect(shown().getContent().body).toBe('First checkpoint');
 
     code.dispatchEvent(new Event('touchend', { bubbles: true }));
     await advance(SCROLL_QUIESCENCE_IDLE_MS);
@@ -405,6 +421,24 @@ describe('LiveReplyMessageContent', () => {
     render(next, true, event);
     expect(shown().getContent().body).toBe(next.body);
   });
+
+  it.each(['approval_pending', 'completed'])(
+    'shows a reply resuming from %s before holding later updates',
+    async (status) => {
+      const event = reply();
+      render(durable(status, 'Previous reply'), true, event);
+      wheel();
+      scroll();
+      render(durable('streaming', 'Resumed reply'), true, event);
+      expect(shown().getContent().body).toBe('Resumed reply');
+      render(durable('streaming', 'Latest checkpoint'), true, event);
+      expect(shown().getContent().body).toBe('Resumed reply');
+
+      scroller.dispatchEvent(new Event('scrollend'));
+      await advance(SCROLL_QUIESCENCE_IDLE_MS);
+      expect(shown().getContent().body).toBe('Latest checkpoint');
+    }
+  );
 
   it.each([true, false])(
     'shows idle Classic and non-Classic updates immediately (Classic: %s)',
