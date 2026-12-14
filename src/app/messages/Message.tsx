@@ -1278,13 +1278,13 @@ export function Message({
     if (hasSelectedText()) document.getSelection()?.removeAllRanges();
     const native = evt.nativeEvent;
     const pointer =
-      'pointerType' in native && typeof native.pointerType === 'string'
+      native && 'pointerType' in native && typeof native.pointerType === 'string'
         ? native.pointerType
         : undefined;
     openMenu(
       pointRect(evt.clientX, evt.clientY),
       evt.currentTarget,
-      reading && (!canHover() || isDirectPointer(pointer))
+      reading && (pointer === 'mouse' ? false : !canHover() || isDirectPointer(pointer))
     );
   };
   // Handle the menu shortcuts directly: Chromium on macOS does not emit contextmenu for Shift+F10.

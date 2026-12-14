@@ -490,10 +490,10 @@ test('tapping the faded lines of a folded follow-up only expands it', async ({ p
 });
 
 test(
-  'touch focus return leaves actions closed and keyboard actions do not move the pinned thread',
+  'touch focus return from a profile sheet leaves message actions closed',
   { tag: '@webkit' },
   async ({ page }) => {
-    const { room, thread, row, roomReply, threadHuman } = await openSample(page, true);
+    const { room, row, roomReply } = await openSample(page);
     await page.goto(room);
     const reply = row(roomReply);
     const sender = reply.locator('button[data-find-searchable="sender"]');
@@ -509,8 +509,15 @@ test(
     await profile.getByRole('button', { name: 'Close', exact: true }).tap();
     await expect(profile).toBeHidden();
     await expect(sender.and(page.locator(':focus:not(:focus-visible)'))).toBeFocused();
-    await expect.soft(reply.locator('[data-message-toolbar]')).toHaveCount(0);
+    await expect(reply.locator('[data-message-toolbar]')).toHaveCount(0);
+  }
+);
 
+test(
+  'keyboard message actions leave the bottom-pinned thread geometry unchanged',
+  { tag: '@webkit' },
+  async ({ page }) => {
+    const { thread, row, threadHuman } = await openSample(page, true);
     await page.goto(thread);
     await expect(row(threadHuman)).toBeInViewport();
     const scroller = page.locator('[data-thread-header-scroller]');
@@ -542,13 +549,19 @@ test(
       const body = node.querySelector<HTMLElement>('[data-reading-body]');
       if (!scroll || !banner || !body) throw new Error('Missing reading timeline geometry');
       const gap = node.getBoundingClientRect().top - banner.getBoundingClientRect().bottom;
-      const before = scroll.scrollTop;
+      const geometry = () => ({
+        scrollTop: scroll.scrollTop,
+        rowHeight: node.getBoundingClientRect().height,
+        bodyTop: body.getBoundingClientRect().top,
+        paddingBlockStart: body.style.paddingBlockStart,
+      });
+      const before = geometry();
       node.focus({ preventScroll: true });
       const frames = [];
       for (let n = 0; n < 12; n += 1) {
         // eslint-disable-next-line no-await-in-loop
         await new Promise(requestAnimationFrame);
-        frames.push({ top: scroll.scrollTop, padding: body.style.paddingBlockStart });
+        frames.push(geometry());
       }
       return { gap, before, frames };
     });
@@ -556,8 +569,7 @@ test(
     await expect(target.locator('[data-message-toolbar]')).toBeVisible();
     expect(samples.gap).toBeGreaterThanOrEqual(0);
     expect(samples.gap).toBeLessThan(12);
-    expect(samples.frames).toEqual(
-      Array.from({ length: 12 }, () => ({ top: samples.before, padding: '' }))
-    );
+    expect(samples.before.paddingBlockStart).toBe('');
+    expect(samples.frames).toEqual(Array.from({ length: 12 }, () => samples.before));
   }
 );
