@@ -78,11 +78,18 @@ export function SecondThreadPanel({
   const ownsFocus = useRef(false);
   const closing = usePanelPresence()?.phase === 'exit';
 
-  useShortcut('focusComposer', () => {
-    if (closing || !ownsFocus.current || focusOwnsTyping() || !focusComposer.current) return false;
-    focusComposer.current();
-    return true;
-  });
+  // The room's shortcut may register again after this panel replaces one that filled the room.
+  useShortcut(
+    'focusComposer',
+    () => {
+      if (closing || !ownsFocus.current || focusOwnsTyping() || !focusComposer.current)
+        return false;
+      focusComposer.current();
+      return true;
+    },
+    true,
+    { priority: 1 }
+  );
 
   const handleKeyDown = (evt: KeyboardEvent<HTMLDivElement>) => {
     noteThreadViewKey(evt, threadId);
