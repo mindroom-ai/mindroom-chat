@@ -1249,6 +1249,8 @@
         "connectionBridgeStopped": "Start eerst computertoegang met een gekoppelde agent voordat je de browser verbindt.",
         "connectionDisabled": "Schakel desktopbrowserbediening hierboven in om te verbinden.",
         "connectionExtensionHint": "Browser is niet verbonden. Klik op Verbinden om via de browserextensie te koppelen.",
+        "connectionExtensionSetup": "Open je browser en controleer of de extensie verbonden is. Klik daarna op Verbinden.",
+        "connectionExtensionSetupBlocked": "Controleer de installatie van de extensie hieronder voordat je opnieuw verbinding maakt.",
         "connectionIdle": "Browser is niet verbonden. Klik op Verbinden om browserbediening te starten.",
         "connectionReady": "Browserautomatisering is verbonden en klaar voor gekoppelde agents.",
         "connectionRuntimeMissingCdp": "De meegeleverde Playwright-runtime is niet beschikbaar om te verbinden met het remote-debugging-eindpunt.",

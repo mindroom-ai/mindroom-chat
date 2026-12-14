@@ -1249,6 +1249,8 @@
         "connectionBridgeStopped": "Start computer access with a paired agent before connecting the browser.",
         "connectionDisabled": "Enable desktop browser control above to connect.",
         "connectionExtensionHint": "Browser is disconnected. Connect to attach through the browser extension.",
+        "connectionExtensionSetup": "Open your browser and check that the extension is connected, then click Connect.",
+        "connectionExtensionSetupBlocked": "Check the extension setup below before trying Connect again.",
         "connectionIdle": "Browser is disconnected. Click Connect to start browser control.",
         "connectionReady": "Browser automation is connected and ready for paired agents.",
         "connectionRuntimeMissingCdp": "The bundled Playwright runtime is unavailable to attach to the remote-debugging endpoint.",

@@ -1229,6 +1229,8 @@
         "connectionBridgeStopped": "ブラウザを接続する前に、ペアリング済みのエージェントでコンピュータアクセスを開始してください。",
         "connectionDisabled": "接続するには上のデスクトップブラウザ制御を有効にしてください。",
         "connectionExtensionHint": "ブラウザは未接続です。接続をクリックしてブラウザ拡張機能経由で接続してください。",
+        "connectionExtensionSetup": "ブラウザを開き、拡張機能が接続されていることを確認してから「接続」をクリックしてください。",
+        "connectionExtensionSetupBlocked": "接続をやり直す前に、下の拡張機能の設定を確認してください。",
         "connectionIdle": "ブラウザは未接続です。接続をクリックしてブラウザ制御を開始してください。",
         "connectionReady": "ブラウザ自動化が接続され、ペアリング済みエージェントで利用できます。",
         "connectionRuntimeMissingCdp": "リモートデバッグエンドポイントへ接続するための同梱 Playwright ランタイムが利用できません。",

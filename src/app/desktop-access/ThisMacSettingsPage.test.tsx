@@ -62,12 +62,17 @@ vi.mock('./desktopComputerManagement', () => ({
   disconnectAgentFromThisMac: mocks.disconnectAgentFromThisMac,
 }));
 
-import { CHROME_WEB_STORE_URL, ExtensionSetupTile } from './ExtensionSetupTile';
+import { ExtensionSetupTile } from './ExtensionSetupTile';
+import { CHROME_WEB_STORE_URL } from './ExtensionStoreButton';
 import { ThisMacSettingsPage } from './ThisMacSettingsPage';
 
 const ACCOUNT_KEY = desktopAccountKey('https://matrix.example.org', '@alice:example.org');
 const STORE_INSTALL = 'Install from Chrome Web Store';
 const MANUAL_INSTALL = 'Manual / developer install (unpacked)';
+const NO_EXTENSION_PEER_ERROR =
+  'MindRoom Browser Control extension is not connected. ' +
+  'Run `mindroom desktop install-browser-extension` to register the local host. ' +
+  'See https://example.org/old-store.';
 
 const makeSnapshot = (overrides?: Partial<ScopedDesktopAccess>): ScopedDesktopAccess =>
   withTestAccount({
@@ -1016,6 +1021,13 @@ describe('ThisMacSettingsPage', () => {
         },
       },
       browserExtensionPeer: hub,
+      browserExtension: {
+        extensionId: 'test-extension',
+        extensionDir: '/tmp/test-browser-extension',
+        installed: true,
+        installedManifestBrowsers: [],
+        syncError: null,
+      },
     });
 
     render(
@@ -1030,6 +1042,10 @@ describe('ThisMacSettingsPage', () => {
     const device = screen.getByText('Browser extension on this Mac').parentElement!;
     expect(within(account).getByText('Disconnected')).toBeTruthy();
     expect(within(account).queryByText(/tabs attached/)).toBeNull();
+    expect(within(account).queryByRole('button', { name: STORE_INSTALL })).toBeNull();
+    expect(screen.getByRole('button', { name: STORE_INSTALL })).toBe(
+      within(device).getByRole('button', { name: STORE_INSTALL })
+    );
     expect(within(device).getByRole('status').textContent).toBe(
       'Extension connected (Firefox) · 2 tabs attached'
     );
@@ -1196,6 +1212,124 @@ describe('ThisMacSettingsPage', () => {
       'noopener,noreferrer'
     );
   });
+
+  it.each(['Connect reply', 'stored status'] as const)(
+    'offers account setup before Connect and replaces the no-peer diagnostic from %s',
+    async (source) => {
+      const base = makeSnapshot();
+      const status = {
+        ...base.status!,
+        browser: {
+          ...base.status!.browser!,
+          configured: true,
+          mode: 'extension' as const,
+          extension: 'disconnected' as const,
+        },
+      };
+      const snapshot = makeSnapshot({
+        status,
+        browserExtension: {
+          extensionId: 'test-extension',
+          extensionDir: '/tmp/test-browser-extension',
+          installed: true,
+          installedManifestBrowsers: ['Chrome'],
+          syncError: null,
+        },
+        browserExtensionPeer: {
+          state: 'waiting',
+          browserName: null,
+          extensionVersion: null,
+          paused: false,
+          attachedTabCount: 0,
+          connectedBrowsers: [],
+        },
+      });
+      const access = installDesktopAccess(snapshot);
+      const open = vi.fn();
+      vi.stubGlobal('open', open);
+      render(
+        <Provider store={createStore()}>
+          <ScreenSizeProvider value={ScreenSize.Desktop}>
+            <ThisMacSettingsPage requestClose={vi.fn()} />
+          </ScreenSizeProvider>
+        </Provider>
+      );
+
+      const account = within(
+        (await screen.findByText('Browser Control for this account')).parentElement!
+      );
+      const connect = account.getByRole<HTMLButtonElement>('button', { name: 'Connect' });
+      const install = account.getByRole('button', { name: STORE_INSTALL });
+      const installHint =
+        'Install MindRoom Browser Control from the Chrome Web Store in Brave, Chrome, or another Chromium browser.';
+      expect(screen.getByText(installHint)).toBe(account.getByText(installHint));
+      expect(screen.getAllByRole('button', { name: STORE_INSTALL })).toEqual([install]);
+      expect(install.getAttribute('data-open-external')).toBe(CHROME_WEB_STORE_URL);
+      expect(connect.disabled).toBe(false);
+      expect(access.browserConnect).not.toHaveBeenCalled();
+
+      if (source === 'Connect reply') {
+        vi.mocked(access.browserConnect).mockResolvedValueOnce({
+          ok: false,
+          code: 'browser_unavailable',
+          message: NO_EXTENSION_PEER_ERROR,
+        });
+        fireEvent.click(connect);
+      } else {
+        act(() => {
+          pushStatus(
+            withTestAccount({
+              ...snapshot,
+              status: {
+                ...status,
+                browser: { ...status.browser, last_error: NO_EXTENSION_PEER_ERROR },
+              },
+            })
+          );
+        });
+      }
+
+      expect((await account.findByRole('alert')).textContent).toBe(
+        'Open your browser and check that the extension is connected, then click Connect.'
+      );
+      expect(screen.queryByText(installHint)).toBeNull();
+      expect(
+        account.queryByText(/mindroom desktop install-browser-extension|example\.org\/old-store/)
+      ).toBeNull();
+      expect(open).not.toHaveBeenCalled();
+      fireEvent.click(account.getByRole('button', { name: STORE_INSTALL }));
+      expect(open).not.toHaveBeenCalled(); // Electron preload handles trusted clicks, not window.open.
+
+      const retry = account.getByRole<HTMLButtonElement>('button', { name: 'Connect' });
+      expect(retry.disabled).toBe(false);
+      retry.focus();
+      expect(document.activeElement).toBe(retry);
+      act(() => {
+        pushStatus({
+          ...snapshot,
+          browserExtensionPeer: { ...snapshot.browserExtensionPeer!, state: 'connected' },
+        });
+      });
+      expect(account.queryByRole('button', { name: STORE_INSTALL })).toBeNull();
+      expect(retry.matches(':focus')).toBe(true);
+
+      const otherError =
+        'MindRoom Browser Control extension is not connected. See https://example.org/support.';
+      vi.mocked(access.browserConnect).mockResolvedValueOnce({
+        ok: false,
+        code: 'browser_unavailable',
+        message: otherError,
+      });
+      fireEvent.click(retry);
+      expect(await account.findByText(otherError)).toBe(account.getByRole('alert'));
+      expect(account.queryByRole('link')).toBeNull();
+
+      fireEvent.click(retry);
+      expect(await account.findByRole('button', { name: 'Disconnect' })).toBeTruthy();
+      expect(access.browserConnect).toHaveBeenLastCalledWith(ACCOUNT_KEY);
+      expect(account.queryByRole('button', { name: STORE_INSTALL })).toBeNull();
+    }
+  );
 
   it('offers the Store while waiting and keeps unpacked setup and its action errors in a collapsed guide', async () => {
     const extensionDir = '/Users/alice/Library/Application Support/MindRoom/browser-extension';
@@ -1423,9 +1557,9 @@ describe('ThisMacSettingsPage', () => {
             executable_path: null,
             user_data_dir: null,
             runtime: 'available',
-            extension: 'connected',
+            extension: 'disconnected',
             reconnect_token_configured: true,
-            last_error: null,
+            last_error: 'MindRoom Browser Control extension is paused.',
             stable_targeting: true,
           },
         },
@@ -1464,6 +1598,11 @@ describe('ThisMacSettingsPage', () => {
         ).findByRole('status')
       ).textContent
     ).toBe('Extension paused (Brave)');
+    const account = within(screen.getByText('Browser Control for this account').parentElement!);
+    expect(account.queryByRole('button', { name: STORE_INSTALL })).toBeNull();
+    expect(account.getByRole('alert').textContent).toBe(
+      'MindRoom Browser Control extension is paused.'
+    );
     expect(document.querySelector('details')?.open).toBe(false);
   });
 
@@ -1607,7 +1746,7 @@ describe('ThisMacSettingsPage', () => {
             runtime: 'available',
             extension: 'disconnected',
             reconnect_token_configured: false,
-            last_error: null,
+            last_error: NO_EXTENSION_PEER_ERROR,
             stable_targeting: false,
           },
         },
@@ -1639,39 +1778,37 @@ describe('ThisMacSettingsPage', () => {
       ).textContent
     ).toBe('Extension unavailable');
     expect(screen.getByText('Update MindRoom to get the browser extension.')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Check the extension setup below before trying Connect again.'
+    );
+    expect(screen.queryByRole('button', { name: STORE_INSTALL })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Open Extension Folder' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Copy Path' })).toBeNull();
     expect(document.querySelector('details')).toBeNull();
 
     // When install fails with a syncError, surface the error instead of the update-MindRoom note.
     cleanup();
-    installDesktopAccess(
-      makeSnapshot({
-        status: {
-          ...base.status!,
-          browser: {
-            configured: true,
-            mode: 'extension',
-            cdp_url: null,
-            allow_loopback: null,
-            executable_path: null,
-            user_data_dir: null,
-            runtime: 'available',
-            extension: 'disconnected',
-            reconnect_token_configured: false,
-            last_error: null,
-            stable_targeting: false,
-          },
+    const failed = makeSnapshot({
+      status: {
+        ...base.status!,
+        browser: {
+          ...base.status!.browser!,
+          configured: true,
+          mode: 'extension',
+          extension: 'disconnected',
+          last_error: NO_EXTENSION_PEER_ERROR,
         },
-        browserExtension: {
-          extensionId: 'jihdpbhkelcipolllkdcioljjlipmjfo',
-          extensionDir: '/Users/alice/Library/Application Support/MindRoom/browser-extension',
-          installed: false,
-          installedManifestBrowsers: [],
-          syncError: 'EACCES: cannot write browser-extension directory',
-        },
-      })
-    );
+      },
+      browserExtension: {
+        extensionId: 'jihdpbhkelcipolllkdcioljjlipmjfo',
+        extensionDir: '/Users/alice/Library/Application Support/MindRoom/browser-extension',
+        installed: false,
+        installedManifestBrowsers: [],
+        syncError: 'EACCES: cannot write browser-extension directory',
+      },
+    });
+    const access = installDesktopAccess(failed);
 
     render(
       <Provider store={createStore()}>
@@ -1691,8 +1828,28 @@ describe('ThisMacSettingsPage', () => {
       ).textContent
     ).toBe('Extension unavailable');
     expect(screen.getByText('EACCES: cannot write browser-extension directory')).toBeTruthy();
+    expect(
+      screen.queryByText(/Install MindRoom Browser Control from the Chrome Web Store/)
+    ).toBeNull();
+    expect(
+      screen.getByText('Check the extension setup below before trying Connect again.')
+    ).toBeTruthy();
     expect(screen.queryByText('Update MindRoom to get the browser extension.')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Open Extension Folder' })).toBeNull();
+
+    vi.mocked(access.status).mockClear();
+    vi.mocked(access.status).mockResolvedValueOnce({
+      ok: true,
+      value: {
+        ...failed,
+        browserExtension: { ...failed.browserExtension!, installed: true, syncError: null },
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    const install = await screen.findByRole('button', { name: STORE_INSTALL });
+    expect(install.getAttribute('data-open-external')).toBe(CHROME_WEB_STORE_URL);
+    expect(access.status).toHaveBeenCalledExactlyOnceWith();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   });
 
   it('hides the extension setup tile while Browser Control is disabled in extension mode and shows it once enabled', async () => {

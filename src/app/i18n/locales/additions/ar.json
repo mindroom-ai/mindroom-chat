@@ -1329,6 +1329,8 @@
         "connectionBridgeStopped": "ابدأ الوصول إلى الكمبيوتر مع وكيل مقترن قبل توصيل المتصفح.",
         "connectionDisabled": "فعّل التحكم بمتصفح سطح المكتب أعلاه للاتصال.",
         "connectionExtensionHint": "المتصفح غير متصل. اضغط اتصال للربط عبر إضافة المتصفح.",
+        "connectionExtensionSetup": "افتح المتصفح وتأكد من اتصال الإضافة، ثم اضغط على «اتصال».",
+        "connectionExtensionSetupBlocked": "راجع إعداد الإضافة أدناه قبل محاولة الاتصال مرة أخرى.",
         "connectionIdle": "المتصفح غير متصل. انقر على اتصال لبدء التحكم بالمتصفح.",
         "connectionReady": "أتمتة المتصفح متصلة وجاهزة للوكلاء المقترنين.",
         "connectionRuntimeMissingCdp": "بيئة تشغيل Playwright المدمجة غير متوفرة للاتصال بنقطة التصحيح عن بُعد.",

@@ -1249,6 +1249,8 @@
         "connectionBridgeStopped": "Tarayıcıyı bağlamadan önce eşleştirilmiş bir ajanla bilgisayar erişimini başlatın.",
         "connectionDisabled": "Bağlanmak için yukarıdan masaüstü tarayıcı kontrolünü etkinleştirin.",
         "connectionExtensionHint": "Tarayıcı bağlı değil. Tarayıcı uzantısı üzerinden bağlanmak için Bağlan’a tıklayın.",
+        "connectionExtensionSetup": "Tarayıcınızı açıp uzantının bağlı olduğunu doğrulayın, ardından Bağlan’a tıklayın.",
+        "connectionExtensionSetupBlocked": "Yeniden bağlanmayı denemeden önce aşağıdaki uzantı kurulumunu kontrol edin.",
         "connectionIdle": "Tarayıcı bağlı değil. Tarayıcı kontrolünü başlatmak için Bağlan’a tıklayın.",
         "connectionReady": "Tarayıcı otomasyonu bağlı ve eşleştirilmiş ajanlar için hazır.",
         "connectionRuntimeMissingCdp": "Uzaktan hata ayıklama uç noktasına bağlanmak için yerleşik Playwright çalışma zamanı kullanılamıyor.",

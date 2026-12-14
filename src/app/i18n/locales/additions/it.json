@@ -1269,6 +1269,8 @@
         "connectionBridgeStopped": "Avvia l’accesso al computer con un agente associato prima di connettere il browser.",
         "connectionDisabled": "Abilita sopra il controllo del browser desktop per connetterti.",
         "connectionExtensionHint": "Il browser è disconnesso. Fai clic su Connetti per collegarti tramite l’estensione.",
+        "connectionExtensionSetup": "Apri il browser e verifica che l’estensione sia connessa, poi fai clic su Connetti.",
+        "connectionExtensionSetupBlocked": "Controlla la configurazione dell’estensione qui sotto prima di riprovare a connetterti.",
         "connectionIdle": "Il browser è disconnesso. Fai clic su Connetti per avviare il controllo del browser.",
         "connectionReady": "L’automazione del browser è connessa e pronta per gli agenti associati.",
         "connectionRuntimeMissingCdp": "Il runtime Playwright integrato non è disponibile per connettersi all’endpoint di debug remoto.",

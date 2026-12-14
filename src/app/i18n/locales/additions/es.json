@@ -1269,6 +1269,8 @@
         "connectionBridgeStopped": "Inicia el acceso al equipo con un agente vinculado antes de conectar el navegador.",
         "connectionDisabled": "Activa arriba el control del navegador de escritorio para conectar.",
         "connectionExtensionHint": "El navegador está desconectado. Haz clic en Conectar para vincular mediante la extensión.",
+        "connectionExtensionSetup": "Abre el navegador y comprueba que la extensión esté conectada. Luego haz clic en Conectar.",
+        "connectionExtensionSetupBlocked": "Revisa la configuración de la extensión más abajo antes de volver a pulsar Conectar.",
         "connectionIdle": "El navegador está desconectado. Haz clic en Conectar para iniciar el control del navegador.",
         "connectionReady": "La automatización del navegador está conectada y lista para los agentes vinculados.",
         "connectionRuntimeMissingCdp": "El entorno Playwright integrado no está disponible para conectarse al punto de depuración remota.",

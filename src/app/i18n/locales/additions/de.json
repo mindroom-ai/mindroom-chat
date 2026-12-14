@@ -1249,6 +1249,8 @@
         "connectionBridgeStopped": "Starte zuerst den Computerzugriff mit einem gekoppelten Agenten, bevor du den Browser verbindest.",
         "connectionDisabled": "Aktiviere oben die Desktop-Browsersteuerung, um eine Verbindung herzustellen.",
         "connectionExtensionHint": "Browser ist getrennt. Klicke auf Verbinden, um die Browser-Erweiterung zu koppeln.",
+        "connectionExtensionSetup": "Öffne deinen Browser und prüfe, ob die Erweiterung verbunden ist. Klicke dann auf „Verbinden“.",
+        "connectionExtensionSetupBlocked": "Prüfe unten die Einrichtung der Erweiterung, bevor du erneut versuchst, eine Verbindung herzustellen.",
         "connectionIdle": "Browser ist getrennt. Klicke auf Verbinden, um die Browsersteuerung zu starten.",
         "connectionReady": "Browserautomatisierung ist verbunden und für gekoppelte Agenten bereit.",
         "connectionRuntimeMissingCdp": "Die mitgelieferte Playwright-Laufzeit ist nicht verfügbar, um sich mit dem Remote-Debugging-Endpunkt zu verbinden.",
