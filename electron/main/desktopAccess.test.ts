@@ -4071,7 +4071,10 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 
   it('runs the local direct capture check only after a gesture and with current GUI policy and permissions', async () => {
     const h = makeAutoPermHarness({ axTrusted: true, screenRecording: 'granted' });
-    const checkCalls = () => h.fake.calls.filter(({ action }) => action === 'check_direct_capture');
+    const checkCalls = () =>
+      vi
+        .mocked(h.fake.client.request)
+        .mock.calls.filter(([action]) => action === 'check_direct_capture');
     h.access.noteGesture();
     expect(await h.access.checkDirectCapture()).toMatchObject({ ok: false });
     expect(h.fake.client.start).not.toHaveBeenCalled();
@@ -4107,8 +4110,8 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     h.setAx(true);
     h.access.noteGesture();
     expect(await h.access.checkDirectCapture()).toEqual({ ok: true, value: undefined });
-    expect(checkCalls()).toEqual([{ action: 'check_direct_capture', parameters: {} }]);
     expect(await h.access.checkDirectCapture()).toEqual({ ok: false, code: 'NO_USER_GESTURE' });
+    expect(checkCalls()).toStrictEqual([['check_direct_capture', {}]]);
     expect(h.openExternal).not.toHaveBeenCalled();
   });
 

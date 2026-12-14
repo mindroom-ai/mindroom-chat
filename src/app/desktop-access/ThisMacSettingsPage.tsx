@@ -432,9 +432,7 @@ function ThisMacSettings({
                 showWhenAllGranted
                 offerDirectCapture={
                   busyKey === null &&
-                  Object.values(deviceSnapshot.accounts).some(({ status }) =>
-                    hasDesktopGuiPolicy(status.config)
-                  )
+                  accounts.some(({ status }) => hasDesktopGuiPolicy(status.config))
                 }
               />
             </SettingsSection>
