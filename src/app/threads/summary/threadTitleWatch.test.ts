@@ -22,7 +22,7 @@ import {
 } from 'matrix-js-sdk/lib/models/thread';
 import { MemoryStore } from 'matrix-js-sdk/lib/store/memory';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { saveCachedThreadSummaries } from '../../event-store/cache/db';
+import { revokeCacheStoreWrites, saveCachedThreadSummaries } from '../../event-store/cache/db';
 import {
   resolveThreadPrimaryPresentation,
   resolveThreadSummaryInfo,
@@ -674,10 +674,10 @@ describe('thread titles a device did not see arrive', () => {
     const f = await loadedThread();
     const event = f.map(encrypted(titleNotice()));
     f.thread.events.unshift(event);
-    const notify = vi.fn<() => void>();
+    const notify = vi.fn<(redactedEventIds?: ReadonlySet<string>) => void>();
     vi.spyOn(threadSummaryState, 'subscribeToThreadSummaryState').mockImplementationOnce(
-      (session, room, listener) =>
-        subscribeToThreadSummaryState(session, room, notify.mockImplementation(listener))
+      (session, room, listener, options) =>
+        subscribeToThreadSummaryState(session, room, notify.mockImplementation(listener), options)
     );
     const count = () => [
       f.mx.listenerCount(MatrixEventEvent.Decrypted),
@@ -822,6 +822,45 @@ describe('thread titles a device did not see arrive', () => {
     expect(stored()?.eventId).toBe('$older-title');
   });
 
+  it.each([
+    { removed: ['$title'], surviving: undefined },
+    { removed: ['$edit'], surviving: 'Original' },
+    { removed: ['$edit', '$title'], surviving: undefined },
+  ])(
+    'recovers only surviving detached title revisions after removing $removed',
+    async ({ removed, surviving }) => {
+      const f = await loadedThread();
+      f.thread.initialEventsFetched = true;
+      f.insert(f.map(laterQuestion()));
+      await settle();
+      const original = titleNotice('$title', 110, 'Original');
+      const edited = { ...original, unsigned: { 'm.relations': { 'm.replace': editedNotice() } } };
+      f.thread.rootEvent = new MatrixEvent(listedRoot(laterQuestion(), 3, original));
+      f.thread.setServerThreadSummary(listedRoot(laterQuestion(), 3, edited));
+      f.watch();
+      await ensureThreadSummaryStateLoaded(sessionId, roomId);
+      expect(f.thread.findEventById('$title')).toBeUndefined();
+      expect(stored()).toMatchObject({
+        eventId: '$title',
+        replacingEventId: '$edit',
+        summaryText: 'Edited title',
+      });
+
+      const assertSurvivor = () => {
+        if (surviving) {
+          expect(stored()).toMatchObject({ eventId: '$title', summaryText: surviving });
+        } else {
+          expect(stored()).toBeUndefined();
+        }
+      };
+      removed.forEach((id) => forgetRedactedThreadSummaries(sessionId, roomId, new Set([id])));
+      await Promise.resolve();
+      assertSurvivor();
+      f.update();
+      assertSurvivor();
+    }
+  );
+
   it('recovers a seen title when the redacted winner was discarded by a timeline reset', async () => {
     const f = await loadedThread();
     const discarded = f.map(titleNotice());
@@ -929,7 +968,7 @@ describe('thread titles a device did not see arrive', () => {
     expect(stored()).toMatchObject({ summaryText: TITLE, eventId: '$title', eventTs: 110 });
   });
 
-  it.each(['notice', 'edit', 'unstamped edit', 'bundled edit', 'stop', 'clear'] as const)(
+  it.each(['notice', 'edit', 'unstamped edit', 'bundled edit', 'stop', 'clear', 'revoke'] as const)(
     'recovers an older surviving live notice after redaction (%s)',
     async (kind) => {
       const f = await loadedThread();
@@ -962,9 +1001,10 @@ describe('thread titles a device did not see arrive', () => {
       }
       if (kind === 'stop') stop();
       if (kind === 'clear') clearThreadSummarySharedState(sessionId);
+      if (kind === 'revoke') revokeCacheStoreWrites(sessionId);
       await settle();
       expect(stored()?.summaryText).toBe(
-        kind === 'stop' || kind === 'clear' ? undefined : 'Surviving title'
+        kind === 'stop' || kind === 'clear' || kind === 'revoke' ? undefined : 'Surviving title'
       );
     }
   );

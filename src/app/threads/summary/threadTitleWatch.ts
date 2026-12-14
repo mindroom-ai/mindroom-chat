@@ -20,7 +20,9 @@ import {
 } from '../../matrix/protocol/threadSummary';
 import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import { getBundledThreadPreviews } from '../../event-store/threads/threadBundledPreviews';
+import { isRedactedSummary } from '../../event-store/threads/threadSummarySelection';
 import {
+  captureThreadSummaryStateValidity,
   forgetRedactedThreadSummaries,
   getThreadSummaryStateSnapshot,
   runThreadSummaryBatch,
@@ -65,19 +67,14 @@ const findAppliedEditTarget = (room: Room, edit: MatrixEvent): MatrixEvent | und
   return undefined;
 };
 
-const isExcludedRevision = (info: ThreadSummaryInfo, excluded?: ThreadSummaryInfo): boolean => {
-  if (excluded?.replacingEventId) return info.replacingEventId === excluded.replacingEventId;
-  return !!excluded?.eventId && info.eventId === excluded.eventId;
-};
-
 /** Reads loaded notices and listens directly to detached latest-event wrappers. */
 const createThreadTitleReader = (sessionId: string) => {
   type Scan = { seen: WeakSet<MatrixEvent>; lastEvents?: MatrixEvent[]; lastLength: number };
   const scanned = new WeakMap<Thread, Scan>();
   const awaiting = new WeakSet<MatrixEvent>();
   const stops = new Set<() => void>();
-  const read = (room: Room, thread: Thread, removed?: ThreadSummaryInfo) => {
-    const rescan = removed !== undefined;
+  const read = (room: Room, thread: Thread, excludedIds?: ReadonlySet<string>) => {
+    const rescan = excludedIds !== undefined;
     if (!rescan && room.redactedBundledEdits?.size) {
       const winner = getThreadSummaryStateSnapshot(sessionId, room.roomId).get(thread.id);
       const redactedId = [winner?.eventId, winner?.replacingEventId].find(
@@ -119,7 +116,7 @@ const createThreadTitleReader = (sessionId: string) => {
       if (event.status !== null || (event === latest && waiting)) return;
       state.seen.add(event); // Client Decrypted/Replaced handles later content changes.
       const info = getNoticeTitle(room, thread.id, event);
-      if (info && !isExcludedRevision(info, removed)) infos.push(info);
+      if (info && (!rescan || !isRedactedSummary(info, excludedIds))) infos.push(info);
     };
     let tail = events.length;
     while (tail > 0 && (scanAll || !state.seen.has(events[tail - 1]!))) collect(events[--tail]!);
@@ -134,7 +131,7 @@ const createThreadTitleReader = (sessionId: string) => {
       if (event?.status !== null || (!rescan && state.seen.has(event))) return undefined;
       state.seen.add(event);
       const info = getNoticeTitle(room, thread.id, event, true);
-      return info && !isExcludedRevision(info, removed) ? info : undefined;
+      return rescan && isRedactedSummary(info, excludedIds) ? undefined : info;
     };
     const previews = getBundledThreadPreviews(room, thread.rootEvent);
     const bundled = [previews.title, previews.fallbackTitle]
@@ -230,21 +227,35 @@ export const keepThreadTitles = (mx: MatrixClient, sessionId: string): (() => vo
       const reader = createThreadTitleReader(sessionId);
       readers.set(room, reader);
       let known = getThreadSummaryStateSnapshot(sessionId, roomId);
-      const stopSummary = subscribeToThreadSummaryState(sessionId, roomId, () => {
+      let pending: { roots: Set<string>; excludedIds: Set<string> } | undefined;
+      const onSummaryState = (redactedEventIds?: ReadonlySet<string>) => {
         const prev = known;
-        const next = getThreadSummaryStateSnapshot(sessionId, roomId);
-        known = next;
-        for (const [rootId, removed] of prev) {
-          if (next.has(rootId)) continue;
-          // Let the SDK finish applying the redaction before reading the surviving notices.
-          queueMicrotask(() => {
-            if (readers.get(room) !== reader || known.has(rootId)) return;
-            // Clearing shared state drops the subscription without a notification.
-            if (known !== getThreadSummaryStateSnapshot(sessionId, roomId)) return;
-            const thread = room.getThread(rootId);
-            if (thread) reader.read(room, thread, removed);
-          });
+        known = getThreadSummaryStateSnapshot(sessionId, roomId);
+        if (!redactedEventIds) return;
+
+        const roots = pending?.roots ?? new Set<string>();
+        if (known !== prev) {
+          for (const rootId of prev.keys()) if (!known.has(rootId)) roots.add(rootId);
         }
+        if (!roots.size) return;
+        const excludedIds = pending?.excludedIds ?? new Set<string>();
+        redactedEventIds.forEach((id) => excludedIds.add(id));
+        if (pending) return;
+        pending = { roots, excludedIds };
+        const isCurrent = captureThreadSummaryStateValidity(sessionId, roomId);
+        // Let the SDK finish applying the redaction before reading the surviving notices.
+        queueMicrotask(() => {
+          pending = undefined;
+          if (readers.get(room) !== reader || !isCurrent()) return;
+          for (const rootId of roots) {
+            if (known.has(rootId)) continue;
+            const thread = room.getThread(rootId);
+            if (thread) reader.read(room, thread, excludedIds);
+          }
+        });
+      };
+      const stopSummary = subscribeToThreadSummaryState(sessionId, roomId, onSummaryState, {
+        includeUnchangedRedactions: true,
       });
       const stopState = keepStateTitles(sessionId, room);
       const onEcho = (event: MatrixEvent) => {
