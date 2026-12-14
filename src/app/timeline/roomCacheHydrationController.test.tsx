@@ -137,6 +137,41 @@ describe('room cache hydration with a restored SDK tail', () => {
     }
   );
 
+  it.each([true, false])(
+    'keeps the overlap millisecond reachable (cache prefix: %s)',
+    async (hasPrefix) => {
+      const mx = new MatrixClient({ baseUrl: 'http://127.0.0.1:1', userId: USER_ID });
+      const room = new Room(ROOM_ID, mx, USER_ID, { timelineSupport: true });
+      const restored = [message('$loaded', 200), message('$retained', 200), message('$tail', 300)];
+      // $zzz was before $loaded on the server, but sorts after it in IndexedDB.
+      const prefix = hasPrefix ? [message('$first', 100)] : [];
+      const suffix = hasPrefix ? [message('$cached-tail', 400)] : [];
+      await saveRoomEventsToCache(
+        SESSION_ID,
+        ROOM_ID,
+        [...prefix, message('$zzz', 200), ...restored, ...suffix],
+        null
+      );
+      await room.addLiveEvents(
+        restored.map((raw) => new MatrixEvent(raw)),
+        {
+          fromCache: true,
+          addToState: false,
+        }
+      );
+      const timeline = room.getLiveTimeline();
+      timeline.setPaginationToken('sdk-before', Direction.Backward);
+
+      const published = await openRoom(room, mx);
+
+      const loadedIds = restored.map((raw) => raw.event_id);
+      const expected = hasPrefix ? ['$first', '$zzz', ...loadedIds, '$cached-tail'] : loadedIds;
+      expect(published).toEqual(hasPrefix ? [expected] : []);
+      expect(timeline.getEvents().map((event) => event.getId())).toEqual(expected);
+      expect(timeline.getPaginationToken(Direction.Backward)).toBe(hasPrefix ? null : 'sdk-before');
+    }
+  );
+
   it.each([false, true])(
     'ends at the newest row, or at the row of a jump made during the cache read (jump: %s)',
     async (jumped) => {
@@ -305,12 +340,13 @@ describe('room cache hydration with a restored SDK tail', () => {
     await saveRoomEventsToCache(SESSION_ID, ROOM_ID, [
       message('$older', 100),
       { ...message('$loaded', 200), unsigned: { 'm.relations': { 'm.replace': edit } } },
+      message('$same-ms-tail', 200),
       message('$newer', 300),
     ]);
 
     const published = await openRoom(room, mx);
 
-    expect(published).toEqual([['$older', '$loaded', '$newer']]);
+    expect(published).toEqual([['$older', '$loaded', '$same-ms-tail', '$newer']]);
     expect(room.findEventById('$loaded')).toBe(loaded);
     expect(loaded.getContent().body).toBe('Updated root');
     expect(room.getLiveTimeline().getPaginationToken(Direction.Backward)).toBe('sdk-before');

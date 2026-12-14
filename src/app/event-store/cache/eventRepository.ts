@@ -642,9 +642,20 @@ export const loadLatestRoomCacheHydrationSnapshot = async ({
     ? cachedPage.events.findIndex((rawEvent) => rawEvent.event_id === earliestLoadedId)
     : -1;
   const loadedIds = new Set(loadedEvents.map((event) => event.getId()));
+  const overlapTs = cachedPage.events[overlapIndex]?.origin_server_ts;
+  // If the cache has a prefix to prepend, include missing events of the overlap's millisecond.
+  // ID order cannot tell which were older on the server. Leave possible appends to the tail
+  // path. Without a prefix, the pager owns the tied events and the current backward cursor.
   const rawPrependEvents =
     overlapIndex > 0
-      ? cachedPage.events.slice(0, overlapIndex).filter((event) => !loadedIds.has(event.event_id))
+      ? cachedPage.events.filter(
+          (event, index) =>
+            !loadedIds.has(event.event_id) &&
+            (index < overlapIndex ||
+              (event.origin_server_ts === overlapTs &&
+                cachedHistoryJoinsBefore(gap, event.event_id) &&
+                !(cachedTailIsNewer && shouldHydrateLatestRoomCache(loadedLatestEvent, event))))
+        )
       : [];
   const prependIds = new Set<string | undefined>(rawPrependEvents.map((event) => event.event_id));
   const rawEventsToHydrate = filterLatestRoomCacheHydrationEvents(
