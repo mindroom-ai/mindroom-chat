@@ -319,6 +319,67 @@ it('names a known parent even when Compact has never discovered it', async () =>
   await waitFor(() => expect(title.result.current).toBe('Thread started'));
 });
 
+it('updates a mounted parent label when its listed title arrives and is redacted', async () => {
+  const userId = '@maya:example.org';
+  const mx = createClient({ baseUrl: 'https://example.org', userId });
+  const room = new Room(ROOM, mx, userId);
+  const parent = root('$parent', 5, undefined, { body: 'Original parent label' });
+  const thread = room.createThread('$parent', parent, [], false);
+  const title = renderHook(() => useThreadTitle(room, '$parent', undefined, undefined));
+  expect(title.result.current).toBe('Original parent label');
+
+  const summary = 'A title from the refreshed thread list';
+  const notice = rawRoot('$title', 10, undefined, {
+    msgtype: 'm.notice',
+    body: summary,
+    'm.relates_to': { rel_type: 'm.thread', event_id: '$parent' },
+    'io.mindroom.thread_summary': { version: 1, summary, message_count: 1 },
+  });
+  const list = () => {
+    const latest = structuredClone(notice);
+    thread.setServerThreadSummary({
+      unsigned: {
+        'm.relations': {
+          'm.thread': { count: 1, latest_event: latest, 'io.mindroom.title': latest },
+        },
+      },
+    });
+  };
+  act(() => {
+    list();
+    thread.emit(ThreadEvent.Update, thread);
+  });
+  expect(thread.rootEvent).toBe(parent);
+  expect(title.result.current).toBe(summary);
+
+  const latest = new MatrixEvent(structuredClone(notice));
+  const listedLatest = vi.spyOn(thread, 'replyToEvent', 'get').mockReturnValue(latest);
+  expect(room.findEventById('$title')).toBeUndefined();
+  await act(async () => {
+    await room.addLiveEvents(
+      [
+        new MatrixEvent({
+          ...rawRoot('$redaction', 15),
+          type: 'm.room.redaction',
+          redacts: '$title',
+        }),
+      ],
+      { addToState: false }
+    );
+  });
+  expect(latest.isRedacted()).toBe(true);
+  expect(title.result.current).toBe('Original parent label');
+
+  act(() => {
+    // A stale relist reintroduces both detached copies, but not the title.
+    list();
+    listedLatest.mockReturnValue(new MatrixEvent(structuredClone(notice)));
+    thread.emit(ThreadEvent.Update, thread);
+  });
+  expect(title.result.current).toBe('Original parent label');
+  listedLatest.mockRestore();
+});
+
 it('names a detached parent, updates its title on edit, and finds its detached forks', async () => {
   const userId = '@maya:example.org';
   const mx = createClient({ baseUrl: 'https://example.org', userId });

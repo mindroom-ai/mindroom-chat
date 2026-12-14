@@ -42,20 +42,20 @@ export const THREAD_SUMMARIES_BY_ROOM_INDEX = 'by_room';
 // [roomId, eventId] of the notice a summary came from; a row without one is not indexed.
 export const THREAD_SUMMARIES_BY_ROOM_EVENT_INDEX = 'by_room_event';
 
-// Which cached rows hold a copy of an event inside another one: a bundled edit, or the latest
-// reply and the previews of a thread summary (`collectEmbeddedRelationEventIds`). A redaction
-// reads its rows here instead of reading every row of the room. The store has no values worth
-// reading, only keys:
+// Which cached rows hold a copy of an event or text from its edit: a bundled edit, the latest
+// reply or previews in a thread summary, or a cached title. A redaction finds its rows here
+// instead of reading every row of the room. The store has no values worth reading, only keys:
 // - `[roomId, embeddedEventId, ownerKind, ownerKey]`: the event row (`EMBED_OWNER_EVENT`, its
-//   `cacheKey`) or the meta row (`EMBED_OWNER_META`, its `metaKey`) that embeds the event. A meta
-//   row is also listed under its root event's own ID. A key may outlive its row or the copy in
-//   it: readers check the row.
+//   `cacheKey`), meta row (`EMBED_OWNER_META`, its `metaKey`), or plain-room summary row
+//   (`EMBED_OWNER_SUMMARY`, its `cacheKey`) that uses the event. A meta row is also listed under
+//   its root's ID. A key may outlive its row or the copy in it: readers check the row.
 // - `[roomId]`: every row of the room is listed (`buildRoomEmbedsListedKey`).
 // - `PRE_V7_ROWS_KEY`: the database held rows before this store existed, so only the rooms with
 //   a `[roomId]` key are fully listed. A database created at v7 or later lists every row.
 export const EMBEDDED_EVENTS_STORE = 'embedded_events';
 export const EMBED_OWNER_EVENT = 0;
 export const EMBED_OWNER_META = 1;
+export const EMBED_OWNER_SUMMARY = 2;
 export const PRE_V7_ROWS_KEY: IDBValidKey = ['__pre-v7'];
 export const ATTACHMENT_REFERENCES_BY_ROOM_INDEX = 'by_room';
 export const ATTACHMENT_REFERENCES_BY_ATTACHMENT_INDEX = 'by_attachment';
@@ -239,6 +239,7 @@ export type CachedRoomLedgerRecord = {
 export type CachedThreadSummaryRecord = {
   eventTs?: number;
   eventId?: string;
+  replacingEventId?: string;
   isManual?: boolean;
   cacheKey: string;
   roomId: string;
@@ -290,7 +291,7 @@ export const buildMetaKey = (roomId: string, scope: string): string => `${roomId
 export const buildEmbeddedEventKey = (
   roomId: string,
   embeddedEventId: string,
-  ownerKind: typeof EMBED_OWNER_EVENT | typeof EMBED_OWNER_META,
+  ownerKind: typeof EMBED_OWNER_EVENT | typeof EMBED_OWNER_META | typeof EMBED_OWNER_SUMMARY,
   ownerKey: string
 ): IDBValidKey => [roomId, embeddedEventId, ownerKind, ownerKey];
 
@@ -299,6 +300,15 @@ export const buildEmbeddedEventOwnersRange = (
   roomId: string,
   embeddedEventId: string
 ): IDBKeyRange => IDBKeyRange.bound([roomId, embeddedEventId], [roomId, embeddedEventId, []]);
+
+export const buildEmbeddedSummaryOwnersRange = (
+  roomId: string,
+  embeddedEventId: string
+): IDBKeyRange =>
+  IDBKeyRange.bound(
+    [roomId, embeddedEventId, EMBED_OWNER_SUMMARY],
+    [roomId, embeddedEventId, EMBED_OWNER_SUMMARY, []]
+  );
 
 export const buildRoomEmbedsListedKey = (roomId: string): IDBValidKey => [roomId];
 

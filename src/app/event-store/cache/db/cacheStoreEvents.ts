@@ -60,6 +60,7 @@ import {
   THREAD_SUMMARIES_STORE,
   buildEmbeddedEventKey,
   buildEmbeddedEventOwnersRange,
+  buildEmbeddedSummaryOwnersRange,
   buildEventCacheKey,
   buildMetaKey,
   redactedRelationScope,
@@ -67,6 +68,7 @@ import {
   estimateRawEventBytes,
   type CachedEventRecord,
   type CachedMetaRecord,
+  type CachedThreadSummaryRecord,
 } from './cacheStoreSchema';
 import {
   filterPageableCachedThreadEvents,
@@ -311,6 +313,23 @@ const runScrubRedactedRelationsTxn = async (
           .getAllKeys(IDBKeyRange.only([roomId, eventId]));
         summaryRequest.onsuccess = () =>
           summaryRequest.result.forEach((cacheKey) => summaryStore.delete(cacheKey));
+
+        const ownersRequest = embeddedStore.getAllKeys(
+          buildEmbeddedSummaryOwnersRange(roomId, eventId)
+        );
+        ownersRequest.onsuccess = () => {
+          (ownersRequest.result as [string, string, number, string][]).forEach((key) => {
+            embeddedStore.delete(key);
+            const row = summaryStore.get(key[3]);
+            row.onsuccess = () => {
+              const info = row.result as CachedThreadSummaryRecord | undefined;
+              // The association can outlive an edit that was superseded.
+              if (info?.replacingEventId && redactedEventIds.has(info.replacingEventId)) {
+                summaryStore.delete(info.cacheKey);
+              }
+            };
+          });
+        };
       });
     };
 
@@ -468,8 +487,10 @@ const runScrubRedactedRelationsTxn = async (
         );
         ownersRequest.onsuccess = () => {
           (ownersRequest.result as [string, string, number, string][]).forEach(
-            ([, , ownerKind, ownerKey]) =>
-              (ownerKind === EMBED_OWNER_META ? metaKeys : eventKeys).add(ownerKey)
+            ([, , ownerKind, ownerKey]) => {
+              if (ownerKind === EMBED_OWNER_EVENT) eventKeys.add(ownerKey);
+              else if (ownerKind === EMBED_OWNER_META) metaKeys.add(ownerKey);
+            }
           );
           repairFound();
         };

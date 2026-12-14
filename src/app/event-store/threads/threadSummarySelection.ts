@@ -29,6 +29,8 @@ export const areThreadSummaryValuesEqual = (
   left.summaryText === right.summaryText &&
   left.generatedTs === right.generatedTs &&
   left.eventTs === right.eventTs &&
+  left.eventId === right.eventId &&
+  left.replacingEventId === right.replacingEventId &&
   left.messageCount === right.messageCount &&
   left.isManual === right.isManual;
 

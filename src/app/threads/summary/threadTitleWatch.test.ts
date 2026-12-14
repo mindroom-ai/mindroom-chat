@@ -22,9 +22,15 @@ import {
 } from 'matrix-js-sdk/lib/models/thread';
 import { MemoryStore } from 'matrix-js-sdk/lib/store/memory';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { saveCachedThreadSummaries } from '../../event-store/cache/db';
+import { revokeCacheStoreWrites, saveCachedThreadSummaries } from '../../event-store/cache/db';
+import {
+  resolveThreadPrimaryPresentation,
+  resolveThreadSummaryInfo,
+} from '../../event-store/threads/threadPresentation';
 import { buildThreadRecord } from '../../event-store/threads/threadRecord';
 import * as threadSummaryState from '../../event-store/threads/threadSummaryState';
+import { relistThreadsAfterGaps } from '../../matrix/client/threadListGaps';
+import { getNoticeTitle } from '../../matrix/protocol/threadSummary';
 import { getAppliedEdit, installEventContentGuard } from '../../matrix/protocol/untrustedContent';
 import { keepThreadTitles } from './threadTitleWatch';
 import { mapCachedPagesForOverview } from '../overview/threadOverviewCacheHydration';
@@ -87,13 +93,18 @@ const titleNotice = (id = '$title', ts = 110, text = TITLE): IEvent =>
 const laterQuestion = (): IEvent =>
   message('$later', 200, { body: 'And the changelog?', ...inThread }, personId);
 /** The root as the server lists it: its summary names the latest thread event and the count. */
-const listedRoot = (latest: IEvent, count: number, title?: IEvent): IEvent => ({
+const listedRoot = (
+  latest: IEvent,
+  count: number,
+  title?: IEvent,
+  participated = true
+): IEvent => ({
   ...root(),
   unsigned: {
     'm.relations': {
       'm.thread': {
         count,
-        current_user_participated: true,
+        current_user_participated: participated,
         latest_event: latest,
         ...(title ? { 'io.mindroom.title': title } : {}),
       },
@@ -246,11 +257,6 @@ const loadedThread = async (replyCount = 0) => {
   thread.events.push(
     ...Array.from({ length: replyCount }, (_, i) => map(message(`$reply-${i}`, 300 + i, inThread)))
   );
-  const redaction = (id: string): IEvent => ({
-    ...message('$redaction', 800, {}),
-    type: 'm.room.redaction',
-    redacts: id,
-  });
   const redact = (id: string) => {
     room.tryApplyRedaction(map(redaction(id)));
     // Model the cache write-through, including its Timeline path for unknown targets.
@@ -269,6 +275,11 @@ const loadedThread = async (replyCount = 0) => {
 };
 
 const stored = () => getThreadSummaryStateSnapshot(sessionId, roomId).get(rootId);
+const redaction = (id: string, sender = agentId): IEvent => ({
+  ...message('$redaction', 800, {}, sender),
+  type: 'm.room.redaction',
+  redacts: id,
+});
 const editedNotice = () =>
   message('$edit', 700, {
     ...titleNotice().content,
@@ -375,6 +386,167 @@ describe('thread titles a device did not see arrive', () => {
     expect(thread.replyToEvent?.getId()).toBe('$later');
     expect(room.findEventById('$title')).toBeUndefined();
     expect(stored()?.summaryText).toBe(TITLE);
+  });
+
+  it('publishes a listed title on a loaded SDK thread without waiting for replies', async () => {
+    const f = await loadedThread();
+    const room = f.room();
+    f.thread.initialEventsFetched = true;
+    // A detached root keeps its old unsigned bundle when the mapper updates the room's root.
+    f.thread.rootEvent = new MatrixEvent(root());
+    f.insert(f.map(laterQuestion()));
+    f.watch();
+    expect(stored()).toBeUndefined();
+    const listed = listedRoot(laterQuestion(), 2, titleNotice());
+    const request = vi.spyOn(f.mx, 'createThreadListMessagesRequest').mockResolvedValue({
+      start: 'recent',
+      chunk: [listed],
+    });
+    const paginate = vi.spyOn(f.mx, 'paginateEventTimeline');
+    stops.push(relistThreadsAfterGaps(f.mx));
+    const gap = () =>
+      room.emit(RoomEvent.TimelineReset, room, room.getUnfilteredTimelineSet(), false);
+    gap();
+    await vi.waitFor(() => expect(stored()?.summaryText).toBe(TITLE));
+    expect(f.thread.rootEvent.getUnsigned()['m.relations']).toBeUndefined();
+    expect(paginate).not.toHaveBeenCalled();
+
+    f.insert(f.map(titleNotice()));
+    f.redact('$title');
+    expect(room.findEventById('$title')?.isRedacted()).toBe(true);
+    request.mockResolvedValue({
+      start: 'recent',
+      chunk: [listedRoot(laterQuestion(), 3, titleNotice())],
+    });
+    gap();
+    await settle();
+    expect(stored()).toBeUndefined();
+
+    const manual = titleNotice('$newer', 400, 'Newer manual title');
+    const metadata = manual.content['io.mindroom.thread_summary'] as Record<string, unknown>;
+    metadata.model = 'manual';
+    f.insert(f.map(manual));
+    f.update();
+    expect(stored()).toMatchObject({ isManual: true, summaryText: 'Newer manual title' });
+    request.mockResolvedValue({
+      start: 'recent',
+      chunk: [listedRoot(laterQuestion(), 4, titleNotice('$other', 300, 'Older listed title'))],
+    });
+    gap();
+    await settle();
+    expect(stored()?.summaryText).toBe('Newer manual title');
+  });
+
+  it.each([
+    { target: '$title', sender: agentId, edited: false, expected: undefined },
+    { target: '$edit', sender: agentId, edited: true, expected: TITLE },
+    { target: '$title', sender: '@stranger:other.test', edited: false, expected: TITLE },
+  ])(
+    'handles redaction of detached $target from $sender',
+    async ({ target, sender, edited, expected }) => {
+      const f = await loadedThread();
+      const room = f.room();
+      const title = titleNotice();
+      if (edited) title.unsigned = { 'm.relations': { 'm.replace': editedNotice() } };
+      f.thread.initialEventsFetched = true;
+      f.insert(f.map(laterQuestion()));
+      await settle();
+      f.thread.setServerThreadSummary(listedRoot(laterQuestion(), 2, title));
+      f.watch();
+      const initial = edited ? 'Edited title' : TITLE;
+      expect(stored()?.summaryText).toBe(initial);
+      expect(f.title()).toBe(initial);
+      expect(room.findEventById('$title')).toBeUndefined();
+      expect(room.findEventById('$edit')).toBeUndefined();
+
+      const received = vi.fn();
+      const onEvent = (event: MatrixEvent) => {
+        if (event.isRedaction()) received(event.getAssociatedId());
+      };
+      f.mx.on(ClientEvent.Event, onEvent);
+      await f.deliver([f.redaction(target, sender)]);
+      f.mx.off(ClientEvent.Event, onEvent);
+      expect(received).toHaveBeenCalledExactlyOnceWith(sender === agentId ? target : undefined);
+      expect(f.thread.serverThreadSummary).toMatchObject({ 'io.mindroom.title': title });
+      expect(room.redactedBundledEdits.has(target)).toBe(sender === agentId);
+      expect(stored()?.summaryText).toBe(expected);
+      expect(f.title()).toBe(expected ?? 'What goes into the release?');
+
+      if (expected === undefined) {
+        stops.push(relistThreadsAfterGaps(f.mx));
+        const stale = listedRoot(laterQuestion(), 2, structuredClone(title), false);
+        vi.spyOn(f.mx, 'createThreadListMessagesRequest').mockResolvedValue({
+          start: 'recent',
+          chunk: [stale],
+        });
+        room.emit(RoomEvent.TimelineReset, room, room.getUnfilteredTimelineSet(), false);
+        await vi.waitFor(() =>
+          expect(f.thread.serverThreadSummary?.current_user_participated).toBe(false)
+        );
+        expect(stored()).toBeUndefined();
+        expect(f.title()).toBe('What goes into the release?');
+      }
+    }
+  );
+
+  it('clears an unindexed title that is also the latest event, including after a stale relist', async () => {
+    const f = fixture(() => []);
+    await f.start();
+    await f.deliver([listedRoot(titleNotice(), 2, titleNotice())]);
+    const room = f.room();
+    const thread = defined(room.getThread(rootId), 'the listed thread');
+    const latest = defined(thread.replyToEvent, 'the listed latest event');
+    const rootEvent = defined(thread.rootEvent, 'the listed root');
+    const resolve = () =>
+      resolveThreadPrimaryPresentation({ room, thread, rootEvent, threadRootId: rootId });
+    expect(thread.initialEventsFetched).toBe(false);
+    expect(latest.getId()).toBe('$title');
+    expect(room.findEventById('$title')).toBeUndefined();
+    expect(stored()?.summaryText).toBe(TITLE);
+    expect(resolveThreadSummaryInfo({ thread })?.summaryText).toBe(TITLE);
+    expect(resolve().summaryText).toBe(TITLE);
+    expect(f.title()).toBe(TITLE);
+
+    const titleRedaction = redaction('$title');
+    await f.deliver([titleRedaction]);
+
+    expect(thread.replyToEvent).toBe(latest);
+    expect(latest.isRedacted()).toBe(true);
+    expect(room.findEventById('$title')).toBeUndefined();
+    const roomEventIds = room.getLiveTimeline().getEvents().map((event) => event.getId());
+    expect(roomEventIds).not.toContain('$title');
+    expect(roomEventIds).not.toContain(titleRedaction.event_id);
+    expect(stored()).toBeUndefined();
+    expect(resolveThreadSummaryInfo({ thread })).toBeUndefined();
+    expect(resolve().summaryText).toBeUndefined();
+    expect(f.title()).toBe(root().content.body);
+
+    Thread.hasServerSideListSupport = FeatureSupport.Stable;
+    vi.spyOn(f.mx, 'supportsThreads').mockReturnValue(true);
+    await room.createThreadsTimelineSets();
+    expect(room.threadsTimelineSets).not.toHaveLength(0);
+    stops.push(relistThreadsAfterGaps(f.mx));
+    const stale = listedRoot(titleNotice(), 2, titleNotice(), false);
+    vi.spyOn(f.mx, 'createThreadListMessagesRequest').mockResolvedValue({
+      start: 'recent',
+      chunk: [stale],
+    });
+    room.emit(RoomEvent.TimelineReset, room, room.getUnfilteredTimelineSet(), false);
+    await vi.waitFor(() =>
+      expect(thread.serverThreadSummary?.current_user_participated).toBe(false)
+    );
+    await settle();
+
+    const staleLatest = new MatrixEvent(titleNotice());
+    expect(staleLatest.isRedacted()).toBe(false);
+    expect(getNoticeTitle(room, rootId, staleLatest)).toBeUndefined();
+    expect(
+      resolveThreadSummaryInfo({ thread: { room, replyToEvent: staleLatest } })
+    ).toBeUndefined();
+    expect(stored()).toBeUndefined();
+    expect(resolveThreadSummaryInfo({ thread })).toBeUndefined();
+    expect(resolve().summaryText).toBeUndefined();
+    expect(f.title()).toBe(root().content.body);
   });
 
   it('keeps the title a loaded page held', async () => {
@@ -502,10 +674,10 @@ describe('thread titles a device did not see arrive', () => {
     const f = await loadedThread();
     const event = f.map(encrypted(titleNotice()));
     f.thread.events.unshift(event);
-    const notify = vi.fn<() => void>();
+    const notify = vi.fn<(redactedEventIds?: ReadonlySet<string>) => void>();
     vi.spyOn(threadSummaryState, 'subscribeToThreadSummaryState').mockImplementationOnce(
-      (session, room, listener) =>
-        subscribeToThreadSummaryState(session, room, notify.mockImplementation(listener))
+      (session, room, listener, options) =>
+        subscribeToThreadSummaryState(session, room, notify.mockImplementation(listener), options)
     );
     const count = () => [
       f.mx.listenerCount(MatrixEventEvent.Decrypted),
@@ -627,6 +799,68 @@ describe('thread titles a device did not see arrive', () => {
     }
   );
 
+  it('recovers the detached root title when a newer detached summary is removed', async () => {
+    const f = await loadedThread();
+    f.thread.initialEventsFetched = true;
+    f.insert(f.map(laterQuestion()));
+    await settle();
+    const older = titleNotice('$older-title', 110, 'Surviving title');
+    const newer = titleNotice('$newer-title', 150, 'Newer title');
+    f.thread.rootEvent = new MatrixEvent(listedRoot(laterQuestion(), 3, older));
+    f.thread.setServerThreadSummary(listedRoot(laterQuestion(), 3, newer));
+    f.watch();
+    await ensureThreadSummaryStateLoaded(sessionId, roomId);
+    expect(f.thread.findEventById('$older-title')).toBeUndefined();
+    expect(f.thread.findEventById('$newer-title')).toBeUndefined();
+    expect(stored()).toMatchObject({ eventId: '$newer-title', summaryText: 'Newer title' });
+
+    // Cache hydration can remove the revision without changing either SDK bundle.
+    forgetRedactedThreadSummaries(sessionId, roomId, new Set(['$newer-title']));
+    await Promise.resolve();
+    expect(stored()).toMatchObject({ eventId: '$older-title', summaryText: 'Surviving title' });
+    f.update();
+    expect(stored()?.eventId).toBe('$older-title');
+  });
+
+  it.each([
+    { removed: ['$title'], surviving: undefined },
+    { removed: ['$edit'], surviving: 'Original' },
+    { removed: ['$edit', '$title'], surviving: undefined },
+  ])(
+    'recovers only surviving detached title revisions after removing $removed',
+    async ({ removed, surviving }) => {
+      const f = await loadedThread();
+      f.thread.initialEventsFetched = true;
+      f.insert(f.map(laterQuestion()));
+      await settle();
+      const original = titleNotice('$title', 110, 'Original');
+      const edited = { ...original, unsigned: { 'm.relations': { 'm.replace': editedNotice() } } };
+      f.thread.rootEvent = new MatrixEvent(listedRoot(laterQuestion(), 3, original));
+      f.thread.setServerThreadSummary(listedRoot(laterQuestion(), 3, edited));
+      f.watch();
+      await ensureThreadSummaryStateLoaded(sessionId, roomId);
+      expect(f.thread.findEventById('$title')).toBeUndefined();
+      expect(stored()).toMatchObject({
+        eventId: '$title',
+        replacingEventId: '$edit',
+        summaryText: 'Edited title',
+      });
+
+      const assertSurvivor = () => {
+        if (surviving) {
+          expect(stored()).toMatchObject({ eventId: '$title', summaryText: surviving });
+        } else {
+          expect(stored()).toBeUndefined();
+        }
+      };
+      removed.forEach((id) => forgetRedactedThreadSummaries(sessionId, roomId, new Set([id])));
+      await Promise.resolve();
+      assertSurvivor();
+      f.update();
+      assertSurvivor();
+    }
+  );
+
   it('recovers a seen title when the redacted winner was discarded by a timeline reset', async () => {
     const f = await loadedThread();
     const discarded = f.map(titleNotice());
@@ -734,7 +968,7 @@ describe('thread titles a device did not see arrive', () => {
     expect(stored()).toMatchObject({ summaryText: TITLE, eventId: '$title', eventTs: 110 });
   });
 
-  it.each(['notice', 'edit', 'unstamped edit', 'bundled edit', 'stop', 'clear'] as const)(
+  it.each(['notice', 'edit', 'unstamped edit', 'bundled edit', 'stop', 'clear', 'revoke'] as const)(
     'recovers an older surviving live notice after redaction (%s)',
     async (kind) => {
       const f = await loadedThread();
@@ -767,9 +1001,10 @@ describe('thread titles a device did not see arrive', () => {
       }
       if (kind === 'stop') stop();
       if (kind === 'clear') clearThreadSummarySharedState(sessionId);
+      if (kind === 'revoke') revokeCacheStoreWrites(sessionId);
       await settle();
       expect(stored()?.summaryText).toBe(
-        kind === 'stop' || kind === 'clear' ? undefined : 'Surviving title'
+        kind === 'stop' || kind === 'clear' || kind === 'revoke' ? undefined : 'Surviving title'
       );
     }
   );
