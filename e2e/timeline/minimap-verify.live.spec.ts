@@ -1,5 +1,5 @@
 /* eslint-disable no-await-in-loop -- Replies must arrive in alternating sender order. */
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { getHomeserver, getPrimaryCredentials } from '../env';
 import { loginWithPassword } from '../helpers/auth';
 import { DISPOSABLE_HOMESERVER } from '../helpers/disposableAccounts';
@@ -68,19 +68,24 @@ test('timeline minimap: stripes render, hover previews, click jumps', async ({ p
   await expect(strips).toHaveCount(1 + QUESTION_COUNT);
   await page.screenshot({ path: 'ui-audit/minimap-rest.png' });
 
-  const stripePoint = async (strip: Locator) => {
-    const box = await strip.boundingBox();
-    if (!box) throw new Error('Minimap stripe has no bounding box');
-    return { x: box.x + 4, y: box.y + box.height / 2 };
+  const rail = minimap.getByRole('slider');
+  const hoverStripe = async (index: number) => {
+    const stripe = await strips.nth(index).boundingBox();
+    const box = await rail.boundingBox();
+    if (!stripe || !box) throw new Error('Minimap rail or stripe has no bounding box');
+    // The end stripes are centered on the rail's edges. Point at the part inside the button.
+    const y = Math.max(box.y + 1, Math.min(stripe.y + stripe.height / 2, box.y + box.height - 1));
+    await page.mouse.move(box.x + box.width / 2, y);
+    await expect(rail).toHaveAttribute('aria-valuenow', String(index));
   };
-  const jumpTo = async (strip: Locator) => {
-    const { x, y } = await stripePoint(strip);
-    await page.mouse.click(x, y);
+  const jumpTo = async (index: number) => {
+    await hoverStripe(index);
+    await page.mouse.down();
+    await page.mouse.up();
   };
 
   // Hover the second stripe: the first follow-up question and its answer share a preview.
-  const { x, y } = await stripePoint(strips.nth(1));
-  await page.mouse.move(x, y);
+  await hoverStripe(1);
   await expect(
     minimap.getByText('Question number 1 about the setup?', { exact: true })
   ).toBeVisible();
@@ -90,17 +95,17 @@ test('timeline minimap: stripes render, hover previews, click jumps', async ({ p
   // Start at the root so the jump to the last stripe must move the viewport.
   const first = strips.nth(0);
   const last = strips.nth(QUESTION_COUNT);
-  await jumpTo(first);
+  await jumpTo(0);
   await expect(root).toBeInViewport();
   await expect(root).toContainText(ROOT_QUESTION);
   await expect(last).toHaveAttribute('data-in-view', 'false');
 
-  await jumpTo(last);
+  await jumpTo(QUESTION_COUNT);
   await expect(first).toHaveAttribute('data-in-view', 'false');
   await expect(last).toHaveAttribute('data-in-view', 'true');
   await expect(lastQuestion).toBeInViewport();
 
-  await jumpTo(first);
+  await jumpTo(0);
   await expect(root).toBeInViewport();
   await expect(first).toHaveAttribute('data-in-view', 'true');
   await page.screenshot({ path: 'ui-audit/minimap-clicked.png' });
