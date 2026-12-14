@@ -343,13 +343,16 @@ function RoomContent() {
     (!!routedThreadId || !!crossRoomFork) &&
     chosenViewMode === 'classic' &&
     !!availableViewModes?.includes('threaded');
-  const focusRows =
-    chosenViewMode === 'compact' &&
+  const approvalFocus =
+    availableViewModes?.includes('compact') &&
     !!eventId &&
     focusEventInRoom &&
     focusRoomTimeline &&
     resolveKnownRoomId(client, roomIdOrAlias) === roomId;
-  const viewMode = threadLinkInFullView || focusRows ? 'threaded' : chosenViewMode;
+  const viewMode =
+    threadLinkInFullView || (approvalFocus && chosenViewMode === 'compact')
+      ? 'threaded'
+      : chosenViewMode;
   useEffect(() => {
     if (threadLinkInFullView) setViewMode('threaded');
   }, [setViewMode, threadLinkInFullView]);
@@ -1397,9 +1400,14 @@ function RoomContent() {
   const powerLevels = usePowerLevels(room);
   // The header's side panel controls, whose state the room owns, and the plugins' actions.
   const headerPanels: RoomViewHeaderProps = {
-    // Leave the focus route rather than writing a preference that is already Compact.
-    viewOverride: focusRows
-      ? { viewMode, setViewMode: () => navigateRoom(roomId, undefined, { replace: true }) }
+    viewOverride: approvalFocus
+      ? {
+          viewMode,
+          setViewMode: (mode) => {
+            if (mode !== chosenViewMode) setViewMode(mode);
+            navigateRoom(roomId, undefined, { replace: true });
+          },
+        }
       : undefined,
     computerAvailable: !!computerTarget.apiUrl,
     computerOpen,
