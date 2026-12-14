@@ -136,6 +136,7 @@ type CheckpointProjection = {
   local?: LocalThreadSignalEvents;
   removed?: true;
   next?: AllThreadsRow;
+  waitsUntil?: number | undefined;
 };
 
 const threadBundleForCheckpoint = (
@@ -744,6 +745,7 @@ export const createCheckpointRoomReader = (
     return {
       entry,
       local,
+      waitsUntil: signals?.waitsUntil,
       next: {
         fact: fact && arePlainValuesEqual(fact, valid) ? fact : valid,
         // Never reintroduce a displaced preview through a still-held waiting event.

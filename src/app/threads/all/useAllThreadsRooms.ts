@@ -26,6 +26,7 @@ import {
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { isAgentTrustStateEvent } from '../../matrix/protocol/roomAgentTrust';
 import { isAiRunStreaming } from '../../matrix/protocol/aiRun';
+import { MINDROOM_BACKGROUND_JOBS_EVENT } from '../../matrix/protocol/backgroundJobsContract';
 import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../matrix/protocol/scheduledTaskContract';
 import { isSilentRunAuditCandidate } from '../../matrix/protocol/silentScheduleRun';
 import { useMDirectContent } from '../../matrix/state/mDirectList';
@@ -51,6 +52,7 @@ const ROOT_STATE_TYPES: ReadonlySet<string> = new Set([
   MINDROOM_THREAD_TAGS_EVENT,
   MINDROOM_SCHEDULED_TASK_EVENT,
   MINDROOM_ACTIVE_RUNS_EVENT,
+  MINDROOM_BACKGROUND_JOBS_EVENT,
 ]);
 
 const shouldRescanTimeline = (

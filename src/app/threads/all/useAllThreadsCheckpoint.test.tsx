@@ -3841,6 +3841,92 @@ it.each(['space', 'all'] as const)(
   }
 );
 
+it('reconciles a synced edit without reprojecting unaffected All cards, including on Back', async () => {
+  const { room, store, multi } = coldVisit();
+  const { client: mx } = room;
+  const original = reply('$answer', 200, 'Water the lavender');
+  await room.addLiveEvents([root(), original], { addToState: false });
+  const live = liveEntry(room);
+  const memberEvent = new MatrixEvent({
+    ...root().event,
+    type: StateEvent.RoomMember,
+    event_id: '$member',
+    state_key: ME,
+    sender: ME,
+    content: { membership: KnownMembership.Join },
+  });
+  room.currentState.setStateEvents([memberEvent]);
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    captureLive(room, live),
+    fact('$orchard-sibling', 'Orchard gate'),
+  ]);
+  await seedFacts(captureAllThreadsWriteLease(SESSION, GARDEN), [
+    fact('$garden-sibling', 'Garden gate'),
+  ]);
+  store.set(crossRoomThreadIndexAtom, {
+    ...store.get(crossRoomThreadIndexAtom),
+    entries: new Map([[live.key, live]]),
+  });
+  store.set(roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE)), {
+    ...createDefaultThreadFilterState(),
+    waiting: 'include',
+  });
+  const stop = keepSyncedEdits(mx);
+  const read = checkpointModel.createCheckpointRoomReader;
+  const projected: string[] = [];
+  vi.spyOn(checkpointModel, 'createCheckpointRoomReader').mockImplementation((...args) => {
+    const reader = read(...args);
+    return (...[fact, live, ...rest]) => {
+      projected.push(fact?.id ?? live!.threadRootId);
+      return reader(fact, live, ...rest);
+    };
+  });
+  const edit = (id: string, ts: number, text: string) => {
+    const event = reply(id, ts, `* ${text}`, {
+      'm.relates_to': { rel_type: 'm.replace', event_id: original.getId() },
+      'm.new_content': { msgtype: 'm.text', body: text },
+    });
+    original.makeReplaced(event);
+    mx.emit(ClientEvent.Event, event);
+  };
+  const entries = (view: ReturnType<typeof multi>) => view.result.current.checkpoint.entries;
+  const preview = (view: ReturnType<typeof multi>) =>
+    entries(view).find(({ key }) => key === live.key)?.threadRecord.presentation
+      .latestReplyPreviewText;
+  try {
+    const view = multi('all');
+    await waitFor(() => expect(entries(view)).toHaveLength(3));
+    expect(preview(view)).toBe('Water the lavender');
+    projected.length = 0;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      act(() => {
+        edit('$edit', 300, 'Move the lavender');
+        // A sync can repeat the lazy member state alongside an edit without changing it.
+        mx.emit(RoomStateEvent.Members, memberEvent, room.currentState, room.getMember(ME)!);
+      });
+      act(() => {
+        vi.advanceTimersByTime(150);
+      });
+      expect(preview(view)).toBe('Move the lavender');
+      expect.soft(new Set(projected)).toEqual(new Set(['$root']));
+    } finally {
+      vi.useRealTimers();
+    }
+    view.unmount();
+
+    await seedFacts(captureAllThreadsWriteLease(SESSION, GARDEN), [fact('$new', 'New discovery')]);
+    edit('$offscreen-edit', 400, 'Prune the lavender');
+    projected.length = 0;
+    const back = multi('all');
+    await waitFor(() => expect(entries(back)).toHaveLength(4));
+    expect(preview(back)).toBe('Prune the lavender');
+    expect(new Set(projected)).toEqual(new Set(['$root', '$new']));
+  } finally {
+    stop();
+  }
+});
+
 it('picks up another visit on a warm All return without sharing position with Space', async () => {
   await save(ORCHARD, 'First');
   const target = coldVisit();

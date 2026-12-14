@@ -218,6 +218,7 @@ export const createAllThreadsRoomSnapshot = (
     room,
     current,
     removed,
+    removalVersion: () => fence.version,
     pending: new Set<string>(),
     read: (): ReadonlyMap<string, AllThreadsRow> => read(),
     retainEdits,

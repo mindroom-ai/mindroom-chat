@@ -2,6 +2,7 @@ import { getAgentTrustVersion, subscribeAgentTrust } from '../../matrix/protocol
 import { useCallback, useSyncExternalStore } from 'react';
 import {
   ClientEvent,
+  EventType,
   MatrixEventEvent,
   NotificationCountType,
   RoomEvent,
@@ -203,7 +204,13 @@ const getClientSignals = (mx: MatrixClient): ClientSignals => {
       changedThreadIds(room, event).forEach((threadId) => mark(room.roomId, threadId));
     };
     mx.on(ClientEvent.Event, markEvent);
-    mx.on(RoomEvent.Timeline, markEvent);
+    mx.on(RoomEvent.Timeline, (event) => {
+      // A loaded member event can supply the display name of a sender who left the room.
+      if (event.getType() === (EventType.RoomMember as string)) {
+        const roomId = event.getRoomId();
+        if (roomId) mark(roomId);
+      } else markEvent(event);
+    });
     mx.on(MatrixEventEvent.Decrypted, markEvent);
     mx.on(MatrixEventEvent.Replaced, markEvent);
     mx.on(RoomEvent.LocalEchoUpdated, markEvent);
@@ -212,11 +219,13 @@ const getClientSignals = (mx: MatrixClient): ClientSignals => {
       if (threadRootId) mark(room.roomId, threadRootId);
       markEvent(event);
     });
+    mx.on(RoomEvent.RedactionCancelled, markEvent);
     // A thread's timeline that starts over may have lost events of that thread, the room's of any.
     mx.on(RoomEvent.TimelineReset, (room, timelineSet) => {
       if (room) mark(room.roomId, timelineSet.thread?.id);
     });
     mx.on(RoomMemberEvent.Membership, (_event, member) => mark(member.roomId));
+    mx.on(RoomMemberEvent.Name, (_event, member) => mark(member.roomId));
     mx.on(RoomEvent.Receipt, (receipt, room) => {
       const threadIds = receiptThreadIds(receipt, mx.getSafeUserId());
       if (threadIds) threadIds.forEach((threadId) => mark(room.roomId, threadId, true));
@@ -268,6 +277,9 @@ const getClientSignals = (mx: MatrixClient): ClientSignals => {
 /** The client's one signals cache, shared by Activity and the Threads page. */
 export const getThreadSignalsReader = (mx: MatrixClient): ThreadSignalsReader =>
   getClientSignals(mx).reader;
+
+/** Checkpoint rows reconcile the same SDK events and read receipts as the signal reader. */
+export const getThreadSignalChangeReader = (mx: MatrixClient) => getClientSignals(mx).version;
 
 export const canTrackSignals = (mx: MatrixClient): boolean =>
   typeof mx.on === 'function' &&

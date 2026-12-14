@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAtom, useAtomValue } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { getSpaceThreadsDraftKey, spaceThreadsHasDraftAtom } from '../../composer/roomInputDrafts';
@@ -276,9 +276,11 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
   );
 
   const invalidateCheckpoint = checkpoint.refresh;
+  const lastWaitingSignalsVersion = useRef(waitingSignalsVersion);
   useEffect(() => {
-    void waitingSignalsVersion;
-    if (!paused) invalidateCheckpoint?.();
+    if (paused || lastWaitingSignalsVersion.current === waitingSignalsVersion) return;
+    lastWaitingSignalsVersion.current = waitingSignalsVersion;
+    invalidateCheckpoint?.();
   }, [invalidateCheckpoint, paused, waitingSignalsVersion]);
 
   const result = useMemo(() => {
