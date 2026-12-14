@@ -20,10 +20,10 @@ import { ownReactionKey } from './reactionToggle';
 import { useRelationsUpdates } from './useRelationsUpdates';
 import { ReactionsDialog } from './ReactionViewer';
 import * as css from '../styles.css';
-import { MIN_QUICK_REACTION_WIDTH } from '../layout/config';
 
 const MENU_QUICK_REACTION_COUNT = 4;
 const TOOLBAR_QUICK_REACTION_COUNT = 3;
+const MIN_QUICK_REACTION_WIDTH = 420;
 
 /** Toggles a reaction by its exact key. Free-text picks opt out of recording usage. */
 export type ReactionHandler = (key: string, shortcode?: string, recordUsage?: boolean) => void;
@@ -56,13 +56,11 @@ function QuickReactionItems({
   items,
   onReaction,
   toolbar,
-  placeholder,
   relations,
 }: {
   items: RecentEmoji[];
   onReaction: ReactionHandler;
   toolbar?: boolean;
-  placeholder?: boolean;
   relations?: Relations;
 }) {
   const client = useMatrixClient();
@@ -71,7 +69,6 @@ function QuickReactionItems({
   return items.map((emoji) => {
     const custom = 'url' in emoji;
     const key = custom ? emoji.url : emoji.unicode;
-    if (placeholder) return <span key={key} className={css.MessageToolbarButton} />;
     const label = custom
       ? emoji.shortcode
       : (('label' in emoji ? emoji.label : emojiData?.getEmojiByUnicode(key)?.label) ?? key);
@@ -122,14 +119,12 @@ export function MessageToolbarQuickReactions({
   relations,
   onReaction,
   trailingSeparator,
-  readingFit,
 }: {
   rowRef: RefObject<HTMLElement | null>;
   imagePackRooms: Room[];
   relations?: Relations;
   onReaction: ReactionHandler;
   trailingSeparator?: boolean;
-  readingFit?: boolean;
 }) {
   const client = useMatrixClient();
   const packs = useRelevantImagePacks(ImageUsage.Emoticon, imagePackRooms);
@@ -138,10 +133,8 @@ export function MessageToolbarQuickReactions({
   const [items] = useState(() => withQuickReactionDefaults(ranked, tone));
   const stripRef = useRef<HTMLDivElement>(null);
   const [fits, setFits] = useState(false);
-  const measureOwnFit = readingFit === undefined;
   useRelationsUpdates(relations);
   useLayoutEffect(() => {
-    if (!measureOwnFit) return undefined;
     const row = rowRef.current;
     const strip = stripRef.current;
     const toolbar = strip?.closest('[data-message-toolbar]')?.parentElement;
@@ -167,21 +160,10 @@ export function MessageToolbarQuickReactions({
     // Optional controls and Page Zoom can resize the pill while the row keeps its width.
     observer.observe(toolbar);
     return () => observer.disconnect();
-  }, [rowRef, measureOwnFit]);
+  }, [rowRef]);
   return (
-    <div
-      ref={stripRef}
-      className={css.MessageToolbarQuickReactionStrip}
-      data-reading-action={measureOwnFit ? undefined : 'quick'}
-      hidden={measureOwnFit && !fits}
-    >
-      <QuickReactionItems
-        items={items}
-        onReaction={onReaction}
-        toolbar
-        placeholder={readingFit === false}
-        relations={relations}
-      />
+    <div ref={stripRef} className={css.MessageToolbarQuickReactionStrip} hidden={!fits}>
+      <QuickReactionItems items={items} onReaction={onReaction} toolbar relations={relations} />
       {trailingSeparator && <span aria-hidden="true" className={css.MessageToolbarSeparator} />}
     </div>
   );

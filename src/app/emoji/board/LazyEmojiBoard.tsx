@@ -16,14 +16,11 @@ type BoardProps = ComponentProps<typeof EmojiBoardComponent>;
 function BoardUnavailable({
   requestClose,
   returnFocusOnDeactivate,
-  onEscape,
   maxHeight,
   retryLoad,
 }: BoardProps & PartLoadRetry) {
   return (
-    <FocusTrap
-      focusTrapOptions={makeRetryViewTrapOptions(requestClose, returnFocusOnDeactivate, onEscape)}
-    >
+    <FocusTrap focusTrapOptions={makeRetryViewTrapOptions(requestClose, returnFocusOnDeactivate)}>
       <Box className={css.Base} style={{ maxHeight }}>
         <PartUnavailable retryLoad={retryLoad} />
       </Box>

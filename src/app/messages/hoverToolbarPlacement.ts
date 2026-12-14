@@ -13,7 +13,7 @@ import {
   readTopInset,
   readVisibleTopInset,
 } from '../ui/styles/threadHeaderInset';
-import { MESSAGE_SENDER_TARGET_PX, MIN_QUICK_REACTION_WIDTH } from './layout/config';
+import { MESSAGE_SENDER_TARGET_PX } from './layout/config';
 
 /**
  * Whether focus that just landed on `target` came from the keyboard. A click on a message gives
@@ -75,11 +75,17 @@ const ROW_END_GAP_PX = 4;
 
 /**
  * The lowest point of what floats over the top of a scroller where a toolbar spanning `left` to
- * `right` would sit: the scroller's `scroll-padding-top` (room header and sticky thread banner)
- * plus a small breathing gap, and any controls floating right above the rows (`[+all]`).
+ * `right` would sit, including the sticky header and any top controls (`[+all]`). In the reading
+ * layout, the pill can use the transparent gap that the banner reserves in scroll padding.
  */
-const coveredUntilY = (scroller: HTMLElement, left: number, right: number): number => {
-  let bottom = scroller.getBoundingClientRect().top + readTopInset(scroller) + TRAVEL_GAP_PX;
+const coveredUntilY = (
+  scroller: HTMLElement,
+  left: number,
+  right: number,
+  reading: boolean
+): number => {
+  const inset = reading ? readVisibleTopInset(scroller) : readTopInset(scroller);
+  let bottom = scroller.getBoundingClientRect().top + inset + TRAVEL_GAP_PX;
   scroller.querySelectorAll(`[${TIMELINE_OVERLAY_ATTRIBUTE}]`).forEach((overlay) => {
     const rect = overlay.getBoundingClientRect();
     if (rect.width > 0 && rect.left < right && rect.right > left) {
@@ -254,118 +260,20 @@ export const useReadingToolbarFit = (
   }, [rowRef, toolbarRef, onFit]);
 };
 
-const OCCUPIED = `button, input, select, textarea, summary, [tabindex], [role="button"], [role="img"], [contenteditable], pre, table, img, svg, video, audio, canvas, iframe`;
-const READING_FITS = ['menu', 'compact', 'regular', 'full'] as const;
-type Clearance = {
-  offset?: number;
-  fit?: (typeof READING_FITS)[number] | 'hidden';
-  atStart?: boolean;
-};
-
-const actionTier = (action: Element) => {
-  const kind = action.closest('[data-reading-action]')?.getAttribute('data-reading-action');
-  return kind === 'more' ? 0 : kind === 'reply' ? 1 : kind === 'quick' ? 3 : 2;
-};
-
-/** Reading pills stay within their own row. Measure free space at its two edges in one band. */
-const readingClearance = (
-  row: HTMLElement,
-  toolbar: HTMLElement,
-  scroller: HTMLElement
-): Clearance => {
-  const actions = toolbar.querySelector('[data-message-toolbar] > *');
-  const bar = toolbar.getBoundingClientRect();
-  if (!actions || !bar.height) return { fit: 'hidden' };
-  const box = row.getBoundingClientRect();
-  const viewport = scroller.getBoundingClientRect();
-  const sender = row.querySelector(SENDER_LINE)?.getBoundingClientRect();
-  const covered = Math.max(0, viewport.top + readVisibleTopInset(scroller));
-  const lastTop =
-    Math.min(box.bottom, viewport.bottom - readScrollPadding(scroller).bottom) - bar.height;
-  const firstTop = Math.max(box.top, sender?.bottom ?? covered, covered);
-  if (firstTop > lastTop) return { fit: 'hidden' };
-  // Prefer the body's inset, but use the available band if zoom leaves less space.
-  const bodyTop = row.querySelector('[data-reading-body]')?.getBoundingClientRect().top ?? firstTop;
-  const top = Math.min(lastTop, Math.max(firstTop, bodyTop, covered + TRAVEL_GAP_PX));
-  const bottom = top + bar.height;
-  const { paddingLeft, paddingRight, direction } = getComputedStyle(row);
-  const left = box.left + (parseFloat(paddingLeft) || 0);
-  const right = box.right - (parseFloat(paddingRight) || 0);
-  const gutterLeft = direction === 'rtl' ? right : box.left;
-  const gutterRight = direction === 'rtl' ? box.right : left;
-  let gutterClear =
-    gutterLeft >= viewport.left && gutterRight <= viewport.right && gutterRight > gutterLeft;
-  let firstOccupied = right;
-  let lastOccupied = left;
-  const inBand = (rect: DOMRect, gap: number) => rect.bottom + gap > top && rect.top - gap < bottom;
-  const occupy = (rect: DOMRect, gap = 0) => {
-    if (!rect.width || !rect.height || !inBand(rect, gap)) return;
-    if (rect.left - gap < gutterRight && rect.right + gap > gutterLeft) gutterClear = false;
-    if (rect.right <= left || rect.left >= right) return;
-    firstOccupied = Math.min(firstOccupied, rect.left - gap);
-    lastOccupied = Math.max(lastOccupied, rect.right + gap);
-  };
-  const range = document.createRange();
-  const scan = (node: Node) => {
-    if (node instanceof Text && node.data.trim()) {
-      range.selectNodeContents(node);
-      Array.from(range.getClientRects()).forEach((rect) => occupy(rect));
-    }
-    if (!(node instanceof Element) || node === toolbar) return;
-    const boxes = Array.from(node.getClientRects());
-    const link = node.matches('a, [role="link"]');
-    if (link || node.matches(`${OCCUPIED}, ${CONTENT_ACTIONS}`)) {
-      const gap = node.matches(`${FOLD_BUTTON}, ${CONTENT_ACTIONS}`) ? CONTROL_GAP_PX : 0;
-      boxes.forEach((rect) => occupy(rect, gap));
-      // Inline link fragments can miss the image's actual hit area.
-      if (link) node.querySelectorAll('img').forEach((img) => occupy(img.getBoundingClientRect()));
-    } else if (
-      boxes.some((rect) => inBand(rect, CONTROL_GAP_PX)) ||
-      (!boxes.length && getComputedStyle(node).display === 'contents')
-    ) {
-      node.childNodes.forEach(scan);
-    }
-  };
-  row.childNodes.forEach(scan);
-  const overlay = `[${TIMELINE_OVERLAY_ATTRIBUTE}]`;
-  scroller
-    .querySelectorAll(overlay)
-    .forEach((element) => occupy(element.getBoundingClientRect(), CONTROL_GAP_PX));
-  scroller.parentElement
-    ?.querySelectorAll(`:scope > ${overlay}`)
-    .forEach((element) => occupy(element.getBoundingClientRect(), CONTROL_GAP_PX));
-
-  const [start, end] =
-    direction === 'rtl'
-      ? [right - lastOccupied, firstOccupied - left]
-      : [firstOccupied - left, right - lastOccupied];
-  const gap = parseFloat(getComputedStyle(actions).columnGap) || 0;
-  const widths = [0, 0, 0, 0];
-  Array.from(actions.children).forEach((action) => {
-    const tier = actionTier(action);
-    widths[tier] = (widths[tier] ?? 0) + action.getBoundingClientRect().width + gap;
-  });
-  let width = bar.width - actions.getBoundingClientRect().width - gap;
-  const offset = top - box.top;
-  let placement: Clearance = gutterClear ? { fit: 'menu', offset } : { fit: 'hidden' };
-  for (const [tier, fit] of READING_FITS.entries()) {
-    width += widths[tier] ?? 0;
-    if (fit === 'menu') continue;
-    if (width > Math.max(start, end) || (fit === 'full' && box.width < MIN_QUICK_REACTION_WIDTH))
-      break;
-    placement = { fit, offset, atStart: width > end };
-  }
-  return placement;
-};
-
-/** Position the floating pill without changing its message's layout. */
+/**
+ * Where the hover toolbar sits relative to the top of its row, in pixels, or `undefined` in its
+ * usual place. Modern headered rows dock above the body at the end of the sender line; follow-ups
+ * straddle their top-end edge. The toolbar travels to clear the floating room header, sticky
+ * thread banner, `[+all]`, fold buttons, a preceding inline canvas, content actions, and wide
+ * sender lines. In the phone reading layout it clears the message body without moving it.
+ * Measured on scroll/resize while shown.
+ */
 export const useToolbarClearance = (
   rowRef: RefObject<HTMLElement | null>,
   toolbarRef: RefObject<HTMLElement | null>,
-  shown: boolean,
-  reading = false
+  shown: boolean
 ) => {
-  const [clearance, setClearance] = useState<Clearance>();
+  const [clearance, setClearance] = useState<{ offset: number }>();
   const clearanceRef = useRef<typeof clearance>(undefined);
   clearanceRef.current = clearance;
   // The toolbar's usual offset from the top of its row, measured while it sits there.
@@ -384,39 +292,18 @@ export const useToolbarClearance = (
       frame = 0;
       const toolbar = toolbarRef.current;
       if (!toolbar) return;
-      const previous = clearanceRef.current;
-      if (reading) {
-        const next = readingClearance(row, toolbar, scroller);
-        if (
-          next.fit !== previous?.fit ||
-          next.offset !== previous?.offset ||
-          next.atStart !== previous?.atStart
-        ) {
-          const focused = document.activeElement;
-          if (
-            focused &&
-            toolbar.contains(focused) &&
-            (next.fit === 'hidden' ||
-              (next.fit && actionTier(focused) > READING_FITS.indexOf(next.fit)))
-          ) {
-            row.focus({ preventScroll: true });
-          }
-          setClearance(next);
-        }
-        return;
-      }
       const rowRect = row.getBoundingClientRect();
       const bar = toolbar.getBoundingClientRect();
-      const currentOffset = previous?.fit ? undefined : previous?.offset;
-      if (currentOffset === undefined) usualOffset.current = bar.top - rowRect.top;
-      const underBar = (control: Element): Span[] => {
-        const rect = control.getBoundingClientRect();
+      const readingBody = row.querySelector('[data-reading-body]');
+      const previous = clearanceRef.current;
+      if (previous?.offset === undefined) usualOffset.current = bar.top - rowRect.top;
+      const underBar = (rect: DOMRect): Span[] => {
         if (!(rect.width > 0 && rect.left < bar.right && rect.right > bar.left)) return [];
-        const top = rect.top - rowRect.top;
-        return [{ top, bottom: top + rect.height }];
+        return [{ top: rect.top - rowRect.top, bottom: rect.bottom - rowRect.top }];
       };
+      const controlSpan = (control: Element) => underBar(control.getBoundingClientRect());
       const folds = Array.from(scroller.querySelectorAll(FOLD_BUTTON)).flatMap((button) =>
-        underBar(button).map((span) => ({ ...span, ownRow: row.contains(button) }))
+        controlSpan(button).map((span) => ({ ...span, ownRow: row.contains(button) }))
       );
       const canvases = Array.from(scroller.querySelectorAll(`[${INLINE_CANVAS_ATTRIBUTE}]`))
         .filter(
@@ -424,22 +311,56 @@ export const useToolbarClearance = (
             !row.contains(card) &&
             Boolean(card.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING)
         )
-        .flatMap((card) => underBar(card).map((span) => ({ ...span, ownRow: false })));
-      const contentActions = Array.from(row.querySelectorAll(CONTENT_ACTIONS)).flatMap(underBar);
+        .flatMap((card) => controlSpan(card).map((span) => ({ ...span, ownRow: false })));
+      const contentActions = Array.from(row.querySelectorAll(CONTENT_ACTIONS)).flatMap(controlSpan);
       const sender = row.querySelector(SENDER_LINE);
-      const [senderLine] = sender ? underBar(sender) : [];
-      const covered = coveredUntilY(scroller, bar.left, bar.right) - rowRect.top;
-      const offset = toolbarOffset(
-        usualOffset.current ?? 0,
-        covered,
-        rowRect.height,
-        bar.height,
-        [...folds, ...canvases],
-        senderLine,
-        contentActions,
-        currentOffset
-      );
-      if (offset !== previous?.offset || previous?.fit) setClearance({ offset });
+      const [senderLine] = sender ? controlSpan(sender) : [];
+      const covered = coveredUntilY(scroller, bar.left, bar.right, !!readingBody) - rowRect.top;
+      const usual = usualOffset.current ?? 0;
+      const bodyTop = readingBody
+        ? readingBody.getBoundingClientRect().top - rowRect.top
+        : Infinity;
+      // Stop at the body, not the row edge: the row's own padding joins the pill to the hover area.
+      const resting = Math.min(usual, bodyTop - bar.height);
+      const placeAt = (actions: Span[]) =>
+        toolbarOffset(
+          resting,
+          covered,
+          rowRect.height,
+          bar.height,
+          [...folds, ...canvases],
+          senderLine,
+          actions,
+          previous?.offset
+        ) ?? resting;
+      let top = placeAt(contentActions);
+      if (readingBody && (top + bar.height > bodyTop || top < covered - 0.5)) {
+        const bottom = Math.min(
+          window.innerHeight,
+          scroller.getBoundingClientRect().bottom - readScrollPadding(scroller).bottom
+        );
+        const below = rowRect.height;
+        const overlaps = (at: number, span: Span) => at < span.bottom && at + bar.height > span.top;
+        if (
+          below >= covered &&
+          rowRect.bottom + bar.height <= bottom &&
+          !folds.some((fold) => overlaps(below, fold))
+        ) {
+          top = below;
+        } else if (top + bar.height > bodyTop) {
+          // A long row may have neither edge in view. Let the traveling pill clear its links
+          // like other controls, preferring the resting position to covering a link outright.
+          const links = Array.from(readingBody.querySelectorAll('a[href]')).flatMap((link) =>
+            Array.from(link.getClientRects()).flatMap(underBar)
+          );
+          if (links.some((link) => overlaps(top, link))) {
+            top = placeAt([...contentActions, ...links]);
+            if (links.some((link) => overlaps(top, link))) top = resting;
+          }
+        }
+      }
+      const offset = top === usual ? undefined : top;
+      if (offset !== previous?.offset) setClearance(offset === undefined ? undefined : { offset });
     };
     place();
     const schedule = () => {
@@ -454,19 +375,12 @@ export const useToolbarClearance = (
     if (toolbarRef.current) resize?.observe(toolbarRef.current);
     const senderLine = row.querySelector(SENDER_LINE);
     if (senderLine) resize?.observe(senderLine);
-    // An edit can change the occupied width without changing the row's height.
-    const body = reading && row.querySelector('[data-reading-body]');
-    const edits = body ? new MutationObserver(schedule) : undefined;
-    if (body) edits?.observe(body, { subtree: true, childList: true, characterData: true });
-    edits?.observe(row, { childList: true }); // The floating saved mark is a sibling of the body.
-    if (reading) resize?.observe(scroller);
     return () => {
       scroller.removeEventListener('scroll', schedule);
       resize?.disconnect();
-      edits?.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [rowRef, toolbarRef, shown, reading]);
+  }, [rowRef, toolbarRef, shown]);
 
   return clearance;
 };

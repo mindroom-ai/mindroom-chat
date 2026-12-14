@@ -125,7 +125,6 @@ type ToolbarActionProps = {
   /** For buttons that open a dialog (e.g. Reply details). */
   expanded?: boolean;
   hasPopup?: 'dialog';
-  readingAction?: 'reply' | 'more';
   /** Optional accent class on the toolbar button itself. */
   buttonClassName?: string;
   /** The icon points along the reading direction, so right-to-left languages mirror it. */
@@ -142,7 +141,6 @@ function ToolbarAction({
   pressed,
   expanded,
   hasPopup,
-  readingAction,
   buttonClassName,
   directional,
   iconClassName,
@@ -159,7 +157,6 @@ function ToolbarAction({
           aria-pressed={pressed}
           aria-expanded={expanded}
           aria-haspopup={hasPopup}
-          data-reading-action={readingAction}
           onClick={onClick}
         >
           <Icon
@@ -620,7 +617,6 @@ type MessageMenuProps = Pick<
   onAddReaction: () => void;
   onEdit: () => void;
   onClose: () => void;
-  onEscape: () => void;
 };
 
 /**
@@ -853,7 +849,6 @@ function MessageMenu(props: MessageMenuProps) {
                 return true;
               },
               escapeDeactivates: () => {
-                props.onEscape();
                 onClose();
                 return true;
               },
@@ -1113,7 +1108,7 @@ export function Message({
     // that focus was already showing in this row, without opening one that was closed.
     const keepOpen = focusInside && row.contains(evt.relatedTarget);
     if (reading && !grouped && isDirectPointer(pointer)) {
-      // Touch focus precedes click. Wait for that click to show the inline phone toolbar.
+      // Touch focus precedes click. Do not briefly show the floating toolbar.
       setFocusInside(keepOpen);
       return;
     }
@@ -1219,9 +1214,7 @@ export function Message({
     [phoneTap, openMenu]
   );
   useReadingToolbarFit(baseRef, toolbarRef, readingToolbar ? fitReadingToolbar : undefined);
-  const clearance = useToolbarClearance(baseRef, toolbarRef, floatingToolbar, reading);
-  const readingFit = reading && floatingToolbar ? (clearance?.fit ?? 'hidden') : undefined;
-  const floatingOffset = reading === Boolean(clearance?.fit) ? clearance?.offset : undefined;
+  const clearance = useToolbarClearance(baseRef, toolbarRef, floatingToolbar);
 
   const eventId = mEvent.getId() ?? '';
   const senderId = mEvent.getSender() ?? '';
@@ -1255,26 +1248,15 @@ export function Message({
   const canEdit = !!onEditId && confirmed && canEditMessageEvent(client, textEvent);
   const startEdit = () => onEditId?.(textEvent.getId() ?? eventId);
   const dismissMenu = useCallback(() => setMenuAnchor(undefined), []);
-  const restoreMenuOpener = (ifUnfocused = false) => {
+  const restoreMenuOpener = () => {
     const opener = menuOpener.current;
     setFocusInside(!opener?.fromTap);
-    // Return focus after the overlay unmounts, before the overlay observer's fallback.
+    // Return focus after the dialog unmounts, before the overlay observer's fallback.
     window.setTimeout(() => {
-      if (ifUnfocused && document.activeElement !== document.body) return;
-      const element = opener?.element;
-      const target =
-        element?.isConnected && (!reading || getComputedStyle(element).visibility !== 'hidden')
-          ? element
-          : baseRef.current;
+      const target = opener?.element.isConnected ? opener.element : baseRef.current;
       if (target)
         (opener?.fromTap ? tapReturnTarget(target) : target).focus({ preventScroll: true });
     }, 0);
-  };
-  const restoreReadingOpener = () => {
-    const opener = menuOpener.current;
-    // Keep the toolbar mounted for an Escape return, even if only the row still fits.
-    if (reading && opener && !opener.fromTap && opener.element !== baseRef.current)
-      restoreMenuOpener(true);
   };
   const emojiSide = emojiAnchor ? popOutSide(emojiAnchor) : 'Bottom';
   // A right click opens the message's menu where the pointer is. A menu key has no press before
@@ -1538,7 +1520,6 @@ export function Message({
         onForkClick={onForkClick}
         onForkToRoomClick={onForkToRoomClick}
         onClose={dismissMenu}
-        onEscape={restoreReadingOpener}
       />
     );
     const emojiBoard = emojiAnchor && onReactionToggle && (
@@ -1552,7 +1533,6 @@ export function Message({
             imagePackRooms={imagePackRooms}
             maxHeight={popOutMaxHeight(emojiAnchor, emojiSide)}
             requestClose={() => setEmojiAnchor(undefined)}
-            onEscape={restoreReadingOpener}
             returnFocusOnDeactivate
             recordUsage={false}
             onEmojiSelect={(unicode, shortcode) => {
@@ -1572,15 +1552,13 @@ export function Message({
       />
     );
     const toolbarAnchorClass =
-      embedded || messageLayout !== MessageLayout.Modern
+      reading || embedded || messageLayout !== MessageLayout.Modern
         ? css.MessageOptionsBaseAbove
         : !showHeader && css.MessageOptionsBaseCollapsed;
     const options = (
       <div
         ref={toolbarRef}
         data-find-ignore="true"
-        data-toolbar-fit={readingFit}
-        data-toolbar-side={readingFit && clearance?.atStart ? 'start' : undefined}
         className={classNames(
           css.MessageOptionsBase,
           readingToolbar ? css.ReadingToolbar : toolbarAnchorClass
@@ -1588,7 +1566,7 @@ export function Message({
         style={
           readingToolbar
             ? { visibility: identityWidth === undefined ? 'hidden' : undefined }
-            : { insetBlockStart: floatingOffset }
+            : { insetBlockStart: clearance?.offset }
         }
       >
         <Menu
@@ -1622,7 +1600,6 @@ export function Message({
                   relations={relations}
                   onReaction={onReactionToggle}
                   trailingSeparator
-                  readingFit={readingFit === undefined ? undefined : readingFit === 'full'}
                 />
               )}
             {canSendReaction && confirmed && onReactionToggle && (
@@ -1648,7 +1625,6 @@ export function Message({
               <ToolbarAction
                 label={t('mindroomUi.messages.mindroomMessage.reply')}
                 icon={Icons.ReplyArrow}
-                readingAction="reply"
                 directional
                 iconClassName={css.MessageOptionsReplyIcon}
                 onClick={() => onReplyClick(eventId)}
@@ -1672,7 +1648,6 @@ export function Message({
               <ToolbarAction
                 label={t('mindroomUi.messages.mindroomMessageControls.replyDetails')}
                 icon={RunStatsIcon}
-                readingAction="reply"
                 expanded={controls.open}
                 hasPopup="dialog"
                 buttonClassName={css.MessageToolbarRunStatsButton}
@@ -1682,7 +1657,6 @@ export function Message({
             <ToolbarAction
               label={t('mindroomUi.messages.mindroomMessage.moreOptions')}
               icon={Icons.VerticalDots}
-              readingAction="more"
               pressed={!!menuAnchor}
               onClick={(evt: MouseEvent<HTMLButtonElement>) =>
                 openMenu(getAnchor(evt), evt.currentTarget, readingToolbar)

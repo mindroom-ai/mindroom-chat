@@ -8,20 +8,12 @@ type TrapOptions = NonNullable<ComponentProps<typeof FocusTrap>['focusTrapOption
  * Options of the focus trap around the board, and around its Retry view when the board could not
  * load (LazyEmojiBoard.tsx): leaving the trap closes the board.
  */
-export const makeTrapOptions = (
-  close: () => void,
-  returnFocus?: boolean,
-  onEscape?: () => void
-): TrapOptions => ({
+export const makeTrapOptions = (close: () => void, returnFocus?: boolean): TrapOptions => ({
   initialFocus: false,
   clickOutsideDeactivates: true,
   returnFocusOnDeactivate: returnFocus,
   // Escape closes the board, also from the search field (see stopPropagation in lib/keyboard).
-  escapeDeactivates: (event) => {
-    if (!stopPropagation(event)) return false;
-    onEscape?.();
-    return true;
-  },
+  escapeDeactivates: stopPropagation,
   onDeactivate: close,
 });
 
@@ -32,14 +24,15 @@ export const makeTrapOptions = (
  */
 export const makeRetryViewTrapOptions = (
   close: () => void,
-  returnFocus?: boolean,
-  onEscape?: () => void
+  returnFocus?: boolean
 ): TrapOptions => ({
-  ...makeTrapOptions(close, returnFocus, () => {
-    onEscape?.();
-    close();
-  }),
+  ...makeTrapOptions(close, returnFocus),
   onDeactivate: undefined,
+  escapeDeactivates: (event) => {
+    const closes = stopPropagation(event);
+    if (closes) close();
+    return closes;
+  },
   clickOutsideDeactivates: () => {
     close();
     return true;

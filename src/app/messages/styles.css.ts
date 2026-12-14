@@ -205,7 +205,10 @@ export const MessageOptionsBaseCollapsed = style({
   },
 });
 
-/** Embedded, Bubble and Compact messages anchor the pill above their content. */
+/**
+ * Phone reading, Bubble and Compact rows keep the pill above their header and content rather
+ * than trying to fit it beside the sender and time.
+ */
 export const MessageOptionsBaseAbove = style({
   insetBlockStart: toRem(-26),
   '@media': {
@@ -278,46 +281,6 @@ export const MessageToolbarButton = style({
     },
   },
 });
-
-// The compact reading pill fits inside even a single-line follow-up, without borrowing space.
-const readingFloatingToolbar = `${MessageOptionsBase}[data-toolbar-fit]`;
-globalStyle(`${readingFloatingToolbar} ${MessageOptionsBar}`, { paddingBlock: 0 });
-globalStyle(`${readingFloatingToolbar} ${MessageToolbarButton}${MessageToolbarButton}`, {
-  blockSize: toRem(24),
-});
-globalStyle(`${readingFloatingToolbar}[data-toolbar-side="start"]`, {
-  insetInlineStart: config.space.S400,
-  insetInlineEnd: 'auto',
-});
-globalStyle(`${readingFloatingToolbar}[data-toolbar-fit="hidden"]`, { visibility: 'hidden' });
-// Center the dots in the start gutter. Clip the hit area without resizing the measured slots.
-const readingMenu = `${readingFloatingToolbar}[data-toolbar-fit="menu"]`;
-globalStyle(readingMenu, {
-  insetInlineStart: `calc(${config.space.S400} / 2)`,
-  insetInlineEnd: 'auto',
-  translate: '-50% 0',
-  clipPath: `inset(0 max(0px, calc((100% - ${config.space.S400}) / 2)))`,
-});
-globalStyle(`${readingMenu}:dir(rtl)`, { translate: '50% 0' });
-globalStyle(`${readingMenu} ${MessageOptionsBar}`, {
-  borderColor: 'transparent',
-  background: 'transparent',
-  backdropFilter: 'none',
-  boxShadow: 'none',
-});
-globalStyle(`${readingMenu} ${MessageOptionsBar}::before`, { display: 'none' });
-globalStyle(`${readingMenu} [data-reading-action="more"]:focus-visible`, {
-  backgroundColor: color.Surface.ContainerActive,
-});
-// Omitted slots keep their measurable width, but are not hit or tab targets.
-globalStyle(
-  [
-    `[data-toolbar-fit="regular"] ${MessageOptionsRow} > [data-reading-action="quick"]`,
-    `[data-toolbar-fit="compact"] ${MessageOptionsRow} > :not([data-reading-action="reply"], [data-reading-action="more"])`,
-    `[data-toolbar-fit="menu"] ${MessageOptionsRow} > :not([data-reading-action="more"])`,
-  ].join(', '),
-  { position: 'absolute', visibility: 'hidden' }
-);
 
 /** Primary accent for the agent run stats button in the message hover toolbar. */
 export const MessageToolbarRunStatsButton = style({
@@ -416,7 +379,6 @@ export const MessageQuickReactionImage = style({
   objectFit: 'contain',
 });
 export const MessageToolbarQuickReactionStrip = style({
-  inlineSize: 'max-content',
   alignItems: 'center',
   gap: compactToolbarPadding,
   selectors: { '&:not([hidden])': { display: 'flex' } },
