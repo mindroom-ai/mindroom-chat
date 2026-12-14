@@ -2824,6 +2824,7 @@
         "noEffortLevels": "لا توجد مستويات جهد",
         "defaultLevel": "افتراضي",
         "levelIsDefault": "⁨{{level}}⁩، افتراضي",
+        "useModelDefault": "استخدام مستوى الجهد الافتراضي للنموذج",
         "withLevel": "⁨{{model}}⁩ · ⁨{{level}}⁩",
         "roomDefaultWith": "⁨{{label}}⁩ · ⁨{{models}}⁩",
         "agentDefault": "افتراضي الوكيل",

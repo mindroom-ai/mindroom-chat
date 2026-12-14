@@ -2379,6 +2379,7 @@
         "noEffortLevels": "Tidak ada tingkat upaya",
         "defaultLevel": "Bawaan",
         "levelIsDefault": "{{level}}, bawaan",
+        "useModelDefault": "Gunakan upaya bawaan model",
         "withLevel": "{{model}} · {{level}}",
         "roomDefaultWith": "{{label}} · {{models}}",
         "agentDefault": "Bawaan agen",

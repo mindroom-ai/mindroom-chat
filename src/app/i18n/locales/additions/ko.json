@@ -2379,6 +2379,7 @@
         "noEffortLevels": "추론 수준 없음",
         "defaultLevel": "기본값",
         "levelIsDefault": "{{level}}, 기본값",
+        "useModelDefault": "모델의 기본 추론 수준 사용",
         "withLevel": "{{model}} · {{level}}",
         "roomDefaultWith": "{{label}} · {{models}}",
         "agentDefault": "에이전트 기본값",

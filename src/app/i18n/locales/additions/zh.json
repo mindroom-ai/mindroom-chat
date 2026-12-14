@@ -2379,6 +2379,7 @@
         "noEffortLevels": "无推理强度级别",
         "defaultLevel": "默认",
         "levelIsDefault": "{{level}}，默认",
+        "useModelDefault": "使用模型的默认推理强度",
         "withLevel": "{{model}} · {{level}}",
         "roomDefaultWith": "{{label}} · {{models}}",
         "agentDefault": "智能体默认",

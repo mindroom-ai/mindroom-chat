@@ -22,6 +22,13 @@ const FIXTURE_LEVELS: Array<Pick<ModelCatalogEntry, 'reasoning_levels' | 'reason
   },
 ];
 
+const FIXTURE_RUNTIME = {
+  id: 'fixture-runtime',
+  userId: '@runtime:fixture',
+  deviceId: 'FIXTURE',
+  curveKey: 'fixture',
+};
+
 /** Real menu components with deterministic data; no backend or external model calls. */
 export function DialogMenusGlass() {
   const screenSize = useScreenSize();
@@ -84,7 +91,8 @@ export function DialogMenusGlass() {
           <ModelPicker
             state={{
               eligible: true,
-              runtimes: [],
+              runtimes: [FIXTURE_RUNTIME],
+              runtime: FIXTURE_RUNTIME,
               override: null,
               reasoning: null,
               // The room default runs the first model at a level, so its button shows the bars.

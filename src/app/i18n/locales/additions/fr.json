@@ -2557,6 +2557,7 @@
         "noEffortLevels": "Aucun niveau d'effort",
         "defaultLevel": "Par défaut",
         "levelIsDefault": "{{level}}, par défaut",
+        "useModelDefault": "Utiliser l’effort par défaut du modèle",
         "withLevel": "{{model}} · {{level}}",
         "roomDefaultWith": "{{label}} · {{models}}",
         "agentDefault": "Par défaut de l’agent",

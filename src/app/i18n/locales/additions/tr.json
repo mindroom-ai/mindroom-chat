@@ -2468,6 +2468,7 @@
         "noEffortLevels": "Çaba düzeyi yok",
         "defaultLevel": "Varsayılan",
         "levelIsDefault": "{{level}}, varsayılan",
+        "useModelDefault": "Modelin varsayılan çabasını kullan",
         "withLevel": "{{model}} · {{level}}",
         "roomDefaultWith": "{{label}} · {{models}}",
         "agentDefault": "Ajan varsayılanı",

@@ -2557,6 +2557,7 @@
         "noEffortLevels": "Nessun livello di impegno",
         "defaultLevel": "Predefinito",
         "levelIsDefault": "{{level}}, predefinito",
+        "useModelDefault": "Usa l’impegno predefinito del modello",
         "withLevel": "{{model}} · {{level}}",
         "roomDefaultWith": "{{label}} · {{models}}",
         "agentDefault": "Predefinito dell’agente",
