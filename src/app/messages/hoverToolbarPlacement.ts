@@ -44,6 +44,11 @@ const findScroller = (row: HTMLElement): HTMLElement | undefined => {
 
 /** Marks controls that message action pills must clear, including timeline sibling floats. */
 export const TIMELINE_OVERLAY_ATTRIBUTE = 'data-timeline-overlay';
+// The unread and bottom action floats sit beside the scroller, over the rows.
+const timelineSiblingFloats = (scroller: HTMLElement) =>
+  Array.from(
+    scroller.parentElement?.querySelectorAll(`:scope > [${TIMELINE_OVERLAY_ATTRIBUTE}]`) ?? []
+  );
 /** Marks the card of an inline canvas, not its fallback notice. */
 export const INLINE_CANVAS_ATTRIBUTE = 'data-inline-canvas';
 /** Lets inline cards register with their message row so it can hide the hover toolbar. */
@@ -67,7 +72,7 @@ const CONTENT_ACTIONS = `[data-code-block-actions], [data-file-actions], [${STIC
  */
 const SENDER_LINE = '[data-message-sender-line]';
 // Reading pills can cover neighboring text, but not links or other hit targets.
-const READING_HIT_TARGETS = `a[href], button, [role="button"], summary, input, textarea, select,
+const READING_HIT_TARGETS = `a[href], a[href] img, button, [role="button"], summary, input, textarea, select,
   [contenteditable="true"], audio[controls], video[controls], ${CONTENT_ACTIONS}, [${INLINE_CANVAS_ATTRIBUTE}]`;
 // Space kept between the toolbar and such controls, so a control does not read as part of it.
 const CONTROL_GAP_PX = 8;
@@ -227,11 +232,7 @@ export const useReadingToolbarFit = (
         scroll.bottom - readScrollPadding(scroller).bottom
       );
       const width = box.width - bar.width - CONTROL_GAP_PX;
-      // The unread and bottom action floats sit beside the scroller, over the rows.
-      const floats = scroller.parentElement?.querySelectorAll(
-        `:scope > [${TIMELINE_OVERLAY_ATTRIBUTE}]`
-      );
-      const covered = Array.from(floats ?? []).some((element) => {
+      const covered = timelineSiblingFloats(scroller).some((element) => {
         const rect = element.getBoundingClientRect();
         return (
           bar.left < rect.right &&
@@ -301,6 +302,7 @@ export const useToolbarClearance = (
       const rowRect = row.getBoundingClientRect();
       const bar = toolbar.getBoundingClientRect();
       const readingBody = row.querySelector('[data-reading-body]');
+      const floats = readingBody ? timelineSiblingFloats(scroller) : [];
       const previous = clearanceRef.current;
       if (previous?.offset === undefined) usualOffset.current = bar.top - rowRect.top;
       const usual = usualOffset.current ?? 0;
@@ -371,7 +373,12 @@ export const useToolbarClearance = (
           Array.from(message.querySelectorAll(READING_HIT_TARGETS))
             .filter((target) => !toolbar.contains(target))
             .flatMap((target) => Array.from(target.getClientRects()).flatMap(underBar));
-        const blockers = [...folds, ...canvases, ...rowsInReach.flatMap(targetsIn)];
+        const blockers = [
+          ...folds,
+          ...canvases,
+          ...floats.flatMap(controlSpan),
+          ...rowsInReach.flatMap(targetsIn),
+        ];
         // At the opposite edge, the resting pill can reach the row's avatar-side controls.
         if (inlineStart) blockers.push(...targetsIn(row));
         const overlaps = (at: number, span: Span) => at < span.bottom && at + bar.height > span.top;
