@@ -89,6 +89,34 @@ function MapHarness({ room, onRender }: MapHarnessProps) {
 }
 
 describe('useRoomThreadTags compatibility with threadTags parser', () => {
+  it('reuses resolution across mounts until a tag is redacted', () => {
+    const room = makeRoom();
+    const tag = makePerTagEvent('$root', 'resolved', {
+      set_by: '@alice:example.org',
+      set_at: ISO_1,
+    });
+    mockedUseStateEvents.mockImplementation(() => [tag]);
+
+    const mount = () => {
+      const onRender = vi.fn<ResolutionHarnessProps['onRender']>();
+      let renderer!: ReturnType<typeof create>;
+      act(() => {
+        renderer = create(
+          React.createElement(ResolutionHarness, { room, threadRootId: '$root', onRender })
+        );
+      });
+      act(() => renderer.unmount());
+      return onRender.mock.lastCall?.[0];
+    };
+
+    const first = mount();
+    expect(first?.isResolved).toBe(true);
+    expect(mount()).toBe(first);
+
+    tag.markLocallyRedacted(new MatrixEvent({ type: 'm.room.redaction', content: {} }));
+    expect(mount()?.isResolved).toBe(false);
+  });
+
   it('suspends resolution while pinned and restores it when the pin is removed', () => {
     const room = makeRoom();
     const syncPins = (pinned: string[]) =>
