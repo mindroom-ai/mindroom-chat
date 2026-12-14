@@ -1,10 +1,15 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Box, toRem } from 'folds';
-import { createClient } from 'matrix-js-sdk';
+import { Provider, createStore } from 'jotai';
+import { createClient, KnownMembership, MemoryStore, Room } from 'matrix-js-sdk';
 import { SecretRequestCard } from '../../src/app/approvals/SecretRequestCard';
 import { ComposerAiEdit } from '../../src/app/composer/aiEdit/ComposerAiEdit';
 import { ClientConfigProvider } from '../../src/app/config/useClientConfig';
+import { ScreenSizeProvider, useScreenSize } from '../../src/app/lib/hooks/useScreenSize';
+import { installOverlayFocus } from '../../src/app/lib/overlayFocus';
 import { MatrixClientProvider } from '../../src/app/matrix/hooks/useMatrixClient';
+import { allRoomsAtom } from '../../src/app/matrix/state/roomList';
+import { ForkToRoomDialog } from '../../src/app/threads/fork/ForkToRoomDialog';
 
 export function TouchFamilies() {
   const userId = '@gardener:example.invalid';
@@ -57,5 +62,42 @@ export function TouchFamilies() {
         </ClientConfigProvider>
       </MatrixClientProvider>
     </Box>
+  );
+}
+
+export function ForkRoomTouch() {
+  const size = useScreenSize();
+  useEffect(() => installOverlayFocus(), []);
+  const [{ client, store, sourceRoom }] = useState(() => {
+    const userId = '@gardener:example.invalid';
+    const client = createClient({ baseUrl: location.origin, userId, store: new MemoryStore() });
+    const store = createStore();
+    const addRoom = (name: string) => {
+      const room = new Room(`!${name.toLowerCase()}:example.invalid`, client, userId);
+      room.name = name;
+      room.updateMyMembership(KnownMembership.Join);
+      client.store.storeRoom(room);
+      return room;
+    };
+    const sourceRoom = addRoom('Workshop');
+    const destinations = ['Garden', 'Nursery', 'Orchard'].map(addRoom);
+    store.set(allRoomsAtom, {
+      type: 'INITIALIZE',
+      rooms: [sourceRoom, ...destinations].map(({ roomId }) => roomId),
+    });
+    return { client, store, sourceRoom };
+  });
+  return (
+    <Provider store={store}>
+      <ScreenSizeProvider value={size}>
+        <MatrixClientProvider value={client}>
+          <ForkToRoomDialog
+            sourceRoom={sourceRoom}
+            onSelect={() => undefined}
+            onClose={() => undefined}
+          />
+        </MatrixClientProvider>
+      </ScreenSizeProvider>
+    </Provider>
   );
 }

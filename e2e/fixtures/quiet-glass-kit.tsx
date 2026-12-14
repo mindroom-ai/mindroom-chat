@@ -390,6 +390,8 @@ function Gallery() {
 const root = createRoot(document.getElementById('root')!);
 if (params.has('touchFamilies')) {
   void import('./quiet-glass-touch').then(({ TouchFamilies }) => root.render(<TouchFamilies />));
+} else if (params.has('forkRooms')) {
+  void import('./quiet-glass-touch').then(({ ForkRoomTouch }) => root.render(<ForkRoomTouch />));
 } else {
   root.render(<Gallery />);
 }

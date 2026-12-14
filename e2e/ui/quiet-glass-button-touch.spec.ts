@@ -1,0 +1,217 @@
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { PAGE_ZOOM_MIN } from '../../src/app/preferences/settings';
+import { expectNoCompetingHits, measureHitAreas } from '../helpers/hitAreas';
+
+const path = '/e2e/fixtures/quiet-glass-kit.html';
+const inspector = (page: Page) => page.getByRole('dialog', { name: 'Trail inspector' });
+const openInspector = async (page: Page) => {
+  await page.getByRole('button', { name: 'Open modal inspector' }).click();
+  const sheet = inspector(page);
+  await expect(sheet).toBeVisible();
+  return sheet;
+};
+
+const setMinimumPageZoom = (page: Page) =>
+  page.locator('html').evaluate((root, zoom) => {
+    root.style.fontSize = `${zoom}%`;
+  }, PAGE_ZOOM_MIN);
+
+const bounds = (target: Locator) =>
+  target.evaluate((element) => {
+    const { top, bottom, left, right, height, width } = element.getBoundingClientRect();
+    return { top, bottom, left, right, height, width };
+  });
+
+// Unlike measureHitAreas, do not excuse a clipped target at a scroll boundary.
+const expectFullBlockHits = async (buttons: Locator) => {
+  for (const button of await buttons.all()) {
+    const { label, height, hits } = await button.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      const layerHeight = parseFloat(getComputedStyle(node, '::after').height) || 0;
+      const hits = [-21, 21].map((offset) => {
+        const hit = document.elementFromPoint(
+          box.x + box.width / 2,
+          box.y + box.height / 2 + offset
+        );
+        return node.contains(hit);
+      });
+      return {
+        label: node.getAttribute('aria-label') ?? node.textContent,
+        height: Math.max(box.height, layerHeight),
+        hits,
+      };
+    });
+    expect(hits, `hits 21px from the centre of ${label}`).toEqual([true, true]);
+    expect(height, `hit height for ${label}`).toBeGreaterThanOrEqual(44);
+  }
+};
+
+const openDueDate = async (page: Page) => {
+  await inspector(page).getByRole('button', { name: 'Due date' }).click();
+  const popup = inspector(page).getByRole('dialog', { name: 'Due date' });
+  await expect(popup).toBeVisible();
+  return popup;
+};
+
+for (const phone of [false, true]) {
+  test.describe(phone ? 'phone buttons' : 'desktop buttons', () => {
+    test.use({
+      viewport: phone ? { width: 390, height: 844 } : { width: 1200, height: 820 },
+      hasTouch: phone,
+      reducedMotion: 'reduce',
+    });
+
+    test('keeps KitButton proportions and gives phone actions full-size hit targets @webkit', async ({
+      page,
+    }) => {
+      await page.goto(path);
+      expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(phone);
+      const small = page.getByRole('button', { name: 'Preview trail' });
+      await expect(small).toHaveCSS('height', phone ? '32px' : '28px');
+      await expect(small).toHaveCSS('padding-inline-start', phone ? '12px' : '10px');
+      if (phone) {
+        await small.scrollIntoViewIfNeeded();
+        expect(await small.evaluate((button) => getComputedStyle(button, '::after').height)).toBe(
+          '44px'
+        );
+        expect(await measureHitAreas(page, small)).toEqual({ checked: 1, misses: [] });
+      }
+
+      const sheet = await openInspector(page);
+      const inline = sheet.getByRole('button', { name: /^(Cancel|Save changes)$/ });
+      await expect(inline.first()).toHaveCSS('height', phone ? '36px' : '32px');
+      await expect(inline.first()).toHaveCSS('padding-inline-start', phone ? '16px' : '13px');
+      if (phone) {
+        expect(await measureHitAreas(page, inline)).toEqual({ checked: 2, misses: [] });
+        await expectNoCompetingHits(inline);
+      }
+
+      if (phone) {
+        const date = await openDueDate(page);
+        const months = date.getByRole('button', { name: /^(Previous|Next) month$/ });
+        await months.first().scrollIntoViewIfNeeded();
+        expect(await measureHitAreas(page, months)).toEqual({ checked: 2, misses: [] });
+        await expectNoCompetingHits(months);
+      }
+    });
+
+    if (phone) {
+      test('clear and apply share one row with full hit targets @webkit', async ({ page }) => {
+        await page.goto(path);
+        await openInspector(page);
+        const date = await openDueDate(page);
+        const clear = date.getByRole('button', { name: 'Clear', exact: true });
+        const apply = date.getByRole('button', { name: 'Apply', exact: true });
+        await apply.scrollIntoViewIfNeeded();
+        const first = await bounds(clear);
+        const second = await bounds(apply);
+        expect(first.top).toBe(second.top);
+        expect(second.left - first.right).toBe(8);
+        const actions = clear.or(apply);
+        expect(await measureHitAreas(page, actions)).toEqual({ checked: 2, misses: [] });
+        await expectFullBlockHits(actions);
+        await expectNoCompetingHits(actions);
+      });
+
+      test('wrapped small dialog actions have room for their full hit targets @webkit', async ({
+        page,
+      }) => {
+        await page.goto(`${path}?wrappedActions`);
+        await page.getByRole('button', { name: 'Archive trail' }).click();
+        const dialog = page.getByRole('dialog', { name: 'Archive this trail?' });
+        const archive = dialog.getByRole('button', { name: 'Archive', exact: true });
+        const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true });
+        await cancel.scrollIntoViewIfNeeded();
+        const actions = archive.or(cancel);
+        expect(await measureHitAreas(page, actions)).toEqual({ checked: 2, misses: [] });
+        await expectFullBlockHits(actions);
+        await expectNoCompetingHits(actions);
+        expect((await bounds(cancel)).top - (await bounds(archive)).bottom).toBe(12);
+      });
+
+      const openTouchFamilies = async (page: Page) => {
+        await page.route('**/_matrix/client/versions', (route) =>
+          route.fulfill({ json: { versions: ['v1.12'] } })
+        );
+        await page.goto(`${path}?touchFamilies`);
+      };
+
+      test('keeps wrapped AI edit actions full-height without overlapping @webkit', async ({
+        page,
+      }) => {
+        await openTouchFamilies(page);
+        const edit = page.getByRole('group', { name: 'AI edit' });
+        const buttons = edit.getByRole('button');
+        await expect(buttons).toHaveCount(9);
+        await expectFullBlockHits(buttons);
+        await expectNoCompetingHits(buttons);
+        await setMinimumPageZoom(page);
+        await expectNoCompetingHits(buttons);
+      });
+
+      test('keeps stacked keep-duration options full-height without overlapping @webkit', async ({
+        page,
+      }) => {
+        await openTouchFamilies(page);
+        const keep = page.getByRole('radiogroup').getByRole('radio');
+        await expect(keep).toHaveCount(2);
+        await expectFullBlockHits(keep);
+        await expectNoCompetingHits(keep);
+      });
+
+      test('stacked confirmation actions do not compete for taps @webkit', async ({ page }) => {
+        await page.goto(path);
+        await page.getByRole('button', { name: 'Archive trail' }).click();
+        const actions = page
+          .getByRole('dialog', { name: 'Archive this trail?' })
+          .getByRole('button');
+        await expect(actions).toHaveCount(2);
+        await expect(actions.first()).toHaveCSS('height', '36px');
+        expect(await measureHitAreas(page, actions)).toEqual({ checked: 2, misses: [] });
+        await expectNoCompetingHits(actions);
+        await setMinimumPageZoom(page);
+        await expectNoCompetingHits(actions);
+      });
+
+      test('fork destination rows keep their hits inside the scrollport @webkit', async ({
+        page,
+      }) => {
+        await page.goto(`${path}?forkRooms`);
+        const dialog = page.getByRole('dialog', { name: 'Fork to room' });
+        const list = dialog.getByRole('listbox');
+        const rows = list.getByRole('option');
+        const search = dialog.getByRole('combobox');
+        await expect(rows).toHaveCount(3);
+        await expect(list).toHaveCSS('overflow-y', 'auto');
+        await search.fill('Orchard');
+        await expect(rows).toHaveCount(1);
+        await expectFullBlockHits(rows);
+
+        await setMinimumPageZoom(page);
+        await search.fill('');
+        await expect(rows).toHaveCount(3);
+        for (const row of await rows.all()) await expect(row).toHaveCSS('height', '44px');
+        await expectFullBlockHits(rows);
+        await expectNoCompetingHits(rows);
+      });
+
+      test('bounds KitButton reach next to actions and fields at minimum Page Zoom @webkit', async ({
+        page,
+      }) => {
+        await page.goto(path);
+        await setMinimumPageZoom(page);
+        const sheet = await openInspector(page);
+        const inline = sheet.getByRole('button', { name: /^(Cancel|Save changes)$/ });
+        await expect(inline.first()).toHaveCSS('height', '18px');
+        await expectNoCompetingHits(inline);
+
+        const date = await openDueDate(page);
+        const actions = date.getByRole('button', { name: /^(Apply|Clear)$/ });
+        await actions.first().scrollIntoViewIfNeeded();
+        await expect(actions.first()).toHaveCSS('height', '16px');
+        await expect(date.getByLabel('Due date')).toBeInViewport();
+        await expectNoCompetingHits(actions);
+      });
+    }
+  });
+}

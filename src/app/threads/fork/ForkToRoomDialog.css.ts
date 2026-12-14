@@ -1,6 +1,6 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { touchBlockReach } from '../../ui/kit/Button.css';
+import { TouchControl } from '../../ui/kit/Fields.css';
 
 export const List = style({
   display: 'grid',
@@ -10,16 +10,24 @@ export const List = style({
   overflowY: 'auto',
 });
 
-export const RoomRow = style({
-  vars: { [touchBlockReach]: toRem(2) },
-  flexDirection: 'column',
-  minInlineSize: 0,
-  paddingBlock: config.space.S200,
-  textAlign: 'start',
-  selectors: {
-    '&&': { alignItems: 'stretch', gap: config.space.S100, whiteSpace: 'normal', lineHeight: 1.35 },
+// The scrollport clips the first and last row, so keep the entire touch target inside the row.
+export const RoomRow = style([
+  TouchControl,
+  {
+    flexDirection: 'column',
+    minInlineSize: 0,
+    paddingBlock: config.space.S200,
+    textAlign: 'start',
+    selectors: {
+      '&&': {
+        alignItems: 'stretch',
+        gap: config.space.S100,
+        whiteSpace: 'normal',
+        lineHeight: 1.35,
+      },
+    },
   },
-});
+]);
 
 export const RoomTitle = style({
   display: 'flex',
