@@ -250,19 +250,19 @@ export const insertSmartPaste = (
     rangeTouchesCode(editor, selection)
   )
     return undefined;
-  // A code wrapper can introduce a separator or alter arguments after a leading command-like
-  // token. Leave these pastes alone unless the entire draft (including the prefix) is replaced.
-  if (
-    startsWithPlainCommandPrefix(editor) &&
-    !(
-      Editor.isStart(editor, Range.start(selection), []) &&
-      Editor.isEnd(editor, Range.end(selection), [])
-    )
-  )
-    return undefined;
   const text = rawText.replace(/\r\n?/g, '\n');
   const multiline = text.includes('\n');
-  if (markdown && markdownSelectionBypassesPaste(editor, selection, !multiline)) return undefined;
+  const replacesDraft =
+    Range.isExpanded(selection) &&
+    Editor.isStart(editor, Range.start(selection), []) &&
+    Editor.isEnd(editor, Range.end(selection), []);
+  // Existing command prefixes and Markdown syntax matter only if part of the draft survives.
+  if (
+    !replacesDraft &&
+    (startsWithPlainCommandPrefix(editor) ||
+      (markdown && markdownSelectionBypassesPaste(editor, selection, !multiline)))
+  )
+    return undefined;
   const language = multiline && source === 'vscode' ? readVSCodeLanguage(clipboard) : undefined;
   const inline = multiline
     ? undefined

@@ -297,6 +297,27 @@ describe('smart paste routing', () => {
     expect(toPlainText(editor.children)).toBe('`/kick @user:example.org`');
   });
 
+  it('sends a literal command when Terminal paste replaces a whole Markdown code draft', () => {
+    vi.stubGlobal('window', {
+      ...globalThis.window,
+      mindroomDesktop: { getPasteSource: () => 'code' },
+    });
+    const { editor, feature } = renderHarness();
+    Transforms.select(editor, Editor.start(editor, []));
+    act(() => feature.onPaste(paste('git status') as never));
+    Transforms.select(editor, { anchor: Editor.start(editor, []), focus: Editor.end(editor, []) });
+    const text = '/notice hello';
+    const event = paste(text);
+    act(() => {
+      feature.onPaste(event as never);
+      if (!event.preventDefault.mock.calls.length) Editor.insertText(editor, text);
+    });
+    expect(composeTextMessage(editor, true, undefined)).toMatchObject({
+      body: '`/notice hello`',
+      formatted_body: expect.stringContaining('<code>/notice hello</code>'),
+    });
+  });
+
   it.each([
     [['    echo '], 'hi', 'echo hi'],
     [['    echo hi', '    '], 'git status', 'echo hi\ngit status'],
