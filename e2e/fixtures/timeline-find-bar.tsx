@@ -9,10 +9,12 @@ import { TimelineFindBar } from '../../src/app/timeline/find/TimelineFindBar';
 
 applyThemeToDom(LightTheme);
 const state = new URLSearchParams(location.search).get('state');
+const hasMatches = state === 'matches';
+if (!hasMatches) document.documentElement.style.fontSize = '150%';
 const noop = () => undefined;
 
 function Fixture() {
-  const [query, setQuery] = useState('Missing phrase');
+  const [query, setQuery] = useState(hasMatches ? 'Lighthouse' : 'Missing phrase');
   const [open, setOpen] = useState(true);
   const inputRef = useRef<HTMLInputElement>(null);
   return open ? (
@@ -20,9 +22,9 @@ function Fixture() {
       inputRef={inputRef}
       query={query}
       onQueryChange={setQuery}
-      matchCount={0}
-      activeIndex={-1}
-      hasMoreOlder={state !== 'empty'}
+      matchCount={hasMatches ? 2 : 0}
+      activeIndex={hasMatches ? 0 : -1}
+      hasMoreOlder={state === 'searching' || state === 'loading'}
       searchingOlder={state === 'searching'}
       loadingOlder={state === 'loading'}
       onLoadOlder={noop}

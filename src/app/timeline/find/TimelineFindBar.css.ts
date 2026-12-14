@@ -16,6 +16,10 @@ globalStyle('[data-find-active-row="true"]', {
 });
 
 const narrow = '(max-width: 34rem)';
+const minFieldWidth = toRem(88);
+// The desktop actions use three size-100 icons in size-300 buttons.
+const actionWidth = `calc(${config.size.X100} + 2 * ${config.space.S100})`;
+const actionsWidth = `calc(3 * ${actionWidth} + 2 * ${config.space.S100} + ${config.space.S200} + ${config.borderWidth.B300})`;
 const barWidth = createContainer();
 // At enlarged text sizes, give the live status its own line before it crowds the controls.
 const stackedStatus = `${barWidth} (inline-size < 15rem)`;
@@ -63,9 +67,10 @@ export const PrimaryRow = style({
 export const LoadOlder = style({ '@media': { [narrow]: { alignSelf: 'end' } } });
 
 export const Field = style({
-  flex: '1 1 11rem',
-  minInlineSize: toRem(88),
-  '@media': { [narrow]: { flexBasis: '0%' } },
+  flex: '1 1 auto',
+  inlineSize: toRem(168),
+  minInlineSize: minFieldWidth,
+  '@media': { [narrow]: { flex: '1 1 0%', inlineSize: 'auto' } },
   '@container': { [stackedStatus]: { minInlineSize: 0 } },
 });
 
@@ -81,8 +86,11 @@ export const Status = style({
   gap: config.space.S100,
   fontVariantNumeric: 'tabular-nums',
   whiteSpace: 'nowrap',
+  flexShrink: 0,
   minInlineSize: 0,
-  maxInlineSize: '34%',
+  // Keep the controls visible when an unusually long status hits the pane's width cap.
+  maxInlineSize: `calc(100% - ${minFieldWidth} - ${actionsWidth} - 2 * ${config.space.S200})`,
+  '@media': { [narrow]: { flexShrink: 1, maxInlineSize: '34%' } },
   '@container': {
     [stackedStatus]: {
       order: 1,
