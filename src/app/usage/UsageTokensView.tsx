@@ -205,6 +205,11 @@ export function UsageOverviewSection({
           <div className={css.KpiCard}>
             <div className={css.KpiHeader}>
               <span className={css.MutedText}>{t('mindroomUi.usage.kpiSpend7d')}</span>
+            </div>
+            <div className={css.KpiValueRow}>
+              <span className={css.KpiValue} data-testid="total-cost-7d">
+                {formatUsd(totalCost, language)}
+              </span>
               {trendLabel !== undefined && roundedTrendPct !== undefined && (
                 <span
                   className={css.PillBadge}
@@ -216,9 +221,6 @@ export function UsageOverviewSection({
                 </span>
               )}
             </div>
-            <span className={css.KpiValue} data-testid="total-cost-7d">
-              {formatUsd(totalCost, language)}
-            </span>
             <span className={css.MutedText}>
               {t('mindroomUi.usage.perDayAvg', {
                 value: formatShortUsd(totalCost / CALENDAR_DAYS, language),

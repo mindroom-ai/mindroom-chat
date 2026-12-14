@@ -13,6 +13,7 @@ vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mocks
 vi.mock('../event-store/cache/sidecarDownload', () => ({ downloadSidecarBlob: mocks.download }));
 vi.mock('./ApprovalArgumentFields.css', () => ({
   Arguments: 'Arguments',
+  Expanded: 'Expanded',
   Fields: 'Fields',
   Key: 'Key',
   Value: 'Value',
@@ -88,6 +89,19 @@ describe('exact approval arguments', () => {
     expect(rendered()).not.toContain('Jamie');
     expect(JSON.stringify(renderer.toJSON())).toContain('Loading complete arguments');
   });
+});
+
+it('renders actions when no arguments are small enough to preview', () => {
+  act(() => {
+    renderer = create(
+      <ApprovalArguments
+        approval={{ ...approval, arguments: {}, argumentSource: null }}
+        actions={<button type="button">Deny</button>}
+      />
+    );
+  });
+  expect(rendered()).toContain('The arguments are too large to preview.');
+  expect(renderer.root.findByType('button').children).toEqual(['Deny']);
 });
 
 it('keeps one in-flight download when the same attachment is reparsed during chat updates', async () => {

@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { type ComponentPropsWithRef } from 'react';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApprovalReviewCall } from './ApprovalReviewCall';
@@ -9,42 +8,7 @@ import { ThreadApprovalRecord } from '../matrix/protocol/threadApprovalModel';
 const mocks = vi.hoisted(() => ({
   submit: vi.fn(),
 }));
-vi.mock('./ApprovalArguments', () => ({ ApprovalArguments: () => null }));
-vi.mock('./ThreadApprovals.css', () => ({
-  Call: 'Call',
-  Actions: 'Actions',
-  Stack: 'Stack',
-  Section: 'Section',
-  SectionHeader: 'SectionHeader',
-  SectionIcon: 'SectionIcon',
-  SectionTitle: 'SectionTitle',
-  SectionCount: 'SectionCount',
-  SectionMeta: 'SectionMeta',
-  StatusChip: 'StatusChip',
-  StatusChipAttention: 'StatusChipAttention',
-  StatusChipDone: 'StatusChipDone',
-  Durations: 'Durations',
-  DurationRow: 'DurationRow',
-  Segmented: 'Segmented',
-  Segment: 'Segment',
-  SingleCall: 'SingleCall',
-  CallsToggle: 'CallsToggle',
-  DenyRow: 'DenyRow',
-  SectionBody: 'SectionBody',
-  SectionTool: 'SectionTool',
-  BarTitle: 'BarTitle',
-  DialogHeading: 'DialogHeading',
-  BarDetail: 'BarDetail',
-}));
-vi.mock('folds', () => ({
-  Button: ({ type, onClick, disabled, children, ref }: ComponentPropsWithRef<'button'>) => (
-    <button ref={ref} type={type ?? 'button'} onClick={onClick} disabled={disabled}>
-      {children}
-    </button>
-  ),
-  Input: 'input',
-  Text: 'span',
-}));
+vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => ({}) }));
 const record = (id: string): ThreadApprovalRecord => ({
   eventId: id,
   sender: '@router:example.org',
@@ -85,14 +49,41 @@ const renderCalls = (records: ThreadApprovalRecord[], submitted = false) =>
 it('moves focus into the denial reason and restores the Deny trigger on cancel', () => {
   renderCalls([record('$one')]);
   const button = (name: string) => screen.getByRole('button', { name });
-  expect(screen.getAllByRole('button')).toEqual([button('Deny'), button('Approve')]);
+  expect(screen.getAllByRole('button')).toEqual([
+    button('Show all arguments 1'),
+    button('Deny'),
+    button('Approve'),
+  ]);
   button('Deny').focus();
   fireEvent.click(button('Deny'));
   expect(document.activeElement).toBe(screen.getByRole('textbox'));
-  expect(screen.getAllByRole('button')).toEqual([button('Cancel'), button('Confirm deny')]);
+  expect(screen.getAllByRole('button')).toEqual([
+    button('Show all arguments 1'),
+    button('Cancel'),
+    button('Confirm deny'),
+  ]);
   button('Cancel').focus();
   fireEvent.click(button('Cancel'));
   expect(document.activeElement).toBe(button('Deny'));
+});
+
+it('keeps the denial reason mounted in the argument controls when toggling the details', () => {
+  renderCalls([record('$one')]);
+  const show = screen.getByRole('button', { name: 'Show all arguments 1' });
+  const deny = screen.getByRole('button', { name: 'Deny' });
+  expect(deny.parentElement?.parentElement).toBe(show.parentElement);
+  fireEvent.click(deny);
+  const reason = screen.getByRole<HTMLInputElement>('textbox');
+  fireEvent.change(reason, { target: { value: 'Wrong workspace' } });
+
+  fireEvent.click(show);
+  const hide = screen.getByRole('button', { name: 'Hide arguments' });
+  expect(screen.getByRole('textbox')).toBe(reason);
+  expect(reason.value).toBe('Wrong workspace');
+
+  fireEvent.click(hide);
+  expect(screen.getByRole('textbox')).toBe(reason);
+  expect(reason.value).toBe('Wrong workspace');
 });
 
 it('lets the same review approve one call and deny another with its own reason', () => {
@@ -114,7 +105,9 @@ it('lets the same review approve one call and deny another with its own reason',
 
 it('removes individual actions while the submitted call awaits its Matrix decision', () => {
   renderCalls([record('$one')], true);
-  expect(screen.queryAllByRole('button')).toHaveLength(0);
+  expect(screen.getAllByRole('button')).toEqual([
+    screen.getByRole('button', { name: 'Show all arguments 1' }),
+  ]);
   expect(screen.getByRole('status').textContent).toContain('Submitted');
 });
 it('offers exact and any-arguments approval for a scheduled call', () => {
@@ -140,7 +133,12 @@ it('offers exact and any-arguments approval for a scheduled call', () => {
   const button = (name: string) => screen.getByRole('button', { name });
   const exact = button('Approve this exact call');
   const any = button('Approve any arguments');
-  expect(screen.getAllByRole('button')).toEqual([button('Deny'), exact, any]);
+  expect(screen.getAllByRole('button')).toEqual([
+    button('Show all arguments 1'),
+    button('Deny'),
+    exact,
+    any,
+  ]);
   fireEvent.click(exact);
   fireEvent.click(any);
   expect(mocks.submit.mock.calls).toEqual([

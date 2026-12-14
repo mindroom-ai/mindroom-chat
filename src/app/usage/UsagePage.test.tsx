@@ -151,6 +151,9 @@ describe('UsagePage (M1 · A+ Unified) & QuotaBar', () => {
     expect(usage.ensureLoaded).toHaveBeenCalledTimes(1);
     expect(container.querySelector('[data-testid="total-cost-7d"]')?.textContent).toBe('$21.65');
     expect(container.querySelector('[data-testid="total-tokens-7d"]')?.textContent).toBe('31.6M');
+    expect(screen.getByTestId('spend-trend-badge').parentElement).toBe(
+      screen.getByTestId('total-cost-7d').parentElement
+    );
     expect(container.querySelector('[data-testid="token-mix-card"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="cache-savings-badge"]')?.textContent).toContain(
       'Saved ~$6.85 via cache'

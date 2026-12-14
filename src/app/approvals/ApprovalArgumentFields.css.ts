@@ -1,4 +1,4 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { touchTarget } from '../ui/styles/touchTarget';
 
@@ -59,11 +59,12 @@ export const Code = style({
   overflowWrap: 'anywhere',
 });
 
-// To a finger it reaches 5 px up and down, halfway to the decision buttons below it. In a narrow
-// list (Activity) its label wraps, and the button grows with it instead of spilling over.
+// The touch target reaches 5 px above and below the button. In narrow lists (Activity)
+// its label wraps, and the button grows with it instead of spilling over.
 export const Toggle = style([
   {
-    alignSelf: 'flex-start',
+    flex: '0 0 auto',
+    marginInlineEnd: 'auto',
     selectors: {
       '&&': {
         height: 'auto',
@@ -83,7 +84,19 @@ export const Count = style({
 
 export const Arguments = style({
   display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  columnGap: 12,
+  rowGap: 8,
+  minWidth: 0,
+});
+
+const fullRow = { flex: '1 1 100%', minWidth: 0 };
+globalStyle(`${Arguments} > :is(.${Fields}, .${Code}, p)`, fullRow);
+
+export const Expanded = style({
+  ...fullRow,
+  display: 'flex',
   flexDirection: 'column',
   gap: config.space.S200,
-  minWidth: 0,
 });

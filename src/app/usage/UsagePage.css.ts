@@ -1,6 +1,5 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { MOBILE_MAX_WIDTH } from '../lib/screenBreakpoints';
 
 const focusRing = { outline: `${toRem(2)} solid ${color.Primary.Main}`, outlineOffset: toRem(2) };
 const insetFocusRing = {
@@ -179,12 +178,20 @@ export const KpiCard = style({
   padding: config.space.S300,
 });
 export const KpiHeader = style({
-  ...rowBetween,
-  gap: config.space.S100,
+  alignSelf: 'start',
   overflowWrap: 'anywhere',
-  '@media': { [`(max-width: ${MOBILE_MAX_WIDTH}px)`]: { alignSelf: 'start' } },
+});
+export const KpiValueRow = style({
+  display: 'flex',
+  alignItems: 'center',
+  alignSelf: 'center',
+  flexWrap: 'wrap',
+  columnGap: config.space.S200,
+  rowGap: config.space.S100,
+  minInlineSize: 0,
 });
 export const KpiValue = style({
+  alignSelf: 'center',
   fontSize: config.fontSize.H3,
   fontWeight: config.fontWeight.W700,
   fontVariantNumeric: 'tabular-nums',

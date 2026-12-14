@@ -152,6 +152,7 @@ export const Actions = style({
   justifyContent: 'flex-end',
   columnGap: 8,
   rowGap: 10,
+  selectors: { '[data-approval-arguments] > &': { marginInlineStart: 'auto' } },
 });
 // To a finger each button is 44 px wide where the row allows, and reaches 5 px up and down,
 // halfway to the controls above and below it.
@@ -308,6 +309,10 @@ export const DenyRow = style({
   flexWrap: 'wrap',
   alignItems: 'center',
   gap: 8,
+});
+globalStyle(`[data-approval-arguments] > :is(.${DenyRow}, .${Durations}, .${Stack})`, {
+  flex: '1 1 100%',
+  minWidth: 0,
 });
 // The reason field fills the row; the actions stay at the end even when they wrap below it.
 globalStyle(`${DenyRow} > :first-child`, { flex: '1 1 12rem', minWidth: 0 });

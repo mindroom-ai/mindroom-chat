@@ -27,8 +27,8 @@ export const AuthLayout = style({
   color: color.Background.OnContainer,
   backgroundColor: color.Background.Container,
   padding: `${toRem(48)} ${config.space.S300}`,
+  // Keep the tint in the same stacking context as the persistent canvas behind AuthScroll.
   position: 'relative',
-  isolation: 'isolate',
   // Empty space passes pointer input through to the particle canvas behind the layout.
   pointerEvents: 'none',
   selectors: {
@@ -40,6 +40,8 @@ export const AuthLayout = style({
       pointerEvents: 'none',
       // Soften light-theme particles most around the card, leaving more texture at the edges.
       background: `radial-gradient(ellipse at center, ${mist(52)}, transparent 80%), linear-gradient(${mist(66)}, ${mist(74)})`,
+      backdropFilter: 'blur(4px)',
+      WebkitBackdropFilter: 'blur(4px)',
     },
     [`${DARK_THEMES} &::after`]: { display: 'none' },
   },

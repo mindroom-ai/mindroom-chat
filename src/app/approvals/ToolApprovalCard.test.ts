@@ -104,6 +104,7 @@ vi.mock('folds', async (importOriginal) => ({
 
 vi.mock('./ApprovalArgumentFields.css', () => ({
   Arguments: 'Arguments',
+  Expanded: 'Expanded',
   Fields: 'Fields',
   Key: 'Key',
   Value: 'Value',

@@ -48,7 +48,9 @@ vi.mock('./ThreadApprovalProvider', () => ({ useThreadApprovals: () => current }
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => ({ getUserId: () => '@alice:example.org' }),
 }));
-vi.mock('./ApprovalArguments', () => ({ ApprovalArguments: () => null }));
+vi.mock('./ApprovalArguments', () => ({
+  ApprovalArguments: ({ actions }: { actions?: React.ReactNode }) => <>{actions}</>,
+}));
 vi.mock('../ui/styles/Glass.css', () => ({
   glassDenseOverBackdrop: 'glass-dense-over-backdrop',
 }));
