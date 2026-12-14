@@ -14,11 +14,14 @@ import { memberName } from '../editor/autocomplete/mentionRanking';
 import { BlockType } from '../editor/types';
 import { createMentionElement, createParagraphElement } from '../editor/utils';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
+import { getMxIdLocalPart } from '../lib/matrixIds';
+import { AGENT_USERNAME_PREFIX } from '../matrix/protocol/agentIdentity';
 import {
   isTrustedMindroomAgent,
   isTrustedMindroomResponder,
 } from '../matrix/protocol/agentTrustStore';
 import { discardFailedLocalEcho } from '../matrix/protocol/pendingLocalEcho';
+import { isRoomOwnerUserId } from '../matrix/protocol/roomAgentTrust';
 import {
   MINDROOM_SCHEDULED_TASK_EVENT,
   type ParsedScheduledTask,
@@ -30,14 +33,45 @@ import {
   isEditableTaskId,
 } from '../schedules/roomSchedules';
 
-const namesMatrixUser = (message: string, userId: string): boolean => {
-  const id = userId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  // Reject embedded IDs and continuations of the server name or port, but allow punctuation.
-  return new RegExp(
-    `(?<![\\p{L}\\p{N}_@.=+%-])${id}(?![\\p{L}\\p{N}_@-]|\\.[\\p{L}\\p{N}]|:\\d)`,
-    'u'
-  ).test(message);
-};
+function firstMentionedResponder(
+  message: string,
+  responders: RoomMember[]
+): RoomMember | undefined {
+  const handles = new Map<string, RoomMember | undefined>();
+  let first: RoomMember | undefined;
+  let offset = Infinity;
+  const consider = (mention: string, member: RoomMember, short: boolean) => {
+    const token = mention.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // A colon extends a short handle into a Matrix ID; for a full ID it may introduce a port.
+    const end = short ? ':' : ':\\d';
+    const index = message.search(
+      new RegExp(
+        `(?<![\\p{L}\\p{M}\\p{N}_@.=+%-])${token}(?![\\p{L}\\p{M}\\p{N}_@-]|\\.[\\p{L}\\p{M}\\p{N}]|${end})`,
+        short ? 'iu' : 'u'
+      )
+    );
+    if (index >= 0 && index < offset) {
+      first = member;
+      offset = index;
+    }
+  };
+  for (const member of responders) {
+    consider(member.userId, member, false);
+    const localpart = getMxIdLocalPart(member.userId)?.toLowerCase();
+    if (!localpart) continue;
+    const aliases = [localpart];
+    if (localpart.startsWith(AGENT_USERNAME_PREFIX)) {
+      aliases.push(localpart.slice(AGENT_USERNAME_PREFIX.length));
+    }
+    for (const alias of aliases) {
+      if (alias) handles.set(alias, handles.has(alias) ? undefined : member);
+    }
+  }
+  for (const [handle, member] of handles) {
+    if (member) consider(`@${handle}`, member, true);
+  }
+  return first;
+}
 
 export function resolveScheduleEditRecipient(
   room: Room,
@@ -48,24 +82,27 @@ export function resolveScheduleEditRecipient(
     ?.getStateEvents?.(MINDROOM_SCHEDULED_TASK_EVENT)
     ?.find((candidate) => candidate.getStateKey() === task.taskId && !candidate.isRedacted?.());
   const sender = event?.getSender();
+  let isLegacyRouterOwned = false;
   if (event && isTrustedMindroomAgent(sender, myUserId, room)) {
     const { owner } = event.getContent<{ owner?: unknown }>();
     const ownerId = (typeof owner === 'string' && owner.trim()) || sender;
+    isLegacyRouterOwned = Boolean(ownerId && isRoomOwnerUserId(room, ownerId));
     if (ownerId && isTrustedMindroomResponder(ownerId, myUserId, room)) {
       const member = room.getMember?.(ownerId);
       if (member?.membership === 'join') return member;
     }
   }
 
-  const responders = (room.getMembers?.() ?? []).filter(
-    (member) =>
-      member.membership === 'join' && isTrustedMindroomResponder(member.userId, myUserId, room)
-  );
-  if (responders.length === 1) return responders[0];
-  const mentioned = responders.filter((member) =>
-    namesMatrixUser(task.message ?? '', member.userId)
-  );
-  return mentioned.length === 1 ? mentioned[0] : undefined;
+  const responders = (room.getMembers?.() ?? [])
+    .filter(
+      (member) =>
+        member.membership === 'join' && isTrustedMindroomResponder(member.userId, myUserId, room)
+    )
+    .sort((a, b) => (a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0));
+  if (responders.length < 2) return responders[0];
+  const mentioned = task.message ? firstMentionedResponder(task.message, responders) : undefined;
+  // The backend leaves the router in state when it restores the task under its heir.
+  return mentioned ?? (isLegacyRouterOwned ? responders[0] : undefined);
 }
 
 export function buildScheduleEditOffer(taskId: string, recipient?: RoomMember): Descendant[] {

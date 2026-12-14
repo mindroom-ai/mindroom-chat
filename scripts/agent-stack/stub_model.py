@@ -422,9 +422,9 @@ def schema_value(schema: dict, defs: dict, text: str, key: str = ""):
     if key in ("cron_schedule", "history_limit", "model", "created_by", "thread_id", "room_id"):
         return None
     if key == "message":
-        return "@helper remind me to stretch"
+        return "@helper remind me to drink water" if "drink water" in text.lower() else "@helper remind me to stretch"
     if key == "description":
-        return "Stretch reminder"
+        return "Water reminder" if "drink water" in text.lower() else "Stretch reminder"
     if "$ref" in schema:
         return schema_value(defs.get(schema["$ref"].rsplit("/", 1)[-1], {}), defs, text, key)
     for combination in ("anyOf", "oneOf"):

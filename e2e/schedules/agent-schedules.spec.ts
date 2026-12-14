@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test';
 import {
   bodyOf,
   composer,
@@ -12,8 +13,9 @@ import {
   uniqueWord,
   waitForAgentReply,
   waitForThreadEvent,
+  type AgentStack,
 } from '../helpers/agentStack';
-import { matrixFetch, sendRoomMessage, sendStateEvent } from '../helpers/matrix';
+import { getStateEvent, matrixFetch, sendRoomMessage, sendStateEvent } from '../helpers/matrix';
 
 // Room schedules with a live MindRoom backend: the agent's schedule tool makes a one-time task,
 // the header's clock counts it, the thread banner counts down to it, its dialog lists it, and the
@@ -64,10 +66,7 @@ test('a reminder the agent schedules is listed, counted down and posted on time'
   });
 });
 
-test('editing a scheduled task from the dialog updates it through the agent', async ({
-  page,
-  stack,
-}) => {
+async function editScheduleFromOverview(page: Page, stack: AgentStack, legacyRouterOwned = false) {
   await openLobby(page, stack);
   const rootId = await startThread(stack, `${uniqueWord('edit')} #schedule`);
   await showThread(page, stack, rootId);
@@ -112,7 +111,25 @@ test('editing a scheduled task from the dialog updates it through the agent', as
     const task = dialog.locator('article[data-schedule-task-id]');
     await expect(task).toContainText(stack.model === 'stub' ? 'Stretch reminder' : /stretch/i);
     const taskId = await task.getAttribute('data-schedule-task-id');
-    expect(taskId).toBeTruthy();
+    if (!taskId) throw new Error('Expected a scheduled task ID');
+    if (legacyRouterOwned) {
+      const type = 'com.mindroom.scheduled.task';
+      const current = await getStateEvent(homeserver, tester.accessToken, roomId, type, taskId);
+      if (typeof current?.workflow !== 'string') throw new Error('Expected a stored workflow');
+      const workflow = JSON.parse(current.workflow) as Record<string, unknown>;
+      const description = 'Restored stretch reminder';
+      // Reproduce the room state left by a restore, which keeps the router as the stored owner.
+      await sendStateEvent(homeserver, routerToken(stack), roomId, type, taskId, {
+        ...current,
+        owner: stack.agents.router,
+        workflow: JSON.stringify({
+          ...workflow,
+          description,
+          message: '@helper remind me to stretch',
+        }),
+      });
+      await expect(task.getByText(description, { exact: true })).toBeVisible();
+    }
     await task.getByRole('button', { name: 'Edit', exact: true }).click();
 
     const input = composer(page);
@@ -144,7 +161,7 @@ test('editing a scheduled task from the dialog updates it through the agent', as
     expect(bodyOf(edited)).not.toContain('Unknown command');
 
     await clock.click();
-    await expect(task).toHaveAttribute('data-schedule-task-id', taskId!);
+    await expect(task).toHaveAttribute('data-schedule-task-id', taskId);
     if (stack.model === 'stub') {
       await expect(task.getByText('Water reminder', { exact: true })).toBeVisible();
       await expect(
@@ -180,4 +197,18 @@ test('editing a scheduled task from the dialog updates it through the agent', as
       if (needsAdmin) await writePowerLevels(powerLevels);
     }
   }
+}
+
+test('editing a scheduled task from the dialog updates it through the agent', async ({
+  page,
+  stack,
+}) => {
+  await editScheduleFromOverview(page, stack);
+});
+
+test('editing a restored router-owned task reaches its responder in mentions mode', async ({
+  page,
+  stack,
+}) => {
+  await editScheduleFromOverview(page, stack, true);
 });

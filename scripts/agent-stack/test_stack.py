@@ -80,6 +80,17 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(pick("ask scout"), "scout")
         self.assertEqual(pick("hello"), "helper")
 
+    def test_legacy_schedule_schema_uses_the_requested_reminder(self) -> None:
+        schema = {"type": "object", "properties": {key: {"type": "string"} for key in ("message", "description")}}
+        self.assertEqual(
+            stub_model.schema_value(schema, {}, "Change the reminder to DRINK WATER"),
+            {"message": "@helper remind me to drink water", "description": "Water reminder"},
+        )
+        self.assertEqual(
+            stub_model.schema_value(schema, {}, "Remind me to stretch"),
+            {"message": "@helper remind me to stretch", "description": "Stretch reminder"},
+        )
+
     def test_thread_summary_schema_supports_title_and_limits_length(self) -> None:
         title_schema = {"type": "object", "properties": {"title": {"type": "string"}}}
         legacy_schema = {"type": "object", "properties": {"summary": {"type": "string"}}}

@@ -1,6 +1,7 @@
 import { MatrixEvent, RoomMember, type Room } from 'matrix-js-sdk';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { createParagraphElement } from '../editor/utils';
+import { setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
 import {
   MINDROOM_SCHEDULED_TASK_EVENT,
   type ParsedScheduledTask,
@@ -46,6 +47,8 @@ const scheduleEvent = (owner?: string, sender = router, stateKey = task.taskId) 
   });
 
 describe('resolveScheduleEditRecipient', () => {
+  afterEach(() => setKnownMindroomAgents(viewer, new Set()));
+
   it('uses the trusted owner of this task even when the prompt names another agent', () => {
     const room = roomWith(
       [agentA, agentB],
@@ -62,10 +65,9 @@ describe('resolveScheduleEditRecipient', () => {
   });
 
   it('ignores a forged owner and a redacted event', () => {
-    const forged = scheduleEvent(b, viewer);
-    const redacted = scheduleEvent(b);
+    const redacted = scheduleEvent(router);
     redacted.makeRedacted(new MatrixEvent({ type: 'm.room.redaction' }), roomWith([]));
-    for (const event of [forged, redacted]) {
+    for (const event of [scheduleEvent(b, viewer), scheduleEvent(router, viewer), redacted]) {
       expect(
         resolveScheduleEditRecipient(roomWith([agentA, agentB], [event]), viewer, task)
       ).toBeUndefined();
@@ -80,24 +82,73 @@ describe('resolveScheduleEditRecipient', () => {
     expect(resolveScheduleEditRecipient(room, viewer, task)).toBe(agentA);
   });
 
-  it('uses a unique exact Matrix ID for a router-owned task, even next to punctuation', () => {
-    const room = roomWith([agentA, agentB], [scheduleEvent(router)]);
+  it.each([
+    [`(${b}), then @a`, agentB],
+    [`@b ask ${a}`, agentB],
+    ['@b ask @a', agentB],
+    ['@A ask @b', agentA],
+    ['@MINDROOM_B', agentB],
+  ])('uses the first joined responder mentioned in %j', (message, recipient) => {
+    const room = roomWith([agentB, agentA], [scheduleEvent(router)]);
+    expect(resolveScheduleEditRecipient(room, viewer, { ...task, message })).toBe(recipient);
+  });
+
+  it.each([
+    'foo@b.com',
+    '@b2',
+    '@b:other.org',
+    `${b}2`,
+    `x${b}`,
+    `${b}.extra`,
+    `${b}:8448`,
+    undefined,
+  ])('falls back to the lowest Matrix ID for a router-owned task with %j', (message) => {
+    const room = roomWith([agentB, agentA], [scheduleEvent(router)]);
+    expect(resolveScheduleEditRecipient(room, viewer, { ...task, message })).toBe(agentA);
+  });
+
+  it('uses the lowest Matrix ID for older tasks last written by the router without an owner', () => {
+    const room = roomWith([agentB, agentA], [scheduleEvent()]);
+    expect(resolveScheduleEditRecipient(room, viewer, task)).toBe(agentA);
+  });
+
+  it('matches the handle of a custom-named agent trusted by discovery', () => {
+    const custom = member('@custom_bot:s');
+    setKnownMindroomAgents(viewer, new Set([custom.userId]));
+    const room = roomWith([agentA, agentB, custom], [scheduleEvent(router)]);
     expect(
-      resolveScheduleEditRecipient(room, viewer, { ...task, message: `(${b}), not ${a}2` })
+      resolveScheduleEditRecipient(room, viewer, { ...task, message: '@custom_bot hello' })
+    ).toBe(custom);
+  });
+
+  it('skips ambiguous short handles but still accepts the exact Matrix ID', () => {
+    const custom = member('@a:s');
+    setKnownMindroomAgents(viewer, new Set([custom.userId]));
+    const room = roomWith([agentA, agentB, custom], [scheduleEvent(router)]);
+    expect(resolveScheduleEditRecipient(room, viewer, { ...task, message: '@a ask @b' })).toBe(
+      agentB
+    );
+    expect(resolveScheduleEditRecipient(room, viewer, { ...task, message: `@a ask ${a}` })).toBe(
+      agentA
+    );
+  });
+
+  it('does not guess for a departed non-router owner but accepts a joined mention', () => {
+    const departed = member('@mindroom_departed:s', 'leave');
+    const room = roomWith([agentA, agentB, departed], [scheduleEvent(departed.userId)]);
+    expect(resolveScheduleEditRecipient(room, viewer, task)).toBeUndefined();
+    expect(
+      resolveScheduleEditRecipient(room, viewer, { ...task, message: '@departed ask @b' })
     ).toBe(agentB);
   });
 
-  it.each(['@A', `${a}2`, `x${a}`, `${a}.extra`, `${a}:8448`, `${a} ${b}`, undefined])(
-    'does not guess between agents for %j',
-    (message) => {
-      const room = roomWith([agentA, agentB], [scheduleEvent(router)]);
-      const recipient = resolveScheduleEditRecipient(room, viewer, { ...task, message });
-      expect(recipient).toBeUndefined();
-      expect(buildScheduleEditOffer(task.taskId, recipient)).toEqual([
-        createParagraphElement('Edit schedule slot: '),
-      ]);
-    }
-  );
+  it('returns no recipient without a joined trusted responder', () => {
+    const room = roomWith(
+      [member(a, 'leave'), member(router), member(viewer)],
+      [scheduleEvent(router)]
+    );
+    expect(resolveScheduleEditRecipient(room, viewer, task)).toBeUndefined();
+  });
 });
 
 describe('matchesScheduleEditDraft', () => {
