@@ -29,6 +29,7 @@ const hasCredentials = !!process.env.E2E_USERNAME;
 const MESSAGE_COUNT = Number(process.env.PERF_REPLY_COUNT ?? 250);
 const WHEEL_DELTA_PX = -1_000;
 const MIN_RIDE_TRAVEL_PX = 5_000;
+const LATEST_ALIGNMENT_PX = 2;
 
 test.describe('PERF: timeline scroll stability under expand-all', () => {
   test.skip(!hasCredentials, 'E2E_USERNAME / E2E_PASSWORD not set');
@@ -90,8 +91,8 @@ test.describe('PERF: timeline scroll stability under expand-all', () => {
     await expect(showFull).toBeVisible();
     await expect.poll(() => clippedPixels(false)).toBeGreaterThan(1);
 
-    const aimWheel = async () => {
-      const point = await inner.evaluate((list) => {
+    const readWheelTarget = () =>
+      inner.evaluate((list) => {
         let scroller = list.parentElement;
         while (scroller && !['auto', 'scroll'].includes(getComputedStyle(scroller).overflowY))
           scroller = scroller.parentElement;
@@ -102,9 +103,12 @@ test.describe('PERF: timeline scroll stability under expand-all', () => {
         const y = top + scroller.clientHeight / 2;
         if (!scroller.contains(document.elementFromPoint(x, y)))
           throw new Error('Wheel target is outside the room scroller');
-        return { x, y };
+        const bottomGapPx = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+        return { x, y, bottomGapPx };
       });
-      await page.mouse.move(point.x, point.y);
+    const aimWheel = async () => {
+      const { x, y } = await readWheelTarget();
+      await page.mouse.move(x, y);
     };
     const wheelUp = async () => {
       await page.mouse.wheel(0, WHEEL_DELTA_PX);
@@ -132,6 +136,12 @@ test.describe('PERF: timeline scroll stability under expand-all', () => {
     await expect(latest).toBeInViewport();
     await expect(showLess).toBeVisible();
     await expect.poll(() => clippedPixels(true)).toBeLessThanOrEqual(1);
+    // Jump to Latest hides near the end; the wheel stream starts at the actual end.
+    await expect
+      .poll(async () => Math.abs((await readWheelTarget()).bottomGapPx), {
+        message: 'Jump to Latest reaches the latest end of the room scroller',
+      })
+      .toBeLessThanOrEqual(LATEST_ALIGNMENT_PX);
 
     await aimWheel();
     await startRideSampling(page, { measureVisualTravel: true });
@@ -145,6 +155,7 @@ test.describe('PERF: timeline scroll stability under expand-all', () => {
     const { frames } = await stopRideSampling(page);
     const report = {
       frames: frames.length,
+      startBottomGapPx: frames[0]?.distFromBottom ?? null,
       anchoredFrames: 0,
       visibleJumpFrames: 0,
       maxVisibleJumpPx: 0,
@@ -177,6 +188,10 @@ test.describe('PERF: timeline scroll stability under expand-all', () => {
 
     // The jump metric is informational. Idle anchor samples are not wheel coverage.
     expect(report.frames).toBeGreaterThan(20);
+    expect(
+      Math.abs(report.startBottomGapPx ?? Infinity),
+      'First ride sample is at the latest end'
+    ).toBeLessThanOrEqual(LATEST_ALIGNMENT_PX);
     expect(report.anchoredFrames).toBeGreaterThan(20);
     expect(report.signedVisualTravelPx).toBeGreaterThan(MIN_RIDE_TRAVEL_PX);
     expect(report.movingComparisons).toBeGreaterThanOrEqual(MIN_RIDE_TRAVEL_PX / -WHEEL_DELTA_PX);
