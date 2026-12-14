@@ -3,13 +3,19 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   ClientEvent,
   ConnectionError,
+  createClient,
+  Direction,
+  EventStatus,
+  FeatureSupport,
   MatrixError,
+  MatrixEvent,
+  Room,
   RoomEvent,
   SyncState,
+  Thread,
+  ThreadEvent,
   type IEvent,
   type MatrixClient,
-  type MatrixEvent,
-  type Room,
   type SyncStateData,
 } from 'matrix-js-sdk';
 import { appJotaiStore } from '../../lib/state/jotaiStore';
@@ -18,8 +24,13 @@ import { relistThreadsAfterGaps, threadListGapReadyAtom } from './threadListGaps
 const ROOM = '!room:example.org';
 
 /** A listed root whose thread's newest event is at `latestTs`. */
-const listedRoot = (id: string, latestTs: number): Partial<IEvent> => ({
+const listedRoot = (
+  id: string,
+  latestTs: number,
+  fields: Record<string, unknown> = {}
+): IEvent => ({
   event_id: id,
+  sender: '@reader:example.org',
   type: 'm.room.message',
   origin_server_ts: latestTs - 1000,
   content: { body: id },
@@ -28,6 +39,7 @@ const listedRoot = (id: string, latestTs: number): Partial<IEvent> => ({
       'm.thread': {
         latest_event: { event_id: `${id}-reply`, origin_server_ts: latestTs },
         count: 1,
+        ...fields,
       },
     },
   },
@@ -52,9 +64,12 @@ const setup = (pages: (Page | Promise<Page>)[], knownTs: number) => {
     roomId: ROOM,
     threadsTimelineSets: [{}, {}],
     getUnfilteredTimelineSet: () => unfiltered,
-    getThreads: vi.fn(() => [{ replyToEvent: { getTs: () => knownTs } }]),
+    getThreads: vi
+      .fn<() => object[]>()
+      .mockReturnValue([{ replyToEvent: { getTs: () => knownTs } }]),
     getThread: vi.fn<(id: string) => unknown>(),
-    processListedThreadRoots: vi.fn<(events: MatrixEvent[], toStart: boolean) => void>(),
+    processListedThreadRoots:
+      vi.fn<(events: MatrixEvent[], toStart: boolean, wire: Partial<IEvent>[]) => void>(),
   });
   const requests: (string | null)[] = [];
   const mx = Object.assign(new EventEmitter(), {
@@ -88,6 +103,25 @@ const deferred = <T>() => {
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+const wireBundle = (root?: Partial<IEvent>) => root?.unsigned?.['m.relations']?.['m.thread'];
+
+const fixtureThread = (
+  held = new MatrixEvent({ event_id: '$loaded-reply', origin_server_ts: 500 })
+) => {
+  const target = {};
+  return {
+    initialEventsFetched: true,
+    pendingTimelineReset: false,
+    length: 1,
+    replyToEvent: held,
+    findEventById: (id: string) => (id === held.getId() ? held : undefined),
+    getUnfilteredTimelineSet: () => ({ getLiveTimeline: () => target }),
+    serverThreadSummary: wireBundle(listedRoot('$loaded', 500)),
+    resetLiveTimeline: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+    emit: vi.fn(),
+  };
+};
+
 describe('relistThreadsAfterGaps', () => {
   it('reads the list after a gap down to the activity the room knew before it', async () => {
     const { requests, gap, listedIds } = setup(
@@ -112,6 +146,253 @@ describe('relistThreadsAfterGaps', () => {
     await settle();
     expect(requests).toEqual([]);
   });
+
+  it.each([
+    { support: FeatureSupport.Stable, loaded: true, requests: [null] },
+    { support: FeatureSupport.Stable, loaded: false, requests: [] },
+    { support: FeatureSupport.None, loaded: true, requests: [] },
+  ])(
+    'relists without list timelines only for a loaded thread and list support ($support, $loaded)',
+    async ({ support, loaded, requests }) => {
+      const previous = Thread.hasServerSideListSupport;
+      Thread.hasServerSideListSupport = support;
+      const f = setup([{ chunk: [] }], 600);
+      try {
+        f.room.threadsTimelineSets = [];
+        f.room.getThreads.mockReturnValue([{ ...fixtureThread(), initialEventsFetched: loaded }]);
+        f.gap();
+        await settle();
+        expect(f.requests).toEqual(requests);
+      } finally {
+        f.stop();
+        Thread.hasServerSideListSupport = previous;
+      }
+    }
+  );
+
+  it('publishes a changed loaded summary before a /relations request can finish', async () => {
+    const page = deferred<boolean>();
+    const root = listedRoot('$loaded', 700, {
+      latest_event: { event_id: '$missed-reply', origin_server_ts: 700 },
+      'io.mindroom.title': { event_id: '$title', origin_server_ts: 800 },
+    });
+    const { room, gap, paginate, ready, stop } = setup([{ chunk: [root] }], 600);
+    const thread = fixtureThread();
+    thread.pendingTimelineReset = true;
+    room.getThread.mockReturnValue(thread);
+    room.processListedThreadRoots.mockImplementation((_roots, _backwards, [raw]) => {
+      thread.serverThreadSummary = wireBundle(raw);
+    });
+    paginate.mockReturnValue(page.promise);
+    gap();
+    await settle();
+    expect(thread.emit).toHaveBeenCalledExactlyOnceWith(ThreadEvent.Update, thread);
+    expect(paginate).toHaveBeenCalledOnce();
+    expect(appJotaiStore.get(ready)).toBe(false);
+    stop();
+    page.resolve(false);
+  });
+
+  it('uses the confirmed live sync floor, but repairs stale known threads below it', async () => {
+    const { room, requests, gap, listedIds } = setup(
+      [
+        {
+          chunk: [
+            listedRoot('$old', 200),
+            listedRoot('$new', 800),
+            listedRoot('$loaded', 550, {
+              latest_event: { event_id: '$missed-reply', origin_server_ts: 550 },
+            }),
+          ],
+          end: 'p2',
+        },
+        { chunk: [listedRoot('$also-new', 750), listedRoot('$older', 100)], end: 'p3' },
+      ],
+      1500
+    );
+    room.getThread.mockImplementation((id) => (id === '$loaded' ? fixtureThread() : undefined));
+    const live = (
+      ts: number,
+      liveEvent: boolean,
+      set = room.getUnfilteredTimelineSet(),
+      pending = false
+    ) => {
+      const event = new MatrixEvent({ origin_server_ts: ts });
+      if (pending) event.setStatus(EventStatus.SENDING);
+      room.emit(RoomEvent.Timeline, event, room, false, false, {
+        liveEvent,
+        timeline: { getTimelineSet: () => set },
+      });
+    };
+    live(600, true);
+    live(1600, true, room.getUnfilteredTimelineSet(), true);
+    live(1700, false);
+    live(1800, true, room.threadsTimelineSets[0]);
+    gap();
+    await settle();
+    expect(listedIds()).toEqual(['$new', '$loaded', '$also-new']);
+    expect(requests).toEqual([null, 'p2']);
+  });
+
+  it('uses title, conversational reply and same-sender edit times from the wire', async () => {
+    const latestEdited = (id: string, editSender: string) =>
+      listedRoot(id, 500, {
+        latest_event: {
+          event_id: `${id}-reply`,
+          origin_server_ts: 500,
+          sender: '@author:example.org',
+          unsigned: {
+            'm.relations': { 'm.replace': { sender: editSender, origin_server_ts: 900 } },
+          },
+        },
+      });
+    const { gap, listedIds } = setup(
+      [
+        {
+          chunk: [
+            latestEdited('$edited', '@author:example.org'),
+            latestEdited('$not-edited', '@other:example.org'),
+            listedRoot('$title', 500, { 'io.mindroom.title': { origin_server_ts: 800 } }),
+            listedRoot('$conversation', 500, {
+              'io.mindroom.latest_reply': { origin_server_ts: 700 },
+            }),
+          ],
+        },
+      ],
+      600
+    );
+    gap();
+    await settle();
+    expect(listedIds()).toEqual(['$edited', '$title', '$conversation']);
+  });
+
+  it('reads one page without a sync floor and uses its wire maximum on the next gap', async () => {
+    const { room, gap, requests, listedIds } = setup(
+      [
+        { chunk: [listedRoot('$first', 900)], end: 'old' },
+        { chunk: [listedRoot('$second', 1000), listedRoot('$old', 700)], end: 'old' },
+      ],
+      0
+    );
+    const pending = new MatrixEvent({ origin_server_ts: 1500 });
+    pending.setStatus(EventStatus.SENDING);
+    room.getThreads.mockReturnValue([{ replyToEvent: pending }]);
+    gap();
+    await settle();
+    expect(requests).toEqual([null]);
+    gap();
+    await settle();
+    expect(requests).toEqual([null, null]);
+    expect(listedIds()).toEqual(['$first', '$second']);
+  });
+
+  it('bounds a relist to ten pages even when every entry is new', async () => {
+    const { gap, requests, listedIds } = setup(
+      Array.from({ length: 11 }, (_, i) => ({
+        chunk: [listedRoot(`$root-${i}`, 900 - i)],
+        end: `page-${i + 1}`,
+      })),
+      600
+    );
+    gap();
+    await settle();
+    expect(requests).toHaveLength(10);
+    expect(listedIds()).toHaveLength(10);
+  });
+
+  it('catches up on a higher encrypted reply count even when a pending echo makes the SDK length match', async () => {
+    const held = new MatrixEvent({
+      event_id: '$loaded-reply',
+      origin_server_ts: 700,
+      type: 'm.room.encrypted',
+    });
+    const thread = {
+      ...fixtureThread(held),
+      pendingTimelineReset: true,
+      length: 2,
+      pendingReplyCount: 1,
+    };
+    const { room, gap, paginate } = setup(
+      [{ chunk: [listedRoot('$loaded', 700, { count: 2 })] }],
+      600
+    );
+    room.getThread.mockReturnValue(thread);
+    gap();
+    await settle();
+    expect(thread.resetLiveTimeline).toHaveBeenCalledOnce();
+    expect(paginate).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { back: null, forward: null, reply: false, paginates: true },
+    { back: 'back', forward: 'forward', reply: true, paginates: true },
+    { back: null, forward: 'forward', reply: true, paginates: false },
+  ])(
+    'keeps the SDK post-gap timeline ($back / $forward, live reply: $reply)',
+    async ({ back, forward, reply, paginates }) => {
+      const previous = Thread.hasServerSideListSupport;
+      Thread.hasServerSideListSupport = FeatureSupport.Stable;
+      const mx = createClient({
+        baseUrl: 'https://example.org',
+        userId: '@reader:example.org',
+        timelineSupport: true,
+      });
+      const room = new Room(ROOM, mx, '@reader:example.org', { timelineSupport: true });
+      mx.store.storeRoom(room);
+      vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+      const thread = room.createThread(
+        '$loaded',
+        new MatrixEvent({ event_id: '$loaded', type: 'm.room.message', room_id: ROOM }),
+        [],
+        false
+      );
+      thread.initialEventsFetched = true;
+      const oldTimeline = thread.liveTimeline;
+      const convert = deferred<{ chunk: IEvent[]; start: string; end: string }>();
+      vi.spyOn(mx, 'createMessagesRequest').mockReturnValue(convert.promise);
+      vi.spyOn(mx, 'createThreadListMessagesRequest').mockResolvedValue({
+        start: 'recent',
+        chunk: [listedRoot('$loaded', 700)],
+      });
+      const paginate = vi.spyOn(mx, 'paginateEventTimeline').mockResolvedValue(false);
+      const reset = vi.spyOn(thread, 'resetLiveTimeline');
+      const stop = relistThreadsAfterGaps(mx);
+      try {
+        room.resetLiveTimeline(back, forward);
+        const resets = reset.mock.calls.length;
+        if (reply) {
+          thread.addEvent(
+            new MatrixEvent({
+              event_id: '$loaded-reply',
+              room_id: ROOM,
+              origin_server_ts: 700,
+              type: 'm.room.encrypted',
+              content: { 'm.relates_to': { rel_type: 'm.thread', event_id: thread.id } },
+            }),
+            false
+          );
+        }
+        const target = thread.liveTimeline;
+        expect(target).not.toBe(oldTimeline);
+        await settle();
+        if (forward) expect(paginate).not.toHaveBeenCalled();
+        convert.resolve({ chunk: [], start: 'converted-forward', end: 'converted-back' });
+        await settle();
+        expect(reset).toHaveBeenCalledTimes(resets);
+        expect(thread.liveTimeline).toBe(target);
+        expect(target.getPaginationToken(Direction.Backward)).toBe(back ? 'converted-back' : null);
+        expect(target.getEvents().map((event) => event.getId())).toEqual(
+          reply ? ['$loaded-reply'] : []
+        );
+        if (paginates)
+          expect(paginate).toHaveBeenCalledExactlyOnceWith(target, { backwards: true });
+        else expect(paginate).not.toHaveBeenCalled();
+      } finally {
+        stop();
+        Thread.hasServerSideListSupport = previous;
+      }
+    }
+  );
 
   it('reads again for a gap that comes while it reads', async () => {
     const { requests, gap, stop } = setup(

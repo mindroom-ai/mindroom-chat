@@ -2,22 +2,29 @@ import { atom, useAtomValue, type PrimitiveAtom } from 'jotai';
 import {
   ClientEvent,
   Direction,
+  FeatureSupport,
   RoomEvent,
   SyncState,
   THREAD_RELATION_TYPE,
+  Thread,
   ThreadEvent,
   ThreadFilterType,
+  type EventTimeline,
   type EventTimelineSet,
+  type IEvent,
+  type IRoomTimelineData,
   type IThreadBundledRelationship,
   type MatrixClient,
   type MatrixEvent,
   type Room,
   type SyncStateData,
-  type Thread,
 } from 'matrix-js-sdk';
 import { appJotaiStore } from '../../lib/state/jotaiStore';
+import { getSameSenderBundledEdit } from '../editEvent';
+import { isKnownRedactedEventId } from '../eventRevision';
 import { watchRoomThreads } from '../watchRoomThreads';
 import { threadListRetryDelay } from './threadListRetryDelay';
+import { pendingThreadReplyCount } from './threadReplyCounts';
 
 // A /sync answer carries at most the filter's events per room. Past that it is `limited`: the SDK
 // starts the room's timeline again after the gap, and the events in the gap never arrive. The SDK
@@ -25,27 +32,102 @@ import { threadListRetryDelay } from './threadListRetryDelay';
 // a thread whose newest reply, edit or title came in a gap kept its old card: an unopened thread
 // its old summary, a loaded one (a card shown on screen loads its thread) its old page, still
 // streaming. A page that falls behind, as a loaded phone does while many agents stream, gets gap
-// after gap. After each gap in a room whose thread list was read, this reads the list again,
-// newest activity first, down to the activity the room knew before the gap. The SDK adds the
-// threads it lacked and refreshes the summaries of unopened ones; a loaded thread with news loads
-// its latest page again.
+// after gap. Read the list again in rooms already using threads, to discover missing roots and
+// refresh known threads' summaries and recent history.
 
 /** Roots per thread list page. */
 const PAGE_SIZE = 30;
+const MAX_GAP_PAGES = 10;
 const MAX_TIMER_DELAY_MS = 2 ** 31 - 1; // Browsers store timeout delays as signed 32-bit integers.
 
 const isRateLimited = (error: unknown): boolean =>
   (error as { httpStatus?: unknown } | null)?.httpStatus === 429;
 
-const threadActivityTs = (thread: Thread): number =>
-  (thread.replyToEvent ?? thread.rootEvent)?.getTs() ?? 0;
+const finiteTs = (ts = 0) => (Number.isFinite(ts) ? ts : 0);
 
-const listedActivityTs = (root: MatrixEvent): number =>
-  root.getServerAggregatedRelation<IThreadBundledRelationship>(THREAD_RELATION_TYPE.name)
-    ?.latest_event?.origin_server_ts ?? root.getTs();
+const eventRevisionTs = (event: MatrixEvent): number =>
+  Math.max(
+    finiteTs(event.getTs()),
+    finiteTs(event.replacingEventDate?.()?.getTime()),
+    finiteTs(event.replacingEvent?.()?.getTs())
+  );
+
+const fallbackConfirmedThreadsTs = (threads: Thread[]): number =>
+  threads.reduce((latest, thread) => {
+    const reply = thread.replyToEvent;
+    const confirmed =
+      reply && !reply.status
+        ? reply
+        : thread.lastReply?.(
+            (event) => !event.status && event.isRelation(THREAD_RELATION_TYPE.name)
+          );
+    const event = confirmed ?? thread.rootEvent;
+    return event && !event.status ? Math.max(latest, eventRevisionTs(event)) : latest;
+  }, 0);
 
 /** The SDK patch keeps a loaded thread's gap here until an event or an open view moves past it. */
-type ThreadGap = { pendingTimelineReset?: unknown };
+const hasPendingReset = (thread: Thread) =>
+  !!(thread as unknown as { pendingTimelineReset?: unknown }).pendingTimelineReset;
+
+type ThreadBundle = IThreadBundledRelationship & {
+  'io.mindroom.latest_reply'?: IEvent;
+  'io.mindroom.title'?: IEvent;
+};
+const replyKeys = ['latest_event', 'io.mindroom.latest_reply'] as const;
+const titleKey = 'io.mindroom.title';
+const bundleKeys = [...replyKeys, titleKey] as const;
+
+const wireActivityTs = (root: Partial<IEvent>, bundle?: ThreadBundle): number =>
+  [root, ...bundleKeys.map((key) => bundle?.[key])].reduce((latest, event) => {
+    if (!event) return latest;
+    return Math.max(
+      latest,
+      finiteTs(event.origin_server_ts),
+      finiteTs(getSameSenderBundledEdit(event)?.origin_server_ts)
+    );
+  }, 0);
+
+const bundleEventChanged = (before?: IEvent, after?: IEvent) =>
+  before?.event_id !== after?.event_id ||
+  (before && getSameSenderBundledEdit(before)?.event_id) !==
+    (after && getSameSenderBundledEdit(after)?.event_id);
+
+const summaryChanged = (before?: ThreadBundle, after?: ThreadBundle) =>
+  before !== after &&
+  (before?.count !== after?.count ||
+    before?.current_user_participated !== after?.current_user_participated ||
+    bundleKeys.some((key) => bundleEventChanged(before?.[key], after?.[key])));
+
+const isUsableWireEvent = (
+  room: Room,
+  event?: Partial<IEvent>
+): event is Partial<IEvent> & { event_id: string } =>
+  typeof event?.event_id === 'string' &&
+  !event.unsigned?.redacted_because &&
+  !isKnownRedactedEventId(room, event.event_id);
+
+const missesWireReply = (room: Room, thread: Thread, raw?: IEvent): boolean => {
+  if (!isUsableWireEvent(room, raw)) return false;
+  const held = thread.findEventById?.(raw.event_id);
+  if (!held || held.status) return true;
+  const edit = getSameSenderBundledEdit(raw);
+  if (!isUsableWireEvent(room, edit)) return false;
+  const heldEditTs = Math.max(
+    0,
+    ...[held.replacingEvent?.()?.event, getSameSenderBundledEdit(held.event)]
+      .filter(
+        (candidate) => isUsableWireEvent(room, candidate) && candidate.sender === held.getSender()
+      )
+      .map((candidate) => finiteTs(candidate?.origin_server_ts))
+  );
+  return finiteTs(edit.origin_server_ts) > heldEditTs;
+};
+
+const hasUnbridgedPostGapTimeline = (thread: Thread, preGap: EventTimeline | undefined) => {
+  if (!preGap) return false;
+  const target = thread.getUnfilteredTimelineSet().getLiveTimeline();
+  return target !== preGap && target.getNeighbouringTimeline?.(Direction.Backward) == null;
+};
 
 const readiness = new WeakMap<Room, PrimitiveAtom<boolean>>();
 
@@ -62,43 +144,62 @@ export const useThreadListGapReady = (room: Room): boolean =>
 /**
  * A loaded thread whose newest events came in a gap loads its latest page again, as the SDK loads
  * a thread's first page: in a new segment after the gap, the replies before the gap would stay in
- * the old one, which cards do not read. An open thread's view moves past a gap at once and
- * recovers it itself, so a thread no longer holding its gap is left alone.
+ * the old one, which cards do not read. Once a live reply or open view has moved past the gap,
+ * backfill its existing segment instead of resetting it again.
  */
 const catchUpLoadedThread = async (
   mx: MatrixClient,
   thread: Thread,
+  preGapTimelines: WeakMap<Thread, EventTimeline>,
   unfinishedPages: WeakSet<Thread>,
   isStopped: () => boolean
 ): Promise<void> => {
-  const reset = (thread as unknown as ThreadGap).pendingTimelineReset;
-  if (!reset && !unfinishedPages.has(thread)) return;
-  // The reset consumes the SDK's gap marker even if pagination fails afterward.
-  unfinishedPages.add(thread);
-  if (reset) await thread.resetLiveTimeline();
+  const reset = hasPendingReset(thread);
+  if (reset) {
+    // The reset consumes the SDK's gap marker even if pagination fails afterward.
+    unfinishedPages.add(thread);
+    await thread.resetLiveTimeline();
+  } else {
+    await thread.flushPendingTimelineReset?.();
+  }
   if (isStopped()) return;
-  await mx.paginateEventTimeline(thread.getUnfilteredTimelineSet().getLiveTimeline(), {
-    backwards: true,
-  });
+  const target = thread.getUnfilteredTimelineSet().getLiveTimeline();
+  if (
+    !reset &&
+    !unfinishedPages.has(thread) &&
+    !hasUnbridgedPostGapTimeline(thread, preGapTimelines.get(thread))
+  )
+    return;
+  // Without a cursor the SDK requests the newest page, which cannot be prepended to live events.
+  const canPaginateBack =
+    typeof target.getEvents !== 'function' ||
+    target.getEvents().length === 0 ||
+    Boolean(target.getPaginationToken?.(Direction.Backward));
+  if (!reset && !canPaginateBack) return;
+  unfinishedPages.add(thread);
+  await mx.paginateEventTimeline(target, { backwards: true });
   if (isStopped()) return;
   unfinishedPages.delete(thread);
+  preGapTimelines.delete(thread);
   thread.emit(ThreadEvent.Update, thread);
 };
 
 /**
- * Reads the room's thread list from its newest activity until a root is no newer than `knownTs`
- * (the list is in order of latest activity) or the list ends, and hands each page to the SDK.
+ * Reads recent pages from the room's thread list. Check known threads independently of the
+ * room's sync watermark: a missed change in one thread can be older than activity in another.
  */
 const relistSince = async (
   mx: MatrixClient,
   room: Room,
-  knownTs: number,
+  since: number,
+  preGapTimelines: WeakMap<Thread, EventTimeline>,
   unfinishedPages: WeakSet<Thread>,
   isStopped: () => boolean
-): Promise<void> => {
+): Promise<number> => {
   const mapper = mx.getEventMapper();
   let from: string | null = null;
-  while (!isStopped()) {
+  let page1MaxWireTs = 0;
+  for (let pageCount = 1; pageCount <= MAX_GAP_PAGES && !isStopped(); pageCount += 1) {
     // eslint-disable-next-line no-await-in-loop
     const page = await mx.createThreadListMessagesRequest(
       room.roomId,
@@ -107,36 +208,83 @@ const relistSince = async (
       Direction.Backward,
       ThreadFilterType.All
     );
-    if (isStopped()) return;
-    const news = page.chunk
-      .map((event) => [mapper({ ...event, room_id: room.roomId }), event] as const)
-      .filter(([root]) => listedActivityTs(root) > knownTs);
-    const roots = news.map(([root]) => root);
-    const loaded = roots
-      .map((root) => room.getThread(root.getId() ?? ''))
-      .filter((thread): thread is Thread => !!thread?.initialEventsFetched);
-    room.processListedThreadRoots(
-      roots,
-      false,
-      news.map(([, event]) => event)
-    );
+    if (isStopped()) break;
+    // The mapper can update an existing root's unsigned bundle. Compare all wire evidence first.
+    const entries = page.chunk.map((raw) => {
+      const bundle = raw.unsigned?.['m.relations']?.[THREAD_RELATION_TYPE.name] as
+        ThreadBundle | undefined;
+      const ts = wireActivityTs(raw, bundle);
+      const thread = raw.event_id ? room.getThread(raw.event_id) : undefined;
+      if (!thread) return { raw, ts, stale: false };
+      const previous: ThreadBundle | undefined = thread.serverThreadSummary;
+      const title = bundle?.[titleKey];
+      const previousTitle = (previous ??
+        thread.rootEvent?.getServerAggregatedRelation?.<ThreadBundle>(THREAD_RELATION_TYPE.name))?.[
+        titleKey
+      ];
+      const missing =
+        unfinishedPages.has(thread) ||
+        replyKeys.some((key) => missesWireReply(room, thread, bundle?.[key])) ||
+        hasUnbridgedPostGapTimeline(thread, preGapTimelines.get(thread));
+      const count = bundle?.count;
+      const stale =
+        missing ||
+        (typeof count === 'number' && count !== previous?.count) ||
+        (isUsableWireEvent(room, title) && bundleEventChanged(previousTitle, title));
+      const loaded = thread.initialEventsFetched
+        ? {
+            thread,
+            previous,
+            catchUp:
+              missing ||
+              (typeof count === 'number' &&
+                count > thread.length - pendingThreadReplyCount(thread)) ||
+              (hasPendingReset(thread) && !thread.findEventById),
+          }
+        : undefined;
+      return { raw, ts, stale, loaded };
+    });
+    if (pageCount === 1) page1MaxWireTs = Math.max(0, ...entries.map(({ ts }) => ts));
+    const news = entries.filter(({ ts, stale }) => since === 0 || ts > since || stale);
+    const wire = news.map(({ raw }) => raw);
+    const roots = wire.map((raw) => mapper({ ...raw, room_id: room.roomId }));
+    room.processListedThreadRoots(roots, false, wire);
+    if (isStopped()) break;
+    const loaded = news.flatMap((entry) => entry.loaded ?? []);
+    for (const { thread, previous } of loaded) {
+      if (isStopped()) break;
+      if (summaryChanged(previous, thread.serverThreadSummary))
+        thread.emit(ThreadEvent.Update, thread);
+    }
+    if (isStopped()) break;
     // Let every page finish before a chained relist can start.
     // eslint-disable-next-line no-await-in-loop
     const results = await Promise.allSettled(
-      loaded.map((thread) => catchUpLoadedThread(mx, thread, unfinishedPages, isStopped))
+      loaded
+        .filter(({ catchUp }) => catchUp)
+        .map(({ thread }) =>
+          catchUpLoadedThread(mx, thread, preGapTimelines, unfinishedPages, isStopped)
+        )
     );
     const failures = results.filter((result) => result.status === 'rejected');
     // A loaded thread's 429 must hold off the relist even if another thread also failed.
     const failure = failures.find(({ reason }) => isRateLimited(reason)) ?? failures[0];
     if (failure) throw failure.reason;
-    if (news.length < page.chunk.length || !page.end || page.end === from) return;
+    if (
+      !page.end ||
+      page.end === from ||
+      since === 0 ||
+      (entries.some(({ ts }) => ts <= since) && !entries.at(-1)?.stale)
+    )
+      break;
     from = page.end;
   }
+  return page1MaxWireTs;
 };
 
 /**
  * Reads a room's thread list again after each limited sync, for the client's whole life, in the
- * rooms whose list the app read (a room's thread list view creates its thread list timelines);
+ * rooms whose list the app read or with loaded threads on a server that lists them;
  * call it before the client starts. Returns a function that stops it.
  */
 export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
@@ -144,6 +292,8 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
     onThread: () => undefined,
     onRoom: (room) => {
       const unfinishedPages = new WeakSet<Thread>();
+      const preGapTimelines = new WeakMap<Thread, EventTimeline>();
+      let lastSyncTs = 0;
       // Preserve any queued or failed portion of the gap until a read covers it.
       let pendingTs: number | undefined;
       let reading = false;
@@ -160,7 +310,15 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
           pendingTs = undefined;
           try {
             // eslint-disable-next-line no-await-in-loop
-            await relistSince(mx, room, since, unfinishedPages, () => stopped);
+            const wireTs = await relistSince(
+              mx,
+              room,
+              since,
+              preGapTimelines,
+              unfinishedPages,
+              () => stopped
+            );
+            if (!stopped) lastSyncTs = Math.max(lastSyncTs, wireTs);
           } catch (error) {
             if (stopped) break;
             // eslint-disable-next-line no-console
@@ -193,19 +351,47 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
       const onReset = (_room: Room | undefined, timelineSet: EventTimelineSet | undefined) => {
         // Only the room's own timeline resets at a gap; a thread's timeline resets for other reasons.
         if (timelineSet !== room.getUnfilteredTimelineSet()) return;
-        if (room.threadsTimelineSets.length === 0) return;
+        const threads = room.getThreads();
+        const hasLoadedThreads =
+          Thread.hasServerSideListSupport !== FeatureSupport.None &&
+          threads.some((thread) => thread.initialEventsFetched);
+        if (room.threadsTimelineSets.length === 0 && !hasLoadedThreads) return;
         // The reset comes before the events after the gap, so the threads still show what the
         // room knew before it.
-        const knownTs = Math.max(0, ...room.getThreads().map(threadActivityTs));
+        for (const thread of threads) {
+          if (thread.initialEventsFetched && !preGapTimelines.has(thread)) {
+            preGapTimelines.set(thread, thread.getUnfilteredTimelineSet().getLiveTimeline());
+          }
+        }
+        const knownTs = lastSyncTs > 0 ? lastSyncTs : fallbackConfirmedThreadsTs(threads);
         pendingTs = Math.min(pendingTs ?? knownTs, knownTs);
         if (!mx.listeners(ClientEvent.Sync).includes(onSync)) void read();
       };
+      const onTimeline = (
+        event: MatrixEvent,
+        _room: Room | undefined,
+        toStart: boolean | undefined,
+        removed: boolean,
+        data: IRoomTimelineData
+      ) => {
+        if (
+          !toStart &&
+          !removed &&
+          data?.liveEvent === true &&
+          !event.status &&
+          !room.threadsTimelineSets.some((set) => set === data.timeline.getTimelineSet())
+        ) {
+          lastSyncTs = Math.max(lastSyncTs, eventRevisionTs(event));
+        }
+      };
       room.on(RoomEvent.TimelineReset, onReset);
+      room.on(RoomEvent.Timeline, onTimeline);
       return () => {
         stopped = true;
         clearTimeout(retryTimer);
         mx.removeListener(ClientEvent.Sync, onSync);
         room.removeListener(RoomEvent.TimelineReset, onReset);
+        room.removeListener(RoomEvent.Timeline, onTimeline);
       };
     },
   });

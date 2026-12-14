@@ -25,6 +25,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { saveCachedThreadSummaries } from '../../event-store/cache/db';
 import { buildThreadRecord } from '../../event-store/threads/threadRecord';
 import * as threadSummaryState from '../../event-store/threads/threadSummaryState';
+import { relistThreadsAfterGaps } from '../../matrix/client/threadListGaps';
 import { getAppliedEdit, installEventContentGuard } from '../../matrix/protocol/untrustedContent';
 import { keepThreadTitles } from './threadTitleWatch';
 import { mapCachedPagesForOverview } from '../overview/threadOverviewCacheHydration';
@@ -375,6 +376,55 @@ describe('thread titles a device did not see arrive', () => {
     expect(thread.replyToEvent?.getId()).toBe('$later');
     expect(room.findEventById('$title')).toBeUndefined();
     expect(stored()?.summaryText).toBe(TITLE);
+  });
+
+  it('publishes a listed title on a loaded SDK thread without waiting for replies', async () => {
+    const f = await loadedThread();
+    const room = f.room();
+    f.thread.initialEventsFetched = true;
+    // A detached root keeps its old unsigned bundle when the mapper updates the room's root.
+    f.thread.rootEvent = new MatrixEvent(root());
+    f.insert(f.map(laterQuestion()));
+    f.watch();
+    expect(stored()).toBeUndefined();
+    const listed = listedRoot(laterQuestion(), 2, titleNotice());
+    const request = vi.spyOn(f.mx, 'createThreadListMessagesRequest').mockResolvedValue({
+      start: 'recent',
+      chunk: [listed],
+    });
+    const paginate = vi.spyOn(f.mx, 'paginateEventTimeline');
+    stops.push(relistThreadsAfterGaps(f.mx));
+    const gap = () =>
+      room.emit(RoomEvent.TimelineReset, room, room.getUnfilteredTimelineSet(), false);
+    gap();
+    await vi.waitFor(() => expect(stored()?.summaryText).toBe(TITLE));
+    expect(f.thread.rootEvent.getUnsigned()['m.relations']).toBeUndefined();
+    expect(paginate).not.toHaveBeenCalled();
+
+    f.insert(f.map(titleNotice()));
+    f.redact('$title');
+    expect(room.findEventById('$title')?.isRedacted()).toBe(true);
+    request.mockResolvedValue({
+      start: 'recent',
+      chunk: [listedRoot(laterQuestion(), 3, titleNotice())],
+    });
+    gap();
+    await settle();
+    expect(stored()).toBeUndefined();
+
+    const manual = titleNotice('$newer', 400, 'Newer manual title');
+    const metadata = manual.content['io.mindroom.thread_summary'] as Record<string, unknown>;
+    metadata.model = 'manual';
+    f.insert(f.map(manual));
+    f.update();
+    expect(stored()).toMatchObject({ isManual: true, summaryText: 'Newer manual title' });
+    request.mockResolvedValue({
+      start: 'recent',
+      chunk: [listedRoot(laterQuestion(), 4, titleNotice('$other', 300, 'Older listed title'))],
+    });
+    gap();
+    await settle();
+    expect(stored()?.summaryText).toBe('Newer manual title');
   });
 
   it('keeps the title a loaded page held', async () => {

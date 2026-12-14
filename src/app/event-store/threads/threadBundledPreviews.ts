@@ -3,7 +3,11 @@ import { resolveThreadRevision, threadEditRevision } from './threadRevision';
 import { getSameSenderBundledEdit } from '../../matrix/editEvent';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { isFoldedSecretRequestEvent } from '../../matrix/protocol/secretRequestPreview';
-import { isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
+import {
+  getNoticeTitle,
+  isThreadSummaryEvent,
+  pickLatestThreadSummaryInfo,
+} from '../../matrix/protocol/threadSummary';
 
 const object = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
@@ -49,14 +53,15 @@ export const getBundledThreadPreviews = (
   /** The bundle's own latest thread event and its revision time: when the server sorted it. */
   latest?: { id: string; ts: number };
 } => {
+  const source = evidence ? { source: evidence } : {};
   if (!root || root.getType?.() === 'm.room.encrypted' || room.hasEncryptionStateEvent?.())
-    return { source: evidence };
+    return source;
   const rootId = root.getId();
   const bundle = evidence ? evidence.bundle : getRootThreadBundle(root);
-  if (!rootId || !object(bundle)) return { source: evidence };
+  if (!rootId) return source;
 
-  const read = (key: string, title: boolean): MatrixEvent | undefined => {
-    const raw = bundle[key];
+  const read = (from: unknown, key: string, title: boolean): MatrixEvent | undefined => {
+    const raw = object(from) ? from[key] : undefined;
     if (
       !object(raw) ||
       !object(raw.content) ||
@@ -78,9 +83,8 @@ export const getBundledThreadPreviews = (
     const marked =
       raw.content.msgtype === 'm.notice' && !!raw.content['io.mindroom.thread_summary'];
     if (marked !== title) return undefined;
-    const known = room.getThread(rootId)?.findEventById(raw.event_id);
-    if (known?.isRedacted() || (evidence && isKnownRedactedEventId(room, raw.event_id)))
-      return undefined;
+    const known = room.getThread?.(rootId)?.findEventById(raw.event_id);
+    if (known?.isRedacted() || isKnownRedactedEventId(room, raw.event_id)) return undefined;
     const rawUnsigned = object(raw.unsigned) ? raw.unsigned : undefined;
     const rawRelations =
       rawUnsigned && object(rawUnsigned['m.relations']) ? rawUnsigned['m.relations'] : undefined;
@@ -134,22 +138,34 @@ export const getBundledThreadPreviews = (
     }
     return event;
   };
-  const latest = bundle.latest_event;
+  let title = read(bundle, 'io.mindroom.title', true);
+  if (!evidence) {
+    const server = room.getThread?.(rootId)?.serverThreadSummary;
+    const listed = server === bundle ? undefined : read(server, 'io.mindroom.title', true);
+    if (!title) title = listed;
+    else if (listed) {
+      const rootInfo = getNoticeTitle(room, rootId, title, true);
+      const listedInfo = getNoticeTitle(room, rootId, listed, true);
+      if (listedInfo && pickLatestThreadSummaryInfo(rootInfo, listedInfo) === listedInfo)
+        title = listed;
+    }
+  }
+  const latest = object(bundle) ? bundle.latest_event : undefined;
   const editTs = object(latest) ? getSameSenderBundledEdit(latest)?.origin_server_ts : undefined;
   const latestTs =
     object(latest) && typeof latest.origin_server_ts === 'number'
       ? Math.max(latest.origin_server_ts, typeof editTs === 'number' ? editTs : -Infinity)
       : undefined;
-  const extended = read('io.mindroom.latest_reply', false);
+  const extended = read(bundle, 'io.mindroom.latest_reply', false);
   const id = extended?.getId();
   // The extension chooses the conversational reply. Either slot can carry its newest edit.
   const reply =
     id && object(latest) && latest.event_id === id
-      ? resolveThreadRevision(room, id, [extended, read('latest_event', false)])?.event
-      : (extended ?? (evidence && read('latest_event', false)));
+      ? resolveThreadRevision(room, id, [extended, read(bundle, 'latest_event', false)])?.event
+      : (extended ?? (evidence && read(bundle, 'latest_event', false)));
   return {
-    source: evidence,
-    title: read('io.mindroom.title', true),
+    ...source,
+    title,
     reply: isFoldedSecretRequestEvent(reply, room.myUserId, room) ? undefined : reply,
     ...(object(latest) && typeof latest.event_id === 'string' && latestTs !== undefined
       ? { latest: { id: latest.event_id, ts: latestTs } }
