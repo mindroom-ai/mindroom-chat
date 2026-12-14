@@ -349,6 +349,22 @@ test('reply stats show what a reply and the conversation so far cost', async ({
   );
   expect(outside).toEqual([]);
   await page.screenshot({ path: testInfo.outputPath('phone-dialog-es.png') });
+
+  const esHistory = esConversation.getByRole('list', {
+    name: es.mindroomUi.messages.mindroomReplyDetails!.costHistory,
+  });
+  const esCaption = esConversation.getByText('Coste por respuesta', { exact: true }).locator('..');
+  await esHistory.locator('..').scrollIntoViewIfNeeded();
+  const { x, y, width, height } = (await esHistory.boundingBox())!;
+  const lowerBound = esCaption.getByText('Respuesta 3: ≥ 0,0026 US$', { exact: true });
+  // The longer price must stay pointed even near an edge of the original hit area.
+  await page.mouse.move(x + width - 8, y + 4);
+  await expect(lowerBound).toBeVisible();
+  await page.mouse.move(x + width - 8, y + height - 4);
+  await expect(lowerBound).toBeInViewport();
+  expect((await esHistory.boundingBox())?.y).toBeCloseTo(y, 0);
+  await page.mouse.move(x + 8, y + 4);
+  await expect(esCaption.getByText('Respuesta 1: 0,0034 US$', { exact: true })).toBeVisible();
 });
 
 test('streamed reply costs load directly and reopen without more relations requests', async ({
@@ -434,6 +450,7 @@ test('streamed reply costs load directly and reopen without more relations reque
     .getByRole('listitem');
   await expect(bars).toHaveCount(40);
   await expect(bars.last()).toHaveText('Reply 65: $0.01');
+  await expect(cost.getByText('26–65', { exact: true })).toBeVisible();
   await expect(older).toHaveCount(0);
   expect(relations).toHaveLength(1);
   expect(relations[0]?.pathname).toMatch(/\/m\.thread$/);

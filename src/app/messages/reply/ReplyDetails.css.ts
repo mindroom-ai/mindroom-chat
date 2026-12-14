@@ -151,14 +151,14 @@ export const Bar = styleVariants({
   later: [barBase, { backgroundColor: color.Primary.ContainerLine }],
 });
 
-// Keep the chart unit beside its readout, even when long strings wrap.
+// A wrapping readout below the bars does not move their hit area.
 export const Caption = style({
   display: 'flex',
   justifyContent: 'space-between',
   flexWrap: 'wrap',
   alignItems: 'baseline',
   gap: `${toRem(2)} ${config.space.S300}`,
-  marginBlockEnd: toRem(4),
+  marginBlockStart: toRem(4),
   fontSize: toRem(12),
   lineHeight: toRem(16),
   color: color.SurfaceVariant.OnContainer,

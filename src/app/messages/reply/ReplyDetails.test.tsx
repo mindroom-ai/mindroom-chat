@@ -131,9 +131,9 @@ const costThread = (runs: readonly Record<string, unknown>[], historyComplete = 
 const histogram = () =>
   container.querySelector('ol[aria-label="Cost of each reply in this conversation"]');
 const bars = () => [...(histogram()?.querySelectorAll('li') ?? [])];
-const chartHeader = () => histogram()?.previousElementSibling;
+const chartCaption = () => histogram()?.nextElementSibling;
 const caption = () =>
-  [...(chartHeader()?.lastElementChild?.children ?? [])].map((part) => part.textContent);
+  [...(chartCaption()?.lastElementChild?.children ?? [])].map((part) => part.textContent);
 /** A pointer event as React reads it, which jsdom cannot construct with a pointer type. */
 const pointer = (target: Element, type: string, clientX: number, pointerType: string) => {
   const event = new MouseEvent(type, { bubbles: true, clientX, relatedTarget: document.body });
@@ -534,7 +534,7 @@ describe('ReplyDetails', () => {
       ['Reply 3: $0.0051', 'current', 'true'],
       ['Reply 4: $0.0026', 'later', null],
     ]);
-    expect(chartHeader()?.firstElementChild?.textContent).toBe('Cost by reply');
+    expect(chartCaption()?.firstElementChild?.textContent).toBe('Cost by reply');
     expect(caption()).toEqual(['This reply · 3 of 4']);
   });
 
@@ -653,7 +653,7 @@ describe('ReplyDetails', () => {
     ]);
   });
 
-  it("keeps the conversation headline compact and each breakdown count exact", () => {
+  it('keeps the conversation headline compact and each breakdown count exact', () => {
     const earlier = { cacheRead: 52_000_000, cacheWrite: 8_000_000, input: 1_000_000 };
     const shown = { cacheRead: 100_000, cacheWrite: 300_000, newInput: 100_000, output: 200_000 };
     render(reply, '$r2', thread([0.01, 0.02], true, [earlier, shown]));

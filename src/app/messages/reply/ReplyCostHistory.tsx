@@ -64,18 +64,6 @@ export function ReplyCostHistory({
   } else caption = t('mindroomUi.messages.mindroomReplyDetails.thisReply');
   return (
     <div>
-      <div className={css.Caption}>
-        <span className={css.ChartTitle}>
-          {t('mindroomUi.messages.mindroomReplyDetails.costByReply')}
-        </span>
-        <span className={css.ChartReading}>
-          <bdi>{caption}</bdi>
-          {/* A long thread shows a window of its replies; the range says which. */}
-          {historyComplete && shown.length < replies.length && (
-            <bdi className={css.Range}>{start + 1}–{start + shown.length}</bdi>
-          )}
-        </span>
-      </div>
       {/* Keep list semantics in Safari VoiceOver when list-style is none. */}
       {/* eslint-disable-next-line jsx-a11y/no-redundant-roles */}
       <ol
@@ -108,6 +96,20 @@ export function ReplyCostHistory({
           );
         })}
       </ol>
+      <div className={css.Caption}>
+        <span className={css.ChartTitle}>
+          {t('mindroomUi.messages.mindroomReplyDetails.costByReply')}
+        </span>
+        <span className={css.ChartReading}>
+          <bdi>{caption}</bdi>
+          {/* A long thread shows a window of its replies; the range says which. */}
+          {historyComplete && shown.length < replies.length && (
+            <bdi className={css.Range}>
+              {start + 1}–{start + shown.length}
+            </bdi>
+          )}
+        </span>
+      </div>
     </div>
   );
 }
