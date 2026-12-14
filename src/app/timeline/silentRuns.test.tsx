@@ -348,9 +348,9 @@ describe('silent scheduled audits', () => {
     const [fold] = planSilentRunFolds([audit], () => false);
     expect(fold?.runs).toEqual([parsed]);
     render(<SilentRunBreak runs={fold!.runs} viewerId={ME} />);
-    fireEvent.click(screen.getByRole('button', { name: /1 silent check/ }));
+    fireEvent.click(screen.getByRole('button', { name: /1 silent run/ }));
     expect(screen.getByText('Inspect the sample sensor')).toBeTruthy();
-    expect(screen.getByText('No report')).toBeTruthy();
+    expect(screen.getByText('No reply')).toBeTruthy();
   });
 
   it.each(['prefixed', 'room-rostered', 'departed-room-rostered'])(
@@ -658,7 +658,7 @@ describe('silent scheduled audits', () => {
       key.resolve();
       await decrypt.mock.results[0]?.value;
     });
-    expect(screen.queryByRole('button', { name: /silent check/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /silent run/ })).toBeNull();
     expect(encrypted.isRedacted()).toBe(true);
   });
 
@@ -739,7 +739,7 @@ describe('silent scheduled audits', () => {
         measureElement: vi.fn(),
       });
       render(<>{tiles}</>);
-      const pill = screen.getByRole('button', { name: /1 silent check.*1 tool error/ });
+      const pill = screen.getByRole('button', { name: /1 silent run.*1 tool error/ });
       expect(pill.getAttribute('aria-expanded')).toBe('false');
       expect(screen.queryByText('Inspect the sample sensor')).toBeNull();
       expect(pill.closest('[data-index]')?.textContent).not.toContain('New Messages');
@@ -747,7 +747,7 @@ describe('silent scheduled audits', () => {
       expect(pill.getAttribute('aria-expanded')).toBe('true');
       expect(screen.getByText('Inspect the sample sensor')).toBeTruthy();
       expect(screen.getByText('Some details were truncated.')).toBeTruthy();
-      expect(screen.getByText('No report')).toBeTruthy();
+      expect(screen.getByText('No reply')).toBeTruthy();
       expect(screen.getByText('fixture-$solo')).toBeTruthy();
       expect(screen.getByRole('button', { name: 'Copy ID' })).toBeTruthy();
       expect(screen.getByText(/Example Model.*60 tokens/)).toBeTruthy();
@@ -802,7 +802,7 @@ describe('silent scheduled audits', () => {
 
       const date = screen.getByRole('separator');
       const auditRow = screen
-        .getByRole('button', { name: /1 silent check/ })
+        .getByRole('button', { name: /1 silent run/ })
         .closest('[data-room-row-index]');
       expect(date.closest('[data-room-row-index]')).toBe(auditRow);
       expect(estimateSize(2 - start)).toBe(26.5 + DAY_DIVIDER_ESTIMATE_PX);
@@ -854,7 +854,7 @@ describe('silent scheduled audits', () => {
     const audit = readSilentRun(item)!;
     expect(audit.sender).toBe(sender);
     render(<SilentRunBreak runs={[audit]} viewerId={ME} />);
-    fireEvent.click(screen.getByRole('button', { name: `1 silent check · ${label}` }));
+    fireEvent.click(screen.getByRole('button', { name: `1 silent run · ${label}` }));
     expect(screen.getAllByText(label)).toHaveLength(2);
     if (label !== '@sample') expect(screen.queryByText('@sample')).toBeNull();
   });
@@ -881,7 +881,7 @@ describe('silent scheduled audits', () => {
       )
     )!;
     render(<SilentRunBreak runs={[audit]} />);
-    fireEvent.click(screen.getByRole('button', { name: /1 silent check.*1 tool error/ }));
+    fireEvent.click(screen.getByRole('button', { name: /1 silent run.*1 tool error/ }));
     const steps = screen.getAllByText(/^(sample_sensor|check_power)$/);
     expect(
       steps.map((node) => [
@@ -913,7 +913,7 @@ describe('silent scheduled audits', () => {
     )!;
     expect(audit.truncated).toBe(true);
     render(<SilentRunBreak runs={[audit]} />);
-    fireEvent.click(screen.getByRole('button', { name: /1 silent check/ }));
+    fireEvent.click(screen.getByRole('button', { name: /1 silent run/ }));
     expect(screen.getByText('Some details were truncated.')).toBeTruthy();
   });
 
@@ -943,7 +943,7 @@ describe('silent scheduled audits', () => {
       renderProjectedRoom(room, projection, view, [3 - windowStart], windowStart, readUpto);
       expect(!!screen.queryByText('New Messages')).toBe(showsDivider);
       expect(screen.getByText('$mounted-message')).toBeTruthy();
-      expect(screen.queryByRole('button', { name: /silent check/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: /silent run/ })).toBeNull();
     }
   );
 
@@ -989,7 +989,7 @@ describe('silent scheduled audits', () => {
         })}
       </>
     );
-    fireEvent.click(screen.getByRole('button', { name: /12 silent checks.*1 tool error/ }));
+    fireEvent.click(screen.getByRole('button', { name: /12 silent runs.*1 tool error/ }));
     expect(screen.getAllByRole('button', { name: /Sample check/ })).toHaveLength(10);
     expect(screen.getAllByRole('button', { name: /Sample check/ })[0]?.textContent).toContain(
       '$11'
@@ -1024,7 +1024,7 @@ describe('silent scheduled audits', () => {
     render(
       <SilentRunBreak runs={[audit('$same-first', 0), audit('$same-last', 60_000)]} viewerId={ME} />
     );
-    fireEvent.click(screen.getByRole('button', { name: /2 silent checks/ }));
+    fireEvent.click(screen.getByRole('button', { name: /2 silent runs/ }));
     const items = screen.getAllByRole('button', { name: /1 tool/ });
     expect(items).toHaveLength(2);
     expect(items[0]?.textContent).not.toContain('Check sample battery');
@@ -1317,7 +1317,7 @@ describe('silent scheduled audits', () => {
     const onRoomRedaction = vi.fn();
     room.on(RoomEvent.Redaction, onRoomRedaction);
     const view = render(<ThreadAuditHistory room={room} />);
-    fireEvent.click(await screen.findByRole('button', { name: /1 silent check/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /1 silent run/ }));
     expect(screen.getByText('Sample recovered prompt')).toBeTruthy();
     const target = room.getKnownEvent('$recovered');
     expect(target).toBeDefined();
@@ -1341,7 +1341,7 @@ describe('silent scheduled audits', () => {
     expect(onRoomRedaction).not.toHaveBeenCalled();
     expect(target?.isRedacted()).toBe(true);
     expect(screen.queryByText('Sample recovered prompt')).toBeNull();
-    expect(screen.queryByRole('button', { name: /silent check/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /silent run/ })).toBeNull();
     view.unmount();
     expect(room.getKnownEvent('$recovered')).toBeUndefined();
   });

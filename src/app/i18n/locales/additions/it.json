@@ -1956,14 +1956,14 @@
         "hide_other": "Nascondi {{count}} messaggi"
       },
       "silentRun": {
-        "checks_many": "{{count, number}} controlli silenziosi",
+        "checks_many": "{{count, number}} esecuzioni silenziose",
         "errors_many": "{{count, number}} errori degli strumenti",
-        "checks_one": "{{count, number}} controllo silenzioso",
+        "checks_one": "{{count, number}} esecuzione silenziosa",
         "errors_one": "{{count, number}} errore dello strumento",
-        "checks_other": "{{count, number}} controlli silenziosi",
+        "checks_other": "{{count, number}} esecuzioni silenziose",
         "errors_other": "{{count, number}} errori degli strumenti",
         "showAll": "Mostra tutte le {{count, number}} esecuzioni",
-        "noReport": "Nessun rapporto",
+        "noReport": "Nessuna risposta",
         "suppressed": "Nascosto dall’hook",
         "truncated": "Alcuni dettagli sono stati troncati."
       },

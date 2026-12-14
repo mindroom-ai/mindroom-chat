@@ -1922,12 +1922,12 @@
         "hide_other": "{{count}} berichten verbergen"
       },
       "silentRun": {
-        "checks_one": "{{count, number}} stille controle",
+        "checks_one": "{{count, number}} stille uitvoering",
         "errors_one": "{{count, number}} toolfout",
-        "checks_other": "{{count, number}} stille controles",
+        "checks_other": "{{count, number}} stille uitvoeringen",
         "errors_other": "{{count, number}} toolfouten",
         "showAll": "Alle {{count, number}} uitvoeringen tonen",
-        "noReport": "Geen rapport",
+        "noReport": "Geen reactie",
         "suppressed": "Verborgen door hook",
         "truncated": "Sommige details zijn afgekapt."
       },
