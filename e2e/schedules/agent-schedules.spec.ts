@@ -84,14 +84,24 @@ async function editScheduleFromOverview(page: Page, stack: AgentStack, legacyRou
   const writePowerLevels = (content: Record<string, unknown>) =>
     sendStateEvent(homeserver, routerToken(stack), roomId, 'm.room.power_levels', '', content);
   const changeReplyMode = async (mode: 'mentions' | 'reset', reply: RegExp) => {
-    await sendRoomMessage(homeserver, tester.accessToken, roomId, {
+    const commandId = await sendRoomMessage(homeserver, tester.accessToken, roomId, {
       msgtype: 'm.text',
       body: `!reply_mode ${mode}`,
     });
     await expect
-      .poll(async () => (await lobbyEvents(stack)).some((event) => reply.test(bodyOf(event))), {
-        message: `the reply to !reply_mode ${mode}`,
-      })
+      .poll(
+        async () => {
+          const events = await lobbyEvents(stack);
+          const commandIndex = events.findIndex((event) => event.event_id === commandId);
+          return (
+            commandIndex >= 0 &&
+            events
+              .slice(commandIndex + 1)
+              .some((event) => event.sender !== tester.userId && reply.test(bodyOf(event)))
+          );
+        },
+        { message: `the reply to !reply_mode ${mode} (${commandId})` }
+      )
       .toBe(true);
   };
   if (needsAdmin) {
