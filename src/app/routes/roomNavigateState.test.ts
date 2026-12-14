@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  getLocationRoomThreadExitTarget,
+  getPendingThreadOriginFromHistoryState,
   getRoomThreadExitTargetFromHistoryState,
+  getRoutedPendingThreadOrigin,
+  withPendingThreadOriginState,
+  withoutPendingThreadOriginState,
   ROOM_THREAD_EXIT_TARGET_STATE_KEY,
   setRoomThreadExitTargetForHistoryState,
   withRoomThreadExitTargetState,
@@ -148,5 +153,41 @@ describe('roomNavigateState', () => {
       JSON.stringify(target)
     );
     expect(getRoomThreadExitTargetFromHistoryState({ key: 'entry-return-origin' })).toEqual(target);
+  });
+
+  it('carries a pending origin only in router state, and removes it without altering other state', () => {
+    const pending = { roomId: '!room', eventId: '$event', exitPath: '/threads/', sessionId: 'a' };
+    const state = withPendingThreadOriginState({ source: 'mention' }, pending);
+    const location = {
+      pathname: '/home/!room/%24event',
+      search: '',
+      hash: '',
+      key: 'pending',
+      state,
+    };
+    expect(getRoutedPendingThreadOrigin(location)).toEqual(pending);
+    expect(
+      getRoutedPendingThreadOrigin({ ...location, pathname: '/home/!room/$other' })
+    ).toBeUndefined();
+    expect(getPendingThreadOriginFromHistoryState({ key: location.key })).toBeUndefined();
+    expect(withoutPendingThreadOriginState(state)).toEqual({ source: 'mention' });
+    expect(getPendingThreadOriginFromHistoryState({ usr: state })).toEqual(pending);
+    expect(window.sessionStorage.setItem).not.toHaveBeenCalled();
+  });
+
+  it('only reads browser exit state when it belongs to the supplied location', () => {
+    const target = { roomId: '!room', threadId: '$root', exitPath: '/threads/' };
+    const location = {
+      pathname: '/home/!room/',
+      search: '?threadId=$root',
+      hash: '',
+      key: 'current',
+      state: null,
+    };
+    const usr = withRoomThreadExitTargetState(null, target);
+    Object.assign(window, { history: { state: { key: 'other', usr } } });
+    expect(getLocationRoomThreadExitTarget(location)).toBeUndefined();
+    Object.assign(window, { history: { state: { key: location.key, usr } } });
+    expect(getLocationRoomThreadExitTarget(location)).toMatchObject(target);
   });
 });

@@ -96,9 +96,20 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
   const useAuthentication = useMediaAuthentication();
   // Use the same renderer input as Activity, including the newest readable edit.
   const root = threadRootForDisplay(room, entry.threadRootId, local?.root);
-  const replyEvent = hasMessagePreviews()
-    ? getThreadSignalsReader(mx).read(room, entry, myUserId, Date.now(), local).lastReply?.event
+  const reply = hasMessagePreviews()
+    ? getThreadSignalsReader(mx).read(room, entry, myUserId, Date.now(), local).lastReply
     : undefined;
+  // A signal must match the selected revision or a newer, verified textless original.
+  const { replySource, textlessReplyIds } = threadRecord.presentation;
+  const replyEvent =
+    reply &&
+    (reply.eventId === replySource?.eventId
+      ? reply.editId === replySource.edit?.eventId
+      : reply.editId === undefined &&
+        textlessReplyIds?.includes(reply.eventId) &&
+        (!replySource || (replySource.ts !== undefined && reply.ts > replySource.ts)))
+      ? reply.event
+      : undefined;
   const replyPreview = useMessagePreview(replyEvent, myUserId);
   const replySender = replyEvent?.sender;
   const pluginTitle = useMessagePreview(

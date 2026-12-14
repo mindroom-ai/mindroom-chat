@@ -18,22 +18,13 @@ import {
   getVisibleThreadMessageCount,
 } from './threadUtils';
 import { getThreadReplyCount } from './threadRecord';
-import type { ThreadRevision } from './threadRevision';
+import { mentionsViewer, type ThreadRevision } from './threadRevision';
 import { roomThreadListIsListed } from './roomThreadList';
 
 export const directlyMentions = (event: MatrixEvent | undefined, userId: string): boolean => {
   const replacement: unknown = event?.replacingEvent?.()?.getContent?.();
   const content: unknown = isRecord(replacement) ? replacement : event?.getContent?.();
-  return mentions(content, userId);
-};
-
-const mentions = (content: unknown, userId: string): boolean => {
-  if (!isRecord(content)) return false;
-  const edited = content['m.new_content'];
-  const mentions = (isRecord(edited) ? edited : content)['m.mentions'];
-  return (
-    isRecord(mentions) && Array.isArray(mentions.user_ids) && mentions.user_ids.includes(userId)
-  );
+  return mentionsViewer(content, userId);
 };
 
 const getPendingOwnThreadReply = (
@@ -43,7 +34,7 @@ const getPendingOwnThreadReply = (
 ): MatrixEvent | undefined => {
   if (!currentUserId) return undefined;
 
-  return (room.relations?.getAllChildEventsForEvent(threadRootId) ?? [])
+  return (room.relations?.getAllChildEventsForEvent?.(threadRootId) ?? [])
     .filter((event) => {
       const relation = event.getRelation?.();
       const isDirectThreadReply =
@@ -74,7 +65,7 @@ const involvesUser = (
   content?: Record<string, unknown>
 ) =>
   event?.getSender?.() === userId ||
-  (content ? mentions(content, userId) : directlyMentions(event, userId));
+  (content ? mentionsViewer(content, userId) : directlyMentions(event, userId));
 
 /** A saved revision with no event also displaces an older loaded mention. */
 export const findInvolvedReply = (
@@ -82,12 +73,13 @@ export const findInvolvedReply = (
   userId: string,
   selected?: ThreadRevision
 ) => {
-  if (selected?.event && involvesUser(selected.event, userId, selected.content))
-    return selected.event;
-  return replies.findLast(
-    (event) =>
-      (!selected || event.getId() !== selected.source.eventId) && involvesUser(event, userId)
+  const source = selected?.source;
+  if (source && (source.senderId === userId || source.mentionsViewer))
+    return { eventId: source.eventId, senderId: source.senderId };
+  const other = replies.findLast(
+    (event) => event.getId() !== source?.eventId && involvesUser(event, userId)
   );
+  return other && { eventId: other.getId()!, senderId: other.getSender() };
 };
 
 export const isUserInvolvedInThread = ({

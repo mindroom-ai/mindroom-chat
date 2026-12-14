@@ -1,7 +1,9 @@
 import { useCallback, useMemo } from 'react';
-import { NavigateOptions, useNavigate } from 'react-router-dom';
+import { NavigateOptions, useLocation, useNavigate } from 'react-router-dom';
 import { useAtomValue } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
+import { useLatestRef } from '../lib/hooks/useLatestRef';
+import { getActiveSession } from '../matrix/session/sessions';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useSelectedSpace } from './useSelectedSpace';
 import { useDirectSelected } from '../routes/useDirectSelected';
@@ -11,7 +13,7 @@ import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import { getAncestorSpaceIds, isInSpace } from '../matrix/state/spaceAncestors';
 import type { RoomToParents } from '../matrix/types/room';
 import { mDirectAtom } from '../matrix/state/mDirectList';
-import { getCanonicalAliasOrRoomId, getCanonicalAliasRoomId, isRoomAlias } from '../matrix/matrix';
+import { getCanonicalAliasOrRoomId } from '../matrix/matrix';
 import {
   getActivityRoomPath,
   getDirectRoomPath,
@@ -21,7 +23,13 @@ import {
   getThreadsRoomPath,
   withSearchParam,
 } from '../routes/pathUtils';
-import { navigateToRoomThread, type NavigateRoomThreadOptions } from './threadNavigation';
+import {
+  navigateToRoomThread,
+  resolveInheritableOverviewOrigin,
+  type NavigateRoomThreadOptions,
+} from './threadNavigation';
+import { withPendingThreadOriginState } from '../routes/roomNavigateState';
+import { resolveKnownRoomId } from './useResolvedRoomIdOrAlias';
 import { useRoomRouteParams } from './useRoomRouteParams';
 import { isJoinedRoom } from './routeVisibility';
 import { currentHistoryLocation } from '../routes/historyStack';
@@ -66,14 +74,6 @@ type RoutePlace = {
   roomSegment?: string;
 };
 
-/** Whether the route's room segment names the room, by ID or by an alias the client knows. */
-const routeShowsRoom = (mx: MatrixClient, roomSegment: string | undefined, roomId: string) => {
-  if (roomSegment === roomId) return true;
-  return (
-    !!roomSegment && isRoomAlias(roomSegment) && getCanonicalAliasRoomId(mx, roomSegment) === roomId
-  );
-};
-
 const getRoomPath = (
   mx: MatrixClient,
   roomToParents: RoomToParents,
@@ -89,7 +89,7 @@ const getRoomPath = (
     : getCanonicalAliasOrRoomId(mx, roomId);
   // The room the route shows stays in the route's section: another section is another page,
   // which mounts the room view again (a phone's keyboard closes, the view starts over).
-  const shown = routeShowsRoom(mx, route.roomSegment, roomId);
+  const shown = resolveKnownRoomId(mx, route.roomSegment) === roomId;
 
   if (shown && route.section) {
     return route.section === 'activity'
@@ -122,6 +122,8 @@ const getRoomPath = (
   return getHomeRoomPath(roomIdOrAlias, eventId);
 };
 
+export type NavigateRoomOptions = NavigateOptions & { preserveOverviewOrigin?: boolean };
+
 /**
  * Navigation to rooms, threads and events. The room the route shows keeps its address's section.
  * Another room opens in the selected space when it is part of it, as a direct room when it is
@@ -134,6 +136,7 @@ export const useRoomNavigate = ({ keepHomeDms = false }: { keepHomeDms?: boolean
   // Paths name rooms and spaces by their canonical alias when they have one.
   const client = useMatrixClient();
   const navigate = useNavigate();
+  const locationRef = useLatestRef(useLocation());
   // The route's room segment, an alias unresolved: it resolves only when navigating, not in every
   // row's render.
   const { roomIdOrAlias: roomSegment } = useRoomRouteParams();
@@ -178,10 +181,39 @@ export const useRoomNavigate = ({ keepHomeDms = false }: { keepHomeDms?: boolean
 
   /** Opens a room, at `eventId` when given, in the section `roomPath` picks for it. */
   const navigateRoom = useCallback(
-    (roomId: string, eventId?: string, opts?: NavigateOptions): void => {
-      void navigate(roomPath(roomId, eventId), opts);
+    (roomId: string, eventId?: string, opts?: NavigateRoomOptions): void => {
+      const { preserveOverviewOrigin, ...routerOpts } = opts ?? {};
+      const origin =
+        eventId && preserveOverviewOrigin
+          ? resolveInheritableOverviewOrigin(
+              {
+                mx: client,
+                roomToParents,
+                directRooms: directChats,
+                location: locationRef.current,
+              },
+              roomId,
+              getActiveSession()?.sessionId
+            )
+          : undefined;
+      if (eventId && origin) {
+        const { exitPath, useHistoryBack, sessionId } = origin;
+        void navigate(roomPath(roomId, eventId), {
+          ...routerOpts,
+          replace: true,
+          state: withPendingThreadOriginState(routerOpts.state, {
+            roomId,
+            eventId,
+            exitPath,
+            useHistoryBack,
+            sessionId,
+          }),
+        });
+        return;
+      }
+      void navigate(roomPath(roomId, eventId), opts ? routerOpts : undefined);
     },
-    [navigate, roomPath]
+    [client, directChats, locationRef, navigate, roomPath, roomToParents]
   );
 
   /** Opens a space's own page, addressed by its canonical alias when it has one. */
@@ -221,8 +253,11 @@ export const useRoomNavigate = ({ keepHomeDms = false }: { keepHomeDms?: boolean
         eventId,
         opts,
         location: currentHistoryLocation(),
+        overviewRoute: opts?.preserveOverviewOrigin
+          ? { mx: client, roomToParents, directRooms: directChats, location: locationRef.current }
+          : undefined,
       }),
-    [navigateRoomThreadDirect]
+    [client, directChats, locationRef, navigateRoomThreadDirect, roomToParents]
   );
 
   return useMemo(

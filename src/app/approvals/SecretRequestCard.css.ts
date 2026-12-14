@@ -63,6 +63,8 @@ export const LinkText = style({ minInlineSize: 0, overflowWrap: 'anywhere' });
 /** The requester's choice, field and buttons, which lie in the card as if no element held them. */
 export const Answer = style({ display: 'contents' });
 
+export const ErrorActions = style({ alignSelf: 'flex-start' });
+
 /** The choice of how long a temporary secret is kept: its options, one to a line. */
 export const Keep = style({
   display: 'flex',

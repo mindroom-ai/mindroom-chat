@@ -30,7 +30,7 @@ import { setThreadResolved } from '../tags/useMutateThreadTags';
 import { useRoomThreadResolutionMap } from '../tags/useRoomThreadTags';
 import { CompactRoomView } from './CompactRoomView';
 import { useRoomStandaloneRoots } from './useRoomStandaloneRoots';
-import { buildThreadRootEventMap, withStandaloneThreadRoots } from './useThreadIndex';
+import { withStandaloneThreadRoots } from './useThreadIndex';
 import {
   messages,
   pendingMessages,
@@ -170,7 +170,7 @@ it('discovers 614 resolved roots and one older open root from IDB with no networ
       const records = buildThreadRecordMap({
         room,
         threadRootIds: data.ids,
-        threadRootEventMap: buildThreadRootEventMap(entries, data.indexMap),
+        threadRootEventMap: data.eventMap,
         threadResolutionMap,
         currentUserId: userId,
       });
@@ -363,7 +363,7 @@ it('caps auto discovery, then preserves newer record identity when the next olde
       room,
       threadRootIds: data.ids,
       absoluteIndexMap: data.indexMap,
-      threadRootEventMap: buildThreadRootEventMap(entries, data.indexMap),
+      threadRootEventMap: data.eventMap,
       reuse: { previous, changes },
     });
   };

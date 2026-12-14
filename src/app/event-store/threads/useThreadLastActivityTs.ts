@@ -51,7 +51,7 @@ export const getThreadEventActivityTs = (
 const getPositiveTs = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
 
-const getBundledThreadLatestEventTs = (bundle: unknown, room: Room): number | undefined => {
+export const getBundledThreadLatestEventTs = (bundle: unknown, room: Room): number | undefined => {
   const latestEvent = isRecord(bundle) ? bundle.latest_event : undefined;
 
   if (!isRecord(latestEvent) || isSilentScheduledRawEvent(latestEvent, room)) return undefined;

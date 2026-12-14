@@ -240,6 +240,7 @@ export type DesktopAccessDeviceStatus = {
       accessibility: DesktopAccessPermissionState;
       screen_recording: DesktopAccessPermissionState;
       gui_permissions_ready: boolean;
+      direct_capture_check_supported?: true;
     };
     extensionPeer: DesktopAccessExtensionPeer | null;
   };
@@ -268,11 +269,7 @@ export type DesktopAccessSnapshot = DesktopAccessComputerInfo & {
   helperRunning: boolean;
   helperError: string | null;
   helperVersion: string | null;
-  permissions: {
-    accessibility: DesktopAccessPermissionState;
-    screen_recording: DesktopAccessPermissionState;
-    gui_permissions_ready: boolean;
-  };
+  permissions: DesktopAccessDeviceStatus['device']['permissions'];
   relaunchRequired: boolean;
   browserExtension: DesktopAccessBrowserExtensionInstall | null;
   browserExtensionPeer: DesktopAccessExtensionPeer | null;
@@ -397,6 +394,7 @@ export type DesktopAccessBridge = {
   requestPermission: (
     permission: 'accessibility' | 'screen_recording'
   ) => Promise<DesktopResult<DesktopAccessSnapshot>>;
+  checkDirectCapture: () => Promise<DesktopResult<void>>;
   relaunch: () => Promise<DesktopResult<void>>;
   listInstalledApps: () => Promise<DesktopResult<InstalledMacApp[]>>;
   pickFolder: () => Promise<DesktopResult<string | null>>;
@@ -437,6 +435,8 @@ export type DesktopProvisioningRequest = {
   body?: string;
 };
 
+export type DesktopPasteSource = 'none' | 'code' | 'vscode';
+
 export type DesktopProvisioningResponse = { status: number; text: string };
 
 /**
@@ -452,6 +452,7 @@ export type DesktopBridge = {
   prepareNotifications?: () => void;
   setDebugMode?: (enabled: boolean) => void;
   isWindowFocused: () => boolean;
+  getPasteSource?: () => DesktopPasteSource;
   screenShare: boolean;
   customTitlebar?: boolean;
   titlebarControlsLeft?: number;

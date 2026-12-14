@@ -188,7 +188,7 @@ function SpaceHeader({ roomIds, parents, sort }: SpaceHeaderProps) {
               icon={Icons.Plus}
               label={t('featureUi.spaceNav.addToSpace', { name })}
               width={220}
-              buttonClassName={spaceHeaderCss.SpaceHeaderAction}
+              buttonClassName={spaceHeaderCss.SpaceHeaderPairedAction}
             >
               {(close) => (
                 <MenuGroup>
@@ -206,7 +206,11 @@ function SpaceHeader({ roomIds, parents, sort }: SpaceHeaderProps) {
             label={t('featureUi.spaceNav.options')}
             width={220}
             menuRole="menu"
-            buttonClassName={spaceHeaderCss.SpaceHeaderAction}
+            buttonClassName={
+              permissions.canAdd
+                ? spaceHeaderCss.SpaceHeaderPairedAction
+                : spaceHeaderCss.SpaceHeaderLoneAction
+            }
           >
             {(close) => (
               <>

@@ -110,10 +110,11 @@ export const projectAttachmentSends = (
 /** The replies that belong to another row, plus the root's own folded upload parts. */
 export const getFoldedAttachmentReplies = (
   { sends, originalTextByFile }: ReturnType<typeof projectAttachmentSends>,
-  rootId: string
+  rootId: string,
+  fallbackRootCaptionId?: string
 ) => {
   const foldedReplyIds = new Set(originalTextByFile.keys());
-  let rootCaptionId: string | undefined;
+  let rootCaptionId = fallbackRootCaptionId;
   let rootMemberIds: Set<string> | undefined;
   for (const send of sends) {
     if (send.anchor === send.caption) continue;

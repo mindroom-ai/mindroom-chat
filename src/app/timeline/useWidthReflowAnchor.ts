@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import type { ReactVirtualizer } from '@tanstack/react-virtual';
+import type { BottomFollowOwner } from './bottomFollowOwner';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { onNextFrame } from '../lib/nextPaint';
 import { readTopInset } from '../ui/styles/threadHeaderInset';
@@ -55,6 +56,7 @@ type Options = {
   resettingView: boolean;
   widthReflowRef?: RefObject<WidthReflowControl>;
   requestCommit: () => void;
+  bottomFollow?: BottomFollowOwner;
 };
 
 const SCROLL_READBACK_TOLERANCE_PX = 1.5;
@@ -80,6 +82,7 @@ export const useWidthReflowAnchor = ({
   resettingView,
   widthReflowRef,
   requestCommit,
+  bottomFollow,
 }: Options) => {
   const control = widthReflowRef?.current;
   const sessionRef = useRef<WidthReflowSession>(undefined);
@@ -328,7 +331,9 @@ export const useWidthReflowAnchor = ({
           scrollHeight: previous.scrollHeight,
           clientHeight: previous.clientHeight,
           holdOffset: readVirtualizerHoldOffset(v),
-          wasNearBottom: control?.readWasNearBottom?.(),
+          wasNearBottom:
+            control?.readWasNearBottom?.() ??
+            bottomFollow?.isFollowing(previous, latestAtTopRef.current),
           listTop: committedListTopRef.current,
           headerInset: readTopInset(scroll),
         });
@@ -367,6 +372,7 @@ export const useWidthReflowAnchor = ({
       });
     },
     [
+      bottomFollow,
       clearBlock,
       clearClick,
       control,

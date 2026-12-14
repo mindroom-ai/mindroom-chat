@@ -41,7 +41,7 @@ import { trackPendingThreadEvent } from '../cache/pendingThreadEvents';
 import { rememberEventCacheWriteLease, canPersistDecryptedEvent } from '../cache/eventRepository';
 import { createLiveWriteQueue } from './liveWriteQueue';
 import { createRoomOfflineController } from './roomOffline';
-import { registerEncryptedRoomCheck } from '../cache/db/cacheStoreEncryptedRooms';
+import { registerEncryptedRoomCheck } from '../cache/db/cacheStoreEncryption';
 import type { OfflineConnection } from './offlineConnection';
 
 const LIVE_SYNC_STATES: ReadonlySet<string> = new Set(['PREPARED', 'SYNCING', 'CATCHUP']);

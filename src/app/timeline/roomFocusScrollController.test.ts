@@ -1,4 +1,8 @@
-import React, { createRef, useRef } from 'react';
+import React, { createRef, useRef, useState } from 'react';
+import { createBottomFollowOwner, requestBottomPin } from './bottomFollowOwner';
+import { useViewScopedFlag } from './roomTimelineViewScope';
+import { useGestureBottomPins } from './roomTimelineScroll';
+import { useTimelineLiveEnd } from './timelineLiveEnd';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -49,18 +53,28 @@ const makeScrollElement = (): HTMLDivElement & {
 };
 
 type HarnessProps = Partial<RoomFocusScrollControllerOptions> & {
-  onSuppressRef: (ref: React.MutableRefObject<boolean>) => void;
+  onSuppressRef: (controller: ReturnType<typeof useThreadBackPaginationController>) => void;
   scrollEl: HTMLDivElement;
 };
 
 function Harness({ onSuppressRef, scrollEl, ...overrides }: HarnessProps) {
-  const suppressThreadOpenBottomPinRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement | null>(scrollEl);
   const defaultScrollToBottomRef = useRef({ count: 0, smooth: false });
   const scrollToBottomRef = overrides.scrollToBottomRef ?? defaultScrollToBottomRef;
   const threadBackViewport = useThreadBackPaginationController();
   scrollRef.current = scrollEl;
-  onSuppressRef(suppressThreadOpenBottomPinRef);
+  onSuppressRef(threadBackViewport);
+  const [localOwner] = useState(() =>
+    createBottomFollowOwner(() => scrollToBottomRef.current.count)
+  );
+  const bottomFollow = overrides.bottomFollow ?? localOwner;
+  const readerScrolledRef = useViewScopedFlag('!room:test|$thread');
+  const { onThreadGesture } = useGestureBottomPins({
+    backController: threadBackViewport,
+    bottomFollow,
+    readerScrolledRef,
+    onFirstGesture: () => undefined,
+  });
 
   useRoomFocusScrollController({
     alive: () => true,
@@ -78,13 +92,9 @@ function Harness({ onSuppressRef, scrollEl, ...overrides }: HarnessProps) {
     setAtBottom: vi.fn(),
     setFocusItem: vi.fn(),
     suppressFocusPaginationRef: { current: false },
-    isThreadOpenBottomPinSuppressed: () => suppressThreadOpenBottomPinRef.current,
+    bottomFollow,
+    isThreadOpenBottomPinSuppressed: threadBackViewport.isOpenBottomPinSuppressed,
     requestThreadOpenBottomPin: () => threadBackViewport.requestOpenBottomPin(scrollToBottomRef),
-    cancelThreadOpenBottomPin: () => {
-      threadBackViewport.cancelOpenBottomPin(scrollToBottomRef.current.count);
-      suppressThreadOpenBottomPinRef.current = true;
-    },
-    shouldApplyThreadBottomPin: threadBackViewport.shouldApplyBottomPin,
     threadEventIndexMapRef: { current: new Map() },
     threadEventsLength: 0,
     threadFilteredEvents: [],
@@ -96,6 +106,12 @@ function Harness({ onSuppressRef, scrollEl, ...overrides }: HarnessProps) {
     timelineAtLiveEnd: true,
     ...overrides,
   } as RoomFocusScrollControllerOptions);
+  useTimelineLiveEnd({
+    scrollElement: scrollEl,
+    scrollToBottomRef,
+    bottomFollow,
+    onReaderGesture: onThreadGesture,
+  });
 
   return null;
 }
@@ -105,7 +121,7 @@ describe('useRoomFocusScrollController', () => {
     const scrollEl = makeScrollElement();
     const scrollToBottomRef = { current: { count: 0, smooth: false } };
     let renderer: ReactTestRenderer;
-    let suppressRef: React.MutableRefObject<boolean> | undefined;
+    let suppressRef: ReturnType<typeof useThreadBackPaginationController> | undefined;
 
     act(() => {
       renderer = create(
@@ -125,7 +141,7 @@ describe('useRoomFocusScrollController', () => {
       scrollEl.dispatchScroll();
     });
 
-    expect(suppressRef?.current).toBe(true);
+    expect(suppressRef?.isOpenBottomPinSuppressed()).toBe(true);
 
     act(() => {
       renderer.update(
@@ -147,7 +163,7 @@ describe('useRoomFocusScrollController', () => {
     const scrollEl = makeScrollElement();
     const scrollToBottomRef = { current: { count: 0, smooth: false } };
     let renderer: ReactTestRenderer;
-    let suppressRef: React.MutableRefObject<boolean> | undefined;
+    let suppressRef: ReturnType<typeof useThreadBackPaginationController> | undefined;
 
     act(() => {
       renderer = create(
@@ -217,15 +233,16 @@ describe('useRoomFocusScrollController', () => {
       scrollEl.dispatchScroll();
     });
 
-    expect(suppressRef?.current).toBe(true);
+    expect(suppressRef?.isOpenBottomPinSuppressed()).toBe(true);
   });
 
   it.each([
     ['user-requested jump-to-latest', false],
     ['live-send', true],
-  ])('preserves a newer %s bottom pin when cancelling the opening pin', (_label, smooth) => {
+  ])('preserves an explicit %s bottom pin requested after an opening gesture', (_label, smooth) => {
     const scrollEl = makeScrollElement();
     const scrollToBottomRef = { current: { count: 0, smooth: false } };
+    const bottomFollow = createBottomFollowOwner(() => scrollToBottomRef.current.count);
     let renderer: ReactTestRenderer;
 
     act(() => {
@@ -233,6 +250,7 @@ describe('useRoomFocusScrollController', () => {
         React.createElement(Harness, {
           scrollEl,
           scrollToBottomRef,
+          bottomFollow,
           threadEventsLength: 20,
           onSuppressRef: () => undefined,
         })
@@ -240,15 +258,16 @@ describe('useRoomFocusScrollController', () => {
     });
 
     scrollEl.scrollTo.mockClear();
-    scrollToBottomRef.current.count += 1;
-    scrollToBottomRef.current.smooth = smooth;
+    act(() => scrollEl.dispatch('wheel'));
+    bottomFollow.arm(smooth ? 'own-send' : undefined);
+    requestBottomPin(scrollToBottomRef, smooth);
 
     act(() => {
-      scrollEl.dispatch('wheel');
       renderer.update(
         React.createElement(Harness, {
           scrollEl,
           scrollToBottomRef,
+          bottomFollow,
           threadEventsLength: 21,
           threadUserScrolled: true,
           onSuppressRef: () => undefined,
@@ -272,7 +291,7 @@ describe('useRoomFocusScrollController', () => {
     // rows above the viewport re-measure; those scroll events must not be
     // mistaken for the user scrolling away during a pending open.
     const scrollEl = makeScrollElement();
-    let suppressRef: React.MutableRefObject<boolean> | undefined;
+    let suppressRef: ReturnType<typeof useThreadBackPaginationController> | undefined;
 
     act(() => {
       create(
@@ -290,7 +309,7 @@ describe('useRoomFocusScrollController', () => {
       scrollEl.dispatchScroll();
     });
 
-    expect(suppressRef?.current).toBe(false);
+    expect(suppressRef?.isOpenBottomPinSuppressed()).toBe(false);
   });
 
   it('falls back to virtualizer index scrolling when a pending thread-open target row is unmounted', () => {

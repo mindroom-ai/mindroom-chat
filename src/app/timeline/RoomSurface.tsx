@@ -1,6 +1,7 @@
 import { useThreadListFind } from '../threads/overview/useThreadListFind';
 import {
   useCallback,
+  useContext,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -10,6 +11,12 @@ import {
   type SetStateAction,
 } from 'react';
 import { Box, Spinner } from 'folds';
+import { UNSAFE_LocationContext } from 'react-router-dom';
+import { joinPathComponent } from '../routes/pathUtils';
+import {
+  getRoutedPendingThreadOrigin,
+  withoutPendingThreadOriginState,
+} from '../routes/roomNavigateState';
 import { FilterBarSlot } from '../ui/FilterBarSlot';
 import { ThreadActivityFilterBarHeightContext } from '../ui/ThreadActivity';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
@@ -38,8 +45,9 @@ import { useRoomCacheHydrationController } from './roomCacheHydrationController'
 import { useRoomCachedBackState } from './useRoomCachedBackState';
 import { useRoomTimelineResetRelink } from './roomTimelineResetRelink';
 import { useRoomTimelineWindowController } from './roomTimelineWindowController';
+import { type BottomFollowOwner, type ScrollToBottomState } from './bottomFollowOwner';
 import { useRoomLiveRenderController } from './roomLiveRenderController';
-import type { RoomTimelineFocusItem, ScrollToBottomState } from './roomFocusScrollController';
+import type { RoomTimelineFocusItem } from './roomFocusScrollController';
 import {
   useRoomEventOpenController,
   useRoomEventRouteOpenController,
@@ -79,11 +87,7 @@ import { countsRoomRows } from './roomTimelineClassicRows';
 import { roomViewStyleUnder } from './RoomTimelineOverlays';
 import { useTimelineEnvironment, useTrustedRoomAccounts } from './TimelineViewport';
 import { useTimelineExpansionState } from './message-rendering/useTimelineMessageFeature';
-import {
-  useThreadReturnPlace,
-  useViewportAtBottomNow,
-  type RoomRowsPlace,
-} from './roomTimelineScroll';
+import { useThreadReturnPlace, type RoomRowsPlace } from './roomTimelineScroll';
 import type { TimelineLiveEndViewState } from './timelineLiveEnd';
 import { useWarmThreadForkIndex } from '../threads/fork/useThreadForks';
 import { CompactRoomSurface } from './CompactRoomSurface';
@@ -99,6 +103,7 @@ type RoomRowsViewportApi = {
   scrollToItem: ScrollToItem;
   scrollToElement: ScrollToElement;
   followOwnSend: () => void;
+  isFollowing: BottomFollowOwner['isFollowing'];
 };
 
 function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: ThreadOverviewRefresh) {
@@ -354,7 +359,6 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   ]);
   const expansionState = useTimelineExpansionState();
   const membershipOpenState = useState<ReadonlySet<string>>(() => new Set());
-  const isViewportAtLatestNow = useViewportAtBottomNow(scrollRef, atBottomRef, latestAtTopRef);
   const atLiveEndRef = useRef(false);
   const loadedRangeRef = useRef(stateRange);
   const roomRowsRef = useRef(loadedRoomRows);
@@ -371,17 +375,36 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
       scrollToItem: (i, o) => viewportApiRef.current?.scrollToItem(i, o) ?? false,
       scrollToElement: (el, o) => viewportApiRef.current?.scrollToElement(el, o) ?? false,
       followOwnSend: () => viewportApiRef.current?.followOwnSend(),
+      isFollowing: (element, atTop) => viewportApiRef.current?.isFollowing(element, atTop) ?? false,
     }),
     []
   );
 
+  const readViewportFollowing = useCallback(
+    () => viewportApiRef.current?.isFollowing(scrollRef.current, latestAtTopRef.current),
+    [latestAtTopRef]
+  );
+
+  const location = useContext(UNSAFE_LocationContext)?.location;
+  const pendingOrigin = location && getRoutedPendingThreadOrigin(location);
+  const hasPendingThreadOrigin = (targetEventId: string) =>
+    pendingOrigin?.roomId === room.roomId && pendingOrigin.eventId === targetEventId;
+
   const effectiveThreadFilterStateRef = useLatestRef(threadIndex.effectiveThreadFilterState);
-  const { handleOpenEvent, openRoomEventRoute } = useRoomEventOpenController({
+  const eventOpen = useRoomEventOpenController({
     ...filters,
     alive,
     effectiveViewMode: viewMode,
     focusEventInRoom: props.focusEventInRoom,
     hasMindroomAgents,
+    hasPendingThreadOrigin,
+    clearPendingThreadOrigin: (targetEventId) => {
+      if (!location || !hasPendingThreadOrigin(targetEventId)) return;
+      env.navigatePath(joinPathComponent(location), {
+        replace: true,
+        state: withoutPendingThreadOriginState(location.state),
+      });
+    },
     mx,
     navigateRoomThread: env.navigateRoomThread,
     overviewThreadRootIds: threadIndex.overviewThreadRootIds,
@@ -410,6 +433,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     threadSortFreezeState,
     threadSummaryInfoMap: threadIndex.threadSummaryInfoMap,
   });
+  const { handleOpenEvent, openRoomEventRoute } = eventOpen;
   useRoomEventRouteOpenController({
     effectiveViewMode: viewMode,
     entryReturned: props.entryReturned,
@@ -426,7 +450,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     buildInitialTimeline,
     eventId,
     focusItemRef,
-    isViewportAtLatestNow,
+    isViewportAtLatestNow: readViewportFollowing,
     mx,
     opensAtLatestRef,
     paused,
@@ -465,9 +489,12 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     room,
     eventId,
     timeline,
+    liveTimelineLinked,
+    focusItemRef,
+    applyLoadedEventTimeline: eventOpen.applyLoadedEventTimeline,
     rebuildTimeline: buildInitialTimeline,
-    setTimeline: setRelinkedTimeline,
-    isViewportAtBottomNow: isViewportAtLatestNow,
+    setRelinkedTimeline,
+    isViewportAtBottomNow: readViewportFollowing,
     scrollToBottomRef,
   });
   const handleRoomRefresh = useCallback(
@@ -524,7 +551,6 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
           !isAgentDm &&
           isRestrictedTriState(viewState.requestedThreadFilterState.agent))),
     onApplyThreadRelations: applyThreadRelations,
-    onStoreThreadSummary: props.onStoreThreadSummary,
     beginThreadCacheWrite,
   });
   const showingCompactCards = compactCards && threadIndex.showCompactRoomView;
@@ -535,7 +561,6 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     compactViewRequested,
     debugTraceId: roomDebugTraceId,
     mx,
-    onStoreThreadSummary: props.onStoreThreadSummary,
     onApplyThreadRelations: applyThreadRelations,
     beginThreadCacheWrite,
     newestFirst: threadIndex.roomOverviewOrderActive && sortedNewestFirst,
@@ -577,6 +602,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     markLiveExpansionCandidate: expansionState.liveExpansion.mark,
     latestAtTopRef,
     onOwnSend: viewportApi.followOwnSend,
+    bottomFollow: viewportApi,
     mx,
     normalThreadRecordMap: threadIndex.normalThreadRecordMap,
     onStoreThreadSummary: props.onStoreThreadSummary,

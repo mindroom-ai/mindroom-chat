@@ -48,6 +48,7 @@ export {
   subscribeCacheStoreRevocation,
   isCacheStoreWriteLeaseCurrent,
   readSessionCachedByteBreakdown,
+  readRoomTextBytes,
   readSessionTotalCachedBytes,
   type CacheStoreWriteLease,
 } from './cacheStoreDb';
@@ -102,7 +103,7 @@ export {
   type CachedThreadEventPage,
 } from './cacheStoreEvents';
 
-export { readLedgerSnapshot, readRoomTextBytes } from './cacheStoreLedger';
+export { readLedgerSnapshot } from './cacheStoreLedger';
 export {
   runCacheEvictionIfOverBudget,
   clearRoomCachedContent,

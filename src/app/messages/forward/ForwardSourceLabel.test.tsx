@@ -8,6 +8,7 @@ import ar from '../../i18n/locales/additions/ar.json';
 import { mergeSameIdEventRevision } from '../../matrix/eventRevision';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { readForwardSourceRef, type ForwardSourceRef } from '../../matrix/protocol/forwardSource';
+import { withRoomThreadExitTargetState } from '../../routes/roomNavigateState';
 import { getHomeRoomPath } from '../../routes/pathUtils';
 import { makeUiEvent, makeUiRoom, roomId } from '../../ui-actions/testUtils';
 import { ForwardSourceLabel } from './ForwardSourceLabel';
@@ -19,7 +20,13 @@ afterEach(() => {
 
 const ref = { room_id: roomId, event_id: '$source', thread_root_id: '$origin' };
 
-function renderLabel(source: ForwardSourceRef, membership: KnownMembership = KnownMembership.Join) {
+function renderLabel(
+  source: ForwardSourceRef,
+  membership: KnownMembership = KnownMembership.Join,
+  initialEntries: NonNullable<Parameters<typeof createMemoryRouter>[1]>['initialEntries'] = [
+    getHomeRoomPath(roomId),
+  ]
+) {
   const { mx, room } = makeUiRoom();
   room.name = 'المخطط A\u202e';
   const getMembership = vi.spyOn(room, 'getMyMembership').mockReturnValue(membership);
@@ -36,7 +43,7 @@ function renderLabel(source: ForwardSourceRef, membership: KnownMembership = Kno
         ),
       },
     ],
-    { initialEntries: [getHomeRoomPath(roomId)] }
+    { initialEntries }
   );
   const view = render(<RouterProvider router={router} />);
   const changeMembership = async (next: KnownMembership) => {
@@ -152,6 +159,26 @@ it('renders the Arabic room name in a bdi without hidden controls in copied text
   }
 });
 
+it('replaces a thread opened from All Threads, keeping its exit target on the source thread', () => {
+  const origin = { roomId, threadId: '$current', exitPath: '/threads/', returnToOrigin: true };
+  const { router } = renderLabel(ref, KnownMembership.Join, [
+    {
+      pathname: getHomeRoomPath(roomId),
+      search: '?threadId=%24current',
+      state: withRoomThreadExitTargetState(null, origin),
+    },
+  ]);
+  fireEvent.click(screen.getByRole('button', { name: /^Forwarded from/ }));
+  expect(router.state.historyAction).toBe('REPLACE');
+  expect(router.state.location.state).toEqual(
+    withRoomThreadExitTargetState(null, {
+      ...origin,
+      threadId: '$origin',
+      useHistoryBack: true,
+    })
+  );
+});
+
 it.each([undefined, '$origin'])(
   'reopens the already routed source within the same view (thread: %s)',
   (threadId) => {
@@ -170,7 +197,7 @@ it.each([undefined, '$origin'])(
       search: threadId ? '?threadId=%24origin' : '',
       state,
     });
-    act(() => frame.mock.calls[0]?.[0](0));
+    act(() => frame.mock.calls.slice().forEach(([callback]) => callback(0)));
     expect(router.state.historyAction).toBe('REPLACE');
     expect(router.state.location).toMatchObject({
       pathname: permalink.pathname,

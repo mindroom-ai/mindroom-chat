@@ -42,7 +42,8 @@ export const useJoinedRoomThreadLists = (
   enabled = true,
   mode: 'foreground' | 'background' | 'all-threads' = 'foreground',
   priorityRoomIds: readonly string[] = NO_PRIORITY_ROOMS,
-  onListed?: (room: Room) => void
+  onListed?: (room: Room) => void,
+  onPage?: () => void
 ): boolean => {
   const mx = useMatrixClient();
   const joinedRoomIds = useAtomValue(allRoomsAtom);
@@ -104,7 +105,7 @@ export const useJoinedRoomThreadLists = (
       try {
         await loadRoomThreads(
           room,
-          allPages ? undefined : leave,
+          allPages ? onPage : leave,
           page.signal,
           breadthFirst ? { resume: true } : undefined
         );
@@ -139,7 +140,14 @@ export const useJoinedRoomThreadLists = (
               new Promise<void>((resolve) =>
                 page.signal.addEventListener('abort', () => resolve(), { once: true })
               ),
-              loadRoomThreads(room, abort, page.signal),
+              loadRoomThreads(
+                room,
+                () => {
+                  onPage?.();
+                  abort();
+                },
+                page.signal
+              ),
             ]);
           } catch {
             // A failed first page does not prevent the other rooms from getting their turn.
@@ -164,7 +172,7 @@ export const useJoinedRoomThreadLists = (
     // A room the room list changed under, or the page left, before its first page arrived is
     // listed by the next run; the shared load keeps a room from being requested twice meanwhile.
     return () => visit.abort();
-  }, [mx, targetRooms, allPages, enabled, mode, priority, onListed]);
+  }, [mx, targetRooms, allPages, enabled, mode, priority, onListed, onPage]);
 
   return (allPages && finishedRooms === targetRooms) || targetRooms.every(roomThreadListIsListed);
 };

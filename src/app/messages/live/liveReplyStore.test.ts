@@ -24,9 +24,9 @@ const snapshot = (seq: number, md: string, sid = SID): LiveFrame => ({
   seq,
   snapshot: docs(md),
 });
-const append = (seq: number, before: string, ins: string, sid = SID): LiveFrame => ({
+const append = (seq: number, before: string, ins: string): LiveFrame => ({
   reply: REPLY,
-  sid,
+  sid: SID,
   seq,
   delta: { md: { at: before.length, del: 0, ins, len: before.length + ins.length } },
 });
@@ -214,9 +214,63 @@ describe('LiveReplyStore', () => {
     store.ingest(ROOM, AGENT, append(3, 'Hello!', '?'), 1300);
     store.ingest('!other:example', AGENT, snapshot(0, 'Other'), 1000);
 
-    expect(store.frameCount(ROOM)).toBe(2);
-    expect(store.frameCount('!other:example')).toBe(1);
-    expect(store.frameCount('!quiet:example')).toBe(0);
+    expect(store.frameCountFor(ROOM)).toBe(2);
+    expect(store.frameCountFor('!other:example')).toBe(1);
+    expect(store.frameCountFor('!quiet:example')).toBe(0);
+  });
+
+  it('reports only applied frames for replies drawn by the surface', () => {
+    const matchesReply = (id: string) => id === REPLY;
+    store.ingest(ROOM, AGENT, snapshot(0, 'Placeholder'), 1000);
+    store.ingest(ROOM, AGENT, { ...snapshot(0, 'Neighbor'), reply: '$neighbor' }, 1000);
+    store.ingest('!other:example', AGENT, snapshot(0, 'Other room'), 1000);
+    store.ingest(ROOM, AGENT, snapshot(0, 'Duplicate'), 1100);
+    expect(store.frameCountFor(ROOM)).toBe(2);
+    expect(store.frameCountFor(ROOM, matchesReply)).toBe(1);
+    store.ingest(ROOM, AGENT, snapshot(1, 'New frame'), 1200);
+    expect(store.frameCountFor(ROOM, matchesReply)).toBe(3);
+    store.drop(ROOM, REPLY);
+    expect(store.get(ROOM, REPLY)).toBeUndefined();
+    expect(store.frameCountFor(ROOM, matchesReply)).toBe(3);
+    vi.advanceTimersByTime(LIVE_REPLY_FRESHNESS_MS);
+    expect(store.frameCountFor(ROOM, matchesReply)).toBe(0);
+  });
+
+  it('short-circuits hasFrameSince in O(1) and only checks replies newer than since', () => {
+    const matchesReply = vi.fn((id: string) => id === REPLY);
+    // Unrelated stream finishes and drops, leaving its retained watermark in replyFrames.
+    store.ingest(ROOM, AGENT, { ...snapshot(0, 'Unrelated'), reply: '$other' }, 1000);
+    store.drop(ROOM, '$other');
+    // Another room receives a frame later.
+    store.ingest(
+      '!other:example',
+      AGENT,
+      { ...snapshot(0, 'Other room'), reply: '$foreign' },
+      1050
+    );
+
+    const since = store.frameCountFor(ROOM);
+    expect(since).toBe(1);
+
+    // O(1) room-counter short-circuit: no newer frame in ROOM -> 0 predicate calls.
+    expect(store.hasFrameSince(ROOM, since, matchesReply)).toBe(false);
+    expect(matchesReply).not.toHaveBeenCalled();
+
+    // Unrelated reply gets a newer frame: skips frame <= since and only inspects the newer reply.
+    store.ingest(ROOM, AGENT, { ...snapshot(0, 'Unrelated 2'), reply: '$other-2' }, 1100);
+    expect(store.hasFrameSince(ROOM, since, matchesReply)).toBe(false);
+    expect(matchesReply.mock.calls).toEqual([['$other-2']]);
+
+    // Matching reply gets a newer frame: returns true and still skips retained frame <= since.
+    matchesReply.mockClear();
+    store.ingest(ROOM, AGENT, snapshot(0, 'Matching'), 1200);
+    expect(store.hasFrameSince(ROOM, since, matchesReply)).toBe(true);
+    expect(matchesReply).not.toHaveBeenCalledWith('$other');
+    expect(matchesReply).toHaveBeenCalledWith(REPLY);
+
+    // Unfiltered check uses the room counter directly.
+    expect(store.hasFrameSince(ROOM, since)).toBe(true);
+    expect(store.hasFrameSince(ROOM, store.frameCountFor(ROOM))).toBe(false);
   });
 
   it('expires an entry after its last frame and tells subscribers', () => {

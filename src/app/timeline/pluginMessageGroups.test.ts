@@ -761,7 +761,8 @@ describe('useTimelineRowMeasurementResets (plugin group anchors)', () => {
         useTimelineRowMeasurementResets({
           virtualizer,
           events: input.events,
-          estimate,
+          estimate: (index) =>
+            hiddenIds.has(input.events[index - 1]?.getId() ?? '') ? 0 : estimate(index),
           indexOffset: 1,
           hiddenIds,
           pluginAnchors: next?.byAnchor,

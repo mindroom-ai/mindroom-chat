@@ -90,7 +90,7 @@ describe('buildCompactZeroReplyRootData for notices', () => {
 
     expect(data.ids).toEqual(['$card']);
     expect(data.indexMap.get('$card')).toBe(2);
-    expect(data.bodyMap.get('$card')).toBe('Weekly report');
+    expect(data.eventMap.get('$card')?.getContent().body).toBe('Weekly report');
   });
 });
 

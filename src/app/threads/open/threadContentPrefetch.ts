@@ -18,17 +18,13 @@ import {
   type BackfillJobPriority,
   type BackfillScheduler,
 } from '../../event-store/engine';
-import {
-  getThreadSummaryInfosFromEventSources,
-  type ThreadSummaryInfo,
-} from '../../matrix/protocol/threadSummary';
+import type { ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
 import { isCompleteFetchedThreadSnapshot } from '../../event-store/cache/threadCacheSnapshot';
 import { saveThreadOpenSeedSnapshot } from '../../event-store/cache/threadOpenSeedCache';
 import { getKnownThreadReplyCount } from '../../event-store/threads/threadUtils';
 import type { FetchedRelationOverviewUpdateOptions } from '../overview/threadOverviewCacheHydration';
 
 import type { PersistThreadEventCache } from '../../event-store/engine/enginePersistFacade';
-import type { ThreadSummaryWriter } from '../../event-store/threads/threadSummaryState';
 
 export type FetchAndPersistThreadContentResult = {
   fetchedCount: number;
@@ -48,7 +44,6 @@ export const fetchAndPersistThreadContent = async ({
   getCurrentThreadSummary,
   beginThreadCacheWrite,
   onApplyThreadRelations,
-  onStoreThreadSummary,
 }: {
   mx: MatrixClient;
   scheduler: BackfillScheduler;
@@ -73,8 +68,7 @@ export const fetchAndPersistThreadContent = async ({
    */
   getCurrentThreadSummary?: (threadRootId: string) => ThreadSummaryInfo | undefined;
   beginThreadCacheWrite: () => PersistThreadEventCache;
-  onApplyThreadRelations?: (options: FetchedRelationOverviewUpdateOptions) => void;
-  onStoreThreadSummary?: ThreadSummaryWriter;
+  onApplyThreadRelations: (options: FetchedRelationOverviewUpdateOptions) => void;
 }): Promise<FetchAndPersistThreadContentResult | undefined> => {
   const persistThreadEventCache = beginThreadCacheWrite();
   const rootEvent = room.getThread(threadId)?.rootEvent ?? room.findEventById(threadId);
@@ -114,7 +108,8 @@ export const fetchAndPersistThreadContent = async ({
     saveThreadOpenSeedSnapshot(room, threadId, relationEvents);
   }
 
-  onApplyThreadRelations?.({
+  // Only the overview can filter notices against previously observed removals.
+  onApplyThreadRelations({
     rootId: threadId,
     room,
     events: relationEvents,
@@ -136,11 +131,6 @@ export const fetchAndPersistThreadContent = async ({
     expectedReplyCount,
     relationSnapshotComplete
   );
-
-  if (onStoreThreadSummary) {
-    const infos = getThreadSummaryInfosFromEventSources(relationEvents);
-    if (infos.length > 0) onStoreThreadSummary(threadId, ...infos);
-  }
 
   return {
     fetchedCount: relationEvents.length,

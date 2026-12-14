@@ -402,8 +402,14 @@ describe('buildCompactThreadCardViewModelFromRecord', () => {
 
     const model = buildModel(room, {
       threadRootEvent: rootEvent,
-      rootPreviewText: 'Edited root preview',
-      fallbackMessageCount: 0,
+      history: {
+        messageCount: 0,
+        root: {
+          eventId: '$root',
+          edit: { eventId: '$edit', ts: 2000 },
+          text: 'Edited root preview',
+        },
+      },
     });
 
     expect(model.titleText).toBe('Edited root preview');
@@ -425,7 +431,7 @@ describe('buildCompactThreadCardViewModelFromRecord', () => {
     const model = buildModel(room, {
       threadRootEvent: rootEvent,
       summaryInfo: { summaryText: 'Staging deploy check', messageCount: 0 },
-      fallbackMessageCount: 0,
+      history: { messageCount: 0 },
     });
 
     expect(model.titleText).toBe('Staging deploy check');
@@ -549,7 +555,7 @@ describe('buildCompactThreadCardViewModelFromRecord', () => {
     const model = buildModel(room, {
       threadRootId: '~root',
       threadRootEvent: rootEvent,
-      fallbackMessageCount: 0,
+      history: { messageCount: 0 },
     });
 
     expect((model as { hasPendingSend?: boolean }).hasPendingSend).toBe(true);
@@ -567,7 +573,7 @@ describe('buildCompactThreadCardViewModelFromRecord', () => {
     const model = buildModel(room, {
       threadRootId: '~root',
       threadRootEvent: rootEvent,
-      fallbackMessageCount: 0,
+      history: { messageCount: 0 },
     });
 
     expect(model.hasFailedSend).toBe(true);

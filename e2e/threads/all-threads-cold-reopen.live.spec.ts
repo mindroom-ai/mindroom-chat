@@ -124,6 +124,13 @@ const readCache = (page: Page, key?: string) =>
       });
     const db = await result(indexedDB.open(name));
     try {
+      if (metaKey?.endsWith('|__allThreads:')) {
+        const range = IDBKeyRange.bound(metaKey, `${metaKey}\uffff`);
+        const rows = await result<CachedMetaRecord[]>(
+          db.transaction('meta').objectStore('meta').getAll(range)
+        );
+        return { facts: rows.flatMap((row) => row.fact ?? []) };
+      }
       if (metaKey) {
         const row = await result(db.transaction('meta').objectStore('meta').get(metaKey));
         return { row: row as CachedMetaRecord | undefined };
@@ -381,10 +388,11 @@ test(
         cold.getByText('New orchard notebook for tomorrow', { exact: true })
       ).toBeVisible();
       await expect
-        .poll(async () =>
-          JSON.stringify(await readCheckpointRow(cold, `${rooms[0]!}|__allThreads`))
+        .poll(
+          async () =>
+            (await readCheckpointRow(cold, `${rooms[0]!}|__allThreads:${standalone}`))?.fact?.id
         )
-        .toContain(standalone);
+        .toBe(standalone);
       await shot(cold, 'changed-refresh');
     } finally {
       gate.release();
@@ -418,8 +426,7 @@ test.describe('Encrypted All threads', () => {
       history.pushState(null, '', '/threads/');
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
-    const catalogue = async () =>
-      (await readCheckpointRow(page, `${roomId}|__allThreads`))?.allThreads;
+    const catalogue = () => readCache(page, `${roomId}|__allThreads:`);
     await expect
       .poll(async () => (await catalogue())?.facts?.filter((fact) => fact.replyId).length)
       .toBe(rows.length);

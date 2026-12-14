@@ -7,6 +7,7 @@ import {
   loadLatestCachedThreadEventsBatch,
   type CachedThreadEventPage,
 } from '../../event-store/cache/eventRepository';
+import { revokeRoomCacheStoreWrites } from '../../event-store/cache/db/cacheStoreDb';
 import { notifyThreadCacheChanged } from '../../event-store/cache/threadCacheChanges';
 import { useThreadOverviewCachedMetadata } from './threadOverviewCacheMetadata';
 import { useThreadOverviewCacheHydration } from './threadOverviewCacheHydration';
@@ -68,14 +69,20 @@ const mount = async ({
   const room = new Room('!room:example.org', mx, '@self:example.org');
   configureRoom?.(mx, room);
   const roots = Array.from({ length: rootCount }, (_, index) => `$root-${index}`);
-  const bodies = new Map(roots.map((id) => [id, 'Complete live preview']));
-  const noThreads: [] = [];
-  const noRecords = new Map();
+  const initial = new Map(
+    roots.map((id) => [
+      id,
+      {
+        threadRootId: id,
+        presentation: { rootPreviewText: 'Complete live preview' },
+      } as ThreadRecord,
+    ])
+  );
   const storeSummary = vi.fn();
   const publishedSizes: number[] = [];
-  let replyPreviews: ReturnType<typeof useThreadOverviewCachedMetadata>['replyMap'] = new Map();
+  let replyPreviews: ReadonlyMap<string, string> = new Map();
   function Harness({
-    records = noRecords,
+    records = initial,
     activeRoom = room,
     sessionId = 'batching',
   }: {
@@ -91,20 +98,21 @@ const mount = async ({
       () => (overviewRefreshCounter ? new Map(records) : records),
       [overviewRefreshCounter, records]
     );
-    const cachedMetadata = useThreadOverviewCachedMetadata(activeRoom);
-    replyPreviews = cachedMetadata.replyMap;
-    const size = cachedMetadata.coverageMap.size;
+    const cachedMetadata = useThreadOverviewCachedMetadata(activeRoom, sessionId);
+    replyPreviews = new Map(
+      [...cachedMetadata.rows].flatMap(([id, row]) =>
+        row.reply?.text ? [[id, row.reply.text] as const] : []
+      )
+    );
+    const size = cachedMetadata.rows.size;
     if (publishedSizes.at(-1) !== size) publishedSizes.push(size);
     useThreadOverviewCacheHydration({
       overviewThreadRootIds: roots,
       overviewThreadMetadataCacheLimit: batchSize,
       room: activeRoom,
-      roomThreadListThreads: noThreads,
       sessionId,
       mx,
       showCompactRoomView: true,
-      compactThreadRootBodyMap: bodies,
-      compactThreadRecordMap: liveRecords,
       threadRecordMap: liveRecords,
       cachedMetadata,
       onStoreThreadSummary: storeSummary,
@@ -120,13 +128,17 @@ const mount = async ({
     storeSummary,
     getReplyPreviews: () => replyPreviews,
     refresh: async (
-      records = new Map<string, ThreadRecord>(),
+      records = new Map(initial),
       scope: { sessionId?: string; roomId?: string } = {}
     ) => {
       const activeRoom = scope.roomId ? new Room(scope.roomId, mx, '@self:example.org') : room;
       await act(async () =>
         renderer?.update(
-          <Harness records={records} activeRoom={activeRoom} sessionId={scope.sessionId} />
+          <Harness
+            records={new Map([...initial, ...records])}
+            activeRoom={activeRoom}
+            sessionId={scope.sessionId}
+          />
         )
       );
     },
@@ -184,7 +196,7 @@ describe('overview cache publication', () => {
           await vi.advanceTimersByTimeAsync(60);
         });
       }
-      expect(getReplyPreviews().get('$root-2')?.text).toBe('Cached reply');
+      expect(getReplyPreviews().get('$root-2')).toBe('Cached reply');
       expect(publishedSizes[1]).toBe(4);
       expect(publishedSizes.at(-1)).toBe(16);
     } finally {
@@ -239,7 +251,7 @@ describe('overview cache publication', () => {
     }
     expect(decrypted).toHaveBeenCalled();
     expect(getReplyPreviews().size).toBe(12);
-    expect(getReplyPreviews().get('$root-11')?.text).toBe('Decrypted cached reply');
+    expect(getReplyPreviews().get('$root-11')).toBe('Decrypted cached reply');
   });
 
   it('publishes progress during slower cache reads', async () => {
@@ -315,18 +327,47 @@ describe('overview cache publication', () => {
     const freshRecord = {
       threadRootId: '$root-2',
       status: { lastActivityTs: 2000, replyCount: 1 },
-      presentation: { latestReplyPreviewText: 'Newer live reply', messageCount: 1 },
+      presentation: {
+        rootPreviewText: 'Complete live preview',
+        latestReplyPreviewText: 'Newer live reply',
+        messageCount: 1,
+      },
     } as ThreadRecord;
     await refresh(new Map([['$root-2', freshRecord]]));
     expect(publishedSizes).toEqual([0, 2, 4]);
-    expect(getReplyPreviews().has('$root-2')).toBe(false);
+    expect(getReplyPreviews().get('$root-2')).toBe('Cached reply');
     await refresh();
     await refresh();
     expect(loadBatch.mock.calls.filter((call) => call[2][0] === '$root-2')).toHaveLength(2);
     expect(loadBatch.mock.calls.filter((call) => call[2][0] === '$root-4')).toHaveLength(1);
   });
 
-  it('derives shared pending results against the latest live record', async () => {
+  it.each([false, true])(
+    'rejects pending reads after a room clear (restart: %s)',
+    async (restart) => {
+      let finish!: (pages: Map<string, CachedThreadEventPage>) => void;
+      loadBatch
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finish = resolve;
+            })
+        )
+        .mockResolvedValue(new Map());
+      const { refresh, roots, storeSummary, publishedSizes } = await mount({
+        rootCount: 3,
+        batchSize: 3,
+      });
+      revokeRoomCacheStoreWrites('batching', '!room:example.org');
+      if (restart) await refresh();
+      await act(async () => finish(pagesWithReply(roots, true)));
+      expect.soft(storeSummary).not.toHaveBeenCalled();
+      expect(publishedSizes).toEqual([0]);
+      if (restart) expect(loadBatch).toHaveBeenCalledTimes(2);
+    }
+  );
+
+  it('keeps shared pending observations independent of newer live records', async () => {
     vi.spyOn(performance, 'now').mockReturnValue(0);
     let finishRead!: (value: Map<string, CachedThreadEventPage>) => void;
     loadBatch.mockImplementation(async (_session, _room, ids) => {
@@ -340,12 +381,16 @@ describe('overview cache publication', () => {
     const freshRecord = {
       threadRootId: '$root-2',
       status: { lastActivityTs: 2000, replyCount: 1 },
-      presentation: { latestReplyPreviewText: 'Newer live reply', messageCount: 1 },
+      presentation: {
+        rootPreviewText: 'Complete live preview',
+        latestReplyPreviewText: 'Newer live reply',
+        messageCount: 1,
+      },
     } as ThreadRecord;
     await refresh(new Map([['$root-2', freshRecord]]));
     await act(async () => finishRead(pagesWithReply(['$root-2', '$root-3'])));
     expect(publishedSizes).toEqual([0, 2, 8]);
-    expect(getReplyPreviews().has('$root-2')).toBe(false);
+    expect(getReplyPreviews().get('$root-2')).toBe('Cached reply');
     expect(loadBatch.mock.calls.filter((call) => call[2][0] === '$root-2')).toHaveLength(1);
   });
 

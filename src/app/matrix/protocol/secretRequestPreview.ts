@@ -79,6 +79,7 @@ export const isFoldedSecretRequestEvent = (
   if (!isTrustedMindroomAgent(sender, viewerUserId, room ?? event.getRoomId?.())) return false;
   const original = event.getOriginalContent?.() ?? event.getContent?.();
   if (!isRecord(original) || !isRecord(original[MINDROOM_SECRET_REQUEST_KEY])) return false;
+  // A detached page can have a validated replacement not installed on the SDK event.
   const effective = resolvedContent ?? getEffectiveSecretRequestContent(event, sender, original);
   const req = effective?.[MINDROOM_SECRET_REQUEST_KEY];
   if (!isRecord(req)) return false;

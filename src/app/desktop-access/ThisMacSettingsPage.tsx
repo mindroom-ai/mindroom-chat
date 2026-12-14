@@ -7,10 +7,11 @@ import {
   FULL_ACCESS_REVIEW_REQUIRED,
   fullAccessControlState,
   hasActiveControlAuthority,
+  hasDesktopGuiPolicy,
   hasSharedFullAccessCapabilities,
   needsDesktopAccessRevoke,
 } from '../lib/desktopAccessStatus';
-import type { DesktopAccessControllerConfig } from '../lib/desktopBridge';
+import type { DesktopAccessControllerConfig, DesktopBrowserMode } from '../lib/desktopBridge';
 import { errorMessage } from '../lib/errorMessage';
 import { isDesktopAccessAvailable } from '../lib/nativeShell';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -66,12 +67,14 @@ function ThisMacSettings({
     snapshot,
     deviceSnapshot,
     error: loadError,
+    refresh,
   } = useDesktopAccessSnapshot({
     accountKey,
     pollAccessibility: desktopAvailable,
   });
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [pendingMode, setPendingMode] = useState<DesktopBrowserMode | null>(null);
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
@@ -90,7 +93,20 @@ function ThisMacSettings({
   const handles = snapshot?.status?.shell.handles ?? [];
   const bridgeState = snapshot?.status?.bridge.state ?? 'stopped';
   const bridgeActive =
-    snapshot?.helperRunning && (bridgeState === 'observe_only' || bridgeState === 'control');
+    snapshot?.helperRunning === true &&
+    (bridgeState === 'observe_only' || bridgeState === 'control');
+  const browser = snapshot?.status?.browser;
+  const effectivePendingMode = browser?.mode && browser.mode !== pendingMode ? pendingMode : null;
+  // Account disconnection is not missing setup when the shared peer is already present.
+  const canSetUpExtension =
+    browser?.configured === true &&
+    browser.mode === 'extension' &&
+    effectivePendingMode === null &&
+    browser.extension === 'disconnected' &&
+    browser.runtime !== 'missing' &&
+    snapshot?.status?.config.state === 'ready' &&
+    bridgeActive &&
+    deviceSnapshot?.browserExtensionPeer?.state !== 'connected';
   const hasAnyFullConsent = controllers.some((ctrl) =>
     isControllerFullAccess(snapshot, ctrl.controller_key)
   );
@@ -384,6 +400,9 @@ function ThisMacSettings({
             <BrowserControlSection
               accountKey={accountKey}
               snapshot={snapshot}
+              effectivePendingMode={effectivePendingMode}
+              setPendingMode={setPendingMode}
+              canSetUpExtension={canSetUpExtension}
               disabled={busyKey !== null}
             />
           )}
@@ -414,7 +433,9 @@ function ThisMacSettings({
               <ExtensionSetupTile
                 browserExtension={deviceSnapshot.browserExtension}
                 extensionPeer={deviceSnapshot.browserExtensionPeer}
+                hideStoreInstall={canSetUpExtension}
                 disabled={busyKey !== null}
+                onRetryInstall={() => void runAction('retryExtensionInstall', refresh)}
               />
             </SettingsSection>
           )}
@@ -426,7 +447,14 @@ function ThisMacSettings({
                 'Device-wide macOS Permissions'
               )}
             >
-              <PermissionsRow snapshot={deviceSnapshot} showWhenAllGranted />
+              <PermissionsRow
+                snapshot={deviceSnapshot}
+                showWhenAllGranted
+                offerDirectCapture={
+                  busyKey === null &&
+                  accounts.some(({ status }) => hasDesktopGuiPolicy(status.config))
+                }
+              />
             </SettingsSection>
           )}
 

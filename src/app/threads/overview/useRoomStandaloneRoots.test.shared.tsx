@@ -25,7 +25,7 @@ import {
   buildThreadIndexRecordMaps,
   type BuildThreadIndexRecordMapsOptions,
 } from './threadIndexRecords';
-import { buildThreadRootEventMap, withStandaloneThreadRoots } from './useThreadIndex';
+import { withStandaloneThreadRoots } from './useThreadIndex';
 
 vi.setConfig({ testTimeout: 15_000 });
 
@@ -212,11 +212,8 @@ export const buildStandaloneIndexRecord = (
   return buildThreadIndexRecordMaps({
     threadId: undefined,
     compactViewRequested: true,
-    visibleThreadRootData: { ids: [], indexMap: new Map(), bodyMap: new Map() },
+    visibleThreadRootData: { ids: [], indexMap: new Map(), eventMap: new Map() },
     compactThreadRootData: data,
-    visibleThreadRootEventMap: new Map(),
-    compactThreadRootEventMap: buildThreadRootEventMap(entries, data.indexMap),
-    compactThreadRootBodyMap: data.bodyMap,
     summaryMap: new Map(),
     fallbackSummaryMap: new Map(),
     fallbackReplyCountMap: new Map(),

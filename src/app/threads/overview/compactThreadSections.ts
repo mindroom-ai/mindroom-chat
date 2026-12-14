@@ -84,7 +84,10 @@ type BuildCompactThreadSectionsInput = {
   recordMap: ReadonlyMap<string, ThreadRecord>;
   entryOf: (rootId: string) => CrossRoomThreadIndexEntry | undefined;
   resolvedTsOf?: (rootId: string) => number | undefined;
-  signalsOf: (entry: CrossRoomThreadIndexEntry) => ThreadSignals | undefined;
+  signalsOf: (
+    entry: CrossRoomThreadIndexEntry | undefined,
+    record: ThreadRecord
+  ) => ThreadSignals | undefined;
   pinnedRootIds: readonly string[];
   now: number;
   quietNow?: number;
@@ -136,8 +139,7 @@ export const buildCompactThreadSections = ({
       grouped[bucket].push(item);
       return;
     }
-    const entry = entryOf(item.threadRootId);
-    const signals = entry && signalsOf(entry);
+    const signals = signalsOf(entryOf(item.threadRootId), item);
     const quietInput = { ...item.status, isPinned: pinRanks.has(item.threadRootId), signals };
     finishedTs.set(
       item,

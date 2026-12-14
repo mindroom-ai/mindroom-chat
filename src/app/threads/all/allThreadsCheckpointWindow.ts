@@ -274,7 +274,8 @@ export const reportCheckpointViewport = async (
   engine: SyncEngine,
   rooms: ReadonlyMap<string, Room>,
   snapshot: ScrollAnchorSnapshot,
-  departing?: boolean
+  departing?: boolean,
+  global = true
 ) => {
   if (!engine.isStarted()) return false;
   const location = checkpointLocation(snapshot);
@@ -282,7 +283,7 @@ export const reportCheckpointViewport = async (
   // The in-memory viewport is not a write acknowledgement. Retry once on departure.
   if (departing || JSON.stringify(previous) !== JSON.stringify(location)) {
     visit.viewport = location;
-    if (visit.locationLease) void saveAllThreadsLocation(visit.locationLease, location);
+    if (global && visit.locationLease) void saveAllThreadsLocation(visit.locationLease, location);
   }
   const visible = new Set(location.anchors.map(keyOf));
   for (const anchor of previous?.anchors ?? []) {

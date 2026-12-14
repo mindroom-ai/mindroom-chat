@@ -146,7 +146,7 @@ test('schedules a private reminder and cancels it from Activity', async ({
   await openActivityPage(page);
   const item = activity(page).getByRole('listitem').filter({ hasText: body });
   const checkPending = async () => {
-    await selectActivityTab(page, /^Reminders, \d+ pending$/);
+    await selectActivityTab(page, /^Reminders, \d+ pending reminders?$/);
     await expect(item).toContainText(note);
   };
   await checkPending();

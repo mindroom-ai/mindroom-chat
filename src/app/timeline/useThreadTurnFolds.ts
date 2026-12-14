@@ -202,6 +202,7 @@ export const useThreadTurnFolds = ({
   view: ThreadTurnFoldView;
   toggle: (fold: ThreadTurnFold) => void;
   openForEvent: (eventId: string) => void;
+  foldIntent: ReadonlySet<string>;
 } => {
   const pendingApprovalIds = useThreadApprovals()?.pendingEventIds;
   const config = usePluginClientConfig();
@@ -265,5 +266,5 @@ export const useThreadTurnFolds = ({
     },
     [folds]
   );
-  return { view, toggle, openForEvent };
+  return { view, toggle, openForEvent, foldIntent: openKeys };
 };

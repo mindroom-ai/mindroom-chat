@@ -1,9 +1,10 @@
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LiveReplyStore } from '../messages/live/liveReplyStore';
-import { isScrollNearBottom } from '../event-store/timeline/timelineScrollUtils';
 import { isDisclosureRevealActive } from '../ui/disclosureReveal';
+import { createBottomFollowOwner } from './bottomFollowOwner';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
+import { contentResizeEntries, ingestLiveFrame } from './test-utils/liveEndFixture';
 
 vi.mock('../ui/disclosureReveal', () => ({
   isDisclosureRevealActive: vi.fn(() => false),
@@ -22,7 +23,6 @@ const createScroller = () => {
   const scroller = {
     scrollHeight: 1000,
     clientHeight: 400,
-    offsetHeight: 400,
     scrollTop: 600,
     addEventListener: (type: string, listener: () => void) => listenersOf(type).add(listener),
     removeEventListener: (type: string, listener: () => void) => listenersOf(type).delete(listener),
@@ -36,15 +36,18 @@ const createScroller = () => {
   return scroller;
 };
 
-describe('useFollowContentGrowth', () => {
+describe('useTimelineLiveEnd streaming growth', () => {
   let resize: ResizeCallback | undefined;
   let renderer: ReactTestRenderer | undefined;
   const content = {} as HTMLElement;
   let scroller: ReturnType<typeof createScroller>;
   let liveReplies: LiveReplyStore;
+  let bottomFollow: ReturnType<typeof createBottomFollowOwner>;
   let seq: number;
   const atLiveEndRef = { current: true };
   let pendingShrink = 0;
+  const resizeContent = (height?: number) =>
+    act(() => resize?.(contentResizeEntries(content, height ?? scroller.scrollHeight)));
 
   beforeEach(() => {
     vi.stubGlobal(
@@ -62,19 +65,19 @@ describe('useFollowContentGrowth', () => {
     vi.mocked(isDisclosureRevealActive).mockReturnValue(false);
     scroller = createScroller();
     liveReplies = new LiveReplyStore();
+    bottomFollow = createBottomFollowOwner();
     seq = 0;
     pendingShrink = 0;
     atLiveEndRef.current = true;
-    // The timeline's live reading of its viewport bottom.
-    const isViewportAtBottomNow = () => isScrollNearBottom(scroller);
     const contentRef = { current: content };
     function Harness() {
       useTimelineLiveEnd({
         scrollElement: scroller as unknown as HTMLElement,
         contentRef,
-        isViewportAtBottomNow,
         atLiveEndRef,
+        bottomFollow,
         liveReplies,
+        matchesReply: (id) => id === '$reply',
         roomId: ROOM,
         pendingListShrinkPx: () => pendingShrink,
       });
@@ -83,7 +86,7 @@ describe('useFollowContentGrowth', () => {
     act(() => {
       renderer = create(<Harness />);
     });
-    act(() => resize?.([{ target: content, contentRect: { height: 1000 } } as never]));
+    resizeContent(1000);
   });
 
   afterEach(() => {
@@ -92,25 +95,8 @@ describe('useFollowContentGrowth', () => {
     vi.unstubAllGlobals();
   });
 
-  const applyFrame = (roomId = ROOM) => {
-    liveReplies.ingest(
-      roomId,
-      '@agent:example',
-      {
-        reply: '$reply',
-        sid: '1761858000123-0a1b2c3d',
-        seq,
-        snapshot: {
-          md: 'x'.repeat(seq + 1),
-          reasoning: '',
-          tools: [],
-          status: 'streaming',
-          activity: '',
-          segments: [],
-        },
-      },
-      Date.now()
-    );
+  const applyFrame = (roomId = ROOM, reply = '$reply') => {
+    ingestLiveFrame(liveReplies, roomId, seq, reply);
     seq += 1;
   };
 
@@ -118,9 +104,7 @@ describe('useFollowContentGrowth', () => {
     if (frame) applyFrame();
     scroller.scrollHeight += px;
     scroller.scrollTop += correction;
-    act(() =>
-      resize?.([{ target: content, contentRect: { height: scroller.scrollHeight } } as never])
-    );
+    resizeContent();
   };
 
   it('keeps a reader who was at the bottom there while the content grows', () => {
@@ -131,6 +115,26 @@ describe('useFollowContentGrowth', () => {
     grow(80);
 
     expect(scroller.scrollTop).toBe(800);
+  });
+
+  it('cancels an explicit pin but still follows fresh growth after a no-op wheel at the edge', () => {
+    bottomFollow.arm();
+    scroller.dispatch('wheel');
+    expect(bottomFollow.isArmed()).toBe(false);
+    expect(bottomFollow.shouldApply(0)).toBe(false);
+
+    // The browser clamps the wheel at the edge, so it emits no scroll event.
+    grow(120);
+    expect(scroller.scrollTop).toBe(720);
+  });
+
+  it('does not follow if the wheel actually moves the reader away from the edge', () => {
+    scroller.dispatch('wheel');
+    scroller.scrollTop -= 30;
+    scroller.scroll();
+    grow(120);
+    expect(scroller.scrollTo).not.toHaveBeenCalled();
+    expect(scroller.scrollTop).toBe(570);
   });
 
   it('keeps following a reply whose rows reach the list in a later pass than its frames', () => {
@@ -159,9 +163,7 @@ describe('useFollowContentGrowth', () => {
     scroller.scrollHeight += 150;
     scroller.scrollTop -= 36;
     scroller.scroll();
-    act(() =>
-      resize?.([{ target: content, contentRect: { height: scroller.scrollHeight } } as never])
-    );
+    resizeContent();
 
     expect(scroller.scrollTop).toBe(750);
   });
@@ -173,16 +175,6 @@ describe('useFollowContentGrowth', () => {
     grow(150);
 
     expect(scroller.scrollTop).toBe(688);
-  });
-
-  it('leaves a reader who scrolled up where they are', () => {
-    scroller.scrollTop = 500;
-    scroller.scroll();
-
-    grow(120);
-
-    expect(scroller.scrollTo).not.toHaveBeenCalled();
-    expect(scroller.scrollTop).toBe(500);
   });
 
   it('leaves a reader near the bottom whom a measurement correction moves with the growth', () => {
@@ -208,6 +200,35 @@ describe('useFollowContentGrowth', () => {
 
     expect(scroller.scrollTo).not.toHaveBeenCalled();
     expect(scroller.scrollTop).toBe(600);
+  });
+
+  it.each([30, 60, 85, 100, 140])(
+    'does not follow a framed resize when the reader leaves a %dpx gap',
+    (gap) => {
+      scroller.scrollTop -= gap;
+      scroller.scroll();
+      grow(120);
+      expect(scroller.scrollTo).not.toHaveBeenCalled();
+      expect(scroller.scrollTop).toBe(600 - gap);
+    }
+  );
+
+  it('keeps following the durable growth of an explicit own send, until takeover', () => {
+    scroller.scrollTop = 540;
+    scroller.scroll();
+    bottomFollow.arm('own-send');
+    grow(80);
+    grow(100, { frame: false });
+    expect(scroller.scrollTop).toBe(780);
+    bottomFollow.disarm();
+    grow(100);
+    expect(scroller.scrollTop).toBe(780);
+  });
+
+  it('does not follow growth after a frame for another thread in the same room', () => {
+    applyFrame(ROOM, '$other-reply');
+    grow(80, { frame: false });
+    expect(scroller.scrollTo).not.toHaveBeenCalled();
   });
 
   it('does not follow growth after a live frame in another room', () => {
@@ -249,9 +270,7 @@ describe('useFollowContentGrowth', () => {
 
     // Reader closes it: scrollHeight shrinks back to 1000 with no scroll event (600 is in range).
     scroller.scrollHeight -= 150;
-    act(() =>
-      resize?.([{ target: content, contentRect: { height: scroller.scrollHeight } } as never])
-    );
+    resizeContent();
 
     // Next live streaming frame resumes following from the bottom.
     grow(80, { frame: true });

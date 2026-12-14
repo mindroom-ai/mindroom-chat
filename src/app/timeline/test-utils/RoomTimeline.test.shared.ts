@@ -1193,6 +1193,8 @@ vi.mock('../../matrix/protocol/threadSummary', async (importOriginal) => {
 vi.mock('../useThreadRenderState', () => ({
   useThreadRenderState: () => ({
     ...threadRenderStateMock,
+    getThreadRenderEvents: () =>
+      threadRenderStateMock.ownThreadEvents ?? threadRenderStateMock.threadEvents,
     ownThreadEvents: threadRenderStateMock.ownThreadEvents ?? threadRenderStateMock.threadEvents,
     ownThreadRows: threadRenderStateMock.ownThreadEvents ?? threadRenderStateMock.threadEvents,
     ownThreadEventIndexMapRef: threadRenderStateMock.ownThreadEvents
@@ -1251,7 +1253,6 @@ vi.mock('../../event-store/cache/db', async (importOriginal) => {
 
 vi.mock('../../event-store/timeline/threadPaginationUtils', () => ({
   findEarliestLoadedThreadReplyByCacheOrder: () => undefined,
-  reconcileThreadBackwardPagination: vi.fn(),
 }));
 
 vi.mock('../../event-store/cache/eventCacheEditUtils', async (importOriginal) => ({
@@ -1484,6 +1485,7 @@ const makeTimeline = (
 
   return {
     __paginationTokens: paginationTokens,
+    getBackwardPaginationTokenForCache: () => paginationTokens.backward,
     getEvents: () => events,
     getNeighbouringTimeline: () => null,
     getPaginationToken: (direction: Direction) =>
@@ -1526,6 +1528,7 @@ const makeRoom = ({
   const timelineSet = {
     findEventById: getEventFromTimelines,
     getLiveTimeline: () => roomLiveTimeline,
+    getTimelines: () => [roomLiveTimeline, ...timelinesByEventId.values()],
     getTimelineForEvent: (eventId: string) =>
       currentLiveEvents.some((event) => event.getId() === eventId)
         ? roomLiveTimeline
@@ -1625,8 +1628,11 @@ const makeRoom = ({
     },
     findEventById: findEventById ?? ((eventId: string) => getEventFromTimelines(eventId)),
     getEventReadUpTo: (): string | null | undefined => undefined,
+    getOldestThreadedReceiptTs: () => Infinity,
+    getThreadUnreadNotificationCount: () => 0,
     getLiveTimeline: () => roomLiveTimeline,
     getJoinedMembers: () => joinedMembers.map((userId) => ({ userId })),
+    getMyMembership: () => 'join',
     getMember: (userId: string) => ({ name: userId }),
     membersLoaded: () => true,
     getThread: (threadId: string) => threads.find((thread) => thread.id === threadId) ?? null,
@@ -1760,7 +1766,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  mountedRenderers.forEach((renderer) => renderer.unmount());
+  act(() => mountedRenderers.forEach((renderer) => renderer.unmount()));
   mountedRenderers.clear();
 });
 let useThreadAwareTimelineRefreshHook: typeof useThreadAwareTimelineRefresh | undefined;

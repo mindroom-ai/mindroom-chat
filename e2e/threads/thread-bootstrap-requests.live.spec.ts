@@ -12,6 +12,7 @@ import {
 test.use({ viewport: devices['iPhone 13'].viewport, serviceWorkers: 'block' });
 
 const THREADS = 120;
+const COMPACT_CARDS = '[data-compact-room-view] button[data-thread-root-id]:not([inert] *)';
 
 type MatrixRequest = { path: string };
 
@@ -38,6 +39,37 @@ const countShownCards = (page: Page) =>
           .map((element) => element.getAttribute('data-thread-root-id'))
       ).size
   );
+
+const firstSeededRoot = (page: Page, roots: string[], position: 'in-viewport' | 'below-viewport') =>
+  page.locator(COMPACT_CARDS).evaluateAll(
+    (cards, { roots, position }) => {
+      const inPosition = ({ height, bottom, top }: DOMRect) =>
+        height > 0 &&
+        (position === 'in-viewport'
+          ? bottom > 0 && top < window.innerHeight
+          : top >= window.innerHeight);
+      for (const card of cards) {
+        const root = card.getAttribute('data-thread-root-id');
+        if (!root || !roots.includes(root)) continue;
+        const shell = card.closest('[data-scroll-anchor]');
+        if (shell && [card, shell].every((element) => inPosition(element.getBoundingClientRect())))
+          return root;
+      }
+      return undefined;
+    },
+    { roots, position }
+  );
+
+const firstShownSeededRoot = (page: Page, roots: string[]) =>
+  firstSeededRoot(page, roots, 'in-viewport');
+
+const firstBelowViewportSeededRoot = (page: Page, roots: string[], excluded: ReadonlySet<string>) =>
+  firstSeededRoot(
+    page,
+    roots.filter((root) => !excluded.has(root)),
+    'below-viewport'
+  );
+
 const countThreadRequests = (requests: MatrixRequest[]) => ({
   roots: requests.filter(({ path }) => /\/rooms\/[^/]+\/event\//.test(path)).length,
   relations: requests.filter(({ path }) => path.includes('/relations/')).length,
@@ -99,7 +131,17 @@ test('lists and reopens a large thread overview without a request per thread', a
   const firstOpen = recordMatrixRequests(page, homeserver);
   await page.goto(roomPath);
   await expect(page.getByText(`Showing ${THREADS} threads`, { exact: true })).toHaveCount(1);
-  await expect(page.locator(`[data-thread-root-id="${roots[5]}"]`)).toContainText('First reply 5');
+  let firstOpenRoot = '';
+  await expect
+    .poll(async () => {
+      firstOpenRoot = (await firstShownSeededRoot(page, roots)) ?? '';
+      return firstOpenRoot;
+    })
+    .not.toBe('');
+  const firstOpenIndex = roots.indexOf(firstOpenRoot);
+  await expect(page.locator(`[data-thread-root-id="${firstOpenRoot}"]`)).toContainText(
+    `First reply ${firstOpenIndex}`
+  );
   await page.waitForTimeout(5_000);
   // Each listed thread used to fetch its root (twice) and a first page; now only shown cards load.
   const shownAtFirstOpen = await countShownCards(page);
@@ -145,11 +187,20 @@ test('lists and reopens a large thread overview without a request per thread', a
 
   // Let the cards shown after the reload load first; opening a thread then loads that thread alone.
   await page.waitForTimeout(3_000);
+  const priorRequests = [...firstOpen, ...reopen, ...coldStart];
+  const excluded = new Set([
+    roots[3]!,
+    roots[4]!,
+    ...roots.filter((root) => priorRequests.some(({ path }) => path.includes(root))),
+  ]);
+  const coldOpenRoot = await firstBelowViewportSeededRoot(page, roots, excluded);
+  expect(coldOpenRoot, 'expected an untouched mounted card below the viewport').toBeDefined();
+  const coldOpenIndex = roots.indexOf(coldOpenRoot!);
   const opening = recordMatrixRequests(page, homeserver);
-  await page.locator(`[data-thread-root-id="${roots[7]}"]`).click();
-  await expect(page.getByText('First reply 7', { exact: true })).toBeVisible();
+  await page.locator(`[data-thread-root-id="${coldOpenRoot}"]`).click();
+  await expect(page.getByText(`First reply ${coldOpenIndex}`, { exact: true })).toBeVisible();
   await page.waitForTimeout(2_000);
-  const forOpenedThread = opening.filter(({ path }) => path.includes(roots[7]!));
+  const forOpenedThread = opening.filter(({ path }) => path.includes(coldOpenRoot!));
   expect(countThreadRequests(forOpenedThread).relations).toBeGreaterThan(0);
   expect(countRoomThreadRequests(opening)).toEqual(countThreadRequests(forOpenedThread));
 });

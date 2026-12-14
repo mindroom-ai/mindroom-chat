@@ -68,9 +68,10 @@ test.beforeEach(async () => {
 
 for (const layout of ['phone', 'desktop'] as const) {
   const phone = layout === 'phone';
+  const viewport = phone ? { width: 390, height: 844 } : { width: 1280, height: 800 };
   test.describe(layout, () => {
     test.use({
-      viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 800 },
+      viewport,
       hasTouch: phone,
       isMobile: phone,
     });
@@ -129,8 +130,10 @@ for (const layout of ['phone', 'desktop'] as const) {
       const box = await dialog.boundingBox();
       if (!box) throw new Error('reaction dialog has no box');
       if (phone) {
-        expect(box.width).toBe(390);
-        expect(box.y + box.height).toBeCloseTo(844, 0);
+        const inset = 10;
+        expect(box.x).toBeGreaterThanOrEqual(inset);
+        expect(box.x + box.width).toBeLessThanOrEqual(viewport.width - inset);
+        expect(box.y + box.height).toBeLessThanOrEqual(viewport.height - inset);
       } else {
         expect(box.height).toBeLessThan(300);
         expect(box.x + box.width / 2).toBeCloseTo(640, 0);

@@ -21,7 +21,8 @@ import { isTag, isText } from 'domhandler';
 import type { ChildNode, Element } from 'domhandler';
 import type { MatrixClient, MatrixEvent, Room, Thread } from 'matrix-js-sdk';
 import type { IntermediateRepresentation, Opts as LinkifyOpts } from 'linkifyjs';
-import { Icon, Icons, Text } from 'folds';
+import { Avatar, Icon, Icons, Text, config, toRem } from 'folds';
+import { UserAvatar } from '../../avatars/UserAvatar';
 import * as css from '../../rich-text/CustomHtml.css';
 import * as footnoteCss from '../../rich-text/Footnote.css';
 import * as taskListCss from '../../rich-text/TaskList.css';
@@ -45,7 +46,9 @@ import { revealDirectionControls } from '../../ui/directional';
 import { containsSpoiler } from '../../rich-text/linkFaviconPolicy';
 import { getCanonicalAliasRoomId } from '../../matrix/matrix';
 import { mxcUrlToHttp } from '../../matrix/mediaUrl';
+import { getMemberAvatarMxc } from '../../matrix/room';
 import { EMOJI_PATTERN, createInsideUrlTest, isExplicitWebUrl } from '../../lib/regex';
+import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { useMemberDisplayName } from '../../matrix/hooks/useMemberDisplayName';
 import { WithKatex } from '../../rich-text/lazyKatex';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
@@ -233,6 +236,39 @@ export const getMessageLinkThreadTitle = (
   return pickLatestThreadSummaryInfo(...infos)?.summaryText?.trim();
 };
 
+function ThreadStarterAvatar({
+  client,
+  room,
+  userId,
+}: {
+  client: MatrixClient;
+  room: Room;
+  userId: string;
+}) {
+  const authenticated = useMediaAuthentication();
+  const mxc = getMemberAvatarMxc(room, userId);
+  const src = mxc
+    ? (mxcUrlToHttp(client, mxc, authenticated, 32, 32, 'crop') ?? undefined)
+    : undefined;
+  return (
+    <Avatar
+      aria-hidden
+      className={css.ThreadMessageLinkLeading}
+      style={{
+        borderRadius: `calc(${config.radii.R300} / 2)`,
+        marginInline: `${toRem(1)} calc(${config.space.S100} - ${toRem(1)})`,
+      }}
+    >
+      <UserAvatar
+        userId={userId}
+        src={src}
+        alt=""
+        renderFallback={() => <Icon size="50" src={Icons.User} filled />}
+      />
+    </Avatar>
+  );
+}
+
 /** An auto-labeled link names the thread if known, or the message's destination otherwise. */
 function MessageLinkPill({
   client,
@@ -277,6 +313,7 @@ function MessageLinkPill({
   const threadLabel =
     summaryText ??
     (threadRootId && place ? t('sharedUi.messageLink.threadIn', { room: place }) : undefined);
+  const starterId = threadLabel ? rootEvent?.getSender() : undefined;
   return (
     <MessageEventLink
       href={href}
@@ -291,7 +328,16 @@ function MessageLinkPill({
     >
       {threadLabel ? (
         <>
-          <Icon size="50" src={Icons.Thread} aria-hidden className={css.ThreadMessageLinkIcon} />
+          {room && starterId ? (
+            <ThreadStarterAvatar client={client} room={room} userId={starterId} />
+          ) : (
+            <Icon
+              size="50"
+              src={Icons.Thread}
+              aria-hidden
+              className={css.ThreadMessageLinkLeading}
+            />
+          )}
           <bdi className={css.ThreadMessageLinkLabel} dir="auto">
             {threadLabel}
           </bdi>

@@ -83,7 +83,7 @@ export async function prependCachedRoomTimeline({
   showThreadRepliesInRoom: boolean;
 }): Promise<EventTimeline> {
   const redactedRelationTargets = hydrateCachedEvents({ room, events });
-  const paginationToken = firstTimeline.getPaginationToken(Direction.Backward);
+  const paginationToken = firstTimeline.getBackwardPaginationTokenForCache();
   const [timelineEvents, , unknownRelations] = showThreadRepliesInRoom
     ? [events, [], []]
     : room.partitionThreadedEvents(events);

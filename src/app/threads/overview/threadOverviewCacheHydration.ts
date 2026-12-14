@@ -1,33 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MatrixEvent, type IEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
-import { getAgentTrustVersion } from '../../matrix/protocol/agentTrustStore';
 import { waitForInteractionIdle } from '../../navigation/interactionIdle';
 import {
   getThreadSummaryInfosFromEventSources,
   type ThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
 import {
+  forgetRedactedThreadSummaries,
   runThreadSummaryBatch,
   type ThreadSummaryWriter,
 } from '../../event-store/threads/threadSummaryState';
 import type { ThreadCacheCoverage, ThreadRecord } from '../../event-store/threads/types';
-import {
-  getCompactCachedThreadActivityTs,
-  getCompactCachedThreadRootPreviewInfo,
-  getCompactThreadActivityTs,
-  getCompactThreadRootPreviewInfo,
-} from '../../event-store/threads/compactThreadRootData';
+import { getCompactThreadActivityTs } from '../../event-store/threads/compactThreadRootData';
 import {
   type CachedThreadEventPage,
-  createPreferLiveEventMapper,
   loadLatestCachedThreadEventsBatch,
 } from '../../event-store/cache/eventRepository';
 import { hasLikelyIncompleteStreamingBody } from '../../event-store/threads/threadEditBackfill';
-import {
-  replyOrderTimestamps,
-  resolveThreadPresentationSnapshot,
-  type ThreadPresentationSnapshot,
-} from '../../event-store/threads/threadPresentation';
+import { retainedThreadSummaries } from '../../event-store/threads/threadSummarySelection';
+import { resolveThreadPresentationSources } from '../../event-store/threads/threadPresentation';
 import { buildThreadCacheCoverage } from '../../event-store/cache/threadCacheCoverage';
 import type {
   ThreadOverviewCachedMetadataController,
@@ -36,11 +27,6 @@ import type {
 import { readOnlyEventMapper } from '../../event-store/sdk/readOnlyEventMapper';
 import { subscribeThreadCacheChanges } from '../../event-store/cache/threadCacheChanges';
 import { hydrateCachedEvents } from '../../event-store/cache/eventCacheEditUtils';
-
-type ThreadLikeRoot = {
-  id: string;
-  rootEvent?: MatrixEvent;
-};
 
 const OVERVIEW_CACHE_PUBLICATION_INTERVAL_MS = 250;
 const OVERVIEW_CACHE_EVENT_LIMIT = 32;
@@ -53,19 +39,15 @@ type UseThreadOverviewCacheHydrationOptions = {
   overviewThreadRootIds: string[];
   overviewThreadMetadataCacheLimit: number;
   room: Room;
-  roomThreadListThreads: ThreadLikeRoot[];
   sessionId: string;
   mx: MatrixClient;
   showCompactRoomView: boolean;
-  compactThreadRootBodyMap: Map<string, string>;
-  compactThreadRecordMap: ReadonlyMap<string, ThreadRecord>;
   threadRecordMap: ReadonlyMap<string, ThreadRecord>;
   cachedMetadata: ThreadOverviewCachedMetadataController;
   onStoreThreadSummary: ThreadSummaryWriter;
 };
 
 type CachedOverviewUpdate = ThreadOverviewCachedMetadataUpdate & {
-  nextSummaryInfo?: ThreadSummaryInfo;
   summaryCandidates?: Array<ThreadSummaryInfo | undefined>;
 };
 
@@ -73,7 +55,6 @@ export type FetchedRelationOverviewUpdateOptions = {
   rootId: string;
   room: Room;
   events: MatrixEvent[];
-  currentRecord?: ThreadRecord;
   rootEvent?: MatrixEvent | null;
   beforeToken?: string | null;
   expectedReplyCount?: number;
@@ -87,152 +68,109 @@ type ResolveCachedOverviewUpdateOptions = {
   room: Room;
   mapper: (rawEvent: IEvent) => MatrixEvent;
   cachedPage: CachedThreadEventPage;
-  currentRecord?: ThreadRecord;
-  currentRootEvent?: MatrixEvent;
-  showCompactRoomView: boolean;
-  compactCachedThreadRootBodyMap: ReadonlyMap<string, string>;
-  compactThreadRootBodyMap: ReadonlyMap<string, string>;
 };
 
-const getCachedEventTsRange = (
-  cachedPage: Pick<CachedThreadEventPage, 'events'>
-): { oldestTs: number | undefined; newestTs: number | undefined } => {
-  const timestamps = cachedPage.events
-    .map((event) => event.origin_server_ts)
-    .filter((ts): ts is number => typeof ts === 'number' && Number.isFinite(ts));
-
-  return {
-    oldestTs: timestamps.length > 0 ? Math.min(...timestamps) : undefined,
-    newestTs: timestamps.length > 0 ? Math.max(...timestamps) : undefined,
-  };
-};
-
-const getMatrixEventTsRange = (
-  events: MatrixEvent[]
-): { oldestTs: number | undefined; newestTs: number | undefined } => {
-  const timestamps = events
-    .map((event) => event.getTs())
-    .filter((ts): ts is number => typeof ts === 'number' && Number.isFinite(ts));
-
-  return {
-    oldestTs: timestamps.length > 0 ? Math.min(...timestamps) : undefined,
-    newestTs: timestamps.length > 0 ? Math.max(...timestamps) : undefined,
-  };
-};
-
-export const buildCachedOverviewCoverage = (
-  cachedPage: CachedThreadEventPage
-): ThreadCacheCoverage => {
-  const { oldestTs, newestTs } = getCachedEventTsRange(cachedPage);
-
+const coverage = (
+  timestamps: number[],
+  page: Omit<FetchedRelationOverviewUpdateOptions, 'rootId' | 'room' | 'events' | 'rootEvent'>,
+  hasMoreBefore = false
+) => {
+  const times = timestamps.filter(Number.isFinite);
   return buildThreadCacheCoverage({
-    eventCount: cachedPage.events.length,
-    oldestTs,
-    newestTs,
-    backwardToken: cachedPage.beforeToken,
-    hasMoreBackward: cachedPage.hasMoreBefore || typeof cachedPage.beforeToken === 'string',
-    expectedReplyCount: cachedPage.expectedReplyCount,
-    relationSnapshotComplete: cachedPage.relationSnapshotComplete,
-    snapshotComplete: cachedPage.snapshotComplete,
-    tailLoaded: cachedPage.tailLoaded,
+    eventCount: timestamps.length,
+    oldestTs: times.length ? Math.min(...times) : undefined,
+    newestTs: times.length ? Math.max(...times) : undefined,
+    backwardToken: page.beforeToken,
+    hasMoreBackward: hasMoreBefore || typeof page.beforeToken === 'string',
+    expectedReplyCount: page.expectedReplyCount,
+    relationSnapshotComplete: page.relationSnapshotComplete,
+    snapshotComplete: page.snapshotComplete,
+    tailLoaded: page.tailLoaded,
   });
 };
 
-const cacheReply = (
-  { replySource, latestReplyPreviewText, latestReplyTs, lastSenderId }: ThreadPresentationSnapshot,
-  currentRecord: ThreadRecord | undefined,
-  activityTs: number | undefined
-) => {
-  const current = currentRecord?.presentation;
-  const candidate = replySource ?? {
-    text: latestReplyPreviewText,
-    ts: latestReplyTs,
-    senderId: lastSenderId,
-  };
-  const [candidateTs, currentTs] = replyOrderTimestamps(
-    candidate,
-    current?.replySource ?? { ts: current?.latestReplyTs }
+export const buildCachedOverviewCoverage = (page: CachedThreadEventPage) =>
+  coverage(
+    page.events.map((event) => event.origin_server_ts ?? NaN),
+    page,
+    page.hasMoreBefore
   );
-  const behind =
-    currentTs === undefined
-      ? activityTs === undefined || activityTs < (currentRecord?.status.lastActivityTs ?? 0)
-      : candidateTs === undefined || candidateTs < currentTs;
-  // Keep the source even when its preview is already shown, since another copy of the root
-  // might not carry the bundle the card is showing.
-  return !(current?.latestReplyPreviewText && behind) && (candidate.text || candidate.senderId)
-    ? candidate
-    : undefined;
-};
 
-export const resolveFetchedRelationOverviewUpdate = ({
-  rootId,
-  room,
-  events,
-  currentRecord,
-  rootEvent,
-  beforeToken,
-  expectedReplyCount,
-  relationSnapshotComplete,
-  snapshotComplete,
-  tailLoaded,
-}: FetchedRelationOverviewUpdateOptions): CachedOverviewUpdate | null => {
-  const { oldestTs, newestTs } = getMatrixEventTsRange(events);
-  const fetchedActivityTs = getCompactThreadActivityTs(rootId, events, room);
-  const liveActivityTs = currentRecord?.status.lastActivityTs ?? 0;
-  const nextActivityTs =
-    fetchedActivityTs !== undefined && fetchedActivityTs > liveActivityTs
-      ? fetchedActivityTs
-      : undefined;
-  const cachedPresentation = resolveThreadPresentationSnapshot({
+/** The page is an observation even when the card happens to show a newer live copy. */
+const overviewUpdate = (
+  { room, rootId, events, rootEvent }: FetchedRelationOverviewUpdateOptions,
+  activityEvents: MatrixEvent[],
+  coverage: ThreadCacheCoverage,
+  removals: string[] = []
+): CachedOverviewUpdate => {
+  const rootCopy = rootEvent ?? events.find((event) => event.getId() === rootId);
+  // Fetched relations can arrive as separate events. Read them without installing an edit
+  // on the supplied SDK object. Cached relations also need the ordinary redaction pass.
+  const edits = new Map<string, Set<MatrixEvent>>();
+  for (const event of events) {
+    if (!(event instanceof MatrixEvent)) continue;
+    const relation = event.getRelation();
+    if (relation?.rel_type !== 'm.replace' || !relation.event_id) continue;
+    const group = edits.get(relation.event_id);
+    if (group) group.add(event);
+    else edits.set(relation.event_id, new Set([event]));
+  }
+  // Hydration applies accepted redactions on detached events, not on the SDK timeline.
+  const confirmed = (event: MatrixEvent) => event.isRedacted() && !event.localRedactionEvent?.();
+  const tombstones = events.filter(confirmed);
+  if (rootEvent && confirmed(rootEvent)) tombstones.push(rootEvent);
+  for (const event of tombstones) removals.push(event.getId()!);
+  const removed = removals.length ? removals : undefined;
+  const { root, reply, messageCount, summaryInfo } = resolveThreadPresentationSources({
     room,
     threadRootId: rootId,
-    thread: { room, events, timeline: events },
-    rootEvent: rootEvent ?? undefined,
+    thread: { room, events },
+    rootEvent: rootCopy,
+    page: { edits, removed },
   });
-  const nextReply = cacheReply(cachedPresentation, currentRecord, fetchedActivityTs);
-  const currentMessageCount =
-    currentRecord?.presentation.messageCount ?? currentRecord?.status.replyCount ?? 0;
-  const nextMessageCount =
-    cachedPresentation.messageCount > 0 && cachedPresentation.messageCount > currentMessageCount
-      ? cachedPresentation.messageCount
-      : undefined;
-  const nextSummaryInfo = cachedPresentation.summaryInfo?.summaryText
-    ? cachedPresentation.summaryInfo
-    : undefined;
-  const nextCacheCoverage = buildThreadCacheCoverage({
-    eventCount: events.length,
-    oldestTs,
-    newestTs,
-    backwardToken: beforeToken,
-    hasMoreBackward: typeof beforeToken === 'string',
-    expectedReplyCount,
-    relationSnapshotComplete,
-    snapshotComplete,
-    tailLoaded,
-  });
-
-  if (
-    nextActivityTs === undefined &&
-    nextReply === undefined &&
-    nextMessageCount === undefined &&
-    nextSummaryInfo === undefined
-  ) {
-    return {
-      rootId,
-      nextCacheCoverage,
-    };
-  }
-
   return {
     rootId,
-    nextActivityTs,
-    nextReply,
-    nextMessageCount,
-    nextSummaryInfo,
-    summaryCandidates: getThreadSummaryInfosFromEventSources(events),
-    nextCacheCoverage,
+    removed,
+    root,
+    reply,
+    messageCount,
+    activity: getCompactThreadActivityTs(rootId, activityEvents, room),
+    coverage,
+    summaryCandidates: summaryInfo
+      ? retainedThreadSummaries(removed, ...getThreadSummaryInfosFromEventSources(events))
+      : undefined,
   };
 };
+
+const publishSummaries = (
+  sessionId: string,
+  roomId: string,
+  write: ThreadSummaryWriter,
+  rows: ThreadOverviewCachedMetadataController['rows'],
+  updates: CachedOverviewUpdate[]
+) =>
+  runThreadSummaryBatch(sessionId, roomId, () => {
+    // Clear the incumbent before it can outrank the surviving candidates in the same batch.
+    const removed = new Set(updates.flatMap((update) => update.removed ?? []));
+    if (removed.size) forgetRedactedThreadSummaries(sessionId, roomId, removed);
+    for (const { rootId, summaryCandidates } of updates) {
+      if (!summaryCandidates?.length) continue;
+      const candidates = retainedThreadSummaries(rows.get(rootId)?.removed, ...summaryCandidates);
+      if (candidates.length) write(rootId, ...candidates);
+    }
+  });
+
+export const resolveFetchedRelationOverviewUpdate = (
+  options: FetchedRelationOverviewUpdateOptions
+) =>
+  overviewUpdate(
+    options,
+    options.events,
+    coverage(
+      options.events.map((event) => event.getTs()),
+      options
+    )
+  );
 
 const hasCachedOverviewCoverage = (cachedPage: CachedThreadEventPage): boolean =>
   cachedPage.events.length > 0 ||
@@ -246,109 +184,32 @@ const hasCachedOverviewCoverage = (cachedPage: CachedThreadEventPage): boolean =
 export const resolveCachedOverviewUpdate = ({
   rootId,
   room,
-  mapper: sdkMapper,
+  mapper,
   cachedPage,
-  currentRecord,
-  currentRootEvent,
-  showCompactRoomView,
-  compactCachedThreadRootBodyMap,
-  compactThreadRootBodyMap,
 }: ResolveCachedOverviewUpdateOptions): CachedOverviewUpdate | null => {
-  // The cached events are only read here; attached to their threads they would stay for good.
-  // An event the room holds keeps its newer revision and thread summary: the SDK mapper alone
-  // overwrote them with the cached copy's.
-  const mapper = readOnlyEventMapper(
-    room,
-    createPreferLiveEventMapper(room, (rawEvent) => sdkMapper(rawEvent as IEvent))
-  );
-  // The root's cached preview is weighed against its live one below, so it reads the cached copy
-  // as it is, without touching the room's own.
-  const cachedCopyMapper = readOnlyEventMapper(room, (rawEvent) =>
-    room.findEventById(rawEvent.event_id) ? new MatrixEvent(rawEvent) : sdkMapper(rawEvent)
-  );
-  // Capture the SDK revision before the cache mapper gets a chance to reuse
-  // and update the same MatrixEvent instance.
-  const livePreview = compactThreadRootBodyMap.get(rootId);
-  const livePreviewSourceTs = getCompactThreadRootPreviewInfo(currentRootEvent, {
-    eventId: rootId,
-    room,
-  })?.sourceTs;
-  const cachedActivityTs = getCompactCachedThreadActivityTs({
-    room,
-    threadId: rootId,
-    cachedPage,
-    mapper,
+  if (!hasCachedOverviewCoverage(cachedPage)) return null;
+  const read = readOnlyEventMapper(room, mapper);
+  const events = cachedPage.events.map((raw) => read(raw as IEvent));
+  const rootEvent = cachedPage.rootEvent ? read(cachedPage.rootEvent as IEvent) : undefined;
+  const all = rootEvent ? [rootEvent, ...events] : events;
+  const removals: string[] = [];
+  const accepted = all.filter((event) => {
+    if (!event.isRedaction()) return true;
+    // A rejected redaction loses its target in the room, even if an older page names it.
+    const known = room.findEventById(event.getId()!) ?? event;
+    const id = known.event.redacts ?? known.event.content?.redacts;
+    if (known.status != null || typeof id !== 'string' || !cachedPage.removed?.has(id))
+      return false;
+    removals.push(id);
+    return true;
   });
-  const liveActivityTs = currentRecord?.status.lastActivityTs ?? 0;
-  const nextActivityTs =
-    cachedActivityTs && cachedActivityTs > liveActivityTs ? cachedActivityTs : undefined;
-  const cachedEvents = cachedPage.events.map((rawEvent) => mapper(rawEvent as IEvent));
-  hydrateCachedEvents({ room, events: cachedEvents });
-  const cachedPresentation = resolveThreadPresentationSnapshot({
-    room,
-    threadRootId: rootId,
-    thread: { room, events: cachedEvents, timeline: cachedEvents },
-    rootEvent: cachedEvents.find((event) => event.getId() === rootId) ?? currentRootEvent,
-  });
-  const nextReply = cacheReply(cachedPresentation, currentRecord, cachedActivityTs);
-  const currentMessageCount =
-    currentRecord?.presentation.messageCount ?? currentRecord?.status.replyCount ?? 0;
-  const nextMessageCount =
-    cachedPresentation.messageCount > 0 && cachedPresentation.messageCount > currentMessageCount
-      ? cachedPresentation.messageCount
-      : undefined;
-  const nextSummaryInfo = cachedPresentation.summaryInfo?.summaryText
-    ? cachedPresentation.summaryInfo
-    : undefined;
-  const nextCacheCoverage = hasCachedOverviewCoverage(cachedPage)
-    ? buildCachedOverviewCoverage(cachedPage)
-    : undefined;
-
-  let nextPreview: string | undefined;
-  let nextPreviewSourceTs: number | undefined;
-  if (showCompactRoomView && !compactCachedThreadRootBodyMap.has(rootId)) {
-    const cachedPreviewInfo = getCompactCachedThreadRootPreviewInfo({
-      threadId: rootId,
-      cachedPage,
-      mapper: cachedCopyMapper,
-      room,
-    });
-    const shouldUseCachedPreview =
-      !!cachedPreviewInfo &&
-      (!livePreview ||
-        (hasLikelyIncompleteStreamingBody(livePreview) &&
-          !hasLikelyIncompleteStreamingBody(cachedPreviewInfo.previewText)) ||
-        (!hasLikelyIncompleteStreamingBody(cachedPreviewInfo.previewText) &&
-          livePreviewSourceTs !== undefined &&
-          cachedPreviewInfo.sourceTs > livePreviewSourceTs));
-    if (cachedPreviewInfo && shouldUseCachedPreview) {
-      nextPreview = cachedPreviewInfo.previewText;
-      nextPreviewSourceTs = cachedPreviewInfo.sourceTs;
-    }
-  }
-
-  if (
-    nextActivityTs === undefined &&
-    nextPreview === undefined &&
-    nextReply === undefined &&
-    nextMessageCount === undefined &&
-    nextSummaryInfo === undefined &&
-    nextCacheCoverage === undefined
-  ) {
-    return null;
-  }
-
-  return {
-    rootId,
-    nextActivityTs,
-    nextPreview,
-    nextPreviewSourceTs,
-    nextReply,
-    nextMessageCount,
-    nextSummaryInfo,
-    summaryCandidates: getThreadSummaryInfosFromEventSources(cachedEvents),
-    nextCacheCoverage,
-  };
+  hydrateCachedEvents({ room, events: accepted });
+  return overviewUpdate(
+    { room, rootId, events, rootEvent },
+    all,
+    buildCachedOverviewCoverage(cachedPage),
+    removals
+  );
 };
 
 /**
@@ -364,19 +225,21 @@ export const mapCachedPagesForOverview = async (
   pages: CachedThreadEventPage[]
 ): Promise<(rawEvent: IEvent) => MatrixEvent> => {
   const sdkMapper = mx.getEventMapper();
-  if (!room.hasEncryptionStateEvent()) return sdkMapper;
+  // A display read must not merge a cached unsigned bundle into a held SDK event.
+  const copy = (raw: IEvent) =>
+    room.findEventById(raw.event_id) ? new MatrixEvent(raw) : sdkMapper(raw);
+  if (!room.hasEncryptionStateEvent()) return copy;
   const mapped = new Map<string, MatrixEvent>();
-  const mapper = (rawEvent: Partial<IEvent>): MatrixEvent => {
+  const mapper = (rawEvent: IEvent): MatrixEvent => {
     const known = rawEvent.event_id ? mapped.get(rawEvent.event_id) : undefined;
     if (known) return known;
-    const event = sdkMapper(rawEvent);
+    const event = copy(rawEvent);
     if (rawEvent.event_id) mapped.set(rawEvent.event_id, event);
     return event;
   };
-  // The same wrappers the pass reads through, so the copies stay off the room's threads.
-  const readCopy = readOnlyEventMapper(room, createPreferLiveEventMapper(room, mapper));
-  const copies = pages.flatMap((page) =>
-    page.events.map((rawEvent) => readCopy(rawEvent as IEvent))
+  const readCopy = readOnlyEventMapper(room, mapper);
+  const copies = pages.flatMap(({ rootEvent, events }) =>
+    (rootEvent ? [rootEvent, ...events] : events).map((raw) => readCopy(raw as IEvent))
   );
   await Promise.allSettled(copies.map((event) => mx.decryptEventIfNeeded(event)));
   return mapper;
@@ -388,23 +251,19 @@ export const useThreadOverviewCacheHydration = ({
   overviewThreadRootIds,
   overviewThreadMetadataCacheLimit,
   room,
-  roomThreadListThreads,
   sessionId,
   mx,
   showCompactRoomView,
-  compactThreadRootBodyMap,
-  compactThreadRecordMap,
   threadRecordMap,
   cachedMetadata,
   onStoreThreadSummary,
 }: UseThreadOverviewCacheHydrationOptions): void => {
   const {
-    compactRootBodyMap: compactCachedThreadRootBodyMap,
-    lastActivityTsMap: cachedThreadLastActivityTsMap,
-    coverageMap: cachedThreadCoverageMap,
+    rows,
     compactRootPreviewAttemptCountsRef,
     inheritedRootIdsRef,
-    trustVersion,
+    lease,
+    isCurrent,
     applyUpdates,
   } = cachedMetadata;
   const preferImmediatePublicationRef = useRef(false);
@@ -448,43 +307,30 @@ export const useThreadOverviewCacheHydration = ({
 
     const threadRootIdsToLoad = overviewThreadRootIds.filter((rootId) => {
       if (changedThreads.has(rootId) || inheritedRootIdsRef.current.has(rootId)) return true;
-      const needsCacheCoverage = !cachedThreadCoverageMap.has(rootId);
-      const needsActivityTs = !cachedThreadLastActivityTsMap.has(rootId) && needsCacheCoverage;
-
-      if (!showCompactRoomView) {
-        return needsActivityTs || needsCacheCoverage;
-      }
-
-      const currentPreview = compactThreadRootBodyMap.get(rootId);
-      const attemptCount = compactRootPreviewAttemptCountsRef.current.get(rootId) ?? 0;
-      const maxAttempts =
-        !currentPreview || hasLikelyIncompleteStreamingBody(currentPreview) ? 3 : 1;
-      const needsPreview =
-        !compactCachedThreadRootBodyMap.has(rootId) && attemptCount < maxAttempts;
-
-      return needsActivityTs || needsPreview || needsCacheCoverage;
+      const row = rows.get(rootId);
+      if (!row?.coverage) return true;
+      if (!showCompactRoomView || row.root || row.removed?.includes(rootId)) return false;
+      const preview = threadRecordMap.get(rootId)?.presentation.rootPreviewText;
+      const attempts = compactRootPreviewAttemptCountsRef.current.get(rootId) ?? 0;
+      return attempts < (!preview || hasLikelyIncompleteStreamingBody(preview) ? 3 : 1);
     });
     if (threadRootIdsToLoad.length === 0) return;
 
     const controller = new AbortController();
     const { signal } = controller;
     // Pending raw reads can be shared, but derived values and retry bookkeeping cannot.
-    const isObsolete = () => signal.aborted || getAgentTrustVersion(room.roomId) !== trustVersion;
+    const isObsolete = () => signal.aborted || !isCurrent();
     let hasBufferedUpdates = false;
     let publicationTimer: ReturnType<typeof setTimeout> | undefined;
     let finishPublicationWait: (() => void) | undefined;
 
     const pendingReads = pendingThreadReadsRef.current;
     const readKey = (rootId: string) =>
-      `${sessionId}|${room.roomId}|${OVERVIEW_CACHE_EVENT_LIMIT}|${rootId}|${changedThreads.get(rootId) ?? 0}`;
+      `${sessionId}|${room.roomId}|${lease.generation}|${lease.roomGeneration}|${rootId}|${changedThreads.get(rootId) ?? 0}`;
     const loadCachedThreadOverviewRecords = async () => {
       const startedAt = performance.now();
       const nextUpdates: CachedOverviewUpdate[] = [];
       const attemptedRootIds: string[] = [];
-      const threadListRootEvents = new Map<string, MatrixEvent | undefined>();
-      for (const { id, rootEvent } of roomThreadListThreads) {
-        if (!threadListRootEvents.has(id)) threadListRootEvents.set(id, rootEvent);
-      }
       const batchLimit = Math.min(overviewThreadMetadataCacheLimit, OVERVIEW_CACHE_READ_CHUNK_SIZE);
       for (let offset = 0; offset < threadRootIdsToLoad.length; offset += batchLimit) {
         const batchIds = threadRootIdsToLoad.slice(offset, offset + batchLimit);
@@ -547,26 +393,7 @@ export const useThreadOverviewCacheHydration = ({
           const cachedPage = pages[index];
           if (!cachedPage) return;
           try {
-            const currentRecord = (
-              showCompactRoomView ? compactThreadRecordMap : threadRecordMap
-            ).get(rootId);
-            const currentRootEvent =
-              room.getThread(rootId)?.rootEvent ??
-              room.getUnfilteredTimelineSet?.().findEventById(rootId) ??
-              room.findEventById(rootId) ??
-              threadListRootEvents.get(rootId);
-
-            const update = resolveCachedOverviewUpdate({
-              rootId,
-              room,
-              mapper,
-              cachedPage,
-              currentRecord,
-              currentRootEvent,
-              showCompactRoomView,
-              compactCachedThreadRootBodyMap,
-              compactThreadRootBodyMap,
-            });
+            const update = resolveCachedOverviewUpdate({ rootId, room, mapper, cachedPage });
             if (update) nextUpdates.push(update);
           } catch {
             // A single unreadable cached page must not block the others.
@@ -578,7 +405,7 @@ export const useThreadOverviewCacheHydration = ({
         if (
           nextUpdates.length > 0 &&
           (preferImmediatePublicationRef.current ||
-            cachedThreadCoverageMap.size === 0 ||
+            rows.size === 0 ||
             performance.now() - startedAt >= OVERVIEW_CACHE_PUBLICATION_INTERVAL_MS)
         )
           break;
@@ -594,7 +421,7 @@ export const useThreadOverviewCacheHydration = ({
 
       if (showCompactRoomView) {
         attemptedRootIds.forEach((rootId) => {
-          if (compactCachedThreadRootBodyMap.has(rootId)) return;
+          if (rows.get(rootId)?.root) return;
           const currentCount = compactRootPreviewAttemptCountsRef.current.get(rootId) ?? 0;
           compactRootPreviewAttemptCountsRef.current.set(rootId, currentCount + 1);
         });
@@ -604,14 +431,9 @@ export const useThreadOverviewCacheHydration = ({
 
       hasBufferedUpdates = false;
       preferImmediatePublicationRef.current = false;
-      applyUpdates(nextUpdates, { includeCompactRootBody: showCompactRoomView });
+      applyUpdates(nextUpdates);
 
-      runThreadSummaryBatch(sessionId, room.roomId, () => {
-        nextUpdates.forEach(({ rootId, nextSummaryInfo, summaryCandidates }) => {
-          if (!nextSummaryInfo?.summaryText) return;
-          onStoreThreadSummary(rootId, ...(summaryCandidates ?? [nextSummaryInfo]));
-        });
-      });
+      publishSummaries(sessionId, room.roomId, onStoreThreadSummary, rows, nextUpdates);
     };
 
     void loadCachedThreadOverviewRecords();
@@ -627,12 +449,8 @@ export const useThreadOverviewCacheHydration = ({
   }, [
     paused,
     cacheRevision,
-    cachedThreadLastActivityTsMap,
-    cachedThreadCoverageMap,
+    rows,
     compactRootPreviewAttemptCountsRef,
-    compactCachedThreadRootBodyMap,
-    compactThreadRecordMap,
-    compactThreadRootBodyMap,
     mx,
     onStoreThreadSummary,
     overviewThreadMetadataCacheLimit,
@@ -640,76 +458,32 @@ export const useThreadOverviewCacheHydration = ({
     inheritedRootIdsRef,
     room,
     room.roomId,
-    roomThreadListThreads,
     sessionId,
     applyUpdates,
     showCompactRoomView,
     threadId,
     threadRecordMap,
-    trustVersion,
+    lease,
+    isCurrent,
   ]);
 };
 
-export type UseThreadOverviewRelationUpdatesOptions = {
-  threadId?: string;
-  showCompactRoomView: boolean;
-  compactThreadRecordMap: ReadonlyMap<string, ThreadRecord>;
-  normalThreadRecordMap: ReadonlyMap<string, ThreadRecord>;
-  cachedMetadata: ThreadOverviewCachedMetadataController;
-  room: Room;
-  roomThreadListThreads: ThreadLikeRoot[];
-  onStoreThreadSummary: ThreadSummaryWriter;
-};
-
 export const useThreadOverviewRelationUpdates = ({
+  sessionId,
   threadId,
-  showCompactRoomView,
-  compactThreadRecordMap,
-  normalThreadRecordMap,
-  cachedMetadata,
-  room,
-  roomThreadListThreads,
+  cachedMetadata: { applyUpdates, rows, isCurrent },
   onStoreThreadSummary,
-}: UseThreadOverviewRelationUpdatesOptions): ((
-  options: FetchedRelationOverviewUpdateOptions
-) => void) =>
+}: Pick<
+  UseThreadOverviewCacheHydrationOptions,
+  'sessionId' | 'threadId' | 'cachedMetadata' | 'onStoreThreadSummary'
+>) =>
   useCallback(
     (options: FetchedRelationOverviewUpdateOptions) => {
-      if (threadId) return;
+      if (threadId || !isCurrent()) return;
 
-      const rootId = options.rootId;
-      const currentRecord = (
-        showCompactRoomView ? compactThreadRecordMap : normalThreadRecordMap
-      ).get(rootId);
-      const rootEvent =
-        options.rootEvent ??
-        room.getThread(rootId)?.rootEvent ??
-        room.getUnfilteredTimelineSet?.().findEventById(rootId) ??
-        room.findEventById(rootId) ??
-        roomThreadListThreads.find((thread) => thread.id === rootId)?.rootEvent ??
-        undefined;
-      const update = resolveFetchedRelationOverviewUpdate({
-        ...options,
-        currentRecord,
-        rootEvent,
-        room,
-      });
-      if (!update) return;
-
-      cachedMetadata.applyUpdate(update, { includeCompactRootBody: false });
-
-      if (update.nextSummaryInfo?.summaryText) {
-        onStoreThreadSummary(rootId, ...(update.summaryCandidates ?? [update.nextSummaryInfo]));
-      }
+      const update = resolveFetchedRelationOverviewUpdate(options);
+      applyUpdates([update]);
+      publishSummaries(sessionId, options.room.roomId, onStoreThreadSummary, rows, [update]);
     },
-    [
-      compactThreadRecordMap,
-      cachedMetadata,
-      normalThreadRecordMap,
-      onStoreThreadSummary,
-      room,
-      roomThreadListThreads,
-      showCompactRoomView,
-      threadId,
-    ]
+    [applyUpdates, isCurrent, onStoreThreadSummary, rows, sessionId, threadId]
   );

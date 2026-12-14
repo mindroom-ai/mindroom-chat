@@ -288,10 +288,14 @@ export const ThreadMessageLinkPill = style({
   },
 });
 
-export const ThreadMessageLinkIcon = style({
+export const ThreadMessageLinkLeading = style({
   alignSelf: 'center',
   flexShrink: 0,
   marginInlineEnd: config.space.S100,
+  // Keep the avatar in the size-50 icon's footprint, overriding folds' avatar size.
+  selectors: {
+    '&&': { width: config.size.X50, height: config.size.X50 },
+  },
 });
 
 export const ThreadMessageLinkLabel = style({

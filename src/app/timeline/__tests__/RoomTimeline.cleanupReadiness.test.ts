@@ -82,7 +82,7 @@ async function renderRoom(
   const rootEvent = makeEvent(rootId, { isThreadRoot: true });
   const room = makeRoom({ liveEvents: [rootEvent], threads: [{ id: rootId, rootEvent }] });
   // An attached SDK timeline set does not tell us whether its first server load worked.
-  Object.assign(room, { threadsTimelineSets: [{ getLiveTimeline: () => room.getLiveTimeline() }] });
+  Object.assign(room, { threadsTimelineSets: [room.getUnfilteredTimelineSet()] });
   const view = () =>
     React.createElement(Harness, {
       room,

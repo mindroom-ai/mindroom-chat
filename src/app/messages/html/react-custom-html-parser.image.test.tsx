@@ -126,7 +126,7 @@ describe('inline message images', () => {
     expect(click.preventDefault).toHaveBeenCalled();
     expect(click.stopPropagation).toHaveBeenCalled();
     const overlay = root.findByType(ImageOverlay);
-    expect(overlay.props).toMatchObject({ src: url, alt: 'chart' });
+    expect(overlay.props).toMatchObject({ src: url, alt: 'chart', inferDownloadExtension: true });
     act(() => {
       overlay.props.requestClose();
     });

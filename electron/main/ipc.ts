@@ -63,6 +63,23 @@ export const handle = <A, T>(
   });
 };
 
+export const handleSync = <T>(
+  channel: string,
+  owners: () => readonly Electron.WebContents[],
+  fallback: T,
+  run: (sender: Electron.WebContents) => T
+): void => {
+  ipcMain.on(channel, (event, ...args: unknown[]) => {
+    try {
+      const owner =
+        args.length === 0 && owners().find((candidate) => isAuthorized(event, candidate));
+      event.returnValue = owner ? run(owner) : fallback;
+    } catch {
+      event.returnValue = fallback;
+    }
+  });
+};
+
 export const registerDebugModeHandler = (
   owners: () => readonly Electron.WebContents[],
   onChange: (enabled: boolean) => void

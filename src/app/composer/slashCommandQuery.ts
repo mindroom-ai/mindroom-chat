@@ -4,7 +4,9 @@ import {
   AutocompletePrefix,
   type AutocompleteQuery,
 } from '../editor/autocomplete/autocompleteQuery';
+import { readLeadingCommandWord } from '../editor/messageCommand';
 import { BlockType } from '../editor/types';
+import { rangeTouchesCode } from '../editor/utils';
 import { LEGACY_MINDROOM_COMMANDS, type AgentCommandItem } from './commands/agentCommands';
 import type { CommandRefusal } from './commands/commandRefusal';
 import type { SlashCommand } from './commands/useCommands';
@@ -18,7 +20,10 @@ export const isSlashCommandQuery = (
   editor: Editor,
   query: AutocompleteQuery<string> | undefined
 ): query is AutocompleteQuery<CommandPrefix> => {
-  if (query?.prefix !== AutocompletePrefix.Command) return false;
+  if (query?.prefix !== AutocompletePrefix.Command || rangeTouchesCode(editor, query.range))
+    return false;
+  const [first] = editor.children;
+  if (first && 'type' in first && first.type === BlockType.CodeBlock) return false;
   const before = Editor.string(editor, {
     anchor: Editor.start(editor, []),
     focus: Range.start(query.range),
@@ -47,12 +52,15 @@ export const getCommandSuggestions = <T extends { name: string; aliases?: readon
 };
 
 /** The composer's text for a command's arguments: a mention pill reads as its Matrix ID. */
-const argumentText = (nodes: Descendant[]): string =>
+const argumentText = (nodes: Descendant[], hideCode = false): string =>
   nodes
     .map((node) => {
-      if (Text.isText(node)) return node.text;
+      if (Text.isText(node))
+        return hideCode && node.code ? node.text.replace(/\S/g, '\0') : node.text;
+      if (hideCode && (node.type === BlockType.CodeBlock || node.type === BlockType.CodeLine))
+        return '\0';
       if (node.type === BlockType.Mention) return node.id;
-      const inner = argumentText(node.children);
+      const inner = argumentText(node.children, hideCode);
       return node.type === BlockType.Paragraph ? `${inner}\n` : inner;
     })
     .join('');
@@ -80,6 +88,8 @@ export type ActingCommand = {
   inThread?: true;
 };
 
+const ACTING_COMMAND_WORD = /^\/[a-z][a-z0-9_-]*(?:\s|$)/;
+
 /**
  * The command the composer holds when it is one that acts (`/invite`, `/join`, ...) instead of
  * sending a message, with the text after its name.
@@ -93,6 +103,8 @@ export const readActingCommand = (
   const match = /^\/([a-z][a-z0-9_-]*)(?:\s+([\s\S]*))?$/.exec(argumentText(document).trim());
   const command = match?.[1] === undefined ? undefined : commands[match[1]];
   if (!match || !command) return undefined;
+  // Code can be an argument to a typed command, but not any part of the command word.
+  if (!ACTING_COMMAND_WORD.test(argumentText(document, true).trimStart())) return undefined;
   const args = match[2] ?? '';
   if (args === '' && command.runBare) return { command, run: command.runBare, args };
   return command.run ? { command, run: command.run, args, inThread: command.inThread } : undefined;
@@ -109,11 +121,7 @@ export const readUnknownCommand = (
   commands: Record<string, SlashCommand>,
   mindroomCommands: readonly AgentCommandItem[]
 ): string | undefined => {
-  const [first] = document;
-  if (!first || !('type' in first) || first.type !== BlockType.Paragraph) return undefined;
-  const [run] = first.children;
-  if (!run || !Text.isText(run)) return undefined;
-  const name = /^\/([a-z][a-z0-9_-]*)(?:\s|$)/i.exec(run.text)?.[1];
+  const name = readLeadingCommandWord(document, { allowSplitText: true })?.name;
   if (name === undefined || Object.hasOwn(commands, name)) return undefined;
   // Only the static pre-discovery list needs its old punctuation leniency. The runtime
   // catalog lists accepted aliases explicitly; different punctuation may be conversation.

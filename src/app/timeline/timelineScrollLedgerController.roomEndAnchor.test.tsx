@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { _resetIOSDetectionForTests } from '@tanstack/react-virtual';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { requestBottomPin, type ScrollToBottomState } from './bottomFollowOwner';
 import { ROOM_INTRO_KEY } from './roomTimelineRows';
 import { useTimelineRowJumps } from './roomTimelineScroll';
 import { useHeldRowsLayout, useThreadOpeningPin, useTimelineLiveEnd } from './timelineLiveEnd';
@@ -146,7 +147,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
       reactGlobal.IS_REACT_ACT_ENVIRONMENT = prevActEnv;
     };
 
-    const pins = { current: { count: 0, smooth: false } };
+    const pins: { current: ScrollToBottomState } = { current: { count: 0, smooth: false } };
     const setAtBottom = () => undefined;
     const isThreadOpenBottomPinSuppressed = () => threadOpenSuppressed;
     const requestThreadOpenBottomPin = () => !threadOpenSuppressed;
@@ -275,7 +276,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
                     });
                     node.getBoundingClientRect = () =>
                       domRect(
-                        Number.parseFloat(node.style.top) - scrollElement.scrollTop,
+                        (Number.parseFloat(node.style.top) || 0) - scrollElement.scrollTop,
                         node.offsetHeight,
                         scrollWidth
                       );
@@ -674,6 +675,77 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     expect(getTileTop('$ev-34')! - scrollElement.scrollTop).toBe(visualBefore);
   });
 
+  it('keeps the held end spacer when an itemCount commit lands during an active row report', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const initialKeys = Array.from({ length: 40 }, (_, i) => `$ev-${i}`);
+    const { scrollElement, fireRowBatch, getVirtualizer, getSpacer, getInnerHeight, render } =
+      await mountRoom({ initialKeys, initialScrollTop: 3400, withHeldEndSpacer: true });
+    const v = getVirtualizer();
+    const row24 = scrollElement.querySelector('[data-index="24"]')!;
+    const row25 = scrollElement.querySelector('[data-index="25"]')!;
+    v.itemSizeCache.set('$ev-24', ROW_HEIGHT);
+    v.itemSizeCache.set('$ev-25', ROW_HEIGHT);
+
+    // First RO pass grows the spacer imperatively to 80px and sets rowReportRef.held = true.
+    fireRowBatch([{ target: row24, height: ROW_HEIGHT + 80 }]);
+    await Promise.resolve();
+    const spacer = getSpacer()!;
+    expect(spacer.style.height).toBe('80px');
+    expect(scrollElement.scrollTop).toBe(3480);
+
+    // Second RO pass marks an active unrendered row report; an itemCount commit lands before its
+    // microtask drains. useHeldRowsLayout keeps the sizer held at 4000px and renders
+    // heldEndSpacer = 220px (80 + 40 + 100); ledger cleanup must not zero it to 0px and clamp.
+    fireRowBatch([{ target: row25, height: ROW_HEIGHT + 40 }]);
+    render([...initialKeys, '$ev-40']);
+    expect(getInnerHeight()).toBe('4000px');
+    expect(spacer.style.height).toBe('220px');
+    expect(spacer.hasAttribute('data-held-end-spacer')).toBe(true);
+    expect(scrollElement.scrollTop).toBe(3520);
+
+    // Once the release timer runs, the sizer grows to 4220px and the spacer resets to 0px.
+    await Promise.resolve();
+    vi.advanceTimersByTime(0);
+    await vi.waitFor(() => expect(spacer.style.height).toBe('0px'));
+    expect(getInnerHeight()).toBe('4220px');
+    expect(spacer.hasAttribute('data-held-end-spacer')).toBe(false);
+    expect(scrollElement.scrollTop).toBe(3520);
+  });
+
+  it('keeps the held end spacer when an itemCount commit lands after a single RO pass microtask before release', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const initialKeys = Array.from({ length: 40 }, (_, i) => `$ev-${i}`);
+    const { scrollElement, fireRowBatch, getVirtualizer, getSpacer, getInnerHeight, render } =
+      await mountRoom({ initialKeys, initialScrollTop: 3400, withHeldEndSpacer: true });
+    const v = getVirtualizer();
+    const row24 = scrollElement.querySelector('[data-index="24"]')!;
+    v.itemSizeCache.set('$ev-24', ROW_HEIGHT);
+
+    // Single RO pass microtask grows the spacer imperatively to 80px, sets rowReportRef.held =
+    // true, and clears the raw unrenderedRowMove/unrenderedInRowReport flags before release.
+    fireRowBatch([{ target: row24, height: ROW_HEIGHT + 80 }]);
+    await Promise.resolve();
+    const spacer = getSpacer()!;
+    expect(spacer.style.height).toBe('80px');
+    expect(scrollElement.scrollTop).toBe(3480);
+
+    // Without any second RO pass, an itemCount commit lands while rowReportRef.held is still true:
+    // useHeldRowsLayout freezes the sizer at 4000px and renders heldEndSpacer = 180px (80 + 100);
+    // ledger cleanup must preserve that spacer instead of zeroing it to 0px and clamping.
+    render([...initialKeys, '$ev-40']);
+    expect(getInnerHeight()).toBe('4000px');
+    expect(spacer.style.height).toBe('180px');
+    expect(spacer.hasAttribute('data-held-end-spacer')).toBe(true);
+    expect(scrollElement.scrollTop).toBe(3480);
+
+    // Once the release timer runs, the sizer grows to 4180px and the spacer resets to 0px.
+    vi.advanceTimersByTime(0);
+    await vi.waitFor(() => expect(spacer.style.height).toBe('0px'));
+    expect(getInnerHeight()).toBe('4180px');
+    expect(spacer.hasAttribute('data-held-end-spacer')).toBe(false);
+    expect(scrollElement.scrollTop).toBe(3480);
+  });
+
   it('applies active width-session anchor correction before the release task when a row above grows in a same-width RO pass', async () => {
     vi.useFakeTimers({
       toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'],
@@ -1015,5 +1087,79 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     expect(spacer.style.height).toBe('0px');
     expect(scrollElement.scrollTop).toBe(3260);
     expect(getTileTop('$ev-39')).toBe(4020);
+  });
+
+  it('keeps an unarmed followGrowth live pin across direct-RO shrinks and follows subsequent growth', async () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'],
+    });
+    const {
+      scrollElement,
+      pins,
+      fireRowBatch,
+      render,
+      getVirtualizer,
+      getTileTop,
+      getRenderCount,
+      getInnerHeight,
+      getSpacer,
+    } = await mountRoom({
+      initialScrollTop: 3400,
+      opensAtLatest: true,
+      withHeldEndSpacer: true,
+      clampScrollTop: true,
+    });
+    const v = getVirtualizer();
+    const row38 = scrollElement.querySelector('[data-index="38"]')!;
+    v.itemSizeCache.set('$ev-38', ROW_HEIGHT);
+
+    // A clamped gesture at the bottom disarms bottomFollow, then a live edit arms an unarmed
+    // followGrowth pin at the latest edge (scrollTop = 3400, listHeightHeld = false).
+    scrollElement.dispatchEvent(new Event('pointerdown'));
+    requestBottomPin(pins, false, { followGrowth: true });
+    render();
+    expect(scrollElement.scrollTop).toBe(3400);
+    expect(getTileTop('$ev-39')! - scrollElement.scrollTop).toBe(500);
+    const rendersBefore = getRenderCount();
+
+    // Direct RO shrinks row 38 by 40 px: ledger corrects scrollTop to 3360 while sizer stays held.
+    fireRowBatch([{ target: row38, height: ROW_HEIGHT - 40 }]);
+    await Promise.resolve();
+    const spacer = getSpacer()!;
+    expect(getRenderCount()).toBe(rendersBefore);
+    expect(getInnerHeight()).toBe('4000px');
+    expect(spacer.style.height).toBe('0px');
+    expect(scrollElement.scrollTop).toBe(3360);
+    expect(getTileTop('$ev-39')! - scrollElement.scrollTop).toBe(500);
+
+    // Subsequent direct-RO growth (+100 px, 60 -> 160) must follow all the way to 3460.
+    fireRowBatch([{ target: row38, height: ROW_HEIGHT + 60 }]);
+    await Promise.resolve();
+    expect(getRenderCount()).toBe(rendersBefore);
+    expect(getInnerHeight()).toBe('4000px');
+    expect(spacer.style.height).toBe('60px');
+    expect(scrollElement.scrollTop).toBe(3460);
+    expect(getTileTop('$ev-39')! - scrollElement.scrollTop).toBe(500);
+
+    // Shrinking back from a grown held spacer (-40 px, 160 -> 120) must also keep the pin alive.
+    fireRowBatch([{ target: row38, height: ROW_HEIGHT + 20 }]);
+    await Promise.resolve();
+    expect(getRenderCount()).toBe(rendersBefore);
+    expect(spacer.style.height).toBe('20px');
+    expect(scrollElement.scrollTop).toBe(3420);
+    expect(getTileTop('$ev-39')! - scrollElement.scrollTop).toBe(500);
+
+    // Growing again (+80 px, 120 -> 200) must follow to 3500 before and after the release task.
+    fireRowBatch([{ target: row38, height: ROW_HEIGHT + 100 }]);
+    await Promise.resolve();
+    expect(spacer.style.height).toBe('100px');
+    expect(scrollElement.scrollTop).toBe(3500);
+    expect(getTileTop('$ev-39')! - scrollElement.scrollTop).toBe(500);
+
+    vi.advanceTimersByTime(0);
+    await vi.waitFor(() => expect(spacer.style.height).toBe('0px'));
+    expect(getInnerHeight()).toBe('4100px');
+    expect(scrollElement.scrollTop).toBe(3500);
+    expect(getTileTop('$ev-39')! - scrollElement.scrollTop).toBe(500);
   });
 });

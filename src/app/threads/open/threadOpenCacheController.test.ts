@@ -1,7 +1,17 @@
 import { Direction, MatrixEvent } from 'matrix-js-sdk';
 import type { EventTimeline, MatrixClient, Room } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
-import { refreshLatestThreadSlice } from './threadOpenCacheController';
+import { hydrateThreadFromCache, refreshLatestThreadSlice } from './threadOpenCacheController';
+import { reconcileCachedThreadBackwardToken } from './threadOpenSdkBootstrap';
+import {
+  loadThreadCachedSnapshot,
+  type ThreadCachedSnapshot,
+} from '../../event-store/cache/eventRepository';
+
+vi.mock('../../event-store/cache/eventRepository', async (original) => ({
+  ...(await original<typeof import('../../event-store/cache/eventRepository')>()),
+  loadThreadCachedSnapshot: vi.fn(),
+}));
 
 const ROOM_ID = '!room:example.org';
 const THREAD_ID = '$thread-root:example.org';
@@ -22,8 +32,7 @@ const makeMessageEvent = (eventId: string, ts: number, threadRootId?: string) =>
 
 /**
  * Minimal EventTimeline stand-in: single timeline (no neighbours) with a
- * mutable backward pagination token, so getLinkedTimelines resolves to
- * exactly this timeline.
+ * mutable backward pagination token.
  */
 const makeTimeline = (initialBackwardToken: string | null) => {
   let backwardToken = initialBackwardToken;
@@ -31,6 +40,7 @@ const makeTimeline = (initialBackwardToken: string | null) => {
     getPaginationToken: vi.fn((dir: Direction) =>
       dir === Direction.Backward ? backwardToken : null
     ),
+    getBackwardPaginationTokenForCache: vi.fn((): string | null | undefined => backwardToken),
     setPaginationToken: vi.fn((token: string | null, dir: Direction) => {
       if (dir === Direction.Backward) backwardToken = token;
     }),
@@ -40,13 +50,18 @@ const makeTimeline = (initialBackwardToken: string | null) => {
 };
 
 describe('refreshLatestThreadSlice', () => {
-  const setup = (initialBackwardToken: string | null, exhaustAfterPaginateCall?: number) => {
+  const setup = (
+    initialBackwardToken: string | null,
+    exhaustAfterPaginateCall?: number,
+    initialEventsFetched = true
+  ) => {
     const timeline = makeTimeline(initialBackwardToken);
     const rootEvent = makeMessageEvent(THREAD_ID, 1_000);
     const replyEvent = makeMessageEvent('$reply-1:example.org', 2_000, THREAD_ID);
     const thread = {
       getUnfilteredTimelineSet: () => ({ getLiveTimeline: () => timeline }),
       events: [replyEvent],
+      initialEventsFetched,
       rootEvent,
     };
     const room = {
@@ -63,83 +78,259 @@ describe('refreshLatestThreadSlice', () => {
       }
       return true;
     });
-    const mx = {
-      getEventMapper: () => (rawEvent: Record<string, unknown>) => new MatrixEvent(rawEvent),
+    const mx = { paginateEventTimeline } as unknown as MatrixClient;
+    const persistThreadEventCache = vi.fn();
+    const refresh = () =>
+      refreshLatestThreadSlice(
+        { mx, room, persistThreadEventCache, shouldAbortRefresh: () => false },
+        THREAD_ID
+      );
+    return {
+      mx,
+      timeline,
+      rootEvent,
+      replyEvent,
       paginateEventTimeline,
-    } as unknown as MatrixClient;
-    return { mx, room, thread, timeline, rootEvent, replyEvent, paginateEventTimeline };
+      persistThreadEventCache,
+      refresh,
+    };
   };
 
-  it('drains backward history to exhaustion so the open leaves a complete snapshot', async () => {
-    // The eager-cache contract (2026-07-06): a thread open is the fallback
-    // downloader when the background prefetch has not covered this thread
-    // yet — it MUST finish with the full history cached, not a partial
-    // window. Token exhausts after 3 pages; expect exactly 3 paginations.
-    const { mx, room, paginateEventTimeline } = setup('token-deep-history', 3);
-    const persistThreadEventCache = vi.fn();
+  it.each([
+    ['token-deep-history', 3],
+    ['token-last-page', 1],
+  ] as const)(
+    'records a complete snapshot when %s exhausts after %i pages',
+    async (token, pages) => {
+      // If prefetch has not reached the start, the open caches the remaining history.
+      const { paginateEventTimeline, persistThreadEventCache, refresh } = setup(token, pages);
 
-    const result = await refreshLatestThreadSlice(
-      {
-        mx,
-        room,
-        persistThreadEventCache,
-        shouldAbortRefresh: () => false,
-      },
-      THREAD_ID
+      const result = await refresh();
+
+      expect(paginateEventTimeline).toHaveBeenCalledTimes(pages);
+      expect(persistThreadEventCache).toHaveBeenCalledTimes(1);
+      const [threadId, , , beforeToken, tailLoaded, snapshotComplete] =
+        persistThreadEventCache.mock.calls[0]!;
+      expect(threadId).toBe(THREAD_ID);
+      expect(beforeToken).toBeNull();
+      expect(tailLoaded).toBe(true);
+      expect(snapshotComplete).toBe(true);
+      expect(result?.confirmedBackwardStart?.getPaginationToken(Direction.Backward)).toBeNull();
+    }
+  );
+
+  it('does not persist a continuation that resumes inside a reconnected segment', async () => {
+    const {
+      timeline,
+      rootEvent,
+      replyEvent,
+      paginateEventTimeline,
+      persistThreadEventCache,
+      refresh,
+    } = setup('interior');
+    timeline.getBackwardPaginationTokenForCache.mockReturnValue(undefined);
+    paginateEventTimeline.mockResolvedValueOnce(false);
+
+    expect((await refresh())?.confirmedBackwardStart).toBeUndefined();
+
+    expect(paginateEventTimeline).toHaveBeenCalledOnce();
+    expect(persistThreadEventCache).toHaveBeenCalledExactlyOnceWith(
+      THREAD_ID,
+      [replyEvent],
+      rootEvent,
+      undefined,
+      true,
+      false
     );
-
-    expect(result).toBeDefined();
-    expect(paginateEventTimeline).toHaveBeenCalledTimes(3);
-    expect(persistThreadEventCache).toHaveBeenCalledTimes(1);
-    const [threadId, , , beforeToken, tailLoaded, snapshotComplete] =
-      persistThreadEventCache.mock.calls[0]!;
-    expect(threadId).toBe(THREAD_ID);
-    expect(beforeToken).toBeNull();
-    expect(tailLoaded).toBe(true);
-    expect(snapshotComplete).toBe(true);
-    expect(result?.hasMoreCachedBack).toBe(false);
+    expect(timeline.getPaginationToken(Direction.Backward)).toBe('interior');
   });
 
-  it('records a complete snapshot when a single page exhausts the token', async () => {
-    const { mx, room, paginateEventTimeline } = setup('token-last-page', 1);
-    const persistThreadEventCache = vi.fn();
+  it('does not treat an unopened thread with an anchored null cursor as terminal', async () => {
+    const { paginateEventTimeline, persistThreadEventCache, refresh, replyEvent, rootEvent } =
+      setup(null, undefined, false);
 
-    const result = await refreshLatestThreadSlice(
-      {
-        mx,
-        room,
-        persistThreadEventCache,
-        shouldAbortRefresh: () => false,
-      },
-      THREAD_ID
+    expect((await refresh())?.confirmedBackwardStart).toBeUndefined();
+    expect(paginateEventTimeline).not.toHaveBeenCalled();
+    expect(persistThreadEventCache).toHaveBeenCalledExactlyOnceWith(
+      THREAD_ID,
+      [replyEvent],
+      rootEvent,
+      undefined,
+      true,
+      false
     );
-
-    expect(paginateEventTimeline).toHaveBeenCalledTimes(1);
-    expect(persistThreadEventCache).toHaveBeenCalledTimes(1);
-    const [, , , beforeToken, tailLoaded, snapshotComplete] =
-      persistThreadEventCache.mock.calls[0]!;
-    expect(beforeToken).toBeNull();
-    expect(tailLoaded).toBe(true);
-    expect(snapshotComplete).toBe(true);
-    expect(result?.hasMoreCachedBack).toBe(false);
   });
 
   it('skips pagination entirely when the SDK has no backward token', async () => {
-    const { mx, room, paginateEventTimeline } = setup(null);
-    const persistThreadEventCache = vi.fn();
+    const { paginateEventTimeline, persistThreadEventCache, refresh } = setup(null);
 
-    const result = await refreshLatestThreadSlice(
+    const result = await refresh();
+
+    expect(result?.confirmedBackwardStart?.getPaginationToken(Direction.Backward)).toBeNull();
+    expect(paginateEventTimeline).not.toHaveBeenCalled();
+    expect(persistThreadEventCache).toHaveBeenCalledTimes(1);
+  });
+
+  it('discards a page that loses its backward token during background cancellation', async () => {
+    const { mx, timeline, paginateEventTimeline, persistThreadEventCache, refresh } =
+      setup('token-last-page');
+    const controller = new AbortController();
+    Object.assign(mx, { getBackgroundAbortSignal: () => controller.signal });
+    paginateEventTimeline.mockImplementationOnce(async () => {
+      timeline.setPaginationToken(null, Direction.Backward);
+      controller.abort();
+      return false;
+    });
+
+    const result = await refresh();
+
+    expect(result).toBeUndefined();
+    expect(persistThreadEventCache).not.toHaveBeenCalled();
+  });
+
+  it('does not confirm exhaustion when a later page clears the token and fails', async () => {
+    const {
+      timeline,
+      rootEvent,
+      replyEvent,
+      paginateEventTimeline,
+      persistThreadEventCache,
+      refresh,
+    } = setup('older');
+    paginateEventTimeline.mockResolvedValueOnce(true).mockImplementationOnce(async () => {
+      timeline.setPaginationToken(null, Direction.Backward);
+      throw new Error('Placeholder page failed');
+    });
+
+    const result = await refresh();
+
+    expect(paginateEventTimeline).toHaveBeenCalledTimes(2);
+    expect(result).toEqual({
+      events: [replyEvent],
+      confirmedBackwardStart: undefined,
+    });
+    expect(persistThreadEventCache).toHaveBeenCalledExactlyOnceWith(
+      THREAD_ID,
+      [replyEvent],
+      rootEvent,
+      undefined,
+      true,
+      false
+    );
+  });
+});
+
+describe('reconcileCachedThreadBackwardToken', () => {
+  it.each([null, 'cached-older'])('preserves a live barrier when cache has %s', (backwardToken) => {
+    const timeline = makeTimeline(null);
+    timeline.getBackwardPaginationTokenForCache.mockReturnValue(undefined);
+    reconcileCachedThreadBackwardToken(
+      timeline,
       {
-        mx,
-        room,
-        persistThreadEventCache,
-        shouldAbortRefresh: () => false,
+        cacheCoverage: {
+          eventCount: 1,
+          backwardToken,
+          tailLoaded: true,
+          relationSnapshotComplete: false,
+        },
+        events: [makeMessageEvent('$older', 1_000, THREAD_ID).event],
+        hasMoreBefore: false,
       },
+      [],
+      THREAD_ID
+    );
+    expect(timeline.setPaginationToken).not.toHaveBeenCalled();
+  });
+});
+
+describe('hydrateThreadFromCache', () => {
+  it('does not treat a stale root-only cache as complete when live Thread.length is higher', async () => {
+    const rootEvent = makeMessageEvent(THREAD_ID, 1_000);
+    rootEvent.setUnsigned({ 'm.relations': { 'm.thread': { count: 0 } } });
+    vi.mocked(loadThreadCachedSnapshot).mockResolvedValueOnce({
+      events: [rootEvent],
+      cachedPage: {
+        events: [],
+        rootEvent: rootEvent.event,
+        beforeToken: undefined,
+        hasMoreBefore: false,
+        expectedReplyCount: 0,
+        snapshotComplete: true,
+        relationSnapshotComplete: false,
+        tailLoaded: true,
+      },
+    });
+
+    const room = {
+      roomId: ROOM_ID,
+      getThread: vi.fn((threadId: string) =>
+        threadId === THREAD_ID ? { length: 4, rootEvent } : null
+      ),
+      findEventById: vi.fn((eventId: string) => (eventId === THREAD_ID ? rootEvent : undefined)),
+    } as unknown as Room;
+    const mx = {
+      getEventMapper: () => (event: ConstructorParameters<typeof MatrixEvent>[0]) =>
+        new MatrixEvent(event),
+    } as unknown as MatrixClient;
+
+    const hydrated = await hydrateThreadFromCache(
+      { mx, room, sessionId: 'session', isCurrentThread: () => true },
       THREAD_ID
     );
 
-    expect(result?.hasMoreCachedBack).toBe(false);
-    expect(paginateEventTimeline).not.toHaveBeenCalled();
-    expect(persistThreadEventCache).toHaveBeenCalledTimes(1);
+    expect(hydrated?.cacheCoverage).toMatchObject({
+      snapshotComplete: false,
+      expectedReplyCount: 0,
+      backwardToken: undefined,
+    });
+  });
+
+  it('keeps an explicitly incomplete count-less cached tail incomplete and preserves the SDK cursor when thread.length is 0', async () => {
+    const rootEvent = makeMessageEvent(THREAD_ID, 1_000);
+    const cachedReplies = Array.from({ length: 30 }, (_, index) =>
+      makeMessageEvent(`$reply-${index + 1}:example.org`, 2_000 + index, THREAD_ID)
+    );
+    const timeline = makeTimeline('valid-server-older');
+    vi.mocked(loadThreadCachedSnapshot).mockResolvedValueOnce({
+      events: cachedReplies,
+      cachedPage: {
+        events: cachedReplies.map((event) => event.event),
+        rootEvent: rootEvent.event,
+        beforeToken: undefined,
+        hasMoreBefore: false,
+        expectedReplyCount: undefined,
+        snapshotComplete: false,
+        relationSnapshotComplete: false,
+        tailLoaded: true,
+      },
+    } as unknown as ThreadCachedSnapshot);
+
+    const room = {
+      roomId: ROOM_ID,
+      getThread: vi.fn((threadId: string) =>
+        threadId === THREAD_ID ? { id: THREAD_ID, length: 0, events: [], rootEvent } : null
+      ),
+      findEventById: vi.fn((eventId: string) => (eventId === THREAD_ID ? rootEvent : undefined)),
+    } as unknown as Room;
+    const mx = {
+      getEventMapper: () => (event: ConstructorParameters<typeof MatrixEvent>[0]) =>
+        new MatrixEvent(event),
+    } as unknown as MatrixClient;
+
+    const hydrated = await hydrateThreadFromCache(
+      { mx, room, sessionId: 'session', isCurrentThread: () => true },
+      THREAD_ID
+    );
+
+    expect(hydrated?.cacheCoverage).toMatchObject({
+      snapshotComplete: false,
+      expectedReplyCount: undefined,
+      backwardToken: undefined,
+    });
+
+    expect(hydrated).toBeDefined();
+    reconcileCachedThreadBackwardToken(timeline, hydrated!, [cachedReplies[29]!], THREAD_ID);
+
+    expect(timeline.getPaginationToken(Direction.Backward)).toBe('valid-server-older');
   });
 });

@@ -14,6 +14,7 @@ import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { Transforms, type Descendant, type Editor } from 'slate';
 import { moveCursor } from '../editor/utils';
 import { toMatrixCustomHTML, toPlainText } from '../editor/output';
+import { insertSmartPaste } from '../editor/smartPaste';
 import { UploadBoard, UploadBoardContent, UploadBoardHeader } from './upload/UploadBoard';
 import { UploadCardRenderer } from './upload/UploadCardRenderer';
 import { useFileDropZone } from '../lib/hooks/useFileDrop';
@@ -38,6 +39,7 @@ import {
   UploadStatus,
 } from '../matrix/state/upload';
 import { getDataTransferFiles } from '../lib/dom';
+import { desktopBridge } from '../lib/nativeShell';
 import { getMatrixUploadErrorMessage, type TUploadContent } from '../matrix/matrix';
 import { useMediaConfig } from '../matrix/hooks/useMediaConfig';
 import {
@@ -930,19 +932,43 @@ export const useRoomInputAttachments = ({
       const activeEditor = current.current.editor;
       const plainText = toPlainText(activeEditor.children);
       const formattedBody = toMatrixCustomHTML(activeEditor.children, { markdown: isMarkdown });
+      const attachText = () => {
+        event.preventDefault();
+        pastePlainText(text).catch(() => undefined);
+      };
       if (
-        !shouldConvertPasteToAttachment({
+        shouldConvertPasteToAttachment({
           currentPlainText: plainText,
           currentFormattedBody: formattedBody,
           pastedText: text,
         })
       ) {
+        attachText();
         return;
       }
-      event.preventDefault();
-      pastePlainText(text).catch(() => undefined);
+      const bridge = desktopBridge();
+      if (stagedListKey || !bridge?.getPasteSource || !event.nativeEvent.isTrusted || !text.trim())
+        return;
+      const source = bridge.getPasteSource();
+      if (source === 'none') return;
+      const result = insertSmartPaste(
+        activeEditor,
+        text,
+        source,
+        clipboardData,
+        isMarkdown,
+        (payload) =>
+          shouldConvertPasteToAttachment({
+            currentPlainText: `${plainText}\n${toPlainText(payload)}`,
+            currentFormattedBody:
+              formattedBody + toMatrixCustomHTML(payload, { markdown: isMarkdown }),
+            pastedText: '',
+          })
+      );
+      if (result === 'attachment') attachText();
+      else if (result === 'inserted') event.preventDefault();
     },
-    [isMarkdown, pastePlainText, stageFiles]
+    [isMarkdown, pastePlainText, stageFiles, stagedListKey]
   );
 
   const attachAppLogs = useCallback(() => {

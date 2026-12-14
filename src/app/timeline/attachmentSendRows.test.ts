@@ -229,7 +229,7 @@ it.each(['bundled', 'cached'])('keeps a file with %s replies and no SDK thread',
               room,
               threadRootId: '$file',
               threadRootEvent: peer,
-              fallbackMessageCount: 2,
+              history: { messageCount: 2 },
             }),
           ],
         ])

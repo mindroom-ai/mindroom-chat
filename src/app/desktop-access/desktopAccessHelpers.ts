@@ -39,6 +39,13 @@ export const useDesktopT = () => {
 
 export type DesktopT = ReturnType<typeof useDesktopT>;
 
+export const fullAccessDisclosure = (dt: DesktopT, agent: string): string =>
+  dt(
+    'featureUi.desktopAccess.consent.fullDisclosure',
+    '{{agent}} can see your screen, control every app, and run shell commands as your macOS user, including after restart. MindRoom won’t ask each time. macOS may still ask about screen access. Stop anytime from the menu bar.',
+    { agent }
+  );
+
 export const desktopDisconnectCleanupWarning = (dt: DesktopT) =>
   dt(
     'featureUi.desktopAccess.computers.cleanupUnconfirmed',

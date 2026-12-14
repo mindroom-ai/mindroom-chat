@@ -376,7 +376,7 @@ export function ThreadPeek({
               return;
             event.preventDefault();
             close();
-            navigateRoomThread(roomId, threadId);
+            navigateRoomThread(roomId, threadId, undefined, { preserveOverviewOrigin: true });
           }}
         >
           {t('roomSchedules.openThread')}

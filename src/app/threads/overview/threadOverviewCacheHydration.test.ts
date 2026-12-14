@@ -1,10 +1,12 @@
-import { describe, expect, it } from 'vitest';
-import { createClient, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { ClientEvent, createClient, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
+import { getSyncedEdit, keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import {
   MINDROOM_ACCOUNTS_STATE_EVENT,
   MINDROOM_ROUTER_STATE_EVENT,
 } from '../../matrix/protocol/routerBinding';
-import type { ThreadRecord } from '../../event-store/threads/types';
+import { buildThreadRecord } from '../../event-store/threads/threadRecord';
+import { applyThreadOverviewCachedMetadataUpdates } from './threadOverviewCacheMetadata';
 import {
   buildCachedOverviewCoverage,
   resolveFetchedRelationOverviewUpdate,
@@ -103,45 +105,14 @@ const mapRawCachedEvent = (rawEvent: IEvent): MatrixEvent => {
   });
 };
 
-const makeRecord = (overrides: Partial<ThreadRecord> = {}): ThreadRecord => ({
-  roomId: '!room:example.org',
-  threadRootId: '$thread-root',
-  rootEventId: '$thread-root',
-  presentation: {
-    summaryInfo: undefined,
-    summaryText: undefined,
-    rootPreviewText: 'root preview',
-    latestReplyPreviewText: 'live reply',
-    lastSenderId: '@live:example.org',
-    lastSenderDisplayName: 'Live',
-    messageCount: 5,
-    participantIds: [],
-    replyParticipantIds: [],
-    primarySummaryText: 'root preview',
-    recentThreadSummaryText: 'root preview',
-    ...overrides.presentation,
-  },
-  status: {
-    isKnownThreadRoot: true,
-    replyCount: 5,
-    isResolved: false,
-    isUnread: false,
-    isStreaming: false,
-    scheduledTaskCount: 0,
-    lastActivityTs: 100,
-    tags: [],
-    ...overrides.status,
-  },
-  cache: {
-    eventCount: 0,
-    relationSnapshotComplete: false,
-    tailLoaded: false,
-  },
-  absoluteIndex: 0,
-  ...overrides,
-});
-
 describe('resolveCachedOverviewUpdate', () => {
+  const recordRoot = (root: MatrixEvent, history: ReturnType<typeof resolveCachedOverviewUpdate>) =>
+    buildThreadRecord({
+      room: makeRosteredRoom(),
+      threadRootId: '$thread-root',
+      threadRootEvent: root,
+      history: history!,
+    }).presentation.rootPreviewText;
   const cachedEditedRootPage = {
     rootEvent: {
       event_id: '$thread-root',
@@ -167,6 +138,36 @@ describe('resolveCachedOverviewUpdate', () => {
     hasMoreBefore: false,
   };
 
+  it('does not recheck a detached root edit for unrelated textless replies', () => {
+    const { rootEvent, events } = cachedEditedRootPage;
+    const rootId = rootEvent.event_id;
+    const content = { 'm.relates_to': { rel_type: 'm.thread', event_id: rootId } };
+    const reads = (count: number) => {
+      const edit = new MatrixEvent(events[0]);
+      const relation = vi.spyOn(edit, 'getRelation');
+      const replies = Array.from(
+        { length: count },
+        (_, i) =>
+          new MatrixEvent({
+            ...rootEvent,
+            event_id: `$reply${i}`,
+            origin_server_ts: 300 + i,
+            content,
+          })
+      );
+      const update = resolveFetchedRelationOverviewUpdate({
+        rootId,
+        room: makeRosteredRoom(),
+        rootEvent: new MatrixEvent(rootEvent),
+        events: [edit, ...replies],
+      });
+      expect(update?.root?.text).toBe('cached v2');
+      expect(update?.messageCount).toBe(count);
+      return relation.mock.calls.length;
+    };
+    expect(reads(64)).toBe(reads(1));
+  });
+
   it('uses a newer cached root edit over healthy-looking stale SDK text', () => {
     const liveRoot = new MatrixEvent({
       event_id: '$thread-root',
@@ -181,55 +182,98 @@ describe('resolveCachedOverviewUpdate', () => {
       room: makeRoom([liveRoot]),
       mapper: (rawEvent) => new MatrixEvent(rawEvent),
       cachedPage: cachedEditedRootPage,
-      currentRootEvent: liveRoot,
-      showCompactRoomView: true,
-      compactCachedThreadRootBodyMap: new Map(),
-      compactThreadRootBodyMap: new Map([['$thread-root', 'live v1']]),
     });
 
     expect(update).toMatchObject({
-      nextPreview: 'cached v2',
-      nextPreviewSourceTs: 200,
+      root: { text: 'cached v2', edit: { eventId: '$root-edit-v2', ts: 200 } },
     });
   });
 
-  it('does not replace a newer live root edit with stale cache text', () => {
-    const liveRoot = new MatrixEvent({
-      event_id: '$thread-root',
-      origin_server_ts: 50,
-      sender: '@alice:example.org',
-      type: 'm.room.message',
-      content: { body: 'live v1', msgtype: 'm.text' },
-    });
-    liveRoot.makeReplaced(
-      new MatrixEvent({
-        event_id: '$root-edit-v3',
+  it.each([
+    ['Plant the mint', 'Plant the mint', '$newer'],
+    ['Thinking…', 'cached v2', '$root-edit-v2'],
+    ['---', undefined, '$newer'],
+  ] as const)(
+    'reopens and saves the Compact root after a newer %s edit',
+    (body, expected, editId) => {
+      const rootId = '$thread-root';
+      const older = cachedEditedRootPage.events[0]!;
+      const newer = {
+        ...older,
+        event_id: '$newer',
         origin_server_ts: 300,
-        sender: '@alice:example.org',
-        type: 'm.room.message',
         content: {
-          body: '* live v3',
-          msgtype: 'm.text',
-          'm.new_content': { body: 'live v3', msgtype: 'm.text' },
-          'm.relates_to': { rel_type: 'm.replace', event_id: '$thread-root' },
+          ...older.content,
+          body: `* ${body}`,
+          'm.new_content': { msgtype: 'm.text', body },
         },
-      })
-    );
+      };
+      for (const [live, cached] of [
+        [newer, older],
+        [older, newer],
+      ] as const) {
+        const room = makeRosteredRoom();
+        const copy = (edit?: typeof older) => {
+          const event = new MatrixEvent({
+            ...cachedEditedRootPage.rootEvent,
+            room_id: room.roomId,
+          });
+          if (edit) event.makeReplaced(new MatrixEvent({ ...edit, room_id: room.roomId }));
+          return event;
+        };
+        const rootEvent = copy(live);
+        const readCache = (events = [cached]) =>
+          resolveCachedOverviewUpdate({
+            rootId,
+            room,
+            mapper: (raw) => new MatrixEvent(raw),
+            cachedPage: { ...cachedEditedRootPage, events },
+          })!;
+        expect(readCache().root?.edit?.eventId).toBe(cached.event_id);
+        // A first edit wins against the saved original, even for literal “Thinking…”.
+        const original = readCache([]);
+        expect(original.root?.text).toBe('live v1');
+        expect(recordRoot(copy(newer), original)).toBe(body === '---' ? undefined : body);
 
-    const update = resolveCachedOverviewUpdate({
-      rootId: '$thread-root',
-      room: makeRoom([liveRoot]),
-      mapper: (rawEvent) => new MatrixEvent(rawEvent),
-      cachedPage: cachedEditedRootPage,
-      currentRootEvent: liveRoot,
-      showCompactRoomView: true,
-      compactCachedThreadRootBodyMap: new Map(),
-      compactThreadRootBodyMap: new Map([['$thread-root', 'live v3']]),
-    });
+        const mx = room.client;
+        const stop = keepSyncedEdits(mx);
+        onTestFinished(() => {
+          stop();
+          keepSyncedEdits(mx)();
+        });
+        mx.emit(ClientEvent.Event, new MatrixEvent({ ...newer, room_id: room.roomId }));
+        expect(getSyncedEdit(rootId, mx)?.getId()).toBe('$newer');
+        // Without an independently observed edit, sync still replaces the original.
+        const lone = buildThreadRecord({ room, threadRootId: rootId, threadRootEvent: copy() });
+        expect(lone.presentation.rootSource?.edit?.eventId).toBe('$newer');
 
-    expect(update?.nextPreview).toBeUndefined();
-    expect(update?.nextPreviewSourceTs).toBeUndefined();
-  });
+        room.getUnfilteredTimelineSet().addLiveEvent(rootEvent, { addToState: false });
+        const history = readCache();
+        if (live === newer) expect.soft(history.root?.edit?.eventId).toBe(editId);
+        const record = buildThreadRecord({ room, threadRootId: rootId, history });
+        expect.soft(record.presentation.rootPreviewText).toBe(expected);
+
+        const paired = buildThreadRecord({
+          room,
+          threadRootId: rootId,
+          threadRootEvent: copy(cached),
+        });
+        expect.soft(paired.presentation.rootPreviewText).toBe(expected);
+
+        const fetched = resolveFetchedRelationOverviewUpdate({
+          room,
+          rootId,
+          rootEvent,
+          events: [],
+        });
+        const rows = applyThreadOverviewCachedMetadataUpdates(room, new Map(), [history, fetched]);
+        expect.soft(rows.get(rootId)?.root?.edit?.eventId).toBe(editId);
+
+        room.redactedBundledEdits.add(older.event_id);
+        expect(readCache().root?.edit?.eventId).toBe('$newer');
+      }
+    }
+  );
 
   it('uses complete cached text when newer live text is still a streaming placeholder', () => {
     const liveRoot = new MatrixEvent({
@@ -256,19 +300,12 @@ describe('resolveCachedOverviewUpdate', () => {
       room: makeRoom([liveRoot]),
       mapper: (rawEvent) => new MatrixEvent(rawEvent),
       cachedPage,
-      currentRootEvent: liveRoot,
-      showCompactRoomView: true,
-      compactCachedThreadRootBodyMap: new Map(),
-      compactThreadRootBodyMap: new Map([['$thread-root', 'Thinking...  ⋯']]),
     });
 
-    expect(update).toMatchObject({
-      nextPreview: 'cached complete',
-      nextPreviewSourceTs: 200,
-    });
+    expect(recordRoot(liveRoot, update)).toBe('cached complete');
   });
 
-  it('uses the ThreadRecord snapshot to avoid downgrading from older cached reply metadata', () => {
+  it('reports a page independently of the current card', () => {
     const threadRootId = '$thread-root';
     const rootEvent = makeEvent(threadRootId, { isThreadRoot: true, ts: 10 });
     const room = makeRoom([rootEvent]);
@@ -290,16 +327,11 @@ describe('resolveCachedOverviewUpdate', () => {
         ],
         hasMoreBefore: false,
       },
-      currentRecord: makeRecord(),
-      currentRootEvent: rootEvent,
-      showCompactRoomView: false,
-      compactCachedThreadRootBodyMap: new Map(),
-      compactThreadRootBodyMap: new Map(),
     });
 
     expect(update).toMatchObject({
       rootId: threadRootId,
-      nextCacheCoverage: {
+      coverage: {
         eventCount: 1,
         oldestTs: 90,
         newestTs: 90,
@@ -308,10 +340,12 @@ describe('resolveCachedOverviewUpdate', () => {
         tailLoaded: false,
       },
     });
-    expect(update?.nextActivityTs).toBeUndefined();
-    expect(update?.nextReply?.text).toBeUndefined();
-    expect(update?.nextReply?.senderId).toBeUndefined();
-    expect(update?.nextMessageCount).toBeUndefined();
+    expect(update?.activity).toBe(90);
+    expect(update?.reply).toMatchObject({
+      text: 'older cached reply',
+      senderId: '@cached:example.org',
+    });
+    expect(update?.messageCount).toBe(1);
   });
 
   it('derives ThreadRecord cache coverage from cached overview pages', () => {
@@ -355,11 +389,6 @@ describe('resolveCachedOverviewUpdate', () => {
           events: [],
           hasMoreBefore: false,
         },
-        currentRecord: makeRecord(),
-        currentRootEvent: rootEvent,
-        showCompactRoomView: false,
-        compactCachedThreadRootBodyMap: new Map(),
-        compactThreadRootBodyMap: new Map(),
       })
     ).toBeNull();
   });
@@ -376,21 +405,15 @@ describe('resolveCachedOverviewUpdate', () => {
         ...originalEdit,
         content: { ...originalEdit.content, ...metadata },
       };
-      const currentRecord = makeRecord();
-      currentRecord.status.isStreaming = true;
       const update = resolveCachedOverviewUpdate({
         rootId: '$thread-root',
         room: rostered ? makeRosteredRoom() : makeRoom(),
         mapper: (event) => new MatrixEvent(event),
         cachedPage: { ...cachedEditedRootPage, events: [edit] },
-        currentRecord,
-        showCompactRoomView: true,
-        compactCachedThreadRootBodyMap: new Map(),
-        compactThreadRootBodyMap: new Map(),
       });
 
-      expect(update).toMatchObject({ nextCacheCoverage: { newestTs: 200 } });
-      expect(update?.nextActivityTs).toBe(ts);
+      expect(update).toMatchObject({ coverage: { newestTs: 200 } });
+      expect(update?.activity).toBe(ts ?? 50);
     }
   );
 
@@ -411,16 +434,6 @@ describe('resolveCachedOverviewUpdate', () => {
       room,
       events: [replyEvent],
       rootEvent,
-      currentRecord: makeRecord({
-        presentation: {
-          latestReplyPreviewText: undefined,
-          messageCount: 0,
-        },
-        status: {
-          lastActivityTs: 10,
-          replyCount: 0,
-        },
-      } as Partial<ThreadRecord>),
       beforeToken: null,
       expectedReplyCount: 1,
       relationSnapshotComplete: true,
@@ -430,10 +443,10 @@ describe('resolveCachedOverviewUpdate', () => {
 
     expect(update).toMatchObject({
       rootId: threadRootId,
-      nextActivityTs: 120,
-      nextReply: { text: 'fresh fetched reply', senderId: '@fetched:example.org' },
-      nextMessageCount: 1,
-      nextCacheCoverage: {
+      activity: 120,
+      reply: { text: 'fresh fetched reply', senderId: '@fetched:example.org' },
+      messageCount: 1,
+      coverage: {
         eventCount: 1,
         oldestTs: 120,
         newestTs: 120,
@@ -472,16 +485,14 @@ describe('resolveCachedOverviewUpdate', () => {
         rootId,
         room: makeRosteredRoom(),
         events: [reply, extraEvent],
-        currentRecord: makeRecord(),
         beforeToken: 'older',
       });
 
       expect(update).toMatchObject({
-        nextCacheCoverage: { eventCount: 2, oldestTs: 90, newestTs: 200, backwardToken: 'older' },
+        coverage: { eventCount: 2, oldestTs: 90, newestTs: 200, backwardToken: 'older' },
       });
-      expect(update?.nextActivityTs).toBeUndefined();
-      expect(update?.nextReply?.text).toBeUndefined();
-      expect(update?.nextReply?.senderId).toBeUndefined();
+      expect(update?.activity).toBe(90);
+      expect(update?.reply?.eventId).toBe('$older-reply');
     }
   );
 
@@ -513,11 +524,10 @@ describe('resolveCachedOverviewUpdate', () => {
       rootId,
       room: makeRoom([reply]),
       events: [reply],
-      currentRecord: makeRecord(),
     });
 
-    expect(update?.nextActivityTs).toBe(ts);
-    expect(update?.nextCacheCoverage).toMatchObject({ eventCount: 1, newestTs: 90 });
+    expect(update?.activity).toBe(ts ?? 90);
+    expect(update?.coverage).toMatchObject({ eventCount: 1, newestTs: 90 });
     expect(reply.replacingEvent()).toBe(edit);
   });
 });
