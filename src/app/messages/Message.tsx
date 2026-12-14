@@ -628,6 +628,7 @@ type MessageMenuProps = Pick<
   onAddReaction: () => void;
   onEdit: () => void;
   onClose: () => void;
+  onEscape: () => void;
 };
 
 /**
@@ -860,6 +861,7 @@ function MessageMenu(props: MessageMenuProps) {
                 return true;
               },
               escapeDeactivates: () => {
+                props.onEscape();
                 onClose();
                 return true;
               },
@@ -1261,11 +1263,12 @@ export function Message({
   const canEdit = !!onEditId && confirmed && canEditMessageEvent(client, textEvent);
   const startEdit = () => onEditId?.(textEvent.getId() ?? eventId);
   const dismissMenu = useCallback(() => setMenuAnchor(undefined), []);
-  const restoreMenuOpener = () => {
+  const restoreMenuOpener = (ifUnfocused = false) => {
     const opener = menuOpener.current;
     setFocusInside(!opener?.fromTap);
-    // Return focus after the dialog unmounts, before the overlay observer's fallback.
+    // Return focus after the overlay unmounts, before the overlay observer's fallback.
     window.setTimeout(() => {
+      if (ifUnfocused && document.activeElement !== document.body) return;
       const element = opener?.element;
       const target =
         element?.isConnected && (!reading || getComputedStyle(element).visibility !== 'hidden')
@@ -1274,6 +1277,12 @@ export function Message({
       if (target)
         (opener?.fromTap ? tapReturnTarget(target) : target).focus({ preventScroll: true });
     }, 0);
+  };
+  const restoreReadingOpener = () => {
+    const opener = menuOpener.current;
+    // Keep the toolbar mounted for an Escape return, even if only the row still fits.
+    if (reading && opener && !opener.fromTap && opener.element !== baseRef.current)
+      restoreMenuOpener(true);
   };
   const emojiSide = emojiAnchor ? popOutSide(emojiAnchor) : 'Bottom';
   // A right click opens the message's menu where the pointer is. A menu key has no press before
@@ -1537,6 +1546,7 @@ export function Message({
         onForkClick={onForkClick}
         onForkToRoomClick={onForkToRoomClick}
         onClose={dismissMenu}
+        onEscape={restoreReadingOpener}
       />
     );
     const emojiBoard = emojiAnchor && onReactionToggle && (
@@ -1550,6 +1560,7 @@ export function Message({
             imagePackRooms={imagePackRooms}
             maxHeight={popOutMaxHeight(emojiAnchor, emojiSide)}
             requestClose={() => setEmojiAnchor(undefined)}
+            onEscape={restoreReadingOpener}
             returnFocusOnDeactivate
             recordUsage={false}
             onEmojiSelect={(unicode, shortcode) => {

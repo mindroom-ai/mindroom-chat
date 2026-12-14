@@ -16,7 +16,7 @@ const openFollowUp = async (
   body: string,
   extra?: Record<string, unknown>,
   preceding = 'The draft is ready for a final review.',
-  { rootByReader = false } = {}
+  { rootByReader = false, next = 'Keep a spare copy on the front desk.' } = {}
 ) => {
   test.skip(!(await disposableHomeserverIsUp()), 'Test homeserver is not running.');
   test.setTimeout(120_000);
@@ -32,7 +32,7 @@ const openFollowUp = async (
   await say(writer, room, preceding, thread);
   const event = await say(writer, room, body, thread, extra);
   await say(writer, room, 'Please verify the colors before the handoff.', thread);
-  await say(writer, room, 'Keep a spare copy on the front desk.', thread);
+  await say(writer, room, next, thread);
   await say(writer, room, 'The studio opens at nine tomorrow.', thread);
 
   await loginWithPassword(page, {
@@ -55,6 +55,62 @@ const proof = {
   format: 'org.matrix.custom.html',
   formatted_body: `${intro}${proofMarkup}.`,
 };
+
+const focusFollowUp = async (row: Locator) => {
+  await expect(row).toBeVisible();
+  await row.evaluate(async (element) => {
+    await document.fonts.ready;
+    const scroller = element.closest('[data-thread-header-scroller]')!;
+    const inset = Number.parseFloat(getComputedStyle(scroller).scrollPaddingTop);
+    scroller.scrollTop +=
+      element.getBoundingClientRect().top - scroller.getBoundingClientRect().top - inset;
+  });
+  await row.focus();
+};
+
+test('Escape returns to the reading row after Add Reaction no longer fits', async ({ page }) => {
+  const text = 'The printer approved the final caption proof.';
+  const { row } = await openFollowUp(page, text);
+  await focusFollowUp(row);
+  const reaction = row.getByRole('button', { name: 'Add Reaction', exact: true });
+  await expect(reaction).toBeVisible();
+  const picker = page.getByRole('textbox', { name: 'Search or Text Reaction', exact: true });
+  await reaction.press('Enter', { timeout: 5000 });
+  await expect(picker).toBeFocused();
+  await page.setViewportSize({ width: 390, height: 300 });
+  await expect(reaction).toBeHidden();
+  await expect(row.getByRole('button', { name: 'More Options' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(picker).toBeHidden();
+  await expect(row).toBeFocused();
+});
+
+for (const scroll of [false, true]) {
+  const target = scroll ? 'the reading row after scrolling' : 'More Options';
+  test(`Escape returns to ${target}`, async ({ page }) => {
+    const { row } = await openFollowUp(page, proof.body, proof, undefined, {
+      next: 'Keep a spare copy on the front desk. '.repeat(40).trim(),
+    });
+    await focusFollowUp(row);
+    const more = row.getByRole('button', { name: 'More Options', exact: true });
+    await expect(more).toBeVisible();
+    const menu = page.getByRole('menuitem', { name: 'Copy Link', exact: true });
+    await more.press('Enter', { timeout: 5000 });
+    await expect(menu).toBeVisible();
+    if (scroll) {
+      await row.evaluate((element) => {
+        const scroller = element.closest('[data-thread-header-scroller]')!;
+        scroller.scrollTop +=
+          element.getBoundingClientRect().bottom - scroller.getBoundingClientRect().top - 8;
+      });
+      await expect(row.locator('[data-toolbar-fit="hidden"]')).toHaveCount(1);
+      await expect(row).toBeInViewport();
+    }
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(scroll ? row : more).toBeFocused();
+  });
+}
 
 test('a cold mouse entry keeps a reading-layout follow-up link still and clickable', async ({
   page,

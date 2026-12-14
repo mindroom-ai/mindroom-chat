@@ -220,6 +220,7 @@ type EmojiBoardProps = EmojiPickHandlers & {
   /** Reaction pickers record only a confirmed addition, outside the board. */
   recordUsage?: boolean;
   requestClose: () => void;
+  onEscape?: () => void;
   /** The tallest the board may be, as a CSS length: the room its pop-out has. Its groups scroll. */
   maxHeight?: string;
 };
@@ -559,7 +560,9 @@ export function EmojiBoard(props: EmojiBoardProps) {
   }
 
   return (
-    <FocusTrap focusTrapOptions={makeTrapOptions(requestClose, returnFocusOnDeactivate)}>
+    <FocusTrap
+      focusTrapOptions={makeTrapOptions(requestClose, returnFocusOnDeactivate, props.onEscape)}
+    >
       <Box className={css.Base} style={{ maxHeight }}>
         <Box direction="Column" grow="Yes" style={{ minWidth: 0 }}>
           {content}
