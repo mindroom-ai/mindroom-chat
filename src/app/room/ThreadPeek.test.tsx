@@ -285,7 +285,7 @@ describe('Thread Peek on message links', () => {
     render(f.view(renderMatrixMention(f.mx, SOURCE, href('$bundle'), props, 'Read update')));
     const card = openPeek();
     expect(card.getByText('A bundled forecast.')).toBeTruthy();
-    expect(card.getByText(`Scout (${AGENT})`)).toBeTruthy();
+    expect(card.getByText(`Scout (\u2066${AGENT}\u2069)`)).toBeTruthy();
     expect(f.request).not.toHaveBeenCalled();
   });
 

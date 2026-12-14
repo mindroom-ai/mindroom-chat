@@ -35,8 +35,6 @@ import { useIgnoredUsers } from '../matrix/hooks/useIgnoredUsers';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { getCanonicalAliasRoomId } from '../matrix/matrix';
 import { parseMatrixToRoomEvent } from '../matrix/matrix-to';
-import { isAiRunStreaming } from '../matrix/protocol/aiRun';
-import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { isFoldedSecretRequestEvent } from '../matrix/protocol/secretRequestPreview';
 import { isThreadSummaryEvent } from '../matrix/protocol/threadSummary';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../matrix/protocol/toolApproval';
@@ -192,10 +190,7 @@ export function ThreadPeek({
     t('thread.chip');
   const sender = reply?.getSender();
   const name = sender ? getSenderName(room, sender) : '';
-  const active = useThreadStreamingState(room, threadId);
-  const working =
-    active ||
-    (content && isTrustedMindroomAgent(sender, mx.getUserId(), room) && isAiRunStreaming(content));
+  const working = useThreadStreamingState(room, threadId);
   const count = Math.max(
     thread.length,
     (root && getKnownThreadReplyCount(root)) ?? 0,
