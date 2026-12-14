@@ -27,7 +27,7 @@ import type {
 import { readOnlyEventMapper } from '../../event-store/sdk/readOnlyEventMapper';
 import { subscribeThreadCacheChanges } from '../../event-store/cache/threadCacheChanges';
 import { hydrateCachedEvents } from '../../event-store/cache/eventCacheEditUtils';
-import { collectExplicitRedactedEventIds } from '../../matrix/eventRevision';
+import { collectRawRedactionTargets } from '../../matrix/eventRevision';
 import { threadEditRevision } from '../../event-store/threads/threadRevision';
 import {
   mapCachedPagesForOverview,
@@ -74,7 +74,7 @@ type ResolveCachedOverviewUpdateOptions = {
   room: Room;
   mapper: (rawEvent: IEvent) => MatrixEvent;
   cachedPage: CachedThreadEventPage;
-  heldRootEditId?: string;
+  heldRootEditId?: string | null;
 };
 
 const coverage = (
@@ -196,17 +196,16 @@ export const resolveCachedOverviewUpdate = ({
   cachedPage,
   heldRootEditId,
 }: ResolveCachedOverviewUpdateOptions): CachedOverviewUpdate | null => {
-  if (!hasCachedOverviewCoverage(cachedPage)) return null;
   const removals: string[] = [];
   // A matching tail redaction must go through the SDK authority check below.
-  if (heldRootEditId && cachedPage.removed?.size) {
-    const tailTargets = collectExplicitRedactedEventIds(
-      cachedPage.events.filter((event) => event.type === 'm.room.redaction')
-    );
+  if (heldRootEditId !== undefined && cachedPage.removed?.size) {
+    const tailTargets = collectRawRedactionTargets(cachedPage.events);
     for (const id of [rootId, heldRootEditId]) {
-      if (cachedPage.removed.has(id) && !tailTargets.has(id)) removals.push(id);
+      if (id && cachedPage.removed.has(id) && !tailTargets.has(id)) removals.push(id);
     }
   }
+  if (!hasCachedOverviewCoverage(cachedPage))
+    return removals.length ? { rootId, removed: removals } : null;
   const read = readOnlyEventMapper(room, mapper);
   const events = cachedPage.events.map((raw) => read(raw as IEvent));
   const rootEvent = cachedPage.rootEvent ? read(cachedPage.rootEvent as IEvent) : undefined;
@@ -350,9 +349,12 @@ export const useThreadOverviewCacheHydration = ({
     let finishPublicationWait: (() => void) | undefined;
 
     const pendingReads = pendingThreadReadsRef.current;
-    const heldRootEditId = (rootId: string) => rows.get(rootId)?.root?.edit?.eventId;
+    const heldRootEditId = (rootId: string) => {
+      const root = rows.get(rootId)?.root;
+      return root ? (root.edit?.eventId ?? null) : undefined;
+    };
     const readKey = (rootId: string) =>
-      `${sessionId}|${room.roomId}|${lease.generation}|${lease.roomGeneration}|${rootId}|${changedThreads.get(rootId) ?? 0}|${heldRootEditId(rootId) ?? ''}`;
+      `${sessionId}|${room.roomId}|${lease.generation}|${lease.roomGeneration}|${rootId}|${changedThreads.get(rootId) ?? 0}|${heldRootEditId(rootId)}`;
     const loadCachedThreadOverviewRecords = async () => {
       const startedAt = performance.now();
       const nextUpdates: CachedOverviewUpdate[] = [];
@@ -367,10 +369,10 @@ export const useThreadOverviewCacheHydration = ({
           // Share raw reads per root, even when a restart shifts the batch boundaries.
           const missingIds = batchIds.filter((rootId) => !pendingReads.has(readKey(rootId)));
           if (missingIds.length > 0) {
-            const heldRootEdits = new Map<string, string>();
+            const heldRootEdits = new Map<string, string | null>();
             for (const rootId of missingIds) {
               const id = heldRootEditId(rootId);
-              if (id) heldRootEdits.set(rootId, id);
+              if (id !== undefined) heldRootEdits.set(rootId, id);
             }
             const args = [sessionId, room.roomId, missingIds, OVERVIEW_CACHE_EVENT_LIMIT] as const;
             const request = heldRootEdits.size

@@ -13,6 +13,7 @@ import {
   collectEmbeddedRelationEventIds,
   describeRawEventRevision,
   collectExplicitRedactedEventIds,
+  collectRawRedactionTargets,
   getReplacementRevision,
   mergeRawEventRevisions,
   stripRedactedRelationsFromRawEvent,
@@ -120,6 +121,9 @@ const rootRevision = (root?: Partial<IEvent>) => {
     replacement && [replacement, edit?.type, edit?.content],
   ];
 };
+
+const rootRevisionChanged = (before?: Partial<IEvent>, after?: Partial<IEvent>) =>
+  before !== after && !arePlainValuesEqual(rootRevision(before), rootRevision(after));
 
 /** Ownership is derived only from the revision accepted by this event transaction. */
 const getAcceptedAttachmentOwner = (
@@ -439,10 +443,7 @@ const runScrubRedactedRelationsTxn = async (
       else listAfterCursors.push(list);
       if (rootEvent !== previousRoot) {
         metaStore.put({ ...currentMeta, rootEvent, updatedAt: Date.now() });
-        if (
-          !isOtherRoomEvent(previousRoot, roomId) &&
-          !arePlainValuesEqual(rootRevision(previousRoot), rootRevision(rootEvent))
-        )
+        if (!isOtherRoomEvent(previousRoot, roomId) && rootRevisionChanged(previousRoot, rootEvent))
           changedRoots.add(currentMeta.scope);
       }
     };
@@ -1462,7 +1463,7 @@ export const loadLatestCachedThreadEventsBatch = async (
   roomId: string,
   threadIds: readonly string[],
   limit: number,
-  heldRootEdits?: ReadonlyMap<string, string>
+  heldRootEdits?: ReadonlyMap<string, string | null> // null: held root without an edit
 ): Promise<Map<string, CachedThreadEventPage>> => {
   const uniqueThreadIds = Array.from(new Set(threadIds));
   const pages = new Map<string, CachedThreadEventPage>();
@@ -1496,7 +1497,7 @@ const runLatestCachedThreadEventsChunk = async (
   threadIds: readonly string[],
   limit: number,
   pages: Map<string, CachedThreadEventPage>,
-  heldRootEdits?: ReadonlyMap<string, string>
+  heldRootEdits?: ReadonlyMap<string, string | null>
 ): Promise<void> => {
   const collect: (() => void)[] = [];
   await readThreadRootPage(db, (metaStore, eventsStore) => {
@@ -1509,6 +1510,7 @@ const runLatestCachedThreadEventsChunk = async (
         [roomId, threadId, MAX_EVENT_TS, MAX_EVENT_ID]
       );
       let removed: ReadonlySet<string> | undefined;
+      const metaRequest = metaStore.get(buildMetaKey(roomId, threadId));
       const cursorRequest = eventIndex.openCursor(range, 'prev');
       cursorRequest.onsuccess = () => {
         const cursor = cursorRequest.result;
@@ -1523,18 +1525,17 @@ const runLatestCachedThreadEventsChunk = async (
           }
           hasMoreBefore = true;
         }
-        // A detached root edit can be withdrawn by a redaction outside this bounded tail.
-        const candidates = collectExplicitRedactedEventIds(
-          events.filter((e) => e.type === 'm.room.redaction')
-        );
+        const candidates = collectRawRedactionTargets(events);
         const heldEdit = heldRootEdits?.get(threadId);
         if (heldEdit) candidates.add(heldEdit).add(threadId);
+        // A held unedited root only needs a marker if it disappeared from metadata.
+        const meta = metaRequest.result as CachedMetaRecord | undefined;
+        if (heldEdit === null && !meta?.rootEvent) candidates.add(threadId);
         if (candidates.size)
           loadBatchRedactions(metaStore, roomId, candidates, NO_EVENT_IDS, (ids) => {
             removed = ids;
           });
       };
-      const metaRequest = metaStore.get(buildMetaKey(roomId, threadId));
       collect.push(() => {
         const meta = metaRequest.result as CachedMetaRecord | undefined;
         const page = buildThreadEventPage(meta, events.reverse(), hasMoreBefore, roomId);
@@ -1937,11 +1938,7 @@ const runSaveRoomAndThreadBatchTxn = (
           const nextRoot = cacheableRootEvent
             ? mergeRawEventRevisions(previousRoot, cacheableRootEvent, relationSnapshotMode)
             : previousRoot;
-          if (
-            nextRoot !== previousRoot &&
-            !changed.has(scope) &&
-            !arePlainValuesEqual(rootRevision(previousRoot), rootRevision(nextRoot))
-          )
+          if (!changed.has(scope) && rootRevisionChanged(previousRoot, nextRoot))
             changed.add(scope);
           const nextMeta: CachedMetaRecord = {
             metaKey,

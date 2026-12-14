@@ -301,7 +301,7 @@ const readOverview = async (
   room: ReturnType<typeof setup>['room'],
   rootId: string,
   events: IEvent[],
-  question?: IEvent,
+  question: IEvent,
   heldRootEditId?: string
 ) => {
   await saveThreadEventsToCache(sessionId, roomId, rootId, events, question);
@@ -411,6 +411,11 @@ it.each(['root', 'edit'])('keeps a warm %s after SDK rejection', async (target) 
   expect.soft(update.removed).toBeUndefined();
   const rows = applyThreadOverviewCachedMetadataUpdates(room, new Map(), [warm, update]);
   expect(rows.get(rootId)?.root?.text).toBe('Valid edited title');
+});
+
+it('does not promote unconfirmed cache redactions or pending echoes to removals', () => {
+  const { room } = setup();
+  const rootId = '$root';
   const unconfirmed = resolveCachedOverviewUpdate({
     room,
     rootId,

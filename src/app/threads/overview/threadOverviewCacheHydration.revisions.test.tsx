@@ -100,6 +100,17 @@ it.each([false, true])(
   }
 );
 
+const completedReplyEditContent = (replyId: string) => ({
+  msgtype: 'm.text',
+  body: '* The release notes are ready.',
+  'm.new_content': {
+    msgtype: 'm.text',
+    body: 'The release notes are ready.',
+    'io.mindroom.stream_status': 'completed',
+  },
+  'm.relates_to': { rel_type: 'm.replace', event_id: replyId },
+});
+
 it('applies a separately cached terminal edit before deriving the reply preview', () => {
   const mx = new MatrixClient({ baseUrl: 'https://example.org', userId: '@reader:example.org' });
   const room = new Room('!room:example.org', mx, '@reader:example.org');
@@ -119,16 +130,7 @@ it('applies a separately cached terminal edit before deriving the reply preview'
     ...reply,
     event_id: '$terminal-edit',
     origin_server_ts: 2000,
-    content: {
-      msgtype: 'm.text',
-      body: '* The release notes are ready.',
-      'm.new_content': {
-        msgtype: 'm.text',
-        body: 'The release notes are ready.',
-        'io.mindroom.stream_status': 'completed',
-      },
-      'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
-    },
+    content: completedReplyEditContent(reply.event_id),
   };
   const update = resolveCachedOverviewUpdate({
     rootId: '$root',
@@ -320,6 +322,8 @@ const modes = [
   'room-write-abort',
   'standalone-edit',
   'root-withdrawal',
+  'plain-root-withdrawal',
+  'sole-root-withdrawal',
 ] as const;
 it.each(modes)('refreshes warm cache-only cards (%s)', async (mode) => {
   const sessionId = `preview-revisions-${mode}`;
@@ -340,6 +344,9 @@ it.each(modes)('refreshes warm cache-only cards (%s)', async (mode) => {
     },
   };
   const roots = [rootId];
+  const soleRoot = mode === 'sole-root-withdrawal';
+  const plainRoot = mode === 'plain-root-withdrawal';
+  const withdrawRoot = mode.endsWith('root-withdrawal');
   const storeSummary = () => {};
   const records = new Map([[rootId, buildThreadRecord({ room, threadRootId: rootId })]]);
   let preview: string | undefined;
@@ -378,7 +385,7 @@ it.each(modes)('refreshes warm cache-only cards (%s)', async (mode) => {
     event_id: rootId,
     origin_server_ts: 500,
     content: { msgtype: 'm.text', body: 'Draft the release notes.' },
-    unsigned: { 'm.relations': { 'm.thread': { count: 1, latest_event: reply } } },
+    unsigned: { 'm.relations': soleRoot ? {} : { 'm.thread': { count: 1, latest_event: reply } } },
   };
   const editedTitle = 'Draft the migration notes.';
   const rootEdit = {
@@ -397,6 +404,12 @@ it.each(modes)('refreshes warm cache-only cards (%s)', async (mode) => {
     unsigned: { 'm.relations': { ...root.unsigned['m.relations'], 'm.replace': rootEdit } },
   };
   const read = () => loadLatestCachedThreadEvents(sessionId, room.roomId, rootId, 32);
+  const saveRoot = (raw: Partial<IEvent>) =>
+    saveThreadEventsToCache(sessionId, room.roomId, rootId, soleRoot ? [] : [reply], raw);
+  const batchArgs = [sessionId, room.roomId, roots, 32] as const;
+  const heldArgs = (editId: string | null) => [...batchArgs, new Map([[rootId, editId]])] as const;
+  const persistChunk = (chunk: Partial<IEvent>[]) =>
+    eventRepository.persistRoomChunkWithPreferLive({ mx, sessionId, room, chunk });
   const notify = vi.fn();
   const unsubscribe = subscribeThreadCacheChanges(sessionId, room.roomId, notify);
   const reread = vi.spyOn(eventRepository, 'loadLatestCachedThreadEventsBatch');
@@ -412,15 +425,8 @@ it.each(modes)('refreshes warm cache-only cards (%s)', async (mode) => {
   };
   try {
     const standalone = mode === 'standalone-edit';
-    const withdrawRoot = mode === 'root-withdrawal';
     // Warm both coverage and the root preview so the usual hydration predicates are false.
-    await saveThreadEventsToCache(
-      sessionId,
-      room.roomId,
-      rootId,
-      [reply],
-      standalone || mode === 'visible' ? root : editedRoot
-    );
+    await saveRoot(standalone || plainRoot || mode === 'visible' ? root : editedRoot);
     if (standalone) {
       // A reconciler relation page can carry the edit without carrying its target.
       const { write } = eventRepository.persistThreadEventCacheSnapshot({
@@ -443,19 +449,15 @@ it.each(modes)('refreshes warm cache-only cards (%s)', async (mode) => {
       renderer = create(tree('visible'));
     });
     await flushOverview();
-    expect(preview).toBe('Thinking...');
+    expect(preview).toBe(soleRoot ? undefined : 'Thinking...');
+    expect(reread).toHaveBeenCalledExactlyOnceWith(...batchArgs);
     expect(overviewRootCached).toBe(true);
     if (mode === 'visible') {
       expect(title).toBe(root.content.body);
       reread.mockClear();
       // The detached page saves a root edit and exactly the reply already in the cache.
       notify.mockClear();
-      const saved = await eventRepository.persistRoomChunkWithPreferLive({
-        mx,
-        sessionId,
-        room,
-        chunk: [editedRoot, reply],
-      });
+      const saved = await persistChunk([editedRoot, reply]);
       await expect(saved?.write).resolves.toBe(true);
       const savedPage = await read();
       expect(savedPage.events).toEqual([reply]);
@@ -465,36 +467,30 @@ it.each(modes)('refreshes warm cache-only cards (%s)', async (mode) => {
       expect(room.findEventById(rootId)).toBeUndefined();
       expect.soft(notify.mock.calls, 'root-only commit').toEqual([[rootId]]);
       await flushOverview();
-      expect.soft(reread).toHaveBeenCalledExactlyOnceWith(sessionId, room.roomId, roots, 32);
+      expect.soft(reread).toHaveBeenCalledExactlyOnceWith(...heldArgs(null));
       expect(title).toBe(editedTitle);
       expect(preview).toBe('Thinking...');
 
       notify.mockClear();
-      await saveThreadEventsToCache(sessionId, room.roomId, rootId, [reply], root);
+      await saveRoot(root);
       await flushOverview();
       expect(notify).not.toHaveBeenCalled();
       expect(reread).toHaveBeenCalledOnce();
       expect((await read()).rootEvent).toEqual(savedPage.rootEvent);
     }
-    expect(title).toBe(editedTitle);
+    expect(title).toBe(plainRoot ? root.content.body : editedTitle);
     if (mode === 'hidden') await act(async () => renderer?.update(tree('hidden')));
     notify.mockClear();
     reread.mockClear();
+    const redacts = withdrawRoot ? rootId : rootEdit.event_id;
     const redaction = {
       ...reply,
       event_id: '$withdraw-root-edit',
       origin_server_ts: 1750,
       type: 'm.room.redaction',
-      redacts: withdrawRoot ? rootId : rootEdit.event_id,
-      content: { redacts: withdrawRoot ? rootId : rootEdit.event_id },
+      redacts,
+      content: { redacts },
     };
-    const withdrawEdit = () =>
-      eventRepository.persistRoomChunkWithPreferLive({
-        mx,
-        sessionId,
-        room,
-        chunk: [redaction],
-      });
     if (mode === 'room-write-abort') {
       const put = IDBObjectStore.prototype.put;
       const fault = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
@@ -509,33 +505,45 @@ it.each(modes)('refreshes warm cache-only cards (%s)', async (mode) => {
         return request;
       });
       try {
-        await expect(withdrawEdit()).rejects.toThrow('cache chunk did not commit');
+        await expect(persistChunk([redaction])).rejects.toThrow('cache chunk did not commit');
       } finally {
         fault.mockRestore();
       }
       expect((await loadLatestCachedRoomEvents(sessionId, room.roomId, 32)).events).toEqual([]);
-      const pages = await loadLatestCachedThreadEventsBatch(
-        sessionId,
-        room.roomId,
-        roots,
-        32,
-        new Map([[rootId, rootEdit.event_id]])
-      );
+      const pages = await loadLatestCachedThreadEventsBatch(...heldArgs(rootEdit.event_id));
       expect(pages.get(rootId)?.removed).toEqual(new Set([rootEdit.event_id]));
     } else if (withdrawRoot) {
       // A room snapshot does not synthesize a tombstone for a cache-only root.
-      await eventRepository.persistRoomEventCacheSnapshot({
+      expect(room.findEventById(rootId)).toBeUndefined();
+      const { write } = eventRepository.persistRoomEventCacheSnapshot({
         sessionId,
         room,
         events: [new MatrixEvent(redaction)],
-      }).write;
+      });
+      await write;
     } else {
-      await expect((await withdrawEdit())?.write).resolves.toBe(true);
+      await expect((await persistChunk([redaction]))?.write).resolves.toBe(true);
     }
     const scrubbed = await read();
     expect(scrubbed.rootEvent?.unsigned?.['m.relations']?.['m.replace']).toBeUndefined();
     if (standalone) expect(scrubbed.events).toEqual([reply]);
     if (withdrawRoot) expect(scrubbed.rootEvent).toBeUndefined();
+    if (soleRoot) {
+      const page = (await loadLatestCachedThreadEventsBatch(...heldArgs(rootEdit.event_id))).get(
+        rootId
+      );
+      expect(page).toEqual({
+        rootEvent: undefined,
+        events: [],
+        hasMoreBefore: false,
+        beforeToken: undefined,
+        expectedReplyCount: undefined,
+        snapshotComplete: false,
+        relationSnapshotComplete: false,
+        tailLoaded: false,
+        removed: new Set([rootId]),
+      });
+    }
     expect.soft(notify.mock.calls, 'committed root scrub').toEqual([[rootId]]);
     if (mode === 'hidden') {
       expect(reread).not.toHaveBeenCalled();
@@ -544,33 +552,20 @@ it.each(modes)('refreshes warm cache-only cards (%s)', async (mode) => {
     await flushOverview();
     expect(title).toBe(withdrawRoot ? 'Thread started' : root.content.body);
     expect(reread).toHaveBeenCalledExactlyOnceWith(
-      sessionId,
-      room.roomId,
-      roots,
-      32,
-      new Map([[rootId, rootEdit.event_id]])
+      ...heldArgs(plainRoot ? null : rootEdit.event_id)
     );
-    expect(preview).toBe('Thinking...');
+    expect(preview).toBe(soleRoot ? undefined : 'Thinking...');
     if (withdrawRoot) return;
     notify.mockClear();
-    await expect((await withdrawEdit())?.write).resolves.toBe(true);
-    await saveThreadEventsToCache(sessionId, room.roomId, rootId, [reply], editedRoot);
+    await expect((await persistChunk([redaction]))?.write).resolves.toBe(true);
+    await saveRoot(editedRoot);
     expect(notify).not.toHaveBeenCalled();
     if (mode === 'hidden') await act(async () => renderer?.update(tree('hidden')));
     const edit = {
       ...reply,
       event_id: '$finished',
       origin_server_ts: 2000,
-      content: {
-        msgtype: 'm.text',
-        body: '* The release notes are ready.',
-        'm.new_content': {
-          msgtype: 'm.text',
-          body: 'The release notes are ready.',
-          'io.mindroom.stream_status': 'completed',
-        },
-        'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
-      },
+      content: completedReplyEditContent(reply.event_id),
     };
     await saveThreadEventsToCache(sessionId, room.roomId, rootId, [
       { ...reply, unsigned: { 'm.relations': { 'm.replace': edit } } },
