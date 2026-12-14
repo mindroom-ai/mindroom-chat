@@ -106,3 +106,23 @@ export const projectAttachmentSends = (
   });
   return { sends, originalTextByFile };
 };
+
+/** The replies that belong to another row, plus the root's own folded upload parts. */
+export const getFoldedAttachmentReplies = (
+  { sends, originalTextByFile }: ReturnType<typeof projectAttachmentSends>,
+  rootId: string
+) => {
+  const foldedReplyIds = new Set(originalTextByFile.keys());
+  let rootCaptionId: string | undefined;
+  let rootMemberIds: Set<string> | undefined;
+  for (const send of sends) {
+    if (send.anchor === send.caption) continue;
+    const children = send.members.slice(1).map((event) => event.getId()!);
+    for (const id of children) foldedReplyIds.add(id);
+    if (send.anchor.getId() === rootId) {
+      rootCaptionId = send.caption?.getId();
+      rootMemberIds = new Set(children);
+    }
+  }
+  return { foldedReplyIds, rootCaptionId, rootMemberIds };
+};

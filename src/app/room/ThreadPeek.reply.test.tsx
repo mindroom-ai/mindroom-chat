@@ -7,6 +7,7 @@ import { showToolCalls } from '../../test/utils/showToolCalls';
 import * as attachmentRepository from '../event-store/cache/attachmentRepository';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import { closeClient } from '../matrix/client/closeClient';
+import { keepUnopenedThreadEditsShown } from '../matrix/client/unopenedThreadEdits';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { registerTrustClient } from '../matrix/protocol/agentTrustStore';
 import {
@@ -70,6 +71,40 @@ function fixture(root: MatrixEvent, events: MatrixEvent[], summary?: MatrixEvent
 }
 
 afterEach(cleanup);
+
+it('folds a threaded upload caption into the root instead of counting it as a reply', () => {
+  const root = message(ROOT, ME, 1, 'notes.txt');
+  const part = { version: 2, id: 'send', total: 2 };
+  Object.assign(root.getOriginalContent(), {
+    msgtype: 'm.file',
+    url: 'mxc://example.org/notes',
+    'io.mindroom.submission': { ...part, more: true, index: 0, role: 'attachment' },
+  });
+  const caption = message('$caption', ME, 20, 'The notes');
+  caption.getOriginalContent()['io.mindroom.submission'] = {
+    ...part,
+    more: false,
+    index: 1,
+    role: 'caption',
+  };
+  const count = (n: number) =>
+    root.setUnsigned({ 'm.relations': { 'm.thread': { count: n, latest_event: caption.event } } });
+  count(1);
+  const events = [caption];
+  const f = fixture(root, events, caption);
+  f.show();
+  expect(screen.queryByText('The notes')).toBeNull();
+  expect(screen.getByText('0 replies')).toBeTruthy();
+  expect(screen.getByText('No replies yet')).toBeTruthy();
+
+  void act(() => {
+    events.unshift(message('$peer', IGNORED, 15, 'Independent reply'));
+    count(2);
+    f.thread.emit(ThreadEvent.Update, f.thread);
+  });
+  expect(screen.getByText('Independent reply')).toBeTruthy();
+  expect(screen.getByText('1 reply')).toBeTruthy();
+});
 
 it('hides ignored replies from all sources and never previews the raw root title', () => {
   const root = message(ROOT, IGNORED, 1, 'Hidden root text');
@@ -244,7 +279,7 @@ const toolTrace = {
   },
 };
 
-it('uses cached approvals in the target thread, not a matching call in another thread', () => {
+it.each(['timeline', 'summary', 'bundle'])('shows only the target %s approval', (source) => {
   showToolCalls();
   const root = message(ROOT, ME, 1, 'Plan');
   const reply = message('$tools', AGENT, 10, 'Agent reply');
@@ -254,6 +289,7 @@ it('uses cached approvals in the target thread, not a matching call in another t
       ...reply.event,
       event_id: `$approval-${threadId}`,
       type: MINDROOM_TOOL_APPROVAL_EVENT,
+      origin_server_ts: 20,
       content: {
         approval_id: 'approval-1',
         tool_name: 'shell',
@@ -265,16 +301,25 @@ it('uses cached approvals in the target thread, not a matching call in another t
         expires_at: '2999-01-01T00:00:00Z',
         thread_id: threadId,
         response_event_id: reply.getId(),
+        'm.relates_to': { rel_type: 'm.thread', event_id: threadId },
       },
     });
-  const events = [reply, approval('$other-root')];
+  const events = [approval('$other-root')];
   const f = fixture(root, events, reply);
   const stop = registerTrustClient(f.mx);
+  onTestFinished(keepUnopenedThreadEditsShown(f.mx));
   try {
     f.show();
     expect(screen.getByText('Ran 1 tool call')).toBeTruthy();
     void act(() => {
-      events.push(approval(ROOT));
+      const denied = approval(ROOT);
+      if (source === 'timeline') events.push(denied);
+      if (source === 'summary') f.summaryReply.mockReturnValue(denied);
+      if (source === 'bundle') {
+        root.setUnsigned({
+          'm.relations': { 'm.thread': { 'io.mindroom.latest_reply': denied.event } },
+        });
+      }
       f.thread.emit(ThreadEvent.Update, f.thread);
     });
     expect(screen.getByText('Denied 1 tool call')).toBeTruthy();

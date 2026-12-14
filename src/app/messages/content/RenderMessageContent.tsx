@@ -64,9 +64,6 @@ import { revealDirectionControls } from '../../ui/directional';
 import { isPollStartEventType } from '../../event-store/polls/pollProtocol';
 import { getLocalizedThreadMessagePreviewText } from '../../event-store/threads/threadMessagePreview';
 import { getLongTextSource } from '../../matrix/protocol/longText';
-import { collectThreadApprovals } from '../../matrix/protocol/threadApprovalModel';
-import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
-import { getSyncedEdit } from '../../matrix/client/syncedEdits';
 
 const PollCard = lazy(async () => ({ default: (await import('./PollCard')).PollCard }));
 
@@ -120,6 +117,7 @@ type RenderMessageContentProps = BodyOptions & {
   readOnly?: boolean;
   /** Glance only: no plugin controls, outbound actions, URL previews or media hydration. */
   passive?: boolean;
+  passiveApprovals?: ToolCallMessage['passiveApprovals'];
   /** Disable RunErrorCard, fallback error stripping, and restart seams (e.g. search previews). */
   disableRunErrorUi?: boolean;
 };
@@ -172,6 +170,7 @@ function CoreMessageContent({
   hydrateLongText,
   readOnly,
   passive,
+  passiveApprovals,
   disableRunErrorUi,
   pluginEvent,
 }: Omit<RenderMessageContentProps, 'getContent'> & {
@@ -212,8 +211,9 @@ function CoreMessageContent({
       threadId: toolThreadId,
       sender: toolSender,
       passive,
+      passiveApprovals,
     }),
-    [toolEventId, toolRoomId, toolThreadId, toolSender, passive]
+    [toolEventId, toolRoomId, toolThreadId, toolSender, passive, passiveApprovals]
   );
 
   if (mEvent && isPollStartEventType(eventType ?? mEvent.getType())) {
@@ -277,30 +277,8 @@ function CoreMessageContent({
   });
   // An agent reply's tool rows find the approval cards MindRoom posted for its calls by its ID.
   if (agentContent !== undefined) {
-    // A peek only reads cached decisions for its target, never the source's approval provider.
-    const room = passive && fromMindroomAgent && toolRoomId ? client.getRoom(toolRoomId) : null;
-    let passiveApprovals: ToolCallMessage['passiveApprovals'];
-    if (room && toolThreadId) {
-      const now = Date.now();
-      const events = [
-        ...room.getLiveTimeline().getEvents(),
-        ...(room.getThread(toolThreadId)?.events ?? []),
-      ].flatMap((event) => {
-        const edit =
-          event.getType() === MINDROOM_TOOL_APPROVAL_EVENT &&
-          getSyncedEdit(event.getId() ?? '', client);
-        return edit ? [event, edit] : [event];
-      });
-      const records = collectThreadApprovals(events, room.roomId, toolThreadId, now).filter(
-        ({ sender }) =>
-          isTrustedMindroomAgent(sender, viewerId, room) && !client.isUserIgnored(sender)
-      );
-      passiveApprovals = { records, now };
-    }
     return (
-      <ToolCallMessageContext
-        value={passiveApprovals ? { ...toolCallMessage, passiveApprovals } : toolCallMessage}
-      >
+      <ToolCallMessageContext value={toolCallMessage}>
         <ToolCallsFold>{agentContent}</ToolCallsFold>
         {/* Native paste cards already have Copy Link and Download. */}
         {(!isValidElement(agentContent) || agentContent.type !== PasteAttachmentContent) &&

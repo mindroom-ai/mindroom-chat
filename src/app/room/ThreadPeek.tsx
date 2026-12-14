@@ -9,6 +9,7 @@ import {
 } from 'matrix-js-sdk';
 import { useTranslation } from 'react-i18next';
 import { useHref } from 'react-router-dom';
+import { mergeThreadApprovalEvents } from '../approvals/threadApprovalEvents';
 import { getAvatarFallbackStyle } from '../avatars/UserAvatar';
 import { getFinishingEdit, getThreadReplyActivityTs } from '../event-store/threads/streamFinish';
 import {
@@ -23,9 +24,14 @@ import {
 } from '../event-store/threads/threadUtils';
 import { useThreadEventRefresh } from '../event-store/threads/useThreadEventRefresh';
 import { useThreadStreamingState } from '../event-store/threads/useThreadStreamingState';
+import {
+  getFoldedAttachmentReplies,
+  projectAttachmentSends,
+} from '../event-store/timeline/attachmentSendPresentation';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import { useForceUpdate } from '../lib/hooks/useForceUpdate';
 import { timeHourMinute } from '../lib/time';
+import { getSyncedEdit } from '../matrix/client/syncedEdits';
 import {
   getRetainedThreadSummaryReply,
   peekRetainedThreadSummaryReply,
@@ -35,7 +41,9 @@ import { useIgnoredUsers } from '../matrix/hooks/useIgnoredUsers';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { getCanonicalAliasRoomId } from '../matrix/matrix';
 import { parseMatrixToRoomEvent } from '../matrix/matrix-to';
+import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { isFoldedSecretRequestEvent } from '../matrix/protocol/secretRequestPreview';
+import { collectThreadApprovals } from '../matrix/protocol/threadApprovalModel';
 import { isThreadSummaryContent } from '../matrix/protocol/threadSummary';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../matrix/protocol/toolApproval';
 import { getSenderName } from '../matrix/room';
@@ -118,8 +126,8 @@ export function ThreadPeek({
   const sessionId = useActiveSession()?.sessionId;
   const roomId = room.roomId;
   const threadId = thread.id;
-  const [, refresh] = useForceUpdate();
-  useThreadSignalsVersion(mx, roomId, threadId);
+  const [refreshVersion, refresh] = useForceUpdate();
+  const signalsVersion = useThreadSignalsVersion(mx, roomId, threadId);
   useEffect(() => {
     const membershipChanged = () => {
       if (!isJoinedRoom(room)) close();
@@ -140,24 +148,33 @@ export function ThreadPeek({
   } = cachedReplySources(room, thread);
   const isTargetCopy = (event: MatrixEvent | null | undefined): event is MatrixEvent =>
     event?.getRoomId() === roomId && event.threadRootId === threadId;
+  const detached = [sdkReply, retained, bundled].filter(isTargetCopy);
+  const timelineSet = thread.getUnfilteredTimelineSet();
+  const resolveRevision = (event: MatrixEvent, loaded: MatrixEvent | undefined) =>
+    resolveThreadRevision(
+      room,
+      event.getId() ?? '',
+      [isTargetCopy(loaded) ? loaded : undefined, event, ...detached],
+      undefined,
+      timelineSet
+    );
+  const attachments = projectAttachmentSends(
+    room,
+    [...(root ? [root] : []), ...thread.events.filter(isTargetCopy), ...detached],
+    undefined,
+    timelineSet,
+    (event) => resolveRevision(event, thread.findEventById(event.getId() ?? ''))?.content ?? {}
+  );
+  const { foldedReplyIds } = getFoldedAttachmentReplies(attachments, threadId);
   const resolveReply = (event: MatrixEvent) => {
     const id = event.getId();
-    if (!id || !isTargetCopy(event) || isKnownRedactedEventId(room, id)) return undefined;
+    if (!id || !isTargetCopy(event) || foldedReplyIds.has(id) || isKnownRedactedEventId(room, id))
+      return undefined;
     const loaded = thread.findEventById(id);
-    const copies = [loaded, event, sdkReply, retained, bundled].filter(
-      (copy) => isTargetCopy(copy) && copy.getId() === id
-    );
-    const revision = resolveThreadRevision(
-      room,
-      id,
-      copies,
-      undefined,
-      thread.getUnfilteredTimelineSet()
-    );
+    const revision = resolveRevision(event, loaded);
     // Check the winning content, not each copy: a stale bundle may still carry an open prompt.
-    const reply = revision?.event ?? copies[0];
+    const reply = revision?.event ?? (isTargetCopy(loaded) ? loaded : event);
     if (
-      !reply ||
       ignoredSenders.has(reply.getSender() ?? '') ||
       !isVisibleThreadReplyEvent(reply, room) ||
       reply.getType() === MINDROOM_TOOL_APPROVAL_EVENT
@@ -201,10 +218,48 @@ export function ThreadPeek({
   const name = sender ? getSenderName(room, sender) : '';
   const working = useThreadStreamingState(room, threadId);
   const count = Math.max(
-    thread.length,
-    (root && getKnownThreadReplyCount(root)) ?? 0,
+    Math.max(thread.length, (root && getKnownThreadReplyCount(root)) ?? 0) - foldedReplyIds.size,
     Number(!!reply)
   );
+  // Durable target-room changes refresh the approval snapshot, not live reply frames.
+  const passiveApprovals = useMemo(() => {
+    void refreshVersion;
+    void signalsVersion;
+    const viewerId = mx.getUserId() ?? undefined;
+    if (!isTrustedMindroomAgent(sender, viewerId, room)) return undefined;
+    const { events } = mergeThreadApprovalEvents(
+      { events: new Map(), scopedEventIds: new Set() },
+      [
+        ...room.getLiveTimeline().getEvents(),
+        ...thread.events,
+        ...[sdkReply, retained, bundled].filter((event) => !!event),
+      ],
+      room.roomId,
+      thread.id
+    );
+    const candidates = [...events.values()].flatMap((event) => {
+      const edit =
+        event.getType() === MINDROOM_TOOL_APPROVAL_EVENT && getSyncedEdit(event.getId() ?? '', mx);
+      return edit ? [event, edit] : [event];
+    });
+    const now = Date.now();
+    const records = collectThreadApprovals(candidates, room.roomId, thread.id, now).filter(
+      ({ sender: author }) =>
+        isTrustedMindroomAgent(author, viewerId, room) && !ignoredSenders.has(author)
+    );
+    return { records, now };
+  }, [
+    mx,
+    room,
+    thread,
+    sender,
+    sdkReply,
+    retained,
+    bundled,
+    ignoredSenders,
+    refreshVersion,
+    signalsVersion,
+  ]);
   const { roomPath, navigateRoomThread } = useRoomNavigate();
   const openHref = useHref(withSearchParam(roomPath(roomId), { threadId }));
   const htmlReactParserOptions = useMemo(
@@ -270,6 +325,7 @@ export function ThreadPeek({
                     htmlReactParserOptions={htmlReactParserOptions}
                     linkifyOpts={LINKIFY_OPTS}
                     passive
+                    passiveApprovals={passiveApprovals}
                   />
                 </ManualExpansionStateContext>
               </ExpandAllInitContext>

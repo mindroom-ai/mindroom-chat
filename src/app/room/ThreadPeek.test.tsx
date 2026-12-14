@@ -522,6 +522,7 @@ describe('Thread Peek on message links', () => {
     edit(f.first, { body: 'Checking.', 'io.mindroom.stream_status': 'streaming' });
     render(f.view());
     const card = openPeek();
+    const roomTimeline = vi.spyOn(f.room, 'getLiveTimeline');
     void act(() =>
       f.store.ingest(
         TARGET,
@@ -535,6 +536,7 @@ describe('Thread Peek on message links', () => {
       )
     );
     expect(card.getByText('Live forecast')).toBeTruthy();
+    expect(roomTimeline).not.toHaveBeenCalled();
     void act(() =>
       edit(
         f.first,

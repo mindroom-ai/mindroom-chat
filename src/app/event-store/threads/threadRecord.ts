@@ -49,6 +49,7 @@ import { receiptEventsVersion, type RoomReceiptLookup } from '../../matrix/recei
 import { getAgentTrustVersion } from '../../matrix/protocol/agentTrustStore';
 import { relatedAttachmentIdentity } from '../timeline/completeAttachmentSends';
 import {
+  getFoldedAttachmentReplies,
   projectAttachmentSends,
   type RelatedAttachmentContext,
 } from '../timeline/attachmentSendPresentation';
@@ -567,7 +568,7 @@ export const buildThreadRecord = ({
   // A complete SDK history supersedes older retained Classic copies.
   const retainedPeers =
     keys?.length && !hasLoadedEveryThreadReply(thread) ? retainedAttachmentReplies : undefined;
-  const { sends, originalTextByFile } = projectAttachmentSends(
+  const attachments = projectAttachmentSends(
     room,
     [
       ...(resolvedThreadRootEvent ? [resolvedThreadRootEvent] : []),
@@ -584,20 +585,13 @@ export const buildThreadRecord = ({
       return resolveThreadRevision(room, id, [event], undefined, set)?.content ?? {};
     }
   );
-  const foldedReplyIds = new Set(originalTextByFile.keys());
-  let rootCaptionId = evidence?.preview?.caption?.eventId;
-  let rootMemberIds: ReadonlySet<string> | undefined;
-  for (const send of sends) {
-    if (send.anchor === send.caption) continue;
-    const children = send.members.slice(1).map((event) => event.getId()!);
-    for (const id of children) foldedReplyIds.add(id);
-    if (send.anchor.getId() === threadRootId) {
-      rootCaptionId = send.caption?.getId();
-      rootMemberIds = new Set(children);
-    }
-  }
+  const folded = getFoldedAttachmentReplies(attachments, threadRootId);
+  const { foldedReplyIds } = folded;
+  let { rootCaptionId, rootMemberIds } = folded;
   // A partial listing can prove only the retained caption's membership in the root send.
-  if (rootCaptionId && !rootMemberIds) {
+  const retainedCaptionId = evidence?.preview?.caption?.eventId;
+  if (retainedCaptionId && !rootMemberIds) {
+    rootCaptionId = retainedCaptionId;
     foldedReplyIds.add(rootCaptionId);
     rootMemberIds = new Set([rootCaptionId]);
   }
@@ -611,7 +605,7 @@ export const buildThreadRecord = ({
     preferredRootPreviewText: rootPreviewText,
     rootCaptionId,
     rootMemberIds,
-    originalTextByFile,
+    originalTextByFile: attachments.originalTextByFile,
     fallbackReply,
     fallbackLatestReplyPreviewText,
     fallbackLatestReplyTs,
