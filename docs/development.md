@@ -113,9 +113,9 @@ The [Agent Contract workflow](../.github/workflows/agent-contract.yml) compares 
 
 ### Manual QA: macOS smart paste
 
-On a spare Mac with a disposable clipboard, open a room or thread reply composer in a local Electron test instance, not Home or the browser.
+On a spare Mac with a disposable clipboard, open a room or thread reply composer in a local Electron test instance, not Home or the browser. Use Markdown mode (the default). Start with an empty draft before every paste: undo the previous paste or select all in the composer and delete without copying.
 
-1. Copy `echo paste-probe` in a terminal, switch directly to the composer, and paste. Repeat with a pause before pasting, then paste again without copying. Each paste should insert inline code.
+1. Copy `echo paste-probe` in a terminal, switch directly to the composer, and paste. Repeat the copy and switch, wait before pasting, then paste once more without copying again. Each paste should insert inline code.
 2. Copy two terminal lines with indentation (for example, `if true; then` followed by `  echo paste-probe`). Switch back and paste. Expect a fenced code block that preserves indentation.
 3. Copy `echo paste-probe` from TextEdit, switch back, and paste. Expect plain text.
 
