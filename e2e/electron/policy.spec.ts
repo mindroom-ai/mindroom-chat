@@ -10,6 +10,7 @@ const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const REMOTE_ASSET_URL = 'https://assets.example.test/pixel.png';
 const FIELD_NOTES_URL = 'https://example.org/field-notes';
 const MAP_URL = 'https://example.org/trail-map#overview';
+const CHART_URL = 'https://example.org/chart-details';
 const PIXEL_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
   'base64'
@@ -118,6 +119,7 @@ const buildInteractiveCanvasHtml = (label: string, probeUrl: string): string => 
   let d3Ok = false;
   try {
     d3.select('#bars').append('svg').attr('width', 40).attr('height', 12)
+      .append('a').attr('id', 'chart-link').attr('href', ${JSON.stringify(CHART_URL)})
       .append('rect').attr('width', 30).attr('height', 10);
     d3Ok = document.querySelectorAll('#bars rect').length === 1;
   } catch {}
@@ -846,6 +848,14 @@ test.describe('Electron script policy and canvas frame', () => {
       await openLink.click();
       await expect(linkDialog).not.toBeVisible();
       await expect.poll(externalOpens).toEqual([FIELD_NOTES_URL, MAP_URL]);
+
+      // A real click on the SVG bar asks through the same Chat confirmation.
+      await panelInner.locator('#chart-link rect').click();
+      await expect(linkDialog.getByText(CHART_URL, { exact: true })).toBeVisible();
+      expect(await externalOpens()).toEqual([FIELD_NOTES_URL, MAP_URL]);
+      await openLink.click();
+      await expect(linkDialog).not.toBeVisible();
+      await expect.poll(externalOpens).toEqual([FIELD_NOTES_URL, MAP_URL, CHART_URL]);
       expect(app.windows()).toHaveLength(1);
       await expect(panelInner.locator('#count')).toHaveText('1');
 

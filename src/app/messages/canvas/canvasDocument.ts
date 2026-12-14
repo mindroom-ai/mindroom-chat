@@ -401,14 +401,14 @@ export const WEBRTC_LOCKDOWN_SCRIPT = `
 const linkScript = `
   const httpHref = (link) => {
     if (link.isContentEditable || link.hasAttribute('download')) return;
-    const href = link.getAttribute('href');
+    const href = link instanceof SVGAElement ? link.href.animVal : link.getAttribute('href');
     if (href && ${ABSOLUTE_HTTP_LINK}.test(href.trim())) return href;
   };
   const listenForLink = (event) => {
     if (!event.isTrusted || !event.cancelable || event.altKey ||
         event.button !== (event.type === 'click' ? 0 : 1)) return;
     const path = event.composedPath();
-    const link = path.find((node) => node instanceof HTMLAnchorElement);
+    const link = path.find((node) => node instanceof HTMLAnchorElement || node instanceof SVGAElement);
     if (!link || !httpHref(link)) return;
     const listeners = new AbortController();
     const finish = (next) => {
