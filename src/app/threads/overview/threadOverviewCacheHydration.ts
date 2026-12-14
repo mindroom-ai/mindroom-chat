@@ -28,10 +28,13 @@ import { readOnlyEventMapper } from '../../event-store/sdk/readOnlyEventMapper';
 import { subscribeThreadCacheChanges } from '../../event-store/cache/threadCacheChanges';
 import { hydrateCachedEvents } from '../../event-store/cache/eventCacheEditUtils';
 import { threadEditRevision } from '../../event-store/threads/threadRevision';
-import { mapCachedPagesForOverview, watchCachedOverviewKeys } from './threadOverviewCachedReplay';
+import {
+  mapCachedPagesForOverview,
+  OVERVIEW_CACHE_EVENT_LIMIT,
+  watchCachedOverviewKeys,
+} from './threadOverviewCachedReplay';
 
 const OVERVIEW_CACHE_PUBLICATION_INTERVAL_MS = 250;
-const OVERVIEW_CACHE_EVENT_LIMIT = 32;
 // Derive one IndexedDB cursor chunk at a time, yielding naturally on the next read.
 const OVERVIEW_CACHE_READ_CHUNK_SIZE = 4;
 

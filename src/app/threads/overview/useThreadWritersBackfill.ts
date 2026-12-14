@@ -5,13 +5,22 @@
  * newest reply, so without this the People filter misses everyone who wrote only in the middle.
  */
 import { useEffect, useRef } from 'react';
-import type { IEvent, MatrixClient, Room } from 'matrix-js-sdk';
+import {
+  RelationType,
+  type IEvent,
+  type MatrixClient,
+  type MatrixEvent,
+  type Room,
+} from 'matrix-js-sdk';
 import { afterNextPaint } from '../../lib/nextPaint';
 import { abortableDelay } from '../../lib/waitForScheduledWork';
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { getAgentTrustVersion } from '../../matrix/protocol/agentTrustStore';
 import { waitForInteractionIdle } from '../../navigation/interactionIdle';
-import { loadLatestCachedThreadEventsBatch } from '../../event-store/cache/eventRepository';
+import {
+  loadCachedThreadEvent,
+  loadLatestCachedThreadEventsBatch,
+} from '../../event-store/cache/eventRepository';
 import { useSyncEngine } from '../../event-store/engine';
 import type { PersistThreadEventCache } from '../../event-store/engine/enginePersistFacade';
 import { getPreferredVisibleThreadReplyEvents } from '../../event-store/threads/threadUtils';
@@ -21,10 +30,20 @@ import {
   recordThreadWriters,
   type ThreadWriters,
 } from '../../event-store/threads/threadWriters';
+import {
+  captureThreadSummaryStateValidity,
+  runThreadSummaryBatch,
+  storeThreadSummaryInState,
+} from '../../event-store/threads/threadSummaryState';
+import { getNoticeTitle } from '../../matrix/protocol/threadSummary';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import { fetchAndPersistThreadContent } from '../open/threadContentPrefetch';
 import type { FetchedRelationOverviewUpdateOptions } from './threadOverviewCacheHydration';
-import { mapCachedPagesForOverview } from './threadOverviewCachedReplay';
+import {
+  mapCachedPagesForOverview,
+  OVERVIEW_CACHE_EVENT_LIMIT,
+  watchCachedOverviewKeys,
+} from './threadOverviewCachedReplay';
 
 /** Threads per cache read, as the overview's own cache reads take them. */
 const CACHE_BATCH_SIZE = 16;
@@ -147,6 +166,32 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
     const { signal } = controller;
     state.signal = signal;
     let cancelWork: (() => void) | undefined;
+    const { roomId } = room;
+    const isCurrent = captureThreadSummaryStateValidity(sessionId, roomId);
+    const readTitle = (rootId: string, event: MatrixEvent) => {
+      const relation = event.getRelation();
+      return event.getRoomId() === roomId &&
+        relation?.rel_type === RelationType.Thread &&
+        relation.event_id === rootId
+        ? getNoticeTitle(room, rootId, event, true)
+        : undefined;
+    };
+    const publishTitle = (rootId: string, event: MatrixEvent) => {
+      if (signal.aborted || !isCurrent()) return;
+      const info = readTitle(rootId, event);
+      if (info) storeThreadSummaryInState(sessionId, roomId, rootId, info);
+    };
+    const waitingForKeys = watchCachedOverviewKeys(room.client, roomId, (rootId, event) => {
+      if (signal.aborted || !isCurrent() || !readTitle(rootId, event)) return;
+      // Recheck the cached row: a title can be redacted or removed while waiting for its key.
+      void loadCachedThreadEvent(sessionId, roomId, rootId, event.getId()!).then(
+        (raw) => {
+          if (raw?.type === 'm.room.encrypted' && !raw.unsigned?.redacted_because)
+            publishTitle(rootId, event);
+        },
+        () => {}
+      );
+    });
     const readCache = async (available: ReadonlyMap<string, ThreadRecord>) => {
       const ids = getThreadsMissingWriters(room, available, getThreadWriters(room)).filter(
         (rootId) => !cacheRead.has(rootId)
@@ -169,15 +214,39 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
           encrypted && pages
             ? new Map([...pages].filter(([, page]) => page.events.length > 0))
             : undefined;
+        // The normal overview owns the newest rows. The wider writers read is the only
+        // reader here that sees older title notices, so hand those to the title store.
+        const olderCandidates = new Map<string, { rootId: string; raw: IEvent }>();
+        for (const [rootId, page] of encryptedPages ?? []) {
+          for (const raw of page.events.slice(0, -OVERVIEW_CACHE_EVENT_LIMIT)) {
+            if (
+              raw.event_id &&
+              raw.type === 'm.room.encrypted' &&
+              !page.removed?.has(raw.event_id)
+            ) {
+              olderCandidates.set(raw.event_id, { rootId, raw: raw as IEvent });
+            }
+          }
+        }
         const mapEvent = encryptedPages?.size
           ? await mapCachedPagesForOverview(
               latestRef.current.mx,
               room,
               encryptedPages,
-              signal
+              signal,
+              (rootId, event) =>
+                olderCandidates.get(event.getId()!)?.rootId === rootId &&
+                event.isRelation(RelationType.Thread) &&
+                waitingForKeys.retain(rootId, event)
             ).catch(() => undefined)
           : undefined;
         if (signal.aborted) return;
+        if (mapEvent && olderCandidates.size) {
+          runThreadSummaryBatch(sessionId, roomId, () => {
+            for (const { rootId, raw } of olderCandidates.values())
+              publishTitle(rootId, mapEvent(raw));
+          });
+        }
         // An unavailable cache must not block the server fallback.
         const incompleteIds: string[] = [];
         let deadline = performance.now() + CACHE_WORK_BUDGET_MS;
@@ -235,6 +304,7 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
     state.scheduleCacheRead = scheduleCacheRead;
     return () => {
       controller.abort();
+      waitingForKeys.stop();
       state.scheduleCacheRead = undefined;
       cancelWork?.();
     };

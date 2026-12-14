@@ -16,13 +16,15 @@ import { releaseDetachedDecryptionsOnAbort } from '../../matrix/client/detachedE
 import { getSameSenderBundledEdit, getSerializedReplacementEvent } from '../../matrix/editEvent';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 
+export const OVERVIEW_CACHE_EVENT_LIMIT = 32;
+
 // Keep bounded key-retry signals, not decrypted pages or a second preview publisher.
 const MAX_PENDING_CACHED_EVENTS = 1024;
 
 export const watchCachedOverviewKeys = (
   mx: MatrixClient,
   roomId: string,
-  onReady: (rootId: string) => void
+  onReady: (rootId: string, event: MatrixEvent) => void
 ) => {
   const pending = new Map<string, { event: MatrixEvent; rootId: string }>();
   const forget = (event: MatrixEvent) => {
@@ -33,7 +35,7 @@ export const watchCachedOverviewKeys = (
     if (event.isDecryptionFailure()) return;
     const rootId = pending.get(event.getId()!)?.rootId;
     forget(event);
-    if (rootId) onReady(rootId);
+    if (rootId) onReady(rootId, event);
   };
   return {
     retain: (rootId: string, event: MatrixEvent): boolean => {
