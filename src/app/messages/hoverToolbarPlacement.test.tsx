@@ -354,7 +354,8 @@ describe('useToolbarClearance', () => {
     // An expanded canvas in the preceding row now blocks the above-sender position.
     cardAbove.bottom = 388;
     act(() => {
-      row.parentElement!.dispatchEvent(new Event('scroll'));
+      // A scroll inside the row (such as a wide table) does not bubble to the timeline.
+      row.dispatchEvent(new Event('scroll'));
       frames.shift()?.(0);
     });
     expect(toolbar.style.insetBlockStart).toBe('34px');

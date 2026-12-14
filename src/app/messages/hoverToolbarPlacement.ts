@@ -427,7 +427,7 @@ export const useToolbarClearance = (
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(place);
     };
-    scroller.addEventListener('scroll', schedule, { passive: true });
+    scroller.addEventListener('scroll', schedule, { passive: true, capture: true });
     // Folding or unfolding the row moves its own fold button. A reply's timing or run details
     // arriving with a later edit widen its sender line, which on narrow screens can reach the bar.
     const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(schedule);
@@ -437,7 +437,7 @@ export const useToolbarClearance = (
     const senderLine = row.querySelector(SENDER_LINE);
     if (senderLine) resize?.observe(senderLine);
     return () => {
-      scroller.removeEventListener('scroll', schedule);
+      scroller.removeEventListener('scroll', schedule, true);
       resize?.disconnect();
       cancelAnimationFrame(frame);
     };
