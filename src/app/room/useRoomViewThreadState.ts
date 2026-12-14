@@ -16,7 +16,6 @@ import { UNSAFE_LocationContext } from 'react-router-dom';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
-import { useDesktopThreadHistory } from '../navigation/threadNavigation';
 import { createSessionId, getActiveSession } from '../matrix/session/sessions';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import { isIOSStandaloneWebApp, isMobileTouchPlatform, isNativeIOS } from '../native/nativeSso';
@@ -44,6 +43,7 @@ import { lastExitedThreadAtom } from '../threads/lastExitedThread';
 import {
   getLocationRoomThreadExitTarget,
   getRoomThreadExitTargetFromHistoryState,
+  getRouterHistoryIndex,
   type RoomThreadExitTarget,
   withRoomThreadExitTargetState,
 } from '../routes/roomNavigateState';
@@ -248,7 +248,6 @@ export const useRoomViewThreadState = ({
   const location = useContext(UNSAFE_LocationContext)?.location;
   const locationKey = location?.key;
   const locationState: unknown = location?.state;
-  const desktopThreadHistory = useDesktopThreadHistory();
 
   const resolveThreadExit = useCallback(() => {
     if (!effectiveThreadId) return { returnsToRoom: false, returnsToSpaceThreads: false };
@@ -318,17 +317,29 @@ export const useRoomViewThreadState = ({
       }
       const historyBack =
         (exitTarget?.useHistoryBack ?? !isNativeIOS()) && !isIOSStandaloneWebApp();
-      // After a reload the overview may be outside the recorded stack. A blind Back could land
-      // on a previous thread, so reopen the recorded overview directly in that case.
-      if (!historyBack || (desktopThreadHistory && returnsToOverview && !origin)) {
+      // After a reload the recorder may not know the overview. Use its saved browser position,
+      // not the viewport, and reopen the overview directly if the position is unavailable.
+      let steps = origin?.steps ?? (returnsToOverview ? undefined : 1);
+      if (historyBack && steps === undefined) {
+        const currentIndex = getRouterHistoryIndex(window.history.state);
+        const overviewIndex = exitTarget?.overviewHistoryIndex;
+        if (
+          currentIndex !== undefined &&
+          overviewIndex !== undefined &&
+          currentIndex > overviewIndex
+        ) {
+          steps = currentIndex - overviewIndex;
+        }
+      }
+      if (!historyBack || steps === undefined) {
         navigatePath(originPath, {
           replace: true,
           ...(returnsToRoom ? { state: RETURN_TO_ROOM_STATE } : {}),
         });
-      } else if (!origin || origin.steps === 1) window.history.back();
-      else window.history.go(-origin.steps);
+      } else if (steps === 1) window.history.back();
+      else window.history.go(-steps);
     },
-    [desktopThreadHistory, navigatePath, resolveThreadExit]
+    [navigatePath, resolveThreadExit]
   );
 
   const spaceUnderLayer = useSpaceUnderLayer();

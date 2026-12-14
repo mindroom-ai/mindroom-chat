@@ -12,6 +12,7 @@ import {
   getLocationRoomThreadExitTarget,
   getRoomThreadExitTargetFromHistoryState,
   getRoutedPendingThreadOrigin,
+  getRouterHistoryIndex,
   setRoomThreadExitTargetForHistoryState,
   withoutPendingThreadOriginState,
   type RoomThreadExitTarget,
@@ -23,6 +24,7 @@ import {
   isAllThreadsPage,
   isReturnToRoom,
   isSpaceThreadsPage,
+  isThreadOverviewPage,
   returnToRoomState,
 } from '../routes/historyStack';
 import { getSpaceThreadsSearchParams } from '../routes/pathSearchParam';
@@ -127,8 +129,8 @@ const resolveReplacementOverviewOrigin = (
     pending?.roomId === roomId &&
     isRoomInThreadOverview(mx, roomToParents, directRooms, roomId, pending.exitPath)
   ) {
-    const { exitPath, useHistoryBack } = pending;
-    return { exitPath, useHistoryBack, sessionId: pending.sessionId, returnToOrigin: true };
+    const { exitPath, useHistoryBack, sessionId, overviewHistoryIndex } = pending;
+    return { exitPath, useHistoryBack, sessionId, overviewHistoryIndex, returnToOrigin: true };
   }
   return resolveInheritableOverviewOrigin(route, roomId, sessionId);
 };
@@ -180,6 +182,10 @@ export const navigateToRoomThread = ({
     (!desktopThreadHistory ||
       ('threadId' in inherited && inherited.roomId === roomId && inherited.threadId === threadId));
   const push = !routerOpts?.replace && !replaceInherited;
+  const overviewHistoryIndex =
+    !inherited && push && returnToOrigin && location && isThreadOverviewPage(location)
+      ? getRouterHistoryIndex(getHistoryState())
+      : undefined;
   const exitTarget = inherited
     ? { ...inherited, roomId, threadId }
     : push
@@ -190,6 +196,7 @@ export const navigateToRoomThread = ({
           useHistoryBack: !isNativeIOSDevice(),
           sessionId: getSessionId(),
           ...(returnToOrigin ? { returnToOrigin: true } : {}),
+          ...(overviewHistoryIndex === undefined ? {} : { overviewHistoryIndex }),
         }
       : undefined;
   const nextOpts = exitTarget

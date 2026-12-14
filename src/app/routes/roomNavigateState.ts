@@ -15,6 +15,8 @@ export type RoomThreadExitTarget = {
   sessionId?: string;
   /** Whether leaving this thread should return to its origin page (e.g., Space All threads). */
   returnToOrigin?: boolean;
+  /** The router index of the overview, which survives a reload of the thread. */
+  overviewHistoryIndex?: number;
 };
 
 /** Carries the overview only while a room event URL is being resolved. Never cached. */
@@ -22,6 +24,7 @@ export type PendingThreadOrigin = {
   roomId: string;
   eventId: string;
   exitPath: string;
+  overviewHistoryIndex?: number;
   useHistoryBack?: boolean;
   sessionId?: string;
 };
@@ -43,6 +46,17 @@ const getHistoryEntryKey = (historyState: unknown): string | undefined => {
   if (!isRecord(historyState)) return undefined;
   const key = historyState.key;
   return typeof key === 'string' && key.length > 0 ? key : undefined;
+};
+
+const readHistoryIndex = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+
+export const getRouterHistoryIndex = (state: unknown): number | undefined =>
+  isRecord(state) ? readHistoryIndex(state.idx) : undefined;
+
+const readOverviewHistoryIndex = (state: Record<string, unknown>) => {
+  const index = readHistoryIndex(state.overviewHistoryIndex);
+  return index === undefined ? {} : { overviewHistoryIndex: index };
 };
 
 const getStoredRoomThreadExitTarget = (entryKey: string): RoomThreadExitTarget | undefined => {
@@ -72,6 +86,7 @@ const getStoredRoomThreadExitTarget = (entryKey: string): RoomThreadExitTarget |
       useHistoryBack,
       sessionId,
       ...(parsedValue.returnToOrigin === true ? { returnToOrigin: true } : {}),
+      ...readOverviewHistoryIndex(parsedValue),
     };
     roomThreadExitTargetMemory.set(entryKey, target);
     return target;
@@ -131,6 +146,7 @@ export const getRoomThreadExitTargetFromHistoryState = (
             useHistoryBack,
             sessionId,
             ...(target.returnToOrigin === true ? { returnToOrigin: true } : {}),
+            ...readOverviewHistoryIndex(target),
           };
         }
       }
@@ -185,6 +201,7 @@ export const getPendingThreadOriginFromHistoryState = (
     exitPath,
     useHistoryBack: typeof useHistoryBack === 'boolean' ? useHistoryBack : undefined,
     sessionId: typeof sessionId === 'string' ? sessionId : undefined,
+    ...readOverviewHistoryIndex(origin),
   };
 };
 

@@ -261,16 +261,18 @@ describe('useRoomViewThreadState', () => {
     expect(store.get(lastExitedThreadAtom)).toEqual({ roomId: ROOM_ID, threadId: '$a' });
   });
 
-  it('steps Back to the /threads overview on phones even if its history is not recorded', () => {
+  it('steps Back to the /threads overview on phones using its saved history index', () => {
     const savedHistoryState: unknown = window.history.state;
     window.history.replaceState(
       {
+        idx: 1,
         usr: withRoomThreadExitTargetState(undefined, {
           exitPath: '/threads',
           roomId: ROOM_ID,
           threadId: '$thread',
           useHistoryBack: true,
           returnToOrigin: true,
+          overviewHistoryIndex: 0,
         }),
       },
       ''

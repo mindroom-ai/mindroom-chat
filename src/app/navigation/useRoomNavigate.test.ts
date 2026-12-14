@@ -252,6 +252,7 @@ describe('useRoomNavigate', () => {
         threadId,
         exitPath,
         returnToOrigin: true,
+        overviewHistoryIndex: 0,
         useHistoryBack: false,
         sessionId,
       });
@@ -288,6 +289,7 @@ describe('useRoomNavigate', () => {
             threadId: '$b',
             exitPath: path,
             useHistoryBack: false,
+            overviewHistoryIndex: 0,
           });
 
         navigateRoom(roomB, '$event', optIn);
@@ -299,6 +301,7 @@ describe('useRoomNavigate', () => {
             eventId: '$event',
             exitPath: path,
             useHistoryBack: false,
+            overviewHistoryIndex: 0,
           });
         else expect(pending).toBeUndefined();
         renderer.unmount();
@@ -412,6 +415,7 @@ describe('useRoomNavigate', () => {
             roomId: roomB,
             eventId: '$routed',
             exitPath: '/threads/',
+            overviewHistoryIndex: 0,
           }
         );
         const { getSnapshot, renderer } = renderHookHarness();
@@ -428,6 +432,7 @@ describe('useRoomNavigate', () => {
           roomId: roomB,
           exitPath: '/threads/',
           returnToOrigin: true,
+          overviewHistoryIndex: 0,
         });
         renderer.unmount();
       }

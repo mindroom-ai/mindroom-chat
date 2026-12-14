@@ -409,6 +409,39 @@ test.describe('desktop All Threads browser history', () => {
     });
   }
 
+  for (const hop of ['direct', 'linked'] as const) {
+    test(`contextual Back after reload returns to the overview (${hop})`, async ({ page }) => {
+      const { reader, spaceId, sourceRootId, sourceReplyId, sameRoom } = await seedOverviews(
+        `reload_${hop}`
+      );
+      await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+      const overview = `/${encodeURIComponent(spaceId)}/threads/`;
+      await page.goto(overview);
+      const sourceCard = overviewCard(page, sourceRootId);
+      await sourceCard.click({ timeout: 30_000 });
+      await expectThread(page, sourceRootId, sourceReplyId, 'the overview opens the first thread');
+      if (hop === 'linked') {
+        await page.locator(`a[data-mention-event-id="${sameRoom.replyId}"]${LIVE}`).click();
+        await expectThread(
+          page,
+          sameRoom.rootId,
+          sameRoom.replyId,
+          'the link opens the next thread'
+        );
+        await page.setViewportSize({ width: 700, height: 800 });
+      }
+      await page.reload();
+      const { rootId, replyId } =
+        hop === 'linked' ? sameRoom : { rootId: sourceRootId, replyId: sourceReplyId };
+      await expectThread(page, rootId, replyId, 'the thread is restored after reload');
+
+      await back(page).click();
+      await expectOverview(page, overview, sourceCard);
+      await page.goForward();
+      await expectThread(page, sourceRootId, sourceReplyId, 'Forward restores the first thread');
+    });
+  }
+
   test('contextual Back returns to Space All Threads after opening a pinned reply in the linked thread', async ({
     page,
   }) => {

@@ -254,7 +254,7 @@ export const useRoomNavigate = ({ keepHomeDms = false }: { keepHomeDms?: boolean
         return;
       }
 
-      const { exitPath, useHistoryBack, sessionId } = origin;
+      const { exitPath, useHistoryBack, sessionId, overviewHistoryIndex } = origin;
       const openEventRoute = (replace: boolean) => {
         // The event resolver replaces this route with its thread; the click owns the entry.
         void navigate(path, {
@@ -266,6 +266,7 @@ export const useRoomNavigate = ({ keepHomeDms = false }: { keepHomeDms?: boolean
             exitPath,
             useHistoryBack,
             sessionId,
+            overviewHistoryIndex,
           }),
         });
       };
