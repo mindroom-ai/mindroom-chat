@@ -40,7 +40,10 @@ import {
 } from '../cross-room/crossRoomThreadIndex';
 import type { LocalThreadSignalEvents } from '../cross-room/threadSignals';
 import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
-import { seedCompactColumnsPosition } from '../overview/useCompactColumnsBoard';
+import {
+  hasRenderedCompactColumns,
+  seedCompactColumnsPosition,
+} from '../overview/useCompactColumnsBoard';
 import {
   createCheckpointRoomReader,
   createThreadDiscoveryReader,
@@ -146,14 +149,16 @@ export function useAllThreadsCheckpoint({
   }, [global, mx, sessionId, visit]);
   const [revision, refresh] = useReducer((n: number) => n + 1, 0);
   const [windowVersion, refreshWindow] = useReducer((n: number) => n + 1, 0);
-  // Restore before showing an active cold list. A Space with a session-local scroll
-  // snapshot has already shown cards and can keep using live entries on return.
+  // Restore before showing an active cold list. A Space that already showed a list or
+  // Columns board can keep using live entries on return.
   const ready =
     paused ||
     !!visit.placement ||
     !visit.locationLease ||
     !isCacheStoreWriteLeaseCurrent(visit.locationLease) ||
-    (global === false && live.length > 0 && scrollMemory.has(scopeKey)) ||
+    (global === false &&
+      live.length > 0 &&
+      (scrollMemory.has(scopeKey) || hasRenderedCompactColumns(scrollMemory, scopeKey))) ||
     [...roomById.values()].every((room) => visit.rooms.get(room.roomId)?.room === room);
   const userId = engine ? mx.getSafeUserId() : '';
   const subscribe = useCallback(

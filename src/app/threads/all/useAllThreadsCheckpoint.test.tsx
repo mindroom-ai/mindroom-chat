@@ -30,6 +30,7 @@ import * as engineContext from '../../event-store/engine/engineContext';
 import { createSyncEngine, stopSyncEngineForClient } from '../../event-store/engine/syncEngine';
 import { useAllThreadsRooms } from './useAllThreadsRooms';
 import { ALL_THREADS_SCOPE, getAllThreadsScopeKey } from './roomCatalog';
+import { AllThreadsView } from './AllThreadsView';
 import { useAllThreadsController } from './useAllThreadsController';
 import { useThreadIndex, type UseThreadIndexOptions } from '../overview/useThreadIndex';
 import { useRoomThreadResolutionMap } from '../tags/useRoomThreadTags';
@@ -38,6 +39,11 @@ import { useRoomThreadSummaryState } from '../../event-store/threads/useRoomThre
 import { clearThreadSummarySharedState } from '../../event-store/threads/threadSummaryState';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { displayThreadMessageCount } from '../overview/compactThreadCardViewModel';
+import {
+  clearCompactRoomSectionsStore,
+  getCompactRoomSectionsAtom,
+} from '../overview/compactRoomSections';
+import * as compactColumnsAvailable from '../overview/useCompactColumnsAvailable';
 import { displayThreadReplyCount } from '../threadBadgeViewModel';
 import { roomThreadFilterAtomFamily } from '../overview/roomThreadFilterState';
 import {
@@ -312,6 +318,7 @@ beforeEach(() => vi.stubGlobal('indexedDB', new IDBFactory()));
 afterEach(() => {
   cleanup();
   clearThreadSummarySharedState(SESSION);
+  clearCompactRoomSectionsStore(ME);
   resetCacheStoreForTesting();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -3912,6 +3919,58 @@ it('restores a bounded Space catalogue across rooms before applying the room fil
   act(() => space.result.current.resetFilters());
   expect(count()).toBe(THREAD_CATALOGUE_LIMIT + 513);
 }, 15000);
+
+it('shows live Space Columns cards and count immediately on a warm return', async () => {
+  await save(ORCHARD, 'Stored orchard notes');
+  const { room, space, store, wrapper } = coldVisit();
+  const agent = '@mindroom_gardener:example.org';
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      type: StateEvent.RoomMember,
+      room_id: ORCHARD,
+      sender: agent,
+      state_key: agent,
+      content: { membership: KnownMembership.Join },
+    }),
+  ]);
+  store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout: 'columns' });
+  store.set(getCompactRoomSectionsAtom(ME), { type: 'TOGGLE_FOLD', id: 'quiet' });
+  vi.spyOn(compactColumnsAvailable, 'useCompactColumnsAvailable').mockReturnValue(true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const live = liveBench(room);
+  store.set(crossRoomThreadIndexAtom, {
+    ...store.get(crossRoomThreadIndexAtom),
+    entries: new Map([[live.key, live]]),
+  });
+
+  const page = <AllThreadsView scope={{ kind: 'space', space }} />;
+  const view = render(page, { wrapper });
+  const count = () => view.container.querySelector('[data-thread-count]')?.textContent;
+  const board = () => view.container.querySelector('[data-compact-columns-board]');
+  expect(count()).toBe('…');
+  expect(screen.queryByText('Orchard bench')).toBeNull();
+  await screen.findByText('Stored orchard notes');
+  expect(board()).not.toBeNull();
+  expect(screen.getByText('Orchard bench')).toBeTruthy();
+  expect(count()).toBe('2');
+
+  view.rerender(null);
+  const read = vi
+    .spyOn(eventRepository, 'loadAllThreadsCheckpoint')
+    .mockReturnValueOnce(new Promise(() => {}));
+  view.rerender(page);
+  expect(read).toHaveBeenCalledOnce();
+  expect(count()).toBe('1');
+  expect(board()).not.toBeNull();
+  expect(screen.getByText('Orchard bench')).toBeTruthy();
+});
 
 it.each(['available', 'unavailable'])(
   'includes SDK listing discoveries outside the sidebar with cache %s',

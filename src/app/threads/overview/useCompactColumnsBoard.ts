@@ -28,11 +28,15 @@ import { rowIdToCardId } from './useCompactBodyCards';
 import { useCompactFocusRecovery } from './useCompactFocusRecovery';
 
 type ScopeColumnsMemory = {
+  rendered?: true;
   scrollLeft?: number;
   scrollTops: Map<CompactThreadSectionId, number>;
   limits: Map<CompactThreadSectionId, number>;
 };
 const columnsMemories = new WeakMap<ScrollAnchorMemory, Map<string, ScopeColumnsMemory>>();
+
+export const hasRenderedCompactColumns = (memory: ScrollAnchorMemory, scopeKey: string) =>
+  columnsMemories.get(memory)?.get(scopeKey)?.rendered === true;
 
 const getScopeColumnsMemory = (
   memory: ScrollAnchorMemory,
@@ -107,6 +111,7 @@ export const useCompactColumnsBoard = ({
   useLayoutEffect(() => {
     const board = boardRef.current;
     if (!board) return undefined;
+    scopeState.rendered = true;
     board.scrollLeft = scopeState.scrollLeft ?? 0;
     const save = () => {
       scopeState.scrollLeft = board.scrollLeft;
