@@ -12,12 +12,8 @@ import { Modal500 } from '../ui/Modal500';
 import { AgentActionStatusBadge } from './AgentActionStatusBadge';
 import { agentAuditErrorKey } from './agentAuditApi';
 import { actionHeadline } from './agentActionTimelineModel';
-import {
-  hasRedactedActionTarget,
-  useAgentActionJump,
-  useObserveAgentActionTargets,
-} from './useAgentActionJump';
-import { useAgentActionDetail } from './useAgentAudit';
+import { useAgentActionJump, type hasRedactedActionTarget } from './useAgentActionJump';
+import type { useAgentActionDetail } from './useAgentAudit';
 import { visibleActionRoomId, type AgentAction } from './agentAuditTypes';
 import * as css from './agentAudit.css';
 
@@ -26,8 +22,8 @@ type Props = {
   opener: HTMLElement;
   close: () => void;
   formatTime: (timestamp: string) => string;
-  transport: Parameters<typeof useAgentActionDetail>[0];
-  userId: string | null;
+  query: ReturnType<typeof useAgentActionDetail>;
+  isTargetRedacted: typeof hasRedactedActionTarget;
 };
 
 function DetailPreview({ label, value }: { label: string; value: string | null | undefined }) {
@@ -50,20 +46,13 @@ export function AgentActionDetailModal({
   opener,
   close,
   formatTime,
-  transport,
-  userId,
+  query: { data: detail, error, isPending, isPaused },
+  isTargetRedacted,
 }: Props) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
-  const jump = useAgentActionJump();
-  const {
-    data: detail,
-    error,
-    isPending,
-    isPaused,
-  } = useAgentActionDetail(transport, userId, action.action_id);
+  const jump = useAgentActionJump(isTargetRedacted);
   const record = detail ?? action;
-  useObserveAgentActionTargets(record);
   const room = useJoinedRoom(mx, visibleActionRoomId(record) ?? undefined);
   const identifier = (value: string | null) =>
     value == null ? null : <bdi>{revealDirectionControls(value)}</bdi>;
@@ -149,7 +138,7 @@ export function AgentActionDetailModal({
           )}
         </div>
       </SheetScrollArea>
-      {room && !hasRedactedActionTarget(record, room) && (
+      {room && !isTargetRedacted(record, room) && (
         <div className={SheetFooter}>
           <KitButton className={css.WrapButton} onClick={() => jump(record, close)}>
             {t(record.thread_id ? 'threadActions.open' : 'featureUi.agentAudit.jump')}

@@ -312,6 +312,7 @@ export function RoomView(props: RoomViewProps) {
     threadId,
     eventId,
     hasMindroomAgents,
+    viewOverride: stableHeaderProps.viewOverride?.viewMode,
     enterLiveForwardPeek,
     enterLiveRoomPeek,
     threadBodySwipeWithin: phone && threadFillsPage && !crossRoomFork ? columnRef : undefined,

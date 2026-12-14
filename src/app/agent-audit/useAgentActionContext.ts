@@ -40,40 +40,70 @@ export const useAuditRooms = () => {
   }, [mx, version]);
 };
 
-export const useAgentActionContext = (items: AgentAction[], rooms: ReadonlyMap<string, Room>) => {
+export const useAgentActionContext = (
+  items: AgentAction[],
+  rooms: ReadonlyMap<string, Room>,
+  detail?: AgentAction
+) => {
   const mx = useMatrixClient();
-  useObserveAgentActionTargets(items);
+  const actions = useMemo(() => (detail ? [...items, detail] : items), [detail, items]);
+  useObserveAgentActionTargets(actions);
   const session = useActiveSession();
   const sessionId =
     session?.userId === mx.getUserId() && session?.baseUrl === mx.getHomeserverUrl()
       ? session.sessionId
       : undefined;
   const [, update] = useForceUpdate();
-  const threadRooms = useMemo(
-    () =>
-      new Set(
-        items.flatMap((action) => {
-          const roomId = visibleActionRoomId(action);
-          return action.thread_id && roomId && rooms.has(roomId) ? [roomId] : [];
-        })
-      ),
-    [items, rooms]
+  const unplaced = useMemo(
+    () => ({ sessionId, byRoom: new Map<string, Set<string>>() }),
+    [sessionId]
   );
+  const relevantRooms = useMemo(() => {
+    const result = new Map<Room, boolean>();
+    for (const action of actions) {
+      const roomId = visibleActionRoomId(action);
+      const room = roomId ? rooms.get(roomId) : undefined;
+      if (room) result.set(room, !!action.thread_id || result.get(room) === true);
+    }
+    return result;
+  }, [actions, rooms]);
   useEffect(() => {
     if (!sessionId) return undefined;
-    // One local summary subscription and cache read per room, independent of the number of calls.
-    const stops = Array.from(threadRooms, (roomId) => {
-      const stop = subscribeToThreadSummaryState(sessionId, roomId, update);
-      if (!isThreadSummaryStateLoaded(sessionId, roomId))
+    const stops = Array.from(relevantRooms, ([room, hasThreads]) => {
+      const { roomId } = room;
+      const stop = subscribeToThreadSummaryState(
+        sessionId,
+        roomId,
+        (ids) => {
+          if (ids) {
+            const targets = unplaced.byRoom.get(roomId) ?? new Set<string>();
+            // Loaded targets stay SDK-owned, including cancellation of local redactions.
+            for (const id of ids)
+              if (!room.findEventById(id) && !room.getThread(id)?.rootEvent) targets.add(id);
+            if (targets.size) unplaced.byRoom.set(roomId, targets);
+          }
+          update();
+        },
+        { includeUnchangedRedactions: true }
+      );
+      if (hasThreads && !isThreadSummaryStateLoaded(sessionId, roomId))
         void ensureThreadSummaryStateLoaded(sessionId, roomId);
       return stop;
     });
     return () => stops.forEach((stop) => stop());
-  }, [sessionId, threadRooms, update]);
-  return (action: AgentAction) => {
+  }, [relevantRooms, sessionId, unplaced, update]);
+  const isTargetRedacted: typeof hasRedactedActionTarget = (action, room) => {
+    const targets = unplaced.byRoom.get(room.roomId);
+    return (
+      (!!action.thread_id && targets?.has(action.thread_id) === true) ||
+      (!!action.event_id && targets?.has(action.event_id) === true) ||
+      hasRedactedActionTarget(action, room)
+    );
+  };
+  const getContext = (action: AgentAction) => {
     const roomId = visibleActionRoomId(action);
     const room = roomId ? rooms.get(roomId) : undefined;
-    const canJump = !!room && !hasRedactedActionTarget(action, room);
+    const canJump = !!room && !isTargetRedacted(action, room);
     const threadId = action.thread_id;
     const title =
       canJump && threadId
@@ -90,4 +120,5 @@ export const useAgentActionContext = (items: AgentAction[], rooms: ReadonlyMap<s
       canJump,
     };
   };
+  return { getContext, isTargetRedacted };
 };

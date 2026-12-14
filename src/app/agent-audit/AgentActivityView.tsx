@@ -6,11 +6,11 @@ import { KitButton } from '../ui/kit/Button';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { AgentActionDetailModal } from './AgentActionDetailModal';
 import { AgentActionTimeline } from './AgentActionTimeline';
-import { useAuditRooms } from './useAgentActionContext';
+import { useAgentActionContext, useAuditRooms } from './useAgentActionContext';
 import { AgentActivityFilters } from './AgentActivityFilters';
 import { agentAuditErrorKey } from './agentAuditApi';
 import type { AgentAction, AgentActionFilters } from './agentAuditTypes';
-import { useAgentAuditFeed, useAgentAuditOrigin } from './useAgentAudit';
+import { useAgentActionDetail, useAgentAuditFeed, useAgentAuditOrigin } from './useAgentAudit';
 import * as css from './agentAudit.css';
 
 const TEXT_DEBOUNCE_MS = 300;
@@ -80,6 +80,8 @@ function AgentActivityFeed({ origin }: { origin: ReturnType<typeof useAgentAudit
     agent_name: text.agent_name,
     q: text.q,
   });
+  const detail = useAgentActionDetail(transport, userId, selected?.action.action_id ?? '');
+  const context = useAgentActionContext(feed.items, rooms, detail.data ?? selected?.action);
   const notice = feed.error
     ? t(agentAuditErrorKey(feed.error))
     : feed.isPaused
@@ -115,7 +117,7 @@ function AgentActivityFeed({ origin }: { origin: ReturnType<typeof useAgentAudit
         <AgentActionTimeline
           items={feed.items}
           everyCall={everyCall}
-          rooms={rooms}
+          {...context}
           openDetail={(action, opener) => setSelected({ action, opener })}
         />
       )}
@@ -148,8 +150,8 @@ function AgentActivityFeed({ origin }: { origin: ReturnType<typeof useAgentAudit
           action={selected.action}
           opener={selected.opener}
           close={() => setSelected(undefined)}
-          transport={transport}
-          userId={userId}
+          query={detail}
+          isTargetRedacted={context.isTargetRedacted}
           formatTime={formatTime}
         />
       )}

@@ -104,6 +104,7 @@ type UseRoomViewThreadStateOptions = {
   room: Room;
   threadBodySwipeWithin?: RefObject<Element | null>;
   threadId?: string;
+  viewOverride?: RoomViewMode;
 };
 
 export type RoomViewThreadState = {
@@ -161,6 +162,7 @@ export const useRoomViewThreadState = ({
   room,
   threadBodySwipeWithin,
   threadId,
+  viewOverride,
 }: UseRoomViewThreadStateOptions): RoomViewThreadState => {
   const { roomId } = room;
   const t = useTranslation().t;
@@ -170,7 +172,8 @@ export const useRoomViewThreadState = ({
   const { navigatePath, navigateRoom, navigateRoomFocusEvent, navigateRoomThread } =
     useRoomNavigate();
 
-  const { viewMode: effectiveViewMode } = useRoomViewMode(roomId, hasMindroomAgents);
+  const { viewMode } = useRoomViewMode(roomId, hasMindroomAgents);
+  const effectiveViewMode = viewOverride ?? viewMode;
   const threadFilterAtom = useMemo(
     () => roomThreadFilterAtomFamily(userId, roomId),
     [roomId, userId]

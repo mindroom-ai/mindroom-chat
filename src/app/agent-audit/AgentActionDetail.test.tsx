@@ -9,6 +9,8 @@ import { focusRoomTimelineOptions } from '../routes/roomNavigateState';
 import { AgentActionDetailModal } from './AgentActionDetailModal';
 import type { AgentAction } from './agentAuditTypes';
 import { action, detail, roomId, userId } from './agentAudit.test.shared';
+import { useAgentActionContext } from './useAgentActionContext';
+import { useAgentActionDetail } from './useAgentAudit';
 
 const navigation = vi.hoisted(() => ({
   navigateRoom: vi.fn(),
@@ -36,17 +38,26 @@ const open = (
   vi.spyOn(mx, 'getRoom').mockReturnValue(room);
   const transport = { key: 'https://audit.example.test', send: vi.fn(() => response) };
   const close = vi.fn();
+  const rooms = new Map(room && membership === 'join' ? [[roomId, room]] : []);
+  const items = [record];
+  function Detail() {
+    const query = useAgentActionDetail(transport, userId, record.action_id);
+    const { isTargetRedacted } = useAgentActionContext(items, rooms, query.data);
+    return (
+      <AgentActionDetailModal
+        action={record}
+        opener={document.createElement('button')}
+        formatTime={(value) => value}
+        close={close}
+        query={query}
+        isTargetRedacted={isTargetRedacted}
+      />
+    );
+  }
   render(
     <MatrixClientProvider value={mx}>
       <QueryClientProvider client={new QueryClient()}>
-        <AgentActionDetailModal
-          action={record}
-          opener={document.createElement('button')}
-          formatTime={(value) => value}
-          close={close}
-          transport={transport}
-          userId={userId}
-        />
+        <Detail />
       </QueryClientProvider>
     </MatrixClientProvider>
   );

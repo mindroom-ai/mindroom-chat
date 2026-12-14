@@ -6,7 +6,7 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { isJoinedRoom } from '../navigation/routeVisibility';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
 import { focusRoomTimelineOptions } from '../routes/roomNavigateState';
-import { isPendingApprovalAction, visibleActionRoomId, type AgentAction } from './agentAuditTypes';
+import { visibleActionRoomId, type AgentAction } from './agentAuditTypes';
 
 export const hasRedactedActionTarget = (
   { thread_id: threadId, event_id: eventId }: AgentAction,
@@ -17,13 +17,12 @@ export const hasRedactedActionTarget = (
       room.getThread(threadId)?.rootEvent?.isRedacted() === true)) ||
   (!!eventId && eventId !== threadId && isKnownRedactedEventId(room, eventId));
 
-export const useObserveAgentActionTargets = (actions: AgentAction | AgentAction[]) => {
+export const useObserveAgentActionTargets = (actions: AgentAction[]) => {
   const mx = useMatrixClient();
   const [, repaint] = useForceUpdate();
   useEffect(() => {
-    const items = Array.isArray(actions) ? actions : [actions];
-    const roomIds = new Set(items.map(visibleActionRoomId));
-    const threadIds = new Set(items.map((action) => action.thread_id));
+    const roomIds = new Set(actions.map(visibleActionRoomId));
+    const threadIds = new Set(actions.map((action) => action.thread_id));
     const onRedaction = (_event: MatrixEvent, room: Room | undefined) => {
       if (room && roomIds.has(room.roomId)) repaint();
     };
@@ -44,18 +43,18 @@ export const useObserveAgentActionTargets = (actions: AgentAction | AgentAction[
   }, [mx, actions, repaint]);
 };
 
-export const useAgentActionJump = () => {
+export const useAgentActionJump = (isTargetRedacted: typeof hasRedactedActionTarget) => {
   const mx = useMatrixClient();
   const { navigateRoom, navigateRoomFocusEvent, navigateRoomThreadDirect } = useRoomNavigate();
   return (action: AgentAction, beforeJump?: () => void) => {
     const roomId = visibleActionRoomId(action);
     if (!roomId) return;
     const room = mx.getRoom(roomId);
-    if (!room || !isJoinedRoom(room) || hasRedactedActionTarget(action, room)) return;
+    if (!room || !isJoinedRoom(room) || isTargetRedacted(action, room)) return;
     const { thread_id: threadId, event_id: eventId } = action;
     beforeJump?.();
     if (threadId) navigateRoomThreadDirect(roomId, threadId, eventId || undefined);
-    else if (eventId && isPendingApprovalAction(action))
+    else if (eventId && action.category === 'approval')
       navigateRoomFocusEvent(roomId, eventId, focusRoomTimelineOptions);
     else if (eventId) navigateRoomFocusEvent(roomId, eventId);
     else navigateRoom(roomId);

@@ -1,5 +1,4 @@
 import { useId, useState } from 'react';
-import type { Room } from 'matrix-js-sdk';
 import {
   IconArrowUpRight,
   IconCalendar,
@@ -27,21 +26,20 @@ import {
   timelineDays,
 } from './agentActionTimelineModel';
 import { isPendingApprovalAction, isRedactedAction, type AgentAction } from './agentAuditTypes';
-import { useAgentActionContext } from './useAgentActionContext';
+import type { useAgentActionContext } from './useAgentActionContext';
 import { useAgentActionJump } from './useAgentActionJump';
 import * as css from './agentAudit.css';
 
-type TimelineProps = {
+type TimelineProps = ReturnType<typeof useAgentActionContext> & {
   items: AgentAction[];
   everyCall: boolean;
-  rooms: ReadonlyMap<string, Room>;
   openDetail: (action: AgentAction, opener: HTMLElement) => void;
 };
 
 type RowProps = {
   action: AgentAction;
   everyCall: boolean;
-  context?: ReturnType<ReturnType<typeof useAgentActionContext>>;
+  context?: ReturnType<TimelineProps['getContext']>;
   time: Intl.DateTimeFormat;
   callTime?: Intl.DateTimeFormat;
   openDetail: TimelineProps['openDetail'];
@@ -201,11 +199,16 @@ function ActionRow({
   );
 }
 
-export function AgentActionTimeline({ items, everyCall, rooms, openDetail }: TimelineProps) {
+export function AgentActionTimeline({
+  items,
+  everyCall,
+  getContext,
+  isTargetRedacted,
+  openDetail,
+}: TimelineProps) {
   const { t } = useTranslation();
   const language = useAppLanguageCode();
-  const context = useAgentActionContext(items, rooms);
-  const jump = useAgentActionJump();
+  const jump = useAgentActionJump(isTargetRedacted);
   const callTime = new Intl.DateTimeFormat(language, { timeStyle: 'medium' });
   const time = everyCall ? callTime : new Intl.DateTimeFormat(language, { timeStyle: 'short' });
   const dateLabel = new Intl.DateTimeFormat(language, { dateStyle: 'long' });
@@ -230,7 +233,7 @@ export function AgentActionTimeline({ items, everyCall, rooms, openDetail }: Tim
                 key={calls[0].action_id}
                 action={calls[0]}
                 everyCall={everyCall}
-                context={context(calls[0])}
+                context={getContext(calls[0])}
                 time={time}
                 callTime={callTime}
                 openDetail={openDetail}

@@ -15,7 +15,6 @@ import { UNSAFE_LocationContext } from 'react-router-dom';
 import { joinPathComponent } from '../routes/pathUtils';
 import {
   getRoutedPendingThreadOrigin,
-  wantsRoomTimelineFocus,
   withoutPendingThreadOriginState,
 } from '../routes/roomNavigateState';
 import { FilterBarSlot } from '../ui/FilterBarSlot';
@@ -818,22 +817,14 @@ export type RoomSurfaceState = ReturnType<typeof useRoomSurfaceState>;
  */
 export function RoomSurface(props: RoomTimelineProps) {
   useWarmThreadForkIndex(props.room);
-  const location = useContext(UNSAFE_LocationContext)?.location;
-  const focusRows =
-    props.viewMode === 'compact' &&
-    props.eventId &&
-    props.focusEventInRoom &&
-    wantsRoomTimelineFocus(location?.state);
-  // Use the existing focused Threads surface without changing the room's saved view.
-  const viewMode = focusRows ? 'threaded' : props.viewMode;
-  const compact = viewMode === 'compact';
+  const compact = props.viewMode === 'compact';
   const paused = usePanePaused();
   const reuse = useReusedRoomOverview(props.roomOverviewReuse);
   const listened = useThreadOverviewListenedFirst(props.room, undefined, compact && !reuse);
   if (listened === 'waiting' || (reuse && compact && !paused && !reuse.overviewChanges.listened)) {
     return null;
   }
-  return <RoomSurfaceContent {...props} viewMode={viewMode} listenedOverview={reuse ?? listened} />;
+  return <RoomSurfaceContent {...props} listenedOverview={reuse ?? listened} />;
 }
 
 function RoomSurfaceContent(
