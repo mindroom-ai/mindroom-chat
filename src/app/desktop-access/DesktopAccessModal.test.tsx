@@ -3244,6 +3244,22 @@ describe('paired computers in the Desktop Access modal', () => {
     expect(screen.queryByText('Control paused')).toBeNull();
   });
 
+  it('shows Stopped in Manage when the restricted GUI bridge faults with permissions granted', async () => {
+    const guiReady = {
+      controllers: [controller],
+      accessibility: 'granted',
+      screenRecording: 'granted',
+    } satisfies SnapshotOverrides;
+    makeDesktopAccessMock(makeSnapshot(guiReady));
+    open();
+
+    expect(await screen.findByText('Restricted access active on this Mac.')).toBeTruthy();
+
+    pushSnapshot(makeSnapshot({ ...guiReady, bridgeState: 'faulted', shellReady: false }));
+    expect(screen.getByText('Stopped')).toBeTruthy();
+    expect(screen.queryByText('Restricted access active on this Mac.')).toBeNull();
+  });
+
   it('shows live Restricted access status in Manage for a folder-only account', async () => {
     const foldersOnly = {
       controllers: [controller],

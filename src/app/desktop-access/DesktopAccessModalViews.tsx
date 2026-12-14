@@ -270,7 +270,7 @@ export function DesktopAccessManage({
   const guiConfigured = Boolean(config?.allowed_app_ids.length);
   const waitingForGui = guiConfigured && !snapshot.permissions.gui_permissions_ready;
   const shellReady = snapshot.status?.shell.ready ?? false;
-  const foldersConfigured = Boolean(config?.file_roots.length);
+  const guiOrFoldersConfigured = guiConfigured || Boolean(config?.file_roots.length);
   const bridgeState = snapshot.status?.bridge.state;
   const bridgeRunning =
     snapshot.helperRunning &&
@@ -287,12 +287,12 @@ export function DesktopAccessManage({
       else statusNotice = label;
     } else if (!guiConfigured && shellReady) {
       activeLabel = dt('featureUi.desktopAccess.status.shellReady', 'Shell ready');
-    } else if (guiConfigured || (foldersConfigured && bridgeRunning)) {
+    } else if (guiOrFoldersConfigured && bridgeRunning) {
       activeLabel = dt(
         'featureUi.desktopAccess.banner.restrictedActive',
         'Restricted access active on this Mac.'
       );
-    } else if (foldersConfigured || (config?.shell_enabled && !bridgeRunning)) {
+    } else if (guiOrFoldersConfigured || (config?.shell_enabled && !bridgeRunning)) {
       statusNotice = dt('featureUi.desktopAccess.settings.statusStopped', 'Stopped');
     }
   }
