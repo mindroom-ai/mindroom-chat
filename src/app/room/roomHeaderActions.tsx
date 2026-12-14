@@ -7,15 +7,8 @@ import type { ShortcutId } from '../shortcuts/shortcuts';
 import { setOverlayOpenerFallback } from '../lib/overlayFocus';
 import { HeaderActionButton as headerActionButton } from './RoomViewHeader.css';
 
-/** Where an action of the room header shows: see `showsInRow`. */
+/** `row` is fixed, `menu` always in More, and `auto` goes in the row when there is space. */
 type HeaderActionPlacement = 'row' | 'menu' | 'auto';
-
-/**
- * Before phone promotions, `row` is always in the row and `auto` is there off phones.
- * The room menu offers the rest, even when some get a phone shortcut in the row.
- */
-export const showsInRow = (placement: HeaderActionPlacement, phone: boolean): boolean =>
-  placement === 'row' || (placement === 'auto' && !phone);
 
 /**
  * An action the open room's header draws as an icon button, a menu entry, or both on phones.

@@ -823,8 +823,8 @@ describe("the Sub-agents panel's toggle in the room header", () => {
     expect(unmount).not.toHaveBeenCalled();
   });
 
-  it('remeasures the room for optional buttons after two call controls finish loading', async () => {
-    screen.size = 'Mobile';
+  it.each(['Mobile', 'Desktop'])('measures lazy calls on %s', async (size) => {
+    screen.size = size;
     run('running');
     schedules.events = [schedule('orchard', THREAD)];
     const layout = phoneLayout(430, 0, 1);

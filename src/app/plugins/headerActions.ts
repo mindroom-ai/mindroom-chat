@@ -21,7 +21,7 @@ export type HeaderAction = {
   /** Its icon, as folds draws one, such as `Icons.Star`. */
   icon: IconSrc;
   /**
-   * Where it shows: `auto` in the header's row, except on phones, where it goes in the room menu;
+   * Where it shows: `auto` in the desktop header when there is room, otherwise in the room menu;
    * `menu`, the default, always in the room menu.
    */
   placement?: 'auto' | 'menu';
