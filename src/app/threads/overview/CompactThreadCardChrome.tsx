@@ -164,6 +164,7 @@ export const renderCompactSections = (p: {
   scrollRef: RefObject<HTMLElement | null>;
   renderCard: (id: string) => ReactNode;
   getCount?: (section: CompactThreadSection) => number;
+  countPending?: boolean | undefined;
   motionKey?: (id: CompactThreadSectionId) => string;
   bucketMotion?: WorkflowBucketMotion;
 }): ReactNode[] =>
@@ -179,6 +180,7 @@ export const renderCompactSections = (p: {
         key={`section:${section.id}`}
         id={section.id}
         count={count}
+        countPending={p.countPending}
         closed={p.folded.includes(section.id)}
         onToggle={
           emptyNeedsYou || (p.fixedDone && section.id === 'done')

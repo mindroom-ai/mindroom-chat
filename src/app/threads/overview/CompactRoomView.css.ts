@@ -48,7 +48,11 @@ const roomInsets = {
   paddingBlockStart: topInset,
   paddingBlockEnd: `calc(${footerInset} + ${config.space.S300})`,
 };
-const pageTopPadding = `calc(${overviewInset} + ${config.space.S100})`;
+const pageTopInset = {
+  paddingBlockStart: `calc(${overviewInset} + ${config.space.S100})`,
+  // Apply the measured inset before the first card frame, even with the 0.01ms reduced-motion reset.
+  transitionProperty: 'none',
+};
 
 export const View = style([
   ViewBase,
@@ -61,8 +65,8 @@ export const ViewPage = style([
   ViewBase,
   Viewport,
   {
+    ...pageTopInset,
     minBlockSize: 0,
-    paddingBlockStart: pageTopPadding,
     paddingBlockEnd: config.space.S400,
     scrollPaddingTop: overviewInset,
     // WebKit can keep the expanded toolbar's scroll adjustment after it closes.
@@ -76,9 +80,9 @@ export const ViewColumns = style([
 export const ViewColumnsPage = style([
   ViewBase,
   {
+    ...pageTopInset,
     minBlockSize: 0,
     overflow: 'hidden',
-    paddingBlockStart: pageTopPadding,
     paddingBlockEnd: config.space.S300,
   },
 ]);

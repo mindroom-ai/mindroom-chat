@@ -1,4 +1,4 @@
-import { MatrixEvent } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
 import {
   MINDROOM_SECRET_REQUEST_KEY,
@@ -445,17 +445,19 @@ describe('isFoldedSecretRequestEvent', () => {
       'redacted',
       () => {
         const redacted = makeNotice({ status: 'saved' });
+        const client = createClient({ baseUrl: 'https://example.org', userId: VIEWER });
+        const room = new Room(redacted.getRoomId()!, client, VIEWER);
         redacted.makeRedacted(
           new MatrixEvent({
             event_id: '$redaction',
-            room_id: '!room:example.org',
+            room_id: room.roomId,
             sender: AGENT,
             type: 'm.room.redaction',
             origin_server_ts: 300,
             redacts: '$secret',
             content: {},
           }),
-          null as never
+          room
         );
         return redacted;
       },

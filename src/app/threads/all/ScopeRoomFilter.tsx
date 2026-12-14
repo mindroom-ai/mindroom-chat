@@ -28,7 +28,7 @@ export function ScopeRoomFilter({
   groups: RoomScopeGroups;
   labelOf: (id: ScopeRuleId) => string;
   rules?: ThreadScopeRules;
-  roomCounts: ReadonlyMap<string, number>;
+  roomCounts?: ReadonlyMap<string, number> | undefined;
   onToggle: (id: ScopeRuleId, mode: ScopeRuleMode) => void;
 }) {
   const { t } = useTranslation();
@@ -108,7 +108,7 @@ export function ScopeRoomFilter({
           const count =
             groups.roomIdsByRule
               .get(id)
-              ?.reduce((sum, roomId) => sum + (roomCounts.get(roomId) ?? 0), 0) ?? 0;
+              ?.reduce((sum, roomId) => sum + (roomCounts?.get(roomId) ?? 0), 0) ?? 0;
           return [
             {
               id,

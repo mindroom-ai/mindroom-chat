@@ -120,6 +120,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
       : 'list';
   const labelOf = (id: ScopeRuleId) =>
     getScopeRuleLabel(id, scopeGroups.options, (group) => t(SCOPE_GROUP_LABELS[group]));
+  const countPending = !checkpoint.ready;
   const roomsFacet =
     scopeGroups.spaces.length > 0 || scopeGroups.categories.length > 0 || scopeActive
       ? {
@@ -130,7 +131,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
               groups={scopeGroups}
               labelOf={labelOf}
               rules={scopeRules}
-              roomCounts={result.roomCounts}
+              roomCounts={countPending ? undefined : result.roomCounts}
               onToggle={(id, mode) =>
                 updateFilter((prev) => ({ ...prev, scope: toggleScopeRule(prev.scope, mode, id) }))
               }
@@ -169,6 +170,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
                 onShown: hydratePeopleRooms,
                 membersVersion: loadedMembersVersion,
                 records: result.scopedRecords,
+                countPending,
                 selected: effectiveFilterState.people,
                 onToggle: (userId) =>
                   updateFilter((prev) => ({
@@ -178,7 +180,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
               }}
               hasMindroomAgents={hasMindroomAgents}
               threadCount={displayKeys.length}
-              countPending={!checkpoint.displayReady}
+              countPending={countPending}
               totalThreadCount={result.scopedTotalCount}
               statusCounts={result.statusCounts}
               ignoredCount={result.ignoredCount}
@@ -259,6 +261,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
             sortBy === 'lastReply' && sortDirection === 'desc' && !effectiveSortFreezeState
           }
           isSettled={isSettled}
+          countPending={countPending}
           filterScopeKey={sortControlSignature}
           ignoredFilter={effectiveFilterState.ignored}
           onToggleSectionFold={(id) => updateCompactSections({ type: 'TOGGLE_FOLD', id })}

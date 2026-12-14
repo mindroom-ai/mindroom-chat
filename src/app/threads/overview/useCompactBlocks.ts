@@ -62,6 +62,7 @@ type Options = {
   protectedId?: string;
   records?: ReadonlyMap<string, unknown>;
   indexPending?: boolean;
+  deferRestore?: boolean;
   peekTarget?: string;
   getRowId?: (row: Element) => string | undefined;
 };
@@ -145,11 +146,12 @@ export function useCompactBlocks(options: Options) {
   const reached = state.reachable === order;
   const first = blocks[missing]?.find((id) => !heights.has(id) && drawn(id));
   const placeReady =
-    !follows ||
-    warm ||
-    (backSlot === undefined
-      ? !back || (!arriving && (extentComplete || reached))
-      : known(backSlot) && (!indexPending || savedKeys.length > 1 || reached));
+    !(back && options.deferRestore) &&
+    (!follows ||
+      warm ||
+      (backSlot === undefined
+        ? !back || (!arriving && (extentComplete || reached))
+        : known(backSlot) && (!indexPending || savedKeys.length > 1 || reached)));
   const targetSlot = target === undefined ? undefined : index.get(target);
   const targetReady = known(targetSlot);
   // A room Back peek with an explicit target needs its prefix and a placeable window, not the

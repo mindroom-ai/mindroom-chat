@@ -13,6 +13,7 @@ import {
 export type CompactSectionHeaderProps = {
   id: CompactThreadSectionId;
   count: number;
+  countPending?: boolean | undefined;
   closed: boolean;
   emptyLabel?: string;
   onToggle?: () => void;
@@ -25,6 +26,7 @@ export type CompactSectionHeaderProps = {
 export function CompactSectionHeader({
   id,
   count,
+  countPending,
   closed,
   emptyLabel,
   onToggle,
@@ -38,7 +40,7 @@ export function CompactSectionHeader({
       <WorkflowBucketIcon id={id} motion={motion} />
       <Text size="B300">
         {`${t(`thread.workflow.${id}`)} · `}
-        <WorkflowBucketCount id={id} value={count} motion={motion} />
+        <WorkflowBucketCount id={id} value={count} pending={countPending} motion={motion} />
       </Text>
     </>
   );

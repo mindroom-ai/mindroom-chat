@@ -155,6 +155,89 @@ describe('AllThreadsList', () => {
     expect(layout.scrollTop).toBe(6000);
   });
 
+  it.each([8, 60])('defers warm Space Back during a press (%i provisional cards)', (liveCount) => {
+    vi.useFakeTimers();
+    const layout = stubCompactLayout({ viewAttr: 'data-space-threads-list', clampScrollTop: true });
+    const live = Array.from({ length: liveCount }, (_, i) =>
+      makeEntry(ROOM_A, `$live${i}`, `Live thread ${i}`, NOW - i)
+    );
+    const cached = Array.from({ length: 4 }, (_, i) =>
+      makeEntry(ROOM_A, `$cached${i}`, `Cached thread ${i}`, NOW - 100 - i)
+    );
+    const entries = [...live, ...cached];
+    const scrollMemory: AllThreadsListProps['scrollMemory'] = new Map();
+    const props = { scrollMemory, scrollMemoryKey: '!space:example.org' };
+    const restored = { checkpointRestored: true, countPending: false, isSettled: true };
+    const first = renderList(entries, { ...props, ...restored, onViewport: vi.fn() });
+    const savedTop = liveCount * 100 + 50;
+    tickFrames(8);
+    layout.scroll(first.container.querySelector('[data-space-threads-list]')!, savedTop);
+    first.unmount();
+    expect(scrollMemory.get(props.scrollMemoryKey)?.anchors.map(({ key }) => key)).toEqual(
+      cached.map(({ key }) => key)
+    );
+
+    layout.scrollTop = 0;
+    const back = renderList(live, { ...props, countPending: true, isSettled: false });
+    const pressed = back.shellOf(ROOM_A, '$live2');
+    const card = pressed.querySelector('[data-thread-root-id]')!;
+    const pointer = { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0 };
+    const before = pressed.getBoundingClientRect().top;
+    const neighbor = back.shellOf(ROOM_A, '$live0');
+    expect(neighbor).not.toBeNull();
+    fireEvent.pointerDown(card, pointer);
+    back.rerenderProps({
+      ...restored,
+      entryKeys: entries.map(({ key }) => key),
+      entryByKey: new Map(entries.map((entry) => [entry.key, entry])),
+      onViewport: vi.fn(),
+    });
+    expect(back.shellOf(ROOM_A, '$live2')).toBe(pressed);
+    expect(back.shellOf(ROOM_A, '$live0')).toBe(neighbor);
+    expect(back.container.querySelector('[data-space-threads-list]')!.hasAttribute('inert')).toBe(
+      false
+    );
+    expect(pressed.getBoundingClientRect().top).toBe(before);
+    expect(layout.scrollTop).toBe(0);
+
+    fireEvent.pointerUp(card, pointer);
+    fireEvent.click(card);
+    expect(back.onOpenThread).toHaveBeenCalledExactlyOnceWith(ROOM_A, '$live2');
+    fireEvent.pointerLeave(card, pointer);
+    expect(layout.scrollTop).toBe(savedTop);
+    expect(back.shellOf(ROOM_A, '$cached0').getBoundingClientRect().top).toBe(-50);
+  });
+
+  it('saves a provisional Space scroll position when opening a card before restore', () => {
+    vi.useFakeTimers();
+    const layout = stubCompactLayout({ viewAttr: 'data-space-threads-list', clampScrollTop: true });
+    const entries = Array.from({ length: 6 }, (_, i) =>
+      makeEntry(ROOM_A, `$live${i}`, `Live thread ${i}`, NOW - i)
+    );
+    const scrollMemory: AllThreadsListProps['scrollMemory'] = new Map();
+    const scrollMemoryKey = '!space:example.org';
+    const onOpenThread = vi.fn();
+    const first = renderList(entries, {
+      scrollMemory,
+      scrollMemoryKey,
+      onOpenThread,
+      countPending: true,
+      isSettled: false,
+    });
+    onOpenThread.mockImplementation(() => first.unmount());
+    layout.scroll(first.container.querySelector('[data-space-threads-list]')!, 150);
+    const card = screen.getByRole('button', { name: /Live thread 2/ });
+    const pointer = { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0 };
+    fireEvent.pointerDown(card, pointer);
+    fireEvent.pointerUp(card, pointer);
+    fireEvent.click(card);
+    expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(ROOM_A, '$live2');
+    expect(scrollMemory.get(scrollMemoryKey)).toMatchObject({ scrollTop: 150 });
+    expect(scrollMemory.get(scrollMemoryKey)?.anchors.map(({ key }) => key)).toEqual(
+      entries.slice(1, 5).map(({ key }) => key)
+    );
+  });
+
   it('ignores in a read-only room, focuses the next card, and lets Show restore the thread', () => {
     const first = makeEntry(ROOM_A, '$herbs', 'Potting herbs', NOW - 1000);
     const second = makeEntry(ROOM_B, '$seedlings', 'Watering seedlings', NOW);
@@ -235,6 +318,73 @@ describe('AllThreadsList', () => {
     rerenderProps({ entryKeys: [second.key, first.key] });
     expect(order()).toEqual(['$b', '$a']);
     expect(document.activeElement).toBe(b);
+  });
+
+  it.each([
+    ['List', 'press'],
+    ['Group', 'hover'],
+    ['Columns', 'press'],
+  ] as const)('keeps the card in place while restoring %s during a %s', (layout, gesture) => {
+    const shown = makeEntry(ROOM_A, '$shown', 'Provisional thread', NOW - 2);
+    const removed = makeEntry(ROOM_A, '$removed', 'Removed thread', NOW - 3);
+    const cached = makeEntry(ROOM_B, '$cached', 'Newly restored thread', NOW - 1);
+    const earlierBucket = makeEntry(ROOM_B, '$earlier', 'Earlier section thread', NOW);
+    const sectionProps = (sections: CompactThreadSection[]) =>
+      layout === 'List' ? {} : { sections };
+    const { container, onOpenThread, rerenderProps } = renderList([shown, removed], {
+      columns: layout === 'Columns',
+      ...sectionProps([{ id: 'working', rootIds: [shown.key, removed.key] }]),
+      countPending: true,
+      isSettled: false,
+    });
+    const roots = () =>
+      Array.from(container.querySelectorAll('[data-scroll-anchor]:not([inert])'), (node) =>
+        node.getAttribute('data-scroll-anchor')
+      );
+    const card = screen.getByRole('button', { name: /Provisional thread/ });
+    const pointer = { pointerType: 'mouse', pointerId: 1 };
+    if (gesture === 'press') fireEvent.pointerDown(card, { ...pointer, isPrimary: true });
+    else fireEvent.pointerMove(card, pointer);
+    const entries = [earlierBucket, cached, shown];
+    rerenderProps({
+      entryKeys: entries.map(({ key }) => key),
+      entryByKey: new Map(entries.map((entry) => [entry.key, entry])),
+      ...sectionProps([
+        { id: 'needsYou', rootIds: [earlierBucket.key] },
+        { id: 'working', rootIds: [cached.key, shown.key] },
+      ]),
+      countPending: false,
+      isSettled: true,
+    });
+    expect(roots()).toEqual(['$shown']);
+    if (gesture === 'press') fireEvent.pointerUp(card, pointer);
+    fireEvent.click(card);
+    expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(ROOM_A, '$shown');
+    fireEvent.pointerLeave(card, pointer);
+    expect(roots()).toEqual(['$earlier', '$cached', '$shown']);
+  });
+
+  it('defers the empty Needs you hint through a Space Group press', () => {
+    const working = makeEntry(ROOM_A, '$working', 'Working thread', NOW, { isStreaming: true });
+    const { container, rerenderProps } = renderList([working], {
+      sections: [
+        { id: 'needsYou', rootIds: [] },
+        { id: 'working', rootIds: [working.key] },
+      ],
+      countPending: true,
+      isSettled: false,
+    });
+    const card = screen.getByRole('button', { name: /Working thread/ });
+    const pointer = { pointerId: 1, pointerType: 'touch', isPrimary: true };
+    expect(screen.queryByText('Nothing needs you')).toBeNull();
+    fireEvent.pointerDown(card, pointer);
+    expect(container.querySelector('[data-order-held="true"]')).not.toBeNull();
+    rerenderProps({ countPending: false, isSettled: true });
+    expect(container.querySelector('[data-workflow-count="working"]')?.textContent).toBe('1');
+    expect(screen.queryByText('Nothing needs you')).toBeNull();
+    fireEvent.pointerUp(card, pointer);
+    fireEvent.click(card);
+    expect(screen.getByText('Nothing needs you')).toBeTruthy();
   });
 
   it('keeps a room-qualified tag bypass until the coalesced section move commits', () => {
@@ -452,6 +602,33 @@ describe('AllThreadsList', () => {
         foldedSections: ['needsYou'],
       });
       expect(container.querySelectorAll('[data-time-band]')).toHaveLength(0);
+    }
+  );
+
+  it.each([false, true])(
+    'shows the restore notice only once the displayed cards are folded (columns: %s)',
+    (columns) => {
+      const entry = makeEntry(ROOM_A, '$held', 'Held thread', NOW);
+      const sections: CompactThreadSection[] = [{ id: 'done', rootIds: [entry.key] }];
+      const { rerenderProps } = renderList([entry], {
+        columns,
+        sections: [{ id: 'needsYou', rootIds: [entry.key] }],
+        foldedSections: ['done'],
+        countPending: true,
+        isSettled: false,
+      });
+      const pointer = { pointerType: 'mouse' };
+      fireEvent.pointerMove(screen.getByText('Held thread'), pointer);
+      rerenderProps({ sections });
+      expect(screen.getByText('Held thread')).toBeTruthy();
+      expect(screen.queryByText('Loading threads...')).toBeNull();
+
+      fireEvent.pointerLeave(screen.getByText('Held thread'), pointer);
+      expect(screen.queryByText('Held thread')).toBeNull();
+      expect(screen.getByText('Loading threads...')).toBeTruthy();
+
+      rerenderProps({ sections, countPending: false, isSettled: true });
+      expect(screen.queryByText('Loading threads...')).toBeNull();
     }
   );
 

@@ -104,6 +104,7 @@ export type CompactThreadColumnsProps = Omit<ComponentPropsWithoutRef<'div'>, 'c
   scrollTops?: Map<CompactThreadSectionId, number>;
   quietStaleAction?: StaleCleanupAction;
   getCount?: (section: CompactThreadSection) => number;
+  countPending?: boolean | undefined;
   bucketMotion?: WorkflowBucketMotion;
   bandBeforeId?: ReadonlyMap<string, CompactTimeBandId>;
   getSignal?: (section: CompactThreadSection) => CompactColumnSignal | undefined;
@@ -154,6 +155,7 @@ function ColumnSignalDot({
 function CompactOpenColumnBody({
   section,
   count,
+  countPending,
   emptyNeedsYouLabel,
   limit,
   bandBeforeId,
@@ -165,6 +167,7 @@ function CompactOpenColumnBody({
 }: {
   section: CompactThreadSection;
   count: number;
+  countPending?: boolean | undefined;
   emptyNeedsYouLabel?: string;
   limit: number;
   bandBeforeId?: ReadonlyMap<string, CompactTimeBandId>;
@@ -254,7 +257,11 @@ function CompactOpenColumnBody({
           data-compact-column-show-more={section.id}
           onClick={() => onShowMore(section.id)}
         >
-          <Text size="T200">{t('threadNav.showMoreInColumn', { count: remaining })}</Text>
+          <Text size="T200">
+            {countPending
+              ? t('threadsPage.showMore')
+              : t('threadNav.showMoreInColumn', { count: remaining })}
+          </Text>
         </button>
       )}
     </div>
@@ -265,6 +272,7 @@ type SortableCompactColumnProps = {
   section: CompactThreadSection;
   closed: boolean;
   count: number;
+  countPending?: boolean | undefined;
   emptyNeedsYouLabel?: string;
   bucketMotion?: WorkflowBucketMotion;
   bandBeforeId?: ReadonlyMap<string, CompactTimeBandId>;
@@ -285,6 +293,7 @@ function SortableCompactColumn({
   section,
   closed,
   count,
+  countPending,
   emptyNeedsYouLabel,
   bucketMotion,
   bandBeforeId,
@@ -342,7 +351,9 @@ function SortableCompactColumn({
         data-compact-column-rail={closed ? id : undefined}
         data-compact-column-header={closed ? undefined : id}
         aria-expanded={onClick ? !closed : undefined}
-        aria-label={onClick && t(toggleLabel, { section: sectionName, count })}
+        aria-label={
+          onClick && t(toggleLabel, { section: sectionName, count: countPending ? '…' : count })
+        }
         {...listeners}
         onClick={onClick}
         onKeyDown={onClick ? onKeyDown : undefined}
@@ -364,7 +375,7 @@ function SortableCompactColumn({
         </Text>
         {!closed && <span aria-hidden="true">·</span>}
         <Text as="span" size="B300" className={css.UprightCount}>
-          <WorkflowBucketCount id={id} value={count} motion={bucketMotion} />
+          <WorkflowBucketCount id={id} value={count} pending={countPending} motion={bucketMotion} />
         </Text>
         {!closed && <ColumnSignalDot id={id} signal={signal} />}
         {!closed && onClick && (
@@ -377,6 +388,7 @@ function SortableCompactColumn({
         <CompactOpenColumnBody
           section={section}
           count={count}
+          countPending={countPending}
           emptyNeedsYouLabel={emptyNeedsYouLabel}
           limit={limit}
           bandBeforeId={bandBeforeId}
@@ -406,6 +418,7 @@ export function CompactThreadColumns({
   scrollTops,
   quietStaleAction,
   getCount,
+  countPending,
   getSignal,
   bucketMotion,
   bandBeforeId,
@@ -534,6 +547,7 @@ export function CompactThreadColumns({
                 section={section}
                 closed={foldedSet.has(id)}
                 count={getCount ? getCount(section) : section.rootIds.length}
+                countPending={countPending}
                 emptyNeedsYouLabel={emptyNeedsYouLabel}
                 bucketMotion={bucketMotion}
                 bandBeforeId={id === 'needsYou' ? bandBeforeId : undefined}

@@ -143,6 +143,27 @@ describe('compactColumnsLayout helpers', () => {
 });
 
 describe('CompactThreadColumns', () => {
+  it('omits the Show more count until the catalogue is ready', () => {
+    const onShowMore = vi.fn();
+    const board = (countPending: boolean) => (
+      <CompactThreadColumns
+        sections={SECTIONS}
+        folded={[]}
+        columnLimits={new Map([['needsYou', 1]])}
+        countPending={countPending}
+        onShowMore={onShowMore}
+        onToggleFold={vi.fn()}
+        onReorder={vi.fn()}
+        renderCard={() => null}
+      />
+    );
+    const { getByRole, rerender } = render(board(true));
+    fireEvent.click(getByRole('button', { name: 'threadsPage.showMore' }));
+    expect(onShowMore).toHaveBeenCalledWith('needsYou');
+    rerender(board(false));
+    expect(getByRole('button', { name: 'threadNav.showMoreInColumn:1' })).toBeTruthy();
+  });
+
   it('keeps empty Needs you in the board, supports both drag surfaces, and restores its hint on expand', async () => {
     const onReorder = vi.fn();
     const onToggleFold = vi.fn();
