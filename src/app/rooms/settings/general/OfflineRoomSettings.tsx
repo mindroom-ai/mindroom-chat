@@ -6,6 +6,7 @@ import { SheetTitleBar } from '../../../ui/DialogChrome.css';
 import { ModalLayer } from '../../../ui/ModalLayer';
 import { KitButton } from '../../../ui/kit/Button';
 import { SheetActions } from '../../../ui/kit/PropertyList';
+import { Actions } from '../../../ui/kit/PropertyList.css';
 import { Dialog, Header } from '../../../ui/glass/GlassPrimitives';
 import { useSyncEngine } from '../../../event-store/engine/engineContext';
 import type { OfflineRoomSnapshot } from '../../../event-store/engine/roomOffline';
@@ -235,7 +236,7 @@ export function OfflineRoomSettings({ roomId }: OfflineRoomSettingsProps) {
           disabled={snapshot.downloading}
         />
       </Box>
-      <Box gap="200" wrap="Wrap">
+      <Box className={Actions} style={{ justifyContent: 'start' }}>
         {snapshot.downloading ? (
           <KitButton
             size="sm"
