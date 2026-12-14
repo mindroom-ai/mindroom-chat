@@ -40,30 +40,25 @@ type LayoutProps = {
 };
 
 /** Avatar beside the content, or beside just the header in the phone reading layout. */
-export const ModernLayout = as<
-  'div',
-  LayoutProps & { header?: ReactNode; reading?: boolean; bodyInset?: number }
->(({ before, header, reading, bodyInset, className, children, ...props }, ref) => (
-  <Box
-    gap={MESSAGE_LAYOUT_GAP}
-    alignItems="Start"
-    className={classNames(reading && css.ReadingLayout, className)}
-    {...props}
-    ref={ref}
-  >
-    {(!reading || header) && <div className={css.AvatarColumn}>{before}</div>}
-    <div className={reading ? css.ReadingContent : css.LayoutContent}>
-      {header}
-      <div
-        className={css.ModernBody}
-        data-reading-body={reading ? '' : undefined}
-        style={bodyInset ? { paddingBlockStart: bodyInset } : undefined}
-      >
-        {children}
+export const ModernLayout = as<'div', LayoutProps & { header?: ReactNode; reading?: boolean }>(
+  ({ before, header, reading, className, children, ...props }, ref) => (
+    <Box
+      gap={MESSAGE_LAYOUT_GAP}
+      alignItems="Start"
+      className={classNames(reading && css.ReadingLayout, className)}
+      {...props}
+      ref={ref}
+    >
+      {(!reading || header) && <div className={css.AvatarColumn}>{before}</div>}
+      <div className={reading ? css.ReadingContent : css.LayoutContent}>
+        {header}
+        <div className={css.ModernBody} data-reading-body={reading ? '' : undefined}>
+          {children}
+        </div>
       </div>
-    </div>
-  </Box>
-));
+    </Box>
+  )
+);
 
 /** Header and body on one dense line. */
 export const CompactLayout = as<'div', LayoutProps>(({ before, children, ...props }, ref) => (

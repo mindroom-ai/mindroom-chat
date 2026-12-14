@@ -1318,6 +1318,7 @@ describe('Message copy text tool markers', () => {
           preventDefault: () => undefined,
           clientX: 24,
           clientY: 24,
+          nativeEvent: { pointerType: 'touch' },
         });
       });
 

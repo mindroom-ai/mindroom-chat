@@ -488,3 +488,76 @@ test('tapping the faded lines of a folded follow-up only expands it', async ({ p
   await expect(folded.getByRole('button', { name: 'Show less', exact: true })).toBeVisible();
   await expect(page.getByRole('menu')).toHaveCount(0);
 });
+
+test(
+  'touch focus return leaves actions closed and keyboard actions do not move the pinned thread',
+  { tag: '@webkit' },
+  async ({ page }) => {
+    const { room, thread, row, roomReply, threadHuman } = await openSample(page, true);
+    await page.goto(room);
+    const reply = row(roomReply);
+    const sender = reply.locator('button[data-find-searchable="sender"]');
+    // WebKit can leave tapped buttons unfocused. Establish the same touch focus origin in both
+    // engines so closing the real profile sheet must return focus to this nested control.
+    await sender.evaluate((button) => {
+      button.addEventListener('pointerup', () => button.focus({ preventScroll: true }), {
+        once: true,
+      });
+    });
+    await sender.tap();
+    const profile = page.getByRole('dialog', { name: /Field Notes and Wildflower/ });
+    await profile.getByRole('button', { name: 'Close', exact: true }).tap();
+    await expect(profile).toBeHidden();
+    await expect(sender.and(page.locator(':focus:not(:focus-visible)'))).toBeFocused();
+    await expect.soft(reply.locator('[data-message-toolbar]')).toHaveCount(0);
+
+    await page.goto(thread);
+    await expect(row(threadHuman)).toBeInViewport();
+    const scroller = page.locator('[data-thread-header-scroller]');
+    const distanceFromEnd = () =>
+      scroller.evaluate((el) => Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop));
+    await expect.poll(distanceFromEnd).toBeLessThanOrEqual(1);
+    const { eventId, gap } = await scroller.evaluate((el) => {
+      const banner = el.querySelector('[data-thread-header-banner]');
+      if (!banner) throw new Error('Missing sticky thread banner');
+      const edge = banner.getBoundingClientRect().bottom;
+      const candidate = [...el.querySelectorAll('[data-timeline-rows] [data-message-id]')].find(
+        (node) =>
+          node.getBoundingClientRect().top >= edge && node.querySelector('[data-reading-body]')
+      );
+      const eventId = candidate?.getAttribute('data-message-id');
+      if (!candidate || !eventId) throw new Error('Missing row just below the sticky banner');
+      return { eventId, gap: candidate.getBoundingClientRect().top - edge };
+    });
+    // Place the row just below the banner without scrolling, so the thread keeps its bottom pin.
+    const viewport = page.viewportSize()!;
+    await page.setViewportSize({ ...viewport, height: viewport.height + 4 - Math.round(gap) });
+    await expect.poll(distanceFromEnd).toBeLessThanOrEqual(1);
+    // Switch to keyboard focus without Tab scrolling to the first focusable row in WebKit.
+    await page.keyboard.press('F8');
+    const target = row(eventId);
+    const samples = await target.evaluate(async (node) => {
+      const scroll = node.closest<HTMLElement>('[data-thread-header-scroller]');
+      const banner = scroll?.querySelector('[data-thread-header-banner]');
+      const body = node.querySelector<HTMLElement>('[data-reading-body]');
+      if (!scroll || !banner || !body) throw new Error('Missing reading timeline geometry');
+      const gap = node.getBoundingClientRect().top - banner.getBoundingClientRect().bottom;
+      const before = scroll.scrollTop;
+      node.focus({ preventScroll: true });
+      const frames = [];
+      for (let n = 0; n < 12; n += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await new Promise(requestAnimationFrame);
+        frames.push({ top: scroll.scrollTop, padding: body.style.paddingBlockStart });
+      }
+      return { gap, before, frames };
+    });
+    await expect(target.and(page.locator(':focus-visible'))).toBeFocused();
+    await expect(target.locator('[data-message-toolbar]')).toBeVisible();
+    expect(samples.gap).toBeGreaterThanOrEqual(0);
+    expect(samples.gap).toBeLessThan(12);
+    expect(samples.frames).toEqual(
+      Array.from({ length: 12 }, () => ({ top: samples.before, padding: '' }))
+    );
+  }
+);
