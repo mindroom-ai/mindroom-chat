@@ -12,6 +12,7 @@ import {
 
 const href = 'https://example.invalid/maintenance-guide';
 const guide = 'revised installation instructions and maintenance checklist';
+const LATEST_MARGIN = 96;
 
 for (const viewport of [
   { width: 600, height: 300 },
@@ -95,18 +96,20 @@ for (const viewport of [
       const { top, height } = el.getClientRects()[0]!;
       return Math.round(top + height / 2 - y);
     }, y);
-    expect(dy).toBeLessThan(-96);
+    expect(dy).toBeLessThan(-LATEST_MARGIN);
     const scrollEnd = await scroll.evaluateHandle(
-      (el, { x, y }) => ({
+      (el, { x, y, margin }) => ({
         link: new Promise((resolve) => {
-          el.addEventListener(
-            'scrollend',
-            () => resolve(document.elementFromPoint(x, y)?.closest('a')?.href),
-            { once: true }
-          );
+          const onScrollEnd = () => {
+            // The calibration jump can report scrollend after we've read the live position.
+            if (el.scrollHeight - el.clientHeight - el.scrollTop <= margin) return;
+            el.removeEventListener('scrollend', onScrollEnd);
+            resolve(document.elementFromPoint(x, y)?.closest('a')?.href);
+          };
+          el.addEventListener('scrollend', onScrollEnd);
         }),
       }),
-      { x, y }
+      { x, y, margin: LATEST_MARGIN }
     );
     await page.mouse.wheel(0, dy);
     expect(await scrollEnd.evaluate((result) => result.link)).toBe(href);
@@ -130,7 +133,7 @@ for (const viewport of [
     const destination = await popup;
     await expect(destination).toHaveURL(href);
     await destination.close();
-    await expect.poll(distance).toBeGreaterThan(96);
+    await expect.poll(distance).toBeGreaterThan(LATEST_MARGIN);
 
     await page.mouse.move(clear.x, clear.y);
     await expect(jump).toHaveCSS('opacity', '1');
