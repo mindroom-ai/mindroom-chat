@@ -21,6 +21,7 @@ export type SpaceRoomItem = { room: Room; name: string; kind: 'room' | 'dm' | 'a
 
 export type ThreadRoomItem = SpaceRoomItem & {
   badgeLabel: string;
+  hasTrailingDisambiguator?: boolean;
   ancestorSpaceIds: readonly string[];
   searchNames?: readonly string[];
 };
@@ -122,8 +123,9 @@ export const buildRoomCatalog = ({
       const alias = aliases[index]!;
       const badgeLabel =
         (aliasCounts.get(alias) ?? 0) > 1 ? `${alias} (${item.room.roomId})` : alias;
+      const hasTrailingDisambiguator = badgeLabel !== labels[index];
       const ancestorSpaceIds = ancestors.map((space) => space.roomId);
-      return [item.room.roomId, { ...item, badgeLabel, ancestorSpaceIds }];
+      return [item.room.roomId, { ...item, badgeLabel, hasTrailingDisambiguator, ancestorSpaceIds }];
     })
   );
 };

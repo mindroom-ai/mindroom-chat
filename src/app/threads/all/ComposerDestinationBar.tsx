@@ -123,10 +123,13 @@ export function ComposerDestinationBar({
   const label = t(target ? 'spaceThreads.composer.chooseRoomAria' : 'allThreads.scope.moveDraft');
   if (!target && (!onSelect || rooms.length === 0)) return null;
 
-  const others = target && onSelect ? rooms.filter(({ room }) => room.roomId !== targetId) : [];
-  const recent = others.slice(0, 3);
+  const shortcutRooms =
+    target && onSelect
+      ? rooms.filter((item) => item.room.roomId !== targetId && !item.hasTrailingDisambiguator)
+      : [];
+  const recent = shortcutRooms.slice(0, 3);
   // Leave a way back after a manual switch, without changing the menu's ranked order.
-  const previous = others.find(({ room }) => room.roomId === previousRoomId);
+  const previous = shortcutRooms.find(({ room }) => room.roomId === previousRoomId);
   if (previous && !recent.includes(previous)) recent[2] = previous;
   const recentLabel = t('allThreads.composer.recent');
   const face = target ? (

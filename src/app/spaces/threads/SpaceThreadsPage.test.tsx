@@ -862,6 +862,35 @@ describe('SpaceThreadsPage', () => {
     expect(screen.getByRole('menuitemradio', { name: 'Room 1' })).toBeTruthy();
   });
 
+  it('keeps destinations with the same space and room name in the picker but out of Recent', () => {
+    renderSpaceThreads({
+      rooms: [
+        makeRoom(ROOM_ENG, 'Deploy', { canonicalAlias: '#production:example.org' }),
+        makeRoom(ROOM_DES, 'Deploy', { canonicalAlias: '#staging:example.org' }),
+        makeRoom(ROOM_OPS, 'Atrium'),
+        makeRoom('!notes:example.org', 'Notes'),
+      ],
+      entries: [],
+    });
+    const production = 'Product / Deploy (#production:example.org)';
+    const staging = 'Product / Deploy (#staging:example.org)';
+    const picker = (label: string) =>
+      screen.getByRole('button', { name: `Post to ${label}`, expanded: false });
+    const recent = () =>
+      within(screen.getByRole('group', { name: 'Recent' }))
+        .getAllByRole('button')
+        .map((button) => button.textContent);
+    expect(recent()).toEqual(['Notes']);
+
+    fireEvent.click(picker('Atrium'));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: production }));
+    fireEvent.click(picker(production));
+    expect(screen.getByRole('menuitemradio', { name: production, checked: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole('menuitemradio', { name: staging }));
+    expect(picker(staging)).toBeTruthy();
+    expect(recent()).toEqual(['Atrium', 'Notes']);
+  });
+
   it('holds sort until unlocked and clears freeze on explicit sort direction toggle', () => {
     const rooms = [makeRoom(ROOM_ENG, 'Engineering', { hasAgent: true })];
     const entries = [
