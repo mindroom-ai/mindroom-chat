@@ -4,12 +4,13 @@ import { DARK_THEMES } from '../../preferences/themeNames';
 import { TAG_TEXT_COLOR } from './threadTagColor';
 
 export const TAG_HUE = '--thread-tag-hue';
+const pastelTag = `hsl(var(${TAG_HUE}) 65% 82%)`;
 export const PillTag = style({
   gap: toRem(3.2),
   fontSize: toRem(10.4),
   padding: '0.1rem 0.4rem',
   borderRadius: toRem(8),
-  backgroundColor: `hsl(var(${TAG_HUE}) 65% 82%)`,
+  backgroundColor: pastelTag,
   color: TAG_TEXT_COLOR,
   selectors: {
     [`${DARK_THEMES} &`]: {
@@ -19,8 +20,6 @@ export const PillTag = style({
     },
   },
 });
-
-export const TAG_DOT_COLOR = '--thread-tag-dot-color';
 
 export const CardTag = style({
   gap: config.space.S100,
@@ -34,6 +33,6 @@ export const CardTag = style({
     blockSize: toRem(6),
     borderRadius: '50%',
     // Keep the tag's swatch recognizable against both light and dark cards.
-    backgroundColor: `color-mix(in srgb, var(${TAG_DOT_COLOR}) 60%, currentColor)`,
+    backgroundColor: `color-mix(in srgb, ${pastelTag} 60%, currentColor)`,
   },
 });

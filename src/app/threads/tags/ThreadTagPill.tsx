@@ -2,8 +2,8 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { motion } from '../../ui/styles/Motion.css';
 import { transition } from '../../ui/styles/transition';
-import { tagColor, tagHue } from './threadTagColor';
-import { CardTag, PillTag, TAG_DOT_COLOR, TAG_HUE } from './ThreadTagPill.css';
+import { tagHue } from './threadTagColor';
+import { CardTag, PillTag, TAG_HUE } from './ThreadTagPill.css';
 
 export interface ThreadTagPillProps {
   name: string;
@@ -51,10 +51,7 @@ export function ThreadTagPill({
 }: ThreadTagPillProps) {
   const { t } = useTranslation();
   const onCard = variant === 'card';
-  const style = {
-    ...tagStyle,
-    ...(onCard ? { [TAG_DOT_COLOR]: tagColor(name) } : { [TAG_HUE]: tagHue(name) }),
-  };
+  const style = { ...tagStyle, [TAG_HUE]: tagHue(name) };
   return (
     <span style={style} title={name} className={`thread-tag-pill ${onCard ? CardTag : PillTag}`}>
       <span style={labelStyle} dir="auto">

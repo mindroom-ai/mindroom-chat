@@ -98,7 +98,7 @@ function TrappedPicker({
         tabIndex={-1}
         style={
           role === 'menu' && triggerWidth > 0
-            ? ({ '--picker-trigger-width': `${Math.round(triggerWidth)}px` } as CSSProperties)
+            ? ({ [css.PICKER_TRIGGER_WIDTH]: `${Math.round(triggerWidth)}px` } as CSSProperties)
             : undefined
         }
         className={classNames(
