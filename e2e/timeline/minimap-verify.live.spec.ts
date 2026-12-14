@@ -11,7 +11,7 @@ import {
   sendRoomMessage,
   threadRelation,
 } from '../helpers/matrix';
-import { settlePaint, threadPath } from '../helpers/threadHistory';
+import { settlePaint } from '../helpers/threadHistory';
 
 const ROOT_QUESTION = 'Root question: how does the whole local stack fit together?';
 const QUESTION_COUNT = 5;
@@ -56,11 +56,11 @@ test('timeline minimap: stripes render, hover previews, click jumps', async ({ p
   // Short viewport so the thread overflows and jumps actually scroll.
   await page.setViewportSize({ width: 1200, height: 520 });
   await loginWithPassword(page, { homeserver, ...human });
-  await page.goto(threadPath(roomId, rootId));
+  const home = page.getByRole('navigation', { name: 'Home', exact: true });
+  await home.locator(`[data-room-id="${roomId}"]`).getByRole('link').click();
+  await page.locator(`[data-compact-room-view] button[data-thread-root-id="${rootId}"]`).click();
   const thread = page.getByTestId('thread-column');
-  const scroller = thread.locator('[data-thread-header-scroller]');
   const root = thread.locator(`[data-message-id="${rootId}"]`);
-  const lastQuestion = thread.locator(`[data-message-id="${lastQuestionId}"]`);
 
   // One stripe per loaded human message (root plus questions); agent replies get none.
   const minimap = thread.getByTestId('timeline-minimap');
@@ -79,55 +79,55 @@ test('timeline minimap: stripes render, hover previews, click jumps', async ({ p
     await page.mouse.move(box.x + box.width / 2, y);
     await expect(rail).toHaveAttribute('aria-valuenow', String(index));
   };
-  const jumpTo = async (leg: 'setup' | 'out' | 'return') => {
-    const outward = leg === 'out';
-    await hoverStripe(outward ? QUESTION_COUNT : 0);
-    const motion = await scroller.evaluateHandle(
-      (el, { leg, id }) => {
-        const start = el.scrollTop;
-        const readable = (padded = false) => {
-          const message = el.querySelector(`[data-message-id="${CSS.escape(id)}"]`);
-          const banner = el.querySelector('[data-thread-header-banner]');
-          if (!message || !banner) return false;
-          const view = el.getBoundingClientRect();
-          const style = getComputedStyle(el);
-          const top = padded
-            ? view.top + Number.parseFloat(style.scrollPaddingTop)
-            : Math.max(view.top, banner.getBoundingClientRect().bottom);
-          const bottom = view.bottom - Number.parseFloat(style.scrollPaddingBottom);
-          const row = message.getBoundingClientRect();
-          return row.height > 0 && row.top >= top && row.bottom <= bottom;
-        };
-        // Only setup may already be positioned. A prior leg's scrollend cannot prove fresh travel.
-        let endedAt = leg === 'setup' && readable(true) ? start : undefined;
-        const events = new AbortController();
-        const onScroll = () => {
-          endedAt = undefined;
-        };
-        const onScrollEnd = () => {
-          const moved = leg === 'out' ? el.scrollTop > start : el.scrollTop < start;
-          if (moved && readable()) endedAt = el.scrollTop;
-        };
-        el.addEventListener('scroll', onScroll, { signal: events.signal });
-        el.addEventListener('scrollend', onScrollEnd, { signal: events.signal });
-        return { landed: () => endedAt === el.scrollTop && readable(), stop: () => events.abort() };
-      },
-      { leg, id: outward ? lastQuestionId : rootId }
-    );
+  const readable = (id: string, index?: number) =>
+    thread.evaluate((column, target) => {
+      const box = (selector: string) => column.querySelector(selector)?.getBoundingClientRect();
+      const row = box(`[data-message-id="${CSS.escape(target.id)}"]`);
+      const view = box('[data-thread-header-scroller]');
+      const banner = box('[data-thread-header-banner]');
+      const footer = box('[data-footer-of="thread"]');
+      if (!row?.height || !view || !banner || !footer) return false;
+      const top = Math.max(0, view.top, banner.bottom);
+      const bottom = Math.min(innerHeight, view.bottom, footer.top);
+      if (row.top < top || row.bottom > bottom) return false;
+      if (target.index === undefined) return true;
+      const stripe = column.querySelectorAll('[data-minimap-strip]')[target.index];
+      return stripe?.getAttribute('data-in-view') === 'true';
+    }, { id, index });
+  const jumpTo = async (index: number, id: string) => {
+    await hoverStripe(index);
+    const motion = await rail.evaluateHandle((button, direction) => {
+      const el = button.closest<HTMLElement>('[data-thread-header-scroller]')!;
+      const events = new AbortController();
+      const options = { signal: events.signal };
+      let start: number | undefined;
+      let end: number | undefined;
+      let moved = false;
+      const onDown = (event: Event) => {
+        if (event instanceof PointerEvent && event.isPrimary && event.button === 0)
+          start = el.scrollTop;
+      };
+      const onMotion = ({ type }: Event) => {
+        const offset = el.scrollTop;
+        if (type === 'scroll') moved = start !== undefined && direction * (offset - start) > 0;
+        end = type === 'scrollend' && moved ? offset : undefined;
+      };
+      button.addEventListener('pointerdown', onDown, { ...options, capture: true });
+      el.addEventListener('scroll', onMotion, options);
+      el.addEventListener('scrollend', onMotion, options);
+      return { offset: () => (end === el.scrollTop ? end : undefined), stop: () => events.abort() };
+    }, index === 0 ? -1 : 1);
     try {
       await page.mouse.down();
       await page.mouse.up();
-      const isSettled = () => motion.evaluate(({ landed }) => landed());
-      await expect
-        .poll(
-          async () => {
-            if (!(await isSettled())) return false;
-            await settlePaint(page);
-            return isSettled();
-          },
-          { message: `minimap ${leg} jump finished with its message readable` }
-        )
-        .toBe(true);
+      const completedOffset = () => motion.evaluate(({ offset }) => offset());
+      const landed = async () => {
+        const end = await completedOffset();
+        if (end === undefined) return false;
+        await settlePaint(page);
+        return (await readable(id, index)) && (await completedOffset()) === end;
+      };
+      await expect.poll(landed, { message: `stripe ${index}: settled and readable` }).toBe(true);
     } finally {
       await motion.evaluate(({ stop }) => stop());
       await motion.dispose();
@@ -144,20 +144,14 @@ test('timeline minimap: stripes render, hover previews, click jumps', async ({ p
 
   // Start at the root so the jump to the last stripe must move the viewport.
   const first = strips.nth(0);
-  const last = strips.nth(QUESTION_COUNT);
-  await jumpTo('setup');
-  await expect(root).toBeInViewport();
-  await expect(root).toContainText(ROOT_QUESTION);
-  await expect(last).toHaveAttribute('data-in-view', 'false');
-
-  await jumpTo('out');
-  await expect(first).toHaveAttribute('data-in-view', 'false');
-  await expect(last).toHaveAttribute('data-in-view', 'true');
-  await expect(lastQuestion).toBeInViewport();
-
-  await expect(root).not.toBeInViewport();
-  await jumpTo('return');
-  await expect(root).toBeInViewport();
+  if (!(await readable(rootId))) await jumpTo(0, rootId);
   await expect(first).toHaveAttribute('data-in-view', 'true');
+  await expect(root).toContainText(ROOT_QUESTION);
+  await expect(strips.nth(QUESTION_COUNT)).toHaveAttribute('data-in-view', 'false');
+
+  await jumpTo(QUESTION_COUNT, lastQuestionId);
+  await expect(first).toHaveAttribute('data-in-view', 'false');
+  await expect(root).not.toBeInViewport();
+  await jumpTo(0, rootId);
   await page.screenshot({ path: 'ui-audit/minimap-clicked.png' });
 });

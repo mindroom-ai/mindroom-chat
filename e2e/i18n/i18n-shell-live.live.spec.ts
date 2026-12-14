@@ -99,6 +99,9 @@ test.describe('live shell i18n', () => {
       await expect(page).toHaveURL(
         (url) => url.pathname === '/home/search/' && url.search === roomSearchQuery
       );
+      await expect(
+        page.getByRole('heading', { level: 1, name: search, exact: true })
+      ).toBeVisible();
     }
     /* eslint-enable no-await-in-loop */
   });

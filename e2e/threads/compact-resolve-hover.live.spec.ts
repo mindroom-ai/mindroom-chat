@@ -119,8 +119,9 @@ for (const touch of [false, true]) {
       await expect(roomLink).toBeVisible({ timeout: 30_000 });
       await roomLink.click();
 
+      const compact = page.locator('[data-compact-room-view]');
       const cardControls = (id: string) => {
-        const card = page.locator(`[data-thread-root-id="${id}"]`);
+        const card = compact.locator(`[data-thread-root-id="${id}"]`);
         const shell = card.locator('xpath=..');
         return {
           card,
@@ -132,8 +133,12 @@ for (const touch of [false, true]) {
           }),
         };
       };
-      const { card: threadCard, shell: cardShell, resolve: resolveButton, more: moreButton } =
-        cardControls(rootId);
+      const {
+        card: threadCard,
+        shell: cardShell,
+        resolve: resolveButton,
+        more: moreButton,
+      } = cardControls(rootId);
       const {
         card: idleThreadCard,
         shell: idleCardShell,
@@ -278,7 +283,7 @@ for (const touch of [false, true]) {
         const menu = page.getByRole('menu');
         const pin = menu.locator('[data-thread-action="pin"]');
         const pinStatePath = `/rooms/${encodeURIComponent(roomId)}/state/m.room.pinned_events`;
-        const pinnedCard = page.locator(
+        const pinnedCard = compact.locator(
           `[data-pinned-threads="true"] [data-thread-root-id="${rootId}"]`
         );
         const savePin = async (before: string, after: string, pinned: string[]) => {
@@ -291,15 +296,17 @@ for (const touch of [false, true]) {
             accessToken: session.accessToken,
           });
           expect(state.pinned).toEqual(pinned);
-          // Compact keeps the card in place until the action menu closes.
+          // The saved state changes before the visible tier does.
+          await expect(menu).toBeVisible();
+          await expect(pinnedCard).toHaveCount(pinned.length ? 0 : 1);
+          await expect(threadCard).toBeVisible();
           await page.keyboard.press('Escape');
           await expect(menu).toBeHidden();
+          await expect(pinnedCard).toHaveCount(pinned.length);
+          await expect(threadCard).toBeVisible();
         };
         await savePin('Thread vastmaken', 'Thread losmaken', [rootId]);
-        await expect(pinnedCard).toBeVisible();
         await savePin('Thread losmaken', 'Thread vastmaken', []);
-        await expect(pinnedCard).toHaveCount(0);
-        await expect(threadCard).toBeVisible();
       }
       const resolveFromMenu = async (trigger: Locator) => {
         const menu = page.getByRole('menu');
