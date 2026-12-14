@@ -134,6 +134,7 @@ function InlineImageButton(props: {
           src={props.viewerSrc}
           downloadBlob={props.downloadBlob}
           alt={label}
+          inferDownloadExtension
           requestClose={() => props.onToggle(false)}
         />
       )}

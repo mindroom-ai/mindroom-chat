@@ -97,8 +97,7 @@ const shouldDeactivateOnOutsideInteraction = (event: MouseEvent | TouchEvent): b
  * The image viewer in a modal over the page, for message attachments, inline pictures and link
  * previews. Escape, a click outside, Back, the viewer's back button or, on phones, a swipe from
  * the left edge close it; however many pictures it pages through, it holds one history entry. The
- * dialog's name shows the direction controls of `alt`; the viewer gets it as it is, to save the
- * picture under it.
+ * dialog's name shows the direction controls of `alt`; the viewer gets it as it is.
  */
 export function ImageOverlay({ openWhileLoading = false, ...viewer }: ImageOverlayProps) {
   const { src, alt, requestClose } = viewer;
