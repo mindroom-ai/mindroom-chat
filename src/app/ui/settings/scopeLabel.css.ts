@@ -6,7 +6,7 @@ export const COMPACT_SETTINGS = `(max-width: ${MOBILE_MAX_WIDTH}px)`;
 
 export const ScopedHeading = style({
   display: 'flex',
-  alignItems: 'baseline',
+  alignItems: 'center',
   flexWrap: 'wrap',
   gap: `${config.space.S100} ${config.space.S300}`,
   '@media': { [COMPACT_SETTINGS]: { flexDirection: 'column', alignItems: 'flex-start' } },

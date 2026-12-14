@@ -244,6 +244,20 @@ const tileTitle = (tile: Locator) => tile.locator('[id$="-title"]');
 const accountScope = 'Your account (all devices)';
 const phone = { isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } };
 
+test('a desktop notification heading and its scope share one line', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signIn(page, 'settings_scope_desktop');
+  const dialog = await openSettings(page);
+  await menuButton(dialog, 'Notifications').click();
+  const group = dialog.getByRole('group', { name: 'All Messages', exact: true });
+  const scope = group.locator('[data-setting-scope="account"]');
+  await expect(scope).toBeVisible();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  const heading = await textLayout(group.getByText('All Messages', { exact: true }));
+  const label = await textLayout(scope);
+  expect(Math.abs(heading.top + heading.bottom - (label.top + label.bottom))).toBeLessThanOrEqual(3);
+});
+
 const checkPhoneNotifications = async (page: Page, prefix: string, german = false) => {
   await signIn(page, `${prefix}_long_unbroken_account_name_for_notification_layout`);
   if (german) {
@@ -293,7 +307,12 @@ const checkPhoneNotifications = async (page: Page, prefix: string, german = fals
       expect(layout.spill, id).toBeLessThanOrEqual(1);
       expect(layout.overlaps, id).toBe(false);
     }
-    for (const id of ['notifyDirect', 'notifyDirectEncrypted', 'notifyRooms', 'notifyUserMention']) {
+    for (const id of [
+      'notifyDirect',
+      'notifyDirectEncrypted',
+      'notifyRooms',
+      'notifyUserMention',
+    ]) {
       const tile = setting(dialog, id);
       await expect(tile.getByRole('button')).toBeVisible();
       const title = await textLayout(tileTitle(tile));
