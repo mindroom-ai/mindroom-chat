@@ -42,6 +42,7 @@ export type CompactListBodyProps = {
   onViewport?: ReportScrollViewport;
   focusRequest?: CompactFocusRequest;
   pinError: boolean;
+  notice?: ReactNode;
   folded: readonly CompactThreadSectionId[];
   sectionCounts: ReadonlyMap<CompactThreadSectionId, number>;
   countPending?: boolean | undefined;
@@ -64,7 +65,6 @@ export type CompactRoomVerticalBodyProps = CompactListBodyProps & {
   menuProtectedId?: string;
   emptyContent?: ReactNode;
   centerEmptyContent?: boolean;
-  notice?: ReactNode;
   listProps?: Omit<ComponentPropsWithoutRef<'div'>, 'children'>;
   scrollbarClassName?: string;
 };

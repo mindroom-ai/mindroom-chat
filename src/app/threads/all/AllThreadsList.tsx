@@ -224,11 +224,20 @@ export function AllThreadsList({
       : appWide && emptyKey === 'no-threads'
         ? 'threadsPage.noThreads'
         : EMPTY_MESSAGE_KEYS[emptyKey]);
-  const notice = showLoading ? (
-    <AllThreadsNotice message={t('spaceThreads.loading')} loading />
-  ) : (
-    emptyMessage && <AllThreadsNotice message={t(emptyMessage)} emptyKey={emptyKey} />
-  );
+  // The catalogue is still pending when every provisional card is behind a fold.
+  const foldedOnlyPending =
+    countPending &&
+    !!sections?.length &&
+    sections.every(
+      ({ id, rootIds }) =>
+        !rootIds.length || (foldedSections.includes(id) && !(id === 'done' && expandDone))
+    );
+  const notice =
+    showLoading || foldedOnlyPending ? (
+      <AllThreadsNotice message={t('spaceThreads.loading')} loading />
+    ) : (
+      emptyMessage && <AllThreadsNotice message={t(emptyMessage)} emptyKey={emptyKey} />
+    );
 
   return (
     <CompactThreadListShell

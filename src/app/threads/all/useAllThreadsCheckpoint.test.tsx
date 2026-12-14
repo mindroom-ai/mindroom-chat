@@ -4277,6 +4277,45 @@ it.each(['list', 'group', 'columns'] as const)(
   }
 );
 
+it.each(['group', 'columns'] as const)(
+  'keeps Space %s pending while all provisional cards are folded',
+  async (layout) => {
+    stubResizeObserver();
+    await save(ORCHARD, 'Cached orchard notes');
+    const { room, space, store, wrapper } = coldVisit();
+    const live = liveBench(room);
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        type: StateEvent.RoomMember,
+        room_id: ORCHARD,
+        sender: '@mindroom_gardener:example.org',
+        state_key: '@mindroom_gardener:example.org',
+        content: { membership: KnownMembership.Join },
+      }),
+    ]);
+    vi.spyOn(compactColumnsAvailable, 'useCompactColumnsAvailable').mockReturnValue(true);
+    store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout });
+    store.set(crossRoomThreadIndexAtom, {
+      ...store.get(crossRoomThreadIndexAtom),
+      entries: new Map([[live.key, live]]),
+    });
+    vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint').mockReturnValue(new Promise(() => {}));
+    const { container } = render(<AllThreadsView scope={{ kind: 'space', space }} />, { wrapper });
+    const loading = () => container.querySelector('[data-space-threads-loading]');
+    const count = () => container.querySelector('[data-thread-count]')?.textContent;
+    expect.soft(screen.queryByText('Orchard bench')).toBeNull();
+    expect.soft(loading()).not.toBeNull();
+    expect(count()).toBe('…');
+    if (layout === 'columns')
+      expect(container.querySelector('[data-compact-column-rail="quiet"]')).not.toBeNull();
+
+    act(() => store.set(getCompactRoomSectionsAtom(ME), { type: 'TOGGLE_FOLD', id: 'quiet' }));
+    expect(screen.getByText('Orchard bench')).toBeDefined();
+    expect(loading()).toBeNull();
+    expect(count()).toBe('…');
+  }
+);
+
 it('keeps a room filter loading until a warm Space restores its cached matches', async () => {
   stubResizeObserver();
   await save(GARDEN, 'Cached garden notes');

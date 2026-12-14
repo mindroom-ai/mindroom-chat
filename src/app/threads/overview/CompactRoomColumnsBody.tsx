@@ -43,6 +43,7 @@ export function CompactRoomColumnsBody({
   memory,
   focusRequest,
   pinError,
+  notice,
   boardProps,
   fixedDone,
   quietStaleAction,
@@ -117,6 +118,7 @@ export function CompactRoomColumnsBody({
     >
       {board.focusSnapshot}
       {pinError && <PinFailedAlert />}
+      {notice}
       <CompactThreadColumns
         {...boardProps}
         boardRef={board.boardRef}
