@@ -100,7 +100,7 @@ describe('folded secret-request notices as thread reply previews', () => {
       room,
       threadRootId: ROOT,
       thread: { room, events: [pending] },
-      page: { edits: [edit] },
+      page: { edits: new Map([['$secret', new Set([edit])]]) },
     });
     expect.soft(alone.latestReplyPreviewText).toBeUndefined();
     expect.soft(alone.lastSenderId).toBeUndefined();

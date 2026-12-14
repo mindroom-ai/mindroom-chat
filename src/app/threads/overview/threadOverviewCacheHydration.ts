@@ -106,9 +106,15 @@ const overviewUpdate = (
   const rootCopy = rootEvent ?? events.find((event) => event.getId() === rootId);
   // Fetched relations can arrive as separate events. Read them without installing an edit
   // on the supplied SDK object. Cached relations also need the ordinary redaction pass.
-  const edits = events.filter(
-    (event) => event instanceof MatrixEvent && event.getRelation()?.rel_type === 'm.replace'
-  );
+  const edits = new Map<string, Set<MatrixEvent>>();
+  for (const event of events) {
+    if (!(event instanceof MatrixEvent)) continue;
+    const relation = event.getRelation();
+    if (relation?.rel_type !== 'm.replace' || !relation.event_id) continue;
+    const group = edits.get(relation.event_id);
+    if (group) group.add(event);
+    else edits.set(relation.event_id, new Set([event]));
+  }
   // Hydration applies accepted redactions on detached events, not on the SDK timeline.
   const confirmed = (event: MatrixEvent) => event.isRedacted() && !event.localRedactionEvent?.();
   const tombstones = events.filter(confirmed);

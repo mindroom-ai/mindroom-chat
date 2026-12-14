@@ -40,7 +40,7 @@ export type ThreadSource = {
 /** Only confirmed tombstone IDs survive a page read. Raw edits stay in this pass. */
 export type ThreadRevisionPage = {
   removed?: readonly string[];
-  edits?: readonly MatrixEvent[];
+  edits?: ReadonlyMap<string, ReadonlySet<MatrixEvent>>;
 };
 
 export const isThreadEventRemoved = (room: Room, id: string, page?: ThreadRevisionPage) =>
@@ -49,9 +49,10 @@ export const isThreadEventRemoved = (room: Room, id: string, page?: ThreadRevisi
 // Textless originals can identify a renderer, but only edits can clear an earlier preview.
 export const isPreviewFallback = (source: ThreadSource) => !source.text && !source.edit;
 
-// For one event, a completed preview (including a deliberate clear) repairs even a
-// newer streaming placeholder. Missing text alone is not evidence of completion.
+// An edit supersedes the original. Between two edits or two original copies,
+// a completed preview (including a deliberate clear) repairs a streaming placeholder.
 const comparePreviewRevision = (incoming: ThreadSource, current: ThreadSource) => {
+  if (!!incoming.edit !== !!current.edit) return incoming.edit ? 1 : -1;
   if (!isPreviewFallback(incoming) && !isPreviewFallback(current)) {
     const streaming = hasLikelyIncompleteStreamingBody(incoming.text);
     if (streaming !== hasLikelyIncompleteStreamingBody(current.text)) return streaming ? -1 : 1;
@@ -173,7 +174,8 @@ export const resolveThreadRevision = (
       event instanceof MatrixEvent
         ? collectMessageEdits(id, event, timeline, getSyncedEdit(id, room.client))
         : [];
-    if (page?.edits?.length) candidates.push(...page.edits);
+    const detached = page?.edits?.get(id);
+    if (detached) candidates.push(...detached);
     const edits = candidates.filter((edit) =>
       threadEditRevision(room, id, event.getSender(), edit, event.getType(), page)
     );
@@ -187,8 +189,7 @@ export const resolveThreadRevision = (
     ) {
       const bundled = getSerializedReplacementEventId(event);
       const own = edits.filter(
-        (edit) =>
-          edit === event.replacingEvent() || edit.getId() === bundled || page?.edits?.includes(edit)
+        (edit) => edit === event.replacingEvent() || edit.getId() === bundled || detached?.has(edit)
       );
       if (own.length && own.length < edits.length) observe(event, own);
     }

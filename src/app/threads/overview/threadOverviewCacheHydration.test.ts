@@ -1,4 +1,4 @@
-import { describe, expect, it, onTestFinished } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ClientEvent, createClient, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
 import { getSyncedEdit, keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import {
@@ -138,6 +138,36 @@ describe('resolveCachedOverviewUpdate', () => {
     hasMoreBefore: false,
   };
 
+  it('does not recheck a detached root edit for unrelated textless replies', () => {
+    const { rootEvent, events } = cachedEditedRootPage;
+    const rootId = rootEvent.event_id;
+    const content = { 'm.relates_to': { rel_type: 'm.thread', event_id: rootId } };
+    const reads = (count: number) => {
+      const edit = new MatrixEvent(events[0]);
+      const relation = vi.spyOn(edit, 'getRelation');
+      const replies = Array.from(
+        { length: count },
+        (_, i) =>
+          new MatrixEvent({
+            ...rootEvent,
+            event_id: `$reply${i}`,
+            origin_server_ts: 300 + i,
+            content,
+          })
+      );
+      const update = resolveFetchedRelationOverviewUpdate({
+        rootId,
+        room: makeRosteredRoom(),
+        rootEvent: new MatrixEvent(rootEvent),
+        events: [edit, ...replies],
+      });
+      expect(update?.root?.text).toBe('cached v2');
+      expect(update?.messageCount).toBe(count);
+      return relation.mock.calls.length;
+    };
+    expect(reads(64)).toBe(reads(1));
+  });
+
   it('uses a newer cached root edit over healthy-looking stale SDK text', () => {
     const liveRoot = new MatrixEvent({
       event_id: '$thread-root',
@@ -192,14 +222,18 @@ describe('resolveCachedOverviewUpdate', () => {
           return event;
         };
         const rootEvent = copy(live);
-        const readCache = () =>
+        const readCache = (events = [cached]) =>
           resolveCachedOverviewUpdate({
             rootId,
             room,
             mapper: (raw) => new MatrixEvent(raw),
-            cachedPage: { ...cachedEditedRootPage, events: [cached] },
+            cachedPage: { ...cachedEditedRootPage, events },
           })!;
         expect(readCache().root?.edit?.eventId).toBe(cached.event_id);
+        // A first edit wins against the saved original, even for literal “Thinking…”.
+        const original = readCache([]);
+        expect(original.root?.text).toBe('live v1');
+        expect(recordRoot(copy(newer), original)).toBe(body === '---' ? undefined : body);
 
         const mx = room.client;
         const stop = keepSyncedEdits(mx);
