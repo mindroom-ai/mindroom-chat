@@ -1115,13 +1115,13 @@ export function Message({
     }
     const onToolbar = !!toolbarRef.current?.contains(evt.target);
     const tapped = onToolbar || (evt.target === row && (!fromControl || keepOpen));
-    // Restoring focus to a nested control should not open a toolbar, and returning to the
-    // reading toolbar should not leave a floating one behind when the reading toolbar closes.
+    // In the phone reading layout, returning focus to a nested control should not open a toolbar,
+    // and returning to the reading toolbar should not leave a floating one behind.
     const show =
       !readingToolbar &&
       (isKeyboardFocus(evt.target) ||
         (pointer === undefined
-          ? keepOpen || onToolbar
+          ? !reading || keepOpen || onToolbar
           : pointer !== 'mouse' && tapped && !hasInlineCanvas));
     setFocusInside(show);
     if (

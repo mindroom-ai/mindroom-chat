@@ -163,8 +163,8 @@ const mountWithControl = async () => {
     </button>
   );
   const message = row();
-  const pointerFocus = mockPointerFocus(message);
-  return { text, message, pointerFocus, control: screen.getByText('Reaction chip') };
+  mockPointerFocus(message);
+  return { text, message, control: screen.getByText('Reaction chip') };
 };
 
 /**
@@ -204,6 +204,24 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
+
+const renderReplyWithDetails = async (messageLayout = MessageLayout.Modern) =>
+  (
+    await mountMessage(
+      false,
+      undefined,
+      undefined,
+      { messageLayout },
+      {
+        sender: agentId,
+        content: {
+          msgtype: 'm.text',
+          body: 'plain reply',
+          'io.mindroom.ai_run': { version: 1, status: 'completed', tools: { count: 3 } },
+        },
+      }
+    )
+  ).text;
 
 const allowMenuFocus = () => {
   // The focus trap needs visible menu items; jsdom gives them no layout.
@@ -367,14 +385,7 @@ describe('Message toolbar on a phone', () => {
   it('returns focus from phone Reply details without opening the floating toolbar', async () => {
     vi.spyOn(readingLayout, 'usePhoneReadingLayout').mockReturnValue(true);
     allowMenuFocus();
-    const { text } = await mountMessage(false, undefined, undefined, undefined, {
-      sender: agentId,
-      content: {
-        msgtype: 'm.text',
-        body: 'plain reply',
-        'io.mindroom.ai_run': { version: 1, status: 'completed', tools: { count: 3 } },
-      },
-    });
+    const text = await renderReplyWithDetails();
     await press(text, 'touch');
     await press(screen.getByRole('menuitem', { name: 'Reply details' }), 'touch');
     const dialog = screen.getByRole('dialog', { name: 'Reply details' });
@@ -390,6 +401,31 @@ describe('Message toolbar on a phone', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('keeps Compact actions toggleable after closing Reply details by touch', async () => {
+    allowMenuFocus();
+    const text = await renderReplyWithDetails(MessageLayout.Compact);
+    const message = row();
+    mockPointerFocus(message);
+    await press(text, 'touch', message);
+    expect(toolbarShown()).toBe(true);
+
+    const more = screen.getByRole('button', { name: 'More Options' });
+    await press(more, 'touch', more);
+    await press(screen.getByRole('menuitem', { name: 'Reply details' }), 'touch');
+    const dialog = screen.getByRole('dialog', { name: 'Reply details' });
+    const close = within(dialog).getByRole('button', { name: 'Close' });
+    await waitFor(() => expect(document.activeElement).toBe(close));
+    await press(close, 'touch');
+    await waitFor(() => expect(document.activeElement).toBe(message));
+    expect(toolbarShown()).toBe(true);
+
+    await press(text, 'touch'); // The already focused row receives no new focus event.
+    expect(toolbarShown()).toBe(false);
+    expect(document.activeElement).not.toBe(message);
+    await press(text, 'touch', message);
+    expect(toolbarShown()).toBe(true);
   });
 
   it('offers Save or Remove from Saved through the phone toolbar menu', async () => {
@@ -772,22 +808,16 @@ describe('Message toolbar on a phone', () => {
   });
 
   it('keeps an open toolbar when a nested control tap leaves the row focused', async () => {
-    const { text, message, control, pointerFocus } = await mountWithControl();
+    const { text, message, control } = await mountWithControl();
     await press(text, 'touch', message);
     await press(control, 'touch', message);
     expect(toolbarShown()).toBe(true);
 
     act(() => message.blur());
     expect(toolbarShown()).toBe(false);
-    // A programmatic return of tap focus should not reopen it.
+    // The tap gave no focus event; it must not be mistaken for later programmatic focus.
     await act(async () => message.focus());
     expect(document.activeElement).toBe(message);
-    expect(toolbarShown()).toBe(false);
-
-    // A later keyboard focus should still work after the tap gave no focus event.
-    act(() => message.blur());
-    pointerFocus.mockRestore();
-    act(() => message.focus());
     expect(toolbarShown()).toBe(true);
   });
 
