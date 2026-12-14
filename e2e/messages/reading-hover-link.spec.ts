@@ -249,15 +249,20 @@ test('a full-width link leaves More Options reachable in the start gutter', asyn
   expect(dots.x + dots.width / 2).toBeLessThan(line.x);
   await row.getByRole('link', { name: text }).click({ position: { x: 4, y: 10 }, trial: true });
   await more.click();
+  const copyLink = page.getByRole('menuitem', { name: 'Copy Link', exact: true });
   await page.getByRole('menuitem', { name: 'Save for later', exact: true }).click();
   const mark = row.getByRole('img', { name: 'Saved for later' });
   await expect(mark).toBeVisible();
+  // The mark changes optimistically; wait for the save and its focus trap to finish.
+  await expect(copyLink).toHaveCount(0);
 
   await row.focus();
+  await expect(more).toBeVisible();
   await page.keyboard.press('Tab');
   await expect(more).toBeFocused();
   await page.keyboard.press('Enter');
   await page.getByRole('menuitem', { name: 'Remove from Saved', exact: true }).click();
+  await expect(copyLink).toHaveCount(0);
   await expect(mark).toHaveCount(0);
 });
 
