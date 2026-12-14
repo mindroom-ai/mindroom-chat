@@ -47,9 +47,11 @@ vi.mock('../../composer/RoomInput', () => ({
     roomId,
     stagedDraftKey,
     onRoomMessageSent,
+    top,
   }: {
     roomId: string;
     stagedDraftKey: string;
+    top?: ReactNode;
     onRoomMessageSent: (eventId: string) => void;
   }) => {
     const [draft, setDraft] = useAtom(roomIdToMsgDraftAtomFamily(stagedDraftKey));
@@ -61,6 +63,7 @@ vi.mock('../../composer/RoomInput', () => ({
     }, [roomId, onRoomMessageSent]);
     return (
       <>
+        {top}
         <textarea
           aria-label="Draft"
           value={draft.map((node) => Node.string(node)).join('\n')}
@@ -132,7 +135,7 @@ it('pins a detached send through audience changes but ranks afresh on return to 
     store.set(detachedDictationSendsAtom, new Map([[draftKey, { ...entry, status: 'failed' }]]))
   );
   expect(screen.getByRole('button', { name: 'Send to !alpha' })).toBeTruthy();
-  expect(screen.queryByRole('button', { name: '!beta' })).toBeNull();
+  expect(screen.queryByRole('button', { name: /^Post to / })).toBeNull();
 
   view.unmount();
   forgetComposerStateOfSession(store);
@@ -219,7 +222,7 @@ it('opens the confirmed thread in the selected room after detached transcription
   const store = createStore();
   const { dock, onThreadCreated } = makeDock(store);
   render(dock(audienceRooms));
-  fireEvent.click(screen.getByRole('button', { name: '!beta' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Post to !beta' }));
 
   let confirm!: (eventId: string) => void;
   const confirmation = new Promise<string>((resolve) => {
@@ -247,7 +250,7 @@ it('keeps restored text addressed to the selected room when a detached send fail
   const store = createStore();
   const { dock, onThreadCreated } = makeDock(store);
   render(dock(audienceRooms));
-  fireEvent.click(screen.getByRole('button', { name: '!beta' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Post to !beta' }));
 
   const room = makeTestSendRoom();
   const editor = createEditor();
@@ -310,7 +313,7 @@ it.each([
     const store = createStore();
     const { dock, onThreadCreated } = makeDock(store);
     const view = render(dock(audienceRooms));
-    fireEvent.click(screen.getByRole('button', { name: '!beta' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Post to !beta' }));
     const file = new File(['sample'], 'notes.txt');
     const item = {
       file,

@@ -84,6 +84,7 @@
     },
     "composer": {
       "postToRoom": "In {{room}} posten",
+      "recent": "Zuletzt aktiv",
       "draftPinned": "Entwurf für {{room}}",
       "readOnly": "In keinem ausgewählten Raum ist das Posten erlaubt.",
       "searchRooms": "Ziele suchen",
@@ -3533,7 +3534,6 @@
     },
     "composer": {
       "postTo": "Senden an:",
-      "postToRoom": "An #{{room}} senden",
       "chooseRoomAria": "Raum zum Senden auswählen",
       "draftPinned": "Entwurf für #{{room}}",
       "readOnly": "In keinem Raum dieses Space sind Nachrichten erlaubt."

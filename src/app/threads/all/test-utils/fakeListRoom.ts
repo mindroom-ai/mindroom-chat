@@ -79,6 +79,7 @@ export const makeFakeListRoom = (
     myUserId: ME,
     getMyMembership: () => 'join',
     getCanonicalAlias: () => null,
+    getMxcAvatarUrl: () => null,
     membersLoaded: () => true,
     loadMembersIfNeeded: () => Promise.resolve(true),
     getMember: (id: string) => (id === ME ? member : null),

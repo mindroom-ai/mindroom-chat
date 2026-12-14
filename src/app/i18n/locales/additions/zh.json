@@ -82,6 +82,7 @@
     },
     "composer": {
       "postToRoom": "发送到{{room}}",
+      "recent": "最近",
       "draftPinned": "发往{{room}}的草稿",
       "readOnly": "选中的房间均不允许发言。",
       "searchRooms": "搜索发送目标",
@@ -3410,7 +3411,6 @@
     },
     "composer": {
       "postTo": "发送到：",
-      "postToRoom": "发送到 #{{room}}",
       "chooseRoomAria": "选择要发送到的房间",
       "draftPinned": "#{{room}} 的草稿",
       "readOnly": "此空间中没有允许发送消息的房间。"

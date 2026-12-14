@@ -61,11 +61,16 @@ describe('isEmptyEditor as the layout reads it', () => {
   });
 });
 
-function Probe({ menu = false }: { menu?: boolean }) {
+function Probe({ menu = false, headerMenu = false }: { menu?: boolean; headerMenu?: boolean }) {
   const { focused, pressing, setRoot, onPointerDown } = useComposerFocus(true);
   const [discard, setDiscard] = useState(true);
   return (
     <div data-testid="box" ref={setRoot} onPointerDown={onPointerDown}>
+      <div data-composer-header>
+        <button type="button" data-testid="header-button" aria-expanded={headerMenu}>
+          Pick a room
+        </button>
+      </div>
       <input data-testid="text" />
       <button type="button" data-testid="button" aria-expanded={menu}>
         b
@@ -127,6 +132,16 @@ describe('useComposerFocus', () => {
     const { rerender } = render(<Probe menu />);
     expect(state()).toBe('true|false');
     rerender(<Probe menu={false} />);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+    expect(state()).toBe('false|false');
+  });
+
+  it('ignores focus and open menus in the header slot', async () => {
+    const { rerender } = render(<Probe />);
+    act(() => screen.getByTestId('header-button').focus());
+    expect(state()).toBe('false|false');
+
+    rerender(<Probe headerMenu />);
     await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
     expect(state()).toBe('false|false');
   });

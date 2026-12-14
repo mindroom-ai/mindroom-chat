@@ -92,6 +92,7 @@
     },
     "composer": {
       "postToRoom": "النشر إلى ⁨{{room}}⁩",
+      "recent": "الأخيرة",
       "draftPinned": "مسودة لـ ⁨{{room}}⁩",
       "readOnly": "لا تسمح أي غرفة محددة بالنشر.",
       "searchRooms": "البحث عن وجهة",
@@ -4025,7 +4026,6 @@
     },
     "composer": {
       "postTo": "النشر في:",
-      "postToRoom": "النشر في #⁨{{room}}⁩",
       "chooseRoomAria": "اختر غرفة للنشر فيها",
       "draftPinned": "مسودة لـ #⁨{{room}}⁩",
       "readOnly": "لا توجد غرف في هذه المساحة تسمح بالنشر."

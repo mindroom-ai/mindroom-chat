@@ -18,6 +18,7 @@ import {
 } from '../helpers/disposableAccounts';
 import {
   addRoomToSpace,
+  createPrivateRoom,
   createPrivateSpace,
   createThreadFixture,
   joinRoom,
@@ -30,6 +31,7 @@ import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
 const PASSWORD = 'space-threads-e2e-password';
 const SPACE_NAME = 'Dev Workspace';
+const CI_ROOM_NAME = 'Build Coordination';
 const RUN = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const SHOTS_DIR =
   process.env.CAPTURE_SHOTS === '1'
@@ -181,7 +183,7 @@ const seedWorkspace = async (): Promise<SeededWorkspace> => {
   await addRoomToSpace(HOMESERVER, user.accessToken, platformSpaceId, infra.roomId);
 
   const ci = await createThreadFixture(HOMESERVER, user.accessToken, {
-    name: 'ci-runners',
+    name: CI_ROOM_NAME,
     topic: 'Build cache and CI jobs',
     rootBody: 'Cache build artifacts across runners',
     replyBody: 'Cut median CI job runtime by 40%.',
@@ -324,7 +326,12 @@ test.describe.serial('Space Threads overview', () => {
       });
       await expect(roomsPanel.locator('[data-room-option]')).toHaveCount(4);
       await expect(platformOption).toBeVisible();
-      await expectAvatarImageLoaded(roomOption(backendRoomId).locator('img'));
+      const filterAvatar = roomOption(backendRoomId).locator('img');
+      await expectAvatarImageLoaded(filterAvatar);
+      const backendAvatarSrc = (await filterAvatar.getAttribute('src'))!;
+      await expect(
+        page.locator(`[data-space-thread-room-badge="${backendRoomId}"] img`).first()
+      ).toHaveAttribute('src', backendAvatarSrc);
       await expect(roomOption(webRoomId).locator('img')).toHaveCount(0);
       await expect(
         roomOption(webRoomId).locator(`[data-avatar-fallback-id="${webRoomId}"] svg`)
@@ -345,7 +352,7 @@ test.describe.serial('Space Threads overview', () => {
       await expect(threadsPage.getByText('Migrate session cache to Redis cluster')).toBeHidden();
 
       const excludeCI = roomsPanel.getByRole('button', {
-        name: 'Exclude: ci-runners',
+        name: `Exclude: ${CI_ROOM_NAME}`,
         exact: true,
       });
       await excludeCI.click();
@@ -465,16 +472,36 @@ test.describe.serial('Space Threads overview', () => {
       await expect(threadsPage.getByText('Compact card spacing audit')).toBeVisible();
       await expect(threadsPage.getByText('Blue-green deploy rollback checklist')).toBeVisible();
 
-      // Pick infra-ops in the bottom composer and send a new message/thread.
-      await page.locator(`[data-space-composer-target="${infraRoomId}"]`).click();
-      await expect(page.locator('[data-space-composer="true"]')).toHaveAttribute(
-        'data-space-composer-active-target',
-        infraRoomId
-      );
+      // Pick backend-api, then quick-switch the draft to infra-ops without retyping it.
+      await page.setViewportSize({ width: 1160, height: 800 });
+      const composer = page.locator('[data-space-composer]');
+      const picker = composer.locator('[data-space-composer-picker] button');
+      await picker.click();
+      const backendDestination = page.getByRole('menuitemradio', {
+        name: 'backend-api',
+        exact: true,
+      });
+      await expect(backendDestination.locator('img')).toHaveAttribute('src', backendAvatarSrc);
+      await backendDestination.click();
+      await expect(picker).toHaveAccessibleName('Post to backend-api');
+      await expect(picker.locator('img')).toHaveAttribute('src', backendAvatarSrc);
 
-      const composerInput = page.locator('[data-space-composer="true"] [contenteditable="true"]');
-      await composerInput.click();
-      await page.keyboard.type('Rotate staging TLS certificates');
+      const composerInput = composer.locator('[contenteditable="true"]');
+      await composerInput.fill('Rotate staging TLS certificates');
+      const recent = composer.getByRole('group', { name: 'Recent' });
+      const label = recent.getByText(CI_ROOM_NAME, { exact: true });
+      await expect
+        .poll(() => label.evaluate((el) => el.scrollWidth - el.clientWidth), {
+          message: 'the full Recent room name fits at 1160px',
+        })
+        .toBe(0);
+      await recent.getByRole('button', { name: 'Post to infra-ops', exact: true }).click();
+      await expect(composer).toHaveAttribute('data-space-composer-active-target', infraRoomId);
+      await expect(
+        recent.getByRole('button', { name: 'Post to backend-api' }).locator('img')
+      ).toHaveAttribute('src', backendAvatarSrc);
+      await expect(composerInput).toHaveText('Rotate staging TLS certificates');
+      await composerInput.focus();
       await page.keyboard.press('Enter');
 
       // Navigates into the infra-ops room thread with the sent message visible.
@@ -522,7 +549,12 @@ test.describe.serial('Space Threads overview', () => {
       await expect(threadsPage.getByText('Migrate session cache to Redis cluster')).toBeVisible({
         timeout: 20_000,
       });
-      await expect(phone.page.locator('[data-space-composer-picker="true"]')).toBeVisible();
+      const composer = phone.page.locator('[data-space-composer]');
+      await expect(composer.locator('[data-space-composer-picker] button')).toBeVisible();
+      await expect(composer.getByRole('group', { name: 'Recent' })).toBeVisible();
+      expect(await composer.evaluate((el) => el.scrollWidth)).toBe(
+        await composer.evaluate((el) => el.clientWidth)
+      );
       await saveShot(phone.page, 'after-space-threads-phone.png');
 
       await phone.page.locator('#phone-nav-menu-button').tap();
@@ -551,6 +583,78 @@ test.describe.serial('Space Threads overview', () => {
       await expect(phone.page).toHaveURL(/\/lobby\/?$/);
     } finally {
       await phone.context.close();
+    }
+  });
+
+  test('keeps three phone-width shortcuts readable with two very long room names', async ({
+    browser,
+  }) => {
+    const { user } = workspace;
+    const spaceId = await createPrivateSpace(HOMESERVER, user.accessToken, { name: 'Studio' });
+    const names = [
+      'Start here',
+      'Architecture and infrastructure planning for next quarter',
+      'BookingAndCoordinationForTheDesignAndEngineeringWorkshopsProduction',
+      'Lab',
+    ] as const;
+    await Promise.all(
+      names.map(async (name) => {
+        const roomId = await createPrivateRoom(HOMESERVER, user.accessToken, { name });
+        await addRoomToSpace(HOMESERVER, user.accessToken, spaceId, roomId);
+      })
+    );
+    const { page, context } = await openInContext(
+      browser,
+      { ...PHONE, viewport: { width: 320, height: 700 } },
+      'dark-theme',
+      user
+    );
+    try {
+      await page.goto(`/${encodeURIComponent(spaceId)}/threads`);
+      const composer = page.locator('[data-space-composer]');
+      await composer.locator('[data-space-composer-picker] button').tap();
+      for (const name of [names[1], names[2]]) {
+        const row = page.getByRole('menuitemradio', { name, exact: true });
+        expect(
+          await row.getByText(name, { exact: true }).evaluate((el) => {
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            const bounds = range.getBoundingClientRect();
+            const { right, bottom } = el.closest('button')!.getBoundingClientRect();
+            return (
+              range.getClientRects().length > 1 && bounds.right <= right && bounds.bottom <= bottom
+            );
+          }),
+          `the full destination ${name} wraps without clipping`
+        ).toBe(true);
+      }
+      await page.getByRole('menuitemradio', { name: names[0], exact: true }).tap();
+      const shortcuts = composer.getByRole('group', { name: 'Recent' });
+      for (const name of names.slice(1)) {
+        const button = shortcuts.getByRole('button', { name: `Post to ${name}`, exact: true });
+        await expect(button).toBeVisible();
+        expect(
+          await button.evaluate((el, short) => {
+            const row = el.parentElement!.getBoundingClientRect();
+            const buttonRect = el.getBoundingClientRect();
+            const tile = el.firstElementChild!.getBoundingClientRect();
+            const label = el.lastElementChild!;
+            return (
+              buttonRect.top === row.top &&
+              buttonRect.height >= 44 &&
+              buttonRect.left >= row.left &&
+              buttonRect.right <= row.right &&
+              tile.left >= buttonRect.left &&
+              tile.right <= buttonRect.right &&
+              label.clientWidth >= 20 &&
+              (!short || label.clientWidth >= label.scrollWidth)
+            );
+          }, name === 'Lab'),
+          `the shortcut for ${name} fits in one row with a 44px tap target`
+        ).toBe(true);
+      }
+    } finally {
+      await context.close();
     }
   });
 

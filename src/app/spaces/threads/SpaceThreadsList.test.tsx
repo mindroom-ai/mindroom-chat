@@ -614,10 +614,7 @@ describe('AllThreadsList in a Space', () => {
     const rooms = [makeRoom(ROOM_A, 'Engineering'), makeRoom(ROOM_B, 'Design')];
     const mx = makeFakeListClient(rooms);
     const roomsById = new Map(
-      rooms.map((room, i) => [
-        room.roomId,
-        { room, name: room.name, accentColor: i === 0 ? '#111' : '#222' },
-      ])
+      rooms.map((room) => [room.roomId, { room, name: room.name, kind: 'room' as const }])
     );
     const entryKeys = entries.map((e) => e.key);
     const entryByKey = new Map(entries.map((e) => [e.key, e]));
