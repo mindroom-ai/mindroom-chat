@@ -2,9 +2,9 @@ import { CSSProperties, type Ref, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Box, Icon, Icons, Spinner, Text, color, config } from 'folds';
 import type { MatrixClient } from 'matrix-js-sdk';
-import { DialogCloseButton } from '../ui/DialogChrome';
 import { Dialog, Header } from '../ui/glass/GlassPrimitives';
 import { KitButton } from '../ui/kit/Button';
+import { CriticalSpinner } from '../ui/kit/Button.css';
 import { SheetActions } from '../ui/kit/PropertyList';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useAlive } from '../lib/hooks/useAlive';
@@ -127,7 +127,6 @@ export function LogoutDialog({
             {t('sharedUi.logoutDialog.logout')}
           </Text>
         </Box>
-        <DialogCloseButton label={t('sharedUi.logoutDialog.cancel')} onClick={handleClose} />
       </Header>
       <Box direction="Column" gap="400" style={{ padding: config.space.S400, paddingTop: 0 }}>
         {risk !== 'none' && (
@@ -180,7 +179,11 @@ export function LogoutDialog({
             fill="Solid"
             onClick={() => void handleLogout()}
             disabled={loggingOut}
-            before={loggingOut ? <Spinner variant="Critical" fill="Solid" size="200" /> : undefined}
+            before={
+              loggingOut ? (
+                <Spinner variant="Critical" fill="Solid" size="200" className={CriticalSpinner} />
+              ) : undefined
+            }
           >
             {t('sharedUi.logoutDialog.logout')}
           </KitButton>

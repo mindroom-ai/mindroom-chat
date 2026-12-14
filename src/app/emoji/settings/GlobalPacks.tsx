@@ -92,7 +92,7 @@ function RoomPackGroup({
               title={label}
               after={
                 <Checkbox
-                  variant="Success"
+                  variant="Primary"
                   aria-label={label}
                   checked={chosen.has(id)}
                   disabled={disabled}

@@ -1,4 +1,4 @@
-import { style } from '@vanilla-extract/css';
+import { createVar, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { touchTarget } from '../styles/touchTarget';
 import { ControlFocus, TouchControl } from './Fields.css';
@@ -38,15 +38,32 @@ export const Small = style({ minBlockSize: toRem(28) });
 export const Medium = style({ minBlockSize: toRem(32) });
 export const Label = style({ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' });
 export const Menu = style({
-  inlineSize: 'min(18rem, calc(100vi - 2rem))',
+  inlineSize: 'min(max(12rem, var(--picker-trigger-width, 0px)), calc(100vi - 2rem))',
   padding: config.space.S100,
+  selectors: { '&:focus': { outline: 'none' } },
 });
 export const DialogPanel = style({
   inlineSize: 'auto',
   maxInlineSize: 'min(26rem, calc(100vi - 2rem))',
   padding: 0,
 });
-export const Rows = style({ display: 'grid', gap: toRem(2) });
+const fadeStart = createVar();
+const fadeEnd = createVar();
+const rowMask = `linear-gradient(to bottom, transparent, #000 ${fadeStart}, #000 calc(100% - ${fadeEnd}), transparent)`;
+export const Rows = style({
+  display: 'grid',
+  gap: toRem(2),
+  vars: { [fadeStart]: '0px', [fadeEnd]: '0px' },
+  selectors: {
+    '&[data-more-start]': { vars: { [fadeStart]: '0.625rem' } },
+    '&[data-more-end]': { vars: { [fadeEnd]: '0.625rem' } },
+    '&:is([data-more-start], [data-more-end])': {
+      maskImage: rowMask,
+      WebkitMaskImage: rowMask,
+      scrollPaddingBlock: '0.625rem',
+    },
+  },
+});
 export const Option = style([
   TouchControl,
   {

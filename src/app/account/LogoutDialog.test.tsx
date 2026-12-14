@@ -19,7 +19,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it('focuses the header Cancel when hosted in a ModalLayer with default focus', async () => {
+it('focuses the dialog and only offers the explicit actions', async () => {
   vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([
     new DOMRect(),
   ] as unknown as DOMRectList);
@@ -29,11 +29,14 @@ it('focuses the header Cancel when hosted in a ModalLayer with default focus', a
       <LogoutDialog inModalLayer handleClose={close} />
     </ModalLayer>
   );
-  const dialog = within(screen.getByRole('dialog', { name: 'Logout' }));
-  const [closeButton, cancel] = dialog.getAllByRole('button', { name: 'Cancel' });
-  const confirm = dialog.getByRole('button', { name: 'Logout' });
-  expect(dialog.getAllByRole('button')).toEqual([closeButton, confirm, cancel]);
-  await waitFor(() => expect(document.activeElement).toBe(closeButton));
+  const dialog = screen.getByRole('dialog', { name: 'Logout' });
+  const actions = within(dialog);
+  const cancel = actions.getByRole('button', { name: 'Cancel' });
+  const confirm = actions.getByRole('button', { name: 'Logout' });
+  expect(actions.getAllByRole('button')).toEqual([confirm, cancel]);
+  await waitFor(() => expect(document.activeElement).toBe(dialog));
+  fireEvent.click(cancel);
+  expect(close).toHaveBeenCalledOnce();
 });
 
 function LegacyLogout() {

@@ -1,5 +1,24 @@
 import { style } from '@vanilla-extract/css';
 import { config, toRem } from 'folds';
+import { DARK_THEMES } from '../../preferences/themeNames';
+import { TAG_TEXT_COLOR } from './threadTagColor';
+
+export const TAG_HUE = '--thread-tag-hue';
+export const PillTag = style({
+  gap: toRem(3.2),
+  fontSize: toRem(10.4),
+  padding: '0.1rem 0.4rem',
+  borderRadius: toRem(8),
+  backgroundColor: `hsl(var(${TAG_HUE}) 65% 82%)`,
+  color: TAG_TEXT_COLOR,
+  selectors: {
+    [`${DARK_THEMES} &`]: {
+      backgroundColor: `hsl(var(${TAG_HUE}) 48% 32% / 42%)`,
+      color: `hsl(var(${TAG_HUE}) 70% 86%)`,
+      boxShadow: `inset 0 0 0 1px hsl(var(${TAG_HUE}) 55% 64% / 24%)`,
+    },
+  },
+});
 
 export const TAG_DOT_COLOR = '--thread-tag-dot-color';
 

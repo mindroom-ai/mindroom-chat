@@ -1,4 +1,4 @@
-import { createVar } from '@vanilla-extract/css';
+import { createVar, style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import { color, config, toRem } from 'folds';
 import { DARK_THEMES } from '../../preferences/themeNames';
@@ -9,6 +9,14 @@ const hover = '&:not(:disabled):hover';
 const active = '&:not(:disabled):active';
 const mix = (token: string, opacity: number) =>
   `color-mix(in srgb, ${token} ${opacity}%, transparent)`;
+
+// Folds paints the two spinner paths from the selected variant's Main/OnMain tokens.
+export const CriticalSpinner = style({
+  vars: {
+    [color.Critical.Main]: mix('currentColor', 26),
+    [color.Critical.OnMain]: 'currentColor',
+  },
+});
 
 export const Button = recipe({
   base: [
@@ -98,6 +106,8 @@ export const Button = recipe({
         color: color.Primary.OnMain,
         boxShadow: 'inset 0 1px 0 rgb(255 255 255 / 22%), 0 1px 3px rgb(0 0 0 / 16%)',
         selectors: {
+          // Keep the palette's hue with a consistent, near-black foreground.
+          [`${DARK_THEMES} &`]: { color: '#101018' },
           [hover]: { backgroundColor: color.Primary.MainHover },
           [active]: { backgroundColor: color.Primary.MainActive },
         },
@@ -129,7 +139,13 @@ export const Button = recipe({
       style: {
         backgroundColor: color.Critical.Main,
         color: color.Critical.OnMain,
-        selectors: { [hover]: { backgroundColor: color.Critical.MainHover } },
+        selectors: {
+          [hover]: { backgroundColor: color.Critical.MainHover },
+          [active]: { backgroundColor: color.Critical.MainActive },
+          [`${DARK_THEMES} &`]: { backgroundColor: '#A0273F', color: '#FFFFFF' },
+          [`${DARK_THEMES} ${hover}`]: { backgroundColor: '#B12E49' },
+          [`${DARK_THEMES} ${active}`]: { backgroundColor: '#871B33' },
+        },
       },
     },
   ],

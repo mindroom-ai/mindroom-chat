@@ -153,10 +153,6 @@ export function ThreadActionsMenu({
   const [requestError, setRequestError] = useState<{ error: unknown }>();
   // A regeneration request was sent: the dialog says so until Done.
   const [requested, setRequested] = useState(false);
-  const doneRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (requested) doneRef.current?.focus();
-  }, [requested]);
 
   useAgentTrustVersion(room.roomId);
   const agents = members.filter(
@@ -425,12 +421,17 @@ export function ThreadActionsMenu({
 
   if (dialog === 'regenerate' && requested) {
     return (
-      <ActionDialog label={t('threadActions.regenerate')} onClose={closeDialog} busy={false}>
+      <ActionDialog
+        key="requested"
+        label={t('threadActions.regenerate')}
+        onClose={closeDialog}
+        busy={false}
+      >
         <Text role="status" size="T300">
           {t('threadActions.requested')}
         </Text>
         <SheetActions layout="stacked">
-          <KitButton ref={doneRef} tone="primary" onClick={closeDialog}>
+          <KitButton tone="primary" onClick={closeDialog}>
             {t('threadActions.done')}
           </KitButton>
         </SheetActions>

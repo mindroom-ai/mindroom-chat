@@ -1,4 +1,5 @@
 import {
+  type CSSProperties,
   type KeyboardEventHandler,
   type ReactNode,
   type RefObject,
@@ -50,6 +51,7 @@ function TrappedPicker({
   role,
   id,
   panelClassName,
+  triggerWidth,
   focusOnOpen,
   onKeyDown,
   children,
@@ -61,6 +63,7 @@ function TrappedPicker({
   role: PickerRole;
   id: string;
   panelClassName?: string;
+  triggerWidth: number;
   focusOnOpen?: (panel: HTMLDivElement) => boolean;
   onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
   children: ReactNode;
@@ -93,6 +96,11 @@ function TrappedPicker({
         role={role}
         aria-label={label}
         tabIndex={-1}
+        style={
+          role === 'menu' && triggerWidth > 0
+            ? ({ '--picker-trigger-width': `${Math.round(triggerWidth)}px` } as CSSProperties)
+            : undefined
+        }
         className={classNames(
           role === 'dialog' ? css.DialogPanel : css.Menu,
           ScrollableMenu,
@@ -114,7 +122,7 @@ export function PickerPopover({
   trigger,
   open,
   ...props
-}: Omit<Parameters<typeof TrappedPicker>[0], 'contentRef'> & {
+}: Omit<Parameters<typeof TrappedPicker>[0], 'contentRef' | 'triggerWidth'> & {
   trigger: ReactNode;
   open: boolean;
 }) {
@@ -129,7 +137,9 @@ export function PickerPopover({
       offset={4}
       anchor={anchor}
       data-owns-focus=""
-      content={anchor && <TrappedPicker {...props} contentRef={contentRef} />}
+      content={
+        anchor && <TrappedPicker {...props} contentRef={contentRef} triggerWidth={anchor.width} />
+      }
     >
       {trigger}
     </PopOut>

@@ -243,7 +243,7 @@ it('returns focus to the explicit opener rather than the control focused on lazy
     other.focus();
     expect(document.activeElement).toBe(other);
     await openProfiles(opener);
-    await waitFor(() => expect(document.activeElement).toBe(button('Close')));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('dialog')));
     fireEvent.click(button('Close'));
     await waitFor(() => expect(document.activeElement).toBe(opener));
   } finally {

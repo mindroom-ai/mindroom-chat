@@ -1,7 +1,11 @@
 import { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Icon, IconSrc, Icons, Text, color, config } from 'folds';
+import { Box, Icon, IconSrc, Icons, Text } from 'folds';
+import { IconCircle, IconCircleDot } from '@tabler/icons-react';
+import { isComposingKey } from '../../lib/keyboard';
+import { KitButton } from '../../ui/kit/Button';
 import { CreateRoomAccess } from '../../matrix/createRoomTypes';
+import * as css from './CreateRoomAccessSelector.css';
 
 type AccessOption = {
   access: CreateRoomAccess;
@@ -50,30 +54,38 @@ export function CreateRoomAccessSelector(props: CreateRoomAccessSelectorProps) {
 
   return (
     <Box direction="Column" gap="100" role="radiogroup">
-      {options.map((option) => {
+      {options.map((option, index) => {
         const selected = option.access === value;
+        const Marker = selected ? IconCircleDot : IconCircle;
         return (
-          <button
+          <KitButton
             key={option.access}
-            type="button"
             role="radio"
             aria-checked={selected}
+            tabIndex={selected ? 0 : -1}
             disabled={disabled}
+            tone={selected ? 'primary' : 'neutral'}
+            fill={selected ? 'Soft' : 'None'}
+            className={css.Option}
+            before={<Marker size={14} aria-hidden />}
             onClick={() => onSelect(option.access)}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: config.space.S300,
-              padding: `${config.space.S300} ${config.space.S400}`,
-              textAlign: 'start',
-              font: 'inherit',
-              color: 'inherit',
-              cursor: disabled ? 'default' : 'pointer',
-              borderRadius: config.radii.R400,
-              border: `${config.borderWidth.B300} solid ${
-                selected ? color.Primary.Main : color.SurfaceVariant.ContainerLine
-              }`,
-              backgroundColor: selected ? color.Primary.Container : color.SurfaceVariant.Container,
+            onKeyDown={(event) => {
+              if (event.altKey || event.ctrlKey || event.metaKey || isComposingKey(event)) return;
+              const { key } = event;
+              const step =
+                key === 'ArrowDown' || key === 'ArrowRight'
+                  ? 1
+                  : key === 'ArrowUp' || key === 'ArrowLeft'
+                    ? -1
+                    : 0;
+              if (!step) return;
+              event.preventDefault();
+              event.stopPropagation();
+              const next = (index + step + options.length) % options.length;
+              onSelect(options[next]!.access);
+              event.currentTarget.parentElement
+                ?.querySelectorAll<HTMLButtonElement>('[role="radio"]')
+                [next]?.focus();
             }}
           >
             <Icon size="200" src={option.icon} filled={selected} />
@@ -83,8 +95,7 @@ export function CreateRoomAccessSelector(props: CreateRoomAccessSelectorProps) {
                 {option.hint}
               </Text>
             </Box>
-            {selected && <Icon size="100" src={Icons.Check} />}
-          </button>
+          </KitButton>
         );
       })}
     </Box>

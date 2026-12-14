@@ -48,7 +48,8 @@ it('connects text labels, descriptions and clear action to the actual input', ()
   );
   const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Title' });
   expect(input.value).toBe('Orchard');
-  expect(input.getAttribute('aria-describedby')).toBe(screen.getByText('Use a short title').id);
+  const hint = document.getElementById(input.getAttribute('aria-describedby')!);
+  expect(hint?.textContent).toBe('Use a short title');
   fireEvent.click(screen.getByRole('button', { name: 'Clear title' }));
   expect(onClear).toHaveBeenCalledTimes(1);
   expect(document.activeElement).toBe(input);
@@ -87,28 +88,32 @@ it.each([undefined, null, false, true, ''])(
   }
 );
 
-it.each([false, true])('keeps element slots direct and ordered with readOnly=%s', (readOnly) => {
-  render(
-    <TextField
-      label="Title"
-      before={<strong>Prefix</strong>}
-      after={<em>Suffix</em>}
-      readOnly={readOnly}
-      clear={{ label: 'Clear title', onClear: vi.fn() }}
-    />
-  );
-  const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Title' });
-  const suffix = screen.getByText('Suffix');
-  expect(input.readOnly).toBe(readOnly);
-  expect(input.previousElementSibling).toBe(screen.getByText('Prefix'));
-  expect(input.nextElementSibling).toBe(suffix);
-  if (readOnly) {
-    expect(suffix.nextElementSibling).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Clear title' })).toBeNull();
-  } else {
-    expect(suffix.nextElementSibling).toBe(screen.getByRole('button', { name: 'Clear title' }));
+it.each([false, true])(
+  'isolates element slots without changing their order with readOnly=%s',
+  (readOnly) => {
+    render(
+      <TextField
+        label="Title"
+        before={<strong>Prefix</strong>}
+        after={<em>Suffix</em>}
+        readOnly={readOnly}
+        clear={{ label: 'Clear title', onClear: vi.fn() }}
+      />
+    );
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Title' });
+    const suffix = screen.getByText('Suffix').parentElement!;
+    expect(input.readOnly).toBe(readOnly);
+    expect(input.previousElementSibling).toBe(screen.getByText('Prefix').parentElement);
+    expect(input.nextElementSibling).toBe(suffix);
+    expect(suffix.dir).toBe('auto');
+    if (readOnly) {
+      expect(suffix.nextElementSibling).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Clear title' })).toBeNull();
+    } else {
+      expect(suffix.nextElementSibling).toBe(screen.getByRole('button', { name: 'Clear title' }));
+    }
   }
-});
+);
 
 it.each(['appears', 'disappears'])('preserves the suffix selection when clear %s', (transition) => {
   const showClear = transition === 'appears';
