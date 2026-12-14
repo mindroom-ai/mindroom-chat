@@ -1460,13 +1460,9 @@
         "signingIn": "Anmeldung auf diesem Mac..."
       },
       "title": {
-        "allowFull": "{{agent}} Vollzugriff auf diesen Mac erlauben?",
-        "browserPair": "{{agent}} Zugriff auf deinen Mac geben",
         "chooseLimits": "Grenzen festlegen",
         "default": "Mac-Computerzugriff",
-        "editLimits": "Grenzen bearbeiten",
-        "manageAgent": "{{agent}} auf diesem Mac",
-        "pickAgent": "Einem Agenten Zugriff auf diesen Mac geben"
+        "editLimits": "Grenzen bearbeiten"
       },
       "unavailable": {
         "description": "Mac-Computerzugriff ist auf diesem Gerät nicht verfügbar."

@@ -1460,13 +1460,9 @@
         "signingIn": "Signing in on this Mac..."
       },
       "title": {
-        "allowFull": "Allow {{agent}} full access to this Mac?",
-        "browserPair": "Give {{agent}} access to your Mac",
         "chooseLimits": "Choose limits",
         "default": "Mac Computer Access",
-        "editLimits": "Edit limits",
-        "manageAgent": "{{agent}} on this Mac",
-        "pickAgent": "Give an agent access to this Mac"
+        "editLimits": "Edit limits"
       },
       "unavailable": {
         "description": "Mac Computer Access is not available on this device."

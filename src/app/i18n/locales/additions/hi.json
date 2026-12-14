@@ -1460,13 +1460,9 @@
         "signingIn": "इस Mac पर साइन इन हो रहा है..."
       },
       "title": {
-        "allowFull": "क्या {{agent}} को इस Mac का पूर्ण एक्सेस दें?",
-        "browserPair": "{{agent}} को अपने Mac का एक्सेस दें",
         "chooseLimits": "सीमाएँ चुनें",
         "default": "Mac कंप्यूटर एक्सेस",
-        "editLimits": "सीमाएँ संपादित करें",
-        "manageAgent": "इस Mac पर {{agent}}",
-        "pickAgent": "किसी एजेंट को इस Mac का एक्सेस दें"
+        "editLimits": "सीमाएँ संपादित करें"
       },
       "unavailable": {
         "description": "इस डिवाइस पर Mac कंप्यूटर एक्सेस उपलब्ध नहीं है।"

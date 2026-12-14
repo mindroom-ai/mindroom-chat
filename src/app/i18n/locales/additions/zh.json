@@ -1436,13 +1436,9 @@
         "signingIn": "正在此 Mac 上登录..."
       },
       "title": {
-        "allowFull": "允许 {{agent}} 完全访问此 Mac？",
-        "browserPair": "授予 {{agent}} 访问你的 Mac 的权限",
         "chooseLimits": "选择限制",
         "default": "Mac 电脑访问",
-        "editLimits": "编辑限制",
-        "manageAgent": "此 Mac 上的 {{agent}}",
-        "pickAgent": "授予智能体访问此 Mac 的权限"
+        "editLimits": "编辑限制"
       },
       "unavailable": {
         "description": "此设备不支持 Mac 电脑访问。"

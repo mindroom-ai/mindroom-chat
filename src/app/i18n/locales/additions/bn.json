@@ -1460,13 +1460,9 @@
         "signingIn": "এই Mac-এ সাইন ইন করা হচ্ছে..."
       },
       "title": {
-        "allowFull": "{{agent}}-কে এই Mac-এ সম্পূর্ণ অ্যাক্সেসের অনুমতি দেবেন?",
-        "browserPair": "{{agent}}-কে আপনার Mac-এর অ্যাক্সেস দিন",
         "chooseLimits": "সীমা নির্ধারণ করুন",
         "default": "Mac কম্পিউটার অ্যাক্সেস",
-        "editLimits": "সীমা সম্পাদনা করুন",
-        "manageAgent": "এই Mac-এ {{agent}}",
-        "pickAgent": "একটি এজেন্টকে এই Mac-এর অ্যাক্সেস দিন"
+        "editLimits": "সীমা সম্পাদনা করুন"
       },
       "unavailable": {
         "description": "এই ডিভাইসে Mac কম্পিউটার অ্যাক্সেস উপলব্ধ নয়।"

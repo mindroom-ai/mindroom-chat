@@ -28,8 +28,8 @@ import {
 import { fullAccessDisclosure, isControllerFullAccess, useDesktopT } from './desktopAccessHelpers';
 import * as css from './desktopAccess.css';
 
-export type GuiControlChoice = 'observe' | '15m' | '1h' | 'full';
-export type ShellApprovalChoice = 'ask' | '15m' | '1h' | 'until_revoked';
+type GuiControlChoice = 'observe' | '15m' | '1h' | 'full';
+type ShellApprovalChoice = 'ask' | '15m' | '1h' | 'until_revoked';
 
 export type ChooseLimitsResult = {
   mode: DesktopAccessMode;
@@ -97,27 +97,17 @@ const buildResult = (
   shellApproval: ShellApprovalChoice,
   limits: { allowedAppIds: string[]; fileRoots: string[]; shellEnabled: boolean }
 ): ChooseLimitsResult => {
-  if (guiChoice === 'full') {
-    return { mode: 'full', limits: { ...limits, shellAutoApproveUntilRevoked: true } };
-  }
-  const { shellEnabled } = limits;
   const controlDurationSeconds =
     guiChoice === '15m' ? FIFTEEN_MINUTES : guiChoice === '1h' ? ONE_HOUR : undefined;
   const shellAutoApproveSeconds =
-    shellEnabled && shellApproval === '15m'
-      ? FIFTEEN_MINUTES
-      : shellEnabled && shellApproval === '1h'
-        ? ONE_HOUR
-        : undefined;
+    shellApproval === '15m' ? FIFTEEN_MINUTES : shellApproval === '1h' ? ONE_HOUR : undefined;
   return {
-    mode: 'restricted',
+    mode: guiChoice === 'full' ? 'full' : 'restricted',
     limits: {
       ...limits,
       ...(controlDurationSeconds !== undefined ? { controlDurationSeconds } : {}),
       ...(shellAutoApproveSeconds !== undefined ? { shellAutoApproveSeconds } : {}),
-      ...(shellEnabled && shellApproval === 'until_revoked'
-        ? { shellAutoApproveUntilRevoked: true }
-        : {}),
+      ...(shellApproval === 'until_revoked' ? { shellAutoApproveUntilRevoked: true } : {}),
     },
   };
 };
@@ -147,7 +137,7 @@ export function ChooseLimitsForm({
   const config = snapshot?.status?.config;
   const savedApps = config?.allowed_app_ids ?? [];
 
-  const [guiChoice, setGuiChoice] = useState<GuiControlChoice>(() =>
+  const [draftGuiChoice, setGuiChoice] = useState<GuiControlChoice>(() =>
     initialGuiChoice(snapshot, reviewingResume, controllerKey)
   );
   const [draftShellApproval, setShellApproval] = useState<ShellApprovalChoice>(() =>
@@ -161,27 +151,30 @@ export function ChooseLimitsForm({
       ? savedApps.includes(PRIMARY_SCREEN)
       : config?.state !== 'ready' || !config.enabled
   );
-  const fullAccess = guiChoice === 'full';
-  // Preview the required Full Access grants without changing the restricted draft.
-  const shellApproval = fullAccess ? 'until_revoked' : draftShellApproval;
+  const fullAccess = draftGuiChoice === 'full';
   const enablesSharedCapabilities = fullAccess && !hasSharedFullAccessCapabilities(config);
-  const {
-    locked: sharedCapabilitiesLocked,
-    shellEnabled,
-    fullScreen,
-  } = resolveSharedDesktopCapabilities(
+  // Resolve the restricted settings before overlaying Full Access. Only these settings
+  // can support a timed GUI choice, even when the Full Access preview shows all apps.
+  const restricted = resolveSharedDesktopCapabilities(
     config,
     {
-      mode: fullAccess ? 'full' : 'restricted',
+      mode: 'restricted',
       controllerKey,
       shellEnabled: draftShellEnabled,
       fullScreen: draftFullScreen,
     },
     Object.keys(snapshot?.consent ?? {})
   );
+  const sharedCapabilitiesLocked = restricted.locked;
+  const shellEnabled = fullAccess || restricted.shellEnabled;
+  const fullScreen = fullAccess || restricted.fullScreen;
+  const shellApproval = fullAccess ? 'until_revoked' : shellEnabled ? draftShellApproval : 'ask';
   const [selectedAppIds, setSelectedAppIds] = useState<string[]>(() =>
     savedApps.filter((id) => id !== PRIMARY_SCREEN)
   );
+  const hasRestrictedGui = restricted.fullScreen || selectedAppIds.length > 0;
+  const guiChoice = fullAccess || hasRestrictedGui ? draftGuiChoice : 'observe';
+  const allowedAppIds = fullScreen ? [PRIMARY_SCREEN, ...selectedAppIds] : selectedAppIds;
   const [fileRoots, setFileRoots] = useState<string[]>(() => [
     ...(snapshot?.status?.config.file_roots ?? []),
   ]);
@@ -221,24 +214,22 @@ export function ChooseLimitsForm({
   }, [installedApps, selectedAppIds]);
 
   const handleShellApprovalChange = (next: ShellApprovalChoice) => {
-    setShellApproval(next);
-    if (fullAccess && next !== 'until_revoked') {
-      setShellEnabled(true);
-      setGuiChoice('1h');
+    if (fullAccess) {
+      if (next === 'until_revoked') return;
+      setGuiChoice('observe');
+      if (!restricted.shellEnabled) setShellEnabled(true);
     }
+    setShellApproval(next);
   };
 
   const handleShellEnabledChange = (next: boolean) => {
     setShellEnabled(next);
-    if (fullAccess && !next) setGuiChoice('1h');
+    if (fullAccess) setGuiChoice('observe');
   };
 
   const handleFullScreenChange = (next: boolean) => {
     setFullScreen(next);
-    if (!next) {
-      if (selectedAppIds.length === 0) setGuiChoice('observe');
-      else if (fullAccess) setGuiChoice('1h');
-    }
+    if (fullAccess || (!next && selectedAppIds.length === 0)) setGuiChoice('observe');
   };
 
   const toggleApp = (bundleId: string) => {
@@ -246,9 +237,7 @@ export function ChooseLimitsForm({
       ? selectedAppIds.filter((id) => id !== bundleId)
       : [...selectedAppIds, bundleId];
     setSelectedAppIds(next);
-    if (!fullScreen && next.length === 0 && guiChoice !== 'observe') {
-      setGuiChoice('observe');
-    }
+    if (!restricted.fullScreen && next.length === 0) setGuiChoice('observe');
   };
 
   const addFolder = async () => {
@@ -296,8 +285,7 @@ export function ChooseLimitsForm({
     },
   ];
 
-  const hasCapability =
-    fullScreen || selectedAppIds.length > 0 || fileRoots.length > 0 || shellEnabled;
+  const hasCapability = allowedAppIds.length > 0 || fileRoots.length > 0 || shellEnabled;
   const reconnectForFull = fullAccess && needsReconnectForFull;
   const saveLabel = reconnectForFull
     ? dt('featureUi.desktopAccess.actions.reconnectForFull', 'Reconnect for Full Access')
@@ -333,11 +321,7 @@ export function ChooseLimitsForm({
             pending={busy}
             onClick={() =>
               onSave(
-                buildResult(guiChoice, shellApproval, {
-                  allowedAppIds: fullScreen ? [PRIMARY_SCREEN, ...selectedAppIds] : selectedAppIds,
-                  fileRoots,
-                  shellEnabled,
-                })
+                buildResult(guiChoice, shellApproval, { allowedAppIds, fileRoots, shellEnabled })
               )
             }
           >
@@ -364,7 +348,11 @@ export function ChooseLimitsForm({
           <MacAccessChoices
             label={guiLabel}
             value={guiChoice}
-            options={guiOptions}
+            options={
+              hasRestrictedGui
+                ? guiOptions
+                : guiOptions.filter(({ value }) => value === 'observe' || value === 'full')
+            }
             disabled={busy}
             onChange={setGuiChoice}
           />
@@ -390,7 +378,7 @@ export function ChooseLimitsForm({
             label={shellLabel}
             value={shellApproval}
             options={shellApprovalOptions}
-            disabled={busy || !shellEnabled || (sharedCapabilitiesLocked && !config?.shell_enabled)}
+            disabled={busy || (sharedCapabilitiesLocked ? !restricted.shellEnabled : !shellEnabled)}
             onChange={handleShellApprovalChange}
           />
           {!shellEnabled && (

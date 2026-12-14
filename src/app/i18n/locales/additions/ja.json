@@ -1436,13 +1436,9 @@
         "signingIn": "この Mac でサインイン中..."
       },
       "title": {
-        "allowFull": "{{agent}} にこの Mac へのフルアクセスを許可しますか？",
-        "browserPair": "{{agent}} に Mac へのアクセスを許可",
         "chooseLimits": "制限を選択",
         "default": "Mac コンピューターアクセス",
-        "editLimits": "制限を編集",
-        "manageAgent": "この Mac の {{agent}}",
-        "pickAgent": "エージェントにこの Mac へのアクセスを許可"
+        "editLimits": "制限を編集"
       },
       "unavailable": {
         "description": "このデバイスでは Mac コンピューターアクセスを利用できません。"

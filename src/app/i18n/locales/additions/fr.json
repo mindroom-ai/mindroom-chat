@@ -1484,13 +1484,9 @@
         "signingIn": "Connexion sur ce Mac..."
       },
       "title": {
-        "allowFull": "Autoriser {{agent}} à accéder totalement à ce Mac ?",
-        "browserPair": "Donner à {{agent}} l'accès à votre Mac",
         "chooseLimits": "Choisir des limites",
         "default": "Accès à l'ordinateur Mac",
-        "editLimits": "Modifier les limites",
-        "manageAgent": "{{agent}} sur ce Mac",
-        "pickAgent": "Donner à un agent l'accès à ce Mac"
+        "editLimits": "Modifier les limites"
       },
       "unavailable": {
         "description": "L'accès à l'ordinateur Mac n'est pas disponible sur cet appareil."

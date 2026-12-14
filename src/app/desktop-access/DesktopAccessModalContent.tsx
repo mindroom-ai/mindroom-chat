@@ -500,7 +500,11 @@ export function DesktopAccessModalContent({
 
   return (
     <>
-      <DesktopAccessModalHeader title={title} onClose={handleClose} />
+      <DesktopAccessModalHeader
+        title={title}
+        identity={activeAgent && { agentName: activeAgent.displayName }}
+        onClose={handleClose}
+      />
       {renderContent()}
     </>
   );

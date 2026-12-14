@@ -9,9 +9,11 @@ import * as css from './desktopAccess.css';
 
 export function DesktopAccessModalHeader({
   title,
+  identity,
   onClose,
 }: {
   title: string;
+  identity?: { agentName: string; requester?: string };
   onClose: () => void;
 }) {
   const dt = useDesktopT();
@@ -20,6 +22,14 @@ export function DesktopAccessModalHeader({
       <Box grow="Yes">
         <Text as="h2" size="H4" data-dialog-title="" className={css.WrapText}>
           {title}
+          {identity?.agentName && (
+            <span className="visually-hidden">
+              {': '}
+              <bdi>{identity.agentName}</bdi>
+              {identity.requester && ', '}
+              {identity.requester && <bdi>{identity.requester}</bdi>}
+            </span>
+          )}
         </Text>
       </Box>
       <DialogCloseButton
@@ -97,7 +107,7 @@ export function MacAccessIdentity({
   );
 }
 
-export function DeviceIdentity({ id }: { id: string }) {
+function DeviceIdentity({ id }: { id: string }) {
   const dt = useDesktopT();
   return (
     <Text size="T200" priority="300" className={css.WrapText}>

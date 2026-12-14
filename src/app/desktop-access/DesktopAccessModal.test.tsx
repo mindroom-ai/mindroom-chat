@@ -412,7 +412,11 @@ describe('DesktopAccessModal', () => {
     renderWithStore(<DesktopAccessModalRenderer />, store);
 
     const allow = await screen.findByRole('button', { name: 'Allow Full Access' });
-    expect(screen.getByRole('dialog', { name: 'Mac Computer Access' })).toBeTruthy();
+    const name = /^Mac Computer Access\s*:\s*Code$/;
+    const dialog = screen.getByRole('dialog', { name });
+    const heading = within(dialog).getByRole('heading', { level: 2, name });
+    expect(heading).toBe(within(dialog).getByText('Mac Computer Access'));
+    expect(heading.querySelector('bdi')?.textContent).toBe('Code');
     const id = screen.getByTestId('desktop-access-agent-id');
     expect(id.textContent).toBe('@mindroom_code:example.org');
     expect(id.querySelector('bdi')?.dir).toBe('ltr');
@@ -564,6 +568,7 @@ describe('DesktopAccessModal', () => {
     const codeButton = await screen.findByRole('button', { name: /@mindroom_code:example.org/ });
     const researchButton = screen.getByRole('button', { name: /@mindroom_code_ab12:example.org/ });
     expect(codeButton.textContent).toContain('Full Access active');
+    expect(screen.getByRole('dialog', { name: 'Mac Computer Access' })).toBeTruthy();
     const pickerId = within(researchButton).getByText('@mindroom_code_ab12:example.org');
     expect(pickerId.getAttribute('dir')).toBe('ltr');
 
@@ -574,7 +579,7 @@ describe('DesktopAccessModal', () => {
       '@mindroom_code_ab12:example.org'
     );
     fireEvent.click(screen.getByRole('button', { name: 'Choose limits...' }));
-    expect(screen.getByRole('dialog', { name: 'Choose limits' })).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: /^Choose limits\s*:\s*Code$/ })).toBeTruthy();
     const id = screen.getByTestId('desktop-access-agent-id').querySelector('bdi');
     expect(id?.textContent).toBe('@mindroom_code_ab12:example.org');
     expect(id?.dir).toBe('ltr');
@@ -613,11 +618,13 @@ describe('DesktopAccessModal', () => {
     expect(screen.queryByText('Full Access active')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /@mindroom_code:example.org/ }));
     expect(await screen.findByText('Control paused')).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: /^Mac Computer Access\s*:\s*Code$/ })).toBeTruthy();
     expect(screen.queryByText('Full Access active')).toBeNull();
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Edit limits...' }));
     });
+    expect(screen.getByRole('dialog', { name: /^Edit limits\s*:\s*Code$/ })).toBeTruthy();
     const full = screen.getByRole('radio', { name: 'Full Access until revoked' });
     const shell = screen.getByRole('switch', { name: 'Allow shell commands on this Mac' });
     const screenSwitch = screen.getByRole('switch', { name: 'Full screen (primary-screen)' });
@@ -1296,6 +1303,7 @@ describe('DesktopAccessModal', () => {
     renderWithStore(<DesktopAccessModalRenderer />, store);
 
     const sendBtn = await screen.findByRole('button', { name: 'Send to Studio Mac' });
+    expect(screen.getByRole('dialog', { name: /^Mac Computer Access\s*:\s*Code$/ })).toBeTruthy();
     expect(screen.getByText(SHARED_DISCLOSURE)).toBeTruthy();
     const roster = within(await screen.findByRole('region', { name: 'Paired computers' }));
     expect(roster.getByText('Travel Mac')).toBeTruthy();
@@ -1776,6 +1784,7 @@ describe('DesktopAccessModal', () => {
       observe.focus();
       fireEvent.keyDown(observe, { key: 'ArrowUp' });
       expect(full.getAttribute('aria-checked')).toBe('true');
+      fireEvent.click(screen.getByRole('radio', { name: 'Auto-approve until revoked' }));
       fireEvent.keyDown(full, { key: 'ArrowUp' });
       expect(timed().getAttribute('aria-checked')).toBe('true');
       save();
@@ -1788,29 +1797,55 @@ describe('DesktopAccessModal', () => {
     }
   );
 
-  it('saves an explicit timed shell approval when downgrading Full Access', () => {
-    const allowedAppIds = ['com.apple.Safari'];
-    const snapshot = makeSnapshot({ allowedAppIds, shellEnabled: false });
-    const onSave = vi.fn();
-    renderWithStore(
-      <ChooseLimitsForm agentName="Helper" snapshot={snapshot} onSave={onSave} onCancel={vi.fn()} />
-    );
+  it.each([false, true])(
+    'saves the selected shell and GUI grants after leaving Full Access (has app: %s)',
+    async (hasApp) => {
+      const controller = {
+        controller_key: 'ctrl:code',
+        user_id: '@mindroom_code:example.org',
+        device_id: 'DEV1',
+        ed25519: 'KEY1',
+        allowed_requester_ids: ['@alice:example.org'],
+        allowed_agent_names: ['code'],
+      };
+      const allowedAppIds = hasApp ? ['com.apple.Safari'] : [];
+      const access = makeDesktopAccessMock(
+        makeSnapshot({ allowedAppIds, shellEnabled: !hasApp, controllers: [controller] })
+      );
+      mocks.mx = makeRoomClient([]);
+      const store = createStore();
+      store.set(desktopAccessModalAtom, { agentUserId: controller.user_id, agentName: 'code' });
+      renderWithStore(<DesktopAccessModalRenderer />, store);
 
-    fireEvent.click(screen.getByRole('radio', { name: 'Full Access until revoked' }));
-    fireEvent.click(screen.getByRole('radio', { name: 'Auto-approve for 15 min' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Allow with limits' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Edit limits...' }));
+      fireEvent.click(screen.getByRole('radio', { name: 'Full Access until revoked' }));
+      const timedGui = () => screen.queryByRole('radio', { name: 'Allow control for 1 hour' });
+      if (!hasApp) expect(timedGui()).toBeNull();
+      const timedShell = screen.getByRole('radio', { name: 'Auto-approve for 15 min' });
+      fireEvent.click(timedShell);
+      expect(timedShell.getAttribute('aria-checked')).toBe('true');
+      expect(screen.getByRole('radio', { name: 'Observe only', checked: true })).toBeTruthy();
+      if (hasApp) fireEvent.click(screen.getByRole('radio', { name: 'Allow control for 1 hour' }));
+      else expect(timedGui()).toBeNull();
 
-    expect(onSave).toHaveBeenCalledExactlyOnceWith({
-      mode: 'restricted',
-      limits: {
-        allowedAppIds,
-        fileRoots: [],
-        shellEnabled: true,
-        controlDurationSeconds: 3600,
-        shellAutoApproveSeconds: 900,
-      },
-    });
-  });
+      fireEvent.click(screen.getByRole('button', { name: 'Save limits' }));
+      await waitFor(() =>
+        expect(access.updateLimits).toHaveBeenCalledExactlyOnceWith(
+          {
+            controllerKey: controller.controller_key,
+            agentName: 'code',
+            mode: 'restricted',
+            allowedAppIds,
+            fileRoots: [],
+            shellEnabled: true,
+            shellAutoApproveSeconds: 900,
+            ...(hasApp ? { controlDurationSeconds: 3600 } : {}),
+          },
+          ACCOUNT_KEY
+        )
+      );
+    }
+  );
 
   it('lets app labels toggle their checkbox and keeps save errors beside the footer actions', async () => {
     const paired = makeSnapshot({
@@ -2359,7 +2394,7 @@ describe('IncomingPairInviteModal', () => {
     );
     expect(screen.getByText('Device: AGENTDEV')).toBeTruthy();
     expect(screen.getByText('Device: BROWSER1')).toBeTruthy();
-    expect(screen.getByText('Chrome on Mac')).toBeTruthy();
+    expect(screen.getByText('Chrome on Mac', { selector: 'dd bdi' })).toBeTruthy();
     expect(screen.getByText('Local MindRoom: Studio Mac')).toBeTruthy();
   };
 
@@ -2425,7 +2460,11 @@ describe('IncomingPairInviteModal', () => {
     store.set(incomingPairInviteAtom, sampleIncoming);
     renderWithStore(<IncomingPairInviteModal />, store);
 
-    expect(await screen.findByRole('dialog', { name: 'Pairing request' })).toBeTruthy();
+    expect(
+      await screen.findByRole('dialog', {
+        name: /^Pairing request\s*:\s*code\s*,\s*Chrome on Mac$/,
+      })
+    ).toBeTruthy();
     expect(screen.getByText('654321')).toBeTruthy();
     expectIdentity();
     expect(
@@ -2509,7 +2548,11 @@ describe('IncomingPairInviteModal', () => {
     store.set(incomingPairInviteAtom, sampleIncoming);
     renderWithStore(<IncomingPairInviteModal />, store);
     fireEvent.click(await screen.findByRole('button', { name: 'Allow Full Access' }));
-    expect(await screen.findByRole('dialog', { name: 'Could not pair' })).toBeTruthy();
+    expect(
+      await screen.findByRole('dialog', {
+        name: /^Could not pair\s*:\s*code\s*,\s*Chrome on Mac$/,
+      })
+    ).toBeTruthy();
     expectIdentity();
   });
 
@@ -2530,7 +2573,9 @@ describe('IncomingPairInviteModal', () => {
       screen.getByText('Make sure this 6-digit code matches Chrome on Mac before approving.')
     ).toBeTruthy();
 
-    const dialog = screen.getByRole('dialog');
+    const dialog = screen.getByRole('dialog', {
+      name: /^Choose limits\s*:\s*code\s*,\s*Chrome on Mac$/,
+    });
     expect(dialog.classList.contains(css.ModalDialogLimits)).toBe(true);
     expect(
       within(dialog).getByText('After pairing, manage browser control in Settings → This Mac.')

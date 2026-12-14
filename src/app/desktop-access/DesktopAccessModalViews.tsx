@@ -125,11 +125,9 @@ export function DesktopAccessAgentPicker({
   return (
     <MacAccessPanel
       footer={
-        <>
-          <MacAccessButton fill="None" onClick={onClose}>
-            {dt('featureUi.desktopAccess.actions.cancel', 'Cancel')}
-          </MacAccessButton>
-        </>
+        <MacAccessButton fill="None" onClick={onClose}>
+          {dt('featureUi.desktopAccess.actions.cancel', 'Cancel')}
+        </MacAccessButton>
       }
     >
       {ownershipError ? (

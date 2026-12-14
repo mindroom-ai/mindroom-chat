@@ -1,6 +1,7 @@
 import classNames from 'classnames';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Box, Icon, Icons, Text } from 'folds';
+import { useTranslation } from 'react-i18next';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { copyToClipboard } from '../lib/dom';
 import { errorMessage } from '../lib/errorMessage';
@@ -11,7 +12,6 @@ import { Button as kitButton } from '../ui/kit/Button.css';
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import { relayPairToMac, useRegisteredMacDevices, type RelayPairState } from './browserPairRelay';
 import { useDesktopT, type RoomMindroomAgent } from './desktopAccessHelpers';
-import { DeviceIdentity } from './DesktopAccessModalHeader';
 import { MacAccessChoices } from './MacAccessChoices';
 import {
   MacAccessButton,
@@ -53,6 +53,7 @@ export function BrowserPairSection({
   onRelayTargetChange,
   onClose,
 }: BrowserPairSectionProps) {
+  const { t } = useTranslation();
   const dt = useDesktopT();
   const macDevices = useRegisteredMacDevices(mx);
   const downloadUrl = useMacAppDownloadUrl(macDevices.length === 0);
@@ -272,7 +273,11 @@ export function BrowserPairSection({
             />
           </>
         ) : null}
-        <DeviceIdentity id={selectedMac.device_id} />
+        <Text size="T200" priority="300" className={css.WrapText}>
+          {t('mindroomUi.messages.mindroomReplyDetails.sessionId')}
+          {': '}
+          <bdi dir="ltr">{selectedMac.device_id}</bdi>
+        </Text>
       </Box>
       {relayState === null && (
         <Text size="T300">

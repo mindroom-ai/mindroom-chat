@@ -63,6 +63,7 @@ export const BrewCommandRow = style({
   columnGap: config.space.S200,
   maxInlineSize: '100%',
 });
+globalStyle(`${BrewCommandRow} > code`, { fontSize: toRem(12) });
 
 export const Row = style({
   display: 'flex',

@@ -1436,13 +1436,9 @@
         "signingIn": "正在這部 Mac 上登入..."
       },
       "title": {
-        "allowFull": "要允許 {{agent}} 完整存取這部 Mac 嗎？",
-        "browserPair": "授予 {{agent}} 存取你的 Mac 的權限",
         "chooseLimits": "選擇限制",
         "default": "Mac 電腦存取",
-        "editLimits": "編輯限制",
-        "manageAgent": "這部 Mac 上的 {{agent}}",
-        "pickAgent": "授予代理程式存取這部 Mac 的權限"
+        "editLimits": "編輯限制"
       },
       "unavailable": {
         "description": "此裝置不支援 Mac 電腦存取。"

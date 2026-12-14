@@ -1460,13 +1460,9 @@
         "signingIn": "Inloggen op deze Mac..."
       },
       "title": {
-        "allowFull": "{{agent}} volledige toegang tot deze Mac geven?",
-        "browserPair": "Geef {{agent}} toegang tot je Mac",
         "chooseLimits": "Grenzen kiezen",
         "default": "Mac-computertoegang",
-        "editLimits": "Grenzen bewerken",
-        "manageAgent": "{{agent}} op deze Mac",
-        "pickAgent": "Een agent toegang geven tot deze Mac"
+        "editLimits": "Grenzen bewerken"
       },
       "unavailable": {
         "description": "Mac-computertoegang is niet beschikbaar op dit apparaat."

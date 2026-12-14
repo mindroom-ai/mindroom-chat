@@ -39,7 +39,8 @@ const inviteIdentity = ({ invite, senderDeviceId, installName, shared }: Incomin
   shared,
 });
 
-type InviteOutcome = ReturnType<typeof inviteIdentity> &
+type InviteIdentity = ReturnType<typeof inviteIdentity>;
+type InviteOutcome = InviteIdentity &
   ({ kind: 'paired'; mode: DesktopAccessMode } | { kind: 'error'; message: string });
 
 type BusyAction = 'approve' | 'decline' | null;
@@ -81,7 +82,8 @@ export function IncomingPairInviteModalDialog({
     }
   }, [busyAction, incoming, onDismiss, outcome]);
 
-  if (!incoming && !outcome) return uiaPrompt;
+  const identity = outcome ?? (incoming && inviteIdentity(incoming));
+  if (!identity) return uiaPrompt;
 
   const busy = busyAction !== null;
 
@@ -143,8 +145,9 @@ export function IncomingPairInviteModalDialog({
         narrow={!showLimits}
         className={classNames(css.ModalDialog, showLimits && css.ModalDialogLimits)}
       >
-        <DesktopAccessModalHeader title={title} onClose={handleClose} />
+        <DesktopAccessModalHeader title={title} identity={identity} onClose={handleClose} />
         <IncomingPairInviteBody
+          identity={identity}
           incoming={incoming}
           outcome={outcome}
           showLimits={showLimits}
@@ -166,6 +169,7 @@ export function IncomingPairInviteModalDialog({
 }
 
 function IncomingPairInviteBody({
+  identity,
   incoming,
   outcome,
   showLimits,
@@ -177,6 +181,7 @@ function IncomingPairInviteBody({
   onApprove,
   onLimitsChange,
 }: {
+  identity: InviteIdentity;
   incoming: IncomingPairInvite | null;
   outcome: InviteOutcome | null;
   showLimits: boolean;
@@ -190,8 +195,7 @@ function IncomingPairInviteBody({
 }) {
   const dt = useDesktopT();
   const busy = busyAction !== null;
-  const identity = outcome ?? (incoming && inviteIdentity(incoming));
-  const intro = identity && (
+  const intro = (
     <MacAccessIdentity
       agent={identity.agentName}
       agentUserId={identity.agentUserId}

@@ -1436,13 +1436,9 @@
         "signingIn": "이 Mac에서 로그인 중..."
       },
       "title": {
-        "allowFull": "{{agent}}에게 이 Mac의 전체 접근 권한을 허용할까요?",
-        "browserPair": "{{agent}}에게 Mac 접근 권한 부여",
         "chooseLimits": "제한 설정",
         "default": "Mac 컴퓨터 접근",
-        "editLimits": "제한 편집",
-        "manageAgent": "이 Mac의 {{agent}}",
-        "pickAgent": "에이전트에게 이 Mac 접근 권한 부여"
+        "editLimits": "제한 편집"
       },
       "unavailable": {
         "description": "이 기기에서는 Mac 컴퓨터 접근을 사용할 수 없습니다."

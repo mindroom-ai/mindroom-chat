@@ -1436,13 +1436,9 @@
         "signingIn": "Masuk di Mac ini..."
       },
       "title": {
-        "allowFull": "Izinkan {{agent}} akses penuh ke Mac ini?",
-        "browserPair": "Beri {{agent}} akses ke Mac Anda",
         "chooseLimits": "Pilih batasan",
         "default": "Akses Komputer Mac",
-        "editLimits": "Ubah batasan",
-        "manageAgent": "{{agent}} di Mac ini",
-        "pickAgent": "Beri agen akses ke Mac ini"
+        "editLimits": "Ubah batasan"
       },
       "unavailable": {
         "description": "Akses Komputer Mac tidak tersedia di perangkat ini."

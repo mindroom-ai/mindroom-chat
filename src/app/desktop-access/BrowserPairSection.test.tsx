@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { relayPairToMac } from './browserPairRelay';
@@ -133,6 +133,11 @@ it('requires shared eligibility for each relay and preselects the next unused Ch
   const first = await screen.findByRole('button', { name: 'Pair another Mac' });
   rerender(<BrowserPairSection {...props} roster={makeRoster(computer('HELPER_STUDIO'))} />);
   fireEvent.click(first);
+  expect(screen.getByText('CHAT_TRAVEL').parentElement?.textContent).toBe(
+    'Session ID: CHAT_TRAVEL'
+  );
+  const roster = screen.getByRole('region', { name: 'Paired computers' });
+  expect(within(roster).getByText('HELPER_STUDIO')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Send to Travel Mac' }));
 
   const second = await screen.findByRole('button', { name: 'Pair another Mac' });

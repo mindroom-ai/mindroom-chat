@@ -1460,13 +1460,9 @@
         "signingIn": "Bu Mac'te oturum açılıyor..."
       },
       "title": {
-        "allowFull": "{{agent}} ajanına bu Mac için tam erişim verilsin mi?",
-        "browserPair": "{{agent}} ajanına Mac'inize erişim verin",
         "chooseLimits": "Sınırları seç",
         "default": "Mac Bilgisayar Erişimi",
-        "editLimits": "Sınırları düzenle",
-        "manageAgent": "Bu Mac'te {{agent}}",
-        "pickAgent": "Bir ajana bu Mac için erişim verin"
+        "editLimits": "Sınırları düzenle"
       },
       "unavailable": {
         "description": "Mac Bilgisayar Erişimi bu cihazda kullanılamıyor."

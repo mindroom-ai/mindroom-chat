@@ -1484,13 +1484,9 @@
         "signingIn": "A iniciar sessão neste Mac..."
       },
       "title": {
-        "allowFull": "Permitir a {{agent}} acesso total a este Mac?",
-        "browserPair": "Dar acesso do seu Mac a {{agent}}",
         "chooseLimits": "Escolher limites",
         "default": "Acesso ao computador Mac",
-        "editLimits": "Editar limites",
-        "manageAgent": "{{agent}} neste Mac",
-        "pickAgent": "Dar a um agente acesso a este Mac"
+        "editLimits": "Editar limites"
       },
       "unavailable": {
         "description": "O acesso ao computador Mac não está disponível neste dispositivo."

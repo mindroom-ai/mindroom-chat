@@ -1508,13 +1508,9 @@
         "signingIn": "Вход на этом Mac..."
       },
       "title": {
-        "allowFull": "Предоставить {{agent}} полный доступ к этому Mac?",
-        "browserPair": "Дать {{agent}} доступ к вашему Mac",
         "chooseLimits": "Выбрать ограничения",
         "default": "Доступ к компьютеру Mac",
-        "editLimits": "Изменить ограничения",
-        "manageAgent": "{{agent}} на этом Mac",
-        "pickAgent": "Дать агенту доступ к этому Mac"
+        "editLimits": "Изменить ограничения"
       },
       "unavailable": {
         "description": "Доступ к компьютеру Mac недоступен на этом устройстве."
