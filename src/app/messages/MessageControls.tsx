@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import classNames from 'classnames';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { MatrixEvent } from 'matrix-js-sdk';
-import { Box, Icon, IconButton, Icons, Spinner, Text } from 'folds';
+import { Box, Icon, Icons, Spinner, Text } from 'folds';
 import { unknownRunAmounts } from '../event-store/threads/threadConversationCost';
-import { PageScroll } from '../ui/page/PageScroll';
+import { DialogCloseButton, SheetScrollArea } from '../ui/DialogChrome';
+import { SheetTitleBar } from '../ui/DialogChrome.css';
 import { Dialog, Header } from '../ui/glass/GlassPrimitives';
 import { MenuEntry } from '../ui/MenuEntry';
 import { ModalLayer } from '../ui/ModalLayer';
@@ -71,33 +73,7 @@ export const useMessageControls = (
   };
 };
 
-/** The dialog's title, which both of its triggers also carry as their name. */
-const useReplyDetailsLabel = (): string =>
-  useTranslation().t('mindroomUi.messages.mindroomMessageControls.replyDetails');
-
-/** Title on the left, a close button on the right; stays put while the details scroll. */
-function ReplyDetailsHeader({
-  title,
-  onClose,
-  closeRef,
-}: {
-  title: string;
-  onClose: () => void;
-  closeRef: Ref<HTMLButtonElement>;
-}) {
-  const { t } = useTranslation();
-  const closeLabel = t('mindroomUi.messages.mindroomMessageControls.close');
-  return (
-    <Header variant="Surface" size="500" style={{ paddingInline: 12, paddingBlock: 0 }}>
-      <Box alignItems="Center" grow="Yes">
-        <Text size="H4">{title}</Text>
-      </Box>
-      <IconButton ref={closeRef} onClick={onClose} aria-label={closeLabel} size="300">
-        <Icon src={Icons.Cross} />
-      </IconButton>
-    </Header>
-  );
-}
+const REPLY_STATS_LABEL = 'mindroomUi.messages.mindroomMessageControls.replyDetails';
 
 type AiRunControlsProps = {
   /** The reply's run details; without them there is no dialog and the children get no controls. */
@@ -108,7 +84,7 @@ type AiRunControlsProps = {
   children: (controls: AiRunControlsRenderProps | undefined) => ReactNode;
 };
 
-/** Owns the Reply details dialog of an agent reply; the children render its triggers. */
+/** Owns the Reply stats dialog of an agent reply; the children render its triggers. */
 export function AiRunControls({ info, content, eventId, children }: AiRunControlsProps) {
   const renderableInfo = info && hasRenderableAiRunDetails(info) ? info : undefined;
   const [returnFocus, setReturnFocus] = useState<() => HTMLElement | false>();
@@ -126,7 +102,8 @@ export function AiRunControls({ info, content, eventId, children }: AiRunControl
     () => ({ open, openDetails, closeDetails }),
     [open, openDetails, closeDetails]
   );
-  const title = useReplyDetailsLabel();
+  const { t } = useTranslation();
+  const title = t(REPLY_STATS_LABEL);
   // The dialog opens with focus on Close, so Escape, Enter or Space can dismiss it at once.
   const closeRef = useRef<HTMLButtonElement>(null);
 
@@ -145,23 +122,29 @@ export function AiRunControls({ info, content, eventId, children }: AiRunControl
           }}
         >
           <Dialog
-            className={glassDenseOverBackdrop}
+            className={classNames(glassDenseOverBackdrop, css.ReplyStatsDialog)}
             variant="Background"
-            // As wide as the details, which set their own width for desktop and phone.
-            style={{ width: 'fit-content', maxWidth: 'calc(100vw - 24px)' }}
           >
-            <PageScroll
-              header={
-                <ReplyDetailsHeader title={title} onClose={closeDetails} closeRef={closeRef} />
-              }
-              className={css.ReplyDetailsScroll}
-            >
+            <Header flat className={SheetTitleBar} size="500">
+              <Box alignItems="Center" grow="Yes" gap="300" className={css.ReplyStatsTitle}>
+                <Icon src={RunStatsIcon} size="200" />
+                <Text as="h2" size="H4">
+                  {title}
+                </Text>
+              </Box>
+              <DialogCloseButton
+                ref={closeRef}
+                label={t('mindroomUi.messages.mindroomMessageControls.close')}
+                onClick={closeDetails}
+              />
+            </Header>
+            <SheetScrollArea tabIndex={0}>
               <ReplyDetails
                 info={renderableInfo}
                 eventId={eventId}
                 costUnknown={content && unknownRunAmounts(renderableInfo, content).cost}
               />
-            </PageScroll>
+            </SheetScrollArea>
           </Dialog>
         </ModalLayer>
       )}
@@ -169,11 +152,16 @@ export function AiRunControls({ info, content, eventId, children }: AiRunControl
   );
 }
 
-/** "Reply details" in the message menu of an agent reply. */
+/** "Reply stats" in the message menu of an agent reply. */
 export function AiRunMenuItem(props: { onOpen: () => void }) {
-  const label = useReplyDetailsLabel();
+  const { t } = useTranslation();
   return (
-    <MenuEntry label={label} icon={RunStatsIcon} aria-haspopup="dialog" onSelect={props.onOpen} />
+    <MenuEntry
+      label={t(REPLY_STATS_LABEL)}
+      icon={RunStatsIcon}
+      aria-haspopup="dialog"
+      onSelect={props.onOpen}
+    />
   );
 }
 

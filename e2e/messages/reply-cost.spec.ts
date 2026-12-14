@@ -71,7 +71,7 @@ const registerCostUsers = async (scenario: string) => {
   return { viewer, agent, username, password };
 };
 
-test('reply details show what a reply and the conversation so far cost', async ({
+test('reply stats show what a reply and the conversation so far cost', async ({
   page,
   context,
 }, testInfo) => {
@@ -162,15 +162,16 @@ test('reply details show what a reply and the conversation so far cost', async (
   await expect(page.getByText('Then tag it.', { exact: true })).toBeVisible();
   await expect(page.getByText(/^Catching up/)).toHaveCount(0);
 
-  // Costs stay in the reply details; the timeline and thread banner show none.
+  // Costs stay in the reply stats; the timeline and thread banner show none.
   await expect(page.getByText(/^\$\d/)).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('desktop-light.png') });
 
   const rowOf = (body: string) => page.locator('[data-message-id]').filter({ hasText: body });
   const detailsOf = (body: string) =>
-    rowOf(body).getByRole('button', { name: 'Reply details', exact: true });
-  const dialog = page.getByRole('dialog', { name: 'Reply details' });
-  const costCard = dialog.getByRole('region', { name: 'Cost', exact: true });
+    rowOf(body).getByRole('button', { name: 'Reply stats', exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Reply stats' });
+  const replyStats = dialog.getByRole('region', { name: 'This reply', exact: true });
+  const conversation = dialog.getByRole('region', { name: 'Conversation', exact: true });
   const section = (heading: string) =>
     dialog
       .locator('section')
@@ -179,18 +180,21 @@ test('reply details show what a reply and the conversation so far cost', async (
   await rowOf('Then tag it.').hover();
   await detailsOf('Then tag it.').click();
   await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeFocused();
-  await expect(costCard).toContainText('This reply$0.0064');
-  await expect(costCard).toContainText('Direct$0.0051');
-  await expect(costCard).toContainText('Sub-agents$0.0001');
-  await expect(costCard).toContainText('Workflows$0.0012');
-  await expect(costCard).toContainText('Conversation so far$0.0098');
-  await expect(costCard).toContainText('2 replies');
-  const history = costCard.getByRole('list', { name: 'Cost of each reply in this conversation' });
+  await expect(replyStats).toContainText('Cost$0.0064');
+  await expect(replyStats).toContainText('Direct$0.0051');
+  await expect(replyStats).toContainText('Sub-agents$0.0001');
+  await expect(replyStats).toContainText('Workflows$0.0012');
+  await expect(conversation).toContainText('Through this reply');
+  await expect(conversation).toContainText('Cost$0.0098');
+  await expect(conversation).toContainText('2 replies');
+  const history = conversation.getByRole('list', {
+    name: 'Cost of each reply in this conversation',
+  });
   await expect(history.getByRole('listitem')).toHaveCount(3);
   await expect(history.getByRole('listitem').nth(1)).toHaveAttribute('aria-current', 'true');
   await expect(history.getByRole('listitem').nth(1)).toHaveText('Reply 2: $0.0064');
   await expect(history.getByRole('listitem').last()).toHaveText('Reply 3: ≥ $0.0026');
-  await expect(costCard).toContainText('This reply · 2 of 3');
+  await expect(conversation).toContainText('This reply · 2 of 3');
   // A short thread's bars run from edge to edge of the chart and stay narrow.
   const layout = await history.evaluate((list) => {
     const box = list.getBoundingClientRect();
@@ -208,16 +212,15 @@ test('reply details show what a reply and the conversation so far cost', async (
   // Each bar's hidden label already reads "Reply N: $…", so check the ring and the caption.
   await history.getByRole('listitem').first().hover();
   await expect(history.getByRole('listitem').first()).toHaveAttribute('data-pointed', 'true');
-  await expect(costCard).not.toContainText('This reply · 2 of 3');
-  await section('Tokens').locator('[aria-hidden] > span').first().hover();
+  await expect(conversation).not.toContainText('This reply · 2 of 3');
+  await replyStats.locator('[aria-hidden] > span').first().hover();
   await expect(page.getByText('1,408 · 82.6%', { exact: true })).toBeVisible();
   await page.mouse.move(0, 0);
-  await expect(costCard).toContainText('This reply · 2 of 3');
-  const tokens = section('Tokens');
-  await expect(tokens).toContainText('This reply1,705');
-  await expect(tokens).toContainText('From cache 1,408');
-  await expect(tokens).toContainText('Written to cache 250');
-  await expect(tokens).toContainText('Not cached 16');
+  await expect(conversation).toContainText('This reply · 2 of 3');
+  await expect(replyStats).toContainText('Tokens1,705');
+  await expect(replyStats).toContainText('From cache 1,408');
+  await expect(replyStats).toContainText('Written to cache 250');
+  await expect(replyStats).toContainText('Not cached 16');
   await expect(section('Context window')).toContainText('51,663 of 258,000 · 20.0%');
   await expect(dialog).toContainText('2 tool calls');
   await expect(dialog).toContainText('First token 412 ms');
@@ -237,18 +240,19 @@ test('reply details show what a reply and the conversation so far cost', async (
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.screenshot({ path: testInfo.outputPath('desktop-dialog-dark.png') });
   await page.keyboard.press('Escape');
-  // The switch shows the conversation's tokens through the last reply, from the keyboard too,
-  // each reply's input in the parts its usage splits it into.
+  // The disclosure shows the parts of the conversation total without replacing reply usage.
   await rowOf('Done, v2.4 is tagged.').hover();
   await detailsOf('Done, v2.4 is tagged.').click();
   await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeFocused();
-  await expect(costCard).toContainText('This reply≥ $0.0026');
-  await expect(costCard).toContainText('some spend unknown');
-  const conversation = tokens.getByRole('button', { name: 'Conversation', exact: true });
-  await conversation.focus();
+  await expect(replyStats).toContainText('Cost≥ $0.0026');
+  await expect(conversation).toContainText('some spend unknown');
+  const breakdown = conversation.locator('details');
+  const summary = breakdown.locator('summary');
+  await expect(breakdown.locator('li').first()).not.toBeVisible();
+  await summary.focus();
   await page.keyboard.press('Space');
-  await expect(conversation).toHaveAttribute('aria-pressed', 'true');
-  await expect(tokens.locator('li')).toHaveText([
+  await expect(breakdown.locator('li').first()).toBeVisible();
+  await expect(breakdown.locator('li')).toHaveText([
     'From cache 2.8K',
     'Written to cache 250',
     'Not cached 16',
@@ -256,7 +260,8 @@ test('reply details show what a reply and the conversation so far cost', async (
     'Input 1.7K',
     'Output 93',
   ]);
-  await expect(tokens).toContainText('Conversation so far · 3 replies5.1K');
+  await expect(conversation).toContainText('Tokens5.1K3 replies');
+  await expect(replyStats.locator('li')).toHaveText(['Input 1,674', 'Output 31']);
   await page.screenshot({ path: testInfo.outputPath('conversation-desktop-dialog-dark.png') });
   await page.emulateMedia({ colorScheme: 'light' });
   await page.screenshot({ path: testInfo.outputPath('conversation-desktop-dialog-light.png') });
@@ -265,7 +270,7 @@ test('reply details show what a reply and the conversation so far cost', async (
   await expect(dialog).toHaveCount(0);
 
   // The viewer's own message wrote the keys too, but they count only from MindRoom's own
-  // accounts: it gets no model chip and no reply details, in its header or in its menu.
+  // accounts: it gets no model chip and no reply stats, in its header or in its menu.
   const ownRow = page.locator('[data-message-id]').filter({ hasText: 'Sounds good' });
   await expect(ownRow).toBeVisible();
   await expect(ownRow.getByRole('button', { name: /^Model: / })).toHaveCount(0);
@@ -274,7 +279,7 @@ test('reply details show what a reply and the conversation so far cost', async (
   await expect(detailsOf('Sounds good')).toHaveCount(0);
   await ownRow.getByRole('button', { name: 'More Options', exact: true }).click();
   await expect(page.getByRole('menuitem', { name: 'Copy Link', exact: true })).toBeVisible();
-  await expect(page.getByRole('menuitem', { name: 'Reply details', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('menuitem', { name: 'Reply stats', exact: true })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(page.getByRole('menuitem', { name: 'Copy Link', exact: true })).toHaveCount(0);
 
@@ -283,14 +288,13 @@ test('reply details show what a reply and the conversation so far cost', async (
   await rowOf('Cut the branch first.').focus();
   await detailsOf('Cut the branch first.').focus();
   await page.keyboard.press('Enter');
-  await expect(costCard).toContainText('Conversation so far$0.0034');
-  await expect(costCard).toContainText('This reply · 1 of 3');
+  await expect(conversation).toContainText('Cost$0.0034');
+  await expect(conversation).toContainText('This reply · 1 of 3');
   await expect(dialog.getByText(/^Speed /)).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('phone-dialog-dark.png') });
-  // The switch opens on this reply every time.
-  await expect(
-    section('Tokens').getByRole('button', { name: 'This reply', exact: true })
-  ).toHaveAttribute('aria-pressed', 'true');
+  // The disclosure is closed on a fresh open, without hiding this reply's tokens.
+  await expect(breakdown.locator('li').first()).not.toBeVisible();
+  await expect(replyStats).toContainText('Tokens1,705');
   await page.emulateMedia({ colorScheme: 'light' });
   await page.screenshot({ path: testInfo.outputPath('phone-dialog-light.png') });
 
@@ -298,7 +302,7 @@ test('reply details show what a reply and the conversation so far cost', async (
   const es = JSON.parse(
     readFileSync(new URL('../../src/app/i18n/locales/es.json', import.meta.url), 'utf8')
   ) as { mindroomUi: { messages: Record<string, Record<string, string>> } };
-  const esReplyDetails = es.mindroomUi.messages.mindroomMessageControls!.replyDetails;
+  const esReplyStatsLabel = es.mindroomUi.messages.mindroomMessageControls!.replyDetails;
   await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 360, height: 780 });
   await page.evaluate(() => localStorage.setItem('i18nextLng', 'es'));
@@ -307,14 +311,15 @@ test('reply details show what a reply and the conversation so far cost', async (
   const esRow = page.locator('[data-message-id]').filter({ hasText: 'Then tag it.' });
   // The keyboard entry point is covered above. Use the stable time trigger after reload.
   await esRow.locator('time').click();
-  const esCostCard = page
-    .getByRole('dialog', { name: esReplyDetails })
-    .getByRole('region', { name: es.mindroomUi.messages.mindroomReplyDetails!.cost, exact: true });
-  await expect(esCostCard).toContainText('Coste directo');
-  await expect(esCostCard).toContainText('Flujos de trabajo');
-  await expect(esCostCard).toContainText('US$');
+  const esReplyStats = page.getByRole('dialog', { name: esReplyStatsLabel }).getByRole('region', {
+    name: es.mindroomUi.messages.mindroomReplyDetails!.thisReply,
+    exact: true,
+  });
+  await expect(esReplyStats).toContainText('Coste directo');
+  await expect(esReplyStats).toContainText('Flujos de trabajo');
+  await expect(esReplyStats).toContainText('US$');
   // Every element stays inside its parent, so no figure spills into its neighbour or past the card.
-  const outside = await esCostCard.evaluate((card) =>
+  const outside = await esReplyStats.evaluate((card) =>
     [card, ...card.querySelectorAll('*')]
       .filter((element) => element !== card || card.parentElement)
       .flatMap((element) => {
@@ -400,12 +405,12 @@ test('streamed reply costs load directly and reopen without more relations reque
   relations.length = 0;
   const open = async () => {
     await row.hover();
-    await row.getByRole('button', { name: 'Reply details', exact: true }).click();
+    await row.getByRole('button', { name: 'Reply stats', exact: true }).click();
   };
   await open();
-  const dialog = page.getByRole('dialog', { name: 'Reply details' });
-  const cost = dialog.getByRole('region', { name: 'Cost', exact: true });
-  await expect(cost).toContainText('Conversation so far$0.65');
+  const dialog = page.getByRole('dialog', { name: 'Reply stats' });
+  const cost = dialog.getByRole('region', { name: 'Conversation', exact: true });
+  await expect(cost).toContainText('Cost$0.65');
   await expect(cost).toContainText('65 replies');
   await expect(cost).not.toContainText('≥');
   const bars = cost
@@ -420,6 +425,6 @@ test('streamed reply costs load directly and reopen without more relations reque
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await open();
-  expect(await cost.textContent()).toContain('Conversation so far$0.65');
+  expect(await cost.textContent()).toContain('Cost$0.65');
   expect(relations).toHaveLength(1);
 });

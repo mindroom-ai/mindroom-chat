@@ -1,14 +1,14 @@
-import { style, styleVariants } from '@vanilla-extract/css';
+import { globalStyle, style, styleVariants } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 
-// Groups separate by space; only the cost card has a fill of its own.
+const hairline = `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`;
 export const Body = style({
   display: 'flex',
   flexDirection: 'column',
-  gap: toRem(18),
-  padding: `${toRem(18)} ${config.space.S500} ${config.space.S500}`,
-  width: `min(${toRem(384)}, calc(100vw - 2 * ${config.space.S400}))`,
-  boxSizing: 'border-box',
+  gap: config.space.S400,
+  padding: `${config.space.S300} ${config.space.S400} ${config.space.S400}`,
+  overflowWrap: 'anywhere',
+  containerType: 'inline-size',
 });
 
 export const Lead = style({
@@ -32,16 +32,12 @@ export const ModelName = style({
   display: 'flex',
   flexDirection: 'column',
   minWidth: 0,
-  flexGrow: 1,
-});
-
-// Provider-qualified model IDs can be long; they wrap instead of losing their version.
-export const ModelSource = style({
-  overflowWrap: 'anywhere',
+  flex: '1 1 auto',
 });
 
 const statusBase = style({
-  flexShrink: 0,
+  flexShrink: 1,
+  minInlineSize: 0,
   padding: `${toRem(1)} ${config.space.S200}`,
   borderRadius: config.radii.Pill,
   fontSize: toRem(12),
@@ -60,82 +56,41 @@ export const Status = styleVariants({
   ],
 });
 
-export const CostCard = style({
-  containerType: 'inline-size',
-  display: 'flex',
-  flexDirection: 'column',
-  gap: config.space.S300,
-  padding: `${toRem(14)} ${config.space.S400}`,
-  borderRadius: toRem(12),
-  backgroundColor: color.Primary.Container,
-  color: color.Primary.OnContainer,
-});
-
-// Side by side only where both figures fit; long currency formats such as "0,00051 US$" stack on phones.
-const sideBySide = '(min-width: 18.25rem)';
-
-export const CostFigures = styleVariants({
-  one: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)' },
-  two: {
-    display: 'grid',
-    gridTemplateColumns: 'minmax(0, 1fr)',
-    gap: config.space.S200,
-    '@container': {
-      [sideBySide]: { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: config.space.S300 },
-    },
-  },
-});
-
-export const CostFigure = style({
-  display: 'flex',
-  flexDirection: 'column',
-  minWidth: 0,
-  '@container': {
-    [sideBySide]: {
-      selectors: {
-        '& + &': {
-          borderInlineStart: `${config.borderWidth.B300} solid ${color.Primary.ContainerLine}`,
-          paddingInlineStart: config.space.S300,
-        },
-      },
-    },
-  },
-});
-
-export const CostLabel = style({
-  fontSize: toRem(12),
-  lineHeight: toRem(16),
-  opacity: 0.85,
-});
-
-export const CostValue = style({
-  whiteSpace: 'nowrap',
-  fontSize: toRem(22),
-  fontWeight: 650,
-  letterSpacing: '-0.02em',
-  lineHeight: toRem(28),
-  fontVariantNumeric: 'tabular-nums',
-});
-
-export const CostNote = style({
-  fontSize: toRem(12),
-  lineHeight: toRem(16),
-  opacity: 0.8,
-});
-
-// One named part of a reply's cost under its figure, such as what its subagents cost.
-export const CostPart = style({
+export const Metrics = style({
   display: 'flex',
   flexWrap: 'wrap',
-  columnGap: config.space.S200,
-  fontSize: toRem(12),
-  lineHeight: toRem(16),
-  opacity: 0.85,
+  alignItems: 'baseline',
+  gap: `${config.space.S200} ${config.space.S400}`,
+  margin: 0,
 });
 
-export const CostPartValue = style({
-  fontWeight: 600,
+// Intrinsic numeric widths decide when to wrap, rather than guessing at a locale's currency width.
+export const Metric = style({ flex: '1 1 0', minInlineSize: 'min-content' });
+
+export const MetricReading = style({ display: 'grid', margin: 0 });
+
+export const Number = style({
+  whiteSpace: 'nowrap',
   fontVariantNumeric: 'tabular-nums',
+  fontWeight: config.fontWeight.W600,
+});
+
+export const MetricValue = style([
+  Number,
+  { fontSize: 'clamp(1rem, 6.25cqi, 1.375rem)', lineHeight: 1.25 },
+]);
+
+export const Conversation = style({
+  padding: `${config.space.S300} ${config.space.S400}`,
+  border: hairline,
+  borderRadius: config.radii.R500,
+  backgroundColor: `color-mix(in srgb, ${color.Background.Container} 52%, transparent)`,
+});
+globalStyle(`${Conversation} ${MetricValue}`, { fontSize: toRem(17) });
+
+export const Separated = style({
+  borderBlockStart: hairline,
+  paddingBlockStart: config.space.S300,
 });
 
 // The chart's colors carry data, so high-contrast modes keep them instead of painting them over.
@@ -151,8 +106,9 @@ export const Bars = style({
   alignItems: 'flex-end',
   // A short thread's bars spread from edge to edge instead of bunching at the start.
   justifyContent: 'space-between',
-  gap: toRem(3),
-  height: toRem(48),
+  gap: 'clamp(1px, 0.85cqi, 3px)',
+  height: toRem(32),
+  borderBlockEnd: hairline,
   // Vertical drags still scroll the dialog; sideways ones move along the bars.
   touchAction: 'pan-y',
 });
@@ -170,7 +126,7 @@ export const HiddenLabel = style({
 // A short thread's few bars stay bars instead of widening into blocks.
 const barBase = style({
   flex: '1 1 0',
-  minWidth: toRem(2),
+  minWidth: 0,
   maxWidth: toRem(32),
   borderStartStartRadius: toRem(3),
   borderStartEndRadius: toRem(3),
@@ -202,7 +158,7 @@ export const Caption = style({
   marginTop: toRem(6),
   fontSize: toRem(12),
   lineHeight: toRem(16),
-  opacity: 0.8,
+  color: color.SurfaceVariant.OnContainer,
   fontVariantNumeric: 'tabular-nums',
 });
 
@@ -220,23 +176,23 @@ export const SectionHeader = style({
   display: 'flex',
   justifyContent: 'space-between',
   alignItems: 'baseline',
-  gap: config.space.S300,
+  flexWrap: 'wrap',
+  gap: `${config.space.S100} ${config.space.S300}`,
 });
 
-// The same size as its heading, set apart by a stronger color and weight.
-export const HeaderValue = style({
+export const ContextUsage = style({
   fontWeight: config.fontWeight.W600,
   fontVariantNumeric: 'tabular-nums',
-  textAlign: 'end',
 });
 
 export const Meter = style({
   ...keepDataColors,
   display: 'flex',
-  height: toRem(6),
+  height: toRem(7),
   borderRadius: config.radii.Pill,
   overflow: 'hidden',
   backgroundColor: color.SurfaceVariant.Container,
+  '@media': { '(pointer: coarse)': { height: toRem(12) } },
 });
 
 // Cache writes keep the colour of the new input they are part of; the rest takes the neutral
@@ -255,25 +211,27 @@ const partFills = {
 
 export const Segment = styleVariants(partFills, (fill) => ({
   height: '100%',
+  flexShrink: 0,
   ...fill,
 }));
 
-export const Legend = style({
-  display: 'flex',
-  flexWrap: 'wrap',
-  gap: `${toRem(4)} ${toRem(14)}`,
+export const Rows = style({
+  display: 'grid',
+  gap: toRem(2),
   margin: 0,
   padding: 0,
   listStyle: 'none',
 });
 
-export const LegendItem = style({
-  display: 'inline-flex',
+export const BreakdownRow = style({
+  display: 'grid',
+  gridTemplateColumns: 'auto minmax(0, 1fr) auto',
   alignItems: 'center',
-  gap: toRem(6),
-  whiteSpace: 'nowrap',
-  fontVariantNumeric: 'tabular-nums',
+  gap: config.space.S200,
 });
+
+export const CostPart = style({ gridTemplateColumns: 'minmax(0, 1fr) auto' });
+globalStyle(`${CostPart} dd`, { margin: 0 });
 
 export const Swatch = styleVariants(partFills, (fill) => ({
   ...keepDataColors,
@@ -284,13 +242,6 @@ export const Swatch = styleVariants(partFills, (fill) => ({
   ...fill,
 }));
 
-// This reply's or the conversation's total above its bar, label at the start, number at the end.
-export const TokenTotal = style({
-  display: 'flex',
-  justifyContent: 'space-between',
-  gap: config.space.S200,
-});
-
 export const Meta = style({
   display: 'flex',
   flexWrap: 'wrap',
@@ -298,15 +249,22 @@ export const Meta = style({
   fontVariantNumeric: 'tabular-nums',
 });
 
-export const MetaValue = style({
-  color: color.Surface.OnContainer,
-  fontWeight: config.fontWeight.W600,
-});
+export const MetaValue = style([
+  Number,
+  {
+    color: color.Surface.OnContainer,
+  },
+]);
 
-export const TechnicalSummary = style({
+export const Summary = style({
   cursor: 'pointer',
   width: 'fit-content',
+  minBlockSize: toRem(26),
+  alignContent: 'center',
+  paddingBlock: config.space.S100,
+  boxSizing: 'border-box',
   borderRadius: config.radii.R300,
+  '@media': { '(pointer: coarse)': { minBlockSize: toRem(36) } },
   selectors: {
     '&:focus-visible': {
       outline: `${toRem(2)} solid ${color.Primary.Main}`,
@@ -314,6 +272,9 @@ export const TechnicalSummary = style({
     },
   },
 });
+
+export const Disclosure = style({ borderBlockStart: hairline });
+globalStyle(`${Disclosure} > div`, { marginBlockStart: config.space.S100 });
 
 export const TechnicalRows = style({
   display: 'grid',

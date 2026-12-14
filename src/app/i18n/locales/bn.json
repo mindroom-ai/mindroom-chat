@@ -1317,7 +1317,7 @@
         "downloadingOriginal": "আসল ডাউনলোড হচ্ছে...",
         "downloadOriginal": "অরিজিনাল ডাউনলোড করুন",
         "retryDownloadOriginal": "মূল ফাইল আবার ডাউনলোড করুন",
-        "replyDetails": "উত্তরের বিবরণ"
+        "replyDetails": "উত্তরের পরিসংখ্যান"
       },
       "mindroomModelBadge": {
         "model": "মডেল: {{model}}"

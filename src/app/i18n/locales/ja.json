@@ -2571,7 +2571,7 @@
         "downloadingOriginal": "オリジナルをダウンロード中...",
         "retryDownloadOriginal": "オリジナルのダウンロードを再試行",
         "downloadOriginal": "オリジナルをダウンロード",
-        "replyDetails": "返信の詳細"
+        "replyDetails": "返信の統計"
       },
       "mindroomPasteAttachmentContent": {
         "pastedText": "貼り付けられたテキスト",

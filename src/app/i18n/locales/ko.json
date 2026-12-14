@@ -2571,7 +2571,7 @@
         "downloadingOriginal": "원본 다운로드 중...",
         "retryDownloadOriginal": "원본 다운로드 재시도",
         "downloadOriginal": "원본 다운로드",
-        "replyDetails": "답장 세부 정보"
+        "replyDetails": "답장 통계"
       },
       "mindroomPasteAttachmentContent": {
         "pastedText": "붙여넣은 텍스트",

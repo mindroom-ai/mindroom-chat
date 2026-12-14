@@ -2014,7 +2014,12 @@
         "workflows": "Flux de travail",
         "writtenToCache": "Écrits dans le cache",
         "notCached": "Hors cache",
-        "conversation": "Conversation"
+        "conversation": "Conversation",
+        "throughThisReply": "Jusqu’à cette réponse",
+        "tokensAcrossRequests": "Sur toutes les requêtes, y compris les entrées répétées.",
+        "finalRequestOnly": "Dernière requête uniquement",
+        "tokenBreakdown": "Répartition des jetons",
+        "someUsageUnknown": "{{replies}} · utilisation des jetons en partie inconnue"
       },
       "pasteInline": {
         "chars": "{{formattedCount}} car.",

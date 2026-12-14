@@ -1,59 +1,43 @@
-import { ReactNode, useState } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
+import classNames from 'classnames';
 import { Text } from 'folds';
-import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
-import { ProviderModelIcon } from '../../ui/ProviderModelIcon';
-import { IconTooltip } from '../../ui/IconTooltip';
-import type { ThreadConversationCost } from '../../event-store/threads/threadConversationCost';
+import {
+  unknownRunAmounts,
+  type ThreadConversationCost,
+} from '../../event-store/threads/threadConversationCost';
 import { useThreadConversationCost } from '../../event-store/threads/useThreadConversationCost';
-import type { AiRunInfo } from '../../matrix/protocol/aiRun';
+import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
+import { MICROS_PER_USD, sumAiRunCostMicros, type AiRunInfo } from '../../matrix/protocol/aiRun';
+import { getAiRunCompactModelLabel } from '../../matrix/protocol/aiRunModelLabel';
+import { IconTooltip } from '../../ui/IconTooltip';
+import { KitButton } from '../../ui/kit/Button';
+import { ProviderModelIcon } from '../../ui/ProviderModelIcon';
 import {
   formatAiRunCompactNumber,
   formatAiRunNumber,
   formatAiRunPercentage,
   formatAiRunTimeToFirstToken,
   formatAiRunTokensPerSecond,
+  formatConversationCostUsd,
+  formatCostUsd,
   getAiRunContextBarSegments,
   getAiRunContextLabel,
   getAiRunTokenCountParts,
   getAiRunTokenParts,
   isFlaggedAiRunStatus,
 } from '../agent-run/aiRunDisplay';
-import { getAiRunCompactModelLabel } from '../../matrix/protocol/aiRunModelLabel';
-import * as segmented from '../../ui/styles/Segmented.css';
 import * as css from './ReplyDetails.css';
-import { ReplyCostCard, replyCountLabel } from './ReplyCostCard';
+import { ReplyCostHistory } from './ReplyCostHistory';
 import { ReplyTechnicalDetails } from './ReplyTechnicalDetails';
 
-function Section({
-  title,
-  value,
-  action,
-  children,
-}: {
-  title: string;
-  value?: string;
-  /** A control in place of the value. */
-  action?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <section className={css.Section}>
-      <div className={css.SectionHeader}>
-        <Text as="h3" size="L400" priority="300">
-          {title}
-        </Text>
-        {value && (
-          <Text size="T200" className={css.HeaderValue}>
-            {value}
-          </Text>
-        )}
-        {action}
-      </div>
-      {children}
-    </section>
-  );
-}
+const DETAILS = 'mindroomUi.messages.mindroomReplyDetails';
+const COST_PARTS = [
+  ['costUsd', 'direct'],
+  ['subagentsCostUsd', 'subagents'],
+  ['workflowsCostUsd', 'workflows'],
+] as const;
 
 type MeterPart = {
   key: keyof typeof css.Segment;
@@ -62,124 +46,205 @@ type MeterPart = {
   percentage: number;
 };
 
-/**
- * A bar split into parts, each naming its tokens and share on hover. A bar without a legend
- * names its parts to screen readers itself.
- */
+const partHint = (part: MeterPart, language: string) =>
+  `${formatAiRunNumber(part.tokens, language)} · ${formatAiRunPercentage(part.percentage, language)}`;
+
+/** The legend names the token parts to screen readers; the context bar names its own. */
 function Meter({ parts, legend = false }: { parts: MeterPart[]; legend?: boolean }) {
   const language = useAppLanguageCode();
-  const amount = (part: MeterPart) =>
-    `${formatAiRunNumber(part.tokens, language)} · ${formatAiRunPercentage(
-      part.percentage,
-      language
-    )}`;
+  const [touchedKey, setTouchedKey] = useState<MeterPart['key']>();
+  const touched = parts.find(({ key }) => key === touchedKey);
   return (
-    <div
-      className={css.Meter}
-      aria-hidden={legend || undefined}
-      role={legend ? undefined : 'img'}
-      aria-label={
-        legend ? undefined : parts.map((part) => `${part.label} ${amount(part)}`).join(', ')
-      }
-    >
-      {parts.map((part) => (
-        <IconTooltip key={part.key} label={part.label} hint={amount(part)} position="Top">
-          {(triggerRef) => (
-            <span
-              ref={triggerRef}
-              className={css.Segment[part.key]}
-              style={{ width: `${part.percentage}%` }}
-            />
-          )}
-        </IconTooltip>
-      ))}
-    </div>
+    <>
+      <div
+        className={css.Meter}
+        aria-hidden={legend || undefined}
+        role={legend ? undefined : 'img'}
+        aria-label={
+          legend
+            ? undefined
+            : parts.map((part) => `${part.label} ${partHint(part, language)}`).join(', ')
+        }
+      >
+        {parts.map((part) => (
+          <IconTooltip
+            key={part.key}
+            label={part.label}
+            hint={partHint(part, language)}
+            position="Top"
+          >
+            {(triggerRef) => (
+              <span
+                ref={triggerRef}
+                className={css.Segment[part.key]}
+                style={{ inlineSize: `${part.percentage}%` }}
+                onPointerUp={(event) => {
+                  if (event.pointerType === 'touch')
+                    setTouchedKey(touchedKey === part.key ? undefined : part.key);
+                }}
+              />
+            )}
+          </IconTooltip>
+        ))}
+      </div>
+      {touched && (
+        <Text size="T200" priority="300" aria-hidden>
+          {touched.label} <bdi>{partHint(touched, language)}</bdi>
+        </Text>
+      )}
+    </>
   );
 }
 
-const TOKEN_VIEWS = ['thisReply', 'conversation'] as const;
-
-/** What this reply's tokens, or in a thread the conversation's through it, were spent on. */
-function Tokens({
-  info,
-  eventId,
-  threadCost,
-}: {
-  info: AiRunInfo;
-  eventId?: string;
-  threadCost?: ThreadConversationCost;
-}) {
-  const { t } = useTranslation();
+function TokenBreakdown({ parts, compact }: { parts: MeterPart[]; compact?: boolean }) {
   const language = useAppLanguageCode();
-  const [view, setView] = useState<(typeof TOKEN_VIEWS)[number]>('thisReply');
-  const throughReply = eventId ? threadCost?.tokensByEventId.get(eventId) : undefined;
-  const reply = getAiRunTokenParts(info, t);
-  const conversation = throughReply && getAiRunTokenCountParts(throughReply.counts, t);
-  if (!reply) return null;
-  const tokens = view === 'conversation' && conversation ? conversation : reply;
-  const complete =
-    tokens === reply || (!!threadCost?.historyComplete && !throughReply?.hasUnknownUsage);
-  // The conversation's sums read short, but a lower bound stays exact: a rounded-up short count
-  // would claim more than was counted.
-  const amount = (count: number) =>
-    tokens === reply || !complete
-      ? formatAiRunNumber(count, language)
-      : formatAiRunCompactNumber(count, language);
-  let label = t('mindroomUi.messages.mindroomReplyDetails.thisReply');
-  if (tokens !== reply && throughReply) {
-    const replies = replyCountLabel(t, throughReply.replyCount, threadCost?.historyComplete);
-    label = `${t('mindroomUi.messages.mindroomReplyDetails.conversationSoFar')} · ${replies}`;
-  }
-  const total = amount(tokens.total);
   return (
-    <Section
-      title={t('mindroomUi.messages.mindroomReplyDetails.tokens')}
-      action={
-        conversation && (
-          // Two toggle buttons rather than a radio group, which would owe roving focus and arrow keys.
-          <div
-            className={segmented.Segments}
-            role="group"
-            aria-label={t('mindroomUi.messages.mindroomReplyDetails.tokens')}
+    <div className={css.Section}>
+      <Meter parts={parts} legend />
+      {/* Keep list semantics in Safari VoiceOver when list-style is none. */}
+      {/* eslint-disable-next-line jsx-a11y/no-redundant-roles */}
+      <ul role="list" className={css.Rows}>
+        {parts.map((part) => (
+          <Text
+            as="li"
+            key={part.key}
+            size="T200"
+            className={css.BreakdownRow}
+            aria-label={`${part.label} ${partHint(part, language)}`}
           >
-            {TOKEN_VIEWS.map((id) => (
-              <button
-                key={id}
-                type="button"
-                aria-pressed={view === id}
-                className={segmented.Segment}
-                onClick={() => setView(id)}
-              >
-                {t(`mindroomUi.messages.mindroomReplyDetails.${id}`)}
-              </button>
-            ))}
-          </div>
-        )
-      }
-    >
-      <Text as="div" size="T200" className={css.TokenTotal}>
-        <Text as="span" size="T200" priority="300">
-          {label}
-        </Text>
-        <span className={css.HeaderValue}>
-          {complete
-            ? total
-            : t('mindroomUi.messages.mindroomReplyDetails.atLeastCost', { cost: total })}
-        </span>
-      </Text>
-      <Meter parts={tokens.parts} legend />
-      <ul className={css.Legend}>
-        {tokens.parts.map((part) => (
-          <Text as="li" key={part.key} size="T200" className={css.LegendItem}>
             <span className={css.Swatch[part.key]} aria-hidden />
             <Text as="span" size="T200" priority="300">
               {part.label}
             </Text>{' '}
-            {amount(part.tokens)}
+            <bdi className={css.Number}>
+              {compact
+                ? formatAiRunCompactNumber(part.tokens, language)
+                : formatAiRunNumber(part.tokens, language)}
+            </bdi>
           </Text>
         ))}
       </ul>
-    </Section>
+    </div>
+  );
+}
+
+function Metric({ label, value, note }: { label: string; value: string; note?: ReactNode }) {
+  return (
+    <div className={css.Metric}>
+      <Text as="dt" size="T200" priority="300">
+        {label}
+      </Text>
+      <dd className={css.MetricReading}>
+        <span className={css.MetricValue}>
+          <bdi>{value}</bdi>
+        </span>
+        {note && (
+          <Text as="span" size="T200" priority="300">
+            {note}
+          </Text>
+        )}
+      </dd>
+    </div>
+  );
+}
+
+const replyCountLabel = (t: TFunction, count: number, historyComplete: boolean) =>
+  t(historyComplete ? `${DETAILS}.replyCount` : `${DETAILS}.loadedReplyCount`, { count });
+
+function Conversation({
+  threadCost,
+  eventId,
+  index,
+  loading,
+  retry,
+}: {
+  threadCost?: ThreadConversationCost;
+  eventId: string;
+  index: number;
+  loading: boolean;
+  retry?: () => void;
+}) {
+  const { t } = useTranslation();
+  const language = useAppLanguageCode();
+  const headingId = useId();
+  const cost = loading ? undefined : threadCost?.byEventId.get(eventId);
+  const usage = loading ? undefined : threadCost?.tokensByEventId.get(eventId);
+  const tokens = usage && getAiRunTokenCountParts(usage.counts, t);
+  const historyComplete = threadCost?.historyComplete === true;
+  const hasHistory = !loading && threadCost && index >= 0 && threadCost.replies.length > 1;
+  if (!loading && !retry && !cost && !tokens && !hasHistory) return null;
+
+  const usageComplete = historyComplete && !usage?.hasUnknownUsage;
+  const tokenTotal =
+    tokens &&
+    (usageComplete
+      ? formatAiRunCompactNumber(tokens.total, language)
+      : t(`${DETAILS}.atLeastCost`, { cost: formatAiRunNumber(tokens.total, language) }));
+  const costCount = cost && replyCountLabel(t, cost.replyCount, historyComplete);
+  const tokenCount = usage && replyCountLabel(t, usage.replyCount, historyComplete);
+  return (
+    <section className={classNames(css.Section, css.Conversation)} aria-labelledby={headingId}>
+      <div className={css.SectionHeader}>
+        <Text as="h3" size="L400" id={headingId}>
+          {t(`${DETAILS}.conversation`)}
+        </Text>
+        <Text as="span" size="T200" priority="300">
+          {t(`${DETAILS}.throughThisReply`)}
+        </Text>
+      </div>
+      {(cost || tokenTotal) && (
+        <dl className={css.Metrics}>
+          {cost && (
+            <Metric
+              label={t(`${DETAILS}.cost`)}
+              value={formatConversationCostUsd(
+                cost.usd,
+                historyComplete && !cost.hasUnknownCost,
+                t,
+                language
+              )}
+              note={
+                cost.hasUnknownCost
+                  ? t(`${DETAILS}.someSpendUnknown`, { replies: costCount })
+                  : costCount
+              }
+            />
+          )}
+          {tokenTotal && (
+            <Metric
+              label={t(`${DETAILS}.tokens`)}
+              value={tokenTotal}
+              note={
+                usage?.hasUnknownUsage
+                  ? t(`${DETAILS}.someUsageUnknown`, { replies: tokenCount })
+                  : tokenCount
+              }
+            />
+          )}
+        </dl>
+      )}
+      {hasHistory && <ReplyCostHistory threadCost={threadCost} index={index} />}
+      {tokens && (
+        <details className={css.Disclosure}>
+          <Text as="summary" size="T200" priority="300" className={css.Summary}>
+            {t(`${DETAILS}.tokenBreakdown`)}
+          </Text>
+          <TokenBreakdown parts={tokens.parts} compact={usageComplete} />
+        </details>
+      )}
+      {loading && (
+        <Text as="span" size="T200" role="status">
+          {t(`${DETAILS}.calculating`)}
+        </Text>
+      )}
+      {retry && (
+        <div>
+          <KitButton size="sm" fill="None" onClick={retry}>
+            {t(`${DETAILS}.retryHistory`)}
+          </KitButton>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -190,10 +255,20 @@ function ContextWindow({ info }: { info: AiRunInfo }) {
   if (!usage) return null;
   const segments = getAiRunContextBarSegments(info, t);
   return (
-    <Section title={t('mindroomUi.messages.mindroomReplyDetails.contextWindow')} value={usage}>
-      {/* The bar's track is the unused part of the window. */}
+    <section className={classNames(css.Section, css.Separated)}>
+      <div className={css.SectionHeader}>
+        <Text as="h3" size="L400">
+          {t(`${DETAILS}.contextWindow`)}
+        </Text>
+        <Text as="span" size="T200" priority="300">
+          {t(`${DETAILS}.finalRequestOnly`)}
+        </Text>
+      </div>
+      <Text as="span" size="T200" className={css.ContextUsage}>
+        {usage}
+      </Text>
       {segments && <Meter parts={segments} />}
-    </Section>
+    </section>
   );
 }
 
@@ -213,7 +288,7 @@ function Activity({ info }: { info: AiRunInfo }) {
       {firstToken && (
         <span>
           {t('mindroomUi.messages.mindroomReplyDetails.timeToFirstToken')}{' '}
-          <span className={css.MetaValue}>{firstToken}</span>
+          <bdi className={css.MetaValue}>{firstToken}</bdi>
         </span>
       )}
       {speed && (
@@ -233,10 +308,7 @@ const STATUS_LABEL_KEYS = {
   cancelled: 'mindroomUi.messages.mindroomReplyDetails.stopped',
 } as const;
 
-/**
- * What a MindRoom reply ran on, what it and the conversation cost, and what it used.
- * Keep any new rendered section in sync with `hasRenderableAiRunDetails` in `../agent-run/aiRunDisplay.ts`.
- */
+/** Keep rendered fields in sync with hasRenderableAiRunDetails. */
 export function ReplyDetails({
   info,
   eventId,
@@ -247,21 +319,30 @@ export function ReplyDetails({
   costUnknown?: boolean;
 }) {
   const { t } = useTranslation();
-  const showCost =
-    info.costUsd !== undefined ||
-    info.subagentsCostUsd !== undefined ||
-    info.workflowsCostUsd !== undefined;
+  const language = useAppLanguageCode();
+  const replyHeadingId = useId();
+  const parts = COST_PARTS.flatMap(([field, label]) => {
+    const usd = info[field];
+    return usd === undefined ? [] : [{ field, label, usd }];
+  });
+  const tokens = getAiRunTokenParts(info, t);
+  const hasUsage = parts.length > 0 || !!tokens;
   const {
     cost: threadCost,
     status: historyStatus,
-    retry: retryHistory,
-  } = useThreadConversationCost(showCost || !!getAiRunTokenParts(info, t));
-  const loading = historyStatus === 'loading';
-  const retry = historyStatus === 'failed' && retryHistory && (
-    <button type="button" className={segmented.Segment} onClick={retryHistory}>
-      {t('mindroomUi.messages.mindroomReplyDetails.retryHistory')}
-    </button>
-  );
+    retry,
+  } = useThreadConversationCost(!!eventId && hasUsage);
+  const index =
+    eventId && hasUsage
+      ? (threadCost?.replies.findIndex((reply) => reply.eventId === eventId) ?? -1)
+      : -1;
+  const replyCostUnknown =
+    costUnknown || threadCost?.replies[index]?.costUnknown || unknownRunAmounts(info, {}).cost;
+  const onlyPart = parts.length === 1 ? parts[0] : undefined;
+  const costNote =
+    onlyPart && onlyPart.field !== 'costUsd' ? t(`${DETAILS}.${onlyPart.label}`) : undefined;
+  const replyCost =
+    onlyPart?.usd ?? sumAiRunCostMicros(parts.map(({ usd }) => usd)) / MICROS_PER_USD;
   const modelLabel = getAiRunCompactModelLabel(info);
   const modelSource = [info.modelProvider, info.modelId].filter(Boolean).join(' · ');
   const status = info.status?.toLowerCase();
@@ -271,44 +352,82 @@ export function ReplyDetails({
       {(modelLabel || isFlaggedAiRunStatus(status)) && (
         <div className={css.Lead}>
           {modelLabel && (
-            <span className={css.Tile}>
-              <ProviderModelIcon provider={info.modelProvider} id={info.modelId} size={20} />
-            </span>
+            <>
+              <span className={css.Tile}>
+                <ProviderModelIcon provider={info.modelProvider} id={info.modelId} size={20} />
+              </span>
+              <div className={css.ModelName}>
+                <Text size="T400">
+                  <b>{modelLabel}</b>
+                </Text>
+                {modelSource && (
+                  <Text size="T200" priority="300">
+                    <bdi>{modelSource}</bdi>
+                  </Text>
+                )}
+              </div>
+            </>
           )}
-          <div className={css.ModelName}>
-            {modelLabel && (
-              <Text size="T400" truncate>
-                <b>{modelLabel}</b>
-              </Text>
-            )}
-            {modelSource && (
-              <Text size="T200" priority="300" className={css.ModelSource}>
-                {modelSource}
-              </Text>
-            )}
-          </div>
           {isFlaggedAiRunStatus(status) && (
             <span className={css.Status[status]}>{t(STATUS_LABEL_KEYS[status])}</span>
           )}
         </div>
       )}
-      {showCost ? (
-        <ReplyCostCard
-          info={info}
-          eventId={eventId}
-          costUnknown={costUnknown}
-          threadCost={threadCost}
-          loading={loading}
-          retry={retry}
-        />
-      ) : loading ? (
-        <span role="status">{t('mindroomUi.messages.mindroomReplyDetails.calculating')}</span>
-      ) : (
-        retry
+      {hasUsage && (
+        <section className={css.Section} aria-labelledby={replyHeadingId}>
+          <Text as="h3" size="L400" id={replyHeadingId}>
+            {t(`${DETAILS}.thisReply`)}
+          </Text>
+          <dl className={css.Metrics}>
+            {parts.length > 0 && (
+              <Metric
+                label={t(`${DETAILS}.cost`)}
+                value={formatConversationCostUsd(replyCost, !replyCostUnknown, t, language)}
+                note={costNote}
+              />
+            )}
+            {tokens && (
+              <Metric
+                label={t(`${DETAILS}.tokens`)}
+                value={formatAiRunNumber(tokens.total, language)!}
+              />
+            )}
+          </dl>
+          {parts.length > 1 && (
+            <dl className={css.Rows}>
+              {parts.map(({ field, label, usd }) => (
+                <div className={classNames(css.BreakdownRow, css.CostPart)} key={field}>
+                  <Text as="dt" size="T200" priority="300">
+                    {t(`${DETAILS}.${label}`)}
+                  </Text>
+                  <Text as="dd" size="T200">
+                    <bdi className={css.Number}>{formatCostUsd(usd, language)}</bdi>
+                  </Text>
+                </div>
+              ))}
+            </dl>
+          )}
+          {tokens && (
+            <>
+              <Text as="p" size="T200" priority="300">
+                {t(`${DETAILS}.tokensAcrossRequests`)}
+              </Text>
+              <TokenBreakdown parts={tokens.parts} />
+            </>
+          )}
+        </section>
       )}
-      <Tokens info={info} eventId={eventId} threadCost={loading ? undefined : threadCost} />
       <ContextWindow info={info} />
       <Activity info={info} />
+      {eventId && hasUsage && (
+        <Conversation
+          threadCost={threadCost}
+          eventId={eventId}
+          index={index}
+          loading={historyStatus === 'loading'}
+          retry={historyStatus === 'failed' ? retry : undefined}
+        />
+      )}
       <ReplyTechnicalDetails info={info} />
     </div>
   );

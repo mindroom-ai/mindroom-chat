@@ -122,7 +122,7 @@ type ToolbarActionProps = {
   onClick: MouseEventHandler<HTMLButtonElement>;
   /** For buttons that open something: whether it is open. */
   pressed?: boolean;
-  /** For buttons that open a dialog (e.g. Reply details). */
+  /** For buttons that open a dialog (e.g. Reply stats). */
   expanded?: boolean;
   hasPopup?: 'dialog';
   /** Optional accent class on the toolbar button itself. */
@@ -146,7 +146,7 @@ function ToolbarAction({
   iconClassName,
 }: ToolbarActionProps) {
   return (
-    <IconTooltip label={label} position="Top">
+    <IconTooltip label={label} icon={icon === RunStatsIcon ? icon : undefined} position="Top">
       {(tooltipRef) => (
         <IconButton
           ref={tooltipRef}
@@ -1825,7 +1825,7 @@ export function Message({
 
   if (grouped) return renderBody();
 
-  // An agent reply owns its Reply details dialog, which its header and menu open. Every message
+  // An agent reply owns its Reply stats dialog, which its header and menu open. Every message
   // renders through the controls, so a streaming reply whose run details arrive with a later
   // edit keeps its row and the state inside it, such as an open tool-call list.
   return (

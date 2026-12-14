@@ -1,10 +1,9 @@
 import type { IconSrc } from 'folds';
 
-/** Three rounded vertical bars, for an agent reply's run stats and details. */
+/** An open-bottom gauge for reply stats. */
 export const RunStatsIcon: IconSrc = () => (
   <g fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M6 19v-6" />
-    <path d="M12 19V5" />
-    <path d="M18 19v-9" />
+    <path d="M4.2 17.4a9 9 0 1 1 15.6 0M12 13l4.6-3.05" />
+    <circle cx="12" cy="13" r="1.5" fill="currentColor" stroke="none" />
   </g>
 );

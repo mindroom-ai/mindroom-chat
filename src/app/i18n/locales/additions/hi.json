@@ -1968,7 +1968,12 @@
         "workflows": "वर्कफ़्लो",
         "writtenToCache": "कैश में लिखे गए",
         "notCached": "कैश में नहीं",
-        "conversation": "बातचीत"
+        "conversation": "बातचीत",
+        "throughThisReply": "इस जवाब तक",
+        "tokensAcrossRequests": "दोहराए गए इनपुट समेत सभी अनुरोधों का योग।",
+        "finalRequestOnly": "केवल अंतिम अनुरोध",
+        "tokenBreakdown": "टोकन का ब्यौरा",
+        "someUsageUnknown": "{{replies}} · कुछ टोकन उपयोग अज्ञात है"
       },
       "pasteInline": {
         "chars": "{{formattedCount}} वर्ण",

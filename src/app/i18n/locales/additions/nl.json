@@ -1968,7 +1968,12 @@
         "workflows": "Workflows",
         "writtenToCache": "Naar cache geschreven",
         "notCached": "Niet in cache",
-        "conversation": "Gesprek"
+        "conversation": "Gesprek",
+        "throughThisReply": "Tot en met dit antwoord",
+        "tokensAcrossRequests": "Over alle verzoeken, inclusief herhaalde invoer.",
+        "finalRequestOnly": "Alleen het laatste verzoek",
+        "tokenBreakdown": "Tokenverdeling",
+        "someUsageUnknown": "{{replies}} · tokengebruik deels onbekend"
       },
       "pasteInline": {
         "chars": "{{formattedCount}} tekens",
