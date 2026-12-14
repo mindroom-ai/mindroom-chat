@@ -1,5 +1,6 @@
 import {
   MatrixEventEvent,
+  RelationType,
   RoomEvent,
   type EventTimeline,
   type MatrixClient,
@@ -7,6 +8,8 @@ import {
   type Room,
   type RoomEventHandlerMap,
 } from 'matrix-js-sdk';
+import { LIVE_TIMELINE_CHAIN_CHANGED } from 'matrix-js-sdk/lib/models/event-timeline-set';
+import { isRecord } from '../../lib/isRecord';
 import { isClientClosed, onClientClose } from '../../matrix/client/closeClient';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import {
@@ -45,8 +48,12 @@ const resolveSilentRunThreadTarget = (room: Room, event: MatrixEvent): string | 
     return undefined;
   const targets = silentRunTargets(event);
   const root = targets[0];
-  // All hints must agree, including the empty sentinel for a malformed reference.
-  return usableId(root) && targets.every((target) => target === root) ? root : undefined;
+  if (!usableId(root) || !targets.every((target) => target === root)) return undefined;
+  // getRelation() ignores malformed wire relations, which may be absent from decrypted content.
+  const wire: unknown = event.getWireContent()['m.relates_to'];
+  if (isRecord(wire) && wire.rel_type === RelationType.Reference && wire.event_id !== root)
+    return undefined;
+  return root;
 };
 
 type IndexedRun = { root: string; event: MatrixEvent };
@@ -124,13 +131,19 @@ type Loader = { snapshot: LoadedThreadSilentRuns };
 const notify = (watch: Watch, snapshot: LoadedThreadSilentRuns) => {
   if (watch.snapshot === snapshot) return;
   watch.snapshot = snapshot;
-  for (const listener of [...watch.listeners]) if (watch.listeners.has(listener)) listener();
+  for (const listener of [...watch.listeners]) {
+    if (!watch.listeners.has(listener)) continue;
+    try {
+      listener();
+    } catch (error) {
+      console.warn('[loadedThreadSilentRuns] listener failed:', error);
+    }
+  }
 };
 
 class RoomSilentRunsProjection {
   private live: LiveIndex | undefined;
   private links: EventTimeline[] = [];
-  private checkingLinks = false;
   private transient: { key: unknown[]; index: LiveIndex } | undefined;
   private unbindDecrypted: (() => void) | undefined;
   private readonly watches = new Map<string, Watch>();
@@ -141,10 +154,10 @@ class RoomSilentRunsProjection {
   constructor(readonly room: Room) {}
 
   private readLive() {
-    const links = getLinkedTimelines(this.room.getLiveTimeline());
-    if (this.live && !sameItems(links, this.links)) this.rebuild(links);
     if (this.live) return this.live;
-    const lists = links.map((timeline) => timeline.getEvents());
+    const lists = getLinkedTimelines(this.room.getLiveTimeline()).map((timeline) =>
+      timeline.getEvents()
+    );
     const key = lists.flatMap((events) => [events, events.length, events[0], events.at(-1)]);
     if (this.transient && sameItems(key, this.transient.key)) return this.transient.index;
     if (!this.transient)
@@ -244,35 +257,23 @@ class RoomSilentRunsProjection {
     );
   }
 
-  private rebuild(links: EventTimeline[]) {
-    const affected = new Set(this.live?.byRoot.keys());
-    this.replaceLive(links);
-    this.live?.byRoot.forEach((_, root) => affected.add(root));
-    // Let all loaders invalidate coverage in their reset handlers before notifying.
+  private rebuildLive = () => {
+    if (!this.live) return;
+    const affected = new Set(this.live.byRoot.keys());
+    this.replaceLive(getLinkedTimelines(this.room.getLiveTimeline()));
+    this.live.byRoot.forEach((_, root) => affected.add(root));
+    // Let loaders invalidate coverage on a reset before notifying subscribers.
     queueMicrotask(() => affected.forEach((root) => this.notify(root)));
-  }
+  };
 
   private onTimeline: RoomEventHandlerMap[RoomEvent.Timeline] = (
     event,
     _room,
-    toStart,
+    _toStart,
     removed,
     data
   ) => {
-    const timeline = data?.timeline;
-    if (!this.live || timeline?.getTimelineSet() !== this.room.getUnfilteredTimelineSet()) return;
-    const linked = this.links.includes(timeline);
-    if (linked) this.update(event, removed);
-    // Pagination can splice timelines together after emitting the page's per-event signals.
-    if (!this.checkingLinks && (toStart || !linked)) {
-      this.checkingLinks = true;
-      queueMicrotask(() => {
-        this.checkingLinks = false;
-        if (!this.live) return;
-        const links = getLinkedTimelines(this.room.getLiveTimeline());
-        if (!sameItems(links, this.links)) this.rebuild(links);
-      });
-    }
+    if (data?.timeline && this.links.includes(data.timeline)) this.update(event, removed);
   };
 
   onDecrypted(event: MatrixEvent) {
@@ -286,14 +287,14 @@ class RoomSilentRunsProjection {
   }
 
   private onReset: RoomEventHandlerMap[RoomEvent.TimelineReset] = (_room, timelineSet) => {
-    if (this.live && timelineSet === this.room.getUnfilteredTimelineSet())
-      this.rebuild(getLinkedTimelines(this.room.getLiveTimeline()));
+    if (timelineSet === this.room.getUnfilteredTimelineSet()) this.rebuildLive();
   };
 
   subscribe(root: string, listener: () => void) {
     if (!this.live) {
       this.replaceLive(getLinkedTimelines(this.room.getLiveTimeline()));
       this.room.on(RoomEvent.Timeline, this.onTimeline);
+      this.room.getUnfilteredTimelineSet().on(LIVE_TIMELINE_CHAIN_CHANGED, this.rebuildLive);
       this.room.on(RoomEvent.Redaction, this.onRedaction);
       // Reindex before existing loaders publish their incomplete reset snapshots.
       this.room.prependListener(RoomEvent.TimelineReset, this.onReset);
@@ -318,6 +319,7 @@ class RoomSilentRunsProjection {
     this.unbindDecrypted?.();
     this.unbindDecrypted = undefined;
     this.room.off(RoomEvent.Timeline, this.onTimeline);
+    this.room.getUnfilteredTimelineSet().off(LIVE_TIMELINE_CHAIN_CHANGED, this.rebuildLive);
     this.room.off(RoomEvent.Redaction, this.onRedaction);
     this.room.off(RoomEvent.TimelineReset, this.onReset);
     this.replaceLive();
@@ -336,11 +338,8 @@ class RoomSilentRunsProjection {
     // Do not run plugin callbacks inside the client's synchronous teardown.
     this.watches.forEach((watch) =>
       queueMicrotask(() => {
-        try {
-          notify(watch, EMPTY_SNAPSHOT);
-        } finally {
-          watch.listeners.clear();
-        }
+        notify(watch, EMPTY_SNAPSHOT);
+        watch.listeners.clear();
       })
     );
     this.watches.clear();

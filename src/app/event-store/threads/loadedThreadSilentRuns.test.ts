@@ -7,9 +7,11 @@ import {
   Room,
   RoomEvent,
 } from 'matrix-js-sdk';
+import { LIVE_TIMELINE_CHAIN_CHANGED } from 'matrix-js-sdk/lib/models/event-timeline-set';
 import { describe, expect, it, vi } from 'vitest';
 import { markClientClosed } from '../../matrix/client/closeClient';
 import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../../matrix/protocol/silentScheduleRun';
+import { paginateRoomHistory } from '../sdk/roomHistoryPageSdk';
 import {
   getLoadedThreadSilentRuns,
   registerThreadSilentRunsLoader,
@@ -49,13 +51,16 @@ const fixture = (mx = client(), roomId = ROOM) =>
 const append = (room: Room, event: MatrixEvent) =>
   room.getUnfilteredTimelineSet().addLiveEvent(event, { addToState: false });
 const snapshot = (room: Room, root = ROOT) => getLoadedThreadSilentRuns(room, root);
-const candidate = (id: string, roomId = ROOM) =>
+const candidate = (id: string, wireRoot?: string) =>
   new MatrixEvent({
-    room_id: roomId,
+    room_id: ROOM,
     event_id: id,
     sender: '@sample-sender:example.org',
     type: 'm.room.encrypted',
-    content: { ciphertext: 'fixture' },
+    content: {
+      ciphertext: 'fixture',
+      ...(wireRoot !== undefined && { 'm.relates_to': reference(wireRoot) }),
+    },
   });
 const decrypt = async (room: Room, event: MatrixEvent, clear: MatrixEvent) => {
   await event.attemptDecryption({
@@ -73,7 +78,10 @@ const redaction = (id: string) =>
     content: {},
   });
 const roomSignals = [RoomEvent.Timeline, RoomEvent.Redaction, RoomEvent.TimelineReset] as const;
-const roomListenerCounts = (room: Room) => roomSignals.map((signal) => room.listenerCount(signal));
+const roomListenerCounts = (room: Room) => [
+  ...roomSignals.map((signal) => room.listenerCount(signal)),
+  room.getUnfilteredTimelineSet().listenerCount(LIVE_TIMELINE_CHAIN_CHANGED),
+];
 const redactionListeners = (event: MatrixEvent) =>
   event.listenerCount(MatrixEventEvent.BeforeRedaction);
 
@@ -152,6 +160,46 @@ describe('loaded thread silent runs', () => {
     const before = roomListenerCounts(room);
     subscribeLoadedThreadSilentRuns(room, '~local', vi.fn())();
     expect(roomListenerCounts(room)).toEqual(before);
+  });
+
+  it('rejects an empty wire reference even when decrypted metadata supplies a valid root', async () => {
+    const room = fixture();
+    const listener = vi.fn();
+    const stop = subscribeLoadedThreadSilentRuns(room, ROOT, listener);
+    const bad = candidate('$bad', '');
+    append(room, bad);
+    await decrypt(room, bad, run('$bad', 10, undefined, ROOT));
+    expect(listener).not.toHaveBeenCalled();
+
+    const good = candidate('$good', ROOT);
+    append(room, good);
+    await decrypt(room, good, run('$good', 20, undefined, ROOT));
+    expect(listener).toHaveBeenCalledOnce();
+    expect(snapshot(room).events).toEqual([good]);
+    stop();
+  });
+
+  it('does not let a throwing subscriber interrupt a live batch or other subscribers', async () => {
+    const room = fixture();
+    const error = new Error('fixture listener failure');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const stopThrowing = subscribeLoadedThreadSilentRuns(room, ROOT, () => {
+      throw error;
+    });
+    const healthy = vi.fn();
+    const stopHealthy = subscribeLoadedThreadSilentRuns(room, ROOT, healthy);
+    const first = run('$first', 10, undefined, ROOT);
+    const second = run('$second', 20, undefined, ROOT);
+    try {
+      await room.addLiveEvents([first, second], { addToState: false });
+      expect(room.getLiveTimeline().getEvents()).toEqual([first, second]);
+      expect(healthy).toHaveBeenCalledTimes(2);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('listener failed'), error);
+    } finally {
+      stopThrowing();
+      stopHealthy();
+      warn.mockRestore();
+    }
   });
 
   it('notifies only affected roots on room timeline changes, decryption and authorized redaction', async () => {
@@ -242,22 +290,71 @@ describe('loaded thread silent runs', () => {
     stop();
   });
 
-  it('picks up an older timeline when back-pagination links it to the live timeline', async () => {
+  it('notifies when a timeline refresh promotes a populated context to live', async () => {
     const room = fixture();
     const set = room.getUnfilteredTimelineSet();
-    const earlier = run('$earlier', 10, ROOT);
-    const older = set.addTimeline();
-    set.addEventsToTimeline([earlier], true, false, older);
+    const context = set.addTimeline();
+    const event = run('$context', 10, undefined, ROOT);
+    set.addEventsToTimeline([event], true, false, context);
     const listener = vi.fn();
     const stop = subscribeLoadedThreadSilentRuns(room, ROOT, listener);
-    expect(snapshot(room).events).toEqual([]);
-
-    const middle = new MatrixEvent({ room_id: ROOM, event_id: '$middle', type: 'm.room.message' });
-    set.addEventsToTimeline([middle, earlier], true, false, room.getLiveTimeline());
-    await vi.waitFor(() => expect(listener).toHaveBeenCalledOnce());
-    expect(snapshot(room).events).toEqual([earlier]);
+    set.setLiveTimeline(context);
+    await Promise.resolve();
+    expect(listener).toHaveBeenCalledOnce();
+    expect(snapshot(room).events).toEqual([event]);
     stop();
   });
+
+  it.each(['limited sync', 'an overlap-only back-page', 'a back-page with new events'] as const)(
+    'notifies existing subscribers when %s links an older timeline',
+    async (source) => {
+      const room = fixture();
+      const set = room.getUnfilteredTimelineSet();
+      const earlier = run('$earlier', 10, undefined, ROOT);
+      const message = (id: string) => ({
+        room_id: ROOM,
+        event_id: id,
+        sender: USER,
+        origin_server_ts: 20,
+        type: 'm.room.message',
+        content: { msgtype: 'm.text', body: 'fixture' },
+      });
+      const overlap = message('$overlap');
+      const next = message('$next');
+      append(room, new MatrixEvent(message('$old-live')));
+      const older = set.addTimeline();
+      set.addEventsToTimeline([new MatrixEvent(overlap), earlier], true, false, older);
+      const listener = vi.fn();
+      const stop = subscribeLoadedThreadSilentRuns(room, ROOT, listener);
+      expect(snapshot(room).events).toEqual([]);
+
+      if (source === 'limited sync') {
+        room.resetLiveTimeline('gap', 'old-forward');
+        await room.addLiveEvents([new MatrixEvent(overlap), new MatrixEvent(next)], {
+          addToState: false,
+        });
+      } else {
+        const live = room.getLiveTimeline();
+        live.setPaginationToken('older', Direction.Backward);
+        const chunk = source === 'an overlap-only back-page' ? [overlap] : [next, overlap];
+        vi.spyOn(room.client, 'createMessagesRequest').mockResolvedValue({
+          chunk,
+          start: 'older',
+          end: 'next-page',
+        });
+        const timelineListener = vi.fn();
+        room.on(RoomEvent.Timeline, timelineListener);
+        await paginateRoomHistory(room.client, room, live, true, 20, false);
+        expect(timelineListener).toHaveBeenCalledTimes(chunk.length - 1);
+        room.off(RoomEvent.Timeline, timelineListener);
+      }
+      expect(room.getLiveTimeline().getNeighbouringTimeline(Direction.Backward)).toBe(older);
+      // The signal must arrive even if nobody tries to read and repair the projection.
+      await vi.waitFor(() => expect(listener).toHaveBeenCalledOnce());
+      expect(snapshot(room).events).toEqual([earlier]);
+      stop();
+    }
+  );
 
   it('multiplexes 25 cards per room and one decrypt listener per client, with complete teardown', async () => {
     const a = fixture();
