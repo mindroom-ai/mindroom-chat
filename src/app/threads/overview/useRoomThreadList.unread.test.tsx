@@ -21,6 +21,7 @@ import { getThreadUnread } from '../../event-store/threads/roomThreadList';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { keepUnthreadedReceiptEvents } from '../../matrix/receiptReadTs';
 import { useThreadOverviewRefreshCounter } from './threadOverviewRefreshCounter';
+import type { RoomOverviewReuse } from './roomOverviewReuse';
 import { useRoomThreadList } from './useRoomThreadList';
 
 vi.mock('../../event-store/threads/roomThreadList', async (importOriginal) => {
@@ -128,17 +129,26 @@ const renderList = async () => {
     </MatrixClientProvider>
   );
   vi.mocked(getThreadUnread).mockClear();
-  const hook = renderHook(
+  const reuseCacheRef: RoomOverviewReuse['reuseCacheRef'] = { current: {} };
+  renderHook(
     () => {
       const { overviewChanges, overviewRefreshCounter } = useThreadOverviewRefreshCounter(
         room,
         undefined
       );
-      return useRoomThreadList(room, true, overviewChanges, overviewRefreshCounter);
+      useRoomThreadList(
+        room,
+        true,
+        overviewChanges,
+        overviewRefreshCounter,
+        false,
+        false,
+        reuseCacheRef
+      );
     },
     { wrapper }
   );
-  const unreads = () => hook.result.current.threadUnreads;
+  const unreads = () => reuseCacheRef.current.threadUnreads!;
   expect(Object.fromEntries(unreads())).toEqual({ $a: true, $b: true, $c: true });
   // The listener marks the room and counts when it starts, so every thread is checked again after
   // the first build: the room may have changed before the listener heard it.

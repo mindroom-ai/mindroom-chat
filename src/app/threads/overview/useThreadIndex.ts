@@ -576,7 +576,7 @@ export const useThreadIndex = ({
     overviewChanges,
     overviewRefreshCounter,
     paused,
-    Boolean(warmPeek),
+    Boolean(warmPeek), // The validated index supplies the displayed list.
     threadId ? undefined : roomOverviewReuse?.reuseCacheRef
   );
   const threadListLoadedSuccessfully = listEnabled && roomThreadListLoadedSuccessfully;
