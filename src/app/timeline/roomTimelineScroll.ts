@@ -1,4 +1,4 @@
-import type { BottomFollowOwner, ScrollToBottomState } from './bottomFollowOwner';
+import type { ScrollToBottomState } from './bottomFollowOwner';
 import {
   useCallback,
   useEffect,
@@ -210,44 +210,22 @@ export const useFlickStop = (getScrollElement: () => HTMLElement | null): (() =>
   }, [getScrollElement, restore]);
 };
 
-/**
- * What the reader's gestures do to the bottom pins. A pin is a request the next commit applies
- * (the count in `scrollToBottomRef`); a gesture drops every request made before it that no commit
- * has applied yet, and in an open thread it also ends the opening pin for the view. A row that
- * arrives while the reader is at the bottom asks to follow it, and the commit can come after the
- * reader started to scroll away: applied there, it would put them back at the bottom.
- */
-export const useGestureBottomPins = ({
+/** Records reader intent after live-end follow has been released. */
+export const useReaderGestureNotification = ({
   backController,
   readerScrolledRef,
   onFirstGesture,
-  onThreadTakeover,
-  bottomFollow,
 }: {
   backController?: ThreadBackPaginationController;
-  /** Whether the reader has scrolled the view shown now. */
   readerScrolledRef: MutableRefObject<ViewScopedFlag>;
-  /** Runs once per view, at the reader's first gesture. */
   onFirstGesture: () => void;
-  /** Cancels any active programmatic scroll when the reader gestures in a thread. */
-  onThreadTakeover?: () => void;
-  bottomFollow: BottomFollowOwner;
-}) => {
-  const onThreadTakeoverRef = useLatestRef(onThreadTakeover);
-  // useTimelineLiveEnd releases the room's pin before notifying us of reader intent.
-  const onRoomGesture = useCallback(() => {
+}) =>
+  useCallback(() => {
+    backController?.suppressOpenBottomPin();
     if (readerScrolledRef.current.value) return;
     readerScrolledRef.current.value = true;
     onFirstGesture();
-  }, [onFirstGesture, readerScrolledRef]);
-  const onThreadGesture = useCallback(() => {
-    bottomFollow.disarm();
-    onThreadTakeoverRef.current?.();
-    backController?.suppressOpenBottomPin();
-    onRoomGesture();
-  }, [backController, bottomFollow, onRoomGesture, onThreadTakeoverRef]);
-  return { onThreadGesture, onRoomGesture };
-};
+  }, [backController, onFirstGesture, readerScrolledRef]);
 
 /**
  * Whether the open thread opened at its newest row, where its opening pin then holds it until the

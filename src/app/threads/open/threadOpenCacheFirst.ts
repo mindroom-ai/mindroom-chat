@@ -9,10 +9,6 @@ import type { HydratedThreadCachePage } from '../../event-store/threads/types';
 import type { hydrateThreadFromCache } from './threadOpenCacheController';
 import type { ReconcileResult, ScheduleReconcileArgs } from '../../event-store/engine/reconciler';
 
-type ThreadOpenSeedSession = {
-  applyInitialUntargetedThreadSeed: () => void;
-};
-
 /**
  * Injected scheduler entry point. Component-side callers pre-bind the
  * engine's mx / sessionId / scheduler so this file does not need to
@@ -53,7 +49,6 @@ type RunThreadOpenCacheFirstOptions = {
   setSupplementalThreadEvents: (expectedThreadId: string, events: MatrixEvent[]) => void;
   shouldScrollToLatestOnOpen: boolean;
   threadId: string;
-  threadOpenSeedSession: ThreadOpenSeedSession;
 };
 
 type RunThreadOpenCacheFirstResult = {
@@ -73,7 +68,6 @@ export const runThreadOpenCacheFirst = async ({
   setSupplementalThreadEvents,
   shouldScrollToLatestOnOpen,
   threadId,
-  threadOpenSeedSession,
 }: RunThreadOpenCacheFirstOptions): Promise<RunThreadOpenCacheFirstResult> => {
   let hydratedCachedPage;
   let cacheHydrationFinished = false;
@@ -181,10 +175,6 @@ export const runThreadOpenCacheFirst = async ({
       eventCount: hydratedCachedPage.events.length,
       rootPresent: !!hydratedCachedPage.rootEvent,
     });
-
-  if (shouldScrollToLatestOnOpen && !cachedThreadHasLocalSnapshot) {
-    threadOpenSeedSession.applyInitialUntargetedThreadSeed();
-  }
 
   const hasCompleteCachedThreadSnapshot =
     shouldScrollToLatestOnOpen &&

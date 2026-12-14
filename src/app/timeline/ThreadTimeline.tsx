@@ -54,7 +54,6 @@ import type {
   ThreadOpenRuntime,
   ThreadRenderPort,
   ThreadRoute,
-  ThreadSeedOpenPort,
 } from '../threads/open/threadSessionTypes';
 import { useThreadBackPaginationController } from './threadBackPaginationController';
 import { useThreadPrependViewport } from './useThreadPrependViewport';
@@ -147,8 +146,6 @@ import type { RoomTimelineProps } from './RoomTimeline';
 let loadedCostModule: typeof import('../threads/loadFullThreadConversationCost') | undefined;
 
 const EMPTY_IDS: ReadonlySet<string> = new Set();
-const NOOP_SEED_PORT: ThreadSeedOpenPort = { waitForExistingOrQueued: () => undefined };
-
 export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { threadId: string }) {
   const {
     room,
@@ -192,13 +189,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   );
   const session = useThreadSession(route);
   const { notifyEventsChanged } = session.commands;
-  const { pagination: threadPagination, bindRuntime } = useThreadPagination(
-    session.commands,
-    route
-  );
   const backController = useThreadBackPaginationController();
-  const cancelThreadScrollRef = useRef<(() => void) | undefined>(undefined);
-  const onPrependBegin = useCallback(() => cancelThreadScrollRef.current?.(), []);
 
   const [findSearching, setFindSearching] = useState(false);
   // Keep the last Find result standalone when grouping resumes.
@@ -269,15 +260,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     scrollToBottomRef,
     bottomFollow,
   } = scroll;
-  const beginHistoryRead = useCallback(() => {
-    bottomFollow.disarm();
-    onPrependBegin();
-  }, [bottomFollow, onPrependBegin]);
-  const prependViewport = useThreadPrependViewport({
-    controller: backController,
-    scrollRef,
-    onBegin: beginHistoryRead,
-  });
   const ownReplies = useMemo(
     () => getThreadReplyEventsForRoot(ownThreadEvents, threadId),
     [ownThreadEvents, threadId]
@@ -361,7 +343,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           scheduler: engine.scheduler,
           debugTraceId: threadDebugTraceIdRef.current,
         }),
-      seed: NOOP_SEED_PORT,
       render: renderPort,
       viewport: {
         resetForOpen: () => {
@@ -395,17 +376,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     ]
   );
   useThreadOpenLifecycleController({ route, commands: session.commands, runtime });
-  bindRuntime({
-    mx,
-    room,
-    sessionId,
-    beginThreadCacheWrite,
-    thread: threadState.thread,
-    threadEvents: ownThreadEvents,
-    loadError: session.snapshot.history.loadError,
-    retryableLoadError: session.snapshot.history.retryableLoadError,
-    viewport: prependViewport,
-  });
 
   const readerScrolledRef = useViewScopedFlag(viewKey);
   const threadUserScrolled = readerScrolledRef.current.value;
@@ -1118,10 +1088,25 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     forceRender: forceLayoutRender,
     readerScrolledRef,
     backController,
-    onThreadTakeover: onPrependBegin,
   });
-  const { ledger, virtualizer, virtualizerRef, heldLayout, clearHoldOffset, gesturePins } = list;
-  cancelThreadScrollRef.current = () => virtualizerRef.current.cancelScroll();
+  const { ledger, virtualizer, virtualizerRef, heldLayout, clearHoldOffset } = list;
+  const prependViewport = useThreadPrependViewport({
+    controller: backController,
+    scrollRef,
+    bottomFollow,
+    virtualizer,
+  });
+  const threadPagination = useThreadPagination(session.commands, route, {
+    mx,
+    room,
+    sessionId,
+    beginThreadCacheWrite,
+    thread: threadState.thread,
+    threadEvents: ownThreadEvents,
+    loadError: session.snapshot.history.loadError,
+    retryableLoadError: session.snapshot.history.retryableLoadError,
+    viewport: prependViewport,
+  });
   useTimelineRowMeasurementResets({
     virtualizer,
     events: threadEvents,
@@ -1356,7 +1341,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     timelineAtLiveEnd,
   });
 
-  const loadingOlderHistory = threadPagination.isPending('backward') || initialBackwardLoading;
+  const loadingOlderHistory = threadPagination.isPending() || initialBackwardLoading;
   const makeFindEntries = useCallback(() => {
     void rowDataRevision;
     void membershipRevision;
@@ -1469,7 +1454,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     latestAtTop: false,
     committedView: `${viewKey}|${viewMode}`,
     focusItem,
-    onReaderGesture: gesturePins.onThreadGesture,
     matchesReply: (id) =>
       id !== displayOnlyEvent?.getId() &&
       (ownThreadEventIndexMapRef.current.has(id) ||

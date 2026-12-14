@@ -1,4 +1,6 @@
 import { useMemo, type RefObject } from 'react';
+import type { Virtualizer } from '@tanstack/react-virtual';
+import type { BottomFollowOwner } from './bottomFollowOwner';
 import type { ThreadBackPaginationController } from './threadBackPaginationController';
 import type { ThreadPrependViewportPort } from '../threads/open/threadSessionTypes';
 import { waitForScrollQuiescence } from './scrollQuiescence';
@@ -11,23 +13,26 @@ import { waitForScrollQuiescence } from './scrollQuiescence';
 export const useThreadPrependViewport = ({
   controller,
   scrollRef,
-  onBegin,
+  bottomFollow,
+  virtualizer,
 }: {
   controller: ThreadBackPaginationController;
   scrollRef: RefObject<HTMLDivElement | null>;
-  onBegin?: () => void;
+  bottomFollow: BottomFollowOwner;
+  virtualizer: Pick<Virtualizer<HTMLDivElement, Element>, 'cancelScroll'>;
 }): ThreadPrependViewportPort =>
   useMemo(
     () => ({
       begin: (request) => {
-        const started = controller.begin(request);
-        if (started) onBegin?.();
-        return started;
+        if (!controller.begin(request)) return false;
+        bottomFollow.disarm();
+        virtualizer.cancelScroll();
+        return true;
       },
       waitForQuiescence: async (request) => {
         if (controller.owns(request)) await waitForScrollQuiescence(scrollRef.current);
       },
       finish: (request) => controller.finish(request),
     }),
-    [controller, onBegin, scrollRef]
+    [bottomFollow, controller, scrollRef, virtualizer]
   );

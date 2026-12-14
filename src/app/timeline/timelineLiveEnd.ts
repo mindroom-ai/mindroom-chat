@@ -17,11 +17,7 @@ import {
   isAtLatestEdge,
   TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX,
 } from '../event-store/timeline/timelineScrollUtils';
-import {
-  createBottomFollowOwner,
-  type BottomFollowOwner,
-  type ScrollToBottomState,
-} from './bottomFollowOwner';
+import type { BottomFollowOwner, ScrollToBottomState } from './bottomFollowOwner';
 import { scrollToBottom } from '../lib/dom';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import type { LiveReplyStore } from '../messages/live/liveReplyStore';
@@ -400,11 +396,11 @@ export interface TimelineLiveEndOptions extends TimelinePinGeometry {
   /** Persistent committed view/room state across remounts (e.g. RoomSurface ↔ Compact switches). */
   viewStateRef?: MutableRefObject<TimelineLiveEndViewState>;
   focusItem?: RoomTimelineFocusItem;
-  /** Runs at each gesture or scroll that hands the position to the reader in the room view. */
+  /** Runs at each gesture or scroll that hands the position to the reader. */
   onReaderGesture?: () => void;
   /** Footer height probe observed alongside `contentRef` to clamp past-end scroll positions. */
   footerProbeRef?: RefObject<HTMLElement | null>;
-  bottomFollow?: BottomFollowOwner;
+  bottomFollow: BottomFollowOwner;
   matchesReply?: (replyId: string) => boolean;
   /** Whether the timeline is currently at its live end (not scrolled into older history). */
   atLiveEndRef?: MutableRefObject<boolean>;
@@ -474,13 +470,10 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
     pendingListShrinkPx,
     contentRef,
     footerProbeRef,
-    bottomFollow: sharedBottomFollow,
+    bottomFollow,
     atLiveEndRef,
     liveReplies,
   } = options;
-  const fallbackOwner = useRef<BottomFollowOwner>(undefined);
-  fallbackOwner.current ??= createBottomFollowOwner(() => scrollToBottomRef?.current.count ?? 0);
-  const bottomFollow = sharedBottomFollow ?? fallbackOwner.current;
   const openingRef = useRef(opensAtLatest && !focusItem?.scrollTo);
   const pinRef = useRef<LiveEndPin>(undefined);
   const initialOpenRef = useRef(true);

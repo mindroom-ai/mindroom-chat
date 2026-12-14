@@ -129,13 +129,21 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
 
   const mountLiveEndHarness = (
     scroller: ReturnType<typeof createTrackedScroller>['scroller'],
-    initial: Omit<TimelineLiveEndOptions, 'scrollElement'>,
+    initial: Omit<TimelineLiveEndOptions, 'scrollElement' | 'bottomFollow'> &
+      Pick<Partial<TimelineLiveEndOptions>, 'bottomFollow'>,
     ro = stubResizeObserver()
   ) => {
     let options = initial;
+    const bottomFollow = createBottomFollowOwner(
+      () => options.scrollToBottomRef?.current.count ?? 0
+    );
     let renderer!: ReactTestRenderer;
     function Harness({ config }: { config: typeof initial }) {
-      useTimelineLiveEnd({ ...config, scrollElement: scroller as unknown as HTMLElement });
+      useTimelineLiveEnd({
+        ...config,
+        bottomFollow: config.bottomFollow ?? bottomFollow,
+        scrollElement: scroller as unknown as HTMLElement,
+      });
       return null;
     }
     const unmount = () => {
@@ -790,6 +798,8 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
       addEventListener: (name: string, fn: EventListener) => addTo(elListeners, name, fn),
       removeEventListener: (name: string, fn: EventListener) => removeFrom(elListeners, name, fn),
     } as unknown as HTMLElement;
+    const scrollToBottomRef = { current: { count: 0, smooth: false } };
+    const bottomFollow = createBottomFollowOwner(() => scrollToBottomRef.current.count);
     const onReaderGesture = vi.fn();
 
     function Harness() {
@@ -798,7 +808,8 @@ describe('useTimelineLiveEnd unified ResizeObserver and listeners', () => {
         itemCount: 10,
         opensAtLatest: true,
         scrollElement: scroller,
-        scrollToBottomRef: { current: { count: 0, smooth: false } },
+        scrollToBottomRef,
+        bottomFollow,
         committedView: '!room||classic',
         onReaderGesture,
         roomId: ROOM,

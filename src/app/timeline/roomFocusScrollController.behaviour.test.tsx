@@ -13,7 +13,7 @@ import {
   type RoomTimelineFocusItem,
 } from './roomFocusScrollController';
 import { LiveReplyStore } from '../messages/live/liveReplyStore';
-import { useGestureBottomPins, useTimelineRowJumps } from './roomTimelineScroll';
+import { useReaderGestureNotification, useTimelineRowJumps } from './roomTimelineScroll';
 import { useViewScopedFlag } from './roomTimelineViewScope';
 import { useThreadBackPaginationController } from './threadBackPaginationController';
 import {
@@ -449,21 +449,23 @@ describe('settling a short unread opening', () => {
 });
 
 describe('reader gestures', () => {
-  it('end the opening pin of an open thread once each, until the thread closes or unmounts', () => {
+  it('cancels once per accepted gesture and records the first gesture once per view', () => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     const area = makeScrollArea();
     const { options } = setup(area, { threadId: '$thread' });
-    const onThreadTakeover = vi.fn();
+    const cancelScroll = vi.fn();
+    const virtualizer = { scrollToIndex: vi.fn(), cancelScroll };
+    const onFirstGesture = vi.fn();
+    let back!: ReturnType<typeof useThreadBackPaginationController>;
     const bottomFollow = createBottomFollowOwner(() => options.scrollToBottomRef.current.count);
     function GestureHarness({ current }: { current: Options }) {
       const backController = useThreadBackPaginationController();
+      back = backController;
       const readerScrolledRef = useViewScopedFlag(`${ROOM}|${current.threadId ?? ''}`);
-      const gestures = useGestureBottomPins({
-        backController,
+      const onReaderGesture = useReaderGestureNotification({
+        backController: current.threadId ? backController : undefined,
         readerScrolledRef,
-        onThreadTakeover,
-        bottomFollow,
-        onFirstGesture: () => undefined,
+        onFirstGesture,
       });
       useRoomFocusScrollController({
         ...current,
@@ -474,9 +476,10 @@ describe('reader gestures', () => {
       });
       useTimelineLiveEnd({
         scrollElement: area,
+        virtualizer,
         bottomFollow,
         scrollToBottomRef: current.scrollToBottomRef,
-        onReaderGesture: current.threadId ? gestures.onThreadGesture : gestures.onRoomGesture,
+        onReaderGesture,
       });
       return null;
     }
@@ -492,25 +495,43 @@ describe('reader gestures', () => {
       );
     const gesture = (type: string) =>
       actInDom(() => {
-        area.dispatchEvent(new Event(type));
+        area.dispatchEvent(new Event(type, { bubbles: true }));
       });
 
-    show(options);
-    gesture('touchmove');
-    gesture('scroll');
-    expect(onThreadTakeover).toHaveBeenCalledTimes(1);
+    try {
+      show(options);
+      expect(back.requestOpenBottomPin(options.scrollToBottomRef)).toBe(true);
+      const stalePin = options.scrollToBottomRef.current.count;
+      gesture('touchmove');
+      expect(back.requestOpenBottomPin(options.scrollToBottomRef)).toBe(false);
+      expect(bottomFollow.shouldApply(stalePin)).toBe(false);
 
-    show({ ...options, threadId: undefined });
-    gesture('wheel');
-    expect(onThreadTakeover).toHaveBeenCalledTimes(1);
+      // A new open may reset the controller within the same reader view.
+      back.reset();
+      gesture('wheel');
+      gesture('scroll');
+      expect(back.isOpenBottomPinSuppressed()).toBe(true);
+      expect(onFirstGesture).toHaveBeenCalledTimes(1);
 
-    show(options);
-    gesture('pointerdown');
-    expect(onThreadTakeover).toHaveBeenCalledTimes(2);
+      show({ ...options, threadId: undefined });
+      back.reset();
+      gesture('wheel');
+      expect(back.isOpenBottomPinSuppressed()).toBe(false);
+      expect(onFirstGesture).toHaveBeenCalledTimes(2);
 
-    actInDom(() => root.unmount());
+      show(options);
+      const priorCancellations = cancelScroll.mock.calls.length;
+      gesture('pointerdown');
+      expect(back.isOpenBottomPinSuppressed()).toBe(true);
+      expect(onFirstGesture).toHaveBeenCalledTimes(3);
+      expect(cancelScroll).toHaveBeenCalledTimes(priorCancellations + 1);
+    } finally {
+      actInDom(() => root.unmount());
+    }
+    expect(cancelScroll).toHaveBeenCalledTimes(4);
+    cancelScroll.mockClear();
     gesture('keydown');
-    expect(onThreadTakeover).toHaveBeenCalledTimes(2);
+    expect(cancelScroll).not.toHaveBeenCalled();
   });
 
   it('keeps streaming follow after a no-op wheel or touchmove at the thread bottom when mounted with useTimelineLiveEnd', () => {
@@ -533,7 +554,7 @@ describe('reader gestures', () => {
     const atLiveEndRef = { current: true };
     const pins = { current: { count: 0, smooth: false } };
     const bottomFollow = createBottomFollowOwner(() => pins.current.count);
-    const onThreadTakeover = vi.fn();
+    const virtualizer = { scrollToIndex: vi.fn(), cancelScroll: vi.fn() };
     const { options: baseFocusOptions } = setup(area, {
       threadId: '$thread',
       bottomFollow,
@@ -547,12 +568,10 @@ describe('reader gestures', () => {
       backControllerRef = backController;
       const readerScrolledRef = useViewScopedFlag(`${ROOM}|$thread`);
       const [, setTick] = useState(0);
-      const gesturePins = useGestureBottomPins({
+      const onReaderGesture = useReaderGestureNotification({
         backController,
         readerScrolledRef,
         onFirstGesture: () => setTick((n) => n + 1),
-        onThreadTakeover,
-        bottomFollow,
       });
       useRoomFocusScrollController({
         ...baseFocusOptions,
@@ -562,7 +581,7 @@ describe('reader gestures', () => {
       useTimelineLiveEnd({
         surface: readerScrolledRef.current.value ? 'thread' : undefined,
         itemCount: 1,
-        virtualizer: { scrollToIndex: vi.fn(), cancelScroll: vi.fn() },
+        virtualizer,
         opensAtLatest: true,
         roomId: ROOM,
         scrollElement: area,
@@ -571,7 +590,7 @@ describe('reader gestures', () => {
         scrollToBottomRef: pins,
         committedView: `${ROOM}|$thread|threaded`,
         bottomFollow,
-        onReaderGesture: gesturePins.onThreadGesture,
+        onReaderGesture,
         liveReplies,
         matchesReply: (id) => id === '$reply',
       });
@@ -592,7 +611,7 @@ describe('reader gestures', () => {
       });
       expect(bottomFollow.isArmed()).toBe(false);
       expect(backControllerRef?.isOpenBottomPinSuppressed()).toBe(true);
-      expect(onThreadTakeover).toHaveBeenCalledTimes(1);
+      expect(virtualizer.cancelScroll).toHaveBeenCalledTimes(1);
 
       // Next streaming frame grows content by 120 px: must follow with 0 px gap.
       ingestLiveFrame(liveReplies, ROOM, 0, '$reply');
@@ -604,7 +623,7 @@ describe('reader gestures', () => {
       actInDom(() => {
         row.dispatchEvent(new Event('touchmove', { bubbles: true }));
       });
-      expect(onThreadTakeover).toHaveBeenCalledTimes(2);
+      expect(virtualizer.cancelScroll).toHaveBeenCalledTimes(2);
       ingestLiveFrame(liveReplies, ROOM, 1, '$reply');
       sizes.scrollHeight = 1200;
       actInDom(() => ro.resize(contentResizeEntries(content, sizes.scrollHeight)));

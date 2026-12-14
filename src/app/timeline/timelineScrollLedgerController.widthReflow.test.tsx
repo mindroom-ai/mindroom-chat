@@ -9,6 +9,7 @@ import {
 } from './timelineScrollLedgerController';
 import { hasPendingVirtualizerAnchor, readVirtualizerHoldOffset } from './virtualizerPort';
 import { SCROLL_QUIESCENCE_IDLE_MS } from './scrollQuiescence';
+import { createBottomFollowOwner } from './bottomFollowOwner';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
 import { useFooterBottomPin } from './useFooterBottomPin';
 
@@ -126,6 +127,7 @@ const mount = ({
   const widthReflowRef = { current: {} as WidthReflowControl };
   const probeRef = { current: document.createElement('div') };
   const scrollToBottomRef = { current: { count: 0, smooth: false } };
+  const bottomFollow = createBottomFollowOwner(() => scrollToBottomRef.current.count);
   const followLatestRows = vi.fn(() => {
     scrollToBottomRef.current.count += 1;
   });
@@ -184,6 +186,7 @@ const mount = ({
     });
     const { virtualizer: v } = ledger;
     useTimelineLiveEnd({
+      bottomFollow,
       surface: pinLiveEnd ? 'room' : undefined,
       opensAtLatest: pinLiveEnd,
       scrollElement: pinLiveEnd ? scroll : null,

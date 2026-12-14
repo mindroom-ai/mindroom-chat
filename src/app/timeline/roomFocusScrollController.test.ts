@@ -1,7 +1,7 @@
 import React, { createRef, useRef, useState } from 'react';
 import { createBottomFollowOwner, requestBottomPin } from './bottomFollowOwner';
 import { useViewScopedFlag } from './roomTimelineViewScope';
-import { useGestureBottomPins } from './roomTimelineScroll';
+import { useReaderGestureNotification } from './roomTimelineScroll';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
@@ -69,9 +69,8 @@ function Harness({ onSuppressRef, scrollEl, ...overrides }: HarnessProps) {
   );
   const bottomFollow = overrides.bottomFollow ?? localOwner;
   const readerScrolledRef = useViewScopedFlag('!room:test|$thread');
-  const { onThreadGesture } = useGestureBottomPins({
+  const onReaderGesture = useReaderGestureNotification({
     backController: threadBackViewport,
-    bottomFollow,
     readerScrolledRef,
     onFirstGesture: () => undefined,
   });
@@ -110,7 +109,7 @@ function Harness({ onSuppressRef, scrollEl, ...overrides }: HarnessProps) {
     scrollElement: scrollEl,
     scrollToBottomRef,
     bottomFollow,
-    onReaderGesture: onThreadGesture,
+    onReaderGesture,
   });
 
   return null;

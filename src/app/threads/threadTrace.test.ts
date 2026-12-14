@@ -91,7 +91,6 @@ describe('anonymous thread diagnostics', () => {
         room: room as never,
         threadId: '$private',
         shouldScrollToLatestOnOpen: true,
-        threadOpenSeedSession: { applyInitialUntargetedThreadSeed: vi.fn() },
         isCurrentThreadOpen: () => current === open,
         pinThreadToBottomOnOpen: vi.fn(),
         hydrateThreadFromCache: async () => {
@@ -147,7 +146,6 @@ describe('anonymous thread diagnostics', () => {
             room,
             threadId: '$private-root',
             shouldScrollToLatestOnOpen: true,
-            threadOpenSeedSession: { applyInitialUntargetedThreadSeed: vi.fn() },
             isCurrentThreadOpen: () => current === open,
             pinThreadToBottomOnOpen: vi.fn(),
             hydrateThreadFromCache: async () => undefined,

@@ -8,7 +8,7 @@ import { canWriteScroll, readVirtualizerHoldOffset } from './virtualizerPort';
 import { useRoomFocusScrollController } from './roomFocusScrollController';
 import { useThreadBackPaginationController } from './threadBackPaginationController';
 import { useViewScopedFlag } from './roomTimelineViewScope';
-import { useGestureBottomPins, useThreadOpenedAtLatest } from './roomTimelineScroll';
+import { useReaderGestureNotification, useThreadOpenedAtLatest } from './roomTimelineScroll';
 import { createBottomFollowOwner, type ScrollToBottomState } from './bottomFollowOwner';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
 import {
@@ -150,18 +150,17 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         threadId: '$thread-1',
         opensAtLatest,
         anchorSkipLeading: coldStub ? 1 : 0,
+        bottomFollow,
       });
       mounted.virtualizer = controller.virtualizer;
       renderedListHeight = controller.virtualizer.getTotalSize();
       const rows = controller.virtualizer.getVirtualItems();
       if (rows.length) firstRows ??= rows.map((row) => row.index);
 
-      const gesturePins = useGestureBottomPins({
-        bottomFollow,
+      const onReaderGesture = useReaderGestureNotification({
         backController,
         readerScrolledRef,
         onFirstGesture: forceRender,
-        onThreadTakeover: () => controller.virtualizer.cancelScroll(),
       });
 
       const scrollThreadToEnd = useCallback(
@@ -173,6 +172,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
 
       useRoomFocusScrollController({
         alive,
+        bottomFollow,
         atBottomAnchorRef: { current: null },
         focusScrollResetToken: '!room:example.org',
         threadTargets: noTargets,
@@ -215,7 +215,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         scrollToBottomRef: pins,
         committedView: '!room:example.org|$thread-1|threaded',
         focusItem: undefined,
-        onReaderGesture: gesturePins.onThreadGesture,
+        onReaderGesture,
         registerLiveEndPin: controller.registerLiveEndPin,
       });
 
@@ -358,12 +358,17 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     render();
     expect(scrollElement.scrollTop).toBe(4840);
 
+    // A pre-commit pin goes stale when the reader takes over from an active pin.
+    pins.current = { count: pins.current.count + 1, smooth: false };
+    const cancelScroll = vi.spyOn(getVirtualizer(), 'cancelScroll');
     // Clicking a visible row releases the pin; subsequent expansion unfolds in place.
     scrollElement.dispatchEvent(new Event('pointerdown'));
+    expect(bottomFollow.shouldApply(pins.current.count)).toBe(false);
     render();
     getVirtualizer().resizeItem(49, ROW_HEIGHT + 400);
     render();
     expect(scrollElement.scrollTop).toBe(4840);
+    expect(cancelScroll).toHaveBeenCalledTimes(1);
   });
 
   it('keeps key-based prepend anchoring while scrolled 120px above the real bottom', async () => {

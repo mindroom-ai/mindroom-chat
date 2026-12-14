@@ -64,19 +64,12 @@ export type ThreadOpenViewportPort = {
   resetAfterLeave(): void;
   requestLatestPin(): void;
 };
-export type ThreadSeedOpenPort = {
-  waitForExistingOrQueued(
-    threadId: string,
-    options: { traceId?: string }
-  ): Promise<void> | undefined;
-};
 export type ThreadOpenRuntime = {
   room: Room;
   mx: MatrixClient;
   sessionId: string;
   beginCacheWrite: () => PersistThreadEventCache;
   reconcile: ScheduleReconcileFn;
-  seed: ThreadSeedOpenPort;
   render: ThreadRenderPort;
   viewport: ThreadOpenViewportPort;
   debugTraceId?: string;
@@ -91,8 +84,7 @@ export type ThreadPageCommit =
       hasOlderCachedPages: boolean;
       confirmedBackwardStart?: EventTimeline;
     }
-  | { kind: 'back-network'; confirmedBackwardStart?: EventTimeline }
-  | { kind: 'front-network'; tailLoaded: boolean };
+  | { kind: 'back-network'; confirmedBackwardStart?: EventTimeline };
 export type ThreadSessionCommands = {
   startOpen(runtime: ThreadOpenRuntime, deferWork?: boolean): () => void;
   leaveThread(runtime: Pick<ThreadOpenRuntime, 'render' | 'viewport'>): void;
@@ -119,12 +111,6 @@ export type ThreadSession = {
 
 export type ThreadPaginationRequest = Readonly<{
   lease: ThreadOpenLease;
-  direction: 'backward' | 'forward';
-  requestId: number;
-}>;
-export type ThreadPaginationSnapshot = Readonly<{
-  backward: 'idle' | 'pending';
-  forward: 'idle' | 'pending';
 }>;
 export type ThreadPrependViewportPort = {
   begin(request: ThreadPaginationRequest): boolean;
@@ -132,10 +118,7 @@ export type ThreadPrependViewportPort = {
   finish(request: ThreadPaginationRequest): void;
 };
 export type ThreadPagination = {
-  snapshot: ThreadPaginationSnapshot;
   paginateBack(): Promise<void>;
   paginateBackForFind(): Promise<boolean>;
-  paginateFront(): Promise<void>;
-  isPending(direction: 'backward' | 'forward'): boolean;
-  reset(): void;
+  isPending(): boolean;
 };

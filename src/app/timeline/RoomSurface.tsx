@@ -269,7 +269,6 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     mx,
     sessionId,
     prefetchDepthRef,
-    activeThreadId: undefined,
     priorityTargets: windowState.priorityThreadSeedPrewarmRoots,
     debugTraceId: roomDebugTraceId,
   });
