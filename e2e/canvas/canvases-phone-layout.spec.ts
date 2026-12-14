@@ -126,7 +126,7 @@ const openCanvases = async (page: Page, fixture: Fixture) => {
   await page.goto('/canvases/');
   const list = page.getByTestId('canvases-view');
   await expect(list.locator('tbody tr')).toHaveCount(5, { timeout: 30_000 });
-  await expect(list.locator('tbody tr').nth(1)).toContainText(TRIP_CANVAS);
+  await expect(list.getByRole('button', { name: TRIP_CANVAS, exact: true })).toBeVisible();
   return list;
 };
 
@@ -152,13 +152,14 @@ const expectRowsInside = async (page: Page, fixture: Fixture, label: string) => 
   expect(layout.outside, `${label}: cells outside the viewport`).toEqual([]);
   expect(layout.overflowing, `${label}: boxes that scroll sideways or cut text`).toEqual([]);
   const rows = list.locator('tbody tr');
-  for (const index of [0, 1]) {
-    const row = rows.nth(index);
+  for (const title of ['Morning briefing', TRIP_CANVAS]) {
+    const row = rows.filter({ hasText: title });
     // The room and agent stay on screen, including after the thread is disclosed.
     await expect(row.getByRole('button', { name: fixture.roomName })).toBeInViewport();
     await expect(row.getByText(fixture.agentName, { exact: true })).toBeInViewport();
   }
-  await expect(rows.nth(1).getByText(LONG_TOKEN, { exact: false })).toBeInViewport({ ratio: 1 });
+  const thread = rows.filter({ hasText: TRIP_CANVAS }).getByText(LONG_TOKEN, { exact: false });
+  await expect(thread).toBeInViewport({ ratio: 1 });
 };
 
 const expectCompactRows = async (page: Page, label: string) => {
@@ -173,7 +174,8 @@ const expectCompactRows = async (page: Page, label: string) => {
   for (let index = 0; index < 5; index += 1) {
     const row = rows.nth(index);
     await expect(row, `${label}: entry ${index + 1} fits without scrolling`).toBeInViewport({
-      ratio: 1,
+      // Allow subpixel intersection rounding at the scroll edge in WebKit.
+      ratio: 0.995,
     });
   }
   for (const row of await rows.all()) await expect(row.locator('time:visible')).toHaveCount(1);
@@ -256,7 +258,8 @@ test('the Canvases page fits a phone in Chromium, light and dark', async ({ brow
       await expect(panel).toContainText(TRIP_CANVAS);
 
       await page.goto('/canvases/');
-      await (await disclose(page, false)).thread.tap();
+      const reopened = await disclose(page, false);
+      await reopened.thread.tap();
       await expect(page).toHaveURL((url) => url.searchParams.get('threadId') === fixture.rootId);
       await expect(page.getByText('The trip conversation', { exact: true }).first()).toBeVisible();
       await expect(panel).toBeHidden();
