@@ -88,16 +88,9 @@ vi.mock('../MessageCopyActions.css', () => ({
 
 vi.mock('../MessageControls.css', () => ({
   AiRunDetailsTarget: 'AiRunDetailsTarget',
-  ReplyDetailsScroll: 'ReplyDetailsScroll',
+  ReplyStatsDialog: 'ReplyStatsDialog',
+  ReplyStatsTitle: 'ReplyStatsTitle',
 }));
-
-vi.mock('../../ui/page/PageScroll', async () => {
-  const { createElement } = await import('react');
-  return {
-    PageScroll: ({ header, children }: { header?: React.ReactNode; children?: React.ReactNode }) =>
-      createElement('div', null, header, children),
-  };
-});
 
 vi.mock('focus-trap-react', () => ({
   FocusTrap: ({
@@ -890,8 +883,8 @@ describe('Message Fork from here', () => {
   });
 });
 
-describe('Message reply details menu item', () => {
-  it('does not render Reply details in the context menu for messages without ai_run metadata', async () => {
+describe('Message reply stats menu item', () => {
+  it('does not render Reply stats in the context menu for messages without ai_run metadata', async () => {
     const { renderer } = await renderMessage({
       msgtype: 'm.text',
       body: 'hello',
@@ -899,10 +892,10 @@ describe('Message reply details menu item', () => {
 
     await openContextMenu(renderer);
 
-    expect(hasSpanText(renderer, 'Reply details')).toBe(false);
+    expect(hasSpanText(renderer, 'Reply stats')).toBe(false);
   }, 10000);
 
-  it('opens reply details from the context menu and configures explicit return focus', async () => {
+  it('opens reply stats from the context menu and configures explicit return focus', async () => {
     const { renderer, messageBaseNode } = await renderMessage(aiRunContent);
     const aiRunAvatars = renderer.root.findAll(
       (node) => node.type === 'div' && node.props['data-user-id'] === '@alice:example.org'
@@ -917,11 +910,11 @@ describe('Message reply details menu item', () => {
     expect(aiRunAvatarStacks[0]?.findAll((node) => node === aiRunAvatars[0])).toHaveLength(1);
     expect(hasSpanText(renderer, 'Fast')).toBe(true);
     expect(hasNodeTip(renderer, 'fast (openai / gpt-5-mini)')).toBe(true);
-    expect(hasSpanText(renderer, 'Reply details')).toBe(false);
+    expect(hasSpanText(renderer, 'Reply stats')).toBe(false);
 
     await openContextMenu(renderer);
 
-    const detailsButton = getButtonByText(renderer, 'Reply details');
+    const detailsButton = getButtonByText(renderer, 'Reply stats');
 
     expect(detailsButton).toBeDefined();
     expect(detailsButton?.props['aria-pressed']).toBeUndefined();
@@ -931,9 +924,15 @@ describe('Message reply details menu item', () => {
       detailsButton?.props.onClick();
     });
 
-    expect(hasSpanText(renderer, 'Reply details')).toBe(true);
+    expect(
+      renderer.root
+        .findAllByType('span')
+        .some((node) => node.props.as === 'h2' && node.children.includes('Reply stats'))
+    ).toBe(true);
     expect(hasSpanText(renderer, 'Tokens')).toBe(true);
-    expect(hasSpanText(renderer, '42')).toBe(true);
+    expect(renderer.root.findAllByType('bdi').some((node) => node.children.includes('42'))).toBe(
+      true
+    );
     expect(hasSpanText(renderer, 'Input')).toBe(true);
     expect(hasSpanText(renderer, 'Output')).toBe(true);
     const setReturnFocus = getDialogFocusTrapOptions(renderer).setReturnFocus as () =>
@@ -942,10 +941,10 @@ describe('Message reply details menu item', () => {
     expect(setReturnFocus).toBeTypeOf('function');
   });
 
-  it('opens reply details from the hover toolbar RunStatsIcon button with dialog ARIA attributes', async () => {
+  it('opens reply stats from the hover toolbar RunStatsIcon button with dialog ARIA attributes', async () => {
     const { renderer } = await renderMessage(aiRunContent, { collapse: false });
 
-    const statsButton = getButtonByAriaLabel(renderer, 'Reply details');
+    const statsButton = getButtonByAriaLabel(renderer, 'Reply stats');
 
     expect(statsButton).toBeDefined();
     expect(statsButton?.props['aria-haspopup']).toBe('dialog');
@@ -955,19 +954,29 @@ describe('Message reply details menu item', () => {
     await act(async () => {
       statsButton?.props.onClick();
     });
-    expect(getButtonByAriaLabel(renderer, 'Reply details')?.props['aria-expanded']).toBe(true);
+    expect(getButtonByAriaLabel(renderer, 'Reply stats')?.props['aria-expanded']).toBe(true);
 
-    expect(hasSpanText(renderer, 'Reply details')).toBe(true);
-    expect(hasSpanText(renderer, 'openai · gpt-5-mini')).toBe(true);
+    expect(
+      renderer.root
+        .findAllByType('span')
+        .some((node) => node.props.as === 'h2' && node.children.includes('Reply stats'))
+    ).toBe(true);
+    expect(
+      renderer.root
+        .findAllByType('bdi')
+        .some((node) => node.children.includes('openai · gpt-5-mini'))
+    ).toBe(true);
     expect(hasSpanText(renderer, '65 of 100 · 65.0%')).toBe(true);
     expect(hasSpanText(renderer, '3 tool calls')).toBe(true);
-    expect(hasSpanText(renderer, '42 ms')).toBe(true);
+    expect(renderer.root.findAllByType('bdi').some((node) => node.children.includes('42 ms'))).toBe(
+      true
+    );
     expect(rowValue(renderer, 'Configured model')).toBe('fast');
     expect(rowValue(renderer, 'Run ID')).toBe('run-123');
     expect(rowValue(renderer, 'Session ID')).toBe('session-456');
   });
 
-  it('renders AvatarModelMark, ModelBadge, and Reply details on a streaming placeholder with early ai_run', async () => {
+  it('renders AvatarModelMark, ModelBadge, and Reply stats on a streaming placeholder with early ai_run', async () => {
     const { renderer } = await renderMessage(
       {
         msgtype: 'm.text',
@@ -999,10 +1008,10 @@ describe('Message reply details menu item', () => {
     expect(
       hasNodeTip(renderer, 'Gemini 4 Neon · gemini4_neon (openrouter / google/gemini-4-neon)')
     ).toBe(true);
-    expect(getButtonByAriaLabel(renderer, 'Reply details')).toBeDefined();
+    expect(getButtonByAriaLabel(renderer, 'Reply stats')).toBeDefined();
   });
 
-  it('does not expose an empty Reply details button for bare status-only completed ai_run', async () => {
+  it('does not expose an empty Reply stats button for bare status-only completed ai_run', async () => {
     const { renderer } = await renderMessage(
       {
         msgtype: 'm.text',
@@ -1015,13 +1024,13 @@ describe('Message reply details menu item', () => {
       { collapse: false }
     );
 
-    expect(getButtonByAriaLabel(renderer, 'Reply details')).toBeUndefined();
+    expect(getButtonByAriaLabel(renderer, 'Reply stats')).toBeUndefined();
 
     await openContextMenu(renderer);
-    expect(getButtonByText(renderer, 'Reply details')).toBeUndefined();
+    expect(getButtonByText(renderer, 'Reply stats')).toBeUndefined();
   });
 
-  it('still exposes Reply details for flagged status-only cancelled ai_run', async () => {
+  it('still exposes Reply stats for flagged status-only cancelled ai_run', async () => {
     const { renderer } = await renderMessage(
       {
         msgtype: 'm.text',
@@ -1034,7 +1043,7 @@ describe('Message reply details menu item', () => {
       { collapse: false }
     );
 
-    expect(getButtonByAriaLabel(renderer, 'Reply details')).toBeDefined();
+    expect(getButtonByAriaLabel(renderer, 'Reply stats')).toBeDefined();
   });
 });
 
@@ -1483,7 +1492,7 @@ describe('Grouped message menu & Reply in Thread gating', () => {
         },
         {
           label: 'Details',
-          items: ['Reply details', 'View Reactions', 'Read by', 'Report a bug'],
+          items: ['Reply stats', 'View Reactions', 'Read by', 'Report a bug'],
         },
         { label: undefined, items: ['Delete', 'Report Message'] },
       ],
@@ -1583,7 +1592,7 @@ describe('Grouped message menu & Reply in Thread gating', () => {
 });
 
 describe('Message hover toolbar actions', () => {
-  it('starts with quick reactions and their divider, without a divider at Reply details', async () => {
+  it('starts with quick reactions and their divider, without a divider at Reply stats', async () => {
     messageWidth = 500;
     recentEmojiMocks.recent = [
       { unicode: '👍', label: 'thumbs up' },
@@ -1611,7 +1620,7 @@ describe('Message hover toolbar actions', () => {
       'Copy Text',
       'Reply',
       'Reply in Thread',
-      'Reply details',
+      'Reply stats',
       'More Options',
     ]);
   });

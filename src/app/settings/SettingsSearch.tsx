@@ -25,6 +25,7 @@ import type { SettingsSearchResult } from './settingsSearchIndex';
 import {
   SettingsMenuList,
   SettingsMenuRow,
+  SettingsSearchField,
   SettingsSearchHeader,
   SettingsSearchKey,
   SettingsSearchLocation,
@@ -33,7 +34,6 @@ import {
 
 /** How far ↑ and ↓ move through the results. */
 const STEPS: Readonly<Record<string, number>> = { ArrowDown: 1, ArrowUp: -1 };
-const FIELD_GROW = { flexGrow: 1 };
 
 type SettingsSearchProps = {
   query: string;
@@ -194,7 +194,7 @@ export function SettingsSearch({
         radii="400"
         before={<Icon size="50" src={Icons.Search} />}
         after={keyCap}
-        style={FIELD_GROW}
+        className={SettingsSearchField}
       />
     </PageNavHeader>
   );

@@ -382,13 +382,13 @@ describe('Message toolbar on a phone', () => {
     expect(row().querySelector('[data-message-toolbar]')).toBeNull();
   });
 
-  it('returns focus from phone Reply details without opening the floating toolbar', async () => {
+  it('returns focus from phone Reply stats without opening the floating toolbar', async () => {
     vi.spyOn(readingLayout, 'usePhoneReadingLayout').mockReturnValue(true);
     allowMenuFocus();
     const text = await renderReplyWithDetails();
     await press(text, 'touch');
-    await press(screen.getByRole('menuitem', { name: 'Reply details' }), 'touch');
-    const dialog = screen.getByRole('dialog', { name: 'Reply details' });
+    await press(screen.getByRole('menuitem', { name: 'Reply stats' }), 'touch');
+    const dialog = screen.getByRole('dialog', { name: 'Reply stats' });
     const close = within(dialog).getByRole('button', { name: 'Close' });
     await waitFor(() => expect(document.activeElement).toBe(close));
     // Flush focus restoration and the resulting React update before asserting.
@@ -403,7 +403,7 @@ describe('Message toolbar on a phone', () => {
     }
   });
 
-  it('keeps Compact actions toggleable after closing Reply details by touch', async () => {
+  it('keeps Compact actions toggleable after closing Reply stats by touch', async () => {
     allowMenuFocus();
     const text = await renderReplyWithDetails(MessageLayout.Compact);
     const message = row();
@@ -413,8 +413,8 @@ describe('Message toolbar on a phone', () => {
 
     const more = screen.getByRole('button', { name: 'More Options' });
     await press(more, 'touch', more);
-    await press(screen.getByRole('menuitem', { name: 'Reply details' }), 'touch');
-    const dialog = screen.getByRole('dialog', { name: 'Reply details' });
+    await press(screen.getByRole('menuitem', { name: 'Reply stats' }), 'touch');
+    const dialog = screen.getByRole('dialog', { name: 'Reply stats' });
     const close = within(dialog).getByRole('button', { name: 'Close' });
     await waitFor(() => expect(document.activeElement).toBe(close));
     // DOM focus returns before React commits the toolbar update. Flush both together.
@@ -697,7 +697,7 @@ describe('Message toolbar on a phone', () => {
         'Add Reaction',
         'Copy Text',
         'Reply',
-        'Reply details',
+        'Reply stats',
         'More Options',
       ]);
     }

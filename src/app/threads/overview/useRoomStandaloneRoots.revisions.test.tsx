@@ -35,10 +35,10 @@ import { getThreadSummaryEventInfo } from '../../matrix/protocol/threadSummary';
 import { threadRecordSearchText } from '../../event-store/threads/threadFreeText';
 import {
   useThreadOverviewRelationUpdates,
-  mapCachedPagesForOverview,
   resolveCachedOverviewUpdate,
   resolveFetchedRelationOverviewUpdate,
 } from './threadOverviewCacheHydration';
+import { mapCachedPagesForOverview } from './threadOverviewCachedReplay';
 import {
   applyThreadOverviewCachedMetadataUpdates,
   useThreadOverviewCachedMetadata,
@@ -306,7 +306,12 @@ const readOverview = async (
   await saveThreadEventsToCache(sessionId, roomId, rootId, events, question);
   const pages = await loadLatestCachedThreadEventsBatch(sessionId, roomId, [rootId], 32);
   const cachedPage = pages.get(rootId)!;
-  const mapper = await mapCachedPagesForOverview(room.client, room, [cachedPage]);
+  const mapper = await mapCachedPagesForOverview(
+    room.client,
+    room,
+    new Map([[rootId, cachedPage]]),
+    new AbortController().signal
+  );
   return resolveCachedOverviewUpdate({ room, rootId, cachedPage, mapper })!;
 };
 

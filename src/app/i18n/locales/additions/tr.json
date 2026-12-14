@@ -1968,7 +1968,12 @@
         "workflows": "İş akışları",
         "writtenToCache": "Önbelleğe yazılan",
         "notCached": "Önbellekte değil",
-        "conversation": "Konuşma"
+        "conversation": "Konuşma",
+        "throughThisReply": "Bu yanıta kadar",
+        "tokensAcrossRequests": "Yinelenen girdiler dâhil tüm isteklerin toplamı.",
+        "finalRequestOnly": "Yalnızca son istek",
+        "tokenBreakdown": "Token dağılımı",
+        "someUsageUnknown": "{{replies}} · token kullanımının bir kısmı bilinmiyor"
       },
       "pasteInline": {
         "chars": "{{formattedCount}} karakter",

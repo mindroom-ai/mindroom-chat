@@ -1317,7 +1317,7 @@
         "downloadingOriginal": "আসল ডাউনলোড হচ্ছে...",
         "downloadOriginal": "অরিজিনাল ডাউনলোড করুন",
         "retryDownloadOriginal": "মূল ফাইল আবার ডাউনলোড করুন",
-        "replyDetails": "উত্তরের বিবরণ"
+        "replyDetails": "উত্তরের পরিসংখ্যান"
       },
       "mindroomModelBadge": {
         "model": "মডেল: {{model}}"
@@ -1452,7 +1452,7 @@
       "mindroomReplyDetails": {
         "tokens": "টোকেন",
         "cost": "খরচ",
-        "conversationSoFar": "এখন পর্যন্ত কথোপকথন",
+        "costByReply": "উত্তরভিত্তিক খরচ",
         "failed": "ব্যর্থ",
         "stopped": "থামানো হয়েছে",
         "thisReply": "এই উত্তর",

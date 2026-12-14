@@ -19,6 +19,20 @@ const ROOM_ID = '!room:example.test';
 const BASE_TS = 1_760_000_000_000;
 const SID_RE = /^\d{13}-[0-9a-f]{8}$/;
 
+const fetchUrl = (input: Parameters<typeof fetch>[0]) =>
+  typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+
+const waitForPrepared = (client: MatrixClient) =>
+  new Promise<void>((resolve) => {
+    const onSync = (state: SyncState) => {
+      if (state === SyncState.Prepared) {
+        client.removeListener(ClientEvent.Sync, onSync);
+        resolve();
+      }
+    };
+    client.on(ClientEvent.Sync, onSync);
+  });
+
 const buildFixtureBundle = () => {
   const rootEvent = {
     type: 'm.room.message',
@@ -159,6 +173,16 @@ const buildFixtureBundle = () => {
             [ROOM_ID]: {
               timeline: {
                 events: [
+                  // Keep an 8-event backfill page from landing in a thread-only suffix
+                  // when initial sync is delayed and the live reply has already repeated.
+                  {
+                    type: 'm.room.message',
+                    event_id: '$live_room1',
+                    room_id: ROOM_ID,
+                    sender: VIEWER,
+                    origin_server_ts: BASE_TS + 450,
+                    content: { msgtype: 'm.text', body: 'Live room update' },
+                  },
                   {
                     type: 'm.room.message',
                     event_id: '$live1',
@@ -311,16 +335,7 @@ describe('replay server integration with patched matrix-js-sdk', () => {
       if (event.getType() === 'io.mindroom.live') liveFrames.push(event);
     });
 
-    const prepared = new Promise<void>((resolve) => {
-      const onSync = (state: SyncState) => {
-        if (state === SyncState.Prepared) {
-          client.removeListener(ClientEvent.Sync, onSync);
-          resolve();
-        }
-      };
-      client.on(ClientEvent.Sync, onSync);
-    });
-
+    const prepared = waitForPrepared(client);
     await client.startClient({ threadSupport: true, initialSyncLimit: 2 });
     await prepared;
 
@@ -345,12 +360,14 @@ describe('replay server integration with patched matrix-js-sdk', () => {
     // Paginate room history backwards through /messages
     const liveTimeline = room.getLiveTimeline();
     const beforeCount = liveTimeline.getEvents().length;
+    const beforeBaseIndex = liveTimeline.getBaseIndex();
     const paginated = await client.paginateEventTimeline(liveTimeline, {
       backwards: true,
       limit: 8,
     });
     expect(paginated).toBe(true);
     expect(liveTimeline.getEvents().length).toBeGreaterThan(beforeCount);
+    expect(liveTimeline.getBaseIndex()).toBeGreaterThan(beforeBaseIndex);
 
     // Fetch thread relations through /relations
     const rels = await client.fetchRelations(ROOM_ID, '$root1', RelationType.Thread, null, {
@@ -413,8 +430,7 @@ describe('replay server integration with patched matrix-js-sdk', () => {
     vi.spyOn(warmStore, 'getSavedSyncToken').mockResolvedValue(savedSince);
 
     const warmFetch: typeof fetch = (input, init) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      seenUrls.push(url);
+      seenUrls.push(fetchUrl(input));
       return fetch(input, init);
     };
     const warmClient = createClient({
@@ -442,5 +458,47 @@ describe('replay server integration with patched matrix-js-sdk', () => {
         (u) => u.includes('/_matrix/client/v3/sync') && u.includes(`since=${savedSince}`)
       )
     ).toBe(true);
+  });
+
+  it('prepends room-visible history after a delayed initial sync', async () => {
+    const srv = await startReplayServer({
+      bundle: buildFixtureBundle(),
+      port: 0,
+      multiplyThreads: 3,
+      multiplyRooms: 1,
+      speed: 10,
+    });
+    servers.push(srv);
+
+    const client = createClient({
+      baseUrl: srv.baseUrl,
+      userId: VIEWER,
+      deviceId: 'SDK_DELAYED',
+      accessToken: srv.accessToken,
+      store: new MemoryStore(),
+      timelineSupport: true,
+      fetchFn: async (input, init) => {
+        const url = new URL(fetchUrl(input));
+        if (url.pathname === '/_matrix/client/v3/sync' && !url.searchParams.has('since')) {
+          await new Promise((resolve) => setTimeout(resolve, 250));
+        }
+        return fetch(input, init);
+      },
+    });
+    clients.push(client);
+
+    const prepared = waitForPrepared(client);
+    await client.startClient({ threadSupport: true, initialSyncLimit: 2 });
+    await prepared;
+
+    const room = client.getRoom(ROOM_ID);
+    if (!room) throw new Error('expected initial sync to populate primary room');
+    const liveTimeline = room.getLiveTimeline();
+    const beforeCount = liveTimeline.getEvents().length;
+    const beforeBaseIndex = liveTimeline.getBaseIndex();
+    const paginated = await client.paginateEventTimeline(liveTimeline, { backwards: true, limit: 8 });
+    expect(paginated).toBe(true);
+    expect(liveTimeline.getEvents().length).toBeGreaterThan(beforeCount);
+    expect(liveTimeline.getBaseIndex()).toBeGreaterThan(beforeBaseIndex);
   });
 });

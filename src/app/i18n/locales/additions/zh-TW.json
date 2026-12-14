@@ -1922,7 +1922,12 @@
         "workflows": "工作流程",
         "writtenToCache": "寫入快取",
         "notCached": "未快取",
-        "conversation": "對話"
+        "conversation": "對話",
+        "throughThisReply": "截至此回覆",
+        "tokensAcrossRequests": "包含所有請求及其中重複的輸入。",
+        "finalRequestOnly": "僅最後一次請求",
+        "tokenBreakdown": "詞元用量明細",
+        "someUsageUnknown": "{{replies}} · 部分詞元用量未知"
       },
       "pasteInline": {
         "chars": "{{formattedCount}} 個字元",

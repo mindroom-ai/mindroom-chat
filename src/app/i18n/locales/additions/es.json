@@ -2014,7 +2014,12 @@
         "workflows": "Flujos de trabajo",
         "writtenToCache": "Escritos en caché",
         "notCached": "Sin caché",
-        "conversation": "Conversación"
+        "conversation": "Conversación",
+        "throughThisReply": "Hasta esta respuesta",
+        "tokensAcrossRequests": "De todas las solicitudes, incluida la entrada repetida.",
+        "finalRequestOnly": "Solo la última solicitud",
+        "tokenBreakdown": "Desglose de tokens",
+        "someUsageUnknown": "{{replies}} · parte del uso de tokens se desconoce"
       },
       "pasteInline": {
         "chars": "{{formattedCount}} car.",
