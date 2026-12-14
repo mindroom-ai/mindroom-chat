@@ -87,6 +87,18 @@ export function Modal500({
   const modalRef = useModalRef(opener);
   const pauseOpener = useContext(DialogOpenerContext);
   useLayoutEffect(() => pauseOpener?.(), [pauseOpener]);
+  useLayoutEffect(() => {
+    const dialog = modalRef.current;
+    if (!focusDialog || !closeDisabled || !dialog) return;
+    const { activeElement, body } = dialog.ownerDocument;
+    // Replace the disabled action as the trap's last focused node, without taking focus from a prompt.
+    if (
+      activeElement === body ||
+      (dialog.contains(activeElement) && activeElement?.matches(':disabled'))
+    ) {
+      dialog.focus({ preventScroll: true });
+    }
+  }, [closeDisabled, focusDialog, modalRef]);
   // FocusTrap reads its options only on mount. The callbacks must see the current close lock.
   const close = useLatestRef({ closeDisabled, requestClose });
   const canDismiss = () => {

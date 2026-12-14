@@ -48,10 +48,11 @@ const open = (screenSize: ScreenSize, fillPhoneScreen?: boolean) => {
 afterEach(cleanup);
 
 describe('Modal500', () => {
-  it('keeps focus inside a dialog on Tab when all actions become disabled', () => {
+  it('keeps focus inside a dialog when all actions become disabled', () => {
     const requestClose = vi.fn();
     const content = (busy: boolean) => (
       <ScreenSizeProvider value={ScreenSize.Desktop}>
+        <button type="button">Outside</button>
         <Modal500 requestClose={requestClose} focusDialog closeDisabled={busy}>
           <h2>Pairing request</h2>
           <button type="button" disabled={busy}>
@@ -66,6 +67,8 @@ describe('Modal500', () => {
     screen.getByRole('button', { name: 'Allow' }).focus();
 
     rerender(content(true));
+    screen.getByRole('button', { name: 'Outside' }).focus();
+    expect(document.activeElement).toBe(dialog);
     fireEvent.keyDown(document.activeElement ?? dialog, { key: 'Tab' });
     expect(document.activeElement).toBe(dialog);
     expect(requestClose).not.toHaveBeenCalled();
