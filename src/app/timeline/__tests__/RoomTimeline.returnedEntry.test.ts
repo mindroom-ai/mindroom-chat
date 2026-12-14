@@ -44,17 +44,21 @@ const inThread = { content: { 'm.relates_to': { rel_type: 'm.thread', event_id: 
 const replaces = { content: { 'm.relates_to': { rel_type: 'm.replace', event_id: REPLY } } };
 const toThread = (eventId?: string) => ['!room:example.org', ROOT, eventId, { replace: true }];
 
-/** A Compact room with one thread, mounted once: `show` moves it to another route. */
+/** A room mounted once: `show` moves it to another route. */
 const mountRoom = async (
   events: ReturnType<typeof makeEvent>[] = [],
-  viewMode: 'compact' | 'classic' = 'compact'
+  {
+    viewMode = 'compact',
+    preloadThread = true,
+  }: { viewMode?: 'compact' | 'classic'; preloadThread?: boolean } = {}
 ) => {
   const { RoomTimeline } = await import('../RoomTimeline');
   const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
   const threadRoot = makeEvent(ROOT, { isThreadRoot: true });
-  const room = makeRoom({ liveEvents: [threadRoot, ...events] });
-  // An active thread keeps the compact list from emptying while an event loads.
-  roomThreadListThreadsMock.push({ id: ROOT, rootEvent: threadRoot, length: 2 } as never);
+  const room = makeRoom({ liveEvents: preloadThread ? [threadRoot, ...events] : events });
+  if (preloadThread) {
+    roomThreadListThreadsMock.push({ id: ROOT, rootEvent: threadRoot, length: 2 } as never);
+  }
   let renderer: ReturnType<typeof create> | undefined;
   const show = async (
     eventId: string | undefined,
@@ -197,7 +201,7 @@ describe('RoomTimeline at the address the app’s Back returned to', () => {
         })
       );
       const live = makeEvent('$live');
-      const { room, show, renderedEventIds } = await mountRoom([live], 'classic');
+      const { room, show, renderedEventIds } = await mountRoom([live], { viewMode: 'classic' });
       await show(undefined);
       const liveEventIds = renderedEventIds();
       expect(liveEventIds).toContain(live.getId());
@@ -304,6 +308,24 @@ describe('RoomTimeline resolving an event link from a parked overview', () => {
     expect(navigatePathMock).not.toHaveBeenCalled();
   });
 
+  it('promotes a historical first root in Compact without clearing the origin', async () => {
+    const context = held<ReturnType<typeof makeTimeline>>();
+    matrixClientMock.getEventTimeline.mockReturnValueOnce(context.promise);
+    const { room, show } = await mountRoom([makeEvent('$live')], { preloadThread: false });
+    await show(ROOT, { pending: true });
+    expect(matrixClientMock.getEventTimeline).toHaveBeenCalledExactlyOnceWith(
+      room.getUnfilteredTimelineSet(),
+      ROOT
+    );
+    expect(navigatePathMock).not.toHaveBeenCalled();
+    expect(navigateRoomThreadMock).not.toHaveBeenCalled();
+
+    await settled(() => context.settle(makeTimeline([makeEvent(ROOT, { isThreadRoot: true })])));
+
+    expect(navigatePathMock).not.toHaveBeenCalled();
+    expect(navigateRoomThreadMock).toHaveBeenCalledExactlyOnceWith(...promotion());
+  });
+
   it.each([REPLY, EDIT])(
     'promotes a server-resolved %s at the reply permalink',
     async (eventId) => {
@@ -354,7 +376,7 @@ describe('RoomTimeline resolving an event link from a parked overview', () => {
 
   it('clears the origin in Classic instead of redirecting a reply', async () => {
     const reply = makeEvent(REPLY, { threadRootId: ROOT });
-    const { show } = await mountRoom([reply], 'classic');
+    const { show } = await mountRoom([reply], { viewMode: 'classic' });
     await show(REPLY, { pending: true });
     expect(navigatePathMock).toHaveBeenCalledExactlyOnceWith(...cleared(REPLY));
     expect(navigateRoomThreadMock).not.toHaveBeenCalled();

@@ -170,6 +170,12 @@ export const useRoomEventOpenController = (opts: {
     (targetEventId: string, linkedTimelines?: EventTimeline[], fromRoute = false): boolean => {
       const o = optsRef.current;
       const isUnreadJump = !fromRoute && targetEventId === o.readUptoEventIdRef?.current;
+      // A pending Compact link can load its first thread root before the cards are active.
+      const redirectRoutedRoot =
+        fromRoute &&
+        ((o.effectiveViewMode === 'compact' &&
+          o.hasPendingThreadOrigin?.(targetEventId) === true) ||
+          (o.effectiveViewMode === 'threaded' && o.hasMindroomAgents === true));
       const threadTarget = resolveRoomEventThreadRedirect({
         eventId: targetEventId,
         room: o.room,
@@ -177,9 +183,7 @@ export const useRoomEventOpenController = (opts: {
         roomThreads: o.roomThreadListThreads ?? EMPTY_LIST,
         classicView: o.effectiveViewMode === 'classic',
         redirectThreadRoots:
-          !isUnreadJump &&
-          ((o.roomOverviewOrderActive ?? false) ||
-            (fromRoute && o.effectiveViewMode === 'threaded' && o.hasMindroomAgents === true)),
+          !isUnreadJump && (o.roomOverviewOrderActive === true || redirectRoutedRoot),
         threadId: o.threadId,
         focusEventInRoom: o.focusEventInRoom,
       });
