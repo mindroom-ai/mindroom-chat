@@ -769,7 +769,7 @@ test.describe('persistent thread navigation', () => {
       if (viewport.label === 'desktop') {
         const title = page
           .getByRole('navigation', { name: SPACE_NAME, exact: true })
-          .getByTitle(SPACE_NAME);
+          .getByTitle(SPACE_NAME, { exact: true });
         await expect.poll(() => title.evaluate(textFits), 'Space title is not clipped').toBe(true);
       }
       await expect(liveToggle).toHaveAttribute('aria-expanded', 'false');

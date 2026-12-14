@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { chromium, expect, test, type Browser } from '@playwright/test';
 import { getHomeserver, getPrimaryCredentials } from '../env';
 import { loginWithPassword } from '../helpers/auth';
+import { COMPACT_VIEW, expectCompactCardCount, walkCompactCards } from '../helpers/compactCards';
 import {
   createDefaultThreadFilterState,
   createPrivateRoom,
@@ -263,13 +264,13 @@ test.describe('console hygiene', () => {
           });
           phases[phase] = { ...counts };
         };
-        const view = page.locator('[data-compact-room-view="true"]');
+        const view = page.locator(COMPACT_VIEW);
         const openRoom = async () => {
           await page.goto(`/home/${encodeURIComponent(roomId)}`);
           await expect(view).toBeVisible({ timeout: 120_000 });
-          await expect
-            .poll(() => view.locator('[data-thread-root-id]').count(), { timeout: 120_000 })
-            .toBeGreaterThanOrEqual(HISTORY_THREADS);
+          await expectCompactCardCount(view, HISTORY_THREADS, { atLeast: true, timeout: 120_000 });
+          expect(await walkCompactCards(view, roots)).toEqual(expect.arrayContaining(roots));
+          await view.evaluate((scroller) => scroller.scrollTo(0, 0));
         };
 
         await loginWithPassword(page, { homeserver, username, password });
