@@ -529,6 +529,35 @@ describe('Thread Peek on message links', () => {
     expect(f.store.get(TARGET, f.first.getId()!)?.docs.md).toBe('Newer live session');
   });
 
+  it.each(['durable', 'live'])('omits trusted %s compaction seams in the peek', (source) => {
+    const compactions = [
+      { id: 'compact', phase: 'pre_turn', after_tool: 0, status: 'success', before_tokens: 4000 },
+    ];
+    edit(f.first, {
+      body: 'Checking.',
+      'io.mindroom.stream_status': 'streaming',
+      ...(source === 'durable' && { 'io.mindroom.compactions': compactions }),
+    });
+    render(f.view());
+    const card = openPeek();
+    if (source === 'live') {
+      void act(() =>
+        f.store.ingest(
+          TARGET,
+          AGENT,
+          {
+            ...liveFrame,
+            reply: f.first.getId()!,
+            snapshot: { ...liveFrame.snapshot, md: 'Live forecast', compactions },
+          },
+          Date.now()
+        )
+      );
+    }
+    expect(card.getByText(source === 'live' ? 'Live forecast' : 'Checking.')).toBeTruthy();
+    expect(card.queryByRole('button', { name: /compacted before replying/i })).toBeNull();
+  });
+
   it('shows trusted live frames, folds completed work, and keeps disclosures usable', () => {
     edit(f.first, { body: 'Checking.', 'io.mindroom.stream_status': 'streaming' });
     render(f.view());

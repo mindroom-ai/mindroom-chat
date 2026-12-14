@@ -345,9 +345,10 @@ function AgentReplyBody({
   const bodyEmpty = plan
     ? plan.bodyEmpty
     : Boolean(plainStripped?.stripped && plainStripped.body === '');
-  const reasoningContent = fromMindroomAgent
-    ? renderableContent
-    : withoutCompactions(renderableContent);
+  const reasoningContent =
+    fromMindroomAgent && !options.passive
+      ? renderableContent
+      : withoutCompactions(renderableContent);
 
   const renderDom = (nodes: readonly ChildNode[] | undefined): ReactNode => {
     if (thinkingPlaceholder !== undefined) return thinkingPlaceholder;

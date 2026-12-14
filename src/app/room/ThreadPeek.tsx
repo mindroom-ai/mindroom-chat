@@ -10,6 +10,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { useHref } from 'react-router-dom';
 import { mergeThreadApprovalEvents } from '../approvals/threadApprovalEvents';
+import { useApprovalDeadlineClock } from '../approvals/useApprovalDeadlineClock';
 import { getAvatarFallbackStyle } from '../avatars/UserAvatar';
 import { getFinishingEdit, getThreadReplyActivityTs } from '../event-store/threads/streamFinish';
 import {
@@ -166,10 +167,9 @@ export function ThreadPeek({
     (event) => resolveRevision(event, thread.findEventById(event.getId() ?? ''))?.content ?? {}
   );
   const { foldedReplyIds } = getFoldedAttachmentReplies(attachments, threadId);
-  const resolveReply = (event: MatrixEvent) => {
+  const resolveVisibleReply = (event: MatrixEvent) => {
     const id = event.getId();
-    if (!id || !isTargetCopy(event) || foldedReplyIds.has(id) || isKnownRedactedEventId(room, id))
-      return undefined;
+    if (!id || !isTargetCopy(event) || isKnownRedactedEventId(room, id)) return undefined;
     const loaded = thread.findEventById(id);
     const revision = resolveRevision(event, loaded);
     // Check the winning content, not each copy: a stale bundle may still carry an open prompt.
@@ -188,6 +188,8 @@ export function ThreadPeek({
       return undefined;
     return { reply, content, loaded, edited: !!revision?.shown };
   };
+  const resolveReply = (event: MatrixEvent) =>
+    foldedReplyIds.has(event.getId() ?? '') ? undefined : resolveVisibleReply(event);
   let newest: ReturnType<typeof resolveReply>;
   let newestActivity = -Infinity;
   // Retention can fill in for an ineligible SDK summary, or revise the same ID, not both.
@@ -204,10 +206,16 @@ export function ThreadPeek({
     newest = selected;
     newestActivity = activity;
   }
-  const { reply, content, edited, loaded } = newest ?? {};
+  const { reply, loaded } = newest ?? {};
+  // A caption supplies the selected file reply's body, not its activity or count.
+  const caption =
+    reply && attachments.sends.find(({ anchor }) => anchor.getId() === reply.getId())?.caption;
+  const resolvedCaption = caption && resolveVisibleReply(caption);
+  const { reply: bodyEvent, content, edited } = resolvedCaption ?? newest ?? {};
+  const captionLoaded = resolvedCaption?.loaded;
   const tracked = useMemo(
-    () => [root, loaded, sdkReply, retained, bundled, bundledTitle],
-    [root, loaded, sdkReply, retained, bundled, bundledTitle]
+    () => [root, loaded, caption, captionLoaded, sdkReply, retained, bundled, bundledTitle],
+    [root, loaded, caption, captionLoaded, sdkReply, retained, bundled, bundledTitle]
   );
   useThreadEventRefresh(thread, tracked, refresh, undefined, true, true);
 
@@ -260,6 +268,9 @@ export function ThreadPeek({
     refreshVersion,
     signalsVersion,
   ]);
+  const [approvalClock, setApprovalClock] = useState(0);
+  const approvalsNow = Math.max(passiveApprovals?.now ?? 0, approvalClock);
+  useApprovalDeadlineClock(passiveApprovals?.records, approvalsNow, setApprovalClock, false);
   const { roomPath, navigateRoomThread } = useRoomNavigate();
   const openHref = useHref(withSearchParam(roomPath(roomId), { threadId }));
   const htmlReactParserOptions = useMemo(
@@ -290,7 +301,7 @@ export function ThreadPeek({
       </header>
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Keyboard users can scroll the reply. */}
       <div className={css.Body} tabIndex={0} role="region" aria-labelledby={titleId}>
-        {reply && content ? (
+        {bodyEvent && content ? (
           <>
             <div className={css.Byline}>
               {sender && (
@@ -312,20 +323,22 @@ export function ThreadPeek({
               <ExpandAllInitContext value={undefined}>
                 <ManualExpansionStateContext value={disclosures}>
                   <LiveReplyMessageContent
-                    key={reply.getId()}
-                    mEvent={reply}
+                    key={bodyEvent.getId()}
+                    mEvent={bodyEvent}
                     roomId={roomId}
                     threadId={threadId}
-                    eventType={reply.getType()}
+                    eventType={bodyEvent.getType()}
                     displayName={name}
-                    ts={reply.getTs()}
+                    ts={bodyEvent.getTs()}
                     edited={edited}
                     msgType={typeof content.msgtype === 'string' ? content.msgtype : ''}
                     getContent={(() => content) as <T>() => T}
                     htmlReactParserOptions={htmlReactParserOptions}
                     linkifyOpts={LINKIFY_OPTS}
                     passive
-                    passiveApprovals={passiveApprovals}
+                    passiveApprovals={
+                      passiveApprovals && { ...passiveApprovals, now: approvalsNow }
+                    }
                   />
                 </ManualExpansionStateContext>
               </ExpandAllInitContext>

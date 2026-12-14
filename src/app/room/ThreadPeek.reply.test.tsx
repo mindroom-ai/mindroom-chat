@@ -72,10 +72,10 @@ function fixture(root: MatrixEvent, events: MatrixEvent[], summary?: MatrixEvent
 
 afterEach(cleanup);
 
-it('folds a threaded upload caption into the root instead of counting it as a reply', () => {
-  const root = message(ROOT, ME, 1, 'notes.txt');
+function captionedFile(id: string) {
+  const file = message(id, ME, 10, 'notes.txt');
   const part = { version: 2, id: 'send', total: 2 };
-  Object.assign(root.getOriginalContent(), {
+  Object.assign(file.getOriginalContent(), {
     msgtype: 'm.file',
     url: 'mxc://example.org/notes',
     'io.mindroom.submission': { ...part, more: true, index: 0, role: 'attachment' },
@@ -87,6 +87,11 @@ it('folds a threaded upload caption into the root instead of counting it as a re
     index: 1,
     role: 'caption',
   };
+  return { file, caption };
+}
+
+it('folds a threaded upload caption into the root instead of counting it as a reply', () => {
+  const { file: root, caption } = captionedFile(ROOT);
   const count = (n: number) =>
     root.setUnsigned({ 'm.relations': { 'm.thread': { count: n, latest_event: caption.event } } });
   count(1);
@@ -103,6 +108,32 @@ it('folds a threaded upload caption into the root instead of counting it as a re
     f.thread.emit(ThreadEvent.Update, f.thread);
   });
   expect(screen.getByText('Independent reply')).toBeTruthy();
+  expect(screen.getByText('1 reply')).toBeTruthy();
+});
+
+it('previews a file reply’s caption and edit without counting it separately', () => {
+  const root = message(ROOT, ME, 1, 'Plan');
+  const { file, caption } = captionedFile('$file');
+  root.setUnsigned({ 'm.relations': { 'm.thread': { count: 2, latest_event: caption.event } } });
+  fixture(root, [file, caption]).show();
+  expect(screen.getByText('The notes')).toBeTruthy();
+  expect(screen.queryByText('notes.txt')).toBeNull();
+  expect(screen.getByText('1 reply')).toBeTruthy();
+
+  void act(() => {
+    caption.makeReplaced(
+      new MatrixEvent({
+        ...caption.event,
+        event_id: '$caption-edit',
+        origin_server_ts: 30,
+        content: {
+          'm.relates_to': { rel_type: 'm.replace', event_id: caption.getId() },
+          'm.new_content': { msgtype: 'm.text', body: 'The revised notes' },
+        },
+      })
+    );
+  });
+  expect(screen.getByText('The revised notes')).toBeTruthy();
   expect(screen.getByText('1 reply')).toBeTruthy();
 });
 
@@ -279,32 +310,34 @@ const toolTrace = {
   },
 };
 
+const approval = (reply: MatrixEvent, threadId: string, overrides: Record<string, unknown> = {}) =>
+  new MatrixEvent({
+    ...reply.event,
+    event_id: `$approval-${threadId}`,
+    type: MINDROOM_TOOL_APPROVAL_EVENT,
+    origin_server_ts: 20,
+    content: {
+      approval_id: 'approval-1',
+      tool_name: 'shell',
+      tool_call_id: 'call_1',
+      agent_name: 'scout',
+      arguments: {},
+      status: 'denied',
+      requested_at: '2026-12-13T00:00:00Z',
+      expires_at: '2999-01-01T00:00:00Z',
+      thread_id: threadId,
+      response_event_id: reply.getId(),
+      ...overrides,
+      'm.relates_to': { rel_type: 'm.thread', event_id: threadId },
+    },
+  });
+
 it.each(['timeline', 'summary', 'bundle'])('shows only the target %s approval', (source) => {
   showToolCalls();
   const root = message(ROOT, ME, 1, 'Plan');
   const reply = message('$tools', AGENT, 10, 'Agent reply');
   Object.assign(reply.getOriginalContent(), toolBody('Agent reply'), toolTrace);
-  const approval = (threadId: string) =>
-    new MatrixEvent({
-      ...reply.event,
-      event_id: `$approval-${threadId}`,
-      type: MINDROOM_TOOL_APPROVAL_EVENT,
-      origin_server_ts: 20,
-      content: {
-        approval_id: 'approval-1',
-        tool_name: 'shell',
-        tool_call_id: 'call_1',
-        agent_name: 'scout',
-        arguments: {},
-        status: 'denied',
-        requested_at: '2026-12-13T00:00:00Z',
-        expires_at: '2999-01-01T00:00:00Z',
-        thread_id: threadId,
-        response_event_id: reply.getId(),
-        'm.relates_to': { rel_type: 'm.thread', event_id: threadId },
-      },
-    });
-  const events = [approval('$other-root')];
+  const events = [approval(reply, '$other-root')];
   const f = fixture(root, events, reply);
   const stop = registerTrustClient(f.mx);
   onTestFinished(keepUnopenedThreadEditsShown(f.mx));
@@ -312,7 +345,7 @@ it.each(['timeline', 'summary', 'bundle'])('shows only the target %s approval', 
     f.show();
     expect(screen.getByText('Ran 1 tool call')).toBeTruthy();
     void act(() => {
-      const denied = approval(ROOT);
+      const denied = approval(reply, ROOT);
       if (source === 'timeline') events.push(denied);
       if (source === 'summary') f.summaryReply.mockReturnValue(denied);
       if (source === 'bundle') {
@@ -325,6 +358,30 @@ it.each(['timeline', 'summary', 'bundle'])('shows only the target %s approval', 
     expect(screen.getByText('Denied 1 tool call')).toBeTruthy();
   } finally {
     void act(stop);
+  }
+});
+
+it('expires a waiting approval in the peek without another event', () => {
+  vi.useFakeTimers();
+  showToolCalls();
+  const root = message(ROOT, ME, 1, 'Plan');
+  const reply = message('$tools', AGENT, 10, 'Agent reply');
+  Object.assign(reply.getOriginalContent(), toolBody('Agent reply'), toolTrace);
+  const pending = approval(reply, ROOT, {
+    status: 'pending',
+    expires_at: new Date(Date.now() + 1_000).toISOString(),
+  });
+  const f = fixture(root, [pending], reply);
+  const stop = registerTrustClient(f.mx);
+  try {
+    f.show();
+    expect(screen.getByText('1 tool call waiting for approval')).toBeTruthy();
+    void act(() => vi.advanceTimersByTime(1_000));
+    expect(screen.getByText('1 tool call expired')).toBeTruthy();
+    expect(screen.queryByText('1 tool call waiting for approval')).toBeNull();
+  } finally {
+    void act(stop);
+    vi.useRealTimers();
   }
 });
 
