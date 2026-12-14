@@ -11,6 +11,7 @@ import {
   sendRoomMessage,
   threadRelation,
 } from '../helpers/matrix';
+import { threadPath } from '../helpers/threadHistory';
 
 const ROOT_QUESTION = 'Root question: how does the whole local stack fit together?';
 const QUESTION_COUNT = 5;
@@ -56,7 +57,7 @@ test('timeline minimap: stripes render, hover previews, click jumps', async ({ p
   // Short viewport so the thread overflows and jumps actually scroll.
   await page.setViewportSize({ width: 1200, height: 520 });
   await loginWithPassword(page, { homeserver, ...credentials });
-  await page.goto(`/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(rootId)}`);
+  await page.goto(threadPath(roomId, rootId));
   const thread = page.getByTestId('thread-column');
   const root = thread.locator(`[data-message-id="${rootId}"]`);
   const lastQuestion = thread.locator(`[data-message-id="${lastQuestionId}"]`);
@@ -108,5 +109,8 @@ test('timeline minimap: stripes render, hover previews, click jumps', async ({ p
   await jumpTo(0);
   await expect(root).toBeInViewport();
   await expect(first).toHaveAttribute('data-in-view', 'true');
+  // The root is the first row. Being in view does not mean the smooth jump has reached the top.
+  const scroller = thread.locator('[data-timeline-rows][data-thread-count]').locator('xpath=../..');
+  await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBe(0);
   await page.screenshot({ path: 'ui-audit/minimap-clicked.png' });
 });

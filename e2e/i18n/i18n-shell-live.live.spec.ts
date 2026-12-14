@@ -6,11 +6,7 @@ import { createPrivateRoom, setAccountData } from '../helpers/matrix';
 import { pressPaletteShortcut } from '../helpers/paletteShortcut';
 import { roomHeader } from '../helpers/roomMenu';
 
-const hasCredentials = !!process.env.E2E_USERNAME;
-
 test.describe('live shell i18n', () => {
-  test.skip(!hasCredentials, 'E2E_USERNAME / E2E_PASSWORD not set');
-
   test('sidebar, thread navigation, and command palette follow the app language', async ({
     page,
   }) => {
@@ -34,26 +30,40 @@ test.describe('live shell i18n', () => {
 
     const labels = {
       en: {
-        shell: ['Home', 'Find anything', 'Open command palette', 'Command palette'],
-        actions: ['Actions', 'Open Settings'],
-        menu: ['More Options', 'Message Search'],
+        home: 'Home',
+        find: 'Find anything',
+        openPalette: 'Open command palette',
+        palette: 'Command palette',
+        actionsTab: 'Actions',
+        settings: 'Open Settings',
+        more: 'More Options',
+        search: 'Message Search',
       },
       de: {
-        shell: ['Startseite', 'Alles finden', 'Befehlspalette öffnen', 'Befehlspalette'],
-        actions: ['Aktionen', 'Einstellungen öffnen'],
-        menu: ['Weitere Optionen', 'Nachrichtensuche'],
+        home: 'Startseite',
+        find: 'Alles finden',
+        openPalette: 'Befehlspalette öffnen',
+        palette: 'Befehlspalette',
+        actionsTab: 'Aktionen',
+        settings: 'Einstellungen öffnen',
+        more: 'Weitere Optionen',
+        search: 'Nachrichtensuche',
       },
       nl: {
-        shell: ['Home', 'Alles vinden', 'Commandopalet openen', 'Commandopalet'],
-        actions: ['Acties', 'Instellingen openen'],
-        menu: ['Meer opties', 'Berichten zoeken'],
+        home: 'Home',
+        find: 'Alles vinden',
+        openPalette: 'Commandopalet openen',
+        palette: 'Commandopalet',
+        actionsTab: 'Acties',
+        settings: 'Instellingen openen',
+        more: 'Meer opties',
+        search: 'Berichten zoeken',
       },
     } as const;
+    const roomSearchQuery = `?${new URLSearchParams({ rooms: roomId })}`;
     /* eslint-disable no-await-in-loop -- The same signed-in shell changes language in order. */
-    for (const [language, { shell, actions, menu }] of Object.entries(labels)) {
-      const [home, find, openPalette, palette] = shell;
-      const [actionsTab, settings] = actions;
-      const [more, search] = menu;
+    for (const [language, locale] of Object.entries(labels)) {
+      const { home, find, openPalette, palette, actionsTab, settings, more, search } = locale;
       if (language !== 'en') {
         await page.evaluate((locale) => localStorage.setItem('i18nextLng', locale), language);
         await page.goto('/home/');
@@ -87,7 +97,7 @@ test.describe('live shell i18n', () => {
       await roomHeader(page).getByRole('button', { name: more, exact: true }).click();
       await page.getByRole('menuitem', { name: search, exact: true }).click();
       await expect(page).toHaveURL(
-        new RegExp(`/search/\\?${new URLSearchParams({ rooms: roomId })}$`)
+        (url) => url.pathname === '/home/search/' && url.search === roomSearchQuery
       );
     }
     /* eslint-enable no-await-in-loop */

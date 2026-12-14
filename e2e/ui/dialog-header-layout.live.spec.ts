@@ -4,7 +4,12 @@ import { getHomeserver, getPrimaryCredentials, hasPrimaryCredentials } from '../
 import { chooseFromAccountMenu, loginWithPassword } from '../helpers/auth';
 import { expectFloatingNavHeader } from '../helpers/glassVisual';
 import { expectInsetScrollbar, expectScrollbarBounds } from '../helpers/insetScrollbar';
-import { createPrivateRoom, loginToMatrix, matrixFetch, sendStateEvent } from '../helpers/matrix';
+import {
+  createPrivateRoom,
+  leaveAndForgetRoom,
+  loginToMatrix,
+  sendStateEvent,
+} from '../helpers/matrix';
 import { roomHeader, roomMoreOptions } from '../helpers/roomMenu';
 
 for (const themeId of ['dark-theme', 'silver-theme']) {
@@ -150,21 +155,9 @@ for (const themeId of ['dark-theme', 'silver-theme']) {
       await expectFloatingNavHeader(packsHeader, { inheritsPanelTint: true });
       await page.screenshot({ path: testInfo.outputPath('room-packs.png'), scale: 'css' });
     } finally {
-      const cleanup = await Promise.allSettled([
-        (async () => {
-          if (!roomId) return;
-          await matrixFetch(homeserver, `/rooms/${encodeURIComponent(roomId)}/leave`, {
-            method: 'POST',
-            accessToken: session.accessToken,
-            body: '{}',
-          });
-          await matrixFetch(homeserver, `/rooms/${encodeURIComponent(roomId)}/forget`, {
-            method: 'POST',
-            accessToken: session.accessToken,
-            body: '{}',
-          });
-        })(),
-      ]);
+      const cleanup = await Promise.allSettled(
+        roomId ? [leaveAndForgetRoom(homeserver, session.accessToken, roomId)] : []
+      );
       expect
         .soft(
           cleanup.filter((result) => result.status === 'rejected'),

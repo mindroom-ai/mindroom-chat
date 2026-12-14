@@ -4,7 +4,7 @@ import { DISPOSABLE_HOMESERVER, disposableHomeserverIsUp } from './helpers/dispo
 /**
  * Playwright global setup: gives the specs the environment variables they read.
  *
- * Variables the specs read (all optional; a spec that lacks one skips itself):
+ * Variables the specs read:
  *
  * | Variable | Used for |
  * | --- | --- |
@@ -27,6 +27,8 @@ import { DISPOSABLE_HOMESERVER, disposableHomeserverIsUp } from './helpers/dispo
  * registers one account per role on that disposable server, creates the fixture room, and
  * exports the variables above for them. A run that names `app-store-screenshots` gets Sam Rivera's
  * room and its account as the primary one. It never registers anything on another homeserver.
+ * Shell i18n and minimap require this exact disposable homeserver because they seed their own
+ * fixtures. Shell i18n creates its own user and does not use the primary account.
  * Variables that are already set win.
  */
 
@@ -125,13 +127,6 @@ const seedAgentRoom = async (username: string, agentUserId: string): Promise<voi
 };
 
 /**
- * Whether this run's command line names the spec file, as `e2e-suite.sh` and `e2e-slot.sh` runs
- * do. Fixtures only one spec reads are seeded for runs that name it, so other runs never get them.
- */
-const runNamesSpec = (fileStem: string): boolean =>
-  process.argv.some((argument) => argument.includes(fileStem));
-
-/**
  * Sam Rivera's room of `e2e/diagnostics/app-store-screenshots.spec.ts`, seeded for an account of its own as
  * `scripts/appstore-fixture-up.sh` does, so the household's name and avatar never reach the shared
  * primary account. The spec signs in as the primary account, so this run's primary becomes it.
@@ -197,7 +192,9 @@ const globalSetup = async (): Promise<void> => {
   seedFixtureRoom();
   await seedAgentRoom(accounts.primary, process.env.E2E_AGENT_USER_ID);
   // Last: it swaps the primary account, which the seeds above must not use.
-  if (runNamesSpec('app-store-screenshots')) await seedAppStoreRoom();
+  if (process.argv.some((argument) => argument.includes('app-store-screenshots'))) {
+    await seedAppStoreRoom();
+  }
 };
 
 export default globalSetup;
