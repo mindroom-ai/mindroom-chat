@@ -7,7 +7,7 @@ import { isComposingKey } from '../../lib/keyboard';
 import { Dialog, Header, Surface } from '../glass/GlassPrimitives';
 import { glassDenseOverBackdrop } from '../styles/Glass.css';
 import { DialogCloseButton, SheetScrollArea } from '../DialogChrome';
-import { SheetFooter, SheetTitleBar } from '../DialogChrome.css';
+import { SheetTitleBar } from '../DialogChrome.css';
 import { ModalLayer } from '../ModalLayer';
 import { BottomSheet } from '../BottomSheet';
 import { useNestedMenuHost } from '../useNestedMenuHost';
@@ -96,7 +96,7 @@ export function FormSheet({
       {title}
     </Text>
   );
-  const foot = footer && <div className={SheetFooter}>{footer}</div>;
+  const foot = footer && <div className={css.Footer}>{footer}</div>;
   const body = <div className={css.Content}>{children}</div>;
   if (phone) {
     return (
@@ -104,6 +104,7 @@ export function FormSheet({
         title={title}
         closeLabel={closeLabel}
         requestClose={onClose}
+        fitContent
         headerContent={heading}
         footer={foot}
         busy={busy}

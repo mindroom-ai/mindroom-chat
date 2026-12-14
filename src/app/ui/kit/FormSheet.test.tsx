@@ -8,7 +8,7 @@ import { layerOf, OWNS_FOCUS_ATTRIBUTE } from '../../lib/overlayFocus';
 import '../__tests__/kitSetup';
 import { ActionDialog } from '../ActionDialog';
 import { FormSheet } from './FormSheet';
-import { Side } from './FormSheet.css';
+import { Footer, Side } from './FormSheet.css';
 import { InlineEditableText } from './InlineEditableText';
 import { Select } from './Select';
 import { TextAreaField } from './TextAreaField';
@@ -56,10 +56,13 @@ it.each([ScreenSize.Mobile, ScreenSize.Desktop])(
       </ScreenSizeProvider>
     );
     const { rerender } = render(view(true));
-    expect(
-      screen.getByRole('dialog', { name: 'Inspector' }).contains(screen.getByText('Custom heading'))
-    ).toBe(true);
-    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
+    const dialog = screen.getByRole('dialog', { name: 'Inspector' });
+    expect(dialog.contains(screen.getByText('Custom heading'))).toBe(true);
+    if (size === ScreenSize.Mobile) {
+      expect((dialog.firstElementChild as HTMLElement).style.height).toBe('auto');
+    }
+    const save = within(dialog).getByRole('button', { name: 'Save' });
+    expect(save.parentElement?.classList.contains(Footer)).toBe(true);
     const button = screen.getByRole<HTMLButtonElement>('button', { name: 'Close' });
     expect(button.disabled).toBe(true);
     fireEvent.keyDown(button, { key: 'Escape' });

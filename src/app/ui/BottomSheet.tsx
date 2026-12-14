@@ -1,5 +1,5 @@
-import { useEffect, useRef, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
-import { Box, config, Overlay, OverlayBackdrop, PopOutContainerProvider, Text } from 'folds';
+import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { Box, Overlay, OverlayBackdrop, PopOutContainerProvider, Text, toRem } from 'folds';
 import classNames from 'classnames';
 import { FocusScope, mergeProps, useDialog, useModalOverlay } from 'react-aria';
 import { isComposingKey } from '../lib/keyboard';
@@ -25,21 +25,12 @@ export type BottomSheetProps = {
   children: ReactNode;
 };
 
-const SHEET_HEIGHT =
-  'min(85svh, 700px, max(0px, calc(var(--app-height, 100dvh) - var(--app-inset-top, 0px))))';
-const SHEET_STYLE: CSSProperties = {
-  borderStartStartRadius: config.radii.R400,
-  borderStartEndRadius: config.radii.R400,
-  borderEndStartRadius: 0,
-  borderEndEndRadius: 0,
-  height: SHEET_HEIGHT,
-  maxHeight: SHEET_HEIGHT,
-  maxWidth: '100vw',
-  width: '100vw',
-};
+// The wrapper is auto-height, so a percentage fallback here wouldn't resolve to the viewport.
+const appHeight = 'var(--app-height, 100dvh)';
+const SHEET_HEIGHT = `min(${toRem(700)}, ${appHeight} * 0.85, max(0px, ${appHeight} - var(--app-inset-top, 0px) - ${toRem(12)} - ${css.bottomInset}))`;
 
 /**
- * A dialog that slides up from a phone's bottom edge, with its title over scrolling content. A
+ * A floating dialog near a phone's bottom edge, with its title over scrolling content. A
  * tap on the backdrop, Escape and the close button close it; the focus returns to its opener.
  * Menus its content opens (a chip's) open inside it, where taps and focus count as the sheet's.
  */
@@ -47,7 +38,7 @@ export function BottomSheet({
   title,
   closeLabel,
   requestClose,
-  fitContent,
+  fitContent = false,
   headerContent,
   footer,
   busy = false,
@@ -57,8 +48,20 @@ export function BottomSheet({
   const scrollRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const { menus, mountMenus, hasMenu, hadMenuOnPress } = useNestedMenuHost();
+  const touchInGutter = useRef(false);
   const canDismiss = () => !busy && !hasMenu();
   const canDismissOnPress = () => canDismiss() && !hadMenuOnPress.current;
+  const isOutsideCard = (point: { clientX: number; clientY: number } | undefined) => {
+    const card = dialogRef.current?.getBoundingClientRect();
+    return (
+      !!card &&
+      !!point &&
+      (point.clientX < card.left ||
+        point.clientX >= card.right ||
+        point.clientY < card.top ||
+        point.clientY >= card.bottom)
+    );
+  };
   // Modal to assistive tech too: what is outside the sheet (and its menus) is hidden and inert.
   const { modalProps } = useModalOverlay(
     { isDismissable: !busy, shouldCloseOnInteractOutside: canDismissOnPress },
@@ -84,7 +87,38 @@ export function BottomSheet({
   useRevealFocusedEditorOnResize(scrollRef, bodyRef);
 
   return (
-    <Overlay open backdrop={<OverlayBackdrop />}>
+    <Overlay
+      open
+      backdrop={<OverlayBackdrop />}
+      onPointerDownCapture={(event) => {
+        if (event.pointerType !== 'touch') touchInGutter.current = false;
+      }}
+      // React Aria may stop an outside pointerdown before it reaches the overlay.
+      onTouchStartCapture={(event) => {
+        touchInGutter.current =
+          event.touches.length === 1 &&
+          event.target instanceof Node &&
+          event.currentTarget.contains(event.target) &&
+          // Nested popovers belong to the sheet even when they extend beyond the card.
+          !menus?.contains(event.target) &&
+          isOutsideCard(event.changedTouches[0]);
+      }}
+      onTouchEndCapture={(event) => {
+        touchInGutter.current &&= isOutsideCard(event.changedTouches[0]);
+      }}
+      onTouchCancelCapture={() => {
+        touchInGutter.current = false;
+      }}
+      onClickCapture={(event) => {
+        // Browsers can retarget a gutter tap to a nearby element inside the card. React Aria
+        // handles ordinary outside clicks first; use the raw touch coordinates for this case.
+        if (!touchInGutter.current || event.detail === 0) return;
+        touchInGutter.current = false;
+        event.preventDefault();
+        event.stopPropagation();
+        if (canDismissOnPress()) requestClose();
+      }}
+    >
       <FocusScope contain restoreFocus>
         <div
           ref={dialogRef}
@@ -96,7 +130,13 @@ export function BottomSheet({
               size="500"
               flexHeight
               variant="Background"
-              style={fitContent ? { ...SHEET_STYLE, height: 'auto' } : SHEET_STYLE}
+              style={{
+                borderRadius: toRem(20),
+                width: '100%',
+                maxWidth: '100%',
+                height: fitContent ? 'auto' : SHEET_HEIGHT,
+                maxHeight: SHEET_HEIGHT,
+              }}
             >
               <div
                 style={{ display: 'flex', flex: '1 1 auto', flexDirection: 'column', minHeight: 0 }}
