@@ -307,18 +307,18 @@ const readingClearance = (
   };
   const range = document.createRange();
   const scan = (node: Node) => {
-    const link = node instanceof Element && node.matches('a, [role="link"]');
-    if ((node instanceof Text && node.data.trim()) || link) {
-      // Include descendants: an inline link's fragments can miss a block image.
-      range.selectNode(node);
-      for (const rect of range.getClientRects()) occupy(rect);
-      return;
+    if (node instanceof Text && node.data.trim()) {
+      range.selectNodeContents(node);
+      Array.from(range.getClientRects()).forEach((rect) => occupy(rect));
     }
     if (!(node instanceof Element) || node === toolbar) return;
     const boxes = Array.from(node.getClientRects());
-    if (node.matches(`${OCCUPIED}, ${CONTENT_ACTIONS}`)) {
+    const link = node.matches('a, [role="link"]');
+    if (link || node.matches(`${OCCUPIED}, ${CONTENT_ACTIONS}`)) {
       const gap = node.matches(`${FOLD_BUTTON}, ${CONTENT_ACTIONS}`) ? CONTROL_GAP_PX : 0;
       boxes.forEach((rect) => occupy(rect, gap));
+      // Inline link fragments can miss the image's actual hit area.
+      if (link) node.querySelectorAll('img').forEach((img) => occupy(img.getBoundingClientRect()));
     } else if (
       boxes.some((rect) => inBand(rect, CONTROL_GAP_PX)) ||
       (!boxes.length && getComputedStyle(node).display === 'contents')
