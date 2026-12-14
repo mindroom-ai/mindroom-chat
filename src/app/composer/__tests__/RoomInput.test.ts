@@ -312,13 +312,21 @@ vi.mock('folds', async (importOriginal) => {
   };
 });
 
-vi.mock('../../editor/output', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../editor/output')>()),
-  customHtmlEqualsPlainText: () => editorOutputState.htmlEqualsPlainText,
-  toMatrixCustomHTML: () => editorOutputState.customHtml,
-  toPlainText: () => editorOutputState.plainText,
-  trimCustomHtml: (value: string) => value,
-}));
+vi.mock('../../editor/output', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../editor/output')>();
+  return {
+    ...actual,
+    customHtmlEqualsPlainText: () => editorOutputState.htmlEqualsPlainText,
+    messageBody: (_document, ...options) =>
+      actual.messageBody(
+        [{ type: 'paragraph', children: [{ text: editorOutputState.plainText }] }],
+        ...options
+      ),
+    toMatrixCustomHTML: () => editorOutputState.customHtml,
+    toPlainText: () => editorOutputState.plainText,
+    trimCustomHtml: (value: string) => value,
+  } satisfies typeof actual;
+});
 vi.mock('../../editor/Editor', () => ({
   CustomEditor: ({
     className,

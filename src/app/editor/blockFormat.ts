@@ -49,7 +49,8 @@ export const getActiveBlockFormat = (editor: Editor): BlockFormat | undefined =>
 
 /**
  * Gives the selected lines `format`, or makes them paragraphs again when they all have it.
- * Lines first leave any quote, code block or list they are in (splitting it around them), take
+ * Lines first leave any quote, code block or list they are in (splitting it around them and
+ * leaving the old container's properties, such as code language, behind), take
  * their new line type, and are then grouped into one container of the new format.
  */
 export const toggleBlockFormat = (editor: Editor, format: BlockFormat): void => {

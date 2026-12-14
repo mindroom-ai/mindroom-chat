@@ -132,6 +132,20 @@ describe('composeTextMessage', () => {
     });
   });
 
+  it('requires a word boundary between a message command and adjacent inline code', () => {
+    const code = { text: 'board', code: true };
+    expect(compose([line({ text: '/notice' }, code)], false)).toMatchObject({
+      msgtype: MsgType.Text,
+      body: '/notice`board`',
+      formatted_body: '/notice<code>board</code>',
+    });
+    expect(compose([line({ text: '/notice ' }, code)], false)).toMatchObject({
+      msgtype: MsgType.Notice,
+      body: 'board',
+      formatted_body: '<code>board</code>',
+    });
+  });
+
   it('takes the command off a line of its own', () => {
     expect(compose([line({ text: '/me' }), line({ text: 'stretches' })])).toMatchObject({
       msgtype: MsgType.Emote,
@@ -158,6 +172,50 @@ describe('composeTextMessage', () => {
       },
     ]);
     expect(content?.msgtype).toBe(MsgType.Text);
+  });
+
+  it.each(['/plain literal', '/me waves', '/notice hello', '/goal task', '!model sonnet'])(
+    'sends inline code %s without interpreting it',
+    (text) => {
+      expect(compose([line({ text, code: true })], false)).toMatchObject({
+        msgtype: MsgType.Text,
+        body: `\`${text}\``,
+        formatted_body: `<code>${text}</code>`,
+      });
+    }
+  );
+
+  it('protects rich code in a command prefix, without changing typed commands or code arguments', () => {
+    const code = { text: '/compact', code: true };
+    expect(compose([line({ text: ' ' }), line(code)], false)?.body).toBe('`/compact`');
+    expect(
+      compose(
+        [line(createMentionElement('@agent:example.org', 'Agent', true), { text: ' ' }, code)],
+        false
+      )?.body
+    ).toBe('Agent `/compact`');
+    expect(compose([line({ text: '/' }, { text: 'compact', code: true })], false)?.body).toBe(
+      '/`compact`'
+    );
+    expect(
+      compose([line({ text: '/schedule ' }, { text: 'in an hour', code: true })], false)?.body
+    ).toBe('/schedule in an hour');
+    expect(compose([line({ text: '/plain ' }, code)], false)?.body).toBe('/compact');
+  });
+
+  it('protects code commands after the backend voice prefix but keeps typed commands literal', () => {
+    const voice = { text: '🎤 ' };
+    const code = { text: '/compact', code: true };
+    const agent = createMentionElement('@agent:example.org', '@Agent', true);
+    expect(compose([line(voice, code)], false)?.body).toBe('🎤 `/compact`');
+    expect(compose([line(voice, agent, { text: ' ' }, code)], false)?.body).toBe(
+      '🎤 @Agent `/compact`'
+    );
+    expect(compose([line({ text: '🎤 /compact', code: true })], false)?.body).toBe('`🎤 /compact`');
+    expect(compose([line({ text: '🎤 /compact' })], false)?.body).toBe('🎤 /compact');
+    expect(compose([line({ text: '🎤 /schedule ' }, code)], false)?.body).toBe(
+      '🎤 /schedule /compact'
+    );
   });
 
   it("sends a MindRoom command as typed, for the room's agents to answer", () => {
