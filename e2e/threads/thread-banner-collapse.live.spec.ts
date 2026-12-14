@@ -189,36 +189,69 @@ for (const viewport of [
         const resolved = banner.getByRole('button', { name: 'Resolved' });
         const byline = banner.locator('[data-thread-resolution-byline]');
         await expect(byline).toBeVisible();
-        const box = async (locator: Locator) => (await locator.boundingBox())!;
-        const centerY = ({ y, height }: { y: number; height: number }) => y + height / 2;
-        const title = await box(banner.locator('[data-thread-context-summary]'));
-        const by = await box(byline);
-        if (viewport.bylineBelow) {
-          expect(by.y).toBeGreaterThanOrEqual(title.y + title.height);
-          expect(title.width).toBeGreaterThan(100);
-        } else {
-          expect(Math.abs(centerY(by) - centerY(title))).toBeLessThan(2);
-          // Right after the title, not at the far end of the row.
-          expect(by.x - (title.x + title.width)).toBeLessThan(16);
-        }
-        // Beside More; in a compact banner, under it when the title and byline are as tall as both.
+        const readLayout = (afterPaint: boolean) =>
+          banner.evaluate((card, settled) => {
+            const read = () => {
+              const rect = (element: Element) => {
+                const { x, y, top, bottom, left, right, width, height } =
+                  element.getBoundingClientRect();
+                return { x, y, top, bottom, left, right, width, height };
+              };
+              const button = (label: string) => {
+                const element = card.querySelector(`button[aria-label="${label}"]`)!;
+                const box = rect(element);
+                const hit = document.elementFromPoint(
+                  box.x + box.width / 2,
+                  box.y + box.height / 2
+                );
+                return {
+                  box,
+                  ownHit: hit?.closest('button') === element,
+                  fill: getComputedStyle(element).backgroundColor,
+                };
+              };
+              const more = card.querySelector('button[aria-label="Thread options"]')!;
+              return {
+                title: rect(card.querySelector('[data-thread-context-summary]')!),
+                by: rect(card.querySelector('[data-thread-resolution-byline]')!),
+                more: button('Thread options'),
+                resolved: button('Resolved'),
+                direction: getComputedStyle(more.parentElement!).flexDirection,
+              };
+            };
+            if (!settled) return read();
+            return new Promise<ReturnType<typeof read>>((done) => {
+              requestAnimationFrame(() => requestAnimationFrame(() => done(read())));
+            });
+          }, afterPaint);
         const centerX = ({ x, width }: { x: number; width: number }) => x + width / 2;
-        const [resolvedAt, moreAt] = [await box(resolved), await box(more)];
-        const besideMore = Math.abs(centerY(resolvedAt) - centerY(moreAt)) < 2;
-        const underMore =
-          viewport.compact &&
-          Math.abs(centerX(resolvedAt) - centerX(moreAt)) < 2 &&
-          resolvedAt.y >= moreAt.y + moreAt.height - 0.5;
-        expect(besideMore || underMore, JSON.stringify({ resolvedAt, moreAt })).toBe(true);
-        // Resolve is an icon the size of More, named by a tooltip.
-        const resolvedBox = await box(resolved);
-        const moreBox = await box(more);
-        expect(Math.abs(resolvedBox.width - moreBox.width)).toBeLessThan(1);
-        expect(Math.abs(resolvedBox.height - moreBox.height)).toBeLessThan(1);
-        // Resolved fills green; More keeps its own surface.
-        const background = (locator: Locator) =>
-          locator.evaluate((element) => getComputedStyle(element).backgroundColor);
-        expect(await background(resolved)).not.toBe(await background(more));
+        const centerY = ({ y, height }: { y: number; height: number }) => y + height / 2;
+        const checkLayout = (layout: Awaited<ReturnType<typeof readLayout>>, phase: string) => {
+          const { title, by, resolved: status, more: options } = layout;
+          if (viewport.bylineBelow) {
+            expect(by.top).toBeGreaterThanOrEqual(title.bottom);
+            expect(title.width).toBeGreaterThan(100);
+          } else {
+            expect(Math.abs(centerY(by) - centerY(title))).toBeLessThan(2);
+            // Right after the title, not at the far end of the row.
+            expect(by.left - title.right).toBeLessThan(16);
+          }
+          const a = options.box;
+          const b = status.box;
+          const beside = Math.abs(centerY(a) - centerY(b)) < 2 && b.left >= a.right;
+          const under =
+            viewport.compact && Math.abs(centerX(a) - centerX(b)) < 2 && b.top >= a.bottom;
+          expect(beside || under, `${phase}: ${JSON.stringify(layout)}`).toBe(true);
+          expect(options.ownHit && status.ownHit, `${phase}: ${JSON.stringify(layout)}`).toBe(true);
+          // Resolve is an icon the size of More. Resolved fills green; More keeps its own surface.
+          expect(Math.abs(a.width - b.width)).toBeLessThan(1);
+          expect(Math.abs(a.height - b.height)).toBeLessThan(1);
+          expect(status.fill).not.toBe(options.fill);
+        };
+        checkLayout(await readLayout(false), 'first resolved layout');
+        const settled = await readLayout(true);
+        checkLayout(settled, 'after paint');
+        const resolvedBox = settled.resolved.box;
         await expect(resolved).toHaveAccessibleDescription(/^Resolved by /);
         if (!viewport.touch) {
           // The click that resolved it closed the tooltip; point at it afresh.
