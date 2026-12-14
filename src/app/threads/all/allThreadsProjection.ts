@@ -1,5 +1,6 @@
 import { Direction } from 'matrix-js-sdk';
 import type { AllThreadsFact } from '../../event-store/cache/eventRepository';
+import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapSdk';
 import {
   getThreadListRoot,
   hasCompleteServerThreadList,
@@ -75,7 +76,7 @@ const threadInputs = (
     summary: thread?.serverThreadSummary,
     timeline,
     backwardToken: timeline?.getPaginationToken(Direction.Backward),
-    initialEventsFetched: thread?.initialEventsFetched,
+    initialEventsFetched: thread ? hasLoadedFirstThreadPage(thread) : undefined,
     replyCount: thread?.length,
     loadedEvents: thread?.events.length,
     seen: isSeenThreadRoot(userId, room.roomId, id),
