@@ -44,18 +44,67 @@ export const useTimelineMinimapInView = (
   stripMap: Map<string, HTMLSpanElement>,
   enabled: boolean
 ): void => {
-  useEffect(() => {
-    const scrollElement = scrollRef.current;
-    if (!enabled || !scrollElement || items.length < TIMELINE_MINIMAP_MIN_ITEMS) return undefined;
+  const active = enabled && items.length >= TIMELINE_MINIMAP_MIN_ITEMS;
+  const slotStateRef = useRef<{ slotCount: number; itemSlotById: Map<string, number> }>({
+    slotCount: 0,
+    itemSlotById: new Map(),
+  });
+  const scheduleRef = useRef<(() => void) | undefined>(undefined);
 
+  useEffect(() => {
+    if (!active) {
+      slotStateRef.current = { slotCount: 0, itemSlotById: new Map() };
+      return;
+    }
     const slotCount = resolveTimelineMinimapSlotCount(items.length);
     const itemSlotById = new Map<string, number>();
     items.forEach((item, index) => {
       itemSlotById.set(item.id, resolveTimelineMinimapSlotIndex(index, items.length, slotCount));
     });
+    slotStateRef.current = { slotCount, itemSlotById };
+    scheduleRef.current?.();
+  }, [active, items]);
+
+  useEffect(() => {
+    const scrollElement = scrollRef.current;
+    if (!active || !scrollElement) return undefined;
+
     let frame = 0;
+    const schedule = () => {
+      if (frame === 0) frame = requestAnimationFrame(update);
+    };
+    const resizeObserver =
+      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(schedule);
+    let observed = new Set<Element>();
+    let observedContent: Element | null = null;
+    let observedDirty = true;
+    const syncObserved = () => {
+      if (!resizeObserver) return;
+      const content = contentRef.current;
+      if (!observedDirty && content === observedContent) return;
+      observedDirty = false;
+      observedContent = content;
+      const next = new Set<Element>([scrollElement]);
+      if (content) next.add(content);
+      // Leading siblings can move the rows without resizing the scroller or content.
+      for (const child of scrollElement.children) {
+        next.add(child);
+        if (child === content) break;
+      }
+      for (const element of observed) {
+        if (!next.has(element)) resizeObserver.unobserve(element);
+      }
+      for (const element of next) {
+        if (!observed.has(element)) resizeObserver.observe(element);
+      }
+      observed = next;
+    };
     const update = () => {
       frame = 0;
+      // Register ResizeObserver targets in rAF so passive effects flushed by flushSync
+      // during a row ResizeObserver pass never observe the shallower scroller mid-loop.
+      syncObserved();
+      const { slotCount, itemSlotById } = slotStateRef.current;
       const containerRect = scrollElement.getBoundingClientRect();
       // Single DOM pass per frame: anchor each stripe at its message's top
       // edge and extend its range down to the next stripe's anchor, so
@@ -85,49 +134,26 @@ export const useTimelineMinimapInView = (
         if (strip.dataset.inView !== next) strip.dataset.inView = next;
       }
     };
-    const schedule = () => {
-      if (frame === 0) frame = requestAnimationFrame(update);
-    };
 
+    scheduleRef.current = schedule;
     schedule();
     scrollElement.addEventListener('scroll', schedule, { passive: true });
-    const resizeObserver =
-      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(schedule);
-    let observed = new Set<Element>();
-    const syncObserved = () => {
-      if (!resizeObserver) return;
-      const content = contentRef.current;
-      const next = new Set<Element>([scrollElement]);
-      if (content) next.add(content);
-      // Leading siblings can move the rows without resizing the scroller or content.
-      for (const child of scrollElement.children) {
-        next.add(child);
-        if (child === content) break;
-      }
-      for (const element of observed) {
-        if (!next.has(element)) resizeObserver.unobserve(element);
-      }
-      for (const element of next) {
-        if (!observed.has(element)) resizeObserver.observe(element);
-      }
-      observed = next;
-    };
-    syncObserved();
     const mutationObserver =
       typeof MutationObserver === 'undefined'
         ? undefined
         : new MutationObserver(() => {
-            syncObserved();
+            observedDirty = true;
             schedule();
           });
     mutationObserver?.observe(scrollElement, { childList: true });
     return () => {
+      scheduleRef.current = undefined;
       scrollElement.removeEventListener('scroll', schedule);
       resizeObserver?.disconnect();
       mutationObserver?.disconnect();
       if (frame !== 0) cancelAnimationFrame(frame);
     };
-  }, [scrollRef, contentRef, items, stripMap, enabled]);
+  }, [scrollRef, contentRef, stripMap, active]);
 };
 
 type TimelineMinimapProps = {

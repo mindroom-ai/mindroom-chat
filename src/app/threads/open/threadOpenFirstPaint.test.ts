@@ -1,4 +1,11 @@
-import { createClient, MatrixEvent, Room, type MatrixClient } from 'matrix-js-sdk';
+import {
+  createClient,
+  EventStatus,
+  MatrixEvent,
+  Room,
+  type MatrixClient,
+  type Thread,
+} from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   downloadCachedAttachment,
@@ -19,8 +26,10 @@ import {
   createThreadFirstPaintGate,
   getTailLongTextSources,
   THREAD_FIRST_PAINT_CAP_MS,
+  threadSeedHasGap,
   warmThreadContentCache,
 } from './threadOpenFirstPaint';
+import { deferred } from './test-utils/deferred';
 
 vi.mock('../../event-store/cache/attachmentRepository', async (original) => ({
   ...(await original<typeof import('../../event-store/cache/attachmentRepository')>()),
@@ -55,14 +64,6 @@ const source = (name: string): LongTextSource => ({
   isV2ContentJson: true,
 });
 
-const deferred = () => {
-  let resolve!: () => void;
-  const promise = new Promise<Record<string, unknown>>((done) => {
-    resolve = () => done({});
-  });
-  return { promise, resolve };
-};
-
 const flush = async () => {
   for (let index = 0; index < 5; index += 1) await Promise.resolve();
 };
@@ -74,6 +75,52 @@ beforeEach(() => {
   vi.mocked(downloadCachedAttachment).mockReset();
 });
 afterEach(() => vi.useRealTimers());
+
+describe('threadSeedHasGap', () => {
+  it('detects missing replies when the bundled root count lags the thread length', () => {
+    const mx = createClient({ baseUrl: 'https://example.org' });
+    const room = new Room('!room:example.org', mx, '@user:example.org');
+    const rootEvent = new MatrixEvent({
+      event_id: '$root',
+      unsigned: { 'm.relations': { 'm.thread': { count: 1 } } },
+    });
+    vi.spyOn(room, 'getThread').mockReturnValue({
+      rootEvent,
+      events: [],
+      length: 2,
+      initialEventsFetched: false,
+      getUnfilteredTimelineSet: () => room.getUnfilteredTimelineSet(),
+    } as unknown as Thread);
+
+    expect(threadSeedHasGap(room, '$root', [reply(1)])).toBe(true);
+    expect(threadSeedHasGap(room, '$root', [reply(1), reply(2)])).toBe(false);
+  });
+
+  it('still detects a gap when a failed local echo sits alongside a partial seed', () => {
+    const mx = createClient({ baseUrl: 'https://example.org' });
+    const room = new Room('!room:example.org', mx, '@user:example.org');
+    const rootEvent = new MatrixEvent({
+      event_id: '$root',
+      unsigned: { 'm.relations': { 'm.thread': { count: 2 } } },
+    });
+    const r2 = reply(2);
+    r2.setThreadId('$root');
+    const failedEcho = reply(99);
+    failedEcho.setThreadId('$root');
+    failedEcho.setStatus(EventStatus.NOT_SENT);
+    vi.spyOn(room, 'getThread').mockReturnValue({
+      id: '$root',
+      rootEvent,
+      events: [r2, failedEcho],
+      length: 3,
+      pendingReplyCount: 1,
+      initialEventsFetched: false,
+      getUnfilteredTimelineSet: () => room.getUnfilteredTimelineSet(),
+    } as unknown as Thread);
+
+    expect(threadSeedHasGap(room, '$root', [r2])).toBe(true);
+  });
+});
 
 describe('getTailLongTextSources', () => {
   it('reads the long texts of the last ten rows only', () => {
@@ -88,8 +135,8 @@ describe('getTailLongTextSources', () => {
 
 describe('createThreadFirstPaintGate', () => {
   it('stays held while a long text that replaced the tail mid-load is still cold', async () => {
-    const first = deferred();
-    const second = deferred();
+    const first = deferred<Record<string, unknown>>();
+    const second = deferred<Record<string, unknown>>();
     vi.mocked(hydrateCachedLongText)
       .mockReturnValueOnce(first.promise)
       .mockReturnValueOnce(second.promise);
@@ -105,19 +152,19 @@ describe('createThreadFirstPaintGate', () => {
     // The row is edited, or a live long reply arrives, while A loads.
     tail = [source('b')];
     gate.ready();
-    first.resolve();
+    first.resolve({});
     await flush();
     expect(onRelease).not.toHaveBeenCalled();
     expect(vi.mocked(hydrateCachedLongText).mock.calls.map(([, next]) => next.mxcUri)).toEqual([
       'mxc://example.org/a',
       'mxc://example.org/b',
     ]);
-    second.resolve();
+    second.resolve({});
     await vi.waitFor(() => expect(onRelease).toHaveBeenCalledTimes(1));
     gate.cancel();
   });
 
-  it('lets a sidecar that fails to load through once tried, without loading it again', async () => {
+  it('releases without retrying a long text that is still cold after hydration', async () => {
     const onRelease = vi.fn();
     createThreadFirstPaintGate({
       held: true,

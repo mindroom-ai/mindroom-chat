@@ -65,7 +65,6 @@ export type ThreadCacheCoverage = {
  * enforced by `engine/__tests__/engine.architecture.test.ts`.
  */
 export type HydratedThreadCachePage = {
-  beforeToken?: string | null;
   cacheCoverage: ThreadCacheCoverage;
   events: Partial<IEvent>[];
   /**
@@ -85,12 +84,8 @@ export type HydratedThreadCachePage = {
    * with an empty SDK thread model).
    */
   hydratedRootEvent?: MatrixEvent;
-  expectedReplyCount?: number;
   hasMoreBefore: boolean;
-  relationSnapshotComplete: boolean;
   rootEvent?: Partial<IEvent>;
-  snapshotComplete: boolean;
-  tailLoaded: boolean;
 };
 
 export type ThreadRecord = ThreadId & {

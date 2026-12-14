@@ -1,4 +1,10 @@
-import type { MatrixEvent, Room } from 'matrix-js-sdk';
+import {
+  EventStatus,
+  THREAD_RELATION_TYPE,
+  type MatrixEvent,
+  type Room,
+  type Thread,
+} from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
 import {
   getAuthoritativeCachedThreadReplyCount,
@@ -97,5 +103,112 @@ describe('threadCacheSnapshot', () => {
       '$c',
       '$b',
     ]);
+  });
+
+  it('does not promote a count-less incomplete cached tail when SDK thread.length is 0', () => {
+    const rootEvent = makeEvent('$root', { isThreadRoot: true });
+    const cachedEvents = Array.from({ length: 30 }, (_, index) =>
+      makeEvent(`$reply-${index + 1}`, { threadRootId: '$root', ts: 200 + index })
+    );
+    const room = {
+      ...makeRoom(),
+      getThread: (threadId: string) =>
+        threadId === '$root' ? ({ id: '$root', length: 0, events: [] } as unknown as Thread) : null,
+    } as unknown as Room;
+
+    expect(
+      isCompleteCachedThreadSnapshot({
+        room,
+        threadId: '$root',
+        rootEvent,
+        cachedEvents,
+        beforeToken: undefined,
+        hasMoreBefore: false,
+        expectedReplyCount: undefined,
+        snapshotComplete: false,
+        tailLoaded: true,
+      })
+    ).toBe(false);
+  });
+
+  it('ignores failed/unsent local echoes that inflate SDK thread.length when validating a complete cache', () => {
+    const rootEvent = makeEvent('$root', {
+      isThreadRoot: true,
+      unsigned: { 'm.relations': { 'm.thread': { count: 2 } } },
+    });
+    const r1 = makeEvent('$reply-1', { threadRootId: '$root', ts: 200 });
+    const r2 = makeEvent('$reply-2', { threadRootId: '$root', ts: 300 });
+    const failedLocal = Object.assign(
+      makeEvent('~local-failed', { threadRootId: '$root', ts: 400 }),
+      {
+        status: EventStatus.NOT_SENT,
+        isRelation: (relType?: string) => relType === THREAD_RELATION_TYPE.name,
+        isRedacted: () => false,
+      }
+    );
+    const room = {
+      ...makeRoom(),
+      getThread: (threadId: string) =>
+        threadId === '$root'
+          ? ({
+              id: '$root',
+              length: 3,
+              events: [rootEvent, r1, r2, failedLocal],
+            } as unknown as Thread)
+          : null,
+    } as unknown as Room;
+
+    expect(
+      isCompleteCachedThreadSnapshot({
+        room,
+        threadId: '$root',
+        rootEvent,
+        cachedEvents: [rootEvent, r1, r2],
+        beforeToken: null,
+        hasMoreBefore: false,
+        expectedReplyCount: 2,
+        snapshotComplete: true,
+        tailLoaded: true,
+      })
+    ).toBe(true);
+  });
+
+  it('rejects stale caches against live SDK confirmed reply counts by default and allows opting out', () => {
+    const rootEvent = makeEvent('$root', { isThreadRoot: true });
+    const threadRelation = { rel_type: THREAD_RELATION_TYPE.name, event_id: '$root' };
+    const r1 = makeEvent('$reply-1', { threadRootId: '$root', ts: 200, relation: threadRelation });
+    const r2 = makeEvent('$reply-2', { threadRootId: '$root', ts: 300, relation: threadRelation });
+    const r3 = makeEvent('$reply-3', { threadRootId: '$root', ts: 400, relation: threadRelation });
+    const room = {
+      ...makeRoom(),
+      getThread: (threadId: string) =>
+        threadId === '$root'
+          ? ({
+              id: '$root',
+              length: 3,
+              events: [rootEvent, r1, r2, r3],
+            } as unknown as Thread)
+          : null,
+    } as unknown as Room;
+
+    const baseArgs = {
+      room,
+      threadId: '$root',
+      rootEvent,
+      cachedEvents: [rootEvent, r1, r2],
+      beforeToken: null,
+      hasMoreBefore: false,
+      expectedReplyCount: 2,
+      snapshotComplete: true,
+      tailLoaded: true,
+    };
+
+    expect(isCompleteCachedThreadSnapshot(baseArgs)).toBe(false);
+    expect(
+      isCompleteCachedThreadSnapshot({
+        ...baseArgs,
+        checkLiveSdkReplyCount: false,
+      })
+    ).toBe(true);
   });
 });

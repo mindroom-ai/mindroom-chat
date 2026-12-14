@@ -137,10 +137,7 @@ describe('filterPageableCachedThreadEvents', () => {
 });
 
 describe('loadCachedThreadEventsBefore (no-DB fallback)', () => {
-  // Kept as a smoke test for the production paginator's undefined-token
-  // behavior when IndexedDB is absent — reconcileThreadBackwardPagination
-  // preserves the SDK token in that case, which is the safe fallback
-  // that avoids overwriting legitimate state.
+  // No cache observation must not overwrite a live SDK cursor.
   const anchor = { eventId: '$anchor', ts: 500 };
 
   it('returns an empty page with undefined beforeToken when indexedDB is not available', async () => {

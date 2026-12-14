@@ -7,6 +7,7 @@ import { Direction, type MatrixClient, type MatrixEvent, type Room } from 'matri
 import {
   markMainTimelineAsRead,
   markRoomAndThreadsAsRead,
+  markShownThreadRepliesAsRead,
   markThreadAsRead,
 } from '../notifications/readReceipts';
 import type { DesktopShellEvent } from '../lib/desktopBridge';
@@ -25,6 +26,7 @@ import {
 vi.mock('../notifications/readReceipts', () => ({
   markMainTimelineAsRead: vi.fn(),
   markRoomAndThreadsAsRead: vi.fn(),
+  markShownThreadRepliesAsRead: vi.fn(),
   markThreadAsRead: vi.fn(),
 }));
 
@@ -44,7 +46,10 @@ class FakeObserver {
 
   disconnect = vi.fn();
 
-  constructor(readonly report: IntersectionObserverCallback) {
+  constructor(
+    readonly report: IntersectionObserverCallback,
+    readonly options?: IntersectionObserverInit
+  ) {
     observers.push(this);
   }
 }
@@ -106,21 +111,25 @@ describe('useTimelineReadReceiptController', () => {
     act(() => {
       renderer = create(<Harness atLiveEnd={false} setAtBottom={setAtBottom} />);
     });
-    const observer = observers.at(-1);
-    expect(observer?.observe).toHaveBeenCalledWith(anchor);
-    expect(observer?.unobserve).not.toHaveBeenCalled();
+    const [bottomObserver, readEdgeObserver] = observers.slice(-2);
+    expect(bottomObserver?.observe).toHaveBeenCalledWith(anchor);
+    expect(readEdgeObserver?.observe).toHaveBeenCalledWith(anchor);
+    expect(bottomObserver?.unobserve).not.toHaveBeenCalled();
+    expect(readEdgeObserver?.unobserve).not.toHaveBeenCalled();
 
     // The reader stayed at the bottom while the window left the live end and came back: the
     // anchor never left the margin, so only a fresh report can show them at the bottom.
     act(() => renderer?.update(<Harness atLiveEnd setAtBottom={setAtBottom} />));
-    expect(observers.at(-1)).toBe(observer);
-    expect(observer?.unobserve).toHaveBeenCalledWith(anchor);
-    expect(observer?.observe).toHaveBeenLastCalledWith(anchor);
+    expect(observers.slice(-2)).toEqual([bottomObserver, readEdgeObserver]);
+    expect(bottomObserver?.unobserve).toHaveBeenCalledWith(anchor);
+    expect(bottomObserver?.observe).toHaveBeenLastCalledWith(anchor);
+    expect(readEdgeObserver?.unobserve).toHaveBeenCalledWith(anchor);
+    expect(readEdgeObserver?.observe).toHaveBeenLastCalledWith(anchor);
 
     act(() =>
-      observer?.report(
+      bottomObserver?.report(
         [{ target: anchor, isIntersecting: true } as unknown as IntersectionObserverEntry],
-        observer as unknown as IntersectionObserver
+        bottomObserver as unknown as IntersectionObserver
       )
     );
     expect(setAtBottom).toHaveBeenCalledWith(true);
@@ -128,16 +137,6 @@ describe('useTimelineReadReceiptController', () => {
 });
 
 type ControllerOptions = Parameters<typeof useTimelineReadReceiptController>[0];
-
-/** An observer double that also keeps the options it was built with. */
-class RecordingObserver extends FakeObserver {
-  constructor(
-    report: IntersectionObserverCallback,
-    readonly options?: IntersectionObserverInit
-  ) {
-    super(report);
-  }
-}
 
 /** The four sides of a CSS margin shorthand, as top, right, bottom and left. */
 const marginSides = (margin = '') => {
@@ -204,14 +203,23 @@ describe('useTimelineReadReceiptController bottom detection and receipts', () =>
   const rerender = (options: ControllerOptions) => {
     act(() => probe?.update(<Probe options={options} />));
   };
-  const reportAnchor = (isIntersecting: boolean, target: Element = anchor) => {
-    const observer = observers.at(-1);
+  const bottomObserver = () => observers.at(-2);
+  const readEdgeObserver = () => observers.at(-1);
+  const reportObserver = (
+    observer: FakeObserver | undefined,
+    isIntersecting: boolean,
+    target: Element = anchor
+  ) => {
     act(() =>
       observer?.report(
         [{ target, isIntersecting } as unknown as IntersectionObserverEntry],
         observer as unknown as IntersectionObserver
       )
     );
+  };
+  const reportAnchor = (isIntersecting: boolean, target: Element = anchor) => {
+    reportObserver(bottomObserver(), isIntersecting, target);
+    reportObserver(readEdgeObserver(), isIntersecting, target);
   };
   const runFrames = () => frames.splice(0).forEach((frame) => frame(0));
   const focusWindow = () => {
@@ -224,7 +232,7 @@ describe('useTimelineReadReceiptController bottom detection and receipts', () =>
     observers.length = 0;
     frames = [];
     vi.clearAllMocks();
-    vi.stubGlobal('IntersectionObserver', RecordingObserver);
+    vi.stubGlobal('IntersectionObserver', FakeObserver);
     vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => frames.push(frame));
     vi.spyOn(document, 'hasFocus').mockReturnValue(true);
   });
@@ -248,7 +256,7 @@ describe('useTimelineReadReceiptController bottom detection and receipts', () =>
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       const setAtBottom = vi.fn();
       mount(optionsWith({ setAtBottom }));
-      const observer = observers.at(-1);
+      const observer = bottomObserver();
       const bounds = new DOMRect(0, 0, 100, 100);
       act(() => {
         observer?.report(
@@ -344,35 +352,47 @@ describe('useTimelineReadReceiptController bottom detection and receipts', () =>
       expect(markMainTimelineAsRead).not.toHaveBeenCalled();
     });
 
-    it('watches the anchor from the scroll area, reaching 96 px below it, and starts over with a new scroll area', () => {
+    it('watches the anchor from the scroll area at 96 px for Jump to Latest and 2 px for read receipts, and starts over with a new scroll area', () => {
       const firstArea = document.createElement('div');
       const options = optionsWith({ getScrollElement: () => firstArea });
       mount(options);
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- the types do not check without it
-      const first = observers.at(-1) as RecordingObserver | undefined;
-      expect(first?.options?.root).toBe(firstArea);
-      expect(marginSides(first?.options?.rootMargin)).toEqual({
+      const firstBottom = bottomObserver();
+      const firstReadEdge = readEdgeObserver();
+      expect(firstBottom?.options?.root).toBe(firstArea);
+      expect(marginSides(firstBottom?.options?.rootMargin)).toEqual({
         top: '0px',
         right: '0px',
         bottom: '96px',
         left: '0px',
       });
-      expect(first?.observe).toHaveBeenCalledWith(anchor);
+      expect(firstBottom?.observe).toHaveBeenCalledWith(anchor);
+      expect(firstReadEdge?.options?.root).toBe(firstArea);
+      expect(marginSides(firstReadEdge?.options?.rootMargin)).toEqual({
+        top: '0px',
+        right: '0px',
+        bottom: '2px',
+        left: '0px',
+      });
+      expect(firstReadEdge?.observe).toHaveBeenCalledWith(anchor);
 
       const secondArea = document.createElement('div');
       rerender({ ...options, getScrollElement: () => secondArea });
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- the types do not check without it
-      const second = observers.at(-1) as RecordingObserver | undefined;
-      expect(second).not.toBe(first);
-      expect(first?.disconnect).toHaveBeenCalled();
-      expect(second?.options?.root).toBe(secondArea);
-      expect(second?.observe).toHaveBeenCalledWith(anchor);
+      const secondBottom = bottomObserver();
+      const secondReadEdge = readEdgeObserver();
+      expect(secondBottom).not.toBe(firstBottom);
+      expect(secondReadEdge).not.toBe(firstReadEdge);
+      expect(firstBottom?.disconnect).toHaveBeenCalled();
+      expect(firstReadEdge?.disconnect).toHaveBeenCalled();
+      expect(secondBottom?.options?.root).toBe(secondArea);
+      expect(secondReadEdge?.options?.root).toBe(secondArea);
+      expect(secondBottom?.observe).toHaveBeenCalledWith(anchor);
+      expect(secondReadEdge?.observe).toHaveBeenCalledWith(anchor);
     });
 
     it('uses the viewport as root while there is no scroll area', () => {
       mount(optionsWith());
-      // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- the types do not check without it
-      expect((observers.at(-1) as RecordingObserver | undefined)?.options?.root).toBeNull();
+      expect(bottomObserver()?.options?.root).toBeNull();
+      expect(readEdgeObserver()?.options?.root).toBeNull();
     });
   });
 
@@ -471,6 +491,84 @@ describe('useTimelineReadReceiptController bottom detection and receipts', () =>
       runFrames();
       expect(markMainTimelineAsRead).toHaveBeenCalledWith(mx, room.roomId, false);
     });
+
+    it('does not mark the room or classic thread replies read when re-observed 60-90 px above the bottom', () => {
+      const area = document.createElement('div');
+      vi.spyOn(area, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 500));
+      // Reader scrolled 60 px up and a 30 px grouped thread reply arrived (anchor now 90 px below
+      // the viewport: still inside the 96 px Jump-to-Latest band, outside the 2 px read edge).
+      vi.spyOn(anchor, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 590, 400, 0));
+      const reply = { getId: () => '$classic-reply' } as unknown as MatrixEvent;
+      const setAtBottom = vi.fn();
+      const options = optionsWith({
+        atLiveEndRef: { current: false },
+        classicRows: () => [reply],
+        getScrollElement: () => area,
+        setAtBottom,
+        timelineAtLiveEnd: false,
+      });
+      mount(options);
+
+      // Window extends to the live end, triggering unobserve/observe on both observers.
+      options.atLiveEndRef.current = true;
+      rerender({ ...options, timelineAtLiveEnd: true });
+      reportObserver(bottomObserver(), true);
+      reportObserver(readEdgeObserver(), false);
+      runFrames();
+
+      expect(setAtBottom).toHaveBeenCalledWith(true);
+      expect(markMainTimelineAsRead).not.toHaveBeenCalled();
+      expect(markShownThreadRepliesAsRead).not.toHaveBeenCalled();
+
+      // Even if a stale read-edge report or window refocus fires while 90 px up, stillReading
+      // refuses receipts outside the 2 px follow edge.
+      reportObserver(readEdgeObserver(), true);
+      focusWindow();
+      runFrames();
+      expect(markMainTimelineAsRead).not.toHaveBeenCalled();
+      expect(markShownThreadRepliesAsRead).not.toHaveBeenCalled();
+    });
+
+    it('marks the room and classic thread replies read once a reader 10 px up scrolls down to the exact bottom edge', () => {
+      const area = document.createElement('div');
+      vi.spyOn(area, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 500));
+      const placeAnchor = (top: number) =>
+        vi.spyOn(anchor, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, top, 400, 0));
+      // Reader is 10 px up, then a short 30 px message arrives (anchor at 540, still inside 96 px).
+      placeAnchor(510);
+      const reply = { getId: () => '$classic-reply' } as unknown as MatrixEvent;
+      mount(
+        optionsWith({
+          classicRows: () => [reply],
+          getScrollElement: () => area,
+        })
+      );
+
+      // 96 px observer stays intersecting throughout; 2 px observer is not intersecting.
+      reportObserver(bottomObserver(), true);
+      reportObserver(readEdgeObserver(), false);
+      runFrames();
+      expect(markMainTimelineAsRead).not.toHaveBeenCalled();
+      expect(markShownThreadRepliesAsRead).not.toHaveBeenCalled();
+
+      // Short arrival pushes anchor to 40 px below viewport (still inside 96 px).
+      placeAnchor(540);
+      runFrames();
+      expect(markMainTimelineAsRead).not.toHaveBeenCalled();
+      expect(markShownThreadRepliesAsRead).not.toHaveBeenCalled();
+
+      // Reader scrolls down to exact bottom (0 px): 96 px observer stays silent, 2 px observer fires.
+      placeAnchor(500);
+      reportObserver(readEdgeObserver(), true);
+      runFrames();
+      expect(markMainTimelineAsRead).toHaveBeenCalledExactlyOnceWith(mx, room.roomId, false);
+      expect(markShownThreadRepliesAsRead).toHaveBeenCalledExactlyOnceWith(
+        mx,
+        room.roomId,
+        [reply],
+        false
+      );
+    });
   });
 
   describe('a thread at its bottom', () => {
@@ -517,9 +615,9 @@ describe('useTimelineReadReceiptController bottom detection and receipts', () =>
       expect(markThreadAsRead).toHaveBeenCalledTimes(1);
     });
 
-    it('reads the thread after a few rests when the reader stays just short of the bottom', async () => {
+    it('reads the thread after a few rests when the reader stays within the 2 px follow edge', async () => {
       const area = restingArea();
-      anchorAt(538);
+      anchorAt(502);
       mount(optionsWith({ ...openThread, getScrollElement: () => area }));
       runFrames();
       for (let time = 0; time < 3; time += 1) {
@@ -529,6 +627,18 @@ describe('useTimelineReadReceiptController bottom detection and receipts', () =>
       }
       await rest();
       expect(markThreadAsRead).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not read the thread when the reader stays 38 px above the bottom', async () => {
+      const area = restingArea();
+      anchorAt(538);
+      mount(optionsWith({ ...openThread, getScrollElement: () => area }));
+      runFrames();
+      for (let time = 0; time < 4; time += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await rest();
+        expect(markThreadAsRead).not.toHaveBeenCalled();
+      }
     });
 
     it.each([

@@ -37,7 +37,7 @@ import {
   type Timeline,
 } from '../event-store/timeline/timelinePagination';
 import {
-  isScrollNearBottom,
+  isAtLatestEdge,
   shouldAutoScrollThreadOnLiveEvent,
 } from '../event-store/timeline/timelineScrollUtils';
 import {
@@ -52,8 +52,12 @@ import {
   markMainTimelineAsRead,
   markShownThreadRepliesAsRead,
 } from '../notifications/readReceipts';
-import type { ScrollToBottomState } from './roomFocusScrollController';
 import { useRoomLocalEchoRefresh } from './roomLocalEchoRefresh';
+import {
+  requestBottomPin,
+  type BottomFollowOwner,
+  type ScrollToBottomState,
+} from './bottomFollowOwner';
 import { isNearLatestEnd } from './roomTimelineScroll';
 import { getLiveCollapsibleMessageExpandId } from './threadCollapsibleMessages';
 import { useReaderSees } from './useReaderSees';
@@ -63,6 +67,8 @@ type LiveRenderOptions = {
   atBottomRef: MutableRefObject<boolean>;
   /** The newest answer to whether the mounted window reaches the live end. */
   atLiveEndRef: MutableRefObject<boolean>;
+  bottomFollow?: Pick<BottomFollowOwner, 'isFollowing'> & Partial<Pick<BottomFollowOwner, 'arm'>>;
+  newestRenderedThreadTs?: number;
   effectiveThreadFilterState?: ThreadFilterState;
   /** The reader sends private read receipts. */
   readonly hideActivity: boolean;
@@ -121,14 +127,6 @@ type LiveRenderOptions = {
 /** An edit changes a row that is already there; it never becomes a row of its own. */
 const isEdit = (event: MatrixEvent): boolean =>
   event.getRelation()?.rel_type === RelationType.Replace;
-
-/** Measured now, not taken from the "at bottom" state, which lags behind the reader's scroll. */
-const isNearBottomNow = (area: HTMLElement): boolean =>
-  isScrollNearBottom({
-    scrollHeight: area.scrollHeight,
-    scrollTop: area.scrollTop,
-    clientHeight: area.clientHeight,
-  });
 
 /** Calls `onClear` once the event's content can be read: now, or when it is decrypted. */
 const whenDecrypted = (event: MatrixEvent, onClear: () => void): void => {
@@ -202,8 +200,6 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     connectedRoom.current = room;
   }, [room, setTimeline, threadId]);
 
-  // A reply decrypted after the reader left its thread was not watched there.
-  const openThreadIdRef = useLatestRef(threadId);
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
@@ -256,11 +252,9 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     }));
   };
 
-  const requestBottomPin = (smooth: boolean) => {
-    const request = scrollToBottomRef.current;
-    request.count += 1;
-    request.smooth = smooth;
-  };
+  const followsLatest = (area: HTMLElement | null) =>
+    o.bottomFollow?.isFollowing(area, o.latestAtTopRef?.current) ??
+    (!!area && isAtLatestEdge(area, o.latestAtTopRef?.current));
 
   const isThreadActivity = (event: MatrixEvent, openThreadId: string): boolean =>
     touchesOpenThread(event, openThreadId, o.threadEventIndexMapRef?.current ?? EMPTY_MAP);
@@ -304,11 +298,22 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     liveEvent: boolean
   ) => {
     if (!isThreadActivity(event, openThreadId)) return;
-    if (!isEdit(event)) {
-      // Context replay looks live; reconciliation's history replies would arrive via NewReply.
-      // Batch only arrivals the SDK is replaying now, and flush before it returns.
-      const replay = !event.status && timeline?.getTimelineSet().thread?.timelineReplay;
-      if (replay && (liveEvent || event.isRelation(THREAD_RELATION_TYPE.name))) {
+    const replay =
+      timeline?.getTimelineSet().thread?.timelineReplay ??
+      room.getThread(openThreadId)?.timelineReplay;
+    const edit = isEdit(event);
+    const eventId = event.getId();
+    const appendedToTail =
+      liveEvent && !!eventId && timeline?.getEvents().at(-1)?.getId() === eventId;
+    const historical =
+      !edit &&
+      ((!!eventId && o.threadEventIndexMapRef?.current.has(eventId)) ||
+        (!appendedToTail &&
+          o.newestRenderedThreadTs !== undefined &&
+          event.getTs() < o.newestRenderedThreadTs));
+    if (!edit) {
+      // Context replay looks live; batch its rows, but never let it acquire a pin.
+      if (!event.status && replay && (liveEvent || event.isRelation(THREAD_RELATION_TYPE.name))) {
         const queued = replay.get(appendReplay);
         if (queued) queued.push(event);
         else replay.set(appendReplay, [event]);
@@ -319,21 +324,19 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     if (atLiveEnd && eventBelongsToThread(event, openThreadId)) o.observeLiveTail?.(openThreadId);
     o.notifyThreadEventsChanged?.();
 
-    const area = scrollRef.current;
-    if (!area) return;
-    const nearBottom = isNearBottomNow(area);
-    const relationType = event.getRelation()?.rel_type;
     if (
-      shouldAutoScrollThreadOnLiveEvent({
-        relationType,
-        isNearBottom: nearBottom,
-        isTimelineAtLiveEnd: atLiveEnd,
-      })
+      atLiveEnd &&
+      !replay &&
+      !historical &&
+      !(edit && event.status) &&
+      followsLatest(scrollRef.current)
     ) {
-      requestBottomPin(true);
-    } else if (atLiveEnd && nearBottom) {
-      // A reply streams in as edits: hold the reader at the bottom without an animation.
-      requestBottomPin(false);
+      // Streamed edits follow without an animation; own local-echo edits stay put.
+      requestBottomPin(
+        scrollToBottomRef,
+        event.getRelation()?.rel_type === THREAD_RELATION_TYPE.name,
+        { followGrowth: true }
+      );
     }
   };
 
@@ -367,9 +370,10 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     if (!o.classicRows) return;
     whenDecrypted(reply, () => {
       const area = scrollRef.current;
-      if (!reply.threadRootId || openThreadIdRef.current || !area || !atLiveEndRef.current) return;
+      // A reply decrypted after the reader left its thread was not watched there.
+      if (!reply.threadRootId || latest.current.threadId || !area || !atLiveEndRef.current) return;
       if (!atBottomRef.current || !readerSees()) return;
-      if (!isNearLatestEnd(area, !!o.latestAtTopRef?.current)) return;
+      if (!followsLatest(area)) return;
       const shown = isRenderableEvent(
         reply,
         room,
@@ -409,7 +413,13 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
       // enter the window through the hook that keeps the newest row).
       storeThreadSummary(event);
       repaint();
-      if (atBottomRef.current && atLiveEndRef.current) requestBottomPin(true);
+      if (
+        !(isEdit(event) && event.status) &&
+        atBottomRef.current &&
+        atLiveEndRef.current &&
+        followsLatest(scrollRef.current)
+      )
+        requestBottomPin(scrollToBottomRef, !isEdit(event), { followGrowth: true });
       if (!isEdit(event)) readClassicReply(event);
       return;
     }
@@ -434,8 +444,7 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     // Measured at this moment, so that a streamed edit cannot hold a reader at the bottom who
     // has just scrolled away.
     const area = scrollRef.current;
-    const followsLiveEnd =
-      atLiveEnd && !!area && isNearLatestEnd(area, !!o.latestAtTopRef?.current);
+    const followsLiveEnd = atLiveEnd && followsLatest(area);
     if (followsLiveEnd && atBottomRef.current && readerSees()) {
       if (o.readsMainTimeline !== false) void markMainTimelineAsRead(mx, room.roomId, hideActivity);
     } else if (isRoomRow) {
@@ -447,12 +456,21 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
 
     if (!atLiveEnd || !isRoomRow) {
       repaint();
+      if (
+        !onThreadTimeline &&
+        isEdit(event) &&
+        !event.status &&
+        !o.ignoredUsersSet.has(event.getSender() ?? '') &&
+        followsLiveEnd
+      ) {
+        requestBottomPin(scrollToBottomRef, false, { followGrowth: true });
+      }
       return;
     }
     // A filtered overview already holds every matching row, so its range stays.
     if (o.roomThreadFilterActive) repaint();
     else grow();
-    if (followsLiveEnd) requestBottomPin(true);
+    if (followsLiveEnd) requestBottomPin(scrollToBottomRef, true, { followGrowth: true });
   };
 
   const followedSendsRef = useRef(new WeakSet<MatrixEvent>());
@@ -489,7 +507,13 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     // send the view followed counts before the at-bottom state catches up.
     const sent = event.status === null || event.status === EventStatus.SENT;
     const followed = followedSendsRef.current.has(event);
-    if (!initial && sent && !threadId && (followed || atBottomRef.current) && readerSees()) {
+    if (
+      !initial &&
+      sent &&
+      !threadId &&
+      (followed || (atBottomRef.current && followsLatest(scrollRef.current))) &&
+      readerSees()
+    ) {
       void markMainTimelineAsRead(mx, room.roomId, hideActivity);
     }
     // Only the first report of a pending thread reply pins, before its row renders, so the pin
@@ -500,11 +524,12 @@ export const useRoomLiveRenderController = (o: LiveRenderOptions): void => {
     if (
       shouldAutoScrollThreadOnLiveEvent({
         relationType: event.getRelation()?.rel_type,
-        isNearBottom: isNearBottomNow(area),
+        isNearBottom: isNearLatestEnd(area, false),
         isTimelineAtLiveEnd: atLiveEndRef.current,
       })
     ) {
-      requestBottomPin(true);
+      o.bottomFollow?.arm?.('own-send');
+      requestBottomPin(scrollToBottomRef, true);
     }
   });
 
