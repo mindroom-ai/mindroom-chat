@@ -6,7 +6,12 @@ import { touchInlineReach } from '../../ui/kit/Button.css';
 import { ClearButton } from '../../ui/kit/Fields.css';
 import { Label as MenuEntryLabel } from '../../ui/MenuEntry.css';
 import { roomArea, shortRoomArea } from '../../ui/styles/roomArea.css';
-import { overviewInset, overviewZIndex } from '../../ui/styles/RoomOverlay.css';
+import {
+  headerInset,
+  Overview as FilterSlot,
+  overviewInset,
+  overviewZIndex,
+} from '../../ui/styles/RoomOverlay.css';
 
 const PillBase = style({
   display: 'inline-flex',
@@ -139,10 +144,25 @@ export const ComposerEditorSlot = style({
   selectors: { '&:not([hidden])': shrinkableColumn },
 });
 
+const liveEditor = `${ComposerEditorSlot}:not([hidden])`;
 // The page's content box already excludes the filters. Only constrain the live editor.
-globalStyle(`${ComposerDock}:has(> ${ComposerEditorSlot}:not([hidden]))`, {
+globalStyle(`${ComposerDock}:has(> ${liveEditor})`, {
   maxBlockSize: '100%',
 });
+
+// Reserve the two size-300 controls, destination/controls padding, and dock border.
+const compactComposer = `calc(2 * ${toRem(32)} + 3 * ${config.space.S200} + ${config.borderWidth.B300})`;
+const liveFilters = `${ThreadPage}:has(> ${ComposerDock} > ${liveEditor}) > ${FilterSlot}`;
+globalStyle(liveFilters, {
+  display: 'flex',
+  flexDirection: 'column',
+  maxBlockSize: `max(0px, calc(100% - ${headerInset} - ${compactComposer}))`,
+});
+const filterOverview = `${liveFilters} > [data-room-thread-overview]`;
+globalStyle(filterOverview, { minBlockSize: 0 });
+// Toolbar popovers render inline and must be able to extend beyond the capped bar.
+globalStyle(`${filterOverview}:not(:has([data-toolbar-popover]))`, { overflowY: 'auto' });
+
 const composerInput = `${ComposerEditorSlot} > ${AiEditAnchor}`;
 const composerEditor = `${composerInput} > ${Editor}`;
 globalStyle(`${composerInput}, ${composerEditor}`, shrinkableColumn);
