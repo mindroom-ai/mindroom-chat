@@ -6,6 +6,7 @@ import {
   appFile,
   appRelativePath,
   parseSourceFile,
+  readSource,
   walkProductionSources,
 } from './architecture';
 
@@ -207,6 +208,24 @@ it('checks dialog interiors without ratcheting unrelated buttons on mixed pages'
     'probe/Mixed.tsx': { ActionBar: 1 },
     'probe/Views.tsx': { Button: 1, Input: 1, TextArea: 1 },
   });
+});
+
+it('reaches the incoming Mac pairing body from its dialog shell', () => {
+  const file = 'desktop-access/IncomingPairInviteModalDialog.tsx';
+  const path = appFile(file);
+  const bodyProbe = readSource(path).replace(
+    '<VerificationCode',
+    '<LegacyButton /><VerificationCode'
+  );
+  const source = ts.createSourceFile(
+    path,
+    `import { Button as LegacyButton } from 'folds';\n${bodyProbe}`,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX
+  );
+
+  expect(dialogFindings([source])).toEqual({ [file]: { Button: 1 } });
 });
 
 // Existing dialog interiors, counted per control so removing one also removes its allowance.
