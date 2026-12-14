@@ -162,7 +162,14 @@ const expectRowsInside = async (page: Page, fixture: Fixture, label: string) => 
 };
 
 const expectCompactRows = async (page: Page, label: string) => {
-  const rows = page.getByTestId('canvases-view').locator('tbody tr');
+  const table = page.getByTestId('canvases-view').getByRole('table');
+  const rows = table.locator('tbody').getByRole('row');
+  await expect(table.getByRole('columnheader')).toHaveCount(7);
+  const roomHeader = table.getByRole('columnheader', { name: 'Room' });
+  const roomCell = rows.first().getByRole('cell').filter({ hasText: 'Weekend planning' });
+  await expect(roomHeader).toHaveAttribute('aria-colindex', '4');
+  await expect(roomCell).toHaveAttribute('aria-colindex', '4');
+  await expect(rows.first().getByRole('cell')).toHaveCount(5);
   for (let index = 0; index < 5; index += 1) {
     const row = rows.nth(index);
     await expect(row, `${label}: entry ${index + 1} fits without scrolling`).toBeInViewport({
@@ -227,8 +234,8 @@ test('the Canvases page fits a phone in Chromium, light and dark', async ({ brow
     await expectCompactRows(page, label);
     await shot(page, `canvases-phone-chromium-${colorScheme}`);
     if (colorScheme === 'dark') {
-      await page.locator('html').evaluate((html) => {
-        html.dir = 'rtl';
+      await page.evaluate(() => {
+        document.documentElement.dir = 'rtl';
       });
     }
     const { details, thread } = await disclose(page, colorScheme === 'light');

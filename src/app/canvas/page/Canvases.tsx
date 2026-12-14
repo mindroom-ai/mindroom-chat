@@ -33,6 +33,8 @@ import { ownDirectionLine, revealDirectionControls } from '../../ui/directional'
 
 type CanvasList = { entries?: CanvasListEntry[]; savedIds: Set<string> };
 
+const COLUMNS = ['pinned', 'canvas', 'thread', 'room', 'agent', 'updated', 'created'] as const;
+
 /** This session's listed canvases and which hold saved state, re-read after each change. */
 const useCanvasList = (sessionId: string): CanvasList => {
   const [list, setList] = useState<CanvasList>({ savedIds: new Set() });
@@ -223,16 +225,23 @@ export function Canvases() {
           )}
           {rows.length > 0 && (
             <div className={css.TableScroll}>
-              <table className={css.Table} role="table">
+              <table className={css.Table} role="table" aria-colcount={COLUMNS.length}>
                 <thead role="rowgroup">
                   <tr role="row">
-                    <th scope="col" aria-label={t('mindroomUi.canvases.pinned')} />
-                    <th scope="col">{t('mindroomUi.canvases.canvas')}</th>
-                    <th scope="col">{t('mindroomUi.canvases.thread')}</th>
-                    <th scope="col">{t('mindroomUi.canvases.room')}</th>
-                    <th scope="col">{t('mindroomUi.canvases.agent')}</th>
-                    <th scope="col">{t('mindroomUi.canvases.updated')}</th>
-                    <th scope="col">{t('mindroomUi.canvases.created')}</th>
+                    {COLUMNS.map((key, index) => {
+                      const label = t(`mindroomUi.canvases.${key}`);
+                      return (
+                        <th
+                          key={key}
+                          scope="col"
+                          role="columnheader"
+                          aria-colindex={index + 1}
+                          aria-label={key === 'pinned' ? label : undefined}
+                        >
+                          {key !== 'pinned' && label}
+                        </th>
+                      );
+                    })}
                   </tr>
                 </thead>
                 <tbody role="rowgroup">
@@ -248,7 +257,7 @@ export function Canvases() {
                       (entry.requesterId ?? mx.getSafeUserId()) === mx.getSafeUserId();
                     return (
                       <tr key={entry.canvasId} role="row" data-expanded={detailsOpen || undefined}>
-                        <td role="cell">
+                        <td role="cell" aria-colindex={1}>
                           <IconButton
                             size="300"
                             radii="300"
@@ -263,7 +272,7 @@ export function Canvases() {
                             <Icon size="100" src={Icons.Pin} filled={pinned} />
                           </IconButton>
                         </td>
-                        <td role="cell">
+                        <td role="cell" aria-colindex={2}>
                           <Box direction="Column" gap="100" alignItems="Start">
                             <button
                               type="button"
@@ -309,6 +318,7 @@ export function Canvases() {
                         </td>
                         <td
                           role="cell"
+                          aria-colindex={3}
                           id={threadCell}
                           data-label={t('mindroomUi.canvases.thread')}
                         >
@@ -326,7 +336,7 @@ export function Canvases() {
                             </button>
                           )}
                         </td>
-                        <td role="cell">
+                        <td role="cell" aria-colindex={4}>
                           <button
                             type="button"
                             className={css.Link}
@@ -337,14 +347,14 @@ export function Canvases() {
                             </Text>
                           </button>
                         </td>
-                        <td role="cell">
+                        <td role="cell" aria-colindex={5}>
                           <Text size="T300">
                             <bdi>
                               <AgentName room={room} userId={entry.agentUserId} />
                             </bdi>
                           </Text>
                         </td>
-                        <td role="cell">
+                        <td role="cell" aria-colindex={6}>
                           <Text
                             as="time"
                             size="T300"
@@ -355,6 +365,7 @@ export function Canvases() {
                         </td>
                         <td
                           role="cell"
+                          aria-colindex={7}
                           id={createdCell}
                           data-label={t('mindroomUi.canvases.created')}
                         >
