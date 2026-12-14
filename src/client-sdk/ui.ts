@@ -127,11 +127,10 @@ export const sanitizeHtml = (html: string): string => sanitizeCustomHtml(html);
  * Images keep only `mxc://` sources unless `options.imageSource` is given: the plugin's own mapping
  * then decides which other images load, and from where, by returning an absolute `https:` URL
  * without credentials for an image's source, or undefined to drop the image.
- * When `options.commonMarkHtml` is true, line-start raw HTML follows CommonMark before
- * sanitization, including where unclosed comments and tag blocks end. Comments, declarations,
- * processing instructions, and disallowed tags are parsed as HTML and stripped or discarded by
- * the sanitizer, except that raw-text tags such as `<title>` are still escaped. HTML inside code
- * remains literal.
+ * When `options.commonMarkHtml` is true, the renderer skips the default escaping of line-start
+ * HTML comments, declarations, processing instructions, and disallowed tags before Markdown
+ * parsing. Raw-text tags such as `<title>` are still escaped before the usual sanitization,
+ * and HTML inside code stays literal.
  */
 export const useMarkdownHtml = (
   markdown: string,
