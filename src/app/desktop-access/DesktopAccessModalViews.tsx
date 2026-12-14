@@ -266,9 +266,13 @@ export function DesktopAccessManage({
   const dt = useDesktopT();
   const isFullAccess = isControllerFullAccess(snapshot, controllerKey);
   const control = fullAccessControlState(snapshot, controllerKey);
+  const config = snapshot.status?.config;
+  const guiConfigured = Boolean(config?.allowed_app_ids.length);
   const guiReady = snapshot.permissions.gui_permissions_ready;
+  const shellReady = snapshot.status?.shell.ready ?? false;
   const showStatus = !pairingMissing && snapshot.availability === 'available';
-  const showActive = showStatus && guiReady && (!isFullAccess || control === 'active');
+  const showActive =
+    showStatus && (guiConfigured ? guiReady && (!isFullAccess || control === 'active') : shellReady);
   // The helper can publish a new pairing ID before the Full Access handshake finishes.
   const showReconnectForFull = needsReconnectForFull || busyAction === 'reconnect';
   const busy = busyAction !== null;
@@ -350,12 +354,14 @@ export function DesktopAccessManage({
               size="T200"
               className={classNames(css.StatusPill, css.StatusPillTone.active, css.ManageStatus)}
             >
-              {isFullAccess
-                ? fullControlLabel(dt, control)
-                : dt(
-                    'featureUi.desktopAccess.banner.restrictedActive',
-                    'Restricted access active on this Mac.'
-                  )}
+              {!guiConfigured
+                ? dt('featureUi.desktopAccess.status.shellReady', 'Shell ready')
+                : isFullAccess
+                  ? fullControlLabel(dt, control)
+                  : dt(
+                      'featureUi.desktopAccess.banner.restrictedActive',
+                      'Restricted access active on this Mac.'
+                    )}
             </Text>
           )
         }
@@ -374,6 +380,7 @@ export function DesktopAccessManage({
         </MacAccessNotice>
       ) : (
         showStatus &&
+        guiConfigured &&
         !showActive && (
           <Box direction="Column" gap="100">
             {!isFullAccess && !guiReady && (
@@ -383,7 +390,7 @@ export function DesktopAccessManage({
             )}
             <MacAccessNotice alert={false}>
               {!guiReady
-                ? waitingForPermissions(dt, Boolean(snapshot.status?.shell.ready))
+                ? waitingForPermissions(dt, shellReady)
                 : fullControlLabel(dt, control)}
             </MacAccessNotice>
           </Box>
@@ -396,11 +403,11 @@ export function DesktopAccessManage({
         </Box>
       ) : (
         !pairingMissing &&
-        Boolean(snapshot.status?.config.allowed_app_ids.length) && (
+        guiConfigured && (
           <PermissionsRow
             snapshot={snapshot}
             compact
-            offerDirectCapture={!busy && hasDesktopGuiPolicy(snapshot.status?.config)}
+            offerDirectCapture={!busy && hasDesktopGuiPolicy(config)}
           />
         )
       )}

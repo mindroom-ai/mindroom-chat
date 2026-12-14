@@ -2022,6 +2022,44 @@ describe('DesktopAccessModal ownership', () => {
     return store;
   };
 
+  it('keeps Close focused when ownership verification adds the upgrade summary', async () => {
+    makeDesktopAccessMock(
+      makeSnapshot({
+        userId: viewerUserId,
+        controllers: [
+          {
+            controller_key: 'ctrl:code',
+            user_id: agentUserId,
+            device_id: 'DEV1',
+            ed25519: 'KEY1',
+            allowed_requester_ids: [viewerUserId],
+            allowed_agent_names: ['code'],
+          },
+        ],
+      })
+    );
+    let finishVerification!: (response: Response) => void;
+    const verification = new Promise<Response>((resolve) => {
+      finishVerification = resolve;
+    });
+    listing = () => verification;
+    open();
+
+    await screen.findByRole('button', { name: 'Done' });
+    const dialog = screen.getByRole('dialog', { name: 'Code on this Mac' });
+    const close = () => within(dialog).getByRole('button', { name: 'Close' });
+    expect(approvalSummary()).toBeNull();
+    close().focus();
+    expect(document.activeElement).toBe(close());
+
+    await act(async () =>
+      finishVerification(Response.json({ connections: [{ namespace: 'ab12cd34' }] }))
+    );
+    expect(screen.getByRole('button', { name: 'Switch to Full Access' })).toBeTruthy();
+    expect(approvalField('agent-id')?.textContent).toBe(agentUserId);
+    expect(document.activeElement).toBe(close());
+  });
+
   const hostedMembers = [
     { userId: '@studio.agent:example.org', name: 'Studio', membership: 'join' },
     { userId: '@search.agent:example.org', name: 'Search', membership: 'join' },
@@ -3144,6 +3182,8 @@ describe('paired computers in the Desktop Access modal', () => {
     );
     expect(screen.queryByRole('button', { name: 'Allow Accessibility' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Allow Screen Recording' })).toBeNull();
+    expect(screen.queryByText(/Waiting for macOS screen & input permissions/)).toBeNull();
+    expect(screen.getByText('Shell ready')).toBeTruthy();
   });
 
   it('shows pairing progress and defers the direct screen check while enabled policy is still finishing', async () => {

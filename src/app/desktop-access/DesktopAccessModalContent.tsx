@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useSetAtom } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { AuthenticationCancelled } from '../account/uia/useAuthenticatedAction';
@@ -69,6 +69,18 @@ export function DesktopAccessModalContent({
   const dt = useDesktopT();
   // The dialog keeps this label reference when its heading moves into the Manage scroll area.
   const titleId = useId();
+  // The Close button remounts when the header moves. Only restore focus if it was on Close.
+  const restoreCloseFocus = useRef(false);
+  const closeRef = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    if (restoreCloseFocus.current) {
+      restoreCloseFocus.current = false;
+      button.focus({ preventScroll: true });
+    }
+    return () => {
+      restoreCloseFocus.current = button.ownerDocument.activeElement === button;
+    };
+  }, []);
   const setSettingsModal = useSetAtom(settingsModalAtom);
   const desktopAvailable = isDesktopAccessAvailable();
   const accountKey = activeDesktopAccountKey(mx);
@@ -352,6 +364,7 @@ export function DesktopAccessModalContent({
       }
       manage={manage}
       showApprovalSummary={showApprovalSummary}
+      closeRef={closeRef}
       onClose={handleClose}
     />
   );

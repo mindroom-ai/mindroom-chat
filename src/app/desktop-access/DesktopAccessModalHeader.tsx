@@ -1,6 +1,6 @@
 import classNames from 'classnames';
 import { Box, Icon, Icons, Text } from 'folds';
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { DialogCloseButton } from '../ui/DialogChrome';
 import { SheetTitleBar } from '../ui/DialogChrome.css';
 import { Header } from '../ui/glass/GlassPrimitives';
@@ -17,6 +17,7 @@ export function DesktopAccessModalHeader({
   showApprovalSummary,
   verificationCode,
   closeDisabled,
+  closeRef,
   onClose,
 }: {
   title: string;
@@ -26,6 +27,7 @@ export function DesktopAccessModalHeader({
   showApprovalSummary?: boolean;
   verificationCode?: string;
   closeDisabled?: boolean;
+  closeRef?: Ref<HTMLButtonElement>;
   onClose: () => void;
 }) {
   const dt = useDesktopT();
@@ -63,6 +65,7 @@ export function DesktopAccessModalHeader({
         </Text>
       </Box>
       <DialogCloseButton
+        ref={closeRef}
         label={dt('featureUi.desktopAccess.actions.close', 'Close')}
         style={manage ? { alignSelf: 'start' } : undefined}
         disabled={closeDisabled}
