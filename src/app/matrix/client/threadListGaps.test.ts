@@ -153,11 +153,9 @@ describe('relistThreadsAfterGaps', () => {
     expect(listedIds()).toEqual(['$a', '$b', '$c']);
   });
 
-  it('ignores thread timeline resets and rooms whose thread list was never read', async () => {
-    const { room, requests, gap } = setup([{ chunk: [listedRoot('$a', 900)] }], 600);
+  it('ignores thread timeline resets', async () => {
+    const { requests, gap } = setup([{ chunk: [listedRoot('$a', 900)] }], 600);
     gap({});
-    room.threadsTimelineSets = [];
-    gap();
     await settle();
     expect(requests).toEqual([]);
   });

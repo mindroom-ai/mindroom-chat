@@ -3184,7 +3184,7 @@ index 4dd18d1..c06e3a3 100644
 +      if (!target || target.isRedacted() || !target.getSender()) continue;
 +      if (!this.mayRedact(redaction, target, batch)) return batch.length ? this.rejectRedaction(redaction) : undefined;
 +      this.redactedBundledEdits.add(editId);
-+      if (target === latest) latest.makeRedacted(redaction, this, emitRedaction);
++      if (target === latest) latest.makeRedacted(redaction, this, false);
 +      updatedThreads.add(thread);
 +    }
 +    for (const event of new Set(events)) {
@@ -9150,7 +9150,7 @@ index f01b44c..77c59c1 100644
 +            if (!target || target.isRedacted() || !target.getSender()) continue;
 +            if (!this.mayRedact(redaction, target, batch)) return batch.length ? this.rejectRedaction(redaction) : undefined;
 +            this.redactedBundledEdits.add(editId);
-+            if (target === latest) latest.makeRedacted(redaction, this, emitRedaction);
++            if (target === latest) latest.makeRedacted(redaction, this, false);
 +            updatedThreads.add(thread);
 +        }
 +        for (const event of new Set(events)) {

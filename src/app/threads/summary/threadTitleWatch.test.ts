@@ -507,10 +507,15 @@ describe('thread titles a device did not see arrive', () => {
     expect(resolve().summaryText).toBe(TITLE);
     expect(f.title()).toBe(TITLE);
 
-    await f.deliver([redaction('$title')]);
+    const titleRedaction = redaction('$title');
+    await f.deliver([titleRedaction]);
 
     expect(thread.replyToEvent).toBe(latest);
     expect(latest.isRedacted()).toBe(true);
+    expect(room.findEventById('$title')).toBeUndefined();
+    const roomEventIds = room.getLiveTimeline().getEvents().map((event) => event.getId());
+    expect(roomEventIds).not.toContain('$title');
+    expect(roomEventIds).not.toContain(titleRedaction.event_id);
     expect(stored()).toBeUndefined();
     expect(resolveThreadSummaryInfo({ thread })).toBeUndefined();
     expect(resolve().summaryText).toBeUndefined();
