@@ -6,6 +6,7 @@ import { BrowserRouter, Link } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { commandPaletteOpenAtom } from '../command-palette/commandPaletteState';
 import { makeRecentThreadsAtom } from '../event-store/threads/recentThreads';
+import { archivedRoomsAtom } from '../matrix/state/archivedRooms';
 import { allRoomsAtom } from '../matrix/state/roomList';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import type { DesktopBridge } from '../lib/desktopBridge';
@@ -59,7 +60,8 @@ const rooms = new Map(
       hasEncryptionStateEvent: () => false,
       getCanonicalAlias: () => null,
       getThread: () => undefined,
-      findEventById: () => undefined,
+      findEventById: (id: string) =>
+        roomId === PEOPLE && id === '$reply' ? { threadRootId: '$sample' } : undefined,
     },
   ])
 );
@@ -181,17 +183,27 @@ describe('DesktopTitlebarControls', () => {
     const history = () => screen.getByRole('button', { name: 'Recently opened' });
     go('Room');
     go('Thread');
+    go('Room');
     go('Space threads');
     go('Global threads');
-    act(() =>
-      store.set(makeRecentThreadsAtom(USER), {
+    act(() => {
+      const recents = makeRecentThreadsAtom(USER);
+      const yesterday = Date.now() - 86_400_000;
+      store.set(recents, {
         type: 'BUMP',
         roomId: PEOPLE,
         threadId: '$sample',
-        openedAt: 1,
+        openedAt: yesterday,
         summaryText: 'Sample topic',
-      })
-    );
+      });
+      store.set(recents, {
+        type: 'BUMP',
+        roomId: PEOPLE,
+        threadId: '$reply',
+        openedAt: yesterday - 1,
+        summaryText: 'Duplicate of sample topic',
+      });
+    });
     fireEvent.click(history());
     const menu = within(screen.getByRole('menu', { name: 'Recently opened' }));
     const rows = menu.getAllByRole('menuitem');
@@ -203,10 +215,20 @@ describe('DesktopTitlebarControls', () => {
     ]);
     const thread = menu.getByRole('menuitem', { name: /Sample topic/ });
     expect(thread.textContent).toContain('Sample people');
+    fireEvent.keyDown(document.activeElement ?? history(), { key: 'End' });
+    expect(document.activeElement).toBe(thread);
     const index: unknown = window.history.state?.idx;
     fireEvent.click(thread);
     expect(new URLSearchParams(window.location.search).get('threadId')).toBe('$sample');
     expect(window.history.state?.idx).toBe(Number(index) + 1);
+    expect(screen.queryByRole('menu')).toBeNull();
+    fireEvent.click(history());
+    const fromThread = within(screen.getByRole('menu', { name: 'Recently opened' }));
+    expect(fromThread.queryByRole('menuitem', { name: /Sample topic/i })).toBeNull();
+    expect(fromThread.getAllByRole('menuitem', { name: /^All threads/ })).toHaveLength(2);
+    act(() => store.set(archivedRoomsAtom, new Set([ROOM])));
+    expect(fromThread.queryByRole('menuitem', { name: /Sample room/ })).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? history(), { key: 'Escape' });
     expect(screen.queryByRole('menu')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     await waitFor(() => expect(window.location.pathname).toBe('/threads/'));

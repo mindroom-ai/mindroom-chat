@@ -628,6 +628,12 @@ test.describe('Electron desktop shell', () => {
       await expect(forward).toBeDisabled();
       await expect(page.getByRole('button', { name: 'Find anything', exact: true })).toHaveCount(1);
       await expect(launcher).toHaveCSS('height', '26px');
+      expect(
+        await launcher.evaluate((el) => {
+          const { left, width } = el.getBoundingClientRect();
+          return Math.abs(left + width / 2 - window.innerWidth / 2);
+        })
+      ).toBeLessThan(1);
       await expect(launcher).toHaveCSS('-webkit-app-region', 'no-drag');
       await expect(recent).toHaveCSS('-webkit-app-region', 'no-drag');
       await expect(controls).toHaveCSS('pointer-events', 'none');

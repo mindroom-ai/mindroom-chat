@@ -187,7 +187,7 @@ function RecentRows({
 
   return (
     <>
-      <Text as="div" size="L300" className={css.RecentHeading} aria-hidden>
+      <Text as="div" size="L400" className={css.RecentHeading} aria-hidden>
         {t('mindroomUi.titlebar.recentlyOpened')}
       </Text>
       <div className={css.RecentScroll}>
