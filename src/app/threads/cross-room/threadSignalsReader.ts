@@ -8,7 +8,8 @@ import {
   RoomMemberEvent,
 } from 'matrix-js-sdk';
 import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
-import type { CrossRoomThreadIndexEntry } from './crossRoomThreadIndex';
+import type { ThreadSignalsEntry } from './crossRoomThreadIndex';
+import { getBundledThreadReplyRevision } from '../../event-store/threads/threadBundledPreviews';
 import {
   createThreadRecordChanges,
   markThreadRecordChange,
@@ -45,7 +46,7 @@ export type ThreadSignalsReader = {
   /** The thread's signals, read again only when something they depend on changed. */
   read: (
     room: Room,
-    entry: CrossRoomThreadIndexEntry,
+    entry: ThreadSignalsEntry,
     userId: string,
     now: number,
     local?: LocalThreadSignalEvents
@@ -87,7 +88,12 @@ export const createThreadSignalsReader = (
       if (local) return readSignals();
       const variant = entry.generation < 0 ? 'checkpoint' : 'live';
       const repliesRead = bundle ? !entry.isUnread : undefined;
-      const events = room.getThread(entry.threadRootId)?.events ?? [];
+      const thread = room.getThread(entry.threadRootId);
+      const sdkRoot = thread?.rootEvent;
+      const root =
+        sdkRoot ?? room.getUnfilteredTimelineSet?.()?.findEventById?.(entry.threadRootId);
+      const replyToEvent = thread?.replyToEvent;
+      const events = thread?.events ?? [];
       const key = [
         // The checkpoint encodes the same live generation as -(generation + 1).
         variant === 'checkpoint' ? -entry.generation - 1 : entry.generation,
@@ -102,16 +108,21 @@ export const createThreadSignalsReader = (
         room.getOldestThreadedReceiptTs(),
         // The server's count of the thread's mentions, which a sync changes with no event.
         room.getThreadUnreadNotificationCount(entry.threadRootId, NotificationCountType.Highlight),
+        sdkRoot?.getId?.() ?? '',
+        replyToEvent?.getId?.() ?? '',
+        replyToEvent?.replacingEvent?.()?.getId?.() ?? replyToEvent?.replacingEventId?.() ?? '',
+        // A thread listing can refresh the conversational reply while the SDK still shows a title.
+        JSON.stringify(getBundledThreadReplyRevision(root)),
         events.length,
         events.at(-1)?.getId() ?? '',
       ].join(':');
-      let thread = cache.get(entry.key);
+      let cached = cache.get(entry.key);
       // A change in shared evidence invalidates both slots, even if the key later returns.
-      if (thread?.key !== key || thread.room.deref() !== room || thread.userId !== userId) {
-        thread = { key, room: new WeakRef(room), userId };
-        cache.set(entry.key, thread);
+      if (cached?.key !== key || cached.room.deref() !== room || cached.userId !== userId) {
+        cached = { key, room: new WeakRef(room), userId };
+        cache.set(entry.key, cached);
       }
-      const previous = thread[variant];
+      const previous = cached[variant];
       const waitsUntil = previous?.signals.waitsUntil;
       const lapsed = waitsUntil !== undefined && now >= waitsUntil;
       if (
@@ -124,7 +135,7 @@ export const createThreadSignalsReader = (
       )
         return previous.signals;
       const signals = readSignals();
-      thread[variant] = {
+      cached[variant] = {
         signals,
         bundle: bundle && new WeakRef(bundle),
         involved: entry.isInvolved,
