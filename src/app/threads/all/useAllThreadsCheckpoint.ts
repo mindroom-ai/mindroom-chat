@@ -69,7 +69,6 @@ export function useAllThreadsCheckpoint({
   global,
   space,
   showLiveWhileRestoring = false,
-  scopedInputsReady = true,
   scrollMemory,
   scopeKey,
   roomsVersion: { metadata, roomReads },
@@ -84,7 +83,6 @@ export function useAllThreadsCheckpoint({
   global?: boolean;
   space?: Room;
   showLiveWhileRestoring?: boolean;
-  scopedInputsReady?: boolean;
   scrollMemory: ScrollAnchorMemory;
   scopeKey: string;
   roomsVersion: { metadata: number; roomReads?: number };
@@ -106,11 +104,10 @@ export function useAllThreadsCheckpoint({
   }, [global, mx, sessionId, visit]);
   const [windowVersion, refreshWindow] = useReducer((n: number) => n + 1, 0);
   const ready =
+    !!visit.placement ||
     !visit.locationLease ||
     !isCacheStoreWriteLeaseCurrent(visit.locationLease) ||
-    (scopedInputsReady &&
-      (!!visit.placement ||
-        [...roomById.values()].every((room) => visit.rooms.get(room.roomId)?.room === room)));
+    [...roomById.values()].every((room) => visit.rooms.get(room.roomId)?.room === room);
   const userId = engine ? mx.getSafeUserId() : '';
   const subscribe = useCallback(
     (notify: () => void) =>

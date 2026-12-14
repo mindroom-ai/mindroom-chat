@@ -3514,7 +3514,7 @@ const coldVisit = (children = [ORCHARD]) => {
           outside ? target.roomId : undefined
         );
         useLayoutEffect(() => {
-          if (!outside && view.checkpoint.ready) readyCounts?.push(view.displayKeys.length);
+          if (!outside && !view.countPending) readyCounts?.push(view.displayKeys.length);
         });
         return view;
       },
@@ -4490,6 +4490,40 @@ it.each(['scope', 'Space object', 'room object', 'room set', 'room lease'] as co
     expect(back.result.current.displayKeys).toEqual([]);
   }
 );
+
+it('keeps cached Space cards in every commit when an eligible room is added', async () => {
+  await save(ORCHARD, 'Cached orchard notes');
+  const { space, store, wrapper } = coldVisit();
+  const key = getCrossRoomThreadIndexKey(ORCHARD, '$root');
+  const frames: (readonly string[])[] = [];
+  const view = renderHook(
+    () => {
+      const view = useAllThreadsController({ kind: 'space', space });
+      useLayoutEffect(() => {
+        frames.push(view.displayKeys);
+      });
+      return view;
+    },
+    { wrapper }
+  );
+  await waitFor(() => expect(view.result.current.displayKeys).toEqual([key]));
+
+  const read = vi
+    .spyOn(eventRepository, 'loadAllThreadsCheckpoint')
+    .mockReturnValueOnce(new Promise(() => {}));
+  frames.length = 0;
+  act(() =>
+    store.set(roomToParentsAtom, {
+      type: 'PUT',
+      parent: space.roomId,
+      children: [ORCHARD, GARDEN],
+      chatRoom: false,
+    })
+  );
+  expect(read).toHaveBeenCalledOnce();
+  expect(frames.length).toBeGreaterThan(0);
+  expect(frames).toEqual(frames.map(() => [key]));
+});
 
 it.each(['remount', 'Outside'] as const)(
   'counts newly synced standalones in the first ready frame after %s',

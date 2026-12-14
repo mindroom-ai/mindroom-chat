@@ -207,7 +207,6 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     global: outsideView ? undefined : global,
     space,
     showLiveWhileRestoring,
-    scopedInputsReady: !space || standalonesReady,
     scrollMemory,
     scopeKey,
     roomsVersion: checkpointVersion,
@@ -436,13 +435,14 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     [mx, navigateRoom, navigateRoomThread]
   );
 
+  const countPending = !checkpoint.ready || (!!space && !standalonesReady);
   const isSettled =
-    checkpoint.ready &&
+    !countPending &&
     indexSnapshot.bootstrapped &&
     (outsideView || (threadListsSettled && standalonesReady));
   const showLoading =
     !isSettled &&
-    (checkpoint.ready ? result.scopedTotalCount === 0 : displayKeys.length === 0) &&
+    (countPending ? displayKeys.length === 0 : result.scopedTotalCount === 0) &&
     (!filterState.scope || activeRoomIds.length > 0);
   // A filter that matches no visible threads is not the same as hiding the whole scope.
   const allIgnored =
@@ -456,7 +456,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     result.effectiveFilterState
   );
   const emptyKey: AllThreadsEmptyKey | undefined =
-    showLoading || allIgnored || overviewShowsFilteredEmpty
+    (space && countPending) || showLoading || allIgnored || overviewShowsFilteredEmpty
       ? undefined
       : conversationRooms.length === 0
         ? 'no-rooms'
@@ -487,6 +487,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     snoozeNow,
     metaVersion,
     isSettled,
+    countPending,
     showLoading,
     allIgnored,
     emptyKey,

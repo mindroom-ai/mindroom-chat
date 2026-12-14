@@ -71,6 +71,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     snoozeNow,
     metaVersion,
     isSettled,
+    countPending,
     showLoading,
     emptyKey,
     allIgnored,
@@ -120,7 +121,6 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
       : 'list';
   const labelOf = (id: ScopeRuleId) =>
     getScopeRuleLabel(id, scopeGroups.options, (group) => t(SCOPE_GROUP_LABELS[group]));
-  const countPending = !checkpoint.ready;
   const roomsFacet =
     scopeGroups.spaces.length > 0 || scopeGroups.categories.length > 0 || scopeActive
       ? {
@@ -184,7 +184,11 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
               totalThreadCount={result.scopedTotalCount}
               statusCounts={result.statusCounts}
               ignoredCount={result.ignoredCount}
-              hideEmptyState={showLoading || allIgnored}
+              hideEmptyState={
+                (scope.kind === 'space' && !outsideView && countPending) ||
+                showLoading ||
+                allIgnored
+              }
               tagCounts={result.tagCounts}
               state={result.effectiveFilterState}
               availableTags={Object.keys(result.tagCounts)}
@@ -262,6 +266,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
           }
           isSettled={isSettled}
           countPending={countPending}
+          restorePending={!checkpoint.ready}
           filterScopeKey={sortControlSignature}
           ignoredFilter={effectiveFilterState.ignored}
           onToggleSectionFold={(id) => updateCompactSections({ type: 'TOGGLE_FOLD', id })}

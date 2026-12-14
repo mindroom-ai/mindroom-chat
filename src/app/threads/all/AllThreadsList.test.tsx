@@ -167,7 +167,12 @@ describe('AllThreadsList', () => {
     const entries = [...live, ...cached];
     const scrollMemory: AllThreadsListProps['scrollMemory'] = new Map();
     const props = { scrollMemory, scrollMemoryKey: '!space:example.org' };
-    const restored = { checkpointRestored: true, countPending: false, isSettled: true };
+    const restored = {
+      checkpointRestored: true,
+      countPending: false,
+      restorePending: false,
+      isSettled: true,
+    };
     const first = renderList(entries, { ...props, ...restored, onViewport: vi.fn() });
     const savedTop = liveCount * 100 + 50;
     tickFrames(8);
@@ -178,7 +183,12 @@ describe('AllThreadsList', () => {
     );
 
     layout.scrollTop = 0;
-    const back = renderList(live, { ...props, countPending: true, isSettled: false });
+    const back = renderList(live, {
+      ...props,
+      countPending: true,
+      restorePending: true,
+      isSettled: false,
+    });
     const pressed = back.shellOf(ROOM_A, '$live2');
     const card = pressed.querySelector('[data-thread-root-id]')!;
     const pointer = { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0 };
@@ -222,6 +232,7 @@ describe('AllThreadsList', () => {
       scrollMemoryKey,
       onOpenThread,
       countPending: true,
+      restorePending: true,
       isSettled: false,
     });
     onOpenThread.mockImplementation(() => first.unmount());
