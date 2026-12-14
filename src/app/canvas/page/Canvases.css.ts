@@ -18,7 +18,7 @@ export const TableScroll = style({
   containerType: 'inline-size',
 });
 
-// Too narrow for seven columns (a phone): each canvas is a block, its pin beside the rest.
+// Too narrow for seven columns: show the title, linked room, and a line of metadata.
 const narrow = '(max-width: 40rem)';
 
 export const Table = style({
@@ -38,22 +38,23 @@ globalStyle(`${Table} th`, {
   whiteSpace: 'nowrap',
 });
 
-// The dates stay on one line; titles and room names wrap.
+// The dates stay on one line in the wide table only.
 globalStyle(`${Table} td:nth-child(n + 6)`, {
   whiteSpace: 'nowrap',
+  '@container': { [narrow]: { whiteSpace: 'normal' } },
 });
 
 globalStyle(`${Table}, ${Table} tbody`, {
   '@container': { [narrow]: { display: 'block' } },
 });
 
-// The header row's names label each cell instead.
+// Keep column headers for assistive technology without repeating them on screen.
 globalStyle(`${Table} thead`, {
   '@container': {
     [narrow]: {
       position: 'absolute',
-      width: 1,
-      height: 1,
+      inlineSize: 1,
+      blockSize: 1,
       overflow: 'hidden',
       clipPath: 'inset(50%)',
     },
@@ -64,9 +65,9 @@ globalStyle(`${Table} tr`, {
   '@container': {
     [narrow]: {
       display: 'grid',
-      gridTemplateColumns: 'auto minmax(0, 1fr)',
-      columnGap: config.space.S300,
-      padding: `${config.space.S200} 0`,
+      gridTemplateColumns: 'auto minmax(0, 1fr) fit-content(50%)',
+      gap: `${config.space.S100} ${config.space.S300}`,
+      paddingBlock: config.space.S200,
       borderBottom: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
     },
   },
@@ -76,32 +77,58 @@ globalStyle(`${Table} td`, {
   '@container': {
     [narrow]: {
       display: 'block',
-      gridColumn: 2,
-      padding: `${config.space.S100} 0`,
+      gridColumn: '2 / -1',
+      padding: 0,
       borderBottom: 'none',
+      whiteSpace: 'normal',
+      overflowWrap: 'anywhere',
     },
   },
 });
 
 globalStyle(`${Table} td:first-child`, {
-  '@container': { [narrow]: { gridColumn: 1, gridRow: '1 / span 6' } },
+  '@container': { [narrow]: { gridColumn: 1, gridRow: 1 } },
 });
 
-// A canvas shown in the room itself has no thread: no empty line for it.
-globalStyle(`${Table} td:empty`, {
+// Place the details control at the title's end without adding a table column.
+const titleCell = `${Table} td:nth-child(2)`;
+globalStyle(titleCell, {
+  '@container': {
+    [narrow]: { position: 'relative', paddingInlineEnd: toRem(44), alignContent: 'center' },
+  },
+});
+globalStyle(`${titleCell} > button[aria-expanded]`, {
+  display: 'none',
+  '@container': {
+    [narrow]: {
+      display: 'inline-flex',
+      position: 'absolute',
+      insetBlockStart: 0,
+      insetInlineEnd: 0,
+    },
+  },
+});
+
+// Keep the same cells on desktop. On narrow layouts, disclose the thread and creation time.
+globalStyle(`${Table} tr:not([data-expanded]) td[data-label], ${Table} td:empty`, {
   '@container': { [narrow]: { display: 'none' } },
 });
-
 globalStyle(`${Table} td[data-label]::before`, {
   '@container': {
     [narrow]: {
       content: 'attr(data-label)',
-      display: 'block',
-      color: color.Surface.OnContainer,
+      marginInlineEnd: config.space.S200,
       opacity: config.opacity.P400,
-      fontSize: toRem(12),
+      fontSize: toRem(14),
     },
   },
+});
+
+globalStyle(`${Table} td:nth-child(5)`, {
+  '@container': { [narrow]: { gridColumn: 2, opacity: config.opacity.P400 } },
+});
+globalStyle(`${Table} td:nth-child(6)`, {
+  '@container': { [narrow]: { gridColumn: 3, textAlign: 'end', opacity: config.opacity.P400 } },
 });
 
 export const Link = style({
@@ -111,7 +138,8 @@ export const Link = style({
   color: 'inherit',
   textAlign: 'start',
   cursor: 'pointer',
-  maxWidth: toRem(360),
+  maxInlineSize: toRem(360),
+  '@container': { [narrow]: { maxInlineSize: '100%', minBlockSize: toRem(24) } },
   // Generated titles hold long tokens; they wrap rather than run past the edge.
   overflowWrap: 'anywhere',
   selectors: {
@@ -119,4 +147,8 @@ export const Link = style({
       textDecoration: 'underline',
     },
   },
+});
+
+globalStyle(`${Table} td:nth-child(3) ${Link}, ${Table} td:nth-child(4) ${Link}`, {
+  '@container': { [narrow]: { textDecoration: 'underline', textUnderlineOffset: '0.15em' } },
 });
