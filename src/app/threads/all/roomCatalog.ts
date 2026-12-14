@@ -125,7 +125,10 @@ export const buildRoomCatalog = ({
         (aliasCounts.get(alias) ?? 0) > 1 ? `${alias} (${item.room.roomId})` : alias;
       const hasTrailingDisambiguator = badgeLabel !== labels[index];
       const ancestorSpaceIds = ancestors.map((space) => space.roomId);
-      return [item.room.roomId, { ...item, badgeLabel, hasTrailingDisambiguator, ancestorSpaceIds }];
+      return [
+        item.room.roomId,
+        { ...item, badgeLabel, hasTrailingDisambiguator, ancestorSpaceIds },
+      ];
     })
   );
 };
