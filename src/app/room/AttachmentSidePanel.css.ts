@@ -1,5 +1,5 @@
 import { createContainer, globalStyle, style } from '@vanilla-extract/css';
-import { color, config } from 'folds';
+import { color, config, toRem } from 'folds';
 import {
   ControlCore,
   ControlExtras,
@@ -10,6 +10,8 @@ import * as SidePanel from '../ui/panels/SidePanel.css';
 
 const panel = createContainer();
 const compact = `${panel} (max-width: 18rem)`;
+const closeTabSize = 'max(24px, 1.25rem)';
+const tabGroupEndPadding = 4;
 
 export const Panel = style([
   SidePanel.Panel,
@@ -45,18 +47,29 @@ export const Tabs = style({
   display: 'flex',
   gap: config.space.S100,
   flex: '1 1 auto',
-  minWidth: 0,
+  minInlineSize: 0,
   overflowX: 'auto',
   scrollbarWidth: 'thin',
-  padding: config.space.S100,
+  paddingBlock: toRem(2),
 });
+export const SingleTabGroup = style({ display: 'flex', flex: 1, minInlineSize: 0 });
 export const TabGroup = style({
   display: 'flex',
+  alignItems: 'center',
   flexShrink: 0,
-  minInlineSize: 96,
-  maxInlineSize: 'max(96px, 100%)',
+  // Leave at least 48px for the filename after padding and the close button at 150% zoom.
+  minInlineSize: 100,
+  maxInlineSize: 'max(100px, 100%)',
+  paddingInlineEnd: tabGroupEndPadding,
   borderRadius: config.radii.R300,
-  selectors: { '&:has([aria-selected="true"])': { background: color.SurfaceVariant.Container } },
+  selectors: {
+    '&:hover': { backgroundColor: color.Surface.ContainerHover },
+    '&:has([aria-selected="true"])': {
+      backgroundColor: color.SurfaceVariant.Container,
+      boxShadow: `inset 0 0 0 1px ${color.SurfaceVariant.ContainerLine}`,
+    },
+    '&:has([aria-selected="true"]):hover': { backgroundColor: color.SurfaceVariant.ContainerHover },
+  },
 });
 const TabButton = style({
   border: 0,
@@ -64,18 +77,42 @@ const TabButton = style({
   color: 'inherit',
   cursor: 'pointer',
   borderRadius: config.radii.R300,
-  selectors: { '&:focus-visible': { outline: '2px solid currentColor', outlineOffset: -2 } },
+  selectors: {
+    '&:focus-visible': { outline: `2px solid ${color.Primary.Main}`, outlineOffset: -2 },
+  },
 });
 export const Tab = style([
   TabButton,
   {
-    padding: config.space.S200,
+    flex: '1 1 auto',
+    minInlineSize: 0,
+    minBlockSize: toRem(30),
+    padding: '0 8px',
+    font: 'inherit',
+    fontSize: toRem(14),
+    fontWeight: 500,
     whiteSpace: 'nowrap',
     overflow: 'hidden',
     textOverflow: 'ellipsis',
   },
 ]);
-export const CloseTab = style([TabButton, { paddingInline: config.space.S100, flexShrink: 0 }]);
+// Leave room for the focused tab's close button on the tablist's inline end.
+globalStyle(`${Tabs}:has(> ${TabGroup} > ${Tab}:focus)`, {
+  scrollPaddingInlineEnd: `calc(${closeTabSize} + ${tabGroupEndPadding}px)`,
+});
+export const CloseTab = style([
+  TabButton,
+  {
+    display: 'grid',
+    placeItems: 'center',
+    flexShrink: 0,
+    inlineSize: closeTabSize,
+    blockSize: closeTabSize,
+    padding: 0,
+    color: color.SurfaceVariant.OnContainer,
+    selectors: { '&:hover': { backgroundColor: color.SurfaceVariant.ContainerActive } },
+  },
+]);
 export const Document = style({
   display: 'flex',
   flexDirection: 'column',
