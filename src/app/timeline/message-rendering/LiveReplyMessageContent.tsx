@@ -15,7 +15,7 @@ export function LiveReplyMessageContent(props: LiveReplyMessageContentProps) {
   const { mEvent, getContent, urlPreview } = props;
   const mx = useMatrixClient();
   const durableContent = getContent<IContent>();
-  const { content, live } = useLiveReplyContent(mx, mEvent, durableContent);
+  const { content, live } = useLiveReplyContent(mx, mEvent, durableContent, props.passive);
   const getLiveContent = useCallback(() => content, [content]) as <T>() => T;
 
   return (

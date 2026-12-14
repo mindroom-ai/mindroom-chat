@@ -419,6 +419,7 @@ describe('thread involvement and agent attribution with SDK events', () => {
       const index = () =>
         buildCrossRoomThreadIndexEntry({ room, threadRootId: thread.id, currentUserId: userId });
       expect(hasLoadedEveryThreadReply(thread)).toBe(complete);
+      expect(getBundledThreadPreviews(room, rootEvent).reply?.getId()).toBe('$reply');
       expect(index()).toMatchObject({ isInvolved: true, isForUser: true });
 
       await room.addLiveEvents(
@@ -434,7 +435,10 @@ describe('thread involvement and agent attribution with SDK events', () => {
       );
       expect(room.findEventById('$reply')?.isRedacted()).toBe(true);
       expect(hasLoadedEveryThreadReply(thread)).toBe(complete);
-      expect(getBundledThreadPreviews(room, rootEvent).reply?.getId()).toBe('$reply');
+      expect(rootEvent.getUnsigned()).toMatchObject({
+        'm.relations': { 'm.thread': { 'io.mindroom.latest_reply': { event_id: '$reply' } } },
+      });
+      expect(getBundledThreadPreviews(room, rootEvent).reply).toBeUndefined();
       expect(index()).toMatchObject({ isInvolved: false, isForUser: false });
     }
   );

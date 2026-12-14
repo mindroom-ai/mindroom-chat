@@ -2856,6 +2856,7 @@
     }
   },
   "thread": {
+    "peekUnavailable": "Keine Vorschau der Antwort verfügbar.",
     "triggers": {
       "count_one": "{{count}} Trigger",
       "count_other": "{{count}} Trigger",

@@ -7,7 +7,8 @@ export const useThreadEventRefresh = (
   trackedEvents: readonly (MatrixEvent | null | undefined)[],
   refresh: () => void,
   onNewReply?: (event: MatrixEvent, inTimelineReplay?: boolean) => void,
-  refreshOnMount = true
+  refreshOnMount = true,
+  trackDecryption = false
 ): void => {
   useEffect(() => {
     if (refreshOnMount) refresh();
@@ -39,12 +40,14 @@ export const useThreadEventRefresh = (
 
     uniqueEvents.forEach((event) => {
       event.on(MatrixEventEvent.Replaced, refresh);
+      if (trackDecryption) event.on(MatrixEventEvent.Decrypted, refresh);
     });
 
     return () => {
       uniqueEvents.forEach((event) => {
         event.removeListener(MatrixEventEvent.Replaced, refresh);
+        if (trackDecryption) event.removeListener(MatrixEventEvent.Decrypted, refresh);
       });
     };
-  }, [refresh, trackedEvents]);
+  }, [refresh, trackDecryption, trackedEvents]);
 };

@@ -3042,6 +3042,7 @@
     }
   },
   "thread": {
+    "peekUnavailable": "Предпросмотр ответа недоступен.",
     "triggers": {
       "count_few": "{{count}} триггера",
       "count_many": "{{count}} триггеров",

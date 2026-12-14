@@ -2856,6 +2856,7 @@
     }
   },
   "thread": {
+    "peekUnavailable": "No reply preview available.",
     "triggers": {
       "count_one": "{{count}} trigger",
       "count_other": "{{count}} triggers",

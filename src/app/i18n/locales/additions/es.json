@@ -2949,6 +2949,7 @@
     }
   },
   "thread": {
+    "peekUnavailable": "No hay vista previa de la respuesta.",
     "triggers": {
       "count_many": "{{count}} disparadores",
       "count_one": "{{count}} disparador",

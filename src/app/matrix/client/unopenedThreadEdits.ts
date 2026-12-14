@@ -11,6 +11,7 @@ import { getLatestEdit } from '../room';
 import { isKnownRedactedEventId, stripRedactedRelationsFromRawEvent } from '../eventRevision';
 import { isFoldedSecretRequestEvent } from '../protocol/secretRequestPreview';
 import { isThreadSummaryEvent } from '../protocol/threadSummary';
+import { MINDROOM_TOOL_APPROVAL_EVENT } from '../protocol/toolApproval';
 import { watchRoomThreads } from '../watchRoomThreads';
 
 // The MindRoom SDK patch leaves a thread unopened (summary only) until the app shows or opens it.
@@ -215,8 +216,16 @@ const createEditWatcher = (): EditWatcher => {
       summarizedReplies.delete(thread);
       return false;
     }
-    if (isThreadReply(thread, thread.replyToEvent))
-      summarizedReplies.set(thread, thread.replyToEvent);
+    const summary = thread.replyToEvent;
+    if (isThreadReply(thread, summary)) {
+      // An approval can advance the SDK summary but must not evict a detached reply.
+      const previous =
+        summary.getType() === MINDROOM_TOOL_APPROVAL_EVENT
+          ? summarizedReplies.get(thread)
+          : undefined;
+      if (!previous || previous.getType() === MINDROOM_TOOL_APPROVAL_EVENT)
+        summarizedReplies.set(thread, summary);
+    }
     let changed = false;
     const targets = new Set<MatrixEvent>();
     (thread.replayEvents ?? []).forEach((edit) => {

@@ -2949,6 +2949,7 @@
     }
   },
   "thread": {
+    "peekUnavailable": "Aucun aperçu de la réponse disponible.",
     "triggers": {
       "count_many": "{{count}} déclencheurs",
       "count_one": "{{count}} déclencheur",

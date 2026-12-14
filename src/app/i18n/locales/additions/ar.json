@@ -3228,6 +3228,7 @@
     }
   },
   "thread": {
+    "peekUnavailable": "لا تتوفر معاينة للرد.",
     "triggers": {
       "count_few": "⁨{{count}}⁩ مشغّلات",
       "count_many": "⁨{{count}}⁩ مشغّلًا",

@@ -6,6 +6,7 @@ import React, {
   ReactNode,
   SyntheticEvent,
   useState,
+  useContext,
   type JSX,
 } from 'react';
 import classNames from 'classnames';
@@ -36,10 +37,15 @@ import { FootnoteItem, FootnoteLink } from '../../rich-text/Footnote';
 import { isFootnoteHref, isFootnoteId } from '../../rich-text/sanitize';
 import { LinkFaviconContext } from '../../rich-text/MessageLink';
 import { CheckedMessageLink } from '../../rich-text/CheckedMessageLink';
+import { MessageLinkHostContext } from '../../rich-text/messageLinkCards';
 import { Callout } from '../../rich-text/Callout';
 import { extractCallout } from '../../rich-text/extractCallout';
 import { TaskListItem, extractTaskListItem, hasTaskListMarker } from '../../rich-text/TaskList';
-import { stripBidiControls } from '../../rich-text/linkDestination';
+import {
+  displayAddress,
+  linkTextMisleads,
+  stripBidiControls,
+} from '../../rich-text/linkDestination';
 import { revealDirectionControls } from '../../ui/directional';
 import { containsSpoiler } from '../../rich-text/linkFaviconPolicy';
 import { getCanonicalAliasRoomId } from '../../matrix/matrix';
@@ -192,6 +198,16 @@ function UserMentionName({
   return <>{name ? `@${name}` : revealDirectionControls(userId)}</>;
 }
 
+/** Both labeled permalinks and auto pills belong to the nearest message link host. */
+function MessageEventLink({ children, href, ...props }: ComponentPropsWithoutRef<'a'>) {
+  const host = useContext(MessageLinkHostContext);
+  return (
+    <a {...props} href={href} data-message-link={host}>
+      {children}
+    </a>
+  );
+}
+
 const unredactedSummary = (room: Room | null, info: ThreadSummaryInfo | undefined) => {
   if (!room || !info) return undefined;
   if (
@@ -202,13 +218,14 @@ const unredactedSummary = (room: Room | null, info: ThreadSummaryInfo | undefine
   return info;
 };
 
-const getSdkNoticeTitle = (
+export const getMessageLinkThreadTitle = (
   room: Room,
   rootId: string,
   thread: Thread | null | undefined,
-  rootEvent: MatrixEvent | undefined
+  rootEvent: MatrixEvent | undefined,
+  shared?: ThreadSummaryInfo
 ) => {
-  const infos: ThreadSummaryInfo[] = [];
+  const infos = [unredactedSummary(room, shared)];
   const collect = (event: MatrixEvent) => {
     const info = getNoticeTitle(room, rootId, event, true);
     if (info) infos.push(info);
@@ -219,7 +236,8 @@ const getSdkNoticeTitle = (
   timeline?.forEach(collect);
   const bundledTitle = rootEvent && getBundledThreadPreviews(room, rootEvent).title;
   if (bundledTitle) collect(bundledTitle);
-  return pickLatestThreadSummaryInfo(...infos);
+  if (thread?.replyToEvent) collect(thread.replyToEvent);
+  return pickLatestThreadSummaryInfo(...infos)?.summaryText?.trim();
 };
 
 function ThreadStarterAvatar({
@@ -288,10 +306,8 @@ function MessageLinkPill({
   const liveThread = rootThread ?? (threadRootId ? room?.getThread(threadRootId) : undefined);
   const rootEvent =
     liveThread?.rootEvent ?? (rootId === eventId ? indexedEvent : room?.findEventById(rootId));
-  const title = pickLatestThreadSummaryInfo(
-    unredactedSummary(room, sharedSummary),
-    room ? getSdkNoticeTitle(room, rootId, liveThread, rootEvent) : undefined
-  )?.summaryText;
+  const title =
+    room && getMessageLinkThreadTitle(room, rootId, liveThread, rootEvent, sharedSummary);
   const summaryText = title ? revealDirectionControls(title.trim()) : undefined;
   const place = room?.name
     ? `#${revealDirectionControls(room.name)}`
@@ -303,7 +319,7 @@ function MessageLinkPill({
     (threadRootId && place ? t('sharedUi.messageLink.threadIn', { room: place }) : undefined);
   const starterId = threadLabel ? rootEvent?.getSender() : undefined;
   return (
-    <a
+    <MessageEventLink
       href={href}
       {...anchorProps}
       className={classNames(
@@ -341,7 +357,7 @@ function MessageLinkPill({
       ) : (
         t('sharedUi.messageLink.messageElsewhere')
       )}
-    </a>
+    </MessageEventLink>
   );
 }
 
@@ -401,9 +417,9 @@ export const renderMatrixMention = (
         anchorProps={anchorProps}
       />
     ) : (
-      <a href={href} {...anchorProps}>
+      <MessageEventLink href={href} {...anchorProps}>
         {content}
-      </a>
+      </MessageEventLink>
     );
   }
 
@@ -466,12 +482,15 @@ export const factoryRenderLinkifyWithMention =
   };
 
 /** The text of DOM nodes as a reader sees it; links inside code count as their text. */
-const textContent = (nodes: ChildNode[]): string =>
+const textContent = (nodes: ChildNode[], passiveLinkLabel = false): string =>
   nodes
     .map((node) => {
       if (isText(node)) return node.data;
-      if (isTag(node)) return node.name === 'br' ? '\n' : textContent(node.children);
-      return '';
+      if (!isTag(node)) return '';
+      // In a passive peek the renderer uses image alt text, and a line break adds no DOM text.
+      if (passiveLinkLabel && node.name === 'img') return node.attribs.alt ?? '';
+      if (node.name === 'br') return passiveLinkLabel ? '' : '\n';
+      return textContent(node.children, passiveLinkLabel);
     })
     .join('');
 
@@ -648,6 +667,8 @@ type ReactCustomHtmlParserParams = {
   mxcImages?: boolean;
   /** False renders Matrix permalinks as checked links with authored content, not mention pills. */
   matrixMentions?: boolean;
+  /** Do not open a confirmation dialog for an authored link. */
+  passive?: boolean;
 };
 
 /** Parser options that render message HTML in a room (`roomId`, for member names). */
@@ -919,10 +940,15 @@ export const getReactCustomHtmlParser = (
             );
             if (mention) return mention;
           }
+          if (params.passive && linkTextMisleads(textContent(children, true), href)) {
+            if (hasSpoiler) return <span>{content}</span>;
+            return <bdi dir="ltr">{displayAddress(href)}</bdi>;
+          }
           const { id: _rawId, ...linkProps } = props;
           return (
             <CheckedMessageLink
               {...linkProps}
+              passive={params.passive}
               showFavicon={!!params.showLinkFavicons && !hasSpoiler}
             >
               {content}

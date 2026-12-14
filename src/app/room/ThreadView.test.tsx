@@ -63,7 +63,10 @@ vi.mock('focus-trap-react', () => {
   const FocusTrap = ({ children }: { children?: unknown }) => children;
   return { default: FocusTrap, FocusTrap };
 });
-vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mx }));
+vi.mock('../matrix/hooks/useMatrixClient', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../matrix/hooks/useMatrixClient')>()),
+  useMatrixClient: () => mx,
+}));
 vi.mock('../navigation/useRoomNavigate', () => ({
   useRoomNavigate: () => ({ navigateRoomThread: state.navigateRoomThread }),
 }));

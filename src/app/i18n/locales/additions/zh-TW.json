@@ -2763,6 +2763,7 @@
     }
   },
   "thread": {
+    "peekUnavailable": "沒有可用的回覆預覽。",
     "triggers": {
       "count_other": "{{count}} 個觸發器",
       "activeCount_other": "{{count}} 個作用中的觸發器",
