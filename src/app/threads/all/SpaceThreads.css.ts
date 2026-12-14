@@ -7,7 +7,6 @@ import { ClearButton } from '../../ui/kit/Fields.css';
 import { Label as MenuEntryLabel } from '../../ui/MenuEntry.css';
 import { roomArea, shortRoomArea } from '../../ui/styles/roomArea.css';
 import { overviewInset, overviewZIndex } from '../../ui/styles/RoomOverlay.css';
-import { shortViewport } from '../../ui/styles/shortViewport';
 
 const PillBase = style({
   display: 'inline-flex',
@@ -96,10 +95,7 @@ const ThreadRegion = style({
 });
 export const ThreadPage = style([
   ThreadRegion,
-  {
-    minBlockSize: 0,
-    '@media': { [shortViewport]: { containerName: roomArea, containerType: 'size' } },
-  },
+  { minBlockSize: 0, containerName: roomArea, containerType: 'size' },
 ]);
 // If the list has to collapse, keep the in-flow composer below the floating filters.
 export const ThreadListHost = style([ThreadRegion, { minBlockSize: overviewInset }]);

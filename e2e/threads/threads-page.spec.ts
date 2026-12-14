@@ -423,15 +423,22 @@ test.describe('on phones', () => {
       await editor.press('Shift+Enter');
       await page.keyboard.insertText('Press the crease.');
     }
-    await page.evaluate(() => window.__setKeyboardViewport?.(508, 0, 'resize'));
-    await expect(page.locator('html')).toHaveCSS('--app-height', '508px');
-    await expect(editor).toBeFocused();
-    const send = composer.getByRole('button', { name: 'Send message', exact: true });
     const scrollport = composer.locator('[data-composer-editor-scrollport]');
-    expect(
-      await scrollport.evaluate((el) => el.clientHeight > 0 && el.scrollHeight > el.clientHeight)
-    ).toBe(true);
+    for (const height of [310, 508]) {
+      await page.evaluate((height) => window.__setKeyboardViewport?.(height, 0, 'resize'), height);
+      await expect(page.locator('html')).toHaveCSS('--app-height', `${height}px`);
+      await expect(editor).toBeFocused();
+      expect(
+        await scrollport.evaluate((el) => {
+          const text = el.querySelector('[contenteditable="true"]')!;
+          const lineHeight = Number.parseFloat(getComputedStyle(text).lineHeight);
+          return el.clientHeight >= lineHeight && el.scrollHeight > el.clientHeight;
+        }),
+        `a full line fits inside the scrollport with ${height}px visible`
+      ).toBe(true);
+    }
     // Tap can scroll a clipped ancestor into view, so check the initial geometry first.
+    const send = composer.getByRole('button', { name: 'Send message', exact: true });
     expect(
       await send.evaluate((el) => {
         const clip = el.closest('[data-space-composer]')!.parentElement!;
