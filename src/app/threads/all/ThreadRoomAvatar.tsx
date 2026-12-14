@@ -1,8 +1,9 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Avatar, Text, toRem } from 'folds';
 import { RoomAvatar, RoomIcon } from '../../avatars/RoomAvatar';
 import { nameInitials } from '../../lib/common';
 import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
+import { observeElementVisibility } from '../../lib/hooks/usePauseWhenHidden';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
@@ -35,16 +36,33 @@ export function ThreadRoomAvatar({
         const type = event.getType();
         if (
           matchesEnum(type, StateEvent.RoomAvatar) ||
-          matchesEnum(type, StateEvent.RoomJoinRules)
+          matchesEnum(type, StateEvent.RoomJoinRules) ||
+          (direct && matchesEnum(type, StateEvent.RoomMember))
         ) {
           refresh();
         }
       },
-      [roomId, refresh]
+      [direct, roomId, refresh]
     )
   );
+  const src = direct
+    ? getDirectRoomAvatarUrl(mx, room, 96, authenticated)
+    : getRoomAvatarUrl(mx, room, 96, authenticated);
+  const avatarRef = useRef<HTMLSpanElement>(null);
+  const [seen, setSeen] = useState(false);
+  // Gate the URL itself: RoomAvatar can start a renderer fetch before it has an <img>.
+  const defer = size === 'menu' && !!src && !seen && typeof IntersectionObserver === 'function';
+  useEffect(() => {
+    const avatar = avatarRef.current;
+    if (!defer || !avatar) return undefined;
+    return observeElementVisibility(avatar, (visible) => {
+      if (visible) setSeen(true);
+    });
+  }, [defer]);
+
   return (
     <Avatar
+      ref={avatarRef}
       size="200"
       radii={size === 'menu' ? '400' : '300'}
       style={{ inlineSize: length, blockSize: length, flexShrink: 0 }}
@@ -53,11 +71,7 @@ export function ThreadRoomAvatar({
       <RoomAvatar
         roomId={roomId}
         fallbackId={direct ? getDirectPartnerId(room) : undefined}
-        src={
-          direct
-            ? getDirectRoomAvatarUrl(mx, room, 96, authenticated)
-            : getRoomAvatarUrl(mx, room, 96, authenticated)
-        }
+        src={defer ? undefined : src}
         alt=""
         renderFallback={() =>
           direct ? (
