@@ -1,11 +1,13 @@
-import type { ComponentProps, ReactNode } from 'react';
 import classNames from 'classnames';
-import { Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
+import type { ComponentProps, ReactNode } from 'react';
+import { Box, Icon, Icons, Text } from 'folds';
 import {
   fullAccessControlState,
   hasDesktopGuiPolicy,
   type ScopedDesktopAccess,
 } from '../lib/desktopAccessStatus';
+import { SectionLabel } from '../ui/kit/PropertyList';
+import { MacAccessIdentity } from './DesktopAccessModalHeader';
 import type { DesktopPairingStep } from './desktopAccessController';
 import {
   findPairedController,
@@ -15,6 +17,13 @@ import {
   type DesktopT,
   type RoomMindroomAgent,
 } from './desktopAccessHelpers';
+import {
+  MacAccessButton,
+  MacAccessNotice,
+  MacAccessPanel,
+  MacAccessProgress,
+  waitingForPermissions,
+} from './MacAccessPanel';
 import { PermissionsRow } from './PermissionsRow';
 import * as css from './desktopAccess.css';
 
@@ -37,69 +46,24 @@ export const desktopAccessProgressText = (
   return labels[step];
 };
 
-const Progress = ({ message }: { message: string | null }) =>
-  message && (
-    <Box alignItems="Center" gap="200" role="status">
-      <Spinner size="100" />
-      <Text size="T200" priority="300">
-        {message}
-      </Text>
-    </Box>
-  );
-
-type ActionProps = Pick<ComponentProps<typeof Button>, 'variant' | 'fill'> & {
-  label: string;
-  onClick: () => void;
-  disabled?: boolean;
-  pending?: boolean;
-};
-
-const Action = ({ label, pending, ...props }: ActionProps) => (
-  <Button
-    type="button"
-    size="400"
-    radii="300"
-    variant="Secondary"
-    fill="Soft"
-    before={pending ? <Spinner size="100" /> : undefined}
-    {...props}
-  >
-    <Text size="B400">{label}</Text>
-  </Button>
-);
-
-const Warning = ({ message }: { message: string }) => (
-  <div className={classNames(css.StatusBanner, css.StatusBannerTone.waiting)} role="alert">
-    <Icon size="100" src={Icons.Warning} />
-    <Text size="T300">{message}</Text>
-  </div>
-);
-
-const Failure = ({ message }: { message: string | null }) =>
-  message && (
-    <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
-      {message}
-    </Text>
-  );
-
 const TryAgain = ({ onClick }: { onClick: () => void }) => {
   const dt = useDesktopT();
   return (
-    <Action
-      variant="Primary"
-      label={dt('featureUi.desktopAccess.actions.tryAgain', 'Try again')}
-      onClick={onClick}
-    />
+    <MacAccessButton tone="primary" onClick={onClick}>
+      {dt('featureUi.desktopAccess.actions.tryAgain', 'Try again')}
+    </MacAccessButton>
   );
 };
 
 export function DesktopAccessBlocked({
+  intro,
   message,
   loading,
   warning,
   onRetry,
   onClose,
 }: {
+  intro?: ReactNode;
   message: string;
   loading?: boolean;
   warning?: boolean;
@@ -108,43 +72,35 @@ export function DesktopAccessBlocked({
 }) {
   const dt = useDesktopT();
   return (
-    <>
-      <div className={css.ModalBody}>
-        {loading ? (
-          <Box alignItems="Center" gap="200" role="status">
-            <Spinner size="200" />
-            <Text size="T300">{message}</Text>
-          </Box>
-        ) : warning ? (
-          <Warning message={message} />
-        ) : (
-          <Text size="T300" priority="300">
-            {message}
-          </Text>
-        )}
-      </div>
-      <div className={css.ModalFooter}>
-        {onRetry && <TryAgain onClick={onRetry} />}
-        <Action
-          onClick={onClose}
-          label={
-            loading
+    <MacAccessPanel
+      footer={
+        <>
+          {onRetry && <TryAgain onClick={onRetry} />}
+          <MacAccessButton fill="None" onClick={onClose}>
+            {loading
               ? dt('featureUi.desktopAccess.actions.cancel', 'Cancel')
-              : dt('featureUi.desktopAccess.actions.close', 'Close')
-          }
-        />
-      </div>
-    </>
+              : dt('featureUi.desktopAccess.actions.close', 'Close')}
+          </MacAccessButton>
+        </>
+      }
+    >
+      {intro}
+      {loading ? (
+        <MacAccessProgress>{message}</MacAccessProgress>
+      ) : warning ? (
+        <MacAccessNotice>{message}</MacAccessNotice>
+      ) : (
+        <Text size="T300">{message}</Text>
+      )}
+    </MacAccessPanel>
   );
 }
 
 const fullControlLabel = (dt: DesktopT, state: ReturnType<typeof fullAccessControlState>) => {
-  if (state === 'active') {
+  if (state === 'active')
     return dt('featureUi.desktopAccess.status.fullAccessActive', 'Full Access active');
-  }
-  if (state === 'paused') {
+  if (state === 'paused')
     return dt('featureUi.desktopAccess.status.controlPaused', 'Control paused');
-  }
   return dt('featureUi.desktopAccess.settings.statusStopped', 'Stopped');
 };
 
@@ -169,82 +125,65 @@ export function DesktopAccessAgentPicker({
   const guiReady = snapshot?.permissions.gui_permissions_ready ?? false;
   const shellReady = Boolean(snapshot?.status?.shell.ready);
   return (
-    <>
-      <div className={css.ModalBody}>
-        {ownershipError ? (
-          <Box direction="Column" alignItems="Start" gap="200">
-            <Warning message={ownershipError} />
-            <TryAgain onClick={onRetry} />
-          </Box>
-        ) : (
-          <Text size="T300" priority="300">
-            {dt(
-              'featureUi.desktopAccess.picker.subtitle',
-              'Choose which agent in this room should connect to this Mac.'
-            )}
-          </Text>
-        )}
-        <Box direction="Column" gap="200">
-          {agents.map((agent) => {
-            const existing = findPairedController(snapshot, agent.userId, requesterId);
-            const full = existing && isControllerFullAccess(snapshot, existing.controller_key);
-            const control = existing
-              ? fullAccessControlState(snapshot, existing.controller_key)
-              : null;
-            return (
-              <button
-                key={agent.userId}
-                type="button"
-                className={css.AgentPickerButton}
-                onClick={() => onChoose(agent)}
-              >
-                <Box alignItems="Center" gap="200" style={{ minWidth: 0 }}>
-                  {existing && (
-                    <span className={classNames(css.StatusDot, css.StatusDotTone.active)} />
-                  )}
-                  <Box direction="Column" style={{ minWidth: 0 }}>
-                    <Text size="T300" style={{ fontWeight: 600 }} truncate>
-                      {agent.displayName}
-                    </Text>
-                    <Text size="T200" priority="300" className={css.MonospaceText} dir="ltr">
-                      {agent.userId}
-                    </Text>
-                  </Box>
-                </Box>
-                {existing && (
-                  <span
-                    className={classNames(
-                      css.StatusPill,
-                      control === 'active' ? css.StatusPillTone.active : css.StatusPillTone.waiting
-                    )}
-                  >
-                    <Text as="span" size="T200">
-                      {!full
-                        ? dt('featureUi.desktopAccess.status.restricted', 'Restricted')
-                        : guiReady
-                          ? fullControlLabel(dt, control)
-                          : shellReady
-                            ? dt('featureUi.desktopAccess.status.shellReady', 'Shell ready')
-                            : dt(
-                                'featureUi.desktopAccess.status.permissionsNeeded',
-                                'Permissions needed'
-                              )}
-                    </Text>
-                  </span>
-                )}
-              </button>
-            );
-          })}
+    <MacAccessPanel
+      footer={
+        <MacAccessButton fill="None" onClick={onClose}>
+          {dt('featureUi.desktopAccess.actions.cancel', 'Cancel')}
+        </MacAccessButton>
+      }
+    >
+      {ownershipError ? (
+        <Box direction="Column" alignItems="Start" gap="200">
+          <MacAccessNotice>{ownershipError}</MacAccessNotice>
+          <TryAgain onClick={onRetry} />
         </Box>
-      </div>
-      <div className={css.ModalFooter}>
-        <Action
-          fill="None"
-          label={dt('featureUi.desktopAccess.actions.cancel', 'Cancel')}
-          onClick={onClose}
-        />
-      </div>
-    </>
+      ) : (
+        <Text size="T300">
+          {dt(
+            'featureUi.desktopAccess.picker.subtitle',
+            'Choose which agent in this room should connect to this Mac.'
+          )}
+        </Text>
+      )}
+      <Box direction="Column" gap="100">
+        {agents.map((agent) => {
+          const existing = findPairedController(snapshot, agent.userId, requesterId);
+          let status: string | undefined;
+          if (existing) {
+            status = !isControllerFullAccess(snapshot, existing.controller_key)
+              ? dt('featureUi.desktopAccess.status.restricted', 'Restricted')
+              : guiReady
+                ? fullControlLabel(dt, fullAccessControlState(snapshot, existing.controller_key))
+                : shellReady
+                  ? dt('featureUi.desktopAccess.status.shellReady', 'Shell ready')
+                  : dt('featureUi.desktopAccess.status.permissionsNeeded', 'Permissions needed');
+          }
+          return (
+            <MacAccessButton
+              key={agent.userId}
+              fill="None"
+              className={css.PickerRow}
+              after={<Icon size="100" src={Icons.ChevronRight} data-directional aria-hidden />}
+              onClick={() => onChoose(agent)}
+            >
+              <span className={css.WrapText}>
+                <Text as="span" size="T300">
+                  <bdi>{agent.displayName}</bdi>
+                </Text>
+                <Text as="span" size="T200" priority="300" className={css.PickerDetail}>
+                  <bdi dir="ltr">{agent.userId}</bdi>
+                </Text>
+                {status && (
+                  <Text as="span" size="T200" priority="300" className={css.Block}>
+                    {status}
+                  </Text>
+                )}
+              </span>
+            </MacAccessButton>
+          );
+        })}
+      </Box>
+    </MacAccessPanel>
   );
 }
 
@@ -257,37 +196,37 @@ const FullAccessDisclosure = ({
 }) => {
   const dt = useDesktopT();
   return (
-    <div className={css.DisclosureBox}>
-      <Box direction="Column" gap="100">
-        {upgrade && (
-          <Text size="T200" style={{ fontWeight: 600 }}>
-            {upgrade === 'reconnect'
-              ? dt(
-                  'featureUi.desktopAccess.consent.reconnectHeading',
-                  'Reconnect required for Full Access'
-                )
-              : dt('featureUi.desktopAccess.consent.upgradeHeading', 'Switching to Full Access')}
-          </Text>
-        )}
-        {upgrade === 'reconnect' && (
-          <Text size="T300">
-            {dt(
-              'featureUi.desktopAccess.consent.reconnectDescription',
-              'This connection was set up with an older version of MindRoom. Reconnect {{agent}} once to re-enable persistent Full Access.',
-              { agent }
-            )}
-          </Text>
-        )}
-        <Text size="T300">{fullAccessDisclosure(dt, agent)}</Text>
-      </Box>
-    </div>
+    <Box direction="Column" gap="200">
+      {upgrade && (
+        <SectionLabel>
+          {upgrade === 'reconnect'
+            ? dt(
+                'featureUi.desktopAccess.consent.reconnectHeading',
+                'Reconnect required for Full Access'
+              )
+            : dt('featureUi.desktopAccess.consent.upgradeHeading', 'Switching to Full Access')}
+        </SectionLabel>
+      )}
+      {upgrade === 'reconnect' && (
+        <Text size="T300">
+          {dt(
+            'featureUi.desktopAccess.consent.reconnectDescription',
+            'This connection was set up with an older version of MindRoom. Reconnect {{agent}} once to re-enable persistent Full Access.',
+            { agent: agent }
+          )}
+        </Text>
+      )}
+      <Text size="T300">{fullAccessDisclosure(dt, agent)}</Text>
+    </Box>
   );
 };
 
-export type DesktopAccessBusyAction = 'pair' | 'pair-again' | 'update' | 'disconnect' | 'roster';
+export type DesktopAccessBusyAction =
+  'pair' | 'reconnect' | 'pair-again' | 'update' | 'disconnect' | 'roster';
 
 export function DesktopAccessManage({
-  agent,
+  header,
+  identity,
   controllerKey,
   snapshot,
   restriction,
@@ -295,7 +234,8 @@ export function DesktopAccessManage({
   needsReconnectForFull,
   progressText,
   onRetry,
-  justPaired,
+  canEdit,
+  canUpgrade,
   busyAction,
   error,
   roster,
@@ -304,7 +244,8 @@ export function DesktopAccessManage({
   onUpgrade,
   onClose,
 }: {
-  agent: string;
+  header: ReactNode;
+  identity: ComponentProps<typeof MacAccessIdentity>;
   controllerKey: string;
   snapshot: ScopedDesktopAccess;
   restriction?: string;
@@ -312,7 +253,8 @@ export function DesktopAccessManage({
   needsReconnectForFull: boolean;
   progressText: string | null;
   onRetry?: () => void;
-  justPaired: boolean;
+  canEdit: boolean;
+  canUpgrade: boolean;
   busyAction: DesktopAccessBusyAction | null;
   error: string | null;
   roster?: ReactNode;
@@ -324,145 +266,170 @@ export function DesktopAccessManage({
   const dt = useDesktopT();
   const isFullAccess = isControllerFullAccess(snapshot, controllerKey);
   const control = fullAccessControlState(snapshot, controllerKey);
-  const guiReady = snapshot.permissions.gui_permissions_ready;
-  const showActive = guiReady && (!isFullAccess || control === 'active');
-  const shellReady = Boolean(snapshot.status?.shell.ready);
-  const canEdit = !restriction && (!justPaired || pairingMissing);
-  const canUpgrade = canEdit && !pairingMissing && !isFullAccess;
+  const config = snapshot.status?.config;
+  const guiConfigured = Boolean(config?.allowed_app_ids.length);
+  const waitingForGui = guiConfigured && !snapshot.permissions.gui_permissions_ready;
+  const shellReady = snapshot.status?.shell.ready ?? false;
+  const guiOrFoldersConfigured = guiConfigured || Boolean(config?.file_roots.length);
+  const bridgeState = snapshot.status?.bridge.state;
+  const bridgeRunning =
+    snapshot.helperRunning &&
+    config?.enabled &&
+    (bridgeState === 'observe_only' || bridgeState === 'control');
+  let activeLabel: string | undefined;
+  let statusNotice: string | undefined;
+  if (!pairingMissing && snapshot.availability === 'available') {
+    if (waitingForGui) {
+      statusNotice = waitingForPermissions(dt, shellReady);
+    } else if (isFullAccess && (control !== null || !bridgeRunning)) {
+      const label = fullControlLabel(dt, control);
+      if (control === 'active') activeLabel = label;
+      else statusNotice = label;
+    } else if (!guiConfigured && shellReady) {
+      activeLabel = dt('featureUi.desktopAccess.status.shellReady', 'Shell ready');
+    } else if (guiOrFoldersConfigured && bridgeRunning) {
+      activeLabel = dt(
+        'featureUi.desktopAccess.banner.restrictedActive',
+        'Restricted access active on this Mac.'
+      );
+    } else if (guiOrFoldersConfigured || (config?.shell_enabled && !bridgeRunning)) {
+      statusNotice = dt('featureUi.desktopAccess.settings.statusStopped', 'Stopped');
+    }
+  }
   // The helper can publish a new pairing ID before the Full Access handshake finishes.
-  const showReconnectForFull = needsReconnectForFull || busyAction === 'pair';
+  const showReconnectForFull = needsReconnectForFull || busyAction === 'reconnect';
   const busy = busyAction !== null;
+  const inlineActions = !canUpgrade && !pairingMissing;
+  const done = (
+    <MacAccessButton
+      key="done"
+      tone={inlineActions || pairingMissing ? 'neutral' : 'primary'}
+      fill={pairingMissing ? 'None' : undefined}
+      disabled={busy}
+      onClick={onClose}
+    >
+      {dt('featureUi.desktopAccess.actions.done', 'Done')}
+    </MacAccessButton>
+  );
+  const edit = canEdit && (
+    <MacAccessButton
+      key="edit"
+      tone={pairingMissing ? 'primary' : 'neutral'}
+      fill={inlineActions ? 'None' : undefined}
+      disabled={busy}
+      pending={busyAction === 'pair-again'}
+      onClick={onEdit}
+    >
+      {pairingMissing
+        ? dt('featureUi.desktopAccess.computers.pairAgain', 'Pair this Mac again')
+        : dt('featureUi.desktopAccess.actions.editLimits', 'Edit limits...')}
+    </MacAccessButton>
+  );
+  const upgrade = canUpgrade && (
+    <MacAccessButton
+      key="upgrade"
+      disabled={busy}
+      pending={busyAction === (showReconnectForFull ? 'reconnect' : 'update')}
+      onClick={onUpgrade}
+    >
+      {showReconnectForFull
+        ? dt('featureUi.desktopAccess.actions.reconnectForFull', 'Reconnect for Full Access')
+        : dt('featureUi.desktopAccess.actions.switchToFull', 'Switch to Full Access')}
+    </MacAccessButton>
+  );
+  const disconnect = onDisconnect && (
+    <MacAccessButton
+      key="disconnect"
+      tone="critical"
+      fill="None"
+      disabled={busy}
+      pending={busyAction === 'disconnect'}
+      onClick={onDisconnect}
+    >
+      {dt('featureUi.desktopAccess.actions.disconnect', 'Disconnect')}
+    </MacAccessButton>
+  );
+  // Keep Disconnect in place as ownership adds the upgrade; moving it would drop focus.
+  const actions = pairingMissing ? [edit, disconnect, done] : [disconnect, edit, done, upgrade];
   return (
-    <>
-      <div className={css.ModalBody}>
-        {pairingMissing && (
-          <Warning
-            message={
-              (snapshot.status?.config.controllers.length ?? 0) <= 1
-                ? dt(
-                    'featureUi.desktopAccess.computers.missingThisMacLastController',
-                    'This Mac is no longer paired with this agent. Pairing again or disconnecting removes this stale entry and clears saved local settings on this Mac.'
-                  )
-                : dt(
-                    'featureUi.desktopAccess.computers.missingThisMac',
-                    'This Mac is no longer paired with this agent. Pairing again or disconnecting removes this stale entry so you can reconnect.'
-                  )
-            }
-          />
-        )}
-        {!pairingMissing && snapshot.availability === 'available' && (
-          <>
-            {!isFullAccess && !guiReady && (
-              <Box alignItems="Center" gap="200" wrap="Wrap">
-                <span className={classNames(css.StatusPill, css.StatusPillTone.waiting)}>
-                  <span className={classNames(css.StatusDot, css.StatusDotTone.waiting)} />
-                  <Text as="span" size="T200">
-                    {dt('featureUi.desktopAccess.status.restricted', 'Restricted')}
-                  </Text>
-                </span>
-              </Box>
-            )}
-            <div
-              className={classNames(
-                css.StatusBanner,
-                showActive ? css.StatusBannerTone.active : css.StatusBannerTone.waiting
-              )}
+    <MacAccessPanel
+      header={header}
+      inlineActions={inlineActions}
+      feedback={
+        <>
+          <MacAccessProgress>{progressText}</MacAccessProgress>
+          {error && <MacAccessNotice tone="critical">{error}</MacAccessNotice>}
+        </>
+      }
+      footer={actions}
+    >
+      <MacAccessIdentity
+        {...identity}
+        compact
+        status={
+          activeLabel && (
+            <Text
+              as="span"
+              size="T200"
+              className={classNames(css.StatusPill, css.StatusPillTone.active, css.ManageStatus)}
             >
-              <Icon size="100" src={showActive ? Icons.Check : Icons.Warning} />
-              <Text size="T300">
-                {!guiReady
-                  ? shellReady
-                    ? dt(
-                        'featureUi.desktopAccess.banner.shellReadyWaitingPermissions',
-                        'Shell ready - Waiting for macOS screen & input permissions'
-                      )
-                    : dt(
-                        'featureUi.desktopAccess.banner.waitingPermissions',
-                        'Waiting for macOS screen & input permissions'
-                      )
-                  : isFullAccess
-                    ? fullControlLabel(dt, control)
-                    : dt(
-                        'featureUi.desktopAccess.banner.restrictedActive',
-                        'Restricted access active on this Mac.'
-                      )}
-              </Text>
-            </div>
-          </>
-        )}
-        {restriction ? (
-          <Box direction="Column" alignItems="Start" gap="200">
-            <Warning message={restriction} />
-            {onRetry && <TryAgain onClick={onRetry} />}
+              {activeLabel}
+            </Text>
+          )
+        }
+      />
+      {pairingMissing ? (
+        <MacAccessNotice>
+          {(snapshot.status?.config.controllers.length ?? 0) <= 1
+            ? dt(
+                'featureUi.desktopAccess.computers.missingThisMacLastController',
+                'This Mac is no longer paired with this agent. Pairing again or disconnecting removes this stale entry and clears saved local settings on this Mac.'
+              )
+            : dt(
+                'featureUi.desktopAccess.computers.missingThisMac',
+                'This Mac is no longer paired with this agent. Pairing again or disconnecting removes this stale entry so you can reconnect.'
+              )}
+        </MacAccessNotice>
+      ) : (
+        statusNotice && (
+          <Box direction="Column" gap="100">
+            {!isFullAccess && waitingForGui && (
+              <SectionLabel>
+                {dt('featureUi.desktopAccess.status.restricted', 'Restricted')}
+              </SectionLabel>
+            )}
+            <MacAccessNotice alert={false}>{statusNotice}</MacAccessNotice>
           </Box>
-        ) : !pairingMissing ? (
+        )
+      )}
+      {restriction ? (
+        <Box direction="Column" alignItems="Start" gap="200">
+          <MacAccessNotice>{restriction}</MacAccessNotice>
+          {onRetry && <TryAgain onClick={onRetry} />}
+        </Box>
+      ) : (
+        !pairingMissing &&
+        guiConfigured && (
           <PermissionsRow
             snapshot={snapshot}
-            offerDirectCapture={!busy && hasDesktopGuiPolicy(snapshot.status?.config)}
+            compact
+            offerDirectCapture={!busy && hasDesktopGuiPolicy(config)}
           />
-        ) : null}
-        {canUpgrade && (
-          <FullAccessDisclosure
-            agent={agent}
-            upgrade={needsReconnectForFull ? 'reconnect' : 'switch'}
-          />
-        )}
-        {roster}
-        <Progress message={progressText} />
-        <Failure message={error} />
-      </div>
-      <div className={css.ModalFooter}>
-        {onDisconnect && (
-          <Action
-            variant="Critical"
-            fill="None"
-            disabled={busy}
-            pending={busyAction === 'disconnect'}
-            onClick={onDisconnect}
-            label={dt('featureUi.desktopAccess.actions.disconnect', 'Disconnect')}
-          />
-        )}
-        {canEdit && (
-          <Action
-            disabled={busy}
-            pending={busyAction === 'pair-again'}
-            onClick={onEdit}
-            label={
-              pairingMissing
-                ? dt('featureUi.desktopAccess.computers.pairAgain', 'Pair this Mac again')
-                : dt('featureUi.desktopAccess.actions.editLimits', 'Edit limits...')
-            }
-          />
-        )}
-        {canUpgrade && (
-          <Action
-            variant="Primary"
-            disabled={busy}
-            pending={busyAction === (showReconnectForFull ? 'pair' : 'update')}
-            onClick={onUpgrade}
-            label={
-              showReconnectForFull
-                ? dt(
-                    'featureUi.desktopAccess.actions.reconnectForFull',
-                    'Reconnect for Full Access'
-                  )
-                : dt('featureUi.desktopAccess.actions.switchToFull', 'Switch to Full Access')
-            }
-          />
-        )}
-        <Action
-          variant="Primary"
-          fill="Solid"
-          disabled={busy}
-          onClick={onClose}
-          label={dt('featureUi.desktopAccess.actions.done', 'Done')}
+        )
+      )}
+      {canUpgrade && (
+        <FullAccessDisclosure
+          agent={identity.agent}
+          upgrade={showReconnectForFull ? 'reconnect' : 'switch'}
         />
-      </div>
-    </>
+      )}
+      {roster}
+    </MacAccessPanel>
   );
 }
 
 export function DesktopAccessConsent({
+  intro,
   agent,
   busy,
   pairing,
@@ -474,6 +441,7 @@ export function DesktopAccessConsent({
   onLimits,
   onClose,
 }: {
+  intro: ReactNode;
   agent: string;
   busy: boolean;
   pairing: boolean;
@@ -487,41 +455,38 @@ export function DesktopAccessConsent({
 }) {
   const dt = useDesktopT();
   return (
-    <>
-      <div className={css.ModalBody}>
-        <FullAccessDisclosure agent={agent} />
-        {hasOtherComputer && (
-          <Text size="T300" priority="300">
-            {dt(
-              'featureUi.desktopAccess.computers.addNote',
-              'Pairing this Mac adds it alongside the computers already paired. They stay connected.'
-            )}
-          </Text>
-        )}
-        {roster}
-        <Progress message={progressText} />
-        <Failure message={error} />
-      </div>
-      <div className={css.ModalFooter}>
-        <Action
-          fill="None"
-          onClick={onClose}
-          label={dt('featureUi.desktopAccess.actions.cancel', 'Cancel')}
-        />
-        <Action
-          disabled={busy}
-          onClick={onLimits}
-          label={dt('featureUi.desktopAccess.actions.chooseLimits', 'Choose limits...')}
-        />
-        <Action
-          variant="Primary"
-          fill="Solid"
-          disabled={busy}
-          pending={pairing}
-          onClick={onPair}
-          label={dt('featureUi.desktopAccess.actions.allowFullAccess', 'Allow Full Access')}
-        />
-      </div>
-    </>
+    <MacAccessPanel
+      feedback={
+        <>
+          <MacAccessProgress>{progressText}</MacAccessProgress>
+          {error && <MacAccessNotice tone="critical">{error}</MacAccessNotice>}
+        </>
+      }
+      footer={
+        <>
+          <MacAccessButton tone="primary" disabled={busy} pending={pairing} onClick={onPair}>
+            {dt('featureUi.desktopAccess.actions.allowFullAccess', 'Allow Full Access')}
+          </MacAccessButton>
+          <MacAccessButton disabled={busy} onClick={onLimits}>
+            {dt('featureUi.desktopAccess.actions.chooseLimits', 'Choose limits...')}
+          </MacAccessButton>
+          <MacAccessButton fill="None" onClick={onClose}>
+            {dt('featureUi.desktopAccess.actions.cancel', 'Cancel')}
+          </MacAccessButton>
+        </>
+      }
+    >
+      {intro}
+      <FullAccessDisclosure agent={agent} />
+      {hasOtherComputer && (
+        <Text size="T300" priority="300">
+          {dt(
+            'featureUi.desktopAccess.computers.addNote',
+            'Pairing this Mac adds it alongside the computers already paired. They stay connected.'
+          )}
+        </Text>
+      )}
+      {roster}
+    </MacAccessPanel>
   );
 }

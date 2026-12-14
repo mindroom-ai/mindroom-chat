@@ -17,6 +17,8 @@ interface Modal500Props {
   /** For a lazy dialog, let overlay focus restore the actual trigger, not the prior focus. */
   opener?: HTMLElement;
   closeDisabled?: boolean;
+  /** Start on the dialog itself, not a consequential control. */
+  focusDialog?: boolean;
   /**
    * On phones, fill the screen instead of floating inside a margin. Personal settings keep the
    * margin; the other large dialogs (room and space settings, the account switcher, creating a
@@ -73,6 +75,7 @@ export function Modal500({
   requestClose,
   opener,
   closeDisabled = false,
+  focusDialog = false,
   fillPhoneScreen = false,
   fitContent = false,
   narrow = false,
@@ -84,6 +87,18 @@ export function Modal500({
   const modalRef = useModalRef(opener);
   const pauseOpener = useContext(DialogOpenerContext);
   useLayoutEffect(() => pauseOpener?.(), [pauseOpener]);
+  useLayoutEffect(() => {
+    const dialog = modalRef.current;
+    if (!focusDialog || !closeDisabled || !dialog) return;
+    const { activeElement, body } = dialog.ownerDocument;
+    // Replace the disabled action as the trap's last focused node, without taking focus from a prompt.
+    if (
+      activeElement === body ||
+      (dialog.contains(activeElement) && activeElement?.matches(':disabled'))
+    ) {
+      dialog.focus({ preventScroll: true });
+    }
+  }, [closeDisabled, focusDialog, modalRef]);
   // FocusTrap reads its options only on mount. The callbacks must see the current close lock.
   const close = useLatestRef({ closeDisabled, requestClose });
   const canDismiss = () => {
@@ -92,8 +107,11 @@ export function Modal500({
     if (opener) close.current.requestClose();
     return true;
   };
+  // The trap invokes these after the dialog ref is set, even if every action is disabled.
+  const focusTarget = () => modalRef.current!;
   const trapOptions: TrapOptions = {
-    initialFocus: false,
+    initialFocus: focusDialog ? focusTarget : false,
+    ...(focusDialog ? { fallbackFocus: focusTarget } : {}),
     returnFocusOnDeactivate: !opener,
     clickOutsideDeactivates: canDismiss,
     escapeDeactivates: (event) => stopPropagation(event) && canDismiss(),
@@ -111,6 +129,7 @@ export function Modal500({
             ref={modalRef}
             role="dialog"
             aria-modal="true"
+            tabIndex={focusDialog ? -1 : undefined}
             variant="Background"
             size="500"
             flexHeight={fitContent}

@@ -1216,6 +1216,7 @@
         "relayDescription": "Kirim permintaan pemasangan ke {{mac}}. Anda akan mengonfirmasi kode 6 digit dan memilih Akses Penuh atau batasan di Mac Anda.",
         "selectMac": "Pilih Mac",
         "sendToMac": "Kirim ke {{mac}}",
+        "sessionId": "ID sesi",
         "waitingOnMac": "Menunggu konfirmasi di {{mac}}..."
       },
       "browserControl": {
@@ -1288,6 +1289,7 @@
         "statusRuntimeMissing": "Runtime tidak ditemukan"
       },
       "consent": {
+        "externalOperator": "Operator eksternal",
         "sharedDisclosure": "Agen bersama ini dijalankan oleh operator eksternal. Izinkan akses hanya jika Anda memercayai operator tersebut.",
         "fullDisclosure": "{{agent}} dapat melihat layar Anda, mengontrol setiap aplikasi, dan menjalankan perintah shell sebagai pengguna macOS Anda, termasuk setelah mulai ulang. MindRoom tidak akan meminta izin setiap kali. macOS masih dapat meminta akses layar. Hentikan akses kapan saja dari bilah menu.",
         "reconnectDescription": "Koneksi ini disiapkan dengan MindRoom versi lama. Sambungkan ulang {{agent}} sekali untuk mengaktifkan kembali Akses Penuh yang persisten.",
@@ -1300,15 +1302,14 @@
       "incoming": {
         "controllerDevice": "Perangkat: {{device}}",
         "decline": "Tolak",
-        "failedTitle": "Tidak dapat memasangkan {{agent}}",
+        "failedTitle": "Tidak dapat memasangkan",
         "sasHint": "Pastikan kode 6 digit ini cocok dengan {{requester}} sebelum menyetujui.",
-        "title": "Pasangkan {{agent}} dari {{requester}}?"
+        "title": "Permintaan pemasangan"
       },
       "limits": {
         "addFolder": "Tambah folder...",
         "allowShellOnMac": "Izinkan perintah shell di Mac ini",
         "foldersLabel": "Folder baca-saja",
-        "fullNote": "Akses Penuh hingga dicabut mengaktifkan kontrol layar penuh dan persetujuan otomatis shell hingga dicabut.",
         "fullReconnectNote": "Koneksi ini perlu disambungkan ulang sekali sebelum mengaktifkan Akses Penuh yang persisten (kontrol seluruh layar dan persetujuan otomatis untuk perintah shell hingga dicabut).",
         "fullScreen": "Layar penuh (primary-screen)",
         "gui15m": "Izinkan kontrol selama 15 mnt",
@@ -1322,7 +1323,7 @@
         "needCapability": "Aktifkan layar penuh, minimal satu aplikasi, folder, atau perintah shell.",
         "noAppsFound": "Tidak ada aplikasi Mac terpasang yang ditemukan.",
         "noFolders": "Belum ada folder baca-saja yang ditambahkan.",
-        "perAgentHeading": "Kontrol & persetujuan shell untuk {{agent}} (per agen)",
+        "perAgentHeading": "Batas per agen",
         "removeFolder": "Hapus",
         "save": "Izinkan dengan batasan",
         "saveChanges": "Simpan batasan",
@@ -1436,13 +1437,10 @@
         "signingIn": "Masuk di Mac ini..."
       },
       "title": {
-        "allowFull": "Izinkan {{agent}} akses penuh ke Mac ini?",
-        "browserPair": "Beri {{agent}} akses ke Mac Anda",
-        "chooseLimits": "Pilih batasan untuk {{agent}}",
+        "chooseLimits": "Pilih batasan",
         "default": "Akses Komputer Mac",
-        "editLimits": "Ubah batasan untuk {{agent}}",
-        "manageAgent": "{{agent}} di Mac ini",
-        "pickAgent": "Beri agen akses ke Mac ini"
+        "editLimits": "Ubah batasan",
+        "manageAgent": "{{agent}} di Mac ini"
       },
       "unavailable": {
         "description": "Akses Komputer Mac tidak tersedia di perangkat ini."

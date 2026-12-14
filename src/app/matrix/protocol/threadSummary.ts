@@ -20,7 +20,7 @@ export type ThreadSummaryInfo = {
   eventTs?: number;
   /** Accepted Matrix event carrying the summary, so its redaction can clear cached copies. */
   eventId?: string;
-  /** Accepted m.replace edit currently providing the summary text (in-memory only). */
+  /** Accepted m.replace edit providing the title, persisted so the plain-room cache can scrub it. */
   replacingEventId?: string;
   generatedTs?: number;
   messageCount?: number;
@@ -83,29 +83,12 @@ export const pickLatestThreadSummaryInfo = (
 
     // Match backend pin decisions using server chronology. Old cache records
     // lack this field, so retain metadata ordering until live data enriches them.
-    const eventComparison = compareDefinedNumbers(candidate.eventTs, preferred.eventTs);
-    if (eventComparison === 1) {
-      preferred = candidate;
-      return;
-    }
-    if (eventComparison === -1) return;
-
-    const tsComparison = compareDefinedNumbers(candidate.generatedTs, preferred.generatedTs);
-    if (tsComparison === 1) {
-      preferred = candidate;
-      return;
-    }
-    if (tsComparison === -1) return;
-
-    const messageCountComparison = compareDefinedNumbers(
-      candidate.messageCount,
-      preferred.messageCount
-    );
-    if (messageCountComparison === 1) {
-      preferred = candidate;
-      return;
-    }
-    if (messageCountComparison === -1) {
+    const comparison =
+      compareDefinedNumbers(candidate.eventTs, preferred.eventTs) ||
+      compareDefinedNumbers(candidate.generatedTs, preferred.generatedTs) ||
+      compareDefinedNumbers(candidate.messageCount, preferred.messageCount);
+    if (comparison) {
+      if (comparison === 1) preferred = candidate;
       return;
     }
 
@@ -134,6 +117,17 @@ export const pickLatestThreadSummaryInfo = (
       candidate.summaryText !== preferred.summaryText ||
       candidate.isManual !== preferred.isManual
     ) {
+      preferred = candidate;
+    } else if (
+      candidate.eventTs === preferred.eventTs &&
+      candidate.generatedTs === preferred.generatedTs &&
+      candidate.messageCount === preferred.messageCount &&
+      (!preferred.eventId || !!candidate.eventId) &&
+      (!preferred.replacingEventId || !!candidate.replacingEventId) &&
+      ((!preferred.eventId && !!candidate.eventId) ||
+        (!preferred.replacingEventId && !!candidate.replacingEventId))
+    ) {
+      // Enrich legacy copies without losing the identity of a notice or an edit.
       preferred = candidate;
     }
   });
@@ -376,13 +370,11 @@ export const getNoticeTitle = (
   if (edit && (isUndecrypted(edit) || edit.isRedacted())) return undefined;
   const id = event.getId();
   const editId = edit?.getId() ?? event.replacingEventId();
-  if (!id || id === rootId || (editId && room.redactedBundledEdits?.has(editId))) return undefined;
   // A detached copy may outlive a redaction applied to the SDK's timeline event.
-  if (
-    checkCanonical &&
-    (room.findEventById(id)?.isRedacted() || (editId && room.findEventById(editId)?.isRedacted()))
-  )
-    return undefined;
+  const redacted = (eventId: string) =>
+    !!room.redactedBundledEdits?.has(eventId) ||
+    (checkCanonical && !!room.findEventById(eventId)?.isRedacted());
+  if (!id || id === rootId || redacted(id) || (editId && redacted(editId))) return undefined;
   const info = getThreadSummaryEventInfo(event);
   return info?.summaryText && info.eventTs !== undefined ? info : undefined;
 };

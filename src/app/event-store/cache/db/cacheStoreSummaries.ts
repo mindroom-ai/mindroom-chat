@@ -5,14 +5,47 @@ import {
   captureCacheStoreWriteLease,
   isCacheStoreWriteLeaseCurrent,
 } from './cacheStoreDb';
+import { transactionComplete } from './cacheStorePages';
+import { loadBatchRedactions } from './cacheStoreRedactions';
 import {
+  EMBEDDED_EVENTS_STORE,
+  EMBED_OWNER_SUMMARY,
+  META_STORE,
   THREAD_SUMMARIES_BY_ROOM_INDEX,
   THREAD_SUMMARIES_STORE,
+  buildEmbeddedEventKey,
   buildSummaryCacheKey,
   type CachedThreadSummaryRecord,
 } from './cacheStoreSchema';
 
-// Plain-room titles keep the same record shape as the legacy cache.
+const NO_REDACTIONS: ReadonlySet<string> = new Set();
+
+const collectRevisionIds = (records: readonly CachedThreadSummaryRecord[]): Set<string> => {
+  const ids = new Set<string>();
+  for (const { eventId, replacingEventId } of records) {
+    if (eventId) ids.add(eventId);
+    if (replacingEventId) ids.add(replacingEventId);
+  }
+  return ids;
+};
+
+const isRedactedRecord = (
+  { eventId, replacingEventId }: CachedThreadSummaryRecord,
+  removed: ReadonlySet<string>
+): boolean =>
+  removed.size > 0 &&
+  ((!!eventId && removed.has(eventId)) || (!!replacingEventId && removed.has(replacingEventId)));
+
+// Plain-room titles are backwards compatible with records that lack revision IDs.
+const toSummaryFields = (info: ThreadSummaryInfo & { summaryText: string }) => ({
+  summaryText: info.summaryText,
+  generatedTs: info.generatedTs,
+  ...(info.eventTs !== undefined ? { eventTs: info.eventTs } : {}),
+  ...(info.eventId ? { eventId: info.eventId } : {}),
+  ...(info.replacingEventId ? { replacingEventId: info.replacingEventId } : {}),
+  messageCount: info.messageCount,
+  ...(info.isManual ? { isManual: true } : {}),
+});
 
 export const saveCachedThreadSummaries = async (
   sessionId: string,
@@ -39,24 +72,55 @@ export const saveCachedThreadSummaries = async (
         cacheKey: buildSummaryCacheKey(roomId, threadRootId),
         roomId,
         threadRootId,
-        summaryText: info.summaryText,
-        generatedTs: info.generatedTs,
-        ...(info.eventTs !== undefined ? { eventTs: info.eventTs } : {}),
-        ...(info.eventId ? { eventId: info.eventId } : {}),
-        messageCount: info.messageCount,
-        ...(info.isManual ? { isManual: true } : {}),
+        ...toSummaryFields({ ...info, summaryText: info.summaryText }),
         updatedAt,
       });
     });
     if (!records.length) return;
 
+    const candidates = collectRevisionIds(records);
+    const stores = [THREAD_SUMMARIES_STORE];
+    if (records.some(({ replacingEventId }) => replacingEventId))
+      stores.push(EMBEDDED_EVENTS_STORE);
+    if (candidates.size) stores.push(META_STORE);
+
     await new Promise<void>((resolve, reject) => {
-      const transaction = db.transaction(THREAD_SUMMARIES_STORE, 'readwrite');
+      const transaction = db.transaction(stores, 'readwrite');
       const store = transaction.objectStore(THREAD_SUMMARIES_STORE);
-      const start = store.getKey(records[0]!.cacheKey);
-      start.onsuccess = () => {
-        if (isCacheStoreWriteLeaseCurrent(lease)) records.forEach((record) => store.put(record));
+      const write = (removed = NO_REDACTIONS) => {
+        if (!isCacheStoreWriteLeaseCurrent(lease)) return;
+        for (const record of records) {
+          if (isRedactedRecord(record, removed)) continue;
+          store.put(record);
+          if (record.replacingEventId) {
+            transaction
+              .objectStore(EMBEDDED_EVENTS_STORE)
+              .put(
+                1,
+                buildEmbeddedEventKey(
+                  roomId,
+                  record.replacingEventId,
+                  EMBED_OWNER_SUMMARY,
+                  record.cacheKey
+                )
+              );
+          }
+        }
       };
+
+      // In both paths, wait for a request before checking the lease, so a queued clear can win.
+      if (candidates.size) {
+        loadBatchRedactions(
+          transaction.objectStore(META_STORE),
+          roomId,
+          candidates,
+          NO_REDACTIONS,
+          (removed) => write(removed)
+        );
+      } else {
+        const start = store.getKey(records[0]!.cacheKey);
+        start.onsuccess = () => write();
+      }
 
       transaction.oncomplete = () => resolve();
       transaction.onerror = () => reject(transaction.error);
@@ -76,26 +140,31 @@ export const loadCachedThreadSummaries = async (
   const db = await openCacheStore(sessionId);
   if (!db) return result;
 
-  const transaction = db.transaction(THREAD_SUMMARIES_STORE, 'readonly');
+  const transaction = db.transaction([THREAD_SUMMARIES_STORE, META_STORE], 'readonly');
   const request = transaction
     .objectStore(THREAD_SUMMARIES_STORE)
     .index(THREAD_SUMMARIES_BY_ROOM_INDEX)
     .getAll(roomId);
-  await new Promise<void>((resolve, reject) => {
-    request.onerror = () => reject(request.error);
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error);
-    transaction.onabort = () => reject(transaction.error);
-  });
-  (request.result as CachedThreadSummaryRecord[]).forEach((record) => {
-    result.set(record.threadRootId, {
-      summaryText: record.summaryText,
-      generatedTs: record.generatedTs,
-      ...(record.eventTs !== undefined ? { eventTs: record.eventTs } : {}),
-      ...(record.eventId ? { eventId: record.eventId } : {}),
-      messageCount: record.messageCount,
-      ...(record.isManual ? { isManual: true } : {}),
-    });
-  });
+  request.onsuccess = () => {
+    const records = request.result as CachedThreadSummaryRecord[];
+    const candidates = collectRevisionIds(records);
+    const read = (removed: ReadonlySet<string>) => {
+      for (const record of records) {
+        if (!isRedactedRecord(record, removed))
+          result.set(record.threadRootId, toSummaryFields(record));
+      }
+    };
+    // A pre-fix writer may have restored a title after its durable redaction marker was written.
+    if (candidates.size) {
+      loadBatchRedactions(
+        transaction.objectStore(META_STORE),
+        roomId,
+        candidates,
+        NO_REDACTIONS,
+        read
+      );
+    } else read(NO_REDACTIONS);
+  };
+  await transactionComplete(transaction);
   return result;
 };

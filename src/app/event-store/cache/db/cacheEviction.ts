@@ -25,6 +25,7 @@ import {
   ATTACHMENT_REFERENCES_STORE,
   ATTACHMENT_REFERENCES_BY_ROOM_INDEX,
   ATTACHMENT_REFERENCES_BY_ATTACHMENT_INDEX,
+  EMBEDDED_EVENTS_STORE,
   EVENTS_STORE,
   EVICTION_CHECK_MIN_INTERVAL_MS,
   EVICTION_PROTECTED_VERDICT_TTL_MS,
@@ -80,6 +81,7 @@ const clearRoom = (
         THREAD_SUMMARIES_STORE,
         ATTACHMENTS_STORE,
         ATTACHMENT_REFERENCES_STORE,
+        EMBEDDED_EVENTS_STORE,
       ],
       'readwrite'
     );
@@ -95,10 +97,12 @@ const clearRoom = (
       // Events: the primary key is `${roomId}|${scope}|${eventId}`, so one
       // key range removes every scope without reading each record; eviction
       // clears many rooms, and a cursor deserialized every event while this
-      // transaction locked all six stores. U+FFFF sorts above any scope or
+      // transaction locked the stores. U+FFFF sorts above any scope or
       // event id character, and a room id cannot contain `|`.
       const roomKeyRange = IDBKeyRange.bound(`${roomId}|`, `${roomId}|￿`);
       eventsStore.delete(roomKeyRange);
+      // Embedded owners and the room's listing marker all have the room ID as their first key part.
+      txn.objectStore(EMBEDDED_EVENTS_STORE).delete(IDBKeyRange.bound([roomId], [roomId, []]));
 
       metaStore.delete(roomKeyRange);
 

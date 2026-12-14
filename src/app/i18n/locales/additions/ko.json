@@ -1216,6 +1216,7 @@
         "relayDescription": "{{mac}}으로 페어링 요청을 보냅니다. Mac에서 6자리 코드를 확인하고 전체 접근 또는 제한을 선택하게 됩니다.",
         "selectMac": "Mac 선택",
         "sendToMac": "{{mac}}(으)로 보내기",
+        "sessionId": "세션 ID",
         "waitingOnMac": "{{mac}}에서 확인 대기 중..."
       },
       "browserControl": {
@@ -1288,6 +1289,7 @@
         "statusRuntimeMissing": "런타임 없음"
       },
       "consent": {
+        "externalOperator": "외부 운영자",
         "sharedDisclosure": "이 공유 에이전트는 외부 운영자가 운영합니다. 운영자를 신뢰할 수 있는 경우에만 접근을 허용하세요.",
         "fullDisclosure": "{{agent}}은(는) 재시작 후에도 화면을 보고, 모든 앱을 제어하며, macOS 사용자로 셸 명령을 실행할 수 있습니다. MindRoom은 매번 묻지 않습니다. macOS는 여전히 화면 접근 권한을 요청할 수 있습니다. 메뉴 막대에서 언제든지 접근을 중지할 수 있습니다.",
         "reconnectDescription": "이 연결은 이전 버전의 MindRoom에서 설정했습니다. 지속적인 전체 접근을 다시 활성화하려면 {{agent}}에 한 번 다시 연결하세요.",
@@ -1300,15 +1302,14 @@
       "incoming": {
         "controllerDevice": "기기: {{device}}",
         "decline": "거절",
-        "failedTitle": "{{agent}} 페어링 실패",
+        "failedTitle": "페어링 실패",
         "sasHint": "승인하기 전에 이 6자리 코드가 {{requester}}와(과) 일치하는지 확인하세요.",
-        "title": "{{requester}}에서 {{agent}}을(를) 페어링할까요?"
+        "title": "페어링 요청"
       },
       "limits": {
         "addFolder": "폴더 추가...",
         "allowShellOnMac": "이 Mac에서 셸 명령 허용",
         "foldersLabel": "읽기 전용 폴더",
-        "fullNote": "철회 시까지 전체 접근을 선택하면 철회할 때까지 전체 화면 제어와 셸 자동 승인이 활성화됩니다.",
         "fullReconnectNote": "지속적인 전체 접근을 활성화하려면 한 번 다시 연결해야 합니다(화면 전체 제어 및 철회할 때까지 셸 명령 자동 승인).",
         "fullScreen": "전체 화면 (primary-screen)",
         "gui15m": "15분 동안 제어 허용",
@@ -1322,7 +1323,7 @@
         "needCapability": "전체 화면, 하나 이상의 앱, 폴더 또는 셸 명령을 활성화하세요.",
         "noAppsFound": "설치된 Mac 앱을 찾을 수 없습니다.",
         "noFolders": "추가된 읽기 전용 폴더가 없습니다.",
-        "perAgentHeading": "{{agent}}의 제어 및 셸 승인 (에이전트별)",
+        "perAgentHeading": "에이전트별 제한",
         "removeFolder": "제거",
         "save": "제한을 두고 허용",
         "saveChanges": "제한 저장",
@@ -1436,13 +1437,10 @@
         "signingIn": "이 Mac에서 로그인 중..."
       },
       "title": {
-        "allowFull": "{{agent}}에게 이 Mac의 전체 접근 권한을 허용할까요?",
-        "browserPair": "{{agent}}에게 Mac 접근 권한 부여",
-        "chooseLimits": "{{agent}}의 제한 선택",
+        "chooseLimits": "제한 설정",
         "default": "Mac 컴퓨터 접근",
-        "editLimits": "{{agent}}의 제한 편집",
-        "manageAgent": "이 Mac의 {{agent}}",
-        "pickAgent": "에이전트에게 이 Mac 접근 권한 부여"
+        "editLimits": "제한 편집",
+        "manageAgent": "이 Mac의 {{agent}}"
       },
       "unavailable": {
         "description": "이 기기에서는 Mac 컴퓨터 접근을 사용할 수 없습니다."

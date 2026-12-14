@@ -53,6 +53,18 @@ describe('selectThreadSummaryUpdate', () => {
       )?.isManual
     ).toBeDefined();
   });
+  it('enriches tied summaries with notice and replacement IDs without dropping them', () => {
+    const legacy = { summaryText: 'Edited title', eventTs: 700 };
+    const fromNotice = { ...legacy, eventId: '$title' };
+    const fromEdit = { ...fromNotice, replacingEventId: '$edit' };
+    expect(selectThreadSummaryUpdate(legacy, fromNotice)).toBe(fromNotice);
+    expect(selectThreadSummaryUpdate(fromNotice, fromEdit)).toBe(fromEdit);
+    expect(selectThreadSummaryUpdate(fromEdit, fromNotice, legacy)).toBeUndefined();
+    expect(
+      selectThreadSummaryUpdate(fromEdit, { ...legacy, replacingEventId: '$edit' })
+    ).toBeUndefined();
+  });
+
   it('does not overwrite a newer cached summary with an older loaded summary', () => {
     expect(
       selectThreadSummaryUpdate(

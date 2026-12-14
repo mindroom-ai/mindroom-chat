@@ -139,7 +139,7 @@ function BrowserExtensionPeer({
         </span>
       </Box>
       {extensionOutdated && (installed || !syncError) && (
-        <div className={classNames(css.StatusBanner, css.StatusBannerTone.waiting)} role="alert">
+        <div className={css.StatusBanner} role="alert">
           <Icon size="100" src={Icons.Warning} />
           <Text size="T200">
             <Trans

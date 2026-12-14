@@ -1216,6 +1216,7 @@
         "relayDescription": "傳送配對請求到 {{mac}}。你將在 Mac 上確認 6 位數代碼，並選擇完整存取或限制。",
         "selectMac": "選擇一部 Mac",
         "sendToMac": "傳送至 {{mac}}",
+        "sessionId": "工作階段 ID",
         "waitingOnMac": "正在等待 {{mac}} 確認..."
       },
       "browserControl": {
@@ -1288,6 +1289,7 @@
         "statusRuntimeMissing": "缺少執行環境"
       },
       "consent": {
+        "externalOperator": "外部營運方",
         "sharedDisclosure": "此共享代理由外部營運方運作。只有在你信任該營運方時才允許存取。",
         "fullDisclosure": "{{agent}} 可以查看你的螢幕、控制所有應用程式，並以你的 macOS 使用者身分執行 Shell 指令，重新開機後也可以。MindRoom 不會每次都詢問，但 macOS 仍可能要求螢幕存取權限。你可以隨時從選單列停止存取。",
         "reconnectDescription": "這個連線是使用舊版 MindRoom 設定的。請重新連線至 {{agent}} 一次，以恢復持續完整存取。",
@@ -1300,15 +1302,14 @@
       "incoming": {
         "controllerDevice": "裝置：{{device}}",
         "decline": "拒絕",
-        "failedTitle": "無法配對 {{agent}}",
+        "failedTitle": "無法配對",
         "sasHint": "核准前請確認這組 6 位數代碼與 {{requester}} 相符。",
-        "title": "要接受來自 {{requester}} 的 {{agent}} 配對請求嗎？"
+        "title": "配對請求"
       },
       "limits": {
         "addFolder": "新增資料夾...",
         "allowShellOnMac": "允許在此 Mac 上執行 Shell 指令",
         "foldersLabel": "唯讀資料夾",
-        "fullNote": "「撤銷前完整存取」會啟用全螢幕控制與自動核准 Shell 指令，直到你撤銷為止。",
         "fullReconnectNote": "啟用持續完整存取前，需重新連線一次（控制整個螢幕，並在撤銷前自動核准 Shell 指令）。",
         "fullScreen": "全螢幕 (primary-screen)",
         "gui15m": "允許控制 15 分鐘",
@@ -1322,7 +1323,7 @@
         "needCapability": "請啟用全螢幕、至少一個應用程式、一個資料夾或 Shell 指令。",
         "noAppsFound": "找不到已安裝的 Mac 應用程式。",
         "noFolders": "尚未新增唯讀資料夾。",
-        "perAgentHeading": "{{agent}} 的控制與 Shell 核准（依代理程式）",
+        "perAgentHeading": "個別代理程式的限制",
         "removeFolder": "移除",
         "save": "以限制條件允許",
         "saveChanges": "儲存限制",
@@ -1436,13 +1437,10 @@
         "signingIn": "正在這部 Mac 上登入..."
       },
       "title": {
-        "allowFull": "要允許 {{agent}} 完整存取這部 Mac 嗎？",
-        "browserPair": "授予 {{agent}} 存取你的 Mac 的權限",
-        "chooseLimits": "為 {{agent}} 選擇限制",
+        "chooseLimits": "選擇限制",
         "default": "Mac 電腦存取",
-        "editLimits": "編輯 {{agent}} 的限制",
-        "manageAgent": "這部 Mac 上的 {{agent}}",
-        "pickAgent": "授予代理程式存取這部 Mac 的權限"
+        "editLimits": "編輯限制",
+        "manageAgent": "這部 Mac 上的 {{agent}}"
       },
       "unavailable": {
         "description": "此裝置不支援 Mac 電腦存取。"
