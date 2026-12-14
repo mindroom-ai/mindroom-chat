@@ -27,6 +27,85 @@ const press = async (page: Page, touch: boolean, button: Locator) => {
   else await page.mouse.click(x, y);
 };
 
+const pressAndReadResolved = async (banner: Locator, resolve: Locator, touch: boolean) => {
+  // Arm before the real press. Only wait for the label change, never for good geometry.
+  const capture = await banner.evaluateHandle((card, checkTouch) => {
+    const box = (element: Element) => {
+      const { top, bottom, left, right, width, height } = element.getBoundingClientRect();
+      const cx = left + width / 2;
+      const cy = top + height / 2;
+      return { top, bottom, left, right, width, height, cx, cy };
+    };
+    const read = () => {
+      const resolved = card.querySelector<HTMLButtonElement>('button[aria-label="Resolved"]');
+      if (!resolved) return null;
+      const more = card.querySelector('button[aria-label="Thread options"]')!;
+      const a = box(more);
+      const b = box(resolved);
+      const direction = getComputedStyle(more.parentElement!).flexDirection;
+      const hit = (own: Element, peer: Element, x: number, y: number) => {
+        // The top hit can be correct even when the other button's ::after also reaches here.
+        const hits = document.elementsFromPoint(x, y).map((element) => element.closest('button'));
+        return { x, y, own: hits[0] === own, peer: hits.includes(peer) };
+      };
+      const hits = [hit(more, resolved, a.cx, a.cy), hit(resolved, more, b.cx, b.cy)];
+      if (checkTouch) {
+        // Just inside each facing edge: half the gap at most, or the normal touch reach.
+        const stacked = direction === 'column';
+        const gap = stacked ? b.top - a.bottom : b.left - a.right;
+        const reach = (size: number) =>
+          Math.max(0, Math.min(gap / 2, (44 - size) / 2, stacked ? Infinity : 2));
+        hits.push(
+          stacked
+            ? hit(more, resolved, a.cx, a.bottom + reach(a.height) - 1)
+            : hit(more, resolved, a.right + reach(a.width) - 1, a.cy),
+          stacked
+            ? hit(resolved, more, b.cx, b.top - reach(b.height) + 1)
+            : hit(resolved, more, b.left - reach(b.width) + 1, b.cy)
+        );
+      }
+      const title = card.querySelector('[data-thread-context-summary]');
+      const byline = card.querySelector('[data-thread-resolution-byline]');
+      return {
+        title: title && box(title),
+        by: byline?.checkVisibility({ checkVisibilityCSS: true }) ? box(byline) : null,
+        a,
+        b,
+        direction,
+        disabled: resolved.disabled,
+        coarse: matchMedia('(pointer: coarse)').matches,
+        hits,
+        fills: [getComputedStyle(more).backgroundColor, getComputedStyle(resolved).backgroundColor],
+      };
+    };
+
+    const ready = new Promise<ReturnType<typeof read>[]>((done) => {
+      const layouts: ReturnType<typeof read>[] = [];
+      let frame = requestAnimationFrame(function sample() {
+        const layout = read();
+        if (layout || layouts.length > 0) layouts.push(layout);
+        // Read the first resolved frame and both following frames, across paints.
+        if (layouts.length < 3) frame = requestAnimationFrame(sample);
+        else {
+          clearTimeout(timer);
+          done(layouts);
+        }
+      });
+      const timer = setTimeout(() => {
+        cancelAnimationFrame(frame);
+        done(layouts);
+      }, 20_000);
+    });
+    return { ready };
+  }, touch);
+  try {
+    await press(banner.page(), touch, resolve);
+    return await capture.evaluate(({ ready }) => ready);
+  } finally {
+    await capture.dispose();
+  }
+};
+
 const openRoute = (page: Page, url: string) =>
   page.evaluate((path) => {
     window.history.pushState(null, '', path);
@@ -185,78 +264,43 @@ for (const viewport of [
 
         // Who resolved the thread follows its title (below it where the title
         // has no room beside it), and the chip lines up with More.
-        await press(page, viewport.touch, resolve);
-        const resolved = banner.getByRole('button', { name: 'Resolved' });
-        const byline = banner.locator('[data-thread-resolution-byline]');
-        await expect(byline).toBeVisible();
-        const readLayout = (afterPaint: boolean) =>
-          banner.evaluate((card, settled) => {
-            const read = () => {
-              const rect = (element: Element) => {
-                const { x, y, top, bottom, left, right, width, height } =
-                  element.getBoundingClientRect();
-                return { x, y, top, bottom, left, right, width, height };
-              };
-              const button = (label: string) => {
-                const element = card.querySelector(`button[aria-label="${label}"]`)!;
-                const box = rect(element);
-                const hit = document.elementFromPoint(
-                  box.x + box.width / 2,
-                  box.y + box.height / 2
-                );
-                return {
-                  box,
-                  ownHit: hit?.closest('button') === element,
-                  fill: getComputedStyle(element).backgroundColor,
-                };
-              };
-              const more = card.querySelector('button[aria-label="Thread options"]')!;
-              return {
-                title: rect(card.querySelector('[data-thread-context-summary]')!),
-                by: rect(card.querySelector('[data-thread-resolution-byline]')!),
-                more: button('Thread options'),
-                resolved: button('Resolved'),
-                direction: getComputedStyle(more.parentElement!).flexDirection,
-              };
-            };
-            if (!settled) return read();
-            return new Promise<ReturnType<typeof read>>((done) => {
-              requestAnimationFrame(() => requestAnimationFrame(() => done(read())));
-            });
-          }, afterPaint);
-        const centerX = ({ x, width }: { x: number; width: number }) => x + width / 2;
-        const centerY = ({ y, height }: { y: number; height: number }) => y + height / 2;
-        const checkLayout = (layout: Awaited<ReturnType<typeof readLayout>>, phase: string) => {
-          const { title, by, resolved: status, more: options } = layout;
-          if (viewport.bylineBelow) {
+        const layouts = await pressAndReadResolved(banner, resolve, viewport.touch);
+        await testInfo.attach('resolved-layouts.json', {
+          body: JSON.stringify(layouts, null, 2),
+          contentType: 'application/json',
+        });
+        layouts.forEach((layout, index) => {
+          const diagnostic = `Resolved frame ${index + 1}: ${JSON.stringify(layout)}`;
+          if (!layout?.title) throw new Error(diagnostic);
+          const { title, by, a, b, hits, fills } = layout;
+          if (viewport.touch) expect(layout.coarse, diagnostic).toBe(true);
+          const beside = Math.abs(a.cy - b.cy) < 2 && b.left >= a.right;
+          const under = viewport.compact && Math.abs(a.cx - b.cx) < 2 && b.top >= a.bottom;
+          expect(beside || under, diagnostic).toBe(true);
+          expect(hits.every(({ own, peer }) => own && !peer), diagnostic).toBe(true);
+          // The byline must be visible after paint; its arrival never gates the hit checks.
+          if (index === 2) expect(by && by.width > 0 && by.height > 0, diagnostic).toBe(true);
+          if (by && viewport.bylineBelow) {
             expect(by.top).toBeGreaterThanOrEqual(title.bottom);
             expect(title.width).toBeGreaterThan(100);
-          } else {
-            expect(Math.abs(centerY(by) - centerY(title))).toBeLessThan(2);
+          } else if (by) {
+            expect(Math.abs(by.cy - title.cy)).toBeLessThan(2);
             // Right after the title, not at the far end of the row.
             expect(by.left - title.right).toBeLessThan(16);
           }
-          const a = options.box;
-          const b = status.box;
-          const beside = Math.abs(centerY(a) - centerY(b)) < 2 && b.left >= a.right;
-          const under =
-            viewport.compact && Math.abs(centerX(a) - centerX(b)) < 2 && b.top >= a.bottom;
-          expect(beside || under, `${phase}: ${JSON.stringify(layout)}`).toBe(true);
-          expect(options.ownHit && status.ownHit, `${phase}: ${JSON.stringify(layout)}`).toBe(true);
           // Resolve is an icon the size of More. Resolved fills green; More keeps its own surface.
           expect(Math.abs(a.width - b.width)).toBeLessThan(1);
           expect(Math.abs(a.height - b.height)).toBeLessThan(1);
-          expect(status.fill).not.toBe(options.fill);
-        };
-        checkLayout(await readLayout(false), 'first resolved layout');
-        const settled = await readLayout(true);
-        checkLayout(settled, 'after paint');
-        const resolvedBox = settled.resolved.box;
+          expect(fills[1]).not.toBe(fills[0]);
+        });
+        expect(layouts, 'First resolved frame and two post-paint frames').toHaveLength(3);
+        const resolved = banner.getByRole('button', { name: 'Resolved' });
         await expect(resolved).toHaveAccessibleDescription(/^Resolved by /);
         if (!viewport.touch) {
           // The click that resolved it closed the tooltip; point at it afresh.
+          const { cx, cy } = layouts[2]!.b;
           await page.mouse.move(0, 0);
-          await page.mouse.move(resolvedBox.x + resolvedBox.width / 2, centerY(resolvedBox));
+          await page.mouse.move(cx, cy);
           await expect(page.getByRole('tooltip')).toContainText('Resolved by');
           await expect(page.getByRole('tooltip')).toContainText('Reopen thread');
         }
