@@ -82,6 +82,7 @@ const readView = (inner: Locator, scroller: ElementHandle<HTMLElement>) =>
         wheelHitsScroller: scroll.contains(document.elementFromPoint(center.x, center.y)),
         readerTop: top + inset + 8,
         readerBottom: bottom - 8,
+        introMounted: list.querySelector('[data-room-intro]') !== null,
         rows: Array.from(list.querySelectorAll<HTMLElement>('[data-message-id]'), (row) => {
           const { top: rowTop, bottom: rowBottom } = row.getBoundingClientRect();
           return { id: row.dataset.messageId ?? '', top: rowTop, bottom: rowBottom };
@@ -105,14 +106,18 @@ const pickAnchor = (view: Awaited<ReturnType<typeof readView>>) =>
     })
     .sort((a, b) => Number(b.fullyVisible) - Number(a.fullyVisible) || a.distance - b.distance)[0];
 
-const settleBulkLayout = async (page: Page) => {
-  // The app restores for 30 frames. Wait through that window and the next paint,
-  // not until the drift happens to pass.
-  for (let paint = 0; paint < 16; paint += 1) {
-    // eslint-disable-next-line no-await-in-loop
-    await settlePaint(page);
-  }
-};
+const settleBulkLayout = (page: Page) =>
+  page.evaluate(async () => {
+    // Let restoration and the ensuing paint finish, rather than polling for a passing drift.
+    const restorationFrames = 30;
+    const paintFrames = 2;
+    for (let frame = 0; frame < restorationFrames + paintFrames; frame += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await new Promise<void>((resolve) => {
+        requestAnimationFrame(() => resolve());
+      });
+    }
+  });
 
 const auditNativeWheel = (scroller: ElementHandle<HTMLElement>) =>
   scroller.evaluateHandle((scroll) => {
@@ -219,24 +224,23 @@ test.describe('live long-message expand-all and collapse-all', () => {
       await aimWheel();
       // The leading control also mounts at the start of a partial history window.
       const deadline = Date.now() + 15_000;
+      let last;
       /* eslint-disable no-await-in-loop */
       do {
         await page.mouse.wheel(0, -1_000);
         await settlePaint(page);
-        const state = await view();
-        if (
-          Math.abs(state.scrollTop) <= EDGE_ALIGNMENT_PX &&
-          state.rows.some(
-            ({ id, top, bottom }) =>
-              id === seeded.firstId && top < state.readerBottom && bottom > state.readerTop
-          )
-        ) {
+        const { scrollTop, bottomGapPx, introMounted, rows, readerTop, readerBottom } =
+          await view();
+        const root = rows.find(({ id }) => id === seeded.firstId);
+        const rootVisible = !!root && root.top < readerBottom && root.bottom > readerTop;
+        last = { scrollTop, bottomGapPx, introMounted, rootMounted: !!root, rootVisible };
+        if (Math.abs(scrollTop) <= EDGE_ALIGNMENT_PX && introMounted && rootVisible) {
           await expect(message(seeded.firstId)).toBeInViewport();
           return;
         }
       } while (Date.now() < deadline);
       /* eslint-enable no-await-in-loop */
-      throw new Error('Native wheel did not reach the room start with the seeded root in view');
+      throw new Error(`Native wheel did not reach the room start: ${JSON.stringify(last)}`);
     };
 
     const toggleFromHistory = async (expanding: boolean) => {
@@ -255,12 +259,19 @@ test.describe('live long-message expand-all and collapse-all', () => {
       const edge = expanding ? center.y : readerTop;
       const target = start.rows.find((row) => row.top - edge > TOGGLE_HEADROOM_PX);
       if (!target) throw new Error('No mounted early message with room to wheel down');
-      const tallVisibleHeight = 0.75 * Math.min(target.bottom - target.top, readerBottom - readerTop);
+      const tallVisibleHeight =
+        0.75 * Math.min(target.bottom - target.top, readerBottom - readerTop);
       const wheelDownPx = expanding
         ? (target.top + target.bottom) / 2 - center.y
         : target.bottom - readerTop - tallVisibleHeight;
       await page.mouse.wheel(0, Math.round(wheelDownPx));
-      await settlePaint(page);
+      const wheelLanded = async () => {
+        const landing = await view();
+        if (pickAnchor(landing)?.id !== target.id) return false;
+        await settlePaint(page);
+        return (await view()).scrollTop === landing.scrollTop;
+      };
+      await expect.poll(wheelLanded, { message: 'Wheel settles on the target anchor' }).toBe(true);
       await expectLongMessage(message(target.id), !expanding);
       await expect(control).not.toBeInViewport();
       await expect(control).toBeFocused();
@@ -360,7 +371,6 @@ test.describe('live long-message expand-all and collapse-all', () => {
     expect(wheelSampling.frames.length).toBeGreaterThan(FULL_RIDE_BUDGETS.minFrames);
     expect(wheelIntervals.every((frame) => Number.isFinite(frame.visualDeltaPx))).toBe(true);
     expect(realWheelTravelPx).toBeGreaterThan(MIN_RIDE_TRAVEL_PX);
-    expect(appWrites).toEqual([]);
     await expect(showMore).toHaveCount(0);
     await expect(showLess.first()).toBeVisible();
     await screenshot('expanded-real-wheel-ride.png');
@@ -391,6 +401,7 @@ test.describe('live long-message expand-all and collapse-all', () => {
       expandedMountedRows: realWheelEnd.rows.length,
       realWheelInputPx,
       realWheelTravelPx,
+      realWheelAppScrollWrites: appWrites.length,
       deterministicTravelPx,
       scroll: {
         sampledFrames: ride.frames.length,
@@ -400,7 +411,19 @@ test.describe('live long-message expand-all and collapse-all', () => {
     };
     // eslint-disable-next-line no-console
     console.log(`LONG-MESSAGE-DEFAULT-LIVE ${JSON.stringify(report)}`);
-    await attachResult('long-message-default-live.json', report);
+    await attachResult('long-message-default-live.json', {
+      report: {
+        ...report,
+        productionBaseUrl: DEPLOYED_BASE_URL,
+        homeserver,
+        roomId: seeded.roomId,
+        firstId: seeded.firstId,
+        lastId: seeded.lastId,
+      },
+      ride,
+    });
     await expectNoUnexpectedBrowserDiagnostics(diagnostics, 'long-message expand-all live');
+    // Keep the cold native ride's gate strict without losing the later evidence if it fails.
+    expect(appWrites).toEqual([]);
   });
 });
