@@ -49,10 +49,11 @@ const seed = async (later = 0): Promise<Fixture> => {
   const username = `canvas_phone_${suffix}`;
   const viewer = await register(username);
   const agent = await register(`mindroom_planner_${suffix}`);
+  const agentName = 'Weekend itinerary planning assistant';
   await matrixFetch(HOMESERVER, `/profile/${encodeURIComponent(agent.user_id)}/displayname`, {
     method: 'PUT',
     accessToken: agent.access_token,
-    body: JSON.stringify({ displayname: 'Planner' }),
+    body: JSON.stringify({ displayname: agentName }),
   });
   const roomName = 'Weekend planning with the family';
   const fixture = await createThreadFixture(HOMESERVER, viewer.access_token, {
@@ -93,7 +94,7 @@ const seed = async (later = 0): Promise<Fixture> => {
     username,
     password,
     roomName,
-    agentName: 'Planner',
+    agentName,
     roomId: fixture.roomId,
     rootId: fixture.rootId,
   };
@@ -199,6 +200,9 @@ const disclose = async (page: Page, keyboard: boolean) => {
   await expect(dates).toHaveCount(2);
   await expect(dates.first()).toBeInViewport({ ratio: 1 });
   await expect(dates.last()).toBeInViewport({ ratio: 1 });
+  const created = await dates.last().getAttribute('datetime');
+  expect(created).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  await expect(dates.first()).toHaveAttribute('datetime', created ?? '');
   return { details, thread };
 };
 
@@ -218,15 +222,47 @@ test('the Canvases page fits a phone in Chromium, light and dark', async ({ brow
     const context = await browser.newContext({ ...PHONE, colorScheme });
     await routeConfig(context);
     const page = await context.newPage();
-    await openCanvases(page, fixture);
+    const list = await openCanvases(page, fixture);
     const label = `Chromium phone ${colorScheme}`;
     await expectCompactRows(page, label);
     await shot(page, `canvases-phone-chromium-${colorScheme}`);
+    if (colorScheme === 'dark') {
+      await page.locator('html').evaluate((html) => {
+        html.dir = 'rtl';
+      });
+    }
     const { details, thread } = await disclose(page, colorScheme === 'light');
     await expectRowsInside(page, fixture, label);
     await details.tap();
     await expect(details).toHaveAttribute('aria-expanded', 'false');
     await expect(thread).toBeHidden();
+    if (colorScheme === 'dark') {
+      const trip = list.locator('tbody tr').filter({ hasText: TRIP_CANVAS });
+      await trip.getByRole('button', { name: `Pin ${TRIP_CANVAS}` }).tap();
+      await expect(list.locator('tbody tr').first()).toContainText(TRIP_CANVAS);
+      await expect(trip.getByRole('button', { name: `Unpin ${TRIP_CANVAS}` })).toHaveAttribute(
+        'aria-pressed',
+        'true'
+      );
+      await trip.getByRole('button', { name: TRIP_CANVAS, exact: true }).tap();
+      const panel = page.getByRole('complementary', { name: 'Canvas panel' });
+      await expect(panel).toContainText(TRIP_CANVAS);
+
+      await page.goto('/canvases/');
+      await (await disclose(page, false)).thread.tap();
+      await expect(page).toHaveURL((url) => url.searchParams.get('threadId') === fixture.rootId);
+      await expect(page.getByText('The trip conversation', { exact: true }).first()).toBeVisible();
+      await expect(panel).toBeHidden();
+
+      await page.goto('/canvases/');
+      await trip.getByRole('button', { name: fixture.roomName }).tap();
+      await expect(page).toHaveURL(
+        (url) =>
+          decodeURIComponent(url.pathname).includes(fixture.roomId) &&
+          !url.searchParams.has('threadId')
+      );
+      await expect(panel).toBeHidden();
+    }
     await context.close();
   }
 
