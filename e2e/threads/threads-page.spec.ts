@@ -334,6 +334,26 @@ test('All threads can remove a saved DM sidebar pin without offering to add it a
     .toContain('"pinnedThreadKeys":[]');
 });
 
+test('the first mouse click opens or switches destinations in a collapsed phone-width composer', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/threads/');
+  await expectThreads(page, TITLES);
+
+  const composer = page.locator('[data-space-composer] [data-composer-expanded="false"]');
+  const picker = composer.locator('[data-space-composer-picker] button');
+  await picker.click();
+  await expect(page.getByRole('menuitemradio', { name: CUTTING_ROOM, exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(picker).toHaveAttribute('aria-expanded', 'false');
+
+  const shortcut = composer.getByRole('group', { name: 'Recent' }).getByRole('button').first();
+  const destination = (await shortcut.getAttribute('aria-label'))!;
+  await shortcut.click();
+  await expect(picker).toHaveAccessibleName(destination);
+});
+
 test.describe('on phones', () => {
   test.use({
     viewport: { width: 390, height: 844 },

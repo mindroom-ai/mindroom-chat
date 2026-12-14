@@ -1,9 +1,14 @@
+import { useCallback } from 'react';
 import { Avatar, Text, toRem } from 'folds';
 import { RoomAvatar, RoomIcon } from '../../avatars/RoomAvatar';
 import { nameInitials } from '../../lib/common';
+import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
+import { matchesEnum } from '../../lib/matchesEnum';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
+import { useStateEventCallback } from '../../matrix/hooks/useStateEventCallback';
 import { getDirectPartnerId, getDirectRoomAvatarUrl, getRoomAvatarUrl } from '../../matrix/room';
+import { StateEvent } from '../../matrix/types/room';
 import type { SpaceRoomItem } from './roomCatalog';
 
 const dimensions = { card: 16, control: 20, menu: 24 };
@@ -20,6 +25,19 @@ export function ThreadRoomAvatar({
   const authenticated = useMediaAuthentication();
   const direct = kind !== 'room';
   const length = toRem(dimensions[size]);
+  const { roomId } = room;
+  const [, refresh] = useForceUpdate();
+  useStateEventCallback(
+    mx,
+    useCallback(
+      (event) => {
+        if (event.getRoomId() === roomId && matchesEnum(event.getType(), StateEvent.RoomAvatar)) {
+          refresh();
+        }
+      },
+      [roomId, refresh]
+    )
+  );
   return (
     <Avatar
       size="200"
@@ -28,7 +46,7 @@ export function ThreadRoomAvatar({
       aria-hidden="true"
     >
       <RoomAvatar
-        roomId={room.roomId}
+        roomId={roomId}
         fallbackId={direct ? getDirectPartnerId(room) : undefined}
         src={
           direct

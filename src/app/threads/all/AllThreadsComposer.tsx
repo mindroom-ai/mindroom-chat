@@ -239,8 +239,8 @@ export function AllThreadsComposer({
   useTypeToCompose(focusComposer, Boolean(targetRoom) && !pane.selected && !paused);
 
   const chooseTarget = (id: string) => {
-    if (store.get(pendingUploadSendsAtom).has(draftKey) || id === targetRoomId) return;
-    setPreviousRoomId(targetRoomId);
+    if (store.get(pendingUploadSendsAtom).has(draftKey)) return;
+    if (id !== targetRoomId) setPreviousRoomId(targetRoomId);
     setChosenTargetRoomId(id);
   };
 

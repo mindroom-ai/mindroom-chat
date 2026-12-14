@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen } from '@testing-library/react';
-import { Direction, MatrixEvent, MatrixEventEvent } from 'matrix-js-sdk';
+import { Direction, EventType, MatrixEvent, MatrixEventEvent, RoomStateEvent } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
@@ -101,6 +101,34 @@ it('shows the DM tile with its disambiguated room name only when the room badge 
   expect(badge?.textContent).toContain('DM · Studio');
   view.rerender(card(entry, {}, undefined, false));
   expect(view.container.querySelector('[data-space-thread-room-badge]')).toBeNull();
+});
+
+it('refreshes a mounted room badge when its avatar is set and removed', () => {
+  const { room, mx, card } = makeCardFixture();
+  mx.reEmitter.reEmit(room.currentState, [RoomStateEvent.Events]);
+  const src = 'https://example.org/studio.png';
+  vi.spyOn(mx, 'mxcUrlToHttp').mockReturnValue(src);
+  const update = (eventId: string, content: { url?: string }) =>
+    act(() =>
+      room.currentState.setStateEvents([
+        new MatrixEvent({
+          event_id: eventId,
+          room_id: room.roomId,
+          type: EventType.RoomAvatar,
+          state_key: '',
+          content,
+        }),
+      ])
+    );
+
+  const view = render(card(makeSpaceThreadEntry({ roomId: room.roomId, threadRootId: '$root' })));
+  const badge = view.container.querySelector('[data-space-thread-room-badge]')!;
+  expect(badge.querySelector('[data-avatar-fallback-id]')).toBeTruthy();
+  update('$avatar', { url: 'mxc://example.org/studio' });
+  expect(badge.querySelector('img')?.getAttribute('src')).toBe(src);
+  update('$removed', {});
+  expect(badge.querySelector('img')).toBeNull();
+  expect(badge.querySelector('[data-avatar-fallback-id]')?.textContent).toBe('S');
 });
 
 it('shows renderer previews in the card and its accessible name, but keeps AI titles', () => {

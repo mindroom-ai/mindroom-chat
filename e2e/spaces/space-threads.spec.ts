@@ -18,6 +18,7 @@ import {
 } from '../helpers/disposableAccounts';
 import {
   addRoomToSpace,
+  createPrivateRoom,
   createPrivateSpace,
   createThreadFixture,
   joinRoom,
@@ -574,6 +575,61 @@ test.describe.serial('Space Threads overview', () => {
       await expect(phone.page).toHaveURL(/\/lobby\/?$/);
     } finally {
       await phone.context.close();
+    }
+  });
+
+  test('keeps three phone-width shortcuts readable with two very long room names', async ({
+    browser,
+  }) => {
+    const { user } = workspace;
+    const spaceId = await createPrivateSpace(HOMESERVER, user.accessToken, { name: 'Studio' });
+    const names = [
+      'Start here',
+      'Architecture and infrastructure planning for next quarter',
+      'Booking and coordination for the design and engineering workshops',
+      'Lab',
+    ] as const;
+    await Promise.all(
+      names.map(async (name) => {
+        const roomId = await createPrivateRoom(HOMESERVER, user.accessToken, { name });
+        await addRoomToSpace(HOMESERVER, user.accessToken, spaceId, roomId);
+      })
+    );
+    const { page, context } = await openInContext(
+      browser,
+      { ...PHONE, viewport: { width: 320, height: 700 } },
+      'dark-theme',
+      user
+    );
+    try {
+      await page.goto(`/${encodeURIComponent(spaceId)}/threads`);
+      const composer = page.locator('[data-space-composer]');
+      await composer.locator('[data-space-composer-picker] button').tap();
+      await page.getByRole('menuitemradio', { name: names[0], exact: true }).tap();
+      const shortcuts = composer.getByRole('group', { name: 'Recent' });
+      for (const name of names.slice(1)) {
+        const button = shortcuts.getByRole('button', { name: `Post to ${name}`, exact: true });
+        await expect(button).toBeVisible();
+        expect(
+          await button.evaluate((el, short) => {
+            const row = el.parentElement!.getBoundingClientRect();
+            const buttonRect = el.getBoundingClientRect();
+            const tile = el.firstElementChild!.getBoundingClientRect();
+            const label = el.lastElementChild!;
+            return (
+              buttonRect.left >= row.left &&
+              buttonRect.right <= row.right &&
+              tile.left >= buttonRect.left &&
+              tile.right <= buttonRect.right &&
+              label.clientWidth >= 20 &&
+              (!short || label.clientWidth >= label.scrollWidth)
+            );
+          }, name === 'Lab'),
+          `the tile and label fit for ${name}`
+        ).toBe(true);
+      }
+    } finally {
+      await context.close();
     }
   });
 

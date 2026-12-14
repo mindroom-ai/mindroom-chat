@@ -180,18 +180,22 @@ export const DestinationLocked = style([
 ]);
 export const RecentDestinations = style({
   display: 'flex',
+  flexWrap: 'wrap',
   alignItems: 'center',
   columnGap: config.space.S100,
+  rowGap: toRem(2),
   minInlineSize: 0,
   paddingInlineStart: config.space.S300,
   borderInlineStart: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
   '@container': {
     [narrowDestinations]: { borderInlineStart: 0, paddingInlineStart: 0 },
-    [`${destinationFrame} (max-width: 15rem)`]: { flexWrap: 'wrap' },
   },
 });
+// Wrap by the room needed for an avatar and readable text, not by the names' intrinsic lengths.
+const recentDestinationMin = toRem(72);
 export const RecentDestination = style({
-  minInlineSize: 0,
+  flex: `1 1 ${recentDestinationMin}`,
+  minInlineSize: `min(100%, ${recentDestinationMin})`,
   maxInlineSize: '9rem',
   paddingInline: config.space.S100,
   color: color.SurfaceVariant.OnContainer,

@@ -83,12 +83,13 @@ export const isComposerExpanded = ({
   busy,
 }: ComposerExpansionInputs): boolean => !phone || focused || pressing || !empty || busy;
 
-/** A control of the composer whose menu is open; the menus themselves render elsewhere. */
-const OPEN_MENU = '[aria-expanded="true"]';
+// Header controls share the surface, but shouldn't move it when a press gives them focus.
+const HEADER = '[data-composer-header]';
+const OPEN_MENU = `[aria-expanded="true"]:not(${HEADER} *)`;
 
 /**
- * Whether focus is in the composer's element, or a control in it has its menu open (menus
- * render in a portal, and open some without focus), and whether a press that started in it has
+ * Whether focus is in the composer (outside the header), or one of the editor controls has a
+ * menu open (menus render in a portal), and whether a press that started in the composer has
  * yet to settle. Read from the document whenever focus moves in or out, and whenever the
  * composer's elements change: a focused control that is removed (a recording's discard button)
  * takes focus with it without a blur the composer would hear. Watches only while `watch` holds.
@@ -114,8 +115,13 @@ export const useComposerFocus = (
         setFocused(false);
         return;
       }
-      const read = () =>
-        setFocused(root.contains(document.activeElement) || root.querySelector(OPEN_MENU) !== null);
+      const read = () => {
+        const active = document.activeElement;
+        setFocused(
+          (root.contains(active) && !active?.closest(HEADER)) ||
+            root.querySelector(OPEN_MENU) !== null
+        );
+      };
       // Focus moving between two of its parts leaves the document's focus on the body for a
       // moment; read once it has landed.
       let timer: ReturnType<typeof setTimeout> | undefined;

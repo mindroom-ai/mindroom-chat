@@ -100,6 +100,25 @@ it('offers and sends only to surviving destinations after the chosen room is exc
   expect(screen.getByRole('status').textContent).toContain('No rooms in the current scope.');
 });
 
+it('keeps an explicitly confirmed default when another room becomes more active before typing', () => {
+  const { dock, onThreadCreated } = makeDock();
+  const rooms = ['!alpha', '!beta'];
+  const view = render(dock(rooms));
+  fireEvent.click(screen.getByRole('button', { name: 'Post to !alpha', expanded: false }));
+  fireEvent.click(screen.getByRole('menuitemradio', { name: '!alpha', checked: true }));
+
+  const activeBeta = Object.assign(makeFakeRoom('!beta', 'Beta'), {
+    getLastActiveTimestamp: () => 1_000,
+  });
+  view.rerender(dock(rooms, rooms, activeBeta));
+  expect(screen.getByRole('button', { name: 'Post to !alpha', expanded: false })).toBeTruthy();
+  fireEvent.change(screen.getByRole('textbox', { name: 'Draft' }), {
+    target: { value: 'Keep this in Alpha.' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Send to !alpha' }));
+  expect(onThreadCreated).toHaveBeenCalledExactlyOnceWith('!alpha', '$sent:example.org');
+});
+
 it('quick-switches ranked destinations inside the editor frame and keeps the draft and files', () => {
   const store = createStore();
   store.set(getAllThreadsLastDestinationAtom(ME), {
