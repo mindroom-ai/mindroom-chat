@@ -171,13 +171,14 @@ const catchUpLoadedThread = async (
   if (isStopped()) return;
   const target = thread.getUnfilteredTimelineSet().getLiveTimeline();
   const current = gaps.get(thread);
-  if (!reset && !current?.unfinished && !hasUnbridgedPostGapTimeline(thread, current?.preGap))
-    return;
-  // Without a cursor the SDK requests the newest page, which cannot be prepended to live events.
+  const needsPageRepair = reset || current?.unfinished === true;
+  if (!needsPageRepair && !hasUnbridgedPostGapTimeline(thread, current?.preGap)) return;
   const canPaginateBack =
     target.getEvents().length === 0 || Boolean(target.getPaginationToken(Direction.Backward));
-  if (!reset && !canPaginateBack) {
-    if (current?.gap === startedGap && !current.unfinished) gaps.delete(thread);
+  // A populated timeline without a cursor is normally complete. After a failed unanchored
+  // reset it holds only the live tail: retry the latest page on it and let the SDK skip overlaps.
+  if (!needsPageRepair && !canPaginateBack) {
+    if (current?.gap === startedGap) gaps.delete(thread);
     return;
   }
   if (current?.gap === startedGap) current.unfinished = true;
@@ -276,7 +277,9 @@ const relistSince = async (
     if (
       !page.end ||
       page.end === from ||
-      (since > 0 && entries.some(({ ts }) => ts <= since) && !entries.at(-1)?.stale)
+      (since > 0 &&
+        entries.some(({ ts }) => ts <= since) &&
+        !entries.some(({ ts, stale }) => ts <= since && stale))
     )
       break;
     from = page.end;

@@ -155,6 +155,53 @@ describe('relistThreadsAfterGaps', () => {
     expect(listedIds()).toEqual(['$a', '$b', '$c']);
   });
 
+  it.each([
+    { older: 500, newer: 800, stale: '$newer', requests: [null] },
+    { older: 500, newer: 800, stale: '$older', requests: [null, 'p2'] },
+    { older: 500, newer: 600, stale: '$older', requests: [null, 'p2'] },
+    { older: 500, newer: 600, stale: undefined, requests: [null] },
+  ])(
+    'checks the stale boundary in an oldest-first SDK page ($stale, $older/$newer)',
+    async ({ older, newer, stale, requests }) => {
+      const f = setup(
+        [
+          { chunk: [listedRoot('$older', older), listedRoot('$newer', newer)], end: 'p2' },
+          { chunk: [listedRoot('$oldest', 400)] },
+        ],
+        600
+      );
+      f.room.getThread.mockImplementation((id) =>
+        id === stale
+          ? {
+              serverThreadSummary: wireBundle(
+                listedRoot(id, id === '$older' ? older : newer, { count: 2 })
+              ),
+              emit: vi.fn(),
+            }
+          : undefined
+      );
+      try {
+        f.gap();
+        await settle();
+        expect(f.requests).toEqual(requests);
+      } finally {
+        f.stop();
+      }
+    }
+  );
+
+  it('follows a cursor through an empty page rather than treating it as an old page', async () => {
+    const f = setup([{ chunk: [], end: 'p2' }, { chunk: [listedRoot('$missed', 700)] }], 600);
+    try {
+      f.gap();
+      await settle();
+      expect(f.requests).toEqual([null, 'p2']);
+      expect(f.listedIds()).toEqual(['$missed']);
+    } finally {
+      f.stop();
+    }
+  });
+
   it('ignores thread timeline resets', async () => {
     const { requests, gap } = setup([{ chunk: [listedRoot('$a', 900)] }], 600);
     gap({});
@@ -589,6 +636,90 @@ describe('relistThreadsAfterGaps', () => {
       } finally {
         stop();
         Thread.hasServerSideListSupport = previous;
+      }
+    }
+  );
+
+  it.each([true, false])(
+    'restores the failed latest reply page after a live reconnect (page includes live reply: %s)',
+    async (includesLive) => {
+      const { hasServerSideListSupport, hasServerSideSupport } = Thread;
+      Thread.hasServerSideListSupport = Thread.hasServerSideSupport = FeatureSupport.Stable;
+      const mx = createClient({
+        baseUrl: 'https://example.org',
+        userId: READER,
+        timelineSupport: true,
+      });
+      const room = new Room(ROOM, mx, READER, { timelineSupport: true });
+      mx.store.storeRoom(room);
+      vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+      vi.spyOn(mx, 'createMessagesRequest').mockResolvedValue({
+        chunk: [],
+        start: 'fwd',
+        end: 'back',
+      });
+      const prior = sdkReply('$loaded', '$prior', 500);
+      const missed = sdkReply('$loaded', '$missed', 700);
+      const live = sdkReply('$loaded', '$live', 800);
+      const listed = listedRoot('$loaded', 700, { latest_event: missed, count: 2 });
+      vi.spyOn(mx, 'createThreadListMessagesRequest').mockImplementation(async () => ({
+        start: 'recent',
+        chunk: [structuredClone(listed)],
+      }));
+      const oldRoot = listedRoot('$loaded', 500, { latest_event: prior });
+      vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(oldRoot);
+      const thread = room.createThread(
+        '$loaded',
+        new MatrixEvent({ ...oldRoot, room_id: ROOM }),
+        [],
+        false
+      );
+      thread.initialEventsFetched = true;
+      const add = (raw: IEvent) =>
+        room.addLiveEvents([new MatrixEvent(raw)], { addToState: false });
+      const failure = new ConnectionError('latest reply page failed');
+      const retry = deferred<{ chunk: IEvent[]; next_batch: string }>();
+      const relations = vi
+        .spyOn(mx, 'fetchRelations')
+        .mockRejectedValueOnce(failure)
+        .mockReturnValueOnce(retry.promise);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const stop = relistThreadsAfterGaps(mx);
+      const ready = threadListGapReadyAtom(room);
+      const ids = () => thread.liveTimeline.getEvents().map((event) => event.getId());
+      try {
+        await add(prior);
+        expect(ids()).toEqual(['$prior']);
+        room.resetLiveTimeline('sync-back', 'sync-forward');
+        await vi.waitFor(() =>
+          expect(warn.mock.calls.map(([, error]) => error)).toContain(failure)
+        );
+        expect(ids()).toEqual([]);
+        expect(appJotaiStore.get(ready)).toBe(false);
+
+        await add(live);
+        expect(ids()).toEqual(['$live']);
+        const tail = thread.liveTimeline;
+        const liveEvent = thread.findEventById('$live');
+        expect(tail.getPaginationToken(Direction.Backward)).toBeNull();
+        mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting);
+        await settle();
+        expect(appJotaiStore.get(ready)).toBe(false);
+        expect(relations).toHaveBeenCalledTimes(2);
+
+        retry.resolve({
+          chunk: includesLive ? [live, missed, prior] : [missed, prior],
+          next_batch: 'older',
+        });
+        await vi.waitFor(() => expect(appJotaiStore.get(ready)).toBe(true));
+        expect(thread.liveTimeline).toBe(tail);
+        expect(ids()).toEqual(['$prior', '$missed', '$live']);
+        expect(thread.findEventById('$live')).toBe(liveEvent);
+        expect(tail.getPaginationToken(Direction.Backward)).toBe('older');
+      } finally {
+        stop();
+        warn.mockRestore();
+        Object.assign(Thread, { hasServerSideListSupport, hasServerSideSupport });
       }
     }
   );
