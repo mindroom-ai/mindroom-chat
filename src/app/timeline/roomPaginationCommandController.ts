@@ -18,6 +18,7 @@ import {
 } from '../event-store/cache/cachedHistoryReplies';
 import {
   recalibrateTimelinePagination,
+  sameTimelines,
   timelineToEventsCount,
   type RecalibrateFilterOpts,
   type Timeline,
@@ -78,31 +79,29 @@ export const useRoomPaginationCommandController = ({
       if (!firstTimeline) return;
       const timelineSet = room.getUnfilteredTimelineSet();
       const stillRegistered = () => timelineSet.getTimelines().includes(firstTimeline);
-      const liveAtStart = timelineSet.getLiveTimeline();
-      const followsLive = currentLinkedTimelines.includes(liveAtStart);
-      const matchesPageChain = (chain: Timeline['linkedTimelines']) =>
-        chain === currentLinkedTimelines ||
-        (chain.length === currentLinkedTimelines.length &&
-          chain.every((tl, index) => tl === currentLinkedTimelines[index]));
       const stillViewingChain = () =>
         alive() &&
         roomIdRef.current === room.roomId &&
         !threadIdRef?.current &&
-        matchesPageChain(linkedTimelinesRef.current) &&
+        sameTimelines(currentLinkedTimelines, linkedTimelinesRef.current) &&
         stillRegistered();
 
       // A forward page can link history behind the displayed edge after a jump to live.
       // Let the pager adopt the already-loaded rows without reading or updating the cache.
-      if (
-        firstTimeline.getNeighbouringTimeline(Direction.Backward) &&
-        !firstTimeline.getPaginationToken(Direction.Backward)
-      ) {
-        if (stillViewingChain()) await handleTimelinePagination(true);
+      if (firstTimeline.getNeighbouringTimeline(Direction.Backward)) {
+        if (!firstTimeline.getPaginationToken(Direction.Backward) && stillViewingChain()) {
+          await handleTimelinePagination(true);
+        }
         return;
       }
 
+      // A successor linked before this request does not move the backward edge. Fence the
+      // snapshot against changes to the SDK chain, not against the window showing only part of it.
+      const sdkChain = getLinkedTimelines(firstTimeline);
+      const liveAtStart = timelineSet.getLiveTimeline();
+      const followsLive = sdkChain.includes(liveAtStart);
       const rFilterOpts = recalibrateFilterOptsRef.current;
-      const earliestLoadedEvent = getEarliestLoadedRoomEvent(room, currentLinkedTimelines);
+      const earliestLoadedEvent = getEarliestLoadedRoomEvent(room, sdkChain);
       const earliestAnchor = getRoomCursorAnchor(earliestLoadedEvent?.event);
       const mapper = mx.getEventMapper();
       const cachePageLimit = Math.min(
@@ -119,10 +118,7 @@ export const useRoomPaginationCommandController = ({
 
       if (!stillViewingChain()) return;
       if (followsLive && timelineSet.getLiveTimeline() !== liveAtStart) return;
-      // A limited sync can relink a registered timeline before React shows the new chain.
-      // The page's cursor and room-start proof apply only to the chain and anchor it read.
-      const sdkChain = getLinkedTimelines(firstTimeline);
-      if (!matchesPageChain(sdkChain)) return;
+      if (!sameTimelines(sdkChain, getLinkedTimelines(firstTimeline))) return;
       const currentEarliest = getEarliestLoadedRoomEvent(room, sdkChain);
       if (
         compareCachedPaginationAnchors(
@@ -137,7 +133,7 @@ export const useRoomPaginationCommandController = ({
         if (firstTimeline.getPaginationToken(Direction.Backward) !== null) {
           firstTimeline.setPaginationToken(null, Direction.Backward);
           setTimeline((currentTimeline) =>
-            matchesPageChain(currentTimeline.linkedTimelines)
+            sameTimelines(currentLinkedTimelines, currentTimeline.linkedTimelines)
               ? { ...currentTimeline }
               : currentTimeline
           );

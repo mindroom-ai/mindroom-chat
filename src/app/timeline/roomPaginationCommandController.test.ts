@@ -22,7 +22,7 @@ import type { Timeline } from '../event-store/timeline/timelinePagination';
 import * as roomUtils from '../matrix/room';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import {
-  canPageRoomBack,
+  canPageRoom,
   useRetryAfterPageWithoutRows,
   useRoomWindowPaginator,
 } from './roomTimelinePaginationWindow';
@@ -372,7 +372,7 @@ describe('useRoomPaginationCommandController', () => {
       const rows = linkedTimelines.flatMap((tl) => tl.getEvents());
       const rowsRef = useLatestRef(rows);
       // There is no cached history. The short window's back sentinel, if mounted, is in view.
-      const showBack = range.start > 0 || canPageRoomBack(linkedTimelines[0]);
+      const showBack = range.start > 0 || canPageRoom(linkedTimelines[0], Direction.Backward);
       const scroller = {
         scrollTop: 0,
         offsetHeight: 720,
@@ -448,6 +448,81 @@ describe('useRoomPaginationCommandController', () => {
       unmount();
     }
   });
+
+  it.each(['back', 'front'])(
+    'can page at the %s after a live back page links an older context',
+    async (edge) => {
+      const { mx, room, message } = makePaginationRoom();
+      mx.store.storeRoom(room);
+      const timelineSet = room.getUnfilteredTimelineSet();
+      const older = timelineSet.addTimeline();
+      const live = timelineSet.getLiveTimeline();
+      const overlap = message(5);
+      timelineSet.addEventsToTimeline(
+        [overlap, message(4), message(3), message(2)],
+        true,
+        false,
+        older,
+        'older'
+      );
+      older.setPaginationToken('forward', Direction.Forward);
+      timelineSet.addEventsToTimeline([message(7)], true, false, live, 'before-live');
+      const reply =
+        Promise.withResolvers<Awaited<ReturnType<MatrixClient['createMessagesRequest']>>>();
+      const fetch = vi
+        .spyOn(mx, 'createMessagesRequest')
+        .mockReturnValueOnce(reply.promise)
+        .mockResolvedValueOnce({
+          start: 'older',
+          end: 'more',
+          chunk: [message(1).event as IRoomEvent],
+        });
+      loadRoomCachedPaginationSnapshotMock.mockResolvedValue({ status: 'cache-miss' });
+      const { view, show, paginate, unmount } = await mountRoomPagination(mx, room, {
+        linkedTimelines: [live],
+        range: { start: 0, end: 1 },
+      });
+      try {
+        let pending!: Promise<void>;
+        await act(async () => {
+          pending = paginate(true);
+        });
+        expect(fetch).toHaveBeenCalledTimes(1);
+        const back = edge === 'back';
+        const focused = {
+          linkedTimelines: [older],
+          range: back ? { start: 0, end: 2 } : { start: 2, end: 4 },
+        };
+        show(focused);
+        await act(async () => {
+          reply.resolve({
+            start: 'before-live',
+            end: 'middle',
+            chunk: [message(6).event as IRoomEvent, overlap.event as IRoomEvent],
+          });
+          await pending;
+        });
+        expect(view.timeline).toBe(focused);
+        expect(older.getPaginationToken(Direction.Forward)).toBeNull();
+        expect(canPageRoom(older, back ? Direction.Backward : Direction.Forward)).toBe(true);
+
+        // At the back, the front is still outside the window. One request must fetch older rows.
+        await act(() => paginate(back));
+        expect(view.timeline.linkedTimelines).toEqual([older, live]);
+        expect(view.timeline.range).toEqual(back ? { start: 1, end: 3 } : { start: 2, end: 4 });
+        expect(
+          view.timeline.linkedTimelines.flatMap((tl) =>
+            tl.getEvents().map((event) => event.getId())
+          )
+        ).toEqual(
+          back ? ['$1', '$2', '$3', '$4', '$5', '$6', '$7'] : ['$2', '$3', '$4', '$5', '$6', '$7']
+        );
+        expect(fetch).toHaveBeenCalledTimes(back ? 2 : 1);
+      } finally {
+        unmount();
+      }
+    }
+  );
 
   it('joins and clears an active backward pagination', async () => {
     const timeline = makeTimeline([makeRoomEvent('$loaded')]);

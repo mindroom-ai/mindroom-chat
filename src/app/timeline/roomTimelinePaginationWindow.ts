@@ -43,10 +43,10 @@ import { useLatestRef } from '../lib/hooks/useLatestRef';
 
 type SetTimeline = Dispatch<SetStateAction<Timeline>>;
 
-/** The first displayed segment can have older SDK rows linked behind it but not on screen yet. */
-export const canPageRoomBack = (edge: EventTimeline | undefined): boolean =>
-  typeof edge?.getPaginationToken(Direction.Backward) === 'string' ||
-  Boolean(edge?.getNeighbouringTimeline(Direction.Backward));
+/** A displayed edge can have already-linked SDK rows beyond it, even without a token. */
+export const canPageRoom = (edge: EventTimeline | undefined, direction: Direction): boolean =>
+  typeof edge?.getPaginationToken(direction) === 'string' ||
+  Boolean(edge?.getNeighbouringTimeline(direction));
 
 /**
  * A window that reached the newest row keeps reaching it when rows join without a live event,

@@ -58,7 +58,7 @@ import { isIgnoredFilterActive } from '../event-store/threads/roomThreadOverview
 import { useViewScopedFlag, useViewScopedState } from './roomTimelineViewScope';
 import { useLatestPinAsked, useTimelineRowJumps } from './roomTimelineScroll';
 import {
-  canPageRoomBack,
+  canPageRoom,
   useRetryAfterPageWithoutRows,
   useRoomWindowPaginator,
   useWindowHoldsWholeFolds,
@@ -584,9 +584,8 @@ export function RoomRowsTimeline({
   });
 
   // Read the SDK edges directly: empty pages can reach the start, and a relink can add history.
-  const canPaginateRoomBack = canPageRoomBack(firstRoomTimelineRef.current);
-  const canPaginateRoomFront =
-    typeof lastRoomTimelineRef.current?.getPaginationToken(Direction.Forward) === 'string';
+  const canPaginateRoomBack = canPageRoom(firstRoomTimelineRef.current, Direction.Backward);
+  const canPaginateRoomFront = canPageRoom(lastRoomTimelineRef.current, Direction.Forward);
   const showRoomIntro =
     state.liveTimelineLinked &&
     activeTimelineRange.start === 0 &&
