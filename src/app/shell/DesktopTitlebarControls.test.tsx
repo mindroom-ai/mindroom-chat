@@ -10,11 +10,13 @@ import { makeRecentThreadsAtom } from '../event-store/threads/recentThreads';
 import { archivedRoomsAtom } from '../matrix/state/archivedRooms';
 import { allRoomsAtom } from '../matrix/state/roomList';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { putSession } from '../matrix/session/sessions';
 import type { DesktopBridge } from '../lib/desktopBridge';
 import { getOutsideNeedsYouPath } from '../routes/pathSearchParam';
 import { getSpaceThreadsPath } from '../routes/pathUtils';
 import { DesktopPageNavContext, type DesktopPageNav } from '../sidebar/desktopPageNavState';
 import { InRoomEventRouteContext } from '../timeline/inRoomEventRoute';
+import { ClientLayout } from './ClientLayout';
 import { DesktopTitlebarControls } from './DesktopTitlebarControls';
 
 vi.unmock('../ui/glass/GlassPrimitives');
@@ -157,6 +159,7 @@ describe('DesktopTitlebarControls', () => {
   afterEach(() => {
     cleanup();
     window.history.replaceState(null, '', '/');
+    localStorage.clear();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -269,6 +272,41 @@ describe('DesktopTitlebarControls', () => {
     expect(screen.queryByRole('menu')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     await waitFor(() => expect(window.location.pathname).toBe('/threads/'));
+  });
+
+  it('records All threads only when the active account actually opens it', () => {
+    const signIn = (name: string, lastKnownPath: string) =>
+      putSession({
+        baseUrl: 'https://example.org',
+        userId: `@${name}:example.org`,
+        deviceId: 'DEVICE',
+        accessToken: 'fake',
+        lastKnownPath,
+      }).sessionId;
+    const store = createStore();
+    const page = (account: string) => (
+      <Provider store={store}>
+        <MatrixClientProvider value={mx}>
+          <BrowserRouter>
+            <ClientLayout key={account} Chrome={DesktopTitlebarControls} nav={null}>
+              <Link to="/threads/">Global threads</Link>
+              <Link to="/home/">Home</Link>
+            </ClientLayout>
+          </BrowserRouter>
+        </MatrixClientProvider>
+      </Provider>
+    );
+    window.history.replaceState({ idx: 0 }, '', '/threads/');
+    const { rerender } = render(page(signIn('alice', '/threads/')));
+    // A switch in another tab keys a new account's shell onto the same history entry.
+    act(() => rerender(page(signIn('bob', '/home/'))));
+    expect(window.location.pathname).toBe('/home/');
+    expect(window.history.state?.idx).toBe(0);
+    expect(openRecents().queryByRole('menuitem', { name: /^All threads/ })).toBeNull();
+
+    go('Global threads');
+    go('Home');
+    expect(openRecents().getByRole('menuitem', { name: /^All threads/ })).toBeTruthy();
   });
 
   it('records a settled bare event permalink as a room visit and omits it while current', () => {
