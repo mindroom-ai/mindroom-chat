@@ -6,11 +6,14 @@ import {
   expectNoUnexpectedBrowserDiagnostics,
 } from '../helpers/browserDiagnostics';
 import {
+  createHiddenOverviewFilterState,
   createPrivateRoom,
   loginToMatrix,
+  seedRoomOverviewState,
   sendRoomMessage,
   setAccountData,
 } from '../helpers/matrix';
+import { startRideSampling, stopRideSampling } from '../helpers/rideRecorder';
 
 /**
  * Scroll-stability probe for the virtualized timeline (informational). A
@@ -23,7 +26,9 @@ import {
  */
 
 const hasCredentials = !!process.env.E2E_USERNAME;
-const REPLY_COUNT = Number(process.env.PERF_REPLY_COUNT ?? 250);
+const MESSAGE_COUNT = 250;
+const WHEEL_DELTA_PX = -1_000;
+const MIN_RIDE_TRAVEL_PX = 5_000;
 
 test.describe('PERF: timeline scroll stability under expand-all', () => {
   test.skip(!hasCredentials, 'E2E_USERNAME / E2E_PASSWORD not set');
@@ -49,119 +54,116 @@ test.describe('PERF: timeline scroll stability under expand-all', () => {
       msgtype: 'm.text',
       body: 'Scroll stability root',
     });
-    for (let i = 1; i <= REPLY_COUNT; i += 1) {
+    let latestId = '';
+    for (let i = 1; i <= MESSAGE_COUNT; i += 1) {
       const lines = Array.from(
         { length: 10 },
         (_v, l) => `line ${l} of reply ${i} with some longer text for real row height`
       ).join('\n');
       // eslint-disable-next-line no-await-in-loop
-      await sendRoomMessage(homeserver, session.accessToken, roomId, {
+      latestId = await sendRoomMessage(homeserver, session.accessToken, roomId, {
         msgtype: 'm.text',
         body: `Stability reply ${i}\n${lines}`,
       });
     }
 
     await loginWithPassword(page, { homeserver, username, password });
-    await page.goto(`/home/${encodeURIComponent(roomId)}`);
-    await page.waitForSelector('[data-message-item]', { timeout: 60_000 });
-    await page.waitForTimeout(2_500);
-
-    await page.getByRole('button', { name: 'Expand all long messages' }).click();
-    await page.waitForTimeout(1_200);
-
-    await page.evaluate(() => {
-      const win = window as Window & {
-        __jumpSamples?: { st: number; anchorTop: number; anchorSwitched: boolean }[];
-      };
-      win.__jumpSamples = [];
-      const row = document.querySelector('[data-message-item]');
-      let el: HTMLElement | null = row?.parentElement ?? null;
-      while (el) {
-        const { overflowY } = getComputedStyle(el);
-        if ((overflowY === 'auto' || overflowY === 'scroll') && el.scrollHeight > el.clientHeight)
-          break;
-        el = el.parentElement;
-      }
-      const scroller = el;
-      // Track ONE row by identity while it stays mounted and on-screen; when
-      // it leaves, re-anchor to the row nearest the viewport centre and skip
-      // that frame in the comparison.
-      let anchor: Element | null = null;
-      const pickAnchor = (): Element | null => {
-        const rows = Array.from(document.querySelectorAll('[data-message-item]'));
-        const mid = window.innerHeight / 2;
-        let best: Element | null = null;
-        let bestDist = Infinity;
-        rows.forEach((r) => {
-          const rect = r.getBoundingClientRect();
-          const d = Math.abs((rect.top + rect.bottom) / 2 - mid);
-          if (d < bestDist) {
-            bestDist = d;
-            best = r;
-          }
-        });
-        return best;
-      };
-      const sample = () => {
-        let switched = false;
-        if (!anchor || !anchor.isConnected) {
-          anchor = pickAnchor();
-          switched = true;
-        } else {
-          const rect = anchor.getBoundingClientRect();
-          if (rect.bottom < -1000 || rect.top > window.innerHeight + 1000) {
-            anchor = pickAnchor();
-            switched = true;
-          }
-        }
-        const rect = anchor?.getBoundingClientRect();
-        win.__jumpSamples?.push({
-          st: scroller ? Math.round(scroller.scrollTop) : -1,
-          anchorTop: rect ? Math.round(rect.top) : -1,
-          anchorSwitched: switched,
-        });
-        requestAnimationFrame(sample);
-      };
-      requestAnimationFrame(sample);
+    await seedRoomOverviewState({
+      page,
+      roomId,
+      userId: session.userId,
+      viewMode: 'threaded',
+      filterState: { ...createHiddenOverviewFilterState(), sortDirection: 'asc' },
     });
+    await page.goto(`/home/${encodeURIComponent(roomId)}`);
+    const inner = page.getByTestId('room-virtual-inner');
+    const latest = inner.locator(`[data-message-id="${latestId}"]`);
+    const showFull = latest.getByRole('button', { name: 'Show full message', exact: true });
+    const showLess = latest.getByRole('button', { name: 'Show less', exact: true });
+    const clippedPixels = (expanded: boolean) =>
+      latest
+        .locator(`[data-expanded="${expanded}"]`)
+        .evaluate((content) => content.scrollHeight - content.clientHeight, undefined, {
+          timeout: 5_000,
+        });
+    await expect(latest).toBeInViewport({ timeout: 30_000 });
+    await expect(showFull).toBeVisible();
+    await expect.poll(() => clippedPixels(false)).toBeGreaterThan(1);
 
-    // Real wheel input: fast upward flicks.
-    await page.locator('[data-message-item]').first().hover();
+    const aimWheel = async () => {
+      const point = await inner.evaluate((list) => {
+        let scroller = list.parentElement;
+        while (scroller && !['auto', 'scroll'].includes(getComputedStyle(scroller).overflowY))
+          scroller = scroller.parentElement;
+        if (!scroller || scroller.scrollHeight <= scroller.clientHeight)
+          throw new Error('Scrollable room rows not found');
+        const { left, top } = scroller.getBoundingClientRect();
+        const x = left + scroller.clientWidth / 2;
+        const y = top + scroller.clientHeight / 2;
+        if (!scroller.contains(document.elementFromPoint(x, y)))
+          throw new Error('Wheel target is outside the room scroller');
+        return { x, y };
+      });
+      await page.mouse.move(point.x, point.y);
+    };
+    const wheelUp = async () => {
+      await page.mouse.wheel(0, WHEEL_DELTA_PX);
+      await page.waitForTimeout(35);
+    };
+    // The toggle belongs to the leading virtual tile. Reach it as a reader would.
+    const expandAll = inner.getByRole('button', { name: 'Expand all long messages', exact: true });
+    await aimWheel();
+    for (let i = 0; i < 120; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      if (await expandAll.isVisible()) break;
+      // eslint-disable-next-line no-await-in-loop
+      await wheelUp();
+    }
+    await expect(expandAll, 'Wheel navigation did not mount the leading bulk control').toBeVisible();
+    await expandAll.click({ timeout: 5_000 });
+    await expect(
+      inner.getByRole('button', { name: 'Collapse all long messages', exact: true })
+    ).toBeVisible();
+    await page
+      .getByRole('button', { name: 'Jump to Latest', exact: true })
+      .click({ timeout: 5_000 });
+    await expect(latest).toBeInViewport();
+    await expect(showLess).toBeVisible();
+    await expect.poll(() => clippedPixels(true)).toBeLessThanOrEqual(1);
+
+    await aimWheel();
+    await startRideSampling(page, { measureVisualTravel: true });
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+    // Keep the original real wheel stream and settling tail.
     for (let i = 0; i < 60; i += 1) {
       // eslint-disable-next-line no-await-in-loop
-      await page.mouse.wheel(0, -1000);
-      // eslint-disable-next-line no-await-in-loop
-      await page.waitForTimeout(35);
+      await wheelUp();
     }
     await page.waitForTimeout(2_000);
-
-    const report = await page.evaluate(() => {
-      const win = window as Window & {
-        __jumpSamples?: { st: number; anchorTop: number; anchorSwitched: boolean }[];
-      };
-      const s = win.__jumpSamples ?? [];
-      let jumps = 0;
-      let maxJump = 0;
-      let total = 0;
-      for (let i = 1; i < s.length; i += 1) {
-        if (s[i]!.anchorSwitched) continue;
-        const dSt = s[i]!.st - s[i - 1]!.st;
-        if (Math.abs(dSt) > 2000) continue;
-        const dAnchor = s[i]!.anchorTop - s[i - 1]!.anchorTop;
-        const residual = Math.abs(dAnchor + dSt);
-        if (residual > 40 && s[i]!.anchorTop !== -1 && s[i - 1]!.anchorTop !== -1) {
-          jumps += 1;
-          maxJump = Math.max(maxJump, residual);
-          total += residual;
-        }
+    const { frames } = await stopRideSampling(page);
+    const report = {
+      frames: frames.length,
+      anchoredFrames: 0,
+      visibleJumpFrames: 0,
+      maxVisibleJumpPx: 0,
+      totalJumpPx: 0,
+      signedVisualTravelPx: 0,
+      movingComparisons: 0,
+    };
+    frames.slice(1).forEach((frame, index) => {
+      // visualDeltaPx compares the same row, visible at the start of the interval.
+      if (frame.visualDeltaPx === undefined) return;
+      report.anchoredFrames += 1;
+      report.signedVisualTravelPx += frame.visualDeltaPx;
+      const scrollDelta = frame.scrollTop - frames[index]!.scrollTop;
+      if (Math.abs(scrollDelta) > 2_000) return;
+      if (scrollDelta < -1) report.movingComparisons += 1;
+      const residual = Math.abs(frame.visualDeltaPx + scrollDelta);
+      if (residual > 40) {
+        report.visibleJumpFrames += 1;
+        report.maxVisibleJumpPx = Math.max(report.maxVisibleJumpPx, residual);
+        report.totalJumpPx += residual;
       }
-      return {
-        frames: s.length,
-        anchoredFrames: s.filter((sample) => sample.anchorTop !== -1).length,
-        visibleJumpFrames: jumps,
-        maxVisibleJumpPx: maxJump,
-        totalJumpPx: total,
-      };
     });
 
     // eslint-disable-next-line no-console
@@ -171,11 +173,11 @@ test.describe('PERF: timeline scroll stability under expand-all', () => {
       contentType: 'application/json',
     });
 
-    // The jump metric is informational, but a run that never sampled — or
-    // whose sampler never located an anchor row, which silently zeroes the
-    // jump counts — must not pass as a no-op.
+    // The jump metric is informational. Idle anchor samples are not wheel coverage.
     expect(report.frames).toBeGreaterThan(20);
     expect(report.anchoredFrames).toBeGreaterThan(20);
+    expect(report.signedVisualTravelPx).toBeGreaterThan(MIN_RIDE_TRAVEL_PX);
+    expect(report.movingComparisons).toBeGreaterThanOrEqual(MIN_RIDE_TRAVEL_PX / -WHEEL_DELTA_PX);
     await expectNoUnexpectedBrowserDiagnostics(diagnostics, 'perf-thread-scroll-stability');
   });
 });
