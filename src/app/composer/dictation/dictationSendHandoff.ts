@@ -562,6 +562,8 @@ export const startDetachedDictationSend = (
     if (activeStaged.length > 0) {
       let failedUpload = false;
       const isAborted = () => !isLive();
+      const stillStagedLive = (item: TUploadItem) =>
+        isLive() && attachments.snapshot(roomId).staged.some((entry) => entry.file === item.file);
       const prepResult = await prepareAndUploadDeferredAttachments({
         room: liveRoom,
         items: activeStaged,
@@ -579,18 +581,9 @@ export const startDetachedDictationSend = (
         uploadItem: input.uploadItem
           ? (item) =>
               input.uploadItem!(item).then(
-                () =>
-                  isLive() &&
-                  attachments.snapshot(roomId).staged.some((entry) => entry.file === item.file)
-                    ? item
-                    : undefined,
+                () => (stillStagedLive(item) ? item : undefined),
                 () => {
-                  if (
-                    isLive() &&
-                    attachments.snapshot(roomId).staged.some((entry) => entry.file === item.file)
-                  ) {
-                    failedUpload = true;
-                  }
+                  if (stillStagedLive(item)) failedUpload = true;
                   return undefined;
                 }
               )
