@@ -88,7 +88,9 @@ for (const viewport of [
     const right = Math.min(dock.x + dock.width, line.right);
     expect(right - left).toBeGreaterThan(8);
     const x = Math.round((left + right) / 2);
-    await page.mouse.move(x, y);
+    const lateAim = viewport.width === 1280;
+    if (lateAim) await page.mouse.move(clear.x, clear.y);
+    else await page.mouse.move(x, y);
     const dy = await link.evaluate((el, y) => {
       const { top, height } = el.getClientRects()[0]!;
       return Math.round(top + height / 2 - y);
@@ -108,8 +110,10 @@ for (const viewport of [
     );
     await page.mouse.wheel(0, dy);
     expect(await scrollEnd.evaluate((result) => result.link)).toBe(href);
+    if (lateAim) await page.mouse.move(x, y);
     await scrollEnd.dispose();
     await expect(jump).toBeAttached(); // The intentional scroll-away debounce has elapsed.
+    await expect(jump).toHaveCSS('opacity', '0');
     const hit = await page.evaluate(
       ({ x, y }) => {
         const target = document.elementFromPoint(x, y);
@@ -129,6 +133,7 @@ for (const viewport of [
     await expect.poll(distance).toBeGreaterThan(96);
 
     await page.mouse.move(clear.x, clear.y);
+    await expect(jump).toHaveCSS('opacity', '1');
     await jump.click();
     await expect(jump).toHaveCount(0);
     await expect.poll(distance).toBeLessThan(2);
