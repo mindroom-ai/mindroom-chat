@@ -2,7 +2,7 @@ import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 
 export const widthRem = 24;
-export const maxHeightRem = 23;
+export const maxHeightRem = 24;
 
 export const Surface = style({
   display: 'flex',
@@ -60,7 +60,7 @@ export const Title = style({
   WebkitBoxOrient: 'vertical',
   overflow: 'hidden',
   overflowWrap: 'anywhere',
-  marginBlockStart: config.space.S200,
+  marginBlock: `${config.space.S200} 0`,
   fontSize: toRem(20),
   fontWeight: config.fontWeight.W600,
   lineHeight: 1.18,
@@ -70,7 +70,7 @@ export const Title = style({
 export const Body = style({
   flexShrink: 0,
   paddingInline: '0.875rem',
-  paddingBlock: '0.125rem 0.75rem',
+  paddingBlock: '0.125rem 0.625rem',
   selectors: { '&:focus-visible': { outlineOffset: '-2px' } },
 });
 export const Byline = style({
@@ -132,3 +132,9 @@ globalStyle(`${Footer} > span`, {
   gap: config.space.S100,
 });
 globalStyle(`${Open} svg:dir(rtl)`, { transform: 'scaleX(-1)' });
+
+globalStyle('a[data-message-link][data-mention-event-id][aria-expanded="true"]', {
+  backgroundColor: `color-mix(in srgb, ${color.Primary.Main} 16%, transparent)`,
+  borderRadius: config.radii.R300,
+  boxShadow: `0 0 0 2px color-mix(in srgb, ${color.Primary.Main} 25%, transparent)`,
+});

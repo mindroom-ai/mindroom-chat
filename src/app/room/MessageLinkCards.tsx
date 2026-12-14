@@ -43,7 +43,7 @@ type Shown = Source & { card: MessageLinkCard };
 type HoverSource = Source & { card?: MessageLinkCard };
 type Hovered = (Shown | (Source & { target: ThreadPeekTarget })) & { roomId: string };
 
-const threadPlacement = (rect: DOMRect) => {
+const threadPlacement = (link: HTMLAnchorElement, rect: DOMRect) => {
   const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
   const rtl = documentIsRightToLeft();
   const { innerWidth, innerHeight } = window;
@@ -51,8 +51,11 @@ const threadPlacement = (rect: DOMRect) => {
   const minSide = peekCss.widthRem * rem + gap + rem;
   const above = rect.top;
   const below = innerHeight - rect.bottom;
-  const right = innerWidth - rect.right;
-  const left = rect.left;
+  const table = link.closest('table')?.getBoundingClientRect();
+  const horizontal =
+    table && Math.max(innerWidth - table.right, table.left) >= minSide ? table : rect;
+  const right = innerWidth - horizontal.right;
+  const left = horizontal.left;
   const side = Math.max(right, left) >= minSide;
   const openRight = rtl ? left < minSide : right >= minSide;
   const cap = peekCss.maxHeightRem * rem;
@@ -61,9 +64,9 @@ const threadPlacement = (rect: DOMRect) => {
   // its top on the side of a link, even at the foot of the viewport.
   const anchor = side
     ? new DOMRect(
-        rect.x,
+        horizontal.x,
         Math.min(rect.y, innerHeight - maxBlockSize - rem),
-        rect.width,
+        horizontal.width,
         rect.height
       )
     : rect;
@@ -180,6 +183,20 @@ export function MessageLinkCards({
       target instanceof Node && interactiveSurface.current?.contains(target);
     const inPreview = (target: EventTarget | null) =>
       target instanceof Node && (source?.link.contains(target) || inCard(target));
+    // The part of this row between the opener and a card beside the table, including the gap.
+    const inTableTransit = ({ clientX: x, clientY: y }: PointerEvent) => {
+      const link = source?.link;
+      const surface = interactiveSurface.current;
+      if (!link || !surface || source?.card) return false;
+      const row = link.closest('tr')?.getBoundingClientRect();
+      if (!row || y < row.top || y >= row.bottom) return false;
+      const card = surface.getBoundingClientRect();
+      const opener = link.getBoundingClientRect();
+      return (
+        (card.left >= row.right && x >= opener.right && x <= card.left) ||
+        (card.right <= row.left && x <= opener.left && x >= card.right)
+      );
+    };
     const cancelClose = () => {
       clearTimeout(closeTimer);
       closeTimer = undefined;
@@ -302,6 +319,7 @@ export function MessageLinkCards({
       const found = byMouse() ? cardOf(event.target) : undefined;
       if (found && found.link === dismissed) return;
       dismissed = undefined;
+      if (!found && inTableTransit(event)) return cancelClose();
       if (!found) return interactiveSurface.current ? leave() : hide();
       cancelClose();
       return arm(found, () => byMouse() && underPointer(found.link));
@@ -312,8 +330,8 @@ export function MessageLinkCards({
       if (event.pointerType !== 'mouse') return;
       const to = event.relatedTarget;
       if (interactiveSurface.current) {
-        if (inPreview(to)) cancelClose();
-        else if (inPreview(event.target)) leave();
+        if (inPreview(to) || (to instanceof Node && inTableTransit(event))) cancelClose();
+        else if (!to || inPreview(event.target)) leave();
         return;
       }
       const left = source?.link ?? dismissed;
@@ -429,7 +447,8 @@ export function MessageLinkCards({
   const plugin = visible && 'card' in visible ? visible.card : undefined;
   const interactive = !!thread || plugin?.hoverCardInteractive;
   const hoverAnchor = visible?.link.getBoundingClientRect();
-  const placement = hoverAnchor && thread ? threadPlacement(hoverAnchor) : undefined;
+  const placement =
+    visible && hoverAnchor && thread ? threadPlacement(visible.link, hoverAnchor) : undefined;
   const maxBlockSize = placement?.maxBlockSize;
   const hoverContent = useMemo(() => {
     const HoverCard = plugin?.hoverCard;

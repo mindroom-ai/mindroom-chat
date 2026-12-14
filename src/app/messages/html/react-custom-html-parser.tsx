@@ -191,6 +191,25 @@ function UserMentionName({
   return <>{name ? `@${name}` : revealDirectionControls(userId)}</>;
 }
 
+/** Both labeled permalinks and auto pills belong to the nearest message link host. */
+function MessageEventLink({ children, href, onClick, ...props }: ComponentPropsWithoutRef<'a'>) {
+  const host = useContext(MessageLinkHostContext);
+  return (
+    <a
+      {...props}
+      href={href}
+      data-message-link={host}
+      onClick={(event) => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+          return;
+        onClick?.(event);
+      }}
+    >
+      {children}
+    </a>
+  );
+}
+
 const unredactedSummary = (room: Room | null, info: ThreadSummaryInfo | undefined) => {
   if (!room || !info) return undefined;
   if (
@@ -222,24 +241,6 @@ export const getMessageLinkThreadTitle = (
   if (thread?.replyToEvent) collect(thread.replyToEvent);
   return pickLatestThreadSummaryInfo(...infos)?.summaryText?.trim();
 };
-
-/** Both labeled permalinks and auto pills belong to the nearest message link host. */
-function MessageEventLink({ children, onClick, ...props }: ComponentPropsWithoutRef<'a'>) {
-  const host = useContext(MessageLinkHostContext);
-  return (
-    <a
-      {...props}
-      data-message-link={host}
-      onClick={(event) => {
-        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
-          return;
-        onClick?.(event);
-      }}
-    >
-      {children}
-    </a>
-  );
-}
 
 /** An auto-labeled link names the thread if known, or the message's destination otherwise. */
 function MessageLinkPill({
