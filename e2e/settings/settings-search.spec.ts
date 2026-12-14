@@ -255,7 +255,9 @@ test('a desktop notification heading and its scope share one line', async ({ pag
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   const heading = await textLayout(group.getByText('All Messages', { exact: true }));
   const label = await textLayout(scope);
-  expect(Math.abs(heading.top + heading.bottom - (label.top + label.bottom))).toBeLessThanOrEqual(3);
+  expect(Math.abs(heading.top + heading.bottom - (label.top + label.bottom))).toBeLessThanOrEqual(
+    3
+  );
 });
 
 const checkPhoneNotifications = async (page: Page, prefix: string, german = false) => {
