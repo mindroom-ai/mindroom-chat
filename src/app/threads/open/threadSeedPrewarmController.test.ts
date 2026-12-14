@@ -52,23 +52,40 @@ const makeRootEvent = () =>
   });
 
 let harnessRenderer: ReactTestRenderer | undefined;
-function Harness({ mx, room, sessionId }: { mx: MatrixClient; room: Room; sessionId: string }) {
+function Harness({
+  mx,
+  room,
+  sessionId,
+  extraThreadId,
+}: {
+  mx: MatrixClient;
+  room: Room;
+  sessionId: string;
+  extraThreadId?: string;
+}) {
   useThreadSeedPrewarmController({
     room,
     mx,
     sessionId,
     prefetchDepthRef: { current: 10_000 },
-    priorityTargets: [{ threadId: THREAD_ID }],
+    priorityTargets: (extraThreadId ? [THREAD_ID, extraThreadId] : [THREAD_ID]).map((threadId) => ({
+      threadId,
+    })),
     debugTraceId: 'prewarm-test',
   });
   return null;
 }
 
-const showRoom = async (mx: MatrixClient, room: Room, engine: SyncEngine) => {
+const showRoom = async (
+  mx: MatrixClient,
+  room: Room,
+  engine: SyncEngine,
+  extraThreadId?: string
+) => {
   const element = React.createElement(
     SyncEngineProvider,
     { engine } as SyncEngineProviderProps,
-    React.createElement(Harness, { mx, room, sessionId: engine.sessionId })
+    React.createElement(Harness, { mx, room, sessionId: engine.sessionId, extraThreadId })
   );
   await act(async () => {
     if (harnessRenderer) harnessRenderer.update(element);
@@ -100,12 +117,13 @@ afterEach(() => {
 });
 
 describe('threadSeedPrewarmController cache-only seeds', () => {
-  const setup = () => {
+  const setup = (rootLoaded = true) => {
     const rootEvent = makeRootEvent();
     const room = {
       roomId: ROOM_ID,
       getThread: () => null,
-      findEventById: (eventId: string) => (eventId === THREAD_ID ? rootEvent : undefined),
+      findEventById: (eventId: string) =>
+        rootLoaded && eventId === THREAD_ID ? rootEvent : undefined,
       getLastActiveTimestamp: () => 0,
     } as unknown as Room;
     const fetchRelations = vi.fn(async () => ({
@@ -117,26 +135,47 @@ describe('threadSeedPrewarmController cache-only seeds', () => {
       fetchRelations,
       getRoom: () => room,
     } as unknown as MatrixClient;
-    const persistThreadEventCache = vi.fn();
+    const persist = createEnginePersistFacade({ sessionId: SESSION_ID });
+    const writes: unknown[] = [
+      vi.spyOn(persist, 'persistThreadEventCache'),
+      vi.spyOn(persist, 'persistRoomEventCache'),
+    ];
+    const forRoom = persist.forRoom;
+    const lease = vi.spyOn(persist, 'forRoom').mockImplementation((room) => {
+      const operation = forRoom(room);
+      writes.push(
+        vi.spyOn(operation, 'persistThreadEventCache'),
+        vi.spyOn(operation, 'persistRoomEventCache')
+      );
+      return operation;
+    });
     const engine = {
       scheduler: createBackfillScheduler({ mx }),
-      persist: { ...createEnginePersistFacade({ sessionId: SESSION_ID }), persistThreadEventCache },
+      persist,
       sessionId: SESSION_ID,
     } as unknown as SyncEngine;
-    return { mx, room, engine, fetchRelations, persistThreadEventCache };
+    const expectNoWrites = () => {
+      expect(lease).toHaveBeenCalledWith(room);
+      writes.forEach((write) => expect(write).not.toHaveBeenCalled());
+    };
+    return { mx, room, engine, fetchRelations, expectNoWrites };
   };
 
-  it('leaves cold-cache networking to the engine', async () => {
-    const { mx, room, engine, fetchRelations, persistThreadEventCache } = setup();
-    await renderPrewarm(mx, room, engine);
-    expect(fetchRelations).not.toHaveBeenCalled();
-    expect(persistThreadEventCache).not.toHaveBeenCalled();
-  });
+  it.each([true, false])(
+    'leaves the cold cache to the engine (root loaded: %s)',
+    async (rootLoaded) => {
+      const { mx, room, engine, fetchRelations, expectNoWrites } = setup(rootLoaded);
+      await renderPrewarm(mx, room, engine);
+      expect(getThreadOpenSeedSnapshot(room, THREAD_ID)).toEqual([]);
+      expect(fetchRelations).not.toHaveBeenCalled();
+      expectNoWrites();
+    }
+  );
 
   it.each([true, false])(
     'seeds a complete cached snapshot without network (relations-proven: %s)',
     async (relationSnapshotComplete) => {
-      const { mx, room, engine, fetchRelations, persistThreadEventCache } = setup();
+      const { mx, room, engine, fetchRelations, expectNoWrites } = setup();
       await saveThreadEventsToCache(
         SESSION_ID,
         ROOM_ID,
@@ -155,7 +194,7 @@ describe('threadSeedPrewarmController cache-only seeds', () => {
         '$cached-reply'
       );
       expect(fetchRelations).not.toHaveBeenCalled();
-      expect(persistThreadEventCache).not.toHaveBeenCalled();
+      expectNoWrites();
     }
   );
 });
@@ -231,14 +270,29 @@ it('does not requeue a same-ID prewarm when the previous room settles late', asy
     });
     expect(getThreadOpenSeedSnapshot(firstRoom, THREAD_ID)).toEqual([]);
 
-    // Another list render during the replacement read must not queue it again. If that
-    // read fails, an extra queued retry would be visible as a third scheduler job.
-    await showRoom(mx, nextRoom, engine);
+    // Queue another target during the replacement read, but not the active ID again.
+    const extraThreadId = '$extra:example.org';
+    await showRoom(mx, nextRoom, engine, extraThreadId);
+    expect(enqueue).toHaveBeenCalledTimes(2);
     await act(async () => {
       nextRead.reject(new Error('Cache read failed'));
       await enqueue.mock.results[1]!.value;
     });
-    expect(enqueue).toHaveBeenCalledTimes(2);
+    expect(enqueue.mock.calls.map(([job]) => job.threadId)).toEqual([
+      THREAD_ID,
+      THREAD_ID,
+      extraThreadId,
+    ]);
+    await act(async () => {
+      await enqueue.mock.results[2]!.value;
+    });
+    // The failed read is eligible again when it is next requested.
+    await showRoom(mx, nextRoom, engine);
+    expect(enqueue).toHaveBeenCalledTimes(4);
+    expect(enqueue).toHaveBeenLastCalledWith(expect.objectContaining({ threadId: THREAD_ID }));
+    await act(async () => {
+      await enqueue.mock.results[3]!.value;
+    });
     expect(getThreadOpenSeedSnapshot(nextRoom, THREAD_ID)).toEqual([]);
   } finally {
     engine.stop();

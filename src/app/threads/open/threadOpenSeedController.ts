@@ -42,7 +42,7 @@ export const createThreadOpenSeedSession = ({
     ? getThreadOpenSeedSnapshot(room, threadId)
     : [];
   const initialThreadModelSeedEvents = shouldScrollToLatestOnOpen
-    ? getLoadedThreadModelSeedEvents(room, threadId)
+    ? getLoadedThreadModelSeedEvents(room, threadId, initialThreadMemorySeedEvents)
     : [];
   const initialRoomThreadSeedEvents = hasInitialRoomThreadVisibleEvents
     ? getLoadedRoomThreadSeedEvents(room, initialRoomThreadEvents)
@@ -85,15 +85,18 @@ export const createThreadOpenSeedSession = ({
   };
 
   const applyUntargetedThreadSeed = ({ reread }: { reread: boolean }): void => {
-    if (untargetedThreadSeedApplied) return;
+    if (!shouldScrollToLatestOnOpen || untargetedThreadSeedApplied) return;
 
-    const available = reread ? getThreadOpenSeedSnapshot(room, threadId) : undefined;
+    const available = reread
+      ? getThreadOpenSeedSnapshot(room, threadId)
+      : initialThreadMemorySeedEvents;
     hydrateInitialRoomThreadSeedEvents();
     const prewarmedEvents =
-      available && available.length > initialThreadMemorySeedEvents.length
+      available.length > initialThreadMemorySeedEvents.length
         ? buildUntargetedThreadSeedEvents(available)
         : undefined;
-    const nextUntargetedThreadSeedEvents = prewarmedEvents?.length
+    const fromPrewarm = prewarmedEvents !== undefined && prewarmedEvents.length > 0;
+    const nextUntargetedThreadSeedEvents = fromPrewarm
       ? prewarmedEvents
       : initialUntargetedThreadSeedEvents;
     if (nextUntargetedThreadSeedEvents.length === 0) return;
@@ -101,13 +104,11 @@ export const createThreadOpenSeedSession = ({
     untargetedThreadSeedApplied = true;
     setSupplementalThreadEvents(threadId, nextUntargetedThreadSeedEvents);
     logTimelineDebug(debugTraceId, 'thread-open-live-seed-applied', {
-      memorySeedCount: prewarmedEvents?.length
-        ? available?.length
-        : initialThreadMemorySeedEvents.length,
+      memorySeedCount: fromPrewarm ? available.length : initialThreadMemorySeedEvents.length,
       modelSeedVisibleCount: initialThreadModelSeedEvents.length,
       roomSeedVisibleCount: initialRoomThreadEvents.length,
       seedCount: nextUntargetedThreadSeedEvents.length,
-      source: prewarmedEvents?.length ? 'room-prewarm' : 'initial',
+      source: fromPrewarm ? 'room-prewarm' : 'initial',
       threadId,
     });
   };

@@ -50,7 +50,7 @@ describe('createThreadOpenSeedSession', () => {
     );
   });
 
-  it.each([false, true])('publishes one merged seed (longer at start: %s)', (longer) => {
+  it.each([false, true])('keeps the captured seed unless the reread is longer (%s)', (longer) => {
     const cached = makeEvent('$cached', { threadRootId: '$root', ts: 2 });
     const late = makeEvent('$late', { threadRootId: '$root', ts: 3 });
     const root = makeEvent('$root', { isThreadRoot: true, ts: 1 });
@@ -67,7 +67,7 @@ describe('createThreadOpenSeedSession', () => {
       setSupplementalThreadEvents: apply,
       shouldScrollToLatestOnOpen: true,
     });
-    if (longer) saveThreadOpenSeedSnapshot(room as never, '$root', [cached, late] as never);
+    saveThreadOpenSeedSnapshot(room as never, '$root', (longer ? [cached, late] : [late]) as never);
 
     session.applyUntargetedThreadSeed({ reread: true });
     expect(apply).toHaveBeenCalledWith(

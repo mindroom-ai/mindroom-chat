@@ -413,6 +413,8 @@ const timelinePinBase = (scroll: TimelineScrollSetup, list: TimelineListLedger) 
   contentRef: scroll.contentRef,
   startAligned: list.startAligned,
   scrollToBottomRef: scroll.scrollToBottomRef,
+  widthReflowRef: scroll.widthReflowRef,
+  bottomFollow: scroll.bottomFollow,
 });
 
 /** Shared base fields for `useRoomFocusScrollController` from viewport setup. */
@@ -424,7 +426,6 @@ export const timelineFocusBase = (
   feature: Pick<ReturnType<typeof useTimelineMessageFeature>, 'editingEventId'>
 ) => ({
   ...timelinePinBase(scroll, list),
-  widthReflowRef: scroll.widthReflowRef,
   alive: env.alive,
   atBottomAnchorRef: scroll.atBottomAnchorRef,
   editId: feature.editingEventId,
@@ -433,7 +434,6 @@ export const timelineFocusBase = (
   scrollRef: scroll.scrollRef,
   onBottomPin: list.clearHoldOffset,
   ownsHeldOffset: () => scroll.widthReflowRef.current.ownsHeldOffset?.() ?? false,
-  bottomFollow: scroll.bottomFollow,
 });
 
 /** Shared base fields for `useTimelineLiveEnd` from viewport setup. */
@@ -445,9 +445,7 @@ export const timelineLiveEndBase = (
   ...timelinePinBase(scroll, list),
   virtualizer: list.virtualizer,
   scrollElement: scroll.scrollElement,
-  widthReflowRef: scroll.widthReflowRef,
   onReaderGesture: list.onReaderGesture,
-  bottomFollow: scroll.bottomFollow,
   footerProbeRef: scroll.footerProbeRef,
   liveReplies: getLiveReplyStore(mx),
 });

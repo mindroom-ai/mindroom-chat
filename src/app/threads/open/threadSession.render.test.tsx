@@ -452,13 +452,18 @@ it.each([
 
       if (scenario === 'replacement window') {
         await act(async () => room.resetLiveTimeline('limited-sync-back', 'limited-sync-forward'));
+        expect(thread.liveTimeline).not.toBe(live);
         expect(view.backwardToken()).toBe('limited-sync-back');
         expect(view.hasLoadError()).toBe(true);
         expect(view.canRetryLoad()).toBe(false);
         expect(view.showsOlder()).toBe(false);
 
         await act(async () => finishConversion());
+        // The forward cursor belongs to the old segment, not the replacement live tail.
+        expect(live.getPaginationToken(Direction.Forward)).toBe('converted:limited-sync-forward');
+        expect(thread.liveTimeline.getPaginationToken(Direction.Forward)).toBeNull();
         expect(view.backwardToken()).toBe('converted:limited-sync-back');
+        expect(view.tailLoaded()).toBe(true);
         expect(view.hasLoadError()).toBe(false);
         expect(view.showsOlder()).toBe(true);
         expect(paginate).toHaveBeenCalledOnce();
