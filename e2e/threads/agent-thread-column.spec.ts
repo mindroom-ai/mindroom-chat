@@ -11,7 +11,7 @@ import {
   waitForThreadEvent,
   type AgentStack,
 } from '../helpers/agentStack';
-import { roomHeader } from '../helpers/roomMenu';
+import { roomHeader, roomMoreOptions } from '../helpers/roomMenu';
 
 // The thread column end to end: a production build with the example client plugin
 // (src/app/plugins/__fixtures__/example-plugin) against the agent stack. Every thread shows in the
@@ -133,7 +133,15 @@ test('a thread fills the page, goes beside the messages once chosen, fills it ag
   await shot(page, 'beside-reply-and-draft');
 
   // The plugin's panel opens to the right of the thread: three columns.
-  await roomHeader(page).getByRole('button', { name: 'Example panel', exact: true }).click();
+  const panelToggle = roomHeader(page).getByRole('button', { name: 'Example panel', exact: true });
+  if (await panelToggle.isVisible()) {
+    await panelToggle.click();
+  } else {
+    await roomMoreOptions(page).click();
+    const panelEntry = page.getByRole('menuitem', { name: 'Example panel', exact: true });
+    await expect(panelEntry).toBeVisible();
+    await panelEntry.click();
+  }
   await expect(examplePanel(page)).toBeVisible({ timeout: 30_000 });
   await expect(column(page)).toBeVisible();
   await expect
@@ -175,9 +183,7 @@ test('a thread fills the page, goes beside the messages once chosen, fills it ag
   await expect(pageComposer(page)).toBeHidden();
   // The room's header comes with it, its buttons in reach.
   await expect(column(page).locator('h1')).toBeVisible();
-  await expect(
-    roomHeader(page).getByRole('button', { name: 'Example panel', exact: true })
-  ).toBeVisible();
+  await expect(roomMoreOptions(page)).toBeVisible();
   expect(await storedLayout(page)).toBe('"full"');
   await shot(page, 'dragged-full');
 
