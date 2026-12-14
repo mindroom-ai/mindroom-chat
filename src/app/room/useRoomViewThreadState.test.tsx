@@ -164,6 +164,7 @@ const mountThreadState = ({
 }: {
   columnsAvailable?: boolean;
   eventId?: string;
+  forkAt?: string;
   hasMindroomAgents?: boolean;
   threadBodySwipeWithin?: RefObject<Element | null>;
   threadId?: string;
@@ -306,6 +307,14 @@ describe('useRoomViewThreadState', () => {
     mountThreadState({ threadId: '$root' });
 
     expect(bumpRecentThread).toHaveBeenCalledWith(ROOM_ID, '$root', undefined, 'Root');
+  });
+
+  it('records an open parent thread, not a return to its fork draft from elsewhere', () => {
+    const { rerender } = mountThreadState({ threadId: '$root', forkAt: '$point' });
+    expect(bumpRecentThread).not.toHaveBeenCalled();
+
+    rerender({ forkAt: undefined });
+    expect(bumpRecentThread).toHaveBeenCalledExactlyOnceWith(ROOM_ID, '$root', undefined, 'Root');
   });
 
   it('updates a new summary without bumping the thread until it is revisited', () => {

@@ -1697,7 +1697,6 @@
     "titlebar": {
       "back": "戻る",
       "forward": "進む",
-      "recentlyOpened": "最近開いた項目",
       "recentlyOpenedEmpty": "開いた場所がここに表示されます。",
       "roomOverview": "ルームの概要"
     },

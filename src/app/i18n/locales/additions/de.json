@@ -1725,7 +1725,6 @@
     "titlebar": {
       "back": "Zurück",
       "forward": "Vorwärts",
-      "recentlyOpened": "Zuletzt geöffnet",
       "recentlyOpenedEmpty": "Was du öffnest, erscheint hier.",
       "roomOverview": "Raumübersicht"
     },

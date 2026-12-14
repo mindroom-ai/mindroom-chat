@@ -111,6 +111,10 @@ const frame = (pageNav: Partial<DesktopPageNav> = {}, next = '/next', store = cr
             <Link to={next}>Next page</Link>
             <Link to={`/home/${ROOM}`}>Room</Link>
             <Link to={`/direct/${PEOPLE}?threadId=$sample`}>Thread</Link>
+            <Link to={`/direct/${PEOPLE}?threadId=$sample&forkAt=$point`}>Same-room fork</Link>
+            <Link to={`/direct/${PEOPLE}?threadId=$sample&forkAt=$point&forkRoom=`}>
+              Invalid fork
+            </Link>
             <Link to={getSpaceThreadsPath(SPACE)}>Space threads</Link>
             <Link to={getOutsideNeedsYouPath(SPACE)}>Needs you elsewhere</Link>
             <Link to="/threads/">Global threads</Link>
@@ -128,6 +132,20 @@ const frame = (pageNav: Partial<DesktopPageNav> = {}, next = '/next', store = cr
     </MatrixClientProvider>
   </Provider>
 );
+
+const go = (name: string) => fireEvent.click(screen.getByRole('link', { name }));
+const historyButton = () => screen.getByRole('button', { name: 'Recently opened' });
+const openRecents = () => {
+  fireEvent.click(historyButton());
+  return within(screen.getByRole('menu', { name: 'Recently opened' }));
+};
+
+const renderHistory = (rooms = [ROOM, PEOPLE, SPACE]) => {
+  const store = createStore();
+  store.set(allRoomsAtom, { type: 'INITIALIZE', rooms });
+  render(frame({}, '/next', store));
+  return store;
+};
 
 describe('DesktopTitlebarControls', () => {
   beforeEach(() => {
@@ -201,11 +219,7 @@ describe('DesktopTitlebarControls', () => {
   });
 
   it('mixes actual overviews and recent threads, and selecting a row adds one entry', async () => {
-    const store = createStore();
-    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [ROOM, PEOPLE, SPACE] });
-    render(frame({}, '/next', store));
-    const go = (name: string) => fireEvent.click(screen.getByRole('link', { name }));
-    const history = () => screen.getByRole('button', { name: 'Recently opened' });
+    const store = renderHistory();
     go('Room');
     go('Thread');
     go('Room');
@@ -229,8 +243,7 @@ describe('DesktopTitlebarControls', () => {
         summaryText: 'Duplicate of sample topic',
       });
     });
-    fireEvent.click(history());
-    const menu = within(screen.getByRole('menu', { name: 'Recently opened' }));
+    const menu = openRecents();
     const rows = menu.getAllByRole('menuitem');
     expect(rows).toHaveLength(3);
     expect(rows.map((row) => row.textContent)).toEqual([
@@ -240,40 +253,33 @@ describe('DesktopTitlebarControls', () => {
     ]);
     const thread = menu.getByRole('menuitem', { name: /Sample topic/ });
     expect(thread.textContent).toContain('Sample people');
-    fireEvent.keyDown(document.activeElement ?? history(), { key: 'End' });
+    fireEvent.keyDown(document.activeElement ?? historyButton(), { key: 'End' });
     expect(document.activeElement).toBe(thread);
     const index: unknown = window.history.state?.idx;
     fireEvent.click(thread);
     expect(new URLSearchParams(window.location.search).get('threadId')).toBe('$sample');
     expect(window.history.state?.idx).toBe(Number(index) + 1);
     expect(screen.queryByRole('menu')).toBeNull();
-    fireEvent.click(history());
-    const fromThread = within(screen.getByRole('menu', { name: 'Recently opened' }));
+    const fromThread = openRecents();
     expect(fromThread.queryByRole('menuitem', { name: /Sample topic/i })).toBeNull();
     expect(fromThread.getAllByRole('menuitem', { name: /^All threads/ })).toHaveLength(2);
     act(() => store.set(archivedRoomsAtom, new Set([ROOM])));
     expect(fromThread.queryByRole('menuitem', { name: /Sample room/ })).toBeNull();
-    fireEvent.keyDown(document.activeElement ?? history(), { key: 'Escape' });
+    fireEvent.keyDown(document.activeElement ?? historyButton(), { key: 'Escape' });
     expect(screen.queryByRole('menu')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     await waitFor(() => expect(window.location.pathname).toBe('/threads/'));
   });
 
   it('records a settled bare event permalink as a room visit and omits it while current', () => {
-    const store = createStore();
-    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [PEOPLE] });
-    render(frame({}, '/next', store));
-    const openRecents = () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Recently opened' }));
-      return within(screen.getByRole('menu', { name: 'Recently opened' }));
-    };
+    renderHistory([PEOPLE]);
 
-    fireEvent.click(screen.getByRole('link', { name: 'Room message' }));
+    go('Room message');
     fireEvent.click(screen.getByRole('button', { name: 'Resolve room message' }));
-    fireEvent.click(screen.getByRole('link', { name: 'Global threads' }));
+    go('Global threads');
     expect(openRecents().getByRole('menuitem', { name: /Sample people/ })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('link', { name: 'Room message' }));
+    go('Room message');
     fireEvent.click(screen.getByRole('button', { name: 'Resolve room message' }));
     const menu = openRecents();
     expect(menu.getByRole('menuitem', { name: /All threads/ })).toBeTruthy();
@@ -282,14 +288,7 @@ describe('DesktopTitlebarControls', () => {
 
   it('does not count Needs you elsewhere as a Space All threads visit', () => {
     window.history.replaceState({ idx: 0 }, '', getOutsideNeedsYouPath(SPACE));
-    const store = createStore();
-    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [SPACE] });
-    render(frame({}, '/next', store));
-    const go = (name: string) => fireEvent.click(screen.getByRole('link', { name }));
-    const openRecents = () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Recently opened' }));
-      return within(screen.getByRole('menu', { name: 'Recently opened' }));
-    };
+    renderHistory([SPACE]);
     const spaceOverview = { name: /All threads.*Sample space/ };
 
     go('Next page');
@@ -302,16 +301,29 @@ describe('DesktopTitlebarControls', () => {
     expect(window.location.search).toBe('');
   });
 
-  it('does not record the destination room when a cross-room fork is opened and canceled', () => {
-    const store = createStore();
-    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [ROOM, PEOPLE] });
-    render(frame({ canCollapse: false }, '/next', store));
-    for (const name of ['Room', 'Cross-room fork', 'Cancel fork', 'Global threads']) {
-      fireEvent.click(screen.getByRole('link', { name }));
-    }
+  it('keeps the parent in the list during a same-room fork draft, but not on an ordinary thread route', () => {
+    const store = renderHistory([PEOPLE]);
+    act(() => {
+      store.set(makeRecentThreadsAtom(USER), {
+        type: 'BUMP',
+        roomId: PEOPLE,
+        threadId: '$sample',
+        openedAt: Date.now(),
+        summaryText: 'Sample topic',
+      });
+    });
+    const match = { name: /Sample topic/ };
+    go('Same-room fork');
+    expect(openRecents().getByRole('menuitem', match)).toBeTruthy();
+    go('Invalid fork');
+    expect(openRecents().queryByRole('menuitem', match)).toBeNull();
+  });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Recently opened' }));
-    const menu = within(screen.getByRole('menu', { name: 'Recently opened' }));
+  it('does not record the destination room when a cross-room fork is opened and canceled', () => {
+    renderHistory([ROOM, PEOPLE]);
+    ['Room', 'Cross-room fork', 'Cancel fork', 'Global threads'].forEach(go);
+
+    const menu = openRecents();
     expect(menu.getByRole('menuitem', { name: /Sample room/ })).toBeTruthy();
     expect(menu.queryByRole('menuitem', { name: /Sample people/ })).toBeNull();
   });

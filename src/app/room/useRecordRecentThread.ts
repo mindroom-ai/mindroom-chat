@@ -1,5 +1,4 @@
 import { useEffect, useRef } from 'react';
-import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import {
   bumpRecentThread,
@@ -18,7 +17,6 @@ export function useRecordRecentThread(
   summaryInfo: ThreadSummaryInfo | undefined
 ) {
   const mx = useMatrixClient();
-  const { t } = useTranslation();
   const { roomId } = room;
   const rootEvent = threadId
     ? (room.getThread(threadId)?.rootEvent ?? room.findEventById(threadId))
@@ -40,7 +38,6 @@ export function useRecordRecentThread(
       threadRootId: threadId,
       rootEvent,
       summaryInfo,
-      t,
     });
     const previous = opened.current?.roomId === roomId ? opened.current.threadId : undefined;
     opened.current = { roomId, threadId };
@@ -54,5 +51,5 @@ export function useRecordRecentThread(
       }
     }
     if (summary) updateRecentThreadSummary(roomId, threadId, summary);
-  }, [mx, room, roomId, rootEvent, routedThreadId, summaryInfo, t, threadId]);
+  }, [mx, room, roomId, rootEvent, routedThreadId, summaryInfo, threadId]);
 }

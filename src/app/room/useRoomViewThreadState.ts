@@ -98,6 +98,7 @@ type UseRoomViewThreadStateOptions = {
   enterLiveForwardPeek?: (threadId: string) => LiveThreadBackUnder | null;
   enterLiveRoomPeek?: (peekFocus?: LiveRoomPeekFocus) => LiveThreadBackUnder | null;
   eventId?: string;
+  forkAt?: string;
   hasMindroomAgents?: boolean;
   room: Room;
   threadBodySwipeWithin?: RefObject<Element | null>;
@@ -155,6 +156,7 @@ export const useRoomViewThreadState = ({
   enterLiveForwardPeek,
   enterLiveRoomPeek,
   eventId,
+  forkAt,
   hasMindroomAgents = true,
   room,
   threadBodySwipeWithin,
@@ -685,7 +687,7 @@ export const useRoomViewThreadState = ({
   useRecordRecentThread(
     room,
     threadId,
-    effectiveViewMode === 'classic' ? undefined : effectiveThreadId,
+    forkAt || effectiveViewMode === 'classic' ? undefined : effectiveThreadId,
     effectiveThreadId ? summaryMap.get(effectiveThreadId) : undefined
   );
 

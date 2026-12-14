@@ -1697,7 +1697,6 @@
     "titlebar": {
       "back": "뒤로",
       "forward": "앞으로",
-      "recentlyOpened": "최근에 연 항목",
       "recentlyOpenedEmpty": "열어 본 곳이 여기에 표시됩니다.",
       "roomOverview": "방 개요"
     },

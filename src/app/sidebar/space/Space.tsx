@@ -20,9 +20,7 @@ import { useRoomName } from '../../matrix/hooks/useRoomMeta';
 import { getCanonicalAliasOrRoomId } from '../../matrix/matrix';
 import { LiveThreadsDock } from '../threads/LiveThreadsDock';
 import { MarkRoomsReadMenuItem } from '../../notifications/MarkRoomsReadMenuItem';
-import { CommandPaletteSearchField } from '../../command-palette/CommandPaletteSearchField';
-import { hasCustomTitlebar } from '../../lib/nativeShell';
-import * as searchFieldCss from '../../ui/SearchField.css';
+import { SidebarSearchLauncher } from '../SidebarSearchLauncher';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { MenuGroup } from '../../ui/MenuEntry';
 import { NavOptionsMenu } from '../../ui/nav/NavOptionsMenu';
@@ -336,9 +334,7 @@ export function Space() {
           <div ref={chromeRef}>
             <SpaceHeader roomIds={spaceRooms} parents={parents} sort={sort} />
             <NavCategory className={TopNavCategory}>
-              {!phone && !hasCustomTitlebar() && (
-                <CommandPaletteSearchField className={searchFieldCss.NavSearchField} />
-              )}
+              <SidebarSearchLauncher phone={phone} />
               <div className={spaceHeaderCss.ShortcutRow}>
                 <SpacePageLink
                   icon={AllThreadsIcon}

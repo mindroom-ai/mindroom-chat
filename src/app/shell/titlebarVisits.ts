@@ -8,11 +8,11 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../matrix/state/roomList';
 import { isJoinedRoom } from '../navigation/routeVisibility';
 import { resolveKnownRoomId } from '../navigation/useResolvedRoomIdOrAlias';
-import { routeSegment } from '../navigation/useRoomRouteParams';
+import { ROUTE_PARAM_SEGMENT, routeSegment } from '../navigation/useRoomRouteParams';
 import { isAllThreadsPage, isReturnToRoom, isSpaceThreadsPage } from '../routes/historyStack';
 import { getSpaceThreadsSearchParams } from '../routes/pathSearchParam';
 import { isRoomIdOrAliasSegment } from '../routes/pathUtils';
-import { parseCrossRoomForkParams } from '../event-store/threads/threadFork';
+import { getSameRoomForkAt, parseCrossRoomForkParams } from '../event-store/threads/threadFork';
 import type { InRoomEventRoute } from '../timeline/inRoomEventRoute';
 
 type Place =
@@ -34,8 +34,9 @@ function titlebarPlace(
   inRoomEventRoute: InRoomEventRoute | undefined
 ): Place | undefined {
   if (isAllThreadsPage(location)) return { kind: 'overview' };
-  const section = routeSegment(location.pathname, 1) ?? '';
-  const roomSegment = routeSegment(location.pathname, 2) ?? '';
+  const { pathname } = location;
+  const section = routeSegment(pathname, ROUTE_PARAM_SEGMENT.spaceIdOrAlias) ?? '';
+  const roomSegment = routeSegment(pathname, ROUTE_PARAM_SEGMENT.roomIdOrAlias) ?? '';
   const space = isRoomIdOrAliasSegment(section)
     ? joinedRoom(mx, resolveKnownRoomId(mx, section))
     : undefined;
@@ -56,6 +57,7 @@ function titlebarPlace(
   const room = joinedRoom(mx, resolveKnownRoomId(mx, roomSegment));
   if (!room || room.isSpaceRoom()) return undefined;
   const search = new URLSearchParams(location.search);
+  if (getSameRoomForkAt(search)) return undefined;
   const threadId = search.get('threadId');
   if (threadId) {
     return {
@@ -76,7 +78,7 @@ function titlebarPlace(
   if (forkDraft) return undefined;
 
   // Until the timeline has resolved a bare permalink it can still redirect into a thread.
-  const eventId = routeSegment(location.pathname, 3);
+  const eventId = routeSegment(pathname, ROUTE_PARAM_SEGMENT.eventId);
   if (
     eventId &&
     search.get('focusEvent') !== '1' &&

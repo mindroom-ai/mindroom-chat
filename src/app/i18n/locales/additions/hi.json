@@ -1725,7 +1725,6 @@
     "titlebar": {
       "back": "वापस",
       "forward": "आगे",
-      "recentlyOpened": "हाल ही में खोला गया",
       "recentlyOpenedEmpty": "आप जो जगहें खोलेंगे, वे यहाँ दिखेंगी।",
       "roomOverview": "रूम का अवलोकन"
     },

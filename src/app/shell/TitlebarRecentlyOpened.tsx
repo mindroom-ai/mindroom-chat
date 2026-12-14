@@ -163,7 +163,7 @@ function RecentRows({
   const { t } = useTranslation();
   const mx = useMatrixClient();
   const threads = useAtomValue(makeRecentThreadsAtom(mx.getSafeUserId()));
-  const visibleRooms = useAtomValue(navigationRoomsAtom);
+  const visibleRooms = new Set(useAtomValue(navigationRoomsAtom));
   const directs = useAtomValue(mDirectAtom);
   const { navigatePath, navigateRoom, navigateRoomThread } = useRoomNavigate();
   const seen = new Set([currentKey]);
@@ -171,7 +171,7 @@ function RecentRows({
     .sort((a, b) => b.openedAt - a.openedAt)
     .flatMap((visit) => {
       const room = visit.roomId ? mx.getRoom(visit.roomId) : undefined;
-      if (visit.roomId && (!room || !isJoinedRoom(room) || !visibleRooms.includes(visit.roomId)))
+      if (visit.roomId && (!room || !isJoinedRoom(room) || !visibleRooms.has(visit.roomId)))
         return [];
       const threadId =
         visit.kind === 'thread' && room
@@ -189,7 +189,7 @@ function RecentRows({
   return (
     <>
       <Text as="div" size="L400" className={css.RecentHeading} aria-hidden>
-        {t('mindroomUi.titlebar.recentlyOpened')}
+        {t('commandPalette.recentVisits.recentlyOpened')}
       </Text>
       <div className={css.RecentScroll}>
         {rows.length === 0 && (
@@ -265,7 +265,7 @@ export function TitlebarRecentlyOpened({
   const { triggerProps, popoverProps, toggle } = usePicker('menu', paletteOpen);
   const { close, open } = popoverProps;
   useEffect(close, [close, key]);
-  const label = t('mindroomUi.titlebar.recentlyOpened');
+  const label = t('commandPalette.recentVisits.recentlyOpened');
   return (
     <PickerPopover
       {...popoverProps}

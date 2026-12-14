@@ -1697,7 +1697,6 @@
     "titlebar": {
       "back": "返回",
       "forward": "前進",
-      "recentlyOpened": "最近開啟",
       "recentlyOpenedEmpty": "開啟過的位置會顯示在這裡。",
       "roomOverview": "房間概覽"
     },

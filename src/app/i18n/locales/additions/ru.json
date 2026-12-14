@@ -1781,7 +1781,6 @@
     "titlebar": {
       "back": "Назад",
       "forward": "Вперёд",
-      "recentlyOpened": "Недавно открытые",
       "recentlyOpenedEmpty": "Здесь будут показаны страницы, которые вы открываете.",
       "roomOverview": "Обзор комнаты"
     },

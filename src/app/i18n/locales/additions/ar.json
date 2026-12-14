@@ -1837,7 +1837,6 @@
     "titlebar": {
       "back": "رجوع",
       "forward": "إلى الأمام",
-      "recentlyOpened": "المفتوحة مؤخرًا",
       "recentlyOpenedEmpty": "ستظهر هنا الأماكن التي تفتحها.",
       "roomOverview": "نظرة عامة على الغرفة"
     },

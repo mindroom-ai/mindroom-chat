@@ -1753,7 +1753,6 @@
     "titlebar": {
       "back": "Atrás",
       "forward": "Adelante",
-      "recentlyOpened": "Elementos abiertos recientemente",
       "recentlyOpenedEmpty": "Aquí aparecerán los lugares que abras.",
       "roomOverview": "Resumen de la sala"
     },
