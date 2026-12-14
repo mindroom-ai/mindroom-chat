@@ -310,6 +310,16 @@ const watchRequests = async (page: Page, world: World, streams: Stream[]): Promi
         `${url.searchParams.get('include')}:${url.searchParams.get('from') ?? 'start'}`
       );
   });
+  // Room gap fill can replay the watched edits and titles into the thread cache.
+  await page.route(
+    (url) =>
+      decodeURIComponent(url.pathname).endsWith(`${roomPath}messages`) &&
+      url.searchParams.get('dir') === 'b',
+    async (route) => {
+      await repairGate;
+      await route.continue().catch(() => undefined);
+    }
+  );
   await page.route(
     (url) => {
       const path = decodeURIComponent(url.pathname);
