@@ -45,11 +45,15 @@ const openProof = async (
   const linked = `${intro}<a href="${href}">${label}</a>.`;
   const lines = (text: string) =>
     threeLines ? ['The editor finished the notes.', text, 'Print one copy for the desk.'] : [text];
-  const event = await say(writer, room, lines(plain).join('\n'), thread, {
-    format: 'org.matrix.custom.html',
-    formatted_body: `<p>${lines(linked).join('<br>')}</p>`,
-  });
-  const next = await say(writer, room, 'Leave final wording in the linked conversation.', thread);
+  const sendLink = () =>
+    say(writer, room, lines(plain).join('\n'), thread, {
+      format: 'org.matrix.custom.html',
+      formatted_body: `<p>${lines(linked).join('<br>')}</p>`,
+    });
+  const event = await sendLink();
+  const next = nextIsLatest
+    ? await sendLink()
+    : await say(writer, room, 'Leave final wording in the linked conversation.', thread);
   if (!nextIsLatest) {
     await say(writer, room, 'Keep one copy of the final proof at the desk.', thread);
     await say(writer, room, 'We will check the translated labels in the morning.', thread);
@@ -238,23 +242,29 @@ test('the newest reply keeps its quick reaction within mouse reach of the row', 
     const scroller = reply.closest('[data-thread-header-scroller]')!;
     scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'instant' });
   });
-  const before = await readGeometry(link);
-  const row = (await next.boundingBox())!;
-  await page.mouse.move(before.point.x, row.y + row.height - 2);
+  const newestLink = next.getByRole('link', { name: label, exact: true });
+  const previous = await readGeometry(link);
+  const newest = await readGeometry(newestLink);
+  const { row, body, visibleBottom } = newest;
+  await page.mouse.move(newest.point.x, row.y + row.height - 2);
   const toolbar = next.locator('[data-message-toolbar]');
   const quick = toolbar.getByRole('button').filter({ hasText: '👍' });
   await expect(quick).toBeVisible();
   const pill = (await toolbar.boundingBox())!;
-  // The link blocks the usual spot and there isn't room immediately below the row.
-  const body = (await next.locator('[data-reading-body]').boundingBox())!;
-  expect(before.point.x).toBeGreaterThan(pill.x);
-  expect(before.point.x).toBeLessThan(pill.x + pill.width);
-  expect(before.link.y + before.link.height).toBeGreaterThan(body.y - pill.height);
-  expect(before.link.y).toBeLessThan(body.y);
-  expect(row.y + row.height + pill.height).toBeGreaterThan(before.visibleBottom);
+  // Both links reach the usual inline-end edge and leave no vertical slot there.
+  const endLeft = body.x + body.width - pill.width;
+  expect(previous.point.x).toBeGreaterThan(endLeft);
+  expect(newest.point.x).toBeGreaterThan(endLeft);
+  expect(previous.link.y + previous.link.height).toBeGreaterThan(row.y - pill.height);
+  expect(newest.link.y - (previous.link.y + previous.link.height)).toBeLessThan(pill.height);
+  expect(newest.link.y + newest.link.height + pill.height).toBeGreaterThan(visibleBottom);
   expect(pill.y + pill.height).toBeGreaterThanOrEqual(row.y);
-  expect(before.hits).toEqual([true, true]);
-  expect(await readGeometry(link)).toEqual(before);
+  expect(pill.y + pill.height).toBeLessThanOrEqual(visibleBottom);
+  expect(pill.x + pill.width).toBeLessThanOrEqual(Math.min(previous.link.x, newest.link.x));
+  expect(previous.hits).toEqual([true, true]);
+  expect(newest.hits).toEqual([true, true]);
+  expect(await readGeometry(link)).toEqual(previous);
+  expect(await readGeometry(newestLink)).toEqual(newest);
 
   const button = (await quick.boundingBox())!;
   const x = button.x + button.width / 2;

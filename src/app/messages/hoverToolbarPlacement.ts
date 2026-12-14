@@ -276,7 +276,10 @@ export const useToolbarClearance = (
   toolbarRef: RefObject<HTMLElement | null>,
   shown: boolean
 ) => {
-  const [clearance, setClearance] = useState<{ offset: number }>();
+  const [clearance, setClearance] = useState<{
+    offset?: number;
+    placement?: 'start' | 'obstructed';
+  }>();
   const clearanceRef = useRef<typeof clearance>(undefined);
   clearanceRef.current = clearance;
   // The toolbar's usual offset from the top of its row, measured while it sits there.
@@ -300,43 +303,53 @@ export const useToolbarClearance = (
       const readingBody = row.querySelector('[data-reading-body]');
       const previous = clearanceRef.current;
       if (previous?.offset === undefined) usualOffset.current = bar.top - rowRect.top;
-      const underBar = (rect: DOMRect): Span[] => {
-        if (!(rect.width > 0 && rect.left < bar.right && rect.right > bar.left)) return [];
-        return [{ top: rect.top - rowRect.top, bottom: rect.bottom - rowRect.top }];
-      };
-      const controlSpan = (control: Element) => underBar(control.getBoundingClientRect());
-      const folds = Array.from(scroller.querySelectorAll(FOLD_BUTTON)).flatMap((button) =>
-        controlSpan(button).map((span) => ({ ...span, ownRow: row.contains(button) }))
-      );
-      const canvases = Array.from(scroller.querySelectorAll(`[${INLINE_CANVAS_ATTRIBUTE}]`))
-        .filter(
-          (card) =>
-            !row.contains(card) &&
-            Boolean(card.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING)
-        )
-        .flatMap((card) => controlSpan(card).map((span) => ({ ...span, ownRow: false })));
-      const contentActions = Array.from(row.querySelectorAll(CONTENT_ACTIONS)).flatMap(controlSpan);
-      const sender = row.querySelector(SENDER_LINE);
-      const [senderLine] = sender ? controlSpan(sender) : [];
-      const covered = coveredUntilY(scroller, bar.left, bar.right, !!readingBody) - rowRect.top;
       const usual = usualOffset.current ?? 0;
       const bodyTop = readingBody
         ? readingBody.getBoundingClientRect().top - rowRect.top
         : Infinity;
-      // Stop at the body, not the row edge: the row's own padding joins the pill to the hover area.
+      // Stop at the body, not the row edge: the row's padding joins the pill to the hover area.
       const resting = Math.min(usual, bodyTop - bar.height);
-      let top =
-        toolbarOffset(
-          resting,
-          covered,
-          rowRect.height,
-          bar.height,
-          [...folds, ...canvases],
-          senderLine,
-          contentActions,
-          previous?.offset
-        ) ?? resting;
-      if (readingBody) {
+      const placementAt = (inlineStart: boolean) => {
+        // Both edges use the same inset. Mirror the measured footprint for the other edge,
+        // regardless of the writing direction or which edge is currently rendered.
+        const currentEdge = inlineStart === (previous?.placement === 'start');
+        const [left, right] = currentEdge
+          ? [bar.left, bar.right]
+          : [rowRect.left + rowRect.right - bar.right, rowRect.left + rowRect.right - bar.left];
+        const underBar = (rect: DOMRect): Span[] => {
+          if (!(rect.width > 0 && rect.left < right && rect.right > left)) return [];
+          return [{ top: rect.top - rowRect.top, bottom: rect.bottom - rowRect.top }];
+        };
+        const controlSpan = (control: Element) => underBar(control.getBoundingClientRect());
+        const folds = Array.from(scroller.querySelectorAll(FOLD_BUTTON)).flatMap((button) =>
+          controlSpan(button).map((span) => ({ ...span, ownRow: row.contains(button) }))
+        );
+        const canvases = Array.from(scroller.querySelectorAll(`[${INLINE_CANVAS_ATTRIBUTE}]`))
+          .filter(
+            (card) =>
+              !row.contains(card) &&
+              Boolean(card.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING)
+          )
+          .flatMap((card) => controlSpan(card).map((span) => ({ ...span, ownRow: false })));
+        const contentActions = Array.from(row.querySelectorAll(CONTENT_ACTIONS)).flatMap(
+          controlSpan
+        );
+        const sender = row.querySelector(SENDER_LINE);
+        const [senderLine] = sender ? controlSpan(sender) : [];
+        const covered = coveredUntilY(scroller, left, right, !!readingBody) - rowRect.top;
+        const top =
+          toolbarOffset(
+            resting,
+            covered,
+            rowRect.height,
+            bar.height,
+            [...folds, ...canvases],
+            senderLine,
+            contentActions,
+            currentEdge ? previous?.offset : undefined
+          ) ?? resting;
+        if (!readingBody) return top;
+
         const visibleBottom = Math.min(
           window.innerHeight,
           scroller.getBoundingClientRect().bottom - readScrollPadding(scroller).bottom
@@ -344,8 +357,8 @@ export const useToolbarClearance = (
         // The pointer must be able to reach the pill without leaving the hovered row first.
         const firstTop = Math.max(covered, -bar.height);
         const lastTop = Math.min(rowRect.height, visibleBottom - rowRect.top - bar.height);
-        const fallback = Math.min(resting, lastTop);
-        const firstY = rowRect.top + Math.min(firstTop, fallback);
+        if (firstTop > lastTop) return undefined;
+        const firstY = rowRect.top + firstTop;
         const lastY = rowRect.top + lastTop + bar.height;
         const rowsInReach = Array.from(scroller.querySelectorAll('[data-message-id]')).filter(
           (message) => {
@@ -359,36 +372,34 @@ export const useToolbarClearance = (
             .filter((target) => !toolbar.contains(target))
             .flatMap((target) => Array.from(target.getClientRects()).flatMap(underBar));
         const blockers = [...folds, ...canvases, ...rowsInReach.flatMap(targetsIn)];
+        // At the opposite edge, the resting pill can reach the row's avatar-side controls.
+        if (inlineStart) blockers.push(...targetsIn(row));
         const overlaps = (at: number, span: Span) => at < span.bottom && at + bar.height > span.top;
-        const clearAt = (at: number) => !blockers.some((span) => overlaps(at, span));
-        if (top + bar.height > bodyTop || top < firstTop || top > lastTop || !clearAt(top)) {
-          // Keep the usual sender-line clearance above the body. When moving inside or below the
-          // row, check its other hit targets as well.
-          blockers.push(...targetsIn(row));
-          if (senderLine) blockers.push(senderLine);
-          const fits = (at: number) => at >= firstTop && at <= lastTop && clearAt(at);
-          if (fits(rowRect.height)) {
-            top = rowRect.height;
-          } else if (!fits(top)) {
-            // Neither edge nor the usual travel position fits. Find room clear of hit targets
-            // while still touching the row.
-            blockers.sort((a, b) => a.top - b.top);
-            const clearTop = blockers.reduce(
-              (at, span) => (overlaps(at, span) ? span.bottom : at),
-              firstTop
-            );
-            // With no full slot, move up rather than cover a hit target at the resting position.
-            top = fits(clearTop)
-              ? clearTop
-              : blockers.reduceRight(
-                  (at, span) => (overlaps(at, span) ? span.top - bar.height : at),
-                  fallback
-                );
-          }
-        }
-      }
+        const fits = (at: number) =>
+          at >= firstTop && at <= lastTop && !blockers.some((span) => overlaps(at, span));
+        if (top + bar.height <= bodyTop && fits(top)) return top;
+
+        if (!inlineStart) blockers.push(...targetsIn(row));
+        if (senderLine) blockers.push(senderLine);
+        if (fits(rowRect.height)) return rowRect.height;
+        if (fits(top)) return top;
+        const clearTop = blockers
+          .sort((a, b) => a.top - b.top)
+          .reduce((at, span) => (overlaps(at, span) ? span.bottom : at), firstTop);
+        return fits(clearTop) ? clearTop : undefined;
+      };
+
+      // Only try the other edge if the usual edge has no clear, reachable spot.
+      const endTop = placementAt(false);
+      const startTop = endTop === undefined ? placementAt(true) : undefined;
+      const top = endTop ?? startTop;
       const offset = top === usual ? undefined : top;
-      if (offset !== previous?.offset) setClearance(offset === undefined ? undefined : { offset });
+      // If neither edge fits, leave the pill mounted for measurement without stealing a hit.
+      const placement =
+        startTop !== undefined ? 'start' : top === undefined ? 'obstructed' : undefined;
+      if (offset !== previous?.offset || placement !== previous?.placement) {
+        setClearance({ offset, placement });
+      }
     };
     place();
     const schedule = () => {

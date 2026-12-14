@@ -1566,7 +1566,12 @@ export function Message({
         style={
           readingToolbar
             ? { visibility: identityWidth === undefined ? 'hidden' : undefined }
-            : { insetBlockStart: clearance?.offset }
+            : {
+                insetBlockStart: clearance?.offset,
+                visibility: clearance?.placement === 'obstructed' ? 'hidden' : undefined,
+                insetInlineStart: clearance?.placement === 'start' ? config.space.S400 : undefined,
+                insetInlineEnd: clearance?.placement === 'start' ? 'auto' : undefined,
+              }
         }
       >
         <Menu
