@@ -31,7 +31,7 @@ Event copies and detached relations use the same revision resolver. Only actual 
 
 The event repository indexes one summary per room and root by activity and referenced event IDs. Views save changed keys under room leases. Space and All reproject conflicting stored winners and start saving a newly discovered listing in the same commit as its cards, before the timer for later changes. Plaintext rooms keep limited preview evidence; encrypted rooms keep pointers. Receipts, membership, visibility, trust, tags and workflow remain current. Removing an event scrubs its owners in the removal transaction. Summaries count toward the room cache budget.
 
-Global cold restore selects up to 5,000 distinct roots, eligible saved anchors first, without trimming the live list or deleting older history. Space reads scoped pages and requests more near the end. Compact pages through room history as usual. Only global position is durable. Each view owns its scroll memory, pending work and detached hydration for visible cards, waiting signals and encrypted search.
+All and Space restore up to 5,000 distinct roots across their eligible rooms, saved anchors first, without trimming the live list or deleting older history. Space can read more scoped pages near the end. Compact pages through room history as usual. Only global position is durable. Each view owns its scroll memory, pending work and detached hydration for visible cards, waiting signals and encrypted search.
 
 ## Layout
 
