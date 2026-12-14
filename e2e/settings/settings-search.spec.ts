@@ -215,8 +215,8 @@ const textLayout = (text: Locator) =>
     const bounds = range.getBoundingClientRect();
     const column = element.parentElement!.getBoundingClientRect();
     const owner = element.closest('[data-setting-id], [role="group"]')!;
-    const controls = [...owner.querySelectorAll('button, input, [role="switch"]')].map(
-      (control) => control.getBoundingClientRect()
+    const controls = [...owner.querySelectorAll('button, input, [role="switch"]')].map((control) =>
+      control.getBoundingClientRect()
     );
     const lines = [...range.getClientRects()];
     return {
@@ -271,11 +271,12 @@ const checkPhoneNotifications = async (page: Page, prefix: string, german = fals
       const card = group.locator('[data-settings-heading] + [data-sequence-card]');
       const heading = await textLayout(group.getByText(names[index]!, { exact: true }));
       const layout = await textLayout(scope);
-      expect(layout.top).toBeGreaterThan(heading.top);
+      expect(layout.top).toBeGreaterThanOrEqual(heading.bottom - 1);
       expect(Math.abs(layout.start - heading.start)).toBeLessThanOrEqual(1);
       expect(
         Math.abs(layout.start - (await textLayout(tileTitle(card).first())).start)
       ).toBeLessThanOrEqual(1);
+      expect(Number.isFinite(layout.spill)).toBe(true);
       expect(layout.spill, `scope spills out of its column at ${width}px`).toBeLessThanOrEqual(1);
       expect(layout.overlaps, `scope covers a control at ${width}px`).toBe(false);
     }
@@ -292,7 +293,7 @@ const checkPhoneNotifications = async (page: Page, prefix: string, german = fals
       expect(layout.spill, id).toBeLessThanOrEqual(1);
       expect(layout.overlaps, id).toBe(false);
     }
-    for (const id of ['notifyDirect', 'notifyRooms', 'notifyUserMention']) {
+    for (const id of ['notifyDirect', 'notifyDirectEncrypted', 'notifyRooms', 'notifyUserMention']) {
       const tile = setting(dialog, id);
       await expect(tile.getByRole('button')).toBeVisible();
       const title = await textLayout(tileTitle(tile));
@@ -300,12 +301,17 @@ const checkPhoneNotifications = async (page: Page, prefix: string, german = fals
       expect(title.overlaps, `${id} covers its picker at ${width}px`).toBe(false);
       if (id === 'notifyUserMention') {
         expect(title.controlTop).toBeGreaterThanOrEqual(title.bottom - 1);
-      } else if (!german) {
+      } else if (!german && id !== 'notifyDirectEncrypted') {
         expect(
           Math.abs(title.top + title.bottom - (title.controlTop! + title.controlBottom!))
         ).toBeLessThanOrEqual(4);
       }
     }
+    const scroller = dialog.locator('[data-y-scrollbar-width]:has([data-settings-page])');
+    expect(
+      await scroller.evaluate((element) => element.scrollWidth - element.clientWidth),
+      `page spills horizontally at ${width}px`
+    ).toBeLessThanOrEqual(1);
   }
   /* eslint-enable no-await-in-loop */
 };

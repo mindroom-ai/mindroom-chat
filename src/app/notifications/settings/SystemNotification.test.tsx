@@ -11,7 +11,6 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('folds', () => ({
-  Box: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
   Button: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
     <button type="button" {...props}>
       {children}
@@ -30,8 +29,8 @@ vi.mock('folds', () => ({
   Text: ({ children }: { children?: React.ReactNode }) => <span>{children}</span>,
 }));
 
-vi.mock('../../ui/SequenceCard', () => ({
-  SequenceCard: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+vi.mock('../../ui/settings/SettingsSection', () => ({
+  SettingsSection: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
 }));
 vi.mock('../../ui/SettingTile', () => ({
   SettingTile: ({
@@ -75,7 +74,6 @@ vi.mock('../../matrix/hooks/useMatrixClient', () => ({
 vi.mock('../push/IOSPushNotification', () => ({
   IOSPushNotification: () => null,
 }));
-vi.mock('../../ui/settings/styles.css', () => ({ SequenceCardStyle: 'card' }));
 
 describe('SystemNotification email pusher', () => {
   it('uses the active normalized app language when enabling email notifications', async () => {

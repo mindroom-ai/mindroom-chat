@@ -66,7 +66,16 @@ const useNamedToggle = (titleId: string | undefined, descriptionId: string | und
 
 /** One setting: title and description with an optional control beside them. */
 export function SettingTile(props: SettingTileProps) {
-  const { focusId, before, after, title, description, children, wrapAfter, showScope = true } = props;
+  const {
+    focusId,
+    before,
+    after,
+    title,
+    description,
+    children,
+    wrapAfter,
+    showScope = true,
+  } = props;
   const id = useId();
   const titleId = title ? `${id}-title` : undefined;
   const descriptionId = description ? `${id}-description` : undefined;
