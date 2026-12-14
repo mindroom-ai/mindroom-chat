@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { setImmediate } from 'node:timers/promises';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
@@ -34,14 +35,24 @@ const openProof = async (
   });
   await join(reader, room);
   const thread = await say(writer, room, 'Print proof handoff');
-  await say(writer, room, 'The proofs are ready.', thread);
+  const reply = async (body: string, extra?: Record<string, unknown>) => {
+    // The timeline breaks timestamp ties by event ID, not send order. Leave one full
+    // timestamp tick after the preceding send completed, regardless of clock alignment.
+    const nextTick = performance.now() + 1;
+    while (performance.now() < nextTick) {
+      // eslint-disable-next-line no-await-in-loop -- yield until the clock advances
+      await setImmediate();
+    }
+    return say(writer, room, body, thread, extra);
+  };
+  await reply('The proofs are ready.');
   if (nextIsLatest) {
     for (let index = 1; index <= 20; index += 1) {
       // eslint-disable-next-line no-await-in-loop -- keep the replies in order
-      await say(writer, room, `Previous proof note ${index}.`, thread);
+      await reply(`Previous proof note ${index}.`);
     }
   }
-  const lead = await say(writer, room, 'A short checklist for the print team.', thread);
+  const lead = await reply('A short checklist for the print team.');
   const linkLabel = wideLink ? wideLabel : label;
   const prefix = wideLink ? '' : intro;
   const plain = `${prefix}${linkLabel}.`;
@@ -49,17 +60,17 @@ const openProof = async (
   const lines = (text: string) =>
     threeLines ? ['The editor finished the notes.', text, 'Print one copy for the desk.'] : [text];
   const sendLink = () =>
-    say(writer, room, lines(plain).join('\n'), thread, {
+    reply(lines(plain).join('\n'), {
       format: 'org.matrix.custom.html',
       formatted_body: `<p>${lines(linked).join('<br>')}</p>`,
     });
   const event = await sendLink();
   const next = nextIsLatest
     ? await sendLink()
-    : await say(writer, room, 'Leave final wording in the linked conversation.', thread);
+    : await reply('Leave final wording in the linked conversation.');
   if (!nextIsLatest) {
-    await say(writer, room, 'Keep one copy of the final proof at the desk.', thread);
-    await say(writer, room, 'We will check the translated labels in the morning.', thread);
+    await reply('Keep one copy of the final proof at the desk.');
+    await reply('We will check the translated labels in the morning.');
   }
 
   await loginWithPassword(page, {
