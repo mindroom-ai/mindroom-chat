@@ -112,19 +112,34 @@ for (const phone of [false, true]) {
       await expectNoCompetingHits(actions);
     });
 
-    test('wrapped capture peek actions reserve room for each hit target @webkit', async ({
+    test('wrapped capture peek actions clear the thread row and stay inside the peek @webkit', async ({
       page,
     }) => {
       await page.goto(`${path}?peekAndProfile`);
-      const actions = page.getByRole('group', { name: 'Peek actions' }).getByRole('button');
+      const row = page.getByRole('button', { name: 'Capture thread' });
+      const peek = page.getByRole('group', { name: 'Capture peek' });
+      const actions = peek.getByRole('button');
       await expect(actions).toHaveCount(2);
+      await expectNoCompetingHits(row.or(actions));
       if (phone) await expectFullBlockHits(actions);
-      const [copy, open] = await Promise.all([bounds(actions.first()), bounds(actions.last())]);
-      expect(open.top - copy.bottom).toBe(phone ? 12 : 6);
-      await expectNoCompetingHits(actions);
+
+      const expectSpacing = async (outerGap: number, rowGap: number, endPadding: number) => {
+        const [thread, first, last, container] = await Promise.all([
+          bounds(row),
+          bounds(actions.first()),
+          bounds(actions.last()),
+          bounds(peek),
+        ]);
+        expect(first.top - thread.bottom).toBe(outerGap);
+        expect(last.top - first.bottom).toBe(rowGap);
+        expect(container.bottom - last.bottom).toBe(endPadding);
+      };
+      await expectSpacing(phone ? 6 : 3, phone ? 12 : 6, phone ? 6 : 2);
       if (phone) {
         await setMinimumPageZoom(page);
-        await expectNoCompetingHits(actions);
+        await expect(peek).toHaveCSS('padding-block-end', '3px');
+        await expectSpacing(3, 6, 3);
+        await expectNoCompetingHits(row.or(actions));
       }
     });
 

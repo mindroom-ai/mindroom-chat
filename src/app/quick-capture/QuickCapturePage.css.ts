@@ -490,6 +490,8 @@ export const Peek = style({
   rowGap: toRem(8),
   marginBlockStart: toRem(3),
   paddingBlockEnd: toRem(2),
+  // Actions need their full block reach even without an answer or a reply field.
+  '@media': { '(pointer: coarse)': { marginBlockStart: toRem(6), paddingBlockEnd: toRem(6) } },
 });
 
 export const Answer = style({

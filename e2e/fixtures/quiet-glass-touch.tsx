@@ -108,14 +108,24 @@ export function ForkRoomTouch() {
 export function PeekAndProfileTouch() {
   return (
     <Box direction="Column" gap="400" style={{ padding: toRem(24) }}>
-      <div
-        role="group"
-        aria-label="Peek actions"
-        className={captureCss.PeekActions}
-        style={{ inlineSize: toRem(128) }}
-      >
-        <KitButton size="sm">Copy reply</KitButton>
-        <KitButton size="sm">Open capture</KitButton>
+      <div className={captureCss.Item}>
+        <span className={captureCss.Mark} aria-hidden />
+        <div role="button" tabIndex={0} className={captureCss.Row} aria-expanded>
+          <span className={captureCss.RowHead}>
+            <span className={captureCss.RowTitle}>Capture thread</span>
+          </span>
+        </div>
+        <div role="group" aria-label="Capture peek" className={captureCss.Peek}>
+          <div
+            role="group"
+            aria-label="Peek actions"
+            className={captureCss.PeekActions}
+            style={{ inlineSize: toRem(128) }}
+          >
+            <KitButton size="sm">Open capture</KitButton>
+            <KitButton size="sm">Mark resolved</KitButton>
+          </div>
+        </div>
       </div>
       <div role="group" aria-label="Profile actions" className={profileCss.RowActions}>
         <KitButton size="sm" fill="None" className={profileCss.Control}>
