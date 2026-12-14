@@ -8,6 +8,7 @@ import {
   createDefaultThreadFilterState,
   createThreadSortControlSignature,
   effectiveIgnoredFilter,
+  needsEncryptedThreadEvidence,
   showsFilteredEmptyState,
   type ThreadFilterState,
   type ThreadSortFreezeState,
@@ -163,14 +164,6 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
   const hasFreeText = !!filterState.freeText.trim();
   const hydrateForSearch =
     hasFreeText || !!filterState.fromTerms?.some(({ value }) => value.toLowerCase() !== 'me');
-  // These filters need reply evidence even for cards they currently exclude. Member profile
-  // hydration is separate: People and For Me can match without display names.
-  const needsEncryptedEvidence =
-    hasFreeText ||
-    !!filterState.fromTerms?.length ||
-    !!filterState.people?.length ||
-    filterState.forMe ||
-    isRestrictedTriState(filterState.agent);
   const threadMembers = useVisibleThreadMembers({
     mx,
     rooms,
@@ -198,13 +191,14 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     roomById,
     live: liveEntries,
     paused,
-    global,
+    global: outsideView ? undefined : global,
     scrollMemory,
     scopeKey,
     roomsVersion: checkpointVersion,
     pinnedByRoom,
     memberVersion: threadMembers.loadedMembersVersion,
-    searchRoomIds: global && needsEncryptedEvidence ? allowedRoomIds : undefined,
+    searchRoomIds:
+      !outsideView && needsEncryptedThreadEvidence(filterState) ? allowedRoomIds : undefined,
   });
   const threadListsSettled = useJoinedRoomThreadLists(
     true,
@@ -212,7 +206,8 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     !paused && !outsideView,
     global ? 'all-threads' : 'foreground',
     checkpoint.priority,
-    checkpoint.onListed
+    checkpoint.onListed,
+    checkpoint.onPage
   );
   const mergedEntries = useMemo(
     () =>

@@ -1,9 +1,17 @@
-import { describe, expect, it } from 'vitest';
-import { MatrixEvent, type IEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
+import { describe, expect, it, vi } from 'vitest';
+import { MatrixClient, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
+import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
+import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
+import { buildThreadRecord } from '../../event-store/threads/threadRecord';
+import {
+  applyThreadOverviewCachedMetadataUpdates,
+  type ThreadOverviewCachedMetadataUpdate,
+} from './threadOverviewCacheMetadata';
 import type { CachedThreadEventPage } from '../../event-store/cache/db/cacheStoreEvents';
 import {
   mapCachedPagesForOverview,
   resolveCachedOverviewUpdate,
+  resolveFetchedRelationOverviewUpdate,
 } from './threadOverviewCacheHydration';
 
 // Regression (P3-webkit-cards-F010): after a reload, the cards of an encrypted room's older threads
@@ -75,21 +83,92 @@ const readPreview = (mapper: (raw: IEvent) => MatrixEvent) =>
     room,
     mapper,
     cachedPage: page,
-    showCompactRoomView: false,
-    compactCachedThreadRootBodyMap: new Map(),
-    compactThreadRootBodyMap: new Map(),
   });
 
 describe("an encrypted room's cached thread pages", () => {
   it('give the card the reply once they decrypted', async () => {
     const mx = client();
     // Read as they are mapped, the copies are still ciphertext.
-    expect(readPreview(mx.getEventMapper())?.nextReply?.text).toBeUndefined();
+    expect(readPreview(mx.getEventMapper())?.reply?.text).toBeUndefined();
 
     const mapper = await mapCachedPagesForOverview(mx, room, [page]);
     const update = readPreview(mapper);
-    expect(update?.nextReply?.text).toBe('word1 word2');
-    expect(update?.nextReply?.senderId).toBe(HELPER);
+    expect(update?.reply?.text).toBe('word1 word2');
+    expect(update?.reply?.senderId).toBe(HELPER);
+  });
+
+  it('keeps localized failure labels on a history-only card without retaining preview text', async () => {
+    const mx = new MatrixClient({ baseUrl: 'https://example.org', userId: '@reader:example.org' });
+    const empty = new Room(ROOM, mx, '@reader:example.org');
+    vi.spyOn(empty, 'hasEncryptionStateEvent').mockReturnValue(true);
+    const cachedPage = {
+      rootEvent: {
+        ...encrypted(ROOT, 1),
+        content: { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'opaque' },
+      },
+      events: [encrypted('$reply', 2)],
+      hasMoreBefore: false,
+    };
+    const crypto = {
+      decryptEvent: vi
+        .fn()
+        .mockRejectedValue(
+          new DecryptionError(DecryptionFailureCode.HISTORICAL_MESSAGE_NO_KEY_BACKUP, 'Unavailable')
+        ),
+    };
+    const mapper = await mapCachedPagesForOverview(
+      {
+        getEventMapper: () => (raw) => new MatrixEvent(raw),
+        decryptEventIfNeeded: (event) => event.attemptDecryption(crypto as never),
+      },
+      empty,
+      [cachedPage]
+    );
+    const update = resolveCachedOverviewUpdate({ room: empty, rootId: ROOT, mapper, cachedPage })!;
+    const merge = (...updates: ThreadOverviewCachedMetadataUpdate[]) =>
+      applyThreadOverviewCachedMetadataUpdates(empty, new Map(), updates).get(ROOT)!;
+    const history = merge(update);
+    expect(history.root?.text).toBeUndefined();
+    expect(history.reply?.text).toBeUndefined();
+    const { presentation } = buildThreadRecord({ room: empty, threadRootId: ROOT, history });
+    expect(presentation).toMatchObject({
+      rootPreviewText: 'Encrypted message',
+      rootPreviewLocalization: { kind: 'encrypted' },
+      latestReplyPreviewText: 'Encrypted message',
+      latestReplyPreviewLocalization: { kind: 'encrypted' },
+      lastSenderId: HELPER,
+    });
+    expect(presentation.rootSource).toBeUndefined();
+    expect(presentation.replySource).toBeUndefined();
+
+    // A later separator has no core preview, whether read together or on another page.
+    const separator = new MatrixEvent({
+      ...encrypted('$separator', 3),
+      type: 'm.room.message',
+      content: { ...inThread, msgtype: 'm.text', body: '---' },
+    });
+    const observe = (...events: MatrixEvent[]) =>
+      resolveFetchedRelationOverviewUpdate({ room: empty, rootId: ROOT, events });
+    const later = observe(separator);
+    expect.soft(later.reply).toBeUndefined();
+    expect.soft(observe(mapper(cachedPage.events[0]!), separator).reply).toEqual(history.reply);
+    const card = buildThreadRecord({
+      room: empty,
+      threadRootId: ROOT,
+      history: merge(update, later),
+    });
+    expect(card.presentation.latestReplyPreviewText).toBe('Encrypted message');
+
+    // A failed copy never erases a readable root or a clearing edit of an earlier reply.
+    const readable = {
+      rootId: ROOT,
+      root: { eventId: ROOT, senderId: HELPER, text: 'Herb garden' },
+      reply: { eventId: '$earlier', ts: 1, edit: { eventId: '$clear', ts: 3 } },
+    };
+    for (const row of [merge(readable, update), merge(update, readable)]) {
+      expect(row.root).toEqual(readable.root);
+      expect(row.reply).toEqual(readable.reply);
+    }
   });
 
   it('are read as they are in a room without encryption', async () => {

@@ -170,7 +170,11 @@ describe('useMentionClickHandler', () => {
       mocks.navigateRoom.mockReset();
       const { event } = renderAndClick(client, { mentionId, eventId });
       expect(event.defaultPrevented).toBe(true);
-      expect(mocks.navigateRoom).toHaveBeenCalledWith('!dockyard:example.org', eventId);
+      expect(mocks.navigateRoom.mock.lastCall).toEqual([
+        '!dockyard:example.org',
+        eventId,
+        ...(eventId ? [{ preserveOverviewOrigin: true }] : []),
+      ]);
       expect(mocks.navigatePath).not.toHaveBeenCalled();
       expect(mocks.navigateSpace).not.toHaveBeenCalled();
     }
@@ -190,7 +194,9 @@ describe('useMentionClickHandler', () => {
     });
 
     expect(event.defaultPrevented).toBe(true);
-    expect(mocks.navigateRoom).toHaveBeenCalledWith('!dockyard:example.org', '$entry-2');
+    expect(mocks.navigateRoom).toHaveBeenCalledWith('!dockyard:example.org', '$entry-2', {
+      preserveOverviewOrigin: true,
+    });
     expect(mocks.navigatePath).not.toHaveBeenCalled();
     expect(mocks.navigateSpace).not.toHaveBeenCalled();
   });
@@ -214,7 +220,9 @@ describe('useMentionClickHandler', () => {
       eventId: '$notice-42',
     });
     expect(eventClick.event.defaultPrevented).toBe(true);
-    expect(mocks.navigateRoom).toHaveBeenCalledWith('!harbor-space:example.org', '$notice-42');
+    expect(mocks.navigateRoom).toHaveBeenCalledWith('!harbor-space:example.org', '$notice-42', {
+      preserveOverviewOrigin: true,
+    });
     expect(mocks.navigateSpace).not.toHaveBeenCalled();
   });
 

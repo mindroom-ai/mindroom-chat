@@ -120,21 +120,28 @@ describe('useRoomTimelineResetRelink', () => {
   });
 
   it.each([
-    ['pinned', true, 1],
-    ['scrolled up', false, 0],
-  ])('keeps a %s reader bottom-pin state', (_label, atBottom, expectedCount) => {
-    const state = setup();
-    const scrollToBottomRef = { current: { count: 0, smooth: true } };
-    state.mount({ isViewportAtBottomNow: () => atBottom, scrollToBottomRef });
-    state.setLiveTimeline(state.newLiveTimeline);
+    ['pinned', true, 1, true],
+    ['scrolled up', false, 0, undefined],
+    ['unknown', undefined, 0, undefined],
+  ])(
+    'keeps a %s reader bottom-pin state',
+    (_label, atBottom, expectedCount, expectedFollowGrowth) => {
+      const state = setup();
+      const scrollToBottomRef: HarnessProps['scrollToBottomRef'] = {
+        current: { count: 0, smooth: true },
+      };
+      state.mount({ isViewportAtBottomNow: () => atBottom, scrollToBottomRef });
+      state.setLiveTimeline(state.newLiveTimeline);
 
-    act(() => {
-      state.room.emit(RoomEvent.TimelineReset, state.room, state.timelineSet);
-    });
+      act(() => {
+        state.room.emit(RoomEvent.TimelineReset, state.room, state.timelineSet);
+      });
 
-    expect(scrollToBottomRef.current.count).toBe(expectedCount);
-    expect(scrollToBottomRef.current.smooth).toBe(!atBottom);
-  });
+      expect(scrollToBottomRef.current.count).toBe(expectedCount);
+      expect(scrollToBottomRef.current.smooth).toBe(!atBottom);
+      expect(scrollToBottomRef.current.followGrowth).toBe(expectedFollowGrowth);
+    }
+  );
 
   it('recovers when the live timeline changed before the passive subscription', () => {
     const state = setup();

@@ -608,7 +608,7 @@ test.describe('floating phone inspector', () => {
     const viewport = await bounds(scroll);
     expect(actions.top).toBeGreaterThan(viewport.bottom);
     expect(card.bottom - actions.bottom).toBeLessThanOrEqual(18);
-    expect((await bounds(notes)).bottom).toBeGreaterThan(viewport.bottom);
+    expect((await bounds(notes)).top).toBeGreaterThanOrEqual(viewport.bottom + 24);
     await scroll.evaluate((element) => {
       element.scrollTop = element.scrollHeight;
     });

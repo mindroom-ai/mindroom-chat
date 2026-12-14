@@ -1,4 +1,4 @@
-import { Direction, EventTimeline, MatrixEvent } from 'matrix-js-sdk';
+import type { MatrixEvent } from 'matrix-js-sdk';
 import { eventBelongsToThread } from '../threads/threadUtils';
 import {
   type CachedPaginationAnchor,
@@ -27,27 +27,4 @@ export const findEarliestLoadedThreadReplyByCacheOrder = (
   }
 
   return earliest;
-};
-
-/**
- * Reconcile the backward pagination token on a thread timeline from the cached
- * token for the earliest loaded reply.
- *
- * - `null` → server confirmed no more pages; clear token and hide button.
- * - `string` → more pages exist; set token and show button.
- * - `undefined` → no cache data; preserve SDK token (safe fallback).
- */
-export const reconcileThreadBackwardPagination = (
-  firstThreadTimeline: EventTimeline | undefined,
-  cachedToken: string | null | undefined,
-  setHasMoreCachedBack: (hasMoreCachedBack: boolean) => void
-): void => {
-  if (cachedToken === null) {
-    firstThreadTimeline?.setPaginationToken(null, Direction.Backward);
-    setHasMoreCachedBack(false);
-  } else if (typeof cachedToken === 'string') {
-    firstThreadTimeline?.setPaginationToken(cachedToken, Direction.Backward);
-    setHasMoreCachedBack(true);
-  }
-  // undefined: no cache data — preserve SDK token
 };

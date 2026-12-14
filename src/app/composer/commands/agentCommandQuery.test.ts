@@ -1,4 +1,4 @@
-import { createEditor } from 'slate';
+import { createEditor, Editor } from 'slate';
 import { describe, expect, it } from 'vitest';
 import { getAgentCommandQuery, MINDROOM_COMMAND_PREFIX } from './agentCommandQuery';
 
@@ -27,6 +27,15 @@ describe('getAgentCommandQuery', () => {
 
     expect(query?.prefix).toBe(MINDROOM_COMMAND_PREFIX);
     expect(query?.text).toBe('sch');
+  });
+
+  it('offers !model when typed but not when it is inline code', () => {
+    const editor = createTextEditor('!model');
+    const range = Editor.range(editor, [0]);
+    expect(getAgentCommandQuery(editor, range)?.text).toBe('model');
+
+    editor.children = [{ type: 'paragraph', children: [{ text: '!model', code: true }] }];
+    expect(getAgentCommandQuery(editor, range)).toBeUndefined();
   });
 
   it('returns undefined when command is not at beginning of message', () => {

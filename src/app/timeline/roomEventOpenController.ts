@@ -1,3 +1,5 @@
+import { requestBottomPin, type ScrollToBottomState } from './bottomFollowOwner';
+import type { RoomTimelineFocusItem } from './roomFocusScrollController';
 import {
   useCallback,
   useEffect,
@@ -7,7 +9,7 @@ import {
   type RefObject,
   type SetStateAction,
 } from 'react';
-import type { NavigateOptions } from 'react-router-dom';
+import type { NavigateRoomThreadOptions } from '../navigation/threadNavigation';
 import {
   RelationType,
   type EventTimeline,
@@ -54,13 +56,6 @@ import type { ThreadResolutionState } from '../threads/tags/useRoomThreadTags';
 import { DIRECT_ROOM_TIMELINE_FILTER_STATE } from '../event-store/timeline/roomTimelineViewState';
 import { countsRoomRows } from './roomTimelineClassicRows';
 
-type FocusItemState = {
-  eventId?: string;
-  highlight: boolean;
-  index: number;
-  scrollTo: boolean;
-};
-
 export type OpenRoomEventOptions = {
   behavior?: ScrollBehavior;
   stopInView?: boolean;
@@ -102,6 +97,8 @@ export const useRoomEventOpenController = (opts: {
   effectiveViewMode: RoomViewMode;
   focusEventInRoom?: boolean;
   hasMindroomAgents?: boolean;
+  hasPendingThreadOrigin?: (eventId: string) => boolean;
+  clearPendingThreadOrigin?: (eventId: string) => void;
   hideMembershipEvents: boolean;
   hideNickAvatarEvents: boolean;
   ignoredUsersSet: Set<string>;
@@ -110,7 +107,7 @@ export const useRoomEventOpenController = (opts: {
     roomId: string,
     threadId: string,
     eventId?: string,
-    opts?: NavigateOptions
+    opts?: NavigateRoomThreadOptions
   ) => void;
   overviewThreadRootIds?: string[];
   threadTargets?: ThreadTargetCommands;
@@ -124,11 +121,11 @@ export const useRoomEventOpenController = (opts: {
   scheduledStatusMap?: Map<string, ThreadScheduledStatus>;
   scrollRef: RefObject<HTMLElement | null>;
   scrollThreadEventIntoView?: (eventId: string) => boolean;
-  scrollToBottomRef: MutableRefObject<{ count: number; smooth: boolean }>;
+  scrollToBottomRef: MutableRefObject<ScrollToBottomState>;
   scrollToElement: ScrollToElement;
   scrollToItem?: ScrollToItem;
   searchQuery?: string;
-  setFocusItem: Dispatch<SetStateAction<FocusItemState | undefined>>;
+  setFocusItem: Dispatch<SetStateAction<RoomTimelineFocusItem | undefined>>;
   notifyThreadEventsChanged?: () => void;
   setTimeline: Dispatch<SetStateAction<Timeline>>;
   showHiddenEvents: boolean;
@@ -159,10 +156,29 @@ export const useRoomEventOpenController = (opts: {
   const optsRef = useLatestRef(opts);
   const threadJumpGenerationRef = useRef(0);
 
+  const openThreadTarget = useCallback(
+    (target: { threadId: string; eventId?: string }, routedEventId?: string) => {
+      const o = optsRef.current;
+      o.navigateRoomThread(o.room.roomId, target.threadId, target.eventId, {
+        replace: true,
+        ...(routedEventId && o.hasPendingThreadOrigin?.(routedEventId)
+          ? { preserveOverviewOrigin: true }
+          : {}),
+      });
+    },
+    [optsRef]
+  );
+
   const redirectRoomEventDeepLink = useCallback(
     (targetEventId: string, linkedTimelines?: EventTimeline[], fromRoute = false): boolean => {
       const o = optsRef.current;
       const isUnreadJump = !fromRoute && targetEventId === o.readUptoEventIdRef?.current;
+      // A pending Compact link can load its first thread root before the cards are active.
+      const redirectRoutedRoot =
+        fromRoute &&
+        ((o.effectiveViewMode === 'compact' &&
+          o.hasPendingThreadOrigin?.(targetEventId) === true) ||
+          (o.effectiveViewMode === 'threaded' && o.hasMindroomAgents === true));
       const threadTarget = resolveRoomEventThreadRedirect({
         eventId: targetEventId,
         room: o.room,
@@ -170,19 +186,15 @@ export const useRoomEventOpenController = (opts: {
         roomThreads: o.roomThreadListThreads ?? EMPTY_LIST,
         classicView: o.effectiveViewMode === 'classic',
         redirectThreadRoots:
-          !isUnreadJump &&
-          ((o.roomOverviewOrderActive ?? false) ||
-            (fromRoute && o.effectiveViewMode === 'threaded' && o.hasMindroomAgents === true)),
+          !isUnreadJump && (o.roomOverviewOrderActive === true || redirectRoutedRoot),
         threadId: o.threadId,
         focusEventInRoom: o.focusEventInRoom,
       });
       if (!threadTarget) return false;
-      o.navigateRoomThread(o.room.roomId, threadTarget.threadId, threadTarget.eventId, {
-        replace: true,
-      });
+      openThreadTarget(threadTarget, fromRoute ? targetEventId : undefined);
       return true;
     },
-    [optsRef]
+    [openThreadTarget, optsRef]
   );
 
   const applyLoadedEventTimeline = useCallback<ApplyLoadedEventTimeline>(
@@ -270,11 +282,12 @@ export const useRoomEventOpenController = (opts: {
     opts.room,
     (evtId, linkedTimelines, eventAbsoluteIndex, context) => {
       const o = optsRef.current;
-      if (!o.alive()) return;
+      if (!o.alive() || context?.isCurrentRoute?.() === false) return;
       if (
         !context?.returned &&
         redirectRoomEventDeepLink(evtId, linkedTimelines, context?.fromRoute)
       ) {
+        context?.onRedirect?.();
         return;
       }
       const unread = evtId === o.readUptoEventIdRef?.current;
@@ -284,9 +297,9 @@ export const useRoomEventOpenController = (opts: {
         unread,
       });
     },
-    () => {
+    (context) => {
       const o = optsRef.current;
-      if (!o.alive()) return;
+      if (!o.alive() || context?.isCurrentRoute?.() === false) return;
       const filterOpts = o.recalibrateFilterOptsRef?.current;
       o.setTimeline(
         countsRoomRows(
@@ -301,8 +314,7 @@ export const useRoomEventOpenController = (opts: {
           })
         )
       );
-      o.scrollToBottomRef.current.count += 1;
-      o.scrollToBottomRef.current.smooth = false;
+      requestBottomPin(o.scrollToBottomRef);
     },
     opts.recalibrateFilterOptsRef ?? EMPTY_REF
   );
@@ -420,7 +432,8 @@ export const useRoomEventOpenController = (opts: {
         optsRef.current.notifyThreadEventsChanged?.();
         return;
       }
-      setTimeline(getEmptyTimeline());
+      // A route lookup can be abandoned. Keep the current rows until it commits a result.
+      if (!context?.fromRoute) setTimeline(getEmptyTimeline());
       await loadEventTimeline(evtId, context);
     },
     [loadEventTimeline, optsRef]
@@ -430,15 +443,13 @@ export const useRoomEventOpenController = (opts: {
   // asks the server for its thread before anything replaces the room timeline.
   const openRoomEventRoute = useCallback<OpenRoomEventRoute>(
     async (targetEventId, isCurrentRoute, returned) => {
-      if (returned) {
-        await handleOpenEvent(targetEventId, true, undefined, undefined, { returned: true });
-        return;
-      }
-      if (redirectRoomEventDeepLink(targetEventId, undefined, true)) return;
       const o = optsRef.current;
+      if (!o.alive() || !isCurrentRoute()) return;
+      if (!returned && redirectRoomEventDeepLink(targetEventId, undefined, true)) return;
       // An edit that is loaded without the event it replaces says nothing of its thread either.
       const loaded = o.room.findEventById(targetEventId);
       if (
+        !returned &&
         isRoomEventThreadRedirectActive({
           classicView: o.effectiveViewMode === 'classic',
           focusEventInRoom: o.focusEventInRoom,
@@ -449,13 +460,29 @@ export const useRoomEventOpenController = (opts: {
         const target = await fetchRoomEventThreadTarget(o.mx, o.room, targetEventId);
         if (!o.alive() || !isCurrentRoute()) return;
         if (target) {
-          o.navigateRoomThread(o.room.roomId, target.threadId, target.eventId, { replace: true });
+          openThreadTarget(target, targetEventId);
           return;
         }
       }
-      await handleOpenEvent(targetEventId, true, undefined, undefined, { fromRoute: true });
+      // A timeline lookup can still find the thread. Clear only once the room open settles,
+      // including hits already in the viewport and the loader's missing-event fallback.
+      let redirected = false;
+      try {
+        await handleOpenEvent(targetEventId, true, undefined, undefined, {
+          fromRoute: true,
+          returned,
+          isCurrentRoute,
+          onRedirect: () => {
+            redirected = true;
+          },
+        });
+      } finally {
+        if (!redirected && o.alive() && isCurrentRoute()) {
+          optsRef.current.clearPendingThreadOrigin?.(targetEventId);
+        }
+      }
     },
-    [handleOpenEvent, optsRef, redirectRoomEventDeepLink]
+    [handleOpenEvent, openThreadTarget, optsRef, redirectRoomEventDeepLink]
   );
 
   return { handleOpenEvent, openRoomEventRoute, applyLoadedEventTimeline };
@@ -484,33 +511,15 @@ export const useRoomEventRouteOpenController = ({
   threadId?: string;
 }) => {
   const openRoomEventRouteRef = useLatestRef(openRoomEventRoute);
-  // One object per open, so a route that leaves and comes back starts a new open.
-  const handledRoomEventRouteRef = useRef<{ key: string }>(undefined);
 
   useEffect(() => {
-    if (!eventId) {
-      handledRoomEventRouteRef.current = undefined;
-      return;
-    }
-    const routeKey = [
-      roomId,
-      threadId ?? '',
-      eventId,
-      focusEventInRoom ? '1' : '0',
-      // A link followed to the address Back returned to is a new open, which leads into the thread.
-      entryReturned ? '1' : '0',
-      effectiveViewMode,
-      roomOverviewOrderActive ? '1' : '0',
-      hasMindroomAgents ? '1' : '0',
-    ].join('|');
-    if (handledRoomEventRouteRef.current?.key === routeKey) return;
-    const routeOpen = { key: routeKey };
-    handledRoomEventRouteRef.current = routeOpen;
-    void openRoomEventRouteRef.current(
-      eventId,
-      () => handledRoomEventRouteRef.current === routeOpen,
-      entryReturned
-    );
+    if (!eventId) return;
+    // Activity can disconnect this effect without letting it observe the intervening thread route.
+    let current = true;
+    void openRoomEventRouteRef.current(eventId, () => current, entryReturned);
+    return () => {
+      current = false;
+    };
   }, [
     effectiveViewMode,
     entryReturned,

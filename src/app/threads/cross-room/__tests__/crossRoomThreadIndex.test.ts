@@ -31,6 +31,7 @@ import { MINDROOM_BACKGROUND_JOB_CANCEL_EVENT } from '../../../matrix/protocol/b
 import { ORIGINAL_SENDER_KEY } from '../../../matrix/protocol/originalSender';
 import { MINDROOM_TOOL_APPROVAL_RESPONSE_EVENT } from '../../../matrix/protocol/toolApproval';
 import { WORKFLOW_ANSWER_EVENT_TYPE } from '../../../matrix/protocol/workflowRunContent';
+import { buildActivityRows } from '../../../activity/activityRows';
 import { readThreadSignals } from '../threadSignals';
 import { threadTitleText } from '../threadText';
 import { getCompactThreadRootBodyPreviewText } from '../../../event-store/threads/compactThreadRootData';
@@ -196,6 +197,36 @@ describe('thread involvement and agent attribution with SDK events', () => {
         },
       },
     } satisfies IEvent);
+
+  it('shows a recent reply to my encrypted root in Activity before its keys arrive', () => {
+    const root = new MatrixEvent({
+      ...message('$root', {}, userId),
+      type: 'm.room.encrypted',
+      content: { ciphertext: 'opaque' },
+    });
+    const { room } = createThread(root, [
+      root,
+      new MatrixEvent({ ...reply(), origin_server_ts: 2 }),
+    ]);
+    const entry = buildCrossRoomThreadIndexEntry({
+      room,
+      threadRootId: '$root',
+      currentUserId: userId,
+    })!;
+    const signals = readThreadSignals(room, '$root', userId, 10);
+    expect(signals.mentionedMe).toBe(false);
+    expect(signals.lastOtherReply?.senderId).toBe(otherId);
+    expect(entry.threadRecord.presentation.rootSource).toBeUndefined();
+    const { rows } = buildActivityRows({
+      entries: [entry],
+      signals: () => signals,
+      invites: [],
+      now: 10,
+      showAutomations: false,
+    });
+    expect(rows.map((row) => row.kind)).toEqual(['reply']);
+    expect(entry.isInvolved).toBe(true);
+  });
 
   it('marks an attributed agent-only thread as automation and for the user without involvement', () => {
     const root = new MatrixEvent(message('$root', attribution, agentId));

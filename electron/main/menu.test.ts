@@ -275,7 +275,8 @@ describe('buildContextMenu', () => {
           canEditRichly: false,
         },
       }),
-      { replaceMisspelling, addToDictionary }
+      { replaceMisspelling, addToDictionary },
+      'linux'
     );
 
     expect(items.map((i) => i.label ?? i.role ?? i.type)).toEqual([
@@ -436,4 +437,38 @@ it.each([
   invokeClick(profiles[3]);
   expect(onOpenProfile).toHaveBeenCalledExactlyOnceWith('default');
   expect(onManageProfiles).toHaveBeenCalledOnce();
+});
+
+it('keeps the macOS Edit menu shortcuts and routes Paste and Match Style', () => {
+  const onPasteAndMatchStyle = vi.fn();
+  const edit = flattenItems(
+    buildMenuTemplate(
+      { updateReady: false, canCheck: false, quickCapture: false },
+      { onPasteAndMatchStyle },
+      'darwin'
+    )
+  );
+  expect(edit.find(({ role }) => role === 'paste')).toEqual({ role: 'paste' });
+  const match = edit.find(({ accelerator }) => accelerator === 'Cmd+Option+Shift+V');
+  expect(match?.label).toBe('Paste and Match Style');
+  expect(match?.visible).not.toBe(false);
+  invokeClick(match);
+  expect(onPasteAndMatchStyle).toHaveBeenCalledOnce();
+  const alias = edit.find(({ accelerator }) => accelerator === 'Cmd+Shift+V');
+  expect(alias).toMatchObject({ visible: false, acceleratorWorksWhenHidden: true });
+  invokeClick(alias);
+  expect(onPasteAndMatchStyle).toHaveBeenCalledTimes(2);
+});
+
+it('routes macOS Paste and Match Style in the context menu', () => {
+  const pasteAndMatchStyle = vi.fn();
+  const params = makeContextParams({ isEditable: true });
+  params.editFlags.canPaste = true;
+  const context = buildContextMenu(params, { pasteAndMatchStyle }, 'darwin');
+  expect(context.find(({ role }) => role === 'paste')).toEqual({ role: 'paste', enabled: true });
+  const item = context.find(({ label }) => label === 'Paste and Match Style');
+  expect(item).toMatchObject({ enabled: true, click: expect.any(Function) });
+  expect(item?.role).toBeUndefined();
+  invokeClick(item);
+  expect(pasteAndMatchStyle).toHaveBeenCalledOnce();
 });

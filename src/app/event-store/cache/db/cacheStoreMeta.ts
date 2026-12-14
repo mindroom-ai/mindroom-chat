@@ -1,40 +1,18 @@
-/** Transaction helpers for shared cache metadata, including durable redaction markers. */
+/** Transaction helpers for shared cache metadata. */
 import {
   openCacheStore,
   captureCacheStoreWriteLease,
   isCacheStoreWriteLeaseCurrent,
   type CacheStoreWriteLease,
 } from './cacheStoreDb';
+import { requestResult, transactionComplete } from './cacheStorePages';
 import { isCacheWritable, reportCacheWriteError } from '../cacheHealth';
 import {
   buildMetaKey,
-  buildRedactedRelationMetaKey,
   META_STORE,
   type CachedMetaRecord,
   type RoomOfflineProgress,
 } from './cacheStoreSchema';
-
-export const loadKnownRedactedRelationEventIds = (
-  metaStore: IDBObjectStore,
-  roomId: string,
-  candidates: ReadonlySet<string>,
-  current: ReadonlySet<string>,
-  onReady: (eventIds: Set<string>) => void,
-  onError: (error: DOMException | null) => void
-): void => {
-  const known = new Set(current);
-  const unresolved = [...candidates].filter((id) => !known.has(id));
-  let pending = unresolved.length;
-  if (!pending) onReady(known);
-  for (const id of unresolved) {
-    const request = metaStore.get(buildRedactedRelationMetaKey(roomId, id));
-    request.onsuccess = () => {
-      if (request.result) known.add(id);
-      if (--pending === 0) onReady(known);
-    };
-    request.onerror = () => onError(request.error);
-  }
-};
 
 const CACHE_STORE_UNAVAILABLE_MESSAGE = 'Cache store meta storage is unavailable.';
 
@@ -96,12 +74,8 @@ export const readMetaRecord = async (
   if (!db) throw new CacheStoreMetaUnavailableError();
   const metaKey = buildMetaKey(roomId, scope);
 
-  return new Promise<CachedMetaRecord | undefined>((resolve, reject) => {
-    const transaction = db.transaction(META_STORE, 'readonly');
-    const request = transaction.objectStore(META_STORE).get(metaKey);
-    request.onsuccess = () => resolve(request.result as CachedMetaRecord | undefined);
-    request.onerror = () => reject(request.error);
-  });
+  const store = db.transaction(META_STORE, 'readonly').objectStore(META_STORE);
+  return requestResult<CachedMetaRecord | undefined>(store.get(metaKey));
 };
 
 /**
@@ -112,32 +86,25 @@ export const readMetaRecord = async (
 export const readMetaRecords = async (
   sessionId: string,
   roomIds: readonly string[],
-  scope: string,
-  visit?: (roomId: string, row: CachedMetaRecord, store: IDBObjectStore) => void
+  scope: string
 ): Promise<Map<string, CachedMetaRecord>> => {
   const uniqueRoomIds = [...new Set(roomIds)];
   if (uniqueRoomIds.length === 0) return new Map();
   const db = await openCacheStore(sessionId);
   if (!db) throw new CacheStoreMetaUnavailableError();
 
-  return new Promise<Map<string, CachedMetaRecord>>((resolve, reject) => {
-    const records = new Map<string, CachedMetaRecord>();
-    const transaction = db.transaction(META_STORE, 'readonly');
-    const store = transaction.objectStore(META_STORE);
-    for (const roomId of uniqueRoomIds) {
-      const request = store.get(buildMetaKey(roomId, scope));
-      request.onsuccess = () => {
-        const record = request.result as CachedMetaRecord | undefined;
-        if (!record) return;
-        records.set(roomId, record);
-        visit?.(roomId, record, store);
-      };
-      request.onerror = () => reject(request.error);
-    }
-    transaction.oncomplete = () => resolve(records);
-    transaction.onerror = () => reject(transaction.error);
-    transaction.onabort = () => reject(transaction.error);
-  });
+  const records = new Map<string, CachedMetaRecord>();
+  const transaction = db.transaction(META_STORE, 'readonly');
+  const store = transaction.objectStore(META_STORE);
+  for (const roomId of uniqueRoomIds) {
+    const request = store.get(buildMetaKey(roomId, scope));
+    request.onsuccess = () => {
+      const record = request.result as CachedMetaRecord | undefined;
+      if (record) records.set(roomId, record);
+    };
+  }
+  await transactionComplete(transaction);
+  return records;
 };
 
 // Ordinary room/thread writers rebuild their metadata. Keep durable offline
@@ -174,7 +141,6 @@ export const updateRoomOfflineProgress = async (
       roomId,
       OFFLINE_SCOPE,
       (existing, store) => {
-        if (!isCacheStoreWriteLeaseCurrent(lease)) return false;
         const { offline, changed } = applyRoomOfflineProgressPatch(existing?.offline, patch);
         if (!changed) return true;
         store.put({

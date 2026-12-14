@@ -4,7 +4,7 @@ import { getLinkedTimelines } from '../event-store/timeline/linkedTimelines';
 import { getEventIdAbsoluteIndex, type Timeline } from '../event-store/timeline/timelinePagination';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import type { ApplyLoadedEventTimeline } from './roomEventOpenController';
-import type { ScrollToBottomState } from './roomFocusScrollController';
+import { requestBottomPin, type ScrollToBottomState } from './bottomFollowOwner';
 
 /** Keep a room view attached to live, or rebind its focused row when detached context joins live. */
 export const useRoomTimelineResetRelink = (opts: {
@@ -17,7 +17,7 @@ export const useRoomTimelineResetRelink = (opts: {
   applyLoadedEventTimeline: ApplyLoadedEventTimeline;
   rebuildTimeline: () => Timeline;
   setRelinkedTimeline: (timeline: Timeline) => void;
-  isViewportAtBottomNow: () => boolean;
+  isViewportAtBottomNow: () => boolean | undefined;
   scrollToBottomRef: MutableRefObject<ScrollToBottomState>;
 }): void => {
   const {
@@ -43,8 +43,7 @@ export const useRoomTimelineResetRelink = (opts: {
       // Close the duplicate-reset window before React commits the state update.
       rebuiltChain = rebuilt.linkedTimelines;
       if (view.isViewportAtBottomNow()) {
-        view.scrollToBottomRef.current.count += 1;
-        view.scrollToBottomRef.current.smooth = false;
+        requestBottomPin(view.scrollToBottomRef, false, { followGrowth: true });
       }
       view.setRelinkedTimeline(rebuilt);
     };

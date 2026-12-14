@@ -6,12 +6,14 @@ import {
   saveAllThreadsFacts,
   scrubAllThreadsFact,
   type AllThreadsFact,
+  type ThreadFactChange,
 } from '../../event-store/cache/eventRepository';
 import {
   collectEmbeddedRelationEventIds,
   compareReplacementRevision,
   stripRedactedRelationsFromRawEvent,
 } from '../../matrix/eventRevision';
+import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
 import { directlyMentions } from '../../event-store/threads/threadInvolvement';
 import { getThreadMessagePreviewText } from '../../event-store/threads/threadMessagePreview';
 import { getSyncedEdit } from '../../matrix/client/syncedEdits';
@@ -101,13 +103,19 @@ export const createAllThreadsRoomSnapshot = (
   room: Room,
   lease: ReturnType<typeof captureAllThreadsWriteLease>,
   dirtyRooms: Set<string>,
-  facts: readonly AllThreadsFact[] = []
+  facts: readonly AllThreadsFact[] = [],
+  retainHydratedEdits = true
 ) => {
   const { fence, sessionId, roomId } = lease;
   const rows = new Map<string, SnapshotRow>(facts.map((fact) => [fact.id, { fact }]));
   let lastChild: { id: string; rootId?: string } | undefined;
   let version = lease.version;
-  let saved: string | undefined = JSON.stringify(facts);
+  let changed = new Map<string, ThreadFactChange>();
+  let saving: ReturnType<typeof saveAllThreadsFacts> | undefined;
+  const mark = (id: string, before?: AllThreadsFact) => {
+    if (!changed.has(id)) changed.set(id, { before });
+    dirtyRooms.add(roomId);
+  };
   const current = () => !fence.discarded && isCacheStoreWriteLeaseCurrent(lease);
   const removed = (id: string) => fence.removed.has(id);
   const read = () => {
@@ -115,17 +123,20 @@ export const createAllThreadsRoomSnapshot = (
     else if (version !== fence.version) {
       version = fence.version;
       lastChild = undefined;
+      const encrypted = room.hasEncryptionStateEvent();
       rows.forEach(({ fact, local, replies }, id) => {
         const valid = scrubAllThreadsFact(fact, removed);
         if (!valid) rows.delete(id);
         else
           rows.set(id, {
-            fact: valid,
-            local: scrubAllThreadsLocalEvents(local, removed),
+            fact: encrypted && valid.presentation ? { ...valid, presentation: undefined } : valid,
+            local:
+              encrypted && valid.presentation
+                ? undefined
+                : scrubAllThreadsLocalEvents(local, removed),
             replies: valid === fact ? replies : undefined,
           });
       });
-      saved = undefined;
     }
     return rows;
   };
@@ -170,7 +181,7 @@ export const createAllThreadsRoomSnapshot = (
       if (slot === 'caption') next.presentation.caption = { eventId: id, edit: revision };
       if (slot === 'reply') next.presentation.preview = text;
       else if (!p.caption || slot === 'caption') next.presentation.root = text;
-      if (slot === 'root') next.presentation.involved = involved;
+      if (slot === 'root') next.presentation.mentionsViewer = directlyMentions(edit, room.myUserId);
       else {
         const proof = p.replyParticipation;
         if (involved && (!proof || proof.agentId))
@@ -180,7 +191,7 @@ export const createAllThreadsRoomSnapshot = (
       }
     } else if (!target?.isEncrypted()) return;
     row.fact = next;
-    dirtyRooms.add(roomId);
+    mark(fact.id, fact);
   };
   const retainEdits = () =>
     read().forEach((row) => {
@@ -206,9 +217,22 @@ export const createAllThreadsRoomSnapshot = (
   return {
     room,
     current,
+    removed,
     pending: new Set<string>(),
     read: (): ReadonlyMap<string, AllThreadsRow> => read(),
     retainEdits,
+    include(page: readonly AllThreadsFact[], refresh: boolean, pageVersion = lease.version) {
+      // A removal may have been processed while this older page was hydrating. Recheck it on read.
+      version = Math.min(version, pageVersion);
+      for (const fact of page) {
+        const { id } = fact;
+        const row = rows.get(id);
+        if (changed.has(id) || (row && (!refresh || arePlainValuesEqual(row.fact, fact)))) continue;
+        rows.set(id, { fact });
+        lastChild = undefined;
+      }
+      if (page.length) retainEdits();
+    },
     retainEdit(id: string) {
       const row = read().get(id) ?? childRow(id);
       if (!row) return undefined;
@@ -228,7 +252,12 @@ export const createAllThreadsRoomSnapshot = (
         lastChild = undefined;
       if (next) rows.set(id, next);
       else rows.delete(id);
-      if (previous?.fact !== next?.fact) dirtyRooms.add(roomId);
+      if (previous?.fact === next?.fact) return false;
+      mark(id, previous?.fact);
+      return (
+        next?.fact.indexed &&
+        (!previous?.fact.indexed || (!previous.fact.confirmedCount && !!next.fact.confirmedCount))
+      );
     },
     hydrate(id: string, local: AllThreadsLocalEvents) {
       const row = read().get(id);
@@ -240,7 +269,7 @@ export const createAllThreadsRoomSnapshot = (
         if (!pointer || !event || event === next[field]) continue;
         const selected = resolveThreadRevision(room, pointer, [next[field], event]);
         if (selected?.event !== event) continue;
-        if (field !== 'title') retainEdit(row, pointer, selected);
+        if (retainHydratedEdits && field !== 'title') retainEdit(row, pointer, selected);
         next[field] = event;
         added = true;
       }
@@ -264,19 +293,41 @@ export const createAllThreadsRoomSnapshot = (
       if (source === 'viewport' && waiting?.length) return;
       row.local = waiting?.length ? { waiting } : undefined;
     },
-    save(canWrite: () => boolean) {
-      if (!current() || !canWrite()) return;
-      const valid = Array.from(read().values(), ({ fact }) => fact);
-      const value = JSON.stringify(valid);
-      if (saved === value) return;
-      saved = value;
-      void saveAllThreadsFacts(
-        captureAllThreadsWriteLease(sessionId, roomId),
-        valid,
-        canWrite
-      ).then((ok) => {
-        if (!ok && saved === value) saved = undefined;
+    async save(canWrite: () => boolean) {
+      // A departure flush must know whether the previous proposal became the baseline.
+      // eslint-disable-next-line no-await-in-loop
+      while (saving) await saving;
+      if (!changed.size || !current() || !canWrite()) return false;
+      const held = read();
+      const changes = changed;
+      changed = new Map();
+      changes.forEach((change, id) => {
+        if (change.before && fence.removed.size)
+          change.before = scrubAllThreadsFact(change.before, removed);
+        change.next = held.get(id)?.fact;
       });
+      saving = saveAllThreadsFacts(
+        captureAllThreadsWriteLease(sessionId, roomId),
+        changes,
+        canWrite
+      );
+      const result = await saving;
+      saving = undefined;
+      if (!current() || !canWrite()) return false;
+      if (!result) {
+        // Later edits started from our proposal, not the last durable version.
+        changes.forEach(({ before }, id) => changed.set(id, { before }));
+        dirtyRooms.add(roomId);
+        return false;
+      }
+      // Reproject live evidence over the winning version, never retry a stale proposal as-is.
+      for (const [id, fact] of result) {
+        if (rows.get(id)?.fact !== changes.get(id)?.next) continue;
+        if (fact) rows.set(id, { fact });
+        else rows.delete(id);
+        lastChild = undefined;
+      }
+      return result.size > 0;
     },
   };
 };

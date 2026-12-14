@@ -15,6 +15,7 @@ export type MenuHandlers = {
   onQuickCapture?: () => void;
   onOpenProfile?: (id: string) => void;
   onManageProfiles?: () => void;
+  onPasteAndMatchStyle?: () => void;
   onToggleDevTools?: () => void;
 };
 
@@ -30,6 +31,7 @@ export const toggleWindowDevTools = (
 };
 
 export type ContextMenuActions = {
+  pasteAndMatchStyle?: () => void;
   replaceMisspelling?: (suggestion: string) => void;
   addToDictionary?: (word: string) => void;
   writeClipboardText?: (text: string) => void;
@@ -111,6 +113,24 @@ export const buildMenuTemplate = (
     click: () => handlers?.onShellEvent?.(event),
   });
 
+  const pasteAndMatchStyle = {
+    label: 'Paste and Match Style',
+    click: () => handlers?.onPasteAndMatchStyle?.(),
+  };
+  const matchStyleItems: Electron.MenuItemConstructorOptions[] =
+    platform === 'darwin'
+      ? [
+          { ...pasteAndMatchStyle, accelerator: 'Cmd+Option+Shift+V' },
+          {
+            // A menu accelerator lets the renderer handle keydown and retarget first.
+            ...pasteAndMatchStyle,
+            accelerator: 'Cmd+Shift+V',
+            visible: false,
+            acceleratorWorksWhenHidden: true,
+          },
+        ]
+      : [{ role: 'pasteAndMatchStyle' }];
+
   const editMenu: Electron.MenuItemConstructorOptions = {
     label: 'Edit',
     submenu: [
@@ -120,7 +140,7 @@ export const buildMenuTemplate = (
       { role: 'cut' },
       { role: 'copy' },
       { role: 'paste' },
-      { role: 'pasteAndMatchStyle' },
+      ...matchStyleItems,
       { role: 'delete' },
       { role: 'selectAll' },
       { type: 'separator' },
@@ -208,7 +228,8 @@ export const buildMenuTemplate = (
 
 export const buildContextMenu = (
   params: Electron.ContextMenuParams,
-  actions?: ContextMenuActions
+  actions?: ContextMenuActions,
+  platform: NodeJS.Platform = process.platform
 ): Electron.MenuItemConstructorOptions[] => {
   const items: Electron.MenuItemConstructorOptions[] = [];
 
@@ -237,7 +258,13 @@ export const buildContextMenu = (
       { role: 'cut', enabled: params.editFlags.canCut },
       { role: 'copy', enabled: params.editFlags.canCopy },
       { role: 'paste', enabled: params.editFlags.canPaste },
-      { role: 'pasteAndMatchStyle', enabled: params.editFlags.canPaste },
+      platform === 'darwin'
+        ? {
+            label: 'Paste and Match Style',
+            enabled: params.editFlags.canPaste,
+            click: () => actions?.pasteAndMatchStyle?.(),
+          }
+        : { role: 'pasteAndMatchStyle', enabled: params.editFlags.canPaste },
       { role: 'selectAll', enabled: params.editFlags.canSelectAll }
     );
   } else if (params.selectionText.trim().length > 0) {

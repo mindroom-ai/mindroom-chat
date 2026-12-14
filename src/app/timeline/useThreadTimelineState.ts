@@ -1,29 +1,20 @@
 import { useEffect, useMemo, useReducer } from 'react';
-import { Direction, MatrixEvent, Room } from 'matrix-js-sdk';
+import { Direction, type MatrixEvent, type Thread } from 'matrix-js-sdk';
 import { observeActiveThreadSyncGaps } from '../threads/open/activeThreadSyncGaps';
 import { getLinkedTimelines } from '../event-store/timeline/linkedTimelines';
 import { useThreadRenderState } from './useThreadRenderState';
 
-export type UseThreadTimelineStateOptions = {
-  room: Room;
-  threadId?: string;
-  threadInitialCacheHydrated: boolean;
-  threadInitialSdkLoaded?: boolean;
-  /** The open holds its first paint: no rows yet. */
-  threadFirstPaintHeld?: boolean;
-  timelineRevision?: number;
-  detachedTarget?: MatrixEvent;
-  debugTraceId?: string;
-  /** A fork's parent messages up to its fork point, shown before its own. */
-  prefixEvents?: MatrixEvent[];
-  /** A fork draft's fork point, where the rows end. */
-  forkAt?: string;
-  ignoredUsersSet?: ReadonlySet<string>;
+export type UseThreadTimelineStateOptions = Omit<
+  Parameters<typeof useThreadRenderState>[0],
+  'thread' | 'roomTimelineSet' | 'threadTimelineSet'
+> & {
+  onSyncGapRecovered?: (thread: Thread) => void;
 };
 
 export const useThreadTimelineState = ({
   room,
   threadId,
+  onSyncGapRecovered,
   threadInitialCacheHydrated,
   threadInitialSdkLoaded,
   threadFirstPaintHeld,
@@ -38,8 +29,11 @@ export const useThreadTimelineState = ({
   const [, refresh] = useReducer((revision: number) => revision + 1, 0);
   useEffect(() => {
     if (!thread) return undefined;
-    return observeActiveThreadSyncGaps(room, thread, refresh);
-  }, [room, thread]);
+    return observeActiveThreadSyncGaps(room, thread, (converted) => {
+      if (converted) onSyncGapRecovered?.(thread);
+      refresh();
+    });
+  }, [onSyncGapRecovered, room, thread]);
   const roomTimelineSet = room.getUnfilteredTimelineSet();
   const threadTimelineSet = thread?.getUnfilteredTimelineSet();
   const threadLinkedTimelines = threadTimelineSet
@@ -82,7 +76,6 @@ export const useThreadTimelineState = ({
     ...threadRenderState,
     canPaginateThreadBack,
     canPaginateThreadFront,
-    roomTimelineSet,
     thread,
     threadBackwardPaginationToken,
     threadEventMap,

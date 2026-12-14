@@ -18,6 +18,7 @@ import {
 import { setReplacementRetentionPolicy } from 'matrix-js-sdk/lib/models/relations';
 import { MemoryStore } from 'matrix-js-sdk/lib/store/memory';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ThreadSource } from '../../event-store/threads/threadRevision';
 import { buildThreadRecord } from '../../event-store/threads/threadRecord';
 import { getThreadStreamingReplies } from '../../event-store/threads/useThreadStreamingState';
 import { buildCrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
@@ -212,14 +213,11 @@ const fixture = (serverThread: () => IEvent[]) => {
   const room = (): Room => mx.getRoom(roomId)!;
   const thread = (): Thread => room().getThread(rootId)!;
   /** What the thread's Compact card shows: its latest reply's preview and whether it streams. */
-  const card = (cached?: { text: string; ts: number; sender?: string }) => {
+  const card = (cached?: ThreadSource) => {
     const record = buildThreadRecord({
       room: room(),
       threadRootId: rootId,
-      // What the overview's cache read last: a saved copy of the reply, at its revision's time.
-      fallbackLatestReplyPreviewText: cached?.text,
-      fallbackLatestReplyTs: cached?.ts,
-      fallbackLastSenderId: cached?.sender,
+      history: { reply: cached },
     });
     return {
       preview: record.presentation.latestReplyPreviewText,
@@ -307,7 +305,7 @@ describe('edits of unopened threads', () => {
     await f.deliver([withSummary(reply())]);
     await f.deliver([edit('The build', 150)]);
     // The cache saved the reply before its first edit.
-    expect(f.card({ text: 'Thinking about it', ts: 100 })).toEqual({
+    expect(f.card({ eventId: '$reply', text: 'Thinking about it', ts: 100 })).toEqual({
       preview: 'The build',
       streaming: true,
     });
@@ -323,7 +321,7 @@ describe('edits of unopened threads', () => {
     await f.deliver([edit('The build passed.', 151, 'completed'), title(160)]);
     const finished = { preview: 'The build passed.', streaming: false };
     expect(f.card()).toEqual(finished);
-    expect(f.card({ text: 'Thinking about it', ts: 100 })).toEqual(finished);
+    expect(f.card({ eventId: '$reply', text: 'Thinking about it', ts: 100 })).toEqual(finished);
     expect(f.loadedThread()).toBe(false);
   });
 
@@ -335,7 +333,7 @@ describe('edits of unopened threads', () => {
     await f.deliver([title(160)]);
     const finished = { preview: 'The build passed.', streaming: false };
     expect(f.card()).toEqual(finished);
-    expect(f.card({ text: 'Thinking about it', ts: 100 })).toEqual(finished);
+    expect(f.card({ eventId: '$reply', text: 'Thinking about it', ts: 100 })).toEqual(finished);
   });
 
   it('keeps agent attribution when a live title follows a standard bundled reply', async () => {
@@ -384,7 +382,14 @@ describe('edits of unopened threads', () => {
     await f.deliver([withSummary(reply())]);
     await f.deliver([edit('The build', 150), title(160)]);
     // Another session saved the finished reply after this device's last edit.
-    expect(f.card({ text: 'The build passed.', ts: 155 }).preview).toBe('The build passed.');
+    expect(
+      f.card({
+        eventId: '$reply',
+        text: 'The build passed.',
+        ts: 155,
+        edit: { eventId: '$finish', ts: 155 },
+      }).preview
+    ).toBe('The build passed.');
   });
 
   it('is what moves the card past the first revision', async () => {
@@ -705,9 +710,10 @@ describe('edits of unopened threads', () => {
     await fresh.start();
     await fresh.deliver([withSummary(foldedSecretWithEdit, finalAnswer)]);
     expect(fresh.card().preview).toBe('Release deployed successfully.');
-    expect(fresh.card({ text: 'API token needed', ts: 120, sender: helper }).preview).toBe(
-      'Release deployed successfully.'
-    );
+    expect(
+      fresh.card({ eventId: '$secret', text: 'API token needed', ts: 120, senderId: helper })
+        .preview
+    ).toBe('Release deployed successfully.');
     expect(fresh.loadedThread()).toBe(false);
   });
 
@@ -733,7 +739,7 @@ describe('edits of unopened threads', () => {
   });
 
   it('keeps a cached pending prompt cleared when a title notice arrives after a live save', async () => {
-    const cached = { text: 'API token needed', ts: 120, sender: helper };
+    const cached = { eventId: '$secret', text: 'API token needed', ts: 120, senderId: helper };
     const f = fixture(() => [pendingSecret()]);
     await f.start();
     await f.deliver([withSummary(pendingSecret())]);
@@ -743,9 +749,7 @@ describe('edits of unopened threads', () => {
       buildThreadRecord({
         room: f.room(),
         threadRootId: rootId,
-        fallbackLatestReplyPreviewText: cached.text,
-        fallbackLatestReplyTs: cached.ts,
-        fallbackLastSenderId: cached.sender,
+        history: { reply: cached },
       }).presentation;
 
     await f.deliver([savedSecretEdit(160)]);

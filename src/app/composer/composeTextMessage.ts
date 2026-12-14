@@ -7,7 +7,6 @@ import {
   customHtmlEqualsPlainText,
   messageBody,
   toMatrixCustomHTML,
-  toPlainText,
   trimCustomHtml,
 } from '../editor/output';
 
@@ -51,7 +50,7 @@ export const composeTextMessage = (
   // `/plain` sends what was typed as it is, without reading Markdown in it.
   const asTyped = sendsAsTyped(command);
   const readMarkdown = markdown && !asTyped;
-  const body = messageBody(toPlainText(document), readMarkdown);
+  const body = messageBody(document, readMarkdown, asTyped);
   if (body === '') return undefined;
   const html = asTyped
     ? undefined

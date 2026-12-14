@@ -114,8 +114,20 @@ test('opens Markdown attachments with rendered and raw modes, copy and byte-exac
       await expect(panel).toHaveCSS('outline-offset', /^-/);
       await page.keyboard.press('Home');
       await expect.poll(scrollTop).toBe(0);
+      if (mode === rendered) {
+        // Let Rendered's native PageDown finish before sending Home in Raw.
+        await panel.evaluate((el) => {
+          el.addEventListener('scrollend', () => el.setAttribute('data-scroll-settled', 'true'), {
+            once: true,
+          });
+        });
+      }
       await page.keyboard.press('PageDown');
       await expect.poll(scrollTop).toBeGreaterThan(0);
+      if (mode === rendered) {
+        await expect(panel).toHaveAttribute('data-scroll-settled', 'true');
+        await panel.evaluate((el) => el.removeAttribute('data-scroll-settled'));
+      }
     }
   });
 

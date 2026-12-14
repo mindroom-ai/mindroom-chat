@@ -18,6 +18,7 @@ import {
 import { getCachedPaginationToken, mergeCachedPaginationTokens } from '../eventCacheTokenUtils';
 import { maybeScheduleEvictionCheck } from './cacheEviction';
 import { holdEvictionOpenStamp } from './cacheEvictionProof';
+import { loadKnownRedactedRelationEventIds, loadBatchRedactions } from './cacheStoreRedactions';
 import { removeAllThreadsFactsForEvents } from './cacheStoreAllThreads';
 import { yieldMacrotask } from './cacheStorePages';
 import {
@@ -30,7 +31,6 @@ import { createLedgerTracker, type LedgerTracker } from './cacheStoreLedger';
 import { hasUnsavedRoomCacheGap, whenRoomCacheGapsSaved } from './cacheStoreGap';
 import {
   applyRoomOfflineProgressPatch,
-  loadKnownRedactedRelationEventIds,
   OFFLINE_SCOPE,
   type RoomOfflineProgressPatch,
 } from './cacheStoreMeta';
@@ -62,6 +62,7 @@ import {
   buildEmbeddedEventOwnersRange,
   buildEventCacheKey,
   buildMetaKey,
+  redactedRelationScope,
   buildRoomEmbedsListedKey,
   estimateRawEventBytes,
   type CachedEventRecord,
@@ -291,12 +292,12 @@ const runScrubRedactedRelationsTxn = async (
     const ledger = createLedgerTracker(roomId);
 
     const markRedactions = () => {
-      removeAllThreadsFactsForEvents(metaStore, sessionId, roomId, redactedEventIds);
+      removeAllThreadsFactsForEvents(metaStore, sessionId, roomId, redactedEventIds, ledger);
       void invalidateCachedAttachmentReferences(transaction, roomId, redactedEventIds).catch(() =>
         abortTransaction(transaction)
       );
       redactedEventIds.forEach((eventId) => {
-        const scope = `__redactedRelation:${encodeURIComponent(eventId)}`;
+        const scope = redactedRelationScope(eventId);
         metaStore.put({
           metaKey: buildMetaKey(roomId, scope),
           roomId,
@@ -411,7 +412,7 @@ const runScrubRedactedRelationsTxn = async (
       };
 
       const metaCursorRequest = metaStore.openCursor(
-        IDBKeyRange.bound(buildMetaKey(roomId, ROOM_SCOPE), buildMetaKey(roomId, MAX_EVENT_ID))
+        IDBKeyRange.bound(buildMetaKey(roomId, ROOM_SCOPE), buildMetaKey(roomId, '%'), false, true)
       );
       metaCursorRequest.onsuccess = () => {
         const cursor = metaCursorRequest.result;
@@ -501,6 +502,8 @@ export type CachedRoomEventPage = {
 };
 
 export type CachedThreadEventPage = {
+  /** Durable targets of standalone redactions in this overview tail. */
+  removed?: ReadonlySet<string>;
   rootEvent?: Partial<IEvent>;
   events: CachedThreadEvent[];
   hasMoreBefore: boolean;
@@ -1082,15 +1085,16 @@ const runRoomDeleteBatchTxn = (
 ): Promise<Map<string, Set<string>>> =>
   new Promise((resolve, reject) => {
     const transaction = db.transaction([EVENTS_STORE, ROOM_LEDGER_STORE, META_STORE], 'readwrite');
+    const eventStore = transaction.objectStore(EVENTS_STORE);
+    const ledgerStore = transaction.objectStore(ROOM_LEDGER_STORE);
+    const ledger = createLedgerTracker(roomId);
     removeAllThreadsFactsForEvents(
       transaction.objectStore(META_STORE),
       sessionId,
       roomId,
-      removedIds
+      removedIds,
+      ledger
     );
-    const eventStore = transaction.objectStore(EVENTS_STORE);
-    const ledgerStore = transaction.objectStore(ROOM_LEDGER_STORE);
-    const ledger = createLedgerTracker(roomId);
     const scopesByEventId = new Map<string, Set<string>>();
     const deleteScopedKeys = () => {
       let pendingReads = scopedKeys.size;
@@ -1443,27 +1447,37 @@ const runLatestCachedThreadEventsChunk = async (
         [roomId, threadId, 0, ''],
         [roomId, threadId, MAX_EVENT_TS, MAX_EVENT_ID]
       );
+      let removed: ReadonlySet<string> | undefined;
       const cursorRequest = eventIndex.openCursor(range, 'prev');
       cursorRequest.onsuccess = () => {
         const cursor = cursorRequest.result;
-        if (!cursor) return;
-        const record = cursor.value as CachedEventRecord;
-        const normalized = toRawEventInternal(record.rawEvent);
-        if (!normalized || record.eventId === threadId || isOtherRoomEvent(normalized, roomId)) {
-          cursor.continue();
-          return;
+        if (cursor) {
+          const record = cursor.value as CachedEventRecord;
+          const normalized = toRawEventInternal(record.rawEvent);
+          if (!normalized || record.eventId === threadId || isOtherRoomEvent(normalized, roomId))
+            return cursor.continue();
+          if (events.length < limit) {
+            events.push(normalized);
+            return cursor.continue();
+          }
+          hasMoreBefore = true;
         }
-        if (events.length < limit) {
-          events.push(normalized);
-          cursor.continue();
-          return;
-        }
-        hasMoreBefore = true;
+        // Compaction may leave the redaction but no edit row to hydrate. Check only the
+        // targets named in this bounded tail, in the transaction that read it.
+        const candidates = collectExplicitRedactedEventIds(
+          events.filter((e) => e.type === 'm.room.redaction')
+        );
+        if (candidates.size)
+          loadBatchRedactions(metaStore, roomId, candidates, NO_EVENT_IDS, (ids) => {
+            removed = ids;
+          });
       };
       const metaRequest = metaStore.get(buildMetaKey(roomId, threadId));
       collect.push(() => {
         const meta = metaRequest.result as CachedMetaRecord | undefined;
-        pages.set(threadId, buildThreadEventPage(meta, events.reverse(), hasMoreBefore, roomId));
+        const page = buildThreadEventPage(meta, events.reverse(), hasMoreBefore, roomId);
+        if (removed?.size) page.removed = removed;
+        pages.set(threadId, page);
       });
     });
   });

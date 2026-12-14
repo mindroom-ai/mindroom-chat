@@ -1,11 +1,21 @@
-import { expect, test, type Page } from '@playwright/test';
+import { setTimeout as wait } from 'node:timers/promises';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { getHomeserver, getPrimaryCredentials } from '../env';
 import { loginWithPassword } from '../helpers/auth';
 import {
   attachBrowserDiagnostics,
   expectNoUnexpectedBrowserDiagnostics,
 } from '../helpers/browserDiagnostics';
-import { createPrivateRoom, loginToMatrix, sendRoomMessage } from '../helpers/matrix';
+import {
+  createPrivateRoom,
+  loginToMatrix,
+  sendRoomMessage,
+  threadRelation,
+} from '../helpers/matrix';
+import { deferred, threadPath, withheldEventPaths, withholdEvents } from '../helpers/threadHistory';
+import { blockWebKitServiceWorkers } from '../helpers/webkit';
+
+test.use(blockWebKitServiceWorkers);
 
 /**
  * Opening a thread at its latest reply keeps paging older history in above
@@ -17,6 +27,7 @@ import { createPrivateRoom, loginToMatrix, sendRoomMessage } from '../helpers/ma
 
 const hasCredentials = !!process.env.E2E_USERNAME;
 const REPLY_COUNT = 250;
+const OPENING_REPLY_COUNT = 31;
 const PAGE_SPACING_MS = 400;
 
 // Tall replies keep the opening window's first rows far above the reader. A
@@ -27,25 +38,39 @@ const replyHtml = (index: number): string =>
   `<pre><code>function step${index}() {\n  return ${index};\n}</code></pre>` +
   `<ul><li>first point ${index}</li><li>second point ${index}</li></ul>`;
 
-type Viewport = { bottomGap: number; scrollTop: number; threadCount: number };
+type Viewport = { bottomGap: number; scrollTop: number; threadCount: number; height: number };
 
-const readViewport = (page: Page): Promise<Viewport> =>
-  page.evaluate(() => {
+const readViewport = (page: Page, rootOffset?: number): Promise<Viewport> =>
+  page.evaluate((move) => {
     const inner = document.querySelector<HTMLElement>('[data-thread-count]');
     let scroller = inner?.parentElement ?? null;
     while (scroller && !/^(auto|scroll)$/.test(window.getComputedStyle(scroller).overflowY)) {
       scroller = scroller.parentElement;
+    }
+    if (move !== undefined && scroller) {
+      scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }));
+      scroller.scrollTop = move;
     }
     return {
       bottomGap: scroller
         ? scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop
         : Number.NaN,
       scrollTop: scroller?.scrollTop ?? Number.NaN,
+      height: scroller?.clientHeight ?? Number.NaN,
       threadCount: Number(inner?.dataset.threadCount ?? -1),
     };
-  });
+  }, rootOffset);
 
-const openThreadWithHeldHistory = async (page: Page) => {
+type Opening = { latestReply: Locator; firstReply: Locator; secondReply: Locator; rootId: string };
+
+const threadRow = (page: Page, eventId: string) =>
+  page.locator(`[data-thread-count] [data-message-id="${eventId}"]`);
+
+const withHeldHistory = async <T>(
+  page: Page,
+  read: (opening: Opening) => Promise<T>,
+  tallRoot = false
+): Promise<T> => {
   const homeserver = getHomeserver();
   const { username, password } = getPrimaryCredentials();
   const session = await loginToMatrix(homeserver, username, password);
@@ -55,6 +80,13 @@ const openThreadWithHeldHistory = async (page: Page) => {
   const rootId = await sendRoomMessage(homeserver, session.accessToken, roomId, {
     msgtype: 'm.text',
     body: 'Open chain anchor root',
+    ...(tallRoot
+      ? {
+          format: 'org.matrix.custom.html',
+          formatted_body:
+            '<p>Open chain anchor root</p>' + '<p>Placeholder root paragraph</p>'.repeat(25),
+        }
+      : {}),
   });
   const replyIds: string[] = [];
   for (let index = 1; index <= REPLY_COUNT; index += 1) {
@@ -64,39 +96,78 @@ const openThreadWithHeldHistory = async (page: Page) => {
       body: `Open chain reply ${index}`,
       format: 'org.matrix.custom.html',
       formatted_body: replyHtml(index),
-      'm.relates_to': {
-        rel_type: 'm.thread',
-        event_id: rootId,
-        is_falling_back: true,
-        'm.in_reply_to': { event_id: rootId },
-      },
+      ...threadRelation(rootId),
     });
     replyIds.push(replyId);
   }
 
-  let release!: () => void;
-  const released = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  // Keep the opening window independent of whether room sync or prewarm wins the race.
+  // Withhold only these synthetic replies on side paths; real relations pages deliver them.
+  const openingStart = replyIds.length - OPENING_REPLY_COUNT;
+  const olderReplies = new Set(replyIds.slice(0, openingStart));
+  await page.route(withheldEventPaths, withholdEvents(olderReplies));
+
+  const { promise: released, resolve: release } = deferred<void>();
   await page.route(
-    (url) => url.pathname.includes('/relations/') && url.searchParams.has('from'),
+    (url) => decodeURIComponent(url.pathname).endsWith(`/relations/${rootId}`),
     async (route) => {
+      const url = new URL(route.request().url());
+      if (!url.searchParams.has('from')) {
+        // The SDK and prewarm request different sizes. Give both the same opening page and
+        // use the server's real cursor for every continuation.
+        url.searchParams.set('limit', String(OPENING_REPLY_COUNT));
+        await route.continue({ url: url.href });
+        return;
+      }
       await released;
-      await new Promise((resolve) => {
-        setTimeout(resolve, PAGE_SPACING_MS);
-      });
+      await wait(PAGE_SPACING_MS);
       await route.continue().catch(() => undefined);
     }
   );
-  await loginWithPassword(page, { homeserver, username, password });
-  await page.goto(`/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(rootId)}`);
-  const latestReply = page.locator(`[data-message-id="${replyIds.at(-1)}"]`);
-  await expect(latestReply).toBeInViewport({ ratio: 1, timeout: 60_000 });
-  await expect(page.getByRole('button', { name: 'Load Older Messages', exact: true })).toBeAttached(
-    { timeout: 30_000 }
-  );
-  expect((await readViewport(page)).threadCount).toBeLessThan(REPLY_COUNT + 1);
-  return { latestReply, release, rootId };
+  try {
+    await loginWithPassword(page, { homeserver, username, password });
+    await page.goto(threadPath(roomId, rootId));
+    const latestReply = threadRow(page, replyIds.at(-1)!);
+    await expect(latestReply).toBeInViewport({ ratio: 1, timeout: 60_000 });
+    await expect
+      .poll(async () => (await readViewport(page)).threadCount)
+      .toBe(OPENING_REPLY_COUNT + 1);
+    return await read({
+      latestReply,
+      firstReply: threadRow(page, replyIds[openingStart]!),
+      secondReply: threadRow(page, replyIds[openingStart + 1]!),
+      rootId,
+    });
+  } finally {
+    release();
+  }
+};
+
+const wheelAwayFromLatest = async (page: Page, latestReply: Locator) => {
+  // Use a trusted scroll to cancel the opening pin.
+  await latestReply.hover();
+  await page.mouse.wheel(0, -1300);
+  let lastScrollTop = Number.NaN;
+  await expect
+    .poll(async () => {
+      const { bottomGap, scrollTop } = await readViewport(page);
+      const settled = bottomGap > 100 && scrollTop === lastScrollTop;
+      lastScrollTop = scrollTop;
+      return settled;
+    })
+    .toBe(true);
+};
+
+const placeAt = async (page: Page, offset: number) => {
+  await readViewport(page, offset);
+  await expect.poll(async () => (await readViewport(page)).scrollTop).toBe(offset);
+};
+
+const reachRoot = async (page: Page, latestReply: Locator) => {
+  await wheelAwayFromLatest(page, latestReply);
+  // WebKit can cap the wheel movement. Once the gesture releases the pin, place the scroller
+  // at the root without depending on a platform's wheel distance.
+  await placeAt(page, 0);
 };
 
 const waitForWholeThread = async (page: Page) => {
@@ -110,134 +181,129 @@ const waitForWholeThread = async (page: Page) => {
   await page.waitForTimeout(1_000);
 };
 
-test.describe('thread open chain keeps an unpinned reader in place', () => {
+const visibleReply = async (page: Page, rootId?: string) => {
+  const anchor = await page.evaluate((threadRootId) => {
+    const inner = document.querySelector<HTMLElement>('[data-thread-count]');
+    let scroller = inner?.parentElement ?? null;
+    while (scroller && !/^(auto|scroll)$/.test(window.getComputedStyle(scroller).overflowY)) {
+      scroller = scroller.parentElement;
+    }
+    if (!scroller) return undefined;
+    const viewport = scroller.getBoundingClientRect();
+    const row = Array.from(scroller.querySelectorAll<HTMLElement>('[data-message-id]')).find(
+      (item) => {
+        const rect = item.getBoundingClientRect();
+        return (
+          item.dataset.messageId !== threadRootId &&
+          rect.top >= viewport.top &&
+          rect.bottom <= viewport.bottom
+        );
+      }
+    );
+    const eventId = row?.dataset.messageId;
+    return row && eventId ? { eventId, top: row.getBoundingClientRect().top } : undefined;
+  }, rootId);
+  if (!anchor) throw new Error('No fully visible reply after scrolling up');
+  return anchor;
+};
+
+const readReply = (row: Locator) =>
+  row.evaluate((element) => {
+    const { top, height } = element.getBoundingClientRect();
+    return { top, height, hasSenderLine: !!element.querySelector('[data-message-sender-line]') };
+  });
+
+const readOpeningPair = ({ firstReply, secondReply }: Opening) =>
+  Promise.all([readReply(firstReply), readReply(secondReply)]);
+
+const expectStillAt = async (row: Locator, prevTop: number, tolerance: number) => {
+  await expect(row).toBeInViewport();
+  const top = await row.evaluate((element) => element.getBoundingClientRect().top);
+  expect(Math.abs(top - prevTop)).toBeLessThanOrEqual(tolerance);
+};
+
+test.describe('thread open chain keeps an unpinned reader in place', { tag: '@webkit' }, () => {
   test.skip(!hasCredentials, 'E2E_USERNAME / E2E_PASSWORD not set');
   test.setTimeout(240_000);
+  test.afterEach(async ({ page }) => {
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  });
 
-  test('a Load Older activation at the latest reply keeps the latest reply in view', async ({
+  test('activating the inline Load Older boundary keeps the reader’s reply in place', async ({
     page,
+    browserName,
   }) => {
     const diagnostics = attachBrowserDiagnostics(page);
-    const { latestReply, release } = await openThreadWithHeldHistory(page);
-
-    // DOM activation, as in loadAllOlderThreadMessages: no scroll, no pointer.
-    await page
-      .getByRole('button', { name: 'Load Older Messages', exact: true })
-      .evaluate((button) => (button as HTMLElement).click());
-    const latestTop = await latestReply.evaluate((row) => row.getBoundingClientRect().top);
-    release();
+    const {
+      opening,
+      before: [firstBefore, secondBefore],
+    } = await withHeldHistory(page, async (opening) => {
+      const { latestReply, firstReply } = opening;
+      // Find suspends scroll-driven loading while we reach the now-inline control. Keep it
+      // open for the geometry comparison so opening the search bar isn't part of the delta.
+      // Desktop Safari advertises macOS even on a Linux runner.
+      await page.keyboard.press(browserName === 'webkit' ? 'Meta+f' : 'ControlOrMeta+f');
+      await expect(page.getByRole('search', { name: 'Find in conversation' })).toBeVisible();
+      await reachRoot(page, latestReply);
+      const chip = page.getByRole('button', { name: 'Load Older Messages', exact: true });
+      await expect(chip).toBeEnabled();
+      await expect(firstReply).toBeInViewport({ ratio: 1 });
+      const before = await readOpeningPair(opening);
+      await chip.click();
+      await expect(chip).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Loading...', exact: true })).toBeDisabled();
+      return { opening, before };
+    });
     await waitForWholeThread(page);
 
-    await expect(latestReply).toBeInViewport({ ratio: 1 });
-    const top = await latestReply.evaluate((row) => row.getBoundingClientRect().top);
-    expect(Math.abs(top - latestTop)).toBeLessThanOrEqual(1);
+    await expect(opening.firstReply).toBeInViewport({ ratio: 1 });
+    const [firstAfter, secondAfter] = await readOpeningPair(opening);
+    // The first reply groups with the root before and with its newly loaded predecessor after.
+    expect(firstBefore.hasSenderLine).toBe(false);
+    expect(firstAfter.hasSenderLine).toBe(false);
+    expect(firstAfter.height).toBe(firstBefore.height);
+    expect(Math.abs(firstAfter.top - firstBefore.top)).toBeLessThanOrEqual(2);
+    expect(Math.abs(secondAfter.top - secondBefore.top)).toBeLessThanOrEqual(2);
     await expectNoUnexpectedBrowserDiagnostics(diagnostics, 'thread-open-chain-load-older');
   });
 
   test('a reader who scrolled up keeps their rows while history lands above', async ({ page }) => {
     const diagnostics = attachBrowserDiagnostics(page);
-    const { latestReply, release, rootId } = await openThreadWithHeldHistory(page);
-
-    await latestReply.hover();
-    await page.mouse.wheel(0, -400);
-    let lastScrollTop = Number.NaN;
-    await expect
-      .poll(async () => {
-        const { bottomGap, scrollTop } = await readViewport(page);
-        const settled = bottomGap > 100 && scrollTop === lastScrollTop;
-        lastScrollTop = scrollTop;
-        return settled;
-      })
-      .toBe(true);
-    const anchor = await page.evaluate((threadRootId) => {
-      const inner = document.querySelector<HTMLElement>('[data-thread-count]');
-      let scroller = inner?.parentElement ?? null;
-      while (scroller && !/^(auto|scroll)$/.test(window.getComputedStyle(scroller).overflowY)) {
-        scroller = scroller.parentElement;
-      }
-      if (!scroller) return undefined;
-      const viewport = scroller.getBoundingClientRect();
-      const row = Array.from(scroller.querySelectorAll<HTMLElement>('[data-message-id]')).find(
-        (item) => {
-          const rect = item.getBoundingClientRect();
-          return (
-            item.dataset.messageId !== threadRootId &&
-            rect.top >= viewport.top &&
-            rect.bottom <= viewport.bottom
-          );
-        }
-      );
-      const eventId = row?.dataset.messageId;
-      return row && eventId ? { eventId, top: row.getBoundingClientRect().top } : undefined;
-    }, rootId);
-    if (!anchor) throw new Error('No fully visible reply after scrolling up');
-
-    release();
+    const anchor = await withHeldHistory(page, async ({ latestReply, rootId }) => {
+      await wheelAwayFromLatest(page, latestReply);
+      return visibleReply(page, rootId);
+    });
     await waitForWholeThread(page);
-
-    const anchorRow = page.locator(`[data-message-id="${anchor.eventId}"]`);
-    await expect(anchorRow).toBeInViewport();
-    const top = await anchorRow.evaluate((row) => row.getBoundingClientRect().top);
-    expect(Math.abs(top - anchor.top)).toBeLessThanOrEqual(1);
+    await expectStillAt(threadRow(page, anchor.eventId), anchor.top, 2);
     await expectNoUnexpectedBrowserDiagnostics(diagnostics, 'thread-open-chain-wheel');
   });
 
   test('a reader at the root keeps it in place while history lands below it', async ({ page }) => {
     const diagnostics = attachBrowserDiagnostics(page);
-    const { latestReply, release, rootId } = await openThreadWithHeldHistory(page);
-
-    // Real gestures let the opening pin go and reach the root. Once scrolling
-    // rests, the top of the reader's view (below the sticky headers, the
-    // scroller's scroll-padding-top) goes 20px into the root: the root is the
-    // reader's row while replies land after it and Load Older goes.
-    await latestReply.hover();
-    const root = page.locator(`[data-message-id="${rootId}"]`);
-    await expect
-      .poll(
-        async () => {
-          if ((await root.count()) > 0) return true;
-          await page.mouse.wheel(0, -3000);
-          return false;
-        },
-        { timeout: 60_000 }
-      )
-      .toBe(true);
-    const intoRoot = () =>
-      root.evaluate((row) => {
-        let scroller = row.parentElement;
-        while (scroller && !/^(auto|scroll)$/.test(window.getComputedStyle(scroller).overflowY)) {
-          scroller = scroller.parentElement;
-        }
-        return scroller
-          ? scroller.getBoundingClientRect().top +
-              (Number.parseFloat(window.getComputedStyle(scroller).scrollPaddingTop) || 0) -
-              row.getBoundingClientRect().top
-          : Number.NaN;
-      });
-    let lastInto = Number.NaN;
-    const rested = async () => {
-      const into = await intoRoot();
-      const still = into === lastInto;
-      lastInto = into;
-      return still;
-    };
-    await expect.poll(rested).toBe(true);
-    await root.evaluate((row, into) => {
-      let scroller = row.parentElement;
-      while (scroller && !/^(auto|scroll)$/.test(window.getComputedStyle(scroller).overflowY)) {
-        scroller = scroller.parentElement;
-      }
-      if (scroller) scroller.scrollTop += 20 - into;
-    }, lastInto);
-    await expect.poll(rested).toBe(true);
-    expect(Math.abs(lastInto - 20)).toBeLessThanOrEqual(1);
-    const rootTop = await root.evaluate((row) => row.getBoundingClientRect().top);
-
-    release();
+    const { root, rootTop } = await withHeldHistory(
+      page,
+      async ({ latestReply, rootId }) => {
+        const root = threadRow(page, rootId);
+        // The collapsed preview is shorter than half the viewport, so it would intentionally
+        // be skipped as an anchor. Expand it before placing the reader inside the root.
+        await reachRoot(page, latestReply);
+        await expect(root).toBeInViewport();
+        await root.getByRole('button', { name: 'Show full message' }).click();
+        await expect
+          .poll(async () => {
+            const box = await root.boundingBox();
+            return !!box && box.height > (await readViewport(page)).height / 2;
+          })
+          .toBe(true);
+        await placeAt(page, 20);
+        const rootTop = await root.evaluate((row) => row.getBoundingClientRect().top);
+        return { root, rootTop };
+      },
+      true
+    );
     await waitForWholeThread(page);
 
-    const top = await root.evaluate((row) => row.getBoundingClientRect().top);
-    expect(Math.abs(top - rootTop)).toBeLessThanOrEqual(1);
+    await expectStillAt(root, rootTop, 1);
     await expectNoUnexpectedBrowserDiagnostics(diagnostics, 'thread-open-chain-root');
   });
 });

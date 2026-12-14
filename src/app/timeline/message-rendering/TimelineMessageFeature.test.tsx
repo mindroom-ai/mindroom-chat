@@ -1835,8 +1835,8 @@ describe("a fork's rows of its parent thread", () => {
       second?.onOpenInOriginalThread();
     });
     expect(navigateRoomThreadMock.mock.calls).toEqual([
-      ['!room:example.org', '$parent', '$parent'],
-      ['!room:example.org', '$parent', '$p1'],
+      ['!room:example.org', '$parent', '$parent', { preserveOverviewOrigin: true }],
+      ['!room:example.org', '$parent', '$p1', { preserveOverviewOrigin: true }],
     ]);
   });
 
@@ -2174,7 +2174,9 @@ describe('cross-room fork prefix rows', () => {
       act(() => {
         prefixMessage!.props.onOpenInOriginalThread?.();
       });
-      expect(navigateRoomThreadMock).toHaveBeenCalledWith('!alpha:example.org', '$parent', '$p1');
+      expect(navigateRoomThreadMock).toHaveBeenCalledWith('!alpha:example.org', '$parent', '$p1', {
+        preserveOverviewOrigin: true,
+      });
 
       // Sender click opens user profile in sourceRoom.
       const fakeEvent = {
@@ -2353,7 +2355,9 @@ describe('cross-room fork prefix rows', () => {
       act(() => {
         messages[0]!.props.reply.props.onClick?.();
       });
-      expect(navigateRoomMock).toHaveBeenCalledWith('!alpha:example.org', '$standalone');
+      expect(navigateRoomMock).toHaveBeenCalledWith('!alpha:example.org', '$standalone', {
+        preserveOverviewOrigin: true,
+      });
       expect(navigateRoomThreadMock).not.toHaveBeenCalled();
 
       // Quoting a reply from another thread navigates to that thread at the quoted reply.
@@ -2364,7 +2368,8 @@ describe('cross-room fork prefix rows', () => {
       expect(navigateRoomThreadMock).toHaveBeenCalledWith(
         '!alpha:example.org',
         '$otherThread',
-        '$otherReply'
+        '$otherReply',
+        { preserveOverviewOrigin: true }
       );
       expect(navigateRoomMock).not.toHaveBeenCalled();
 
@@ -2376,7 +2381,8 @@ describe('cross-room fork prefix rows', () => {
       expect(navigateRoomThreadMock).toHaveBeenCalledWith(
         '!alpha:example.org',
         '$otherRoot',
-        undefined
+        undefined,
+        { preserveOverviewOrigin: true }
       );
 
       // Quoting an unloaded event navigates to the room event in Alpha (where deep-link redirect resolves it).
@@ -2385,7 +2391,9 @@ describe('cross-room fork prefix rows', () => {
       act(() => {
         messages[3]!.props.reply.props.onClick?.();
       });
-      expect(navigateRoomMock).toHaveBeenCalledWith('!alpha:example.org', '$unloaded');
+      expect(navigateRoomMock).toHaveBeenCalledWith('!alpha:example.org', '$unloaded', {
+        preserveOverviewOrigin: true,
+      });
       expect(navigateRoomThreadMock).not.toHaveBeenCalled();
     } finally {
       matrixClientMock.getRoom.mockImplementation(() => null);

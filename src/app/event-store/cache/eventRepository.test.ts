@@ -665,10 +665,10 @@ describe('eventRepository cached thread snapshots', () => {
 
     expect(snapshot?.events.map((event) => event.getId())).toEqual(['$root', '$reply']);
     expect(snapshot?.cachedPage.beforeToken).toBeNull();
-    expect(snapshot?.expectedReplyCount).toBe(1);
-    expect(snapshot?.snapshotComplete).toBe(true);
-    expect(snapshot?.relationSnapshotComplete).toBe(true);
-    expect(snapshot?.tailLoaded).toBe(true);
+    expect(snapshot?.cachedPage.expectedReplyCount).toBe(1);
+    expect(snapshot?.cachedPage.snapshotComplete).toBe(true);
+    expect(snapshot?.cachedPage.relationSnapshotComplete).toBe(true);
+    expect(snapshot?.cachedPage.tailLoaded).toBe(true);
   });
 
   it('loads mapped cached thread pagination events from the requested anchor', async () => {
@@ -705,7 +705,7 @@ describe('eventRepository cached thread snapshots', () => {
     expect(snapshot.status).toBe('cache-hit');
     expect(snapshot.events.map((event) => event.getId())).toEqual(['$root', '$older-reply']);
     expect(snapshot.cachedPage.beforeToken).toBe('before-older-reply');
-    expect(snapshot.hasMoreCachedBack).toBe(true);
+    expect(snapshot.cachedPage.hasMoreBefore).toBe(true);
   });
 
   it('reports a root-only cached page as a cache-miss so the network leg runs', async () => {

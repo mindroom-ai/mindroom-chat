@@ -1033,10 +1033,14 @@ export const useTimelineMessageFeature = ({
                             linkedTimelines: timelineSet.getTimelines?.(),
                           });
                           if (target) {
-                            navigateRoomThread(eventRoom.roomId, target.threadId, target.eventId);
+                            navigateRoomThread(eventRoom.roomId, target.threadId, target.eventId, {
+                              preserveOverviewOrigin: true,
+                            });
                             return;
                           }
-                          navigateRoom(eventRoom.roomId, replyEventId);
+                          navigateRoom(eventRoom.roomId, replyEventId, {
+                            preserveOverviewOrigin: true,
+                          });
                         }
                       : data.handleOpenReply
                   }
@@ -1076,7 +1080,10 @@ export const useTimelineMessageFeature = ({
             sourceIsThreadRoot={sourceIsThreadRoot}
             onOpenInOriginalThread={
               prefixThreadId
-                ? () => navigateRoomThread(eventRoom.roomId, prefixThreadId, eventId)
+                ? () =>
+                    navigateRoomThread(eventRoom.roomId, prefixThreadId, eventId, {
+                      preserveOverviewOrigin: true,
+                    })
                 : undefined
             }
             onForkClick={

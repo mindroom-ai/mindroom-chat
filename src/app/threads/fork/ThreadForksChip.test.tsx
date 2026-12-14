@@ -93,7 +93,9 @@ describe('ThreadForksChip', () => {
     const times = screen.getAllByText(/^t\d+$/);
     expect(times[0]?.title).toBe(new Date(10).toLocaleString('en'));
     fireEvent.click(items[1]!);
-    expect(navigation.navigateRoomThread).toHaveBeenCalledWith(ROOM, '$f2');
+    expect(navigation.navigateRoomThread).toHaveBeenCalledWith(ROOM, '$f2', undefined, {
+      preserveOverviewOrigin: true,
+    });
     expect(screen.queryAllByRole('menuitem')).toHaveLength(0);
   });
 });

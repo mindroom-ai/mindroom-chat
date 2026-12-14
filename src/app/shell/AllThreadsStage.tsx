@@ -1,20 +1,27 @@
 import { Activity, Suspense, useMemo, useState, type ReactNode } from 'react';
 import { NavigationType, useLocation, useNavigationType, type Location } from 'react-router-dom';
+import type { MatrixClient } from 'matrix-js-sdk';
 import { PassivePeekContext } from '../lib/hooks/usePaneCollapsed';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
+import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import * as css from '../navigation/liveUnderLayerStage.css';
 import { canPlayLiveSlide } from '../navigation/phonePageSlide';
+import { getResolvingOverviewOrigin } from '../navigation/threadNavigation';
 import { useLiveUnderLayerStage } from '../navigation/useLiveUnderLayerStage';
 import { historyPageOf, isAllThreadsPage } from '../routes/historyStack';
 import { decodeRouteParam, isRoomIdOrAliasSegment } from '../routes/pathUtils';
-import { getRoomThreadExitTargetFromHistoryState } from '../routes/roomNavigateState';
+import { getLocationRoomThreadExitTarget } from '../routes/roomNavigateState';
 import { AllThreadsPassiveContext } from '../threads/all/allThreadsPassiveContext';
 import { AllThreadsUnderLayerContext } from '../threads/all/allThreadsUnderLayerContext';
 import { PageMain } from '../ui/page/Page';
 
-const isThreadReturningToAllThreads = (location: Location, sessionId?: string): boolean => {
-  if (!new URLSearchParams(location.search).get('threadId')) return false;
+const isThreadReturningToAllThreads = (
+  location: Location,
+  mx: MatrixClient,
+  sessionId?: string
+): boolean => {
+  const search = new URLSearchParams(location.search);
   const segments = location.pathname.split('/').filter(Boolean).map(decodeRouteParam);
   const [section = '', room = ''] = segments;
   if (
@@ -26,17 +33,13 @@ const isThreadReturningToAllThreads = (location: Location, sessionId?: string): 
     return false;
   }
 
-  const historyState = window.history.state as { key?: unknown } | null;
-  const target =
-    getRoomThreadExitTargetFromHistoryState({ key: location.key, usr: location.state }) ??
-    (historyState?.key === location.key
-      ? getRoomThreadExitTargetFromHistoryState(historyState)
-      : undefined);
+  const target = search.get('threadId') ? getLocationRoomThreadExitTarget(location) : undefined;
+  const origin =
+    target?.returnToOrigin === true ? target : getResolvingOverviewOrigin(mx, location, sessionId);
   return (
-    target?.returnToOrigin === true &&
-    !!target.exitPath &&
-    (target.sessionId === undefined || target.sessionId === sessionId) &&
-    isAllThreadsPage(historyPageOf(target.exitPath))
+    !!origin?.exitPath &&
+    (origin.sessionId === undefined || origin.sessionId === sessionId) &&
+    isAllThreadsPage(historyPageOf(origin.exitPath))
   );
 };
 
@@ -50,6 +53,7 @@ export function AllThreadsStage({
   threads: ReactNode;
   waitingForAlias: boolean;
 }) {
+  const mx = useMatrixClient();
   const location = useLocation();
   const navigationType = useNavigationType();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
@@ -63,7 +67,7 @@ export function AllThreadsStage({
     phone &&
     warm &&
     previous.sessionId === sessionId &&
-    isThreadReturningToAllThreads(location, sessionId);
+    isThreadReturningToAllThreads(location, mx, sessionId);
   if (active !== previous.active || phone !== previous.phone || sessionId !== previous.sessionId) {
     setPrevious({ active, phone, sessionId });
     if (active || !keepParked) {

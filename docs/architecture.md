@@ -21,9 +21,17 @@ without deep tracing. Add a mark's `atMs` to `timeOrigin` for epoch milliseconds
 [`readStartupTimeline` documentation](../src/app/lib/startupTimeline.ts) for navigation timing
 and the meaning of individual marks.
 
-### Reopening All threads
+### Reopening thread lists
 
-Global All threads merges a room-scoped checkpoint from the session event cache with the live thread index before running its ordinary filters and grouping. The checkpoint is not part of the shared index or proof of downloaded history. It stores bounded presentation facts for unencrypted rooms and event pointers for encrypted rooms. Current membership, visibility, tags, trust, redactions, and the room cache's write fences still apply. The saved scroll anchor names events rather than storing card markup. Local event reads cover visible cards, offscreen pending workflow signals, and committed search in encrypted rooms. Shared thread-list loading fetches the visible rooms' recent pages before older pages.
+Space Threads and All threads combine live discoveries with summaries from the session event cache before filtering. Compact contributes server listings, including offscreen threads, and standalone roots. It reads its own event cache and SDK list, not the summary index. Downloaded pages and writer backfill can improve the room view without changing a shared reply count, preview or participant. A merged SDK bundle is not a fresh listing. Share confirmed replies and observed removals, not guesses about which reply a lower count displaced.
+
+Compact and Space insert missing summaries from server listings and standalone roots. A first listing can promote a standalone under the same key, retaining a newer root edit. Neither view replaces an indexed thread with its local record. Space adds missing cards to its live list. Even a live stub owns its count, preview and signals. Neither a listing omission nor viewport or search hydration in Space changes a shared summary. Only All refreshes summaries from its ordinary live records. As before, these can include SDK cache replays before a new listing arrives. Synced edits and durable event removal still apply independently of discovery. The reply counter retains the time but not the event ID of an already subtracted latest reply so durable removal cannot subtract it twice.
+
+Event copies and detached relations use the same revision resolver. Only actual history loaders adopt SDK roots or establish downloaded coverage. The sidebar index stays independent. Title notices retain their own store.
+
+The event repository indexes one summary per room and root by activity and referenced event IDs. Views save changed keys under room leases. Space and All reproject conflicting stored winners and start saving a newly discovered listing in the same commit as its cards, before the timer for later changes. Plaintext rooms keep limited preview evidence; encrypted rooms keep pointers. Receipts, membership, visibility, trust, tags and workflow remain current. Removing an event scrubs its owners in the removal transaction. Summaries count toward the room cache budget.
+
+Global cold restore selects up to 5,000 distinct roots, eligible saved anchors first, without trimming the live list or deleting older history. Space reads scoped pages and requests more near the end. Compact pages through room history as usual. Only global position is durable. Each view owns its scroll memory, pending work and detached hydration for visible cards, waiting signals and encrypted search.
 
 ## Layout
 

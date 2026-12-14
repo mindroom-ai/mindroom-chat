@@ -159,7 +159,12 @@ describe('MessageBugReportItem', () => {
     expect(mocks.ensureBugReportRoom).toHaveBeenCalledWith({}, ['@admin:example.com']);
     expect(mocks.sendBugReport).toHaveBeenCalled();
     expect(onClose).toHaveBeenCalled();
-    expect(mocks.navigateRoomThread).toHaveBeenCalledWith('!reports:example.com', '$summary');
+    expect(mocks.navigateRoomThread).toHaveBeenCalledWith(
+      '!reports:example.com',
+      '$summary',
+      undefined,
+      { preserveOverviewOrigin: true }
+    );
   });
 
   it('downloads the report when no admins are configured', async () => {

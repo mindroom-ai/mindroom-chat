@@ -53,6 +53,8 @@ const fetchEventContext = async (
 export type RoomEventLoadContext = {
   returned?: boolean;
   fromRoute?: boolean;
+  isCurrentRoute?: () => boolean;
+  onRedirect?: () => void;
 };
 
 /**
@@ -73,7 +75,7 @@ export const useEventTimelineLoader = (
     absoluteIndex: number,
     context?: RoomEventLoadContext
   ) => void,
-  onError: () => void,
+  onError: (context?: RoomEventLoadContext) => void,
   filterOptsRef: RefObject<RecalibrateFilterOpts | undefined>
 ): ((eventId: string, context?: RoomEventLoadContext) => Promise<void>) => {
   const handlersRef = useLatestRef({ onLoad, onError });
@@ -95,7 +97,7 @@ export const useEventTimelineLoader = (
         if (!isCurrent()) return;
         holder = findHolder();
         if (!holder) {
-          handlersRef.current.onError();
+          handlersRef.current.onError(context);
           return;
         }
       }
@@ -131,7 +133,7 @@ export const useEventTimelineLoader = (
         handlersRef.current.onLoad(eventId, location.chain, location.absoluteIndex, context);
         return;
       }
-      handlersRef.current.onError();
+      handlersRef.current.onError(context);
     },
     [filterOptsRef, handlersRef, mx, room, roomRef]
   );

@@ -1,8 +1,3 @@
-import type { ColumnViewport } from '../../../ui/scrollAnchorMemory';
-import type { ReplacementRevision } from '../../../matrix/eventRevision';
-import type { ThreadReplyBoundary } from '../../../matrix/client/threadReplyCounts';
-import type { ThreadSummaryInfo } from '../../../matrix/protocol/threadSummary';
-import { isRecord } from '../../../lib/isRecord';
 import { isCacheWritable, reportCacheWriteError } from '../cacheHealth';
 import {
   captureCacheStoreWriteLease,
@@ -13,371 +8,37 @@ import {
   roomLeaseKey,
   type CacheStoreWriteLease,
 } from './cacheStoreDb';
-import { isEncryptedRoom } from './cacheStoreEncryptedRooms';
+import { isEncryptedRoom } from './cacheStoreEncryption';
+import { loadBatchRedactions } from './cacheStoreRedactions';
+import { CacheStoreMetaUnavailableError, updateMetaRecord } from './cacheStoreMeta';
+import { requestResult, transactionComplete } from './cacheStorePages';
+import { adjustThreadBytes, type LedgerTracker } from './cacheStoreLedger';
+import { maybeScheduleEvictionCheck } from './cacheEviction';
+import { arePlainValuesEqual } from '../../../lib/arePlainValuesEqual';
 import {
-  loadKnownRedactedRelationEventIds,
-  readMetaRecords,
-  updateMetaRecord,
-} from './cacheStoreMeta';
-import { transactionComplete } from './cacheStorePages';
-import { buildMetaKey, META_STORE, type CachedMetaRecord } from './cacheStoreSchema';
-
-const SCOPE = '__allThreads';
-export { SCOPE as ALL_THREADS_CHECKPOINT_SCOPE };
-export const ALL_THREADS_LOCATION_ROOM = '__allThreadsLocation';
-export const THREAD_CATALOGUE_LIMIT = 5000;
-
-type AllThreadsPointer = {
-  id: string;
-  indexed: boolean;
-  activity: number;
-  replyId?: string;
-  replyTs?: number;
-  /** A confirmed reply with the session viewer as its wire sender. */
-  ownReplyId?: string;
-  titleId?: string;
-  titleTs?: number;
-  waitingIds?: string[];
-  rootEdit?: ReplacementRevision;
-  replyEdit?: ReplacementRevision;
-  titleEditId?: string;
-  replyCount?: number;
-  /** Confirmed count boundary and optional positive wire participation; true when undated. */
-  confirmedCount?: (ThreadReplyBoundary & { viewerParticipated?: true }) | true;
-  /** Wire sender and read facts only, never decrypted presentation. */
-  senderId?: string;
-  rootTs?: number;
-  /** The root and the newest unread reply can be read or removed independently. */
-  unread?: boolean;
-  unreadReply?: Required<ThreadReplyBoundary>;
-};
-type AllThreadsPresentation = {
-  involved: boolean;
-  forUser: boolean;
-  /** A missing reply that proves involvement, or attribution from the named trusted agent. */
-  replyParticipation?: { eventId: string; agentId?: string; senderId?: string };
-  latestSender?: string;
-  people: string[];
-  participants: string[];
-  title?: ThreadSummaryInfo;
-  root?: string;
-  /** A folded caption supplies the root text independently of the latest real reply. */
-  caption?: { eventId: string; edit?: ReplacementRevision };
-  preview?: string;
-  senderName?: string;
-};
-export type AllThreadsFact = AllThreadsPointer & { presentation?: AllThreadsPresentation };
-export type AllThreadsLocation = {
-  scrollTop: number;
-  columns?: ColumnViewport;
-  anchors: { roomId: string; rootId: string; offset: number }[];
-};
-
-const isEventId = (id: unknown): id is string =>
-  typeof id === 'string' && id.startsWith('$') && id.length > 1 && !id.includes('\0');
-const isRoomId = (id: unknown): id is string =>
-  typeof id === 'string' && id.startsWith('!') && !/[|\0]/.test(id);
-const isUserId = (id: unknown): id is string =>
-  typeof id === 'string' && id.startsWith('@') && !id.includes('\0');
-const isNumber = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isFinite(value);
-const isNonnegative = (value: unknown): value is number => isNumber(value) && value >= 0;
-const userIds = (value: unknown) =>
-  Array.isArray(value) ? (value as unknown[]).filter(isUserId) : [];
-const eventIds = (value: unknown, max: number) =>
-  Array.isArray(value) ? (value as unknown[]).filter(isEventId).slice(0, max) : [];
-const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
-const title = (value: unknown): ThreadSummaryInfo | undefined =>
-  isRecord(value) && typeof value.summaryText === 'string'
-    ? {
-        summaryText: value.summaryText,
-        eventId: isEventId(value.eventId) ? value.eventId : undefined,
-        replacingEventId: isEventId(value.replacingEventId) ? value.replacingEventId : undefined,
-        eventTs: isNumber(value.eventTs) ? value.eventTs : undefined,
-        generatedTs: isNumber(value.generatedTs) ? value.generatedTs : undefined,
-        messageCount: isNonnegative(value.messageCount) ? value.messageCount : undefined,
-        isManual: value.isManual === true,
-      }
-    : undefined;
-
-const datedEvent = (value: unknown) =>
-  isRecord(value) && isEventId(value.eventId) && isNonnegative(value.ts)
-    ? { eventId: value.eventId, ts: value.ts }
-    : undefined;
-
-// Allowlist the wire shape on BOTH sides of the boundary. This row must never acquire a whole
-// ThreadRecord, a raw Matrix event, encrypted preview text, or thread-history coverage flags.
-const normalizeFact = (raw: unknown, pointersOnly: boolean): AllThreadsFact | undefined => {
-  if (
-    !isRecord(raw) ||
-    !isEventId(raw.id) ||
-    typeof raw.indexed !== 'boolean' ||
-    !isNonnegative(raw.activity)
-  )
-    return undefined;
-  const { id, indexed, activity, presentation: p, replyCount, senderId, rootTs, unread } = raw;
-  const waitingIds = eventIds(raw.waitingIds, 2);
-  const rootEdit = datedEvent(raw.rootEdit);
-  const replyEdit = datedEvent(raw.replyEdit);
-  const unreadReply = datedEvent(raw.unreadReply);
-  const point = raw.confirmedCount;
-  const confirmedCount =
-    isRecord(point) && isNonnegative(point.ts)
-      ? {
-          ts: point.ts,
-          ...(isEventId(point.eventId) && { eventId: point.eventId }),
-          ...(point.viewerParticipated === true &&
-            isNonnegative(replyCount) &&
-            replyCount > 0 && {
-              viewerParticipated: true as const,
-            }),
-        }
-      : point === true;
-  const pointer: AllThreadsPointer = {
-    id,
-    indexed,
-    activity,
-    ...(isEventId(raw.replyId) && {
-      replyId: raw.replyId,
-      replyTs: isNonnegative(raw.replyTs) ? raw.replyTs : undefined,
-    }),
-    ...(isEventId(raw.ownReplyId) && raw.ownReplyId !== id && { ownReplyId: raw.ownReplyId }),
-    ...(isEventId(raw.titleId) && {
-      titleId: raw.titleId,
-      titleTs: isNonnegative(raw.titleTs) ? raw.titleTs : undefined,
-    }),
-    ...(waitingIds.length > 0 && { waitingIds }),
-    ...(rootEdit && { rootEdit }),
-    ...(replyEdit && { replyEdit }),
-    ...(isEventId(raw.titleEditId) && { titleEditId: raw.titleEditId }),
-    ...(isNonnegative(replyCount) && { replyCount }),
-    ...(isNonnegative(replyCount) && confirmedCount && { confirmedCount }),
-    ...(isUserId(senderId) && { senderId }),
-    ...(isNonnegative(rootTs) && { rootTs }),
-    ...(typeof unread === 'boolean' && { unread }),
-    ...(unreadReply && unreadReply.eventId !== id && { unreadReply }),
-  };
-  if (!isRecord(p)) return pointer;
-  if (
-    !isNonnegative(pointer.replyCount) ||
-    typeof pointer.unread !== 'boolean' ||
-    typeof p.involved !== 'boolean' ||
-    typeof p.forUser !== 'boolean'
-  )
-    return pointersOnly ? pointer : undefined;
-  const caption = isRecord(p.caption) ? p.caption : undefined;
-  const edit = datedEvent(caption?.edit);
-  const source =
-    caption && isEventId(caption.eventId) && (caption.edit === undefined || edit)
-      ? { eventId: caption.eventId, edit }
-      : undefined;
-  return {
-    ...pointer,
-    presentation: {
-      involved: p.involved,
-      forUser: p.forUser,
-      replyParticipation:
-        isRecord(p.replyParticipation) &&
-        isEventId(p.replyParticipation.eventId) &&
-        p.replyParticipation.eventId !== id &&
-        (p.replyParticipation.agentId === undefined || isUserId(p.replyParticipation.agentId))
-          ? {
-              eventId: p.replyParticipation.eventId,
-              agentId: p.replyParticipation.agentId,
-              senderId: isUserId(p.replyParticipation.senderId)
-                ? p.replyParticipation.senderId
-                : undefined,
-            }
-          : undefined,
-      latestSender: isUserId(p.latestSender) ? p.latestSender : undefined,
-      people: userIds(p.people),
-      participants: userIds(p.participants),
-      title: title(p.title),
-      root: p.caption === undefined || source ? text(p.root) : undefined,
-      caption: source,
-      preview: text(p.preview),
-      senderName: text(p.senderName),
-    },
-  };
-};
-
-const hasPlaintextFacts = (value: unknown) =>
-  Array.isArray(value) &&
-  (value as unknown[]).some((fact) => isRecord(fact) && 'presentation' in fact);
-
-const normalizeFacts = (raw: unknown, pointersOnly: boolean): AllThreadsFact[] => {
-  const facts = new Map<string, AllThreadsFact>();
-  if (Array.isArray(raw))
-    for (const item of (raw as unknown[]).slice(0, THREAD_CATALOGUE_LIMIT)) {
-      const fact = normalizeFact(item, pointersOnly);
-      if (fact) facts.set(fact.id, fact);
-    }
-  return [...facts.values()];
-};
-
-const pointerOnly = ({ presentation: _presentation, ...pointer }: AllThreadsFact) => pointer;
-
-const COLUMN_IDS = ['working', 'needsYou', 'later', 'quiet', 'done'];
-const normalizeColumns = (value: unknown): ColumnViewport | undefined => {
-  if (!isRecord(value) || !isNumber(value.left) || !Array.isArray(value.panels)) return;
-  const panels: ColumnViewport['panels'] = [];
-  for (const panel of (value.panels as unknown[]).slice(0, COLUMN_IDS.length)) {
-    if (!isRecord(panel)) continue;
-    const { id, top, limit } = panel;
-    if (typeof id === 'string' && COLUMN_IDS.includes(id) && isNonnegative(top)) {
-      panels.push({
-        id,
-        top,
-        limit: isNonnegative(limit) && Number.isInteger(limit) ? limit : undefined,
-      });
-    }
-  }
-  return { left: value.left, panels };
-};
-
-const normalizeLocation = (raw: unknown): AllThreadsLocation | undefined => {
-  if (!isRecord(raw) || !isNonnegative(raw.scrollTop) || !Array.isArray(raw.anchors)) return;
-  const anchors: AllThreadsLocation['anchors'] = [];
-  for (const anchor of (raw.anchors as unknown[]).slice(0, THREAD_CATALOGUE_LIMIT)) {
-    if (!isRecord(anchor)) continue;
-    const { roomId, rootId, offset } = anchor;
-    if (isRoomId(roomId) && isEventId(rootId) && isNumber(offset))
-      anchors.push({ roomId, rootId, offset });
-  }
-  const columns = normalizeColumns(raw.columns);
-  return { scrollTop: raw.scrollTop, anchors, ...(columns && { columns }) };
-};
-
-const factEventIds = ({
-  id,
-  replyId,
-  unreadReply,
-  ownReplyId,
-  titleId,
-  waitingIds,
-  rootEdit,
-  replyEdit,
-  confirmedCount,
-  titleEditId,
-  presentation,
-}: AllThreadsFact) =>
-  [
-    id,
-    replyId,
-    unreadReply?.eventId,
-    ownReplyId,
-    titleId,
-    ...(waitingIds ?? []),
-    rootEdit?.eventId,
-    replyEdit?.eventId,
-    typeof confirmedCount === 'object' ? confirmedCount.eventId : undefined,
-    titleEditId,
-    presentation?.caption?.eventId,
-    presentation?.caption?.edit?.eventId,
-    presentation?.replyParticipation?.eventId,
-    presentation?.title?.eventId,
-    presentation?.title?.replacingEventId,
-  ].filter((id): id is string => id !== undefined);
-
-/** A removed root loses its card; dependent events only lose the facts they supplied. */
-export const scrubAllThreadsFact = (
-  fact: AllThreadsFact,
-  removed: (id: string) => boolean
-): AllThreadsFact | undefined => {
-  if (removed(fact.id)) return undefined;
-  if (!factEventIds(fact).some(removed)) return fact;
-  const gone = (id?: string) => id !== undefined && removed(id);
-  const next = { ...fact };
-  const rootChanged = gone(fact.rootEdit?.eventId);
-  const replyGone = gone(fact.replyId);
-  const replyChanged = replyGone || gone(fact.replyEdit?.eventId);
-  const title = fact.presentation?.title;
-  const titleGone = gone(fact.titleId) || gone(title?.eventId);
-  const titleChanged = titleGone || gone(fact.titleEditId) || gone(title?.replacingEventId);
-  if (rootChanged) delete next.rootEdit;
-  if (replyGone) delete next.replyId;
-  if (replyChanged) {
-    delete next.replyTs;
-    delete next.replyEdit;
-  }
-  if (gone(fact.unreadReply?.eventId)) delete next.unreadReply;
-  if (titleGone) delete next.titleId;
-  if (titleChanged) {
-    delete next.titleTs;
-    delete next.titleEditId;
-  }
-  const counted = typeof fact.confirmedCount === 'object' ? fact.confirmedCount : undefined;
-  const source = fact.presentation?.replyParticipation?.eventId;
-  const participationGone = gone(source);
-  if (gone(fact.ownReplyId)) {
-    delete next.ownReplyId;
-    if (counted?.viewerParticipated)
-      next.confirmedCount = { ts: counted.ts, eventId: counted.eventId };
-  }
-  const countedGone = !!counted && gone(counted.eventId);
-  if (countedGone && fact.replyCount !== undefined) {
-    next.confirmedCount = { ts: counted.ts };
-    next.replyCount = Math.max(0, fact.replyCount - 1);
-  }
-  if (
-    (replyChanged && fact.activity === fact.replyTs) ||
-    (titleChanged && fact.activity === fact.titleTs) ||
-    (rootChanged && fact.activity === fact.rootEdit?.ts) ||
-    (countedGone && fact.activity === counted?.ts)
-  )
-    next.activity = Math.max(next.rootTs ?? 0, next.replyTs ?? 0, next.rootEdit?.ts ?? 0);
-  if (fact.waitingIds) {
-    const waiting = fact.waitingIds.filter((id) => !gone(id));
-    if (waiting.length) next.waitingIds = waiting;
-    else delete next.waitingIds;
-  }
-  if (fact.presentation) {
-    const p = { ...fact.presentation };
-    if (
-      participationGone ||
-      (replyChanged && source === fact.replyId) ||
-      (titleChanged && source === fact.titleId)
-    )
-      delete p.replyParticipation;
-    const captionGone = gone(p.caption?.eventId);
-    if (captionGone && p.caption?.eventId !== counted?.eventId && next.replyCount !== undefined)
-      next.replyCount = Math.max(0, next.replyCount - 1);
-    if (captionGone || (rootChanged && !p.caption)) {
-      delete p.root;
-      delete p.caption;
-    } else if (p.caption && gone(p.caption.edit?.eventId)) {
-      // The edit supplied the text, but the original caption is still part of the send.
-      delete p.root;
-      p.caption = { eventId: p.caption.eventId };
-    }
-    if (rootChanged) {
-      p.involved = false;
-      p.forUser = false;
-    }
-    if (replyChanged) delete p.preview;
-    const removedSender = participationGone
-      ? fact.presentation.replyParticipation?.senderId
-      : undefined;
-    if (replyGone || removedSender) {
-      const independent = (id: string) =>
-        id === fact.senderId ||
-        ((!replyGone || id !== p.latestSender) &&
-          (id !== removedSender || (!replyGone && id === p.latestSender && !!fact.replyId)));
-      p.people = p.people.filter(independent);
-      p.participants = p.participants.filter(independent);
-    }
-    if (replyGone) {
-      delete p.latestSender;
-      delete p.senderName;
-    }
-    if (titleChanged) delete p.title;
-    next.presentation = p;
-  }
-  return next;
-};
-
-const scrubFacts = (facts: AllThreadsFact[], ids: ReadonlySet<string>) =>
-  ids.size ? facts.flatMap((fact) => scrubAllThreadsFact(fact, (id) => ids.has(id)) ?? []) : facts;
+  buildMetaKey,
+  META_STORE,
+  META_THREAD_INDEX,
+  ROOM_LEDGER_STORE,
+  type CachedMetaRecord,
+} from './cacheStoreSchema';
+import {
+  ALL_THREADS_LOCATION_ROOM,
+  SCOPE,
+  THREAD_CATALOGUE_LIMIT,
+  type ActivityPath,
+  activityPath,
+  factEventIds,
+  factKey,
+  isEventId,
+  isRoomId,
+  normalizeFact,
+  normalizeLocation,
+  replaceFact,
+  scrubAllThreadsFact,
+  type AllThreadsFact,
+  type AllThreadsLocation,
+} from './cacheStoreThreadFacts';
 
 // Removal revisions order reads and writes without revoking unrelated cache writers. A room
 // clear replaces this evidence; it can never reauthorize a snapshot taken before the clear.
@@ -414,198 +75,394 @@ export const captureAllThreadsWriteLease = (sessionId: string, roomId: string) =
   return { ...lease, roomId, fence, version: fence.version };
 };
 
-const notifyRemoval = (sessionId: string) => {
+const notifyInvalidation = (sessionId: string) => {
   versions.set(sessionId, (versions.get(sessionId) ?? 0) + 1);
   subscribers.get(sessionId)?.forEach((notify) => notify());
 };
 
+type Lease = ReturnType<typeof captureAllThreadsWriteLease>;
+const current = (lease: Lease) => !lease.fence.discarded && isCacheStoreWriteLeaseCurrent(lease);
+const stores = [META_STORE, ROOM_LEDGER_STORE];
+const roomRange = (roomId: string) =>
+  IDBKeyRange.bound(factKey(roomId, ''), buildMetaKey(roomId, `${SCOPE};`), false, true);
+
 /** Leaving a room invalidates its reopen facts, not the user's other offline data. */
 export const discardAllThreadsRoom = async (sessionId: string, roomId: string) => {
-  roomFence(captureCacheStoreWriteLease(sessionId, roomId), roomId).discarded = true;
+  captureAllThreadsWriteLease(sessionId, roomId).fence.discarded = true;
   // Queue before notifying readers. Unlike a save, a removal must survive engine shutdown.
   const removal = openCacheStore(sessionId).then((db) => {
-    if (!db) return undefined;
-    const txn = db.transaction(META_STORE, 'readwrite');
-    txn.objectStore(META_STORE).delete(buildMetaKey(roomId, SCOPE));
+    if (!db) return;
+    const txn = db.transaction(stores, 'readwrite');
+    txn.objectStore(META_STORE).delete(roomRange(roomId));
+    adjustThreadBytes(txn, roomId, 'clear');
     return transactionComplete(txn);
   });
-  notifyRemoval(sessionId);
+  notifyInvalidation(sessionId);
   await removal.catch((error) => reportCacheWriteError('allThreadsCheckpoint.discard', error));
 };
 
-/** Part of the existing event removal transaction, including removal of bundled relations. */
+type Item = { roomId: string; fact: AllThreadsFact };
+type Row = CachedMetaRecord & { threadPaths: [ActivityPath, ...IDBValidKey[]] };
+const order = ([roomA, a, idA]: ActivityPath, [roomB, b, idB]: ActivityPath) => {
+  if (a !== b) return a - b;
+  const left = roomA === roomB ? idA : roomA;
+  const right = roomA === roomB ? idB : roomB;
+  return left < right ? -1 : left > right ? 1 : 0;
+};
+const stored = (roomId: string, row?: CachedMetaRecord) =>
+  row?.roomId === roomId && row.fact && row.metaKey === factKey(roomId, row.fact.id)
+    ? row.fact
+    : undefined;
+
+/** Queue these reads before the event lookups that finalize the same ledger. IDB executes
+ * requests in order. An owner of multiple removed events gets exactly one delta. */
 export const removeAllThreadsFactsForEvents = (
   meta: IDBObjectStore,
   sessionId: string,
   roomId: string,
-  ids: ReadonlySet<string>
+  ids: ReadonlySet<string>,
+  ledger: LedgerTracker
 ) => {
   if (!ids.size) return;
-  // Revoke at the transaction boundary. A write that already made it to IDB is scrubbed here;
-  // a new reader under a fresh lease is ordered after this transaction.
-  const fence = roomFence(captureCacheStoreWriteLease(sessionId, roomId), roomId);
+  const { fence } = captureAllThreadsWriteLease(sessionId, roomId);
   ids.forEach((id) => fence.removed.add(id));
   fence.version++;
-  notifyRemoval(sessionId);
-  const key = buildMetaKey(roomId, SCOPE);
-  const get = meta.get(key);
-  get.onsuccess = () => {
-    const row = get.result as CachedMetaRecord | undefined;
-    if (row?.allThreads?.v !== 2 || !Array.isArray(row.allThreads.facts)) return;
-    const encrypted = isEncryptedRoom(sessionId, roomId);
-    const before = normalizeFacts(row.allThreads.facts, encrypted);
-    const facts = scrubFacts(before, ids);
-    if (!facts.length) meta.delete(key);
-    else if (facts.length !== before.length || facts.some((fact, i) => fact !== before[i]))
-      meta.put({
-        ...row,
-        allThreads: { v: 2, facts: encrypted ? facts.map(pointerOnly) : facts },
-      });
-  };
-};
-
-const checkpoint = (row: CachedMetaRecord | undefined, id: string) =>
-  row?.roomId === id &&
-  row.scope === SCOPE &&
-  row.metaKey === buildMetaKey(id, SCOPE) &&
-  row.allThreads?.v === 2
-    ? row.allThreads
-    : undefined;
-
-export const loadAllThreadsCheckpoint = async (sessionId: string, roomIds: readonly string[]) => {
-  const facts = new Map<string, AllThreadsFact[]>();
-  const leases = new Map(
-    roomIds.filter(isRoomId).map((id) => [id, captureAllThreadsWriteLease(sessionId, id)])
-  );
-  const locationId = ALL_THREADS_LOCATION_ROOM;
-  const locationLease = captureCacheStoreWriteLease(sessionId, locationId);
-  const read = (id: string, row: CachedMetaRecord, store: IDBObjectStore) => {
-    const data = checkpoint(row, id);
-    const lease = leases.get(id);
-    if (data && lease) readFacts(store, lease, data.facts, (valid) => facts.set(id, valid));
-  };
-  // Only a completed read can authorize replacing the room's catalogue, even with no rows.
-  const rows = await readMetaRecords(sessionId, [...leases.keys(), locationId], SCOPE, read);
-  leases.forEach((lease, id) => {
-    const loaded = facts.get(id);
-    const valid = loaded && scrubFacts(loaded, lease.fence.removed);
-    if (lease.fence.discarded || !isCacheStoreWriteLeaseCurrent(lease)) {
-      facts.delete(id);
-      return;
-    }
-    const encrypted = isEncryptedRoom(sessionId, id);
-    if (encrypted && hasPlaintextFacts(checkpoint(rows.get(id), id)?.facts))
-      void scrubAllThreadsPlaintext(sessionId, id);
-    if (valid?.length) facts.set(id, encrypted ? valid.map(pointerOnly) : valid);
-    else facts.delete(id);
-  });
-  return {
-    facts,
-    location: isCacheStoreWriteLeaseCurrent(locationLease)
-      ? normalizeLocation(checkpoint(rows.get(locationId), locationId)?.location)
-      : undefined,
-  };
-};
-
-type CheckpointLease = ReturnType<typeof captureAllThreadsWriteLease>;
-type FactReader = Pick<CheckpointLease, 'sessionId' | 'roomId' | 'fence'>;
-const readFacts = (
-  store: IDBObjectStore,
-  reader: FactReader,
-  raw: unknown,
-  accept: (facts: AllThreadsFact[]) => void
-) => {
-  const { sessionId, roomId, fence } = reader;
-  const facts = normalizeFacts(raw, isEncryptedRoom(sessionId, roomId));
-  loadKnownRedactedRelationEventIds(
-    store,
-    roomId,
-    new Set(facts.flatMap(factEventIds)),
-    fence.removed,
-    (ids) => accept(scrubFacts(facts, ids)),
-    () => {}
-  );
-};
-
-type Checkpoint = NonNullable<CachedMetaRecord['allThreads']>;
-type WriteLease = CacheStoreWriteLease & { fence?: CheckpointLease['fence']; version?: number };
-const write = async (
-  lease: WriteLease,
-  value: AllThreadsLocation | readonly AllThreadsFact[],
-  check = () => true
-) => {
-  if (!lease.roomId) return false;
-  const { sessionId, roomId, fence } = lease;
-  const current = () =>
-    isCacheWritable() &&
-    isCacheStoreWriteLeaseCurrent(lease) &&
-    !fence?.discarded &&
-    lease.version === fence?.version &&
-    check();
-  if (!current()) return false;
-  const metaKey = buildMetaKey(roomId, SCOPE);
-  let saved = false;
-  const writeRow = (_row: unknown, store: IDBObjectStore) => {
-    if (!current()) return;
-    const put = (allThreads: Checkpoint) => {
-      if (!current()) return;
-      const row = { roomId, scope: SCOPE, metaKey, updatedAt: Date.now(), allThreads };
-      if (allThreads.facts?.length === 0) store.delete(metaKey);
-      // Facts are eviction candidates even without events or attachments. The zero stamp
-      // lists them in the room-open index without making the room look recently opened.
-      else
-        store.put({
-          ...row,
-          lastOpenedTs: allThreads.facts ? 0 : undefined,
-        } satisfies CachedMetaRecord);
-      saved = true;
+  notifyInvalidation(sessionId);
+  const seen = new Set<string>();
+  const index = meta.index(META_THREAD_INDEX);
+  for (const id of ids) {
+    const request = index.getAll([roomId, id]);
+    request.onsuccess = () => {
+      for (const row of request.result as Row[]) {
+        if (seen.has(row.metaKey)) continue;
+        seen.add(row.metaKey);
+        const fact = normalizeFact(stored(roomId, row), isEncryptedRoom(sessionId, roomId));
+        if (!fact) continue;
+        const clean = scrubAllThreadsFact(fact, (id) => fence.removed.has(id));
+        ledger.noteFacts(replaceFact(meta, roomId, row, clean));
+      }
     };
-    if ('scrollTop' in value) {
-      const location = normalizeLocation(value);
-      if (location) put({ v: 2, location });
-    } else if (fence) {
-      readFacts(store, { sessionId, roomId, fence }, value, (facts) => {
-        if (isEncryptedRoom(sessionId, roomId)) facts = facts.map(pointerOnly);
-        put({ v: 2, facts });
-      });
-    }
-  };
-  try {
-    await updateMetaRecord(sessionId, roomId, SCOPE, writeRow, lease);
-  } catch (error) {
-    if (isCacheStoreWriteLeaseCurrent(lease)) reportCacheWriteError('allThreadsCheckpoint', error);
-    return false;
   }
-  return saved;
 };
 
-export const saveAllThreadsFacts = (
-  lease: CheckpointLease,
-  facts: readonly AllThreadsFact[],
-  canWrite?: () => boolean
-) => write(lease, facts, canWrite);
-export const saveAllThreadsLocation = (lease: CacheStoreWriteLease, location: AllThreadsLocation) =>
-  write(lease, location);
+/** An encryption transition is the only reason to revisit all plaintext in a room. */
+const stripPlaintext = (db: IDBDatabase, roomId: string, discard = false) => {
+  const txn = db.transaction(stores, 'readwrite');
+  const meta = txn.objectStore(META_STORE);
+  const request = meta.index(META_THREAD_INDEX).getAll([roomId]);
+  request.onsuccess = () => {
+    let delta = 0;
+    for (const row of request.result as Row[]) {
+      const pointer = discard ? undefined : normalizeFact(stored(roomId, row), true);
+      delta += replaceFact(meta, roomId, row, pointer);
+    }
+    adjustThreadBytes(txn, roomId, delta);
+  };
+  return transactionComplete(txn);
+};
 
-/** Scrub even after engine stop, without reopening the database or recreating a deleted row. */
 export const scrubAllThreadsPlaintext = async (sessionId: string, roomId: string) => {
+  captureAllThreadsWriteLease(sessionId, roomId).fence.version++;
+  notifyInvalidation(sessionId);
   try {
     const db = await openCacheStore(sessionId);
     if (!db) return;
-    const txn = db.transaction(META_STORE, 'readwrite');
-    const request = txn.objectStore(META_STORE).openCursor(buildMetaKey(roomId, SCOPE));
-    request.onsuccess = () => {
-      const cursor = request.result;
-      if (!cursor) return;
-      const row = cursor.value as CachedMetaRecord;
-      if (!hasPlaintextFacts(row.allThreads?.facts)) return;
-      cursor.update({
-        ...row,
-        allThreads: { v: 2, facts: normalizeFacts(row.allThreads?.facts, true).map(pointerOnly) },
-      });
-    };
-    await transactionComplete(txn);
+    await stripPlaintext(db, roomId).catch((error) => {
+      // Quota may prevent a pointer put. Drop only remaining plaintext, without reopening.
+      reportCacheWriteError('allThreadsCheckpoint.pointers', error);
+      return stripPlaintext(db, roomId, true);
+    });
   } catch (error) {
     reportCacheWriteError('allThreadsCheckpoint.scrub', error);
   }
+};
+
+const checked = (
+  meta: IDBObjectStore,
+  lease: Lease,
+  values: readonly (AllThreadsFact | undefined)[],
+  accept: (valid: (raw?: AllThreadsFact) => AllThreadsFact | undefined) => void
+) => {
+  const { sessionId, roomId, fence } = lease;
+  const prepared = new Map<AllThreadsFact, AllThreadsFact>();
+  const encrypted = isEncryptedRoom(sessionId, roomId);
+  for (const raw of values) {
+    if (!raw) continue;
+    const value = normalizeFact(raw, encrypted);
+    if (value) prepared.set(raw, value);
+  }
+  const ids = new Set([...prepared.values()].flatMap(factEventIds));
+  loadBatchRedactions(meta, roomId, ids, fence.removed, (removed) => {
+    // A durable removal may predate this engine. Keep stale SDK copies from becoming
+    // a new proposal as soon as the view adopts a scrubbed winner.
+    if (removed !== fence.removed) removed.forEach((id) => fence.removed.add(id));
+    const transitioned = !encrypted && isEncryptedRoom(sessionId, roomId);
+    accept((raw) => {
+      const fact = raw && (transitioned ? normalizeFact(raw, true) : prepared.get(raw));
+      return fact && removed.size ? scrubAllThreadsFact(fact, (id) => removed.has(id)) : fact;
+    });
+  });
+};
+
+export type ThreadFactChange = { before?: AllThreadsFact; next?: AllThreadsFact };
+/** Only changed keys participate. A successful transaction returns the stored evidence
+ * wherever it differs from the proposal, including a removed root (undefined). */
+export const saveAllThreadsFacts = async (
+  lease: Lease,
+  changes: ReadonlyMap<string, ThreadFactChange>,
+  canWrite = () => true
+) => {
+  const { sessionId, roomId, fence } = lease;
+  const writable = () =>
+    isCacheWritable() && current(lease) && lease.version === fence.version && canWrite();
+  if (!isRoomId(roomId) || !writable()) return false;
+  const conflicts = new Map<string, AllThreadsFact | undefined>();
+  if (!changes.size) return conflicts;
+  try {
+    const db = await openCacheStore(sessionId);
+    if (!db || !writable()) return false;
+    const txn = db.transaction(stores, 'readwrite');
+    const meta = txn.objectStore(META_STORE);
+    let applied = false;
+    const pending = Array.from(changes, ([id, { before, next }]) => ({
+      id,
+      before,
+      next,
+      read: meta.get(factKey(roomId, id)),
+    }));
+    pending.at(-1)!.read.onsuccess = () => {
+      if (!writable()) return;
+      const rows = pending.map(({ read, id, before, next }) => {
+        const row = read.result as CachedMetaRecord | undefined;
+        return { row, id, before, next, previous: stored(roomId, row) };
+      });
+      checked(
+        meta,
+        lease,
+        rows.flatMap(({ previous, next }) => [previous, next]),
+        (valid) => {
+          if (!writable()) return;
+          let delta = 0;
+          for (const { row, id, before, next, previous } of rows) {
+            const existing = valid(previous);
+            const proposal = valid(next);
+            const accepted =
+              isEventId(id) &&
+              (!before || before.id === id) &&
+              (!next || proposal?.id === id) &&
+              arePlainValuesEqual(existing, before);
+            const winner = accepted ? proposal : existing;
+            if (!arePlainValuesEqual(winner, next)) conflicts.set(id, winner);
+            if (!arePlainValuesEqual(winner, previous))
+              delta += replaceFact(meta, roomId, row, winner);
+          }
+          adjustThreadBytes(txn, roomId, delta);
+          applied = true;
+        }
+      );
+    };
+    await transactionComplete(txn);
+    if (!applied || !writable()) return false;
+    maybeScheduleEvictionCheck(sessionId);
+    return conflicts;
+  } catch (error) {
+    if (current(lease)) reportCacheWriteError('allThreadsCheckpoint', error);
+    return false;
+  }
+};
+
+export const saveAllThreadsLocation = async (
+  lease: CacheStoreWriteLease,
+  value: AllThreadsLocation
+) => {
+  const { sessionId, roomId } = lease;
+  const location = normalizeLocation(value);
+  if (
+    !location ||
+    roomId !== ALL_THREADS_LOCATION_ROOM ||
+    !isCacheWritable() ||
+    !isCacheStoreWriteLeaseCurrent(lease)
+  )
+    return false;
+  try {
+    return await updateMetaRecord(
+      sessionId,
+      roomId,
+      SCOPE,
+      (_, meta) => {
+        meta.put({
+          roomId,
+          scope: SCOPE,
+          metaKey: buildMetaKey(roomId, SCOPE),
+          updatedAt: Date.now(),
+          allThreads: { v: 2, location },
+        } satisfies CachedMetaRecord);
+        return true;
+      },
+      lease
+    );
+  } catch (error) {
+    if (isCacheStoreWriteLeaseCurrent(lease))
+      reportCacheWriteError('allThreadsCheckpoint.location', error);
+    return false;
+  }
+};
+
+export type ThreadFactCursor = { roomId: string; activity: number; id: string };
+type Query = {
+  limit?: number;
+  global?: boolean;
+  after?: ThreadFactCursor;
+  anchors?: readonly { roomId: string; rootId: string }[];
+};
+const startKey = (roomId: string, after?: ThreadFactCursor) => {
+  if (!after) return [roomId];
+  // Across rooms, ties are ordered first by room and then by root.
+  if (roomId > after.roomId) return [roomId, -after.activity];
+  return [roomId, -after.activity, roomId === after.roomId ? after.id : []];
+};
+
+/** Read anchors directly. Merge one bounded page per eligible room, refilling only
+ * exhausted streams. A room page does not consult or move the All threads location. */
+export const loadAllThreadsCheckpoint = async (
+  sessionId: string,
+  roomIds: readonly string[],
+  query: Query = { global: true }
+) => {
+  const leases = new Map(
+    roomIds.filter(isRoomId).map((id) => [id, captureAllThreadsWriteLease(sessionId, id)])
+  );
+  const locationLease = captureCacheStoreWriteLease(sessionId, ALL_THREADS_LOCATION_ROOM);
+  const limit = Math.max(
+    1,
+    Math.min(query.limit ?? THREAD_CATALOGUE_LIMIT, THREAD_CATALOGUE_LIMIT)
+  );
+  const db = await openCacheStore(sessionId);
+  if (!db) throw new CacheStoreMetaUnavailableError();
+  const txn = db.transaction(META_STORE);
+  const meta = txn.objectStore(META_STORE);
+  const index = meta.index(META_THREAD_INDEX);
+  const plaintext = new Set<string>();
+  const anchors = new Map<string, Item>();
+  const recent: Item[] = [];
+  const validate = (lease: Lease, rows: Row[]) =>
+    new Promise<(AllThreadsFact | undefined)[]>((resolve) => {
+      const values = rows.map((row) => stored(lease.roomId, row));
+      if (values.some((f) => f?.presentation)) plaintext.add(lease.roomId);
+      checked(meta, lease, values, (valid) => resolve(values.map(valid)));
+    });
+  let location: AllThreadsLocation | undefined;
+  let next: ThreadFactCursor | undefined;
+  const read = async () => {
+    if (query.global) {
+      const row = await requestResult<CachedMetaRecord | undefined>(
+        meta.get(buildMetaKey(ALL_THREADS_LOCATION_ROOM, SCOPE))
+      );
+      if (
+        row?.roomId === ALL_THREADS_LOCATION_ROOM &&
+        row.scope === SCOPE &&
+        row.allThreads?.v === 2
+      )
+        location = normalizeLocation(row.allThreads.location);
+    }
+    const requested = (query.anchors ?? location?.anchors)?.filter(
+      ({ roomId, rootId }) => leases.has(roomId) && isEventId(rootId)
+    );
+    if (requested?.length)
+      await Promise.all(
+        requested.slice(0, limit).map(async ({ roomId, rootId }) => {
+          const lease = leases.get(roomId)!;
+          const row = await requestResult<Row | undefined>(meta.get(factKey(roomId, rootId)));
+          if (!row) return;
+          const [fact] = await validate(lease, [row]);
+          if (fact) anchors.set(row.metaKey, { roomId, fact });
+        })
+      );
+    let needed = limit - anchors.size;
+    if (!needed) {
+      // Anchors consumed no activity. Resume at the prior cursor or above every finite timestamp.
+      next = query.after ?? { roomId: '', activity: Infinity, id: '' };
+      return;
+    }
+    if (!leases.size) return;
+    let size = Math.ceil(limit / leases.size);
+    const fill = async (lease: Lease, start: IDBValidKey) => {
+      const range = IDBKeyRange.bound(start, [lease.roomId, ''], true, true);
+      const rows = await requestResult<Row[]>(index.getAll(range, size));
+      if (!rows.length) return;
+      const valid = await validate(lease, rows);
+      insert({ lease, rows, valid, i: 0, more: rows.length === size });
+    };
+    type Stream = {
+      lease: Lease;
+      rows: Row[];
+      valid: (AllThreadsFact | undefined)[];
+      i: number;
+      more: boolean;
+    };
+    const streams: Stream[] = [];
+    const head = (s: Stream) => s.rows[s.i]!.threadPaths[0];
+    const insert = (stream: Stream) => {
+      const row = head(stream);
+      let lo = 0,
+        hi = streams.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (order(row, head(streams[mid]!)) < 0) lo = mid + 1;
+        else hi = mid;
+      }
+      streams.splice(lo, 0, stream);
+    };
+    await Promise.all(
+      Array.from(leases.values(), (lease) => fill(lease, startKey(lease.roomId, query.after)))
+    );
+    size = Math.ceil(limit / Math.max(1, streams.length));
+    // Anchors may also be recent. Allow a second window for duplicates and stale rows,
+    // but never scan an arbitrarily large room full of tombstones on reopen.
+    let budget = limit * 2;
+    while (streams.length && needed && budget--) {
+      const stream = streams.pop()!;
+      const [roomId, negativeActivity, id] = head(stream);
+      const { metaKey } = stream.rows[stream.i]!;
+      const fact = stream.valid[stream.i++];
+      if (fact && !anchors.has(metaKey)) {
+        recent.push({ roomId, fact });
+        // A stale dependency can lower activity. Don't let its obsolete index key
+        // displace a newer survivor from the global selection.
+        if (!query.global || fact.activity === -negativeActivity) needed--;
+      }
+      next = { roomId, id, activity: -negativeActivity };
+      if (stream.i < stream.rows.length) insert(stream);
+      else if (stream.more && needed) {
+        // eslint-disable-next-line no-await-in-loop
+        await fill(stream.lease, startKey(roomId, next));
+      } else if (!streams.length && !stream.more) next = undefined;
+    }
+  };
+  await Promise.all([transactionComplete(txn), read()]);
+  const facts = new Map<string, AllThreadsFact[]>();
+  let remaining = limit;
+  if (query.global && recent.length > limit - anchors.size)
+    recent.sort((a, b) => order(activityPath(a.roomId, a.fact), activityPath(b.roomId, b.fact)));
+  for (const { roomId, fact } of [...anchors.values(), ...recent]) {
+    if (--remaining < 0) break;
+    const lease = leases.get(roomId)!;
+    if (!current(lease)) continue;
+    const valid = lease.fence.removed.size
+      ? scrubAllThreadsFact(fact, (id) => lease.fence.removed.has(id))
+      : fact;
+    if (!valid) continue;
+    let room = facts.get(roomId);
+    if (!room) facts.set(roomId, (room = []));
+    room.push(
+      valid.presentation && isEncryptedRoom(sessionId, roomId) ? normalizeFact(valid, true)! : valid
+    );
+  }
+  for (const roomId of plaintext)
+    if (isEncryptedRoom(sessionId, roomId)) void scrubAllThreadsPlaintext(sessionId, roomId);
+  return {
+    facts,
+    location: isCacheStoreWriteLeaseCurrent(locationLease) ? location : undefined,
+    next,
+  };
 };

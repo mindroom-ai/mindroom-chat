@@ -80,7 +80,6 @@ function Harness({
     newestFirst: true,
     overviewThreadRootIds: candidateIds,
     onApplyThreadRelations,
-    onStoreThreadSummary: vi.fn(),
     beginThreadCacheWrite: () => persistThreadEventCache,
     refreshCompactThreadList,
     room,

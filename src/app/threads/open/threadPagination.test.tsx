@@ -6,12 +6,10 @@ import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { useThreadPagination } from './useThreadPagination';
 import { useThreadPrependViewport } from '../../timeline/useThreadPrependViewport';
 import { useThreadBackPaginationController } from '../../timeline/threadBackPaginationController';
-import {
-  loadThreadCachedPaginationSnapshot,
-  loadThreadCachedSnapshot,
-} from '../../event-store/cache/eventRepository';
+import { loadThreadCachedPaginationSnapshot } from '../../event-store/cache/eventRepository';
 import { useThreadSession } from './useThreadSession';
 import { waitForScrollQuiescence } from '../../timeline/scrollQuiescence';
+import { deferred } from './test-utils/deferred';
 import type {
   ThreadOpenRuntime,
   ThreadRoute,
@@ -28,25 +26,17 @@ vi.mock('../../timeline/scrollQuiescence', () => ({
   waitForScrollQuiescence: vi.fn(async () => {}),
 }));
 
-const deferred = <T,>() => {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((yes) => {
-    resolve = yes;
-  });
-  return { promise, resolve };
-};
 type Page = Awaited<ReturnType<typeof loadThreadCachedPaginationSnapshot>>;
 const page = (id: string): Page => ({
   status: 'cache-hit',
   events: [new MatrixEvent({ event_id: id })],
   cachedPage: { events: [], hasMoreBefore: true },
-  hasMoreCachedBack: true,
 });
 const scrollRoot = {
   getBoundingClientRect: () => ({ top: 100, bottom: 500 }),
 } as unknown as HTMLDivElement;
 
-const fixture = (renderedEvents: MatrixEvent[] = []) => {
+const fixture = (renderedEvents: MatrixEvent[] = [], failedOpen = false) => {
   const mx = createClient({ baseUrl: 'https://example.org' });
   vi.spyOn(mx, 'getEventTimeline').mockImplementation(() => new Promise(() => {}));
   const room = new Room('!room:example.org', mx, '@user:example.org');
@@ -73,6 +63,7 @@ const fixture = (renderedEvents: MatrixEvent[] = []) => {
   };
   const thread = {
     events: [new MatrixEvent({ event_id: '$root' })],
+    initialEventsFetched: true,
     rootEvent: undefined,
     getUnfilteredTimelineSet: () => room.getUnfilteredTimelineSet(),
   } as unknown as Thread;
@@ -81,8 +72,6 @@ const fixture = (renderedEvents: MatrixEvent[] = []) => {
   let withThread = false;
   const paginate = vi.spyOn(mx, 'paginateEventTimeline');
   let result: ThreadPagination & {
-    paginateBack(): Promise<void>;
-    pending: boolean;
     commands: ThreadSessionCommands;
     timelineRevision: number;
   };
@@ -110,7 +99,7 @@ const fixture = (renderedEvents: MatrixEvent[] = []) => {
       beginThreadCacheWrite: runtime.beginCacheWrite,
       thread: withThread ? thread : undefined,
       threadEvents: renderedEvents,
-      threadHasMoreCachedBack: true,
+      loadError: failedOpen || session.snapshot.history.loadError,
       viewport,
     });
     useEffect(() => {
@@ -120,7 +109,6 @@ const fixture = (renderedEvents: MatrixEvent[] = []) => {
       ...pagination,
       timelineRevision: session.snapshot.timelineRevision,
       commands: session.commands,
-      pending: pagination.snapshot.backward === 'pending',
     };
     return null;
   };
@@ -154,10 +142,47 @@ afterEach(() => {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(loadThreadCachedPaginationSnapshot).mockReset();
-  vi.mocked(waitForScrollQuiescence).mockResolvedValue(undefined);
-  vi.mocked(loadThreadCachedSnapshot).mockImplementation(() => new Promise(() => {}));
+  vi.mocked(waitForScrollQuiescence).mockReset();
 });
 describe('thread pagination request ownership', () => {
+  it.each([
+    ['terminal', null, true],
+    ['unknown', undefined, true],
+    ['cursor', 'cached-older', true],
+    ['terminal without a model', null, false],
+    ['cursor without a model', 'cached-older', false],
+  ] as const)('commits a cached page with a %s boundary', async (_, beforeToken, withModel) => {
+    const f = fixture();
+    if (withModel) f.useNetwork();
+    const live = f.room.getLiveTimeline();
+    live.setPaginationToken(withModel ? null : 'room-older', Direction.Backward);
+    const cached = {
+      ...page('$cached-reply'),
+      cachedPage: { events: [], hasMoreBefore: false, beforeToken },
+    };
+    vi.mocked(loadThreadCachedPaginationSnapshot).mockResolvedValueOnce(cached);
+    const commit = vi.spyOn(f.current().commands, 'commitPage');
+    try {
+      await act(async () => {
+        expect(await f.current().paginateBackForFind()).toBe(true);
+      });
+      expect(f.paginate).not.toHaveBeenCalled();
+      expect(live.getPaginationToken(Direction.Backward)).toBe(
+        withModel ? (beforeToken ?? null) : 'room-older'
+      );
+      expect(commit).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+        kind: 'back-cache',
+        events: cached.events,
+        unbackedBackwardGap: !withModel && typeof beforeToken === 'string',
+        hasOlderCachedPages: false,
+        confirmedBackwardStart: withModel && beforeToken === null ? live : undefined,
+      });
+      expect(f.runtime.render.append).toHaveBeenCalledExactlyOnceWith('$a', cached.events);
+    } finally {
+      f.unmount();
+    }
+  });
+
   it.each(['older', 'exhausted', 'repeated-cursor'] as const)(
     'crosses server pages already present in the rendered window until %s',
     async (ending) => {
@@ -218,6 +243,68 @@ describe('thread pagination request ownership', () => {
     }
   });
 
+  it.each([null, 'cached-cursor'])(
+    'paginates only cached history after a failed open (%s)',
+    async (cursor) => {
+      const f = fixture([], true);
+      const cached = page('$older-cached-reply');
+      Object.assign(f.thread, { initialEventsFetched: false });
+      f.room.getLiveTimeline().setPaginationToken(cursor, Direction.Backward);
+      f.useNetwork();
+      f.paginate.mockReturnValue(new Promise<boolean>(() => {}));
+      vi.mocked(loadThreadCachedPaginationSnapshot).mockResolvedValueOnce(cached);
+      try {
+        await act(async () => {
+          void f.current().paginateBack();
+        });
+        expect(f.paginate).not.toHaveBeenCalled();
+        expect(loadThreadCachedPaginationSnapshot).toHaveBeenCalledOnce();
+        expect(f.runtime.render.append).toHaveBeenCalledExactlyOnceWith('$a', cached.events);
+        expect(f.current().snapshot.backward).toBe('idle');
+      } finally {
+        f.unmount();
+      }
+    }
+  );
+
+  it.each([
+    ['failed open', 'older', 0],
+    ['failed open without a cursor', null, 0],
+    ['network error', 'older', 1],
+  ] as const)(
+    'does not confirm SDK exhaustion from a cached start after %s',
+    async (_, cursor, calls) => {
+      const f = fixture([], calls === 0);
+      f.useNetwork();
+      const live = f.room.getLiveTimeline();
+      live.setPaginationToken(cursor, Direction.Backward);
+      f.paginate.mockRejectedValueOnce(new Error('Offline'));
+      const cached = {
+        ...page('$cached-start'),
+        cachedPage: { events: [], hasMoreBefore: false, beforeToken: null },
+      };
+      vi.mocked(loadThreadCachedPaginationSnapshot).mockResolvedValueOnce(cached);
+      const commit = vi.spyOn(f.current().commands, 'commitPage');
+      try {
+        await act(async () => {
+          expect(await f.current().paginateBackForFind()).toBe(true);
+        });
+        expect(f.paginate).toHaveBeenCalledTimes(calls);
+        expect(live.getPaginationToken(Direction.Backward)).toBe(cursor);
+        expect(commit).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+          kind: 'back-cache',
+          events: cached.events,
+          unbackedBackwardGap: false,
+          hasOlderCachedPages: false,
+          confirmedBackwardStart: undefined,
+        });
+        expect(f.runtime.render.append).toHaveBeenCalledExactlyOnceWith('$a', cached.events);
+      } finally {
+        f.unmount();
+      }
+    }
+  );
+
   it('keeps cache-only history retryable after a storage read failure', async () => {
     const cached = page('$retried-cache');
     vi.mocked(loadThreadCachedPaginationSnapshot)
@@ -242,32 +329,119 @@ describe('thread pagination request ownership', () => {
     }
   });
 
-  it('uses an available server cursor without waiting for a blocked cache read', async () => {
-    vi.mocked(loadThreadCachedPaginationSnapshot).mockReturnValueOnce(new Promise(() => {}));
-    const f = fixture();
-    f.useNetwork();
-    const reply = new MatrixEvent({ event_id: '$network-page' });
-    f.paginate.mockImplementation(async () => {
-      f.thread.events.push(reply);
-      return true;
-    });
-    try {
-      let completed = false;
-      await act(async () => {
-        void f
-          .current()
-          .paginateBack()
-          .then(() => {
-            completed = true;
-          });
+  it.each([false, true])(
+    'uses an available server cursor without waiting for a blocked cache read (unanchored: %s)',
+    async (unanchored) => {
+      vi.mocked(loadThreadCachedPaginationSnapshot).mockReturnValueOnce(new Promise(() => {}));
+      const f = fixture();
+      f.useNetwork();
+      const live = f.room.getLiveTimeline();
+      live.setPaginationToken('older', Direction.Backward, unanchored);
+      const reply = new MatrixEvent({ event_id: '$network-page' });
+      f.paginate.mockImplementation(async () => {
+        f.thread.events.push(reply);
+        return true;
       });
-      expect(f.thread.events).toContain(reply);
-      expect(completed).toBe(true);
-      expect(f.current().snapshot.backward).toBe('idle');
-    } finally {
-      f.unmount();
+      try {
+        let completed = false;
+        await act(async () => {
+          void f
+            .current()
+            .paginateBack()
+            .then(() => {
+              completed = true;
+            });
+        });
+        expect(f.paginate).toHaveBeenCalledExactlyOnceWith(
+          live,
+          expect.objectContaining({ backwards: true })
+        );
+        expect(f.runtime.beginCacheWrite()).toHaveBeenCalledExactlyOnceWith(
+          '$a',
+          f.thread.events,
+          undefined,
+          unanchored ? undefined : 'older'
+        );
+        expect(f.thread.events).toContain(reply);
+        expect(completed).toBe(true);
+        expect(f.current().snapshot.backward).toBe('idle');
+      } finally {
+        f.unmount();
+      }
     }
-  });
+  );
+
+  it.each(['exhausted', 'live barrier', 'aborted', 'replaced'] as const)(
+    'distinguishes cursor-less pagination returning false (%s)',
+    async (outcome) => {
+      const f = fixture();
+      f.useNetwork();
+      Object.assign(f.thread, { initialEventsFetched: false });
+      const live = f.room.getLiveTimeline();
+      live.setPaginationToken(null, Direction.Backward);
+      const controller = new AbortController();
+      vi.spyOn(f.runtime.mx, 'getBackgroundAbortSignal').mockReturnValueOnce(controller.signal);
+      const commit = vi.spyOn(f.current().commands, 'commitPage');
+      f.paginate.mockImplementationOnce(async () => {
+        if (outcome === 'live barrier') live.stopBackPaginationAtLiveBarrier();
+        if (outcome === 'aborted') controller.abort();
+        if (outcome === 'replaced') f.room.getUnfilteredTimelineSet().resetLiveTimeline();
+        return false;
+      });
+      try {
+        await act(async () => f.current().paginateBack());
+        expect(f.paginate).toHaveBeenCalledExactlyOnceWith(
+          live,
+          expect.objectContaining({ backwards: true })
+        );
+        if (outcome === 'exhausted' || outcome === 'live barrier') {
+          const exhausted = outcome === 'exhausted';
+          expect(f.runtime.beginCacheWrite()).toHaveBeenCalledWith(
+            '$a',
+            f.thread.events,
+            undefined,
+            exhausted ? null : undefined
+          );
+          expect(commit).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+            kind: 'back-network',
+            confirmedBackwardStart: exhausted ? live : undefined,
+          });
+        } else {
+          expect(f.runtime.beginCacheWrite()).not.toHaveBeenCalled();
+          expect(commit).not.toHaveBeenCalled();
+        }
+        expect(f.current().snapshot.backward).toBe('idle');
+      } finally {
+        f.unmount();
+      }
+    }
+  );
+
+  it.each(['cache-hit', 'cache-miss'] as const)(
+    'keeps a live barrier across a %s',
+    async (status) => {
+      const f = fixture();
+      f.useNetwork();
+      const live = f.room.getLiveTimeline();
+      live.stopBackPaginationAtLiveBarrier();
+      const cachePage = page('$cached-older');
+      vi.mocked(loadThreadCachedPaginationSnapshot).mockResolvedValueOnce({
+        ...cachePage,
+        status,
+        cachedPage: { ...cachePage.cachedPage, beforeToken: 'cached-cursor' },
+      });
+      const exhausted = vi.spyOn(f.current().commands, 'markBackwardExhausted');
+      try {
+        await act(async () => f.current().paginateBack());
+        expect(f.paginate).not.toHaveBeenCalled();
+        expect(exhausted).not.toHaveBeenCalled();
+        expect(live.getPaginationToken(Direction.Backward)).toBeNull();
+        expect(live.getBackwardPaginationTokenForCache()).toBeUndefined();
+      } finally {
+        f.unmount();
+      }
+    }
+  );
 
   it('asks the cache with the replies the thread holds', async () => {
     vi.mocked(loadThreadCachedPaginationSnapshot).mockResolvedValueOnce(page('$cached'));
@@ -288,7 +462,6 @@ describe('thread pagination request ownership', () => {
       status: 'cache-miss',
       events: [],
       cachedPage: { events: [], hasMoreBefore: false, beforeToken: 'cached-token' },
-      hasMoreCachedBack: true,
     });
     const f = fixture();
     f.useNetwork();
@@ -344,13 +517,13 @@ describe('thread pagination request ownership', () => {
       a.resolve(page('$old'));
       await requestA;
     });
-    expect(f.current().pending).toBe(true);
+    expect(f.current().snapshot.backward).toBe('pending');
     expect(f.current().isPending('backward')).toBe(true);
     await act(async () => {
       b.resolve(page('$new'));
       await requestB;
     });
-    expect(f.current().pending).toBe(false);
+    expect(f.current().snapshot.backward).toBe('idle');
     f.unmount();
   });
   it('rejects an old A page after A/B/A navigation', async () => {
@@ -380,6 +553,40 @@ describe('thread pagination request ownership', () => {
 
 // These contracts distinguish stale UI publication from already-accepted SDK/cache work.
 describe('pagination boundaries and commit ordering', () => {
+  it('persists but does not commit a page across a live window swap while quiescent', async () => {
+    const f = fixture();
+    f.useNetwork();
+    const timelineSet = f.room.getUnfilteredTimelineSet();
+    const live = timelineSet.getLiveTimeline();
+    f.paginate.mockImplementationOnce(async () => {
+      live.setPaginationToken(null, Direction.Backward);
+      return false;
+    });
+    vi.mocked(waitForScrollQuiescence).mockImplementationOnce(async () => {
+      timelineSet.resetLiveTimeline();
+    });
+    const commit = vi.spyOn(f.current().commands, 'commitPage');
+    try {
+      await act(async () => {
+        expect(await f.current().paginateBackForFind()).toBe(false);
+      });
+      expect(timelineSet.getLiveTimeline()).not.toBe(live);
+      expect(f.paginate).toHaveBeenCalledExactlyOnceWith(
+        live,
+        expect.objectContaining({ backwards: true })
+      );
+      expect(f.runtime.beginCacheWrite()).toHaveBeenCalledExactlyOnceWith(
+        '$a',
+        f.thread.events,
+        f.thread.rootEvent,
+        null
+      );
+      expect(commit).not.toHaveBeenCalled();
+    } finally {
+      f.unmount();
+    }
+  });
+
   it('scopes a reused thread ID to its room before any cache-token mutation', async () => {
     const oldPage = deferred<Page>();
     const nextPage = deferred<Page>();
@@ -542,9 +749,6 @@ describe('pagination boundaries and commit ordering', () => {
     f.unmount();
   });
   it('preserves a stale backward network result for persistence without UI publication', async () => {
-    vi.mocked(loadThreadCachedPaginationSnapshot).mockResolvedValue({
-      status: 'cache-miss',
-    } as Page);
     const network = deferred<boolean>();
     const f = fixture();
     f.useNetwork();
@@ -591,41 +795,33 @@ describe('pagination boundaries and commit ordering', () => {
       quiet.resolve();
       await request;
     });
+    expect(f.current().snapshot.backward).toBe('idle');
+    expect(f.current().timelineRevision).toBe(1);
     expect(f.order).toEqual(['wait', 'append', 'publish']);
     expect(vi.mocked(f.runtime.render.append).mock.calls[0]![1]).toBe(cached.events);
     expect(f.runtime.beginCacheWrite()).not.toHaveBeenCalled();
     f.unmount();
   });
-  it.each(['cache', 'network'] as const)(
-    '%s pages commit once scrolling rests, whether or not a row is visible',
-    async (source) => {
-      vi.mocked(loadThreadCachedPaginationSnapshot).mockResolvedValue(
-        source === 'cache' ? page('$cached') : ({ status: 'cache-miss' } as Page)
-      );
-      const f = fixture();
-      if (source === 'network') f.useNetwork();
-      f.order.length = 0;
-      f.paginate.mockImplementation(async () => {
-        f.order.push('sdk');
-        return true;
-      });
-      vi.mocked(waitForScrollQuiescence).mockImplementation(async () => {
-        f.order.push('wait');
-      });
-      await act(async () => {
-        await f.current().paginateBack();
-      });
-      expect(f.current().snapshot.backward).toBe('idle');
-      expect(f.current().timelineRevision).toBe(1);
-      if (source === 'cache') {
-        expect(f.order).toEqual(['wait', 'append', 'publish']);
-      } else {
-        expect(f.order.indexOf('sdk')).toBeLessThan(f.order.indexOf('persist'));
-        expect(f.order.indexOf('persist')).toBeLessThan(f.order.indexOf('wait'));
-        expect(f.order.indexOf('wait')).toBeLessThan(f.order.indexOf('publish'));
-        expect(f.runtime.render.append).not.toHaveBeenCalled();
-      }
-      f.unmount();
-    }
-  );
+  it('persists the SDK page before scroll rest, then publishes it', async () => {
+    const f = fixture();
+    f.useNetwork();
+    f.order.length = 0;
+    f.paginate.mockImplementation(async () => {
+      f.order.push('sdk');
+      return true;
+    });
+    vi.mocked(waitForScrollQuiescence).mockImplementation(async () => {
+      f.order.push('wait');
+    });
+    await act(async () => {
+      await f.current().paginateBack();
+    });
+    expect(f.current().snapshot.backward).toBe('idle');
+    expect(f.current().timelineRevision).toBe(1);
+    expect(f.order.indexOf('sdk')).toBeLessThan(f.order.indexOf('persist'));
+    expect(f.order.indexOf('persist')).toBeLessThan(f.order.indexOf('wait'));
+    expect(f.order.indexOf('wait')).toBeLessThan(f.order.indexOf('publish'));
+    expect(f.runtime.render.append).not.toHaveBeenCalled();
+    f.unmount();
+  });
 });

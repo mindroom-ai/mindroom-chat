@@ -9,9 +9,24 @@ import {
   indexThreadBackgroundJobs,
   type ThreadBackgroundState,
 } from '../../matrix/protocol/threadBackgroundJobs';
-import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
-import type { EventTimeline, MatrixClient, MatrixEvent, Room, Thread } from 'matrix-js-sdk';
+import {
+  KnownMembership,
+  type EventTimeline,
+  type MatrixClient,
+  type MatrixEvent,
+  type Room,
+  type Thread,
+} from 'matrix-js-sdk';
+import { matchesEnum } from '../../lib/matchesEnum';
+import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
+import {
+  captureAllThreadsWriteLease,
+  saveAllThreadsFacts,
+  type ThreadFactChange,
+} from '../../event-store/cache/eventRepository';
+import { createThreadDiscoveryReader, promoteDiscovery } from '../all/allThreadsCheckpointModel';
 import { buildThreadSummaryMap, type ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
 import { getRoomEventThreadOpenTarget } from '../../routes/roomDeepLink';
 import {
@@ -29,7 +44,6 @@ import {
   type StatusCounts,
   type ThreadFilterState,
   type ThreadSortFreezeState,
-  type VisibleThreadRootData,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import type { RoomViewMode } from '../../navigation/roomViewMode';
 import {
@@ -59,7 +73,7 @@ import {
 import {
   buildCompactThreadRootData,
   buildCompactZeroReplyRootData,
-  getCompactThreadRootPreviewInfo,
+  type CompactThreadRootData,
   listedThreadRoots,
   mergeCompactThreadRootData,
 } from '../../event-store/threads/compactThreadRootData';
@@ -77,10 +91,7 @@ import {
   buildRoomThreadSchedules,
   type ThreadScheduledStatus,
 } from '../../event-store/threads/threadScheduledStatus';
-import {
-  mergeCompactThreadRootBodyMaps,
-  useThreadOverviewCachedMetadata,
-} from './threadOverviewCacheMetadata';
+import { useThreadOverviewCachedMetadata } from './threadOverviewCacheMetadata';
 import { buildThreadIndexRecordMaps, type ThreadIndexRecordMaps } from './threadIndexRecords';
 import { isDeepTraceRecording, measureDeepTracePhase } from '../../diagnostics/deepTrace';
 import { useThreadTimeNow } from './useThreadTimeNow';
@@ -109,8 +120,7 @@ const EMPTY_RECORD_MAPS: ThreadIndexRecordMaps = {
 const EMPTY_ROOT_DATA = {
   ids: [] as string[],
   indexMap: new Map<string, number>(),
-  bodyMap: new Map<string, string>(),
-  sourceTsMap: new Map<string, number>(),
+  eventMap: new Map<string, MatrixEvent>(),
 };
 type WarmThreadIndexEntry = {
   room: Room;
@@ -167,8 +177,8 @@ export type ThreadIndexSnapshot = {
 export type UseThreadIndexResult = ThreadIndexSnapshot & {
   relatedAttachments?: RelatedAttachmentContext;
   roomSurfaceEventEntries: TimelineEventEntry[];
-  visibleThreadRootData: VisibleThreadRootData;
-  compactThreadRootData: VisibleThreadRootData;
+  visibleThreadRootData: CompactThreadRootData;
+  compactThreadRootData: CompactThreadRootData;
   standaloneRoots: ReturnType<typeof useRoomStandaloneRoots>;
   threadReplyCountMap: Map<string, number>;
   threadParticipantMap: Map<string, string[]>;
@@ -258,20 +268,6 @@ export const withStandaloneThreadRoots = (
     if (isShown(event)) detached.push({ event, absoluteIndex: -(rank + 1) });
   });
   return [...detached, ...entries];
-};
-
-export const buildThreadRootEventMap = (
-  roomSurfaceEventEntries: TimelineEventEntry[],
-  indexMap: ReadonlyMap<string, number>
-): Map<string, MatrixEvent> => {
-  const eventMap = new Map<string, MatrixEvent>();
-  roomSurfaceEventEntries.forEach(({ event }) => {
-    const eventId = event.getId();
-    if (eventId && indexMap.has(eventId)) {
-      eventMap.set(eventId, event);
-    }
-  });
-  return eventMap;
 };
 
 export const resolveFocusedRoomOverviewRootId = ({
@@ -483,7 +479,9 @@ export const useThreadIndex = ({
     mx,
     relatedAttachmentKeys.length > 0 && !threadId
   );
-  const warmKey = `${sessionId}\0${
+  const cachedMetadata = useThreadOverviewCachedMetadata(room, sessionId);
+  const { generation, roomGeneration } = cachedMetadata.lease;
+  const warmKey = `${sessionId}\0${generation}\0${roomGeneration}\0${
     currentUserId ?? ''
   }\0${compactViewRequested}\0${isAgentDm}\0${trustVersion}\0${threadSortControlSignature}\0${
     requestedThreadFilterState.unsupportedQuery
@@ -646,25 +644,17 @@ export const useThreadIndex = ({
     if (warmPeek) return EMPTY_ROOT_DATA;
     const ids: string[] = [];
     const indexMap = new Map<string, number>();
-    const bodyMap = new Map<string, string>();
-    const sourceTsMap = new Map<string, number>();
+    const eventMap = new Map<string, MatrixEvent>();
     roomSurfaceEventEntries.forEach(({ event, absoluteIndex }) => {
       const evtId = event.getId();
       if (!evtId) return;
       if (isVisibleThreadRootEvent(event, room, threadResolutionMap, threadReplyCountMap)) {
         ids.push(evtId);
         indexMap.set(evtId, absoluteIndex);
-        const previewInfo = getCompactThreadRootPreviewInfo(event, {
-          eventId: evtId,
-          room,
-        });
-        if (previewInfo) {
-          bodyMap.set(evtId, previewInfo.previewText);
-          sourceTsMap.set(evtId, previewInfo.sourceTs);
-        }
+        eventMap.set(evtId, event);
       }
     });
-    return { ids, indexMap, bodyMap, sourceTsMap };
+    return { ids, indexMap, eventMap };
   }, [
     warmPeek,
     roomSurfaceEventEntries,
@@ -709,8 +699,7 @@ export const useThreadIndex = ({
       room,
       visibleIds: visibleThreadRootData.ids,
       visibleIndexMap: visibleThreadRootData.indexMap,
-      visibleBodyMap: visibleThreadRootData.bodyMap,
-      visibleSourceTsMap: visibleThreadRootData.sourceTsMap,
+      visibleEventMap: visibleThreadRootData.eventMap,
       threads: roomThreadListThreads,
     });
     // Opening a detached root can create an empty SDK Thread. Keep the standalone card
@@ -740,32 +729,42 @@ export const useThreadIndex = ({
     threadReplyCountMap,
     trustVersion,
   ]);
-  const cachedMetadata = useThreadOverviewCachedMetadata(room);
 
-  const compactThreadRootBodyMap = useMemo(() => {
-    if (warmPeek) return compactThreadRootData.bodyMap;
-    return mergeCompactThreadRootBodyMaps(
-      compactThreadRootData.bodyMap,
-      cachedMetadata.compactRootBodyMap,
-      compactThreadRootData.sourceTsMap,
-      cachedMetadata.compactRootSourceTsMap
-    );
-  }, [
-    warmPeek,
-    compactThreadRootData.bodyMap,
-    compactThreadRootData.sourceTsMap,
-    cachedMetadata.compactRootBodyMap,
-    cachedMetadata.compactRootSourceTsMap,
-  ]);
-
-  const visibleThreadRootEventMap = useMemo(
-    () => buildThreadRootEventMap(roomSurfaceEventEntries, visibleThreadRootData.indexMap),
-    [roomSurfaceEventEntries, visibleThreadRootData.indexMap]
-  );
-  const compactThreadRootEventMap = useMemo(
-    () => buildThreadRootEventMap(compactRoomSurfaceEntries, compactThreadRootData.indexMap),
-    [compactRoomSurfaceEntries, compactThreadRootData.indexMap]
-  );
+  const compactThreadRootEventMap = compactThreadRootData.eventMap;
+  // Publish discoveries, never the rendered record or the page it was hydrated from.
+  const engine = useOptionalSyncEngine();
+  const published = useRef(new WeakSet<object>());
+  useEffect(() => {
+    const current = () =>
+      !!engine?.isStarted?.() &&
+      mx.getRoom(room.roomId) === room &&
+      matchesEnum(room.getMyMembership(), KnownMembership.Join);
+    if (!compactDiscovery || !engine || !current()) return;
+    const changes = new Map<string, ThreadFactChange>();
+    let discover: ReturnType<typeof createThreadDiscoveryReader> | undefined;
+    for (const [id, event] of compactThreadRootEventMap) {
+      const thread = room.getThread(id);
+      const source = thread?.serverThreadSummary ?? event;
+      if (published.current.has(source)) continue;
+      const next = (discover ??= createThreadDiscoveryReader(room))(event, thread);
+      if (!next || (!next.indexed && threadReplyCountMap.has(id))) continue;
+      published.current.add(source);
+      changes.set(id, { next });
+    }
+    if (!changes.size) return;
+    const lease = captureAllThreadsWriteLease(engine.sessionId, room.roomId);
+    // Try insert-only first. Only a standalone can be promoted, and only if it is
+    // still the exact row we saw on conflict. Never retry over another winner.
+    void saveAllThreadsFacts(lease, changes, current).then((conflicts) => {
+      if (!conflicts || !conflicts.size) return;
+      const promotions = new Map<string, ThreadFactChange>();
+      for (const [id, before] of conflicts) {
+        const next = before && promoteDiscovery(before, changes.get(id)!.next!);
+        if (next) promotions.set(id, { before, next });
+      }
+      if (promotions.size) void saveAllThreadsFacts(lease, promotions, current);
+    });
+  }, [compactDiscovery, engine, mx, room, compactThreadRootEventMap, threadReplyCountMap]);
   const { jobs } = useRoomBackgroundJobs(room);
   const { triggers: roomTriggers, triggersReady, triggersFetching } = useRoomTriggers(room);
   const jobStates = useMemo(
@@ -798,9 +797,6 @@ export const useThreadIndex = ({
         room,
         visibleThreadRootData,
         compactThreadRootData,
-        visibleThreadRootEventMap,
-        compactThreadRootEventMap,
-        compactThreadRootBodyMap,
         summaryMap,
         fallbackSummaryMap: threadSummaryInfoMap,
         fallbackReplyCountMap: threadReplyCountMap,
@@ -827,9 +823,6 @@ export const useThreadIndex = ({
     room,
     visibleThreadRootData,
     compactThreadRootData,
-    visibleThreadRootEventMap,
-    compactThreadRootEventMap,
-    compactThreadRootBodyMap,
     summaryMap,
     threadSummaryInfoMap,
     threadReplyCountMap,
@@ -963,25 +956,18 @@ export const useThreadIndex = ({
     overviewThreadRootIds: data.overviewThreadRootIds,
     overviewThreadMetadataCacheLimit: THREAD_OVERVIEW_METADATA_CACHE_LIMIT,
     room,
-    roomThreadListThreads,
     sessionId,
     mx,
     showCompactRoomView: data.showCompactRoomView,
-    compactThreadRootBodyMap: data.compactThreadRootData.bodyMap,
-    compactThreadRecordMap: data.compactThreadRecordMap,
-    threadRecordMap: data.normalThreadRecordMap,
+    threadRecordMap: data.threadRecordMap,
     cachedMetadata,
     onStoreThreadSummary,
   });
 
   const applyThreadOverviewRelationEvents = useThreadOverviewRelationUpdates({
+    sessionId,
     threadId,
-    showCompactRoomView: data.showCompactRoomView,
-    compactThreadRecordMap,
-    normalThreadRecordMap,
     cachedMetadata,
-    room,
-    roomThreadListThreads,
     onStoreThreadSummary,
   });
   useLayoutEffect(() => {

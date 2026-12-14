@@ -73,7 +73,9 @@ export function MessageBugReportItem(props: {
     // Delivered: if its thread then fails to open, the item must not offer a second send.
     setPhase('done');
     onClose();
-    navigateRoomThread(target.roomId, target.threadRootId);
+    navigateRoomThread(target.roomId, target.threadRootId, undefined, {
+      preserveOverviewOrigin: true,
+    });
   };
 
   if (!delivers && !developerTools) return null;

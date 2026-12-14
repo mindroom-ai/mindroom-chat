@@ -590,7 +590,7 @@ describe('virtualizerPort contract against real patched Virtualizer', () => {
             ['k1', makeAnchor('g1')],
             ['k6', makeAnchor('g6')],
           ]),
-          estimate: (i) => (i === 1 ? 160 : i === 6 ? 180 : 100),
+          estimate: (i) => (i === 1 ? 160 : i === 2 ? 0 : i === 6 ? 180 : 100),
         })
       );
     });

@@ -385,7 +385,7 @@ function SecretRequestAnswer({
             }
           />
         )}
-        <div className={sectionCss.Actions}>
+        <div className={classNames(sectionCss.Actions, error && css.ErrorActions)}>
           {!declineOnly && (
             <KitButton
               type="submit"

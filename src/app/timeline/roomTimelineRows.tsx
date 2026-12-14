@@ -252,8 +252,8 @@ export type RoomRowSizingOptions = SharedRowSizingOptions & {
 
 export type ThreadRowSizingOptions = SharedRowSizingOptions & {
   threadEvents: readonly MatrixEvent[];
-  /** Whether index 0 of the thread virtualizer is the Load Older chip. */
-  hasThreadLoadOlder?: boolean;
+  /** -1 is a leading tile; other indices put the control after that event. */
+  threadLoadOlderAt?: number;
   /** The open thread's folded turns: a break adds its height to its row, which it alone fills. */
   turnFolds?: ThreadTurnFoldView;
   silentRuns?: MembershipFoldView;
@@ -338,7 +338,7 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
 };
 
 export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowSizing => {
-  const leadingOffset = o.hasThreadLoadOlder ? 1 : 0;
+  const leadingOffset = o.threadLoadOlderAt === -1 ? 1 : 0;
   const estimateOpts = {
     ...sharedEstimateOptions(o),
     compact: o.compactLayout,
@@ -353,11 +353,12 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
         : THREAD_ONE_LINE_ESTIMATE_PX.comfortable;
     }
     const id = event.getId() ?? '';
+    const boundaryPx = eventIndex === o.threadLoadOlderAt ? THREAD_LOAD_OLDER_ESTIMATE_PX : 0;
     const silentFold = o.silentRuns?.breaks.has(id);
-    if (o.hiddenIds?.has(id)) return 0;
+    if (o.hiddenIds?.has(id)) return boundaryPx;
     const open = o.turnFolds?.breaks.get(id)?.open;
     if (open === false) return TURN_BREAK_ESTIMATE_PX;
-    if (!silentFold && isRowlessTimelineEvent(event)) return 0;
+    if (!silentFold && isRowlessTimelineEvent(event)) return boundaryPx;
     const above = previousVisible(
       (i) => o.threadEvents[i],
       eventIndex ?? 0,
@@ -375,7 +376,12 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
       ...estimateOpts,
       timelineSet: o.getRowTimelineSet?.(event),
     });
-    return row + inlinePastePx(o.inlinePastesByCaption, id) + (open ? TURN_BREAK_ESTIMATE_PX : 0);
+    return (
+      row +
+      inlinePastePx(o.inlinePastesByCaption, id) +
+      (open ? TURN_BREAK_ESTIMATE_PX : 0) +
+      boundaryPx
+    );
   };
   const getItemKey = (index: number): string | number => {
     if (leadingOffset && index === 0) return THREAD_LOAD_OLDER_KEY;
@@ -675,8 +681,8 @@ export const renderTimelineTiles = (p: {
   virtualItems: VirtualItem[];
   threadId?: string;
   threadEvents?: MatrixEvent[];
-  /** When set in a thread, index 0 renders this Load Older chip as a virtual tile. */
   threadLoadOlderNode?: ReactNode;
+  threadLoadOlderAt?: number;
   /** When set in a room, index 0 renders the room start intro as a virtual tile. */
   roomIntroNode?: ReactNode;
   roomWindowRows?: MatrixEvent[];
@@ -727,7 +733,11 @@ export const renderTimelineTiles = (p: {
   const now = new Date();
   const localDayKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
   const unreadMarkerRef = p.unreadMarkerRef ?? null;
-  const leadingNode = threadId ? p.threadLoadOlderNode : p.roomIntroNode;
+  const leadingNode = threadId
+    ? p.threadLoadOlderAt === -1
+      ? p.threadLoadOlderNode
+      : undefined
+    : p.roomIntroNode;
   const leadingOffset = leadingNode ? 1 : 0;
   const getRowEvent = (index: number): MatrixEvent | undefined =>
     threadId ? p.threadEvents?.[index] : p.roomWindowRows?.[index];
@@ -873,6 +883,11 @@ export const renderTimelineTiles = (p: {
           forkingDividerNode={forkingHere ? p.forkingDivider?.node : undefined}
           forkDraftPrefixClassName={p.forkDraftPrefixClassName}
         />
+        {eventIndex === p.threadLoadOlderAt && p.threadLoadOlderNode && (
+          <div style={{ userSelect: 'none', WebkitUserSelect: 'none' }}>
+            {p.threadLoadOlderNode}
+          </div>
+        )}
       </VirtualTile>
     );
   };

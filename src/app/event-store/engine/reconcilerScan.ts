@@ -302,7 +302,6 @@ const getExpectedReplyCount = (
     cachedPage?.hydratedRootEvent
       ? getKnownThreadReplyCount(cachedPage.hydratedRootEvent)
       : undefined,
-    cachedPage?.expectedReplyCount,
     cachedPage?.cacheCoverage?.expectedReplyCount,
   ].filter((count): count is number => typeof count === 'number');
   return candidates.length > 0 ? Math.max(...candidates) : undefined;

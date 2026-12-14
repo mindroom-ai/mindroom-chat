@@ -1,6 +1,7 @@
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it } from 'vitest';
+import { createBottomFollowOwner, requestBottomPin } from './bottomFollowOwner';
 import type { ThreadPaginationRequest } from '../threads/open/threadSessionTypes';
 import {
   useThreadBackPaginationController,
@@ -59,32 +60,43 @@ describe('useThreadBackPaginationController', () => {
     renderer.unmount();
   });
 
-  it('cancels the latest opening pin while preserving a newer explicit command', () => {
+  it('suppresses only future opening requests, leaving the explicit command applicable', () => {
     const { getController, renderer } = renderController();
-    const scrollToBottomRef = { current: { count: 4, smooth: true } };
+    const controller = getController();
+    const pins = { current: { count: 4, smooth: true } };
+    const bottomFollow = createBottomFollowOwner(() => pins.current.count);
 
-    expect(getController().requestOpenBottomPin(scrollToBottomRef)).toBe(true);
-    expect(scrollToBottomRef.current).toEqual({ count: 5, smooth: false });
-    getController().cancelOpenBottomPin(scrollToBottomRef.current.count);
-    expect(getController().shouldApplyBottomPin(5)).toBe(false);
-
-    scrollToBottomRef.current = { count: 6, smooth: true };
-    expect(getController().shouldApplyBottomPin(6)).toBe(true);
+    expect(controller.requestOpenBottomPin(pins)).toBe(true);
+    expect(pins.current).toEqual({ count: 5, smooth: false });
+    bottomFollow.arm();
+    requestBottomPin(pins, true);
+    controller.suppressOpenBottomPin();
+    expect(controller.requestOpenBottomPin(pins)).toBe(false);
+    expect(pins.current).toEqual({ count: 6, smooth: true });
+    expect(bottomFollow.shouldApply(6)).toBe(true);
+    expect(bottomFollow.isArmed()).toBe(true);
 
     renderer.unmount();
   });
 
-  it('clears canceled opening provenance with route reset', () => {
+  it('allows future opening pins after a reset without reviving a canceled command', () => {
     const { getController, renderer } = renderController();
-    const scrollToBottomRef = { current: { count: 1, smooth: false } };
+    const controller = getController();
+    const pins = { current: { count: 1, smooth: false } };
+    const bottomFollow = createBottomFollowOwner(() => pins.current.count);
 
-    getController().requestOpenBottomPin(scrollToBottomRef);
-    getController().cancelOpenBottomPin(scrollToBottomRef.current.count);
-    expect(getController().shouldApplyBottomPin(2)).toBe(false);
+    expect(controller.requestOpenBottomPin(pins)).toBe(true);
+    bottomFollow.disarm();
+    controller.suppressOpenBottomPin();
+    expect(bottomFollow.shouldApply(2)).toBe(false);
+    expect(controller.requestOpenBottomPin(pins)).toBe(false);
 
-    getController().reset();
-    expect(getController().shouldApplyBottomPin(2)).toBe(true);
-    expect(getController().isOpenBottomPinSuppressed()).toBe(false);
+    controller.reset();
+    expect(controller.isOpenBottomPinSuppressed()).toBe(false);
+    expect(bottomFollow.shouldApply(2)).toBe(false);
+    expect(controller.requestOpenBottomPin(pins)).toBe(true);
+    expect(pins.current.count).toBe(3);
+    expect(bottomFollow.shouldApply(3)).toBe(true);
 
     renderer.unmount();
   });

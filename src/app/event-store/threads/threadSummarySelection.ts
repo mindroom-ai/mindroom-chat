@@ -3,6 +3,24 @@ import {
   type ThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
 
+export const isRedactedSummary = (
+  info: ThreadSummaryInfo | undefined,
+  redactedEventIds: ReadonlySet<string>
+): boolean =>
+  !!info &&
+  ((!!info.eventId && redactedEventIds.has(info.eventId)) ||
+    (!!info.replacingEventId && redactedEventIds.has(info.replacingEventId)));
+
+/** Filter the whole candidate list before ranking, including edits of surviving notices. */
+export const retainedThreadSummaries = (
+  removed: readonly string[] | undefined,
+  ...infos: Array<ThreadSummaryInfo | undefined>
+) => {
+  if (!removed?.length) return infos;
+  const ids = new Set(removed);
+  return infos.filter((info) => !isRedactedSummary(info, ids));
+};
+
 export const areThreadSummaryValuesEqual = (
   left: ThreadSummaryInfo | undefined,
   right: ThreadSummaryInfo

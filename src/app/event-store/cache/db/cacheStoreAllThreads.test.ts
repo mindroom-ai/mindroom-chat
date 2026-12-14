@@ -1,19 +1,28 @@
 import 'fake-indexeddb/auto';
+import { requestResult } from './cacheStorePages';
+import { readLedgerSnapshot } from './cacheStoreLedger';
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearRoomCachedContent } from './cacheEviction';
+import { clearRoomCachedContent, runCacheEvictionIfOverBudget } from './cacheEviction';
 import {
-  ALL_THREADS_CHECKPOINT_SCOPE as SCOPE,
+  SCOPE,
   ALL_THREADS_LOCATION_ROOM,
+  type AllThreadsFact,
+  replaceFact,
+} from './cacheStoreThreadFacts';
+import {
   captureAllThreadsWriteLease,
+  discardAllThreadsRoom,
   loadAllThreadsCheckpoint,
   saveAllThreadsFacts,
   saveAllThreadsLocation,
   scrubAllThreadsPlaintext,
-  type AllThreadsFact,
 } from './cacheStoreAllThreads';
 import {
   captureCacheStoreWriteLease,
+  getCacheStoreDbName,
+  openCacheStore,
+  readSessionTotalCachedBytes,
   deleteCacheStoreDb,
   resetCacheStoreForTesting,
   revokeCacheStoreWrites,
@@ -21,7 +30,7 @@ import {
   isCacheStoreWriteLeaseCurrent,
   subscribeCacheStoreRevocation,
 } from './cacheStoreDb';
-import { registerEncryptedRoomCheck } from './cacheStoreEncryptedRooms';
+import { registerEncryptedRoomCheck } from './cacheStoreEncryption';
 import {
   deleteRoomEventsFromCache,
   loadCachedThreadEvent,
@@ -29,7 +38,15 @@ import {
   saveThreadEventsToCache,
 } from './cacheStoreEvents';
 import { CacheStoreMetaUnavailableError, readMetaRecord, updateMetaRecord } from './cacheStoreMeta';
-import { buildMetaKey } from './cacheStoreSchema';
+import {
+  buildMetaKey,
+  buildRedactedRelationMetaKey,
+  __setCacheStoreByteBudgetForTests,
+  META_STORE,
+  EVENTS_STORE,
+  EVENTS_BY_ROOM_EVENT_INDEX,
+  EVENTS_BY_SCOPE_TS_INDEX,
+} from './cacheStoreSchema';
 import { reportCacheWriteError, resetCacheHealthForTesting } from '../cacheHealth';
 import { loadCachedThreadSnapshot } from '../eventRepository';
 
@@ -42,7 +59,7 @@ const GATE = 'Invented gate plans';
 const pointerFact = (id = '$gate', indexed = true): AllThreadsFact => ({
   id,
   indexed,
-  activity: 50,
+  activity: indexed ? 50 : 10,
   rootTs: 10,
   replyCount: indexed ? 2 : 0,
   replyEdit: indexed ? { eventId: '$edit', ts: 50 } : undefined,
@@ -51,16 +68,19 @@ const pointerFact = (id = '$gate', indexed = true): AllThreadsFact => ({
 const fact = (id = '$gate', indexed = true): AllThreadsFact => ({
   ...pointerFact(id, indexed),
   presentation: {
-    involved: true,
-    forUser: indexed,
+    mentionsViewer: true,
+    originalSenderIsViewer: indexed,
     participants: [],
     people: [],
     title: { summaryText: GATE, isManual: false },
     preview: 'Paint the gate green',
   },
 });
+const changes = (...facts: AllThreadsFact[]) => new Map(facts.map((next) => [next.id, { next }]));
 const save = (roomId: string, ...facts: AllThreadsFact[]) =>
-  saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, roomId), facts);
+  saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, roomId), changes(...facts));
+const stored = async (id = '$gate') =>
+  (await readMetaRecord(SESSION, ORCHARD, `${SCOPE}:${id}`))?.fact;
 const load = (...ids: string[]) => loadAllThreadsCheckpoint(SESSION, ids);
 
 beforeEach(() => {
@@ -68,6 +88,7 @@ beforeEach(() => {
   resetCacheHealthForTesting();
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   resetCacheStoreForTesting();
   vi.unstubAllGlobals();
 });
@@ -114,13 +135,15 @@ describe('All threads checkpoint', () => {
     ).not.toContain(GATE);
   });
 
-  it('distinguishes invalid identity and schema from unavailable storage', async () => {
-    await updateMetaRecord(SESSION, ORCHARD, SCOPE, (_row, store) =>
+  it('distinguishes a mismatched indexed room from unavailable storage', async () => {
+    const scope = `${SCOPE}:$gate`;
+    await updateMetaRecord(SESSION, ORCHARD, scope, (_row, store) =>
       store.put({
-        metaKey: buildMetaKey(ORCHARD, SCOPE),
+        metaKey: buildMetaKey(ORCHARD, scope),
         roomId: GARDEN,
-        scope: SCOPE,
-        allThreads: { v: 1, facts: [fact()] },
+        scope,
+        fact: fact(),
+        threadPaths: [[ORCHARD, -50, '$gate']],
       })
     );
     expect((await load(ORCHARD)).facts.size).toBe(0);
@@ -130,19 +153,22 @@ describe('All threads checkpoint', () => {
     );
   });
 
-  it('replaces one room without blanking its neighbours and fences clears and sign-out', async () => {
+  it('changes one room without blanking its neighbours and fences clears and sign-out', async () => {
     await Promise.all([save(ORCHARD, fact()), save(GARDEN, fact('$bench', false))]);
-    await save(ORCHARD, fact('$gate', false));
-    expect((await load(ORCHARD, GARDEN)).facts.get(GARDEN)).toEqual([fact('$bench', false)]);
     const stale = captureAllThreadsWriteLease(SESSION, ORCHARD);
-    const race = saveAllThreadsFacts(stale, [fact()]);
+    const next = fact('$gate', false);
+    await saveAllThreadsFacts(stale, new Map([[next.id, { before: fact(), next }]]));
+    const { facts } = await load(ORCHARD, GARDEN);
+    expect(facts.get(ORCHARD)).toEqual([next]);
+    expect(facts.get(GARDEN)).toEqual([fact('$bench', false)]);
+    const race = saveAllThreadsFacts(stale, changes(fact()));
     await clearRoomCachedContent(SESSION, ORCHARD);
     await race;
-    expect(await saveAllThreadsFacts(stale, [fact()])).toBe(false);
+    expect(await saveAllThreadsFacts(stale, changes(fact()))).toBe(false);
     expect((await load(ORCHARD)).facts.has(ORCHARD)).toBe(false);
     const other = captureAllThreadsWriteLease(SESSION, GARDEN);
     revokeCacheStoreWrites(SESSION);
-    expect(await saveAllThreadsFacts(other, [fact()])).toBe(false);
+    expect(await saveAllThreadsFacts(other, changes(fact()))).toBe(false);
   });
 
   it('finishes an encryption scrub after stop without reopening a deleted cache', async () => {
@@ -150,8 +176,7 @@ describe('All threads checkpoint', () => {
     const scrub = scrubAllThreadsPlaintext(SESSION, ORCHARD);
     revokeCacheStoreWrites(SESSION);
     await scrub;
-    const row = await readMetaRecord(SESSION, ORCHARD, SCOPE);
-    expect.soft(row?.allThreads?.facts).toEqual([pointerFact()]);
+    expect.soft(await stored()).toEqual(pointerFact());
 
     await save(ORCHARD, fact());
     await Promise.all([scrubAllThreadsPlaintext(SESSION, ORCHARD), deleteCacheStoreDb(SESSION)]);
@@ -185,7 +210,7 @@ describe('All threads checkpoint', () => {
         content: {},
       },
     ]);
-    expect(await saveAllThreadsFacts(stale, [fact()])).toBe(false);
+    expect(await saveAllThreadsFacts(stale, changes(fact()))).toBe(false);
     await deleteRoomEventsFromCache(SESSION, ORCHARD, ['$bench', '$title', '$root-edit']);
     const [kept, path] = (await load(ORCHARD)).facts.get(ORCHARD) ?? [];
     expect(kept).toMatchObject({
@@ -278,7 +303,10 @@ describe('All threads checkpoint', () => {
     });
     expect(await loadCachedThreadEvent(SESSION, ORCHARD, row.id, '$reply')).toMatchObject(target);
     expect((await load(ORCHARD)).facts.get(ORCHARD)).toEqual([row]);
-    await save(ORCHARD, { ...row, activity: 60 });
+    await saveAllThreadsFacts(
+      captureAllThreadsWriteLease(SESSION, ORCHARD),
+      new Map([[row.id, { before: row, next: { ...row, activity: 60 } }]])
+    );
     expect((await load(ORCHARD)).facts.get(ORCHARD)?.[0]?.activity).toBe(60);
   });
 
@@ -290,20 +318,22 @@ describe('All threads checkpoint', () => {
     );
     try {
       await save(ORCHARD, fact());
-      expect(JSON.stringify(await readMetaRecord(SESSION, ORCHARD, SCOPE))).toContain(GATE);
+      expect(JSON.stringify(await stored())).toContain(GATE);
+      const stale = captureAllThreadsWriteLease(SESSION, ORCHARD);
       encrypted = true;
       expect((await load(ORCHARD)).facts.get(ORCHARD)).toEqual([pointerFact()]);
       await scrubAllThreadsPlaintext(SESSION, ORCHARD);
-      const read = () => readMetaRecord(SESSION, ORCHARD, SCOPE);
-      expect(JSON.stringify(await read())).not.toContain(GATE);
+      expect(JSON.stringify(await stored())).not.toContain(GATE);
+      expect(await saveAllThreadsFacts(stale, changes(fact('$late')))).toBe(false);
       const point = { eventId: '$approval', ts: 50 };
       const row = { ...fact('$branch'), unreadReply: { ...point, text: GATE } };
       await save(ORCHARD, row);
-      expect((await read())?.allThreads?.facts).toEqual([
-        { ...pointerFact('$branch'), unreadReply: point },
-      ]);
+      expect(await stored('$branch')).toEqual({
+        ...pointerFact('$branch'),
+        unreadReply: point,
+      });
       await deleteRoomEventsFromCache(SESSION, ORCHARD, ['$approval']);
-      expect((await read())?.allThreads?.facts).toEqual([pointerFact('$branch')]);
+      expect(await stored('$branch')).toEqual(pointerFact('$branch'));
       reportCacheWriteError('test', new DOMException('quota', 'QuotaExceededError'));
       expect(await save(ORCHARD, fact())).toBe(false);
     } finally {
@@ -315,20 +345,26 @@ describe('All threads checkpoint', () => {
 it('skips malformed facts in an encrypted row without blocking other data', async () => {
   const stop = registerEncryptedRoomCheck(SESSION, (id) => id === ORCHARD);
   try {
-    await updateMetaRecord(SESSION, ORCHARD, SCOPE, (_row, store) =>
+    await updateMetaRecord(SESSION, ORCHARD, SCOPE, (_row, store) => {
       store.put({
         roomId: ORCHARD,
-        scope: SCOPE,
-        metaKey: buildMetaKey(ORCHARD, SCOPE),
-        allThreads: { v: 2, facts: [null, fact()] },
-      })
-    );
+        metaKey: buildMetaKey(ORCHARD, `${SCOPE}:$bad`),
+        fact: { id: '$bad', activity: 10 },
+        threadPaths: [[ORCHARD, -10, '$bad']],
+      });
+      store.put({
+        roomId: ORCHARD,
+        metaKey: buildMetaKey(ORCHARD, `${SCOPE}:$empty`),
+        threadPaths: [[ORCHARD, -20, '$empty']],
+      });
+      replaceFact(store, ORCHARD, undefined, fact());
+    });
     await save(GARDEN, fact('$bench', false));
     const { facts } = await load(ORCHARD, GARDEN);
     expect(facts.get(ORCHARD)).toEqual([pointerFact()]);
     expect(facts.get(GARDEN)).toEqual([fact('$bench', false)]);
     await scrubAllThreadsPlaintext(SESSION, ORCHARD);
-    expect(JSON.stringify(await readMetaRecord(SESSION, ORCHARD, SCOPE))).not.toContain(GATE);
+    expect(JSON.stringify(await stored())).not.toContain(GATE);
   } finally {
     stop();
   }
@@ -345,29 +381,49 @@ it('filters durable redactions on both load and save after a fresh room fence', 
       content: {},
     },
   ]);
-  revokeCacheStoreWrites(SESSION);
   const stale = fact();
   const valid = fact('$bench', false);
-  await updateMetaRecord(SESSION, ORCHARD, SCOPE, (_row, store) =>
-    store.put({
-      metaKey: buildMetaKey(ORCHARD, SCOPE),
-      roomId: ORCHARD,
-      scope: SCOPE,
-      allThreads: { v: 2, facts: [stale, valid] },
-    })
-  );
+  await save(GARDEN, stale);
+  await updateMetaRecord(SESSION, ORCHARD, SCOPE, (_row, store) => {
+    store.put({ metaKey: `${buildRedactedRelationMetaKey(ORCHARD, '')}%` });
+    replaceFact(store, ORCHARD, undefined, stale);
+    replaceFact(store, ORCHARD, undefined, valid);
+  });
+  resetCacheStoreForTesting();
   const check = (rows: AllThreadsFact[] | undefined) => {
     expect(rows?.map(({ id }) => id)).toEqual(['$gate', '$bench']);
     expect(rows?.[0]?.replyEdit).toBeUndefined();
     expect(rows?.[0]?.presentation?.preview).toBeUndefined();
     expect(rows?.[1]).toEqual(valid);
   };
+  const get = vi.spyOn(IDBObjectStore.prototype, 'get');
+  const scans = vi.spyOn(IDBObjectStore.prototype, 'getAllKeys');
+  const { facts } = await load(ORCHARD, GARDEN);
+  check(facts.get(ORCHARD));
+  expect(facts.get(GARDEN)).toEqual([stale]);
+  expect(await save(ORCHARD, stale, valid)).toEqual(new Map([[stale.id, facts.get(ORCHARD)?.[0]]]));
+  expect(get).not.toHaveBeenCalledWith(expect.stringContaining('__redactedRelation:'));
+  expect(scans).toHaveBeenCalledTimes(3);
+  expect(await stored()).toEqual(facts.get(ORCHARD)?.[0]);
   check((await load(ORCHARD)).facts.get(ORCHARD));
-  expect(await save(ORCHARD, stale, valid)).toBe(true);
-  expect((await readMetaRecord(SESSION, ORCHARD, SCOPE))?.allThreads?.facts).toEqual(
-    (await load(ORCHARD)).facts.get(ORCHARD)
-  );
-  check((await load(ORCHARD)).facts.get(ORCHARD));
+});
+
+it('bounds dense marker reads by distinct candidates and still finds a late edit', async () => {
+  const edited = { ...fact(), replyId: '$reply', waitingIds: ['$reply'] };
+  await save(ORCHARD, edited, fact('$bench', false));
+  const key = (id: string) => buildRedactedRelationMetaKey(ORCHARD, id);
+  await updateMetaRecord(SESSION, ORCHARD, SCOPE, (_row, store) => {
+    for (const metaKey of [`${key('')}%`, key('$a'), key('$b'), key('$c'), key('$edit')])
+      store.put({ metaKey });
+  });
+  resetCacheStoreForTesting();
+  const scans = vi.spyOn(IDBObjectStore.prototype, 'getAllKeys');
+  const get = vi.spyOn(IDBObjectStore.prototype, 'get');
+  const stale = (await load(ORCHARD)).facts.get(ORCHARD)![0]!;
+  expect(stale).toMatchObject({ id: '$gate', replyId: '$reply' });
+  expect(stale.presentation?.preview).toBeUndefined();
+  expect(scans).toHaveBeenCalledExactlyOnceWith(expect.any(IDBKeyRange), 4);
+  expect(get).toHaveBeenCalledWith(key('$edit'));
 });
 
 it('notifies sessions without a lease only after all session leases are revoked', () => {
@@ -382,4 +438,273 @@ it('notifies sessions without a lease only after all session leases are revoked'
   stopFirst();
   stopOther();
   expect(check).toHaveBeenCalledTimes(2);
+});
+
+it.each([6, 8])(
+  'upgrades v%s checkpoints in place without reading event history',
+  async (version) => {
+    const request = indexedDB.open(getCacheStoreDbName(SESSION), version);
+    const location = {
+      scrollTop: 3000,
+      anchors: [{ roomId: ORCHARD, rootId: '$gate', offset: 4 }],
+    };
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (version === 8) {
+        db.createObjectStore('embedded_events');
+        db.createObjectStore('attachments', { keyPath: 'mxcUri' });
+        db.createObjectStore('attachment_references', { keyPath: 'referenceKey' });
+        db.createObjectStore('room_ledger', { keyPath: 'roomId' });
+        db.createObjectStore('thread_summaries', { keyPath: 'cacheKey' });
+      }
+      const events = db.createObjectStore(EVENTS_STORE, { keyPath: 'cacheKey' });
+      events.createIndex(EVENTS_BY_SCOPE_TS_INDEX, ['roomId', 'scope', 'ts', 'eventId']);
+      events.createIndex(EVENTS_BY_ROOM_EVENT_INDEX, ['roomId', 'eventId']);
+      events.put({
+        cacheKey: 'unchanged',
+        roomId: ORCHARD,
+        scope: '',
+        ts: 1,
+        eventId: '$old',
+        approxBytes: 77,
+      });
+      const meta = db.createObjectStore(META_STORE, { keyPath: 'metaKey' });
+      if (version === 8) meta.createIndex('by_room_opened', ['roomId', 'lastOpenedTs']);
+      const seed = (roomId: string, data: unknown) =>
+        meta.put({
+          roomId,
+          metaKey: buildMetaKey(roomId, SCOPE),
+          scope: SCOPE,
+          lastOpenedTs: 0,
+          allThreads: data,
+        });
+      seed(ALL_THREADS_LOCATION_ROOM, { v: 2, location });
+      const legacy = (id?: string, indexed = true) => ({
+        ...fact(id, indexed),
+        presentation: {
+          involved: true,
+          forUser: indexed,
+          participants: [],
+          people: [],
+          preview: 'Withdrawn',
+        },
+      });
+      seed(ORCHARD, { v: 2, facts: [null, legacy(), legacy('$older', false)] });
+      seed(GARDEN, { v: 2, facts: [legacy('$bench')] });
+      meta.put({ metaKey: buildRedactedRelationMetaKey(ORCHARD, '$edit') });
+    };
+    (await requestResult(request)).close();
+    const cursor = vi.spyOn(IDBIndex.prototype, 'openCursor');
+    const stop = registerEncryptedRoomCheck(SESSION, (r) => r === GARDEN);
+    try {
+      const result = await load(ORCHARD, GARDEN);
+      expect(result.location).toEqual(location);
+      expect(result.facts.get(GARDEN)).toEqual([pointerFact('$bench')]);
+      expect(
+        result.facts.get(ORCHARD)?.find((f) => f.id === '$gate')?.presentation?.preview
+      ).toBeUndefined();
+      expect(result.facts.get(ORCHARD)).toHaveLength(2);
+      expect(await readMetaRecord(SESSION, ORCHARD, SCOPE)).toBeUndefined();
+      expect((await stored())?.presentation).not.toHaveProperty('involved');
+      expect((await stored())?.presentation).not.toHaveProperty('forUser');
+      expect((await stored())?.presentation?.preview).toBeUndefined();
+      expect((await readMetaRecord(SESSION, GARDEN, `${SCOPE}:$bench`))?.fact).toEqual(
+        pointerFact('$bench')
+      );
+      expect(cursor.mock.contexts.map((c) => (c as IDBIndex).objectStore.name)).not.toContain(
+        EVENTS_STORE
+      );
+      const db = (await openCacheStore(SESSION))!;
+      const rows = await readLedgerSnapshot(db);
+      expect(rows).toHaveLength(2);
+      expect(rows.every((row) => row.eventCount === 0 && row.approxBytes > 0)).toBe(true);
+      await saveRoomEventsToCache(SESSION, ORCHARD, [
+        {
+          event_id: '$new',
+          room_id: ORCHARD,
+          type: 'm.room.message',
+          origin_server_ts: 2,
+          content: { body: 'Rose' },
+        },
+      ]);
+      const updated = (await readLedgerSnapshot(db)).find((row) => row.roomId === ORCHARD)!;
+      expect(updated.eventCount).toBe(2);
+      expect(updated.approxBytes).toBeGreaterThan(
+        rows.find((row) => row.roomId === ORCHARD)!.approxBytes + 77
+      );
+    } finally {
+      stop();
+    }
+  }
+);
+
+it('retains unseen discoveries and accounts for summary-only rooms in the eviction budget', async () => {
+  await save(ORCHARD, fact());
+  const initial = await readSessionTotalCachedBytes(SESSION);
+  await save(ORCHARD, fact('$path', false));
+  expect((await load(ORCHARD)).facts.get(ORCHARD)).toHaveLength(2);
+  expect(initial).toBeGreaterThan(0);
+  expect(await readSessionTotalCachedBytes(SESSION)).toBeGreaterThan(initial);
+  await deleteRoomEventsFromCache(SESSION, ORCHARD, ['$path']);
+  expect(await readSessionTotalCachedBytes(SESSION)).toBe(initial);
+  __setCacheStoreByteBudgetForTests(1);
+  try {
+    const lease = captureAllThreadsWriteLease(SESSION, ORCHARD);
+    expect((await runCacheEvictionIfOverBudget(SESSION)).evictedRoomIds).toEqual([ORCHARD]);
+    expect(isCacheStoreWriteLeaseCurrent(lease)).toBe(false);
+    expect((await load(ORCHARD)).facts.size).toBe(0);
+    expect(await readSessionTotalCachedBytes(SESSION)).toBe(0);
+  } finally {
+    __setCacheStoreByteBudgetForTests(undefined);
+  }
+});
+
+it('merges only eligible streams, keeping deep anchors distinct and older tied rows reachable', async () => {
+  await save(ORCHARD, ...['$d', '$b', '$c', '$a'].map((id) => fact(id, false)));
+  await save(GARDEN, { ...fact('$bench'), activity: 80 });
+  await saveAllThreadsLocation(captureCacheStoreWriteLease(SESSION, ALL_THREADS_LOCATION_ROOM), {
+    scrollTop: 20,
+    anchors: ['$d', '$d'].map((rootId) => ({ roomId: ORCHARD, rootId, offset: 0 })),
+  });
+  const getAll = vi.spyOn(IDBIndex.prototype, 'getAll');
+  const global = await loadAllThreadsCheckpoint(SESSION, [ORCHARD, GARDEN], {
+    limit: 3,
+    global: true,
+  });
+  expect(global.facts.get(ORCHARD)?.map((f) => f.id)).toEqual(['$d', '$a']);
+  expect(global.facts.get(GARDEN)).toHaveLength(1);
+  getAll.mockClear();
+  const page = await loadAllThreadsCheckpoint(SESSION, [ORCHARD], { limit: 2 });
+  expect(page.location).toBeUndefined();
+  expect(page.facts.get(ORCHARD)?.map((f) => f.id)).toEqual(['$a', '$b']);
+  expect(getAll).toHaveBeenCalledExactlyOnceWith(expect.any(IDBKeyRange), 2);
+  const older = await loadAllThreadsCheckpoint(SESSION, [ORCHARD], { limit: 2, after: page.next });
+  expect(older.facts.get(ORCHARD)?.map((f) => f.id)).toEqual(['$c', '$d']);
+});
+
+it('checks only the dirty key, returns the winner, and scrubs only indexed owners', async () => {
+  const before = fact();
+  const winner = { ...before, activity: 80, rootEdit: { eventId: '$winner', ts: 80 } };
+  await save(
+    ORCHARD,
+    before,
+    ...Array.from({ length: 80 }, (_, i) => fact(`$neighbor${i}`, false))
+  );
+  const lease = captureAllThreadsWriteLease(SESSION, ORCHARD);
+  const get = vi.spyOn(IDBObjectStore.prototype, 'get');
+  const put = vi.spyOn(IDBObjectStore.prototype, 'put');
+  const getAll = vi.spyOn(IDBIndex.prototype, 'getAll');
+  const saveChange = (next?: AllThreadsFact) =>
+    saveAllThreadsFacts(lease, new Map([[before.id, { before, next }]]));
+  expect(await saveChange(winner)).toEqual(new Map());
+  expect(get.mock.calls.filter(([key]) => String(key).includes(SCOPE))).toHaveLength(1);
+  expect(put.mock.calls.filter(([row]) => row.fact)).toHaveLength(1);
+  expect(getAll).not.toHaveBeenCalled();
+  const conflict = new Map([[before.id, winner]]);
+  expect(await saveChange({ ...before, activity: 75 })).toEqual(conflict);
+  expect(await saveChange()).toEqual(conflict);
+  expect(await saveAllThreadsFacts(lease, new Map([[before.id, { next: before }]]))).toEqual(
+    conflict
+  );
+  expect(put.mock.calls.filter(([row]) => row.fact)).toHaveLength(1);
+  put.mockClear();
+  await deleteRoomEventsFromCache(SESSION, ORCHARD, ['$winner', '$edit']);
+  expect(getAll).toHaveBeenCalledWith([ORCHARD, '$winner']);
+  expect(put.mock.calls.filter(([row]) => row.fact)).toHaveLength(1);
+  const all = (await load(ORCHARD)).facts.get(ORCHARD)!;
+  expect(all).toHaveLength(81);
+  expect(all.find((f) => f.id === '$gate')?.rootEdit).toBeUndefined();
+});
+
+it('paginates equal activity across overlapping room names without repeating a root', async () => {
+  const rooms = ['!orchard', '!orchard2'];
+  await Promise.all(rooms.map((room) => save(room, fact())));
+  const first = await loadAllThreadsCheckpoint(SESSION, rooms, { limit: 1 });
+  const second = await loadAllThreadsCheckpoint(SESSION, rooms, { limit: 1, after: first.next });
+  expect([...first.facts.keys(), ...second.facts.keys()]).toEqual(rooms);
+});
+
+it('rolls back a quota failure and never leaves the previous plaintext after encryption', async () => {
+  const before = fact();
+  await save(ORCHARD, before);
+  const initial = await readSessionTotalCachedBytes(SESSION);
+  const put = IDBObjectStore.prototype.put;
+  vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+    this: IDBObjectStore,
+    value: unknown,
+    key
+  ) {
+    if (this.name === META_STORE && (value as { fact?: AllThreadsFact }).fact?.id === before.id) {
+      // A duplicate add gives a real asynchronous error, including transaction rollback.
+      const request = this.add(value);
+      Object.defineProperty(request, 'error', {
+        get: () => new DOMException('Storage full', 'QuotaExceededError'),
+        set: () => undefined,
+      });
+      return request;
+    }
+    return put.call(this, value, key);
+  });
+  const changes = new Map<string, { before?: AllThreadsFact; next: AllThreadsFact }>([
+    ['$new', { next: fact('$new') }],
+    [before.id, { before, next: { ...before, activity: 100 } }],
+  ]);
+  expect(await saveAllThreadsFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), changes)).toBe(
+    false
+  );
+  expect((await load(ORCHARD)).facts.get(ORCHARD)).toEqual([before]);
+  expect(await readSessionTotalCachedBytes(SESSION)).toBe(initial);
+  await scrubAllThreadsPlaintext(SESSION, ORCHARD);
+  expect((await stored())?.presentation).toBeUndefined();
+  expect(await readSessionTotalCachedBytes(SESSION)).toBeLessThan(initial);
+});
+
+it('preserves event bytes and other rooms when discarding only a room index', async () => {
+  await saveRoomEventsToCache(SESSION, ORCHARD, [
+    {
+      room_id: ORCHARD,
+      event_id: '$event',
+      type: 'm.room.message',
+      origin_server_ts: 7,
+      content: { body: 'Tulip' },
+    },
+  ]);
+  await save(GARDEN, fact('$bench'));
+  const baseline = await readSessionTotalCachedBytes(SESSION);
+  await save(ORCHARD, fact(), fact('$path'));
+  await deleteRoomEventsFromCache(SESSION, ORCHARD, ['$edit']);
+  expect(await readSessionTotalCachedBytes(SESSION)).toBeGreaterThan(baseline);
+  const lease = captureAllThreadsWriteLease(SESSION, ORCHARD);
+  await discardAllThreadsRoom(SESSION, ORCHARD);
+  expect(await saveAllThreadsFacts(lease, changes(fact()))).toBe(false);
+  expect(await readSessionTotalCachedBytes(SESSION)).toBe(baseline);
+  expect([...(await load(ORCHARD, GARDEN)).facts.keys()]).toEqual([GARDEN]);
+});
+
+it('ranks a stale dependency by surviving activity when filling the cold window', async () => {
+  await save(
+    ORCHARD,
+    { ...fact(), replyId: '$reply', replyTs: 50 },
+    { ...fact('$younger', false), activity: 40 }
+  );
+  await updateMetaRecord(SESSION, ORCHARD, SCOPE, (_, meta) =>
+    meta.put({ metaKey: buildRedactedRelationMetaKey(ORCHARD, '$reply') })
+  );
+  const page = await loadAllThreadsCheckpoint(SESSION, [ORCHARD], { global: true, limit: 1 });
+  expect(page.facts.get(ORCHARD)?.map((f) => f.id)).toEqual(['$younger']);
+});
+
+it('skips ineligible anchors and resumes at newest after an anchor-only page', async () => {
+  await save(ORCHARD, fact('$recent'), fact('$deep', false));
+  const deep = { roomId: ORCHARD, rootId: '$deep' };
+  const global = await loadAllThreadsCheckpoint(SESSION, [ORCHARD], {
+    global: true,
+    limit: 1,
+    anchors: [{ ...deep, roomId: GARDEN }, { ...deep, rootId: 'invalid' }, deep],
+  });
+  expect.soft(global.facts.get(ORCHARD)).toEqual([fact('$deep', false)]);
+  const page = await loadAllThreadsCheckpoint(SESSION, [ORCHARD], { limit: 1, anchors: [deep] });
+  expect(page.next).toBeDefined();
+  const recent = await loadAllThreadsCheckpoint(SESSION, [ORCHARD], { limit: 1, after: page.next });
+  expect(recent.facts.get(ORCHARD)).toEqual([fact('$recent')]);
 });

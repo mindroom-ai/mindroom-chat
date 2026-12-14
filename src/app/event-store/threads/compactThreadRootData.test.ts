@@ -1,3 +1,4 @@
+import { resolveCachedOverviewUpdate } from '../../threads/overview/threadOverviewCacheHydration';
 import { createClient, Direction, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
@@ -9,12 +10,9 @@ import {
 import {
   buildCompactZeroReplyRootData,
   buildCompactThreadRootData,
-  getCompactCachedThreadActivityTs,
-  getCompactCachedThreadRootPreviewInfo,
   getCompactThreadRootBodyPreviewText,
   isZeroReplyStandaloneThreadRootEvent,
   mergeCompactThreadRootData,
-  pickPreferredThreadRootPreviewText,
 } from './compactThreadRootData';
 
 const AGENT_SENDER = '@mindroom_bot:example.org';
@@ -105,6 +103,9 @@ describe('buildCompactThreadRootData', () => {
         }) as never,
     }) as never;
 
+  const historyRoom = () =>
+    new Room('!room:example.org', createClient({ baseUrl: 'https://example.org' }), VIEWER);
+
   it('keeps room-surface thread roots first and appends unseen thread-list roots', () => {
     const data = buildCompactThreadRootData({
       room: makeRoom(),
@@ -113,7 +114,7 @@ describe('buildCompactThreadRootData', () => {
         ['$visible-a', 2],
         ['$visible-b', 5],
       ]),
-      visibleBodyMap: new Map([['$visible-a', 'Visible A']]),
+      visibleEventMap: new Map([['$visible-a', makeEvent('$visible-a', 'Visible A')]]),
       threads: [
         makeThread('$visible-b'),
         { id: '$thread-c', length: 2 } as never,
@@ -131,7 +132,7 @@ describe('buildCompactThreadRootData', () => {
       room: makeRoom(),
       visibleIds: [],
       visibleIndexMap: new Map(),
-      visibleBodyMap: new Map(),
+      visibleEventMap: new Map(),
       threads: [
         {
           id: '$thread-a',
@@ -149,8 +150,10 @@ describe('buildCompactThreadRootData', () => {
       ],
     });
 
-    expect(data.bodyMap.get('$thread-a')).toBe('Edited root');
-    expect(data.bodyMap.get('$thread-b')).toBe('Visible body');
+    expect(getCompactThreadRootBodyPreviewText(data.eventMap.get('$thread-a'))).toBe('Edited root');
+    expect(getCompactThreadRootBodyPreviewText(data.eventMap.get('$thread-b'))).toBe(
+      'Visible body'
+    );
   });
 
   it('labels stable voice roots instead of exposing filename bodies', () => {
@@ -194,7 +197,9 @@ describe('buildCompactThreadRootData', () => {
 
     expect(data.ids).toEqual(['$voice-empty-body']);
     expect(data.indexMap.get('$voice-empty-body')).toBe(2);
-    expect(data.bodyMap.get('$voice-empty-body')).toBe('Voice message');
+    expect(getCompactThreadRootBodyPreviewText(data.eventMap.get('$voice-empty-body'))).toBe(
+      'Voice message'
+    );
   });
 
   it('keeps text root previews unchanged', () => {
@@ -208,7 +213,7 @@ describe('buildCompactThreadRootData', () => {
       room: makeRoom(),
       visibleIds: ['$visible-a'],
       visibleIndexMap: new Map([['$visible-a', 0]]),
-      visibleBodyMap: new Map(),
+      visibleEventMap: new Map(),
       threads: [
         makeThread('$no-replies', makeEvent('$no-replies', 'Thinking...')),
         {
@@ -233,7 +238,7 @@ describe('buildCompactThreadRootData', () => {
       } as never,
       visibleIds: [],
       visibleIndexMap: new Map(),
-      visibleBodyMap: new Map(),
+      visibleEventMap: new Map(),
       threads: [makeThread('$no-replies', makeEvent('$no-replies', 'Thinking...'))],
     });
 
@@ -260,7 +265,7 @@ describe('buildCompactThreadRootData', () => {
       room: makeRoom({ '$redacted-root': redactedRoot }),
       visibleIds: [],
       visibleIndexMap: new Map(),
-      visibleBodyMap: new Map(),
+      visibleEventMap: new Map(),
       threads: [
         {
           id: '$redacted-root',
@@ -303,7 +308,7 @@ describe('buildCompactThreadRootData', () => {
         room: makeRoom({ '$redacted-root': redactedRoot }),
         visibleIds: [],
         visibleIndexMap: new Map(),
-        visibleBodyMap: new Map(),
+        visibleEventMap: new Map(),
         threads: [
           {
             id: '$redacted-root',
@@ -339,7 +344,7 @@ describe('buildCompactThreadRootData', () => {
       room: makeRoom({ '$redacted-root': redactedRoot }),
       visibleIds: [],
       visibleIndexMap: new Map(),
-      visibleBodyMap: new Map(),
+      visibleEventMap: new Map(),
       threads: [
         {
           id: '$redacted-root',
@@ -382,7 +387,7 @@ describe('buildCompactThreadRootData', () => {
       room: makeRoom({ '$redacted-root': redactedRoot }),
       visibleIds: [],
       visibleIndexMap: new Map(),
-      visibleBodyMap: new Map(),
+      visibleEventMap: new Map(),
       threads: [
         {
           id: '$redacted-root',
@@ -420,7 +425,7 @@ describe('buildCompactThreadRootData', () => {
       room: makeRoom({ '$redacted-root': redactedRoot }),
       visibleIds: [],
       visibleIndexMap: new Map(),
-      visibleBodyMap: new Map(),
+      visibleEventMap: new Map(),
       threads: [
         {
           id: '$redacted-root',
@@ -458,18 +463,17 @@ describe('buildCompactThreadRootData', () => {
       },
       { threadRootId: '$redacted-root' }
     );
-    let liveTimeline: {
-      getEvents: () => MatrixEvent[];
-      getNeighbouringTimeline: (direction: Direction) => unknown;
-      getPaginationToken: (direction: Direction) => string | null;
-    };
     const olderTimeline = {
       getEvents: () => [visibleReply],
       getNeighbouringTimeline: (direction: Direction) =>
         direction === Direction.Forward ? liveTimeline : null,
       getPaginationToken: () => null,
     };
-    liveTimeline = {
+    const liveTimeline: {
+      getEvents: () => MatrixEvent[];
+      getNeighbouringTimeline: (direction: Direction) => unknown;
+      getPaginationToken: (direction: Direction) => string | null;
+    } = {
       getEvents: () => [redactedReply],
       getNeighbouringTimeline: (direction: Direction) =>
         direction === Direction.Backward ? olderTimeline : null,
@@ -480,7 +484,7 @@ describe('buildCompactThreadRootData', () => {
       room: makeRoom({ '$redacted-root': redactedRoot }),
       visibleIds: [],
       visibleIndexMap: new Map(),
-      visibleBodyMap: new Map(),
+      visibleEventMap: new Map(),
       threads: [
         {
           id: '$redacted-root',
@@ -509,18 +513,17 @@ describe('buildCompactThreadRootData', () => {
       },
       { isRedacted: true, threadRootId: '$redacted-root' }
     );
-    let liveTimeline: {
-      getEvents: () => MatrixEvent[];
-      getNeighbouringTimeline: (direction: Direction) => unknown;
-      getPaginationToken: (direction: Direction) => string | null;
-    };
     const olderTimeline = {
       getEvents: () => [redactedReply],
       getNeighbouringTimeline: (direction: Direction) =>
         direction === Direction.Forward ? liveTimeline : null,
       getPaginationToken: () => null,
     };
-    liveTimeline = {
+    const liveTimeline: {
+      getEvents: () => MatrixEvent[];
+      getNeighbouringTimeline: (direction: Direction) => unknown;
+      getPaginationToken: (direction: Direction) => string | null;
+    } = {
       getEvents: () => [],
       getNeighbouringTimeline: (direction: Direction) =>
         direction === Direction.Backward ? olderTimeline : null,
@@ -531,7 +534,7 @@ describe('buildCompactThreadRootData', () => {
       room: makeRoom({ '$redacted-root': redactedRoot }),
       visibleIds: [],
       visibleIndexMap: new Map(),
-      visibleBodyMap: new Map(),
+      visibleEventMap: new Map(),
       threads: [
         {
           id: '$redacted-root',
@@ -572,7 +575,7 @@ describe('buildCompactThreadRootData', () => {
       room: makeRoom({ '$redacted-root': redactedRoot }),
       visibleIds: [],
       visibleIndexMap: new Map(),
-      visibleBodyMap: new Map(),
+      visibleEventMap: new Map(),
       threads: [
         {
           id: '$redacted-root',
@@ -600,7 +603,7 @@ describe('buildCompactThreadRootData', () => {
       room: makeRoom({ '$nested-thread-root': nestedThreadRoot }),
       visibleIds: ['$visible-a'],
       visibleIndexMap: new Map([['$visible-a', 0]]),
-      visibleBodyMap: new Map(),
+      visibleEventMap: new Map(),
       threads: [
         {
           id: '$nested-thread-root',
@@ -626,7 +629,7 @@ describe('buildCompactThreadRootData', () => {
       room: makeRoom({ '$thread-a': roomRootEvent }),
       visibleIds: [],
       visibleIndexMap: new Map(),
-      visibleBodyMap: new Map(),
+      visibleEventMap: new Map(),
       threads: [
         {
           id: '$thread-a',
@@ -636,24 +639,12 @@ describe('buildCompactThreadRootData', () => {
       ],
     });
 
-    expect(data.bodyMap.get('$thread-a')).toContain('Let me do three things');
-    expect(data.bodyMap.get('$thread-a')).not.toContain('Thinking...');
-  });
-
-  it('prefers fresher root previews over stale streaming placeholders', () => {
-    expect(
-      pickPreferredThreadRootPreviewText({
-        preferredPreviewText: 'Final edited body',
-        fallbackPreviewText: 'Thinking...  ⋯',
-      })
-    ).toBe('Final edited body');
-
-    expect(
-      pickPreferredThreadRootPreviewText({
-        preferredPreviewText: 'Thinking...  ⋯',
-        fallbackPreviewText: 'Recovered from cache',
-      })
-    ).toBe('Recovered from cache');
+    expect(getCompactThreadRootBodyPreviewText(data.eventMap.get('$thread-a'))).toContain(
+      'Let me do three things'
+    );
+    expect(getCompactThreadRootBodyPreviewText(data.eventMap.get('$thread-a'))).not.toContain(
+      'Thinking...'
+    );
   });
 
   it('collects standalone room messages as zero-reply compact roots regardless of age', () => {
@@ -715,8 +706,12 @@ describe('buildCompactThreadRootData', () => {
     expect(data.ids).toEqual(['$recent', '$old']);
     expect(data.indexMap.get('$recent')).toBe(1);
     expect(data.indexMap.get('$old')).toBe(2);
-    expect(data.bodyMap.get('$recent')).toBe('Recent standalone root');
-    expect(data.bodyMap.get('$old')).toBe('Older standalone root');
+    expect(getCompactThreadRootBodyPreviewText(data.eventMap.get('$recent'))).toBe(
+      'Recent standalone root'
+    );
+    expect(getCompactThreadRootBodyPreviewText(data.eventMap.get('$old'))).toBe(
+      'Older standalone root'
+    );
   });
 
   it('recognizes standalone room messages as zero-reply thread roots regardless of age', () => {
@@ -793,25 +788,27 @@ describe('buildCompactThreadRootData', () => {
           ['$thread-root', 4],
           ['$sdk-thread', 12],
         ]),
-        bodyMap: new Map([['$thread-root', 'Existing thread']]),
-        sourceTsMap: new Map([['$thread-root', 4]]),
+        eventMap: new Map([['$thread-root', makeEvent('$thread-root', 'Existing thread')]]),
       },
       {
         ids: ['$zero-reply'],
         indexMap: new Map([['$zero-reply', 8]]),
-        bodyMap: new Map([['$zero-reply', 'New standalone message']]),
-        sourceTsMap: new Map([['$zero-reply', 8]]),
+        eventMap: new Map([['$zero-reply', makeEvent('$zero-reply', 'New standalone message')]]),
       }
     );
 
     expect(merged.ids).toEqual(['$thread-root', '$zero-reply', '$sdk-thread']);
-    expect(merged.bodyMap.get('$zero-reply')).toBe('New standalone message');
+    expect(getCompactThreadRootBodyPreviewText(merged.eventMap.get('$zero-reply'))).toBe(
+      'New standalone message'
+    );
   });
 
   it('hydrates edited compact root previews from cached thread pages', () => {
-    const preview = getCompactCachedThreadRootPreviewInfo({
-      threadId: '$thread-a',
+    const preview = resolveCachedOverviewUpdate({
+      room: historyRoom(),
+      rootId: '$thread-a',
       cachedPage: {
+        hasMoreBefore: false,
         rootEvent: {
           event_id: '$thread-a',
           origin_server_ts: 1,
@@ -863,7 +860,7 @@ describe('buildCompactThreadRootData', () => {
       mapper: (rawEvent) => new MatrixEvent(rawEvent),
     });
 
-    expect(preview).toEqual({ previewText: 'Edited root', sourceTs: 2 });
+    expect(preview?.root).toMatchObject({ text: 'Edited root', edit: { ts: 2 } });
   });
 
   it.each(['bundled with the root', 'a row of its own'])(
@@ -899,22 +896,28 @@ describe('buildCompactThreadRootData', () => {
       // A page the cache read before it stored the redaction, which the room has taken.
       room.redactedBundledEdits.add('$thread-a-edit');
 
-      const preview = getCompactCachedThreadRootPreviewInfo({
-        threadId: '$thread-a',
-        cachedPage: { rootEvent: root, events: where === 'a row of its own' ? [edit] : [] },
+      const preview = resolveCachedOverviewUpdate({
+        rootId: '$thread-a',
+        cachedPage: {
+          hasMoreBefore: false,
+          rootEvent: root,
+          events: where === 'a row of its own' ? [edit] : [],
+        },
         mapper: (rawEvent) => new MatrixEvent(rawEvent),
         room,
       });
 
-      expect(preview).toEqual({ previewText: 'Draft root', sourceTs: 1 });
+      expect(preview?.root?.text).toBe('Draft root');
+      expect(preview?.root?.edit).toBeUndefined();
     }
   );
 
   it('hydrates latest activity timestamps from cached thread pages', () => {
-    const activityTs = getCompactCachedThreadActivityTs({
-      room: makeRoom(),
-      threadId: '$thread-a',
+    const activityTs = resolveCachedOverviewUpdate({
+      room: historyRoom(),
+      rootId: '$thread-a',
       cachedPage: {
+        hasMoreBefore: false,
         rootEvent: {
           event_id: '$thread-a',
           origin_server_ts: 1,
@@ -979,7 +982,7 @@ describe('buildCompactThreadRootData', () => {
       mapper: (rawEvent) => new MatrixEvent(rawEvent),
     });
 
-    expect(activityTs).toBe(6);
+    expect(activityTs?.activity).toBe(6);
   });
 
   it.each<[string, boolean, Record<string, unknown>, number, string?]>([
@@ -1023,12 +1026,12 @@ describe('buildCompactThreadRootData', () => {
       };
 
       expect(
-        getCompactCachedThreadActivityTs({
-          room: makeRoom(),
-          threadId: '$root',
-          cachedPage: { events: bundled ? [reply] : [reply, edit] },
+        resolveCachedOverviewUpdate({
+          room: historyRoom(),
+          rootId: '$root',
+          cachedPage: { hasMoreBefore: false, events: bundled ? [reply] : [reply, edit] },
           mapper: (event) => new MatrixEvent(event),
-        })
+        })?.activity
       ).toBe(ts);
     }
   );
@@ -1074,12 +1077,12 @@ describe('buildCompactThreadRootData', () => {
       expect(edit.getContent().msgtype).toBe('m.bad.encrypted');
 
       expect(
-        getCompactCachedThreadActivityTs({
-          room: makeRoom(),
-          threadId: '$root',
-          cachedPage: { events: [reply, rawEdit] },
+        resolveCachedOverviewUpdate({
+          room: historyRoom(),
+          rootId: '$root',
+          cachedPage: { hasMoreBefore: false, events: [reply, rawEdit] },
           mapper: (raw) => (raw.event_id === rawEdit.event_id ? edit : new MatrixEvent(raw)),
-        })
+        })?.activity
       ).toBe(ts);
     }
   );
@@ -1096,12 +1099,12 @@ describe('buildCompactThreadRootData', () => {
       },
     };
     expect(
-      getCompactCachedThreadActivityTs({
-        room: makeRoom(),
-        threadId: '$root',
-        cachedPage: { events: [reply] },
+      resolveCachedOverviewUpdate({
+        room: historyRoom(),
+        rootId: '$root',
+        cachedPage: { hasMoreBefore: false, events: [reply] },
         mapper: (event) => new MatrixEvent(event),
-      })
+      })?.activity
     ).toBeUndefined();
   });
 });

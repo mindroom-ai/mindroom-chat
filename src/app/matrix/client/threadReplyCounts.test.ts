@@ -3,6 +3,7 @@ import {
   createClient,
   Direction,
   EventStatus,
+  PendingEventOrdering,
   type IEvent,
   type MatrixClient,
   MatrixEvent,
@@ -21,7 +22,11 @@ import { MemoryStore } from 'matrix-js-sdk/lib/store/memory';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadRoomThreads } from '../../event-store/threads/roomThreadList';
 import { buildThreadRecord, getThreadReplyCount } from '../../event-store/threads/threadRecord';
-import { keepThreadReplyCounts, reconcileThreadReplyCount } from './threadReplyCounts';
+import {
+  confirmedSdkThreadReplyCount,
+  keepThreadReplyCounts,
+  reconcileThreadReplyCount,
+} from './threadReplyCounts';
 import { defined } from '../../../test/utils/defined';
 
 const roomId = '!room:example.org';
@@ -570,4 +575,232 @@ it('reconciles lists without a latest event and excludes redacted and pending re
   Object.assign(thread, { serverThreadSummary: { count: 0 } });
   root.setUnsigned(summarizedRoot([reply(1)]).unsigned);
   expect(reconcileThreadReplyCount(thread)?.count).toBe(1);
+});
+
+describe('confirmedSdkThreadReplyCount', () => {
+  it('excludes pending and failed local echoes in Detached, Chronological, and mock threads', async () => {
+    expect(confirmedSdkThreadReplyCount(null)).toBeUndefined();
+    expect(confirmedSdkThreadReplyCount(undefined)).toBeUndefined();
+
+    const prevSupport = Thread.hasServerSideSupport;
+    Thread.hasServerSideSupport = FeatureSupport.Stable;
+    try {
+      for (const ordering of [PendingEventOrdering.Detached, PendingEventOrdering.Chronological]) {
+        const mx = createClient({ baseUrl: 'https://example.org', userId, timelineSupport: true });
+        vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+        const room = new Room(roomId, mx, userId, { pendingEventOrdering: ordering });
+        const root = new MatrixEvent(message(rootId, 1));
+        const r1 = new MatrixEvent(reply(1));
+        const r2 = new MatrixEvent(reply(2));
+        const thread = room.createThread(rootId, root, [r1, r2], false);
+
+        const pending = new MatrixEvent(reply(3));
+        pending.setTxnId('txn-pending');
+        pending.setStatus(EventStatus.SENDING);
+        pending.setThreadId(rootId);
+        if (ordering === PendingEventOrdering.Detached) {
+          room.addPendingEvent(pending, 'txn-pending');
+          room.updatePendingEvent(pending, EventStatus.NOT_SENT);
+        } else {
+          pending.setStatus(EventStatus.NOT_SENT);
+          thread.addEvent(pending, false);
+        }
+
+        expect(thread.length).toBeGreaterThan(2);
+        expect(confirmedSdkThreadReplyCount(thread)).toBe(2);
+      }
+
+      const mockRoot = new MatrixEvent(message(rootId, 1));
+      const mockR1 = new MatrixEvent(reply(1));
+      const mockR2 = new MatrixEvent(reply(2));
+      const mockQueued = new MatrixEvent(reply(3));
+      mockQueued.setStatus(EventStatus.QUEUED);
+      const mockThreadWithEvents = {
+        id: rootId,
+        length: 3,
+        events: [mockRoot, mockR1, mockR2, mockQueued],
+      } as unknown as Thread;
+      expect(confirmedSdkThreadReplyCount(mockThreadWithEvents)).toBe(2);
+
+      const mockThreadCountOnly = { length: 5 } as unknown as Thread;
+      expect(confirmedSdkThreadReplyCount(mockThreadCountOnly)).toBe(5);
+
+      const mockPartialWithEvents = {
+        id: rootId,
+        length: 12,
+        events: [mockR1, mockR2, mockQueued],
+      } as unknown as Thread;
+      expect(confirmedSdkThreadReplyCount(mockPartialWithEvents)).toBe(11);
+
+      const mockPartialWithCounter = {
+        id: rootId,
+        length: 12,
+        pendingReplyCount: 1,
+        events: [mockR1, mockR2, mockQueued],
+      } as unknown as Thread;
+      expect(confirmedSdkThreadReplyCount(mockPartialWithCounter)).toBe(11);
+    } finally {
+      Thread.hasServerSideSupport = prevSupport;
+    }
+  });
+
+  it('keeps the confirmed event floor when a detached SDK counter lags the loaded replies', () => {
+    const prevSupport = Thread.hasServerSideSupport;
+    Thread.hasServerSideSupport = FeatureSupport.Stable;
+    try {
+      const mx = createClient({ baseUrl: 'https://example.org', userId, timelineSupport: true });
+      vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+      const room = new Room(roomId, mx, userId, {
+        pendingEventOrdering: PendingEventOrdering.Detached,
+      });
+      const root = new MatrixEvent(message(rootId, 1));
+      const replies = [new MatrixEvent(reply(1)), new MatrixEvent(reply(2))];
+      const thread = room.createThread(rootId, root, replies, false);
+      expect(thread.events).toEqual(expect.arrayContaining(replies));
+      vi.spyOn(thread, 'length', 'get').mockReturnValue(1);
+      expect(confirmedSdkThreadReplyCount(thread)).toBe(2);
+    } finally {
+      Thread.hasServerSideSupport = prevSupport;
+    }
+  });
+
+  it('does not double-subtract chronological local echoes on partial timelines with keepThreadReplyCounts or opened threads', async () => {
+    const prevSupport = Thread.hasServerSideSupport;
+    Thread.hasServerSideSupport = FeatureSupport.Stable;
+    try {
+      const summaryReplies = Array.from({ length: 10 }, (_, i) => reply(i + 1));
+      const makePartialFixture = (
+        ordering: PendingEventOrdering,
+        opts: { keep?: boolean; opened?: boolean } = {}
+      ) => {
+        const mx = createClient({ baseUrl: 'https://example.org', userId, timelineSupport: true });
+        vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+        const stopKeep = opts.keep ? keepThreadReplyCounts(mx) : undefined;
+        const room = new Room(roomId, mx, userId, { pendingEventOrdering: ordering });
+        mx.store.storeRoom(room);
+        mx.emit(ClientEvent.Room, room);
+        const root = new MatrixEvent(summarizedRoot(summaryReplies));
+        const r10 = new MatrixEvent(reply(10));
+        const r11 = new MatrixEvent(reply(11));
+        const thread = room.createThread(rootId, root, [r10, r11], false);
+        if (opts.opened) thread.initialEventsFetched = true;
+        return { mx, room, root, thread, stopKeep };
+      };
+      const makePending = (id: string, ts: number, status: EventStatus) => {
+        const pending = new MatrixEvent(
+          message(id, ts, {
+            'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+          })
+        );
+        pending.setTxnId(`txn-${id}`);
+        pending.setStatus(status);
+        pending.setThreadId(rootId);
+        return pending;
+      };
+
+      // (a) Chronological unopened + keepThreadReplyCounts + partial SDK timeline + failed NOT_SENT echo.
+      // SDK settles replyCount=11, pendingReplyCount=1, length=12; confirmed MUST stay 11 (not 10).
+      const chronoUnopened = makePartialFixture(PendingEventOrdering.Chronological, {
+        keep: true,
+        opened: false,
+      });
+      try {
+        const failed = makePending('~local:failed', 120, EventStatus.NOT_SENT);
+        chronoUnopened.thread.addEvent(failed, false);
+        expect(chronoUnopened.thread.length).toBe(12);
+        expect(confirmedSdkThreadReplyCount(chronoUnopened.thread)).toBe(11);
+
+        // Adding a second pending echo still preserves 11 confirmed replies.
+        const sending = makePending('~local:sending', 121, EventStatus.SENDING);
+        chronoUnopened.thread.addEvent(sending, false);
+        expect(chronoUnopened.thread.length).toBe(13);
+        expect(confirmedSdkThreadReplyCount(chronoUnopened.thread)).toBe(11);
+
+        // A newer confirmed reply arriving alongside the failed echo advances confirmed count to 12.
+        chronoUnopened.thread.addEvent(new MatrixEvent(reply(12)), false);
+        expect(confirmedSdkThreadReplyCount(chronoUnopened.thread)).toBe(12);
+      } finally {
+        chronoUnopened.stopKeep?.();
+      }
+
+      // (b1) Chronological opened (initialEventsFetched=true) + keepThreadReplyCounts + partial timeline:
+      // SDK onTimelineEvent double-counts thread.addEvent(pending) into both replyCount (12) and
+      // pendingReplyCount (1), giving length=13; confirmed MUST still be 11 (no overcount or undercount).
+      const chronoOpened = makePartialFixture(PendingEventOrdering.Chronological, {
+        keep: true,
+        opened: true,
+      });
+      try {
+        const failed = makePending('~local:opened-failed', 120, EventStatus.NOT_SENT);
+        chronoOpened.thread.addEvent(failed, false);
+        expect(chronoOpened.thread.length).toBe(13);
+        expect(confirmedSdkThreadReplyCount(chronoOpened.thread)).toBe(11);
+
+        // (b2) Clock-skewed local echo older than summaryLatest.ts is not counted by onTimelineEvent,
+        // so replyCount stays 12 and pendingReplyCount becomes 2 (length=14); confirmed MUST stay 11.
+        const skewed = makePending('~local:skewed', 50, EventStatus.SENDING);
+        chronoOpened.thread.addEvent(skewed, false);
+        expect(chronoOpened.thread.length).toBe(14);
+        expect(confirmedSdkThreadReplyCount(chronoOpened.thread)).toBe(11);
+      } finally {
+        chronoOpened.stopKeep?.();
+      }
+
+      // (b3) Chronological opened + room.addPendingEvent keeps echo outside thread.events (length=11).
+      const chronoRoomPending = makePartialFixture(PendingEventOrdering.Chronological, {
+        keep: true,
+        opened: true,
+      });
+      try {
+        const sending = makePending('~local:room-pending', 120, EventStatus.SENDING);
+        chronoRoomPending.room.addPendingEvent(sending, 'txn-~local:room-pending');
+        chronoRoomPending.room.updatePendingEvent(sending, EventStatus.NOT_SENT);
+        expect(chronoRoomPending.thread.length).toBe(11);
+        expect(confirmedSdkThreadReplyCount(chronoRoomPending.thread)).toBe(11);
+      } finally {
+        chronoRoomPending.stopKeep?.();
+      }
+
+      // (b4) Chronological opened + sync gap evicting $r10/$r11 + $r12 (12 confirmed) + NOT_SENT echo.
+      const chronoGap = makePartialFixture(PendingEventOrdering.Chronological, {
+        keep: true,
+        opened: true,
+      });
+      try {
+        await chronoGap.thread.resetLiveTimeline(null, null);
+        chronoGap.thread.addEvent(new MatrixEvent(reply(12)), false);
+        const failed = makePending('~local:gap-failed', 130, EventStatus.NOT_SENT);
+        chronoGap.thread.addEvent(failed, false);
+        expect(chronoGap.thread.length).toBe(14);
+        expect(confirmedSdkThreadReplyCount(chronoGap.thread)).toBe(12);
+      } finally {
+        chronoGap.stopKeep?.();
+      }
+
+      // (c) Detached (both unopened with keepThreadReplyCounts and opened) + partial timeline + pending echo.
+      for (const opened of [false, true]) {
+        const detached = makePartialFixture(PendingEventOrdering.Detached, { keep: true, opened });
+        try {
+          const pending = makePending('~local:detached', 120, EventStatus.SENDING);
+          detached.room.addPendingEvent(pending, 'txn-~local:detached');
+          expect(detached.thread.length).toBe(12);
+          const relationReads = detached.thread.events.map((event) =>
+            vi.spyOn(event, 'isRelation')
+          );
+          expect(confirmedSdkThreadReplyCount(detached.thread)).toBe(11);
+          relationReads.forEach((spy) => {
+            expect(spy).not.toHaveBeenCalled();
+            spy.mockRestore();
+          });
+          detached.room.updatePendingEvent(pending, EventStatus.NOT_SENT);
+          expect(detached.thread.length).toBe(12);
+          expect(confirmedSdkThreadReplyCount(detached.thread)).toBe(11);
+        } finally {
+          detached.stopKeep?.();
+        }
+      }
+    } finally {
+      Thread.hasServerSideSupport = prevSupport;
+    }
+  });
 });

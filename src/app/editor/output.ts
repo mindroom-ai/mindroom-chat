@@ -8,6 +8,7 @@ import {
   editorPasteMarkerElementToCustomHtml,
   editorPasteMarkerElementToPlainText,
 } from './editorExtensions';
+import { codeFence, inlineCode } from './input';
 import { BlockType } from './types';
 import type { CustomElement, FormattedText, LinkElement, MentionElement } from './slate';
 
@@ -113,8 +114,10 @@ export function nodeToCustomHtml(
       return `<h${node.level}>${line()}</h${node.level}>`;
     case BlockType.CodeLine:
       return `${sanitizeText(nodeToPlainText(node))}`;
-    case BlockType.CodeBlock:
-      return `<pre><code>${children()}</code></pre>`;
+    case BlockType.CodeBlock: {
+      const language = node.language ? ` class="language-${sanitizeText(node.language)}"` : '';
+      return `<pre><code${language}>${children()}</code></pre>`;
+    }
     case BlockType.BlockQuote:
       return `<blockquote>${children()}</blockquote>`;
     case BlockType.ListItem:
@@ -266,8 +269,11 @@ function nodeToPlainText(node: Descendant): string {
   switch (node.type) {
     case BlockType.Heading:
       return `${'#'.repeat(node.level)} ${children}\n`;
-    case BlockType.CodeBlock:
-      return `\`\`\`\n${children}\`\`\`\n`;
+    case BlockType.CodeBlock: {
+      const language = node.language?.match(/^\S+$/)?.[0] ?? '';
+      const fence = codeFence(children, undefined, language);
+      return `${fence}${language}\n${children}${fence}\n`;
+    }
     case BlockType.BlockQuote:
       return prefixLines(children, () => '> ');
     case BlockType.OrderedList:
@@ -287,8 +293,52 @@ export const toPlainText = (node: Descendant | Descendant[]): string => {
   return text.endsWith('\n') ? text.slice(0, -1) : text;
 };
 
-/** Drop outer blank lines, not indentation or Markdown escapes from non-blank lines. */
-export const messageBody = (text: string, markdown: boolean): string => {
+// The backend's command_input strips this literal prefix before peeling off leading mentions.
+const VOICE_PREFIX = '🎤 ';
+
+/** Agents read the Matrix plain body for commands. Delimit code in the leading command word. */
+const protectCodeCommandBody = (document: Descendant[]): Descendant[] => {
+  let beforePrefix = true;
+  for (const [index, block] of document.entries()) {
+    if (!('type' in block) || block.type !== BlockType.Paragraph) break;
+    // Links are transparent in the plain body, including any code-marked text in their labels.
+    const children = block.children.flatMap((child) =>
+      !Text.isText(child) && child.type === BlockType.Link ? child.children : [child]
+    );
+    let inName = false;
+    for (const [i, child] of children.entries()) {
+      if (!Text.isText(child)) {
+        if (!inName && child.type === BlockType.Mention) {
+          beforePrefix = false;
+          continue;
+        }
+        return document;
+      }
+      let candidate = inName ? child.text : child.text.trimStart();
+      if (!candidate) continue;
+      if (beforePrefix && candidate.startsWith(VOICE_PREFIX)) {
+        candidate = candidate.slice(VOICE_PREFIX.length).trimStart();
+      }
+      beforePrefix = false;
+      if (!candidate) continue;
+      if (!inName && !/^[!/]/.test(candidate)) return document;
+      if (child.code && /^\S/.test(candidate)) {
+        children[i] = { text: inlineCode(child.text) };
+        const result = [...document];
+        result[index] = { ...block, children };
+        return result;
+      }
+      if (/\s/.test(candidate)) return document;
+      inName = true;
+    }
+    if (inName) break;
+  }
+  return document;
+};
+
+/** Serialize the Matrix body for sends and edits, preserving indentation in Markdown. */
+export const messageBody = (document: Descendant[], markdown: boolean, asTyped = false): string => {
+  const text = toPlainText(asTyped ? document : protectCodeCommandBody(document));
   if (!markdown || text.trim() === '') return text.trim();
   const lines = text.split('\n');
   const hasText = (line: string) => line.trim() !== '';

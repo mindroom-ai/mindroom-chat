@@ -1,17 +1,23 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { MatrixClient } from 'matrix-js-sdk';
 import type { NavigateOptions } from 'react-router-dom';
 import {
   getRoomThreadExitTargetFromHistoryState,
   ROOM_THREAD_EXIT_TARGET_STATE_KEY,
+  withRoomThreadExitTargetState,
 } from '../routes/roomNavigateState';
 import { isReturnToRoom } from '../routes/historyStack';
-import { navigateToRoomThread } from './threadNavigation';
+import { navigateToRoomThread, type NavigateRoomThreadDirect } from './threadNavigation';
 
 describe('navigateToRoomThread', () => {
   it('seeds pushed thread opens with an exit target and persists it after navigation', () => {
-    const navigateRoomThreadDirect = vi.fn();
     const scheduled: (() => void)[] = [];
-    const historyState = { key: 'thread-navigation-test-pushed' };
+    let historyState: { key: string; usr?: unknown } = { key: 'previous' };
+    const navigateRoomThreadDirect = vi.fn<NavigateRoomThreadDirect>(
+      (_room, _thread, _event, opts) => {
+        historyState = { key: 'thread-navigation-test-pushed', usr: opts?.state };
+      }
+    );
 
     navigateToRoomThread({
       roomId: '!room:example.org',
@@ -46,7 +52,7 @@ describe('navigateToRoomThread', () => {
     expect(scheduled[0]).toBeTypeOf('function');
 
     scheduled[0]!();
-    expect(getRoomThreadExitTargetFromHistoryState(historyState)).toEqual({
+    expect(getRoomThreadExitTargetFromHistoryState({ key: historyState.key })).toEqual({
       exitPath: '/home/!room:example.org?filter=open#reply',
       roomId: '!room:example.org',
       threadId: '$thread',
@@ -186,6 +192,73 @@ describe('navigateToRoomThread', () => {
       opts
     );
     expect(schedule).not.toHaveBeenCalled();
+  });
+
+  it('caches a same-overview replacement only for the entry that committed it', () => {
+    const roomId = '!room:example.org';
+    const origin = {
+      roomId,
+      threadId: '$a',
+      exitPath: '/threads/?filter=open',
+      returnToOrigin: true,
+      sessionId: 'a',
+      useHistoryBack: false,
+    };
+    const location = {
+      key: 'entry-a',
+      state: withRoomThreadExitTargetState(null, origin),
+      pathname: '/home/!room:example.org/',
+      search: '?threadId=%24a',
+      hash: '',
+    };
+    const mx = {
+      getRoom: () => ({ getMyMembership: () => 'join', isSpaceRoom: () => false }),
+    } as unknown as MatrixClient;
+    const overviewRoute = {
+      location,
+      mx,
+      roomToParents: new Map(),
+      directRooms: new Set<string>(),
+    };
+    const scheduled: (() => void)[] = [];
+    let historyState: { key: string; usr?: unknown } = { key: location.key, usr: location.state };
+    const direct = vi.fn<NavigateRoomThreadDirect>((_room, thread, _event, opts) => {
+      historyState = { key: `replacement-${thread}`, usr: opts?.state };
+    });
+    const open = (threadId: string, preserveOverviewOrigin?: boolean) =>
+      navigateToRoomThread({
+        roomId,
+        threadId,
+        location,
+        overviewRoute,
+        opts: { preserveOverviewOrigin },
+        navigateRoomThreadDirect: direct,
+        getSessionId: () => 'a',
+        getHistoryState: () => historyState,
+        isNativeIOSDevice: () => false,
+        schedule: (cb) => {
+          scheduled.push(cb);
+        },
+      });
+
+    open('$b');
+    expect(direct.mock.lastCall?.[3]?.replace).toBeUndefined();
+    expect(getRoomThreadExitTargetFromHistoryState(historyState)?.returnToOrigin).toBeUndefined();
+    scheduled.shift()?.();
+
+    open('$b', true);
+    expect(direct).toHaveBeenLastCalledWith(roomId, '$b', undefined, {
+      replace: true,
+      state: withRoomThreadExitTargetState(null, { ...origin, threadId: '$b' }),
+    });
+    open('$c', true);
+    scheduled.shift()?.();
+    expect(getRoomThreadExitTargetFromHistoryState({ key: historyState.key })).toBeUndefined();
+    scheduled.shift()?.();
+    expect(getRoomThreadExitTargetFromHistoryState({ key: historyState.key })).toEqual({
+      ...origin,
+      threadId: '$c',
+    });
   });
 
   // A step back (the browser's Back) to the room at an event of the thread that is opened from it
