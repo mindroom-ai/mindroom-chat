@@ -20,6 +20,10 @@ import {
 const PASSWORD = 'menu-placement-spec-password';
 const RUN = Date.now().toString(36);
 const SHOTS = process.env.MESSAGE_MENU_SHOTS;
+const EMOJI_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAvUlEQVR42u2XzQ2AIAyFGcKz8eiIjuUg7oQnjVEKr39SE0l6a30fUEub0pfWuqSMmLto3qaimcMgogiMSpwrTIF0ERdBWIuzILzEIQhv8SZECIBa4DwOp2l8DgjW7q8fpgQQH/IUQgCgx28B8LgGJPksc0AE4PE3/ACxAO4QaDKhySuqA1oIKr5Yjt8GgB8jKQRr9wgAB6IWI+oJ0BLb8lN3RaV6j74Bpn0hR7h7Z2wyG3QZTEKMZiGGU++1A80Cfm5xLM63AAAAAElFTkSuQmCC',
+  'base64'
+);
 
 test.use({
   launchOptions: CHROMIUM_WITH_SCROLLBARS,
@@ -194,6 +198,8 @@ test('returns keyboard focus to Add Reaction after confirming a reaction', async
   await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
   await page.goto(`/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(rootId)}`);
   const row = page.locator(`[data-message-id="${eventId}"]`);
+  const chips = row.locator('[data-reaction-chip]');
+  const copyText = row.getByRole('button', { name: 'Copy Text', exact: true });
   await expect(row).toBeVisible();
   const opener = row.getByRole('button', { name: 'Add Reaction', exact: true });
   for (let i = 0; i < 80; i += 1) {
@@ -211,10 +217,31 @@ test('returns keyboard focus to Add Reaction after confirming a reaction', async
   await expect(page.getByRole('button', { name: 'React', exact: true })).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(search).toBeHidden();
-  await expect(row.locator('[data-reaction-chip]').filter({ hasText: 'reviewed' })).toBeVisible();
   await expect(opener).toBeFocused();
   await page.keyboard.press('Tab');
-  await expect(row.getByRole('button', { name: 'Copy Text', exact: true })).toBeFocused();
+  await expect(copyText).toBeFocused();
+  await expect(chips.filter({ hasText: 'reviewed' })).toBeVisible();
+  await expect(copyText).toBeFocused();
+
+  await page.keyboard.press('Shift+Tab');
+  await expect(opener).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(search).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.getByRole('button', { name: 'Add custom emoji', exact: true })).toBeFocused();
+  const fileChooser = page.waitForEvent('filechooser');
+  await page.keyboard.press('Enter');
+  await (
+    await fileChooser
+  ).setFiles({ name: 'party parrot.png', mimeType: 'image/png', buffer: EMOJI_PNG });
+  const shortcode = page.locator('input[name="shortcodeInput"]');
+  await expect(shortcode).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(shortcode).toBeHidden();
+  await expect(opener).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(chips).toHaveCount(2);
+  await expect(copyText).toBeFocused();
 });
 
 test(`${TITLE} (WebKit)`, async ({ baseURL }) => {

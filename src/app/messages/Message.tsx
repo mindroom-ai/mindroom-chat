@@ -1005,6 +1005,7 @@ export function Message({
     element: HTMLElement;
     fromTap: boolean;
     retainForReaction?: boolean;
+    keyboardReaction?: boolean;
   }>(undefined);
   const openMenu = useCallback((at: RectCords, element: HTMLElement, fromTap = false) => {
     menuOpener.current = { element, fromTap };
@@ -1263,17 +1264,9 @@ export function Message({
     }, 0);
   };
   const selectReaction: ReactionHandler = (key, shortcode, recordUsage) => {
-    const focused = document.activeElement;
     onReactionToggle?.(key, shortcode, recordUsage);
-    // Let the board's trap return focus once. Keep its toolbar opener mounted only for a
-    // keyboard pick: even a pointer press can leave visible focus on the search input.
-    if (
-      menuOpener.current?.retainForReaction &&
-      focused instanceof HTMLButtonElement &&
-      isKeyboardFocus(focused)
-    ) {
-      setFocusInside(true);
-    }
+    // Keep the toolbar mounted for the board's own focus return, only after a keyboard pick.
+    if (menuOpener.current?.keyboardReaction) setFocusInside(true);
     setEmojiAnchor(undefined);
   };
   const emojiSide = emojiAnchor ? popOutSide(emojiAnchor) : 'Bottom';
@@ -1546,6 +1539,17 @@ export function Message({
         position={emojiSide}
         align="End"
         offset={POP_OUT_OFFSET}
+        onClickCapture={(evt) => {
+          const opener = menuOpener.current;
+          if (!opener?.retainForReaction || !(evt.target instanceof Element)) return;
+          const button = evt.target.closest(
+            'button:is([data-emoji-type], [data-text-reaction], [type="submit"])'
+          );
+          // Enter in the shortcode field clicks Add before the upload can disable it.
+          if (button && evt.currentTarget.contains(button)) {
+            opener.keyboardReaction = evt.detail === 0;
+          }
+        }}
         content={
           <EmojiBoard
             imagePackRooms={imagePackRooms}
