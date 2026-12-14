@@ -108,6 +108,13 @@ export function Canvases() {
   const { entries, savedIds } = useCanvasList(canvasSessionId(mx));
   const trustVersion = useAgentTrustVersion();
   const { pins, toggle } = usePinnedCanvases();
+  const [expanded, setExpanded] = useState(new Set<string>());
+  const toggleDetails = (id: string) =>
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
   // Coming back here abandons a canvas this page asked a room to open.
   useEffect(() => cancelCanvasOpen(), []);
 
@@ -216,29 +223,32 @@ export function Canvases() {
           )}
           {rows.length > 0 && (
             <div className={css.TableScroll}>
-              <table className={css.Table}>
-                <thead>
-                  <tr>
-                    <th aria-label={t('mindroomUi.canvases.pinned')} />
-                    <th>{t('mindroomUi.canvases.canvas')}</th>
-                    <th>{t('mindroomUi.canvases.thread')}</th>
-                    <th>{t('mindroomUi.canvases.room')}</th>
-                    <th>{t('mindroomUi.canvases.agent')}</th>
-                    <th>{t('mindroomUi.canvases.updated')}</th>
-                    <th>{t('mindroomUi.canvases.created')}</th>
+              <table className={css.Table} role="table">
+                <thead role="rowgroup">
+                  <tr role="row">
+                    <th scope="col" aria-label={t('mindroomUi.canvases.pinned')} />
+                    <th scope="col">{t('mindroomUi.canvases.canvas')}</th>
+                    <th scope="col">{t('mindroomUi.canvases.thread')}</th>
+                    <th scope="col">{t('mindroomUi.canvases.room')}</th>
+                    <th scope="col">{t('mindroomUi.canvases.agent')}</th>
+                    <th scope="col">{t('mindroomUi.canvases.updated')}</th>
+                    <th scope="col">{t('mindroomUi.canvases.created')}</th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody role="rowgroup">
                   {rows.map((entry) => {
                     const room = mx.getRoom(entry.roomId);
                     const pinned = pins.some((pin) => pin.canvasId === entry.canvasId);
+                    const detailsOpen = expanded.has(entry.canvasId);
+                    const threadCell = `canvas-thread-${encodeURIComponent(entry.canvasId)}`;
+                    const createdCell = `canvas-created-${encodeURIComponent(entry.canvasId)}`;
                     // Only the requester's Chat shares the page with the agent.
                     const shared =
                       entry.shared &&
                       (entry.requesterId ?? mx.getSafeUserId()) === mx.getSafeUserId();
                     return (
-                      <tr key={entry.canvasId}>
-                        <td>
+                      <tr key={entry.canvasId} role="row" data-expanded={detailsOpen || undefined}>
+                        <td role="cell">
                           <IconButton
                             size="300"
                             radii="300"
@@ -253,7 +263,7 @@ export function Canvases() {
                             <Icon size="100" src={Icons.Pin} filled={pinned} />
                           </IconButton>
                         </td>
-                        <td>
+                        <td role="cell">
                           <Box direction="Column" gap="100" alignItems="Start">
                             <button
                               type="button"
@@ -279,8 +289,29 @@ export function Canvases() {
                               </Box>
                             )}
                           </Box>
+                          <IconButton
+                            size="300"
+                            radii="300"
+                            variant="Background"
+                            aria-label={t('activity.actions.details')}
+                            aria-expanded={detailsOpen}
+                            aria-controls={
+                              entry.threadId ? `${threadCell} ${createdCell}` : createdCell
+                            }
+                            onClick={() => toggleDetails(entry.canvasId)}
+                          >
+                            <Icon
+                              size="100"
+                              src={detailsOpen ? Icons.ChevronTop : Icons.ChevronBottom}
+                              aria-hidden
+                            />
+                          </IconButton>
                         </td>
-                        <td data-label={t('mindroomUi.canvases.thread')}>
+                        <td
+                          role="cell"
+                          id={threadCell}
+                          data-label={t('mindroomUi.canvases.thread')}
+                        >
                           {room && entry.threadId && (
                             <button
                               type="button"
@@ -288,32 +319,52 @@ export function Canvases() {
                               onClick={() => open(entry, 'thread')}
                             >
                               <Text size="T300" as="span">
-                                <ThreadName room={room} threadId={entry.threadId} />
+                                <bdi>
+                                  <ThreadName room={room} threadId={entry.threadId} />
+                                </bdi>
                               </Text>
                             </button>
                           )}
                         </td>
-                        <td data-label={t('mindroomUi.canvases.room')}>
+                        <td role="cell">
                           <button
                             type="button"
                             className={css.Link}
                             onClick={() => open(entry, 'room')}
                           >
                             <Text size="T300" as="span">
-                              {revealDirectionControls(room?.name ?? entry.roomId)}
+                              <bdi>{revealDirectionControls(room?.name ?? entry.roomId)}</bdi>
                             </Text>
                           </button>
                         </td>
-                        <td data-label={t('mindroomUi.canvases.agent')}>
+                        <td role="cell">
                           <Text size="T300">
-                            <AgentName room={room} userId={entry.agentUserId} />
+                            <bdi>
+                              <AgentName room={room} userId={entry.agentUserId} />
+                            </bdi>
                           </Text>
                         </td>
-                        <td data-label={t('mindroomUi.canvases.updated')}>
-                          <Text size="T300">{date.format(entry.updatedTs)}</Text>
+                        <td role="cell">
+                          <Text
+                            as="time"
+                            size="T300"
+                            dateTime={new Date(entry.updatedTs).toISOString()}
+                          >
+                            {date.format(entry.updatedTs)}
+                          </Text>
                         </td>
-                        <td data-label={t('mindroomUi.canvases.created')}>
-                          <Text size="T300">{date.format(entry.createdTs)}</Text>
+                        <td
+                          role="cell"
+                          id={createdCell}
+                          data-label={t('mindroomUi.canvases.created')}
+                        >
+                          <Text
+                            as="time"
+                            size="T300"
+                            dateTime={new Date(entry.createdTs).toISOString()}
+                          >
+                            {date.format(entry.createdTs)}
+                          </Text>
                         </td>
                       </tr>
                     );

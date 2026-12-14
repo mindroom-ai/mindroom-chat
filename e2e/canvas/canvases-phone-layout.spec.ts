@@ -175,7 +175,10 @@ const expectCompactRows = async (page: Page, label: string) => {
 };
 
 const disclose = async (page: Page, keyboard: boolean) => {
-  const row = page.getByTestId('canvases-view').locator('tbody tr').filter({ hasText: TRIP_CANVAS });
+  const row = page
+    .getByTestId('canvases-view')
+    .locator('tbody tr')
+    .filter({ hasText: TRIP_CANVAS });
   const details = row.getByRole('button', { name: 'Details' });
   const thread = row.getByRole('button', { name: new RegExp(LONG_TOKEN) });
   await expect(details).toHaveAttribute('aria-expanded', 'false');
