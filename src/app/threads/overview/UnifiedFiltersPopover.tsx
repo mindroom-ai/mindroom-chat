@@ -1,6 +1,16 @@
 import { useId, useLayoutEffect, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { IconFilter, IconPlus, IconStarFilled, IconX } from '@tabler/icons-react';
+import {
+  IconEye,
+  IconFilter,
+  IconHash,
+  IconPlus,
+  IconStar,
+  IconStarFilled,
+  IconTag,
+  IconUsers,
+  IconX,
+} from '@tabler/icons-react';
 import { Text } from 'folds';
 import {
   createDefaultRoomThreadFilterState,
@@ -34,6 +44,16 @@ import type { SavedViewsFacet } from './useSavedViewsFacet';
 import { ButtonFace } from './RoomThreadOverview.css';
 import * as shared from './ThreadFilterDropdown.css';
 import * as css from './UnifiedFiltersPopover.css';
+
+const tabIconProps = { className: css.TabIcon, style: iconSizeStyle(14), 'aria-hidden': true };
+const FACET_ICONS = {
+  rooms: <IconHash {...tabIconProps} />,
+  people: <IconUsers {...tabIconProps} />,
+  tags: <IconTag {...tabIconProps} />,
+  visibility: <IconEye {...tabIconProps} />,
+  saved: <IconStar {...tabIconProps} />,
+  matchedSaved: <IconStarFilled {...tabIconProps} />,
+};
 
 export function UnifiedFiltersPopover({
   state,
@@ -364,10 +384,12 @@ export function UnifiedFiltersPopover({
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => selectTab(facet.id)}
                 >
-                  {facet.label}
-                  {facet.id === 'saved' && matchedSavedView && (
-                    <IconStarFilled style={iconSizeStyle(13)} aria-hidden="true" />
-                  )}
+                  {
+                    FACET_ICONS[
+                      facet.id === 'saved' && matchedSavedView ? 'matchedSaved' : facet.id
+                    ]
+                  }
+                  <span className={css.TabLabel}>{facet.label}</span>
                   {facet.count > 0 && (
                     <>
                       {' '}
