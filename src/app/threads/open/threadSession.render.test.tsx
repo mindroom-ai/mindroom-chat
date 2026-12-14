@@ -1153,30 +1153,38 @@ describe('the first paint of a thread', () => {
     }
   });
 
-  it('does not let the gap-free thread it left release the hold of the thread it switched to', async () => {
-    vi.useFakeTimers();
-    const { mx, room, finishSidecar } = setup('seed');
-    const view = await mountThreadSession({ mx, room });
-    expect(vi.mocked(hydrateCachedLongText)).toHaveBeenCalledTimes(1);
-    expect(view.bodies()).toEqual([]);
-    await view.switchTo('$other');
-    await act(async () => finishSidecar());
-    expect(view.bodies()).toEqual([]);
-    // Its own cap lets it paint what it has.
-    await tick(THREAD_FIRST_PAINT_CAP_MS);
-    expect(view.bodies()).toEqual(['Root $other']);
-  });
+  it.each(['gap', 'seed'] as const)(
+    'does not let the thread it left release the hold of the thread it switched to (%s)',
+    async (mode) => {
+      vi.useFakeTimers();
+      const { mx, room, answer, finishSidecar } = setup(mode);
+      const view = await mountThreadSession({ mx, room });
+      if (mode === 'gap') await act(async () => answer());
+      expect(vi.mocked(hydrateCachedLongText)).toHaveBeenCalledTimes(1);
+      expect(view.bodies()).toEqual([]);
+      await view.switchTo('$other');
+      await act(async () => finishSidecar());
+      expect(view.bodies()).toEqual([]);
+      // Its own cap lets it paint what it has.
+      await tick(THREAD_FIRST_PAINT_CAP_MS);
+      expect(view.bodies()).toEqual(['Root $other']);
+    }
+  );
 
-  it('publishes nothing when a gap-free view unmounts while the long reply loads', async () => {
-    vi.useFakeTimers();
-    const { mx, room, finishSidecar } = setup('seed');
-    const errors = vi.spyOn(console, 'error');
-    const view = await mountThreadSession({ mx, room });
-    expect(vi.mocked(hydrateCachedLongText)).toHaveBeenCalledTimes(1);
-    expect(view.bodies()).toEqual([]);
-    await view.unmount();
-    await act(async () => finishSidecar());
-    await tick(THREAD_FIRST_PAINT_CAP_MS);
-    expect(errors).not.toHaveBeenCalled();
-  });
+  it.each(['gap', 'seed'] as const)(
+    'publishes nothing when the view unmounts while the long reply loads (%s)',
+    async (mode) => {
+      vi.useFakeTimers();
+      const { mx, room, answer, finishSidecar } = setup(mode);
+      const errors = vi.spyOn(console, 'error');
+      const view = await mountThreadSession({ mx, room });
+      if (mode === 'gap') await act(async () => answer());
+      expect(vi.mocked(hydrateCachedLongText)).toHaveBeenCalledTimes(1);
+      expect(view.bodies()).toEqual([]);
+      await view.unmount();
+      await act(async () => finishSidecar());
+      await tick(THREAD_FIRST_PAINT_CAP_MS);
+      expect(errors).not.toHaveBeenCalled();
+    }
+  );
 });

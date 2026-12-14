@@ -18,6 +18,7 @@ import {
 } from 'matrix-js-sdk';
 import { FeatureSupport, Thread, ThreadEvent } from 'matrix-js-sdk/lib/models/thread';
 import { countLoadedThreadReplies } from '../../event-store/threads/threadUtils';
+import { afterNextPaint } from '../../lib/nextPaint';
 import { keepThreadReplyCounts } from '../../matrix/client/threadReplyCounts';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1089,6 +1090,12 @@ describe('thread session opening', () => {
       expect(hydrate).toHaveBeenCalledOnce();
       expect(view.session.snapshot.open.firstPaintHeld).toBe(false);
       expect(hydrate.mock.calls[0]?.[1].mxcUri).toBe('mxc://example.org/cached-reply');
+      // Queue behind the initial post-paint worker so only a new warmup can see the repaired row.
+      await act(async () => {
+        await new Promise<void>((resolve) => {
+          afterNextPaint(resolve);
+        });
+      });
       const { onRepaired } = vi.mocked(fixture.runtime.reconcile).mock.calls[0]![0];
       act(() => onRepaired?.([repaired]));
       expect(fixture.rendered.get('$repaired')).toBe(repaired);
