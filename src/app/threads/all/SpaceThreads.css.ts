@@ -95,7 +95,12 @@ const ThreadRegion = style({
 });
 export const ThreadPage = style([
   ThreadRegion,
-  { minBlockSize: 0, containerName: roomArea, containerType: 'size', paddingBlockStart: overviewInset },
+  {
+    minBlockSize: 0,
+    containerName: roomArea,
+    containerType: 'size',
+    paddingBlockStart: overviewInset,
+  },
 ]);
 // Scroll the list behind the filters without giving their space back to the composer.
 export const ThreadListHost = style([
@@ -126,6 +131,7 @@ export const ComposerDock = style({
   borderBlockStart: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
   backgroundColor: color.Surface.Container,
   '@media': { '(pointer: coarse)': { rowGap: config.space.S300 } },
+  '@container': { [shortRoomArea]: { paddingBlock: 0 } },
 });
 
 const shrinkableColumn = { display: 'flex', flexDirection: 'column', minBlockSize: 0 } as const;
