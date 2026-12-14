@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { getHomeserver, getPrimaryCredentials } from '../env';
 import { loginWithPassword } from '../helpers/auth';
+import { DISPOSABLE_HOMESERVER } from '../helpers/disposableAccounts';
 import { createPrivateRoom, loginToMatrix, setAccountData } from '../helpers/matrix';
 import { pressPaletteShortcut } from '../helpers/paletteShortcut';
 import { roomHeader } from '../helpers/roomMenu';
@@ -16,6 +17,7 @@ test.describe('live shell i18n', () => {
     test.slow();
 
     const homeserver = getHomeserver();
+    expect(homeserver, 'Shell i18n seeds only the disposable homeserver').toBe(DISPOSABLE_HOMESERVER);
     const { username, password } = getPrimaryCredentials();
     const session = await loginToMatrix(homeserver, username, password);
     const roomId = await createPrivateRoom(homeserver, session.accessToken, {
