@@ -205,10 +205,15 @@ type RoomThreadListLoad = {
 };
 
 const roomThreadListLoads = new WeakMap<Room, RoomThreadListLoad>();
-const listedRooms = new WeakSet<Room>();
+const listRevisions = new WeakMap<Room, number>();
 
 /** Before the first page, the room knows only what sync and the cache showed. */
-export const roomThreadListHasFirstPage = (room: Room): boolean => listedRooms.has(room);
+export const roomThreadListHasFirstPage = (room: Room): boolean => listRevisions.has(room);
+
+/** Advances when a page arrives, including a refresh, but not when a resume has no work. */
+export const roomThreadListRevision = (room: Room): number => listRevisions.get(room) ?? 0;
+
+const recordListPage = (room: Room) => listRevisions.set(room, roomThreadListRevision(room) + 1);
 
 // A short window across several fast pages, without withholding older roots on a slow load.
 const LIST_UPDATE_INTERVAL_MS = 100;
@@ -311,7 +316,7 @@ const ensureThreadTimelineSets = async (room: Room): Promise<void> => {
 
 export const roomThreadListIsComplete = (room: Room): boolean => {
   if (!Thread.hasServerSideListSupport) return true;
-  if (!listedRooms.has(room)) return false;
+  if (!roomThreadListHasFirstPage(room)) return false;
 
   const allThreadsLiveTimeline = getAllThreadsLiveTimeline(room);
   if (!allThreadsLiveTimeline) return true;
@@ -321,7 +326,7 @@ export const roomThreadListIsComplete = (room: Room): boolean => {
 
 /** The room's whole thread list arrived this session, so its threads hold the server's summaries. */
 export const roomThreadListIsListed = (room: Room): boolean =>
-  listedRooms.has(room) && roomThreadListIsComplete(room);
+  roomThreadListHasFirstPage(room) && roomThreadListIsComplete(room);
 
 /** SDK list membership includes roots discovered in sync; it does not prove server coverage. */
 export const getThreadListRoot = (room: Room, id: string) =>
@@ -345,9 +350,10 @@ const loadRoomThreadsOnce = async (
     if (!shouldContinue() || signal?.aborted) return;
     await ensureThreadTimelineSets(room);
     if (!shouldContinue()) return;
-    while (!resume || !listedRooms.has(room)) {
+    while (!resume || !roomThreadListHasFirstPage(room)) {
       try {
         await room.fetchRoomThreads();
+        recordListPage(room);
         break;
       } catch (err) {
         const retrying = retry.after(err, null);
@@ -358,7 +364,6 @@ const loadRoomThreadsOnce = async (
         if (!(await retrying)) return;
       }
     }
-    listedRooms.add(room);
     reportToConsumers(load);
 
     if (!Thread.hasServerSideListSupport) return;
@@ -382,6 +387,7 @@ const loadRoomThreadsOnce = async (
           hasMore = await room.client.paginateEventTimeline(allThreadsLiveTimeline, {
             backwards: true,
           });
+          recordListPage(room);
           reportToConsumers(load);
         } finally {
           load.paging = false;
