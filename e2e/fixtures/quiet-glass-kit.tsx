@@ -7,7 +7,12 @@ import '../../src/index.css';
 import i18n from '../../src/app/i18n/i18n';
 import { LightTheme, THEMES } from '../../src/app/theme/useTheme';
 import { applyThemeToDom } from '../../src/app/theme/themeBootstrap';
-import { ScreenSizeProvider, useScreenSize } from '../../src/app/lib/hooks/useScreenSize';
+import {
+  ScreenSize,
+  ScreenSizeProvider,
+  useScreenSize,
+  useScreenSizeContext,
+} from '../../src/app/lib/hooks/useScreenSize';
 import { installOverlayFocus } from '../../src/app/lib/overlayFocus';
 import { useMobileKeyboardViewportFix } from '../../src/app/native/useMobileKeyboardViewportFix';
 import { ActionDialog } from '../../src/app/ui/ActionDialog';
@@ -81,6 +86,7 @@ const labels = [
 ];
 
 function Inspector({ placement, onClose }: { placement: 'modal' | 'side'; onClose: () => void }) {
+  const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const [title, setTitle] = useState('Map the orchard trail');
   const [stage, setStage] = useState('active');
   const [owner, setOwner] = useState('rae');
@@ -146,7 +152,10 @@ function Inspector({ placement, onClose }: { placement: 'modal' | 'side'; onClos
             <MultiSelect ariaLabel="Trail tags" value={tags} options={labels} onChange={setTags} />
           </PropertyRow>
         </PropertyList>
-        {longForm && <div aria-hidden="true" style={{ blockSize: 224 }} />}
+        {longForm && (
+          // Start Notes below the fold on phones, but keep it visible when the tablet opens.
+          <div aria-hidden="true" style={{ blockSize: toRem(phone ? 384 : 224) }} />
+        )}
         <TextAreaField
           label="Notes"
           defaultValue="Start beside the old pear trees."
@@ -339,9 +348,9 @@ function Gallery() {
               </Box>
             </Box>
           </Surface>
-          <KitButton size="sm" style={{ alignSelf: 'start' }}>
-            Preview trail
-          </KitButton>
+          <SheetActions>
+            <KitButton size="sm">Preview trail</KitButton>
+          </SheetActions>
         </Box>
       </main>
       {placement && <Inspector placement={placement} onClose={() => setPlacement(undefined)} />}

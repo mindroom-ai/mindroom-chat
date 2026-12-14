@@ -436,23 +436,29 @@ const expectNoCompetingHits = async (buttons: Locator) => {
             )
           : [];
       };
-      const conflicts = [];
-      for (let d = -21.5; d < 21.5; d += 1) {
-        // A shared subpixel edge can return both neighbours. Look for a full pixel of overlap.
-        for (const [px, py, dx, dy] of [
-          [cx + d, cy, 1, 0],
-          [cx, cy + d, 0, 1],
-        ] as const) {
-          const next = competing(px + dx, py + dy);
-          const other = competing(px, py).find((node) => next.includes(node));
-          if (other)
-            conflicts.push([
-              button.textContent,
-              other.getAttribute('aria-label') ?? other.textContent,
-            ]);
+      const conflicts = new Set<string>();
+      const scan = (span: number, at: (offset: number) => Element[]) => {
+        let previous: Element[] = [];
+        for (let d = 0.5 - span / 2; d < span / 2; d += 1) {
+          const hits = at(d);
+          // A shared subpixel edge can return both neighbours. Require a full pixel of overlap.
+          const other = hits.find((node) => previous.includes(node));
+          if (other) {
+            conflicts.add(
+              `${button.textContent} overlaps ${other.getAttribute('aria-label') ?? other.textContent}`
+            );
+          }
+          previous = hits;
         }
+      };
+      // Scan near both edges, inside the border where a wide button's hit layer ends.
+      for (const px of [x + 2, cx, x + width - 2]) {
+        scan(Math.max(height, 44), (d) => competing(px, cy + d));
       }
-      return conflicts;
+      for (const py of [y + 2, cy, y + height - 2]) {
+        scan(Math.max(width, 44), (d) => competing(cx + d, py));
+      }
+      return [...conflicts];
     })
   );
   expect(overlaps).toEqual([]);
@@ -483,6 +489,9 @@ for (const phone of [false, true]) {
       await expect(small).toHaveCSS('padding-inline-start', phone ? '12px' : '10px');
       if (phone) {
         await small.scrollIntoViewIfNeeded();
+        expect(await small.evaluate((button) => getComputedStyle(button, '::after').height)).toBe(
+          '44px'
+        );
         expect(await measureHitAreas(page, small)).toEqual({ checked: 1, misses: [] });
       }
 
@@ -726,7 +735,7 @@ test.describe('floating phone inspector', () => {
     const viewport = await bounds(scroll);
     expect(actions.top).toBeGreaterThan(viewport.bottom);
     expect(card.bottom - actions.bottom).toBeLessThanOrEqual(18);
-    expect((await bounds(notes)).bottom).toBeGreaterThan(viewport.bottom);
+    expect((await bounds(notes)).top).toBeGreaterThanOrEqual(viewport.bottom + 24);
     await scroll.evaluate((element) => {
       element.scrollTop = element.scrollHeight;
     });

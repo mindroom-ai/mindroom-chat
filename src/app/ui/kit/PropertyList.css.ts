@@ -33,8 +33,11 @@ export const SectionLabel = style({
   textTransform: 'uppercase',
   color: `color-mix(in srgb, ${color.Surface.OnContainer} 56%, transparent)`,
 });
-// Inline actions can wrap, so both layouts bound reach to half the row gap.
-const actionSpacing = { gap: toRem(8), vars: { [touchBlockReach]: toRem(4) } };
+// Bound reach to half the row gap only when there is another action to wrap or stack with.
+const actionSpacing = {
+  gap: toRem(8),
+  selectors: { '&:has(> :nth-child(2))': { vars: { [touchBlockReach]: toRem(4) } } },
+};
 export const Actions = style({
   display: 'flex',
   justifyContent: 'end',
