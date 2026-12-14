@@ -84,8 +84,8 @@ napi_value StartClipboardSource(napi_env env, napi_callback_info) {
     activateObserver = [workspace.notificationCenter
         addObserverForName:NSWorkspaceDidActivateApplicationNotification
                     object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification* note) {
-      // Changes between foreground apps cannot be attributed to either one.
-      SettleClipboardSource(NSPasteboard.generalPasteboard.changeCount, nil);
+      // Activation can arrive first. If deactivation already ran, activeBundleId is nil.
+      SettleClipboardSource(NSPasteboard.generalPasteboard.changeCount, activeBundleId);
       activeBundleId = OtherBundleId(note.userInfo[NSWorkspaceApplicationKey]);
     }];
   }
