@@ -12,6 +12,7 @@ import {
   ALL_THREADS_LOCATION_ROOM,
   captureAllThreadsWriteLease,
   captureCacheStoreWriteLease,
+  factEventIds,
   getAllThreadsRevision,
   isCacheStoreWriteLeaseCurrent,
   loadAllThreadsCheckpoint,
@@ -32,6 +33,7 @@ import { matchesEnum } from '../../lib/matchesEnum';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { roomActiveRuns } from '../../matrix/protocol/activeRunsContract';
 import { onSyncedEdit } from '../../matrix/client/syncedEdits';
+import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { getAgentTrustVersion } from '../../matrix/protocol/agentTrustStore';
 import { roomThreadBackgroundJobs } from '../../matrix/protocol/threadBackgroundJobs';
 import { receiptEventsVersion } from '../../matrix/receiptReadTs';
@@ -78,6 +80,7 @@ const NO_PRIORITY: readonly string[] = [];
 type Candidate = { snapshot: RoomSnapshot; id: string; row?: AllThreadsRow };
 type Projection = {
   source: readonly unknown[];
+  relatedIds: readonly string[];
   schedule: ReturnType<typeof getThreadScheduledStatus>;
   replies: AllThreadsRow['replies'];
   result: ReturnType<ReturnType<typeof createCheckpointRoomReader>>;
@@ -362,6 +365,7 @@ export function useAllThreadsCheckpoint({
         visit.projections.set(snapshot, bucket);
       }
       const cachedRows = bucket.rows;
+      const redacted = (id: string) => isKnownRedactedEventId(room, id);
       let discover: ReturnType<typeof createThreadDiscoveryReader> | undefined;
       let read: ReturnType<typeof createCheckpointRoomReader> | undefined;
       inputs.forEach((input, id) => {
@@ -418,19 +422,25 @@ export function useAllThreadsCheckpoint({
           !reusable ||
           cached.replies !== replies ||
           !sameInputs(cached.source, source) ||
+          cached.relatedIds.some(redacted) ||
           !arePlainValuesEqual(cached.schedule, schedule) ||
           now >= (cached.result.waitsUntil ?? Infinity)
         ) {
           read ??= createCheckpointRoomReader(room, userId, statusMap, snapshot.removed);
           const result = read(fact, live, local, replies);
+          const key = result.next?.fact ?? fact;
           cached = {
             source,
+            relatedIds: key ? [...new Set(factEventIds(key))].filter((ref) => ref !== id) : [],
             schedule,
             replies: result.next ? result.next.replies : replies,
             result,
           };
-          const key = result.next?.fact ?? fact;
-          if (key && reusable) cachedRows.set(key, cached);
+          if (key && reusable) {
+            // Reuse only against a clean baseline. A known redaction can also be forgotten.
+            if (cached.relatedIds.some(redacted)) cachedRows.delete(key);
+            else cachedRows.set(key, cached);
+          }
         }
         const { entry, local: hydrated, removed, next } = cached.result;
         if (entry) entries.set(key, entry);

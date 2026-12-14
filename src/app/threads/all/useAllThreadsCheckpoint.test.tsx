@@ -3982,64 +3982,94 @@ it('refreshes a standalone learned off-timeline by Compact on Back without repro
   expect(new Set(projected)).toEqual(new Set(['$root']));
 });
 
-it('drops a held pin redacted by Compact on Back without reprojecting its sibling', async () => {
-  const { room, store, multi, compact } = coldVisit();
-  const raw = root().event;
-  const held = room.addKnownEvent(room.client.getEventMapper({ decrypt: false })(raw));
-  room.currentState.setStateEvents([
-    new MatrixEvent({
+it.each(['root', 'reply'] as const)(
+  'scrubs a pinned %s redacted by Compact on Back without reprojecting its sibling',
+  async (target) => {
+    const { room, store, multi, compact } = coldVisit();
+    const rootEvent = root();
+    const answer = reply('$answer', 200, 'Water the lavender');
+    const pinned = target === 'root' ? rootEvent : answer;
+    const raw = pinned.event;
+    const id = pinned.getId()!;
+    const held =
+      target === 'root'
+        ? room.addKnownEvent(room.client.getEventMapper({ decrypt: false })(raw))
+        : undefined;
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        ...rootEvent.event,
+        event_id: '$pins',
+        type: StateEvent.RoomPinnedEvents,
+        state_key: '',
+        content: { pinned: [id] },
+      }),
+    ]);
+    const saved = {
+      ...fact('$root', target === 'root' ? 'Plant the lavender' : 'Orchard tools'),
+      senderId: rootEvent.getSender(),
+      rootTs: rootEvent.getTs(),
+    };
+    await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+      target === 'root'
+        ? saved
+        : {
+            ...saved,
+            indexed: true,
+            activity: answer.getTs(),
+            replyCount: 1,
+            replyId: id,
+            replyTs: answer.getTs(),
+            presentation: { ...saved.presentation, preview: 'Water the lavender' },
+          },
+      fact('$sibling', 'Orchard gate'),
+    ]);
+    store.set(roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE)), {
+      ...createDefaultThreadFilterState(),
+      freeText: 'lavender',
+    });
+    const key = getCrossRoomThreadIndexKey(ORCHARD, '$root');
+    const view = multi('all');
+    await waitFor(() => expect(view.result.current.displayKeys).toEqual([key]));
+    expect(view.result.current.checkpoint.entries).toHaveLength(2);
+    view.unmount();
+    expect(room.findEventById(id)).toBe(held);
+
+    vi.spyOn(room.client, 'fetchRoomEvent').mockResolvedValue({
       ...raw,
-      event_id: '$pins',
-      type: StateEvent.RoomPinnedEvents,
-      state_key: '',
-      content: { pinned: ['$root'] },
-    }),
-  ]);
-  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
-    { ...fact('$root', 'Plant the lavender'), senderId: held.getSender(), rootTs: held.getTs() },
-    fact('$sibling', 'Orchard gate'),
-  ]);
-  store.set(roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE)), {
-    ...createDefaultThreadFilterState(),
-    freeText: 'lavender',
-  });
-  const key = getCrossRoomThreadIndexKey(ORCHARD, '$root');
-  const view = multi('all');
-  await waitFor(() => expect(view.result.current.displayKeys).toEqual([key]));
-  expect(view.result.current.checkpoint.entries).toHaveLength(2);
-  view.unmount();
-
-  vi.spyOn(room.client, 'fetchRoomEvent').mockResolvedValue({
-    ...raw,
-    content: {},
-    unsigned: {
-      redacted_because: {
-        ...raw,
-        event_id: '$redact',
-        type: 'm.room.redaction',
-        redacts: '$root',
-        content: {},
-        origin_server_ts: 200,
+      content: {},
+      unsigned: {
+        redacted_because: {
+          ...raw,
+          event_id: '$redact',
+          type: 'm.room.redaction',
+          redacts: id,
+          content: {},
+          origin_server_ts: 300,
+        },
       },
-    },
-  });
-  const visit = compact();
-  await waitFor(() => expect(held.isRedacted()).toBe(true));
-  visit.unmount();
-  expect(room.findEventById('$root')).toBe(held);
-  expect(room.getUnfilteredTimelineSet().findEventById('$root')).toBeUndefined();
-  expect(await savedIds(ORCHARD)).toEqual(['$root', '$sibling']);
+    });
+    const visit = compact();
+    await waitFor(() => expect(room.findEventById(id)?.isRedacted()).toBe(true));
+    visit.unmount();
+    if (held) expect(room.findEventById(id)).toBe(held);
+    expect(room.getUnfilteredTimelineSet().findEventById(id)).toBeUndefined();
+    expect(await savedIds(ORCHARD)).toEqual(['$root', '$sibling']);
 
-  const projected = trackCheckpointProjections();
-  const back = multi('all');
-  expect
-    .soft(back.result.current.checkpoint.entries.map(({ threadRootId }) => threadRootId))
-    .toEqual(['$sibling']);
-  expect.soft(back.result.current.displayKeys).toEqual([]);
-  expect(new Set(projected)).toEqual(new Set(['$root']));
-  back.unmount();
-  await waitFor(async () => expect(await savedIds(ORCHARD)).toEqual(['$sibling']));
-});
+    const projected = trackCheckpointProjections();
+    const back = multi('all');
+    const entry = back.result.current.checkpoint.entries.find(({ key: k }) => k === key);
+    if (target === 'root') expect.soft(entry).toBeUndefined();
+    else {
+      expect.soft(entry?.threadRecord.presentation.rootPreviewText).toBe('Orchard tools');
+      expect.soft(entry?.threadRecord.presentation.latestReplyPreviewText).toBeUndefined();
+    }
+    expect.soft(back.result.current.displayKeys).toEqual([]);
+    expect(new Set(projected)).toEqual(new Set(['$root']));
+    back.unmount();
+    if (target === 'root')
+      await waitFor(async () => expect(await savedIds(ORCHARD)).toEqual(['$sibling']));
+  }
+);
 
 it('picks up another visit on a warm All return without sharing position with Space', async () => {
   await save(ORCHARD, 'First');
