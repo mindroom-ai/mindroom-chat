@@ -157,26 +157,51 @@ describe('NativeIOSPushOpenFeature', () => {
     await unmount(renderer);
   });
 
-  it.each(['live', 'detached'] as const)(
-    'only bypasses resume sync for a live event (%s)',
+  it.each(['live', 'detached', 'thread root'] as const)(
+    'only bypasses resume sync for an event in the room live timeline (%s)',
     async (placement) => {
       const renderer = await mount();
-      const timeline = placement === 'live' ? joined.getLiveTimeline() : joined.addTimeline();
+      const timeline = placement === 'detached' ? joined.addTimeline() : joined.getLiveTimeline();
       const event = new MatrixEvent({
         event_id: '$known',
         room_id: joined.roomId,
         type: 'm.room.message',
       });
       timeline.getTimelineSet().addEventToTimeline(event, timeline, { toStartOfTimeline: false });
+      if (placement === 'thread root') {
+        vi.spyOn(client, 'supportsThreads').mockReturnValue(true);
+        const thread = joined.createThread('$known', event, [], false);
+        thread.timelineSet.addEventToTimeline(event, thread.liveTimeline, {
+          toStartOfTimeline: false,
+        });
+      }
       await appActive(false);
       await appActive(true);
       await tap({ aps: {}, room_id: joined.roomId, event_id: '$known' });
-      expect(state.navigateRoom).toHaveBeenCalledTimes(placement === 'live' ? 1 : 0);
+      expect(state.navigateRoom).toHaveBeenCalledTimes(placement === 'detached' ? 0 : 1);
       await sync(SyncState.Syncing);
       expect(state.navigateRoom).toHaveBeenCalledExactlyOnceWith(joined.roomId, '$known', outside);
       await unmount(renderer);
     }
   );
+
+  it.each([true, false])('rechecks a queued tap on foreground (event arrived: %s)', async (arrived) => {
+    const renderer = await mount();
+    await appActive(false);
+    await tap({ aps: {}, room_id: joined.roomId, event_id: '$incoming' });
+    if (arrived) {
+      const event = new MatrixEvent({ event_id: '$incoming', room_id: joined.roomId });
+      const timeline = joined.getLiveTimeline();
+      timeline.getTimelineSet().addEventToTimeline(event, timeline, { toStartOfTimeline: false });
+    }
+    await sync(SyncState.Syncing);
+    expect(state.navigateRoom).not.toHaveBeenCalled();
+    await appActive(true);
+    expect(state.navigateRoom).toHaveBeenCalledTimes(arrived ? 1 : 0);
+    await sync(SyncState.Syncing);
+    expect(state.navigateRoom).toHaveBeenCalledExactlyOnceWith(joined.roomId, '$incoming', outside);
+    await unmount(renderer);
+  });
 
   it('opens the event of a tapped push, once the first sync is done', async () => {
     state.hasCompletedInitialSync = false;
@@ -213,13 +238,17 @@ describe('NativeIOSPushOpenFeature', () => {
     await unmount(renderer);
   });
 
-  it.each(['cache', 'server'] as const)(
-    "opens in the resumed push's account after its own server sync (mounts from %s)",
+  it.each(['cache', 'server', 'cold open'] as const)(
+    "opens in the push's account using its own sync state (%s)",
     async (startup) => {
       state.setActiveSession.mockImplementation((sessionId: string) => ({ sessionId }));
+      state.hasCompletedInitialSync = startup !== 'cold open';
       const accountB = await mount();
-      await appActive(false);
-      await appActive(true);
+      if (startup !== 'cold open') {
+        await appActive(false);
+        await appActive(true);
+        await sync(SyncState.Syncing); // The old account's server response is only for that client.
+      }
       await tap({
         aps: {},
         room_id: '!joined:example',
@@ -236,12 +265,14 @@ describe('NativeIOSPushOpenFeature', () => {
       state.activeSessionId = 'session-a';
       state.hasCompletedInitialSync = startup === 'server';
       ({ client, joined } = makeClient());
-      await sync(SyncState.Prepared, startup === 'cache');
+      await sync(SyncState.Prepared, startup !== 'server');
       const accountA = await mount();
-      if (startup === 'cache') {
+      if (startup !== 'server') {
         expect(state.navigateRoom).not.toHaveBeenCalled();
         state.hasCompletedInitialSync = true;
         await act(async () => accountA.update(React.createElement(NativeIOSPushOpenFeature)));
+      }
+      if (startup === 'cache') {
         expect(state.navigateRoom).not.toHaveBeenCalled();
         await sync(SyncState.Prepared);
       }
