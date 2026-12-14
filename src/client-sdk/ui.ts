@@ -128,10 +128,10 @@ export const sanitizeHtml = (html: string): string => sanitizeCustomHtml(html);
  * then decides which other images load, and from where, by returning an absolute `https:` URL
  * without credentials for an image's source, or undefined to drop the image.
  * When `options.commonMarkHtml` is true, line-start raw HTML follows CommonMark before
- * sanitization: HTML comments, declarations, processing instructions, and disallowed tags are
- * parsed as HTML and stripped or discarded by the sanitizer rather than escaped as literal text
- * (while raw HTML inside code remains literal), and an unclosed HTML comment or line-start tag
- * block runs per CommonMark rules.
+ * sanitization, including where unclosed comments and tag blocks end. Comments, declarations,
+ * processing instructions, and disallowed tags are parsed as HTML and stripped or discarded by
+ * the sanitizer, except that raw-text tags such as `<title>` are still escaped. HTML inside code
+ * remains literal.
  */
 export const useMarkdownHtml = (
   markdown: string,

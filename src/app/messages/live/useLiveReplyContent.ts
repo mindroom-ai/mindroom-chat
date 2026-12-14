@@ -101,7 +101,11 @@ export const getShownToolCalls = (
   return getContentToolTraceEvents(hydrated ?? content) ?? [];
 };
 
-const getLiveContent = (content: IContent, docs: LiveDocs): IContent => {
+/** Live documents over an optional durable reply. A sub-agent run has no durable reply. */
+export const liveDocsContent = (
+  docs: LiveDocs,
+  content: IContent = { msgtype: 'm.text' }
+): IContent => {
   const live: IContent = {
     ...content,
     ...(content.msgtype === 'm.file' ? { msgtype: 'm.text' } : {}),
@@ -125,10 +129,6 @@ const getLiveContent = (content: IContent, docs: LiveDocs): IContent => {
   if (docs.compactions) live[LIVE_COMPACTIONS_KEY] = docs.compactions;
   return live;
 };
-
-/** Live documents as message content with no durable reply under them (a sub-agent run's). */
-export const liveDocsContent = (docs: LiveDocs): IContent =>
-  getLiveContent({ msgtype: 'm.text' }, docs);
 
 /**
  * The durable reply with its warm-up lines moved out of the body to the activity line, where
@@ -349,7 +349,7 @@ export const useLiveReplyContent = (
 
   const enrichmentDocs = waitDocs ?? (durableStreaming ? lastLiveDocsRef.current?.docs : undefined);
   const liveContent = useMemo(() => {
-    if (liveDocs) return getLiveContent(content, liveDocs);
+    if (liveDocs) return liveDocsContent(liveDocs, content);
     const durable = withWarmupActivity(content);
     if (!enrichmentDocs) return durable;
     const covered = withRunningOutput(durable, enrichmentDocs.tools);

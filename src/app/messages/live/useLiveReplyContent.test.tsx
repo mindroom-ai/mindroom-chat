@@ -262,6 +262,14 @@ describe('useLiveReplyContent', () => {
     expect(shown()).not.toHaveProperty('formatted_body');
   });
 
+  it('keeps whitespace-only live Markdown as the body even when its HTML is empty', () => {
+    const body = ' \t\n  ';
+    ingest(snapshot(0, body));
+    render(durable('pending'));
+
+    expect(shown()).toMatchObject({ body, format: 'org.matrix.custom.html', formatted_body: '' });
+  });
+
   it('follows new frames without a new durable edit', () => {
     ingest(snapshot(0, 'One'));
     render(durable('streaming'));

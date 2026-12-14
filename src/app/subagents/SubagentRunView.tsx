@@ -94,12 +94,6 @@ function RunMessage({
   );
 }
 
-/** The documents as a reply's content, for `RenderMessageContent`. */
-const useDocsContent = (docs: LiveDocs) => {
-  const content = useMemo(() => liveDocsContent(docs), [docs]);
-  return useCallback(() => content, [content]) as <T>() => T;
-};
-
 type TurnProps = {
   room: Room;
   turn: SubagentTurn;
@@ -157,7 +151,10 @@ function RunTurn({ room, turn, newest, now, parserOptions, onOpen }: TurnProps) 
   const { task } = meta;
   const taskHtml = useMemo(() => (task ? renderLive(task) : undefined), [task]);
   const taskDirection = useMemo(() => (task ? textDirection(task) : undefined), [task]);
-  const getContent = useDocsContent(docs);
+  const getContent = useMemo(() => {
+    const content = liveDocsContent(docs);
+    return (() => content) as <T>() => T;
+  }, [docs]);
   // A run that wrote nothing has no reply; one at work shows the thinking placeholder.
   const wrote = docs.md !== '' || docs.tools.length > 0 || working;
 

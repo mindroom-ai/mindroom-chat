@@ -224,9 +224,15 @@ describe('useMarkdownHtml', () => {
   const MARKDOWN = '# Plan\n\n- one\n- `two`\n\nSee [the docs](https://example.org/docs).';
 
   it("renders the HTML the app's reasoning shows on first display", () => {
-    const { result } = renderHook(() => useMarkdownHtml(MARKDOWN));
-    expect(result.current).toBeDefined();
-    const shown = elementsOf(result.current ?? '');
+    const renders: (string | undefined)[] = [];
+    renderHook(() => {
+      const html = useMarkdownHtml(MARKDOWN);
+      renders.push(html);
+      return html;
+    });
+    const [firstHtml] = renders;
+    expect(firstHtml).toBeDefined();
+    const shown = elementsOf(firstHtml ?? '');
     expect(shown.querySelector('h1')?.textContent).toBe('Plan');
     expect([...shown.querySelectorAll('li')].map((item) => item.textContent)).toEqual([
       'one',
@@ -268,6 +274,7 @@ describe('useMarkdownHtml', () => {
     const IMAGE = '![a](https://x.example/a.png)';
     const image = (options?: Parameters<typeof useMarkdownHtml>[1]) => {
       const { result } = renderHook(() => useMarkdownHtml(IMAGE, options));
+      expect(result.current).toBeDefined();
       return elementsOf(result.current ?? '').querySelector('img');
     };
     expect(image()).toBeNull();

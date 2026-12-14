@@ -356,10 +356,6 @@ describe('MindroomReasoning', () => {
     expect(text(root)).toBe('ThinkingThinkingChecking the cacheHide thinkingLong partial answer');
   });
 
-  // The element of a segment's text, after its label: it sets how the text keeps newlines.
-  const reasoningText = (root: ReturnType<typeof render>) =>
-    (blockBody(root).children as ReactTestInstance[])[1]!;
-
   it('keeps multi-paragraph reasoning in one column', () => {
     const root = renderThinkingOpen({
       msgtype: 'm.text',
@@ -371,11 +367,12 @@ describe('MindroomReasoning', () => {
     const body = blockBody(root);
     // The label, then one host element that holds the paragraphs, then the button that hides them.
     expect(body.children).toHaveLength(3);
-    expect(reasoningText(root).children).toHaveLength(1);
-    const wrapper = reasoningText(root).children[0] as ReactTestInstance;
+    const segmentText = (body.children as ReactTestInstance[])[1]!;
+    expect(segmentText.children).toHaveLength(1);
+    const wrapper = segmentText.children[0] as ReactTestInstance;
     expect(wrapper.type).toBe('div');
     expect(wrapper.props.style).toEqual({ whiteSpace: 'normal' });
-    expect(text(reasoningText(root))).toBe('First thought.Second thought.');
+    expect(text(segmentText)).toBe('First thought.Second thought.');
   });
 
   it('shows direction controls as code points in live activity', () => {
