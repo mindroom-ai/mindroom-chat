@@ -488,14 +488,14 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
           ? unavailableExtension
           : {
               ...(status ?? unavailableExtension),
-              installed: false,
+              installed: repair && browserExtensionSynced && status?.installed === true,
               syncError: error instanceof Error ? error.message : String(error),
             };
       }
       if (!isCurrent()) return null;
       browserExtensionStatus = status;
       if (write) {
-        // Only a confirmed staged copy can suppress a retry after a failed repair.
+        // A failed repair can keep the prior staging latch, but cannot set it.
         browserExtensionSynced =
           status.installed && (!status.syncError || (repair && browserExtensionSynced));
       }
