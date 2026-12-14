@@ -51,7 +51,8 @@ export const openCheckpointVisit = (
   engine: SyncEngine | undefined,
   global: boolean | undefined,
   space: Room | undefined,
-  rooms: ReadonlyMap<string, Room>
+  rooms: ReadonlyMap<string, Room>,
+  searchRooms?: ReadonlySet<string>
 ) => {
   if (global) {
     const visit = globalVisits.get(mx);
@@ -61,7 +62,11 @@ export const openCheckpointVisit = (
     if (
       held?.space === space &&
       held.visit.engine === engine &&
-      matchesSpace(held.visit, space, rooms)
+      matchesSpace(held.visit, space, rooms) &&
+      [...(searchRooms ?? [])].every(
+        (id) =>
+          !rooms.get(id)?.hasEncryptionStateEvent() || held.visit.completedSearchRooms?.has(id)
+      )
     ) {
       held.visit.rooms.forEach((room) => room.retainEdits());
       return held.visit;

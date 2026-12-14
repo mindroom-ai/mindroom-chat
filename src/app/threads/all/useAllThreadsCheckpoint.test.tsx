@@ -2910,17 +2910,14 @@ it.each([
   }
 );
 
-it.each(['people', 'from', 'negated from', 'for me', 'unfiltered'] as const)(
+it.each(['people', 'from', 'negated from', 'for me', 'unfiltered', 'Space Back'] as const)(
   'uses available keys for offscreen encrypted participation (%s)',
   async (mode) => {
-    const client = setup();
-    const { mx, store, roomById } = client;
-    const room = roomById.get(ORCHARD)!;
+    const { room, space, store, wrapper } = coldVisit([ORCHARD, GARDEN]);
+    const mx = room.client;
+    const interrupted = mode === 'Space Back';
+    const scope = interrupted ? ({ kind: 'space', space } as const) : ALL_THREADS_SCOPE;
     enableEncryption(room);
-    // Keep refresh waiting for the network; this test observes the ordinary offline controller.
-    roomById.forEach((room) =>
-      vi.spyOn(room, 'fetchRoomThreads').mockImplementation(() => new Promise(() => {}))
-    );
     const alice = '@alice:example.org';
     const event = decrypted(root());
     const raw = reply('$detail', 300, 'Grow mint here', { 'm.mentions': { user_ids: [ME] } }).event;
@@ -2947,28 +2944,56 @@ it.each(['people', 'from', 'negated from', 'for me', 'unfiltered'] as const)(
       }),
       ...(mode === 'for me' && { forMe: true }),
     };
-    const filterAtom = roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE));
+    const filterAtom = roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(scope));
     store.set(filterAtom, filter);
     vi.spyOn(mx, 'getCrypto').mockReturnValue({} as NonNullable<ReturnType<typeof mx.getCrypto>>);
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+      if (interrupted) await blocked;
       const source = event.getId() === '$detail' ? detail : new MatrixEvent(root().event);
       event['setClearData']({
         clearEvent: { type: source.getType(), content: source.getContent() },
       });
     });
     const Results = () => {
-      const { result, checkpoint } = useAllThreadsController(ALL_THREADS_SCOPE);
+      const { result, checkpoint } = useAllThreadsController(scope);
       return (
         <output data-ready={checkpoint.ready} data-total={result.scopedTotalCount}>
           {result.orderedKeys.length}
         </output>
       );
     };
-    const view = render(<Results />, { wrapper: controllerWrapper(client) });
+    const view = render(<Results />, { wrapper });
     try {
       const status = screen.getByRole('status');
       await waitFor(() => expect(status.dataset).toMatchObject({ ready: 'true', total: '1' }));
-      if (mode === 'unfiltered') {
+      if (interrupted) {
+        act(() => store.set(filterAtom, { ...filter, people: [alice] }));
+        await waitFor(() => expect(decrypt).toHaveBeenCalled());
+        view.rerender(null);
+        view.rerender(<Results />);
+        expect(screen.getByRole('status').dataset.ready).toBe('false');
+        release();
+        await waitFor(() => expect(screen.getByRole('status').textContent).toBe('1'));
+        view.rerender(null);
+        const read = vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint');
+        read.mockReturnValue(new Promise(() => {}));
+        view.rerender(<Results />);
+        expect(screen.getByRole('status').dataset.ready).toBe('true');
+        expect(screen.getByRole('status').textContent).toBe('1');
+        view.rerender(null);
+        store.set(filterAtom, filter);
+        view.rerender(<Results />);
+        expect(screen.getByRole('status').dataset.ready).toBe('true');
+        view.rerender(null);
+        store.set(filterAtom, { ...filter, people: [alice] });
+        view.rerender(<Results />);
+        expect(screen.getByRole('status').dataset.ready).toBe('false');
+        read.mockRestore();
+      } else if (mode === 'unfiltered') {
         expect(decrypt).not.toHaveBeenCalled();
         act(() => store.set(filterAtom, { ...filter, people: [alice] }));
         await waitFor(() => expect(status.textContent).toBe('1'));
@@ -3434,12 +3459,17 @@ const coldVisit = (children = [ORCHARD]) => {
   for (const r of roomById.values())
     vi.spyOn(r, 'fetchRoomThreads').mockReturnValue(new Promise(() => {}));
   const wrapper = controllerWrapper(client);
-  const multi = (scope: 'space' | 'all', target = space) =>
+  const multi = (scope: 'space' | 'all', target = space, readyCounts?: number[]) =>
     renderHook(
-      () =>
-        useAllThreadsController(
+      () => {
+        const view = useAllThreadsController(
           scope === 'all' ? ALL_THREADS_SCOPE : { kind: 'space', space: target }
-        ),
+        );
+        useLayoutEffect(() => {
+          if (view.checkpoint.ready) readyCounts?.push(view.displayKeys.length);
+        });
+        return view;
+      },
       { wrapper }
     );
   const compact = (events: MatrixEvent[] = [], ignoredUsersSet = new Set<string>()) => {
@@ -4413,7 +4443,7 @@ it.each(['scope', 'Space object', 'room object', 'room set', 'room lease'] as co
   }
 );
 
-it('shows a new live match on return to a Space whose filter matched nothing', async () => {
+it('counts newly synced standalones in the first ready frame of a warm Space search', async () => {
   await save(ORCHARD, 'Stored orchard notes');
   const { room, space, store, multi } = coldVisit();
   store.set(roomThreadFilterAtomFamily(ME, space.roomId), {
@@ -4427,6 +4457,7 @@ it('shows a new live match on return to a Space whose filter matched nothing', a
   first.unmount();
 
   const live = liveBench(room);
+  const standalone = liveBench(room, '$standalone', 'Second orchard bench');
   store.set(crossRoomThreadIndexAtom, {
     ...store.get(crossRoomThreadIndexAtom),
     entries: new Map([[live.key, live]]),
@@ -4434,9 +4465,11 @@ it('shows a new live match on return to a Space whose filter matched nothing', a
   const read = vi
     .spyOn(eventRepository, 'loadAllThreadsCheckpoint')
     .mockReturnValueOnce(new Promise(() => {}));
-  const warm = multi('space');
+  const readyCounts: number[] = [];
+  const warm = multi('space', space, readyCounts);
   expect(read).toHaveBeenCalledOnce();
-  expect(warm.result.current.displayKeys).toEqual([live.key]);
+  expect(readyCounts[0]).toBe(2);
+  expect(new Set(warm.result.current.displayKeys)).toEqual(new Set([live.key, standalone.key]));
 });
 
 const stubResizeObserver = () =>

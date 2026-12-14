@@ -198,6 +198,9 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
       (filterState.sortBy === 'lastReply' &&
         filterState.sortDirection === 'desc' &&
         !hasActiveThreadFilters({ ...filterState, scope: {} })));
+  const standalonesReady = conversationRooms.every(
+    (room) => standalone.get(room.roomId)?.room === room
+  );
   const checkpoint = useAllThreadsCheckpoint({
     mx,
     roomById,
@@ -206,6 +209,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     global: outsideView ? undefined : global,
     space,
     showLiveWhileRestoring,
+    standalonesReady,
     scrollMemory,
     scopeKey,
     roomsVersion: checkpointVersion,
@@ -437,7 +441,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
   const isSettled =
     checkpoint.ready &&
     indexSnapshot.bootstrapped &&
-    (outsideView || (threadListsSettled && orderedRoomIds.every((id) => standalone.has(id))));
+    (outsideView || (threadListsSettled && standalonesReady));
   const showLoading =
     !isSettled &&
     (checkpoint.ready ? result.scopedTotalCount === 0 : displayKeys.length === 0) &&

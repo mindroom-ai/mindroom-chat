@@ -76,6 +76,7 @@ export const createCheckpointWindow = () => ({
   rooms: new Map<string, RoomSnapshot>(),
   viewport: undefined as AllThreadsLocation | undefined,
   searchRooms: undefined as ReadonlySet<string> | undefined,
+  completedSearchRooms: undefined as ReadonlySet<string> | undefined,
 });
 type CheckpointWindow = ReturnType<typeof createCheckpointWindow>;
 export const keyOf = ({ roomId, rootId }: AllThreadsLocation['anchors'][number]) =>
@@ -251,6 +252,9 @@ export const clearSearchWindow = (
   const previous = visit.searchRooms;
   visit.searchRooms = searchRooms;
   if (!previous || previous === searchRooms) return false;
+  if (visit.completedSearchRooms)
+    visit.completedSearchRooms =
+      searchRooms && new Set([...visit.completedSearchRooms].filter((id) => searchRooms.has(id)));
   const visible = new Set(
     visit.viewport?.anchors.map(keyOf) ?? saved?.anchors.map(({ key }) => key)
   );
