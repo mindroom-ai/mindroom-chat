@@ -291,8 +291,9 @@ const runScrubRedactedRelationsTxn = async (
   redactedEventIds: ReadonlySet<string>,
   tombstones: ReadonlyMap<string, Partial<IEvent>>,
   current: () => boolean
-): Promise<void> =>
-  new Promise<void>((resolve, reject) => {
+): Promise<ReadonlySet<string>> =>
+  new Promise((resolve, reject) => {
+    const changedRoots = new Set<string>();
     const transaction = db.transaction(
       [
         EVENTS_STORE,
@@ -424,8 +425,14 @@ const runScrubRedactedRelationsTxn = async (
         listEmbeddedEvents(embeddedStore, roomId, EMBED_OWNER_META, metaKey, previousIds, nextIds);
       if (listed) list();
       else listAfterCursors.push(list);
-      if (rootEvent !== currentMeta.rootEvent)
+      if (rootEvent !== previousRoot) {
         metaStore.put({ ...currentMeta, rootEvent, updatedAt: Date.now() });
+        if (
+          !isOtherRoomEvent(previousRoot, roomId) &&
+          !arePlainValuesEqual(rootRevision(previousRoot), rootRevision(rootEvent))
+        )
+          changedRoots.add(currentMeta.scope);
+      }
     };
 
     /** Rows an earlier schema wrote are not listed: repair every row of the room, and list it. */
@@ -530,7 +537,7 @@ const runScrubRedactedRelationsTxn = async (
       };
     });
 
-    transaction.oncomplete = () => resolve();
+    transaction.oncomplete = () => resolve(changedRoots);
     transaction.onabort = () =>
       reject(transaction.error ?? new DOMException('Cache write aborted', 'AbortError'));
   });
@@ -542,7 +549,7 @@ export type CachedRoomEventPage = {
 };
 
 export type CachedThreadEventPage = {
-  /** Durable targets of standalone redactions in this overview tail. */
+  /** Durable targets checked for this overview tail and the held root revision. */
   removed?: ReadonlySet<string>;
   rootEvent?: Partial<IEvent>;
   events: CachedThreadEvent[];
@@ -1442,7 +1449,8 @@ export const loadLatestCachedThreadEventsBatch = async (
   sessionId: string,
   roomId: string,
   threadIds: readonly string[],
-  limit: number
+  limit: number,
+  heldRootEdits?: ReadonlyMap<string, string>
 ): Promise<Map<string, CachedThreadEventPage>> => {
   const uniqueThreadIds = Array.from(new Set(threadIds));
   const pages = new Map<string, CachedThreadEventPage>();
@@ -1460,7 +1468,7 @@ export const loadLatestCachedThreadEventsBatch = async (
     const chunk = uniqueThreadIds.slice(offset, offset + chunkSize);
     // eslint-disable-next-line no-await-in-loop
     await enqueueBackgroundMetaRead(sessionId, () =>
-      runLatestCachedThreadEventsChunk(db, roomId, chunk, limit, pages)
+      runLatestCachedThreadEventsChunk(db, roomId, chunk, limit, pages, heldRootEdits)
     );
     if (offset + chunkSize < uniqueThreadIds.length) {
       // eslint-disable-next-line no-await-in-loop
@@ -1475,7 +1483,8 @@ const runLatestCachedThreadEventsChunk = async (
   roomId: string,
   threadIds: readonly string[],
   limit: number,
-  pages: Map<string, CachedThreadEventPage>
+  pages: Map<string, CachedThreadEventPage>,
+  heldRootEdits?: ReadonlyMap<string, string>
 ): Promise<void> => {
   const collect: (() => void)[] = [];
   await readThreadRootPage(db, (metaStore, eventsStore) => {
@@ -1502,11 +1511,12 @@ const runLatestCachedThreadEventsChunk = async (
           }
           hasMoreBefore = true;
         }
-        // Compaction may leave the redaction but no edit row to hydrate. Check only the
-        // targets named in this bounded tail, in the transaction that read it.
+        // A detached root edit can be withdrawn by a redaction outside this bounded tail.
         const candidates = collectExplicitRedactedEventIds(
           events.filter((e) => e.type === 'm.room.redaction')
         );
+        const heldEdit = heldRootEdits?.get(threadId);
+        if (heldEdit) candidates.add(heldEdit).add(threadId);
         if (candidates.size)
           loadBatchRedactions(metaStore, roomId, candidates, NO_EVENT_IDS, (ids) => {
             removed = ids;
@@ -1655,6 +1665,7 @@ const saveCacheScopes = async (
         .flatMap(({ rawEvents, rootEvent }) => (rootEvent ? [...rawEvents, rootEvent] : rawEvents)),
     ];
     const redacted = collectExplicitRedactedEventIds(evidence());
+    let scrubbedRoots = NO_EVENT_IDS;
     if (redacted.size) {
       const unmarked = await collectRedactedIdsWithoutMarker(db, roomId, redacted);
       if (!writable()) return false;
@@ -1663,7 +1674,7 @@ const saveCacheScopes = async (
         [...collectExplicitRedactedEventIds(liveEvidence)].filter((id) => unmarked.has(id))
       );
       if (scrub.size) {
-        await runScrubRedactedRelationsTxn(
+        scrubbedRoots = await runScrubRedactedRelationsTxn(
           db,
           sessionId,
           roomId,
@@ -1675,7 +1686,8 @@ const saveCacheScopes = async (
     }
     if (!writable()) return false;
     const writes = threads.filter((entry) => entry.normalizedEvents.length || entry.rootEvent);
-    if (!room && !writes.some(hasCurrentLease) && !chunk?.offlineProgressPatch) return true;
+    const hasWrites = room || writes.some(hasCurrentLease) || chunk?.offlineProgressPatch;
+    if (!hasWrites && !scrubbedRoots.size) return true;
     const owners = [
       ...(room?.attachmentOwners ?? []),
       ...writes.flatMap((save) => save.attachmentOwners ?? []),
@@ -1688,8 +1700,14 @@ const saveCacheScopes = async (
         : Promise.resolve([]);
     });
     if (!changed) return false;
+    for (const threadId of scrubbedRoots) {
+      if (writable()) notifyThreadCacheChanged(sessionId, roomId, threadId);
+    }
     for (const threadId of changed) {
-      if (writes.some((save) => save.threadId === threadId && hasCurrentLease(save)))
+      if (
+        !scrubbedRoots.has(threadId) &&
+        writes.some((save) => save.threadId === threadId && hasCurrentLease(save))
+      )
         notifyThreadCacheChanged(sessionId, roomId, threadId);
     }
     if (!chunk?.skipEvictionCheck) maybeScheduleEvictionCheck(sessionId);

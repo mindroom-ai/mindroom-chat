@@ -68,6 +68,7 @@ type ResolveCachedOverviewUpdateOptions = {
   room: Room;
   mapper: (rawEvent: IEvent) => MatrixEvent;
   cachedPage: CachedThreadEventPage;
+  heldRootEditId?: string;
 };
 
 const coverage = (
@@ -186,13 +187,17 @@ export const resolveCachedOverviewUpdate = ({
   room,
   mapper,
   cachedPage,
+  heldRootEditId,
 }: ResolveCachedOverviewUpdateOptions): CachedOverviewUpdate | null => {
   if (!hasCachedOverviewCoverage(cachedPage)) return null;
   const read = readOnlyEventMapper(room, mapper);
   const events = cachedPage.events.map((raw) => read(raw as IEvent));
   const rootEvent = cachedPage.rootEvent ? read(cachedPage.rootEvent as IEvent) : undefined;
   const all = rootEvent ? [rootEvent, ...events] : events;
-  const removals: string[] = [];
+  // These IDs were checked against durable markers even if no redaction is in the tail.
+  const removals = heldRootEditId
+    ? [rootId, heldRootEditId].filter((id) => cachedPage.removed?.has(id))
+    : [];
   const accepted = all.filter((event) => {
     if (!event.isRedaction()) return true;
     // A rejected redaction loses its target in the room, even if an older page names it.
@@ -277,6 +282,8 @@ export const useThreadOverviewCacheHydration = ({
 
   useEffect(() => {
     changedThreadsRef.current = new Map();
+    // A reconnect may have missed writes while its subscription was disconnected.
+    pendingThreadReadsRef.current = new Map();
     let revision = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const unsubscribe = subscribeThreadCacheChanges(sessionId, room.roomId, (rootId) => {
@@ -325,8 +332,9 @@ export const useThreadOverviewCacheHydration = ({
     let finishPublicationWait: (() => void) | undefined;
 
     const pendingReads = pendingThreadReadsRef.current;
+    const heldRootEditId = (rootId: string) => rows.get(rootId)?.root?.edit?.eventId;
     const readKey = (rootId: string) =>
-      `${sessionId}|${room.roomId}|${lease.generation}|${lease.roomGeneration}|${rootId}|${changedThreads.get(rootId) ?? 0}`;
+      `${sessionId}|${room.roomId}|${lease.generation}|${lease.roomGeneration}|${rootId}|${changedThreads.get(rootId) ?? 0}|${heldRootEditId(rootId) ?? ''}`;
     const loadCachedThreadOverviewRecords = async () => {
       const startedAt = performance.now();
       const nextUpdates: CachedOverviewUpdate[] = [];
@@ -341,12 +349,16 @@ export const useThreadOverviewCacheHydration = ({
           // Share raw reads per root, even when a restart shifts the batch boundaries.
           const missingIds = batchIds.filter((rootId) => !pendingReads.has(readKey(rootId)));
           if (missingIds.length > 0) {
-            const batch = loadLatestCachedThreadEventsBatch(
-              sessionId,
-              room.roomId,
-              missingIds,
-              OVERVIEW_CACHE_EVENT_LIMIT
-            ).finally(() => {
+            const heldRootEdits = new Map<string, string>();
+            for (const rootId of missingIds) {
+              const id = heldRootEditId(rootId);
+              if (id) heldRootEdits.set(rootId, id);
+            }
+            const args = [sessionId, room.roomId, missingIds, OVERVIEW_CACHE_EVENT_LIMIT] as const;
+            const request = heldRootEdits.size
+              ? loadLatestCachedThreadEventsBatch(...args, heldRootEdits)
+              : loadLatestCachedThreadEventsBatch(...args);
+            const batch = request.finally(() => {
               for (const rootId of missingIds) pendingReads.delete(readKey(rootId));
             });
             for (const rootId of missingIds) {
@@ -393,7 +405,13 @@ export const useThreadOverviewCacheHydration = ({
           const cachedPage = pages[index];
           if (!cachedPage) return;
           try {
-            const update = resolveCachedOverviewUpdate({ rootId, room, mapper, cachedPage });
+            const update = resolveCachedOverviewUpdate({
+              rootId,
+              room,
+              mapper,
+              cachedPage,
+              heldRootEditId: heldRootEditId(rootId),
+            });
             if (update) nextUpdates.push(update);
           } catch {
             // A single unreadable cached page must not block the others.

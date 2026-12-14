@@ -211,9 +211,20 @@ describe('saveThreadEventsToCacheCommitted', () => {
     );
   });
 
-  it('publishes root-only changes but not new age or reordered content', async () => {
+  it('publishes accepted root-only changes but not replays, foreign edits or aggregates', async () => {
     const root = { ...rawEvent('$root', 1), content: { msgtype: 'm.text', body: 'A' } };
     const replay = { ...root, unsigned: { age: 100 }, content: { body: 'A', msgtype: 'm.text' } };
+    const edit = {
+      ...rawEvent('$edit', 2),
+      content: {
+        'm.new_content': { msgtype: 'm.text', body: 'Edited' },
+        'm.relates_to': { rel_type: 'm.replace', event_id: '$root' },
+      },
+    };
+    const edited = (replacement: typeof edit, count: number) => ({
+      ...root,
+      unsigned: { 'm.relations': { 'm.replace': replacement, 'm.thread': { count } } },
+    });
     const saveRoot = (event: Partial<IEvent>) =>
       saveThreadEventsToCacheCommitted(SESSION_ID, ROOM_ID, '$root', [], event);
     const notify = vi.fn();
@@ -225,6 +236,16 @@ describe('saveThreadEventsToCacheCommitted', () => {
       expect(notify.mock.calls).toEqual([['$root']]);
       expect(await saveRoot({ ...root, content: { ...root.content, body: 'B' } })).toBe(true);
       expect(notify.mock.calls).toEqual([['$root'], ['$root']]);
+      expect(await saveRoot(edited(edit, 1))).toBe(true);
+      expect(await saveRoot(edited(edit, 2))).toBe(true);
+      const foreign = {
+        ...edit,
+        event_id: '$foreign',
+        origin_server_ts: 3,
+        sender: '@bob:example.org',
+      };
+      expect(await saveRoot(edited(foreign, 2))).toBe(true);
+      expect(notify.mock.calls).toEqual([['$root'], ['$root'], ['$root']]);
     } finally {
       stop();
     }
