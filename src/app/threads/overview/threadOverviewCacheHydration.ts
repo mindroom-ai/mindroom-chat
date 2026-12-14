@@ -326,19 +326,18 @@ export const useThreadOverviewCacheHydration = ({
     let publicationTimer: ReturnType<typeof setTimeout> | undefined;
     let finishPublicationWait: (() => void) | undefined;
 
-    const pendingReads = pendingThreadReadsRef.current;
-    const readKey = (rootId: string) =>
-      `${sessionId}|${room.roomId}|${lease.generation}|${lease.roomGeneration}|${rootId}|${changedThreads.get(rootId) ?? 0}`;
     const completeRead = (rootId: string, miss = false) => {
       inheritedRootIdsRef.current.delete(rootId);
       // A write during this read still needs another pass, even when this pass changes no text.
       if (changedThreadsRef.current.get(rootId) === changedThreads.get(rootId))
         changedThreadsRef.current.delete(rootId);
-      if ((showCompactRoomView || miss) && !rows.get(rootId)?.root) {
-        const count = attemptCounts.get(rootId) ?? 0;
-        attemptCounts.set(rootId, count + (showCompactRoomView ? 1 : 0));
-      }
+      if (rows.get(rootId)?.root) return;
+      if (showCompactRoomView) attemptCounts.set(rootId, (attemptCounts.get(rootId) ?? 0) + 1);
+      else if (miss && !attemptCounts.has(rootId)) attemptCounts.set(rootId, 0);
     };
+    const pendingReads = pendingThreadReadsRef.current;
+    const readKey = (rootId: string) =>
+      `${sessionId}|${room.roomId}|${lease.generation}|${lease.roomGeneration}|${rootId}|${changedThreads.get(rootId) ?? 0}`;
     const loadCachedThreadOverviewRecords = async () => {
       const startedAt = performance.now();
       const nextUpdates: CachedOverviewUpdate[] = [];
