@@ -50,7 +50,13 @@ const roomInsets = {
 };
 const pageTopPadding = `calc(${overviewInset} + ${config.space.S100})`;
 
-export const View = style([ViewBase, ScrollViewport, roomInsets]);
+export const View = style([
+  ViewBase,
+  ScrollViewport,
+  // Even a 0.01ms reduced-motion transition can leave WebKit using stale padding
+  // during scroll restoration, then adjusting scroll after the inset updates.
+  { ...roomInsets, transitionProperty: 'none' },
+]);
 export const ViewPage = style([
   ViewBase,
   Viewport,
