@@ -28,6 +28,8 @@ import {
 import { planSilentRunFolds, projectRoomRows, viewMembershipFolds } from './membershipFolds';
 
 const EMPTY: MatrixEvent[] = [];
+// Count only detached targets installed by this hook, not other users of the room lookup.
+const knownTargetUsersByRoom = new WeakMap<Room, WeakMap<MatrixEvent, number>>();
 
 /** Reference history is separate from thread replies; fetch it on open, then follow Matrix sync. */
 export function useThreadSilentRuns(room: Room, threadId: string | undefined): MatrixEvent[] {
@@ -44,7 +46,9 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
     const byId = new Map<string, MatrixEvent>();
     const visible = new Map<string, MatrixEvent>();
     const detached = new Map<string, MatrixEvent>();
-    const owned = new Map<string, MatrixEvent>();
+    const knownTargetUsers = knownTargetUsersByRoom.get(room) ?? new WeakMap<MatrixEvent, number>();
+    knownTargetUsersByRoom.set(room, knownTargetUsers);
+    const owned = new Map<MatrixEvent, string>();
     const pendingRedactions = new Map<string, Set<MatrixEvent>>();
     const deleted = new Set<string>();
     const watched = new Set<MatrixEvent>();
@@ -93,7 +97,13 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
     const register = (event: MatrixEvent, id: string): MatrixEvent => {
       const alreadyKnown = room.getKnownEvent(id);
       const target = room.addKnownEvent(event);
-      if (!alreadyKnown && room.getKnownEvent(id) === target) owned.set(id, target);
+      if (!owned.has(target) && room.getKnownEvent(id) === target) {
+        const users = knownTargetUsers.get(target) ?? 0;
+        if (users > 0 || !alreadyKnown) {
+          knownTargetUsers.set(target, users + 1);
+          owned.set(target, id);
+        }
+      }
       watch(target);
       return target;
     };
@@ -103,10 +113,15 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
         target.off(MatrixEventEvent.BeforeRedaction, onBeforeRedaction);
         watched.delete(target);
       }
-      for (const [id, event] of owned) {
+      for (const [event, id] of owned) {
         if (keep(event)) continue;
-        if (room.getKnownEvent(id) === event) room.forgetKnownEvent(id);
-        owned.delete(id);
+        owned.delete(event);
+        const users = knownTargetUsers.get(event)! - 1;
+        if (users > 0) knownTargetUsers.set(event, users);
+        else {
+          knownTargetUsers.delete(event);
+          if (room.getKnownEvent(id) === event) room.forgetKnownEvent(id);
+        }
       }
     };
     const adjudicate = (target: MatrixEvent, id: string, redaction: MatrixEvent) => {

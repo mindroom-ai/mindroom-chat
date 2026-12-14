@@ -1391,7 +1391,7 @@ describe('silent scheduled audits', () => {
     expect(room.getKnownEvent('$retained')).toBeUndefined();
   });
 
-  it('removes an open detached audit card when recovery redacts its target without emitting a room redaction', async () => {
+  it('keeps detached recovery redaction working after the first thread view closes', async () => {
     const { mx, room } = fixture();
     const audit = run('$recovered', 10, { prompt_preview: 'Sample recovered prompt' }, reference());
     const visitor = '@visitor:elsewhere.org';
@@ -1409,6 +1409,8 @@ describe('silent scheduled audits', () => {
     vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [wire(audit)] });
     const onRoomRedaction = vi.fn();
     room.on(RoomEvent.Redaction, onRoomRedaction);
+    const first = renderHook(() => useThreadSilentRuns(room, ROOT));
+    await waitFor(() => expect(ids(first.result.current)).toEqual(['$recovered']));
     const view = render(<ThreadAuditHistory room={room} />);
     fireEvent.click(await screen.findByRole('button', { name: /1 silent check/ }));
     expect(screen.getByText('Sample recovered prompt')).toBeTruthy();
@@ -1428,15 +1430,23 @@ describe('silent scheduled audits', () => {
     expect(target?.isRedacted()).toBe(false);
     expect(screen.getByText('Sample recovered prompt')).toBeTruthy();
 
+    first.unmount();
+    expect(getLoadedThreadSilentRuns(room, ROOT)).toEqual({ events: [target], complete: true });
+    const readAfterChange = vi.fn(() => getLoadedThreadSilentRuns(room, ROOT));
+    const unsubscribe = subscribeLoadedThreadSilentRuns(room, ROOT, readAfterChange);
     await act(async () => {
       room.tryApplyRedaction(redaction('$recovery', audit.getSender()!), [], false);
     });
     expect(onRoomRedaction).not.toHaveBeenCalled();
     expect(target?.isRedacted()).toBe(true);
+    expect(readAfterChange).toHaveBeenCalledOnce();
+    expect(readAfterChange).toHaveReturnedWith({ events: [], complete: true });
     expect(screen.queryByText('Sample recovered prompt')).toBeNull();
     expect(screen.queryByRole('button', { name: /silent check/ })).toBeNull();
     view.unmount();
     expect(room.getKnownEvent('$recovered')).toBeUndefined();
+    expect(getLoadedThreadSilentRuns(room, ROOT)).toEqual({ events: [], complete: false });
+    unsubscribe();
   });
 
   it('filters ignored and invalid carriers even if the SDK put them in ordinary thread rows', async () => {
