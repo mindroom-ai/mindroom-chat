@@ -32,6 +32,7 @@ import {
   skipActiveLiveSlide,
 } from '../navigation/phonePageSlide';
 import { finishSwipeTransitions } from '../navigation/__tests__/swipeTransitions';
+import * as historyStack from '../routes/historyStack';
 import {
   SpaceUnderLayerContext,
   type SpaceUnderLayerContextValue,
@@ -1109,6 +1110,84 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
     expect(enterLiveAllThreadsPeek).toHaveBeenCalledTimes(3);
     completeLiveSlideHandoff();
   });
+
+  it.each(['/threads/', '/%21space%3Aexample.org/threads/'])(
+    'claims Android Back to %s after a thread link replaces the open thread',
+    async (exitPath) => {
+      const threadPath = (threadId: string) =>
+        `/home/${encodeURIComponent(ROOM_ID)}/?threadId=${encodeURIComponent(threadId)}`;
+      const overview = { ...historyStack.historyPageOf(exitPath), key: 'overview', hash: '' };
+      const source = {
+        ...historyStack.historyPageOf(threadPath('$source')),
+        key: 'source',
+        hash: '',
+        returnToOrigin: true,
+      };
+      const replacement = {
+        ...source,
+        ...historyStack.historyPageOf(threadPath('$linked')),
+        key: 'linked',
+      };
+      const opened = historyStack.advanceHistoryStack(
+        historyStack.advanceHistoryStack(historyStack.emptyHistoryStack, overview, 'POP'),
+        source,
+        'PUSH'
+      );
+      const replaced = historyStack.advanceHistoryStack(opened, replacement, 'REPLACE');
+      vi.spyOn(historyStack, 'currentHistoryLocation').mockReturnValue(replacement);
+      vi.spyOn(historyStack, 'previousHistoryOrigin').mockImplementation((isElsewhere) =>
+        historyStack.findHistoryOrigin(replaced, isElsewhere)
+      );
+
+      const { page } = mountPhoneStage('Linked thread');
+      const { liveStage, under, over } = makeLiveLayers(page);
+      const exit = vi.fn();
+      const liveOverview = { stage: liveStage, under, over, exit };
+      const isAllThreads = exitPath === '/threads/';
+      const enterLiveSpaceThreadsPeek = vi.fn(() => liveOverview);
+      const enterLiveAllThreadsPeek = vi.fn(() => liveOverview);
+      const enterLiveRoomPeek = vi.fn();
+      const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+      const go = vi.spyOn(window.history, 'go').mockImplementation(() => undefined);
+      mountThreadState({
+        threadId: '$linked',
+        enterLiveRoomPeek,
+        spaceUnderLayer: {
+          hasWarmSpaceThreads: () => true,
+          enterLiveSpaceThreadsPeek,
+          isSpaceSlideOwningThread: () => false,
+        },
+        allThreadsUnderLayer: {
+          enterLiveAllThreadsPeek,
+          isAllThreadsSlideOwningThread: () => false,
+        },
+        locationState: withRoomThreadExitTargetState(undefined, {
+          roomId: ROOM_ID,
+          threadId: '$linked',
+          exitPath,
+          useHistoryBack: true,
+          returnToOrigin: true,
+        }),
+      });
+
+      act(() => {
+        expect(runLiveHistoryBackSlide()).toBe(true);
+      });
+      expect(isLiveSlideActive()).toBe(true);
+      expect(enterLiveAllThreadsPeek).toHaveBeenCalledTimes(isAllThreads ? 1 : 0);
+      expect(enterLiveSpaceThreadsPeek).toHaveBeenCalledTimes(isAllThreads ? 0 : 1);
+      expect(enterLiveRoomPeek).not.toHaveBeenCalled();
+      expect(back).not.toHaveBeenCalled();
+      await act(async () => {
+        finishSwipeTransitions(liveStage);
+      });
+      expect(back).toHaveBeenCalledOnce();
+      expect(go).not.toHaveBeenCalled();
+      expect(navigation.navigateRoomFocusEvent).not.toHaveBeenCalled();
+      completeLiveSlideHandoff();
+      expect(exit).toHaveBeenCalledWith(true);
+    }
+  );
 
   it('preserves the app-wide origin and entry state when confirming a local-echo root', () => {
     const origin = {
