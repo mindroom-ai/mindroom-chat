@@ -14,6 +14,32 @@ const MAX_TIMESTAMP_MS = 8.64e15;
 const asStr = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 const asTimestamp = (v: unknown): number | null =>
   typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= MAX_TIMESTAMP_MS ? v : null;
+const asNonNegativeInt = (v: unknown): number | null =>
+  typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null;
+
+const parseScriptCheck = (raw: unknown) => {
+  if (!isRecord(raw)) return null;
+  const executingAgent = asStr(raw.executing_agent)?.trim();
+  const interval = raw.poll_interval_seconds;
+  if (
+    !executingAgent ||
+    typeof interval !== 'number' ||
+    !Number.isFinite(interval) ||
+    interval <= 0
+  )
+    return null;
+  return {
+    executingAgent,
+    pollIntervalSeconds: interval,
+    sourceDigest: asStr(raw.source_digest)?.trim() || null,
+    lastRunAt: asTimestamp(raw.last_run_at),
+    consecutiveErrors: asNonNegativeInt(raw.consecutive_errors),
+    autoWakeCount: asNonNegativeInt(raw.auto_wake_count),
+    lastErrorCode: asStr(raw.last_error_code)?.trim() || null,
+    lastErrorMessage: asStr(raw.last_error_message)?.trim() || null,
+  };
+};
+
 const triggersPath = (roomId: string, triggerId?: string): string =>
   `/api/rooms/${encodeURIComponent(roomId)}/triggers${
     triggerId ? `/${encodeURIComponent(triggerId)}` : ''
@@ -41,6 +67,13 @@ const parseTriggerRow = (raw: unknown) => {
     relation: raw.relation,
     description: raw.description,
     prompt: asStr(raw.prompt),
+    agent: asStr(raw.agent)?.trim() || null,
+    reopenOnFire: raw.reopen_on_fire === true,
+    silent: raw.silent === true,
+    draftOnly: raw.draft_only === true,
+    once: raw.once === true,
+    sourceId: asStr(raw.source_id)?.trim() || null,
+    scriptCheck: parseScriptCheck(raw.script_check),
     targetRoomId: asStr(raw.target_room_id),
     targetThreadId: asStr(raw.target_thread_id),
     threadMode: asStr(raw.thread_mode),

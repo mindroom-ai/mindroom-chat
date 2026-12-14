@@ -200,11 +200,12 @@ for (const theme of ['light', 'dark']) {
     if (before) await page.getByRole('button', { name: /^Triggers \(/ }).click();
     else await chip.click();
     const dialog = page.getByRole('dialog', { name: 'Triggers' });
-    const row = dialog.locator(`[data-trigger-id="${triggerId}"]`);
+    const row = dialog.locator(`article[data-trigger-id="${triggerId}"]`);
     await expect(row).toBeVisible();
     if (!before) {
       await expect(row).toHaveAttribute('data-highlighted', 'true');
-      await expect(row).toBeFocused();
+      await expect(row).toHaveAttribute('data-expanded', 'true');
+      await expect(row.locator('button[data-trigger-toggle]')).toBeFocused();
     }
     await page.screenshot({ path: info.outputPath(`${phase}-trigger-dialog-${theme}.png`) });
     if (before) return;

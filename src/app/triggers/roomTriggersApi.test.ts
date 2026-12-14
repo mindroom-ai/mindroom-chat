@@ -10,6 +10,15 @@ import { triggerRowJson } from './useRoomTriggers.test.shared';
 const sendMock = vi.hoisted(() => vi.fn());
 
 const transport = { send: sendMock };
+const OPTIONAL_DEFAULTS = {
+  agent: null,
+  once: false,
+  silent: false,
+  draftOnly: false,
+  reopenOnFire: false,
+  sourceId: null,
+  scriptCheck: null,
+};
 const ROOM_ID = '!ops:example.org';
 
 afterEach(() => {
@@ -48,6 +57,7 @@ describe('roomTriggersApi', () => {
 
     expect(parsed).toEqual([
       {
+        ...OPTIONAL_DEFAULTS,
         triggerId: 'tr_123',
         kind: 'room_message',
         relation: 'target',
@@ -65,6 +75,7 @@ describe('roomTriggersApi', () => {
         canManage: true,
       },
       {
+        ...OPTIONAL_DEFAULTS,
         triggerId: 'tr_future',
         kind: 'cron_v2',
         relation: 'target',
@@ -82,6 +93,7 @@ describe('roomTriggersApi', () => {
         canManage: false,
       },
       {
+        ...OPTIONAL_DEFAULTS,
         triggerId: 'tr_neg_overflow',
         kind: 'room_message',
         relation: 'target',
@@ -100,6 +112,87 @@ describe('roomTriggersApi', () => {
       },
     ]);
     expect(parseRoomTriggersResponse({ triggers: 'bad' })).toBeNull();
+  });
+
+  it('parses allowlisted script-check and trigger metadata without guessing at missing health', () => {
+    const script = {
+      executing_agent: ' poller ',
+      poll_interval_seconds: 300,
+      source_digest: ' fixture-digest ',
+      last_run_at: 1764000000000,
+      consecutive_errors: 1,
+      auto_wake_count: 0,
+      last_error_code: ' bad_result ',
+      last_error_message: ' Unexpected result ',
+    };
+    const parsed = parseRoomTriggersResponse({
+      triggers: [
+        triggerRowJson({
+          kind: 'script_check',
+          agent: ' helper ',
+          source_id: ' release-watch ',
+          once: true,
+          silent: true,
+          draft_only: true,
+          reopen_on_fire: true,
+          script_check: script,
+        }),
+        triggerRowJson({
+          script_check: {
+            executing_agent: 'poller',
+            poll_interval_seconds: 30,
+            consecutive_errors: -1,
+            auto_wake_count: 2.5,
+            last_run_at: NaN,
+          },
+          agent: ' ',
+          source_id: 42,
+          once: 1,
+          silent: 'true',
+        }),
+        ...[
+          null,
+          [],
+          { ...script, executing_agent: '  ' },
+          ...[undefined, '30', 0, -2, Infinity, NaN].map((poll_interval_seconds) => ({
+            ...script,
+            poll_interval_seconds,
+          })),
+        ].map((script_check) => triggerRowJson({ script_check })),
+      ],
+    })!;
+    expect(parsed[0]).toMatchObject({
+      agent: 'helper',
+      sourceId: 'release-watch',
+      once: true,
+      silent: true,
+      draftOnly: true,
+      reopenOnFire: true,
+      scriptCheck: {
+        executingAgent: 'poller',
+        pollIntervalSeconds: 300,
+        sourceDigest: 'fixture-digest',
+        lastRunAt: 1764000000000,
+        consecutiveErrors: 1,
+        autoWakeCount: 0,
+        lastErrorCode: 'bad_result',
+        lastErrorMessage: 'Unexpected result',
+      },
+    });
+    expect(parsed[1]).toMatchObject({
+      ...OPTIONAL_DEFAULTS,
+      scriptCheck: {
+        executingAgent: 'poller',
+        pollIntervalSeconds: 30,
+        sourceDigest: null,
+        lastRunAt: null,
+        consecutiveErrors: null,
+        autoWakeCount: null,
+        lastErrorCode: null,
+        lastErrorMessage: null,
+      },
+    });
+    expect(parsed.slice(2).map((row) => row.scriptCheck)).toEqual(Array(9).fill(null));
   });
 
   it('distinguishes empty 200, 404 null, and network throw, and sends PATCH/DELETE mutations', async () => {

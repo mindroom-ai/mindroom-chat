@@ -1,17 +1,55 @@
-import { type Ref, useLayoutEffect, useRef } from 'react';
+import { type Ref, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
-import { Box, Text } from 'folds';
+import { Box, Icon, Icons, Text } from 'folds';
+import { localDigits } from '../lib/localDigits';
 import { RoomDialogEmpty, RoomDialogFrame } from '../ui/RoomDialogOverlay';
 import { revealDirectionControls } from '../ui/directional';
+import { KitButton } from '../ui/kit/Button';
+import { TextField } from '../ui/kit/TextField';
 import { useOwnerMention } from '../messages/useOwnerMention';
 import * as s from '../schedules/roomSchedules.css';
-import { RoomTriggerRow } from './RoomTriggerRow';
+import { RoomTriggerRow, triggerKindKey } from './RoomTriggerRow';
 import { TriggersIcon } from './TriggersIcon';
 import type { RoomTrigger } from './roomTriggersApi';
+
+type TriggerFilter = 'active' | 'off' | 'all';
+const DISCLOSURE = 'button[data-trigger-toggle]';
+const statusOf = (trigger: RoomTrigger): TriggerFilter => (trigger.enabled ? 'active' : 'off');
+
+/** Only wake the dialog when an off trigger's Enable action needs to change. */
+function useTriggerClock(triggers: readonly RoomTrigger[], loadFailed: boolean) {
+  const [now, setNow] = useState(Date.now);
+  useLayoutEffect(() => {
+    if (loadFailed) return undefined;
+    let next = Infinity;
+    for (const { enabled, canManage, disabledReason, expiresAt } of triggers) {
+      if (
+        !enabled &&
+        canManage &&
+        disabledReason !== 'expired' &&
+        expiresAt !== null &&
+        expiresAt > now
+      ) {
+        next = Math.min(next, expiresAt);
+      }
+    }
+    if (!Number.isFinite(next)) return undefined;
+    const delay = next - Date.now();
+    if (delay <= 0) {
+      setNow(Date.now());
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.min(2_147_483_647, delay));
+    return () => window.clearTimeout(timer);
+  }, [loadFailed, now, triggers]);
+  return now;
+}
 
 type RoomTriggersDialogProps = {
   roomId: string;
   triggers: readonly RoomTrigger[];
+  openThreadId?: string;
   loading?: boolean;
   loadFailed?: boolean;
   highlightTriggerId?: string;
@@ -25,6 +63,7 @@ type RoomTriggersDialogProps = {
 export function RoomTriggersDialog({
   roomId,
   triggers,
+  openThreadId,
   loading = false,
   loadFailed = false,
   highlightTriggerId,
@@ -34,31 +73,190 @@ export function RoomTriggersDialog({
   onDeleteTrigger,
   ref,
 }: RoomTriggersDialogProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const locale = i18n.resolvedLanguage ?? i18n.language;
+  const formatter = useMemo(
+    () => new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'long' }),
+    [locale]
+  );
   const renderOwner = useOwnerMention(roomId);
   const modalRef = useRef<HTMLDivElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const highlightedRef = useRef<HTMLElement>(null);
-  const focusedHighlightRef = useRef<string | undefined>(undefined);
-  const matched = Boolean(
-    !loadFailed &&
-    highlightTriggerId &&
-    triggers.some((row) => row.triggerId === highlightTriggerId)
+  const highlightRequest = useRef<{ id?: string; applied: boolean }>({ applied: false });
+  const [filter, setFilter] = useState<TriggerFilter>();
+  const [query, setQuery] = useState('');
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const now = useTriggerClock(triggers, loadFailed);
+
+  const activeCount = triggers.filter((trigger) => trigger.enabled).length;
+  const offCount = triggers.length - activeCount;
+  const canFilter = activeCount > 0 && offCount > 0;
+  const defaultFilter = activeCount > 0 ? 'active' : 'off';
+  const selected = filter ?? defaultFilter;
+  const effectiveFilter = !triggers.length
+    ? 'all'
+    : (selected === 'active' && !activeCount) || (selected === 'off' && !offCount)
+      ? defaultFilter
+      : selected;
+
+  const needle = query.trim().toLocaleLowerCase(locale);
+  const allMatches = useMemo(
+    () =>
+      needle
+        ? triggers.filter((row) =>
+            [
+              row.description,
+              row.triggerId,
+              t(triggerKindKey(row.kind)),
+              row.agent,
+              row.scriptCheck?.executingAgent,
+              row.ownerUserId,
+              row.sourceId,
+              row.prompt,
+            ].some((value) => value?.toLocaleLowerCase(locale).includes(needle))
+          )
+        : triggers,
+    [locale, needle, t, triggers]
   );
+  const filtered = allMatches.filter(
+    (row) => effectiveFilter === 'all' || statusOf(row) === effectiveFilter
+  );
+  const target =
+    !loadFailed && highlightTriggerId
+      ? triggers.find((row) => row.triggerId === highlightTriggerId)
+      : undefined;
 
   useLayoutEffect(() => {
-    if (matched && focusedHighlightRef.current !== highlightTriggerId) {
-      focusedHighlightRef.current = highlightTriggerId;
-      highlightedRef.current?.scrollIntoView?.({ block: 'nearest' });
-      highlightedRef.current?.focus({ preventScroll: true });
-      return;
+    if (highlightRequest.current.id !== highlightTriggerId) {
+      highlightRequest.current = { id: highlightTriggerId, applied: false };
     }
-    if (!matched) focusedHighlightRef.current = undefined;
+    if (target && !highlightRequest.current.applied) {
+      const inSearch = allMatches.includes(target);
+      const status = statusOf(target);
+      if (!inSearch || status !== effectiveFilter || expandedId !== target.triggerId) {
+        if (!inSearch) setQuery('');
+        setFilter(status);
+        setExpandedId(target.triggerId);
+        return;
+      }
+      const row = highlightedRef.current;
+      const disclosure = row?.querySelector<HTMLButtonElement>(DISCLOSURE);
+      if (disclosure) {
+        highlightRequest.current.applied = true;
+        row?.scrollIntoView?.({ block: 'nearest' });
+        disclosure.focus({ preventScroll: true });
+        return;
+      }
+    }
+    if (!loadFailed && triggers.length > 0 && filter !== effectiveFilter)
+      setFilter(effectiveFilter);
     const modal = modalRef.current;
-    if (!modal || !modal.contains(modal.ownerDocument.activeElement)) {
-      closeBtnRef.current?.focus({ preventScroll: true });
-    }
-  }, [highlightTriggerId, matched, loadFailed, triggers]);
+    if (!modal || modal.contains(modal.ownerDocument.activeElement)) return;
+    const fallback =
+      modal.querySelector<HTMLButtonElement>(`[data-expanded="true"] ${DISCLOSURE}`) ??
+      modal.querySelector<HTMLButtonElement>(DISCLOSURE) ??
+      closeBtnRef.current;
+    fallback?.focus();
+  }, [
+    allMatches,
+    effectiveFilter,
+    expandedId,
+    filter,
+    highlightTriggerId,
+    loadFailed,
+    now,
+    openThreadId,
+    roomId,
+    target,
+    triggers.length,
+  ]);
+
+  const inThread = (row: RoomTrigger) =>
+    openThreadId !== undefined &&
+    row.targetThreadId === openThreadId &&
+    (!row.targetRoomId || row.targetRoomId === roomId);
+  const here = filtered.filter(inThread);
+  const elsewhere = filtered.filter((row) => !inThread(row));
+  const grouped = here.length > 0 && elsewhere.length > 0;
+  const renderGroup = (rows: readonly RoomTrigger[], heading: string) => [
+    grouped && (
+      <Text
+        key={`heading-${heading}`}
+        as="h3"
+        size="T300"
+        priority="300"
+        className={s.GroupHeading}
+      >
+        {heading}
+      </Text>
+    ),
+    ...rows.map((trigger) => {
+      const { triggerId, targetThreadId, targetRoomId } = trigger;
+      const open = expandedId === triggerId;
+      return (
+        <RoomTriggerRow
+          key={triggerId}
+          trigger={trigger}
+          open={open}
+          grouped={grouped}
+          showOffBadge={effectiveFilter === 'all'}
+          highlighted={trigger === target}
+          articleRef={trigger === target ? highlightedRef : undefined}
+          now={now}
+          formatter={formatter}
+          renderOwner={renderOwner}
+          onExpand={() => setExpandedId(open ? null : triggerId)}
+          onOpenThread={
+            targetThreadId
+              ? () => onOpenThread(targetThreadId, targetRoomId ?? undefined)
+              : undefined
+          }
+          onToggle={() => onToggleTrigger(triggerId, !trigger.enabled)}
+          onDelete={() => onDeleteTrigger(triggerId)}
+        />
+      );
+    }),
+  ];
+  const options = [
+    ['active', t('roomTriggers.filterActive'), activeCount],
+    ['off', t('roomTriggers.stateOff'), offCount],
+    ['all', t('roomSchedules.filterAll'), triggers.length],
+  ] as const;
+  const clearSearch = () => setQuery('');
+  const toolbar =
+    !loadFailed && triggers.length > 0 ? (
+      <>
+        {canFilter && (
+          <div role="group" aria-label={t('roomTriggers.filterLabel')} className={s.FilterBar}>
+            {options.map(([value, label, count]) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={effectiveFilter === value}
+                className={classNames(
+                  s.FilterPill,
+                  effectiveFilter === value && s.FilterPillActive
+                )}
+                onClick={() => setFilter(value)}
+              >
+                {effectiveFilter === value && <Icon size="50" src={Icons.Check} aria-hidden />}
+                <span>{label}</span>{' '}
+                <span className={s.FilterCount}>{localDigits(String(count), locale)}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        <TextField
+          value={query}
+          onChange={(event) => setQuery(event.currentTarget.value)}
+          before={<Icon size="100" src={Icons.Search} aria-hidden />}
+          clear={query ? { label: t('roomTriggers.clearSearch'), onClear: clearSearch } : undefined}
+          ariaLabel={t('roomTriggers.searchLabel')}
+          placeholder={t('roomTriggers.searchPlaceholder')}
+        />
+      </>
+    ) : undefined;
 
   return (
     <RoomDialogFrame
@@ -70,6 +268,7 @@ export function RoomTriggersDialog({
       count={!loadFailed && (!loading || triggers.length > 0) ? triggers.length : undefined}
       closeLabel={t('roomSchedules.close')}
       onClose={onClose}
+      toolbar={toolbar}
     >
       {loadFailed ? (
         <RoomDialogEmpty role="alert">
@@ -77,7 +276,7 @@ export function RoomTriggersDialog({
         </RoomDialogEmpty>
       ) : (
         <>
-          {highlightTriggerId && !loading && !matched && (
+          {highlightTriggerId && !loading && !target && (
             <div role="status" className={s.NoticeBar} data-trigger-missing="">
               <Text size="T200">
                 {t('roomTriggers.missingTrigger', {
@@ -86,31 +285,27 @@ export function RoomTriggersDialog({
               </Text>
             </div>
           )}
-
-          {triggers.length > 0 ? (
+          {filtered.length > 0 ? (
             <Box direction="Column" gap="200">
-              {triggers.map((trigger) => (
-                <RoomTriggerRow
-                  key={trigger.triggerId}
-                  trigger={trigger}
-                  highlighted={trigger.triggerId === highlightTriggerId}
-                  owner={
-                    !trigger.canManage && trigger.ownerUserId
-                      ? renderOwner(trigger.ownerUserId)
-                      : undefined
-                  }
-                  articleRef={trigger.triggerId === highlightTriggerId ? highlightedRef : undefined}
-                  onOpenThread={
-                    trigger.targetThreadId
-                      ? () =>
-                          onOpenThread(trigger.targetThreadId!, trigger.targetRoomId ?? undefined)
-                      : undefined
-                  }
-                  onToggle={() => onToggleTrigger(trigger.triggerId, !trigger.enabled)}
-                  onDelete={() => onDeleteTrigger(trigger.triggerId)}
-                />
-              ))}
+              {[
+                ...renderGroup(here, t('roomSchedules.thisThread')),
+                ...renderGroup(elsewhere, t('roomSchedules.elsewhereInRoom')),
+              ]}
             </Box>
+          ) : triggers.length > 0 ? (
+            <RoomDialogEmpty
+              title={t('roomTriggers.noMatches')}
+              hint={t('roomTriggers.noMatchesHint')}
+            >
+              <Box gap="200" wrap="Wrap" justifyContent="Center">
+                <KitButton onClick={clearSearch}>{t('roomTriggers.clearSearch')}</KitButton>
+                {effectiveFilter !== 'all' && allMatches.length > 0 && (
+                  <KitButton onClick={() => setFilter('all')}>
+                    {t('roomTriggers.showAllMatches', { count: allMatches.length })}
+                  </KitButton>
+                )}
+              </Box>
+            </RoomDialogEmpty>
           ) : loading ? (
             <RoomDialogEmpty hint={t('roomTriggers.loading')} role="status" aria-busy />
           ) : (

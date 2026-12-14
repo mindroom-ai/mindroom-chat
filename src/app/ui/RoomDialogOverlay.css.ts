@@ -40,10 +40,18 @@ export const Dialog = style([
   },
 ]);
 
-export const Header = style({
-  gap: config.space.S200,
+const headerDivider = `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`;
+export const TitleBar = style({ gap: config.space.S200, paddingInline: config.space.S400 });
+export const Header = style([TitleBar, { borderBlockEnd: headerDivider }]);
+
+export const Toolbar = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: config.space.S300,
   paddingInline: config.space.S400,
-  borderBlockEnd: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
+  paddingBlockEnd: config.space.S300,
+  backgroundColor: color.Surface.Container,
+  borderBlockEnd: headerDivider,
 });
 
 export const HeaderCount = style({

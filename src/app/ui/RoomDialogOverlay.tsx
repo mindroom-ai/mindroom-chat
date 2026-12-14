@@ -131,6 +131,7 @@ export function RoomDialogFrame({
   modalRef,
   closeButtonRef,
   ref,
+  toolbar,
   children,
 }: {
   icon: IconSrc;
@@ -141,6 +142,7 @@ export function RoomDialogFrame({
   modalRef?: RefObject<HTMLDivElement | null>;
   closeButtonRef?: Ref<HTMLButtonElement>;
   ref?: Ref<HTMLDivElement>;
+  toolbar?: ReactNode;
   children: ReactNode;
 }) {
   const { i18n } = useTranslation();
@@ -167,18 +169,21 @@ export function RoomDialogFrame({
     >
       <PageScroll
         header={
-          <Header size="500" className={css.Header}>
-            <Box grow="Yes" alignItems="Center" gap="200">
-              <Icon size="200" src={icon} />
-              <Text as="h2" id={titleId} size="H4">
-                {title}
-              </Text>
-              {count !== undefined && (
-                <span className={css.HeaderCount}>{localDigits(String(count), locale)}</span>
-              )}
-            </Box>
-            <DialogCloseButton ref={closeButtonRef} label={closeLabel} onClick={onClose} />
-          </Header>
+          <>
+            <Header size="500" className={toolbar ? css.TitleBar : css.Header}>
+              <Box grow="Yes" alignItems="Center" gap="200">
+                <Icon size="200" src={icon} />
+                <Text as="h2" id={titleId} size="H4">
+                  {title}
+                </Text>
+                {count !== undefined && (
+                  <span className={css.HeaderCount}>{localDigits(String(count), locale)}</span>
+                )}
+              </Box>
+              <DialogCloseButton ref={closeButtonRef} label={closeLabel} onClick={onClose} />
+            </Header>
+            {toolbar && <div className={css.Toolbar}>{toolbar}</div>}
+          </>
         }
       >
         <Box direction="Column" gap="300" className={css.Content}>
