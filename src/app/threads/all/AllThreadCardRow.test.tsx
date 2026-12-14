@@ -130,7 +130,8 @@ it('refreshes a mounted room badge when its avatar or join rule changes', () => 
 
   const view = render(card(makeSpaceThreadEntry({ roomId: room.roomId, threadRootId: '$root' })));
   const badge = view.container.querySelector('[data-space-thread-room-badge]')!;
-  const icon = () => badge.querySelector('[data-avatar-fallback-id] svg')!.innerHTML;
+  const icon = () =>
+    badge.querySelector('[data-avatar-fallback-id] svg path[d]')!.getAttribute('d');
   const privateIcon = icon();
   update('$public', StateEvent.RoomJoinRules, { join_rule: JoinRule.Public });
   expect(icon()).not.toBe(privateIcon);
