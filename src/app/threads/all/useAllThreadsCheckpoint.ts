@@ -210,10 +210,8 @@ export function useAllThreadsCheckpoint({
       }
       // Empty snapshots still project SDK listings. Without placement they cannot write.
       if (!page) return refreshWindow();
-      if (hydrated) {
-        if (complete && !after) visit.completedSearchRooms = hydrated.searched;
-        storeWindow(visit, hydrated.events);
-      }
+      if (!after) visit.completedSearchRooms = complete ? hydrated?.searched : undefined;
+      if (hydrated) storeWindow(visit, hydrated.events);
       visit.next = global ? undefined : page.next;
       if (!visit.placement) {
         const priority = window

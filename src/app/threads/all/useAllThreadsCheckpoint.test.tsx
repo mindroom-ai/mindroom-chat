@@ -3065,6 +3065,38 @@ it('requires a new Space search read after a missing key, then reuses readable e
   expect(warm.result.current.displayKeys).toHaveLength(1);
 });
 
+it('does not reuse encrypted search evidence after a revised page fails to hydrate', async () => {
+  const { space, store, multi, alice, mx, giveKey } = await encryptedParticipationVisit();
+  store.set(roomThreadFilterAtomFamily(ME, space.roomId), {
+    ...createDefaultThreadFilterState(),
+    people: [alice],
+  });
+  vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => giveKey(event));
+  const first = multi('space');
+  await waitFor(() => expect(first.result.current.displayKeys).toHaveLength(1));
+  first.unmount();
+
+  const before = (await savedRow())!;
+  const next = { ...before, activity: 400, replyId: '$replacement' };
+  expect(
+    await saveAllThreadsFacts(
+      captureAllThreadsWriteLease(SESSION, ORCHARD),
+      new Map([[before.id, { before, next }]])
+    )
+  ).toEqual(new Map());
+  const hydrate = vi
+    .spyOn(eventRepository, 'loadCachedEventsAcrossRoomScopes')
+    .mockRejectedValueOnce(new Error('offline'));
+  const warm = multi('space');
+  expect(warm.result.current.displayKeys).toHaveLength(1);
+  await waitFor(() => expect(warm.result.current.displayKeys).toEqual([]));
+  expect(hydrate).toHaveBeenCalledOnce();
+  warm.unmount();
+
+  vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint').mockReturnValueOnce(new Promise(() => {}));
+  expect(multi('space').result.current.checkpoint.ready).toBe(false);
+});
+
 it('removes a checkpoint-only thread from Resolved when pinned before it is listed', async () => {
   const client = setup();
   const { mx, store, roomById } = client;
