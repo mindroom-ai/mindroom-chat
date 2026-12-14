@@ -364,7 +364,7 @@ function ScheduleAccordionItem({
                 {copied ? t('roomSchedules.copied') : ''}
               </span>
 
-              {onEditTask && commandSafe && !task.preApprovedCall && (
+              {onEditTask && sched.isEditableTaskId(task.taskId) && !task.preApprovedCall && (
                 <IconButton
                   {...ICON_BTN}
                   variant="SurfaceVariant"

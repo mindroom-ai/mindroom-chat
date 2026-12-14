@@ -43,9 +43,19 @@ export const getRoomScheduleCount = (
     ? tasks.length
     : tasks.filter((task) => isScheduleInThread(task, threadId)).length;
 
-/** Whether a task ID can safely be interpolated into a `!cancel_schedule` / `!edit_schedule` command. */
+/** Whether a task ID can safely be interpolated into a `!cancel_schedule` command. */
 export const isCommandSafeTaskId = (taskId: string): boolean =>
   /^[A-Za-z0-9_-]+$/.test(taskId) && taskId.toLowerCase() !== 'all';
+
+/** Whether an opaque task ID can safely be interpolated into a single-line edit prompt. */
+export const isEditableTaskId = (taskId: string): boolean =>
+  taskId.length > 0 &&
+  taskId.trim() === taskId &&
+  // eslint-disable-next-line no-control-regex
+  !/[\u0000-\u001F\u007F-\u009F\u2028\u2029\u200E\u200F\u202A-\u202E\u2066-\u2069]/.test(taskId);
+
+/** Prompt prefix asking an agent with the scheduler tool to edit an existing task by ID. */
+export const buildScheduleEditPrefix = (taskId: string): string => `Edit schedule ${taskId}: `;
 
 export const isRecurringTask = (task: ParsedScheduledTask): boolean =>
   task.scheduleType === 'cron' || !!task.cronExpression || !!task.cronDescription;

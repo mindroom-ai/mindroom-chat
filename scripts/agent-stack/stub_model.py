@@ -21,6 +21,7 @@ The person's latest message picks a scenario by hashtag:
   #resolve     resolve_thread / thread_resolution (action="resolve", needs approval)
   #expire      untag_thread / thread_tags (action="untag"), whose approval expires quickly
   #schedule    a reminder in 150 s     #schedulesoon   a reminder in 20 s
+  #editschedule   change a reminder to drink water
   #canvas      show_canvas with a page that submits a color
   #canvasrtl   the same page, titled in Arabic around a Latin file name
   #job         a shell call that runs 45 s as a background job
@@ -178,6 +179,19 @@ def schedule_arguments(delay_seconds: int) -> Callable[[Turn], dict]:
     return build
 
 
+def edit_schedule_tool_name(turn: Turn) -> str:
+    return "scheduler" if "scheduler" in turn.tool_properties else "edit_schedule"
+
+
+def edit_schedule_arguments(turn: Turn) -> dict | str:
+    request = turn.said.removeprefix("Edit schedule ")
+    task_id, separator, _ = request.partition(": ")
+    if request == turn.said or not separator or not task_id:
+        return "Expected an edit prompt starting with 'Edit schedule <id>: '."
+    arguments = {"task_id": task_id, "message": "@helper remind me to drink water", "description": "Water reminder"}
+    return {"action": "edit", **arguments} if "scheduler" in turn.tool_properties else arguments
+
+
 TOOL_SCENARIOS: dict[str, list[Step]] = {
     "#shell": [("run_shell_command", {"args": "echo hello from the stub"})],
     "#multi": [
@@ -201,6 +215,7 @@ TOOL_SCENARIOS: dict[str, list[Step]] = {
     "#expire": [consolidated_step("thread_tags", "untag_thread", "untag", {"tag": "stub-tag"})],
     "#schedulesoon": [(schedule_tool_name, schedule_arguments(20))],
     "#schedule": [(schedule_tool_name, schedule_arguments(150))],
+    "#editschedule": [(edit_schedule_tool_name, edit_schedule_arguments)],
     "#canvas": [("show_canvas", {"title": "Stub canvas", "html": CANVAS_PAGE})],
     "#canvasrtl": [("show_canvas", {"title": "لوحة التخطيط deploy.yaml للإطلاق", "html": CANVAS_PAGE})],
     "#job": [

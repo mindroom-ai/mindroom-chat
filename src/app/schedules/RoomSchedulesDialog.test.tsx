@@ -426,6 +426,26 @@ describe('RoomSchedulesDialog', () => {
     expect(btnAria(view.host, 'Edit')).toBeUndefined();
   });
 
+  it.each([
+    ['all', true],
+    ['task/1', true],
+    ['bad\nid', false],
+  ])('checks Edit separately from Cancel for ID %j', (taskId, canEdit) => {
+    const view = mountDialog({
+      roomId: '!r:example.org',
+      tasks: [makeTask({ taskId })],
+      onClose: vi.fn(),
+      onOpenThread: vi.fn(),
+      onCancelTask: vi.fn(async () => undefined),
+      onEditTask: vi.fn(),
+    });
+    cleanup = view.unmount;
+
+    expect(btnText(view.host, 'Copy ID')).toBeTruthy();
+    expect(Boolean(btnAria(view.host, 'Edit'))).toBe(canEdit);
+    expect(btnAria(view.host, 'Cancel')).toBeUndefined();
+  });
+
   it('does not steal focus when a pending cancel completes after focus moved to another task', async () => {
     let resolveCancel!: () => void;
     const onCancelTask = vi.fn(() => new Promise<void>((r) => (resolveCancel = r)));

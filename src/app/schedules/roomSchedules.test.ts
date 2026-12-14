@@ -7,12 +7,14 @@ import {
   type ParsedScheduledTask,
 } from '../matrix/protocol/scheduledTaskContract';
 import {
+  buildScheduleEditPrefix,
   formatCompactExecutionTime,
   formatRelativeCountdown,
   formatShortCadence,
   getPendingRoomSchedules,
   getScheduleTimestamp,
   isCommandSafeTaskId,
+  isEditableTaskId,
   isRecurringTask,
 } from './roomSchedules';
 
@@ -95,6 +97,34 @@ describe('isRecurringTask & isCommandSafeTaskId', () => {
     expect(isCommandSafeTaskId('')).toBe(false);
     expect(isCommandSafeTaskId('task 1')).toBe(false);
     expect(isCommandSafeTaskId('task/1')).toBe(false);
+  });
+});
+
+describe('schedule edit prompts', () => {
+  it.each(['sched_1-A', 'all', '00123', 'task/1', 'slot:daily-brief'])(
+    'accepts the opaque ID %j',
+    (id) => expect(isEditableTaskId(id)).toBe(true)
+  );
+
+  it.each([
+    '',
+    '  ',
+    ' a',
+    'a ',
+    'a\nb',
+    'a\u0000b',
+    'a\u007Fb',
+    'a\u0085b',
+    'a\u2028b',
+    'a\u2029b',
+    'a\u200Eb',
+    'a\u200Fb',
+    'a\u202Eb',
+    'a\u2068b\u2069',
+  ])('rejects the unsafe ID %j', (id) => expect(isEditableTaskId(id)).toBe(false));
+
+  it('retains the exact ID and trailing space in the edit prefix', () => {
+    expect(buildScheduleEditPrefix('slot:Daily-Brief')).toBe('Edit schedule slot:Daily-Brief: ');
   });
 });
 

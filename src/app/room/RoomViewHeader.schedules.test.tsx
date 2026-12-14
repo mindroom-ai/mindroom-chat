@@ -165,10 +165,16 @@ const task = (overrides: Partial<ParsedScheduledTask> = {}): ParsedScheduledTask
   ...overrides,
 });
 
+const draftAtomFor = (threadId?: string) =>
+  roomIdToMsgDraftAtomFamily(
+    getRoomInputDraftKey('@me:example.org', '!room:example.org', threadId)
+  );
+
 let renderer: ReactTestRenderer | undefined;
 afterEach(() => {
   act(() => renderer?.unmount());
   renderer = undefined;
+  localStorage.clear();
   perms.canSend = true;
   roomState.tombstone = undefined;
   sendMessage.mockReset();
@@ -279,9 +285,7 @@ describe('RoomViewHeader schedule actions', () => {
   it('prefills or resumes edit drafts, guards busy/voice drafts, and targets room vs thread composer', () => {
     const onFocusComposer = vi.fn();
     const store = renderAndOpen({ onFocusComposer });
-    const roomDraftAtom = roomIdToMsgDraftAtomFamily(
-      getRoomInputDraftKey('@me:example.org', '!room:example.org', undefined)
-    );
+    const roomDraftAtom = draftAtomFor();
     const readText = (atom: typeof roomDraftAtom) =>
       store.get(atom).map((n) => SlateNode.string(n));
 
@@ -313,18 +317,18 @@ describe('RoomViewHeader schedule actions', () => {
       result = overlayCapture.props!.onEditTask!(task({ taskId: 'edit-1', threadId: '$other' }));
     });
     expect(result).toBe('prefilled');
-    expect(readText(roomDraftAtom)).toEqual(['!edit_schedule edit-1 ']);
+    expect(readText(roomDraftAtom)).toEqual(['Edit schedule edit-1: ']);
     expect(onFocusComposer).toHaveBeenLastCalledWith(undefined);
     expect(navigateRoomThread).not.toHaveBeenCalled();
 
     // Resuming an existing edit draft preserves user text, while attachments/replies block.
-    store.set(roomDraftAtom, [createParagraphElement('!edit_schedule edit-1 tomorrow')]);
+    store.set(roomDraftAtom, [createParagraphElement('Edit schedule edit-1: tomorrow')]);
     act(() => overlayCapture.openTrigger?.());
     act(() => {
       result = overlayCapture.props!.onEditTask!(task({ taskId: 'edit-1' }));
     });
     expect(result).toBe('prefilled');
-    expect(readText(roomDraftAtom)).toEqual(['!edit_schedule edit-1 tomorrow']);
+    expect(readText(roomDraftAtom)).toEqual(['Edit schedule edit-1: tomorrow']);
 
     const file = new File(['x'], 'report.txt');
     store.set(composerUploadItemsAtom('!room:example.org', undefined), {
@@ -346,9 +350,7 @@ describe('RoomViewHeader schedule actions', () => {
     store.set(composerReplyDraftAtom('!room:example.org', undefined), undefined);
 
     // Full-width thread header targets the thread draft and focuses thread composer.
-    const threadDraftAtom = roomIdToMsgDraftAtomFamily(
-      getRoomInputDraftKey('@me:example.org', '!room:example.org', '$t1')
-    );
+    const threadDraftAtom = draftAtomFor('$t1');
     act(() => {
       renderer?.update(
         <Provider store={store}>
@@ -361,7 +363,37 @@ describe('RoomViewHeader schedule actions', () => {
       result = overlayCapture.props!.onEditTask!(task({ taskId: 'edit-thread' }));
     });
     expect(result).toBe('prefilled');
-    expect(readText(threadDraftAtom)).toEqual(['!edit_schedule edit-thread ']);
+    expect(readText(threadDraftAtom)).toEqual(['Edit schedule edit-thread: ']);
     expect(onFocusComposer).toHaveBeenLastCalledWith('$t1');
   });
+
+  it.each(['!edit_schedule edit-1 tomorrow', 'Edit schedule edit-10: '])(
+    'preserves the unrelated draft %j when editing edit-1',
+    (text) => {
+      const store = renderAndOpen();
+      const draft = [createParagraphElement(text)];
+      store.set(draftAtomFor(), draft);
+      expect(overlayCapture.props!.onEditTask!(task({ taskId: 'edit-1' }))).toBe('draft-busy');
+      expect(store.get(draftAtomFor())).toEqual(draft);
+    }
+  );
+
+  it('prefills Edit for the opaque ID all without allowing Cancel', async () => {
+    const store = renderAndOpen();
+    const opaque = task({ taskId: 'all' });
+    const { onEditTask, onCancelTask } = overlayCapture.props!;
+    act(() => expect(onEditTask!(opaque)).toBe('prefilled'));
+    expect(store.get(draftAtomFor())).toEqual([createParagraphElement('Edit schedule all: ')]);
+    await expect(onCancelTask!(opaque)).rejects.toThrow('Unsupported task ID');
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it.each([{ taskId: 'bad\nid' }, { preApprovedCall: true }])(
+    'does not prefill an edit for %j',
+    (overrides) => {
+      const store = renderAndOpen();
+      expect(overlayCapture.props!.onEditTask!(task(overrides))).toBeUndefined();
+      expect(store.get(draftAtomFor())).toEqual([]);
+    }
+  );
 });

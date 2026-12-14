@@ -2088,6 +2088,21 @@ class StubScenarioTests(unittest.TestCase):
         self.assertIn("Finished **schedulesoon** after 1 tool call(s)", text)
         self.assertIn("Scheduled task task-1", text)
 
+    def test_edit_schedule_scenario_preserves_opaque_ids_in_both_tool_schemas(self) -> None:
+        scenarios = stub_model.tool_scenarios([])
+        for tool_name, task_id in (("scheduler", "slot:Daily/Brief"), ("edit_schedule", "TaSk_007")):
+            with self.subTest(tool=tool_name):
+                body = self.turn(f"Edit schedule {task_id}: change reminder to drink water #EditSchedule")
+                body["tools"] = [{"type": "function", "function": {"name": tool_name}}]
+                arguments = {
+                    "task_id": task_id,
+                    "message": "@helper remind me to drink water",
+                    "description": "Water reminder",
+                }
+                if tool_name == "scheduler":
+                    arguments["action"] = "edit"
+                self.assertEqual(stub_model.plan(body, scenarios), ("tool", tool_name, arguments))
+
     def test_thread_tags_scenarios_adapt_to_consolidated_and_legacy_tools(self) -> None:
         scenarios = stub_model.tool_scenarios([])
 

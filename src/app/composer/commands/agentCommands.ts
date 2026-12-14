@@ -25,14 +25,12 @@ const legacyCommand = (
 export const LEGACY_MINDROOM_COMMANDS: readonly AgentCommandItem[] = [
   legacyCommand('help', '[topic]', 'Get help about available capabilities or a specific topic.'),
   legacyCommand('reload-plugins', '', 'Reload configured plugins (admin only).'),
-  legacyCommand('schedule', '<task>', 'Schedule a task for later execution.'),
   legacyCommand('list_schedules', '', 'List all scheduled tasks.', [
     'listschedule',
     'inspectschedules',
     'inspectschedule',
   ]),
   legacyCommand('cancel_schedule', '<id|all>', 'Cancel one schedule by id or all schedules.'),
-  legacyCommand('edit_schedule', '<id> <task>', 'Update an existing schedule task.'),
   legacyCommand('jobs', '', 'List the background jobs running here.'),
   legacyCommand('cancel_job', '<id|all>', 'Cancel one background job by id or all of them here.'),
   legacyCommand('config', '<operation>', 'Manage MindRoom configuration (admin only).'),

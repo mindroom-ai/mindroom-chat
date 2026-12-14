@@ -767,6 +767,10 @@ REAL_INSTRUCTIONS = [
     "#schedule (without 'soon'): schedule a one-time task with message '@helper remind me to stretch', "
     "new_thread false, delay_seconds 150, and description 'Stretch reminder' (use scheduler(action='create', ...) "
     "or schedule), then reply 'Scheduled.'",
+    "#editschedule: copy the task_id exactly from between 'Edit schedule ' and the ': ' delimiter in the person's "
+    "message. Call scheduler once with action 'edit', that task_id, message '@helper remind me to drink water', "
+    "and description 'Water reminder'. If only edit_schedule is offered, call it with the same arguments except "
+    "action. Then reply with what the tool returned.",
     "#canvas: call show_canvas once with title 'Stub canvas' and exactly this html: "
     "<!doctype html><html><body style='font-family:sans-serif;padding:16px'><h1>Pick a color</h1>"
     "<button id='red'>Red</button> <button id='blue'>Blue</button><script>for (const id of ['red', 'blue']) "

@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { englishCatalog } from '../../i18n/englishResources';
-import { LEGACY_MINDROOM_COMMANDS } from './agentCommands';
+import i18n from '../../i18n/i18n';
+import {
+  agentCommandDescription,
+  LEGACY_MINDROOM_COMMANDS,
+  mergeRuntimeCommands,
+} from './agentCommands';
 
 describe('LEGACY_MINDROOM_COMMANDS', () => {
   it('keeps the frozen legacy command set', () => {
@@ -8,10 +13,8 @@ describe('LEGACY_MINDROOM_COMMANDS', () => {
     expect(names).toEqual([
       'help',
       'reload-plugins',
-      'schedule',
       'list_schedules',
       'cancel_schedule',
-      'edit_schedule',
       'jobs',
       'cancel_job',
       'config',
@@ -42,4 +45,18 @@ describe('LEGACY_MINDROOM_COMMANDS', () => {
       expect(descriptions[command.name]).toBe(command.description);
     });
   });
+});
+
+it('keeps and translates schedule when a runtime explicitly advertises it', () => {
+  const schedule = {
+    name: 'schedule',
+    syntax: '/schedule <task>',
+    description: 'Runtime schedule',
+    builtin: true,
+  };
+  const [command] = mergeRuntimeCommands([{ runtimeId: 'runtime', commands: [schedule] }]);
+  expect(command).toEqual(schedule);
+  expect(agentCommandDescription(i18n.getFixedT('en'), command!)).toBe(
+    'Schedule a task for later execution.'
+  );
 });

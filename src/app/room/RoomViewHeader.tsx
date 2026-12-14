@@ -52,7 +52,11 @@ import {
   RoomSchedulesOverlay,
   usePendingRoomSchedules,
 } from '../schedules/RoomSchedulesButton';
-import { getRoomScheduleCount, isCommandSafeTaskId } from '../schedules/roomSchedules';
+import {
+  buildScheduleEditPrefix,
+  getRoomScheduleCount,
+  isEditableTaskId,
+} from '../schedules/roomSchedules';
 import { RoomDialogOverlay, RoomHeaderCountButton } from '../ui/RoomDialogOverlay';
 import { RoomTriggersDialog } from '../triggers/RoomTriggersDialog';
 import { TriggersIcon } from '../triggers/TriggersIcon';
@@ -117,7 +121,7 @@ export type RoomViewHeaderProps = {
   threadSections?: boolean;
   /** Focuses the target conversation composer after an action closes a header dialog. */
   onFocusComposer?: (targetThreadId?: string) => void;
-  /** False when the active view has no eligible composer to receive an edit command. */
+  /** False when the active view has no eligible composer to receive an edit prompt. */
   canEditSchedule?: boolean;
   openPoll?: () => void;
   computerAvailable?: boolean;
@@ -491,14 +495,14 @@ export function RoomViewHeader({
     [mx, room]
   );
   const editScheduledTask = (task: ParsedScheduledTask): EditScheduledTaskResult => {
-    if (!isCommandSafeTaskId(task.taskId)) return undefined;
+    if (task.preApprovedCall || !isEditableTaskId(task.taskId)) return undefined;
     if (
       store.get(liveCaptureAtom) !== undefined ||
       store.get(pendingVoiceSendDraftAtom)?.recovered
     ) {
       return 'draft-busy';
     }
-    const prefix = `!edit_schedule ${task.taskId} `;
+    const prefix = buildScheduleEditPrefix(task.taskId);
     const draftAtom = roomIdToMsgDraftAtomFamily(
       getRoomInputDraftKey(myUserId, room.roomId, threadId)
     );
