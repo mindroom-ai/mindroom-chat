@@ -84,6 +84,10 @@ const renderRow = (
     card?: Rect;
     cardBelow?: boolean;
     reactionHeight?: number;
+    readingAside?: boolean;
+    readingBodyTop?: number;
+    collapsedLinkTop?: number;
+    onClearance?: (clearance: ReturnType<typeof useToolbarClearance>) => void;
   } = {}
 ) => {
   const {
@@ -92,6 +96,10 @@ const renderRow = (
     card,
     cardBelow,
     reactionHeight,
+    readingAside,
+    readingBodyTop,
+    collapsedLinkTop,
+    onClearance,
   } = options;
   const rowRect = { top: rowTop, bottom: rowTop + rowHeight, left: 0, right: 1000 };
   unmountRow();
@@ -100,36 +108,61 @@ const renderRow = (
     const rowRef = useRef<HTMLDivElement>(null);
     const toolbarRef = useRef<HTMLDivElement>(null);
     const clearance = useToolbarClearance(rowRef, toolbarRef, true);
-    seen.push(clearance);
+    seen.push(clearance?.offset);
+    onClearance?.(clearance);
     const canvas = card && <div {...{ [INLINE_CANVAS_ATTRIBUTE]: '' }} data-testid="canvas" />;
+    const message = (
+      <div ref={rowRef} data-testid="row" data-message-id="message">
+        <div
+          ref={toolbarRef}
+          data-testid="toolbar"
+          style={{ insetBlockStart: `${clearance?.offset ?? offset}px` }}
+        >
+          {reactionHeight !== undefined && (
+            <button
+              type="button"
+              onClick={() => {
+                rowRect.bottom += reactionHeight;
+              }}
+            >
+              👍
+            </button>
+          )}
+        </div>
+        {senderRight !== undefined && <div data-message-sender-line="" data-testid="sender" />}
+        {codeActionsAt !== undefined && <div {...{ [actionsAttribute]: '' }} data-testid="code" />}
+        {(readingAside || readingBodyTop !== undefined) && (
+          <div data-reading-body="" data-testid="body" />
+        )}
+      </div>
+    );
     return (
       <div data-testid="scroller" style={{ overflowY: 'auto', scrollPaddingTop: '100px' }}>
         <div {...{ [TIMELINE_OVERLAY_ATTRIBUTE]: '' }} data-testid="overlay" />
         {!cardBelow && canvas}
-        <div ref={rowRef} data-testid="row">
-          <div
-            ref={toolbarRef}
-            data-testid="toolbar"
-            style={{ insetBlockStart: `${clearance ?? offset}px` }}
-          >
-            {reactionHeight !== undefined && (
-              <button
-                type="button"
-                onClick={() => {
-                  rowRect.bottom += reactionHeight;
-                }}
-              >
-                👍
-              </button>
+        {readingAside ? (
+          <div data-timeline-rows="">
+            {collapsedLinkTop !== undefined && (
+              <div data-index="0" data-testid="previous">
+                <div data-expanded="false" data-testid="clip">
+                  <a href="#proof" data-testid="link">
+                    Proof
+                  </a>
+                </div>
+              </div>
             )}
+            <div data-index="1" data-testid="tile">
+              {message}
+              <aside>
+                <button type="button" data-testid="approval">
+                  Approval history
+                </button>
+              </aside>
+            </div>
           </div>
-          {senderRight !== undefined && <div data-message-sender-line="" data-testid="sender" />}
-          <div data-reading-body="" data-testid="body">
-            {codeActionsAt !== undefined && (
-              <div {...{ [actionsAttribute]: '' }} data-testid="code" />
-            )}
-          </div>
-        </div>
+        ) : (
+          message
+        )}
         {cardBelow && canvas}
       </div>
     );
@@ -139,8 +172,13 @@ const renderRow = (
     scroller: { top: 0, bottom: 800, left: 0, right: 1000 },
     overlay: { top: 110, bottom: 130, left: overlayLeft, right: overlayLeft + 50 },
     row: rowRect,
+    body: { ...rowRect, top: rowTop + (readingBodyTop ?? 0) },
+    tile: { ...rowRect, bottom: rowRect.bottom + 40 },
+    approval: { ...rowRect, top: rowRect.bottom + 4, bottom: rowRect.bottom + 40 },
+    previous: { ...rowRect, top: rowTop - 50, bottom: rowTop },
+    clip: { ...rowRect, top: rowTop - 45, bottom: rowTop - 1 },
+    link: { ...rowRect, top: collapsedLinkTop ?? 0, bottom: rowRect.bottom + 40 },
     sender: { top: rowTop + 4, bottom: rowTop + 26, left: 60, right: senderRight ?? 0 },
-    body: { top: rowTop + 30, bottom: rowRect.bottom, left: 0, right: 1000 },
     code: { top: codeTop, bottom: codeTop + 24, left: 900, right: 980 },
     ...(card && { canvas: card }),
   };
@@ -152,6 +190,11 @@ const renderRow = (
       return rectOf({ top, bottom: top + height, left: 850, right: 1000 });
     }
     return rectOf(rects[this.dataset.testid ?? ''] ?? { top: 0, bottom: 0, left: 0, right: 0 });
+  });
+  vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function (
+    this: HTMLElement
+  ) {
+    return [this.getBoundingClientRect()] as unknown as DOMRectList;
   });
   vi.spyOn(window, 'getComputedStyle').mockImplementation((element) => {
     const style = computed(element);
@@ -179,17 +222,51 @@ describe('useToolbarClearance', () => {
     expect(renderRow(400)).toBeUndefined();
   });
 
+  it('clears the approval history button outside the hovered message but in its tile', () => {
+    expect(
+      renderRow(140, 900, undefined, undefined, undefined, {
+        rowHeight: 30,
+        toolbar: [-30, 32],
+        readingAside: true,
+      })
+    ).toBe(-2);
+  });
+
+  it.each([
+    ['fully', 139, -2],
+    ['partially', 136, -1],
+  ] as const)(
+    'uses only the visible area of a %s clipped link',
+    (_kind, collapsedLinkTop, offset) => {
+      expect(
+        renderRow(140, 900, undefined, undefined, undefined, {
+          rowHeight: 30,
+          toolbar: [-30, 32],
+          readingAside: true,
+          collapsedLinkTop,
+        })
+      ).toBe(offset);
+    }
+  );
+
   it('moves the toolbar of the row right under the [+all] toggle below the toggle', () => {
     // The toggle ends at 130, plus an 8 px gap; the row starts at 140.
     expect(renderRow(140)).toBe(-2);
   });
 
   it('moves the toolbar of the row under the [+all] toggle below its sender line too', () => {
-    // The sender line ends at 166, plus an 8 px gap; the row starts at 140. Even though the
-    // toolbar extends into the reading body here, clearance is only a toolbar offset.
+    // The sender line ends at 166, plus an 8 px gap; the row starts at 140.
     expect(renderRow(140, 900, 1000)).toBe(34);
     // A sender line that ends before the toolbar's span starts, as in Compact, is no reason.
     expect(renderRow(140, 900, 800)).toBe(-2);
+  });
+
+  it('does not request body padding when moving a reading toolbar', () => {
+    const onClearance = vi.fn();
+    // Below the toggle and sender, a pill at 34 would overlap the body starting at 30.
+    renderRow(140, 900, 1000, undefined, undefined, { readingBodyTop: 30, onClearance });
+    // The pill moves to the row end without requesting any inset for the body.
+    expect(onClearance).toHaveBeenLastCalledWith({ offset: 80, placement: undefined });
   });
 
   it('stays over the sender line where the buttons of a code block are further down', () => {
@@ -292,7 +369,8 @@ describe('useToolbarClearance', () => {
     // An expanded canvas in the preceding row now blocks the above-sender position.
     cardAbove.bottom = 388;
     act(() => {
-      row.parentElement!.dispatchEvent(new Event('scroll'));
+      // A scroll inside the row (such as a wide table) does not bubble to the timeline.
+      row.dispatchEvent(new Event('scroll'));
       frames.shift()?.(0);
     });
     expect(toolbar.style.insetBlockStart).toBe('34px');

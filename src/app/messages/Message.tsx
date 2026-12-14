@@ -1126,9 +1126,11 @@ export function Message({
     const tapped = onToolbar || (evt.target === row && (!fromControl || keepOpen));
     // In the phone reading layout, returning focus to a nested control should not open a toolbar,
     // and returning to the reading toolbar should not leave a floating one behind.
+    // Pressing an action on an open keyboard pill must not move it before the click.
     const show =
       !readingToolbar &&
-      (isKeyboardFocus(evt.target) ||
+      ((reading && onToolbar && keepOpen) ||
+        isKeyboardFocus(evt.target) ||
         (pointer === undefined
           ? !reading || keepOpen || onToolbar
           : pointer !== 'mouse' && tapped && !hasInlineCanvas));
@@ -1224,7 +1226,12 @@ export function Message({
     [phoneTap, openMenu]
   );
   useReadingToolbarFit(baseRef, toolbarRef, readingToolbar ? fitReadingToolbar : undefined);
-  const toolbarOffset = useToolbarClearance(baseRef, toolbarRef, floatingToolbar);
+  const clearance = useToolbarClearance(
+    baseRef,
+    toolbarRef,
+    floatingToolbar,
+    reading && focusInside
+  );
 
   const eventId = mEvent.getId() ?? '';
   const senderId = mEvent.getSender() ?? '';
@@ -1585,6 +1592,7 @@ export function Message({
         }
       />
     );
+    const obstructedToolbar = !readingToolbar && clearance?.placement === 'obstructed';
     const toolbarAnchorClass =
       reading || embedded || messageLayout !== MessageLayout.Modern
         ? css.MessageOptionsBaseAbove
@@ -1595,12 +1603,18 @@ export function Message({
         data-find-ignore="true"
         className={classNames(
           css.MessageOptionsBase,
-          readingToolbar ? css.ReadingToolbar : toolbarAnchorClass
+          readingToolbar ? css.ReadingToolbar : toolbarAnchorClass,
+          obstructedToolbar && css.ObstructedMessageOptions
         )}
         style={
           readingToolbar
             ? { visibility: identityWidth === undefined ? 'hidden' : undefined }
-            : { insetBlockStart: toolbarOffset }
+            : {
+                insetBlockStart: clearance?.offset,
+                visibility: obstructedToolbar && !focusInside ? 'hidden' : undefined,
+                insetInlineStart: clearance?.placement === 'start' ? config.space.S400 : undefined,
+                insetInlineEnd: clearance?.placement === 'start' ? 'auto' : undefined,
+              }
         }
       >
         <Menu

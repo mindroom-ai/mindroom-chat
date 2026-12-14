@@ -218,6 +218,11 @@ export const MessageOptionsBaseAbove = style({
   },
 });
 
+// With no clear slot, allow Tab in without putting an unfocused pill over a link.
+export const ObstructedMessageOptions = style({
+  selectors: { '&:not(:focus-within)': { clipPath: 'inset(50%)' } },
+});
+
 const readingToolbarFade = keyframes({ from: { opacity: 0 } });
 export const ReadingToolbar = style({
   selectors: { '&&': { insetBlockStart: '50%', insetInlineEnd: 0, translate: '0 -50%' } },

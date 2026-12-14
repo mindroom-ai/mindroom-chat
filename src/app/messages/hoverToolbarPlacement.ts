@@ -44,6 +44,11 @@ const findScroller = (row: HTMLElement): HTMLElement | undefined => {
 
 /** Marks controls that message action pills must clear, including timeline sibling floats. */
 export const TIMELINE_OVERLAY_ATTRIBUTE = 'data-timeline-overlay';
+// The unread and bottom action floats sit beside the scroller, over the rows.
+const timelineSiblingFloats = (scroller: HTMLElement) =>
+  Array.from(
+    scroller.parentElement?.querySelectorAll(`:scope > [${TIMELINE_OVERLAY_ATTRIBUTE}]`) ?? []
+  );
 /** Marks the card of an inline canvas, not its fallback notice. */
 export const INLINE_CANVAS_ATTRIBUTE = 'data-inline-canvas';
 /** Lets inline cards register with their message row so it can hide the hover toolbar. */
@@ -66,6 +71,11 @@ const CONTENT_ACTIONS = `[data-code-block-actions], [data-file-actions], [${STIC
  * clear of it.
  */
 const SENDER_LINE = '[data-message-sender-line]';
+// Reading pills can cover neighboring text, but not links or other hit targets.
+const READING_HIT_TARGETS = `a[href], a[href] img, button, [role="button"], summary, input, textarea, select,
+  [contenteditable="true"], audio[controls], video[controls], ${CONTENT_ACTIONS}, [${INLINE_CANVAS_ATTRIBUTE}]`;
+// The sender line includes the reading clock, whose own wrapper can be display: contents.
+const READING_NEIGHBOR_TARGETS = `${READING_HIT_TARGETS}, ${SENDER_LINE}, [data-user-id]`;
 // Space kept between the toolbar and such controls, so a control does not read as part of it.
 const CONTROL_GAP_PX = 8;
 // Breathing room below the sticky room header or thread banner while a tall row's toolbar travels.
@@ -75,11 +85,17 @@ const ROW_END_GAP_PX = 4;
 
 /**
  * The lowest point of what floats over the top of a scroller where a toolbar spanning `left` to
- * `right` would sit: the scroller's `scroll-padding-top` (room header and sticky thread banner)
- * plus a small breathing gap, and any controls floating right above the rows (`[+all]`).
+ * `right` would sit, including the sticky header and any top controls (`[+all]`). In the reading
+ * layout, the pill can use the transparent gap that the banner reserves in scroll padding.
  */
-const coveredUntilY = (scroller: HTMLElement, left: number, right: number): number => {
-  let bottom = scroller.getBoundingClientRect().top + readTopInset(scroller) + TRAVEL_GAP_PX;
+const coveredUntilY = (
+  scroller: HTMLElement,
+  left: number,
+  right: number,
+  reading: boolean
+): number => {
+  const inset = reading ? readVisibleTopInset(scroller) : readTopInset(scroller);
+  let bottom = scroller.getBoundingClientRect().top + inset + TRAVEL_GAP_PX;
   scroller.querySelectorAll(`[${TIMELINE_OVERLAY_ATTRIBUTE}]`).forEach((overlay) => {
     const rect = overlay.getBoundingClientRect();
     if (rect.width > 0 && rect.left < right && rect.right > left) {
@@ -218,11 +234,7 @@ export const useReadingToolbarFit = (
         scroll.bottom - readScrollPadding(scroller).bottom
       );
       const width = box.width - bar.width - CONTROL_GAP_PX;
-      // The unread and bottom action floats sit beside the scroller, over the rows.
-      const floats = scroller.parentElement?.querySelectorAll(
-        `:scope > [${TIMELINE_OVERLAY_ATTRIBUTE}]`
-      );
-      const covered = Array.from(floats ?? []).some((element) => {
+      const covered = timelineSiblingFloats(scroller).some((element) => {
         const rect = element.getBoundingClientRect();
         return (
           bar.left < rect.right &&
@@ -259,14 +271,19 @@ export const useReadingToolbarFit = (
  * usual place. Modern headered rows dock above the body at the end of the sender line; follow-ups
  * straddle their top-end edge. The toolbar travels to clear the floating room header, sticky
  * thread banner, `[+all]`, fold buttons, a preceding inline canvas, content actions, and wide
- * sender lines. Measured on scroll/resize while shown, without changing the row height.
+ * sender lines. In the phone reading layout it clears the message body without moving it.
+ * Measured on scroll/resize while shown.
  */
 export const useToolbarClearance = (
   rowRef: RefObject<HTMLElement | null>,
   toolbarRef: RefObject<HTMLElement | null>,
-  shown: boolean
-): number | undefined => {
-  const [clearance, setClearance] = useState<number>();
+  shown: boolean,
+  focused = false
+) => {
+  const [clearance, setClearance] = useState<{
+    offset?: number;
+    placement?: 'start' | 'obstructed';
+  }>();
   const clearanceRef = useRef<typeof clearance>(undefined);
   clearanceRef.current = clearance;
   // The toolbar's usual offset from the top of its row, measured while it sits there.
@@ -287,45 +304,144 @@ export const useToolbarClearance = (
       if (!toolbar) return;
       const rowRect = row.getBoundingClientRect();
       const bar = toolbar.getBoundingClientRect();
+      const readingBody = row.querySelector('[data-reading-body]');
+      const floats = readingBody ? timelineSiblingFloats(scroller) : [];
+      const tile = readingBody && row.closest('[data-timeline-rows] > [data-index]');
+      const scopes = readingBody
+        ? (tile?.parentElement?.querySelectorAll(':scope > [data-index]') ??
+          scroller.querySelectorAll('[data-message-id]'))
+        : [];
       const previous = clearanceRef.current;
-      if (previous === undefined) usualOffset.current = bar.top - rowRect.top;
-      const underBar = (control: Element): Span[] => {
-        const rect = control.getBoundingClientRect();
-        if (!(rect.width > 0 && rect.left < bar.right && rect.right > bar.left)) return [];
-        const top = rect.top - rowRect.top;
-        return [{ top, bottom: top + rect.height }];
+      if (previous?.offset === undefined) usualOffset.current = bar.top - rowRect.top;
+      const usual = usualOffset.current ?? 0;
+      const bodyTop = readingBody
+        ? readingBody.getBoundingClientRect().top - rowRect.top
+        : Infinity;
+      // Stop at the body, not the row edge: the row's padding joins the pill to the hover area.
+      const resting = Math.min(usual, bodyTop - bar.height);
+      const placementAt = (inlineStart: boolean, detached: boolean) => {
+        // Both edges use the same inset. Mirror the measured footprint for the other edge,
+        // regardless of the writing direction or which edge is currently rendered.
+        const currentEdge = inlineStart === (previous?.placement === 'start');
+        const [left, right] = currentEdge
+          ? [bar.left, bar.right]
+          : [rowRect.left + rowRect.right - bar.right, rowRect.left + rowRect.right - bar.left];
+        const underBar = (rect: DOMRect, clip?: DOMRect): Span[] => {
+          if (!(rect.width > 0 && rect.left < right && rect.right > left)) return [];
+          const top = clip ? Math.max(rect.top, clip.top) : rect.top;
+          const bottom = clip ? Math.min(rect.bottom, clip.bottom) : rect.bottom;
+          if (clip && bottom <= top) return [];
+          return [{ top: top - rowRect.top, bottom: bottom - rowRect.top }];
+        };
+        const controlSpan = (control: Element) => underBar(control.getBoundingClientRect());
+        const folds = Array.from(scroller.querySelectorAll(FOLD_BUTTON)).flatMap((button) =>
+          controlSpan(button).map((span) => ({ ...span, ownRow: row.contains(button) }))
+        );
+        const canvases = Array.from(scroller.querySelectorAll(`[${INLINE_CANVAS_ATTRIBUTE}]`))
+          .filter(
+            (card) =>
+              !row.contains(card) &&
+              Boolean(card.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING)
+          )
+          .flatMap((card) => controlSpan(card).map((span) => ({ ...span, ownRow: false })));
+        const contentActions = Array.from(row.querySelectorAll(CONTENT_ACTIONS)).flatMap(
+          controlSpan
+        );
+        const sender = row.querySelector(SENDER_LINE);
+        const [senderLine] = sender ? controlSpan(sender) : [];
+        const covered = coveredUntilY(scroller, left, right, !!readingBody) - rowRect.top;
+        const top =
+          toolbarOffset(
+            resting,
+            covered,
+            rowRect.height,
+            bar.height,
+            [...folds, ...canvases],
+            senderLine,
+            contentActions,
+            currentEdge ? previous?.offset : undefined
+          ) ?? resting;
+        if (!readingBody) return top;
+
+        const visibleBottom = Math.min(
+          window.innerHeight,
+          scroller.getBoundingClientRect().bottom - readScrollPadding(scroller).bottom
+        );
+        // Only focus can keep the pill open beyond pointer reach of the row.
+        const firstTop = Math.max(covered, detached ? -rowRect.top : -bar.height);
+        const visibleEnd = visibleBottom - rowRect.top - bar.height;
+        const lastTop = detached ? visibleEnd : Math.min(rowRect.height, visibleEnd);
+        if (firstTop > lastTop) return undefined;
+        const firstY = rowRect.top + firstTop;
+        const lastY = rowRect.top + lastTop + bar.height;
+        const targetsIn = (scope: Element, exclude: Element, selector = READING_HIT_TARGETS) =>
+          Array.from(scope.querySelectorAll(selector))
+            .filter((target) => !exclude.contains(target))
+            .flatMap((target) => {
+              // Client rects still include the part hidden by a collapsed message.
+              const clip = target.closest('[data-expanded="false"]')?.getBoundingClientRect();
+              return Array.from(target.getClientRects()).flatMap((rect) => underBar(rect, clip));
+            });
+        // A tile can contain other messages and controls outside the hovered message.
+        const neighboringTargets = Array.from(scopes).flatMap((scope) => {
+          if (scope === row) return [];
+          const rect = scope.getBoundingClientRect();
+          return rect.top < lastY && rect.bottom > firstY
+            ? targetsIn(scope, row, READING_NEIGHBOR_TARGETS)
+            : [];
+        });
+        const blockers = [
+          // Keep toolbarOffset's control gap when using a fallback placement too.
+          ...[...folds, ...canvases].map(({ top, bottom }) => ({
+            top: top - CONTROL_GAP_PX,
+            bottom: bottom + CONTROL_GAP_PX,
+          })),
+          ...floats.flatMap(controlSpan),
+          ...neighboringTargets,
+        ];
+        // At the opposite edge, the resting pill can reach the row's avatar-side controls.
+        if (inlineStart) blockers.push(...targetsIn(row, toolbar));
+        const overlaps = (at: number, span: Span) => at < span.bottom && at + bar.height > span.top;
+        const fits = (at: number) =>
+          at >= firstTop && at <= lastTop && !blockers.some((span) => overlaps(at, span));
+        if (top + bar.height <= bodyTop && fits(top)) return top;
+
+        if (!inlineStart) blockers.push(...targetsIn(row, toolbar));
+        if (senderLine) blockers.push(senderLine);
+        if (fits(rowRect.height)) return rowRect.height;
+        if (fits(top)) return top;
+        if (detached) {
+          let above = Math.min(resting, lastTop);
+          for (const span of blockers.sort((a, b) => b.bottom - a.bottom)) {
+            if (overlaps(above, span)) above = span.top - bar.height;
+          }
+          if (fits(above)) return above;
+        }
+        const clearTop = blockers
+          .sort((a, b) => a.top - b.top)
+          .reduce((at, span) => (overlaps(at, span) ? span.bottom : at), firstTop);
+        return fits(clearTop) ? clearTop : undefined;
       };
-      const folds = Array.from(scroller.querySelectorAll(FOLD_BUTTON)).flatMap((button) =>
-        underBar(button).map((span) => ({ ...span, ownRow: row.contains(button) }))
-      );
-      const canvases = Array.from(scroller.querySelectorAll(`[${INLINE_CANVAS_ATTRIBUTE}]`))
-        .filter(
-          (card) =>
-            !row.contains(card) &&
-            Boolean(card.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING)
-        )
-        .flatMap((card) => underBar(card).map((span) => ({ ...span, ownRow: false })));
-      const contentActions = Array.from(row.querySelectorAll(CONTENT_ACTIONS)).flatMap(underBar);
-      const sender = row.querySelector(SENDER_LINE);
-      const [senderLine] = sender ? underBar(sender) : [];
-      const covered = coveredUntilY(scroller, bar.left, bar.right) - rowRect.top;
-      const offset = toolbarOffset(
-        usualOffset.current ?? 0,
-        covered,
-        rowRect.height,
-        bar.height,
-        [...folds, ...canvases],
-        senderLine,
-        contentActions,
-        previous
-      );
-      if (offset !== previous) setClearance(offset);
+
+      const fit = (detached: boolean) => {
+        const end = placementAt(false, detached);
+        if (end !== undefined) return { top: end };
+        const start = placementAt(true, detached);
+        return start === undefined ? undefined : { top: start, placement: 'start' as const };
+      };
+      const position = fit(false) ?? (focused ? fit(true) : undefined);
+      const top = position?.top;
+      const offset = top === usual ? undefined : top;
+      const placement = position ? position.placement : 'obstructed';
+      if (offset !== previous?.offset || placement !== previous?.placement) {
+        setClearance({ offset, placement });
+      }
     };
     place();
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(place);
     };
-    scroller.addEventListener('scroll', schedule, { passive: true });
+    scroller.addEventListener('scroll', schedule, { passive: true, capture: true });
     // Folding or unfolding the row moves its own fold button. A reply's timing or run details
     // arriving with a later edit widen its sender line, which on narrow screens can reach the bar.
     const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(schedule);
@@ -335,11 +451,11 @@ export const useToolbarClearance = (
     const senderLine = row.querySelector(SENDER_LINE);
     if (senderLine) resize?.observe(senderLine);
     return () => {
-      scroller.removeEventListener('scroll', schedule);
+      scroller.removeEventListener('scroll', schedule, true);
       resize?.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [rowRef, toolbarRef, shown]);
+  }, [rowRef, toolbarRef, shown, focused]);
 
   return clearance;
 };
