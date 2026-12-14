@@ -154,10 +154,11 @@ const view = (
 /** The list's rows in order: a section's header as `#id count`, a card as its root ID. */
 const rows = () =>
   [...document.querySelectorAll<HTMLElement>('[data-compact-section], [data-scroll-anchor]')].map(
-    (row) =>
-      row.dataset.compactSection !== undefined
-        ? `#${row.dataset.compactSection} ${row.textContent?.split(' · ')[1] ?? ''}`
-        : row.dataset.scrollAnchor
+    (row) => {
+      if (row.dataset.compactSection === undefined) return row.dataset.scrollAnchor;
+      const count = row.querySelector('[data-workflow-count] > :not([aria-hidden])')?.textContent;
+      return `#${row.dataset.compactSection} ${count ?? ''}`;
+    }
   );
 const header = (id: string) => {
   const row = document.querySelector(`[data-compact-section="${id}"]`);
@@ -598,6 +599,35 @@ describe('the Compact room in sections', () => {
     expect(header('done').getAttribute('aria-expanded')).toBe('false');
     // A header is no card: the scroll position is never restored against it.
     expect(document.querySelector('[data-compact-section][data-scroll-anchor]')).toBeNull();
+  });
+
+  it('keeps empty and folded headers in order without stopping keyboard navigation', () => {
+    localStorage.setItem(
+      `compactRoomSections:${ME}`,
+      JSON.stringify({ v: 3, on: true, folded: ['later'] })
+    );
+    const sections: CompactThreadSection[] = [
+      { id: 'needsYou', rootIds: [] },
+      { id: 'working', rootIds: ['$job'] },
+      { id: 'later', rootIds: ['$snoozed'] },
+      { id: 'quiet', rootIds: ['$old'] },
+    ];
+    state.sections = sections;
+    const { container, rerender } = render(view(['$job', '$snoozed', '$old']));
+    expect(rows()).toEqual(['#needsYou 0', '#working 1', '$job', '#later 1', '#quiet 1', '$old']);
+    const job = container.querySelector<HTMLButtonElement>('[data-thread-root-id="$job"]')!;
+    act(() => {
+      focusCompactCard(job);
+    });
+
+    state.sections = sections.map((section) =>
+      section.id === 'later' ? { ...section, rootIds: ['$snoozed', '$another'] } : section
+    );
+    rerender(view(['$job', '$snoozed', '$another', '$old']));
+    expect(rows()).toEqual(['#needsYou 0', '#working 1', '$job', '#later 2', '#quiet 1', '$old']);
+    expect(document.activeElement).toBe(job);
+    fireEvent.keyDown(job, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(container.querySelector('[data-thread-root-id="$old"]'));
   });
 
   it.each([false, true])(

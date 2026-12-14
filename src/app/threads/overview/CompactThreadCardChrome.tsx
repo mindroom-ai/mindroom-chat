@@ -154,9 +154,8 @@ export const renderCompactBlockRow = (
   );
 
 export const renderCompactSections = (p: {
-  groupDescriptors: readonly CompactBlockGroup[];
+  groups: readonly { group: CompactBlockGroup; rows: readonly CompactBlockRow[] }[];
   quietStaleAction?: StaleCleanupAction;
-  rows: readonly (readonly CompactBlockRow[])[];
   folded: readonly CompactThreadSectionId[];
   fixedDone: boolean;
   emptyNeedsYouLabel?: string;
@@ -168,11 +167,10 @@ export const renderCompactSections = (p: {
   motionKey?: (id: CompactThreadSectionId) => string;
   bucketMotion?: WorkflowBucketMotion;
 }): ReactNode[] =>
-  p.rows.flatMap((groupRows, index) => {
-    const group = p.groupDescriptors[index];
-    const cards = groupRows.map((row) => renderCompactBlockRow(row, p.scrollRef, p.renderCard));
-    if (group?.pinned) return <PinnedThreadsSection key={group.key}>{cards}</PinnedThreadsSection>;
-    const section = group?.section;
+  p.groups.flatMap(({ group, rows }) => {
+    const cards = rows.map((row) => renderCompactBlockRow(row, p.scrollRef, p.renderCard));
+    if (group.pinned) return <PinnedThreadsSection key={group.key}>{cards}</PinnedThreadsSection>;
+    const section = group.section;
     const count = section ? (p.getCount?.(section) ?? section.rootIds.length) : 0;
     const emptyNeedsYou = section?.id === 'needsYou' && section.rootIds.length === 0 && count === 0;
     const header = section && (
@@ -195,8 +193,8 @@ export const renderCompactSections = (p: {
     );
     return [
       ...(header ? [header] : []),
-      ...(group?.band ? [<CompactTimeBandDivider key={group.key} band={group.band} />] : []),
-      ...(group?.staleDivider
+      ...(group.band ? [<CompactTimeBandDivider key={group.key} band={group.band} />] : []),
+      ...(group.staleDivider
         ? [<CompactStaleThreadsDivider key={group.key} {...group.staleDivider} />]
         : []),
       ...cards,

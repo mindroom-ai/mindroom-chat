@@ -6,6 +6,7 @@ import { PaneCollapsedContext, PassivePeekContext } from '../../lib/hooks/usePan
 import type { ThreadRecord } from '../../event-store/threads/types';
 import { type ScrollAnchorMemory, useScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import { stubCompactLayout, tickFrames as tick } from './compactBlocks.test.shared';
+import type { CompactBlockGroup } from './compactBlockGroups';
 import { takeCompactFocusRequest } from './compactFocusRequest';
 import { useCompactBlocks } from './useCompactBlocks';
 
@@ -24,9 +25,11 @@ const getHeight = (row: HTMLElement) =>
     ? Number.parseFloat(row.style.height) || 0
     : height(row.dataset.scrollAnchor) * (row.hasAttribute('inert') ? 0.96 : 1);
 
+const cardGroup = (rootIds: string[]): CompactBlockGroup[] => [{ key: 'cards', rootIds }];
+
 type Props = {
   memory?: ScrollAnchorMemory;
-  shown?: Record<string, string[]>;
+  shown?: readonly CompactBlockGroup[];
   records?: ReadonlyMap<string, ThreadRecord>;
   protectedId?: string;
   indexPending?: boolean;
@@ -48,7 +51,7 @@ function List(props: Props) {
   const block = useCompactBlocks({
     ...props,
     memory,
-    groups: props.shown ?? { cards: ids },
+    groups: props.shown ?? cardGroup(ids),
     roomId,
     scrollRef,
     contentRef,
@@ -63,6 +66,7 @@ function List(props: Props) {
   });
   props.onIds?.(block.liveIds);
   props.onEnd?.(block.prepareEnd);
+  const rows = block.groups.flatMap((group) => group.rows);
   return (
     <div
       ref={scrollRef}
@@ -71,7 +75,7 @@ function List(props: Props) {
       data-ready={block.placeReady}
     >
       <div ref={contentRef} style={{ rowGap: props.rowGap ?? gap, fontSize }}>
-        {block.rows.flat().map((row) =>
+        {rows.map((row) =>
           // eslint-disable-next-line no-nested-ternary
           typeof row === 'string' && props.blank?.(row) ? null : typeof row === 'string' ? (
             (props.renderCard?.(row) ?? (
@@ -203,7 +207,8 @@ it('only admits the next offscreen probe on a frame, even when the parent rerend
 });
 
 it('discovers hundreds of cards without a commit and passive-effect update loop', () => {
-  const shown = { cards: Array.from({ length: 720 }, (_, i) => `$row${i}`) };
+  const cards = Array.from({ length: 720 }, (_, i) => `$row${i}`);
+  const shown = cardGroup(cards);
   const memory: ScrollAnchorMemory = new Map();
   let mounts = 0;
   function Card({ id, onMount }: { id: string; onMount: () => void }) {
@@ -229,13 +234,13 @@ it('discovers hundreds of cards without a commit and passive-effect update loop'
   const { container } = render(<Parent />);
   const view = container.querySelector<HTMLElement>('[data-view]')!;
   expect(mounts).toBe(24);
-  for (let i = 0; i < shown.cards.length / 12 && view.dataset.complete !== 'true'; i += 1) {
+  for (let i = 0; i < cards.length / 12 && view.dataset.complete !== 'true'; i += 1) {
     const before = mounts;
     tick(1);
     expect(mounts - before).toBeLessThanOrEqual(12);
   }
   expect(view.dataset.complete).toBe('true');
-  expect(mounts).toBe(shown.cards.length);
+  expect(mounts).toBe(cards.length);
 });
 
 it.each(['width', 'font'] as const)(
@@ -280,21 +285,21 @@ it('handles partial-index restores: retention on clamp, non-wheel takeover, and 
   const id = '$row23';
   const clamped = mount({
     memory: new Map([['!room', { scrollTop: 1, anchors: [{ key: id, offset: 160 }] }]]),
-    shown: { cards: ids.slice(0, 24) },
+    shown: cardGroup(ids.slice(0, 24)),
     indexPending: true,
   });
   Object.defineProperty(clamped.view, 'scrollHeight', { configurable: true, value: 1130 });
   clamped.view.scrollTop = 650;
   Object.defineProperty(clamped.view, 'scrollHeight', { value: 1180 });
   tick(1);
-  clamped.rerender({ shown: { cards: [...ids.filter((r) => r !== id), id] } });
+  clamped.rerender({ shown: cardGroup([...ids.filter((r) => r !== id), id]) });
   expect(anchor(clamped.view, '$row23')).not.toBeNull();
   expect(anchor(clamped.view, '$row6')).not.toBeNull();
   clamped.unmount();
 
   const taken = mount({
     memory: new Map([['!room', { scrollTop: 3400, anchors: [{ key: '$row38', offset: 160 }] }]]),
-    shown: { cards: ids.slice(0, 40) },
+    shown: cardGroup(ids.slice(0, 40)),
   });
   tick(6);
   layout.scroll(taken.view, 3400);
@@ -305,12 +310,12 @@ it('handles partial-index restores: retention on clamp, non-wheel takeover, and 
   const extent = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(1030);
   const small = mount({
     memory: new Map([['!room', { scrollTop: 1, anchors: [{ key: '$row10', offset: 160 }] }]]),
-    shown: { cards: ids.slice(0, 11) },
+    shown: cardGroup(ids.slice(0, 11)),
     indexPending: true,
   });
   expect(small.view.dataset.ready).toBe('false');
   extent.mockReturnValue(2020);
-  small.rerender({ shown: { cards: ids.slice(0, 21) } });
+  small.rerender({ shown: cardGroup(ids.slice(0, 21)) });
   expect(small.view.dataset.ready).toBe('true');
 });
 
@@ -340,7 +345,7 @@ it('bounds two distant runs, ignores no-op scrolls, and settles when empty', () 
   idle.unmount();
 
   onIds.mockClear();
-  mount({ shown: { cards: [] }, onIds });
+  mount({ shown: cardGroup([]), onIds });
   tick(3);
   const renders = onIds.mock.calls.length;
   tick(6);
@@ -430,12 +435,12 @@ it('keeps observer, liveIds, and spacer stable on index refreshes, and rediscove
   expect(anchor(view, id)).toBeNull();
   expect(view.querySelector('[data-compact-spacer]')).toBe(spacer);
 
-  const filtered = { cards: ids.filter((key) => key !== id) };
+  const filtered = cardGroup(ids.filter((key) => key !== id));
   rerender({ records, shown: filtered });
-  rerender({ records, shown: { cards: ids } });
+  rerender({ records, shown: cardGroup(ids) });
   expect(view.dataset.complete).toBe('true');
   rerender({ records: new Map(), shown: filtered });
-  rerender({ records, shown: { cards: ids } });
+  rerender({ records, shown: cardGroup(ids) });
   expect(view.dataset.complete).toBe('false');
   tick(2);
   expect(view.dataset.complete).toBe('true');
@@ -507,7 +512,11 @@ it('prepares the full last screen on End across short sections, releases on scro
   const onEnd = (prepare: () => void) => {
     prepareEnd = prepare;
   };
-  const shown = { working: ids.slice(0, 94), later: ids.slice(94, 95), done: ids.slice(95) };
+  const shown = [
+    { key: 'working', rootIds: ids.slice(0, 94) },
+    { key: 'later', rootIds: ids.slice(94, 95) },
+    { key: 'done', rootIds: ids.slice(95) },
+  ];
   const grouped = mount({ shown, onEnd });
   tick(14);
   layout.scroll(grouped.view, 20 * 199.25);
@@ -535,18 +544,18 @@ it('prepares the full last screen on End across short sections, releases on scro
   grouped.unmount();
 
   width = 390;
-  const filtered = mount({ shown: { cards: ids.slice(0, 60) }, onEnd });
+  const filtered = mount({ shown: cardGroup(ids.slice(0, 60)), onEnd });
   tick(12);
   layout.scroll(filtered.view, 30 * 199.25 - clientHeight);
   act(() => prepareEnd());
   tick(1);
-  filtered.rerender({ shown: { cards: ids } });
+  filtered.rerender({ shown: cardGroup(ids) });
   expect(anchor(filtered.view, '$row59')).not.toBeNull();
   expect(anchor(filtered.view, '$row95')).toBeNull();
   filtered.unmount();
 
   const onIds = vi.fn();
-  mount({ shown: { cards: ids.slice(0, 20) }, onIds, onEnd });
+  mount({ shown: cardGroup(ids.slice(0, 20)), onIds, onEnd });
   tick(3);
   const renders = onIds.mock.calls.length;
   act(() => prepareEnd());
@@ -639,7 +648,7 @@ it('cancels pending measurement while collapsed and catches up on current rows a
   const memory: ScrollAnchorMemory = new Map();
   const tree = (collapsed: boolean, cards = ids) => (
     <PaneCollapsedContext.Provider value={collapsed}>
-      <List memory={memory} shown={{ cards }} />
+      <List memory={memory} shown={cardGroup(cards)} />
     </PaneCollapsedContext.Provider>
   );
   const { container, rerender } = render(tree(false));
@@ -711,7 +720,7 @@ it('shows the new first card on a passive Back peek when the list was left at th
   const tree = (phase: 'active' | 'hidden' | 'peek', cards = ids) => (
     <Activity mode={phase === 'hidden' ? 'hidden' : 'visible'}>
       <PassivePeekContext.Provider value={phase !== 'active'}>
-        <List memory={memory} shown={{ cards }} restoreAnchors />
+        <List memory={memory} shown={cardGroup(cards)} restoreAnchors />
       </PassivePeekContext.Provider>
     </Activity>
   );
@@ -739,7 +748,11 @@ it('shows the new first card on a passive Back peek when the list was left at th
 });
 
 it('shows no spacers in the viewport on a warm passive Back remount at the top', () => {
-  const shown = { working: ids.slice(0, 1), later: ids.slice(1, 2), done: ids.slice(2, 32) };
+  const shown = [
+    { key: 'working', rootIds: ids.slice(0, 1) },
+    { key: 'later', rootIds: ids.slice(1, 2) },
+    { key: 'done', rootIds: ids.slice(2, 32) },
+  ];
   // At zero there is nothing to restore, so isolate Compact from anchor restoration.
   const active = mount({ shown });
   tick(12);
@@ -820,7 +833,11 @@ it('shows no spacers when a cold Back peek from a directly opened thread clamps'
   // The stub's scroll extent excludes gaps, so use none in either the fixture or its rects.
   vi.restoreAllMocks();
   setupLayout({ gap: 0, clampScrollTop: true });
-  const shown = { working: ids.slice(0, 94), later: ids.slice(94, 95), done: ids.slice(95) };
+  const shown = [
+    { key: 'working', rootIds: ids.slice(0, 94) },
+    { key: 'later', rootIds: ids.slice(94, 95) },
+    { key: 'done', rootIds: ids.slice(95) },
+  ];
   const memory: ScrollAnchorMemory = new Map();
   const target = '$row95';
   takeCompactFocusRequest(memory, '!room', { eventId: target, entryKey: undefined, preview: true });

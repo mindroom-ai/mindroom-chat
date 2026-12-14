@@ -14,16 +14,12 @@ type VirtualListOptions = Omit<Parameters<typeof useCompactBlocks>[0], 'groups'>
 };
 
 export function useVirtualCompactList(
-  groupDescriptors: readonly CompactBlockGroup[],
+  groups: readonly CompactBlockGroup[],
   { keyScope, ...options }: VirtualListOptions
 ) {
   const { scrollRef, contentRef, memory, roomId, target, getRowId } = options;
-  const groups = useMemo(
-    () => Object.fromEntries(groupDescriptors.map(({ key, rootIds }) => [key, rootIds])),
-    [groupDescriptors]
-  );
   const scope = keyScope ?? roomId;
-  const ids = useMemo(() => Object.values(groups).flat(), [groups]);
+  const ids = useMemo(() => groups.flatMap(({ rootIds }) => rootIds), [groups]);
   const idOf = useMemo(() => rowIdToCardId(getRowId), [getRowId]);
   const [intent, setIntent] = useState<{
     id: string;

@@ -238,11 +238,10 @@ export function CompactRoomVerticalBody({
         {notice}
         {emptyContent ??
           renderCompactSections({
-            groupDescriptors,
+            groups: blocks.groups,
             quietStaleAction,
             bucketMotion,
             countPending,
-            rows: blocks.rows,
             folded,
             fixedDone,
             emptyNeedsYouLabel,
