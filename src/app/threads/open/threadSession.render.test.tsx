@@ -154,9 +154,8 @@ const mountThreadSession = async ({
       publishSyncGapRecovery: true,
       ...workOptions,
     });
-    const { pagination, bindRuntime } = useThreadPagination(session.commands, route);
     const { history } = session.snapshot;
-    bindRuntime({
+    const pagination = useThreadPagination(session.commands, route, {
       mx,
       room,
       sessionId: runtime.sessionId,

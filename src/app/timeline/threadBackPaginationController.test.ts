@@ -10,8 +10,6 @@ import {
 
 const request: ThreadPaginationRequest = {
   lease: { roomId: '!room:test', threadId: '$thread', generation: 0 },
-  direction: 'backward',
-  requestId: 1,
 };
 
 type HarnessProps = {
@@ -106,7 +104,7 @@ describe('backward request fencing', () => {
   it('refuses a second begin while a request owns back pagination', () => {
     const { getController, renderer } = renderController();
     getController().begin(request);
-    expect(getController().begin({ ...request, requestId: 2 })).toBe(false);
+    expect(getController().begin({ ...request })).toBe(false);
     expect(getController().owns(request)).toBe(true);
     renderer.unmount();
   });
@@ -114,7 +112,7 @@ describe('backward request fencing', () => {
     const { getController, renderer } = renderController();
     getController().begin(request);
     getController().reset();
-    const next = { ...request, requestId: 2, lease: { ...request.lease, generation: 2 } };
+    const next = { lease: { ...request.lease, generation: 2 } };
     getController().begin(next);
     getController().finish(request);
     expect(getController().owns(next)).toBe(true);
@@ -125,7 +123,7 @@ describe('backward request fencing', () => {
     getController().begin(request);
     getController().finish(request);
     expect(getController().owns(request)).toBe(false);
-    expect(getController().begin({ ...request, requestId: 2 })).toBe(true);
+    expect(getController().begin({ ...request })).toBe(true);
     renderer.unmount();
   });
 });

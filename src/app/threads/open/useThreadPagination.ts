@@ -21,6 +21,7 @@ import {
 import { countCacheProbe } from '../../event-store/cache/cacheProbe';
 import { compareCachedPaginationAnchors } from '../../event-store/cache/eventCacheTokenUtils';
 import type { PersistThreadEventCache } from '../../event-store/engine/enginePersistFacade';
+import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { getEarliestLoadedReplyAnchor } from './threadOpenBackwardCursor';
 import type {
   ThreadPagination,
@@ -42,52 +43,43 @@ type ThreadPaginationRuntime = {
   viewport: ThreadPrependViewportPort;
 };
 
-/** Pending state initializes before virtualizer reads; runtime binds after viewport setup. */
-export const useThreadPagination = (session: ThreadSessionCommands, route: ThreadRoute) => {
+export const useThreadPagination = (
+  session: ThreadSessionCommands,
+  route: ThreadRoute,
+  runtime: ThreadPaginationRuntime
+): ThreadPagination => {
+  const runtimeRef = useLatestRef(runtime);
   const [, publish] = useState(0);
   const [owner] = useState(() => {
-    let runtime: ThreadPaginationRuntime | undefined;
     let identity = route;
     let alive = true;
-    let nextRequestId = 0;
-    const active: Partial<
-      Record<
-        ThreadPaginationRequest['direction'],
-        { request: ThreadPaginationRequest; viewport?: ThreadPrependViewportPort }
-      >
-    > = {};
+    let active: { request: ThreadPaginationRequest; viewport: ThreadPrependViewportPort } | undefined;
     const wake = () => {
       if (alive) publish((revision) => revision + 1);
     };
     const isCurrent = (request: ThreadPaginationRequest) =>
-      alive && active[request.direction]?.request === request && session.isCurrent(request.lease);
-    const reset = (notify = true) => {
-      for (const slot of Object.values(active)) slot?.viewport?.finish(slot.request);
-      delete active.backward;
-      delete active.forward;
-      if (notify) wake();
+      alive && active?.request === request && session.isCurrent(request.lease);
+    const reset = () => {
+      active?.viewport.finish(active.request);
+      active = undefined;
     };
     const finish = (request: ThreadPaginationRequest) => {
-      const slot = active[request.direction];
-      if (slot?.request !== request) return;
-      delete active[request.direction];
+      if (active?.request !== request) return;
+      const { viewport } = active;
+      active = undefined;
       wake();
-      slot.viewport?.finish(request);
+      viewport.finish(request);
     };
     const paginateBack = async (singlePage = false): Promise<boolean> => {
       const lease = session.captureLease();
-      if (!runtime || !lease || active.backward) return false;
-      const current = runtime;
+      if (!lease || active) return false;
+      const current = runtimeRef.current;
       const { mx, room, sessionId, thread, threadEvents, viewport, beginThreadCacheWrite } =
         current;
       const persistThreadEventCache = beginThreadCacheWrite();
-      const request: ThreadPaginationRequest = {
-        lease,
-        direction: 'backward',
-        requestId: ++nextRequestId,
-      };
+      const request: ThreadPaginationRequest = { lease };
       if (!viewport.begin(request)) return false;
-      active.backward = { request, viewport };
+      active = { request, viewport };
       wake();
       session.beginManualHistoryRead();
       const stillCurrent = () => {
@@ -234,46 +226,17 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
         finish(request);
       }
     };
-    const paginateFront = async () => {
-      const lease = session.captureLease();
-      if (!runtime?.thread || !lease || active.forward) return;
-      const { mx, thread, beginThreadCacheWrite } = runtime;
-      const persistThreadEventCache = beginThreadCacheWrite();
-      const linked = getLinkedTimelines(thread.getUnfilteredTimelineSet().getLiveTimeline());
-      const last = linked[linked.length - 1];
-      if (!last?.getPaginationToken(Direction.Forward)) return;
-      const request: ThreadPaginationRequest = {
-        lease,
-        direction: 'forward',
-        requestId: ++nextRequestId,
-      };
-      active.forward = { request };
-      wake();
-      try {
-        const [error] = await to(
-          mx.paginateEventTimeline(last, { backwards: false, limit: THREAD_BATCH_SIZE })
-        );
-        if (error) return;
-        const tailLoaded = !last.getPaginationToken(Direction.Forward);
-        persistThreadEventCache(
-          lease.threadId,
-          getThreadTimelineEvents(thread),
-          thread.rootEvent,
-          undefined,
-          tailLoaded
-        );
-        if (!isCurrent(request)) return;
-        session.commitPage(lease, { kind: 'front-network', tailLoaded });
-      } finally {
-        finish(request);
-      }
+    const pagination: ThreadPagination = {
+      paginateBack: async () => {
+        await paginateBack();
+      },
+      paginateBackForFind: () => paginateBack(true),
+      isPending: () => !!active,
     };
     return {
+      pagination,
       observeRoute: (next: ThreadRoute) => {
-        if (identity.roomId !== next.roomId || identity.threadId !== next.threadId) {
-          reset(false);
-          runtime = undefined;
-        }
+        if (identity.roomId !== next.roomId || identity.threadId !== next.threadId) reset();
         identity = next;
       },
       mount: () => {
@@ -281,18 +244,8 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
       },
       cleanup: () => {
         alive = false;
-        reset(false);
+        reset();
       },
-      bindRuntime: (next: ThreadPaginationRuntime) => {
-        runtime = next;
-      },
-      paginateBack: async () => {
-        await paginateBack();
-      },
-      paginateBackForFind: () => paginateBack(true),
-      paginateFront,
-      isPending: (direction: ThreadPaginationRequest['direction']) => !!active[direction],
-      reset: () => reset(),
     };
   });
   owner.observeRoute(route);
@@ -300,16 +253,5 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
     owner.mount();
     return owner.cleanup;
   }, [owner]);
-  const pagination: ThreadPagination = {
-    snapshot: {
-      backward: owner.isPending('backward') ? 'pending' : 'idle',
-      forward: owner.isPending('forward') ? 'pending' : 'idle',
-    },
-    paginateBack: owner.paginateBack,
-    paginateBackForFind: owner.paginateBackForFind,
-    paginateFront: owner.paginateFront,
-    isPending: owner.isPending,
-    reset: owner.reset,
-  };
-  return { pagination, bindRuntime: owner.bindRuntime };
+  return owner.pagination;
 };

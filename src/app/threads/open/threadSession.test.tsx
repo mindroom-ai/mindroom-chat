@@ -713,7 +713,7 @@ describe('thread session opening', () => {
     view.rerender({ roomId: route.roomId });
     act(() => {
       expect(
-        view.session.commands.commitPage(lease, { kind: 'front-network', tailLoaded: true })
+        view.session.commands.commitPage(lease, { kind: 'back-network' })
       ).toBe(false);
     });
     expect(view.session.snapshot.history.tailLoaded).toBe(false);
@@ -1295,6 +1295,18 @@ describe('thread session opening', () => {
       expect(view.session.snapshot.history.tailLoaded).toBe(!hasForwardGap);
       expect(view.session.snapshot.timelineRevision).toBe(revision + 1);
       expect(viewport.requestLatestPin).not.toHaveBeenCalled();
+
+      if (hasForwardGap) {
+        const live = timelineSet.getLiveTimeline();
+        fixture.bootstrap.mockImplementationOnce(async () => {
+          live.setPaginationToken(null, Direction.Forward);
+          return false;
+        });
+        await act(async () => {
+          expect(await view.session.commands.refreshLatest('$a', fixture.runtime)).toBe(true);
+        });
+        expect(view.session.snapshot.history.tailLoaded).toBe(true);
+      }
     }
   );
 
