@@ -201,7 +201,7 @@ export const Readout = style({
   textOverflow: 'ellipsis',
   pointerEvents: 'none',
 });
-const readoutVisible = `${FooterInput}:has(> ${Readout}):not(:focus-within) input`;
+const readoutVisible = `${FooterInput}:has(> ${Readout}):not(:focus-within) ${Input}`;
 globalStyle(readoutVisible, { '@media': { '(forced-colors: none)': { color: 'transparent' } } });
 // Register separately so a browser that only implements one pseudo-element still hides it.
 for (const nativeText of ['::-webkit-datetime-edit', '::-webkit-date-and-time-value']) {
