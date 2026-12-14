@@ -28,7 +28,7 @@ import { DISPOSABLE_HOMESERVER, disposableHomeserverIsUp } from './helpers/dispo
  * exports the variables above for them. A run that names `app-store-screenshots` gets Sam Rivera's
  * room and its account as the primary one. It never registers anything on another homeserver.
  * Shell i18n and minimap require this exact disposable homeserver because they seed their own
- * fixtures. Shell i18n creates its own user and does not use the primary account.
+ * fixtures and users without using the primary account.
  * Variables that are already set win.
  */
 

@@ -72,8 +72,9 @@ for (const viewport of [
         threadPath(roomId, rootId)
       );
       const thread = page.getByTestId('thread-column');
-      const banner = thread.locator('[data-thread-context-summary]').locator('xpath=../../../..');
-      const scroll = thread.locator('[data-thread-count]').locator('xpath=../..');
+      const banner = thread.locator('[data-thread-context-banner]');
+      const summary = banner.locator('[data-thread-context-summary]');
+      const scroll = thread.locator('[data-thread-header-scroller]');
       const footer = thread.locator('[data-footer-of="thread"]');
       const composer = footer.locator('[data-editable-name="RoomInput"]');
       const lastMessage = thread.getByText('Design note 16:', { exact: false });
@@ -87,6 +88,7 @@ for (const viewport of [
         return messageBox.y - headerBox.y - headerBox.height;
       };
       await expect(banner).toBeVisible();
+      await expect(summary).toBeVisible();
       await expect(lastMessage).toBeInViewport();
       await expect.poll(distanceFromBottom).toBeLessThan(2);
       const initialBanner = await banner.boundingBox();
@@ -215,6 +217,7 @@ for (const viewport of [
       await banner.getByRole('button', { name: 'Resolve', exact: true }).click();
       const resolved = banner.getByRole('button', { name: 'Resolved', exact: true });
       await expect(resolved).toBeVisible();
+      await expect(resolved).toBeEnabled();
       if (viewport.width === 390) {
         await page.setViewportSize({ width: 390, height: 568 });
         await expect(resolved).toBeInViewport();
@@ -227,7 +230,8 @@ for (const viewport of [
       const targetMessage = thread.locator('[data-message-item="4"]');
       await targetMessage.evaluate((element) => element.scrollIntoView({ block: 'start' }));
       await expect.poll(() => clearanceBelowBanner(targetMessage)).toBeGreaterThanOrEqual(0);
-      await banner.getByRole('button').first().click();
+      await banner.getByRole('button', { name: 'Back', exact: true }).click();
+      await expect(thread).toBeHidden();
       await expect(page.locator('[data-thread-context-summary]')).toHaveCount(0);
       expect(errors).toEqual([]);
     } finally {
