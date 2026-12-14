@@ -1888,10 +1888,10 @@
         "hide_other": "{{count}} 件のメッセージを非表示"
       },
       "silentRun": {
-        "checks_other": "サイレントチェック {{count, number}} 件",
+        "checks_other": "サイレント実行 {{count, number}} 件",
         "errors_other": "ツールエラー {{count, number}} 件",
         "showAll": "全 {{count, number}} 件の実行を表示",
-        "noReport": "報告なし",
+        "noReport": "返信なし",
         "suppressed": "フックで非表示",
         "truncated": "一部の詳細は省略されています。"
       },

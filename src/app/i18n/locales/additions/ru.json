@@ -1990,16 +1990,16 @@
         "hide_other": "Скрыть {{count}} сообщения"
       },
       "silentRun": {
-        "checks_few": "{{count, number}} тихие проверки",
+        "checks_few": "{{count, number}} тихие запуски",
         "errors_few": "{{count, number}} ошибки инструментов",
-        "checks_many": "{{count, number}} тихих проверок",
+        "checks_many": "{{count, number}} тихих запусков",
         "errors_many": "{{count, number}} ошибок инструментов",
-        "checks_one": "{{count, number}} тихая проверка",
+        "checks_one": "{{count, number}} тихий запуск",
         "errors_one": "{{count, number}} ошибка инструмента",
-        "checks_other": "{{count, number}} тихой проверки",
+        "checks_other": "{{count, number}} тихого запуска",
         "errors_other": "{{count, number}} ошибки инструмента",
         "showAll": "Показать все запуски ({{count, number}})",
-        "noReport": "Нет отчёта",
+        "noReport": "Нет ответа",
         "suppressed": "Скрыто хуком",
         "truncated": "Некоторые детали были обрезаны."
       },
