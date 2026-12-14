@@ -5,13 +5,15 @@ import { expect, test } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { COMPACT_VIEW, expectCompactCardCount, walkCompactCards } from '../helpers/compactCards';
 import {
+  allowActiveRunsState,
   createDefaultThreadFilterState,
+  joinRoom,
   loginToMatrix,
   matrixFetch,
   publishActiveRuns,
+  registerAgentAccount,
   seedRoomOverviewState,
   sendRoomMessage,
-  sendStateEvent,
 } from '../helpers/matrix';
 
 type Manifest = {
@@ -85,8 +87,8 @@ test.describe('PERF: seeded large room with concurrent streaming edits', () => {
     }
     const username = process.env.E2E_USERNAME ?? fixture.username;
     expect(username).toBe(fixture.username);
-    const session = await loginToMatrix(homeserver.origin, username, password);
-    expect(session.userId).toBe(fixture.userId);
+    const viewer = await loginToMatrix(homeserver.origin, username, password);
+    expect(viewer.userId).toBe(fixture.userId);
     const expectedRoots = new Set(fixture.threads.map(({ rootId }) => rootId));
     const seenRoots = new Set<string>();
     const seenTokens = new Set<string>();
@@ -98,7 +100,7 @@ test.describe('PERF: seeded large room with concurrent streaming edits', () => {
       const result = await matrixFetch<ThreadPage>(
         homeserver.origin,
         `/rooms/${encodeURIComponent(fixture.roomId)}/threads?${query}`,
-        { accessToken: session.accessToken, apiVersion: 'v1' }
+        { accessToken: viewer.accessToken, apiVersion: 'v1' }
       );
       for (const root of result.chunk) {
         expect(expectedRoots.has(root.event_id) && !seenRoots.has(root.event_id)).toBe(true);
@@ -118,7 +120,7 @@ test.describe('PERF: seeded large room with concurrent streaming edits', () => {
     await seedRoomOverviewState({
       page,
       roomId: fixture.roomId,
-      userId: session.userId,
+      userId: viewer.userId,
       viewMode: 'compact',
       filterState: createDefaultThreadFilterState(),
     });
@@ -155,20 +157,19 @@ test.describe('PERF: seeded large room with concurrent streaming edits', () => {
       'io.mindroom.stream_status':
         step === steps ? 'completed' : step === 0 ? 'pending' : 'streaming',
     });
-    // Bind the fixture account as trusted router if it lacks the `mindroom_` prefix so its
-    // simulated `io.mindroom.active_runs` state drives card Working/streaming state.
-    if (!session.userId.startsWith('@mindroom_')) {
-      await sendStateEvent(
-        homeserver.origin,
-        session.accessToken,
-        fixture.roomId,
-        'io.mindroom.router',
-        '',
-        { user_id: session.userId }
-      );
-    }
+    // Active runs must come from a recognized agent, not the seeded viewer.
+    const agent = await registerAgentAccount(homeserver.origin, 'perf_stream');
+    await matrixFetch(homeserver.origin, `/rooms/${encodeURIComponent(fixture.roomId)}/invite`, {
+      method: 'POST',
+      accessToken: viewer.accessToken,
+      body: JSON.stringify({ user_id: agent.userId }),
+    });
+    await joinRoom(homeserver.origin, agent.accessToken, fixture.roomId);
+    await allowActiveRunsState(homeserver.origin, viewer.accessToken, fixture.roomId);
     const send = (body: Record<string, unknown>) =>
-      sendRoomMessage(homeserver.origin, session.accessToken, fixture.roomId, body, runId);
+      sendRoomMessage(homeserver.origin, agent.accessToken, fixture.roomId, body, runId);
+    const publishRuns = (rootIds: string[], ttlMs?: number) =>
+      publishActiveRuns(homeserver.origin, agent, fixture.roomId, rootIds, ttlMs);
     const replies = await Promise.all(
       targets.map((thread, index) =>
         send({
@@ -182,10 +183,7 @@ test.describe('PERF: seeded large room with concurrent streaming edits', () => {
         })
       )
     );
-    await publishActiveRuns(
-      homeserver.origin,
-      session,
-      fixture.roomId,
+    await publishRuns(
       targets.map(({ rootId }) => rootId),
       600_000
     );
@@ -222,23 +220,22 @@ test.describe('PERF: seeded large room with concurrent streaming edits', () => {
       );
     // Some mounted cards are below the fold. Check each one's painted preview outside the profile.
     const checkPreviewsOnscreen = async (step: number) => {
-      for (const { index, rootId } of targets) {
-        const card = `${cardSelector}[data-thread-root-id="${rootId}"]`;
-        const selector = `${card} ${previewSelector}`;
-        const preview = view.locator(selector);
-        // eslint-disable-next-line no-await-in-loop
-        await walkCompactCards(view, selector);
-        // eslint-disable-next-line no-await-in-loop
+      const check = async ({ index, rootId }: Manifest['threads'][number]) => {
+        const selector = `${cardSelector}[data-thread-root-id="${rootId}"]`;
+        const card = view.locator(selector);
+        const preview = card.locator(previewSelector);
+        await walkCompactCards(view, `${selector} ${previewSelector}`);
         await expect(preview).toBeInViewport();
-        // eslint-disable-next-line no-await-in-loop
         await expect(preview).toBeVisible();
-        // eslint-disable-next-line no-await-in-loop
         await expect(preview).toContainText(marker(index, step));
-        // eslint-disable-next-line no-await-in-loop
-        await expect(view.locator(card)).toHaveAttribute(
+        await expect(card).toHaveAttribute(
           'data-attention-state',
           step === steps ? /^(?!streaming$).+$/ : 'streaming'
         );
+      };
+      for (const target of targets) {
+        // eslint-disable-next-line no-await-in-loop
+        await check(target);
       }
       await restoreTop();
     };
@@ -288,14 +285,12 @@ test.describe('PERF: seeded large room with concurrent streaming edits', () => {
         );
         if (step < steps) await sleep(batchPauseMs);
       }
-      await publishActiveRuns(homeserver.origin, session, fixture.roomId, []);
+      await publishRuns([]);
       sendMs = performance.now() - burstStart;
       await waitForPreviews(steps);
       caughtUp = true;
     } finally {
-      await publishActiveRuns(homeserver.origin, session, fixture.roomId, []).catch(
-        () => undefined
-      );
+      await publishRuns([]).catch(() => undefined);
       const elapsedMs = performance.now() - burstStart;
       const after = (await cdp.send('Performance.getMetrics')).metrics;
       const { profile } = await cdp.send('Profiler.stop');
