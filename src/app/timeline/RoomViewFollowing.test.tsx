@@ -2,7 +2,14 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { EventEmitter } from 'events';
-import { EventType, MatrixEvent, ReceiptType, type Room, RoomEvent } from 'matrix-js-sdk';
+import {
+  EventType,
+  MatrixEvent,
+  ReceiptType,
+  RelationType,
+  type Room,
+  RoomEvent,
+} from 'matrix-js-sdk';
 import { synthesizeReceipt } from 'matrix-js-sdk/lib/models/read-receipt';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AVERY, ME, message, readerRoom } from '../messages/test-utils/readerRoom';
@@ -129,12 +136,12 @@ it('names a reader as their receipt arrives and lists the readers on press', asy
   expect(strip(view)).toBeNull();
 });
 
-const deletionOf = (target: MatrixEvent) =>
+const deletionOf = (target: MatrixEvent, ts = target.getTs() + 1) =>
   new MatrixEvent({
     ...target.event,
     event_id: '$deletion',
     type: EventType.RoomRedaction,
-    origin_server_ts: target.getTs() + 1,
+    origin_server_ts: ts,
     redacts: target.getId(),
     content: { redacts: target.getId() },
   });
@@ -169,6 +176,30 @@ it('hides followers when the only message is redacted in place', async () => {
   await emitting(() => {
     deleted.makeRedacted(deletion, room);
     room.emit(RoomEvent.Redaction, deletion, room);
+  });
+  expect(strip(view)).toBeNull();
+});
+
+it('stops following an edit when its original message is deleted', async () => {
+  const { room } = readerRoom();
+  const original = message('$original', 1, undefined, ME);
+  const edit = new MatrixEvent({
+    ...message('$edit', 2, undefined, ME).event,
+    content: {
+      msgtype: 'm.text',
+      body: '* Edited',
+      'm.new_content': { msgtype: 'm.text', body: 'Edited' },
+      'm.relates_to': { rel_type: RelationType.Replace, event_id: '$original' },
+    },
+  });
+  await room.addLiveEvents([original, edit], { addToState: false });
+  room.addReceipt(synthesizeReceipt(AVERY, edit, ReceiptType.Read));
+  const view = render(room);
+  act(() => strip(view)?.querySelector('button')?.click());
+  expect(view.querySelector('[data-readers-of="$edit"]')?.textContent).toBe(AVERY);
+
+  await act(async () => {
+    await room.addLiveEvents([deletionOf(original, 3)], { addToState: false });
   });
   expect(strip(view)).toBeNull();
 });

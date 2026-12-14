@@ -17,7 +17,7 @@ import { Modal500 } from '../ui/Modal500';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useSetting } from '../preferences/useSetting';
 import { settingsAtom } from '../preferences/settings';
-import { getMemberDisplayName } from '../matrix/room';
+import { getMemberDisplayName, reactionOrEditEvent } from '../matrix/room';
 import { getMxIdLocalPart } from '../matrix/matrix';
 import * as css from './RoomViewFollowing.css';
 import { NamesSentence } from './typing/NamesSentence';
@@ -50,9 +50,12 @@ const hasShownTimelineReceipt = (receiptEvent: MatrixEvent | undefined, threadId
 const latestSyncedEvent = (room: Room, threadId?: string): MatrixEvent | undefined => {
   const events = shownTimeline(room, threadId)?.getEvents() ?? [];
   // A redaction or its redacted target can still have a thread ID without a relation.
-  return events.findLast(
-    (event) => event.getId()?.startsWith('$') && !event.isRedaction() && !event.isRedacted()
-  );
+  return events.findLast((event) => {
+    if (!event.getId()?.startsWith('$') || event.isRedaction() || event.isRedacted()) return false;
+    // An edit or reaction can stay in the timeline after its message is redacted.
+    const targetId = reactionOrEditEvent(event) ? event.relationEventId : undefined;
+    return !targetId || !room.findEventById(targetId)?.isRedacted();
+  });
 };
 
 type Following = { eventId: string; userIds: string[] };
