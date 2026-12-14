@@ -311,7 +311,12 @@ class RoomSilentRunsProjection {
       if (!watch.listeners.delete(notify) || watch.listeners.size) return;
       watch.snapshot = EMPTY_SNAPSHOT;
       this.watches.delete(root);
-      if (!this.watches.size) this.stop();
+      if (this.watches.size) return;
+      this.stop();
+      // React can unsubscribe and immediately resubscribe when its adapter changes.
+      queueMicrotask(() => {
+        if (!this.watches.size) this.snapshots.clear();
+      });
     };
   }
 
@@ -324,11 +329,11 @@ class RoomSilentRunsProjection {
     this.room.off(RoomEvent.TimelineReset, this.onReset);
     this.replaceLive();
     this.transient = undefined;
-    this.snapshots.clear();
   }
 
   close() {
     this.stop();
+    this.snapshots.clear();
     this.loaders.forEach((loaders) =>
       loaders.forEach((loader) => {
         loader.snapshot = EMPTY_SNAPSHOT;
