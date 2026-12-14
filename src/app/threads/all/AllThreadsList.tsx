@@ -91,6 +91,7 @@ export type AllThreadsListProps = {
   scrollMemory: ScrollAnchorMemory;
   scrollMemoryKey: string;
   isSettled: boolean;
+  countPending?: boolean;
   cachedRoots?: ReadonlyMap<string, LocalThreadSignalEvents>;
   checkpointRestored?: boolean;
   onViewport?: ReportScrollViewport;
@@ -127,6 +128,7 @@ export function AllThreadsList({
   scrollMemory,
   scrollMemoryKey,
   isSettled,
+  countPending = false,
   cachedRoots,
   checkpointRestored,
   onViewport,
@@ -222,11 +224,12 @@ export function AllThreadsList({
       : appWide && emptyKey === 'no-threads'
         ? 'threadsPage.noThreads'
         : EMPTY_MESSAGE_KEYS[emptyKey]);
-  const notice = showLoading ? (
+  const loadingNotice = (showLoading || countPending) && (
     <AllThreadsNotice message={t('spaceThreads.loading')} loading />
-  ) : (
-    emptyMessage && <AllThreadsNotice message={t(emptyMessage)} emptyKey={emptyKey} />
   );
+  const notice = showLoading
+    ? loadingNotice
+    : emptyMessage && <AllThreadsNotice message={t(emptyMessage)} emptyKey={emptyKey} />;
 
   return (
     <CompactThreadListShell
@@ -258,6 +261,8 @@ export function AllThreadsList({
       columnsMode={columns}
       suppressColumns={showLoading || !!emptyKey}
       countsSettled={isSettled}
+      countPending={countPending}
+      restorePending={!appWide && countPending}
       filterScopeKey={filterScopeKey}
       ignoredFilter={ignoredFilter}
       timeBands={timeBands}
@@ -268,6 +273,7 @@ export function AllThreadsList({
       pinError={pinError}
       passive={passive}
       notice={notice}
+      noticeWhenAllFolded={countPending ? loadingNotice : undefined}
       onToggleFold={onToggleSectionFold}
       onReorder={onReorderSections}
       onOpenThread={({ roomId, rootId }) => onOpenThread(roomId, rootId)}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAtom, useAtomValue } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { getSpaceThreadsDraftKey, spaceThreadsHasDraftAtom } from '../../composer/roomInputDrafts';
@@ -8,6 +8,7 @@ import {
   createDefaultThreadFilterState,
   createThreadSortControlSignature,
   effectiveIgnoredFilter,
+  hasActiveThreadFilters,
   needsEncryptedThreadEvidence,
   showsFilteredEmptyState,
   type ThreadFilterState,
@@ -189,13 +190,21 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
           ),
     [indexSnapshot.entries, outsideNeedsYou, outsideView, roomById, standalone]
   );
+  // Room scope can be applied to live cards without the catalogue. Other cold filters
+  // and sort orders may depend on history or encrypted evidence that is not loaded yet.
+  const showLiveWhileRestoring =
+    !!space &&
+    (visitedSpaces.has(space) ||
+      (filterState.sortBy === 'lastReply' &&
+        filterState.sortDirection === 'desc' &&
+        !hasActiveThreadFilters({ ...filterState, scope: {} })));
   const checkpoint = useAllThreadsCheckpoint({
     mx,
     roomById,
     live: liveEntries,
     paused,
     global: outsideView ? undefined : global,
-    spaceShown: space !== undefined && visitedSpaces.has(space),
+    showLiveWhileRestoring,
     scrollMemory,
     scopeKey,
     roomsVersion: checkpointVersion,
@@ -267,9 +276,11 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
   );
 
   const invalidateCheckpoint = checkpoint.refresh;
+  const lastWaitingSignalsVersion = useRef(waitingSignalsVersion);
   useEffect(() => {
-    void waitingSignalsVersion;
-    if (!paused) invalidateCheckpoint?.();
+    if (paused || lastWaitingSignalsVersion.current === waitingSignalsVersion) return;
+    lastWaitingSignalsVersion.current = waitingSignalsVersion;
+    invalidateCheckpoint?.();
   }, [invalidateCheckpoint, paused, waitingSignalsVersion]);
 
   const result = useMemo(() => {
@@ -358,11 +369,11 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
         : result.orderedKeys,
     [effectiveSortFreezeState, result.orderedKeys, sortControlSignature]
   );
-  // A completed restore counts even when none of its threads match the current filter.
-  const overviewShown = checkpoint.restored || displayKeys.length > 0;
+  // A live-only view is not a completed restore, even if a card was opened from it.
+  const { restored } = checkpoint;
   useLayoutEffect(() => {
-    if (space && !paused && overviewShown) visitedSpaces.add(space);
-  }, [overviewShown, paused, space]);
+    if (space && !paused && restored) visitedSpaces.add(space);
+  }, [restored, paused, space]);
 
   const { entryByKey } = result;
   const agentFilter = result.effectiveFilterState.agent;
@@ -427,7 +438,9 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     indexSnapshot.bootstrapped &&
     (outsideView || (threadListsSettled && orderedRoomIds.every((id) => standalone.has(id))));
   const showLoading =
-    !isSettled && result.scopedTotalCount === 0 && (!filterState.scope || activeRoomIds.length > 0);
+    !isSettled &&
+    (checkpoint.ready ? result.scopedTotalCount === 0 : displayKeys.length === 0) &&
+    (!filterState.scope || activeRoomIds.length > 0);
   // A filter that matches no visible threads is not the same as hiding the whole scope.
   const allIgnored =
     isSettled &&

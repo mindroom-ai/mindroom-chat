@@ -11,6 +11,7 @@ import { Icon, IconButton, Icons, Text } from 'folds';
 import { useAtom, useAtomValue, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { MatrixEvent } from 'matrix-js-sdk';
+import { ReactEditor } from 'slate-react';
 import classNames from 'classnames';
 import {
   ComposerMenuButton,
@@ -31,6 +32,7 @@ import {
   spaceThreadsHasContentDraftAtom,
   spaceThreadsHasDraftAtom,
 } from '../../composer/roomInputDrafts';
+import { useTypeToCompose } from '../../composer/typeToCompose';
 import { useEditor } from '../../editor/Editor';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { isRestrictedTriState } from '../../event-store/threads/threadCrossRoomFilters';
@@ -319,6 +321,12 @@ export function AllThreadsComposer({
       : undefined,
     onRoomMessageSent
   );
+  const focusComposer = useCallback(() => {
+    ReactEditor.focus(editor);
+    return true;
+  }, [editor]);
+  useTypeToCompose(focusComposer, Boolean(targetRoom) && !pane.selected && !paused);
+
   const chooseTarget = (id: string) => {
     if (!store.get(pendingUploadSendsAtom).has(draftKey)) setChosenTargetRoomId(id);
   };

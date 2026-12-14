@@ -937,7 +937,11 @@ export function RoomInput({
         if (threadingEnabled && !threadId && !replyDraft) pendingThread?.select(pending);
         try {
           if (deferredDraft) {
-            const prep = { isAborted: () => !pending.active(), onReplace: pending.replace };
+            const prep = {
+              isAborted: () => !pending.active(),
+              onReplace: pending.replace,
+              allOrNothing: true,
+            };
             const { aborted } = await prepareAndUploadDeferredAttachments({
               room,
               items,

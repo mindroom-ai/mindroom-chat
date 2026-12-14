@@ -83,6 +83,7 @@ const makeDetachedSend = () => ({
   ownerKey: draftKey,
   roomId: '!alpha',
   roomName: 'Alpha',
+  elapsedMs: detachedSnapshot.elapsedMs,
   session: {
     getSnapshot: () => detachedSnapshot,
     subscribe: () => () => undefined,

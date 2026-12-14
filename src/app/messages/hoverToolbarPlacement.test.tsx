@@ -85,7 +85,9 @@ const renderRow = (
     cardBelow?: boolean;
     reactionHeight?: number;
     readingAside?: boolean;
+    readingBodyTop?: number;
     collapsedLinkTop?: number;
+    onClearance?: (clearance: ReturnType<typeof useToolbarClearance>) => void;
   } = {}
 ) => {
   const {
@@ -95,7 +97,9 @@ const renderRow = (
     cardBelow,
     reactionHeight,
     readingAside,
+    readingBodyTop,
     collapsedLinkTop,
+    onClearance,
   } = options;
   const rowRect = { top: rowTop, bottom: rowTop + rowHeight, left: 0, right: 1000 };
   unmountRow();
@@ -105,6 +109,7 @@ const renderRow = (
     const toolbarRef = useRef<HTMLDivElement>(null);
     const clearance = useToolbarClearance(rowRef, toolbarRef, true);
     seen.push(clearance?.offset);
+    onClearance?.(clearance);
     const canvas = card && <div {...{ [INLINE_CANVAS_ATTRIBUTE]: '' }} data-testid="canvas" />;
     const message = (
       <div ref={rowRef} data-testid="row" data-message-id="message">
@@ -126,7 +131,9 @@ const renderRow = (
         </div>
         {senderRight !== undefined && <div data-message-sender-line="" data-testid="sender" />}
         {codeActionsAt !== undefined && <div {...{ [actionsAttribute]: '' }} data-testid="code" />}
-        {readingAside && <div data-reading-body="" data-testid="body" />}
+        {(readingAside || readingBodyTop !== undefined) && (
+          <div data-reading-body="" data-testid="body" />
+        )}
       </div>
     );
     return (
@@ -165,7 +172,7 @@ const renderRow = (
     scroller: { top: 0, bottom: 800, left: 0, right: 1000 },
     overlay: { top: 110, bottom: 130, left: overlayLeft, right: overlayLeft + 50 },
     row: rowRect,
-    body: rowRect,
+    body: { ...rowRect, top: rowTop + (readingBodyTop ?? 0) },
     tile: { ...rowRect, bottom: rowRect.bottom + 40 },
     approval: { ...rowRect, top: rowRect.bottom + 4, bottom: rowRect.bottom + 40 },
     previous: { ...rowRect, top: rowTop - 50, bottom: rowTop },
@@ -252,6 +259,14 @@ describe('useToolbarClearance', () => {
     expect(renderRow(140, 900, 1000)).toBe(34);
     // A sender line that ends before the toolbar's span starts, as in Compact, is no reason.
     expect(renderRow(140, 900, 800)).toBe(-2);
+  });
+
+  it('does not request body padding when moving a reading toolbar', () => {
+    const onClearance = vi.fn();
+    // Below the toggle and sender, a pill at 34 would overlap the body starting at 30.
+    renderRow(140, 900, 1000, undefined, undefined, { readingBodyTop: 30, onClearance });
+    // The pill moves to the row end without requesting any inset for the body.
+    expect(onClearance).toHaveBeenLastCalledWith({ offset: 80, placement: undefined });
   });
 
   it('stays over the sender line where the buttons of a code block are further down', () => {

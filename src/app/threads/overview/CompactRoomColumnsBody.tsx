@@ -34,6 +34,7 @@ export function CompactRoomColumnsBody({
   folded,
   sectionOrder,
   sectionCounts,
+  countPending,
   emptyNeedsYouLabel,
   bucketMotion,
   bandBeforeId,
@@ -42,6 +43,7 @@ export function CompactRoomColumnsBody({
   memory,
   focusRequest,
   pinError,
+  notice,
   boardProps,
   fixedDone,
   quietStaleAction,
@@ -116,6 +118,7 @@ export function CompactRoomColumnsBody({
     >
       {board.focusSnapshot}
       {pinError && <PinFailedAlert />}
+      {notice}
       <CompactThreadColumns
         {...boardProps}
         boardRef={board.boardRef}
@@ -127,6 +130,7 @@ export function CompactRoomColumnsBody({
         onShowMore={board.showMore}
         scrollTops={board.scrollTops}
         bucketMotion={bucketMotion}
+        countPending={countPending}
         bandBeforeId={bandBeforeId}
         getCount={(section) => sectionCounts.get(section.id) ?? 0}
         getSignal={(section) =>

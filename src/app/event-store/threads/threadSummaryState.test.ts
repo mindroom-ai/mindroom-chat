@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
 import { loadCachedThreadSummaries, saveCachedThreadSummaries } from '../cache/db';
+import { revokeCacheStoreWrites } from '../cache/db/cacheStoreDb';
 import {
   clearThreadSummarySharedState,
   ensureThreadSummaryStateLoaded,
@@ -106,6 +107,10 @@ describe('threadSummaryState', () => {
       roomId,
       new Map([['$root', updated]])
     );
+
+    notify.mockClear();
+    revokeCacheStoreWrites(sessionId);
+    expect(notify).toHaveBeenCalledExactlyOnceWith();
   });
 
   it('defers writes during an explicit reload and merges the full batch evidence', async () => {

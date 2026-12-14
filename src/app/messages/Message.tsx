@@ -616,6 +616,7 @@ type MessageMenuProps = Pick<
   onRemind: (route: MindroomTransport) => void;
   onAddReaction: () => void;
   onEdit: () => void;
+  onEscape: () => void;
   onClose: () => void;
 };
 
@@ -848,7 +849,10 @@ function MessageMenu(props: MessageMenuProps) {
                 onClose();
                 return true;
               },
-              escapeDeactivates: () => {
+              escapeDeactivates: (event) => {
+                if (event.target instanceof Element && event.target.closest('[role="menu"]')) {
+                  props.onEscape();
+                }
                 onClose();
                 return true;
               },
@@ -999,6 +1003,7 @@ export function Message({
   const reading = usePhoneReadingLayout(messageLayout) && !embedded;
   // A tap starts with its fallback menu anchor, then holds the fitted identity width.
   const [phoneTap, setPhoneTap] = useState<RectCords | number>();
+  const readingToolbar = reading && !edit && !grouped && !!phoneTap;
   // Anchors of the context menu and of the emoji board while they are open.
   const [menuAnchor, setMenuAnchor] = useState<RectCords>();
   const menuOpener = useRef<{ element: HTMLElement; fromTap: boolean }>(undefined);
@@ -1112,15 +1117,16 @@ export function Message({
       setFocusInside(keepOpen);
       return;
     }
-    const tapped =
-      (evt.target === row && (!fromControl || keepOpen)) ||
-      !!toolbarRef.current?.contains(evt.target);
-    // Focus returned by an overlay to a tap opener isn't keyboard focus.
+    const onToolbar = !!toolbarRef.current?.contains(evt.target);
+    const tapped = onToolbar || (evt.target === row && (!fromControl || keepOpen));
+    // In the phone reading layout, returning focus to a nested control should not open a toolbar,
+    // and returning to the reading toolbar should not leave a floating one behind.
     const show =
-      isKeyboardFocus(evt.target) ||
-      (pointer === undefined
-        ? !(reading && menuOpener.current?.fromTap)
-        : pointer !== 'mouse' && tapped && !hasInlineCanvas);
+      !readingToolbar &&
+      (isKeyboardFocus(evt.target) ||
+        (pointer === undefined
+          ? !reading || keepOpen || onToolbar
+          : pointer !== 'mouse' && tapped && !hasInlineCanvas));
     setFocusInside(show);
     if (
       pointer !== undefined &&
@@ -1200,7 +1206,6 @@ export function Message({
     [ref]
   );
 
-  const readingToolbar = reading && !edit && !grouped && !!phoneTap;
   const floatingToolbar = !readingToolbar && !grouped && rowActive && !hasInlineCanvas;
   const identityWidth =
     readingToolbar && !hasInlineCanvas && typeof phoneTap === 'number' ? phoneTap : undefined;
@@ -1275,7 +1280,16 @@ export function Message({
     evt.preventDefault();
     // The word the click selected would stay highlighted under the menu.
     if (hasSelectedText()) document.getSelection()?.removeAllRanges();
-    openMenu(pointRect(evt.clientX, evt.clientY), evt.currentTarget);
+    const native = evt.nativeEvent;
+    const pointer =
+      native && 'pointerType' in native && typeof native.pointerType === 'string'
+        ? native.pointerType
+        : undefined;
+    openMenu(
+      pointRect(evt.clientX, evt.clientY),
+      evt.currentTarget,
+      reading && (pointer === 'mouse' ? false : !canHover() || isDirectPointer(pointer))
+    );
   };
   // Handle the menu shortcuts directly: Chromium on macOS does not emit contextmenu for Shift+F10.
   const openMenuFromKey: KeyboardEventHandler<HTMLDivElement> = (evt) => {
@@ -1307,7 +1321,7 @@ export function Message({
   // not hold a press off the text back; the menu clears it when it opens.
   const longPress = useLongPress(
     (x, y) => {
-      if (baseRef.current) openMenu(pointRect(x, y), baseRef.current);
+      if (baseRef.current) openMenu(pointRect(x, y), baseRef.current, reading);
     },
     (evt) =>
       !edit &&
@@ -1519,6 +1533,13 @@ export function Message({
         onOpenInOriginalThread={onOpenInOriginalThread}
         onForkClick={onForkClick}
         onForkToRoomClick={onForkToRoomClick}
+        onEscape={() => {
+          const opener = menuOpener.current;
+          // Keep More Options mounted until the overlay restores focus to it.
+          if (opener && !opener.fromTap && toolbarRef.current?.contains(opener.element)) {
+            setFocusInside(true);
+          }
+        }}
         onClose={dismissMenu}
       />
     );

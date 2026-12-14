@@ -14,11 +14,13 @@ import {
   ATTACHMENT_REFERENCES_STORE,
   ATTACHMENTS_BY_ACCESS_BYTES_INDEX,
   ATTACHMENTS_STORE,
+  EMBEDDED_EVENTS_STORE,
   EVENTS_STORE,
   META_STORE,
   ROOM_LEDGER_STORE,
   ROOM_SCOPE,
   THREAD_SUMMARIES_STORE,
+  buildEmbeddedSummaryOwnersRange,
 } from '../cacheStoreSchema';
 
 const session = 'eviction-concurrency';
@@ -405,7 +407,7 @@ it('does not resurrect a room when a save queues behind its guarded clear', asyn
   const db = (await store.openCacheStore(session))!;
   const transaction = db.transaction.bind(db);
   const pendingAttachment = attachment('late');
-  let saved: Promise<[boolean, store.CacheAttachmentWriteStatus, void]> | undefined;
+  let saved: Promise<[boolean, store.CacheAttachmentWriteStatus, void, void]> | undefined;
   vi.spyOn(db, 'transaction').mockImplementation((names, mode, options) => {
     const txn = transaction(names, mode, options);
     if (!saved && mode === 'readwrite' && txn.objectStoreNames.contains(THREAD_SUMMARIES_STORE)) {
@@ -414,6 +416,11 @@ it('does not resurrect a room when a save queues behind its guarded clear', asyn
         saveThread(roomId, '$stale', 2),
         store.putCachedAttachment(session, pendingAttachment, { roomId }),
         store.saveCachedThreadSummary(session, roomId, '$root', { summaryText: 'Stale title' }),
+        store.saveCachedThreadSummary(session, roomId, '$edited-root', {
+          summaryText: 'Stale edited title',
+          eventId: '$notice',
+          replacingEventId: '$edit',
+        }),
       ]);
     }
     return txn;
@@ -428,6 +435,9 @@ it('does not resurrect a room when a save queues behind its guarded clear', asyn
   expect(staleWrites?.[1]).toBe('revoked');
   expect(await store.loadCachedAttachment(session, pendingAttachment.mxcUri)).toBeUndefined();
   expect((await store.loadCachedThreadSummaries(session, roomId)).size).toBe(0);
+  const embeds = db.transaction(EMBEDDED_EVENTS_STORE).objectStore(EMBEDDED_EVENTS_STORE);
+  const editKeys = embeds.count(buildEmbeddedSummaryOwnersRange(roomId, '$edit'));
+  expect(await requestResult(editKeys)).toBe(0);
   expect(await saveThread(roomId, '$fresh', 3)).toBe(true);
 });
 

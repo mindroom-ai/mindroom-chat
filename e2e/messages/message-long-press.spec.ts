@@ -104,8 +104,8 @@ type Step =
 type Probe = { pageSelect: string; textSelect: string; selected: string };
 
 /**
- * One finger on `target`, driven through `steps`: on its middle, 8 px inside its start edge
- * halfway down, or 2 px above its middle. The events go to the element under the finger, as a
+ * One finger on `target`, driven through `steps`: on its middle, in the gutter before its text,
+ * or 2 px above its middle. The events go to the element under the finger, as a
  * real touch's do. Answers where the finger rested, on what element of which message, whether
  * the lift's default was prevented and how the events were built.
  */
@@ -116,7 +116,9 @@ const touch = async (
 ) => {
   const box = await target.boundingBox();
   if (!box) throw new Error('nothing to touch');
-  const x = spot === 'start' ? box.x + 8 : box.x + box.width / 2;
+  const body = spot === 'start' ? await target.locator('[data-message-fold]').boundingBox() : null;
+  // Stay in the row but beyond the 10 px text-selection reach, even after small jitter.
+  const x = body ? Math.max(box.x + 2, body.x - 14) : box.x + box.width / 2;
   const y = spot === 'above' ? box.y - 2 : box.y + box.height / 2;
   const result = await target.evaluate(
     async (element, { x, y, plan }) => {
@@ -206,8 +208,8 @@ const message = (page: Page, body: string) =>
   page.locator('[data-message-id]').filter({ hasText: body }).last();
 
 /**
- * The message's menu: its toolbar shows More Options pressed, and the menu lists its entries as
- * text (the toolbar's own Reply in Thread is an icon).
+ * The message's menu lists its entries as text (the toolbar's own Reply in Thread is an icon).
+ * The tablet toolbar shows More Options pressed; the phone reading layout opens only the menu.
  */
 const menuOf = (page: Page, row: Locator) => ({
   more: row.getByRole('button', { name: 'More Options', exact: true }),
@@ -339,7 +341,12 @@ const checkPhone = async (page: Page, world: World, engine: string, device: stri
   );
   const { more, entry } = menuOf(page, row);
   await expect(entry, `${engine}: a long press opens the message menu`).toBeVisible();
-  await expect(more).toHaveAttribute('aria-pressed', 'true');
+  if (device === 'phone') {
+    await expect(more).toHaveCount(0);
+    await expect(row.locator('[data-message-toolbar]')).toHaveCount(0);
+  } else {
+    await expect(more).toHaveAttribute('aria-pressed', 'true');
+  }
   expect(press.liftAllowed, `${engine}: the lift after the menu opens does not click`).toBe(false);
   const [before, resting, opened, lifted] = press.probes;
   if (!before || !resting || !opened || !lifted) throw new Error(`${engine}: four probes`);
@@ -372,11 +379,9 @@ const checkPhone = async (page: Page, world: World, engine: string, device: stri
   // The menu opens at the finger, as a right click opens it at the pointer: a corner of it touches
   // the finger's point, give or take the pop-out's offset and the menu's padding.
   const menu = await entry.evaluate((element) => {
-    let box: Element = element;
-    while (box.parentElement && box.getBoundingClientRect().height < 5 * element.clientHeight) {
-      box = box.parentElement;
-    }
-    const { left, right, top, bottom } = box.getBoundingClientRect();
+    const surface = element.closest('[role="menu"]');
+    if (!surface) throw new Error('Missing message menu');
+    const { left, right, top, bottom } = surface.getBoundingClientRect();
     return { left, right, top, bottom };
   });
   const finger = { x: press.x + 3, y: press.y - 2 };

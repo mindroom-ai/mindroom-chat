@@ -10,9 +10,11 @@ import {
 } from '../matrix/protocol/threadSummary';
 import {
   loadCachedThreadSummaries,
+  loadLatestCachedThreadEvents,
   revokeRoomCacheStoreWrites,
   saveCachedThreadSummary,
   saveRoomEventsToCacheCommitted,
+  saveThreadEventsToCache,
 } from '../event-store/cache/db';
 import {
   loadLatestCachedThreadEventsBatch,
@@ -25,6 +27,7 @@ import { useThreadSummaryPublishController } from './summary/threadSummaryPublis
 import {
   clearThreadSummarySharedState,
   ensureThreadSummaryStateLoaded,
+  forgetRedactedThreadSummaries,
   getThreadSummaryStateSnapshot,
   storeThreadSummaryInState,
   subscribeToThreadSummaryState,
@@ -256,6 +259,65 @@ const summaryNotice = (roomId: string, id: string, summary: string, timestamp: n
       },
     },
   });
+
+it('enriches a legacy edited title and recovers the original after an edit-only redaction', async () => {
+  const sessionId = 'summary-edit-redacted';
+  const roomId = '!summary-edit-redacted:test';
+  const title = summaryNotice(roomId, '$title', 'Original title', 110);
+  const legacy = {
+    summaryText: 'Edited title',
+    generatedTs: 700,
+    eventId: '$title',
+    eventTs: 700,
+  };
+  await saveThreadEventsToCache(sessionId, roomId, '$root', [title.event]);
+  await saveCachedThreadSummary(sessionId, roomId, '$root', legacy);
+  try {
+    await ensureThreadSummaryStateLoaded(sessionId, roomId);
+    expect(getThreadSummaryStateSnapshot(sessionId, roomId).get('$root')).toEqual(legacy);
+    const edited = { ...legacy, replacingEventId: '$edit' };
+    expect(storeThreadSummaryInState(sessionId, roomId, '$root', edited)).toBe(true);
+    expect(getThreadSummaryStateSnapshot(sessionId, roomId).get('$root')).toEqual(edited);
+    await vi.waitFor(async () => {
+      expect((await loadCachedThreadSummaries(sessionId, roomId)).get('$root')).toEqual(edited);
+    });
+
+    forgetRedactedThreadSummaries(sessionId, roomId, new Set(['$edit']));
+    expect(getThreadSummaryStateSnapshot(sessionId, roomId).has('$root')).toBe(false);
+    const persisted = await saveRoomEventsToCacheCommitted(sessionId, roomId, [
+      {
+        event_id: '$redaction',
+        room_id: roomId,
+        type: 'm.room.redaction',
+        origin_server_ts: 1000,
+        redacts: '$edit',
+        content: { redacts: '$edit' },
+      },
+    ]);
+    expect(persisted).toBe(true);
+    expect((await loadCachedThreadSummaries(sessionId, roomId)).has('$root')).toBe(false);
+
+    clearThreadSummarySharedState(sessionId);
+    await ensureThreadSummaryStateLoaded(sessionId, roomId);
+    const { events } = await loadLatestCachedThreadEvents(sessionId, roomId, '$root', 10);
+    expect(events.map(({ event_id }) => event_id)).toEqual(['$title']);
+    expect(
+      storeThreadSummaryInState(
+        sessionId,
+        roomId,
+        '$root',
+        ...getThreadSummaryInfosFromEventSources(events.map((raw) => new MatrixEvent(raw)))
+      )
+    ).toBe(true);
+    expect(getThreadSummaryStateSnapshot(sessionId, roomId).get('$root')).toMatchObject({
+      summaryText: 'Original title',
+      eventId: '$title',
+      eventTs: 110,
+    });
+  } finally {
+    clearThreadSummarySharedState(sessionId);
+  }
+});
 
 /** Cache and load `$leaked` as the thread's title, then redact it in a reader's room. */
 const loadThenRedactSummary = async (sessionId: string, roomId: string) => {

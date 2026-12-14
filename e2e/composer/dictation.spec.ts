@@ -369,6 +369,78 @@ test('Finish and send survives immediate switch to another room while transcript
   }
 });
 
+test('cancels a hanging dictation send and sends the new composer draft instead', async ({
+  browser,
+}) => {
+  test.skip(!(await disposableHomeserverIsUp()), 'needs the disposable homeserver (just hs-up)');
+
+  const user = await registerDisposableUser(`dict_cancel_${RUN}`, PASSWORD);
+  const roomId = await createRoom(HOMESERVER, user.accessToken, { name: `Sample Room ${RUN}` });
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 800 },
+    serviceWorkers: 'block',
+  });
+  await context.grantPermissions(['microphone']);
+  await context.addInitScript(installSpokenMicrophone, SPEECH_BASE64);
+
+  try {
+    let transcribeStarted = false;
+    const hangingTranscript = new Promise<string>(() => undefined);
+    await serveDictationApi(
+      context,
+      user,
+      () => {
+        transcribeStarted = true;
+      },
+      () => hangingTranscript
+    );
+    const page = await context.newPage();
+    const sentMessages: string[] = [];
+    page.on('request', (request) => {
+      if (
+        request.method() === 'PUT' &&
+        new URL(request.url()).pathname.includes('/send/m.room.message/')
+      ) {
+        sentMessages.push((request.postDataJSON() as { body: string }).body);
+      }
+    });
+
+    await loginWithPassword(page, {
+      homeserver: HOMESERVER,
+      username: user.username,
+      password: PASSWORD,
+    });
+    await page.goto(`/home/${encodeURIComponent(roomId)}`);
+    const composer = page.locator('[data-editable-name="RoomInput"]');
+    const mic = page.getByRole('button', { name: 'Dictate', exact: true });
+    await expect(mic).toBeEnabled({ timeout: 30_000 });
+    await mic.click();
+    await expect.poll(() => transcribeStarted, { timeout: 30_000 }).toBe(true);
+    await page.getByRole('button', { name: 'Finish and send' }).click();
+
+    const sending = page.getByRole('status').filter({ hasText: 'Finishing and sending...' });
+    await expect(sending).toBeVisible();
+    const placeholder = 'Sample follow-up message';
+    await composer.fill(placeholder);
+    const send = page.getByRole('button', { name: 'Send message', exact: true });
+    await expect(mic).toBeDisabled();
+    await expect(send).toBeDisabled();
+    await page.getByRole('button', { name: 'Cancel dictation', exact: true }).click();
+    await expect(sending).toHaveCount(0);
+    await expect(mic).toBeEnabled();
+    await expect(send).toBeEnabled();
+    await expect(composer).toHaveText(placeholder);
+    expect(sentMessages).toEqual([]);
+
+    await send.click();
+    await expect(composer).not.toContainText(placeholder);
+    await expect(page.getByText(placeholder, { exact: true })).toBeVisible();
+    await expect.poll(() => sentMessages).toEqual([placeholder]);
+  } finally {
+    await context.close();
+  }
+});
+
 test('discards short dictation immediately, confirms long dictation, and keeps dictation across rooms', async ({
   browser,
 }) => {

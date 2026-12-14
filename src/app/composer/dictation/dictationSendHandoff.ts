@@ -22,6 +22,7 @@ import { composeTextMessage, withMention } from '../composeTextMessage';
 import {
   hasMissingPasteAttachmentForText,
   prepareAndUploadDeferredAttachments,
+  type DeferredPreparation,
   type RoomInputAttachmentAccess,
 } from '../roomInputAttachmentAccess';
 import {
@@ -190,7 +191,11 @@ export type StartDetachedDictationSendInput = {
   /** Uploads a staged attachment right before send when deferred (Home) or voice fallback. */
   uploadItem?: (item: TUploadItem) => Promise<string>;
   /** Prepares/encrypts deferred staged attachments for `room` right before uploading them. */
-  prepareAttachmentsForSend?: (room: Room, items: TUploadItem[]) => Promise<TUploadItem[]>;
+  prepareAttachmentsForSend?: (
+    room: Room,
+    items: TUploadItem[],
+    options?: DeferredPreparation
+  ) => Promise<TUploadItem[]>;
 };
 
 export type HandoffComposerDictationInput = Omit<
@@ -302,11 +307,13 @@ export const startDetachedDictationSend = (
   const sentCompanionFiles = new Set<TUploadContent>();
   let createdThreadId: string | undefined;
   let aborted = false;
+  let discarded = false;
+  let sendCommitted = false;
   let accountRestored = false;
   let sendSessionOwnsDraft = false;
   const journalId = session.getJournalId();
   let currentEntry!: DetachedDictationSend;
-  const isLive = () => !aborted && sameAccount();
+  const isLive = () => !aborted && !discarded && sameAccount();
   const settleJournal = (targetJournalId = journalId) => {
     if (!targetJournalId) return;
     if (isLive()) {
@@ -333,7 +340,11 @@ export const startDetachedDictationSend = (
   };
 
   const clearEnrollments = () => {
-    if (enrolledFileRefs.size > 0) attachments.clearEnrollment([...enrolledFileRefs]);
+    if (enrolledFileRefs.size === 0) return;
+    const files = [...enrolledFileRefs];
+    // A later continuation must not release a new send's claim on these files.
+    enrolledFileRefs.clear();
+    attachments.clearEnrollment(files);
   };
 
   const clearMatchingError = () => {
@@ -363,7 +374,9 @@ export const startDetachedDictationSend = (
   };
 
   const restoreDocOnAccountSwitch = () => {
-    if (accountRestored || sendSessionOwnsDraft || !hasDocContent(input.docSnapshot)) return;
+    if (discarded || accountRestored || sendSessionOwnsDraft || !hasDocContent(input.docSnapshot)) {
+      return;
+    }
     accountRestored = true;
     if (input.ownUserId && listSessions().some((entry) => entry.userId === input.ownUserId)) {
       if (destinationAtom) store.set(destinationAtom, roomId);
@@ -398,8 +411,8 @@ export const startDetachedDictationSend = (
     } finally {
       removeEntry();
       clearMatchingError();
+      ask?.onSendingChange?.(false);
     }
-    ask?.onSendingChange?.(false);
   };
 
   const describeVoiceFallbackError = (error: unknown): string => {
@@ -430,6 +443,8 @@ export const startDetachedDictationSend = (
       roomId,
       roomName: input.roomName,
       status,
+      elapsedMs,
+      canCancel: !sendCommitted,
       ...(errorMessage !== undefined ? { errorMessage } : {}),
       session,
       retryAndSend,
@@ -509,7 +524,7 @@ export const startDetachedDictationSend = (
     },
     composerContext,
     composerAlreadyReset: true,
-    beforeSend: (sentTo: Room) => sameAccount() && (!ask || ask.canSend(sentTo)),
+    beforeSend: (sentTo: Room) => isLive() && (!ask || ask.canSend(sentTo)),
     onLocalEchoCreated: ask?.onLocalEcho
       ? (eventId: string, sentRoom: Room) => {
           if (sameAccount()) ask.onLocalEcho?.(eventId, sentRoom);
@@ -528,7 +543,8 @@ export const startDetachedDictationSend = (
     | { status: 'failedUpload' }
     | { status: 'ready'; items: TUploadItem[] }
   > => {
-    if (!input.prepareAttachmentsForSend) {
+    const { prepareAttachmentsForSend } = input;
+    if (!prepareAttachmentsForSend) {
       return { status: 'ready', items: activeStaged };
     }
     const hasUnsentStaged = (
@@ -545,31 +561,35 @@ export const startDetachedDictationSend = (
     };
     if (activeStaged.length > 0) {
       let failedUpload = false;
+      const isAborted = () => !isLive();
+      const stillStagedLive = (item: TUploadItem) =>
+        isLive() && attachments.snapshot(roomId).staged.some((entry) => entry.file === item.file);
       const prepResult = await prepareAndUploadDeferredAttachments({
         room: liveRoom,
         items: activeStaged,
         batchItems: activeStaged,
         textContent,
         prepareForSend: (targetRoom, items) =>
-          input.prepareAttachmentsForSend!(targetRoom, items ?? activeStaged),
+          prepareAttachmentsForSend(targetRoom, items ?? activeStaged, {
+            isAborted,
+            onReplace: (prev, next) => {
+              currentStaged = currentStaged.map((item) => (item.file === prev.file ? next : item));
+              enrolledFileRefs.delete(prev.file);
+              enrolledFileRefs.add(next.file);
+            },
+          }),
         uploadItem: input.uploadItem
           ? (item) =>
               input.uploadItem!(item).then(
-                () =>
-                  attachments.snapshot(roomId).staged.some((entry) => entry.file === item.file)
-                    ? item
-                    : undefined,
+                () => (stillStagedLive(item) ? item : undefined),
                 () => {
-                  if (
-                    attachments.snapshot(roomId).staged.some((entry) => entry.file === item.file)
-                  ) {
-                    failedUpload = true;
-                  }
+                  if (stillStagedLive(item)) failedUpload = true;
                   return undefined;
                 }
               )
           : undefined,
         onPrepared: (prepared) => {
+          if (!isLive()) return;
           // Merge replacements by originalFile while keeping still-staged unprepared items so
           // retrying Send as voice never silently drops an oversized/failed Home attachment.
           const liveStaged = attachments.snapshot(roomId).staged;
@@ -587,9 +607,12 @@ export const startDetachedDictationSend = (
           currentStaged = merged;
           prepared.forEach((item) => enrolledFileRefs.add(item.file));
         },
-        isAborted: () => !isLive(),
+        isAborted,
+      }).catch((error: unknown) => {
+        if (isLive()) throw error;
+        return undefined;
       });
-      if (prepResult.aborted) return { status: 'aborted' };
+      if (!prepResult || prepResult.aborted || !isLive()) return { status: 'aborted' };
       if (prepResult.missingPasteMarker) return { status: 'missingPaste' };
       if (requireAllStaged) {
         const stillStaged = attachments.snapshot(roomId).staged;
@@ -621,6 +644,7 @@ export const startDetachedDictationSend = (
   };
 
   const handleFinishResult = async (result: DictationFinishResult): Promise<void> => {
+    if (discarded) return;
     if (!isLive()) {
       if (result.status === 'completed' && journalId) releaseCapture(journalId);
       abortDetachedSend();
@@ -677,8 +701,9 @@ export const startDetachedDictationSend = (
     }
 
     const preparedStaged = await prepareCompanionStaged(liveRoom, activeStaged, textContent);
-    if (preparedStaged.status === 'aborted') {
+    if (preparedStaged.status === 'aborted' || !isLive()) {
       clearEnrollments();
+      if (discarded) return;
       if (journalId) releaseCapture(journalId);
       restoreDocOnAccountSwitch();
       removeEntry();
@@ -724,6 +749,10 @@ export const startDetachedDictationSend = (
     // After handoff the send controller, not account-switch cleanup, owns draft restoration.
     sendSessionOwnsDraft = true;
     try {
+      if (destinationAtom) {
+        sendCommitted = true;
+        setEntryStatus('sending');
+      }
       await input.sessions.startSendSession({
         ...buildSendSessionBase(liveRoom, textContent),
         rootModel: effectiveRootModel ?? null,
@@ -753,6 +782,11 @@ export const startDetachedDictationSend = (
       .then(handleFinishResult, () => handleFinishResult({ status: 'cancelled' }));
   }
 
+  const cleanupInterruptedVoiceSend = () => {
+    if (discarded) clearEnrollments();
+    else abortDetachedSend();
+  };
+
   const runSendAsVoice = async (): Promise<void> => {
     const { createVoiceUploadItems, uploadItem } = input;
     if (!createVoiceUploadItems || !uploadItem) {
@@ -760,7 +794,7 @@ export const startDetachedDictationSend = (
     }
 
     const voiceAudio = await session.buildVoiceAudio();
-    if (!isLive()) return abortDetachedSend();
+    if (!isLive()) return cleanupInterruptedVoiceSend();
     if (!voiceAudio) return markFailed(VOICE_SEND_FALLBACK_ERROR);
 
     const liveRoom = mx.getRoom(roomId);
@@ -799,7 +833,7 @@ export const startDetachedDictationSend = (
         textContent,
         true
       );
-      if (preparedStaged.status === 'aborted') return abortDetachedSend();
+      if (preparedStaged.status === 'aborted' || !isLive()) return cleanupInterruptedVoiceSend();
       if (preparedStaged.status !== 'ready') {
         return markFailed(
           preparedStaged.status === 'missingPaste'
@@ -825,13 +859,13 @@ export const startDetachedDictationSend = (
           throw first?.prepError ?? new Error('Could not prepare voice message.');
         }
         voiceItem = first;
-        if (!isLive()) return abortDetachedSend();
+        if (!isLive()) return cleanupInterruptedVoiceSend();
         await uploadItem(voiceItem);
       } catch (error) {
-        if (!isLive()) return abortDetachedSend();
+        if (!isLive()) return cleanupInterruptedVoiceSend();
         return markFailed(describeVoiceFallbackError(error));
       }
-      if (!isLive()) return abortDetachedSend();
+      if (!isLive()) return cleanupInterruptedVoiceSend();
 
       const readyVoiceItem = voiceItem;
       const commitVoice = () => {
@@ -867,6 +901,10 @@ export const startDetachedDictationSend = (
       let keepFailedOnError = false;
       let restoredCaption = false;
       try {
+        if (isDeferredSend) {
+          sendCommitted = true;
+          setEntryStatus('sending');
+        }
         await input.sessions.startSendSession({
           ...buildSendSessionBase(liveRoom, textContent),
           rootModel: createdThreadId ? null : (input.rootModel ?? null),
@@ -897,9 +935,10 @@ export const startDetachedDictationSend = (
         if (isDeferredSend && !voiceCommitted) {
           if (isLive()) {
             keepFailedOnError = true;
+            sendCommitted = false;
             markFailed(describeVoiceFallbackError(error));
           } else {
-            abortDetachedSend();
+            cleanupInterruptedVoiceSend();
           }
         } else if (textContent && isLive()) {
           restoredCaption = true;
@@ -922,7 +961,7 @@ export const startDetachedDictationSend = (
     clearMatchingError();
     setEntryStatus('sending');
     void runSendAsVoice().catch((error: unknown) => {
-      if (!isLive()) return abortDetachedSend();
+      if (!isLive()) return cleanupInterruptedVoiceSend();
       markFailed(describeVoiceFallbackError(error));
     });
   }
@@ -941,14 +980,23 @@ export const startDetachedDictationSend = (
   }
 
   async function discard(): Promise<void> {
-    if (!isLive() || currentEntry.status !== 'failed') return;
+    if (!isLive() || sendCommitted) return;
     if (store.get(detachedDictationSendsAtom).get(ownerKey) !== currentEntry) return;
-    restoreDraftAndCleanup(input.docSnapshot);
-    await session.discard();
+    discarded = true;
+    try {
+      restoreDraftAndCleanup(input.docSnapshot);
+    } finally {
+      const sessionJournalId = session.getJournalId();
+      await session.discard();
+      // Finish may already have taken the journal while attachments are still preparing.
+      if (journalId && sessionJournalId !== journalId) {
+        await deleteCapture(journalId).catch(() => undefined);
+      }
+    }
   }
 
   function abort() {
-    if (aborted) return;
+    if (aborted || discarded) return;
     aborted = true;
     session.reset();
     clearEnrollments();
@@ -962,8 +1010,10 @@ export const startDetachedDictationSend = (
       store.get(spaceThreadsHasContentDraftAtom(ownerKey)) ? roomId : undefined
     );
   }
-  const entry = setEntryStatus('sending');
   const finishPromise = session.finish();
+  // Finish publishes the final duration synchronously, then resets on success.
+  const { elapsedMs } = session.getSnapshot();
+  const entry = setEntryStatus('sending');
   void finishPromise.then(handleFinishResult, () => handleFinishResult({ status: 'cancelled' }));
   return entry;
 };

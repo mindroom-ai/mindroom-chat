@@ -23,6 +23,7 @@ export type ThreadPeopleFilterProps = (
 ) & {
   /** The room's thread records before filtering: whoever took part in any of them is listed. */
   records: ReadonlyMap<string, ThreadRecord>;
+  countPending?: boolean;
   selected: readonly string[] | undefined;
   /** Called when the list opens: its counts need every thread's writers. */
   onShown?: () => void;
@@ -62,6 +63,7 @@ export function PeoplePanel({
   room,
   rooms,
   records,
+  countPending,
   selected,
   onShown,
   membersVersion,
@@ -140,7 +142,7 @@ export function PeoplePanel({
           .map((person) => ({
             id: person.userId,
             checked: chosen.has(person.userId),
-            count: person.threadCount,
+            count: countPending ? 0 : person.threadCount,
             content: (
               <>
                 <Avatar size="200" radii="Pill">

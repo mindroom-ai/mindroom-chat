@@ -14,7 +14,7 @@ import {
   selectThreadSummaryUpdate,
 } from './threadSummarySelection';
 
-type ThreadSummaryListener = () => void;
+type ThreadSummaryListener = (redactedEventIds?: ReadonlySet<string>) => void;
 
 export type ThreadSummaryWriter = (
   threadRootId: string,
@@ -24,12 +24,13 @@ export type ThreadSummaryWriter = (
 type ThreadSummaryBatch = {
   summaryMap?: Map<string, ThreadSummaryInfo>;
   writes: Map<string, ThreadSummaryInfo>;
+  redactedEventIds?: Set<string>;
 };
 
 type RoomThreadSummaryState = {
   lease: CacheStoreWriteLease;
   summaryMap: Map<string, ThreadSummaryInfo>;
-  listeners: Set<ThreadSummaryListener>;
+  listeners: Map<ThreadSummaryListener, boolean>;
   batch?: ThreadSummaryBatch;
   loadPromise?: Promise<void>;
   hasLoaded?: boolean;
@@ -51,14 +52,22 @@ const getOrCreateState = (sessionId: string, roomId: string): RoomThreadSummaryS
   const nextState: RoomThreadSummaryState = {
     summaryMap: new Map(),
     lease: captureCacheStoreWriteLease(sessionId, roomId),
-    listeners: existingState?.listeners ?? new Set(),
+    listeners: existingState?.listeners ?? new Map(),
   };
   roomThreadSummaryStates.set(stateKey, nextState);
   return nextState;
 };
 
-const notifyStateListeners = (state: RoomThreadSummaryState) => {
-  state.listeners.forEach((listener) => listener());
+const notifyStateListeners = (
+  state: RoomThreadSummaryState,
+  redactedEventIds?: ReadonlySet<string>,
+  snapshotChanged = true
+) => {
+  state.listeners.forEach((includeUnchangedRedactions, listener) => {
+    if (redactedEventIds && (snapshotChanged || includeUnchangedRedactions))
+      listener(redactedEventIds);
+    else if (snapshotChanged) listener();
+  });
 };
 
 const persistThreadSummaryBatch = (
@@ -80,10 +89,14 @@ export const runThreadSummaryBatch = <T>(sessionId: string, roomId: string, writ
     return write();
   } finally {
     state.batch = undefined;
-    if (batch.summaryMap && roomThreadSummaryStates.get(getStateKey(sessionId, roomId)) === state) {
-      state.summaryMap = batch.summaryMap;
-      if (!state.loadPromise) persistThreadSummaryBatch(sessionId, roomId, batch.writes);
-      notifyStateListeners(state);
+    if (roomThreadSummaryStates.get(getStateKey(sessionId, roomId)) === state) {
+      if (batch.summaryMap) {
+        state.summaryMap = batch.summaryMap;
+        if (!state.loadPromise) persistThreadSummaryBatch(sessionId, roomId, batch.writes);
+      }
+      // A removal that leaves the snapshot unchanged can still affect a queued rescan.
+      if (batch.summaryMap || batch.redactedEventIds)
+        notifyStateListeners(state, batch.redactedEventIds, !!batch.summaryMap);
     }
   }
 };
@@ -117,12 +130,13 @@ export const clearThreadSummarySharedState = (sessionId?: string) => {
 export const subscribeToThreadSummaryState = (
   sessionId: string | undefined,
   roomId: string | undefined,
-  listener: ThreadSummaryListener
+  listener: ThreadSummaryListener,
+  { includeUnchangedRedactions = false }: { includeUnchangedRedactions?: boolean } = {}
 ) => {
   if (!sessionId || !roomId) return () => undefined;
 
   const { listeners } = getOrCreateState(sessionId, roomId);
-  listeners.add(listener);
+  listeners.set(listener, includeUnchangedRedactions);
   const stop = subscribeCacheStoreRevocation(sessionId, (id) => {
     if (!id || id === roomId) listener();
   });
@@ -130,6 +144,14 @@ export const subscribeToThreadSummaryState = (
     stop();
     listeners.delete(listener);
   };
+};
+
+/** Guards deferred summary work against an explicit clear or a cache revocation. */
+export const captureThreadSummaryStateValidity = (sessionId: string, roomId: string) => {
+  const key = getStateKey(sessionId, roomId);
+  const state = getOrCreateState(sessionId, roomId);
+  return () =>
+    roomThreadSummaryStates.get(key) === state && isCacheStoreWriteLeaseCurrent(state.lease);
 };
 
 export const getThreadSummaryStateSnapshot = (
@@ -266,9 +288,11 @@ export const forgetRedactedThreadSummaries = (
       forgetRedactedThreadSummaries(sessionId, roomId, redactedEventIds)
     );
   }
-  if (state.redactedDuringLoad) {
-    redactedEventIds.forEach((eventId) => state.redactedDuringLoad?.add(eventId));
-  }
+  const batchRedactions = (batch.redactedEventIds ??= new Set());
+  redactedEventIds.forEach((eventId) => {
+    batchRedactions.add(eventId);
+    state.redactedDuringLoad?.add(eventId);
+  });
   if (state.incomingDuringLoad) {
     state.incomingDuringLoad.forEach((candidates, threadRootId) => {
       const kept = candidates.filter((info) => !isRedactedSummary(info, redactedEventIds));

@@ -121,8 +121,10 @@ export const hasMissingPasteAttachmentForText = (
 
 export type DeferredPreparation = {
   isAborted?: () => boolean;
-  /** Tracks replacements as part of an all-or-nothing batch. */
+  /** Tracks each replacement as it happens, even if the batch is later interrupted. */
   onReplace?: (item: TUploadItem, next: TUploadItem) => void;
+  /** Stop preparing the rest of the batch on a preparation error. */
+  allOrNothing?: boolean;
   retry?: boolean;
 };
 

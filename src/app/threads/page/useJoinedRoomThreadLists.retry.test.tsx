@@ -52,16 +52,26 @@ it.each(['while open', 'while paused'])(
     const { room, requests } = setup();
     await loadRoomThreads(room);
     const onListed = vi.fn();
+    const onPage = vi.fn();
     const roomIds = [room.roomId];
     const visit = () =>
       renderHook(
         (enabled) =>
-          useJoinedRoomThreadLists(true, roomIds, enabled, 'all-threads', undefined, onListed),
+          useJoinedRoomThreadLists(
+            true,
+            roomIds,
+            enabled,
+            'all-threads',
+            undefined,
+            onListed,
+            onPage
+          ),
         { initialProps: true }
       );
     const warm = visit();
     await act(async () => {});
     expect(warm.result.current).toBe(true);
+    expect(onPage).not.toHaveBeenCalled();
     expect(onListed).not.toHaveBeenCalled();
     warm.unmount();
 
@@ -82,6 +92,7 @@ it.each(['while open', 'while paused'])(
       await act(async () => shared.rerender(true));
     }
     expect(requests).toHaveBeenCalledTimes(2);
+    expect(onPage).toHaveBeenCalledTimes(when === 'while open' ? 1 : 0);
     expect(onListed).toHaveBeenCalledExactlyOnceWith(room);
   }
 );

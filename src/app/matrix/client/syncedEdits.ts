@@ -4,6 +4,7 @@ import {
   RelationType,
   type MatrixClient,
   type MatrixEvent,
+  type Room,
 } from 'matrix-js-sdk';
 import {
   getStreamStatusFromContent,
@@ -35,14 +36,44 @@ const REMEMBERED_LIMIT = 5000;
 
 const forgottenListeners = new Set<(messageId: string) => void>();
 type EditListener = (mx: MatrixClient, edit: MatrixEvent, targetId: string) => void;
-const editListeners = new Set<EditListener>();
+export type EditTargetOwner = (room: Room, targetId: string) => string | undefined;
+const editListeners = new Set<{ listener: EditListener; owner: EditTargetOwner | undefined }>();
 
 /** A reader of detached events cannot wait for the SDK to apply their replacement. */
-export const onSyncedEdit = (listener: EditListener) => {
-  editListeners.add(listener);
+export const onSyncedEdit = (listener: EditListener, owner?: EditTargetOwner) => {
+  const subscription = { listener, owner };
+  editListeners.add(subscription);
   return () => {
-    editListeners.delete(listener);
+    editListeners.delete(subscription);
   };
+};
+
+const replacementTarget = (event: MatrixEvent): string | undefined => {
+  const relation: unknown = event.getWireContent()['m.relates_to'];
+  if (isRecord(relation) && relation.rel_type === RelationType.Replace && !event.isRedacted())
+    return typeof relation.event_id === 'string' ? relation.event_id : undefined;
+  return undefined;
+};
+
+/** Resolve an unopened edit target that the SDK's timeline lookup could not find. */
+export const getUnplacedEditThread = (
+  room: Room,
+  eventOrId: MatrixEvent | string,
+  retainedOwner?: EditTargetOwner
+): string | undefined => {
+  const target = typeof eventOrId === 'string' ? eventOrId : replacementTarget(eventOrId);
+  if (!target) return undefined;
+  const thread =
+    room.getThread(target) ?? room.getThreads().find((t) => t.replyToEvent?.getId() === target);
+  if (thread) return thread.id;
+  let found = retainedOwner?.(room, target);
+  for (const { owner } of editListeners) {
+    const id = owner?.(room, target);
+    if (!id) continue;
+    if (found && found !== id) return undefined;
+    found = id;
+  }
+  return found;
 };
 
 /**
@@ -231,22 +262,20 @@ export const keepSyncedEdits = (mx: MatrixClient): (() => void) => {
   finishes.clear();
   client = mx;
   const remember = (event: MatrixEvent) => {
-    const relation: unknown = event.getWireContent()['m.relates_to'];
-    if (!isRecord(relation) || relation.rel_type !== RelationType.Replace) return;
-    if (typeof relation.event_id !== 'string' || event.isRedacted()) return;
+    const targetId = replacementTarget(event);
+    if (!targetId) return;
     if (!isRedactedBundledEdit(event)) {
-      const targetId = relation.event_id;
       keepNewer(newestEdits, targetId, event);
       if (newestEdits.get(targetId) === event)
-        editListeners.forEach((listener) => listener(mx, event, targetId));
+        editListeners.forEach(({ listener }) => listener(mx, event, targetId));
     }
     if (!isFinishingEdit(event)) return;
-    keepNewer(finishingEdits, relation.event_id, event);
+    keepNewer(finishingEdits, targetId, event);
     const sender = event.getSender();
-    if (!sender || finishedAtOrAfter(relation.event_id, sender, event)) return;
+    if (!sender || finishedAtOrAfter(targetId, sender, event)) return;
     keepNewest(
       finishes,
-      finishKey(relation.event_id, sender),
+      finishKey(targetId, sender),
       { ts: event.getTs(), id: event.getId() ?? '' },
       (key) => key.split('\0')[0] ?? key
     );

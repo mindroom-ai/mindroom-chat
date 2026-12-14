@@ -213,11 +213,13 @@ export const createAllThreadsRoomSnapshot = (
     }
     return lastChild.rootId ? rows.get(lastChild.rootId) : undefined;
   };
+  const editTargetRow = (id: string) => read().get(id) ?? childRow(id);
   retainEdits();
   return {
     room,
     current,
     removed,
+    removalVersion: () => fence.version,
     pending: new Set<string>(),
     read: (): ReadonlyMap<string, AllThreadsRow> => read(),
     retainEdits,
@@ -233,8 +235,11 @@ export const createAllThreadsRoomSnapshot = (
       }
       if (page.length) retainEdits();
     },
+    editTargetRoot(id: string) {
+      return editTargetRow(id)?.fact.id;
+    },
     retainEdit(id: string) {
-      const row = read().get(id) ?? childRow(id);
+      const row = editTargetRow(id);
       if (!row) return undefined;
       const previous = row.fact;
       retainEdit(row, id);

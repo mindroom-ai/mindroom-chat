@@ -42,8 +42,10 @@ export type CompactListBodyProps = {
   onViewport?: ReportScrollViewport;
   focusRequest?: CompactFocusRequest;
   pinError: boolean;
+  notice?: ReactNode;
   folded: readonly CompactThreadSectionId[];
   sectionCounts: ReadonlyMap<CompactThreadSectionId, number>;
+  countPending?: boolean | undefined;
   emptyNeedsYouLabel?: string;
   bucketMotion?: WorkflowBucketMotion;
   fixedDone: boolean;
@@ -60,10 +62,10 @@ export type CompactRoomVerticalBodyProps = CompactListBodyProps & {
   focusScope?: string;
   filterBarShown?: boolean;
   indexPending?: boolean;
+  deferRestore: boolean;
   menuProtectedId?: string;
   emptyContent?: ReactNode;
   centerEmptyContent?: boolean;
-  notice?: ReactNode;
   listProps?: Omit<ComponentPropsWithoutRef<'div'>, 'children'>;
   scrollbarClassName?: string;
 };
@@ -78,6 +80,7 @@ export function CompactRoomVerticalBody({
   groupDescriptors,
   folded,
   sectionCounts,
+  countPending,
   emptyNeedsYouLabel,
   bucketMotion,
   shownRows,
@@ -89,6 +92,7 @@ export function CompactRoomVerticalBody({
   focusScope,
   filterBarShown = false,
   indexPending,
+  deferRestore,
   onViewport,
   menuProtectedId,
   pinError,
@@ -129,6 +133,7 @@ export function CompactRoomVerticalBody({
     records,
     getRowId,
     indexPending,
+    deferRestore,
     peekTarget: focusRequest?.preview ? focusRequest.eventId : undefined,
   });
   const { hasRenderedCards, renderRow } = useCompactBodyCards({
@@ -198,6 +203,7 @@ export function CompactRoomVerticalBody({
   const placingCheckpoint =
     onViewport &&
     !passive &&
+    !deferRestore &&
     blocks.ids.length > 0 &&
     !indexPending &&
     !notice &&
@@ -235,6 +241,7 @@ export function CompactRoomVerticalBody({
             groupDescriptors,
             quietStaleAction,
             bucketMotion,
+            countPending,
             rows: blocks.rows,
             folded,
             fixedDone,

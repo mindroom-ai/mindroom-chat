@@ -812,7 +812,10 @@ export const useRoomInputDictation = ({
   useEffect(() => {
     if (
       !showingLive ||
-      (livePhase !== 'requesting' && livePhase !== 'recording' && livePhase !== 'paused')
+      (livePhase !== 'requesting' &&
+        livePhase !== 'recording' &&
+        livePhase !== 'paused' &&
+        livePhase !== 'finishing')
     ) {
       return undefined;
     }

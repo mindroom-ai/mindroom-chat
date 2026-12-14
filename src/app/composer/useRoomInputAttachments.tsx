@@ -647,7 +647,7 @@ export const useRoomInputAttachments = ({
       const candidates = (
         explicitItems ?? access.snapshot().staged.filter((item) => !enrolledSet.has(item.file))
       ).filter(readyForPrep);
-      if (options?.onReplace && candidates.length !== explicitItems?.length) return [];
+      if (options?.allOrNothing && candidates.length !== explicitItems?.length) return [];
       if (!deferUpload || candidates.length === 0) return candidates;
 
       const startGen = getMediaCompressionGeneration();
@@ -660,7 +660,7 @@ export const useRoomInputAttachments = ({
         const tooLarge = getTooLargeError(liveBefore.originalFile.size, maxUploadSize);
         if (tooLarge) {
           store.set(roomUploadAtomFamily(liveBefore.file), { error: tooLarge });
-          if (options?.onReplace) break;
+          if (options?.allOrNothing) break;
           continue;
         }
         const upload = store.get(roomUploadAtomFamily(liveBefore.file));
@@ -722,7 +722,7 @@ export const useRoomInputAttachments = ({
         syncUploadWatches();
         notify();
         if (isReady) ready.push(replacement);
-        else if (options?.onReplace) break;
+        else if (options?.allOrNothing) break;
       }
       return ready;
     },

@@ -140,6 +140,8 @@ export function AiRunControls({ info, content, eventId, children }: AiRunControl
           focus={{
             initialFocus: () => closeRef.current ?? false,
             setReturnFocus: returnFocus,
+            // Defer the trap's focus return past unmount, when React dispatches focus events again.
+            checkCanReturnFocus: () => Promise.resolve(),
           }}
         >
           <Dialog

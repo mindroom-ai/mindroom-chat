@@ -604,6 +604,30 @@ test('applying a saved visibility filter restores Done status', async ({ page })
   await expect(noMatches(page)).toBeVisible();
 });
 
+test('typing from the All Threads page starts a message but leaves search alone', async ({
+  page,
+}) => {
+  await page.goto('/threads/');
+  await expectThreads(page, TITLES);
+  const editor = page.locator('[data-space-composer] [contenteditable="true"]');
+  await editor.focus();
+  await editor.blur();
+  await expect(editor).not.toBeFocused();
+
+  const message = 'Fold a paper sample 2';
+  await page.keyboard.type(message);
+  await expect(editor).toBeFocused();
+  await expect(editor).toHaveText(message);
+
+  await overview(page).locator('[data-search-toggle]').click();
+  const search = overview(page).locator('[data-search-input]');
+  await expect(search).toBeFocused();
+  await page.keyboard.type('lantern');
+  await expect(search).toHaveValue('lantern');
+  await expect(search).toBeFocused();
+  await expect(editor).toHaveText(message);
+});
+
 test('composer follows the audience and keeps the last post ahead of a more recent visit', async ({
   page,
 }) => {
