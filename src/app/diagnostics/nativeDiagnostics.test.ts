@@ -215,11 +215,87 @@ describe('native diagnostics reader', () => {
     await expect(readDiagnostics()).resolves.toMatchObject({ status: 'invalid' });
   });
 
-  it('accepts every event name declared by the Swift diagnostics store', async () => {
+  const mockTerminationDetails = (data: Record<string, unknown>) => {
+    vi.mocked(Capacitor.getPlatform).mockReturnValue('ios');
+    vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
+    vi.mocked(Capacitor.isPluginAvailable).mockReturnValue(true);
+    nativePlugin.read.mockResolvedValue({
+      schemaVersion: 1,
+      status: 'available',
+      currentSessionId: sessionId,
+      events: [
+        { at: 1, monotonicMs: 1, sequence: 1, sessionId, name: 'webview.termination_reason', data },
+      ],
+      droppedEventCount: 0,
+    });
+  };
+
+  it('accepts a pending OSLog scan on the original termination event', async () => {
+    const data = { terminationReason: 'crash', osLogStatus: 'pending' };
+    mockTerminationDetails(data);
+
+    await expect(readDiagnostics()).resolves.toMatchObject({
+      status: 'available',
+      events: [{ name: 'webview.termination_reason', data }],
+    });
+  });
+
+  it('preserves only allowlisted WebKit termination details', async () => {
+    const data = {
+      osLogStatus: 'available',
+      webkitTerminationReason: 'invalid_message_to_ui_process',
+      gpuProcessExited: true,
+      networkProcessExited: true,
+      invalidMessage: true,
+      rbsInvalidationReason: Number.MAX_SAFE_INTEGER,
+      webContentFootprintMb: 42,
+      webContentJsHeapMb: 12,
+      webContentFootprintAgeMs: 0,
+    };
+    mockTerminationDetails({ ...data, composedMessage: 'synthetic room token', sourcePid: 123 });
+
+    const snapshot = await readDiagnostics();
+    expect(snapshot.status).toBe('available');
+    expect(snapshot.events[0]?.name).toBe('webview.termination_reason');
+    expect(snapshot.events[0]?.data).toEqual(data);
+  });
+
+  it.each([
+    { osLogStatus: 'corrupt' },
+    { webkitTerminationReason: 'ExceededCPULimit' },
+    { gpuProcessExited: false },
+    { networkProcessExited: 1 },
+    { invalidMessage: 'true' },
+    { rbsInvalidationReason: -1 },
+    { webContentFootprintMb: 2.5 },
+    { webContentJsHeapMb: Number.MAX_SAFE_INTEGER + 1 },
+    { webContentFootprintAgeMs: -1 },
+  ])('rejects invalid WebKit termination details %o', async (invalidField) => {
+    mockTerminationDetails({ osLogStatus: 'available', ...invalidField });
+
+    await expect(readDiagnostics()).resolves.toMatchObject({ status: 'invalid', events: [] });
+  });
+
+  it('keeps the Swift and TypeScript v1 event vocabulary rollback-safe', async () => {
     vi.mocked(Capacitor.getPlatform).mockReturnValue('ios');
     vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
     vi.mocked(Capacitor.isPluginAvailable).mockReturnValue(true);
     const swiftEventNames = readSwiftEventNames();
+    expect(swiftEventNames).toEqual([
+      'app.launch',
+      'scene.foreground',
+      'scene.active',
+      'scene.inactive',
+      'scene.background',
+      'scene.disconnected',
+      'memory.warning',
+      'navigation.started',
+      'navigation.finished',
+      'navigation.failed',
+      'navigation.provisional_failed',
+      'webview.terminated',
+      'webview.termination_reason',
+    ]);
     nativePlugin.read.mockResolvedValue({
       schemaVersion: 1,
       status: 'available',

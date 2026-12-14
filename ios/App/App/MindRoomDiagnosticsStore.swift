@@ -29,6 +29,32 @@ enum MindRoomDiagnosticErrorDomain: String, Codable {
     case other
 }
 
+enum MindRoomDiagnosticOSLogStatus: String, Codable {
+    case pending
+    case available
+    case empty
+    case unavailable
+}
+
+enum MindRoomWebKitTerminationReason: String, Codable {
+    case exceededMemoryLimit = "exceeded_memory_limit"
+    case exceededCPULimit = "exceeded_cpu_limit"
+    case requestedByClient = "requested_by_client"
+    case idleExit = "idle_exit"
+    case unresponsive
+    case crash
+    case exceededProcessCountLimit = "exceeded_process_count_limit"
+    case navigationSwap = "navigation_swap"
+    case requestedByNetworkProcess = "requested_by_network_process"
+    case requestedByGPUProcess = "requested_by_gpu_process"
+    case requestedByModelProcess = "requested_by_model_process"
+    case invalidMessageToUIProcess = "invalid_message_to_ui_process"
+    case gpuProcessCrashedTooManyTimes = "gpu_process_crashed_too_many_times"
+    case modelProcessCrashedTooManyTimes = "model_process_crashed_too_many_times"
+    case nonMainFrameWebContentProcessCrash = "non_main_frame_web_content_process_crash"
+    case other
+}
+
 struct MindRoomDiagnosticState: Codable, Equatable {
     var applicationState: Int?
     var sceneState: Int?
@@ -44,59 +70,24 @@ struct MindRoomDiagnosticState: Codable, Equatable {
     var terminationReason: String?
     var availableMemoryBytes: Int?
     var msSinceMemoryWarning: Int?
-
-    init(
-        applicationState: Int? = nil,
-        sceneState: Int? = nil,
-        loading: Bool? = nil,
-        progress: Double? = nil,
-        attached: Bool? = nil,
-        hidden: Bool? = nil,
-        opaque: Bool? = nil,
-        transparent: Bool? = nil,
-        emptyBounds: Bool? = nil,
-        errorDomain: MindRoomDiagnosticErrorDomain? = nil,
-        errorCode: Int? = nil,
-        terminationReason: String? = nil,
-        availableMemoryBytes: Int? = nil,
-        msSinceMemoryWarning: Int? = nil
-    ) {
-        self.applicationState = applicationState
-        self.sceneState = sceneState
-        self.loading = loading
-        self.progress = progress
-        self.attached = attached
-        self.hidden = hidden
-        self.opaque = opaque
-        self.transparent = transparent
-        self.emptyBounds = emptyBounds
-        self.errorDomain = errorDomain
-        self.errorCode = errorCode
-        self.terminationReason = terminationReason
-        self.availableMemoryBytes = availableMemoryBytes
-        self.msSinceMemoryWarning = msSinceMemoryWarning
-    }
-
-    init(error: Error) {
-        let nativeError = error as NSError
-        switch nativeError.domain {
-        case NSURLErrorDomain:
-            errorDomain = .url
-        case "WKErrorDomain":
-            errorDomain = .webkit
-        case NSCocoaErrorDomain:
-            errorDomain = .cocoa
-        default:
-            errorDomain = .other
-        }
-        errorCode = nativeError.code
-    }
+    var osLogStatus: MindRoomDiagnosticOSLogStatus?
+    var webkitTerminationReason: MindRoomWebKitTerminationReason?
+    var gpuProcessExited: Bool?
+    var networkProcessExited: Bool?
+    var invalidMessage: Bool?
+    var rbsInvalidationReason: Int?
+    var webContentFootprintMb: Int?
+    var webContentJsHeapMb: Int?
+    var webContentFootprintAgeMs: Int?
 
     var isEmpty: Bool {
         applicationState == nil && sceneState == nil && loading == nil && progress == nil &&
             attached == nil && hidden == nil && opaque == nil && transparent == nil &&
             emptyBounds == nil && errorDomain == nil && errorCode == nil &&
-            terminationReason == nil && availableMemoryBytes == nil && msSinceMemoryWarning == nil
+            terminationReason == nil && availableMemoryBytes == nil && msSinceMemoryWarning == nil &&
+            osLogStatus == nil && webkitTerminationReason == nil && gpuProcessExited == nil &&
+            networkProcessExited == nil && invalidMessage == nil && rbsInvalidationReason == nil &&
+            webContentFootprintMb == nil && webContentJsHeapMb == nil && webContentFootprintAgeMs == nil
     }
 
     static func isValidTerminationReason(_ value: String) -> Bool {
@@ -120,7 +111,29 @@ struct MindRoomDiagnosticState: Codable, Equatable {
         return (progress?.isFinite ?? true) &&
             (terminationReason.map(Self.isValidTerminationReason) ?? true) &&
             (availableMemoryBytes.map(safeRange.contains) ?? true) &&
-            (msSinceMemoryWarning.map(safeRange.contains) ?? true)
+            (msSinceMemoryWarning.map(safeRange.contains) ?? true) &&
+            gpuProcessExited != false && networkProcessExited != false && invalidMessage != false &&
+            (rbsInvalidationReason.map(safeRange.contains) ?? true) &&
+            (webContentFootprintMb.map(safeRange.contains) ?? true) &&
+            (webContentJsHeapMb.map(safeRange.contains) ?? true) &&
+            (webContentFootprintAgeMs.map(safeRange.contains) ?? true)
+    }
+}
+
+extension MindRoomDiagnosticState {
+    init(error: Error) {
+        let nativeError = error as NSError
+        switch nativeError.domain {
+        case NSURLErrorDomain:
+            errorDomain = .url
+        case "WKErrorDomain":
+            errorDomain = .webkit
+        case NSCocoaErrorDomain:
+            errorDomain = .cocoa
+        default:
+            errorDomain = .other
+        }
+        errorCode = nativeError.code
     }
 }
 
@@ -204,7 +217,11 @@ final class MindRoomDiagnosticsStore {
         }
     }
 
-    func record(name: MindRoomDiagnosticEventName, data: MindRoomDiagnosticState? = nil) {
+    func record(
+        name: MindRoomDiagnosticEventName,
+        data: MindRoomDiagnosticState? = nil,
+        onRecorded: ((Int) -> Void)? = nil
+    ) {
         let safeData = data?.isEmpty == false && data?.isValid == true ? data : nil
         let at = wallClockMilliseconds()
         let monotonicMs = max(0, monotonicMilliseconds() - monotonicBaselineMilliseconds)
@@ -219,6 +236,24 @@ final class MindRoomDiagnosticsStore {
             )
             nextSequence += 1
             events.append(event)
+            onRecorded?(event.sequence)
+            enforceBounds()
+            persist()
+        }
+    }
+
+    func update(sequence: Int, transform: @escaping (inout MindRoomDiagnosticState) -> Void) {
+        queue.async { [self] in
+            guard let index = events.lastIndex(where: { $0.sessionId == currentSessionId && $0.sequence == sequence })
+            else { return }
+            let event = events[index]
+            var updated = event.data ?? MindRoomDiagnosticState()
+            transform(&updated)
+            guard updated.isValid else { return }
+            events[index] = MindRoomDiagnosticEvent(
+                at: event.at, monotonicMs: event.monotonicMs, sequence: event.sequence,
+                sessionId: event.sessionId, name: event.name, data: updated.isEmpty ? nil : updated
+            )
             enforceBounds()
             persist()
         }
@@ -295,13 +330,17 @@ final class MindRoomDiagnosticsStore {
         }
         droppedEventCount = history.droppedEventCount
         events = history.events.map { event in
-            MindRoomDiagnosticEvent(
+            var data = event.data
+            if event.sessionId != currentSessionId, data?.osLogStatus == .pending {
+                data?.osLogStatus = .unavailable
+            }
+            return MindRoomDiagnosticEvent(
                 at: event.at,
                 monotonicMs: event.monotonicMs,
                 sequence: event.sequence,
                 sessionId: event.sessionId,
                 name: event.name,
-                data: event.data?.isEmpty == false ? event.data : nil
+                data: data?.isEmpty == false ? data : nil
             )
         }
         if let latestCurrentSequence = events
