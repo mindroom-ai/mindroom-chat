@@ -45,9 +45,8 @@ const hasCredentials = !!process.env.E2E_USERNAME;
 //   - 👍 chip count is 0 (reaction removed via
 //     `reconcileRelationEventsWithAggregation`).
 //   - R tombstoned (redaction applied via `applyCachedRedactions`).
-//   - Same three changes visible in the IDB cache
-//     (`readThreadEventCacheRecords` returns bundled v2 on M, no
-//     record for the reaction, redacted M.type on R).
+//   - IDB holds bundled v2 on M and an explicit redaction with no body on R.
+//     See the caveat below for reactions.
 //   - Scroll anchor invariant (AC10): a mid-viewport message's Y
 //     position moves by ≤ 8px through the reconcile pass. Repairs are
 //     in-place swaps/deletes, not prepends — the applier must not
@@ -90,7 +89,7 @@ const hasCredentials = !!process.env.E2E_USERNAME;
 //   3. Assert convergence in the anchored viewport: edit-target v2
 //      is visible, v1 is gone from the DOM, redact-target is gone,
 //      reaction chip is gone. Cache-level convergence is asserted
-//      separately (bundled v2 on M, no reaction record).
+//      separately (bundled v2 on M, explicit redaction on R).
 //   4. No displacement assertion (review F3 disposition (B)): the
 //      repair completes before the anchor can be scrolled into the
 //      virtualised window, so repair-induced displacement is not
@@ -200,7 +199,7 @@ test.describe('ISSUE-207 stale-cache divergence reconcile', () => {
           const records = await readThreadEventCacheRecords(page, fixture.roomId, threadId);
           return {
             edit: !!records.find((record) => record.eventId === editTargetId),
-            redact: !!records.find((record) => record.eventId === redactTargetId),
+            redact: records.find((record) => record.eventId === redactTargetId)?.body,
             reaction: !!records.find((record) => record.eventId === reactionId),
           };
         },
@@ -209,7 +208,7 @@ test.describe('ISSUE-207 stale-cache divergence reconcile', () => {
           message: 'pre-divergence records never appeared in IDB after first open',
         }
       )
-      .toEqual({ edit: true, redact: true, reaction: true });
+      .toEqual({ edit: true, redact: `redact-target ${stamp}`, reaction: true });
 
     // Take the client offline — a real "user closed the tab" cycle
     // without touching IDB. Server truth diverges while we're away.
@@ -408,10 +407,7 @@ test.describe('ISSUE-207 stale-cache divergence reconcile', () => {
     // RG4b directive scoped this task to the anchored
     // convergence assertions. See task #106.
 
-    // Cache-level convergence for the edit target: the persist
-    // step of the reconciler writes the mapped batch, so the
-    // bundled body on M becomes v2. Poll because the persist
-    // path is async.
+    // Cache-level convergence for M and R. Poll because the persist path is async.
     //
     // The reaction record is NOT asserted deleted here for the
     // same reason the chip is not asserted absent above: the
@@ -428,14 +424,27 @@ test.describe('ISSUE-207 stale-cache divergence reconcile', () => {
           const cachedEditTargetPost = postRecords.find(
             (record) => record.eventId === editTargetId
           );
-          return cachedEditTargetPost?.bundledReplaceBody ?? null;
+          const cachedRedactTargetPost = postRecords.find(
+            (record) => record.eventId === redactTargetId
+          );
+          return {
+            editBody: cachedEditTargetPost?.bundledReplaceBody,
+            redacted: cachedRedactTargetPost?.redacted,
+            redactedBody: cachedRedactTargetPost?.body,
+            redactedEditBody: cachedRedactTargetPost?.bundledReplaceBody,
+          };
         },
         {
           timeout: 30_000,
-          message: 'cache did not converge to bundled v2 on edit target after reopen',
+          message: 'cache did not persist the edit and reply redaction after reopen',
         }
       )
-      .toBe(`edit-target v2 converged ${stamp}`);
+      .toEqual({
+        editBody: `edit-target v2 converged ${stamp}`,
+        redacted: true,
+        redactedBody: undefined,
+        redactedEditBody: undefined,
+      });
 
     // NO displacement assertion here — removed deliberately (review
     // F3 disposition (B), 2026-07-04). Two implementations were
