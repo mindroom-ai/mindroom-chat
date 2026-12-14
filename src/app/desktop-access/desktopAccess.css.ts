@@ -1,5 +1,6 @@
 import { createVar, globalStyle, style, styleVariants } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { Actions as SheetActions } from '../ui/kit/PropertyList.css';
 
 export const ModalDialog = style({
   selectors: {
@@ -109,7 +110,10 @@ export const OptionGrid = style({
   display: 'grid',
   gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
   gap: config.space.S100,
-  '@media': { '(max-width: 26rem)': { gridTemplateColumns: 'minmax(0, 1fr)' } },
+  '@media': {
+    '(max-width: 26rem)': { gridTemplateColumns: 'minmax(0, 1fr)' },
+    '(pointer: coarse)': { gap: config.space.S200 },
+  },
 });
 
 export const Choice = style({
@@ -125,6 +129,11 @@ export const PickerRow = style([
   { width: '100%', selectors: { '&&': { justifyContent: 'space-between', textAlign: 'start' } } },
 ]);
 globalStyle(`${Choice} > svg, ${PickerRow} > svg`, { flexShrink: 0 });
+
+export const PairedAgentActions = style([
+  SheetActions,
+  { alignItems: 'center', selectors: { '&&': { justifyContent: 'start' } } },
+]);
 
 export const StatusPill = style({
   display: 'inline-flex',

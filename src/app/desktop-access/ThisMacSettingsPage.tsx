@@ -308,7 +308,7 @@ function ThisMacSettings({
                     }
                     {...actionSlot(
                       screenSize !== ScreenSize.Desktop,
-                      <Box alignItems="Center" gap="200" wrap="Wrap">
+                      <div className={css.PairedAgentActions}>
                         <span
                           className={classNames(
                             css.StatusPill,
@@ -343,10 +343,7 @@ function ThisMacSettings({
                             pending={busyKey === resumeKey}
                             onClick={() => resumeControl(ctrl, primaryName)}
                           >
-                            {dt(
-                              'featureUi.desktopAccess.actions.resumeControl',
-                              'Resume Control'
-                            )}
+                            {dt('featureUi.desktopAccess.actions.resumeControl', 'Resume Control')}
                           </MacAccessButton>
                         )}
                         <MacAccessButton
@@ -380,7 +377,7 @@ function ThisMacSettings({
                         >
                           {dt('featureUi.desktopAccess.actions.disconnect', 'Disconnect')}
                         </MacAccessButton>
-                      </Box>
+                      </div>
                     )}
                   />
                 );

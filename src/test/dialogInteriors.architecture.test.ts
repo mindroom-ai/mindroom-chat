@@ -22,6 +22,7 @@ const shells = new Set(
     'ui/CreateDialogFrame.CreateDialogFrame',
     'account/verification/SecurityDialog.SecurityDialog',
     'ui/RoomDialogOverlay.RoomDialogFrame',
+    'desktop-access/MacAccessPanel.MacAccessPanel',
   ].map(appFile)
 );
 const rawControls = new Set<string>(['Button', 'Input', 'TextArea']);
