@@ -3,7 +3,13 @@ import { Activity } from 'react';
 import { act, create } from 'react-test-renderer';
 import { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
-import { deleteCacheStoreDb, saveThreadEventsToCache } from '../../event-store/cache/db';
+import {
+  deleteCacheStoreDb,
+  loadLatestCachedThreadEvents,
+  saveThreadEventsToCache,
+} from '../../event-store/cache/db';
+import * as eventRepository from '../../event-store/cache/eventRepository';
+import { getCompactThreadTitleText } from './compactThreadCardUtils';
 import {
   applyThreadOverviewCachedMetadataUpdates,
   useThreadOverviewCachedMetadata,
@@ -306,7 +312,7 @@ it('announces committed changes only, scoped to the reader, and ignores an older
 });
 
 const modes = ['visible', 'hidden'] as const;
-it.each(modes)('updates a cache-only reply after a write while %s', async (mode) => {
+it.each(modes)('refreshes warm cache-only cards after writes while %s', async (mode) => {
   const sessionId = `preview-revisions-${mode}`;
   const mx = new MatrixClient({ baseUrl: 'https://example.org', userId: '@reader:example.org' });
   const room = new Room('!room:example.org', mx, '@reader:example.org');
@@ -326,14 +332,16 @@ it.each(modes)('updates a cache-only reply after a write while %s', async (mode)
   };
   const roots = [rootId];
   const storeSummary = () => {};
-  let records = new Map([[rootId, buildThreadRecord({ room, threadRootId: rootId })]]);
+  const records = new Map([[rootId, buildThreadRecord({ room, threadRootId: rootId })]]);
   let preview: string | undefined;
   let overviewRootCached = false;
+  let title: string | undefined;
   let revision: string | undefined;
   function Harness() {
     const cachedMetadata = useThreadOverviewCachedMetadata(room, sessionId);
     const row = cachedMetadata.rows.get(rootId);
     const card = buildThreadRecord({ room, threadRootId: rootId, history: row });
+    title = getCompactThreadTitleText(room, card.presentation);
     preview = card.presentation.latestReplyPreviewText;
     revision = card.presentation.replySource?.edit?.eventId;
     overviewRootCached = !!row?.coverage && !!row.root;
@@ -356,23 +364,81 @@ it.each(modes)('updates a cache-only reply after a write while %s', async (mode)
     </Activity>
   );
   let renderer: ReturnType<typeof create> | undefined;
+  const root = {
+    ...reply,
+    event_id: rootId,
+    origin_server_ts: 500,
+    content: { msgtype: 'm.text', body: 'Draft the release notes.' },
+    unsigned: { 'm.relations': { 'm.thread': { count: 1, latest_event: reply } } },
+  };
+  const notify = vi.fn();
+  const unsubscribe = subscribeThreadCacheChanges(sessionId, room.roomId, notify);
+  const reread = vi.spyOn(eventRepository, 'loadLatestCachedThreadEventsBatch');
+  // Control the debounce while letting the mounted hook's IndexedDB reads run normally.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const flushOverview = async () => {
+    await act(async () => vi.runOnlyPendingTimersAsync());
+    await act(async () => Promise.all(reread.mock.results.map(({ value }) => value)));
+  };
   try {
     // Warm both coverage and the root preview so the usual hydration predicates are false.
-    await saveThreadEventsToCache(sessionId, room.roomId, rootId, [reply], {
-      ...reply,
-      event_id: rootId,
-      origin_server_ts: 500,
-      content: { msgtype: 'm.text', body: 'Draft the release notes.' },
-    });
+    await saveThreadEventsToCache(sessionId, room.roomId, rootId, [reply], root);
     await act(async () => {
       renderer = create(tree('visible'));
     });
-    await vi.waitFor(async () => {
-      await act(async () => {});
+    await flushOverview();
+    expect(preview).toBe('Thinking...');
+    expect(overviewRootCached).toBe(true);
+    if (mode === 'visible') {
+      expect(title).toBe(root.content.body);
+      reread.mockClear();
+      const editedTitle = 'Draft the migration notes.';
+      const rootEdit = {
+        ...root,
+        event_id: '$root-edit',
+        origin_server_ts: 1500,
+        unsigned: {},
+        content: {
+          ...root.content,
+          'm.new_content': { ...root.content, body: editedTitle },
+          'm.relates_to': { rel_type: 'm.replace', event_id: rootId },
+        },
+      };
+      const editedRoot = {
+        ...root,
+        unsigned: { 'm.relations': { ...root.unsigned['m.relations'], 'm.replace': rootEdit } },
+      };
+      // The detached page saves a root edit and exactly the reply already in the cache.
+      notify.mockClear();
+      const saved = await eventRepository.persistRoomChunkWithPreferLive({
+        mx,
+        sessionId,
+        room,
+        chunk: [editedRoot, reply],
+      });
+      await expect(saved?.write).resolves.toBe(true);
+      const read = () => loadLatestCachedThreadEvents(sessionId, room.roomId, rootId, 32);
+      const savedPage = await read();
+      expect(savedPage.events).toEqual([reply]);
+      expect(savedPage.rootEvent?.unsigned?.['m.relations']?.['m.replace']?.event_id).toBe(
+        rootEdit.event_id
+      );
+      expect(room.findEventById(rootId)).toBeUndefined();
+      expect.soft(notify.mock.calls, 'root-only commit').toEqual([[rootId]]);
+      await flushOverview();
+      expect.soft(reread).toHaveBeenCalledExactlyOnceWith(sessionId, room.roomId, roots, 32);
+      expect(title).toBe(editedTitle);
       expect(preview).toBe('Thinking...');
-      expect(overviewRootCached).toBe(true);
-    });
-    if (mode === 'hidden') await act(async () => renderer?.update(tree('hidden')));
+
+      notify.mockClear();
+      await saveThreadEventsToCache(sessionId, room.roomId, rootId, [reply], root);
+      await flushOverview();
+      expect(notify).not.toHaveBeenCalled();
+      expect(reread).toHaveBeenCalledOnce();
+      expect((await read()).rootEvent).toEqual(savedPage.rootEvent);
+    } else {
+      await act(async () => renderer?.update(tree('hidden')));
+    }
     const edit = {
       ...reply,
       event_id: '$finished',
@@ -394,19 +460,10 @@ it.each(modes)('updates a cache-only reply after a write while %s', async (mode)
     expect(room.findEventById(edit.event_id)).toBeUndefined();
     if (mode === 'hidden') {
       expect(preview).toBe('Thinking...');
-    } else {
-      const record = buildThreadRecord({
-        room,
-        threadRootId: rootId,
-        history: { activity: 2000 },
-      });
-      records = new Map([[rootId, record]]);
+      await act(async () => renderer?.update(tree('visible')));
     }
-    await act(async () => renderer?.update(tree('visible')));
-    await vi.waitFor(async () => {
-      await act(async () => {});
-      expect(preview).toBe('The release notes are ready.');
-    });
+    await flushOverview();
+    expect(preview).toBe('The release notes are ready.');
     const clear = {
       ...edit,
       event_id: '$clear',
@@ -420,13 +477,14 @@ it.each(modes)('updates a cache-only reply after a write while %s', async (mode)
     await saveThreadEventsToCache(sessionId, room.roomId, rootId, [
       { ...reply, unsigned: { 'm.relations': { 'm.replace': clear } } },
     ]);
-    await vi.waitFor(async () => {
-      await act(async () => {});
-      expect(revision).toBe('$clear');
-      expect(preview).toBeUndefined();
-    });
+    await flushOverview();
+    expect(revision).toBe('$clear');
+    expect(preview).toBeUndefined();
   } finally {
+    reread.mockRestore();
+    unsubscribe();
     await act(async () => renderer?.unmount());
+    vi.useRealTimers();
     await deleteCacheStoreDb(sessionId);
   }
 });

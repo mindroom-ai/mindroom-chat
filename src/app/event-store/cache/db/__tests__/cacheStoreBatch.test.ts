@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import type { IEvent } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildMetaKey,
@@ -208,6 +209,25 @@ describe('saveThreadEventsToCacheCommitted', () => {
     expect((await loadLatestCachedThreadEvents(SESSION_ID, ROOM_ID, '$root', 1)).beforeToken).toBe(
       'first-token'
     );
+  });
+
+  it('publishes root-only changes but not new age or reordered content', async () => {
+    const root = { ...rawEvent('$root', 1), content: { msgtype: 'm.text', body: 'A' } };
+    const replay = { ...root, unsigned: { age: 100 }, content: { body: 'A', msgtype: 'm.text' } };
+    const saveRoot = (event: Partial<IEvent>) =>
+      saveThreadEventsToCacheCommitted(SESSION_ID, ROOM_ID, '$root', [], event);
+    const notify = vi.fn();
+    const stop = subscribeThreadCacheChanges(SESSION_ID, ROOM_ID, notify);
+    try {
+      expect(await saveRoot(root)).toBe(true);
+      expect(notify.mock.calls).toEqual([['$root']]);
+      expect(await saveRoot(replay)).toBe(true);
+      expect(notify.mock.calls).toEqual([['$root']]);
+      expect(await saveRoot({ ...root, content: { ...root.content, body: 'B' } })).toBe(true);
+      expect(notify.mock.calls).toEqual([['$root'], ['$root']]);
+    } finally {
+      stop();
+    }
   });
 
   it('keeps waiting rooms out of IDB so an interactive read goes before them', async () => {
@@ -424,7 +444,7 @@ describe('room chunk batching', () => {
   it('commits room, thread and progress metadata with one write and one ledger baseline', async () => {
     const trace = await traceWrites();
     const gets = vi.spyOn(IDBObjectStore.prototype, 'get');
-    const notified = vi.fn();
+    const notified = vi.fn(() => expect(trace.order).toEqual(['write:open', 'write:complete']));
     const stop = subscribeThreadCacheChanges(SESSION_ID, ROOM_ID, notified);
     try {
       expect(await saveChunk()).toBe(true);
@@ -486,8 +506,15 @@ describe('room chunk batching', () => {
       }
       return request;
     });
-    expect(await saveChunk()).toBe(false);
-    spy.mockRestore();
+    const notify = vi.fn();
+    const stop = subscribeThreadCacheChanges(SESSION_ID, ROOM_ID, notify);
+    try {
+      expect(await saveChunk()).toBe(false);
+      expect(notify).not.toHaveBeenCalled();
+    } finally {
+      stop();
+      spy.mockRestore();
+    }
     expect((await loadLatestCachedRoomEvents(SESSION_ID, ROOM_ID, 10)).events).toEqual([]);
     expect((await loadLatestCachedThreadEvents(SESSION_ID, ROOM_ID, '$a', 10)).events).toEqual([]);
     expect(await readRoomOfflineProgress(SESSION_ID, ROOM_ID)).toEqual({});

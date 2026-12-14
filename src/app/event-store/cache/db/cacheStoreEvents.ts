@@ -7,10 +7,13 @@ import {
   withNewestCachedReplies,
 } from '../cachedThreadSummary';
 import { isCacheWritable, reportCacheWriteError } from '../cacheHealth';
+import { arePlainValuesEqual } from '../../../lib/arePlainValuesEqual';
+import { getSameSenderBundledEdit } from '../../../matrix/editEvent';
 import {
   collectEmbeddedRelationEventIds,
   describeRawEventRevision,
   collectExplicitRedactedEventIds,
+  getReplacementRevision,
   mergeRawEventRevisions,
   stripRedactedRelationsFromRawEvent,
   type RelationSnapshotMode,
@@ -101,6 +104,22 @@ const abortTransaction = (transaction: IDBTransaction): void => {
 
 const isRawLocalEchoEventId = (eventId: unknown): boolean =>
   typeof eventId === 'string' && eventId.startsWith('~');
+
+/** The root itself, not its reply aggregates or incidental unsigned data. */
+const rootRevision = (root?: Partial<IEvent>) => {
+  if (!root) return undefined;
+  const edit = getSameSenderBundledEdit(root);
+  const replacement = getReplacementRevision(root.sender, edit);
+  return [
+    root.event_id,
+    root.origin_server_ts,
+    root.sender,
+    root.type,
+    root.content,
+    !!root.unsigned?.redacted_because,
+    replacement && [replacement, edit?.type, edit?.content],
+  ];
+};
 
 /** Ownership is derived only from the revision accepted by this event transaction. */
 const getAcceptedAttachmentOwner = (
@@ -1873,24 +1892,28 @@ const runSaveRoomAndThreadBatchTxn = (
             done();
             return;
           }
+          const previousRoot = currentMeta?.rootEvent;
           const cacheableRootEvent =
             incomingRootEvent &&
             !isRawLocalEchoEventPublic(incomingRootEvent) &&
-            canPersistMarkedEvent(incomingRootEvent, currentMeta?.rootEvent, knownRedactedEventIds)
+            canPersistMarkedEvent(incomingRootEvent, previousRoot, knownRedactedEventIds)
               ? incomingRootEvent
               : undefined;
+          const nextRoot = cacheableRootEvent
+            ? mergeRawEventRevisions(previousRoot, cacheableRootEvent, relationSnapshotMode)
+            : previousRoot;
+          if (
+            nextRoot !== previousRoot &&
+            !changed.has(scope) &&
+            !arePlainValuesEqual(rootRevision(previousRoot), rootRevision(nextRoot))
+          )
+            changed.add(scope);
           const nextMeta: CachedMetaRecord = {
             metaKey,
             roomId,
             scope,
             beforeTokens,
-            rootEvent: cacheableRootEvent
-              ? mergeRawEventRevisions(
-                  currentMeta?.rootEvent,
-                  cacheableRootEvent,
-                  relationSnapshotMode
-                )
-              : currentMeta?.rootEvent,
+            rootEvent: nextRoot,
             expectedReplyCount: mergeThreadExpectedReplyCount(
               currentMeta?.expectedReplyCount,
               normalizedExpectedReplyCount,
@@ -1912,11 +1935,10 @@ const runSaveRoomAndThreadBatchTxn = (
             roomId,
             EMBED_OWNER_META,
             metaKey,
-            embeddedIdsOfRoot(currentMeta?.rootEvent),
-            embeddedIdsOfRoot(nextMeta.rootEvent)
+            embeddedIdsOfRoot(previousRoot),
+            embeddedIdsOfRoot(nextRoot)
           );
-          const owner =
-            nextMeta.rootEvent && getAcceptedAttachmentOwner(nextMeta.rootEvent, attachmentOwners);
+          const owner = nextRoot && getAcceptedAttachmentOwner(nextRoot, attachmentOwners);
           if (owner) acceptOwner(owner);
           done();
         };
