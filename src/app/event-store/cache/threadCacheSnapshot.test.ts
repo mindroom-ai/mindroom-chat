@@ -8,7 +8,6 @@ import {
 import { describe, expect, it } from 'vitest';
 import {
   getAuthoritativeCachedThreadReplyCount,
-  getRoomDerivedThreadSnapshotState,
   isCompleteCachedThreadSnapshot,
   mergeThreadBackfillEvents,
 } from './threadCacheSnapshot';
@@ -24,35 +23,6 @@ const makeEvent = makeMockEvent as unknown as (
 const makeRoom = makeMockRoom as unknown as () => Room;
 
 describe('threadCacheSnapshot', () => {
-  it('marks room-derived snapshots complete only when the room covers start, tail, and known replies', () => {
-    const room = makeRoom();
-    const rootEvent = makeEvent('$root', {
-      isThreadRoot: true,
-      unsigned: { 'm.relations': { 'm.thread': { count: 2 } } },
-    });
-    const replies = [
-      makeEvent('$reply-1', { threadRootId: '$root', ts: 200 }),
-      makeEvent('$reply-2', { threadRootId: '$root', ts: 300 }),
-    ];
-
-    expect(
-      getRoomDerivedThreadSnapshotState({
-        room,
-        threadId: '$root',
-        rootEvent,
-        threadEvents: replies,
-        roomStartKnown: true,
-        roomTailLoaded: true,
-      })
-    ).toMatchObject({
-      beforeTokenForEarliest: null,
-      expectedReplyCount: 2,
-      loadedReplyCount: 2,
-      snapshotComplete: true,
-      tailLoaded: true,
-    });
-  });
-
   it('does not treat a sparse cached thread snapshot as complete', () => {
     const room = makeRoom();
     const rootEvent = makeEvent('$root', {

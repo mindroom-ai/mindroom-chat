@@ -46,11 +46,12 @@ import {
 import { getSerializedRelationEvent, isSameSenderEditEvent } from '../../matrix/editEvent';
 import { findPlacedEvent, getLatestEdit } from '../../matrix/room';
 import { isThreadOnlyRoomActivity } from '../threads/threadRenderUtils';
-import { buildThreadReplyCountMap, getKnownThreadReplyCount } from '../threads/threadUtils';
 import {
-  getRoomDerivedThreadSnapshotState,
-  mergeThreadBackfillEvents,
-} from './threadCacheSnapshot';
+  buildThreadReplyCountMap,
+  getKnownThreadReplyCount,
+  getThreadRootCandidate,
+} from '../threads/threadUtils';
+import { mergeThreadBackfillEvents } from './threadCacheSnapshot';
 import { getThreadOpenSeedSnapshot, saveThreadOpenSeedSnapshot } from './threadOpenSeedCache';
 import {
   forgetRedactedThreadSummaries,
@@ -493,23 +494,27 @@ export const getThreadCacheTargetId = (room: Room, mEvent: MatrixEvent): string 
     : undefined;
 };
 
-export const groupThreadCacheEvents = (
+const groupThreadCacheEvents = (
   room: Room,
-  events: MatrixEvent[]
+  events: MatrixEvent[],
+  threadScope?: { threadId: string; events: MatrixEvent[] }
 ): Map<string, MatrixEvent[]> => {
   const grouped = new Map<string, MatrixEvent[]>();
 
   events.forEach((mEvent) => {
+    if (threadScope?.events.includes(mEvent)) return;
     const threadCacheTargetId = getThreadCacheTargetId(room, mEvent);
     if (!threadCacheTargetId) return;
     const cachedThreadEvents = grouped.get(threadCacheTargetId);
-    if (cachedThreadEvents) {
-      cachedThreadEvents.push(mEvent);
-      return;
-    }
-    grouped.set(threadCacheTargetId, [mEvent]);
+    if (cachedThreadEvents) cachedThreadEvents.push(mEvent);
+    else grouped.set(threadCacheTargetId, [mEvent]);
   });
 
+  // Explicit scope can carry detached mutations whose target isn't available to infer it.
+  if (threadScope) {
+    const { threadId, events: hinted } = threadScope;
+    grouped.set(threadId, [...(grouped.get(threadId) ?? []), ...hinted]);
+  }
   return grouped;
 };
 
@@ -847,7 +852,11 @@ export type ThreadEventCacheSnapshotWrite = {
 };
 
 type IdentifiedThreadSummary = ThreadSummaryInfo & { eventId: string };
-type CollectThreadSummaries = (threadId: string, summaries: IdentifiedThreadSummary[]) => void;
+
+const getThreadCacheSummaries = (events: MatrixEvent[]) =>
+  getThreadSummaryInfosFromEventSources(events).filter(
+    (info): info is IdentifiedThreadSummary => !!info?.summaryText && !!info.eventId
+  );
 
 export type PersistThreadEventCacheSnapshotArgs = {
   writeLease?: CacheStoreWriteLease;
@@ -865,7 +874,6 @@ export type PersistThreadEventCacheSnapshotArgs = {
   /** Raw server observations used when their relation snapshot is authoritative. */
   authoritativeRawEvents?: Partial<IEvent>[];
   save?: SaveThreadEventsToCache;
-  onThreadSummaries?: CollectThreadSummaries;
 };
 
 const sanitizeAuthoritativeRawEvents = (
@@ -994,7 +1002,7 @@ const publishCachedThreadSummaries = async (
     storeThreadSummaryInState(sessionId, roomId, threadId, ...kept);
 };
 
-export const persistThreadEventCacheSnapshot = ({
+const prepareThreadCacheSave = ({
   sessionId,
   room,
   threadId,
@@ -1007,10 +1015,7 @@ export const persistThreadEventCacheSnapshot = ({
   relationSnapshotComplete,
   relationSnapshotMode,
   authoritativeRawEvents,
-  writeLease,
-  save = saveThreadEventsToCacheCommitted,
-  onThreadSummaries,
-}: PersistThreadEventCacheSnapshotArgs): ThreadEventCacheSnapshotWrite => {
+}: Omit<PersistThreadEventCacheSnapshotArgs, 'save' | 'writeLease'>) => {
   const resolvedRootEvent = rootEvent ?? undefined;
   const loadedReplyCount = buildThreadReplyCountMap(events).get(threadId) ?? 0;
   const persistedExpectedReplyCount =
@@ -1029,9 +1034,45 @@ export const persistThreadEventCacheSnapshot = ({
   countCacheProbe('serializedEvents', rawEvents.length);
   // Fetched or backfilled copies can carry a redaction the live handler never saw.
   forgetRedactedThreadSummaries(sessionId, room.roomId, collectExplicitRedactedEventIds(rawEvents));
-  // ISSUE-207 P2.3: health gate + failure surfacing moved into the
-  // cacheStore save entry point (single choke point). This seam only
-  // serializes and delegates.
+  return {
+    loadedReplyCount,
+    payload: {
+      threadId,
+      rawEvents,
+      rootEvent: rawRootEvent,
+      beforeTokenForEarliest,
+      tailLoaded,
+      snapshotComplete,
+      expectedReplyCount: persistedExpectedReplyCount,
+      relationSnapshotComplete,
+      relationSnapshotMode,
+      attachmentOwners: collectSnapshotAttachmentOwners(
+        room,
+        rawEvents,
+        resolvedRootEvent ? [...events, resolvedRootEvent] : events
+      ),
+    },
+  };
+};
+
+export const persistThreadEventCacheSnapshot = ({
+  writeLease,
+  save = saveThreadEventsToCacheCommitted,
+  ...snapshot
+}: PersistThreadEventCacheSnapshotArgs): ThreadEventCacheSnapshotWrite => {
+  const { sessionId, room, threadId, events } = snapshot;
+  const { payload, loadedReplyCount } = prepareThreadCacheSave(snapshot);
+  const {
+    rawEvents,
+    rootEvent: rawRootEvent,
+    beforeTokenForEarliest,
+    tailLoaded,
+    snapshotComplete,
+    expectedReplyCount,
+    relationSnapshotComplete,
+    relationSnapshotMode,
+    attachmentOwners,
+  } = payload;
   const saveArgs = [
     sessionId,
     room.roomId,
@@ -1041,14 +1082,9 @@ export const persistThreadEventCacheSnapshot = ({
     beforeTokenForEarliest,
     tailLoaded,
     snapshotComplete,
-    persistedExpectedReplyCount,
+    expectedReplyCount,
     relationSnapshotComplete,
   ] as const;
-  const attachmentOwners = collectSnapshotAttachmentOwners(
-    room,
-    rawEvents,
-    resolvedRootEvent ? [...events, resolvedRootEvent] : events
-  );
   const write = attachmentOwners.length
     ? save(...saveArgs, relationSnapshotMode ?? 'partial', writeLease, attachmentOwners)
     : writeLease
@@ -1056,29 +1092,24 @@ export const persistThreadEventCacheSnapshot = ({
       : relationSnapshotMode === undefined
         ? save(...saveArgs)
         : save(...saveArgs, relationSnapshotMode);
-  const summaries = getThreadSummaryInfosFromEventSources(events).filter(
-    (info): info is IdentifiedThreadSummary => !!info?.summaryText && !!info.eventId
-  );
+  const summaries = getThreadCacheSummaries(events);
   if (summaries.length > 0) {
-    if (onThreadSummaries) onThreadSummaries(threadId, summaries);
-    else {
-      const lease = writeLease ?? captureCacheStoreWriteLease(sessionId, room.roomId);
-      void publishCachedThreadSummaries(
-        sessionId,
-        room.roomId,
-        threadId,
-        summaries,
-        write,
-        lease
-      ).catch(() => undefined);
-    }
+    const lease = writeLease ?? captureCacheStoreWriteLease(sessionId, room.roomId);
+    void publishCachedThreadSummaries(
+      sessionId,
+      room.roomId,
+      threadId,
+      summaries,
+      write,
+      lease
+    ).catch(() => undefined);
   }
 
   return {
     rawEvents,
     rawRootEvent,
     loadedReplyCount,
-    expectedReplyCount: persistedExpectedReplyCount,
+    expectedReplyCount,
     beforeTokenForEarliest,
     tailLoaded,
     snapshotComplete,
@@ -1097,56 +1128,20 @@ export const persistThreadEventCacheSnapshotCommitted = (
     save: saveThreadEventsToCacheCommitted,
   });
 
-type ThreadCacheFromRoomEventsOptions = {
-  threadScope?: { threadId: string; events: MatrixEvent[] };
-  beforeTokenForEarliest?: string | null;
-  roomStartKnown?: boolean;
-  roomTailLoaded?: boolean;
-  snapshotComplete?: boolean;
-  tailLoaded?: boolean;
-};
-
-export type ThreadCacheFromRoomEventsWrite = {
-  threadId: string;
-  threadEvents: MatrixEvent[];
-  rootEvent?: MatrixEvent;
-  nextSeedEvents: MatrixEvent[];
-  roomDerivedSnapshot?: ReturnType<typeof getRoomDerivedThreadSnapshotState>;
-  cacheSnapshot: ThreadEventCacheSnapshotWrite;
-};
-
 export const persistThreadCacheFromRoomEventsSnapshot = ({
   sessionId,
   room,
   events,
-  opts,
-  getSeedSnapshot = getThreadOpenSeedSnapshot,
-  saveSeedSnapshot = saveThreadOpenSeedSnapshot,
   saveThreadSnapshot = saveThreadEventsToCacheCommitted,
-  onThreadSummaries,
 }: {
   sessionId: string;
   room: Room;
   events: MatrixEvent[];
-  opts?: ThreadCacheFromRoomEventsOptions;
-  getSeedSnapshot?: typeof getThreadOpenSeedSnapshot;
-  saveSeedSnapshot?: typeof saveThreadOpenSeedSnapshot;
   saveThreadSnapshot?: SaveThreadEventsToCache;
-  onThreadSummaries?: CollectThreadSummaries;
-}): ThreadCacheFromRoomEventsWrite[] => {
-  const writes: ThreadCacheFromRoomEventsWrite[] = [];
-  const groupedThreadEvents = groupThreadCacheEvents(
-    room,
-    events.filter((event) => !opts?.threadScope?.events.includes(event))
-  );
-  if (opts?.threadScope) {
-    const { threadId, events: hinted } = opts.threadScope;
-    groupedThreadEvents.set(threadId, [...(groupedThreadEvents.get(threadId) ?? []), ...hinted]);
-  }
-
-  groupedThreadEvents.forEach((threadEvents, threadId) => {
-    const rootEvent = room.getThread(threadId)?.rootEvent ?? room.findEventById(threadId);
-    const existingThreadSeedEvents = getSeedSnapshot(room, threadId);
+}): void => {
+  groupThreadCacheEvents(room, events).forEach((threadEvents, threadId) => {
+    const rootEvent = getThreadRootCandidate(room, threadId);
+    const existingThreadSeedEvents = getThreadOpenSeedSnapshot(room, threadId);
     const roomDerivedThreadSeedEvents = rootEvent
       ? mergeThreadBackfillEvents([rootEvent], threadEvents)
       : threadEvents;
@@ -1154,54 +1149,17 @@ export const persistThreadCacheFromRoomEventsSnapshot = ({
       existingThreadSeedEvents,
       roomDerivedThreadSeedEvents
     );
-    let beforeTokenForEarliest = opts?.beforeTokenForEarliest;
-    let expectedReplyCount: number | undefined;
-    let snapshotComplete = opts?.snapshotComplete;
-    let tailLoaded = opts?.tailLoaded;
-    let roomDerivedSnapshot: ReturnType<typeof getRoomDerivedThreadSnapshotState> | undefined;
+    saveThreadOpenSeedSnapshot(room, threadId, nextSeedEvents);
 
-    if (opts?.roomStartKnown !== undefined || opts?.roomTailLoaded !== undefined) {
-      roomDerivedSnapshot = getRoomDerivedThreadSnapshotState({
-        room,
-        threadId,
-        rootEvent,
-        threadEvents,
-        roomStartKnown: opts?.roomStartKnown === true,
-        roomTailLoaded: opts?.roomTailLoaded === true,
-      });
-      beforeTokenForEarliest = roomDerivedSnapshot.beforeTokenForEarliest;
-      expectedReplyCount = roomDerivedSnapshot.expectedReplyCount;
-      snapshotComplete = roomDerivedSnapshot.snapshotComplete;
-      tailLoaded = roomDerivedSnapshot.tailLoaded;
-    }
-
-    saveSeedSnapshot(room, threadId, nextSeedEvents);
-
-    const cacheSnapshot = persistThreadEventCacheSnapshot({
+    persistThreadEventCacheSnapshot({
       sessionId,
       room,
       threadId,
       events: threadEvents,
       rootEvent,
-      beforeTokenForEarliest,
-      tailLoaded,
-      snapshotComplete,
-      expectedReplyCount,
       save: saveThreadSnapshot,
-      onThreadSummaries,
-    });
-
-    writes.push({
-      threadId,
-      threadEvents,
-      rootEvent,
-      nextSeedEvents,
-      roomDerivedSnapshot,
-      cacheSnapshot,
     });
   });
-
-  return writes;
 };
 
 export type RoomEventCacheSnapshotWrite = {
@@ -1216,36 +1174,53 @@ const getPaginationAnchorEventIds = (events: MatrixEvent[], token: string | null
     ? undefined
     : new Set(events.map((event) => event.getId()).filter((id): id is string => !!id));
 
-export const persistRoomEventCacheSnapshot = ({
+const prepareRoomCacheSave = ({
   sessionId,
   room,
   events,
   beforeTokenForEarliest,
   canIncludeTarget,
   paginationAnchorEventIds = getPaginationAnchorEventIds(events, beforeTokenForEarliest),
-  save = saveRoomEventsToCacheToStorage,
 }: {
   sessionId: string;
   room: Room;
   events: MatrixEvent[];
   beforeTokenForEarliest?: string | null;
-  save?: SaveRoomEventsToCache;
   canIncludeTarget?: (id: string) => boolean;
   paginationAnchorEventIds?: ReadonlySet<string> | undefined;
-}): RoomEventCacheSnapshotWrite => {
+}) => {
   const rawEvents = serializeRoomCacheEvents(room, events, canIncludeTarget);
 
   countCacheProbe('serializedEvents', rawEvents.length);
   forgetRedactedThreadSummaries(sessionId, room.roomId, collectExplicitRedactedEventIds(rawEvents));
-  // ISSUE-207 P2.3: same as the thread path — gating/surfacing lives
-  // in the cacheStore save entry point.
-  const attachmentOwners = collectSnapshotAttachmentOwners(room, rawEvents, events);
-  const write = save(
-    sessionId,
-    room.roomId,
+  return {
     rawEvents,
     beforeTokenForEarliest,
-    'partial',
+    relationSnapshotMode: 'partial' as const,
+    attachmentOwners: collectSnapshotAttachmentOwners(room, rawEvents, events),
+    paginationAnchorEventIds,
+  };
+};
+
+export const persistRoomEventCacheSnapshot = ({
+  save = saveRoomEventsToCacheToStorage,
+  ...snapshot
+}: Parameters<typeof prepareRoomCacheSave>[0] & {
+  save?: SaveRoomEventsToCache;
+}): RoomEventCacheSnapshotWrite => {
+  const {
+    rawEvents,
+    beforeTokenForEarliest,
+    relationSnapshotMode,
+    attachmentOwners,
+    paginationAnchorEventIds,
+  } = prepareRoomCacheSave(snapshot);
+  const write = save(
+    snapshot.sessionId,
+    snapshot.room.roomId,
+    rawEvents,
+    beforeTokenForEarliest,
+    relationSnapshotMode,
     undefined,
     attachmentOwners,
     paginationAnchorEventIds
@@ -1253,7 +1228,7 @@ export const persistRoomEventCacheSnapshot = ({
 
   return {
     rawEvents,
-    sourceEventCount: events.length,
+    sourceEventCount: snapshot.events.length,
     beforeTokenForEarliest,
     write,
   };
@@ -1309,47 +1284,10 @@ export const canPersistDecryptedEvent = (event: MatrixEvent, sessionId: string):
 };
 
 /**
- * ISSUE-207 P7.2 audit finding #3: gap-fill and deep-history paths
- * fetch raw `/messages` chunks and persist them to the room cache. Per
- * `engine/reconciler.ts`'s header, Tuwunel (and any homeserver) can
- * serve un-pruned copies of redacted events for ~10s after a
- * redaction; feeding those raw copies directly to `saveRoomEventsToCache`
- * overwrites a cached tombstone with pre-redaction plaintext at rest,
- * violating invariant I2.
- *
- * Funnel each chunk event through `createPreferLiveEventMapper` (the
- * same mapper the reconciler uses) which either returns the SDK's live
- * instance (if it already knows the event) or applies
- * `unsigned.redacted_because` before persisting. Then serialize through
- * the shared `serializeRoomCacheEvents` pipeline via
- * `persistRoomEventCacheSnapshot` — the same path the write-through and
- * reconciler use for room-scope persistence.
- *
- * `beforeTokenForEarliest` is forwarded so the gap-fill executor's
- * paging semantics (see `runSaveRoomAndThreadBatchTxn`) are preserved for the
- * earliest event's ledger.
- *
- * Eager thread cache (2026-07-06): the chunk ALSO teaches the thread
- * caches. `/messages` returns thread replies (they are room DAG
- * events), but `serializeRoomCacheEvents` deliberately filters them
- * out of the room scope — before this fix the deep-history sweep and
- * gap-fill catchup downloaded every thread's content and then threw
- * it away, so a cold-cache thread open re-downloaded what the sweep
- * had already fetched (the pre-P4.3 `useRoomEagerPreload` loop fed
- * these events through the SDK-timeline persist paths, which grouped
- * them; the engine jobs dropped that leg). Group the mapped chunk by
- * thread attribution and persist each group into its thread scope:
- *   - `roomTailLoaded: true` — both callers page BACKWARD from the
- *     room's live tail, so every encountered thread's newest replies
- *     are covered by (live write-through ∪ this sweep). The claim is
- *     what lets read-time completeness math (reply-count coverage in
- *     `isCompleteCachedThreadSnapshot`) prove a swept thread complete.
- *     No `roomStartKnown`/`snapshotComplete` claim is made per chunk —
- *     a single chunk under-counts a thread's replies, and an explicit
- *     false would downgrade a previously proven flag.
- *   - Seed snapshots are NOT written: a 10k-event sweep would pin its
- *     whole mapped batch in the in-memory seed store. Durable IDB is
- *     the product here; seeds stay owned by the prewarm/open paths.
+ * Prefer live revisions when mapping raw events so stale copies cannot revive
+ * tombstones. Commit room rows, thread rows, and offline progress atomically.
+ * Only events from the downloaded page may anchor its cursor. Record positive
+ * thread-tail evidence only, never a thread start. Leave open seeds untouched.
  */
 export const persistRoomChunkWithPreferLive = async ({
   mx,
@@ -1357,7 +1295,7 @@ export const persistRoomChunkWithPreferLive = async ({
   room,
   chunk,
   beforeTokenForEarliest,
-  roomTailLoaded = true,
+  roomTailLoaded,
   threadId,
   mappedEvents,
   roomScopeEventIds,
@@ -1499,80 +1437,39 @@ export const persistRoomChunkWithPreferLive = async ({
   lookupRoom.findEventById = (id) => byId.get(id) ?? room.findEventById(id) ?? bundled.get(id);
   hydrateCachedEvents({ room: lookupRoom, events: resolvedEvents });
   if (!isCacheStoreWriteLeaseCurrent(writeLease)) throw new Error('cache room write revoked');
-  type ChunkWrite = Parameters<typeof saveRoomChunkToCacheCommitted>[0];
-  let roomSave: ChunkWrite['roomSave'];
-  const threadSaves: NonNullable<ChunkWrite['threadSaves']>[number][] = [];
   const summariesByThread = new Map<string, IdentifiedThreadSummary[]>();
-  // Snapshot collectors run synchronously before the shared chunk transaction starts.
-  let commit: Promise<boolean> | false = false;
-  const chunkCommitPromise = Promise.resolve().then(() => commit);
-  persistThreadCacheFromRoomEventsSnapshot({
-    sessionId,
-    room: lookupRoom,
-    events: resolvedEvents,
-    opts: { roomTailLoaded, threadScope: threadId ? { threadId, events: mapped } : undefined },
-    saveSeedSnapshot: () => undefined,
-    onThreadSummaries: (id, summaries) => summariesByThread.set(id, summaries),
-    saveThreadSnapshot: (
-      _sessionId,
-      _roomId,
-      threadId,
-      rawEvents,
-      rootEvent,
-      beforeTokenForEarliest,
-      tailLoaded,
-      snapshotComplete,
-      expectedReplyCount,
-      relationSnapshotComplete,
-      relationSnapshotMode,
-      _lease,
-      attachmentOwners
-    ) => {
-      threadSaves.push({
-        threadId,
-        rawEvents,
-        rootEvent,
-        beforeTokenForEarliest,
-        tailLoaded,
-        snapshotComplete,
-        expectedReplyCount,
-        relationSnapshotComplete,
-        relationSnapshotMode,
-        attachmentOwners,
+  const threadSaves = Array.from(
+    groupThreadCacheEvents(
+      lookupRoom,
+      resolvedEvents,
+      threadId ? { threadId, events: mapped } : undefined
+    ),
+    ([id, events]) => {
+      const { payload } = prepareThreadCacheSave({
+        sessionId,
+        room: lookupRoom,
+        threadId: id,
+        events,
+        rootEvent: getThreadRootCandidate(lookupRoom, id),
+        tailLoaded: roomTailLoaded ? true : undefined,
       });
-      return chunkCommitPromise;
-    },
+      const summaries = getThreadCacheSummaries(events);
+      if (summaries.length > 0) summariesByThread.set(id, summaries);
+      return payload;
+    }
+  );
+  // Relation hydration may read across scopes, but must not extend room history coverage.
+  const roomEvents = resolvedEvents.filter((event) => {
+    const id = event.getId();
+    return !!id && canWriteRoomEvent(id);
   });
-  const roomWrite = persistRoomEventCacheSnapshot({
+  const roomSave = prepareRoomCacheSave({
     sessionId,
     room: lookupRoom,
-    // Relation hydration may read across scopes, but must not extend room history coverage.
-    events: resolvedEvents.filter((event) => {
-      const id = event.getId();
-      return !!id && canWriteRoomEvent(id);
-    }),
+    events: roomEvents,
     canIncludeTarget: canWriteRoomEvent,
     beforeTokenForEarliest,
     paginationAnchorEventIds: getPaginationAnchorEventIds(mapped, beforeTokenForEarliest),
-    save: (
-      _sessionId,
-      _roomId,
-      rawEvents,
-      beforeTokenForEarliest,
-      relationSnapshotMode,
-      _lease,
-      attachmentOwners,
-      paginationAnchorEventIds
-    ) => {
-      roomSave = {
-        rawEvents,
-        beforeTokenForEarliest,
-        relationSnapshotMode,
-        attachmentOwners,
-        paginationAnchorEventIds,
-      };
-      return chunkCommitPromise;
-    },
   });
   const undecrypted = new Set<string>();
   const processed = new Set<string>();
@@ -1589,7 +1486,7 @@ export const persistRoomChunkWithPreferLive = async ({
     )
       undecrypted.add(id);
   });
-  commit = saveRoomChunkToCacheCommitted({
+  const write = saveRoomChunkToCacheCommitted({
     sessionId,
     roomId: room.roomId,
     writeLease,
@@ -1636,11 +1533,17 @@ export const persistRoomChunkWithPreferLive = async ({
       };
     },
   });
-  if (!(await chunkCommitPromise)) throw new Error('cache chunk did not commit');
+  if (!(await write)) throw new Error('cache chunk did not commit');
   await publishRoomChunkSummaries(sessionId, room.roomId, summariesByThread, writeLease).catch(
     () => undefined
   );
-  return { ...roomWrite, events: resolvedEvents };
+  return {
+    rawEvents: roomSave.rawEvents,
+    sourceEventCount: roomEvents.length,
+    beforeTokenForEarliest: roomSave.beforeTokenForEarliest,
+    write,
+    events: resolvedEvents,
+  };
 };
 
 /** Verify the committed copies in one read, then publish once to disk and subscribers. */

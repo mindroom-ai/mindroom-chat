@@ -8,6 +8,7 @@ import {
   EVENTS_STORE,
   loadCachedRoomEvent,
   loadCachedRoomPaginationToken,
+  loadLatestCachedThreadEvents,
   loadLatestCachedThreadEventsBatch,
   openCacheStore,
   resetCacheStoreForTesting,
@@ -167,6 +168,40 @@ it('anchors a history cursor only to events from its own page', async () => {
     'edited'
   );
   expect(await token('$msg')).toBe('before-message');
+});
+
+it('only uses positive room-tail observations as thread coverage', async () => {
+  const { mx, room, sessionId } = fixture();
+  const threadId = '$root';
+  const reply = (id: string) =>
+    raw(id, {
+      msgtype: 'm.text',
+      body: id,
+      'm.relates_to': { rel_type: 'm.thread', event_id: threadId },
+    });
+  const persist = (event: Partial<IEvent>, roomTailLoaded?: boolean) =>
+    persistRoomChunkWithPreferLive({
+      mx,
+      room,
+      sessionId,
+      chunk: [event],
+      roomTailLoaded,
+      threadId,
+    });
+  const read = () => loadLatestCachedThreadEvents(sessionId, roomId, threadId, 10);
+
+  await persist(reply('$unqualified'));
+  expect((await read()).tailLoaded).toBe(false);
+  await persist(reply('$first'), false);
+  expect((await read()).tailLoaded).toBe(false);
+  await persist(reply('$second'), true);
+  expect((await read()).tailLoaded).toBe(true);
+  await persist({ ...raw('$redaction'), type: 'm.room.redaction', redacts: '$first' }, false);
+  const snapshot = await read();
+  expect(snapshot.tailLoaded).toBe(true);
+  expect(snapshot.events.find(({ event_id }) => event_id === '$first')?.unsigned).toHaveProperty(
+    'redacted_because'
+  );
 });
 
 it('does not restore a stale bundled edit already redacted on the live timeline', async () => {

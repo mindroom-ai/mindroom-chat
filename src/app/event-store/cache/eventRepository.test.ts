@@ -17,7 +17,9 @@ import {
   serializeRoomCacheEvents,
   serializeThreadCacheEvents,
 } from './eventRepository';
+import type { saveThreadEventsToCacheCommitted } from './db';
 import type { CachedRoomEvent } from './db/cacheStoreNormalize';
+import { getThreadOpenSeedSnapshot, saveThreadOpenSeedSnapshot } from './threadOpenSeedCache';
 import {
   makeEvent as makeMockEvent,
   makeRoom as makeMockRoom,
@@ -501,14 +503,14 @@ describe('eventRepository cache persistence snapshots', () => {
     ]);
   });
 
-  it('persists thread cache snapshots derived from room events and updates open seeds', () => {
+  it('warms open seeds and persists the root count without claiming thread boundaries', () => {
     const rootEvent = makeEvent('$root', {
       ts: 100,
       isThreadRoot: true,
       unsigned: {
         'm.relations': {
           'm.thread': {
-            count: 1,
+            count: 3,
           },
         },
       },
@@ -519,52 +521,39 @@ describe('eventRepository cache persistence snapshots', () => {
       content: { body: 'reply' },
     });
     const room = makeRoom({ liveEvents: [rootEvent, replyEvent] });
-    const writes: unknown[][] = [];
-    const savedSeeds: MatrixEvent[][] = [];
+    const existingReply = makeEvent('$earlier', { threadRootId: '$root', ts: 150 });
+    saveThreadOpenSeedSnapshot(room, '$root', [existingReply]);
+    const saveThreadSnapshot = vi
+      .fn<typeof saveThreadEventsToCacheCommitted>()
+      .mockResolvedValue(true);
 
-    const snapshots = persistThreadCacheFromRoomEventsSnapshot({
+    persistThreadCacheFromRoomEventsSnapshot({
       sessionId: 'session',
       room,
       events: [replyEvent],
-      opts: {
-        roomStartKnown: true,
-        roomTailLoaded: true,
-      },
-      getSeedSnapshot: () => [],
-      saveSeedSnapshot: (_room, _threadId, events) => {
-        savedSeeds.push(events);
-      },
-      saveThreadSnapshot: (...args) => {
-        writes.push(args);
-        return Promise.resolve();
-      },
+      saveThreadSnapshot,
     });
 
-    expect(snapshots).toHaveLength(1);
-    expect(snapshots[0]!.threadId).toBe('$root');
-    expect(snapshots[0]!.nextSeedEvents.map((event) => event.getId())).toEqual(['$root', '$reply']);
-    expect(snapshots[0]!.roomDerivedSnapshot).toMatchObject({
-      beforeTokenForEarliest: null,
-      expectedReplyCount: 1,
-      loadedReplyCount: 1,
-      snapshotComplete: true,
-      tailLoaded: true,
-    });
-    expect(snapshots[0]!.cacheSnapshot.expectedReplyCount).toBe(1);
-    expect(savedSeeds[0]!.map((event) => event.getId())).toEqual(['$root', '$reply']);
-    expect(writes).toHaveLength(1);
-    expect(writes[0]).toMatchObject([
+    expect(getThreadOpenSeedSnapshot(room, '$root')).toEqual([
+      rootEvent,
+      existingReply,
+      replyEvent,
+    ]);
+    expect(saveThreadSnapshot).toHaveBeenCalledExactlyOnceWith(
       'session',
       room.roomId,
       '$root',
-      [{ event_id: '$root' }, { event_id: '$reply' }],
-      { event_id: '$root' },
-      null,
-      true,
-      true,
-      1,
+      [
+        expect.objectContaining({ event_id: '$root' }),
+        expect.objectContaining({ event_id: '$reply' }),
+      ],
+      expect.objectContaining({ event_id: '$root' }),
       undefined,
-    ]);
+      undefined,
+      undefined,
+      3,
+      undefined
+    );
   });
 });
 

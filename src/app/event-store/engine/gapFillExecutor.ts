@@ -157,20 +157,9 @@ export const createGapFillExecutor = (options: GapFillExecutorOptions): GapFillE
         (event) => typeof event.event_id === 'string' && overlapEventIdSet.has(event.event_id)
       );
       if (chunk.length > 0) {
-        // ISSUE-207 P7.2 audit finding #3: chunks must funnel through
-        // `createPreferLiveEventMapper` (see reconciler.ts header + I2)
-        // — Tuwunel serves un-pruned copies of redacted events for
-        // ~10s, and last-writer-wins on `eventStore.put` would let a
-        // gap-fill overwrite a cached tombstone with pre-redaction
-        // plaintext at rest. The shared helper maps every raw event
-        // (either through the mapper to a fresh MatrixEvent, or to the
-        // SDK's live instance with `unsigned.redacted_because` applied)
-        // and persists via `persistRoomEventCacheSnapshot` — the same
-        // serialize+save path the write-through uses. Ordering is
-        // normalized inside `runSaveRoomEventsTxn` via
-        // origin_server_ts sorting.
         try {
-          // Writes must commit before the durable cursor advances.
+          // The chunk preserves tombstones and commits room and thread rows together.
+          // A nonempty page must commit before advancing or clearing the gap cursor.
           const page = await persistChunk({
             mx,
             sessionId,
