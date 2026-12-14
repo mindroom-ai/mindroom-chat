@@ -138,7 +138,12 @@ type Shown = {
   activityTs: number;
 };
 
-const shownOf = (room: Room, event: MatrixEvent, thread: Thread | null | undefined): Shown => {
+const shownOf = (
+  room: Room,
+  event: MatrixEvent,
+  thread: Thread | null | undefined,
+  finishCopies?: readonly (MatrixEvent | undefined)[]
+): Shown => {
   const revision = resolveThreadRevision(
     room,
     event.getId()!,
@@ -148,7 +153,7 @@ const shownOf = (room: Room, event: MatrixEvent, thread: Thread | null | undefin
   );
   const edit = revision?.shown;
   const content = revision?.content ?? {};
-  const finish = getFinishingEdit(event, thread ?? undefined);
+  const finish = getFinishingEdit(event, thread ?? undefined, finishCopies);
   const activityTs = getThreadReplyActivityTs(event, finish);
   if (!edit) return { event, content, activityTs, finish };
   return {
@@ -300,6 +305,7 @@ const threadEvents = (room: Room, rootId: string, local?: LocalThreadSignalEvent
       ? liveRoot.getSender()
       : undefined);
   const bundled = getBundledThreadPreviews(room, root, selected).reply;
+  let finishCopies: readonly (MatrixEvent | undefined)[] | undefined;
   let detached: MatrixEvent | undefined;
   const summary = selected ? selected.sdkReply : thread?.replyToEvent;
   const reply = permitted(local?.reply);
@@ -312,6 +318,9 @@ const threadEvents = (room: Room, rootId: string, local?: LocalThreadSignalEvent
     const live = loaded[at] ?? room.findEventById(id);
     const winner = resolveThreadRevision(room, id, [all[at] ?? live, event])?.event;
     if (!winner) continue;
+    // The richer preview can win without being the latest run revision.
+    if (event === bundled)
+      finishCopies = [event, live, summary?.getId() === id ? summary : undefined];
     const waitingOnly = !local?.reply && at === -1 && local?.waiting?.includes(event);
     if (!live && (event === reply || (waitingOnly && event.getType() === 'm.room.message')))
       detached = winner;
@@ -320,7 +329,7 @@ const threadEvents = (room: Room, rootId: string, local?: LocalThreadSignalEvent
   }
   all.sort((a, b) => a.getTs() - b.getTs());
   const replies = all.filter((event) => event.getId() !== rootId && isFirstOrder(event));
-  return { thread, all, rootRevision, rootSender, replies, detached };
+  return { thread, all, rootRevision, rootSender, replies, detached, finishCopies };
 };
 
 const readQuestion = ({ event, content }: Shown): ThreadQuestion | undefined => {
@@ -379,7 +388,7 @@ export const readThreadSignals = (
   resolvedTs?: number,
   local?: LocalThreadSignalEvents & { repliesRead?: boolean }
 ): ThreadSignals => {
-  const { thread, all, rootRevision, rootSender, replies, detached } = threadEvents(
+  const { thread, all, rootRevision, rootSender, replies, detached, finishCopies } = threadEvents(
     room,
     rootId,
     local
@@ -390,7 +399,7 @@ export const readThreadSignals = (
   const isRelay = ({ event, content }: Shown) =>
     isAgent(event.getSender()) && typeof content[ORIGINAL_SENDER_KEY] === 'string';
   const isNews = (shown: Shown) => countsAsNews(shown, isAgent) && !isRelay(shown);
-  const shown = replies.map((event) => shownOf(room, event, thread));
+  const shown = replies.map((event) => shownOf(room, event, thread, finishCopies));
   // An edit named by a receipt can be bundled on any reply, including a correction that does
   // not advance the reply's activity. Resolve it before narrowing the Activity window.
   const edits = collectThreadReceiptEdits(shown);
@@ -414,7 +423,7 @@ export const readThreadSignals = (
     const projected = event === detached && (!finish || local?.reply);
     if (!thread || (projected && readState?.readUpToTs === undefined))
       return local?.repliesRead !== true && event.getSender() !== userId;
-    return isReplyUnread(thread, userId, event, readState);
+    return isReplyUnread(thread, userId, event, readState, undefined, undefined, () => finish);
   };
   const unread = counted.filter(isUnread);
   const newest = newestReply(counted);

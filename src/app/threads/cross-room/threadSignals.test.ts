@@ -1399,9 +1399,11 @@ describe('readThreadSignals in a loaded thread with edits', () => {
     expect(signals.newCount).toBe(0);
   });
 
-  it.each([false, true])(
-    'marks Activity read through a finish bundled only on the root (opened: %s)',
-    async (opened) => {
+  it.each(['cold', 'opened', 'resumed'])(
+    'marks Activity read with a bundled reply revision (%s)',
+    async (mode) => {
+      const opened = mode !== 'cold';
+      const resumed = mode === 'resumed';
       const root = event({ id: ROOT, ts: 1000, sender: ME });
       const reply = event({ id: '$answer', ts: 2000, sender: AGENT });
       const title = event({
@@ -1415,6 +1417,13 @@ describe('readThreadSignals in a loaded thread with edits', () => {
         'io.mindroom.stream_status': 'completed',
         ...(!opened && { 'm.mentions': { user_ids: [ME] } }),
       });
+      const revision = resumed
+        ? edit('$resume', '$answer', 185_000, {
+            body: 'Thinking...',
+            'io.mindroom.stream_status': 'streaming',
+          })
+        : finish;
+      if (resumed) reply.setUnsigned({ 'm.relations': { [RelationType.Replace]: finish.event } });
       root.setUnsigned({
         'm.relations': {
           [RelationType.Thread]: {
@@ -1423,7 +1432,7 @@ describe('readThreadSignals in a loaded thread with edits', () => {
             latest_event: title.event,
             'io.mindroom.latest_reply': {
               ...reply.event,
-              unsigned: { 'm.relations': { [RelationType.Replace]: finish.event } },
+              unsigned: { 'm.relations': { [RelationType.Replace]: revision.event } },
             },
           },
         },
@@ -1431,9 +1440,9 @@ describe('readThreadSignals in a loaded thread with edits', () => {
       const { mx, room, thread } = await setup(root, opened ? [reply, title] : [], { opened });
       await vi.waitFor(() => expect(thread.replyToEvent?.getId()).toBe('$title'));
       expect(thread.initialEventsFetched).toBe(opened);
-      // A hot timeline can have the same reply, without the edit that exists in the root bundle.
+      // A hot timeline can have the same reply without the revision from the root bundle.
       expect(thread.findEventById('$answer')).toBe(opened ? reply : undefined);
-      expect(reply.replacingEventId()).toBeUndefined();
+      expect(reply.replacingEventId()).toBe(resumed ? finish.getId() : undefined);
       expect(thread.findEventById('$finish')).toBeUndefined();
       mx.reEmitter.reEmit(room, [RoomEvent.Receipt]);
       readUpTo(room, '$title', 4500);
@@ -1450,6 +1459,15 @@ describe('readThreadSignals in a loaded thread with edits', () => {
           showAutomations: false,
         }).rows;
       const rows = readRows();
+      const requests = vi.mocked(mx.http.authedRequest);
+      requests.mockClear();
+      if (resumed) {
+        await markActivityRowsRead(mx, rows, true);
+        await markActivityRowsRead(mx, readRows(), true);
+        expect(unreadCount(readRows())).toBe(0);
+        expect(requests).not.toHaveBeenCalled();
+        return;
+      }
       expect(rows).toMatchObject([
         { kind: opened ? 'finished' : 'mention', unread: true, signals: { newCount: 1 } },
       ]);
@@ -1457,8 +1475,6 @@ describe('readThreadSignals in a loaded thread with edits', () => {
       expect(unread && getThreadReplyActivityTs(unread, getFinishingEdit(unread, thread))).toBe(
         finish.getTs()
       );
-      const requests = vi.mocked(mx.http.authedRequest);
-      requests.mockClear();
 
       await markActivityRowsRead(mx, rows, true);
 
