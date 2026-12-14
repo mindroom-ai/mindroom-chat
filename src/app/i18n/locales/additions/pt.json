@@ -86,6 +86,7 @@
     },
     "composer": {
       "postToRoom": "Publicar em {{room}}",
+      "recent": "Recentes",
       "draftPinned": "Rascunho para {{room}}",
       "readOnly": "Nenhuma sala selecionada permite publicar.",
       "searchRooms": "Pesquisar destinos",

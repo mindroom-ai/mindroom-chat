@@ -84,6 +84,7 @@
     },
     "composer": {
       "postToRoom": "{{room}} odasında paylaş",
+      "recent": "Son konular",
       "draftPinned": "{{room}} için taslak",
       "readOnly": "Seçili odaların hiçbirinde paylaşım yapılamaz.",
       "searchRooms": "Hedef ara",

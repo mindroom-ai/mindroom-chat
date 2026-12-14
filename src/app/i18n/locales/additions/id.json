@@ -82,6 +82,7 @@
     },
     "composer": {
       "postToRoom": "Kirim ke {{room}}",
+      "recent": "Terbaru",
       "draftPinned": "Draf untuk {{room}}",
       "readOnly": "Tidak ada ruang terpilih yang mengizinkan pengiriman.",
       "searchRooms": "Cari tujuan",

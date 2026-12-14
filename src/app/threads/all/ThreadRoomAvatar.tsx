@@ -1,0 +1,51 @@
+import { Avatar, Text, toRem } from 'folds';
+import { RoomAvatar, RoomIcon } from '../../avatars/RoomAvatar';
+import { nameInitials } from '../../lib/common';
+import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
+import { getDirectPartnerId, getDirectRoomAvatarUrl, getRoomAvatarUrl } from '../../matrix/room';
+import type { SpaceRoomItem } from './roomCatalog';
+
+const dimensions = { card: 16, control: 20, menu: 24 };
+
+/** The same room or DM tile in the Rooms filter, composer destinations, and thread badges. */
+export function ThreadRoomAvatar({
+  item: { room, kind, name },
+  size = 'menu',
+}: {
+  item: SpaceRoomItem;
+  size?: keyof typeof dimensions;
+}) {
+  const mx = useMatrixClient();
+  const authenticated = useMediaAuthentication();
+  const direct = kind !== 'room';
+  const length = toRem(dimensions[size]);
+  return (
+    <Avatar
+      size="200"
+      radii={size === 'menu' ? '400' : '300'}
+      style={{ inlineSize: length, blockSize: length, flexShrink: 0 }}
+      aria-hidden="true"
+    >
+      <RoomAvatar
+        roomId={room.roomId}
+        fallbackId={direct ? getDirectPartnerId(room) : undefined}
+        src={
+          direct
+            ? getDirectRoomAvatarUrl(mx, room, 96, authenticated)
+            : getRoomAvatarUrl(mx, room, 96, authenticated)
+        }
+        alt=""
+        renderFallback={() =>
+          direct ? (
+            <Text as="span" size={size === 'menu' ? 'H6' : 'T200'}>
+              {nameInitials(name)}
+            </Text>
+          ) : (
+            <RoomIcon size={size === 'menu' ? '100' : '50'} joinRule={room.getJoinRule?.()} />
+          )
+        }
+      />
+    </Avatar>
+  );
+}

@@ -84,6 +84,7 @@
     },
     "composer": {
       "postToRoom": "Post to {{room}}",
+      "recent": "Recent",
       "draftPinned": "Draft for {{room}}",
       "readOnly": "No selected rooms allow posting.",
       "searchRooms": "Search destinations",

@@ -82,6 +82,7 @@
     },
     "composer": {
       "postToRoom": "{{room}}에 게시",
+      "recent": "최근",
       "draftPinned": "{{room}}에 게시할 초안",
       "readOnly": "선택한 방 중 게시할 수 있는 곳이 없습니다.",
       "searchRooms": "게시할 곳 검색",

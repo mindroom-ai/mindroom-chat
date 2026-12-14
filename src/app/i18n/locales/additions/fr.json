@@ -86,6 +86,7 @@
     },
     "composer": {
       "postToRoom": "Publier dans {{room}}",
+      "recent": "Récents",
       "draftPinned": "Brouillon pour {{room}}",
       "readOnly": "Aucun salon sélectionné ne permet de publier.",
       "searchRooms": "Rechercher une destination",

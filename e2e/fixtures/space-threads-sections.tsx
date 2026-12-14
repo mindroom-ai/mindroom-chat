@@ -74,22 +74,18 @@ const mx = {
   removeListener: () => undefined,
   mxcUrlToHttp: (mxcUrl: string) => avatarUrls.get(mxcUrl) ?? null,
 } as unknown as MatrixClient;
-const ROOMS: readonly SpaceRoomItem[] = (
-  [
-    ['backend-api', '#4f8ff7'],
-    ['web-client', '#3ba66b'],
-  ] as const
-).map(([name, accentColor]) => {
+const ROOMS: readonly SpaceRoomItem[] = ['backend-api', 'web-client'].map((name) => {
   const roomId = `!${name}:example.org`;
   const item: SpaceRoomItem = {
     name,
-    accentColor,
+    kind: 'room',
     room: {
       roomId,
       name,
       client: mx,
       getMyMembership: () => 'join',
       getCanonicalAlias: () => null,
+      getMxcAvatarUrl: () => null,
       membersLoaded: () => true,
       loadMembersIfNeeded: () => Promise.resolve(true),
       getMember: (userId: string) => members.get(userId) ?? null,

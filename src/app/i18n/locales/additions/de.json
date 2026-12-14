@@ -84,6 +84,7 @@
     },
     "composer": {
       "postToRoom": "In {{room}} posten",
+      "recent": "Zuletzt aktiv",
       "draftPinned": "Entwurf für {{room}}",
       "readOnly": "In keinem ausgewählten Raum ist das Posten erlaubt.",
       "searchRooms": "Ziele suchen",

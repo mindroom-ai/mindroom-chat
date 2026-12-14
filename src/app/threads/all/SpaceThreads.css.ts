@@ -1,6 +1,7 @@
-import { globalStyle, style } from '@vanilla-extract/css';
+import { createContainer, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { Anchor as AiEditAnchor, PhoneSelection } from '../../composer/aiEdit/ComposerAiEdit.css';
+import { touchBlockReach, touchInlineReach } from '../../ui/kit/Button.css';
 import { ClearButton } from '../../ui/kit/Fields.css';
 import { overviewInset, overviewZIndex } from '../../ui/styles/RoomOverlay.css';
 
@@ -81,16 +82,6 @@ export const RoomBadgeName = style({
   whiteSpace: 'nowrap',
 });
 
-export const RoomChipName = style([RoomBadgeName, { maxInlineSize: '11rem' }]);
-
-export const RoomDot = style({
-  display: 'inline-block',
-  inlineSize: '0.5rem',
-  blockSize: '0.5rem',
-  borderRadius: config.radii.Pill,
-  flexShrink: 0,
-});
-
 const ThreadRegion = style({
   position: 'relative',
   display: 'flex',
@@ -107,7 +98,7 @@ export const RoomBadge = style([
   OutlinedPill,
   {
     columnGap: toRem(4),
-    paddingBlock: toRem(1),
+    paddingBlock: 0,
     backgroundColor: color.Surface.Container,
     maxInlineSize: '10rem',
     fontSize: toRem(11),
@@ -152,6 +143,61 @@ export const ComposerTargetBar = style({
   '@media': { '(pointer: coarse)': { rowGap: config.space.S300, columnGap: config.space.S200 } },
 });
 
+const destinationFrame = createContainer();
+const narrowDestinations = `${destinationFrame} (max-width: 34rem)`;
+export const ComposerDestinationFrame = style({
+  containerName: destinationFrame,
+  containerType: 'inline-size',
+});
+export const ComposerDestinations = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: config.space.S300,
+  minInlineSize: 0,
+  paddingBlock: `${config.space.S200} 0`,
+  paddingInline: config.space.S200,
+  '@container': {
+    [narrowDestinations]: { flexDirection: 'column', alignItems: 'stretch', gap: toRem(2) },
+  },
+});
+export const ComposerDestination = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: config.space.S200,
+  minInlineSize: 0,
+});
+export const DestinationLabel = style({ flexShrink: 0, whiteSpace: 'nowrap' });
+export const DestinationPicker = style({ display: 'flex', minInlineSize: 0 });
+export const DestinationTrigger = style({
+  selectors: { '&&': { maxInlineSize: 'min(100%, 17rem)', gap: config.space.S200 } },
+});
+export const DestinationLocked = style([
+  DestinationPicker,
+  {
+    alignItems: 'center',
+    gap: config.space.S200,
+  },
+]);
+export const RecentDestinations = style({
+  display: 'flex',
+  alignItems: 'center',
+  columnGap: config.space.S100,
+  minInlineSize: 0,
+  paddingInlineStart: config.space.S300,
+  borderInlineStart: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
+  '@container': {
+    [narrowDestinations]: { borderInlineStart: 0, paddingInlineStart: 0 },
+    [`${destinationFrame} (max-width: 15rem)`]: { flexWrap: 'wrap' },
+  },
+});
+export const RecentDestination = style({
+  minInlineSize: 0,
+  maxInlineSize: '9rem',
+  paddingInline: config.space.S100,
+  color: color.SurfaceVariant.OnContainer,
+  vars: { [touchInlineReach]: '0px', [touchBlockReach]: toRem(1) },
+});
+
 export const ReadOnlyNotice = style({
   paddingBlock: config.space.S200,
   paddingInline: config.space.S400,
@@ -160,6 +206,12 @@ export const ReadOnlyNotice = style({
   opacity: config.opacity.P400,
 });
 
+export const ComposerRoomOptions = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: config.space.S100,
+  inlineSize: 'min(18rem, calc(100vw - 2rem))',
+});
 export const ComposerRoomSearch = style({ padding: config.space.S100 });
 export const ComposerSearchClear = style([
   ClearButton,

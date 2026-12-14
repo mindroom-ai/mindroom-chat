@@ -6,6 +6,7 @@ import {
   type MutableRefObject,
   type ReactNode,
 } from 'react';
+import classNames from 'classnames';
 import { FocusTrap } from 'focus-trap-react';
 import { matchesHotkey } from '../shortcuts/shortcuts';
 import { Box, Icon, Icons, toRem, type IconSrc, type RectCords } from 'folds';
@@ -31,7 +32,7 @@ type ComposerMenuButtonProps = {
    * A picker's button: what is chosen, shown before the icon, and the button's name for it; the
    * label stays its tooltip and the menu's name.
    */
-  face?: { content: ReactNode; label: string };
+  face?: { content: ReactNode; label: string; className?: string };
   /** Ref to the trigger button, for callers that restore focus across a subtree swap. */
   triggerButtonRef?: MutableRefObject<HTMLButtonElement | null>;
   /** The menu's entries, `MenuEntry` rows that close the menu through the controls. */
@@ -144,7 +145,9 @@ export function ComposerMenuButton({
             variant="SurfaceVariant"
             radii="300"
             size="300"
-            className={face ? css.ComposerPickerButton : css.ComposerIconButton}
+            className={
+              face ? classNames(css.ComposerPickerButton, face.className) : css.ComposerIconButton
+            }
           >
             {face?.content}
             <Icon size={face ? '50' : undefined} src={icon} />
@@ -158,7 +161,7 @@ export function ComposerMenuButton({
 export type ComposerRadioMenuEntryProps = {
   label: string;
   checked: boolean;
-  badge: ReactNode;
+  badge?: ReactNode;
   before?: ReactNode;
   description?: string;
   onSelect: () => void;

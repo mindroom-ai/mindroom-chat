@@ -7,17 +7,11 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { Icon, IconButton, Icons, Text } from 'folds';
+import { Text } from 'folds';
 import { useAtom, useAtomValue, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import { ReactEditor } from 'slate-react';
-import classNames from 'classnames';
-import {
-  ComposerMenuButton,
-  ComposerRadioMenuEntry,
-  type ComposerMenuControls,
-} from '../../composer/ComposerMenuButton';
 import { useDetachedDictationCapsule } from '../../composer/dictation/DictationCapsule';
 import { forgetPastesOutsideDraft } from '../../composer/keptPastes';
 import { PendingSubmissionPane, usePendingThread } from '../../composer/PendingSubmissionPane';
@@ -42,7 +36,6 @@ import {
 } from '../../event-store/threads/threadRouteUtils';
 import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 import { usePanePaused, usePassivePeek } from '../../lib/hooks/usePaneCollapsed';
-import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomThreadMode } from '../../matrix/hooks/useRoomThreadMode';
@@ -50,96 +43,13 @@ import { useStateEventCallback } from '../../matrix/hooks/useStateEventCallback'
 import { canSendMessageInRoom } from '../../matrix/room';
 import { StateEvent } from '../../matrix/types/room';
 import { getRecentRoomsAtom } from '../../navigation/recentRooms';
-import * as overviewCss from '../../threads/overview/RoomThreadOverview.css';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
-import { TextField } from '../../ui/kit/TextField';
-import { RoomDot } from './RoomDot';
+import { KitButton } from '../../ui/kit/Button';
+import { ComposerDestinationBar } from './ComposerDestinationBar';
 import { getAllThreadsScopeKey, type AllThreadsScope, type ThreadRoomItem } from './roomCatalog';
 import { getAllThreadsLastDestinationAtom } from './allThreadsLastDestination';
 import { getComposerResponderRoomIds, rankComposerDestinations } from './composerDestinationOrder';
-import { normalizeThreadSearchText } from '../cross-room/crossRoomThreadIndex';
 import * as css from './SpaceThreads.css';
-
-const MAX_INLINE_PILLS = 4;
-const SEARCH_THRESHOLD = 10;
-
-function DestinationOptions({
-  rooms,
-  targetId,
-  choose,
-  onSelect,
-}: {
-  rooms: readonly ThreadRoomItem[];
-  targetId?: string;
-  choose: ComposerMenuControls['choose'];
-  onSelect: (id: string) => void;
-}) {
-  const { t } = useTranslation();
-  const searchInputRef = useRef<HTMLInputElement>(null);
-  const [query, setQuery] = useState('');
-  const search = rooms.length > SEARCH_THRESHOLD;
-  const needle = normalizeThreadSearchText(query);
-  const matches =
-    search && needle
-      ? rooms.filter(({ badgeLabel, room }) =>
-          normalizeThreadSearchText(`${badgeLabel} ${room.getCanonicalAlias?.() ?? ''}`).includes(
-            needle
-          )
-        )
-      : rooms;
-  return (
-    <>
-      {search && (
-        <div className={css.ComposerRoomSearch}>
-          <TextField
-            ref={searchInputRef}
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder={t('allThreads.composer.searchRooms')}
-            ariaLabel={t('allThreads.composer.searchRooms')}
-            before={<Icon size="100" src={Icons.Search} aria-hidden />}
-            after={
-              query ? (
-                // The menu's ArrowDown navigation must skip the clear button.
-                <IconButton
-                  type="button"
-                  tabIndex={-1}
-                  size="300"
-                  variant="Surface"
-                  fill="None"
-                  radii="Pill"
-                  className={css.ComposerSearchClear}
-                  aria-label={t('sharedUi.kit.clear')}
-                  onClick={() => {
-                    setQuery('');
-                    searchInputRef.current?.focus();
-                  }}
-                >
-                  <Icon size="50" src={Icons.Cross} aria-hidden />
-                </IconButton>
-              ) : undefined
-            }
-          />
-        </div>
-      )}
-      {matches.map((item) => (
-        <ComposerRadioMenuEntry
-          key={item.room.roomId}
-          label={item.badgeLabel}
-          checked={item.room.roomId === targetId}
-          badge={<RoomDot color={item.accentColor} />}
-          onSelect={choose(() => onSelect(item.room.roomId))}
-        />
-      ))}
-      {matches.length === 0 && (
-        <Text size="T200" role="status" className={css.ComposerRoomSearch}>
-          {t('allThreads.composer.noMatches')}
-        </Text>
-      )}
-    </>
-  );
-}
 
 type AllThreadsComposerProps = {
   scope: AllThreadsScope;
@@ -172,11 +82,11 @@ export function AllThreadsComposer({
   const mx = useMatrixClient();
   const myUserId = mx.getSafeUserId();
   const store = useStore();
-  const screenSize = useScreenSizeContext();
   const passive = usePassivePeek();
   const paused = usePanePaused();
   const pending = useAtomValue(pendingUploadSendsAtom).get(draftKey);
   const editor = useEditor();
+  const [previousRoomId, setPreviousRoomId] = useState<string>();
   const [permissionsVersion, refreshPermissions] = useForceUpdate();
   const [chosenTargetRoomId, setChosenTargetRoomId] = useAtom(
     spaceThreadsDestinationAtomFamily(draftKey)
@@ -255,7 +165,8 @@ export function AllThreadsComposer({
     ? (roomsById.get(pending.room.roomId) ?? {
         room: pending.room,
         badgeLabel: pending.room.name,
-        accentColor: undefined,
+        name: pending.room.name,
+        kind: 'room' as const,
       })
     : (chosenTarget ??
       ((hasDraft || detachedEntry) && pinnedRoomId ? undefined : eligibleRooms[0]));
@@ -328,47 +239,10 @@ export function AllThreadsComposer({
   useTypeToCompose(focusComposer, Boolean(targetRoom) && !pane.selected && !paused);
 
   const chooseTarget = (id: string) => {
-    if (!store.get(pendingUploadSendsAtom).has(draftKey)) setChosenTargetRoomId(id);
+    if (store.get(pendingUploadSendsAtom).has(draftKey) || id === targetRoomId) return;
+    setPreviousRoomId(targetRoomId);
+    setChosenTargetRoomId(id);
   };
-  const pickerLabel = t(
-    targetRoom ? 'spaceThreads.composer.chooseRoomAria' : 'allThreads.scope.moveDraft'
-  );
-  const pickerFace = targetRoom
-    ? t(
-        scope.kind === 'all'
-          ? 'allThreads.composer.postToRoom'
-          : 'spaceThreads.composer.postToRoom',
-        { room: targetRoom.badgeLabel }
-      )
-    : pickerLabel;
-  const picker = eligibleRooms.length > 0 && (
-    <span data-space-composer-picker="true">
-      <ComposerMenuButton
-        label={pickerLabel}
-        icon={Icons.ChevronBottom}
-        face={{
-          content: (
-            <>
-              {targetRoom?.accentColor && <RoomDot color={targetRoom.accentColor} />}
-              <Text as="span" size="T200" truncate {...ownDirectionLine}>
-                {pickerFace}
-              </Text>
-            </>
-          ),
-          label: pickerFace,
-        }}
-      >
-        {(controls) => (
-          <DestinationOptions
-            rooms={eligibleRooms}
-            targetId={targetRoomId}
-            choose={controls.choose}
-            onSelect={chooseTarget}
-          />
-        )}
-      </ComposerMenuButton>
-    </span>
-  );
 
   const renderDock = (content: ReactNode) => (
     <div
@@ -417,63 +291,32 @@ export function AllThreadsComposer({
         </Text>
         {hasDraft && !detachedEntry && (
           <div className={css.ComposerTargetBar}>
-            {picker}
-            <button type="button" className={overviewCss.SortButton} onClick={clearDraft}>
-              <span className={overviewCss.ButtonFace}>
-                <Text as="span" size="T200">
-                  {t('allThreads.scope.clearDraft')}
-                </Text>
-              </span>
-            </button>
+            <ComposerDestinationBar rooms={eligibleRooms} onSelect={chooseTarget} />
+            <KitButton size="sm" onClick={clearDraft}>
+              {t('allThreads.scope.clearDraft')}
+            </KitButton>
           </div>
         )}
       </>
     );
   }
 
-  const useDropdown = screenSize === ScreenSize.Mobile || eligibleRooms.length > MAX_INLINE_PILLS;
-
+  const destinationBar = (
+    <ComposerDestinationBar
+      target={targetRoom}
+      rooms={eligibleRooms}
+      previousRoomId={previousRoomId}
+      onSelect={detachedEntry || pending ? undefined : chooseTarget}
+    />
+  );
   return renderDock(
     <>
-      <div className={css.ComposerTargetBar}>
-        {detachedEntry || pending ? (
-          <Text as="span" size="T200" truncate {...ownDirectionLine}>
-            {pickerFace}
-          </Text>
-        ) : useDropdown ? (
-          picker
-        ) : (
-          <>
-            <Text as="span" size="T200" priority="400">
-              {t('spaceThreads.composer.postTo')}
-            </Text>
-            {eligibleRooms.map((item) => {
-              const active = item.room.roomId === targetRoom.room.roomId;
-              return (
-                <button
-                  key={item.room.roomId}
-                  type="button"
-                  className={classNames(
-                    overviewCss.SortButton,
-                    active && overviewCss.SortButtonActive
-                  )}
-                  aria-pressed={active}
-                  onClick={() => chooseTarget(item.room.roomId)}
-                  data-space-composer-target={item.room.roomId}
-                >
-                  <span className={overviewCss.ButtonFace}>
-                    <RoomDot color={item.accentColor} />
-                    <Text as="span" size="T200" className={css.RoomChipName} {...ownDirectionLine}>
-                      {item.badgeLabel}
-                    </Text>
-                  </span>
-                </button>
-              );
-            })}
-          </>
-        )}
-      </div>
-      {pane.selected && <PendingSubmissionPane pending={pane.selected} back={pane.back} docked />}
+      {pane.selected && (
+        <>
+          <div className={css.ComposerTargetBar}>{destinationBar}</div>
+          <PendingSubmissionPane pending={pane.selected} back={pane.back} docked />
+        </>
+      )}
       <div hidden={!!pane.selected}>
         <RoomInput
           pendingThread={pane}
@@ -482,6 +325,7 @@ export function AllThreadsComposer({
           roomId={targetRoom.room.roomId}
           room={targetRoom.room}
           stagedDraftKey={draftKey}
+          top={pane.selected ? undefined : destinationBar}
           threadingEnabled={roomThreadMode !== 'room'}
           pauseModelDiscovery={passive}
           onRestoreDestination={setChosenTargetRoomId}

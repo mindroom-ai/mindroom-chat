@@ -324,7 +324,12 @@ test.describe.serial('Space Threads overview', () => {
       });
       await expect(roomsPanel.locator('[data-room-option]')).toHaveCount(4);
       await expect(platformOption).toBeVisible();
-      await expectAvatarImageLoaded(roomOption(backendRoomId).locator('img'));
+      const filterAvatar = roomOption(backendRoomId).locator('img');
+      await expectAvatarImageLoaded(filterAvatar);
+      const backendAvatarSrc = (await filterAvatar.getAttribute('src'))!;
+      await expect(
+        page.locator(`[data-space-thread-room-badge="${backendRoomId}"] img`).first()
+      ).toHaveAttribute('src', backendAvatarSrc);
       await expect(roomOption(webRoomId).locator('img')).toHaveCount(0);
       await expect(
         roomOption(webRoomId).locator(`[data-avatar-fallback-id="${webRoomId}"] svg`)
@@ -465,16 +470,29 @@ test.describe.serial('Space Threads overview', () => {
       await expect(threadsPage.getByText('Compact card spacing audit')).toBeVisible();
       await expect(threadsPage.getByText('Blue-green deploy rollback checklist')).toBeVisible();
 
-      // Pick infra-ops in the bottom composer and send a new message/thread.
-      await page.locator(`[data-space-composer-target="${infraRoomId}"]`).click();
-      await expect(page.locator('[data-space-composer="true"]')).toHaveAttribute(
-        'data-space-composer-active-target',
-        infraRoomId
-      );
+      // Pick backend-api, then quick-switch the draft to infra-ops without retyping it.
+      const composer = page.locator('[data-space-composer]');
+      const picker = composer.locator('[data-space-composer-picker] button');
+      await picker.click();
+      const backendDestination = page.getByRole('menuitemradio', {
+        name: 'backend-api',
+        exact: true,
+      });
+      await expect(backendDestination.locator('img')).toHaveAttribute('src', backendAvatarSrc);
+      await backendDestination.click();
+      await expect(picker).toHaveAccessibleName('Post to backend-api');
+      await expect(picker.locator('img')).toHaveAttribute('src', backendAvatarSrc);
 
-      const composerInput = page.locator('[data-space-composer="true"] [contenteditable="true"]');
-      await composerInput.click();
-      await page.keyboard.type('Rotate staging TLS certificates');
+      const composerInput = composer.locator('[contenteditable="true"]');
+      await composerInput.fill('Rotate staging TLS certificates');
+      const recent = composer.getByRole('group', { name: 'Recent' });
+      await recent.getByRole('button', { name: 'Post to infra-ops', exact: true }).click();
+      await expect(composer).toHaveAttribute('data-space-composer-active-target', infraRoomId);
+      await expect(
+        recent.getByRole('button', { name: 'Post to backend-api' }).locator('img')
+      ).toHaveAttribute('src', backendAvatarSrc);
+      await expect(composerInput).toHaveText('Rotate staging TLS certificates');
+      await composerInput.focus();
       await page.keyboard.press('Enter');
 
       // Navigates into the infra-ops room thread with the sent message visible.
@@ -522,7 +540,12 @@ test.describe.serial('Space Threads overview', () => {
       await expect(threadsPage.getByText('Migrate session cache to Redis cluster')).toBeVisible({
         timeout: 20_000,
       });
-      await expect(phone.page.locator('[data-space-composer-picker="true"]')).toBeVisible();
+      const composer = phone.page.locator('[data-space-composer]');
+      await expect(composer.locator('[data-space-composer-picker] button')).toBeVisible();
+      await expect(composer.getByRole('group', { name: 'Recent' })).toBeVisible();
+      expect(await composer.evaluate((el) => el.scrollWidth)).toBe(
+        await composer.evaluate((el) => el.clientWidth)
+      );
       await saveShot(phone.page, 'after-space-threads-phone.png');
 
       await phone.page.locator('#phone-nav-menu-button').tap();

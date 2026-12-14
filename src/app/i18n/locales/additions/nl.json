@@ -84,6 +84,7 @@
     },
     "composer": {
       "postToRoom": "Plaatsen in {{room}}",
+      "recent": "Recent",
       "draftPinned": "Concept voor {{room}}",
       "readOnly": "In geen van de geselecteerde ruimten kun je iets plaatsen.",
       "searchRooms": "Bestemmingen zoeken",

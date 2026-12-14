@@ -59,16 +59,17 @@ const makeCardFixture = () => {
   const card = (
     entry: CrossRoomThreadIndexEntry,
     config: ClientConfig = {},
-    local?: LocalThreadSignalEvents
+    local?: LocalThreadSignalEvents,
+    showRoomBadge = true
   ) => (
     <MatrixClientProvider value={mx}>
       <ClientConfigProvider value={config}>
         <AllThreadCardRow
           entry={entry}
           local={local}
-          roomItem={{ room, name: 'Studio', accentColor: 'blue' }}
+          roomItem={{ room, name: 'Studio', kind: 'dm', badgeLabel: 'DM · Studio' }}
           scrollRootRef={{ current: null }}
-          showRoomBadge
+          showRoomBadge={showRoomBadge}
           pinned={false}
           canToggle={false}
           canPin={false}
@@ -90,6 +91,17 @@ const makeCardFixture = () => {
 
   return { mx, room, userId, card };
 };
+
+it('shows the DM tile with its disambiguated room name only when the room badge is enabled', () => {
+  const { room, card } = makeCardFixture();
+  const entry = makeSpaceThreadEntry({ roomId: room.roomId, threadRootId: '$root' });
+  const view = render(card(entry));
+  const badge = view.container.querySelector('[data-space-thread-room-badge]');
+  expect(badge?.querySelector('[data-avatar-fallback-id]')?.textContent).toBe('S');
+  expect(badge?.textContent).toContain('DM · Studio');
+  view.rerender(card(entry, {}, undefined, false));
+  expect(view.container.querySelector('[data-space-thread-room-badge]')).toBeNull();
+});
 
 it('shows renderer previews in the card and its accessible name, but keeps AI titles', () => {
   const { room, userId, card } = makeCardFixture();

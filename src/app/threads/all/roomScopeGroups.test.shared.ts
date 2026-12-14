@@ -47,12 +47,12 @@ export const scopeFixture = (spaceId?: string) => {
     if (spaceId && !ancestorSpaceIds.includes(spaceId)) continue;
     const badgeLabel =
       kind === 'dm' ? `DM · ${name}` : kind === 'agent-dm' ? `Agent · ${name}` : name;
-    rooms.push({ room, name, kind, badgeLabel, ancestorSpaceIds, accentColor: '#123456' });
+    rooms.push({ room, name, kind, badgeLabel, ancestorSpaceIds });
   }
   const mx = {
     getRoom: (id: string) => byId.get(id) ?? null,
     getHomeserverUrl: () => 'https://example.org',
-    mxcUrlToHttp: (mxc: string) => mxc.replace('mxc://', 'https://example.org/'),
+    mxcUrlToHttp: (mxc: string) => mxc.replace('mxc://', 'https://'),
   } as unknown as MatrixClient;
   const allRoomIds = rooms.map(({ room }) => room.roomId);
   const groups = buildRoomScopeGroups({

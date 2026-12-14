@@ -92,6 +92,7 @@
     },
     "composer": {
       "postToRoom": "النشر إلى ⁨{{room}}⁩",
+      "recent": "الأخيرة",
       "draftPinned": "مسودة لـ ⁨{{room}}⁩",
       "readOnly": "لا تسمح أي غرفة محددة بالنشر.",
       "searchRooms": "البحث عن وجهة",

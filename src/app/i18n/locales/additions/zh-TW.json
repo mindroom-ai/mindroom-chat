@@ -82,6 +82,7 @@
     },
     "composer": {
       "postToRoom": "傳送至{{room}}",
+      "recent": "最近",
       "draftPinned": "傳送至{{room}}的草稿",
       "readOnly": "所選聊天室皆不允許發言。",
       "searchRooms": "搜尋傳送目標",

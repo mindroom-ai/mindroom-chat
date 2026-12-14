@@ -168,6 +168,8 @@ export type RoomInputProps = {
   stagedDraftKey?: string;
   /** Keeps the model pick visible without discovering runtimes while this composer is parked. */
   pauseModelDiscovery?: boolean;
+  /** Optional header inside the editor surface, above the text and controls. */
+  top?: ReactNode;
   /** Restores the picker owner's destination room when a failed send falls back off-room. */
   onRestoreDestination?: (roomId: string) => void;
   /**
@@ -292,6 +294,7 @@ export function RoomInput({
   stagedDraftKey,
   pauseModelDiscovery,
   onRestoreDestination,
+  top,
   ask,
   ref,
 }: RoomInputProps) {
@@ -1435,6 +1438,7 @@ export function RoomInput({
         onPaste={attachments.onPaste}
         top={
           <>
+            {top}
             <ComposerAiEdit ai={aiEdit} phone={phone} />
             {replyDraft ? (
               <RoomInputReplyPreview

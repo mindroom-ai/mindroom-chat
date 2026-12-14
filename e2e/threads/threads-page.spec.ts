@@ -640,11 +640,16 @@ test('composer follows the audience and keeps the last post ahead of a more rece
   await applyView(page, 'Humans only');
   await expect(composer).not.toHaveAttribute(target, agentDmId);
 
-  await composer.locator('[data-space-composer-picker] button').click();
-  await page.getByRole('menuitemradio', { name: CUTTING_ROOM, exact: true }).click();
   const note = 'Fold a paper sample';
   const editor = composer.locator('[contenteditable="true"]');
   await editor.fill(note);
+  const picker = composer.locator('[data-space-composer-picker] button');
+  await picker.click();
+  await page.getByRole('searchbox', { name: 'Search destinations' }).fill('cutting');
+  await expect(page.getByRole('menuitemradio')).toHaveCount(1);
+  await page.getByRole('menuitemradio', { name: CUTTING_ROOM, exact: true }).click();
+  await expect(picker).toHaveAccessibleName(`Post to ${CUTTING_ROOM}`);
+  await expect(editor).toHaveText(note);
   await editor.press('Enter');
   await expect(page).toHaveURL(new RegExp(encodeURIComponent(cuttingRoomId)), { timeout: 20_000 });
   await expect(page.getByText(note, { exact: true }).first()).toBeVisible();
