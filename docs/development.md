@@ -111,6 +111,14 @@ The [Agent Contract workflow](../.github/workflows/agent-contract.yml) compares 
 
 [`ios-release.md`](ios-release.md) covers releases and the App Store app.
 
+### Manual QA: macOS smart paste
+
+On a spare Mac with a disposable clipboard, open a room or thread reply composer in a local Electron test instance, not Home or the browser. Use Markdown mode (the default). Start with an empty draft before every paste: undo the previous paste or select all in the composer and delete without copying.
+
+1. Copy `echo paste-probe` in a terminal, switch directly to the composer, and paste. Repeat the copy and switch, wait before pasting, then paste once more without copying again. Each paste should insert inline code.
+2. Copy two terminal lines with indentation (for example, `if true; then` followed by `  echo paste-probe`). Switch back and paste. Expect a fenced code block that preserves indentation.
+3. Copy `echo paste-probe` from TextEdit, switch back, and paste. Expect plain text.
+
 ## README screenshots
 
 The images in `docs/screenshots/` show the reference seed (`scripts/reference/seed.py`, the Launch War Room) in this client, signed in as Priya Raman with no stored settings besides the theme: 1440x900 at device scale 1 for the desktop, and 390x844 at device scale 3 for the phone, whose images are then scaled to half size. To retake them, start a fresh slot and register a throwaway account first (a fresh homeserver makes its first account the admin, which cannot leave the admin room), then seed it with an underscore suffix so the agent accounts are named like MindRoom's (`scripts/e2e-slot.sh <n> python3 scripts/reference/seed.py _demo`, with `E2E_SEED_AGENT_AVATARS` and `E2E_SEED_PEOPLE_AVATARS` naming the avatar folders that `seed.py` describes), and capture each view with Playwright.
