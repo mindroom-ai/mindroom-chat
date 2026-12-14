@@ -10,9 +10,10 @@ import {
   SyncState,
   createClient,
 } from 'matrix-js-sdk';
-import { NavigationType } from 'react-router-dom';
+import { createMemoryRouter, NavigationType } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OPENED_FROM_OUTSIDE_STATE } from '../../routes/historyStack';
+import { getHomeRoomPath, withSearchParam } from '../../routes/pathUtils';
 import { NativeIOSPushOpenFeature } from './IOSPushFeature';
 
 type ActionListener = (action: { notification: { data: unknown } }) => void;
@@ -25,7 +26,7 @@ const state = vi.hoisted(() => ({
   onAppStateChange: undefined as ((state: { isActive: boolean }) => void) | undefined,
   navigateRoom: vi.fn(),
   navigate: vi.fn(),
-  route: undefined as { key: string; action: NavigationType } | undefined,
+  routeKey: 'start',
   activeSessionId: 'session-b',
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- the types do not check without it
   accounts: {
@@ -69,8 +70,7 @@ vi.mock('@capacitor/push-notifications', () => ({
 vi.mock('react-router-dom', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-router-dom')>()),
   useNavigate: () => state.navigate,
-  useLocation: () => ({ key: state.route?.key ?? 'start' }),
-  useNavigationType: () => state.route?.action ?? NavigationType.Pop,
+  useLocation: () => ({ key: state.routeKey }),
 }));
 vi.mock('./iosPush', () => ({
   IOS_PUSH_ACCOUNT_KEY: 'mindroom_account',
@@ -120,7 +120,7 @@ describe('NativeIOSPushOpenFeature', () => {
     state.ios = true;
     state.onAction = undefined;
     state.onAppStateChange = undefined;
-    state.route = undefined;
+    state.routeKey = 'start';
     state.activeSessionId = 'session-b';
     ({ client, joined } = makeClient());
     vi.clearAllMocks();
@@ -131,11 +131,14 @@ describe('NativeIOSPushOpenFeature', () => {
     async (when) => {
       const renderer = await mount();
       await appActive(false);
-      await sync(SyncState.Syncing); // A response applied while inactive does not count.
-      if (when === 'after') await appActive(true);
+      if (when === 'after') {
+        await sync(SyncState.Syncing);
+        await appActive(true);
+      }
       await tap({ aps: {}, room_id: '!joined:example', event_id: '$incoming' });
       expect(state.navigateRoom).not.toHaveBeenCalled();
       if (when === 'before') {
+        await sync(SyncState.Syncing); // Even with a tap queued, an inactive response does not count.
         await appActive(true);
         await sync(SyncState.Error);
         await sync(SyncState.Prepared, true);
@@ -212,22 +215,32 @@ describe('NativeIOSPushOpenFeature', () => {
     }
   );
 
-  it.each([NavigationType.Push, NavigationType.Pop, NavigationType.Replace])(
-    'lets a newer navigation win over a waiting tap except for replacements (%s)',
-    async (action) => {
-      const renderer = await mount();
-      await appActive(false);
-      await appActive(true);
-      await tap({ aps: {}, room_id: joined.roomId, event_id: '$incoming' });
-      expect(state.navigateRoom).not.toHaveBeenCalled();
+  it.each([
+    ['room navigation', NavigationType.Push],
+    ['browser Back', NavigationType.Pop],
+    ['iOS thread Back', NavigationType.Replace],
+  ] as const)('lets %s win over a waiting tap', async (_name, action) => {
+    const eventPath = getHomeRoomPath(joined.roomId, '$root');
+    // iOS thread Back replaces the thread with the room focused on its root.
+    const roomPath = withSearchParam(eventPath, { focusEvent: '1' });
+    const threadPath = withSearchParam(eventPath, { threadId: '$root' });
+    const router = createMemoryRouter([{ path: '*' }], { initialEntries: [roomPath, threadPath] });
+    state.routeKey = router.state.location.key;
+    const renderer = await mount();
+    await appActive(false);
+    await appActive(true);
+    await tap({ aps: {}, room_id: joined.roomId, event_id: '$incoming' });
+    expect(state.navigateRoom).not.toHaveBeenCalled();
 
-      state.route = { key: 'new-entry', action };
-      await renderAgain(renderer);
-      await sync(SyncState.Syncing);
-      expect(state.navigateRoom).toHaveBeenCalledTimes(action === NavigationType.Replace ? 1 : 0);
-      await unmount(renderer);
-    }
-  );
+    if (action === NavigationType.Pop) await router.navigate(-1);
+    else await router.navigate(roomPath, { replace: action === NavigationType.Replace });
+    state.routeKey = router.state.location.key;
+    await renderAgain(renderer);
+    await sync(SyncState.Syncing);
+    expect(state.navigateRoom).not.toHaveBeenCalled();
+    await unmount(renderer);
+    router.dispose();
+  });
 
   it('bypasses resume sync when the event is already live at tap time', async () => {
     const renderer = await mount();
@@ -303,7 +316,7 @@ describe('NativeIOSPushOpenFeature', () => {
 
       // The switch starts a new client. Its first server sync can precede the pages mounting.
       await unmount(accountB);
-      state.route = { key: 'account-a-restore', action: NavigationType.Push };
+      state.routeKey = 'account-a-restore';
       state.activeSessionId = 'session-a';
       state.hasCompletedInitialSync = startup === 'server';
       ({ client, joined } = makeClient());

@@ -9,7 +9,7 @@ import {
 } from 'matrix-js-sdk';
 import { App as NativeApp } from '@capacitor/app';
 import { PushNotifications } from '@capacitor/push-notifications';
-import { NavigationType, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import { useClientConfig } from '../../config/useClientConfig';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
@@ -435,7 +435,6 @@ export function NativeIOSPushOpenFeature() {
   const navigate = useNavigate();
   const sessionId = useActiveSession()?.sessionId;
   const { key } = useLocation();
-  const navigationType = useNavigationType();
   const { navigateRoom } = useRoomNavigate();
   const { hasCompletedInitialSync } = useClientStartupContext();
   const [target, setTarget] = useState<PushTarget & { fromKey: string }>();
@@ -489,8 +488,8 @@ export function NativeIOSPushOpenFeature() {
     if (!target) return;
     const { eventId, fromKey, accountTag, roomId } = target;
     const resumed = !!eventId && resume !== undefined;
-    // Push/back navigation supersedes a waiting tap, but route canonicalization doesn't.
-    if (resumed && fromKey !== key && navigationType !== NavigationType.Replace) {
+    // A newer route entry, including iOS thread Back, supersedes a waiting tap.
+    if (resumed && fromKey !== key) {
       setTarget(undefined);
       return;
     }
@@ -524,17 +523,7 @@ export function NativeIOSPushOpenFeature() {
     if (room?.getMyMembership() !== KnownMembership.Join) return;
     // A thread's back button leads to the thread's room, not to where the app was left.
     navigateRoom(roomId, eventId, { state: OPENED_FROM_OUTSIDE_STATE });
-  }, [
-    hasCompletedInitialSync,
-    key,
-    mx,
-    navigate,
-    navigateRoom,
-    navigationType,
-    resume,
-    sessionId,
-    target,
-  ]);
+  }, [hasCompletedInitialSync, key, mx, navigate, navigateRoom, resume, sessionId, target]);
 
   return null;
 }
