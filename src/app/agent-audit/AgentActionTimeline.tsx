@@ -31,6 +31,7 @@ type TimelineProps = {
   items: AgentAction[];
   everyCall: boolean;
   rooms: ReadonlyMap<string, Room>;
+  origin: string | undefined;
   openDetail: (action: AgentAction, opener: HTMLElement) => void;
 };
 
@@ -179,10 +180,16 @@ function ActionRow({ action, everyCall, context, time, openDetail, jump, calls }
   );
 }
 
-export function AgentActionTimeline({ items, everyCall, rooms, openDetail }: TimelineProps) {
+export function AgentActionTimeline({
+  items,
+  everyCall,
+  rooms,
+  origin,
+  openDetail,
+}: TimelineProps) {
   const { t } = useTranslation();
   const language = useAppLanguageCode();
-  const context = useAgentActionContext(items, rooms);
+  const context = useAgentActionContext(items, rooms, origin);
   const jump = useAgentActionJump();
   const time = new Intl.DateTimeFormat(language, { timeStyle: 'short' });
   const dateLabel = new Intl.DateTimeFormat(language, { dateStyle: 'long' });

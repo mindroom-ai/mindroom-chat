@@ -10,7 +10,8 @@ import type { AgentAction } from './agentAuditTypes';
 
 export const isRedactedAction = (action: AgentAction) => action.summary === '[redacted]';
 
-// A few tools manage tasks or write locally even when the server does not classify them as external writes.
+// Some mutations and task tools arrive as tool calls rather than separate audit categories.
+const ungroupedToolIds = new Set(['delete_file', 'triggers_write']);
 const ungroupedTools = new Set<ToolNameKey>([
   'writeFile',
   'editFile',
@@ -33,7 +34,7 @@ const canGroup = (action: AgentAction) => {
     action.status !== 'completed' ||
     !action.event_id ||
     !action.tool_name ||
-    action.tool_name === 'delete_file' ||
+    ungroupedToolIds.has(action.tool_name) ||
     isRedactedAction(action)
   )
     return false;

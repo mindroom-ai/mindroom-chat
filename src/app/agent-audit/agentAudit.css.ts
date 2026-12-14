@@ -41,6 +41,12 @@ export const WrapButton = style({
   ...wrap,
 });
 export const Refresh = style({ paddingInline: '0.5rem', minInlineSize: '2rem' });
+export const Origin = style({
+  marginBlock: 0,
+  color: color.SurfaceVariant.OnContainer,
+  fontSize: config.fontSize.T300,
+  ...wrap,
+});
 
 export const Toggle = style({
   display: 'inline-flex',

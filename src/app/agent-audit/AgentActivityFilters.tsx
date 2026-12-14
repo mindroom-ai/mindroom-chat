@@ -70,6 +70,7 @@ export function AgentActivityFilters({
   const errorId = useId();
   const filtersId = useId();
   const [showFilters, setShowFilters] = useState(false);
+  const serverLabel = t('featureUi.agentAudit.server');
   const active = [
     draft.room_id,
     draft.agent_name?.trim(),
@@ -158,12 +159,17 @@ export function AgentActivityFilters({
           </KitButton>
         </div>
       </div>
+      {!showFilters && origins.length > 1 && origin && (
+        <p className={css.Origin}>
+          <strong>{serverLabel}</strong> <bdi dir="ltr">{origin}</bdi>
+        </p>
+      )}
       <div id={filtersId} hidden={!showFilters}>
         {showFilters && (
           <div className={css.FilterGrid}>
             {origins.length > 1 && (
               <FilterSelect
-                ariaLabel={t('featureUi.agentAudit.server')}
+                ariaLabel={serverLabel}
                 value={origin}
                 onChange={selectOrigin}
                 options={origins.map((url) => ({ value: url, label: url }))}

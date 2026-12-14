@@ -11,16 +11,25 @@ export type AgentMember = {
 // mindroom_assistant_pro for the account of `assistant`.
 const NAMESPACE = '[a-z0-9]{4,32}';
 
+export const matchAgentMember = (agentName: string) => {
+  const base = `mindroom_${agentName.toLowerCase()}`;
+  const namespaced = new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}_${NAMESPACE}$`);
+  return ({ userId }: AgentMember) => {
+    const localpart = (getMxIdLocalPart(userId) ?? '').toLowerCase();
+    if (localpart === base) return 'exact';
+    if (namespaced.test(localpart)) return 'namespaced';
+    return undefined;
+  };
+};
+
 export const agentMember = (
   room: { getJoinedMembers: () => AgentMember[] } | null | undefined,
   agentName: string
 ): AgentMember | undefined => {
-  const base = `mindroom_${agentName.toLowerCase()}`;
-  const namespaced = new RegExp(`^${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}_${NAMESPACE}$`);
   const members = room?.getJoinedMembers() ?? [];
-  const localpart = (userId: string) => (getMxIdLocalPart(userId) ?? '').toLowerCase();
+  const match = matchAgentMember(agentName);
   return (
-    members.find((item) => localpart(item.userId) === base) ??
-    members.find((item) => namespaced.test(localpart(item.userId)))
+    members.find((item) => match(item) === 'exact') ??
+    members.find((item) => match(item) === 'namespaced')
   );
 };

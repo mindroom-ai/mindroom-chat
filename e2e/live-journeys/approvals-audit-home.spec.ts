@@ -105,7 +105,7 @@ test('approves a Helper action and finds its receipt in Agent Activity Audit', a
   const choose = async (filter: string, option: string) => {
     await audit.getByRole('button', { name: filter, exact: true, expanded: false }).click();
     await page
-      .getByRole('menu', { name: filter, exact: true, expanded: false })
+      .getByRole('menu', { name: filter, exact: true })
       .getByRole('menuitemradio', { name: option, exact: true })
       .click();
   };

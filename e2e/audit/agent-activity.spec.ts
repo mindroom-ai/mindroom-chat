@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
-import { createRoom } from '../helpers/createRoom';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
@@ -60,7 +59,15 @@ const signInForActivity = async (
   await setAccountData(HOMESERVER, user.accessToken, user.userId, 'io.mindroom.settings', {
     showUsageInSidebar: true,
   });
-  const roomId = await createRoom(HOMESERVER, user.accessToken, { name: roomName });
+  const { room_id: roomId } = await matrixFetch<{ room_id: string }>(HOMESERVER, '/createRoom', {
+    method: 'POST',
+    accessToken: user.accessToken,
+    body: JSON.stringify({
+      name: roomName,
+      preset: 'private_chat',
+      power_level_content_override: { events: { 'io.mindroom.server': 0 } },
+    }),
+  });
   await prepare?.(roomId, user);
   const action = fixtureAction(roomId);
   const hits = { sessions: 0, probes: [] as URL[], list: [] as URL[], detail: [] as URL[] };
@@ -179,7 +186,10 @@ test('opens Agent actions from the bell without provider usage, filters pages an
   expect(hits.list).toHaveLength(1);
   await auditView.getByRole('button', { name: 'Filters', exact: true }).click();
   await auditView.getByRole('button', { name: 'Room', exact: true, expanded: false }).click();
-  await page.getByRole('menuitemradio', { name: roomName, exact: true }).click();
+  await page
+    .getByRole('menu', { name: 'Room', exact: true })
+    .getByRole('menuitemradio', { name: roomName, exact: true })
+    .click();
   await expect.poll(() => hits.list.at(-1)?.searchParams.get('room_id')).toBe(roomId);
   await auditView.getByRole('textbox', { name: 'Agent name' }).fill('Workshop helper');
   await expect.poll(() => hits.list.at(-1)?.searchParams.get('agent_name')).toBe('Workshop helper');
@@ -356,6 +366,14 @@ test('shows a grouped timeline with local context and opens the original approva
         body: JSON.stringify({ user_id: agent.userId }),
       });
       await joinRoom(HOMESERVER, agent.accessToken, roomId);
+      await sendStateEvent(
+        HOMESERVER,
+        agent.accessToken,
+        roomId,
+        'io.mindroom.server',
+        agent.userId,
+        { api_origin: apiUrl }
+      );
       threadId = await sendRoomMessage(HOMESERVER, user.accessToken, roomId, {
         msgtype: 'm.text',
         body: 'Make a list for the workshop',

@@ -2,7 +2,14 @@
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { ClientEvent, createClient, RoomEvent, type Room } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  createClient,
+  MatrixEvent,
+  Room,
+  RoomEvent,
+  RoomStateEvent,
+} from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { closeClient } from '../matrix/client/closeClient';
@@ -42,7 +49,7 @@ const makeRoom = (id: string, name: string, membership = 'join', space = false) 
     name,
     getMyMembership: () => membership,
     isSpaceRoom: () => space,
-    getJoinedMembers: (): ReturnType<Room['getJoinedMembers']> => [],
+    currentState: { getStateEvents: () => [] },
   }) as Room;
 const clients: ReturnType<typeof createClient>[] = [];
 const renderAudit = (
@@ -258,6 +265,67 @@ it('does not send applied or pending filters to a new origin after server discov
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('uses only the display name bound to the selected server and otherwise shows the agent identifier', async () => {
+  mocks.urls = [serverA, serverB, serverC];
+  mocks.send.mockImplementation(async () => page([{ ...action, agent_name: 'maker' }]));
+  const { mx } = renderAudit([]);
+  const room = new Room(roomId, mx, userId);
+  room.updateMyMembership('join');
+  mx.reEmitter.reEmit(room, [RoomStateEvent.Events]);
+  const member = (id: string, name: string) =>
+    new MatrixEvent({
+      type: 'm.room.member',
+      room_id: roomId,
+      sender: id,
+      state_key: id,
+      content: { membership: 'join', displayname: name },
+    });
+  const publish = (id: string, origin: string) =>
+    new MatrixEvent({
+      type: 'io.mindroom.server',
+      room_id: roomId,
+      sender: id,
+      state_key: id,
+      content: { api_origin: origin },
+    });
+  const mira = '@mindroom_maker:example.test';
+  const scout = '@mindroom_maker_other:example.test';
+  const piper = '@mindroom_maker_third:example.test';
+  room.currentState.setStateEvents([
+    member(userId, 'Reader'),
+    member(mira, 'Mira'),
+    publish(mira, serverA),
+    member(scout, 'Scout'),
+    publish(scout, serverB),
+    member(piper, 'Piper'),
+  ]);
+  vi.mocked(mx.getRooms).mockReturnValue([room]);
+  act(() => mx.emit(ClientEvent.Room, room));
+  expect(await screen.findByRole('button', { name: /^Mira.*Read the checklist/ })).toBeTruthy();
+  showFilters();
+  chooseFilter('MindRoom server', serverB);
+  expect(await screen.findByRole('button', { name: /^Scout.*Read the checklist/ })).toBeTruthy();
+  act(() => room.currentState.setStateEvents([publish(piper, serverB)]));
+  expect(screen.getByRole('button', { name: /^maker.*Read the checklist/ })).toBeTruthy();
+  showFilters();
+  chooseFilter('MindRoom server', serverC);
+  expect(await screen.findByRole('button', { name: /^maker.*Read the checklist/ })).toBeTruthy();
+});
+
+it('keeps the selected server visible while filters are closed, including on an empty feed', async () => {
+  mocks.urls = [serverA, serverB];
+  mocks.send.mockImplementation(async (_path, origin) => page(origin === serverA ? [action] : []));
+  renderAudit();
+  await screen.findByRole('button', { name: /Read the checklist/ });
+  expect(screen.getByText(serverA, { exact: true })).toBeTruthy();
+  showFilters();
+  chooseFilter('MindRoom server', serverB);
+  await screen.findByText('No agent activity matches these filters.');
+  expect(filtersButton().getAttribute('aria-expanded')).toBe('false');
+  expect(screen.getByText(serverB, { exact: true })).toBeTruthy();
+  expect(screen.queryByText(serverA, { exact: true })).toBeNull();
 });
 
 it('groups consecutive commands from one event across pages and lets each call be inspected', async () => {

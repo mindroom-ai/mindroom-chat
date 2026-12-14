@@ -1,6 +1,8 @@
 import { useEffect, useMemo } from 'react';
-import type { Room } from 'matrix-js-sdk';
-import { ClientEvent, RoomEvent } from 'matrix-js-sdk';
+import { ClientEvent, RoomEvent, RoomStateEvent } from 'matrix-js-sdk';
+import type { MatrixEvent, Room, RoomMember, RoomState } from 'matrix-js-sdk';
+import { MINDROOM_SERVER_EVENT } from '../computer/agentServer';
+import { roomAgentServers } from '../computer/useAgentServers';
 import {
   ensureThreadSummaryStateLoaded,
   getThreadSummaryStateSnapshot,
@@ -9,7 +11,8 @@ import {
 import { resolveRecentThreadSummaryText } from '../event-store/threads/recentThreadSummaryUtils';
 import { useForceUpdate } from '../lib/hooks/useForceUpdate';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
-import { agentMember } from '../matrix/protocol/agentMember';
+import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
+import { matchAgentMember } from '../matrix/protocol/agentMember';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import { isJoinedRoom } from '../navigation/routeVisibility';
 import { isRedactedAction } from './agentActionTimeline';
@@ -41,7 +44,11 @@ export const useAuditRooms = () => {
   }, [mx, version]);
 };
 
-export const useAgentActionContext = (items: AgentAction[], rooms: ReadonlyMap<string, Room>) => {
+export const useAgentActionContext = (
+  items: AgentAction[],
+  rooms: ReadonlyMap<string, Room>,
+  origin: string | undefined
+) => {
   const mx = useMatrixClient();
   const session = useActiveSession();
   const sessionId =
@@ -49,6 +56,22 @@ export const useAgentActionContext = (items: AgentAction[], rooms: ReadonlyMap<s
       ? session.sessionId
       : undefined;
   const [, update] = useForceUpdate();
+  useEffect(() => {
+    if (!origin) return undefined;
+    const onState = (event: MatrixEvent, state: RoomState) => {
+      if (event.getType() === MINDROOM_SERVER_EVENT && rooms.has(state.roomId)) update();
+    };
+    const onMember = (_event: MatrixEvent, state: RoomState, member: RoomMember) => {
+      if (rooms.has(state.roomId) && isMindroomAgentUserIdForViewer(member.userId, mx.getUserId()))
+        update();
+    };
+    mx.on(RoomStateEvent.Events, onState);
+    mx.on(RoomStateEvent.Members, onMember);
+    return () => {
+      mx.removeListener(RoomStateEvent.Events, onState);
+      mx.removeListener(RoomStateEvent.Members, onMember);
+    };
+  }, [mx, origin, rooms, update]);
   const threadRooms = useMemo(
     () =>
       new Set(
@@ -73,6 +96,22 @@ export const useAgentActionContext = (items: AgentAction[], rooms: ReadonlyMap<s
     });
     return () => stops.forEach((stop) => stop());
   }, [sessionId, threadRooms, update]);
+  // Read each room's local bindings at most once per render, not once per action.
+  const agentsByRoom = new Map<string, RoomMember[]>();
+  const agentDisplayName = (room: Room, agent: string) => {
+    if (!origin) return undefined;
+    let members = agentsByRoom.get(room.roomId);
+    if (!members) {
+      members = roomAgentServers(room).flatMap(({ apiUrl, agentUserId }) => {
+        const member = apiUrl === origin ? room.getMember(agentUserId) : null;
+        return member?.membership === 'join' ? [member] : [];
+      });
+      agentsByRoom.set(room.roomId, members);
+    }
+    const match = matchAgentMember(agent);
+    const matches = members.filter((member) => match(member) !== undefined);
+    return matches.length === 1 ? matches[0]?.name : undefined;
+  };
   return (action: AgentAction) => {
     const redacted = isRedactedAction(action);
     const room = !redacted && action.room_id ? rooms.get(action.room_id) : undefined;
@@ -87,7 +126,7 @@ export const useAgentActionContext = (items: AgentAction[], rooms: ReadonlyMap<s
           })
         : undefined;
     return {
-      agent: (room && agentMember(room, action.agent_name)?.name) || action.agent_name,
+      agent: (room && agentDisplayName(room, action.agent_name)) || action.agent_name,
       room: room?.name || (!redacted ? action.room_id : undefined),
       title,
       canJump: !!room,

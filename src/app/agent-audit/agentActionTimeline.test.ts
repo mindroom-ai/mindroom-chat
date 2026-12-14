@@ -46,7 +46,7 @@ it('groups matching calls on the same local day regardless of time between calls
   expect(timelineDays([command, earlier], false)[0]?.rows).toEqual([[command, earlier]]);
 });
 
-it.each(['write_file', 'delete_file', 'schedule_tool_call', 'run_subagent'])(
+it.each(['write_file', 'delete_file', 'schedule_tool_call', 'run_subagent', 'triggers_write'])(
   'keeps %s separate even when recorded as a tool call',
   (tool_name) => {
     const first = { ...command, tool_name };
