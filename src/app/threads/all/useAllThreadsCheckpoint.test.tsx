@@ -3930,7 +3930,11 @@ it('reuses earlier All rows across partial listing pages', async () => {
 
     await act(async () => pages.get('end')!());
     await waitFor(() => expect(card('$missing')).toBeUndefined());
-    expect(entries().map(({ threadRootId }) => threadRootId).sort()).toEqual(['$next', '$root']);
+    expect(
+      entries()
+        .map(({ threadRootId }) => threadRootId)
+        .sort()
+    ).toEqual(['$next', '$root']);
   } finally {
     abort.abort();
     pages.forEach((release) => release());
