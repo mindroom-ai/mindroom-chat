@@ -16,7 +16,9 @@ import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { markActivityRowsRead } from '../../activity/activityActions';
 import { buildActivityRows, filterActivityRows, unreadCount } from '../../activity/activityRows';
+import { getUnreadThreadReply } from '../../event-store/threads/roomThreadList';
 import { classifyStaleThreads } from '../../event-store/threads/staleThreads';
+import { getFinishingEdit, getThreadReplyActivityTs } from '../../event-store/threads/streamFinish';
 import { DAY_MS } from '../../event-store/threads/threadTimeFilter';
 import { isEventStreaming } from '../../event-store/threads/useThreadStreamingState';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
@@ -147,7 +149,12 @@ const setup = async (
   room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
   const thread = room.createThread(ROOT, root, [], false);
   // An opened thread has run its first page load; its live timeline then holds edits too.
-  if (opened) await thread.initialize();
+  if (opened) {
+    // The SDK refreshes the root on open; return the supplied wire fixture instead of an empty page.
+    if (typeof rootSender !== 'string')
+      vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValueOnce(root.event);
+    await thread.initialize();
+  }
   thread.addEvents(replies, false);
   await vi.waitFor(() => expect(thread.events.length).toBeGreaterThanOrEqual(replies.length));
   return { mx, room, thread };
@@ -1446,6 +1453,10 @@ describe('readThreadSignals in a loaded thread with edits', () => {
       expect(rows).toMatchObject([
         { kind: opened ? 'finished' : 'mention', unread: true, signals: { newCount: 1 } },
       ]);
+      const unread = getUnreadThreadReply(thread, ME);
+      expect(unread && getThreadReplyActivityTs(unread, getFinishingEdit(unread, thread))).toBe(
+        finish.getTs()
+      );
       const requests = vi.mocked(mx.http.authedRequest);
       requests.mockClear();
 
