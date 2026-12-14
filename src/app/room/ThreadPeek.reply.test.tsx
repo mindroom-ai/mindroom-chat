@@ -43,7 +43,7 @@ function fixture(root: MatrixEvent, events: MatrixEvent[], summary?: MatrixEvent
   mx.store.storeRoom(room);
   const thread = room.createThread(ROOT, root, [], false);
   vi.spyOn(thread, 'events', 'get').mockReturnValue(events);
-  const summaryReply = vi.spyOn(thread, 'replyToEvent', 'get').mockReturnValue(summary);
+  const summaryReply = vi.spyOn(thread, 'replyToEvent', 'get').mockReturnValue(summary ?? null);
   return {
     mx,
     thread,

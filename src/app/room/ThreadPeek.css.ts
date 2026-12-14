@@ -2,7 +2,7 @@ import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 
 export const widthRem = 24;
-export const maxHeightRem = 24;
+export const maxHeightRem = 25;
 
 export const Surface = style({
   display: 'flex',
