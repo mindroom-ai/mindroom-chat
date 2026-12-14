@@ -4425,7 +4425,9 @@ it('restores a bounded Space catalogue across rooms before applying the room fil
   const space = visit.multi('space');
   const count = () => space.result.current.displayKeys.length;
   const checkpoint = () => space.result.current.checkpoint;
+  const anchor = getCrossRoomThreadIndexKey(GARDEN, '$row99');
   await waitFor(() => expect(count()).toBe(1), { timeout: 5000 });
+  expect(space.result.current.displayKeys).not.toContain(anchor);
   expect(space.result.current.result.roomCounts.get(ORCHARD)).toBe(THREAD_CATALOGUE_LIMIT - 1);
   expect(checkpoint().hasMore).toBe(true);
   await act(() => checkpoint().loadMore());
@@ -4436,7 +4438,6 @@ it('restores a bounded Space catalogue across rooms before applying the room fil
   expect(checkpoint().hasMore).toBe(false);
   act(() => space.result.current.resetFilters());
   expect(count()).toBe(THREAD_CATALOGUE_LIMIT + 513);
-  const anchor = getCrossRoomThreadIndexKey(GARDEN, '$row0');
   space.result.current.scrollMemory.set(visit.space.roomId, {
     scrollTop: 10,
     anchors: [{ key: anchor, offset: 0 }],
