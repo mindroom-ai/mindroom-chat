@@ -271,19 +271,31 @@ for (const touch of [false, true]) {
       });
       await page.screenshot({ path: testInfo.outputPath('compact-actions-mobile.png') });
       if (hasTouch) {
+        const menu = page.getByRole('menu');
+        const pin = menu.locator('[data-thread-action="pin"]');
+        const pinStatePath = `/rooms/${encodeURIComponent(roomId)}/state/m.room.pinned_events`;
         const pinnedCard = page.locator(
           `[data-pinned-threads="true"] [data-thread-root-id="${rootId}"]`
         );
-        await activateAction(moreButton);
-        await activateAction(page.locator('[data-thread-action="pin"]'));
+        const savePin = async (before: string, after: string, pinned: string[]) => {
+          await activateAction(moreButton);
+          await expect(pin).toHaveAccessibleName(before);
+          await activateAction(pin);
+          await expect(pin).toHaveAccessibleName(after);
+          await expect(pin).toBeEnabled();
+          const state = await matrixFetch<{ pinned: string[] }>(homeserver, pinStatePath, {
+            accessToken: session.accessToken,
+          });
+          expect(state.pinned).toEqual(pinned);
+          // Compact keeps the card in place until the action menu closes.
+          await page.keyboard.press('Escape');
+          await expect(menu).toBeHidden();
+        };
+        await savePin('Thread vastmaken', 'Thread losmaken', [rootId]);
         await expect(pinnedCard).toBeVisible();
-        await expect(page.locator('[data-thread-action="pin"]')).toBeEnabled();
-        await page.keyboard.press('Escape');
-        await activateAction(moreButton);
-        await activateAction(page.locator('[data-thread-action="pin"]'));
+        await savePin('Thread losmaken', 'Thread vastmaken', []);
         await expect(pinnedCard).toHaveCount(0);
-        await expect(page.locator('[data-thread-action="pin"]')).toBeEnabled();
-        await page.keyboard.press('Escape');
+        await expect(threadCard).toBeVisible();
       }
       const resolveFromMenu = async (trigger: Locator) => {
         await activateAction(trigger);

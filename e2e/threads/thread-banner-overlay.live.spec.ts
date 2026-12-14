@@ -74,8 +74,11 @@ for (const viewport of [
         },
         `/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(rootId)}`
       );
-      const banner = page.locator('[data-thread-context-summary]').locator('xpath=../../../..');
-      const scroll = page.locator('[data-thread-count]').locator('xpath=../..');
+      const thread = page.getByTestId('thread-column');
+      const banner = thread.locator('[data-thread-context-summary]').locator('xpath=../../../..');
+      const scroll = thread.locator('[data-thread-count]').locator('xpath=../..');
+      const footer = thread.locator('[data-footer-of="thread"]');
+      const composer = footer.locator('[data-editable-name="RoomInput"]');
       await expect(banner).toBeVisible();
       await expect(page.getByText('Design note 16:', { exact: false })).toBeInViewport();
       await expect
@@ -93,7 +96,6 @@ for (const viewport of [
       await expect(roomHeaderSurface).toHaveCSS('box-shadow', 'none');
       await expect(roomHeaderSurface).toHaveCSS('backdrop-filter', /^blur\(12px\)/);
       const roomHeaderBox = (await roomHeader.boundingBox())!;
-      const composer = page.locator('[data-slate-editor="true"]');
       const composerBox = (await composer.boundingBox())!;
       expect(initialBanner).not.toBeNull();
       expect(viewportBox).not.toBeNull();
@@ -115,7 +117,7 @@ for (const viewport of [
         )
         .toBeGreaterThan(initialBanner!.height);
 
-      await expectInsetScrollbar(page, scroll, banner, page.locator('[data-room-footer]'));
+      await expectInsetScrollbar(page, scroll, banner, footer);
 
       await page.mouse.move(
         viewportBox!.x + viewportBox!.width / 2,
@@ -167,12 +169,16 @@ for (const viewport of [
       await expect(
         page.getByRole('button', { name: /^(Expand|Collapse) all long messages$/ })
       ).toHaveCount(0);
-      const footer = page.locator('[data-room-footer]');
       const emptyFooterHeight = (await footer.boundingBox())!.height;
       const clearComposer = async () => {
-        // Let selectionchange reach Slate before deleting the selected text.
-        await composer.press('ControlOrMeta+A', { delay: 80 });
-        await composer.press('Backspace');
+        await composer.fill('');
+        // Slate's placeholder is not draft text. Check deletion before leaving the editor.
+        await expect
+          .poll(async () =>
+            (await composer.locator('[data-slate-string]').allTextContents()).join('')
+          )
+          .toBe('');
+        await composer.blur();
         await expect
           .poll(async () => (await footer.boundingBox())!.height)
           .toBeCloseTo(emptyFooterHeight, 0);
@@ -180,6 +186,7 @@ for (const viewport of [
       const growComposer = async () => {
         const previousHeight = (await footer.boundingBox())!.height;
         await composer.fill('Draft line one\nDraft line two\nDraft line three\nDraft line four');
+        await expect(composer).toContainText('Draft line four');
         await expect
           .poll(async () => (await footer.boundingBox())!.height)
           .toBeGreaterThan(previousHeight);
@@ -222,9 +229,7 @@ for (const viewport of [
         .toBeLessThan(2);
       const lastMessage = page.getByText('Design note 16:', { exact: false });
       const lastBox = (await lastMessage.boundingBox())!;
-      expect(lastBox.y + lastBox.height).toBeLessThanOrEqual(
-        (await page.locator('[data-room-footer]').boundingBox())!.y
-      );
+      expect(lastBox.y + lastBox.height).toBeLessThanOrEqual((await footer.boundingBox())!.y);
       await clearComposer();
 
       await scroll.getByRole('scrollbar').hover();

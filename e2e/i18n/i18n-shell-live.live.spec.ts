@@ -1,7 +1,9 @@
 import { expect, test } from '@playwright/test';
 import { getHomeserver, getPrimaryCredentials } from '../env';
 import { loginWithPassword } from '../helpers/auth';
-import { loginToMatrix, setAccountData } from '../helpers/matrix';
+import { createPrivateRoom, loginToMatrix, setAccountData } from '../helpers/matrix';
+import { pressPaletteShortcut } from '../helpers/paletteShortcut';
+import { roomHeader } from '../helpers/roomMenu';
 
 const hasCredentials = !!process.env.E2E_USERNAME;
 
@@ -16,44 +18,74 @@ test.describe('live shell i18n', () => {
     const homeserver = getHomeserver();
     const { username, password } = getPrimaryCredentials();
     const session = await loginToMatrix(homeserver, username, password);
-    // The rail's Threads and Search buttons on, so their labels follow the language too.
+    const roomId = await createPrivateRoom(homeserver, session.accessToken, {
+      name: 'Localized room search',
+    });
+    // Turn on the rail's Threads and command palette buttons to check their labels too.
     await setAccountData(homeserver, session.accessToken, session.userId, 'io.mindroom.settings', {
       showThreadsInSidebar: true,
       showSearchInSidebar: true,
     });
     await loginWithPassword(page, { homeserver, username, password });
 
-    // English defaults
-    await expect(page.getByText('Threads').first()).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Open command palette' })).toBeVisible();
+    const labels = {
+      en: {
+        shell: ['Home', 'Find anything', 'Open command palette', 'Command palette'],
+        actions: ['Actions', 'Open Settings'],
+        menu: ['More Options', 'Message Search'],
+      },
+      de: {
+        shell: ['Startseite', 'Alles finden', 'Befehlspalette öffnen', 'Befehlspalette'],
+        actions: ['Aktionen', 'Einstellungen öffnen'],
+        menu: ['Weitere Optionen', 'Nachrichtensuche'],
+      },
+      nl: {
+        shell: ['Home', 'Alles vinden', 'Commandopalet openen', 'Commandopalet'],
+        actions: ['Acties', 'Instellingen openen'],
+        menu: ['Meer opties', 'Berichten zoeken'],
+      },
+    } as const;
+    /* eslint-disable no-await-in-loop -- The same signed-in shell changes language in order. */
+    for (const [language, { shell, actions, menu }] of Object.entries(labels)) {
+      const [home, find, openPalette, palette] = shell;
+      const [actionsTab, settings] = actions;
+      const [more, search] = menu;
+      if (language !== 'en') {
+        await page.evaluate((locale) => localStorage.setItem('i18nextLng', locale), language);
+        await page.goto('/home/');
+      }
+      const homeNav = page.getByRole('navigation', { name: home, exact: true });
+      const homeSearch = homeNav.getByRole('button', { name: find, exact: true });
+      const railSearch = page.getByRole('button', { name: openPalette, exact: true });
+      await expect(page.getByRole('button', { name: 'Threads', exact: true })).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(railSearch).toBeVisible();
 
-    // German
-    await page.evaluate(() => localStorage.setItem('i18nextLng', 'de'));
-    await page.reload();
-    await expect(page.getByText('Threads').first()).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByText('Startseite').first()).toBeVisible();
-    await expect(page.getByText('Nachrichtensuche')).toBeVisible();
-    const dePaletteButton = page.getByRole('button', { name: 'Befehlspalette öffnen' }).first();
-    await expect(dePaletteButton).toBeVisible();
-    await dePaletteButton.click();
-    await expect(page.getByRole('combobox', { name: 'Befehlspalette', exact: true })).toBeVisible();
-    await expect(page.getByText('Aktionen').first()).toBeVisible();
-    await expect(page.getByText('Einstellungen öffnen').first()).toBeVisible();
-    // Settle time so fonts/paint finish before the documentation screenshot.
-    await page.waitForTimeout(500);
-    await page.screenshot({ path: 'ui-audit/i18n-shell-de-palette.png' });
-    await page.keyboard.press('Escape');
+      const dialog = page.getByRole('dialog', { name: palette, exact: true });
+      const input = dialog.getByRole('combobox', { name: palette, exact: true });
+      await homeSearch.click();
+      await expect(input).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
 
-    // Dutch
-    await page.evaluate(() => localStorage.setItem('i18nextLng', 'nl'));
-    await page.reload();
-    await expect(page.getByText('Threads').first()).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByText('Berichten zoeken')).toBeVisible();
-    const nlPaletteButton = page.getByRole('button', { name: 'Commandopalet openen' }).first();
-    await expect(nlPaletteButton).toBeVisible();
-    await nlPaletteButton.click();
-    await expect(page.getByRole('combobox', { name: 'Commandopalet', exact: true })).toBeVisible();
-    await page.waitForTimeout(500);
-    await page.screenshot({ path: 'ui-audit/i18n-shell-nl-palette.png' });
+      if (language === 'en') await pressPaletteShortcut(page);
+      else await railSearch.click();
+      await expect(input).toBeFocused();
+      await dialog.getByRole('tab', { name: actionsTab, exact: true }).click();
+      await expect(dialog.getByText(settings, { exact: true })).toBeVisible();
+      if (language !== 'en')
+        await page.screenshot({ path: `ui-audit/i18n-shell-${language}-palette.png` });
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+
+      await page.goto(`/home/${encodeURIComponent(roomId)}`);
+      await roomHeader(page).getByRole('button', { name: more, exact: true }).click();
+      await page.getByRole('menuitem', { name: search, exact: true }).click();
+      await expect(page).toHaveURL(
+        new RegExp(`/search/\\?${new URLSearchParams({ rooms: roomId })}$`)
+      );
+    }
+    /* eslint-enable no-await-in-loop */
   });
 });

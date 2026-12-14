@@ -25,9 +25,8 @@ import { DISPOSABLE_HOMESERVER, disposableHomeserverIsUp } from './helpers/dispo
  *
  * With no `E2E_USERNAME` and a homeserver on http://127.0.0.1:28008 (`just hs-up`; the port is E2E_MATRIX_PORT when set), this
  * registers one account per role on that disposable server, creates the fixture room, and
- * exports the variables above for them. A run that names `minimap-verify` also gets that spec's
- * Minimap Long Room, and one that names `app-store-screenshots` gets Sam Rivera's room and its
- * account as the primary one. It never registers anything on another homeserver.
+ * exports the variables above for them. A run that names `app-store-screenshots` gets Sam Rivera's
+ * room and its account as the primary one. It never registers anything on another homeserver.
  * Variables that are already set win.
  */
 
@@ -132,17 +131,6 @@ const seedAgentRoom = async (username: string, agentUserId: string): Promise<voi
 const runNamesSpec = (fileStem: string): boolean =>
   process.argv.some((argument) => argument.includes(fileStem));
 
-/** The Minimap Long Room and its long thread that `e2e/timeline/minimap-verify.live.spec.ts` opens. */
-const seedMinimapRoom = (): void => {
-  const result = spawnSync('bash', ['e2e/fixtures/live/minimap-fixture.sh'], {
-    encoding: 'utf8',
-    env: process.env,
-  });
-  if (result.status !== 0 || !/^ROOM=!/m.test(result.stdout)) {
-    console.warn(`Minimap room was not seeded: ${(result.stderr || result.stdout).trim()}`);
-  }
-};
-
 /**
  * Sam Rivera's room of `e2e/diagnostics/app-store-screenshots.spec.ts`, seeded for an account of its own as
  * `scripts/appstore-fixture-up.sh` does, so the household's name and avatar never reach the shared
@@ -208,7 +196,6 @@ const globalSetup = async (): Promise<void> => {
 
   seedFixtureRoom();
   await seedAgentRoom(accounts.primary, process.env.E2E_AGENT_USER_ID);
-  if (runNamesSpec('minimap-verify')) seedMinimapRoom();
   // Last: it swaps the primary account, which the seeds above must not use.
   if (runNamesSpec('app-store-screenshots')) await seedAppStoreRoom();
 };

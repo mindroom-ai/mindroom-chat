@@ -5,6 +5,7 @@ import { chooseFromAccountMenu, loginWithPassword } from '../helpers/auth';
 import { expectFloatingNavHeader } from '../helpers/glassVisual';
 import { expectInsetScrollbar, expectScrollbarBounds } from '../helpers/insetScrollbar';
 import { createPrivateRoom, loginToMatrix, matrixFetch, sendStateEvent } from '../helpers/matrix';
+import { roomHeader, roomMoreOptions } from '../helpers/roomMenu';
 
 for (const themeId of ['dark-theme', 'silver-theme']) {
   test(`dialog headers fit short views and virtual lists in ${themeId}`, async ({
@@ -40,7 +41,7 @@ for (const themeId of ['dark-theme', 'silver-theme']) {
           )
         )
       );
-      await page.setViewportSize({ width: 390, height: 620 });
+      await page.setViewportSize({ width: 820, height: 620 });
       await page.addInitScript(
         (theme) =>
           localStorage.setItem(
@@ -55,29 +56,21 @@ for (const themeId of ['dark-theme', 'silver-theme']) {
         themeId
       );
       await loginWithPassword(page, { homeserver, ...credentials });
-      await page.evaluate((id) => {
-        window.history.pushState(null, '', `/home/${encodeURIComponent(id)}`);
-        window.dispatchEvent(new PopStateEvent('popstate'));
-      }, roomId);
-      const roomHeader = page.locator('header').filter({ hasText: 'Design studio' }).first();
+      await page.goto(`/home/${encodeURIComponent(roomId)}`);
+      const longTopic = Array.from(
+        { length: 40 },
+        (_, index) => `Project ${index + 1}: share ideas and review designs together.`
+      ).join('\n\n');
       for (const [length, topic] of [
         ['short', 'Shared projects'],
-        [
-          'long',
-          Array.from(
-            { length: 40 },
-            (_, index) => `Project ${index + 1}: share ideas and review designs together.`
-          ).join('\n\n'),
-        ],
-      ]) {
+        ['long', longTopic],
+      ] as const) {
         await sendStateEvent(homeserver, session.accessToken, roomId, 'm.room.topic', '', {
           topic,
         });
-        await roomHeader.getByRole('button', { name: topic, exact: true }).click();
-        const header = page
-          .locator('header')
-          .filter({ has: page.getByText('Design studio', { exact: true }) })
-          .last();
+        await roomHeader(page).getByRole('button', { name: topic, exact: true }).click();
+        const dialog = page.getByRole('dialog', { name: 'Design studio', exact: true });
+        const header = dialog.locator('header');
         const scroll = header.locator('xpath=ancestor::*[@data-y-scrollbar-width][1]');
         await expect(scroll).toBeVisible();
         await scroll.evaluate((element) => {
@@ -94,12 +87,22 @@ for (const themeId of ['dark-theme', 'silver-theme']) {
         }
         await page.mouse.move(2, 2);
         await page.screenshot({ path: testInfo.outputPath(`topic-${length}.png`), scale: 'css' });
-        await header.getByRole('button').last().click();
+        await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+        await expect(dialog).toBeHidden();
       }
-      await roomHeader.getByRole('button').last().click();
+      // Phones read the topic in General, not from the room header.
+      await page.setViewportSize({ width: 390, height: 620 });
+      await expect(
+        roomHeader(page).getByRole('button', { name: longTopic, exact: true })
+      ).toHaveCount(0);
+      await roomMoreOptions(page).click();
       await page.getByRole('menuitem', { name: 'Room Settings', exact: true }).click();
-      await page.getByRole('button', { name: 'Members', exact: true }).click();
-      const header = page
+      const roomSettings = page.getByRole('dialog');
+      await roomSettings.getByRole('button', { name: 'General', exact: true }).click();
+      await expect(roomSettings.getByText(longTopic, { exact: true })).toBeVisible();
+      await roomSettings.getByRole('button', { name: 'Back', exact: true }).click();
+      await roomSettings.getByRole('button', { name: 'Members', exact: true }).click();
+      const header = roomSettings
         .locator('header')
         .filter({ has: page.getByText('1 Member', { exact: true }) });
       const scroll = header.locator('xpath=ancestor::*[@data-y-scrollbar-width][1]');
@@ -137,10 +140,7 @@ for (const themeId of ['dark-theme', 'silver-theme']) {
       await page.mouse.move(2, 2);
       await page.screenshot({ path: testInfo.outputPath('settings-members.png'), scale: 'css' });
       await page.keyboard.press('Escape');
-      await page.evaluate(() => {
-        window.history.pushState(null, '', '/home');
-        window.dispatchEvent(new PopStateEvent('popstate'));
-      });
+      await page.goto('/home/');
       await chooseFromAccountMenu(page, 'Settings');
       await page.getByRole('button', { name: 'Chats', exact: true }).click();
       await page.getByRole('button', { name: 'Select', exact: true }).click();
