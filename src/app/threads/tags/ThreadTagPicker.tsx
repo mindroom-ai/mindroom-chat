@@ -9,7 +9,6 @@ import {
 } from '../../event-store/threads/threadTags';
 import { isComposingKey } from '../../lib/keyboard';
 import { MenuItem } from '../../ui/glass/GlassPrimitives';
-import { moveMenuFocus } from '../../ui/glass/menuBehaviour';
 import * as pickerCss from '../../ui/kit/Picker.css';
 import { PickerPopover, usePicker } from '../../ui/kit/PickerPopover';
 import { TextField } from '../../ui/kit/TextField';
@@ -102,25 +101,33 @@ export function ThreadTagOptions({
     </MenuItem>
   );
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.defaultPrevented || isComposingKey(event)) return;
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      if (canCreate) choose(normalizedQuery);
-      else if (suggestions[0]) choose(suggestions[0]);
-    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      const menu = event.currentTarget.closest<HTMLElement>('[role="menu"]');
-      if (menu) {
-        moveMenuFocus(
-          { ...event, target: menu, preventDefault: () => event.preventDefault() },
-          menu
-        );
-      }
-    }
+  const moveSuggestionFocus = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (
+      event.defaultPrevented ||
+      isComposingKey(event) ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)
+    )
+      return;
+
+    const rows = rowsRef.current?.querySelectorAll<HTMLButtonElement>('button:enabled');
+    if (!rows?.length) return;
+    const index = Array.from(rows).findIndex((row) => row === event.target);
+    const last = rows.length - 1;
+    let next: number;
+    if (event.key === 'ArrowDown') next = index === last ? 0 : index + 1;
+    else if (event.key === 'ArrowUp') next = index <= 0 ? last : index - 1;
+    else if (index < 0) return; // Keep Home and End for caret movement in the filter.
+    else next = event.key === 'Home' ? 0 : last;
+    event.preventDefault();
+    rows[next]?.focus();
   };
 
   return (
-    <div className={css.Options}>
+    <div className={css.Options} onKeyDown={moveSuggestionFocus}>
       <div className={pickerCss.Search}>
         <TextField
           ref={inputRef}
@@ -130,7 +137,12 @@ export function ThreadTagOptions({
           maxLength={MAX_TAG_LENGTH}
           disabled={disabled}
           onChange={(event) => setQuery(event.target.value)}
-          onKeyDown={handleKeyDown}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' || event.defaultPrevented || isComposingKey(event)) return;
+            event.preventDefault();
+            if (canCreate) choose(normalizedQuery);
+            else if (suggestions[0]) choose(suggestions[0]);
+          }}
         />
       </div>
       <div ref={rowsRef} className={classNames(ScrollableMenuRows, pickerCss.Rows)}>

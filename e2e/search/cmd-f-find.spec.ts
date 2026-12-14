@@ -321,6 +321,25 @@ test.describe('390 px Find', () => {
     await expectActiveRange(bar, first, 'Deploy checklist');
     await expectOneRow(bar.getByText('1 of 2', { exact: true }));
   });
+
+  test('keeps the first match in a short thread clear of Find', async ({ page }) => {
+    const alice = await person('Alice');
+    const roomId = await privateRoom(alice, 'Mobile thread find');
+    const root = await say(alice, roomId, `${QUERY} is ready to review.`);
+    await say(alice, roomId, 'Thanks for the update.', root);
+    await openRoom(page, alice, roomId);
+    await card(page, root).click();
+    const pane = primary(page);
+    const scroller = pane.locator('[data-thread-header-scroller]');
+    await expect(row(pane, root)).toBeVisible();
+    await expect(scroller).toHaveJSProperty('scrollTop', 0);
+
+    await composer(pane).focus();
+    const bar = await openTimelineFind(page, pane);
+    await findBox(bar).fill(QUERY);
+    await expectActiveRange(bar, root, QUERY);
+    await expect(scroller).toHaveJSProperty('scrollTop', 0);
+  });
 });
 
 test('Find scrolls a clipped line into view without expanding a collapsed code block', async ({

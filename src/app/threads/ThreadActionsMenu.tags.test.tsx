@@ -24,7 +24,7 @@ const state = vi.hoisted(() => ({
 vi.mock('./tags/useThreadTags', () => ({
   useThreadTags: () => ({
     displayTags: state.displayTags,
-    availableTags: ['urgent'],
+    availableTags: ['urgent', 'review'],
     canEdit: true,
     isResolved: false,
   }),
@@ -93,13 +93,13 @@ describe('ThreadActionsMenu tags at its top', () => {
   let root: Root;
   let host: HTMLDivElement;
   const onClose = vi.fn();
-  const renderMenu = () =>
+  const renderMenu = (tagsAtTop = true) =>
     act(() =>
       root.render(
         <ThreadActionsMenu
           room={room}
           rootId="$root"
-          tagsAtTop
+          tagsAtTop={tagsAtTop}
           anchor={{ x: 1, y: 1, width: 1, height: 1 }}
           onClose={onClose}
         />
@@ -177,6 +177,35 @@ describe('ThreadActionsMenu tags at its top', () => {
     escape();
     await act(async () => undefined);
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('moves focus from the Edit tags filter through suggestions in the same dialog', () => {
+    renderMenu(false);
+    act(() => host.querySelector<HTMLButtonElement>('[data-thread-action="tags"]')!.click());
+    const dialog = host.querySelector('[role="dialog"][aria-label="Edit tags"]')!;
+    const input = dialog.querySelector<HTMLInputElement>(
+      'input[aria-label="Filter or create tag"]'
+    )!;
+    const suggestion = (name: string) =>
+      [...dialog.querySelectorAll('button')].find((button) => button.textContent === name);
+    const press = (key: string) =>
+      act(() => {
+        document.activeElement!.dispatchEvent(
+          new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+        );
+      });
+
+    expect(host.querySelector('[role="menu"]')).toBeNull();
+    act(() => input.focus());
+    press('ArrowDown');
+    expect(document.activeElement).toBe(suggestion('urgent'));
+    press('ArrowDown');
+    expect(document.activeElement).toBe(suggestion('review'));
+    press('ArrowUp');
+    expect(document.activeElement).toBe(suggestion('urgent'));
+    act(() => input.focus());
+    press('ArrowUp');
+    expect(document.activeElement).toBe(suggestion('review'));
   });
 
   it('closes on Escape while a tag removal is still being saved', async () => {

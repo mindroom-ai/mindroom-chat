@@ -383,6 +383,24 @@ test('scrolls to the date input and actions past wrapped presets in a short view
   await expect(inspector(page)).toBeVisible();
 });
 
+test('uses the wider date preset rail without shrinking desktop calendar days @webkit', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1200, height: 820 });
+  await page.goto(path);
+  const sheet = await openInspector(page);
+  await sheet.getByRole('button', { name: 'Due date' }).click();
+  const popup = sheet.getByRole('dialog', { name: 'Due date' });
+  const calendar = popup.getByRole('group', { name: 'Calendar' });
+  const days = calendar.locator('button[aria-pressed]');
+  await expect(popup).toHaveCSS('width', '464px');
+  await expect(days).toHaveCount(42);
+  const widths = await days.evaluateAll((buttons) =>
+    buttons.map((button) => button.getBoundingClientRect().width)
+  );
+  expect(Math.min(...widths)).toBeGreaterThanOrEqual(30);
+});
+
 test('stacks date presets above usable calendar days with enlarged text @webkit', async ({
   page,
 }) => {

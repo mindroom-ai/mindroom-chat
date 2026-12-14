@@ -1,4 +1,4 @@
-import type { KeyboardEvent, RefObject } from 'react';
+import type { KeyboardEvent, Ref, RefObject } from 'react';
 import { Icon, Icons, Spinner, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useComposingCheck } from '../../lib/hooks/useComposingCheck';
@@ -25,6 +25,7 @@ export type TimelineFindBarProps = {
 };
 
 export function TimelineFindBar({
+  ref,
   inputRef,
   query,
   onQueryChange,
@@ -37,7 +38,7 @@ export function TimelineFindBar({
   onNext,
   onPrevious,
   onClose,
-}: TimelineFindBarProps) {
+}: TimelineFindBarProps & { ref?: Ref<HTMLDivElement> }) {
   const { t } = useTranslation();
   const composing = useComposingCheck();
   const hasQuery = query.trim().length > 0;
@@ -73,6 +74,7 @@ export function TimelineFindBar({
 
   return (
     <Surface
+      ref={ref}
       role="search"
       aria-label={t('timelineFind.label')}
       className={css.Bar}

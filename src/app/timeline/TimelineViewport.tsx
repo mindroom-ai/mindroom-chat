@@ -108,6 +108,7 @@ import type { Timeline } from '../event-store/timeline/timelinePagination';
 import { VirtualGeometry } from './RoomTimeline.css';
 import { JumpToLatestAction, footerProbeStyle } from './RoomTimelineOverlays';
 
+const FIND_CLEARANCE = '--timeline-find-clearance';
 const EMPTY_IDS: ReadonlySet<string> = new Set();
 const EMPTY_MESSAGE_DATA = {
   threadRecordMap: new Map<string, ThreadRecord>(),
@@ -617,6 +618,29 @@ export function TimelineViewport(p: TimelineViewportProps) {
     [getSlides, openGallery, openingEventId]
   );
   const hasStickyTop = Boolean(p.stickyTop);
+  const findBarRef = useRef<HTMLDivElement>(null);
+  const findOpen = find?.open ?? false;
+  const { contentRef } = scroll;
+  useLayoutEffect(() => {
+    const bar = findBarRef.current;
+    const content = contentRef.current;
+    if (!findOpen || !bar || !content) return undefined;
+    // Scrolling alone cannot clear the floating bar when the first match is at scrollTop 0.
+    // Reserve its height plus a gap on either side, also when Load older adds a row.
+    const measure = () => {
+      const clearance = `calc(${bar.offsetHeight}px + 2 * ${config.space.S300})`;
+      if (content.style.getPropertyValue(FIND_CLEARANCE) !== clearance)
+        content.style.setProperty(FIND_CLEARANCE, clearance);
+    };
+    measure();
+    const observer =
+      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
+    observer?.observe(bar, { box: 'border-box' });
+    return () => {
+      observer?.disconnect();
+      content.style.removeProperty(FIND_CLEARANCE);
+    };
+  }, [contentRef, findOpen]);
   const consumedReveal = useRef<Partial<Record<FindRevealConsumer, number>>>({});
   const request = find?.revealRequest;
   const reveal = useMemo(
@@ -669,7 +693,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
     >
       <div ref={scroll.footerProbeRef} aria-hidden style={footerProbeStyle} />
       {p.filterBar}
-      {find?.open && <TimelineFindBar {...find.bar} />}
+      {find?.open && <TimelineFindBar {...find.bar} ref={findBarRef} />}
       {p.unreadActions}
       <Scroll
         ref={scroll.attachScroll}
@@ -688,7 +712,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
           </>
         )}
         <Box
-          ref={scroll.contentRef}
+          ref={contentRef}
           direction="Column"
           justifyContent={p.justifyContent}
           style={{
@@ -697,9 +721,9 @@ export function TimelineViewport(p: TimelineViewportProps) {
                   // Fill short threads without letting the held spacer take space from contentRef.
                   flex: '0 0 auto',
                   minHeight: `calc(100% - ${overlay.controlsTopInset})`,
-                  paddingTop: 0,
                 }
-              : { minHeight: '100%', paddingTop: overlay.topInset }),
+              : { minHeight: '100%' }),
+            paddingTop: `calc(${hasStickyTop ? '0px' : overlay.topInset} + var(${FIND_CLEARANCE}, 0px))`,
             paddingBottom: `calc(${overlay.footerInset} + ${config.space.S400})`,
           }}
         >
@@ -753,7 +777,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
         {!latestAtTop && latestEndAnchor}
         <InsetScrollbar
           scrollRef={scroll.scrollRef}
-          contentRef={scroll.contentRef}
+          contentRef={contentRef}
           className={overlay.Scrollbar}
           label={t('threadNav.messages')}
         />

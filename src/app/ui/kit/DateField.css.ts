@@ -43,7 +43,8 @@ globalStyle(`${Input}:dir(rtl)::-webkit-calendar-picker-indicator`, {
 globalStyle(`${Input}::-webkit-date-and-time-value`, { textAlign: 'inherit' });
 export const Popover = style({ selectors: { '&&': { inlineSize: toRem(248) } } });
 export const WidePopover = style({
-  selectors: { '&&': { inlineSize: 'min(29rem, calc(100vi - 2rem))' } },
+  // The viewport-clamped width replaces the shared picker panel's narrower cap.
+  selectors: { '&&': { inlineSize: 'min(29rem, calc(100vi - 2rem))', maxInlineSize: 'none' } },
 });
 export const Panel = style([
   ScrollableMenuRows,
