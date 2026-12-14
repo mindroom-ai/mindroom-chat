@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef } from 'react';
+import { MindroomServerError } from '../lib/mindroomRequestError';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Room } from 'matrix-js-sdk';
 import type { MindroomTransport } from '../computer/mindroomTransport';
@@ -95,7 +96,17 @@ export function useRoomTriggers(room: Room) {
     try {
       await fn(transport);
     } catch (error) {
-      if (refreshOnError) void refresh().catch(() => undefined);
+      // A definite rejection can mean the trigger or its permissions changed.
+      if (
+        refreshOnError &&
+        error instanceof MindroomServerError &&
+        error.status >= 400 &&
+        error.status < 500 &&
+        error.status !== 408 &&
+        error.status !== 429
+      ) {
+        void refresh().catch(() => undefined);
+      }
       throw error;
     }
     await refresh();

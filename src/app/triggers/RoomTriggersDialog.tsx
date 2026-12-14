@@ -29,6 +29,17 @@ const scrollDisclosureIntoView = (modal: HTMLElement, disclosure: HTMLButtonElem
 };
 const statusOf = (trigger: RoomTrigger): TriggerFilter => (trigger.enabled ? 'active' : 'off');
 
+type TriggerPins = { ids: ReadonlySet<string>; order: ReadonlyMap<string, number> };
+const EMPTY_PINS: TriggerPins = { ids: new Set(), order: new Map() };
+const inPinOrder = (rows: readonly RoomTrigger[], order: TriggerPins['order']) =>
+  order.size
+    ? [...rows].sort(
+        (a, b) =>
+          (order.get(a.triggerId) ?? Number.MAX_SAFE_INTEGER) -
+          (order.get(b.triggerId) ?? Number.MAX_SAFE_INTEGER)
+      )
+    : rows;
+
 /** Only wake the dialog when an off trigger's Enable action needs to change. */
 function useTriggerClock(triggers: readonly RoomTrigger[], loadFailed: boolean) {
   const [now, setNow] = useState(Date.now);
@@ -94,7 +105,7 @@ export function RoomTriggersDialog({
   const [filter, setFilter] = useState<TriggerFilter>();
   const [query, setQuery] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [pinnedIds, setPinnedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [pins, setPins] = useState(EMPTY_PINS);
   const now = useTriggerClock(triggers, loadFailed);
   const [mutations, setMutations] = useState<ReadonlyMap<string, TriggerMutation>>(() => new Map());
   const activeRequests = useRef(new Set<string>());
@@ -105,7 +116,17 @@ export function RoomTriggersDialog({
     // Lock synchronously, even before React commits the pending state to the buttons.
     if (!trigger.canManage || requests.has(triggerId)) return false;
     requests.add(triggerId);
-    if (kind === 'toggle') setPinnedIds((previous) => new Set(previous).add(triggerId));
+    if (kind === 'toggle') {
+      setPins((previous) => ({
+        ids: new Set(previous.ids).add(triggerId),
+        // Snapshot server order once. New rows join the end without moving existing pins.
+        order: previous.order.has(triggerId)
+          ? previous.order
+          : new Map(
+              inPinOrder(triggers, previous.order).map((row, index) => [row.triggerId, index])
+            ),
+      }));
+    }
     setMutations((previous) => new Map(previous).set(triggerId, { kind, phase: 'pending' }));
     let ok = false;
     try {
@@ -184,9 +205,14 @@ export function RoomTriggersDialog({
         ].some((value) => value?.toLowerCase().includes(idNeedle))
     );
   }, [locale, searchText, t, triggers]);
-  const filtered = allMatches.filter(
-    (row) =>
-      effectiveFilter === 'all' || statusOf(row) === effectiveFilter || pinnedIds.has(row.triggerId)
+  const filtered = inPinOrder(
+    allMatches.filter(
+      (row) =>
+        effectiveFilter === 'all' ||
+        statusOf(row) === effectiveFilter ||
+        pins.ids.has(row.triggerId)
+    ),
+    pins.order
   );
   const target =
     !loadFailed && highlightTriggerId
@@ -239,7 +265,7 @@ export function RoomTriggersDialog({
     mutations,
     now,
     openThreadId,
-    pinnedIds,
+    pins,
     roomId,
     target,
     triggers.length,
@@ -271,14 +297,14 @@ export function RoomTriggersDialog({
           trigger={trigger}
           open={open}
           grouped={grouped}
-          showOffBadge={effectiveFilter === 'all' || pinnedIds.has(triggerId)}
-          showOnBadge={effectiveFilter === 'off' && pinnedIds.has(triggerId)}
+          showOffBadge={effectiveFilter === 'all' || pins.ids.has(triggerId)}
+          showOnBadge={effectiveFilter === 'off' && pins.ids.has(triggerId)}
           highlighted={trigger === target}
           now={now}
           formatter={formatter}
           renderOwner={renderOwner}
           onExpand={() => {
-            if (open) dismissError(triggerId);
+            if (expandedId) dismissError(expandedId);
             const next = open ? null : triggerId;
             pendingRevealId.current = next;
             setExpandedId(next);
@@ -303,7 +329,7 @@ export function RoomTriggersDialog({
   const clearSearch = () => setQuery('');
   const selectFilter = (value: TriggerFilter) => {
     setFilter(value);
-    setPinnedIds(new Set());
+    setPins(EMPTY_PINS);
   };
   const toolbar =
     !loadFailed && triggers.length > 0 ? (

@@ -7,6 +7,7 @@ import {
   type MindroomRequestInit,
 } from '../lib/mindroomHttp';
 import { isRecord } from '../lib/isRecord';
+import { MindroomServerError } from '../lib/mindroomRequestError';
 
 const MUTATION_TIMEOUT_MS = 30_000;
 const MAX_TIMESTAMP_MS = 8.64e15;
@@ -151,7 +152,7 @@ const mutateTrigger = (
     triggersPath(roomId, triggerId),
     { ...init, timeoutMs: MUTATION_TIMEOUT_MS, redirect: 'error' },
     (res) => {
-      if (!res.ok) throw new Error(`Request failed (${res.status}).`);
+      if (!res.ok) throw new MindroomServerError(`Request failed (${res.status}).`, res.status);
     }
   );
 

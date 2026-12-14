@@ -5,6 +5,8 @@ import { disclosure, makeTrigger, renderDialog, button } from './RoomTriggersDia
 
 afterEach(cleanup);
 
+const rowOrder = () => screen.getAllByRole('article').map((row) => row.dataset.triggerId);
+
 const deferred = <T,>() => {
   let resolve!: (value: T) => void;
   let reject!: (error: Error) => void;
@@ -90,7 +92,8 @@ describe('RoomTriggersDialog mutations', () => {
     expect(onToggleTrigger).toHaveBeenCalledWith('tr_a', false);
 
     const firstOff = { ...first, enabled: false, disabledReason: 'manual' };
-    rerenderDialog({ triggers: [firstOff, second, third, off] });
+    rerenderDialog({ triggers: [second, third, off, firstOff] });
+    expect(rowOrder()).toEqual(['tr_a', 'tr_b', 'tr_c']);
     expect(button('Active 2').getAttribute('aria-pressed')).toBe('true');
     expect(disclosure('First active')).toBe(toggle);
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
@@ -104,7 +107,8 @@ describe('RoomTriggersDialog mutations', () => {
       fireEvent.click(button('Disable'));
     });
     expect(onToggleTrigger).toHaveBeenNthCalledWith(2, 'tr_b', false);
-    rerenderDialog({ triggers: [firstOff, { ...second, enabled: false }, third, off] });
+    rerenderDialog({ triggers: [third, off, { ...second, enabled: false }, firstOff] });
+    expect(rowOrder()).toEqual(['tr_a', 'tr_b', 'tr_c']);
     expect(disclosure('First active')).toBe(toggle);
     expect(within(toggle).getByText('Off', { exact: true })).toBeTruthy();
     expect(within(secondToggle).getByText('Off', { exact: true })).toBeTruthy();
@@ -112,6 +116,8 @@ describe('RoomTriggersDialog mutations', () => {
     fireEvent.click(button('Active 1'));
     expect(toggle.isConnected).toBe(false);
     expect(secondToggle.isConnected).toBe(false);
+    fireEvent.click(button('Off 3'));
+    expect(rowOrder()).toEqual(['tr_off', 'tr_b', 'tr_a']);
   });
 
   it('labels a pinned enabled row both On and Paused in the Off list', async () => {
@@ -123,7 +129,7 @@ describe('RoomTriggersDialog mutations', () => {
     });
     const second = makeTrigger({ triggerId: 'tr_b', description: 'Second off', enabled: false });
     const active = makeTrigger({ triggerId: 'tr_on', description: 'Already active' });
-    const { onToggleTrigger, rerenderDialog } = renderDialog({ triggers: [first, second, active] });
+    const { onToggleTrigger, rerenderDialog } = renderDialog({ triggers: [active, second, first] });
     fireEvent.click(button('Off 2'));
     const toggle = disclosure('First off');
     fireEvent.click(toggle);
@@ -132,7 +138,8 @@ describe('RoomTriggersDialog mutations', () => {
     });
     expect(onToggleTrigger).toHaveBeenCalledWith('tr_a', true);
 
-    rerenderDialog({ triggers: [{ ...first, enabled: true }, second, active] });
+    rerenderDialog({ triggers: [{ ...first, enabled: true }, active, second] });
+    expect(rowOrder()).toEqual(['tr_b', 'tr_a']);
     expect(disclosure('First off')).toBe(toggle);
     fireEvent.click(toggle);
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
@@ -143,6 +150,8 @@ describe('RoomTriggersDialog mutations', () => {
     expect(toggle.isConnected).toBe(false);
     expect(disclosure('Second off')).toBeTruthy();
     expect(screen.queryByText('On', { exact: true })).toBeNull();
+    fireEvent.click(button('All 3'));
+    expect(rowOrder()).toEqual(['tr_a', 'tr_on', 'tr_b']);
   });
 
   it('keeps focus on busy action buttons with aria-disabled and avoids stealing focus on row updates', async () => {
@@ -196,30 +205,38 @@ describe('RoomTriggersDialog mutations', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Keep' })).toBeNull());
   });
 
-  it('preserves a pending toggle failure across collapse but dismisses the visible error on collapse', async () => {
-    const request = deferred<void>();
-    const onToggleTrigger = vi.fn(() => request.promise);
-    renderDialog({ onToggleTrigger });
-    const toggle = disclosure('Design triage');
-    fireEvent.click(toggle);
-    fireEvent.click(button('Disable'));
-    fireEvent.click(toggle);
-    expect(screen.queryByRole('button', { name: 'Updating...' })).toBeNull();
-    fireEvent.click(toggle);
-    const updating = button('Updating...');
-    expect(updating.getAttribute('aria-disabled')).toBe('true');
-    fireEvent.click(updating);
-    expect(onToggleTrigger).toHaveBeenCalledTimes(1);
+  it.each(['directly', 'by opening another row'])(
+    'preserves a pending failure but dismisses the visible error when collapsing %s',
+    async (collapseMethod) => {
+      const request = deferred<void>();
+      const onToggleTrigger = vi.fn(() => request.promise);
+      renderDialog({
+        triggers: [makeTrigger(), makeTrigger({ triggerId: 'tr_b', description: 'Another row' })],
+        onToggleTrigger,
+      });
+      const toggle = disclosure('Design triage');
+      const collapse = () =>
+        fireEvent.click(collapseMethod === 'directly' ? toggle : disclosure('Another row'));
+      fireEvent.click(toggle);
+      fireEvent.click(button('Disable'));
+      collapse();
+      expect(screen.queryByRole('button', { name: 'Updating...' })).toBeNull();
+      fireEvent.click(toggle);
+      const updating = button('Updating...');
+      expect(updating.getAttribute('aria-disabled')).toBe('true');
+      fireEvent.click(updating);
+      expect(onToggleTrigger).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(toggle);
-    await act(async () => request.reject(new Error('offline')));
-    fireEvent.click(toggle);
-    expect(screen.getByRole('alert').textContent).toContain('Could not update');
-    expect(button('Disable').getAttribute('aria-disabled')).toBeNull();
-    fireEvent.click(toggle);
-    fireEvent.click(toggle);
-    expect(screen.queryByRole('alert')).toBeNull();
-  });
+      collapse();
+      await act(async () => request.reject(new Error('offline')));
+      fireEvent.click(toggle);
+      expect(screen.getByRole('alert').textContent).toContain('Could not update');
+      expect(button('Disable').getAttribute('aria-disabled')).toBeNull();
+      collapse();
+      fireEvent.click(toggle);
+      expect(screen.queryByRole('alert')).toBeNull();
+    }
+  );
 
   it('clears a failed toggle when a refetch confirms the new state', async () => {
     const trigger = makeTrigger();
