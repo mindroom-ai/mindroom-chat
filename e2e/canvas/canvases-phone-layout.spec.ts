@@ -170,6 +170,9 @@ const expectCompactRows = async (page: Page, label: string) => {
   const roomCell = rows.first().getByRole('cell').filter({ hasText: 'Weekend planning' });
   await expect(roomHeader).toHaveAttribute('aria-colindex', '4');
   await expect(roomCell).toHaveAttribute('aria-colindex', '4');
+  const roomHeaderId = await roomHeader.getAttribute('id');
+  expect(roomHeaderId).toBeTruthy();
+  await expect(roomCell).toHaveAttribute('headers', roomHeaderId ?? '');
   await expect(rows.first().getByRole('cell')).toHaveCount(5);
   for (let index = 0; index < 5; index += 1) {
     const row = rows.nth(index);
@@ -242,17 +245,25 @@ test('the Canvases page fits a phone in Chromium, light and dark', async ({ brow
     }
     const { details, thread } = await disclose(page, colorScheme === 'light');
     await expectRowsInside(page, fixture, label);
-    await details.tap();
-    await expect(details).toHaveAttribute('aria-expanded', 'false');
-    await expect(thread).toBeHidden();
+    const trip = list.locator('tbody tr').filter({ hasText: TRIP_CANVAS });
     if (colorScheme === 'dark') {
-      const trip = list.locator('tbody tr').filter({ hasText: TRIP_CANVAS });
       await trip.getByRole('button', { name: `Pin ${TRIP_CANVAS}` }).tap();
       await expect(list.locator('tbody tr').first()).toContainText(TRIP_CANVAS);
       await expect(trip.getByRole('button', { name: `Unpin ${TRIP_CANVAS}` })).toHaveAttribute(
         'aria-pressed',
         'true'
       );
+      await expect(details).toHaveAttribute('aria-expanded', 'true');
+      const targets = await trip
+        .locator('td[id]')
+        .evaluateAll((cells) => cells.map((cell) => cell.id));
+      expect(targets).toHaveLength(2);
+      await expect(details).toHaveAttribute('aria-controls', targets.join(' '));
+    }
+    await details.tap();
+    await expect(details).toHaveAttribute('aria-expanded', 'false');
+    await expect(thread).toBeHidden();
+    if (colorScheme === 'dark') {
       await trip.getByRole('button', { name: TRIP_CANVAS, exact: true }).tap();
       const panel = page.getByRole('complementary', { name: 'Canvas panel' });
       await expect(panel).toContainText(TRIP_CANVAS);

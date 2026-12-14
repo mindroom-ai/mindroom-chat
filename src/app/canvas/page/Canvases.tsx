@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge, Box, Icon, IconButton, Icons, Text } from 'folds';
 import { KnownMembership, type MatrixClient, type Room } from 'matrix-js-sdk';
@@ -110,6 +110,7 @@ export function Canvases() {
   const { entries, savedIds } = useCanvasList(canvasSessionId(mx));
   const trustVersion = useAgentTrustVersion();
   const { pins, toggle } = usePinnedCanvases();
+  const tableId = useId();
   const [expanded, setExpanded] = useState(new Set<string>());
   const toggleDetails = (id: string) =>
     setExpanded((current) => {
@@ -225,16 +226,17 @@ export function Canvases() {
           )}
           {rows.length > 0 && (
             <div className={css.TableScroll}>
+              {/* Keep the table exposed in Safari when CSS switches its display to block. */}
               <table className={css.Table} role="table" aria-colcount={COLUMNS.length}>
-                <thead role="rowgroup">
-                  <tr role="row">
+                <thead>
+                  <tr>
                     {COLUMNS.map((key, index) => {
                       const label = t(`mindroomUi.canvases.${key}`);
                       return (
                         <th
                           key={key}
                           scope="col"
-                          role="columnheader"
+                          id={`${tableId}-${key}`}
                           aria-colindex={index + 1}
                           aria-label={key === 'pinned' ? label : undefined}
                         >
@@ -244,20 +246,20 @@ export function Canvases() {
                     })}
                   </tr>
                 </thead>
-                <tbody role="rowgroup">
-                  {rows.map((entry) => {
+                <tbody>
+                  {rows.map((entry, index) => {
                     const room = mx.getRoom(entry.roomId);
                     const pinned = pins.some((pin) => pin.canvasId === entry.canvasId);
                     const detailsOpen = expanded.has(entry.canvasId);
-                    const threadCell = `canvas-thread-${encodeURIComponent(entry.canvasId)}`;
-                    const createdCell = `canvas-created-${encodeURIComponent(entry.canvasId)}`;
+                    const threadCell = `${tableId}-thread-${index}`;
+                    const createdCell = `${tableId}-created-${index}`;
                     // Only the requester's Chat shares the page with the agent.
                     const shared =
                       entry.shared &&
                       (entry.requesterId ?? mx.getSafeUserId()) === mx.getSafeUserId();
                     return (
-                      <tr key={entry.canvasId} role="row" data-expanded={detailsOpen || undefined}>
-                        <td role="cell" aria-colindex={1}>
+                      <tr key={entry.canvasId} data-expanded={detailsOpen || undefined}>
+                        <td headers={`${tableId}-pinned`} aria-colindex={1}>
                           <IconButton
                             size="300"
                             radii="300"
@@ -272,7 +274,7 @@ export function Canvases() {
                             <Icon size="100" src={Icons.Pin} filled={pinned} />
                           </IconButton>
                         </td>
-                        <td role="cell" aria-colindex={2}>
+                        <td headers={`${tableId}-canvas`} aria-colindex={2}>
                           <Box direction="Column" gap="100" alignItems="Start">
                             <button
                               type="button"
@@ -317,7 +319,7 @@ export function Canvases() {
                           </IconButton>
                         </td>
                         <td
-                          role="cell"
+                          headers={`${tableId}-thread`}
                           aria-colindex={3}
                           id={threadCell}
                           data-label={t('mindroomUi.canvases.thread')}
@@ -336,7 +338,7 @@ export function Canvases() {
                             </button>
                           )}
                         </td>
-                        <td role="cell" aria-colindex={4}>
+                        <td headers={`${tableId}-room`} aria-colindex={4}>
                           <button
                             type="button"
                             className={css.Link}
@@ -347,14 +349,14 @@ export function Canvases() {
                             </Text>
                           </button>
                         </td>
-                        <td role="cell" aria-colindex={5}>
+                        <td headers={`${tableId}-agent`} aria-colindex={5}>
                           <Text size="T300">
                             <bdi>
                               <AgentName room={room} userId={entry.agentUserId} />
                             </bdi>
                           </Text>
                         </td>
-                        <td role="cell" aria-colindex={6}>
+                        <td headers={`${tableId}-updated`} aria-colindex={6}>
                           <Text
                             as="time"
                             size="T300"
@@ -364,7 +366,7 @@ export function Canvases() {
                           </Text>
                         </td>
                         <td
-                          role="cell"
+                          headers={`${tableId}-created`}
                           aria-colindex={7}
                           id={createdCell}
                           data-label={t('mindroomUi.canvases.created')}
