@@ -11,6 +11,7 @@ import { pickOnTab, useAutocompletePick } from '../../editor/autocomplete/useAut
 import { Line, MenuItem } from '../../ui/glass/GlassPrimitives';
 import { getCommandSuggestions } from '../slashCommandQuery';
 import { agentCommandDescription, type AgentCommandItem } from './agentCommands';
+import * as css from './CommandAutocomplete.css';
 
 /** Who implements a command: this app, or MindRoom, whose agents answer it in the room. */
 export type CommandSource = 'app' | 'mindroom';
@@ -44,17 +45,6 @@ type CommandAutocompleteProps = {
   commands: readonly CommandMenuItem[];
   requestClose: () => void;
 };
-
-// A button centers its text; the command starts at the reading edge like other menus, and keeps
-// its width on narrow screens, where the description is cut instead (a longer one than the row
-// is cut too).
-const labelStyle = {
-  flexGrow: 1,
-  flexShrink: 0,
-  maxWidth: '100%',
-  fontFamily: 'var(--font-mono)',
-  textAlign: 'start',
-} as const;
 
 // The label lines up with the commands under it.
 const sectionLabelStyle = {
@@ -116,15 +106,16 @@ export function CommandAutocomplete({
       data-slash-command={isSlash ? command.name : undefined}
       onKeyDown={pickOnTab(() => pick(command))}
       onClick={() => pick(command)}
-      after={
-        <Text size="T200" priority="300" truncate>
+      className={css.Row}
+    >
+      <span className={css.Content}>
+        <Text as="span" className={css.Syntax} size="B400">
+          {command.syntax ?? `${query.prefix}${command.name}`}
+        </Text>
+        <Text as="span" size="T200" priority="300">
           {command.description}
         </Text>
-      }
-    >
-      <Text style={labelStyle} size="B400" truncate>
-        {command.syntax ?? `${query.prefix}${command.name}`}
-      </Text>
+      </span>
     </MenuItem>
   );
   return (
