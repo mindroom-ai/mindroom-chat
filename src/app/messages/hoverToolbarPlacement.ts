@@ -66,7 +66,7 @@ const CONTENT_ACTIONS = `[data-code-block-actions], [data-file-actions], [${STIC
  * clear of it.
  */
 const SENDER_LINE = '[data-message-sender-line]';
-// When the pill leaves the space above a reading body, protect hit targets, not ordinary text.
+// Reading pills can cover neighboring text, but not links or other hit targets.
 const READING_HIT_TARGETS = `a[href], button, [role="button"], summary, input, textarea, select,
   [contenteditable="true"], audio[controls], video[controls], ${CONTENT_ACTIONS}, [${INLINE_CANVAS_ATTRIBUTE}]`;
 // Space kept between the toolbar and such controls, so a control does not read as part of it.
@@ -336,40 +336,53 @@ export const useToolbarClearance = (
           contentActions,
           previous?.offset
         ) ?? resting;
-      if (readingBody && (top + bar.height > bodyTop || top < covered - 0.5)) {
+      if (readingBody) {
         const visibleBottom = Math.min(
           window.innerHeight,
           scroller.getBoundingClientRect().bottom - readScrollPadding(scroller).bottom
         );
         const lastTop = Math.min(rowRect.height, visibleBottom - rowRect.top - bar.height);
+        const fallback = Math.min(resting, lastTop);
+        const firstY = rowRect.top + Math.min(covered, fallback);
+        const lastY = rowRect.top + lastTop + bar.height;
         const rowsInReach = Array.from(scroller.querySelectorAll('[data-message-id]')).filter(
           (message) => {
             if (message === row) return false;
             const rect = message.getBoundingClientRect();
-            return (
-              rect.top < rowRect.top + lastTop + bar.height && rect.bottom > rowRect.top + covered
-            );
+            return rect.top < lastY && rect.bottom > firstY;
           }
         );
-        const targets = [row, ...rowsInReach].flatMap((message) =>
+        const targetsIn = (message: Element) =>
           Array.from(message.querySelectorAll(READING_HIT_TARGETS))
             .filter((target) => !toolbar.contains(target))
-            .flatMap((target) => Array.from(target.getClientRects()).flatMap(underBar))
-        );
-        const blockers = [...folds, ...canvases, ...targets, ...(senderLine ? [senderLine] : [])];
+            .flatMap((target) => Array.from(target.getClientRects()).flatMap(underBar));
+        const blockers = [...folds, ...canvases, ...rowsInReach.flatMap(targetsIn)];
         const overlaps = (at: number, span: Span) => at < span.bottom && at + bar.height > span.top;
-        const fits = (at: number) =>
-          at >= covered && at <= lastTop && !blockers.some((span) => overlaps(at, span));
-        if (fits(rowRect.height)) {
-          top = rowRect.height;
-        } else if (!fits(top)) {
-          // Neither the edge nor the usual travel position fits. Start below the banner and
-          // clear hit targets in order. The pill can straddle the row end without a hover gap.
-          const clearTop = blockers
-            .sort((a, b) => a.top - b.top)
-            .reduce((at, span) => (overlaps(at, span) ? span.bottom : at), covered);
-          // With no full slot, stay above the body rather than cover a control.
-          top = fits(clearTop) ? clearTop : resting;
+        const clearAt = (at: number) => !blockers.some((span) => overlaps(at, span));
+        if (top + bar.height > bodyTop || top < covered - 0.5 || top > lastTop || !clearAt(top)) {
+          // Keep the usual sender-line clearance above the body. When moving inside or below the
+          // row, check its other hit targets as well.
+          blockers.push(...targetsIn(row));
+          if (senderLine) blockers.push(senderLine);
+          const fits = (at: number) => at >= covered && at <= lastTop && clearAt(at);
+          if (fits(rowRect.height)) {
+            top = rowRect.height;
+          } else if (!fits(top)) {
+            // Neither edge nor the usual travel position fits. Clear hit targets below the banner;
+            // the pill can straddle the row end without a hover gap.
+            blockers.sort((a, b) => a.top - b.top);
+            const clearTop = blockers.reduce(
+              (at, span) => (overlaps(at, span) ? span.bottom : at),
+              covered
+            );
+            // With no full slot, move up rather than cover a hit target at the resting position.
+            top = fits(clearTop)
+              ? clearTop
+              : blockers.reduceRight(
+                  (at, span) => (overlaps(at, span) ? span.top - bar.height : at),
+                  fallback
+                );
+          }
         }
       }
       const offset = top === usual ? undefined : top;

@@ -38,7 +38,7 @@ const openProof = async (page: Page, width: number, height: number, threeLines =
     format: 'org.matrix.custom.html',
     formatted_body: `<p>${lines(linked).join('<br>')}</p>`,
   });
-  await say(writer, room, 'Leave final wording in the linked conversation.', thread);
+  const next = await say(writer, room, 'Leave final wording in the linked conversation.', thread);
   await say(writer, room, 'Keep one copy of the final proof at the desk.', thread);
   await say(writer, room, 'We will check the translated labels in the morning.', thread);
 
@@ -49,14 +49,15 @@ const openProof = async (page: Page, width: number, height: number, threeLines =
   });
   await seedRoomOverviewState({ page, roomId: room, userId: reader.userId, viewMode: 'compact' });
   await page.goto(`/home/${encodeURIComponent(room)}/?threadId=${encodeURIComponent(thread)}`);
-  const row = page.locator(`[data-message-id="${event}"]`);
+  const message = (id: string) => page.locator(`[data-message-id="${id}"]`);
+  const row = message(event);
   const link = row.getByRole('link', { name: label, exact: true });
   await expect(link).toBeVisible();
   await page.mouse.move(2, 2);
   await page.evaluate(async () => {
     await document.fonts.ready;
   });
-  return { row, link, lead: page.locator(`[data-message-id="${lead}"]`) };
+  return { row, link, lead: message(lead), next: message(next) };
 };
 
 const readGeometry = (link: Locator) =>
@@ -173,26 +174,33 @@ const placeByBanner = async (row: Locator, gap: number) => {
     .toBe(gap);
 };
 
-test('moving down from an obstructed row still reaches the next reply’s link', async ({ page }) => {
-  const { lead, link } = await openProof(page, 600, 300);
-  await placeByBanner(lead, 10);
-  const before = await readGeometry(link);
-  const previous = (await lead.boundingBox())!;
-  await page.mouse.move(before.point.x, previous.y + previous.height / 2);
-  const toolbar = lead.locator('[data-message-toolbar]');
-  await expect(toolbar).toBeVisible();
-  const pill = (await toolbar.boundingBox())!;
-  // The pill would cover this hit point if placed immediately under the preceding row.
-  expect(before.point.x).toBeGreaterThan(pill.x);
-  const belowRow = previous.y + previous.height;
-  expect(before.point.y).toBeGreaterThan(belowRow);
-  expect(before.point.y).toBeLessThan(belowRow + pill.height);
-  expect(belowRow + pill.height).toBeLessThanOrEqual(before.visibleBottom);
-  expect(before.hits).toEqual([true, true]);
-  expect(await readGeometry(link)).toEqual(before);
-  await page.mouse.move(before.point.x, before.point.y);
-  await openLink(page, before.point);
-});
+for (const direction of ['up', 'down'] as const) {
+  test(`moving ${direction} from a hovered row still reaches the adjacent reply's link`, async ({
+    page,
+  }) => {
+    const { lead, link, next } = await openProof(page, 600, 300);
+    const hovered = direction === 'up' ? next : lead;
+    await placeByBanner(hovered, direction === 'up' ? 42 : 10);
+    const before = await readGeometry(link);
+    const row = (await hovered.boundingBox())!;
+    await page.mouse.move(before.point.x, row.y + row.height / 2);
+    const toolbar = hovered.locator('[data-message-toolbar]');
+    await expect(toolbar).toBeVisible();
+    const pill = (await toolbar.boundingBox())!;
+    const body = (await hovered.locator('[data-reading-body]').boundingBox())!;
+    const edge = direction === 'up' ? body.y - pill.height : row.y + row.height;
+    // An unchecked placement at this edge would take the link's click.
+    expect(before.point.x).toBeGreaterThan(pill.x);
+    expect(before.point.x).toBeLessThan(pill.x + pill.width);
+    expect(before.point.y).toBeGreaterThan(edge);
+    expect(before.point.y).toBeLessThan(edge + pill.height);
+    expect(edge + pill.height).toBeLessThanOrEqual(before.visibleBottom);
+    expect(before.hits).toEqual([true, true]);
+    expect(await readGeometry(link)).toEqual(before);
+    await page.mouse.move(before.point.x, before.point.y);
+    await openLink(page, before.point);
+  });
+}
 
 test('the full pill stays clickable between the banner, link and composer', async ({ page }) => {
   const { row, link } = await openProof(page, 600, 300, true);
