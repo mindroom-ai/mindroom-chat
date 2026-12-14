@@ -338,6 +338,24 @@ describe('LiveReplyMessageContent', () => {
     expect(shown().urlPreview).toBe(false);
   });
 
+  it('shows the latest edit after a nested pan without waiting for a timeline scrollend', async () => {
+    stubScrollGeometry(scroller, { scrollHeight: 1000, clientHeight: 400 }, 500);
+    render(durable('streaming', 'First checkpoint'), true);
+    const code = scroller.appendChild(document.createElement('pre'));
+    code.style.overflowX = 'auto';
+    code.dispatchEvent(new Event('touchstart', { bubbles: true }));
+    code.dispatchEvent(new Event('touchmove', { bubbles: true }));
+    code.scrollLeft = 40;
+    code.dispatchEvent(new Event('scroll'));
+    render(durable('streaming', 'Latest checkpoint'), true);
+
+    code.dispatchEvent(new Event('touchend', { bubbles: true }));
+    await advance(SCROLL_QUIESCENCE_IDLE_MS);
+    expect(shown().getContent().body).toBe('Latest checkpoint');
+    expect(scroller.scrollTop).toBe(500);
+    expect(scrollToBottomRef.current.count).toBe(0);
+  });
+
   it('still holds during a drag after its touch origin unmounts, then releases after momentum', async () => {
     render(durable('streaming', 'First checkpoint'), true);
     const origin = scroller.appendChild(document.createElement('div'));

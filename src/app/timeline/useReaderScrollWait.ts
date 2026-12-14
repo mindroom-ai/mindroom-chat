@@ -50,6 +50,8 @@ export function useReaderScrollWait(
       if (!pending.current && wheelCanScroll(scroller, event)) start();
     };
     scroller.addEventListener('wheel', onWheel, { passive: true, capture: true });
+    // A touchmove can precede the first native scroll report. A pan confined to a descendant
+    // may also start this wait, but it settles when the touch ends without a timeline scrollend.
     scroller.addEventListener('touchmove', start, { passive: true, capture: true });
     return () => {
       scroller.removeEventListener('wheel', onWheel, true);
