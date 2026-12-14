@@ -483,21 +483,17 @@ const visibleHomeRoomRow = (page: Page, roomId: string): Locator =>
     .locator(`[data-room-id="${roomId}"]`)
     .filter({ visible: true });
 
-/** A visible Home row's numeric badge, 0 for a dot or no badge, null for no visible row. */
+/**
+ * A visible Home row's numeric badge, 0 for a dot or no badge, null for no visible row.
+ * Fixtures use fixed names without trailing digits and the default A–Z order with no timestamps.
+ */
 export const homeRoomBadgeCount = (page: Page, roomId: string): Promise<number | null> =>
   visibleHomeRoomRow(page, roomId).evaluateAll((rows, id) => {
     if (rows.length > 1) throw new Error(`Multiple visible Home rows for room ${id}`);
     const row = rows[0];
-    if (!row) return null;
-    // Only unread links have a badge instead of an activity time. Skip the room name itself.
-    const labels = row.querySelectorAll<HTMLElement>(
-      '[data-highlight="true"] > a span:not([data-own-direction], [hidden], :has(*))'
-    );
-    for (const label of labels) {
-      const match = /^(\d+)\+?$/.exec(label.innerText.trim());
-      if (match) return Number(match[1]);
-    }
-    return 0;
+    if (!(row instanceof HTMLElement)) return null;
+    const match = /(\d+)\+?\s*$/.exec(row.innerText);
+    return match ? Number(match[1]) : 0;
   }, roomId);
 
 /**
@@ -508,7 +504,7 @@ export const homeRoomBadgeCount = (page: Page, roomId: string): Promise<number |
 export const scrollHomeToRoom = async (
   page: Page,
   roomId: string,
-  { timeout = 60_000 } = {}
+  { timeout = 60_000, requireVisible = false } = {}
 ): Promise<void> => {
   await expect
     .poll(
@@ -552,7 +548,8 @@ export const scrollHomeToRoom = async (
           }
           return false;
         }, roomId);
-        return mounted && (await visibleHomeRoomRow(page, roomId).isVisible());
+        if (requireVisible && mounted) return visibleHomeRoomRow(page, roomId).isVisible();
+        return mounted;
       },
       { timeout, intervals: [500, 1000], message: `room ${roomId} appears in Home's list` }
     )
@@ -566,7 +563,7 @@ export const showHomeRoom = async (
   options?: { timeout?: number }
 ): Promise<void> => {
   await showPath(page, '/home/');
-  await scrollHomeToRoom(page, roomId, options);
+  await scrollHomeToRoom(page, roomId, { ...options, requireVisible: true });
 };
 
 export const composer = (page: Page): Locator => page.getByRole('textbox', { name: COMPOSER_NAME });

@@ -51,7 +51,7 @@ const expectBadgeShowsUnread = async (
   fits: (shown: number, server: number) => boolean,
   expected: string
 ): Promise<void> => {
-  await scrollHomeToRoom(page, roomId);
+  await scrollHomeToRoom(page, roomId, { requireVisible: true });
   let held = 0;
   await expect
     .poll(

@@ -48,7 +48,9 @@ const expectBothDevices = async (
     .poll(
       async () => {
         const server = total(await serverUnreadCounts(stack, roomId));
-        const shown = await Promise.all(devices.map(([, page]) => homeRoomBadgeCount(page, roomId)));
+        const shown = await Promise.all(
+          devices.map(([, page]) => homeRoomBadgeCount(page, roomId))
+        );
         log.push(
           `${step}: ${devices.map(([who], i) => `${who} ${shown[i]}`).join(', ')}, server ${server}`
         );
