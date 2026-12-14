@@ -189,6 +189,9 @@ export function MessageLinkCards({
       hide();
     };
     const onScroll = (event: Event) => {
+      // Tabbing can scroll a thread link into view before the peek opens.
+      const link = source?.card ? undefined : source?.link;
+      if (timer && link === document.activeElement && link.matches(':focus-visible')) return;
       if (!inCard(event.target)) hide();
     };
     const onKeyDown = (event: KeyboardEvent) => {

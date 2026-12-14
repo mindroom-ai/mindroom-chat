@@ -377,6 +377,17 @@ describe('Thread Peek on message links', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('opens a keyboard-focused peek after the timeline scrolls the link into view', () => {
+    const { container } = render(f.view());
+    void act(() => named().focus());
+    // jsdom does not scroll the link into view on focus.
+    fireEvent.scroll(container);
+    wait();
+    expect(peek()).toBeTruthy();
+    fireEvent.scroll(container);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('keeps focus in the peek when its available height changes', () => {
     vi.stubGlobal('innerWidth', 1200);
     vi.stubGlobal('innerHeight', 400);
