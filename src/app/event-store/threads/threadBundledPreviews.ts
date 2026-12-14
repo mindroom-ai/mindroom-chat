@@ -159,12 +159,23 @@ export const getBundledThreadPreviews = (
 
 /** The wire summary can change without a timeline event. No SDK lookup is needed to stamp it. */
 export const getBundledThreadReplyRevision = (root?: MatrixEvent) => {
-  const relations: unknown = root?.getUnsigned?.()?.['m.relations'];
-  const thread = object(relations) ? relations['m.thread'] : undefined;
+  const thread = getRootThreadBundle(root);
   const reply = object(thread) ? thread['io.mindroom.latest_reply'] : undefined;
   if (!object(reply)) return undefined;
   const edit = getSameSenderBundledEdit(reply);
-  return [reply.event_id, reply.origin_server_ts, edit?.event_id, edit?.origin_server_ts];
+  const latest = object(thread) ? thread.latest_event : undefined;
+  const latestEdit =
+    object(latest) && latest.event_id === reply.event_id
+      ? getSameSenderBundledEdit(latest)
+      : undefined;
+  return [
+    reply.event_id,
+    reply.origin_server_ts,
+    edit?.event_id,
+    edit?.origin_server_ts,
+    latestEdit?.event_id,
+    latestEdit?.origin_server_ts,
+  ];
 };
 
 /**

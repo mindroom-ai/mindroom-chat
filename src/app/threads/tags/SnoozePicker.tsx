@@ -158,6 +158,7 @@ export function SnoozePicker({ anchor, onPick, onClose }: SnoozePickerProps) {
         title={t('threadSnooze.title')}
         closeLabel={t('threadActions.cancel')}
         requestClose={dismiss}
+        fitContent
         busy={saving}
       >
         <Box direction="Column" gap="100" style={{ padding: config.space.S200 }}>

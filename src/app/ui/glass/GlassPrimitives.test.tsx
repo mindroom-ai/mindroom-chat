@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
+import { Text } from 'folds';
 import { act, createRef } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot, Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  Chip,
   Dialog,
   Header,
   IconButton,
@@ -133,6 +135,46 @@ describe('shared surface appearance', () => {
     }
   );
 
+  it.each([
+    [undefined, '400'],
+    ['400', '400'],
+    ['500', '500'],
+  ] as const)(
+    'styles a bare-string chip with size %s before the caller class',
+    (size, expected) => {
+      act(() =>
+        root.render(
+          <Chip size={size} className="caller-style">
+            Trail filter
+          </Chip>
+        )
+      );
+      const chip = container.querySelector('button')!;
+      expect(chip.className.split(' ').slice(-2)).toEqual([
+        `chip-surface-${expected}`,
+        'caller-style',
+      ]);
+      expect(chip.textContent).toBe('Trail filter');
+      expect(chip.children).toHaveLength(0);
+      expect(chip.hasAttribute('size')).toBe(false);
+    }
+  );
+
+  it('keeps an explicit Text child without leaking styling props', () => {
+    act(() =>
+      root.render(
+        <Chip size="500" variant="Primary" radii="300">
+          <Text as="span" size="B300">
+            Export GPX
+          </Text>
+        </Chip>
+      )
+    );
+    const chip = container.querySelector('button')!;
+    expect(chip.children).toHaveLength(1);
+    expect(chip.querySelector(':scope > span')?.textContent).toBe('Export GPX');
+    for (const prop of ['size', 'variant', 'radii']) expect(chip.hasAttribute(prop)).toBe(false);
+  });
   it.each(['glass', 'plain', 'inherit'] as const)('applies the menu shape in %s', (appearance) => {
     act(() => root.render(<Menu appearance={appearance} className="caller-style" />));
     expect(container.firstElementChild?.className.split(' ').slice(-2)).toEqual([

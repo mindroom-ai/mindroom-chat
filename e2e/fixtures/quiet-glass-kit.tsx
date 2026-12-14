@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Box, Text, color, toRem, type RectCords } from 'folds';
+import { Box, Icon, Icons, Text, color, toRem, type RectCords } from 'folds';
 import 'folds/dist/style.css';
 import '@fontsource-variable/inter';
 import '../../src/index.css';
@@ -164,6 +164,7 @@ function Gallery() {
   const size = useScreenSize();
   const [placement, setPlacement] = useState<'modal' | 'side'>();
   const [confirmation, setConfirmation] = useState(false);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const [order, setOrder] = useState(0);
   const [orderAnchor, setOrderAnchor] = useState<RectCords>();
   const [name, setName] = useState('Orchard trail');
@@ -201,7 +202,7 @@ function Gallery() {
           >
             An example trail board for comparing fields, menus and sheets across themes.
           </Text>
-          <Box gap="200" wrap="Wrap">
+          <Box gap="200" wrap="Wrap" alignItems="Center">
             <KitButton tone="primary" onClick={() => setPlacement('modal')}>
               Open modal inspector
             </KitButton>
@@ -227,14 +228,14 @@ function Gallery() {
                 />
               }
             >
-              <Chip
-                type="button"
+              <KitButton
                 aria-haspopup="menu"
                 aria-expanded={!!orderAnchor}
+                after={<Icon src={Icons.ChevronBottom} size="50" aria-hidden />}
                 onClick={(event) => setOrderAnchor(event.currentTarget.getBoundingClientRect())}
               >
                 {choices[order]?.name}
-              </Chip>
+              </KitButton>
             </PopOut>
           </Box>
           <Surface level="panel" style={{ padding: toRem(20), borderRadius: toRem(18) }}>
@@ -316,6 +317,28 @@ function Gallery() {
               />
             </Box>
           </Surface>
+          <Surface level="panel" style={{ padding: toRem(20), borderRadius: toRem(18) }}>
+            <Box direction="Column" gap="300">
+              <SectionLabel>Chip samples</SectionLabel>
+              <Box gap="200" wrap="Wrap" alignItems="Center">
+                <Chip type="button">Trail filter</Chip>
+                <Chip type="button" size="500">
+                  Large filter
+                </Chip>
+                <Chip
+                  type="button"
+                  size="500"
+                  variant="Primary"
+                  radii="300"
+                  before={<Icon src={Icons.Download} size="50" aria-hidden />}
+                >
+                  <Text as="span" size="B300">
+                    Export GPX
+                  </Text>
+                </Chip>
+              </Box>
+            </Box>
+          </Surface>
         </Box>
       </main>
       {placement && <Inspector placement={placement} onClose={() => setPlacement(undefined)} />}
@@ -324,12 +347,15 @@ function Gallery() {
           label="Archive this trail?"
           busy={false}
           onClose={() => setConfirmation(false)}
+          initialFocus={() => cancelRef.current ?? false}
         >
           <Text size="T300">The trail can be restored later.</Text>
-          <SheetActions>
-            <KitButton onClick={() => setConfirmation(false)}>Cancel</KitButton>
-            <KitButton tone="critical" onClick={() => setConfirmation(false)}>
+          <SheetActions layout="stacked">
+            <KitButton tone="critical" fill="Solid" onClick={() => setConfirmation(false)}>
               Archive
+            </KitButton>
+            <KitButton ref={cancelRef} tone="neutral" onClick={() => setConfirmation(false)}>
+              Cancel
             </KitButton>
           </SheetActions>
         </ActionDialog>

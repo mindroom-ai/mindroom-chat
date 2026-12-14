@@ -9,6 +9,8 @@ import { mxcUrlToHttp } from '../../matrix/mediaUrl';
 import { getMemberAvatarMxc } from '../../matrix/room';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { ActionDialog } from '../../ui/ActionDialog';
+import { KitButton } from '../../ui/kit/Button';
+import { SheetActions } from '../../ui/kit/PropertyList';
 import type { ParsedPollStart } from '../../event-store/polls/pollTypes';
 import { parsePollStartContent } from '../../event-store/polls/pollProtocol';
 import { canClosePoll, canEditPoll, canVoteInPoll } from '../../event-store/polls/pollTally';
@@ -356,25 +358,24 @@ export function PollCard({
               {t('featureUi.polls.closeError')}
             </p>
           )}
-          <div className={css.Actions}>
-            <button
-              className={css.Button}
-              type="button"
+          <SheetActions layout="stacked">
+            <KitButton
+              tone="critical"
+              fill="Solid"
+              disabled={endPending || !canClose}
+              onClick={() => void closePoll()}
+            >
+              {t('featureUi.polls.closePoll')}
+            </KitButton>
+            <KitButton
+              tone="neutral"
               data-poll-cancel=""
               disabled={endPending}
               onClick={() => setConfirmEnd(false)}
             >
               {t('featureUi.polls.cancel')}
-            </button>
-            <button
-              className={css.Button}
-              type="button"
-              disabled={endPending || !canClose}
-              onClick={() => void closePoll()}
-            >
-              {t('featureUi.polls.closePoll')}
-            </button>
-          </div>
+            </KitButton>
+          </SheetActions>
         </ActionDialog>
       )}
     </>

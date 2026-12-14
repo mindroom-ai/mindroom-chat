@@ -1,9 +1,11 @@
 import { CSSProperties, type Ref, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Icon, Icons, Spinner, Text, color, config } from 'folds';
+import { Box, Icon, Icons, Spinner, Text, color, config } from 'folds';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { DialogCloseButton } from '../ui/DialogChrome';
 import { Dialog, Header } from '../ui/glass/GlassPrimitives';
+import { KitButton } from '../ui/kit/Button';
+import { SheetActions } from '../ui/kit/PropertyList';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useAlive } from '../lib/hooks/useAlive';
 import { createSessionRequestClient, logoutStoredSession } from './lifecycle/initMatrix';
@@ -172,19 +174,20 @@ export function LogoutDialog({
             <ErrorDetail error={error.logoutError} />
           </Text>
         )}
-        <Box direction="Column" gap="200">
-          <Button
-            variant="Critical"
+        <SheetActions layout="stacked">
+          <KitButton
+            tone="critical"
+            fill="Solid"
             onClick={() => void handleLogout()}
             disabled={loggingOut}
             before={loggingOut ? <Spinner variant="Critical" fill="Solid" size="200" /> : undefined}
           >
-            <Text size="B400">{t('sharedUi.logoutDialog.logout')}</Text>
-          </Button>
-          <Button variant="Secondary" fill="Soft" onClick={handleClose} disabled={loggingOut}>
-            <Text size="B400">{t('sharedUi.logoutDialog.cancel')}</Text>
-          </Button>
-        </Box>
+            {t('sharedUi.logoutDialog.logout')}
+          </KitButton>
+          <KitButton tone="neutral" onClick={handleClose} disabled={loggingOut}>
+            {t('sharedUi.logoutDialog.cancel')}
+          </KitButton>
+        </SheetActions>
       </Box>
     </Dialog>
   );

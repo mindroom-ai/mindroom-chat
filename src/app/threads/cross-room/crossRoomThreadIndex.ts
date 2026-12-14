@@ -70,6 +70,14 @@ export type CrossRoomThreadIndexEntry = {
   generation: number;
 };
 
+export type ThreadSignalsEntry = Pick<
+  CrossRoomThreadIndexEntry,
+  'key' | 'threadRootId' | 'generation' | 'isInvolved'
+> &
+  Partial<
+    Pick<CrossRoomThreadIndexEntry, 'threadBundle' | 'isResolved' | 'resolvedTs' | 'isUnread'>
+  >;
+
 export type CrossRoomThreadEventReverseIndex = Map<string, Map<string, Set<string>>>;
 
 export type CrossRoomThreadIndexSnapshot = {
@@ -252,6 +260,44 @@ export const createCrossRoomThreadEntrySnapshot = (
     scheduledStatus: getThreadScheduledStatus(schedules, threadRootId),
     activeRunThreads,
   });
+};
+
+/** Live signals can be read before the shared index catches up or after it evicts a root. */
+export const buildRoomThreadSignalsEntry = (
+  room: Room,
+  threadRootId: string,
+  userId: string | null | undefined,
+  record?: ThreadRecord,
+  resolvedTs?: number
+): ThreadSignalsEntry | undefined => {
+  const thread = room.getThread?.(threadRootId);
+  const unfilteredTimelineSet = room.getUnfilteredTimelineSet?.();
+  // Room.findEventById scans the room's threads on a miss.
+  const rootEvent =
+    thread?.rootEvent ??
+    (unfilteredTimelineSet
+      ? unfilteredTimelineSet.findEventById(threadRootId)
+      : room.findEventById?.(threadRootId));
+  if (!thread && !rootEvent) return undefined;
+
+  const { isInvolved } = resolveThreadInvolvement({
+    room,
+    threadRootId,
+    thread,
+    rootEvent: rootEvent ?? null,
+    userId: userId ?? undefined,
+    replyCount: record?.status.replyCount,
+  });
+  const isResolved = record?.status.isResolved ?? false;
+  return {
+    key: getCrossRoomThreadIndexKey(room.roomId, threadRootId),
+    threadRootId,
+    generation: 0,
+    isInvolved,
+    isResolved,
+    ...(isResolved && resolvedTs !== undefined ? { resolvedTs } : {}),
+    isUnread: record?.status.isUnread ?? false,
+  };
 };
 
 export const buildCrossRoomThreadIndexEntry = ({

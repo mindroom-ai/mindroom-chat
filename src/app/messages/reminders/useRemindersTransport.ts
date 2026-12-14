@@ -1,5 +1,6 @@
 import { useContext } from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
+import { isLoopbackOrigin } from '../../computer/agentServer';
 import { useComputerApiUrls } from '../../computer/useComputerApiUrl';
 import { useRoomMindroomServerMap } from '../../computer/useRoomMindroomServer';
 import {
@@ -9,6 +10,9 @@ import {
 } from '../../computer/mindroomTransport';
 import { isClientClosed } from '../../matrix/client/closeClient';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
+
+const originTier = (origin: string) =>
+  Number(isLoopbackOrigin(origin)) * 2 + Number(!origin.startsWith('https:'));
 
 /** Select account-wide candidates, regardless of the room the user is currently reading. */
 export function useRemindersTransports(enabled = true): {
@@ -30,11 +34,30 @@ export function useRemindersTransports(enabled = true): {
         Number(routeB.hasMatrixPeer) - Number(routeA.hasMatrixPeer) || (a < b ? -1 : a > b ? 1 : 0)
     )
     .map(([, route]) => route);
-  const origin = discovered ? [...urls].sort()[0] : urls[0];
-  if (!isDirectOriginEligible(origin)) return { candidates: matrixRoutes, discoveryPending };
+  const routesForOrigin = (origin: string) => {
+    const hybrids = matrixRoutes.filter(
+      (route) => route.hasDirect && route.directOrigin === origin
+    );
+    if (hybrids.length) return hybrids;
+    const direct = directMindroomTransport(mx, origin);
+    return direct ? [direct] : [];
+  };
+  if (!discovered) {
+    const origin = urls[0];
+    if (!origin || !isDirectOriginEligible(origin))
+      return { candidates: matrixRoutes, discoveryPending };
+    return { candidates: routesForOrigin(origin), discoveryPending };
+  }
 
-  const hybrids = matrixRoutes.filter((route) => route.hasDirect && route.directOrigin === origin);
-  if (hybrids.length) return { candidates: hybrids, discoveryPending };
-  const direct = directMindroomTransport(mx, origin);
-  return { candidates: direct ? [direct] : [], discoveryPending };
+  const eligibleOrigins = [...new Set(urls.filter(isDirectOriginEligible))].sort(
+    (a, b) => originTier(a) - originTier(b) || (a < b ? -1 : a > b ? 1 : 0)
+  );
+  if (!eligibleOrigins.length) return { candidates: matrixRoutes, discoveryPending };
+  return {
+    candidates: [
+      ...eligibleOrigins.flatMap(routesForOrigin),
+      ...matrixRoutes.filter((route) => !route.hasDirect),
+    ],
+    discoveryPending,
+  };
 }

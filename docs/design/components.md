@@ -35,7 +35,7 @@ Take the anchor from the trigger. Use `MenuEntry` for actions and `ChoiceMenu` f
 
 ```tsx
 import { useState } from 'react';
-import type { RectCords } from 'folds';
+import { Icon, Icons, type RectCords } from 'folds';
 import { ChoiceMenu } from './app/ui/ChoiceMenu';
 import { PopOut } from './app/ui/directional';
 import { KitButton } from './app/ui/kit/Button';
@@ -67,6 +67,7 @@ export function SortPicker() {
       <KitButton
         aria-haspopup="menu"
         aria-expanded={!!anchor}
+        after={<Icon src={Icons.ChevronBottom} size="50" aria-hidden />}
         onClick={(event) => setAnchor(event.currentTarget.getBoundingClientRect())}
       >
         Sort: {choices[sort]?.name}
@@ -118,6 +119,12 @@ export function BoardActions({ onArchive, close }: { onArchive: () => void; clos
 - **Anchored dialog:** Put a rounded `<Menu role="dialog" aria-label="...">` in `PopOut` for interactive content that is not a list of menu actions. `menuBehaviour.ts` disables arrow-key menuitem navigation for this role, and `useButtonPressCloses` keeps the same press from closing the popover and toggling it open again. Wrap the panel in `FocusTrap` from the shared `focus-trap-react` package and return focus to the opener on close. For `escapeDeactivates`, use the native `stopPropagation` helper from `src/app/lib/keyboard.ts`. In a plugin, check `!(event.defaultPrevented || event.isComposing)` inline and call `event.stopPropagation()` when accepting Escape so it does not dismiss a parent overlay too. Deactivating `FocusTrap` does not unmount the `PopOut` panel, so clear the popover's open state when accepting Escape or an outside press. Do this in `onDeactivate` or, as `kit/PickerPopover.tsx` does, when returning `true` from `escapeDeactivates` or `clickOutsideDeactivates`.
 - **Custom floating surface:** Use `Surface` for cards, notices, or custom panels. If a button toggles a trapped popover, have `FocusTrap`'s `clickOutsideDeactivates` return false for the opener and `allowOutsideClick` return true for it, so the button handles the toggle once. Scroll an inner container, not the surface itself, to keep the specular `::before` glass rim in place. `kit/PickerPopover.tsx` is an internal in-app pattern for anchoring a dialog on a `Surface`, not an SDK import.
 - **Modals and sheets:** Use `ActionDialog` for a quick form or confirmation, `FormSheet` for a responsive inspector or sheet, and `ModalLayer` for a custom modal.
+
+### Compact confirmation and alert dialogs
+
+Use `<SheetActions layout="stacked">` for full-width actions. Put the affirmative action first in DOM order (`tone="critical" fill="Solid"` for destructive actions, `tone="primary"` otherwise), then `Cancel` (`tone="neutral"`). An alert with only an acknowledgement stacks that one button.
+
+Give destructive or consequential confirmations a safe `initialFocus`, such as a ref to Cancel, so opening the dialog never focuses the confirm button. Keep the default inline `SheetActions` for forms, pickers and sheets.
 
 ### Quick form in an ActionDialog
 
