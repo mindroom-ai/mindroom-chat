@@ -46,10 +46,13 @@ const hasShownTimelineReceipt = (receiptEvent: MatrixEvent | undefined, threadId
   );
 };
 
-/** The newest event the server knows, in the thread when one is open, else in the room. */
+/** The newest server-accepted event the followers row can use in the shown timeline. */
 const latestSyncedEvent = (room: Room, threadId?: string): MatrixEvent | undefined => {
   const events = shownTimeline(room, threadId)?.getEvents() ?? [];
-  return events.findLast((event) => event.getId()?.startsWith('$'));
+  // A redaction or its redacted target can still have a thread ID without a relation.
+  return events.findLast(
+    (event) => event.getId()?.startsWith('$') && !event.isRedaction() && !event.isRedacted()
+  );
 };
 
 type Following = { eventId: string; userIds: string[] };

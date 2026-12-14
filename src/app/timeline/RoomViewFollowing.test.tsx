@@ -2,8 +2,10 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { EventEmitter } from 'events';
-import type { Room } from 'matrix-js-sdk';
+import { EventType, MatrixEvent, ReceiptType, type Room } from 'matrix-js-sdk';
+import { synthesizeReceipt } from 'matrix-js-sdk/lib/models/read-receipt';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { AVERY, ME, message, readerRoom } from '../messages/test-utils/readerRoom';
 import { RoomViewFollowing } from './RoomViewFollowing';
 
 vi.mock('./RoomViewFollowing.css', () => ({
@@ -40,7 +42,7 @@ type FakeRoom = EventEmitter & {
   getJoinedMembers: () => { userId: string }[];
   read: Set<string>;
   latest: { id: string; sender: string };
-  liveTimeline: { getEvents: () => unknown[] };
+  liveTimeline: { getEvents: () => MatrixEvent[] };
 };
 
 /** A room whose latest event is `latest` and whose members in `read` have read it. */
@@ -50,11 +52,10 @@ const makeRoom = (): FakeRoom => {
   emitter.read = new Set();
   emitter.latest = { id: '$latest', sender: '@sam:example.org' };
   emitter.liveTimeline = {
-    getEvents: () =>
-      [
-        { getId: () => '~local', getSender: () => '@me:example.org' },
-        { getId: () => emitter.latest.id, getSender: () => emitter.latest.sender },
-      ].reverse(),
+    getEvents: () => [
+      message(emitter.latest.id, 1, undefined, emitter.latest.sender),
+      message('~local', 2, undefined, ME),
+    ],
   };
   Object.assign(emitter, {
     roomId: '!room:example.org',
@@ -81,12 +82,12 @@ afterEach(() => {
   root = undefined;
 });
 
-const render = (room: FakeRoom, threadId?: string) => {
+const render = (room: FakeRoom | Room, threadId?: string) => {
   container = document.createElement('div');
   document.body.append(container);
   act(() => {
     root = createRoot(container!);
-    root.render(<RoomViewFollowing room={room as unknown as Room} threadId={threadId} />);
+    root.render(<RoomViewFollowing room={room as Room} threadId={threadId} />);
   });
   return container;
 };
@@ -126,6 +127,43 @@ it('names a reader as their receipt arrives and lists the readers on press', asy
   room.joined.delete('@avery:example.org');
   await emitting(() => room.emit('RoomState.members'));
   expect(strip(view)).toBeNull();
+});
+
+const deletionOf = (target: MatrixEvent) =>
+  new MatrixEvent({
+    ...target.event,
+    event_id: '$deletion',
+    type: EventType.RoomRedaction,
+    origin_server_ts: target.getTs() + 1,
+    redacts: target.getId(),
+    content: { redacts: target.getId() },
+  });
+
+it('opens the readers of the last surviving message after a deletion', async () => {
+  const { room } = readerRoom();
+  const latest = message('$latest', 1);
+  const deleted = message('$deleted', 2);
+  await room.addLiveEvents([latest, deleted], { addToState: false });
+  room.addReceipt(synthesizeReceipt(AVERY, latest, ReceiptType.Read));
+
+  const deletion = deletionOf(deleted);
+  await room.addLiveEvents([deletion], { addToState: false });
+  // The SDK can leave thread metadata on a deletion in the room timeline.
+  deletion.setThreadId('$thread');
+  const view = render(room);
+  const button = strip(view)?.querySelector('button');
+  expect(button?.textContent).toBe('Avery is following the conversation.');
+  act(() => button?.click());
+  expect(view.querySelector('[data-readers-of="$latest"]')?.textContent).toBe(AVERY);
+});
+
+it('shows nothing when only a deleted message remains in the timeline', async () => {
+  const { room } = readerRoom();
+  const deleted = message('$deleted', 1);
+  deleted.makeRedacted(deletionOf(deleted), room);
+  await room.addLiveEvents([deleted], { addToState: false });
+  room.addReceipt(synthesizeReceipt(AVERY, deleted, ReceiptType.Read));
+  expect(strip(render(room))).toBeNull();
 });
 
 it('follows the newest event, so a new message hides the names again', async () => {
