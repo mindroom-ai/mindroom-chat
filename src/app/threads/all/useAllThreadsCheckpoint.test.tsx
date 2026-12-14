@@ -3780,6 +3780,9 @@ it('keeps Space hydration local and drops its signals when the live stub arrives
   await waitFor(() => expect(space.result.current.displayKeys).toContain(key));
   act(() => checkpoint().onViewport?.({ scrollTop: 0, anchors: [{ key, offset: 0 }] }));
   await waitFor(() => expect(checkpoint().entries[0]?.rootPreviewText).toBe('Rosemary'));
+  const hydrated = checkpoint().entries[0];
+  act(() => checkpoint().refresh?.());
+  expect(checkpoint().entries[0]).toBe(hydrated);
   visit.room.createThread('$root', undefined, [], false);
   const stub = liveEntry(visit.room);
   act(() =>
@@ -3874,6 +3877,66 @@ const trackCheckpointProjections = () => {
   });
   return projected;
 };
+
+it('reuses earlier All rows across partial listing pages', async () => {
+  const { mx, roomById, page, entries } = setup();
+  const room = roomById.get(ORCHARD)!;
+  const known = new MatrixEvent({ ...root().event, event_id: '$next' });
+  await room.addLiveEvents([known], { addToState: false });
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    { ...fact('$missing', 'Old orchard thread'), indexed: true },
+  ]);
+  const wire = (event: MatrixEvent, id: string, text: string) => ({
+    ...event.event,
+    unsigned: {
+      'm.relations': {
+        'm.thread': {
+          count: 1,
+          latest_event: reply(id, 200, text, {
+            'm.relates_to': { rel_type: 'm.thread', event_id: event.getId() },
+          }).event,
+        },
+      },
+    },
+  });
+  const pages = new Map<string, () => void>();
+  vi.mocked(mx.http.authedRequest).mockImplementation(async (_method, path, query) => {
+    if (!path.endsWith('/threads') || query?.include === 'participated') return { chunk: [] };
+    const from = String(query?.from ?? '');
+    if (!from) return { chunk: [wire(root(), '$first-reply', 'Plant thyme')], next_batch: 'older' };
+    await new Promise<void>((resolve) => pages.set(from, resolve));
+    return from === 'older'
+      ? { chunk: [wire(known, '$next-reply', 'Use compost')], next_batch: 'end' }
+      : { chunk: [] };
+  });
+  const { hasServerSideSupport, hasServerSideListSupport } = Thread;
+  Thread.hasServerSideSupport = Thread.hasServerSideListSupport = FeatureSupport.Stable;
+  const abort = new AbortController();
+  try {
+    const view = render(page(false));
+    const card = (id: string) => entries().find(({ threadRootId }) => threadRootId === id);
+    let version = 0;
+    void loadRoomThreads(room, () => view.rerender(page(false, [], ++version)), abort.signal);
+    await waitFor(() => expect(pages.has('older') && card('$root')).toBeTruthy());
+    const earlier = card('$root');
+    expect(card('$missing')).toBeDefined();
+
+    await act(async () => pages.get('older')!());
+    await waitFor(() => expect(pages.has('end')).toBe(true));
+    expect(room.findEventById('$next')).toBe(known);
+    expect(card('$next')?.threadRecord.presentation.latestReplyPreviewText).toBe('Use compost');
+    expect(card('$root')).toBe(earlier);
+    expect(card('$missing')).toBeDefined();
+
+    await act(async () => pages.get('end')!());
+    await waitFor(() => expect(card('$missing')).toBeUndefined());
+    expect(entries().map(({ threadRootId }) => threadRootId).sort()).toEqual(['$next', '$root']);
+  } finally {
+    abort.abort();
+    pages.forEach((release) => release());
+    Object.assign(Thread, { hasServerSideSupport, hasServerSideListSupport });
+  }
+});
 
 it('reconciles a synced edit without reprojecting unaffected All cards, including on Back', async () => {
   const { room, store, multi } = coldVisit();

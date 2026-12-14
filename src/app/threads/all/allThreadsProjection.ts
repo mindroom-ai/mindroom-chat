@@ -3,7 +3,6 @@ import type { AllThreadsFact } from '../../event-store/cache/eventRepository';
 import {
   getThreadListRoot,
   hasCompleteServerThreadList,
-  roomThreadListRevision,
 } from '../../event-store/threads/roomThreadList';
 import { getRoomPinnedEventIds } from '../../event-store/threads/threadPinning';
 import {
@@ -47,7 +46,6 @@ const roomInputs = (
     tags: getRoomThreadTagSnapshotMap(room),
     activeRuns: runs.threads,
     jobs: roomThreadBackgroundJobs(room),
-    listing: roomThreadListRevision(room),
     fullyListed: hasCompleteServerThreadList(room),
     receipts: receiptEventsVersion(room),
     oldestThreadReceipt: room.getOldestThreadedReceiptTs(),
