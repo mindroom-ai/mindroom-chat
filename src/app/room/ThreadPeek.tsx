@@ -158,6 +158,7 @@ export function ThreadPeek({
           {revealDirectionControls(title)}
         </h2>
       </header>
+      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Keyboard users can scroll the reply. */}
       <div className={css.Body} tabIndex={0} role="region" aria-labelledby={titleId}>
         {reply && content ? (
           <>

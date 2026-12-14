@@ -117,7 +117,6 @@ const plugin = {
 } as unknown as RegisteredPlugin;
 const PLUGINS = [plugin];
 const props = makeMentionCustomProps((event) => {
-  if (event.metaKey || event.ctrlKey) return;
   event.preventDefault();
   mocks.open(event.currentTarget.getAttribute('href'));
 });
@@ -185,7 +184,11 @@ function fixture() {
   };
 }
 
-const wait = (ms = HOVER_CARD_DELAY_MS) => act(() => vi.advanceTimersByTime(ms));
+const wait = (ms = HOVER_CARD_DELAY_MS) => {
+  void act(() => {
+    vi.advanceTimersByTime(ms);
+  });
+};
 const pointer = (
   element: Element,
   type = 'pointermove',
@@ -263,7 +266,7 @@ describe('Thread Peek on message links', () => {
 
   it('allows keyboard entry, then Escape returns focus without opening the peek again', () => {
     render(f.view());
-    act(() => named().focus());
+    void act(() => named().focus());
     wait();
     const body = within(peek()).getByRole('region', { name: 'Berth plans' });
     // The host excludes controls with no layout rects, which jsdom does not provide.
@@ -312,7 +315,7 @@ describe('Thread Peek on message links', () => {
   it('updates titles and durable replacements without mistaking a title notice for a reply', () => {
     render(f.view());
     const card = openPeek();
-    act(() => {
+    void act(() => {
       f.thread.initialEventsFetched = false;
       f.room.emit(ThreadEvent.Update, f.thread);
       edit(f.first, { body: 'Latest edit for the berth.' });
@@ -322,7 +325,7 @@ describe('Thread Peek on message links', () => {
     expect(card.getByRole('heading', { name: 'Revised berth plan' })).toBeTruthy();
     expect(card.getByText('Latest edit for the berth.')).toBeTruthy();
     const next = event('$next', 'A newly arrived reply.', { root: ROOT, ts: 90 });
-    act(() => {
+    void act(() => {
       f.summary.mockReturnValue(next);
       f.thread.emit(ThreadEvent.NewReply, f.thread, next);
     });
@@ -387,7 +390,7 @@ describe('Thread Peek on message links', () => {
     edit(f.first, { body: 'Checking.', 'io.mindroom.stream_status': 'streaming' });
     render(f.view());
     const card = openPeek();
-    act(() =>
+    void act(() =>
       f.store.ingest(
         TARGET,
         AGENT,
@@ -408,7 +411,7 @@ describe('Thread Peek on message links', () => {
       )
     );
     expect(card.getByText('Live forecast')).toBeTruthy();
-    act(() =>
+    void act(() =>
       edit(
         f.first,
         {

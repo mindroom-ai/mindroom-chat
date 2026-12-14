@@ -224,9 +224,21 @@ export const getMessageLinkThreadTitle = (
 };
 
 /** Both labeled permalinks and auto pills belong to the nearest message link host. */
-function MessageEventLink(props: ComponentPropsWithoutRef<'a'>) {
+function MessageEventLink({ children, onClick, ...props }: ComponentPropsWithoutRef<'a'>) {
   const host = useContext(MessageLinkHostContext);
-  return <a {...props} data-message-link={host} />;
+  return (
+    <a
+      {...props}
+      data-message-link={host}
+      onClick={(event) => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+          return;
+        onClick?.(event);
+      }}
+    >
+      {children}
+    </a>
+  );
 }
 
 /** An auto-labeled link names the thread if known, or the message's destination otherwise. */
