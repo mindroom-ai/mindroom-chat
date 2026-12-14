@@ -5,11 +5,12 @@ import { type IPushRule, type IPushRules, PushRuleKind } from 'matrix-js-sdk';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useAccountData } from '../../matrix/hooks/useAccountData';
 import { useAlive } from '../../lib/hooks/useAlive';
+import { getSettingDefinition } from '../../preferences/settingsRegistry';
 import { SettingTile } from '../../ui/SettingTile';
 import { AccountDataEvent } from '../../matrix/types/accountData';
 import { getMxIdLocalPart } from '../../matrix/matrix';
 import { ChoiceButton } from '../../ui/settings/ChoiceButton';
-import { SettingsCard } from '../../ui/settings/SettingsCard';
+import { SettingsSection } from '../../ui/settings/SettingsSection';
 import { actionsFor, loudnessOf, type Loudness } from './pushRuleLoudness';
 
 const NOTIFY = 'featureUi.settings.notifications';
@@ -83,16 +84,20 @@ function RuleTile({
   focusId,
   title,
   ruleRef,
+  showScope,
 }: {
   focusId: string;
   title: string;
   ruleRef: RuleRef;
+  showScope: boolean;
 }) {
   const { shown, choose, failed } = useLoudnessSetter(ruleRef);
   return (
     <SettingTile
       focusId={focusId}
       title={title}
+      showScope={showScope}
+      wrapAfter
       after={<LoudnessChoice label={title} value={shown} onChoose={choose} />}
     >
       <FailedNote shown={failed} />
@@ -119,24 +124,26 @@ const presentRows = (global: IPushRules['global'] | undefined, rows: RuleRow[]) 
 function RuleSection({ title, rows }: { title: string; rows: RuleRow[] }) {
   const global = useGlobalPushRules();
   const present = presentRows(global, rows);
-  if (present.length === 0) return null;
+  const first = present[0]?.row.focusId;
+  if (!first) return null;
+  const scope = getSettingDefinition(first)?.scope;
+  const sharedScopeId =
+    scope && present.every(({ row }) => getSettingDefinition(row.focusId)?.scope === scope)
+      ? first
+      : undefined;
 
   return (
-    <Box direction="Column" gap="100">
-      <Text size="L400" data-settings-heading="">
-        {title}
-      </Text>
-      <SettingsCard>
-        {present.map(({ row, rule }) => (
-          <RuleTile
-            key={row.id}
-            focusId={row.focusId}
-            title={row.title}
-            ruleRef={{ kind: row.kind, rule, highlight: row.highlight }}
-          />
-        ))}
-      </SettingsCard>
-    </Box>
+    <SettingsSection title={title} scopeId={sharedScopeId}>
+      {present.map(({ row, rule }) => (
+        <RuleTile
+          key={row.id}
+          focusId={row.focusId}
+          title={row.title}
+          ruleRef={{ kind: row.kind, rule, highlight: row.highlight }}
+          showScope={!sharedScopeId}
+        />
+      ))}
+    </SettingsSection>
   );
 }
 
@@ -233,6 +240,7 @@ function KeywordTile({ rule }: { rule: IPushRule }) {
   return (
     <SettingTile
       title={keyword}
+      wrapAfter
       after={
         <Box gap="200" alignItems="Center">
           <LoudnessChoice label={keyword} value={shown} onChoose={choose} />
@@ -265,6 +273,7 @@ export function KeywordNotifications() {
   const [adding, setAdding] = useState(false);
   const [failed, setFailed] = useState(false);
   const key = `${NOTIFY}.keywordMessages`;
+  const focusId = 'notifyKeywords';
   // Server default rules start with a dot; the rest are the person's keywords.
   const keywords = (global?.content ?? []).filter((rule) => !rule.rule_id.startsWith('.'));
   const keyword = draft.trim();
@@ -286,46 +295,42 @@ export function KeywordNotifications() {
   };
 
   return (
-    <Box direction="Column" gap="100">
-      <Text size="L400" data-settings-heading="">
-        {t(`${key}.keywordMessages`)}
-      </Text>
-      <SettingsCard>
-        <SettingTile
-          focusId="notifyKeywords"
-          title={t(`${key}.selectKeyword`)}
-          description={t(`${key}.setANotificationPreferenceForMessageContaining`)}
-        >
-          <Box as="form" gap="200" alignItems="Center" onSubmit={add}>
-            <Box grow="Yes" direction="Column">
-              <Input
-                aria-label={t(`${key}.selectKeyword`)}
-                value={draft}
-                onChange={(event) => setDraft(event.currentTarget.value)}
-                variant="Background"
-                size="300"
-                radii="300"
-                autoComplete="off"
-              />
-            </Box>
-            <Button
-              type="submit"
+    <SettingsSection title={t(`${key}.keywordMessages`)} scopeId={focusId}>
+      <SettingTile
+        focusId={focusId}
+        showScope={false}
+        title={t(`${key}.selectKeyword`)}
+        description={t(`${key}.setANotificationPreferenceForMessageContaining`)}
+      >
+        <Box as="form" gap="200" alignItems="Center" onSubmit={add}>
+          <Box grow="Yes" direction="Column">
+            <Input
+              aria-label={t(`${key}.selectKeyword`)}
+              value={draft}
+              onChange={(event) => setDraft(event.currentTarget.value)}
+              variant="Background"
               size="300"
               radii="300"
-              variant="Primary"
-              fill="Soft"
-              disabled={!canAdd || adding}
-              before={adding ? <Spinner size="50" variant="Primary" /> : undefined}
-            >
-              <Text size="B300">{t(`${key}.save`)}</Text>
-            </Button>
+              autoComplete="off"
+            />
           </Box>
-          <FailedNote shown={failed} />
-        </SettingTile>
-        {keywords.map((rule) => (
-          <KeywordTile key={rule.rule_id} rule={rule} />
-        ))}
-      </SettingsCard>
-    </Box>
+          <Button
+            type="submit"
+            size="300"
+            radii="300"
+            variant="Primary"
+            fill="Soft"
+            disabled={!canAdd || adding}
+            before={adding ? <Spinner size="50" variant="Primary" /> : undefined}
+          >
+            <Text size="B300">{t(`${key}.save`)}</Text>
+          </Button>
+        </Box>
+        <FailedNote shown={failed} />
+      </SettingTile>
+      {keywords.map((rule) => (
+        <KeywordTile key={rule.rule_id} rule={rule} />
+      ))}
+    </SettingsSection>
   );
 }

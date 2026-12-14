@@ -289,6 +289,8 @@ export const readThreadEventCacheRecords = async (
   {
     eventId: string;
     eventType?: string;
+    body?: string;
+    redacted: boolean;
     bundledReplaceEventId?: string;
     bundledReplaceBody?: string;
   }[]
@@ -301,7 +303,9 @@ export const readThreadEventCacheRecords = async (
       const rawEvent = record.rawEvent as
         | {
             type?: string;
+            content?: { body?: string };
             unsigned?: {
+              redacted_because?: unknown;
               'm.relations'?: {
                 'm.replace'?: {
                   event_id?: string;
@@ -315,6 +319,8 @@ export const readThreadEventCacheRecords = async (
       return {
         eventId: String(record.eventId ?? ''),
         eventType: rawEvent?.type,
+        body: rawEvent?.content?.body,
+        redacted: !!rawEvent?.unsigned?.redacted_because,
         bundledReplaceEventId: bundledReplace?.event_id,
         bundledReplaceBody: bundledReplace?.content?.['m.new_content']?.body,
       };

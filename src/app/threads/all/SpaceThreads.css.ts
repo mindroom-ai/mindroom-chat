@@ -1,8 +1,17 @@
-import { globalStyle, style } from '@vanilla-extract/css';
+import { createContainer, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { Anchor as AiEditAnchor, PhoneSelection } from '../../composer/aiEdit/ComposerAiEdit.css';
+import { Editor, EditorGrid } from '../../editor/Editor.css';
+import { touchInlineReach } from '../../ui/kit/Button.css';
 import { ClearButton } from '../../ui/kit/Fields.css';
-import { overviewInset, overviewZIndex } from '../../ui/styles/RoomOverlay.css';
+import { Label as MenuEntryLabel } from '../../ui/MenuEntry.css';
+import { roomArea, shortRoomArea } from '../../ui/styles/roomArea.css';
+import {
+  headerInset,
+  Overview as FilterSlot,
+  overviewInset,
+  overviewZIndex,
+} from '../../ui/styles/RoomOverlay.css';
 
 const PillBase = style({
   display: 'inline-flex',
@@ -81,16 +90,6 @@ export const RoomBadgeName = style({
   whiteSpace: 'nowrap',
 });
 
-export const RoomChipName = style([RoomBadgeName, { maxInlineSize: '11rem' }]);
-
-export const RoomDot = style({
-  display: 'inline-block',
-  inlineSize: '0.5rem',
-  blockSize: '0.5rem',
-  borderRadius: config.radii.Pill,
-  flexShrink: 0,
-});
-
 const ThreadRegion = style({
   position: 'relative',
   display: 'flex',
@@ -99,15 +98,26 @@ const ThreadRegion = style({
   minInlineSize: 0,
   overflow: 'hidden',
 });
-export const ThreadPage = style([ThreadRegion, { minBlockSize: 0 }]);
-// If the list has to collapse, keep the in-flow composer below the floating filters.
-export const ThreadListHost = style([ThreadRegion, { minBlockSize: overviewInset }]);
+export const ThreadPage = style([
+  ThreadRegion,
+  {
+    minBlockSize: 0,
+    containerName: roomArea,
+    containerType: 'size',
+    paddingBlockStart: overviewInset,
+  },
+]);
+// Scroll the list behind the filters without giving their space back to the composer.
+export const ThreadListHost = style([
+  ThreadRegion,
+  { minBlockSize: overviewInset, marginBlockStart: `calc(-1 * ${overviewInset})` },
+]);
 
 export const RoomBadge = style([
   OutlinedPill,
   {
     columnGap: toRem(4),
-    paddingBlock: toRem(1),
+    paddingBlock: 0,
     backgroundColor: color.Surface.Container,
     maxInlineSize: '10rem',
     fontSize: toRem(11),
@@ -126,7 +136,38 @@ export const ComposerDock = style({
   borderBlockStart: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
   backgroundColor: color.Surface.Container,
   '@media': { '(pointer: coarse)': { rowGap: config.space.S300 } },
+  '@container': { [shortRoomArea]: { paddingBlock: 0 } },
 });
+
+const shrinkableColumn = { display: 'flex', flexDirection: 'column', minBlockSize: 0 } as const;
+export const ComposerEditorSlot = style({
+  selectors: { '&:not([hidden])': shrinkableColumn },
+});
+
+const liveEditor = `${ComposerEditorSlot}:not([hidden])`;
+// The page's content box already excludes the filters. Only constrain the live editor.
+globalStyle(`${ComposerDock}:has(> ${liveEditor})`, {
+  maxBlockSize: '100%',
+});
+
+// Reserve the two size-300 controls, destination/controls padding, and dock border.
+const compactComposer = `calc(2 * ${toRem(32)} + 3 * ${config.space.S200} + ${config.borderWidth.B300})`;
+const liveFilters = `${ThreadPage}:has(> ${ComposerDock} > ${liveEditor}) > ${FilterSlot}`;
+globalStyle(liveFilters, {
+  display: 'flex',
+  flexDirection: 'column',
+  maxBlockSize: `max(0px, calc(100% - ${headerInset} - ${compactComposer}))`,
+});
+const filterOverview = `${liveFilters} > [data-room-thread-overview]`;
+globalStyle(filterOverview, { minBlockSize: 0 });
+// Toolbar popovers render inline and must be able to extend beyond the capped bar.
+globalStyle(`${filterOverview}:not(:has([data-toolbar-popover]))`, { overflowY: 'auto' });
+
+const composerInput = `${ComposerEditorSlot} > ${AiEditAnchor}`;
+const composerEditor = `${composerInput} > ${Editor}`;
+globalStyle(`${composerInput}, ${composerEditor}`, shrinkableColumn);
+// The grid can give back text height to the controls; the textarea's own scrollport handles it.
+globalStyle(`${composerEditor} > ${EditorGrid}`, { minBlockSize: 0 });
 
 // Float above the destination bar while keeping AI controls next to the editor in tab order.
 const dockAiEditAnchor = `${ComposerDock} ${AiEditAnchor}`;
@@ -152,6 +193,79 @@ export const ComposerTargetBar = style({
   '@media': { '(pointer: coarse)': { rowGap: config.space.S300, columnGap: config.space.S200 } },
 });
 
+const destinationFrame = createContainer();
+const narrowDestinations = `${destinationFrame} (max-width: 34rem)`;
+export const ComposerDestinationFrame = style({
+  containerName: destinationFrame,
+  containerType: 'inline-size',
+});
+export const ComposerDestinations = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: config.space.S300,
+  minInlineSize: 0,
+  paddingBlock: `${config.space.S200} 0`,
+  paddingInline: config.space.S200,
+  '@container': {
+    [narrowDestinations]: { flexDirection: 'column', alignItems: 'stretch' },
+  },
+});
+export const ComposerDestination = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: config.space.S200,
+  minInlineSize: 0,
+});
+export const DestinationLabel = style({ flexShrink: 0, whiteSpace: 'nowrap' });
+export const DestinationPicker = style({ display: 'flex', minInlineSize: 0 });
+export const DestinationTrigger = style({
+  selectors: { '&&': { maxInlineSize: 'min(100%, 17rem)', gap: config.space.S200 } },
+});
+export const DestinationLocked = style([
+  DestinationPicker,
+  {
+    alignItems: 'center',
+    gap: config.space.S200,
+  },
+]);
+const recentDestinationMin = toRem(72);
+export const RecentDestinations = style({
+  display: 'grid',
+  gridAutoFlow: 'column',
+  gridTemplateColumns: 'max-content',
+  gridAutoColumns: `minmax(${recentDestinationMin}, max-content)`,
+  alignItems: 'center',
+  columnGap: config.space.S100,
+  rowGap: toRem(2),
+  paddingInlineStart: config.space.S300,
+  borderInlineStart: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
+  '@container': {
+    [narrowDestinations]: {
+      display: 'flex',
+      borderInlineStart: 0,
+      paddingInlineStart: 0,
+      flexWrap: 'wrap',
+    },
+    // Give the editor controls the space before the optional shortcuts on short layouts.
+    [shortRoomArea]: { display: 'none' },
+  },
+});
+export const RecentDestination = style({
+  minInlineSize: 0,
+  maxInlineSize: '9rem',
+  paddingInline: config.space.S100,
+  color: color.SurfaceVariant.OnContainer,
+  vars: { [touchInlineReach]: '0px' },
+  '@media': { '(pointer: coarse)': { minBlockSize: '44px' } },
+  '@container': {
+    // In the stacked layout, wrap by the readable floor rather than each name's full width.
+    [narrowDestinations]: {
+      flex: `1 1 ${recentDestinationMin}`,
+      minInlineSize: `min(100%, ${recentDestinationMin})`,
+    },
+  },
+});
+
 export const ReadOnlyNotice = style({
   paddingBlock: config.space.S200,
   paddingInline: config.space.S400,
@@ -160,6 +274,23 @@ export const ReadOnlyNotice = style({
   opacity: config.opacity.P400,
 });
 
+export const ComposerRoomOptions = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: config.space.S100,
+  minInlineSize: 'min(18rem, calc(100vw - 2rem))',
+  maxInlineSize: 'min(32rem, calc(100vw - 2rem))',
+  selectors: {
+    '[role="dialog"] &': { inlineSize: '100%', minInlineSize: 0, maxInlineSize: 'none' },
+  },
+});
+globalStyle(`${ComposerRoomOptions} > [role="menuitemradio"]`, { height: 'auto' });
+globalStyle(`${ComposerRoomOptions} ${MenuEntryLabel}`, {
+  whiteSpace: 'normal',
+  overflowWrap: 'anywhere',
+  textOverflow: 'clip',
+  paddingBlock: config.space.S100,
+});
 export const ComposerRoomSearch = style({ padding: config.space.S100 });
 export const ComposerSearchClear = style([
   ClearButton,

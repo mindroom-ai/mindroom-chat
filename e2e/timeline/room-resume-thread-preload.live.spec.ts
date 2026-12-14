@@ -205,7 +205,9 @@ test.describe('room resume thread preload', () => {
 
     await cards[0]!.click();
     await expect(page.locator('[data-thread-context-banner]')).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByText(threads[0]!.latestReplyBody)).toBeVisible({ timeout: 30_000 });
+    await expect(
+      page.getByTestId('thread-column').getByText(threads[0]!.latestReplyBody)
+    ).toBeVisible({ timeout: 30_000 });
 
     await expectNoUnexpectedBrowserDiagnostics(diagnostics, 'issue-069-room-resume-thread-preload');
   });

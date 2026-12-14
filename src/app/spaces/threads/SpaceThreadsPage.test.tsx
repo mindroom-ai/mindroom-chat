@@ -114,6 +114,7 @@ vi.mock('../../composer/RoomInput', () => ({
     room: Room;
     roomId: string;
     stagedDraftKey?: string;
+    top?: ReactNode;
     pauseModelDiscovery?: boolean;
     onRestoreDestination?: (roomId: string) => void;
     onRoomMessageSent?: (id: string) => boolean | void;
@@ -123,6 +124,7 @@ vi.mock('../../composer/RoomInput', () => ({
       data-room-id={props.roomId}
       data-staged-draft-key={props.stagedDraftKey}
     >
+      {props.top}
       {mocks.renderModelPicker && (
         <ThreadModelPicker room={props.room} newThread pauseDiscovery={props.pauseModelDiscovery} />
       )}
@@ -659,10 +661,10 @@ describe('SpaceThreadsPage', () => {
       makeRoom(ROOM_ENG, 'Engineering', { hasAgent: true, threadMode: 'room' }),
       makeRoom(ROOM_DES, 'Design', { hasAgent: true, threadMode: 'thread' }),
     ];
-    const { container } = renderSpaceThreads({ rooms, entries: [] });
+    renderSpaceThreads({ rooms, entries: [] });
 
     // Room mode with local-echo ~... ID opens the room without putting ~... in the URL.
-    fireEvent.click(container.querySelector(`[data-space-composer-target="${ROOM_ENG}"]`)!);
+    fireEvent.click(screen.getByRole('button', { name: 'Post to Engineering' }));
     fireEvent.click(screen.getByTestId('mock-send-local-echo'));
     expect(mocks.navigateRoom).toHaveBeenCalledWith(ROOM_ENG);
     expect(mocks.navigateRoomThread).not.toHaveBeenCalled();
@@ -672,7 +674,7 @@ describe('SpaceThreadsPage', () => {
     expect(mocks.navigateRoom).toHaveBeenCalledWith(ROOM_ENG, '$sent-root');
 
     // Thread mode still preserves local-echo navigation via navigateRoomThread.
-    fireEvent.click(container.querySelector(`[data-space-composer-target="${ROOM_DES}"]`)!);
+    fireEvent.click(screen.getByRole('button', { name: 'Post to Design' }));
     fireEvent.click(screen.getByTestId('mock-send-local-echo'));
     expect(mocks.navigateRoomThread).toHaveBeenCalledWith(ROOM_DES, '~local-root', undefined, {
       returnToOrigin: true,
@@ -773,9 +775,7 @@ describe('SpaceThreadsPage', () => {
     expect(screen.getByTestId('mock-room-input').getAttribute('data-room-id')).toBe(ROOM_DES);
     fireEvent.click(screen.getByTestId('mock-restore-eng'));
     expect(screen.getByTestId('mock-room-input').getAttribute('data-room-id')).toBe(ROOM_ENG);
-    fireEvent.click(
-      remounted.container.querySelector(`[data-space-composer-target="${ROOM_DES}"]`)!
-    );
+    fireEvent.click(screen.getByRole('button', { name: 'Post to Design' }));
     remounted.unmount();
 
     // A draft for a temporarily non-sendable room must not fall back to another room.
@@ -860,6 +860,35 @@ describe('SpaceThreadsPage', () => {
     );
     expect(screen.queryByRole('menuitemradio', { name: 'Room 0' })).toBeNull();
     expect(screen.getByRole('menuitemradio', { name: 'Room 1' })).toBeTruthy();
+  });
+
+  it('keeps destinations with the same space and room name in the picker but out of Recent', () => {
+    renderSpaceThreads({
+      rooms: [
+        makeRoom(ROOM_ENG, 'Deploy', { canonicalAlias: '#production:example.org' }),
+        makeRoom(ROOM_DES, 'Deploy', { canonicalAlias: '#staging:example.org' }),
+        makeRoom(ROOM_OPS, 'Atrium'),
+        makeRoom('!notes:example.org', 'Notes'),
+      ],
+      entries: [],
+    });
+    const production = 'Product / Deploy (#production:example.org)';
+    const staging = 'Product / Deploy (#staging:example.org)';
+    const picker = (label: string) =>
+      screen.getByRole('button', { name: `Post to ${label}`, expanded: false });
+    const recent = () =>
+      within(screen.getByRole('group', { name: 'Recent' }))
+        .getAllByRole('button')
+        .map((button) => button.textContent);
+    expect(recent()).toEqual(['Notes']);
+
+    fireEvent.click(picker('Atrium'));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: production }));
+    fireEvent.click(picker(production));
+    expect(screen.getByRole('menuitemradio', { name: production, checked: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole('menuitemradio', { name: staging }));
+    expect(picker(staging)).toBeTruthy();
+    expect(recent()).toEqual(['Atrium', 'Notes']);
   });
 
   it('holds sort until unlocked and clears freeze on explicit sort direction toggle', () => {
@@ -1131,9 +1160,7 @@ describe('SpaceThreadsPage', () => {
       eng.emit(RoomStateEvent.Members);
       vi.advanceTimersByTime(150);
     });
-    expect(
-      container.querySelector(`[data-space-composer-target="${ROOM_ENG}"]`)?.textContent
-    ).toContain('Platform');
+    expect(screen.getByRole('button', { name: 'Post to Platform' })).toBeTruthy();
     expect(container.querySelector('[data-layout-option="group"]')).toBeTruthy();
     expect(container.querySelector('[data-thread-count="true"]')).toBeTruthy();
     const timelineOnCountAfter = (eng.on as ReturnType<typeof vi.fn>).mock.calls.filter(

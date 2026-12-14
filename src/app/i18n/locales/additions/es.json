@@ -86,6 +86,7 @@
     },
     "composer": {
       "postToRoom": "Publicar en {{room}}",
+      "recent": "Recientes",
       "draftPinned": "Borrador para {{room}}",
       "readOnly": "Ninguna de las salas seleccionadas permite publicar.",
       "searchRooms": "Buscar destinos",
@@ -3656,7 +3657,6 @@
     },
     "composer": {
       "postTo": "Publicar en:",
-      "postToRoom": "Publicar en #{{room}}",
       "chooseRoomAria": "Elegir sala para publicar",
       "draftPinned": "Borrador para #{{room}}",
       "readOnly": "Ninguna sala de este espacio permite publicar."

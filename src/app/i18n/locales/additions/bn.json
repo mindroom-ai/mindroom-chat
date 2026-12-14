@@ -84,6 +84,7 @@
     },
     "composer": {
       "postToRoom": "{{room}}-এ পোস্ট করুন",
+      "recent": "সাম্প্রতিক",
       "draftPinned": "{{room}}-এর খসড়া",
       "readOnly": "নির্বাচিত কোনো রুমে পোস্ট করা যায় না।",
       "searchRooms": "গন্তব্য খুঁজুন",
@@ -3533,7 +3534,6 @@
     },
     "composer": {
       "postTo": "পোস্ট করুন:",
-      "postToRoom": "#{{room}}-এ পোস্ট করুন",
       "chooseRoomAria": "পোস্ট করার জন্য রুম নির্বাচন করুন",
       "draftPinned": "#{{room}}-এর খসড়া",
       "readOnly": "এই স্পেসের কোনো রুমে পোস্ট করার অনুমতি নেই।"

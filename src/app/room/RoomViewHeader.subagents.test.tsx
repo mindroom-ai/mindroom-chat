@@ -14,7 +14,7 @@ import {
   type PopOutProps,
 } from 'folds';
 import { AgentCallHeaderButton } from '../calls/agent/AgentCallHeaderButton';
-import { MatrixEvent, type MatrixClient } from 'matrix-js-sdk';
+import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { MINDROOM_SCHEDULED_TASK_EVENT } from '../matrix/protocol/scheduledTaskContract';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SubagentMeta, SubagentStatus } from '../matrix/protocol/subagentFrame';
@@ -96,7 +96,10 @@ vi.mock('../matrix/hooks/useRoomMeta', () => ({
 }));
 vi.mock('../matrix/hooks/useStateEvent', () => ({ useStateEvent: () => undefined }));
 vi.mock('../triggers/useRoomTriggers', () => import('../triggers/useRoomTriggers.test.shared'));
-vi.mock('../matrix/hooks/useStateEvents', () => ({ useStateEvents: () => schedules.events }));
+vi.mock('../matrix/hooks/useStateEvents', () => ({
+  useStateEvents: (_room: Room, type: string) =>
+    schedules.events.filter((event) => event.getType() === type),
+}));
 vi.mock('../messages/useMentionClickHandler', () => ({ useMentionClickHandler: () => vi.fn() }));
 vi.mock('../matrix/hooks/usePowerLevels', () => ({
   usePowerLevels: () => ({}),

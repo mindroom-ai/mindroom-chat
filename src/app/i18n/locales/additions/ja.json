@@ -82,6 +82,7 @@
     },
     "composer": {
       "postToRoom": "{{room}}に投稿",
+      "recent": "最近",
       "draftPinned": "{{room}}への下書き",
       "readOnly": "選択したルームには投稿できません。",
       "searchRooms": "投稿先を検索",
@@ -3410,7 +3411,6 @@
     },
     "composer": {
       "postTo": "投稿先:",
-      "postToRoom": "#{{room}}に投稿",
       "chooseRoomAria": "投稿先のルームを選択",
       "draftPinned": "#{{room}}の下書き",
       "readOnly": "このスペースに投稿できるルームがありません。"

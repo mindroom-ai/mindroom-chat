@@ -51,6 +51,14 @@ const expectSheetOut = async (sheet: Locator) => {
 
 const widthOf = async (panel: Locator) => Math.round((await panel.boundingBox())?.width ?? 0);
 
+const expectMembersStartClosed = async (page: Page, panel: Locator) => {
+  // Measure the layout row, not the viewport: members fit beside it but start closed.
+  const width = await page.locator('[data-panel-row]').evaluate((row) => row.clientWidth);
+  expect(width).toBeGreaterThanOrEqual(626);
+  expect(width).toBeLessThan(1034);
+  await expect(panel).toHaveCount(0);
+};
+
 const startDrag = async (page: Page, handle: Locator) => {
   const bounds = await handle.boundingBox();
   if (!bounds) throw new Error('Missing member resize handle');
@@ -69,6 +77,10 @@ test('members stay beside a wide enough room and resize, collapse, and reopen', 
   const roomUrl = page.url();
   const panel = page.getByTestId('resizable-members-panel');
   const handle = page.getByRole('separator', { name: 'Resize member panel' });
+  const show = page.getByRole('button', { name: 'Show Members', exact: true });
+  await expect(show).toBeVisible();
+  await expectMembersStartClosed(page, panel);
+  await show.click();
   await expect(page.getByRole('button', { name: 'Hide Members', exact: true })).toBeVisible();
   await expect(panel).toBeVisible();
   await expect.poll(() => widthOf(panel)).toBe(266);
@@ -221,6 +233,8 @@ test('space members resize and reopen at 1000px', async ({ page }) => {
   const panel = page.getByTestId('resizable-members-panel');
   const members = page.getByRole('button', { name: 'Members', exact: true });
   await expect(members).toBeVisible();
+  await expectMembersStartClosed(page, panel);
+  await members.click();
   await expect(panel).toBeVisible();
   const handle = panel.getByRole('separator', { name: 'Resize member panel' });
   await handle.focus();

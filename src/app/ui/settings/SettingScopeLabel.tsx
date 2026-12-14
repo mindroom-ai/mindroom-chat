@@ -18,13 +18,13 @@ const SCOPE_ICONS: Record<SettingScope, IconSrc> = {
  * Where the setting `id` applies, as the registry records its storage: this device, the
  * account on every device, the room for the person alone, or the room for everyone in it.
  */
-export function SettingScopeLabel({ id }: { id: string }) {
+export function SettingScopeLabel({ id, labelId }: { id: string; labelId?: string }) {
   const { t } = useTranslation();
   const scope = getSettingDefinition(id)?.scope;
   if (!scope) return null;
 
   return (
-    <Text as="span" size="T200" className={ScopeLabel} data-setting-scope={scope}>
+    <Text as="span" size="T200" id={labelId} className={ScopeLabel} data-setting-scope={scope}>
       <Icon size="50" src={SCOPE_ICONS[scope]} aria-hidden />
       {t(SETTING_SCOPE_LABEL_KEYS[scope])}
     </Text>

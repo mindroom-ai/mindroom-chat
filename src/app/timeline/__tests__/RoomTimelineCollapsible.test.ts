@@ -326,11 +326,6 @@ vi.mock('../../event-store/threads/useThreadStreamingState', () => ({
   isEventStreaming: () => false,
 }));
 
-vi.mock('../../matrix/protocol/scheduledTaskContract', () => ({
-  MINDROOM_SCHEDULED_TASK_EVENT: 'com.mindroom.scheduled.task',
-  parseScheduledTaskStateEvent: () => null,
-}));
-
 vi.mock('../../lib/hooks/useDocumentFocusChange', () => ({
   useDocumentFocusChange: vi.fn(),
 }));

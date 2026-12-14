@@ -14,6 +14,7 @@ import { MatrixClientProvider } from '../../../matrix/hooks/useMatrixClient';
 import { AllThreadsComposer } from '../AllThreadsComposer';
 import { clearAllThreadsLastDestinationStore } from '../allThreadsLastDestination';
 import { ALL_THREADS_SCOPE, type ThreadRoomItem } from '../roomCatalog';
+import { makeFakeRoom } from './fakeRoom';
 
 export const ME = '@example:example.org';
 export const draftKey = getSpaceThreadsDraftKey(ME, ALL_THREADS_SCOPE_KEY);
@@ -38,12 +39,11 @@ export const makeDock = (store = createStore()) => {
     agentFilter?: ComponentProps<typeof Composer>['agentFilter']
   ) => {
     const rooms = roomIds.map((roomId): ThreadRoomItem => ({
-      room: roomOverride?.roomId === roomId ? roomOverride : ({ roomId } as Room),
+      room: roomOverride?.roomId === roomId ? roomOverride : makeFakeRoom(roomId, roomId),
       name: roomId,
       badgeLabel: roomId,
       kind: 'room',
       ancestorSpaceIds: [],
-      accentColor: '#123456',
     }));
     return (
       <Provider store={store}>

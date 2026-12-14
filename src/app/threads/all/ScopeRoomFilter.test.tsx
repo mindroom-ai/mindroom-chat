@@ -18,7 +18,9 @@ const renderFilter = (spaceId?: string) => {
         appWide={!spaceId}
         groups={groups}
         labelOf={(id) =>
-          getScopeRuleLabel(id, groups.options, (group) => translateFromEn(SCOPE_GROUP_LABELS[group]))
+          getScopeRuleLabel(id, groups.options, (group) =>
+            translateFromEn(SCOPE_GROUP_LABELS[group])
+          )
         }
         rules={rules}
         roomCounts={new Map([['!api', 4]])}
@@ -57,8 +59,12 @@ it('shows the app-wide groups, searches nested rooms by alias, and matches desce
   expect(screen.getByRole('checkbox', { name: 'Include: Technology' })).toBeTruthy();
   expect(screen.getByRole('checkbox', { name: 'Include: Platform' })).toBeTruthy();
   expect(screen.queryByRole('checkbox', { name: 'Include: Writing' })).toBeNull();
-  expect(container.querySelector('[data-room-option="!api"] img')).toBeTruthy();
-  expect(container.querySelector('[data-room-option="!api"]')?.textContent).toBe('API4');
+  const apiRow = container.querySelector('[data-room-option="!api"]');
+  const image = apiRow?.querySelector('img');
+  expect(image?.getAttribute('src')).toBe('https://example.org/api');
+  expect(apiRow?.textContent).toBe('API4');
+  fireEvent.error(image!);
+  expect(apiRow?.querySelector('[data-avatar-fallback-id="!api"] svg')).toBeTruthy();
   fireEvent.change(search, { target: { value: 'platform' } });
   expect(screen.getByRole('checkbox', { name: 'Include: Shared' })).toBeTruthy();
   expect(screen.queryByRole('checkbox', { name: 'Include: Drafts' })).toBeNull();

@@ -30,12 +30,7 @@ export const renderAllThreadsList = ({
     foldedSections: [],
     onToggleSectionFold: vi.fn(),
     onReorderSections: vi.fn(),
-    roomsById: new Map(
-      rooms.map((room, i) => [
-        room.roomId,
-        { room, name: room.name, accentColor: i ? '#3ba66b' : '#4f8ff7' },
-      ])
-    ),
+    roomsById: new Map(rooms.map((room) => [room.roomId, { room, name: room.name, kind: 'room' }])),
     showRoomBadge: true,
     snoozeNow: NOW,
     metaVersion: 1,

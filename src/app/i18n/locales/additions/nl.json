@@ -84,6 +84,7 @@
     },
     "composer": {
       "postToRoom": "Plaatsen in {{room}}",
+      "recent": "Recent",
       "draftPinned": "Concept voor {{room}}",
       "readOnly": "In geen van de geselecteerde ruimten kun je iets plaatsen.",
       "searchRooms": "Bestemmingen zoeken",
@@ -3533,7 +3534,6 @@
     },
     "composer": {
       "postTo": "Plaatsen in:",
-      "postToRoom": "Plaatsen in #{{room}}",
       "chooseRoomAria": "Kies een kamer om in te plaatsen",
       "draftPinned": "Concept voor #{{room}}",
       "readOnly": "In geen enkele kamer in deze ruimte kun je berichten plaatsen."

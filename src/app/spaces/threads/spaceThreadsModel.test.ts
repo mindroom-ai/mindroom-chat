@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { MatrixClient, Room } from 'matrix-js-sdk';
+import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags';
 import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../matrix/protocol/scheduledTaskContract';
 import { MINDROOM_ACTIVE_RUNS_EVENT } from '../../matrix/protocol/activeRunsContract';
@@ -14,7 +14,6 @@ import {
   makeSpaceThreadEntry,
   SPACE_THREADS_TEST_NOW as NOW,
 } from '../../threads/all/allThreads.test.shared';
-import { getRoomAccentColor } from '../../threads/all/roomAccent';
 import {
   mergeMultiRoomThreadEntries,
   scanStandaloneThreadEntries,
@@ -233,10 +232,7 @@ describe('spaceThreadsModel', () => {
     expect(rootIdsOf(asc)).toEqual(['$older', '$newer']);
   });
 
-  it('returns deterministic accent colors, scopes to space rooms, and merges 0-reply live roots once', () => {
-    expect(getRoomAccentColor(ROOM_A)).toBe(getRoomAccentColor(ROOM_A));
-    expect(getRoomAccentColor(ROOM_A)).toMatch(/^#[0-9a-f]{6}$/i);
-
+  it('scopes to space rooms, and merges 0-reply live roots once', () => {
     const indexedEntry = makeSpaceThreadEntry({ roomId: ROOM_A, threadRootId: '$existing' });
     const outsideEntry = makeSpaceThreadEntry({ roomId: ROOM_OUTSIDE, threadRootId: '$x1' });
     const fakeRoom = makeFakeRoom(ROOM_A, 'Engineering', {
@@ -276,15 +272,16 @@ describe('spaceThreadsModel', () => {
       if (stateKey !== undefined) return null;
       if (type === MINDROOM_SCHEDULED_TASK_EVENT) {
         return [
-          {
-            getSender: () => agentId,
-            getStateKey: () => 'task-1',
-            getContent: () => ({
+          new MatrixEvent({
+            type,
+            state_key: 'task-1',
+            sender: agentId,
+            content: {
               status: 'pending',
               thread_id: '$s2',
               execute_at: '2099-01-01T00:00:00Z',
-            }),
-          },
+            },
+          }),
         ];
       }
       if (type === MINDROOM_ACTIVE_RUNS_EVENT) {

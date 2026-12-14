@@ -27,9 +27,9 @@ import {
   truncateCompactThreadText,
 } from '../../threads/overview/compactThreadCardUtils';
 import { ownDirectionLine } from '../../ui/directional';
-import { RoomDot } from './RoomDot';
 import type { SpaceRoomItem, ThreadRoomItem } from './roomCatalog';
 import * as css from './SpaceThreads.css';
+import { ThreadRoomAvatar } from './ThreadRoomAvatar';
 
 type AllThreadCardRowProps = Pick<
   CompactThreadCardRowProps,
@@ -82,7 +82,7 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
   onPin,
   onOpenMenu,
 }: AllThreadCardRowProps) {
-  const { room, accentColor, name, badgeLabel = name } = roomItem;
+  const { room, name, badgeLabel = name } = roomItem;
   const { threadRecord } = entry;
   useEffect(() => {
     if (!passive) return onRoomMounted?.(room.roomId);
@@ -186,18 +186,17 @@ export const AllThreadCardRow = memo(function AllThreadCardRow({
     useAuthentication,
   ]);
 
-  const leadingBadges = useMemo(
-    () =>
-      showRoomBadge ? (
-        <span className={css.RoomBadge} data-space-thread-room-badge={entry.roomId}>
-          <RoomDot color={accentColor} />
-          <span className={css.RoomBadgeName} {...ownDirectionLine}>
-            {badgeLabel}
-          </span>
+  const leadingBadges = useMemo(() => {
+    void metaVersion;
+    return showRoomBadge ? (
+      <span className={css.RoomBadge} data-space-thread-room-badge={entry.roomId}>
+        <ThreadRoomAvatar item={roomItem} size="card" />
+        <span className={css.RoomBadgeName} {...ownDirectionLine}>
+          {badgeLabel}
         </span>
-      ) : undefined,
-    [accentColor, badgeLabel, entry.roomId, showRoomBadge]
-  );
+      </span>
+    ) : undefined;
+  }, [badgeLabel, entry.roomId, metaVersion, roomItem, showRoomBadge]);
 
   const handleClick = useCallback(
     (rootId: string) => onOpenThread(entry.roomId, rootId),

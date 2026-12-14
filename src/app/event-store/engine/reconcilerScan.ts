@@ -15,6 +15,7 @@ import {
 import { getKnownThreadReplyCount } from '../threads/threadUtils';
 import type { HydratedThreadCachePage } from '../threads/types';
 import { logTimelineDebug } from '../../diagnostics/timelineDebug';
+import { isRawThreadReply, verifyOmittedThreadReplies } from './reconcilerOmittedReplies';
 
 const RECONCILE_BATCH_SIZE = 200;
 const MAX_RECONCILE_ITERATIONS = 25;
@@ -69,13 +70,6 @@ export type ThreadRelationScanResult = {
   settleWithoutRepair: () => Promise<void>;
   prepareRepairPersistence: () => Promise<boolean>;
   commitRepairPersistence: (writeCommitted: boolean) => Promise<boolean>;
-};
-
-const isRawThreadReply = (rawEvent: Partial<IEvent>, threadId: string): boolean => {
-  const eventId = rawEvent.event_id;
-  if (typeof eventId !== 'string' || eventId.length === 0 || eventId === threadId) return false;
-  const relatesTo = rawEvent.content?.['m.relates_to'];
-  return relatesTo?.rel_type === 'm.thread' && relatesTo.event_id === threadId;
 };
 
 const fetchThreadRelationPage = async (
@@ -237,7 +231,7 @@ const runScanPhase = async ({
     accumulator.allRaw.push(...pageRaw);
     accumulator.allMapped.push(...pageMapped);
     pageRaw.forEach((rawEvent) => {
-      if (isRawThreadReply(rawEvent, threadId)) knownReplyIds.add(rawEvent.event_id as string);
+      if (isRawThreadReply(rawEvent, threadId)) knownReplyIds.add(rawEvent.event_id);
     });
 
     const overlap = pageMapped.some((mEvent) => {
@@ -377,7 +371,7 @@ export const scanThreadRelations = async ({
 
   const knownReplyIds = new Set<string>();
   cachedPage?.events.forEach((rawEvent) => {
-    if (isRawThreadReply(rawEvent, threadId)) knownReplyIds.add(rawEvent.event_id as string);
+    if (isRawThreadReply(rawEvent, threadId)) knownReplyIds.add(rawEvent.event_id);
   });
   const expectedReplyCount = getExpectedReplyCount(room, threadId, cachedPage);
   const accumulator: ScanAccumulator = {
@@ -392,6 +386,7 @@ export const scanThreadRelations = async ({
   let scanExit: ReconcileScanExit = 'fetch-failed';
   let fetchFailed = false;
   let recoveredInvalidToken = false;
+  let freshHeadExhausted = false;
   for (;;) {
     const phaseStartToken = fromToken;
     // eslint-disable-next-line no-await-in-loop
@@ -435,7 +430,30 @@ export const scanThreadRelations = async ({
         continue;
       }
     }
+    freshHeadExhausted = phaseStartToken === undefined && scanExit === 'end' && !phase.fetchFailed;
     break;
+  }
+
+  const serverConfirmedStart = accumulator.drainedToExhaustion && !fetchFailed;
+  // A rejected saved cursor prevents stamping the cache start, but does not
+  // invalidate a subsequent successful from-head scan for by-ID verification.
+  if (freshHeadExhausted && cachedPage?.events.length && current()) {
+    const confirmed = await verifyOmittedThreadReplies({
+      mx,
+      roomId,
+      threadId,
+      cachedEvents: cachedPage.events,
+      fetchedEvents: accumulator.allRaw,
+      signal,
+      current,
+      limit: RECONCILE_BATCH_SIZE,
+      timeoutMs: RECONCILE_REQUEST_TIMEOUT_MS,
+    });
+    if (current()) {
+      accumulator.allMapped.push(...confirmed.map(preferLive));
+      accumulator.allRaw.push(...confirmed);
+      accumulator.fetchedCount += confirmed.length;
+    }
   }
 
   if (accumulator.allMapped.length > 1) {
@@ -500,7 +518,7 @@ export const scanThreadRelations = async ({
     pagedPastOverlapForShortfall: accumulator.pagedPastOverlapForShortfall,
     scanComplete,
     scanExit,
-    serverConfirmedStart: accumulator.drainedToExhaustion && !fetchFailed,
+    serverConfirmedStart,
     settleWithoutRepair,
     prepareRepairPersistence,
     commitRepairPersistence,

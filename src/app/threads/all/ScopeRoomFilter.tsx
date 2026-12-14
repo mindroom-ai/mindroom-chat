@@ -1,20 +1,19 @@
-import { Avatar, Text } from 'folds';
+import { Text } from 'folds';
 import { useTranslation } from 'react-i18next';
-import { RoomAvatar, RoomIcon } from '../../avatars/RoomAvatar';
 import { SpaceAvatar } from '../../avatars/SpaceAvatar';
 import type {
   ScopeRuleId,
   ScopeRuleMode,
   ThreadScopeRules,
 } from '../../event-store/threads/threadFilterScope';
-import { nameInitials } from '../../lib/common';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
-import { getDirectPartnerId, getDirectRoomAvatarUrl, getRoomAvatarUrl } from '../../matrix/room';
+import { getRoomAvatarUrl } from '../../matrix/room';
 import { ownDirectionLine } from '../../ui/directional';
 import { ThreadFilterPanel, type ThreadFilterOption } from '../overview/ThreadFilterDropdown';
 import * as css from '../overview/ThreadFilterDropdown.css';
 import type { RoomScopeGroups, ScopeOption } from './roomScopeGroups';
+import { ThreadRoomAvatar } from './ThreadRoomAvatar';
 
 export function ScopeRoomFilter({
   appWide,
@@ -49,31 +48,7 @@ export function ScopeRoomFilter({
         />
       );
     }
-    const { room, kind } = option.item;
-    const direct = kind !== 'room';
-    return (
-      <Avatar size="200" radii="400">
-        <RoomAvatar
-          roomId={room.roomId}
-          fallbackId={direct ? getDirectPartnerId(room) : undefined}
-          src={
-            direct
-              ? getDirectRoomAvatarUrl(mx, room, 96, authenticated)
-              : getRoomAvatarUrl(mx, room, 96, authenticated)
-          }
-          alt=""
-          renderFallback={() =>
-            direct ? (
-              <Text as="span" size="H6">
-                {nameInitials(option.item.name)}
-              </Text>
-            ) : (
-              <RoomIcon size="100" joinRule={room.getJoinRule?.()} />
-            )
-          }
-        />
-      </Avatar>
-    );
+    return <ThreadRoomAvatar item={option.item} />;
   };
 
   return (

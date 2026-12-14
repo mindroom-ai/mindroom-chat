@@ -10,7 +10,6 @@ import { getAncestorSpaceIds, isInSpace } from '../../matrix/state/spaceAncestor
 import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { revealDirectionControls } from '../../ui/directional';
-import { getRoomAccentColor } from './roomAccent';
 
 export type AllThreadsScope = { kind: 'all' } | { kind: 'space'; space: Room };
 export const ALL_THREADS_SCOPE = { kind: 'all' } as const satisfies AllThreadsScope;
@@ -18,11 +17,11 @@ export const ALL_THREADS_SCOPE = { kind: 'all' } as const satisfies AllThreadsSc
 export const getAllThreadsScopeKey = (scope: AllThreadsScope): string =>
   scope.kind === 'space' ? scope.space.roomId : ALL_THREADS_SCOPE_KEY;
 
-export type SpaceRoomItem = { room: Room; name: string; accentColor: string };
+export type SpaceRoomItem = { room: Room; name: string; kind: 'room' | 'dm' | 'agent-dm' };
 
 export type ThreadRoomItem = SpaceRoomItem & {
-  kind: 'room' | 'dm' | 'agent-dm';
   badgeLabel: string;
+  hasTrailingDisambiguator?: boolean;
   ancestorSpaceIds: readonly string[];
   searchNames?: readonly string[];
 };
@@ -93,7 +92,6 @@ export const buildRoomCatalog = ({
       room,
       kind: getThreadRoomKind(room, directIds.has(room.roomId), mDirect),
       name: displayName(room),
-      accentColor: getRoomAccentColor(room.roomId),
       ancestors,
       searchNames: [
         room.name,
@@ -125,8 +123,12 @@ export const buildRoomCatalog = ({
       const alias = aliases[index]!;
       const badgeLabel =
         (aliasCounts.get(alias) ?? 0) > 1 ? `${alias} (${item.room.roomId})` : alias;
+      const hasTrailingDisambiguator = badgeLabel !== labels[index];
       const ancestorSpaceIds = ancestors.map((space) => space.roomId);
-      return [item.room.roomId, { ...item, badgeLabel, ancestorSpaceIds }];
+      return [
+        item.room.roomId,
+        { ...item, badgeLabel, hasTrailingDisambiguator, ancestorSpaceIds },
+      ];
     })
   );
 };
