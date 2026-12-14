@@ -339,12 +339,17 @@ export function useAllThreadsCheckpoint({
         const listed = input === 'listed';
         const live = listed ? undefined : input;
         const key = live?.key ?? getCrossRoomThreadIndexKey(roomId, id);
+        const canDiscover = input && (!global || listed);
+        if (canDiscover && snapshot.removed(id)) {
+          entries.delete(key);
+          return;
+        }
         const row = rows.get(id);
         const { local, replies } = row ?? {};
         const thread = room.getThread(id);
         const summary = thread?.serverThreadSummary;
         let fact = row?.fact;
-        if (input && (!global || listed) && !fact?.indexed) {
+        if (canDiscover && !fact?.indexed) {
           discover ??= createThreadDiscoveryReader(room);
           const root = thread?.rootEvent ?? room.getUnfilteredTimelineSet().findEventById(id);
           const candidate = discover(root, thread);

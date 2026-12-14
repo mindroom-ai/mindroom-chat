@@ -3324,7 +3324,12 @@ it('adopts the stored winner of a competing root update without rewriting neighb
   expect(second.read().get(neighbor.id)?.fact).toBe(neighbor);
 });
 
-it('does not keep proposing a stale SDK root after a durable removal wins', async () => {
+it.each([
+  ['all', 'live'],
+  ['space', 'live'],
+  ['all', 'listed'],
+  ['space', 'listed'],
+])('stops retrying a stale SDK root once durable removal wins (%s, %s)', async (scope, source) => {
   await saveRoomEventsToCache(SESSION, ORCHARD, [
     {
       room_id: ORCHARD,
@@ -3332,20 +3337,39 @@ it('does not keep proposing a stale SDK root after a durable removal wins', asyn
       origin_server_ts: 25,
       type: 'm.room.redaction',
       sender: ME,
-      redacts: '$withdrawn',
+      redacts: '$root',
       content: {},
     },
   ]);
   resetCacheStoreForTesting();
-  const { page, roomById } = setup();
+  const { mx, roomById, scrollMemory } = setup();
+  const room = roomById.get(ORCHARD)!;
+  const live = [liveBench(room)];
+  if (source === 'live') live.push(liveBench(room, '$root', 'Stale root'));
+  else {
+    listRoot(room, root(), reply('$answer', 200, 'Stale reply'));
+    vi.spyOn(room, 'fetchRoomThreads').mockResolvedValue(undefined);
+    await loadRoomThreads(room);
+  }
   const writes = vi.spyOn(eventRepository, 'saveAllThreadsFacts');
-  const live = liveBench(roomById.get(ORCHARD)!, '$withdrawn', 'Stale root');
-  const view = render(page(false, [live]));
-  await waitFor(() => expect(writes).toHaveBeenCalledTimes(1));
-  await screen.findByText('empty');
-  view.rerender(page(false, [live]));
-  expect(screen.getByRole('status').textContent).toBe('empty');
-  expect(await savedIds(ORCHARD)).toBeUndefined();
+  const view = renderHook(() =>
+    useAllThreadsCheckpoint({
+      mx,
+      roomById,
+      live,
+      paused: false,
+      global: scope === 'all',
+      scrollMemory,
+      scopeKey: scope,
+      roomsVersion: { metadata: 0 },
+    })
+  );
+  await waitFor(async () => expect(await savedIds(ORCHARD)).toEqual(['$bench']));
+  expect(writes.mock.calls[0]?.[1].has('$root')).toBe(true);
+  act(() => view.result.current.refresh?.());
+  expect.soft(view.result.current.entries.map((entry) => entry.threadRootId)).toEqual(['$bench']);
+  view.unmount(); // Flush any queued retry without waiting for the checkpoint timer.
+  expect(writes).toHaveBeenCalledOnce();
 });
 
 // Mount the actual list consumers, without any card or viewport. A fresh client has
