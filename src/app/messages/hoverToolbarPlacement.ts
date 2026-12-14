@@ -254,20 +254,49 @@ export const useReadingToolbarFit = (
   }, [rowRef, toolbarRef, onFit]);
 };
 
-/**
- * Where the hover toolbar sits relative to the top of its row, in pixels, or `undefined` in its
- * usual place. Modern headered rows dock above the body at the end of the sender line; follow-ups
- * straddle their top-end edge. The toolbar travels to clear the floating room header, sticky
- * thread banner, `[+all]`, fold buttons, a preceding inline canvas, content actions, and wide
- * sender lines. In the phone reading layout, the clearance also includes the padding needed
- * to keep the body below a toolbar that moves into the row. Measured on scroll/resize while shown.
- */
+const OCCUPIED_CONTENT =
+  'a, button, input, select, textarea, summary, [tabindex], [role="button"], [role="link"], [contenteditable], pre, table, img, svg, video, audio, canvas, iframe';
+
+type ReadingFit = 'compact' | 'reply' | 'more' | 'hidden';
+
+/** Only measure text fragments in branches that reach the candidate pill. */
+const coversContent = (roots: Element[], bar: DOMRect): boolean => {
+  const intersects = ({ left, right, top, bottom, width, height }: DOMRect) =>
+    width > 0 &&
+    height > 0 &&
+    left < bar.right &&
+    right > bar.left &&
+    top < bar.bottom &&
+    bottom > bar.top;
+  const range = document.createRange();
+  const occupied = (node: Node): boolean => {
+    if (node instanceof Text) {
+      if (!node.data.trim()) return false;
+      range.selectNodeContents(node);
+      return Array.from(range.getClientRects()).some(intersects);
+    }
+    if (!(node instanceof Element)) return false;
+    const boxes = node.getClientRects();
+    if (node.matches(OCCUPIED_CONTENT)) return Array.from(boxes).some(intersects);
+    if (
+      boxes.length
+        ? !Array.from(boxes).some(intersects)
+        : getComputedStyle(node).display !== 'contents'
+    ) {
+      return false;
+    }
+    return Array.from(node.childNodes).some(occupied);
+  };
+  return roots.some(occupied);
+};
+
+/** The floating pill travels to clear other controls, without changing the message layout. */
 export const useToolbarClearance = (
   rowRef: RefObject<HTMLElement | null>,
   toolbarRef: RefObject<HTMLElement | null>,
   shown: boolean
 ) => {
-  const [clearance, setClearance] = useState<{ offset?: number; bodyInset: number }>();
+  const [clearance, setClearance] = useState<{ offset?: number; fit?: ReadingFit }>();
   const clearanceRef = useRef<typeof clearance>(undefined);
   clearanceRef.current = clearance;
   // The toolbar's usual offset from the top of its row, measured while it sits there.
@@ -288,54 +317,90 @@ export const useToolbarClearance = (
       if (!toolbar) return;
       const rowRect = row.getBoundingClientRect();
       const bar = toolbar.getBoundingClientRect();
-      const readingBody = row.querySelector('[data-reading-body]');
       const previous = clearanceRef.current;
-      const inset = previous?.bodyInset ?? 0;
       if (previous?.offset === undefined) usualOffset.current = bar.top - rowRect.top;
-      const underBar = (control: Element): Span[] => {
-        const rect = control.getBoundingClientRect();
-        if (!(rect.width > 0 && rect.left < bar.right && rect.right > bar.left)) return [];
-        const top = rect.top - rowRect.top - (readingBody?.contains(control) ? inset : 0);
-        return [{ top, bottom: top + rect.height }];
-      };
-      const folds = Array.from(scroller.querySelectorAll(FOLD_BUTTON)).flatMap((button) =>
-        underBar(button).map((span) => ({ ...span, ownRow: row.contains(button) }))
-      );
+      const usual = usualOffset.current ?? 0;
+      const folds = Array.from(scroller.querySelectorAll(FOLD_BUTTON), (button) => ({
+        rect: button.getBoundingClientRect(),
+        ownRow: row.contains(button),
+      }));
       const canvases = Array.from(scroller.querySelectorAll(`[${INLINE_CANVAS_ATTRIBUTE}]`))
         .filter(
           (card) =>
             !row.contains(card) &&
             Boolean(card.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING)
         )
-        .flatMap((card) => underBar(card).map((span) => ({ ...span, ownRow: false })));
-      const contentActions = Array.from(row.querySelectorAll(CONTENT_ACTIONS)).flatMap(underBar);
-      const sender = row.querySelector(SENDER_LINE);
-      const [senderLine] = sender ? underBar(sender) : [];
-      const covered = coveredUntilY(scroller, bar.left, bar.right) - rowRect.top;
-      const offset = toolbarOffset(
-        usualOffset.current ?? 0,
-        covered,
-        rowRect.height - inset,
-        bar.height,
-        [...folds, ...canvases],
-        senderLine,
-        contentActions,
-        previous?.offset
+        .map((card) => ({ rect: card.getBoundingClientRect(), ownRow: false }));
+      const contentActions = Array.from(row.querySelectorAll(CONTENT_ACTIONS), (element) =>
+        element.getBoundingClientRect()
       );
-      let bodyInset = 0;
-      if (readingBody && offset !== undefined) {
-        const bodyTop = readingBody.getBoundingClientRect().top;
-        const visibleTop = scroller.getBoundingClientRect().top + readVisibleTopInset(scroller);
-        // The wrapper top excludes padding. Keep clearance while the sender and unpadded body
-        // are still visible, even if the row starts behind the header; padding cannot keep itself on.
-        if (
-          rowRect.top >= visibleTop ||
-          (senderLine && senderLine.bottom > covered && bodyTop >= visibleTop)
-        ) {
-          bodyInset = Math.max(0, Math.ceil(rowRect.top + offset + bar.height - bodyTop));
+      const sender = row.querySelector(SENDER_LINE);
+      const senderRect = sender?.getBoundingClientRect();
+      const offsetFor = (left: number, right: number, fit?: ReadingFit) => {
+        const underBar = (rect: DOMRect): Span[] =>
+          rect.width > 0 && rect.left < right && rect.right > left
+            ? [{ top: rect.top - rowRect.top, bottom: rect.bottom - rowRect.top }]
+            : [];
+        return toolbarOffset(
+          usual,
+          coveredUntilY(scroller, left, right) - rowRect.top,
+          rowRect.height,
+          bar.height,
+          [...folds, ...canvases].flatMap(({ rect, ownRow }) =>
+            underBar(rect).map((span) => ({ ...span, ownRow }))
+          ),
+          senderRect && underBar(senderRect)[0],
+          contentActions.flatMap(underBar),
+          fit === previous?.fit ? previous?.offset : undefined
+        );
+      };
+
+      const readingBody = row.querySelector('[data-reading-body]');
+      const actions = readingBody && toolbar.querySelector('[data-message-toolbar] > *');
+      let fit: ReadingFit | undefined;
+      let offset: number | undefined;
+      if (!readingBody || !actions || !bar.width) {
+        offset = offsetFor(bar.left, bar.right);
+      } else {
+        // Hidden actions are out of flow but still measurable. Recompute every candidate at the
+        // same logical end, regardless of the width of the currently displayed pill.
+        const rtl = getComputedStyle(toolbar).direction === 'rtl';
+        const chrome = bar.width - actions.getBoundingClientRect().width;
+        const gap = parseFloat(getComputedStyle(actions).columnGap) || 0;
+        const slots = Array.from(actions.children, (element) => ({
+          width: element.getBoundingClientRect().width,
+          action: element.getAttribute('data-reading-action'),
+        })).filter(({ width }) => width > 0);
+        const tile = row.closest('[data-timeline-rows] > *');
+        const preceding = row.previousElementSibling ?? tile?.previousElementSibling;
+        const nearby = preceding?.querySelectorAll('[data-reading-body]');
+        const roots = sender ? [readingBody, sender] : [readingBody];
+        const candidates = [undefined, 'compact', 'reply', 'more'] as const;
+        fit = 'hidden';
+        for (const candidate of candidates) {
+          const visible = slots.filter(
+            ({ action }) =>
+              candidate === undefined ||
+              (candidate === 'compact' ? action !== null : action === candidate)
+          );
+          if (!visible.length) continue;
+          const width =
+            chrome +
+            visible.reduce((sum, slot) => sum + slot.width, 0) +
+            gap * (visible.length - 1);
+          const left = rtl ? bar.left : bar.right - width;
+          const right = rtl ? bar.left + width : bar.right;
+          if (left < rowRect.left - 0.5 || right > rowRect.right + 0.5) continue;
+          const at = offsetFor(left, right, candidate);
+          const top = rowRect.top + (at ?? usual);
+          const content = nearby && top < rowRect.top ? [...roots, ...nearby] : roots;
+          if (coversContent(content, new DOMRect(left, top, width, bar.height))) continue;
+          fit = candidate;
+          offset = at;
+          break;
         }
       }
-      if (offset !== previous?.offset || bodyInset !== inset) setClearance({ offset, bodyInset });
+      if (offset !== previous?.offset || fit !== previous?.fit) setClearance({ offset, fit });
     };
     place();
     const schedule = () => {

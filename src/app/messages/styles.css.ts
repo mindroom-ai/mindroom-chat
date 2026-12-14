@@ -249,6 +249,18 @@ export const MessageOptionsBar = style([
 /** The row of buttons and optional separator inside the pill. */
 export const MessageOptionsRow = style({ gap: compactToolbarPadding, alignItems: 'center' });
 
+// Compact pills use the same buttons. Keep the omitted slots measurable without giving them
+// space in the pill, pointer targets or tab stops.
+globalStyle(`${MessageOptionsBase}[data-toolbar-fit="hidden"]`, { visibility: 'hidden' });
+globalStyle(
+  [
+    `[data-toolbar-fit="compact"] ${MessageOptionsRow} > :not([data-reading-action])`,
+    `[data-toolbar-fit="reply"] ${MessageOptionsRow} > :not([data-reading-action="reply"])`,
+    `[data-toolbar-fit="more"] ${MessageOptionsRow} > :not([data-reading-action="more"])`,
+  ].join(', '),
+  { position: 'absolute', visibility: 'hidden' }
+);
+
 /**
  * A compact 26 px square button inside the message hover toolbar: transparent at rest so the pill
  * is the only surface, taking the quiet hover tint on hovering pointers and keyboard focus.
@@ -379,6 +391,7 @@ export const MessageQuickReactionImage = style({
   objectFit: 'contain',
 });
 export const MessageToolbarQuickReactionStrip = style({
+  inlineSize: 'max-content',
   alignItems: 'center',
   gap: compactToolbarPadding,
   selectors: { '&:not([hidden])': { display: 'flex' } },

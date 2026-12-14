@@ -125,6 +125,7 @@ type ToolbarActionProps = {
   /** For buttons that open a dialog (e.g. Reply details). */
   expanded?: boolean;
   hasPopup?: 'dialog';
+  readingAction?: 'reply' | 'more';
   /** Optional accent class on the toolbar button itself. */
   buttonClassName?: string;
   /** The icon points along the reading direction, so right-to-left languages mirror it. */
@@ -141,6 +142,7 @@ function ToolbarAction({
   pressed,
   expanded,
   hasPopup,
+  readingAction,
   buttonClassName,
   directional,
   iconClassName,
@@ -157,6 +159,7 @@ function ToolbarAction({
           aria-pressed={pressed}
           aria-expanded={expanded}
           aria-haspopup={hasPopup}
+          data-reading-action={readingAction}
           onClick={onClick}
         >
           <Icon
@@ -1116,7 +1119,7 @@ export function Message({
     // that focus was already showing in this row, without opening one that was closed.
     const keepOpen = focusInside && row.contains(evt.relatedTarget);
     if (reading && !grouped && isDirectPointer(pointer)) {
-      // Touch focus precedes click. Do not briefly apply the legacy toolbar's body clearance.
+      // Touch focus precedes click. Wait for that click to show the inline phone toolbar.
       setFocusInside(keepOpen);
       return;
     }
@@ -1567,6 +1570,7 @@ export function Message({
       <div
         ref={toolbarRef}
         data-find-ignore="true"
+        data-toolbar-fit={reading && floatingToolbar ? clearance?.fit : undefined}
         className={classNames(
           css.MessageOptionsBase,
           readingToolbar ? css.ReadingToolbar : toolbarAnchorClass
@@ -1608,6 +1612,7 @@ export function Message({
                   relations={relations}
                   onReaction={onReactionToggle}
                   trailingSeparator
+                  fitToRow={!reading}
                 />
               )}
             {canSendReaction && confirmed && onReactionToggle && (
@@ -1633,6 +1638,7 @@ export function Message({
               <ToolbarAction
                 label={t('mindroomUi.messages.mindroomMessage.reply')}
                 icon={Icons.ReplyArrow}
+                readingAction="reply"
                 directional
                 iconClassName={css.MessageOptionsReplyIcon}
                 onClick={() => onReplyClick(eventId)}
@@ -1656,6 +1662,7 @@ export function Message({
               <ToolbarAction
                 label={t('mindroomUi.messages.mindroomMessageControls.replyDetails')}
                 icon={RunStatsIcon}
+                readingAction="reply"
                 expanded={controls.open}
                 hasPopup="dialog"
                 buttonClassName={css.MessageToolbarRunStatsButton}
@@ -1665,6 +1672,7 @@ export function Message({
             <ToolbarAction
               label={t('mindroomUi.messages.mindroomMessage.moreOptions')}
               icon={Icons.VerticalDots}
+              readingAction="more"
               pressed={!!menuAnchor}
               onClick={(evt: MouseEvent<HTMLButtonElement>) =>
                 openMenu(getAnchor(evt), evt.currentTarget, readingToolbar)
@@ -1704,7 +1712,6 @@ export function Message({
     ) : (
       <ModernLayout
         reading={reading}
-        bodyInset={floatingToolbar ? clearance?.bodyInset : undefined}
         before={showHeader ? renderAvatar() : !reading && collapsedTime}
         header={showHeader && renderHeader()}
       >

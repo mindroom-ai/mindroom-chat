@@ -119,12 +119,14 @@ export function MessageToolbarQuickReactions({
   relations,
   onReaction,
   trailingSeparator,
+  fitToRow = true,
 }: {
   rowRef: RefObject<HTMLElement | null>;
   imagePackRooms: Room[];
   relations?: Relations;
   onReaction: ReactionHandler;
   trailingSeparator?: boolean;
+  fitToRow?: boolean;
 }) {
   const client = useMatrixClient();
   const packs = useRelevantImagePacks(ImageUsage.Emoticon, imagePackRooms);
@@ -135,6 +137,7 @@ export function MessageToolbarQuickReactions({
   const [fits, setFits] = useState(false);
   useRelationsUpdates(relations);
   useLayoutEffect(() => {
+    if (!fitToRow) return undefined;
     const row = rowRef.current;
     const strip = stripRef.current;
     const toolbar = strip?.closest('[data-message-toolbar]')?.parentElement;
@@ -160,9 +163,9 @@ export function MessageToolbarQuickReactions({
     // Optional controls and Page Zoom can resize the pill while the row keeps its width.
     observer.observe(toolbar);
     return () => observer.disconnect();
-  }, [rowRef]);
+  }, [rowRef, fitToRow]);
   return (
-    <div ref={stripRef} className={css.MessageToolbarQuickReactionStrip} hidden={!fits}>
+    <div ref={stripRef} className={css.MessageToolbarQuickReactionStrip} hidden={fitToRow && !fits}>
       <QuickReactionItems items={items} onReaction={onReaction} toolbar relations={relations} />
       {trailingSeparator && <span aria-hidden="true" className={css.MessageToolbarSeparator} />}
     </div>
