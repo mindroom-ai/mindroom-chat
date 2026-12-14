@@ -443,6 +443,7 @@ export function EmojiBoard(props: EmojiBoardProps) {
                   type="button"
                   radii="Pill"
                   variant="Primary"
+                  data-text-reaction=""
                   onClick={() => {
                     onTextReaction?.(textReaction);
                     if (!keepOpenOnSelect) requestClose();
