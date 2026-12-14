@@ -17,7 +17,10 @@ import { showThreadLoadOlderMessages } from '../../timeline/roomTimelineWindowCo
 import { useRoomLiveRenderController } from '../../timeline/roomLiveRenderController';
 import type { ThreadOpenRuntime } from './threadSessionTypes';
 import { loadThreadCachedSnapshot } from '../../event-store/cache/eventRepository';
-import { saveThreadOpenSeedSnapshot } from '../../event-store/cache/threadOpenSeedCache';
+import {
+  getThreadOpenSeedSnapshot,
+  saveThreadOpenSeedSnapshot,
+} from '../../event-store/cache/threadOpenSeedCache';
 import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../../matrix/protocol/silentScheduleRun';
 import { getLongTextSource, hydrateLongTextSource } from '../../matrix/protocol/longText';
 import { hydrateCachedLongText } from '../../event-store/cache/attachmentRepository';
@@ -46,10 +49,8 @@ afterEach(() => {
 
 const beginUntrackedCacheWrite = () => vi.fn();
 const ignoreLatestPin = () => undefined;
-const noQueuedPrewarm = () => undefined;
 type OpenWorkOptions = {
   deferWork?: boolean;
-  waitForPrewarm?: ThreadOpenRuntime['seed']['waitForExistingOrQueued'];
 };
 
 const useRenderedThreadSession = ({
@@ -61,7 +62,6 @@ const useRenderedThreadSession = ({
   requestLatestPin = ignoreLatestPin,
   publishSyncGapRecovery = false,
   deferWork,
-  waitForPrewarm = noQueuedPrewarm,
 }: Pick<ThreadOpenRuntime, 'mx' | 'room'> &
   OpenWorkOptions & {
     threadId: string;
@@ -96,7 +96,6 @@ const useRenderedThreadSession = ({
         iterations: 0,
         aborted: false,
       })),
-      seed: { waitForExistingOrQueued: waitForPrewarm },
       render: {
         reset: timeline.resetThreadRenderState,
         append: timeline.setSupplementalThreadEvents,
@@ -113,7 +112,6 @@ const useRenderedThreadSession = ({
       room,
       beginCacheWrite,
       requestLatestPin,
-      waitForPrewarm,
       timeline.resetThreadRenderState,
       timeline.setSupplementalThreadEvents,
       timeline.getThreadRenderEvents,
@@ -1018,13 +1016,15 @@ describe('the first paint of a thread', () => {
           .getUnfilteredTimelineSet()
           .addEventsToTimeline([newest, root], true, false, room.getLiveTimeline(), null);
         // The server counts these replies, but the renderer hides the trusted agent's wakes.
-        const silentReplies = Array.from({ length: silentReplyCount }, (_, index) =>
-          new MatrixEvent({
-            ...newest.event,
-            event_id: `$silent-${index}`,
-            origin_server_ts: newest.getTs() + index + 1,
-            content: { ...newest.getContent(), 'io.mindroom.silent_scheduled': true },
-          })
+        const silentReplies = Array.from(
+          { length: silentReplyCount },
+          (_, index) =>
+            new MatrixEvent({
+              ...newest.event,
+              event_id: `$silent-${index}`,
+              origin_server_ts: newest.getTs() + index + 1,
+              content: { ...newest.getContent(), 'io.mindroom.silent_scheduled': true },
+            })
         );
         saveThreadOpenSeedSnapshot(room, '$root', [new MatrixEvent(long), ...silentReplies]);
       }
@@ -1042,6 +1042,39 @@ describe('the first paint of a thread', () => {
       source: getLongTextSource(replies[1]!.content)!,
     };
   };
+
+  const deferUntilAfterFrame = () => {
+    vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) =>
+      setTimeout(() => frame(16), 16)
+    );
+    vi.stubGlobal('cancelAnimationFrame', clearTimeout);
+  };
+
+  const addPrewarmedReply = (room: Room) => {
+    const seed = getThreadOpenSeedSnapshot(room, '$root');
+    saveThreadOpenSeedSnapshot(room, '$root', [
+      ...seed,
+      threadMessage(room.roomId, '$prewarmed', 1.5, { threadId: '$root', body: 'Prewarmed' }),
+    ]);
+  };
+
+  it('reads a longer seed that arrives in the deferred open frame', async () => {
+    vi.useFakeTimers();
+    deferUntilAfterFrame();
+    const { mx, room, source } = setup('seed');
+    await hydrateLongTextSource(
+      source,
+      async () => JSON.stringify({ msgtype: 'm.text', body: 'Full reply' }),
+      mx
+    );
+    const view = await mountThreadSession({ mx, room, deferWork: true });
+    await tick(16);
+    expect(loadThreadCachedSnapshot).not.toHaveBeenCalled();
+    expect(view.bodies()).not.toContain('Prewarmed');
+    addPrewarmedReply(room);
+    await tick(1);
+    expect(view.bodies()).toEqual(['Root $root', 'Prewarmed', 'Reply 2', 'Reply 3']);
+  });
 
   it('holds the paint until the relations page is in and its long reply has loaded', async () => {
     const { mx, room, answer, finishSidecar } = setup();
@@ -1066,26 +1099,15 @@ describe('the first paint of a thread', () => {
     async (mode, deferWork) => {
       const { mx, room, finishSidecar, relations } = setup(mode);
       vi.useFakeTimers();
-      if (deferWork) {
-        vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) =>
-          setTimeout(() => frame(16), 16)
-        );
-        vi.stubGlobal('cancelAnimationFrame', clearTimeout);
-      }
-      const view = await mountThreadSession({
-        mx,
-        room,
-        deferWork,
-        ...(deferWork && {
-          waitForPrewarm: () => new Promise(() => {}),
-        }),
-      });
+      if (deferWork) deferUntilAfterFrame();
+      const view = await mountThreadSession({ mx, room, deferWork });
       expect(view.firstPaintHeld()).toBe(true);
       expect(view.bodies()).toEqual([]);
       if (deferWork) {
         await tick(16);
         expect(hydrateCachedLongText).not.toHaveBeenCalled();
         expect(view.bodies()).toEqual([]);
+        addPrewarmedReply(room);
         await tick(1);
       }
       expect(loadThreadCachedSnapshot).toHaveBeenCalled();

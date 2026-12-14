@@ -53,7 +53,8 @@ export const useThreadPagination = (
   const [owner] = useState(() => {
     let identity = route;
     let alive = true;
-    let active: { request: ThreadPaginationRequest; viewport: ThreadPrependViewportPort } | undefined;
+    let active:
+      { request: ThreadPaginationRequest; viewport: ThreadPrependViewportPort } | undefined;
     const wake = () => {
       if (alive) publish((revision) => revision + 1);
     };

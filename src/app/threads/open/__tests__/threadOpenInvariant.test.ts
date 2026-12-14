@@ -76,9 +76,6 @@ const makeRunOptions = () => {
     }),
   };
   const room = makeRoom({ liveEvents: [root], threads: [thread] });
-  const threadOpenSeedSession = {
-    applyInitialUntargetedThreadSeed: vi.fn(),
-  };
   return {
     debugTraceId: 'test',
     notifyEventsChanged: vi.fn(),
@@ -96,7 +93,6 @@ const makeRunOptions = () => {
     onCacheHydrated: vi.fn(),
     shouldScrollToLatestOnOpen: true,
     threadId: '$root',
-    threadOpenSeedSession,
     threadTimeline,
   };
 };

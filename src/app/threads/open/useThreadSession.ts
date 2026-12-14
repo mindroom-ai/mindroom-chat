@@ -472,7 +472,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         };
         const threadOpenSeedSession = createThreadOpenSeedSession({
           debugTraceId,
-          seed: runtime.seed,
           room,
           roomTimelineSet: room.getUnfilteredTimelineSet(),
           setSupplementalThreadEvents: appendOpenRows,
@@ -541,7 +540,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             room,
             threadId,
             shouldScrollToLatestOnOpen,
-            threadOpenSeedSession,
             isCurrentThreadOpen,
             pinThreadToBottomOnOpen: () => {
               if (!liveProgressed) pinThreadToBottomOnOpen();
@@ -754,14 +752,14 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         };
         const startWork = () => {
           if (!isCurrentThreadOpen()) return;
-          if (hasColdInitialTail) {
-            // This seed has no known gap. Publish it behind the hold without waiting for prewarm.
-            threadOpenSeedSession.applyInitialUntargetedThreadSeed();
-            firstPaint.ready();
+          if (shouldScrollToLatestOnOpen) {
+            // Keep the captured cold tail behind its own hold. Otherwise take a longer seed
+            // if the room published it before this frame's deferred open work started.
+            threadOpenSeedSession.applyUntargetedThreadSeed({ reread: !hasColdInitialTail });
+            if (hasColdInitialTail) firstPaint.ready();
           } else {
-            threadOpenSeedSession.startUntargetedSeedPrewarmWait(isCurrentThreadOpen);
+            threadOpenSeedSession.applyInitialRoomThreadSeed();
           }
-          if (!shouldScrollToLatestOnOpen) threadOpenSeedSession.applyInitialRoomThreadSeed();
           void startCache().catch(() =>
             logTimelineDebug(debugTraceId, 'thread-cache-hydrate-error')
           );
@@ -777,7 +775,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           cancelWork?.();
           warmup.cancel();
           firstPaint.cancel();
-          threadOpenSeedSession.cleanup();
           targetSession.cleanup();
         };
       },

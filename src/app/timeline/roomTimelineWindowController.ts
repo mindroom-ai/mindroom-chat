@@ -213,7 +213,6 @@ export const useRoomTimelineWindowController = (o: {
     return collectPriorityThreadSeedPrewarmRoots({
       room: o.room,
       threadFilteredEventEntries,
-      threadId: undefined,
       threadReplyCountMap: o.threadReplyCountMap,
       threadResolutionMap: o.threadResolutionMap,
       rangeEnd: activeTimelineRange.end,

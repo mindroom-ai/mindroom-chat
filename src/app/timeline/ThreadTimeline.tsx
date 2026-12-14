@@ -54,7 +54,6 @@ import type {
   ThreadOpenRuntime,
   ThreadRenderPort,
   ThreadRoute,
-  ThreadSeedOpenPort,
 } from '../threads/open/threadSessionTypes';
 import { useThreadBackPaginationController } from './threadBackPaginationController';
 import { useThreadPrependViewport } from './useThreadPrependViewport';
@@ -147,8 +146,6 @@ import type { RoomTimelineProps } from './RoomTimeline';
 let loadedCostModule: typeof import('../threads/loadFullThreadConversationCost') | undefined;
 
 const EMPTY_IDS: ReadonlySet<string> = new Set();
-const NOOP_SEED_PORT: ThreadSeedOpenPort = { waitForExistingOrQueued: () => undefined };
-
 export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { threadId: string }) {
   const {
     room,
@@ -346,7 +343,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           scheduler: engine.scheduler,
           debugTraceId: threadDebugTraceIdRef.current,
         }),
-      seed: NOOP_SEED_PORT,
       render: renderPort,
       viewport: {
         resetForOpen: () => {

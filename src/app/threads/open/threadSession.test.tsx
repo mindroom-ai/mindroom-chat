@@ -95,7 +95,6 @@ const openFixture = () => {
       iterations: 1,
       aborted: false,
     })),
-    seed: { waitForExistingOrQueued: () => undefined },
     render: {
       reset: vi.fn(() => rendered.clear()),
       append: vi.fn((_id, events: MatrixEvent[]) =>
@@ -712,9 +711,7 @@ describe('thread session opening', () => {
     });
     view.rerender({ roomId: route.roomId });
     act(() => {
-      expect(
-        view.session.commands.commitPage(lease, { kind: 'back-network' })
-      ).toBe(false);
+      expect(view.session.commands.commitPage(lease, { kind: 'back-network' })).toBe(false);
     });
     expect(view.session.snapshot.history.tailLoaded).toBe(false);
     view.unmount();
@@ -1854,7 +1851,6 @@ describe('thread session first paint', () => {
           iterations: 1,
           aborted: false,
         })),
-        seed: { waitForExistingOrQueued: () => undefined },
         render: {
           reset: vi.fn(() => rendered.clear()),
           append: vi.fn((_id, events: MatrixEvent[]) =>

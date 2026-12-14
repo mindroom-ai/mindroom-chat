@@ -58,7 +58,6 @@ const fixture = (renderedEvents: MatrixEvent[] = [], failedOpen = false) => {
     sessionId: 'session',
     beginCacheWrite: () => persist,
     reconcile: vi.fn(),
-    seed: { waitForExistingOrQueued: () => undefined },
     render: {
       reset: vi.fn(),
       append: vi.fn(() => {

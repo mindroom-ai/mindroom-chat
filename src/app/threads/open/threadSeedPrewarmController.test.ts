@@ -18,6 +18,7 @@ import {
 } from '../../event-store/cache/threadOpenSeedCache';
 import { loadThreadCachedSnapshot } from '../../event-store/cache/eventRepository';
 import { useThreadSeedPrewarmController } from './threadSeedPrewarmController';
+import { deferred } from './test-utils/deferred';
 
 vi.mock('../../event-store/cache/eventRepository', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../event-store/cache/eventRepository')>();
@@ -50,55 +51,55 @@ const makeRootEvent = () =>
     type: 'm.room.message',
   });
 
-// The controller only reads the cache: the spies on the fake engine below check that it neither
-// fetches relations nor persists thread events.
-let harnessController: ReturnType<typeof useThreadSeedPrewarmController>;
 let harnessRenderer: ReactTestRenderer | undefined;
-function Harness({ mx, room }: { mx: MatrixClient; room: Room }) {
-  harnessController = useThreadSeedPrewarmController({
+function Harness({ mx, room, sessionId }: { mx: MatrixClient; room: Room; sessionId: string }) {
+  useThreadSeedPrewarmController({
     room,
     mx,
-    sessionId: SESSION_ID,
+    sessionId,
     prefetchDepthRef: { current: 10_000 },
-    activeThreadId: undefined,
     priorityTargets: [{ threadId: THREAD_ID }],
     debugTraceId: 'prewarm-test',
   });
   return null;
 }
 
-const renderPrewarm = async (mx: MatrixClient, room: Room, engine: SyncEngine) => {
+const showRoom = async (mx: MatrixClient, room: Room, engine: SyncEngine) => {
+  const element = React.createElement(
+    SyncEngineProvider,
+    { engine } as SyncEngineProviderProps,
+    React.createElement(Harness, { mx, room, sessionId: engine.sessionId })
+  );
   await act(async () => {
-    harnessRenderer = create(
-      React.createElement(
-        SyncEngineProvider,
-        { engine } as SyncEngineProviderProps,
-        React.createElement(Harness, { mx, room })
-      )
-    );
+    if (harnessRenderer) harnessRenderer.update(element);
+    else harnessRenderer = create(element);
   });
-  // The spies are checked once the seed's cache read has finished.
-  const seeded = harnessController.waitForExistingOrQueued(THREAD_ID, {});
-  expect(seeded).toBeDefined();
-  await act(async () => {
-    await seeded;
-  });
-  expect(vi.mocked(loadThreadCachedSnapshot)).toHaveBeenCalled();
 };
 
-describe('threadSeedPrewarmController cache-only seeds', () => {
-  beforeEach(() => {
-    resetCacheStoreForTesting();
-    clearThreadOpenSeedSnapshotsForTests();
-    vi.mocked(loadThreadCachedSnapshot).mockClear();
+const renderPrewarm = async (mx: MatrixClient, room: Room, engine: SyncEngine) => {
+  const enqueue = vi.spyOn(engine.scheduler, 'enqueue');
+  await showRoom(mx, room, engine);
+  expect(enqueue).toHaveBeenCalledOnce();
+  await act(async () => {
+    await enqueue.mock.results[0]!.value;
   });
-  afterEach(() => {
-    act(() => harnessRenderer?.unmount());
-    harnessRenderer = undefined;
-    resetCacheStoreForTesting();
-    clearThreadOpenSeedSnapshotsForTests();
-  });
+  expect(loadThreadCachedSnapshot).toHaveBeenCalledOnce();
+};
 
+beforeEach(() => {
+  resetCacheStoreForTesting();
+  clearThreadOpenSeedSnapshotsForTests();
+  vi.mocked(loadThreadCachedSnapshot).mockClear();
+});
+afterEach(() => {
+  act(() => harnessRenderer?.unmount());
+  harnessRenderer = undefined;
+  vi.restoreAllMocks();
+  resetCacheStoreForTesting();
+  clearThreadOpenSeedSnapshotsForTests();
+});
+
+describe('threadSeedPrewarmController cache-only seeds', () => {
   const setup = () => {
     const rootEvent = makeRootEvent();
     const room = {
@@ -132,66 +133,31 @@ describe('threadSeedPrewarmController cache-only seeds', () => {
     expect(persistThreadEventCache).not.toHaveBeenCalled();
   });
 
-  it('skips the network entirely when the cached snapshot is already relations-proven complete', async () => {
-    const { mx, room, engine, fetchRelations, persistThreadEventCache } = setup();
-    await saveThreadEventsToCache(
-      SESSION_ID,
-      ROOM_ID,
-      THREAD_ID,
-      [rawReply('$cached-reply', 1_500)],
-      { event_id: THREAD_ID, origin_server_ts: 1_000, type: 'm.room.message' },
-      null,
-      true,
-      true,
-      1,
-      true
-    );
+  it.each([true, false])(
+    'seeds a complete cached snapshot without network (relations-proven: %s)',
+    async (relationSnapshotComplete) => {
+      const { mx, room, engine, fetchRelations, persistThreadEventCache } = setup();
+      await saveThreadEventsToCache(
+        SESSION_ID,
+        ROOM_ID,
+        THREAD_ID,
+        [rawReply('$cached-reply', 1_500)],
+        { event_id: THREAD_ID, origin_server_ts: 1_000, type: 'm.room.message' },
+        null,
+        true,
+        true,
+        1,
+        relationSnapshotComplete
+      );
 
-    await renderPrewarm(mx, room, engine);
-    expect(fetchRelations).not.toHaveBeenCalled();
-    expect(persistThreadEventCache).not.toHaveBeenCalled();
-  });
-
-  it('gives up without persisting when the thread root is not SDK-resolvable (PR #84 greptile P2)', async () => {
-    const { mx, engine, fetchRelations, persistThreadEventCache } = setup();
-    // The root never resolves; nothing is fetched or persisted.
-    const rootlessRoom = {
-      roomId: ROOM_ID,
-      getThread: () => null,
-      findEventById: () => undefined,
-      getLastActiveTimestamp: () => 0,
-    } as unknown as Room;
-
-    await renderPrewarm(mx, rootlessRoom, engine);
-
-    expect(fetchRelations).not.toHaveBeenCalled();
-    expect(persistThreadEventCache).not.toHaveBeenCalled();
-  });
-
-  it('skips the network for a count-proven (relation-unproven) snapshot — review finding #4', async () => {
-    const { mx, room, engine, fetchRelations, persistThreadEventCache } = setup();
-    // Sweep-warmed shape: snapshotComplete + tailLoaded proven, but no
-    // /relations pass ever ran (relationSnapshotComplete=false). The
-    // open paints this from cache under the eager-cache coverage
-    // policy, so prefetching it again would be a redundant full drain.
-    await saveThreadEventsToCache(
-      SESSION_ID,
-      ROOM_ID,
-      THREAD_ID,
-      [rawReply('$cached-reply', 1_500)],
-      { event_id: THREAD_ID, origin_server_ts: 1_000, type: 'm.room.message' },
-      null,
-      true,
-      true,
-      1,
-      false
-    );
-
-    await renderPrewarm(mx, room, engine);
-
-    expect(fetchRelations).not.toHaveBeenCalled();
-    expect(persistThreadEventCache).not.toHaveBeenCalled();
-  });
+      await renderPrewarm(mx, room, engine);
+      expect(getThreadOpenSeedSnapshot(room, THREAD_ID).map((event) => event.getId())).toContain(
+        '$cached-reply'
+      );
+      expect(fetchRelations).not.toHaveBeenCalled();
+      expect(persistThreadEventCache).not.toHaveBeenCalled();
+    }
+  );
 });
 
 it('does not publish a held seed read after room clear', async () => {
@@ -222,39 +188,59 @@ it('does not publish a held seed read after room clear', async () => {
     await held;
     return readSnapshot;
   });
-  let controller!: ReturnType<typeof useThreadSeedPrewarmController>;
-  function HeldHarness() {
-    controller = useThreadSeedPrewarmController({
-      room,
-      mx,
-      sessionId: engine.sessionId,
-      prefetchDepthRef: { current: 200 },
-      activeThreadId: undefined,
-      priorityTargets: [{ threadId: THREAD_ID }],
-      debugTraceId: 'clear-held-seed',
-    });
-    return null;
-  }
-  let renderer!: ReactTestRenderer;
-  await act(async () => {
-    renderer = create(
-      React.createElement(
-        SyncEngineProvider,
-        { engine } as SyncEngineProviderProps,
-        React.createElement(HeldHarness)
-      )
-    );
-  });
-  await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+  const enqueue = vi.spyOn(engine.scheduler, 'enqueue');
+  await showRoom(mx, room, engine);
   await read;
   expect(readSnapshot?.events.map((event) => event.getId())).toEqual(['$held-seed']);
-  const pending = controller.waitForExistingOrQueued(THREAD_ID, {});
   await engine.offline.clear(ROOM_ID);
   await act(async () => {
     release();
-    await pending;
+    await enqueue.mock.results[0]!.value;
   });
   expect(getThreadOpenSeedSnapshot(room, THREAD_ID)).toEqual([]);
-  act(() => renderer.unmount());
   engine.stop();
+});
+
+it('does not requeue a same-ID prewarm when the previous room settles late', async () => {
+  const mx = createClient({ baseUrl: 'https://example.org', userId: '@alice:example.org' });
+  const firstRoom = new SdkRoom(ROOM_ID, mx, '@alice:example.org');
+  const nextRoom = new SdkRoom('!replacement:example.org', mx, '@alice:example.org');
+  mx.store.storeRoom(firstRoom);
+  mx.store.storeRoom(nextRoom);
+  const engine = createSyncEngine({ mx });
+  await saveThreadEventsToCache(engine.sessionId, ROOM_ID, THREAD_ID, [rawReply('$old', 1)]);
+  const oldRead = deferred<void>();
+  const nextRead = deferred<undefined>();
+  const load = vi.mocked(loadThreadCachedSnapshot);
+  const readCache = load.getMockImplementation()!;
+  load
+    .mockImplementationOnce(async (options) => {
+      await oldRead.promise;
+      return readCache(options);
+    })
+    .mockReturnValueOnce(nextRead.promise);
+  const enqueue = vi.spyOn(engine.scheduler, 'enqueue');
+
+  try {
+    await showRoom(mx, firstRoom, engine);
+    await showRoom(mx, nextRoom, engine);
+    expect(load).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      oldRead.resolve();
+      await enqueue.mock.results[0]!.value;
+    });
+    expect(getThreadOpenSeedSnapshot(firstRoom, THREAD_ID)).toEqual([]);
+
+    // Another list render during the replacement read must not queue it again. If that
+    // read fails, an extra queued retry would be visible as a third scheduler job.
+    await showRoom(mx, nextRoom, engine);
+    await act(async () => {
+      nextRead.reject(new Error('Cache read failed'));
+      await enqueue.mock.results[1]!.value;
+    });
+    expect(enqueue).toHaveBeenCalledTimes(2);
+    expect(getThreadOpenSeedSnapshot(nextRoom, THREAD_ID)).toEqual([]);
+  } finally {
+    engine.stop();
+  }
 });

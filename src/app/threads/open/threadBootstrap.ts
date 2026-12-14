@@ -21,8 +21,6 @@ import { reactionOrEditEvent } from '../../matrix/room';
 import { mergeThreadBackfillEvents } from '../../event-store/cache/threadCacheSnapshot';
 import { getThreadOpenSeedSnapshot } from '../../event-store/cache/threadOpenSeedCache';
 
-export const THREAD_OPEN_PREWARM_WAIT_MS = 400;
-
 const VISIBLE_THREAD_CACHE_PREWARM_LIMIT = 8;
 const VISIBLE_THREAD_CACHE_PREWARM_MIN_REPLY_COUNT = 20;
 const VISIBLE_THREAD_CACHE_PREWARM_OVERSCAN = 8;
@@ -148,7 +146,6 @@ export const getLoadedThreadModelSeedEvents = (room: Room, threadId: string): Ma
 export const collectPriorityThreadSeedPrewarmRoots = ({
   room,
   threadFilteredEventEntries,
-  threadId,
   threadReplyCountMap,
   threadResolutionMap,
   rangeEnd,
@@ -156,14 +153,11 @@ export const collectPriorityThreadSeedPrewarmRoots = ({
 }: {
   room: Room;
   threadFilteredEventEntries: TimelineEventEntry[];
-  threadId?: string;
   threadReplyCountMap: Map<string, number>;
   threadResolutionMap: Map<string, { isResolved: boolean }>;
   rangeStart: number;
   rangeEnd: number;
 }): ThreadSeedPrewarmTarget[] => {
-  if (threadId) return [];
-
   const candidateRoots = new Map<string, ThreadSeedPrewarmTarget>();
 
   const recordCandidate = (expectedThreadId: string, replyCount: number, visible: boolean) => {

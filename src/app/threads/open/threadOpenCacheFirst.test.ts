@@ -22,9 +22,6 @@ const makeDefaultOptions = () => {
     }),
   };
   const room = makeRoom({ liveEvents: [root], threads: [thread] });
-  const threadOpenSeedSession = {
-    applyInitialUntargetedThreadSeed: vi.fn(),
-  };
 
   return {
     debugTraceId: 'test',
@@ -52,7 +49,6 @@ const makeDefaultOptions = () => {
     onCacheHydrated: vi.fn(),
     shouldScrollToLatestOnOpen: true,
     threadId: '$root',
-    threadOpenSeedSession,
     threadTimeline,
   };
 };
@@ -101,7 +97,6 @@ describe('runThreadOpenCacheFirst', () => {
     const result = await runThreadOpenCacheFirst(opts as never);
 
     expect(result).toEqual({ hydratedCachedPage: cachedPage, shouldContinue: false });
-    expect(opts.threadOpenSeedSession.applyInitialUntargetedThreadSeed).not.toHaveBeenCalled();
     expect(opts.onCacheHydrated).toHaveBeenCalled();
     expect(opts.threadTimeline.setPaginationToken).not.toHaveBeenCalled();
     expect(opts.onCacheHydrated).toHaveBeenCalledWith(true);
@@ -159,9 +154,6 @@ describe('runThreadOpenCacheFirst', () => {
     // The partial path does not pin to bottom here — that happens in
     // the lifecycle controller after the SDK drain completes.
     expect(opts.pinThreadToBottomOnOpen).not.toHaveBeenCalled();
-    // No usable-cache seed replay either: the snapshot is usable, so
-    // the untargeted seed is skipped and paint comes from hydration.
-    expect(opts.threadOpenSeedSession.applyInitialUntargetedThreadSeed).not.toHaveBeenCalled();
     // The choke-point reconcile is the ONLY network-side work the
     // cache-first path triggers for a partial snapshot.
     expect(opts.scheduleReconcile).toHaveBeenCalledTimes(1);
@@ -306,14 +298,13 @@ describe('runThreadOpenCacheFirst', () => {
     expect(supplementalMock.mock.calls.length).toBe(preCalls);
   });
 
-  it('applies the initial seed and continues when no usable cache exists', async () => {
+  it('continues and reconciles when no usable cache exists', async () => {
     const opts = makeDefaultOptions();
     opts.hydrateThreadFromCache.mockResolvedValue(undefined);
 
     const result = await runThreadOpenCacheFirst(opts as never);
 
     expect(result).toEqual({ hydratedCachedPage: undefined, shouldContinue: true });
-    expect(opts.threadOpenSeedSession.applyInitialUntargetedThreadSeed).toHaveBeenCalledTimes(1);
     expect(opts.onCacheHydrated).toHaveBeenCalled();
     // ISSUE-207 AC2 revision (2026-07-04): STRONGER invariant. The
     // pre-revision code let the no-cache path fall through to the

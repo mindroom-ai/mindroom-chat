@@ -64,19 +64,12 @@ export type ThreadOpenViewportPort = {
   resetAfterLeave(): void;
   requestLatestPin(): void;
 };
-export type ThreadSeedOpenPort = {
-  waitForExistingOrQueued(
-    threadId: string,
-    options: { traceId?: string }
-  ): Promise<void> | undefined;
-};
 export type ThreadOpenRuntime = {
   room: Room;
   mx: MatrixClient;
   sessionId: string;
   beginCacheWrite: () => PersistThreadEventCache;
   reconcile: ScheduleReconcileFn;
-  seed: ThreadSeedOpenPort;
   render: ThreadRenderPort;
   viewport: ThreadOpenViewportPort;
   debugTraceId?: string;

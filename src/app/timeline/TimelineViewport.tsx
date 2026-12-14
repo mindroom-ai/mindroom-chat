@@ -88,7 +88,11 @@ import {
   requestBottomPin,
 } from './bottomFollowOwner';
 import { useFooterBottomPin } from './useFooterBottomPin';
-import { useFlickStop, useReaderGestureNotification, useTimelineScrollElement } from './roomTimelineScroll';
+import {
+  useFlickStop,
+  useReaderGestureNotification,
+  useTimelineScrollElement,
+} from './roomTimelineScroll';
 import { useViewScopedState, type ViewScopedFlag } from './roomTimelineViewScope';
 import type { ThreadBackPaginationController } from './threadBackPaginationController';
 import {
