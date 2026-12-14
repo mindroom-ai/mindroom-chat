@@ -293,8 +293,12 @@ export const toPlainText = (node: Descendant | Descendant[]): string => {
   return text.endsWith('\n') ? text.slice(0, -1) : text;
 };
 
+// The backend's command_input strips this literal prefix before peeling off leading mentions.
+const VOICE_PREFIX = '🎤 ';
+
 /** Agents read the Matrix plain body for commands. Delimit code in the leading command word. */
 const protectCodeCommandBody = (document: Descendant[]): Descendant[] => {
+  let beforePrefix = true;
   for (const [index, block] of document.entries()) {
     if (!('type' in block) || block.type !== BlockType.Paragraph) break;
     // Links are transparent in the plain body, including any code-marked text in their labels.
@@ -304,10 +308,18 @@ const protectCodeCommandBody = (document: Descendant[]): Descendant[] => {
     let inName = false;
     for (const [i, child] of children.entries()) {
       if (!Text.isText(child)) {
-        if (!inName && child.type === BlockType.Mention) continue;
+        if (!inName && child.type === BlockType.Mention) {
+          beforePrefix = false;
+          continue;
+        }
         return document;
       }
-      const candidate = inName ? child.text : child.text.trimStart();
+      let candidate = inName ? child.text : child.text.trimStart();
+      if (!candidate) continue;
+      if (beforePrefix && candidate.startsWith(VOICE_PREFIX)) {
+        candidate = candidate.slice(VOICE_PREFIX.length).trimStart();
+      }
+      beforePrefix = false;
       if (!candidate) continue;
       if (!inName && !/^[!/]/.test(candidate)) return document;
       if (child.code && /^\S/.test(candidate)) {

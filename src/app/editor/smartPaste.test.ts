@@ -76,6 +76,20 @@ describe('smart paste', () => {
     expect(toMatrixCustomHTML(editor.children, { markdown: true })).toContain(html);
   });
 
+  it('uses ordinary paste to replace part of a Markdown link destination', () => {
+    const draft = '[Docs](https://example.org/old)';
+    const editor = editorWith([paragraph(draft)]);
+    Transforms.select(editor, {
+      anchor: { path: [0, 0], offset: draft.indexOf('old') },
+      focus: { path: [0, 0], offset: draft.indexOf(')') },
+    });
+    expect(insertSmartPaste(editor, 'new', 'code', clipboard(), true)).toBeUndefined();
+    editor.insertText('new');
+    expect(toMatrixCustomHTML(editor.children, { markdown: true })).toContain(
+      '<a href="https://example.org/new">Docs</a>'
+    );
+  });
+
   it.each([false, true])('types after a Markdown inline paste (redo: %s)', (redo) => {
     const initial = [paragraph('Run this: ')];
     const editor = editorWith(initial);

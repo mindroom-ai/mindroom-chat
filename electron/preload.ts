@@ -120,7 +120,9 @@ const bridge = {
   },
   isWindowFocused: () => windowFocused,
   getPasteSource: (): DesktopPasteSource => {
-    if (!trustedPaste || trustedPaste.eventPhase === Event.NONE) return 'none';
+    const event = trustedPaste;
+    trustedPaste = undefined;
+    if (!event?.isTrusted || event.eventPhase === Event.NONE) return 'none';
     const source: unknown = ipcRenderer.sendSync('desktop:paste-source');
     return source === 'code' || source === 'vscode' ? source : 'none';
   },

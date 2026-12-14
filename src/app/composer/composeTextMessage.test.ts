@@ -203,6 +203,21 @@ describe('composeTextMessage', () => {
     expect(compose([line({ text: '/plain ' }, code)], false)?.body).toBe('/compact');
   });
 
+  it('protects code commands after the backend voice prefix but keeps typed commands literal', () => {
+    const voice = { text: '🎤 ' };
+    const code = { text: '/compact', code: true };
+    const agent = createMentionElement('@agent:example.org', '@Agent', true);
+    expect(compose([line(voice, code)], false)?.body).toBe('🎤 `/compact`');
+    expect(compose([line(voice, agent, { text: ' ' }, code)], false)?.body).toBe(
+      '🎤 @Agent `/compact`'
+    );
+    expect(compose([line({ text: '🎤 /compact', code: true })], false)?.body).toBe('`🎤 /compact`');
+    expect(compose([line({ text: '🎤 /compact' })], false)?.body).toBe('🎤 /compact');
+    expect(compose([line({ text: '🎤 /schedule ' }, code)], false)?.body).toBe(
+      '🎤 /schedule /compact'
+    );
+  });
+
   it("sends a MindRoom command as typed, for the room's agents to answer", () => {
     for (const text of [
       '/schedule in 5 min do x',

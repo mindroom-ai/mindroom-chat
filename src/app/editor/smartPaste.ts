@@ -175,8 +175,8 @@ const markdownSelectionBypassesPaste = (
       return text;
     });
     const source = lines.join('\n');
-    // Let ordinary paste fill an explicit Markdown link opener before the user closes it.
-    const link = /\[[^[\]\n]*\]\([ \t]*$/.exec(source.slice(0, from));
+    // Let ordinary paste fill or edit an explicit Markdown link destination.
+    const link = /\[[^[\]\n]*\]\([ \t]*[^\s()]*$/.exec(source.slice(0, from));
     // An odd backslash run before the replacement would escape the opening backtick.
     return (
       (link !== null && !hasEscapingBackslash(source, link.index)) ||

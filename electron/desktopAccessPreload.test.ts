@@ -137,10 +137,19 @@ it.each([true, false])(
     // Blink may run a microtask checkpoint between the native capture and bubble listeners.
     await Promise.resolve();
     expect(bridge.getPasteSource?.()).toBe('code');
+    expect(bridge.getPasteSource?.()).toBe('none');
     expect(sendSync).toHaveBeenCalledExactlyOnceWith('desktop:paste-source');
     sendSync.mockReturnValueOnce('com.apple.Terminal');
+    paste?.[1](trusted);
     expect(bridge.getPasteSource?.()).toBe('none');
+    expect(sendSync).toHaveBeenCalledTimes(2);
+    paste?.[1](trusted);
+    trusted.isTrusted = false;
+    expect(bridge.getPasteSource?.()).toBe('none');
+    trusted.isTrusted = true;
+    paste?.[1](trusted);
     trusted.eventPhase = Event.NONE;
     expect(bridge.getPasteSource?.()).toBe('none');
+    expect(sendSync).toHaveBeenCalledTimes(2);
   }
 );
