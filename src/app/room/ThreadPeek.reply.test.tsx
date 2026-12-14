@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import {
   ClientEvent,
   createClient,
+  EventStatus,
   MatrixEvent,
   Room,
   RoomEvent,
@@ -166,6 +167,17 @@ it('hides a reply known only from the cached root after a valid sync redaction',
   expect(getBundledThreadPreviews(room, staleRoot).reply).toBeUndefined();
   expect(invalid.getAssociatedId()).toBeUndefined();
   expect(invalid.getContent().redacts).toBeUndefined();
+});
+
+it('keeps the latest confirmed reply above a failed local echo', () => {
+  const root = message(ROOT, ME, 1, 'Plan');
+  const confirmed = message('$confirmed', ME, 10, 'Sent reply');
+  const failed = message(`~${ROOM}:failed`, ME, 20, 'Unsent reply');
+  failed.setStatus(EventStatus.NOT_SENT);
+  fixture(root, [confirmed, failed]).show();
+
+  expect(screen.getByText('Sent reply')).toBeTruthy();
+  expect(screen.queryByText('Unsent reply')).toBeNull();
 });
 
 it('drops the stale root count after redacting a reply in a fully loaded thread', () => {

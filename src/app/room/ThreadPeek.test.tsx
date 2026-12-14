@@ -647,6 +647,29 @@ describe('Thread Peek on message links', () => {
     expect(card.getByText('Earlier work.')).toBeTruthy();
   });
 
+  it.each(['strong', 'image'])('shows the destination of a misleading %s label as text', (kind) => {
+    const label = 'https://expected.example';
+    const destination = 'https://elsewhere.example/path';
+    const markup =
+      kind === 'strong'
+        ? `<strong>${label}</strong>`
+        : `<img src="mxc://example.org/badge" alt="${label}">`;
+    edit(f.first, {
+      body: label,
+      format: 'org.matrix.custom.html',
+      formatted_body: `<p><a href="${destination}">${markup}</a></p>`,
+    });
+    render(f.view());
+    const card = openPeek();
+    expect(card.queryByRole('link', { name: label })).toBeNull();
+    const text = card.getByText(destination);
+    expect(text.closest('a')).toBeNull();
+    fireEvent.click(text);
+    expect(screen.getAllByRole('dialog')).toEqual([
+      screen.getByRole('dialog', { name: 'Berth plans' }),
+    ]);
+  });
+
   it('renders a question passively without plugin controls, URL previews, attachment loads or nested peeks', () => {
     edit(f.first, {
       body: 'Which route?',

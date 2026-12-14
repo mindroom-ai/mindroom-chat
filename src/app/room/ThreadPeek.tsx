@@ -18,6 +18,7 @@ import {
   getBundledThreadReplyRevision,
 } from '../event-store/threads/threadBundledPreviews';
 import { resolveThreadRevision } from '../event-store/threads/threadRevision';
+import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { useThreadSummaryStateMap } from '../event-store/threads/threadSummaryState';
 import {
   getKnownThreadReplyCount,
@@ -170,7 +171,8 @@ export function ThreadPeek({
   const { foldedReplyIds } = getFoldedAttachmentReplies(attachments, threadId);
   const resolveVisibleReply = (event: MatrixEvent) => {
     const id = event.getId();
-    if (!id || !isTargetCopy(event) || isKnownRedactedEventId(room, id)) return undefined;
+    if (!isConfirmedMatrixEventId(id) || !isTargetCopy(event) || isKnownRedactedEventId(room, id))
+      return undefined;
     const loaded = thread.findEventById(id);
     const revision = resolveRevision(event, loaded);
     // Check the winning content, not each copy: a stale bundle may still carry an open prompt.
@@ -282,6 +284,7 @@ export function ThreadPeek({
         linkifyOpts: LINKIFY_OPTS,
         matrixMentions: false,
         mxcImages: false,
+        passive: true,
       }),
     [mx, roomId]
   );
