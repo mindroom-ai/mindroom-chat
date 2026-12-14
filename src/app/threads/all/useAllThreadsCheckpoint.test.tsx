@@ -3301,13 +3301,13 @@ it('keeps hydrated rows on an equal refresh but still honors removals during the
   const replies = { timeline: room.getLiveTimeline(), count: 0 };
   snapshot.commit(initial.id, { fact: initial, local, replies });
   const page = [(await savedRow())!];
-  snapshot.include(page, true);
+  snapshot.include(page, 'refresh');
   expect.soft(snapshot.read().get(initial.id)?.fact).toBe(initial);
   expect.soft(snapshot.read().get(initial.id)?.local).toBe(local);
   expect.soft(snapshot.read().get(initial.id)?.replies).toBe(replies);
   await deleteRoomEventsFromCache(SESSION, ORCHARD, [initial.id]);
   expect(snapshot.read().has(initial.id)).toBe(false);
-  snapshot.include(page, true);
+  snapshot.include(page, 'refresh');
   expect(snapshot.read().has(initial.id)).toBe(false);
 });
 
@@ -3423,6 +3423,8 @@ const coldVisit = (children = [ORCHARD]) => {
   vi.mocked(mx.http.authedRequest).mockReturnValue(new Promise(() => {}));
   const room = roomById.get(ORCHARD)!;
   const space = new Room('!plants:example.org', mx, ME);
+  space.updateMyMembership(KnownMembership.Join);
+  mx.store.storeRoom(space);
   store.set(roomToParentsAtom, {
     type: 'PUT',
     parent: space.roomId,
@@ -3432,9 +3434,12 @@ const coldVisit = (children = [ORCHARD]) => {
   for (const r of roomById.values())
     vi.spyOn(r, 'fetchRoomThreads').mockReturnValue(new Promise(() => {}));
   const wrapper = controllerWrapper(client);
-  const multi = (scope: 'space' | 'all') =>
+  const multi = (scope: 'space' | 'all', target = space) =>
     renderHook(
-      () => useAllThreadsController(scope === 'all' ? ALL_THREADS_SCOPE : { kind: 'space', space }),
+      () =>
+        useAllThreadsController(
+          scope === 'all' ? ALL_THREADS_SCOPE : { kind: 'space', space: target }
+        ),
       { wrapper }
     );
   const compact = (events: MatrixEvent[] = [], ignoredUsersSet = new Set<string>()) => {
@@ -4319,9 +4324,10 @@ it('restores older scoped facts without paging and never drops live roots', asyn
   expect(read).not.toHaveBeenCalled();
   act(() => visit.store.set(filter, null));
   space.unmount();
+  read.mockReturnValueOnce(new Promise(() => {}));
   const warm = visit.multi('space');
-  expect(warm.result.current.displayKeys).toEqual([live.key]);
-  await waitFor(() => expect(warm.result.current.displayKeys).toHaveLength(621));
+  expect(warm.result.current.displayKeys).toHaveLength(621);
+  expect(warm.result.current.result.entryByKey.get(live.key)).toBe(live);
 });
 
 it('restores a bounded Space catalogue across rooms before applying the room filter', async () => {
@@ -4352,7 +4358,60 @@ it('restores a bounded Space catalogue across rooms before applying the room fil
   expect(checkpoint().hasMore).toBe(false);
   act(() => space.result.current.resetFilters());
   expect(count()).toBe(THREAD_CATALOGUE_LIMIT + 513);
+  const anchor = getCrossRoomThreadIndexKey(GARDEN, '$row0');
+  space.result.current.scrollMemory.set(visit.space.roomId, {
+    scrollTop: 10,
+    anchors: [{ key: anchor, offset: 0 }],
+  });
+  space.unmount();
+  const back = visit.multi('space');
+  expect(back.result.current.checkpoint.ready).toBe(false);
+  await waitFor(
+    () => expect(back.result.current.displayKeys).toHaveLength(THREAD_CATALOGUE_LIMIT),
+    {
+      timeout: 5000,
+    }
+  );
+  expect(back.result.current.displayKeys).toContain(anchor);
+  expect(back.result.current.checkpoint.hasMore).toBe(true);
 }, 15000);
+
+it.each(['scope', 'Space object', 'room object', 'room set', 'room lease'] as const)(
+  'does not borrow a completed Space catalogue after a change of %s',
+  async (change) => {
+    await save(ORCHARD, 'Cached orchard notes');
+    const { room, space, store, multi } = coldVisit();
+    const mx = room.client;
+    const first = multi('space');
+    await waitFor(() => expect(first.result.current.displayKeys).toHaveLength(1));
+    first.unmount();
+
+    let target = space;
+    if (change === 'scope' || change === 'Space object') {
+      target = new Room(change === 'scope' ? '!other:example.org' : space.roomId, mx, ME);
+      target.updateMyMembership(KnownMembership.Join);
+      mx.store.storeRoom(target);
+    }
+    if (change === 'scope' || change === 'room set')
+      store.set(roomToParentsAtom, {
+        type: 'PUT',
+        parent: target.roomId,
+        children: change === 'room set' ? [ORCHARD, GARDEN] : [ORCHARD],
+        chatRoom: false,
+      });
+    if (change === 'room object') {
+      const replacement = new Room(ORCHARD, mx, ME);
+      replacement.updateMyMembership(KnownMembership.Join);
+      mx.store.storeRoom(replacement);
+    }
+    if (change === 'room lease') await clearRoomCachedContent(SESSION, ORCHARD);
+
+    vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint').mockReturnValue(new Promise(() => {}));
+    const back = multi('space', target);
+    expect(back.result.current.checkpoint.ready).toBe(false);
+    expect(back.result.current.displayKeys).toEqual([]);
+  }
+);
 
 it('shows a new live match on return to a Space whose filter matched nothing', async () => {
   await save(ORCHARD, 'Stored orchard notes');
@@ -4511,7 +4570,7 @@ it.each(['group', 'columns'] as const)(
   }
 );
 
-it('keeps a room filter loading until a warm Space restores its cached matches', async () => {
+it('shows cached-only room matches while a warm Space reads new discoveries', async () => {
   stubResizeObserver();
   await save(GARDEN, 'Cached garden notes');
   const { room, space, store, wrapper } = coldVisit([ORCHARD, GARDEN]);
@@ -4533,6 +4592,9 @@ it('keeps a room filter loading until a warm Space restores its cached matches',
   await waitFor(() => expect(children.every(roomThreadListIsListed)).toBe(true));
   view.rerender(null);
 
+  await seedFacts(captureAllThreadsWriteLease(SESSION, GARDEN), [
+    fact('$gate', 'New garden notes'),
+  ]);
   const cached = await loadAllThreadsCheckpoint(SESSION, [ORCHARD, GARDEN], { global: false });
   let release!: () => void;
   const pending = new Promise<typeof cached>((resolve) => {
@@ -4540,11 +4602,14 @@ it('keeps a room filter loading until a warm Space restores its cached matches',
   });
   vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint').mockReturnValueOnce(pending);
   view.rerender(page);
-  expect(view.container.querySelector('[data-thread-count]')?.textContent).toBe('…');
-  expect(view.container.querySelector('[data-space-threads-loading]')).not.toBeNull();
-  expect(screen.queryByText('No threads match current filters.')).toBeNull();
+  const count = () => view.container.querySelector('[data-thread-count]')?.textContent;
+  expect.soft(count()).toBe('1');
+  expect.soft(view.container.querySelector('[data-space-threads-loading]')).toBeNull();
+  expect(screen.queryByText('Cached garden notes')).not.toBeNull();
+  expect(screen.queryByText('New garden notes')).toBeNull();
   release();
-  await screen.findByText('Cached garden notes');
+  await screen.findByText('New garden notes');
+  expect(count()).toBe('2');
 });
 
 it.each(['columns', 'group'] as const)('keeps Space %s warm on return', async (layout) => {
@@ -4605,8 +4670,16 @@ it.each(['columns', 'group'] as const)('keeps Space %s warm on return', async (l
     });
   view.rerender(page);
   expect(read).toHaveBeenCalledOnce();
-  expect(count()).toBe('…');
+  expect(count()).toBe('2');
+  const quiet = view.container.querySelector('[data-workflow-count="quiet"]');
+  expect(quiet?.textContent).toBe('2');
   expectOverview();
+  fireEvent.click(view.container.querySelector('[data-filters-button]')!);
+  fireEvent.click(screen.getByRole('tab', { name: /^Rooms/ }));
+  const roomName = room.name || room.roomId;
+  expect(document.querySelector(`[data-room-option="${ORCHARD}"]`)?.textContent).toBe(
+    `${roomName}2`
+  );
   release();
   await waitFor(() => expect(count()).toBe('2'));
 });

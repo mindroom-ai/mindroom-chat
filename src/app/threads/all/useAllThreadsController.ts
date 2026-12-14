@@ -204,6 +204,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     live: liveEntries,
     paused,
     global: outsideView ? undefined : global,
+    space,
     showLiveWhileRestoring,
     scrollMemory,
     scopeKey,

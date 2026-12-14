@@ -223,13 +223,26 @@ export const createAllThreadsRoomSnapshot = (
     pending: new Set<string>(),
     read: (): ReadonlyMap<string, AllThreadsRow> => read(),
     retainEdits,
-    include(page: readonly AllThreadsFact[], refresh: boolean, pageVersion = lease.version) {
+    include(
+      page: readonly AllThreadsFact[],
+      mode: 'append' | 'refresh' | 'replace',
+      pageVersion = lease.version
+    ) {
       // A removal may have been processed while this older page was hydrating. Recheck it on read.
       version = Math.min(version, pageVersion);
+      if (mode === 'replace') {
+        // A fresh bounded page (including saved anchors) supersedes earlier pagination.
+        const keep = new Set(page.map(({ id }) => id));
+        rows.forEach((_row, id) => {
+          if (!keep.has(id) && !changed.has(id)) rows.delete(id);
+        });
+        lastChild = undefined;
+      }
       for (const fact of page) {
         const { id } = fact;
         const row = rows.get(id);
-        if (changed.has(id) || (row && (!refresh || arePlainValuesEqual(row.fact, fact)))) continue;
+        if (changed.has(id) || (row && (mode === 'append' || arePlainValuesEqual(row.fact, fact))))
+          continue;
         rows.set(id, { fact });
         lastChild = undefined;
       }
