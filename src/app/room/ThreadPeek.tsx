@@ -27,6 +27,7 @@ import { timeHourMinute } from '../lib/time';
 import {
   getRetainedThreadSummaryReply,
   getThreadSummaryReplyThrough,
+  peekRetainedThreadSummaryReply,
 } from '../matrix/client/unopenedThreadEdits';
 import { isKnownRedactedEventId } from '../matrix/eventRevision';
 import { useIgnoredUsers } from '../matrix/hooks/useIgnoredUsers';
@@ -37,6 +38,7 @@ import { isAiRunStreaming } from '../matrix/protocol/aiRun';
 import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { isFoldedSecretRequestEvent } from '../matrix/protocol/secretRequestPreview';
 import { isThreadSummaryEvent } from '../matrix/protocol/threadSummary';
+import { MINDROOM_TOOL_APPROVAL_EVENT } from '../matrix/protocol/toolApproval';
 import { getMemberDisplayName } from '../matrix/room';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import {
@@ -71,7 +73,20 @@ export const resolveThreadPeek = (mx: MatrixClient, href: string): ThreadPeekTar
   const room = roomId ? mx.getRoom(roomId) : null;
   if (!room || !isJoinedRoom(room)) return undefined;
   const rootId = room.findEventById(eventId)?.threadRootId;
-  const thread = room.getThread(eventId) ?? (rootId ? room.getThread(rootId) : undefined);
+  const thread =
+    room.getThread(eventId) ??
+    (rootId ? room.getThread(rootId) : undefined) ??
+    // Unopened threads can hold a reply only in the summary, outside the room's event index.
+    room
+      .getThreads()
+      .find((candidate) =>
+        [candidate.replyToEvent, peekRetainedThreadSummaryReply(candidate)].some(
+          (reply) =>
+            reply?.getId() === eventId &&
+            reply.getRoomId() === roomId &&
+            reply.threadRootId === candidate.id
+        )
+      );
   return thread ? { room, thread } : undefined;
 };
 
@@ -117,6 +132,7 @@ export function ThreadPeek({
     event.threadRootId === threadId &&
     !fromIgnoredSender(event) &&
     isVisibleThreadReplyEvent(event, room) &&
+    event.getType() !== MINDROOM_TOOL_APPROVAL_EVENT &&
     !isThreadSummaryEvent(event) &&
     !isKnownRedactedEventId(room, event.getId()!) &&
     !isFoldedSecretRequestEvent(event, mx.getUserId() ?? undefined, room);

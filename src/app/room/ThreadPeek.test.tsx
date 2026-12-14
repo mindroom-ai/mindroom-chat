@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import parse from 'html-react-parser';
 import {
   createClient,
   MatrixEvent,
@@ -20,6 +21,8 @@ import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { getMatrixToRoomEvent } from '../matrix/matrix-to';
 import { registerTrustClient } from '../matrix/protocol/agentTrustStore';
 import {
+  getReactCustomHtmlParser,
+  LINKIFY_OPTS,
   makeMentionCustomProps,
   renderMatrixMention,
 } from '../messages/html/react-custom-html-parser';
@@ -239,20 +242,49 @@ afterEach(() => {
 });
 
 describe('Thread Peek on message links', () => {
-  it('defers thread work until a named link stays still, then reads the linked room without history', () => {
-    const find = vi.spyOn(f.room, 'getThread');
-    render(f.view(renderMatrixMention(f.mx, SOURCE, href(), props, 'Read update')));
-    pointer(named());
-    wait(HOVER_CARD_DELAY_MS - 1);
-    expect(find).not.toHaveBeenCalled();
-    expect(screen.queryByRole('dialog')).toBeNull();
-    wait(1);
-    const card = within(peek());
-    expect(card.getByText('Harbor operations')).toBeTruthy();
-    expect(card.getByRole('heading', { name: 'Berth plans' })).toBeTruthy();
-    expect(card.getByText('The latest forecast.')).toBeTruthy();
-    expect(f.request).not.toHaveBeenCalled();
-  });
+  it.each([ROOT, '$reply'])(
+    'defers thread lookup for %s and previews the linked room without fetching history',
+    (id) => {
+      if (id !== ROOT) expect(f.room.findEventById(id)).toBeUndefined();
+      const find = vi.spyOn(f.room, 'getThread');
+      const findSummaries = vi.spyOn(f.room, 'getThreads');
+      render(f.view(renderMatrixMention(f.mx, SOURCE, href(id), props, 'Read update')));
+      pointer(named());
+      wait(HOVER_CARD_DELAY_MS - 1);
+      expect(find).not.toHaveBeenCalled();
+      expect(findSummaries).not.toHaveBeenCalled();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      wait(1);
+      const card = within(peek());
+      expect(card.getByText('Harbor operations')).toBeTruthy();
+      expect(card.getByRole('heading', { name: 'Berth plans' })).toBeTruthy();
+      expect(card.getByText('The latest forecast.')).toBeTruthy();
+      expect(f.request).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(['around the link', 'inside the link'])(
+    'blocks hover and focus until a spoiler %s is revealed',
+    (placement) => {
+      const label = 'Read update';
+      const link = (text: string) => `<a href="${href()}">${text}</a>`;
+      const spoiler = (text: string) => `<span data-mx-spoiler="Plot">${text}</span>`;
+      const html = placement === 'around the link' ? spoiler(link(label)) : link(spoiler(label));
+      render(
+        f.view(parse(html, getReactCustomHtmlParser(f.mx, SOURCE, { linkifyOpts: LINKIFY_OPTS })))
+      );
+      const opener = document.querySelector<HTMLAnchorElement>('a[data-mention-event-id]')!;
+      pointer(screen.getByText(label));
+      wait();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      void act(() => opener.focus());
+      wait();
+      expect(screen.queryByRole('dialog')).toBeNull();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Plot' }));
+      expect(openPeek().getByText('The latest forecast.')).toBeTruthy();
+    }
+  );
 
   it('changes targets without stacking cards and tolerates crossing to the automatic pill’s card', () => {
     render(f.view());

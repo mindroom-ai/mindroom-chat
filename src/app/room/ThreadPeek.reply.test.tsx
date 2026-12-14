@@ -7,6 +7,7 @@ import { translateFromEn } from '../../test/utils/i18n';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { registerTrustClient } from '../matrix/protocol/agentTrustStore';
+import { MINDROOM_TOOL_APPROVAL_EVENT } from '../matrix/protocol/toolApproval';
 import { ThreadPeek } from './ThreadPeek';
 
 vi.mock('react-i18next', async (original) => ({
@@ -42,10 +43,11 @@ function fixture(root: MatrixEvent, events: MatrixEvent[], summary?: MatrixEvent
   mx.store.storeRoom(room);
   const thread = room.createThread(ROOT, root, [], false);
   vi.spyOn(thread, 'events', 'get').mockReturnValue(events);
-  vi.spyOn(thread, 'replyToEvent', 'get').mockReturnValue(summary);
+  const summaryReply = vi.spyOn(thread, 'replyToEvent', 'get').mockReturnValue(summary);
   return {
     mx,
     thread,
+    summaryReply,
     show: () =>
       render(
         <MemoryRouter>
@@ -86,6 +88,41 @@ it('hides ignored replies from all sources and does not fall back to the ignored
   expect(screen.queryByText(IGNORED)).toBeNull();
   expect(screen.queryByText(/Ignored .* (reply|text)/)).toBeNull();
 });
+
+it.each(['timeline', 'summary', 'bundle'])(
+  'keeps a streaming reply above a %s approval',
+  (source) => {
+    const root = message(ROOT, ME, 1, 'Plan');
+    const reply = message('$progress', AGENT, 10, 'Looking into it');
+    reply.event.content!['io.mindroom.stream_status'] = 'streaming';
+    const approval = new MatrixEvent({
+      ...reply.event,
+      event_id: '$approval',
+      type: MINDROOM_TOOL_APPROVAL_EVENT,
+      origin_server_ts: 20,
+      content: {
+        status: 'pending',
+        'm.relates_to': { rel_type: 'm.thread', event_id: ROOT },
+      },
+    });
+    const events = [reply];
+    const f = fixture(root, events, reply);
+    f.show();
+    expect(screen.getByText('Looking into it')).toBeTruthy();
+
+    void act(() => {
+      if (source === 'timeline') events.push(approval);
+      if (source === 'summary') f.summaryReply.mockReturnValue(approval);
+      if (source === 'bundle') {
+        root.setUnsigned({
+          'm.relations': { 'm.thread': { 'io.mindroom.latest_reply': approval.event } },
+        });
+      }
+      f.thread.emit(ThreadEvent.Update, f.thread);
+    });
+    expect(screen.getByText('Looking into it')).toBeTruthy();
+  }
+);
 
 it('brings a finishing reply forward without promoting later ordinary edits', () => {
   const root = message(ROOT, ME, 1, 'Plan');
