@@ -95,10 +95,13 @@ const ThreadRegion = style({
 });
 export const ThreadPage = style([
   ThreadRegion,
-  { minBlockSize: 0, containerName: roomArea, containerType: 'size' },
+  { minBlockSize: 0, containerName: roomArea, containerType: 'size', paddingBlockStart: overviewInset },
 ]);
-// If the list has to collapse, keep the in-flow composer below the floating filters.
-export const ThreadListHost = style([ThreadRegion, { minBlockSize: overviewInset }]);
+// Scroll the list behind the filters without giving their space back to the composer.
+export const ThreadListHost = style([
+  ThreadRegion,
+  { minBlockSize: overviewInset, marginBlockStart: `calc(-1 * ${overviewInset})` },
+]);
 
 export const RoomBadge = style([
   OutlinedPill,
@@ -130,10 +133,9 @@ export const ComposerEditorSlot = style({
   selectors: { '&:not([hidden])': shrinkableColumn },
 });
 
-// Reserve the same space for the filters as ThreadListHost does, even when the keyboard leaves
-// too little height for the draft. Only constrain the live editor, not the pending pane.
+// The page's content box already excludes the filters. Only constrain the live editor.
 globalStyle(`${ComposerDock}:has(> ${ComposerEditorSlot}:not([hidden]))`, {
-  maxBlockSize: `calc(100% - ${overviewInset})`,
+  maxBlockSize: '100%',
 });
 const composerInput = `${ComposerEditorSlot} > ${AiEditAnchor}`;
 const composerEditor = `${composerInput} > ${Editor}`;

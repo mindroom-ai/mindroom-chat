@@ -424,7 +424,7 @@ test.describe('on phones', () => {
       await page.keyboard.insertText('Press the crease.');
     }
     const scrollport = composer.locator('[data-composer-editor-scrollport]');
-    for (const height of [310, 508]) {
+    const expectDraftAtHeight = async (height: number) => {
       await page.evaluate((height) => window.__setKeyboardViewport?.(height, 0, 'resize'), height);
       await expect(page.locator('html')).toHaveCSS('--app-height', `${height}px`);
       await expect(editor).toBeFocused();
@@ -432,11 +432,18 @@ test.describe('on phones', () => {
         await scrollport.evaluate((el) => {
           const text = el.querySelector('[contenteditable="true"]')!;
           const lineHeight = Number.parseFloat(getComputedStyle(text).lineHeight);
-          return el.clientHeight >= lineHeight && el.scrollHeight > el.clientHeight;
+          const { left, top, width } = el.getBoundingClientRect();
+          return (
+            el.clientHeight >= lineHeight &&
+            el.scrollHeight > el.clientHeight &&
+            el.contains(document.elementFromPoint(left + width / 2, top + lineHeight - 1))
+          );
         }),
         `a full line fits inside the scrollport with ${height}px visible`
       ).toBe(true);
-    }
+    };
+    await expectDraftAtHeight(310);
+    await expectDraftAtHeight(508);
     // Tap can scroll a clipped ancestor into view, so check the initial geometry first.
     const send = composer.getByRole('button', { name: 'Send message', exact: true });
     expect(
@@ -480,6 +487,12 @@ test.describe('on phones', () => {
     await result.press('Escape');
     await expect(sheet).toBeHidden();
     await expect(picker).toBeFocused();
+
+    await overview(page).getByRole('button', { name: 'Search threads', exact: true }).tap();
+    await overview(page).locator('[data-search-input]').fill('Unmatched paper sample');
+    await expect(noMatches(page)).toBeVisible();
+    await editor.focus();
+    await expectDraftAtHeight(380);
   });
 
   test('All threads opens from the drawer and Back works at /threads without a trailing slash', async ({
