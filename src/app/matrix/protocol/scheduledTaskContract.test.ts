@@ -1,5 +1,6 @@
 import { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
 import { describe, expect, it } from 'vitest';
+import slot from './__fixtures__/schedule-slot.json';
 import {
   MINDROOM_SCHEDULED_TASK_EVENT,
   parseScheduledTaskStateEvent,
@@ -17,6 +18,40 @@ const makeScheduledTaskEvent = (content: Record<string, unknown>, stateKey = 'ta
   });
 
 describe('parseScheduledTaskStateEvent', () => {
+  it('reads the backend fixture using its full logical ID, not its state key', () => {
+    expect(parseScheduledTaskStateEvent(new MatrixEvent(slot))).toMatchObject({
+      taskId: slot.content.task_id,
+      threadId: '$example-thread',
+      status: 'pending',
+    });
+  });
+
+  it.each([
+    { task_id: undefined },
+    { task_id: 's1_ABCD-EFGHIJKLMNO_ABC_DEFGHIJKLMNO' },
+    { task_id: `${slot.content.task_id}x` },
+    { owner: undefined },
+    { status: 'unknown' },
+    { revision: '' },
+    { workflow: slot.content.workflow.replace(slot.room_id, '!other:example.org') },
+    { workflow: '{bad json', thread_id: '$fallback', new_thread: false },
+  ])('rejects a malformed or misbound slot (%o)', (overrides) => {
+    expect(
+      parseScheduledTaskStateEvent(
+        new MatrixEvent({ ...slot, content: { ...slot.content, ...overrides } })
+      )
+    ).toBeNull();
+  });
+
+  it('ignores legacy content IDs and reserves slot-shaped IDs for bound slots', () => {
+    expect(parseScheduledTaskStateEvent(makeScheduledTaskEvent(slot.content))?.taskId).toBe(
+      'task-1'
+    );
+    expect(
+      parseScheduledTaskStateEvent(makeScheduledTaskEvent(slot.content, slot.content.task_id))
+    ).toBeNull();
+  });
+
   it.each([null, 0, 12])('preserves history limit %s', (historyLimit) => {
     const task = parseScheduledTaskStateEvent(
       makeScheduledTaskEvent({

@@ -9,6 +9,8 @@ import { MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk/lib/models/eve
 import { RoomEvent, RoomStateEvent, MatrixEvent as StateMatrixEvent } from 'matrix-js-sdk';
 import { ThreadEvent, type Thread } from 'matrix-js-sdk/lib/models/thread';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
+import slot from '../../../matrix/protocol/__fixtures__/schedule-slot.json';
+import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../../matrix/protocol/scheduledTaskContract';
 import { allRoomsAtom } from '../../../matrix/state/roomList';
 import * as cacheDb from '../../../event-store/cache/db';
 import * as eventRepository from '../../../event-store/cache/eventRepository';
@@ -357,26 +359,39 @@ describe('useCrossRoomThreadIndex', () => {
     clearThreadSummarySharedState();
   });
 
-  it('joins trusted schedules at bootstrap and refreshes only affected roots', async () => {
-    const { room } = makeRoomWithThreads('!room:example.org', [
-      { id: '$scheduled', body: 'Scheduled' },
-      { id: '$other', body: 'Other' },
+  it('joins both types at bootstrap and invalidates only affected roots on slot reuse', async () => {
+    const { room } = makeRoomWithThreads(slot.room_id, [
+      { id: '$scheduled', body: 'Scheduled A' },
+      { id: '$other', body: 'Scheduled B' },
+      { id: '$legacy', body: 'Legacy' },
     ]);
-    const schedule = (
-      threadId: string,
-      status = 'pending',
-      sender = '@mindroom_agent:example.org'
-    ) =>
+    const schedule = (threadId: string, status = 'pending', sender = slot.sender) =>
       new StateMatrixEvent({
-        type: 'com.mindroom.scheduled.task',
-        state_key: 'task',
+        ...slot,
         sender,
-        content: { status, thread_id: threadId, cron_description: 'Every day' },
+        content: {
+          ...slot.content,
+          status,
+          task_id:
+            threadId === '$scheduled' ? slot.content.task_id : 's1_abc_defghijklmno_0123456789ABCDEF',
+          workflow: JSON.stringify({
+            room_id: room.roomId,
+            thread_id: threadId,
+            schedule_type: 'cron',
+          }),
+          cron_description: 'Every day',
+        },
       });
+    const legacy = new StateMatrixEvent({
+      type: MINDROOM_SCHEDULED_TASK_EVENT,
+      state_key: 'legacy',
+      sender: slot.sender,
+      content: { status: 'pending', thread_id: '$legacy' },
+    });
     let events = [schedule('$scheduled')];
     Object.defineProperty(room, 'myUserId', { value: '@me:example.org' });
     const getStateEvents = vi.fn((type: string) =>
-      type === 'com.mindroom.scheduled.task' ? events : []
+      type === slot.type ? events : type === MINDROOM_SCHEDULED_TASK_EVENT ? [legacy] : []
     );
     Object.defineProperty(room, 'currentState', { value: { getStateEvents } });
     const client = makeClient(room);
@@ -391,9 +406,8 @@ describe('useCrossRoomThreadIndex', () => {
     const entry = (id: string) =>
       store.get(crossRoomThreadIndexAtom).entries.get(getCrossRoomThreadIndexKey(room.roomId, id))!;
     expect(entry('$scheduled').threadRecord.status.scheduledTaskCount).toBe(1);
-    expect(
-      getStateEvents.mock.calls.filter(([type]) => type === 'com.mindroom.scheduled.task')
-    ).toHaveLength(1);
+    expect(entry('$legacy').threadRecord.status.scheduledTaskCount).toBe(1);
+    expect(getStateEvents.mock.calls.filter(([type]) => type === slot.type)).toHaveLength(1);
     const other = entry('$other');
     const publish = async (event: StateMatrixEvent) => {
       events = [event];
@@ -407,9 +421,7 @@ describe('useCrossRoomThreadIndex', () => {
     expect(entry('$scheduled').threadRecord.status.scheduledTaskCount).toBe(0);
     expect(entry('$other')).toBe(other);
     expect(room.getThread.mock.calls.every(([id]) => id === '$scheduled')).toBe(true);
-    await publish(schedule('$scheduled'));
-    expect(entry('$scheduled').threadRecord.status.scheduledTaskCount).toBe(1);
-    // Moving a task must refresh both its former and new root.
+    // The same state key now holds a different task in the other thread.
     await publish(schedule('$other'));
     expect(entry('$scheduled').threadRecord.status.scheduledTaskCount).toBe(0);
     expect(entry('$other').threadRecord.status.scheduledTaskCount).toBe(1);

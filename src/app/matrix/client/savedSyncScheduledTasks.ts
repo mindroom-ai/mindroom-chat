@@ -1,15 +1,12 @@
 import { isRecord } from '../../lib/isRecord';
 import {
   isPendingScheduledTaskStatus,
-  MINDROOM_SCHEDULED_TASK_EVENT,
+  SCHEDULED_TASK_EVENT_TYPES,
 } from '../protocol/scheduledTaskContract';
 
-// The backend keeps every scheduled task as a state event in its room, and a finished or cancelled
-// one stays there for good. A busy room collects thousands of them (one room held 3,453, 4 MB),
-// and the SDK's sync store saves each room's state twice. Every start read, copied and replayed
-// them before the first screen, and every save wrote them again, while the client shows only
-// pending tasks. So the saved sync keeps only those: a task that is gone from it reads as not
-// pending, which a finished one is.
+// The client shows only pending tasks. Legacy state can accumulate thousands of settled tasks
+// (one room held 3,453, 4 MB), and the SDK saves each room's state twice. Keep only the pending
+// occupants of both state types so saves and cold starts do not copy and replay settlements.
 
 /** The SDK's sync accumulator: each joined room's current state is its `_currentState`. */
 type SavedSync = { joinRooms?: Record<string, object> };
@@ -21,11 +18,14 @@ const isPendingTask = (event: unknown): boolean =>
 export const dropSettledScheduledTasks = (sync: SavedSync): void => {
   Object.values(sync.joinRooms ?? {}).forEach((room) => {
     const state = isRecord(room) ? room._currentState : undefined;
-    const tasks = isRecord(state) ? state[MINDROOM_SCHEDULED_TASK_EVENT] : undefined;
-    if (!isRecord(state) || !isRecord(tasks)) return;
-    Object.entries(tasks).forEach(([taskId, event]) => {
-      if (!isPendingTask(event)) delete tasks[taskId];
-    });
-    if (Object.keys(tasks).length === 0) delete state[MINDROOM_SCHEDULED_TASK_EVENT];
+    if (!isRecord(state)) return;
+    for (const type of SCHEDULED_TASK_EVENT_TYPES) {
+      const tasks = state[type];
+      if (!isRecord(tasks)) continue;
+      for (const [key, event] of Object.entries(tasks)) {
+        if (!isPendingTask(event)) delete tasks[key];
+      }
+      if (Object.keys(tasks).length === 0) delete state[type];
+    }
   });
 };

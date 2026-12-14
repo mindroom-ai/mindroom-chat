@@ -1,26 +1,18 @@
 import type { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
+import { isRecord } from '../../lib/isRecord';
 
 export const MINDROOM_SCHEDULED_TASK_EVENT = 'com.mindroom.scheduled.task';
+export const MINDROOM_SCHEDULED_SLOT_EVENT = 'com.mindroom.scheduled.slot';
+export const SCHEDULED_TASK_EVENT_TYPES: readonly string[] = [
+  MINDROOM_SCHEDULED_TASK_EVENT,
+  MINDROOM_SCHEDULED_SLOT_EVENT,
+];
+
+// Underscores can occur within either token, so match by width, not by delimiter.
+const SLOT_TASK_ID = /^s1_([A-Za-z0-9_-]{16})_[A-Za-z0-9_-]{16}$/;
 
 /** Whether a task with this status is still to run: the only tasks the client shows or keeps. */
 export const isPendingScheduledTaskStatus = (status: unknown): boolean => status === 'pending';
-
-type ScheduledTaskStateEventContent = Record<string, unknown> & {
-  status?: unknown;
-  workflow?: unknown;
-  thread_id?: unknown;
-  new_thread?: unknown;
-  execute_at?: unknown;
-  scheduled_at?: unknown;
-  cron_description?: unknown;
-};
-
-type ScheduledTaskWorkflow = Record<string, unknown> & {
-  thread_id?: unknown;
-  new_thread?: unknown;
-  execute_at?: unknown;
-  scheduled_at?: unknown;
-};
 
 type ScheduledTaskDetails = {
   scheduleType?: 'once' | 'cron';
@@ -130,8 +122,8 @@ const parseDetails = (value: Record<string, unknown>): ScheduledTaskDetails => {
   return details;
 };
 
-const parseWorkflow = (workflow: unknown): ParsedWorkflow | null => {
-  if (workflow === undefined) return {};
+const parseWorkflow = (workflow: unknown, slotRoomId?: string): ParsedWorkflow | null => {
+  if (workflow === undefined && slotRoomId === undefined) return {};
 
   let parsedWorkflow: unknown = workflow;
 
@@ -143,7 +135,10 @@ const parseWorkflow = (workflow: unknown): ParsedWorkflow | null => {
     }
   }
 
-  if (!parsedWorkflow || typeof parsedWorkflow !== 'object' || Array.isArray(parsedWorkflow)) {
+  if (
+    !isRecord(parsedWorkflow) ||
+    (slotRoomId !== undefined && parsedWorkflow.room_id !== slotRoomId)
+  ) {
     return null;
   }
 
@@ -152,10 +147,10 @@ const parseWorkflow = (workflow: unknown): ParsedWorkflow | null => {
     new_thread: newThreadValue,
     execute_at: executeAtValue,
     scheduled_at: scheduledAtValue,
-  } = parsedWorkflow as ScheduledTaskWorkflow;
+  } = parsedWorkflow;
 
   return {
-    ...parseDetails(parsedWorkflow as ScheduledTaskWorkflow),
+    ...parseDetails(parsedWorkflow),
     threadId: parseThreadId(threadIdValue),
     newThread: parseNewThread(newThreadValue),
     executeAt: parseScheduledAt(executeAtValue) ?? parseScheduledAt(scheduledAtValue) ?? null,
@@ -163,11 +158,14 @@ const parseWorkflow = (workflow: unknown): ParsedWorkflow | null => {
 };
 
 export const parseScheduledTaskStateEvent = (event: MatrixEvent): ParsedScheduledTask | null => {
-  const taskId = event.getStateKey();
-  if (typeof taskId !== 'string') return null;
+  const type = event.getType();
+  if (!SCHEDULED_TASK_EVENT_TYPES.includes(type)) return null;
+  const isSlot = type === MINDROOM_SCHEDULED_SLOT_EVENT;
+  const stateKey = event.getStateKey();
+  if (typeof stateKey !== 'string') return null;
 
-  const content = event.getContent<ScheduledTaskStateEventContent>();
-  if (!content || typeof content !== 'object') return null;
+  const content: unknown = event.getContent();
+  if (!isRecord(content)) return null;
 
   const {
     status,
@@ -180,7 +178,28 @@ export const parseScheduledTaskStateEvent = (event: MatrixEvent): ParsedSchedule
   } = content;
   if (typeof status !== 'string') return null;
 
-  const parsedWorkflow = parseWorkflow(workflow);
+  let taskId = stateKey;
+  let slotRoomId: string | undefined;
+  if (isSlot) {
+    const { task_id: logicalId, owner, revision } = content;
+    if (typeof logicalId !== 'string') return null;
+    const slot = SLOT_TASK_ID.exec(logicalId)?.[1];
+    slotRoomId = event.getRoomId();
+    if (!slot || stateKey !== `v1:${slot}` || !slotRoomId || typeof workflow !== 'string')
+      return null;
+    if (typeof owner !== 'string' || !owner.trim()) return null;
+    if (isPendingScheduledTaskStatus(status)) {
+      if (typeof revision !== 'string' || !revision.trim()) return null;
+    } else if (status !== 'completed' && status !== 'cancelled' && status !== 'failed') {
+      return null;
+    }
+    taskId = logicalId;
+  } else if (SLOT_TASK_ID.test(stateKey)) {
+    // Cancellation routes a slot-shaped ID to its slot, never to legacy state.
+    return null;
+  }
+
+  const parsedWorkflow = parseWorkflow(workflow, slotRoomId);
   const parsedTopLevelThreadId = parseThreadId(topLevelThreadId);
   const parsedTopLevelNewThread = parseNewThread(topLevelNewThread);
   const parsedTopLevelExecuteAt =
@@ -188,9 +207,8 @@ export const parseScheduledTaskStateEvent = (event: MatrixEvent): ParsedSchedule
   const cronDescription = parseCronDescription(topLevelCronDescription);
 
   if (
-    workflow !== undefined &&
     parsedWorkflow === null &&
-    (parsedTopLevelThreadId === undefined || parsedTopLevelNewThread === undefined)
+    (isSlot || parsedTopLevelThreadId === undefined || parsedTopLevelNewThread === undefined)
   ) {
     return null;
   }

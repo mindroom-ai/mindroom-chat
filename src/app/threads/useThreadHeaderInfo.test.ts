@@ -112,7 +112,9 @@ const renderHookHarness = (
 } => {
   let latestSnapshot: ThreadHeaderInfo | undefined;
   let renderer!: ReactTestRenderer;
-  mockedUseStateEvents.mockImplementation(() => getEvents());
+  mockedUseStateEvents.mockImplementation((_room, type) =>
+    type === MINDROOM_SCHEDULED_TASK_EVENT ? getEvents() : []
+  );
 
   const onRender = (value: ThreadHeaderInfo) => {
     latestSnapshot = value;

@@ -3,6 +3,7 @@ import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
+import slot from '../matrix/protocol/__fixtures__/schedule-slot.json';
 import { MINDROOM_SCHEDULED_TASK_EVENT } from '../matrix/protocol/scheduledTaskContract';
 import { useThreadScheduledStatus } from './useThreadScheduledStatus';
 import { useStateEvents } from '../matrix/hooks/useStateEvents';
@@ -67,7 +68,9 @@ const renderHookHarness = (
   renderer: ReactTestRenderer;
 } => {
   let latestSnapshot: number | undefined;
-  mockedUseStateEvents.mockImplementation(() => getEvents());
+  mockedUseStateEvents.mockImplementation((_room, type) =>
+    getEvents().filter((event) => event.getType() === type)
+  );
 
   const onRender = (value: number) => {
     latestSnapshot = value;
@@ -165,16 +168,20 @@ describe('useThreadScheduledTasks', () => {
     renderer.unmount();
   });
 
-  it('ignores tasks written by accounts that are not MindRoom accounts on the viewer homeserver', () => {
-    const room = { myUserId: '@alice:example.org' } as Room;
-    const { getSnapshot, renderer } = renderHookHarness(room, '$thread-1', () => [
-      makeScheduledTaskEvent({ threadId: '$thread-1' }, 'task-1'),
-      makeScheduledTaskEvent({ threadId: '$thread-1' }, 'task-2', '@mallory:example.org'),
-      makeScheduledTaskEvent({ threadId: '$thread-1' }, 'task-3', '@mindroom_router:other.example'),
+  it('counts trusted tasks from both event types, never trusting the owner in place of the sender', () => {
+    const room = { roomId: slot.room_id, myUserId: '@alice:example.org' } as Room;
+    const root = '$example-thread';
+    let occupant = new MatrixEvent(slot);
+    const { getSnapshot, update, renderer } = renderHookHarness(room, root, () => [
+      makeScheduledTaskEvent({ threadId: root }, 'task-1'),
+      makeScheduledTaskEvent({ threadId: root }, 'task-2', '@mindroom_router:other.example'),
+      occupant,
     ]);
 
+    expect(getSnapshot()).toBe(2);
+    occupant = new MatrixEvent({ ...slot, sender: '@mallory:example.org' });
+    update();
     expect(getSnapshot()).toBe(1);
-
     renderer.unmount();
   });
 

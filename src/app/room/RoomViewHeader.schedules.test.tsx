@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createStore, Provider } from 'jotai';
-import { MsgType, RelationType, type Room } from 'matrix-js-sdk';
+import { MatrixEvent, MsgType, RelationType, type Room } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Node as SlateNode } from 'slate';
@@ -14,8 +14,10 @@ import {
 import { liveCaptureAtom } from '../composer/capture/liveCapture';
 import type { VoiceCaptureSession } from '../composer/voice/voiceCaptureSession';
 import { createParagraphElement } from '../editor/utils';
+import slot from '../matrix/protocol/__fixtures__/schedule-slot.json';
 import type { ParsedScheduledTask } from '../matrix/protocol/scheduledTaskContract';
 import { StateEvent } from '../matrix/types/room';
+import { getPendingRoomSchedules } from '../schedules/roomSchedules';
 import type { EditScheduledTaskResult } from '../schedules/RoomSchedulesDialog';
 import { RoomViewHeader, type RoomViewHeaderProps } from './RoomViewHeader';
 
@@ -227,18 +229,22 @@ describe('RoomViewHeader schedule actions', () => {
   it('sends !cancel_schedule to thread or room with txnId, discards failed echo, and blocks unsafe IDs or unconfirmed threads', async () => {
     renderAndOpen();
 
-    await overlayCapture.props!.onCancelTask!(task({ taskId: 'abc', threadId: '$t1' }));
+    const successorId = 's1_abc_defghijklmno_0123456789ABCDEF';
+    const [successor] = getPendingRoomSchedules([
+      new MatrixEvent({ ...slot, content: { ...slot.content, task_id: successorId } }),
+    ]);
+    await overlayCapture.props!.onCancelTask!(successor!);
     expect(sendMessage).toHaveBeenLastCalledWith(
       '!room:example.org',
-      '$t1',
+      '$example-thread',
       {
         msgtype: MsgType.Text,
-        body: '!cancel_schedule abc',
+        body: `!cancel_schedule ${successorId}`,
         'm.relates_to': {
           rel_type: RelationType.Thread,
-          event_id: '$t1',
+          event_id: '$example-thread',
           is_falling_back: true,
-          'm.in_reply_to': { event_id: '$t1' },
+          'm.in_reply_to': { event_id: '$example-thread' },
         },
       },
       'txn-1'
