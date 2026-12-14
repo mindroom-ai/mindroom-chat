@@ -138,7 +138,8 @@ export const SettingsSearchHeader = style({
   },
 });
 
-const SEARCH_FOCUS = '&:has(> input:focus-visible)';
+// Outrank Folds' own focus shadow regardless of stylesheet order.
+const SEARCH_FOCUS = '&&:has(> input:focus-visible)';
 
 /** An inset keyboard ring that contrasts with the field without changing its footprint. */
 export const SettingsSearchField = style({
