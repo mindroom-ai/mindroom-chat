@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { disclosure, makeTrigger, renderDialog, button } from './RoomTriggersDialog.test.shared';
+import {
+  disclosure,
+  makeTrigger,
+  renderDialog,
+  button,
+  stubScrollIntoView,
+} from './RoomTriggersDialog.test.shared';
 
 afterEach(cleanup);
 
@@ -152,6 +158,37 @@ describe('RoomTriggersDialog mutations', () => {
     expect(screen.queryByText('On', { exact: true })).toBeNull();
     fireEvent.click(button('All 3'));
     expect(rowOrder()).toEqual(['tr_a', 'tr_on', 'tr_b']);
+  });
+
+  it('reveals the focused toggle when enabling the last Off row shows all rows', async () => {
+    const active = [makeTrigger({ triggerId: 'tr_a' }), makeTrigger({ triggerId: 'tr_b' })];
+    const off = makeTrigger({ triggerId: 'tr_off', description: 'Last off', enabled: false });
+    const request = deferred<void>();
+    const onToggleTrigger = vi.fn(() => request.promise);
+    const { rerenderDialog } = renderDialog({ triggers: [...active, off], onToggleTrigger });
+    fireEvent.click(button('Off 1'));
+    expect(rowOrder()).toEqual(['tr_off']);
+    const expanded = disclosure('Last off');
+    fireEvent.click(expanded);
+    const action = button('Enable');
+    action.focus();
+    fireEvent.click(action);
+    expect(onToggleTrigger).toHaveBeenCalledWith('tr_off', true);
+
+    const scrollIntoView = vi.fn();
+    const restore = stubScrollIntoView(scrollIntoView);
+    try {
+      rerenderDialog({ triggers: [{ ...off, enabled: true }, ...active] });
+      await act(async () => request.resolve());
+      expect(rowOrder()).toEqual(['tr_a', 'tr_b', 'tr_off']);
+      expect(screen.queryByRole('group', { name: 'Filter triggers by status' })).toBeNull();
+      expect(scrollIntoView.mock.contexts).toEqual([expanded, action]);
+      expect(scrollIntoView.mock.calls).toEqual([[{ block: 'nearest' }], [{ block: 'nearest' }]]);
+      expect(button('Disable')).toBe(action);
+      expect(document.activeElement).toBe(action);
+    } finally {
+      restore();
+    }
   });
 
   it('keeps focus on busy action buttons with aria-disabled and avoids stealing focus on row updates', async () => {

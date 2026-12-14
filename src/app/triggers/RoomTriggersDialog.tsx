@@ -221,10 +221,12 @@ export function RoomTriggersDialog({
 
   useLayoutEffect(() => {
     // A single-status list looks unfiltered; keep it on All when both statuses appear.
-    if (!loadFailed && triggers.length > 0 && filter !== effectiveFilter)
-      setFilter(effectiveFilter);
+    const filterChanged = !loadFailed && triggers.length > 0 && filter !== effectiveFilter;
+    if (filterChanged) setFilter(effectiveFilter);
     const modal = modalRef.current;
-    const revealExpanded = expandedId !== null && pendingRevealId.current === expandedId;
+    const revealExpanded =
+      expandedId !== null &&
+      (pendingRevealId.current === expandedId || (filterChanged && filter !== undefined));
     pendingRevealId.current = null;
     if (appliedHighlightId.current !== highlightTriggerId) appliedHighlightId.current = undefined;
     if (modal && target && appliedHighlightId.current !== target.triggerId) {
@@ -248,10 +250,20 @@ export function RoomTriggersDialog({
       }
     }
     if (!modal) return;
-    const focusLost = !modal.contains(modal.ownerDocument.activeElement);
+    const active = modal.ownerDocument.activeElement;
+    const focusLost = !modal.contains(active);
     if (!revealExpanded && !focusLost) return;
     const expandedDisclosure = modal.querySelector<HTMLButtonElement>(EXPANDED_DISCLOSURE);
-    if (revealExpanded && expandedDisclosure) scrollDisclosureIntoView(modal, expandedDisclosure);
+    if (revealExpanded && expandedDisclosure) {
+      scrollDisclosureIntoView(modal, expandedDisclosure);
+      if (
+        active instanceof HTMLElement &&
+        active !== expandedDisclosure &&
+        expandedDisclosure.closest('[data-expanded="true"]')?.contains(active)
+      ) {
+        active.scrollIntoView?.({ block: 'nearest' });
+      }
+    }
     if (focusLost) {
       (expandedDisclosure ?? closeBtnRef.current)?.focus();
     }
