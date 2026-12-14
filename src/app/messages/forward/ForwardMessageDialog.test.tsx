@@ -566,24 +566,33 @@ it('defaults source sharing per destination and resets explicit choices on room 
 });
 
 it.each([ScreenSize.Desktop, ScreenSize.Mobile])(
-  'keeps the full cross-room disclosure with its switch on %s',
+  'pins the cross-room disclosure only while sharing the source link on %s',
   (size) => {
     setup(false, undefined, undefined, { size });
-    const disclosure = () => screen.queryByText(/Including the link shares the source room/);
+    const disclosureText =
+      /Including the link shares the source room and message IDs.*even people who don't have access/;
     const send = screen.getByRole('button', { name: 'Send' });
-    expect(disclosure()).toBeNull();
+    const footer = send.parentElement?.parentElement;
+    expect(screen.queryByText(disclosureText)).toBeNull();
     chooseRoom('Plain room');
-    const warning = disclosure();
-    expect(warning?.textContent).toMatch(
-      /source room and message IDs.*even people who don't have access/
-    );
-    expect(sourceSwitch().getAttribute('aria-describedby')).toBe(warning?.id);
-    expect(sourceSwitch().parentElement?.nextElementSibling).toBe(warning);
-    expect(send.parentElement?.parentElement?.contains(warning)).toBe(false);
+    const disclosureId = screen.getByText(disclosureText).id;
+    expect(disclosureId).not.toBe('');
+    const expectDisclosure = (sourceLinkOn: boolean) => {
+      const disclosure = screen.getByText(disclosureText);
+      const switchRow = sourceSwitch().parentElement;
+      expect(sourceLinkChecked()).toBe(String(sourceLinkOn));
+      expect(disclosure.id).toBe(disclosureId);
+      expect(sourceSwitch().getAttribute('aria-describedby')).toBe(disclosureId);
+      expect(switchRow?.nextElementSibling).toBe(sourceLinkOn ? null : disclosure);
+      expect(footer?.contains(disclosure)).toBe(sourceLinkOn);
+    };
+    expectDisclosure(false);
     fireEvent.click(sourceSwitch());
-    expect(disclosure()).toBe(warning);
+    expectDisclosure(true);
+    fireEvent.click(sourceSwitch());
+    expectDisclosure(false);
     chooseRoom('Source room');
-    expect(disclosure()).toBeNull();
+    expect(screen.queryByText(disclosureText)).toBeNull();
     expect(sourceSwitch().hasAttribute('aria-describedby')).toBe(false);
   }
 );

@@ -242,6 +242,11 @@ export function ForwardMessageDialog({
     }
   };
 
+  const sourceDisclosure = selected && !sameRoom && (
+    <Text size="T200" priority="300" id={sourceDisclosureId}>
+      {t('featureUi.forwardMessage.sourceLinkDisclosure')}
+    </Text>
+  );
   return (
     <FormSheet
       title={t('featureUi.forwardMessage.title')}
@@ -259,6 +264,7 @@ export function ForwardMessageDialog({
               {t(forwardErrorKeys[feedback])}
             </Text>
           )}
+          {includeSourceLink && sourceDisclosure}
           <SheetActions>
             <KitButton onClick={close} disabled={dispatched}>
               {t('threadActions.cancel')}
@@ -368,11 +374,7 @@ export function ForwardMessageDialog({
                 disabled={sending}
               />
             </Box>
-            {!sameRoom && (
-              <Text size="T200" priority="300" id={sourceDisclosureId}>
-                {t('featureUi.forwardMessage.sourceLinkDisclosure')}
-              </Text>
-            )}
+            {!includeSourceLink && sourceDisclosure}
           </Box>
         )}
         {agentRoom && (
