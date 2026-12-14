@@ -19,20 +19,18 @@ import { ReactEditor } from 'slate-react';
 import { useEditor } from '../editor/Editor';
 import { Button, Icon, Icons, Text } from 'folds';
 import { Page, PageHero, PageHeroSection } from '../ui/page/Page';
-import { useKeyDown } from '../lib/hooks/useKeyDown';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { usePowerLevelsContext } from '../matrix/hooks/usePowerLevels';
 import { useRoomCreators } from '../matrix/hooks/useRoomCreators';
 import { useRoomPermissions } from '../matrix/hooks/useRoomPermissions';
-import { editableActiveElement } from '../lib/dom';
 import { useStateEvent } from '../matrix/hooks/useStateEvent';
 import { StateEvent } from '../matrix/types/room';
 import { PendingSubmissionPane, usePendingThread } from '../composer/PendingSubmissionPane';
 import { useRoomThreadMode } from '../matrix/hooks/useRoomThreadMode';
 import { RoomInput } from '../composer/RoomInput';
 import { moveMessageDraft } from '../composer/roomInputDrafts';
-import { computerOwnsKeyboardEvent } from '../computer/computerFocus';
+import { useTypeToCompose } from '../composer/typeToCompose';
 import { useSyncEngine } from '../event-store/engine/engineContext';
 import type { ScrollAnchorMemory } from '../ui/scrollAnchorMemory';
 import type { RoomRowsPlace } from '../timeline/roomTimelineScroll';
@@ -70,13 +68,11 @@ import { phoneLayerOpenAtom } from '../navigation/phoneNavDrawer';
 import { useSpaceUnderLayer } from '../spaces/spaceUnderLayerContext';
 import { useAllThreadsUnderLayer } from '../threads/all/allThreadsUnderLayerContext';
 import { useRoomViewThreadState, type LiveRoomPeekFocus } from './useRoomViewThreadState';
-import { useShortcut } from '../shortcuts/useShortcut';
 import { ThreadView } from './ThreadView';
 import { ComposerNotice, ConversationLayout } from './ConversationLayout';
 import { useLocalEchoRoot } from './useLocalEchoRoot';
 import { isThreadColumnKey, noteThreadColumnKey } from './useRoomEscapeReadReceipts';
 import { useThreadKeys } from './useThreadKeys';
-import { focusOwnsTyping, isPasteKey, isTypingKey } from './typeToCompose';
 import { useCompactColumnsAvailable } from '../threads/overview/useCompactColumnsAvailable';
 import { useRoomOverviewReuse } from '../threads/overview/roomOverviewReuse';
 import { THREAD_COLUMN_WIDTH_KEY, useThreadLayout } from './threadLayout';
@@ -126,34 +122,6 @@ export type RoomViewProps = Omit<
    * beside the room's messages while the page has room, whatever layout is stored.
    */
   besideWhileSecond?: boolean;
-};
-
-/**
- * Typing a letter or digit with nothing focused starts a message in the composer, pasting there
- * (Cmd+V or Ctrl+V, with Shift too) pastes into it, and Escape outside a field or menu goes back
- * to it (the room's Escape handler reads its main timeline, or the open thread, as well). The
- * paste key only moves the focus: the browser's paste that follows the keydown then goes to the
- * composer, which takes its text and files as any paste into it. None of them takes a key that a
- * handler cancelled (`preventDefault`) before it reached the window, nor a key pressed inside an
- * element marked `data-keeps-typing`: a region that reads keys without a text field (a game, a
- * drawing surface) carries it.
- */
-const useTypeToCompose = (focusComposer: (evt: KeyboardEvent) => boolean, enabled: boolean) => {
-  const handleKey = useCallback(
-    (evt: KeyboardEvent) => {
-      if (!enabled || evt.defaultPrevented) return;
-      if (!isTypingKey(evt) && !isPasteKey(evt)) return;
-      // The agent's computer screen takes its own keystrokes.
-      if (computerOwnsKeyboardEvent(evt) || editableActiveElement() || focusOwnsTyping()) return;
-      focusComposer(evt);
-    },
-    [enabled, focusComposer]
-  );
-  useKeyDown(window, handleKey);
-  useShortcut('focusComposer', (evt) => {
-    if (!enabled || focusOwnsTyping()) return false;
-    return focusComposer(evt);
-  });
 };
 
 /**

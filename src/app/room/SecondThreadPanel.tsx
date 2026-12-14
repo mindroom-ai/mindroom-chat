@@ -7,6 +7,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
+import { focusOwnsTyping, isPasteKey, isTypingKey } from '../composer/typeToCompose';
 import { computerOwnsKeyboardEvent } from '../computer/computerFocus';
 import { editableActiveElement } from '../lib/dom';
 import { useShortcut } from '../shortcuts/useShortcut';
@@ -20,7 +21,6 @@ import {
 import { ThreadView } from './ThreadView';
 import { SECOND_THREAD_DEFAULT_WIDTH } from './threadLayout';
 import { noteThreadViewKey } from './useRoomEscapeReadReceipts';
-import { focusOwnsTyping, isPasteKey, isTypingKey } from './typeToCompose';
 
 const COLUMN_STYLE: CSSProperties = {
   display: 'flex',
