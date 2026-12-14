@@ -5,6 +5,14 @@ import { disclosure, makeTrigger, renderDialog, tab } from './RoomTriggersDialog
 
 afterEach(cleanup);
 
+const failingRequest = () => {
+  let reject!: (error: Error) => void;
+  const promise = new Promise<void>((_, fail) => {
+    reject = fail;
+  });
+  return { promise, reject };
+};
+
 describe('RoomTriggersDialog mutations', () => {
   it('lets the owner toggle, keep (restoring Delete focus), see inline delete errors in ConfirmBar, and delete (restoring Close focus)', async () => {
     const onToggleTrigger = vi
@@ -123,7 +131,7 @@ describe('RoomTriggersDialog mutations', () => {
   });
 
   it('keeps Disable pending after reopening and reports its failure after a search hides the row', async () => {
-    const request = Promise.withResolvers<void>();
+    const request = failingRequest();
     const onToggleTrigger = vi.fn(() => request.promise);
     renderDialog({ onToggleTrigger });
     const toggle = disclosure('Design triage');
@@ -147,7 +155,7 @@ describe('RoomTriggersDialog mutations', () => {
   });
 
   it('restores a pending delete confirmation on reopening and keeps the rejection available', async () => {
-    const request = Promise.withResolvers<void>();
+    const request = failingRequest();
     const onDeleteTrigger = vi.fn(() => request.promise);
     renderDialog({ onDeleteTrigger });
     const toggle = disclosure('Design triage');
