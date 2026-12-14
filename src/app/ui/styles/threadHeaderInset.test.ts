@@ -9,6 +9,7 @@ import {
   THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE,
   THREAD_HEADER_ATTRIBUTE,
   THREAD_HEADER_SCROLLER_ATTRIBUTE,
+  THREAD_HEADER_SELECTION_DRAG_ATTRIBUTE,
 } from './threadHeaderInset';
 
 vi.unmock('./RoomOverlay.css');
@@ -49,6 +50,20 @@ describe('readTopInset', () => {
   it('is the scroll padding while the rule does not apply', () => {
     const { scroller } = mountThread();
     expect(readTopInset(scroller)).toBe(142);
+  });
+
+  it('retains both reader insets while native selection trims the scroll padding', () => {
+    const { scroller, applyRule } = mountThread();
+    scroller.setAttribute(THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE, '32');
+    scroller.setAttribute(THREAD_HEADER_SELECTION_DRAG_ATTRIBUTE, '');
+    scroller.style.scrollPaddingTop = '110px';
+    expect(readTopInset(scroller)).toBe(142);
+    expect(readVisibleTopInset(scroller)).toBe(110);
+
+    // The focus rule takes precedence; its adjustment already includes the gap.
+    applyRule();
+    expect(readTopInset(scroller)).toBe(142);
+    expect(readVisibleTopInset(scroller)).toBe(110);
   });
 
   it('overrides the inline padding and sets the reader flag in the same focus rule', async () => {

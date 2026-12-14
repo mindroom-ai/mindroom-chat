@@ -4,7 +4,9 @@ import { headerInset } from '../ui/styles/RoomOverlay.css';
 import {
   HEADER_OUT_OF_PADDING,
   THREAD_HEADER_ATTRIBUTE,
+  THREAD_HEADER_BOTTOM_GAP_VAR,
   THREAD_HEADER_SCROLLER_ATTRIBUTE,
+  THREAD_HEADER_SELECTION_DRAG_ATTRIBUTE,
 } from '../ui/styles/threadHeaderInset';
 
 const headerHeight = 'var(--room-thread-header-height, 0px)';
@@ -42,6 +44,12 @@ export const GapAbove = style({
 globalStyle(`${Header} *`, {
   scrollMarginTop: `calc(-1 * ${headerHeight})`,
   scrollMarginBottom: headerHeight,
+});
+
+// Chromium treats scroll padding as an autoscroll zone during mouse selection. Leave text in the
+// transparent gap below the painted banner outside that zone, without changing the normal inset.
+globalStyle(`[${THREAD_HEADER_SCROLLER_ATTRIBUTE}][${THREAD_HEADER_SELECTION_DRAG_ATTRIBUTE}]`, {
+  scrollPaddingTop: `calc(${headerInset} + ${headerHeight} - var(${THREAD_HEADER_BOTTOM_GAP_VAR}, 0px)) !important`,
 });
 
 /**

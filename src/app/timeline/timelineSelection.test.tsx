@@ -2,7 +2,11 @@
 import { useCallback, useRef } from 'react';
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi, type TestContext } from 'vitest';
-import { THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE } from '../ui/styles/threadHeaderInset';
+import {
+  THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE,
+  THREAD_HEADER_SCROLLER_ATTRIBUTE,
+  THREAD_HEADER_SELECTION_DRAG_ATTRIBUTE,
+} from '../ui/styles/threadHeaderInset';
 import { mergeSelectionIntoRange } from './timelineSelection';
 import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
 import { readVirtualizerHoldOffset } from './virtualizerPort';
@@ -377,7 +381,8 @@ it('leaves an intro-only selection alone when it ends at the first message bound
 });
 
 it('stops bridging after a mouse move shows the primary button was released', () => {
-  const { text, tile, scrollTo, getLedger } = mount();
+  const { scroll, text, tile, scrollTo, getLedger } = mount(true, []);
+  scroll.setAttribute(THREAD_HEADER_SCROLLER_ATTRIBUTE, '');
   const anchor = text('row-2');
   act(() => {
     pointerdown(anchor);
@@ -385,6 +390,7 @@ it('stops bridging after a mouse move shows the primary button was released', ()
     scrollTo(60);
   });
   expect(tile('row-30')).not.toBeNull();
+  expect(scroll.hasAttribute(THREAD_HEADER_SELECTION_DRAG_ATTRIBUTE)).toBe(true);
   act(() => {
     const move = new MouseEvent('pointermove', { buttons: 0 });
     Object.defineProperty(move, 'pointerType', { value: 'mouse' });
@@ -392,8 +398,25 @@ it('stops bridging after a mouse move shows the primary button was released', ()
     scrollTo(140);
   });
   expect(tile('row-30')).toBeNull();
+  expect(scroll.hasAttribute(THREAD_HEADER_SELECTION_DRAG_ATTRIBUTE)).toBe(false);
   expect(getLedger().getPinnedSelectionRange()).toEqual({ start: 2, end: 4 });
 });
+
+it.each(['pointercancel', 'dragstart', 'blur', 'unmount'])(
+  'ends the native padding override on %s',
+  (end) => {
+    const { scroll, text } = mount(true);
+    scroll.setAttribute(THREAD_HEADER_SCROLLER_ATTRIBUTE, '');
+    act(() => pointerdown(text('row-2')));
+    expect(scroll.hasAttribute(THREAD_HEADER_SELECTION_DRAG_ATTRIBUTE)).toBe(true);
+    if (end === 'unmount') cleanup();
+    else
+      act(() => {
+        window.dispatchEvent(new Event(end));
+      });
+    expect(scroll.hasAttribute(THREAD_HEADER_SELECTION_DRAG_ATTRIBUTE)).toBe(false);
+  }
+);
 
 it.each(['banner', 'composer'] as const)(
   'releasing on the %s does not select distant unmounted rows',

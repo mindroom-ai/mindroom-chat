@@ -4,6 +4,7 @@ import {
   THREAD_HEADER_ATTRIBUTE,
   THREAD_HEADER_BANNER_ATTRIBUTE,
   THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE,
+  THREAD_HEADER_BOTTOM_GAP_VAR,
   THREAD_HEADER_SCROLLER_ATTRIBUTE,
 } from '../ui/styles/threadHeaderInset';
 import { THREAD_HEADER_BOTTOM_GAP } from '../ui/styles/threadHeaderSpacing';
@@ -48,8 +49,10 @@ export function ThreadTimelineHeader({
             )
           )
         : 0;
-      if (scroll.getAttribute(THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE) !== String(gap))
+      if (scroll.getAttribute(THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE) !== String(gap)) {
         scroll.setAttribute(THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE, String(gap));
+        scroll.style.setProperty(THREAD_HEADER_BOTTOM_GAP_VAR, `${gap}px`);
+      }
       if (height !== undefined && next === height) return;
       const { scrollTop } = scroll;
       header.style.height = `${next}px`;
@@ -77,6 +80,7 @@ export function ThreadTimelineHeader({
       scroll.style.scrollPaddingTop = previousPadding;
       scroll.removeAttribute(THREAD_HEADER_SCROLLER_ATTRIBUTE);
       scroll.removeAttribute(THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE);
+      scroll.style.removeProperty(THREAD_HEADER_BOTTOM_GAP_VAR);
       scroll.parentElement?.style.removeProperty('--room-thread-header-height');
     };
   }, [onResize, scrollRef]);

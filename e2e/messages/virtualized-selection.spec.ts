@@ -189,6 +189,69 @@ test.describe('native selection across virtualized thread rows', { tag: '@webkit
     await expectWholeThread(page);
   });
 
+  test('holding a horizontal drag in the visible gap below the banner does not scroll', async ({
+    page,
+  }) => {
+    const { rows, scroller } = await open(page, fixture);
+    const marker = label(REPLIES / 2);
+    const row = target(rows, REPLIES / 2);
+    await scroller.evaluate((el) => {
+      el.scrollTo({ top: (el.scrollHeight - el.clientHeight) / 2, behavior: 'instant' });
+    });
+    await row.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    const line = (align: boolean) =>
+      row.evaluate(
+        (el, { align, marker }) => {
+          const scroll = el.closest('[data-thread-header-scroller]')!;
+          const banner = scroll.querySelector('[data-thread-header-banner]')!;
+          const targetY = banner.getBoundingClientRect().bottom + 11;
+          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            const offset = node.textContent?.indexOf(marker) ?? -1;
+            if (offset < 0) continue;
+            const range = document.createRange();
+            range.setStart(node, offset);
+            range.setEnd(node, offset + marker.length);
+            const rect = range.getBoundingClientRect();
+            const y = Math.round(rect.top + rect.height / 2);
+            const x1 = Math.ceil(rect.left);
+            const x2 = Math.floor(rect.right);
+            const onRow = [x1, x2].every((x) => el.contains(document.elementFromPoint(x, y)));
+            if (align) scroll.scrollTop += y - targetY;
+            return { x1, x2, y, onRow, targetY };
+          }
+          throw new Error(`Cannot measure ${marker}`);
+        },
+        { align, marker }
+      );
+    await expect
+      .poll(async () => {
+        const { y, targetY } = await line(true);
+        return Math.abs(y - targetY);
+      })
+      .toBeLessThanOrEqual(1);
+    const { x1, x2, y, onRow } = await line(false);
+    expect(onRow).toBe(true);
+
+    const snapshot = () =>
+      scroller.evaluate((el) => ({
+        top: el.scrollTop,
+        text: document.getSelection()?.toString(),
+        padding: getComputedStyle(el).scrollPaddingTop,
+      }));
+    await page.mouse.move(x1, y);
+    const initial = await snapshot();
+    expect(initial.top).toBeGreaterThan(1000); // Room to scroll if autoscroll kicks in.
+    await page.mouse.down();
+    await page.mouse.move(x2, y);
+    await delay(1050); // Leave the mouse stationary with the left button held.
+    const held = await snapshot();
+    await page.mouse.up();
+    expect.soft(held.top).toBe(initial.top);
+    expect.soft(held.text).toBe(marker);
+    expect(await snapshot()).toEqual({ ...initial, text: marker });
+  });
+
   test('releasing a drag over the sticky banner keeps the selected rows copyable', async ({
     page,
   }) => {
