@@ -69,19 +69,12 @@ const forEachRootSlice = async <T>(
     }
   }
 };
-let lastWarmThreadList: {
-  room: Room;
-  userId: string;
-  rawThreads: Thread[];
-  threadUnreads: ReadonlyMap<string, boolean>;
-  threads: Thread[];
-} | null = null;
-const EMPTY_UNREADS: ReadonlyMap<string, boolean> = new Map();
+const EMPTY_THREADS: Thread[] = [];
 /**
- * The room's threads, unread first and then by activity, and their unread marks.
+ * The room's threads, unread first and then by activity.
  * `overviewChanges` and `overviewRefreshCounter` are the room's (`useThreadOverviewRefreshCounter`):
  * each count checks the marks of the threads it may have changed (`buildThreadUnreadMap`).
- * `allowWarmCache` controls snapshot reuse, not whether automatic work resumes.
+ * `skipProjection` lets the index supply the list without interrupting its lifecycle.
  */
 export const useRoomThreadList = (
   room: Room,
@@ -89,7 +82,7 @@ export const useRoomThreadList = (
   overviewChanges: ThreadRecordChanges,
   overviewRefreshCounter: number,
   uncommittedBackPeek = false,
-  allowWarmCache = true,
+  skipProjection = false,
   reuseCacheRef?: RoomOverviewReuse['reuseCacheRef']
 ) => {
   const mx = useMatrixClient();
@@ -98,13 +91,12 @@ export const useRoomThreadList = (
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
   const dirtyVersionRef = useRef(false);
-  const renderedThreadsRef = useRef<Thread[]>([]);
+  const renderedThreadsRef = useRef<Thread[]>(undefined);
   // A list can look complete before server support is known. Use the first SDK load as proof.
   const alreadyListed = enabled && roomThreadListIsListed(room);
   // A cold peek is pending even though it defers automatic work.
   const [loading, setLoading] = useState(enabled && !alreadyListed);
   const [loadedSuccessfully, setLoadedSuccessfully] = useState(alreadyListed);
-  const [peekRetried, setPeekRetried] = useState(false);
   const [error, setError] = useState<Error>();
   const [version, setVersion] = useState(0);
   const lifecycleAbortControllerRef = useRef<AbortController>(undefined);
@@ -268,8 +260,6 @@ export const useRoomThreadList = (
     const signal = lifecycleAbortControllerRef.current?.signal;
     if (!signal || signal.aborted) return;
 
-    // An explicit retry shows fresh results even if the peek had a warm snapshot.
-    if (paused) setPeekRetried(true);
     setLoading(true);
     setLoadedSuccessfully(false);
     setError(undefined);
@@ -282,10 +272,9 @@ export const useRoomThreadList = (
     } finally {
       if (!signal.aborted) setLoading(false);
     }
-  }, [enabled, loadThreads, paused]);
+  }, [enabled, loadThreads]);
 
   useEffect(() => {
-    setPeekRetried(false);
     if (!enabled) {
       setLoading(false);
       setLoadedSuccessfully(false);
@@ -352,11 +341,14 @@ export const useRoomThreadList = (
 
     const stopThreadListChanges = listenRoomThreadListChanges(room, handleThreadUpdate);
     room.on(RoomEvent.Timeline, handleTimeline);
-    // An Activity can reconnect without a new list version or a warm peek cache.
+    // Activity can reconnect without a new list version. If the index supplies the list,
+    // there is no live projection to check, and resuming will read the SDK anyway.
     const previous = renderedThreadsRef.current;
-    const current = room.getThreads();
-    if (current.length !== previous.length || current.some((thread, i) => thread !== previous[i]))
-      handleThreadUpdate();
+    if (previous) {
+      const current = room.getThreads();
+      if (current.length !== previous.length || current.some((thread, i) => thread !== previous[i]))
+        handleThreadUpdate();
+    }
 
     return () => {
       stopThreadListChanges();
@@ -372,22 +364,12 @@ export const useRoomThreadList = (
   }, [paused]);
 
   const userId = mx.getUserId() ?? '';
-  const warmList =
-    enabled &&
-    paused &&
-    allowWarmCache &&
-    !peekRetried &&
-    lastWarmThreadList?.room === room &&
-    lastWarmThreadList.userId === userId
-      ? lastWarmThreadList
-      : undefined;
   const rawThreads = useMemo(() => {
-    if (warmList) return warmList.rawThreads;
-    // The SDK can gain threads while our listeners are detached.
+    // Resuming projection must read SDK membership even if the list version did not change.
     void enabled;
     void version;
-    return room.getThreads();
-  }, [enabled, room, version, warmList]);
+    return skipProjection ? undefined : room.getThreads();
+  }, [enabled, room, skipProjection, version]);
   renderedThreadsRef.current = rawThreads;
   // The marks of the last build. A count checks the threads it marked (a reply, the reader's
   // receipt in a thread), not every thread of the room, and keeps the map while no mark changed.
@@ -395,33 +377,28 @@ export const useRoomThreadList = (
   const threadUnreads = useMemo(() => {
     // A receipt raises the count and leaves the list as it was.
     void overviewRefreshCounter;
-    if (warmList) return warmList.threadUnreads;
-    if (!enabled) return EMPTY_UNREADS;
+    if (!enabled || !rawThreads) return undefined;
     const built = buildThreadUnreadMap(room, rawThreads, userId, {
       previous: builtUnreadsRef.current,
       changes: overviewChanges,
     });
     builtUnreadsRef.current = built;
     return built;
-  }, [enabled, room, rawThreads, userId, overviewRefreshCounter, overviewChanges, warmList]);
-  const threads = useMemo(
+  }, [enabled, room, rawThreads, userId, overviewRefreshCounter, overviewChanges]);
+  const threads = useMemo(() => {
+    if (!rawThreads) return EMPTY_THREADS;
     // Non-compact surfaces still use known roots for deep links, but not this ordering.
-    () =>
-      warmList?.threads ??
-      (enabled ? sortThreadsByActivity(rawThreads, threadUnreads) : rawThreads),
-    [enabled, rawThreads, threadUnreads, warmList]
-  );
+    return enabled ? sortThreadsByActivity(rawThreads, threadUnreads) : rawThreads;
+  }, [enabled, rawThreads, threadUnreads]);
   useLayoutEffect(() => {
-    if (enabled && !paused) {
-      lastWarmThreadList = { room, userId, rawThreads, threadUnreads, threads };
-      if (reuseCacheRef) reuseCacheRef.current.threadUnreads = threadUnreads;
+    if (!paused && reuseCacheRef && threadUnreads) {
+      reuseCacheRef.current.threadUnreads = threadUnreads;
     }
-  }, [enabled, paused, rawThreads, reuseCacheRef, room, threadUnreads, threads, userId]);
+  }, [paused, reuseCacheRef, threadUnreads]);
   const fullyLoaded = roomThreadListIsComplete(room);
 
   return {
     threads,
-    threadUnreads,
     loading,
     loadedSuccessfully,
     fullyLoaded,

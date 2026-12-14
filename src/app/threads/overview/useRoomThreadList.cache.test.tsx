@@ -594,7 +594,9 @@ it('shows SDK threads in a cold peek without fetching or restoring the list, but
   const { mx, room, engine } = setUpRoom();
   const root = listedRoot('$known');
   room.processThreadRoots([root], false);
-  const fetch = vi.spyOn(room, 'fetchRoomThreads').mockResolvedValue(undefined);
+  const fetch = vi.spyOn(room, 'fetchRoomThreads').mockImplementation(async () => {
+    room.processThreadRoots([listedRoot('$retried')], false);
+  });
   const restore = vi.spyOn(eventRepository, 'loadCachedThreadRootsForRoom');
   revisedRoots.length = 0;
 
@@ -608,7 +610,9 @@ it('shows SDK threads in a cold peek without fetching or restoring the list, but
 
   await act(async () => list.current?.retry());
   expect(fetch).toHaveBeenCalledOnce();
+  expect(list.current?.loading).toBe(false);
   expect(list.current?.loadedSuccessfully).toBe(true);
+  expect(list.current?.threads.map((thread) => thread.id)).toEqual(['$known', '$retried']);
 });
 
 it('checks warm roots after paint, not while peeking or after a cancelled mount', async () => {

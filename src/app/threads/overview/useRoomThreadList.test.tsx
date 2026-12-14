@@ -96,13 +96,11 @@ describe('useRoomThreadList', () => {
       renderer = create(render(false));
     });
     expect(snapshot.threads).toEqual([thread]);
-    expect(snapshot.threadUnreads.size).toBe(0);
     expect(historyRead).not.toHaveBeenCalled();
     await act(async () => {
       renderer.update(render(true));
     });
     expect(snapshot.threads).toEqual([thread]);
-    expect(snapshot.threadUnreads.get('$root')).toBe(false);
     expect(historyRead).toHaveBeenCalled();
     renderer.unmount();
   });
