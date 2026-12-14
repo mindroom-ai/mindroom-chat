@@ -33,7 +33,8 @@ import { relistThreadsAfterGaps } from '../../matrix/client/threadListGaps';
 import { getNoticeTitle } from '../../matrix/protocol/threadSummary';
 import { getAppliedEdit, installEventContentGuard } from '../../matrix/protocol/untrustedContent';
 import { keepThreadTitles } from './threadTitleWatch';
-import { mapCachedPagesForOverview } from '../overview/threadOverviewCacheHydration';
+import { resolveCachedOverviewUpdate } from '../overview/threadOverviewCacheHydration';
+import { mapCachedPagesForOverview } from '../overview/threadOverviewCachedReplay';
 import { defined } from '../../../test/utils/defined';
 
 const {
@@ -41,6 +42,7 @@ const {
   ensureThreadSummaryStateLoaded,
   forgetRedactedThreadSummaries,
   getThreadSummaryStateSnapshot,
+  storeThreadSummaryInState,
   subscribeToThreadSummaryState,
 } = threadSummaryState;
 
@@ -513,7 +515,10 @@ describe('thread titles a device did not see arrive', () => {
     expect(thread.replyToEvent).toBe(latest);
     expect(latest.isRedacted()).toBe(true);
     expect(room.findEventById('$title')).toBeUndefined();
-    const roomEventIds = room.getLiveTimeline().getEvents().map((event) => event.getId());
+    const roomEventIds = room
+      .getLiveTimeline()
+      .getEvents()
+      .map((event) => event.getId());
     expect(roomEventIds).not.toContain('$title');
     expect(roomEventIds).not.toContain(titleRedaction.event_id);
     expect(stored()).toBeUndefined();
@@ -730,11 +735,20 @@ describe('thread titles a device did not see arrive', () => {
       decrypt(event, titleNotice())
     );
     f.watch();
-    const mapper = await mapCachedPagesForOverview(f.mx, f.room(), [
-      { events: [wire], hasMoreBefore: false },
-    ]);
+    const room = f.room();
+    const cachedPage = { events: [wire], hasMoreBefore: false };
+    const mapper = await mapCachedPagesForOverview(
+      f.mx,
+      room,
+      [cachedPage],
+      new AbortController().signal
+    );
     const detached = mapper(wire);
     expect(detached.getThread()).toBeUndefined();
+    expect(stored()).toBeUndefined();
+    // Cache hydration publishes the title directly, not via the SDK client.
+    const update = resolveCachedOverviewUpdate({ room, rootId, mapper, cachedPage });
+    storeThreadSummaryInState(sessionId, roomId, rootId, ...(update?.summaryCandidates ?? []));
     expect(stored()?.summaryText).toBe(TITLE);
     const canonical = new MatrixEvent(structuredClone(wire));
     canonical.setThread(f.thread);

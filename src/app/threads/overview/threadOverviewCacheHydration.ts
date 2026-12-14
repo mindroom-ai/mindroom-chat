@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { EventType, MatrixEvent, type IEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
+import { MatrixEvent, type IEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { waitForInteractionIdle } from '../../navigation/interactionIdle';
 import {
   getThreadSummaryInfosFromEventSources,
@@ -27,9 +27,7 @@ import type {
 import { readOnlyEventMapper } from '../../event-store/sdk/readOnlyEventMapper';
 import { subscribeThreadCacheChanges } from '../../event-store/cache/threadCacheChanges';
 import { hydrateCachedEvents } from '../../event-store/cache/eventCacheEditUtils';
-import { getSameSenderBundledEdit, getSerializedReplacementEvent } from '../../matrix/editEvent';
-import { isKnownRedactedEventId } from '../../matrix/eventRevision';
-import { threadEditRevision } from '../../event-store/threads/threadRevision';
+import { mapCachedPagesForOverview } from './threadOverviewCachedReplay';
 
 const OVERVIEW_CACHE_PUBLICATION_INTERVAL_MS = 250;
 const OVERVIEW_CACHE_EVENT_LIMIT = 32;
@@ -223,69 +221,6 @@ export const resolveCachedOverviewUpdate = ({
   );
 };
 
-/**
- * The event mapper for one pass over cached pages. An encrypted room's cache holds ciphertext, and
- * a mapped copy decrypts only after its card's preview was read from it, which no later pass
- * reads again: after a reload, the cards of the threads the device had not loaded since showed the
- * person's question (P3-webkit-cards-F010). So in an encrypted room each cached event is mapped
- * once and decrypted, including a final edit stored only in its bundle, before reading a preview.
- */
-export const mapCachedPagesForOverview = async (
-  mx: Pick<MatrixClient, 'getEventMapper' | 'decryptEventIfNeeded'>,
-  room: Room,
-  pages: CachedThreadEventPage[]
-): Promise<(rawEvent: IEvent) => MatrixEvent> => {
-  const sdkMapper = mx.getEventMapper();
-  const encrypted = room.hasEncryptionStateEvent();
-  // The SDK mapper can recurse into a bundle the room already holds and start decrypting it.
-  // Map encrypted bundles ourselves so neither the target nor its edit updates the live SDK.
-  const copy = (raw: IEvent) =>
-    room.findEventById(raw.event_id) ||
-    (encrypted && getSameSenderBundledEdit(raw)?.type === EventType.RoomMessageEncrypted)
-      ? new MatrixEvent({ ...raw })
-      : sdkMapper(raw);
-  if (!encrypted) return copy;
-  const mapped = new Map<string, MatrixEvent>();
-  const mapper = (rawEvent: IEvent): MatrixEvent => {
-    const known = rawEvent.event_id ? mapped.get(rawEvent.event_id) : undefined;
-    if (known) return known;
-    const event = copy(rawEvent);
-    if (rawEvent.event_id) mapped.set(rawEvent.event_id, event);
-    return event;
-  };
-  const readCopy = readOnlyEventMapper(room, mapper);
-  const copies = pages.flatMap(({ rootEvent, events }) =>
-    (rootEvent ? [rootEvent, ...events] : events).map((raw) => readCopy(raw as IEvent))
-  );
-  await Promise.allSettled(
-    copies.map(async (event) => {
-      const decrypt = mx.decryptEventIfNeeded(event);
-      const id = event.getId();
-      if (
-        !id ||
-        event.isRedacted() ||
-        getSameSenderBundledEdit(event.event)?.type !== EventType.RoomMessageEncrypted
-      )
-        return decrypt;
-      const edit = getSerializedReplacementEvent(event);
-      const relation = edit?.getRelation();
-      if (
-        !edit ||
-        edit.getRoomId() !== room.roomId ||
-        relation?.rel_type !== 'm.replace' ||
-        relation.event_id !== id ||
-        edit.isRedacted() ||
-        isKnownRedactedEventId(room, edit.getId()!)
-      )
-        return decrypt;
-      await Promise.all([decrypt, mx.decryptEventIfNeeded(edit)]);
-      if (threadEditRevision(room, id, event.getSender(), edit, event.getType()))
-        event.makeReplaced(edit);
-    })
-  );
-  return mapper;
-};
-
 export const useThreadOverviewCacheHydration = ({
   paused = false,
   threadId,
@@ -426,7 +361,8 @@ export const useThreadOverviewCacheHydration = ({
         const mapper = await mapCachedPagesForOverview(
           mx,
           room,
-          pages.flatMap((page) => page ?? [])
+          pages.flatMap((page) => page ?? []),
+          signal
         );
         if (isObsolete()) return;
         attemptedRootIds.push(...batchIds);

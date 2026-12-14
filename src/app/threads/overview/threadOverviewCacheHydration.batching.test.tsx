@@ -1,7 +1,15 @@
 import { useMemo } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { createClient, MatrixEventEvent, Room, type MatrixClient } from 'matrix-js-sdk';
-import type { CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
+import {
+  createClient,
+  MatrixEventEvent,
+  Room,
+  type IEvent,
+  type MatrixClient,
+  type MatrixEvent,
+} from 'matrix-js-sdk';
+import { DecryptionError, type CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
+import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   loadLatestCachedThreadEventsBatch,
@@ -47,6 +55,47 @@ const pagesWithReply = (ids: readonly string[], summary = false) => {
   return result;
 };
 
+const encryptedPages = (roomId: string, ids: readonly string[]) => {
+  const result = pages(ids);
+  for (const [id, page] of result) {
+    const encrypted = (suffix: string, ts: number, relation: Record<string, string>): IEvent => ({
+      event_id: `${id}-${suffix}`,
+      room_id: roomId,
+      origin_server_ts: ts,
+      sender: '@agent:example.org',
+      type: 'm.room.encrypted',
+      unsigned: {},
+      content: { session_id: 'test-session', 'm.relates_to': relation },
+    });
+    const thread = { rel_type: 'm.thread', event_id: id };
+    const reply = encrypted('reply', 1, thread);
+    const edit = encrypted('final', 2, { rel_type: 'm.replace', event_id: reply.event_id });
+    reply.unsigned = { 'm.relations': { 'm.replace': { ...edit, room_id: undefined } } };
+    page.events.push(reply, encrypted('title', 3, thread));
+  }
+  return result;
+};
+
+const clearCachedEvent = (event: MatrixEvent) => {
+  const id = event.getId();
+  const content = id?.endsWith('-title')
+    ? {
+        msgtype: 'm.notice',
+        body: 'Cached title',
+        'io.mindroom.thread_summary': { version: 1, summary: 'Cached title' },
+      }
+    : id?.endsWith('-final')
+      ? { 'm.new_content': { msgtype: 'm.text', body: 'Final cached reply' } }
+      : { msgtype: 'm.text', body: '' };
+  return { clearEvent: { type: 'm.room.message', content } };
+};
+
+const supplyCrypto = (
+  mx: MatrixClient,
+  decryptEvent: CryptoBackend['decryptEvent'],
+  eventDecryptor?: object
+) => Object.assign(mx, { cryptoBackend: { decryptEvent, eventDecryptor } });
+
 let renderer: ReactTestRenderer | undefined;
 afterEach(async () => {
   await act(async () => renderer?.unmount());
@@ -67,6 +116,7 @@ const mount = async ({
 } = {}) => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: '@self:example.org' });
   const room = new Room('!room:example.org', mx, '@self:example.org');
+  mx.store.storeRoom(room);
   configureRoom?.(mx, room);
   const roots = Array.from({ length: rootCount }, (_, index) => `$root-${index}`);
   const initial = new Map(
@@ -204,55 +254,82 @@ describe('overview cache publication', () => {
     }
   });
 
-  it('publishes encrypted cache previews while SDK decryption refreshes the overview', async () => {
+  it('publishes slow bundled edits without fast cached title decryptions restarting the read', async () => {
     vi.useFakeTimers();
     vi.spyOn(performance, 'now').mockReturnValue(0);
     loadBatch.mockImplementation(async (_session, roomId, ids) => {
       // Like IndexedDB, each read settles in a separate task.
       await new Promise<void>((resolve) => setTimeout(resolve, 10));
-      const result = pages(ids);
-      for (const [id, page] of result) {
-        page.events.push({
-          event_id: `${id}-reply`,
-          room_id: roomId,
-          origin_server_ts: 1000,
-          sender: '@agent:example.org',
-          type: 'm.room.encrypted',
-          content: { 'm.relates_to': { rel_type: 'm.thread', event_id: id } },
-        });
-      }
-      return result;
+      return encryptedPages(roomId, ids);
     });
-    const decryptEvent: CryptoBackend['decryptEvent'] = async () => ({
-      clearEvent: {
-        type: 'm.room.message',
-        content: { msgtype: 'm.text', body: 'Decrypted cached reply' },
-      },
-    });
-    const crypto = { decryptEvent } as CryptoBackend;
     const decrypted = vi.fn();
-    const { getReplyPreviews } = await mount({
+    const { getReplyPreviews, roots } = await mount({
       rootCount: 12,
       batchSize: 64,
       configureRoom: (mx, room) => {
         vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
         mx.on(MatrixEventEvent.Decrypted, decrypted);
-        vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation((event) =>
-          event.shouldAttemptDecryption()
-            ? event.attemptDecryption(crypto)
-            : (event.getDecryptionPromise() ?? Promise.resolve())
-        );
+        supplyCrypto(mx, async (event) => {
+          if (event.getId()?.endsWith('-final')) {
+            await new Promise<void>((resolve) => setTimeout(resolve, 40));
+          }
+          return clearCachedEvent(event);
+        });
       },
     });
-    for (let elapsed = 0; elapsed < 120; elapsed += 10) {
+    // Let each refresh timer commit while the corresponding edit is still decrypting.
+    for (let elapsed = 0; elapsed < 160; elapsed += 5) {
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(10);
+        await vi.advanceTimersByTimeAsync(5);
       });
     }
-    expect(decrypted).toHaveBeenCalled();
+    expect.soft(loadBatch.mock.calls.flatMap(([, , ids]) => ids)).toEqual(roots);
+    expect.soft(decrypted).not.toHaveBeenCalled();
     expect(getReplyPreviews().size).toBe(12);
-    expect(getReplyPreviews().get('$root-11')).toBe('Decrypted cached reply');
+    expect(getReplyPreviews().get('$root-11')).toBe('Final cached reply');
   });
+
+  it.each([false, true])(
+    'releases a bundled edit waiting for keys (unmounted in flight: %s)',
+    async (unmount) => {
+      vi.useFakeTimers();
+      loadBatch.mockImplementation(async (_session, roomId, ids) => encryptedPages(roomId, ids));
+      const pending = new Set<MatrixEvent>();
+      const eventDecryptor = {
+        getEventsPendingRoomKey: () => [...pending],
+        removeEventFromPendingList: (event: MatrixEvent) => pending.delete(event),
+      };
+      let giveUp!: () => void;
+      const missingKey = new Promise<void>((resolve) => {
+        giveUp = resolve;
+      });
+      await mount({
+        rootCount: 1,
+        configureRoom: (mx, room) => {
+          vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
+          supplyCrypto(
+            mx,
+            async (event) => {
+              if (event.getId()?.endsWith('-final')) {
+                pending.add(event);
+                await missingKey;
+                throw new DecryptionError(
+                  DecryptionFailureCode.HISTORICAL_MESSAGE_NO_KEY_BACKUP,
+                  'Unavailable'
+                );
+              }
+              return clearCachedEvent(event);
+            },
+            eventDecryptor
+          );
+        },
+      });
+      expect([...pending].map((event) => event.getId())).toEqual(['$root-0-final']);
+      if (unmount) await act(async () => renderer?.unmount());
+      await act(async () => giveUp());
+      expect(pending.size).toBe(0);
+    }
+  );
 
   it('publishes progress during slower cache reads', async () => {
     let now = 0;

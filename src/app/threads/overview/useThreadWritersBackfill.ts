@@ -23,10 +23,8 @@ import {
 } from '../../event-store/threads/threadWriters';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import { fetchAndPersistThreadContent } from '../open/threadContentPrefetch';
-import {
-  mapCachedPagesForOverview,
-  type FetchedRelationOverviewUpdateOptions,
-} from './threadOverviewCacheHydration';
+import type { FetchedRelationOverviewUpdateOptions } from './threadOverviewCacheHydration';
+import { mapCachedPagesForOverview } from './threadOverviewCachedReplay';
 
 /** Threads per cache read, as the overview's own cache reads take them. */
 const CACHE_BATCH_SIZE = 16;
@@ -170,9 +168,12 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
         const encryptedPages =
           encrypted && pages ? [...pages.values()].filter((page) => page.events.length > 0) : [];
         const mapEvent = encryptedPages.length
-          ? await mapCachedPagesForOverview(latestRef.current.mx, room, encryptedPages).catch(
-              () => undefined
-            )
+          ? await mapCachedPagesForOverview(
+              latestRef.current.mx,
+              room,
+              encryptedPages,
+              signal
+            ).catch(() => undefined)
           : undefined;
         if (signal.aborted) return;
         // An unavailable cache must not block the server fallback.

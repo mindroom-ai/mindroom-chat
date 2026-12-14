@@ -11,10 +11,10 @@ import {
 } from './threadOverviewCacheMetadata';
 import type { CachedThreadEventPage } from '../../event-store/cache/db/cacheStoreEvents';
 import {
-  mapCachedPagesForOverview,
   resolveCachedOverviewUpdate,
   resolveFetchedRelationOverviewUpdate,
 } from './threadOverviewCacheHydration';
+import { mapCachedPagesForOverview } from './threadOverviewCachedReplay';
 import { buildCompactThreadCardViewModelFromRecord } from './compactThreadCardViewModel';
 
 // Regression (P3-webkit-cards-F010): after a reload, the cards of an encrypted room's older threads
@@ -94,7 +94,7 @@ describe("an encrypted room's cached thread pages", () => {
     // Read as they are mapped, the copies are still ciphertext.
     expect(readPreview(mx.getEventMapper())?.reply?.text).toBeUndefined();
 
-    const mapper = await mapCachedPagesForOverview(mx, room, [page]);
+    const mapper = await mapCachedPagesForOverview(mx, room, [page], new AbortController().signal);
     const update = readPreview(mapper);
     expect(update?.reply?.text).toBe('word1 word2');
     expect(update?.reply?.senderId).toBe(HELPER);
@@ -150,7 +150,12 @@ describe("an encrypted room's cached thread pages", () => {
       };
       Object.assign(mx, { cryptoBackend: { decryptEvent } });
 
-      const mapper = await mapCachedPagesForOverview(mx, room, [cachedPage]);
+      const mapper = await mapCachedPagesForOverview(
+        mx,
+        room,
+        [cachedPage],
+        new AbortController().signal
+      );
       const update = resolveCachedOverviewUpdate({ rootId: ROOT, room, mapper, cachedPage })!;
       const history = applyThreadOverviewCachedMetadataUpdates(room, new Map(), [update]).get(ROOT);
       const record = buildThreadRecord({
@@ -193,13 +198,14 @@ describe("an encrypted room's cached thread pages", () => {
           new DecryptionError(DecryptionFailureCode.HISTORICAL_MESSAGE_NO_KEY_BACKUP, 'Unavailable')
         ),
     };
+    vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation((event) =>
+      event.attemptDecryption(crypto as never)
+    );
     const mapper = await mapCachedPagesForOverview(
-      {
-        getEventMapper: () => (raw) => new MatrixEvent(raw),
-        decryptEventIfNeeded: (event) => event.attemptDecryption(crypto as never),
-      },
+      mx,
       empty,
-      [cachedPage]
+      [cachedPage],
+      new AbortController().signal
     );
     const update = resolveCachedOverviewUpdate({ room: empty, rootId: ROOT, mapper, cachedPage })!;
     const merge = (...updates: ThreadOverviewCachedMetadataUpdate[]) =>
@@ -251,7 +257,12 @@ describe("an encrypted room's cached thread pages", () => {
   it('are read as they are in a room without encryption', async () => {
     const mx = client();
     const unencrypted = { ...room, hasEncryptionStateEvent: () => false } as unknown as Room;
-    const mapper = await mapCachedPagesForOverview(mx, unencrypted, [page]);
+    const mapper = await mapCachedPagesForOverview(
+      mx,
+      unencrypted,
+      [page],
+      new AbortController().signal
+    );
     expect(mapper(encrypted('$reply', 2)).getType()).toBe('m.room.encrypted');
   });
 });
