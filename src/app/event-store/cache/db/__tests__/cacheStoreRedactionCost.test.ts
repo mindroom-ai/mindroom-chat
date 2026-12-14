@@ -9,11 +9,13 @@ import type { IEvent } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  clearRoomCachedContent,
   deleteThreadEventFromCacheByEventId,
   loadCachedRoomEvent,
   loadCachedThreadSummaries,
   loadLatestCachedThreadEvents,
   resetCacheStoreForTesting,
+  saveCachedThreadSummaries,
   saveCachedThreadSummary,
   saveRoomEventsToCache,
   saveThreadEventsToCache,
@@ -22,8 +24,12 @@ import { CacheStoreBlockedError, getCacheStoreDbName, openCacheStore } from '../
 import {
   CACHE_STORE_DB_VERSION,
   EMBEDDED_EVENTS_STORE,
+  EMBED_OWNER_SUMMARY,
   EVENTS_STORE,
   META_STORE,
+  THREAD_SUMMARIES_STORE,
+  buildEmbeddedEventKey,
+  buildSummaryCacheKey,
 } from '../cacheStoreSchema';
 import { putLegacyRows } from './legacyRows';
 
@@ -98,15 +104,16 @@ const seedBystanders = async (): Promise<void> => {
   );
 };
 
-/** How many rows `work` read: the rows cursors stepped over, and the event rows read by key. */
+// Rows cursor scans passed over, plus event and summary rows fetched by key.
 const countRowsRead = async (work: () => Promise<unknown>): Promise<number> => {
   const continueSpy = vi.spyOn(IDBCursor.prototype, 'continue');
   const getSpy = vi.spyOn(IDBObjectStore.prototype, 'get');
   await work();
   const rowsRead =
     continueSpy.mock.calls.length +
-    (getSpy.mock.contexts as IDBObjectStore[]).filter((store) => store.name === EVENTS_STORE)
-      .length;
+    (getSpy.mock.contexts as IDBObjectStore[]).filter(
+      (store) => store.name === EVENTS_STORE || store.name === THREAD_SUMMARIES_STORE
+    ).length;
   continueSpy.mockRestore();
   getSpy.mockRestore();
   return rowsRead;
@@ -246,6 +253,43 @@ describe('cache work of a redaction', () => {
 
     const summaries = await loadCachedThreadSummaries(SESSION_ID, ROOM_ID);
     expect([...summaries.keys()]).toEqual(['$b']);
+  });
+
+  it('scrubs edited titles by key and keeps titles whose edit has since been superseded', async () => {
+    await seedBystanders();
+    const edited = {
+      summaryText: 'Edited title',
+      eventId: '$title',
+      eventTs: 700,
+      replacingEventId: '$edit',
+    };
+    const first = { ...edited, eventId: '$other-title', replacingEventId: '$edit1' };
+    const newer = { ...first, summaryText: 'New edit', eventTs: 800, replacingEventId: '$edit2' };
+    await saveCachedThreadSummaries(
+      SESSION_ID,
+      ROOM_ID,
+      new Map([
+        ['$root', edited],
+        ['$other', first],
+      ])
+    );
+    expect((await loadCachedThreadSummaries(SESSION_ID, ROOM_ID)).get('$root')).toEqual(edited);
+    await saveCachedThreadSummary(SESSION_ID, ROOM_ID, '$other', newer);
+
+    expect(await redact('$edit')).toBeLessThanOrEqual(FEW);
+    expect(await redact('$edit1')).toBeLessThanOrEqual(FEW);
+    expect(await loadCachedThreadSummaries(SESSION_ID, ROOM_ID)).toEqual(
+      new Map([['$other', newer]])
+    );
+    const edit2Key = buildEmbeddedEventKey(
+      ROOM_ID,
+      '$edit2',
+      EMBED_OWNER_SUMMARY,
+      buildSummaryCacheKey(ROOM_ID, '$other')
+    );
+    expect(await embeddedKeys()).toContainEqual(edit2Key);
+    await clearRoomCachedContent(SESSION_ID, ROOM_ID);
+    expect(await embeddedKeys()).not.toContainEqual(edit2Key);
   });
 
   it('lists a row under the events it embeds now, not those it embedded', async () => {

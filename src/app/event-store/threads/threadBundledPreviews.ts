@@ -148,7 +148,7 @@ export const getBundledThreadPreviews = (
     const server = room.getThread?.(rootId)?.serverThreadSummary;
     const listed = server === bundle ? undefined : read(server, 'io.mindroom.title', true);
     if (!title) title = listed;
-    else if (listed) {
+    else if (listed && listed !== title) {
       const rootInfo = getNoticeTitle(room, rootId, title, true);
       const listedInfo = getNoticeTitle(room, rootId, listed, true);
       if (listedInfo && pickLatestThreadSummaryInfo(rootInfo, listedInfo) === listedInfo)

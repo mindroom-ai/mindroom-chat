@@ -20,7 +20,7 @@ export type ThreadSummaryInfo = {
   eventTs?: number;
   /** Accepted Matrix event carrying the summary, so its redaction can clear cached copies. */
   eventId?: string;
-  /** Accepted m.replace edit currently providing the summary text (in-memory only). */
+  /** Accepted m.replace edit providing the title, persisted so the plain-room cache can scrub it. */
   replacingEventId?: string;
   generatedTs?: number;
   messageCount?: number;
@@ -134,6 +134,17 @@ export const pickLatestThreadSummaryInfo = (
       candidate.summaryText !== preferred.summaryText ||
       candidate.isManual !== preferred.isManual
     ) {
+      preferred = candidate;
+    } else if (
+      candidate.eventTs === preferred.eventTs &&
+      candidate.generatedTs === preferred.generatedTs &&
+      candidate.messageCount === preferred.messageCount &&
+      (!preferred.eventId || !!candidate.eventId) &&
+      (!preferred.replacingEventId || !!candidate.replacingEventId) &&
+      ((!preferred.eventId && !!candidate.eventId) ||
+        (!preferred.replacingEventId && !!candidate.replacingEventId))
+    ) {
+      // Enrich legacy copies without losing the identity of a notice or an edit.
       preferred = candidate;
     }
   });

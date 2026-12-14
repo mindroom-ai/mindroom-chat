@@ -6,13 +6,16 @@ import {
   isCacheStoreWriteLeaseCurrent,
 } from './cacheStoreDb';
 import {
+  EMBEDDED_EVENTS_STORE,
+  EMBED_OWNER_SUMMARY,
   THREAD_SUMMARIES_BY_ROOM_INDEX,
   THREAD_SUMMARIES_STORE,
+  buildEmbeddedEventKey,
   buildSummaryCacheKey,
   type CachedThreadSummaryRecord,
 } from './cacheStoreSchema';
 
-// Plain-room titles keep the same record shape as the legacy cache.
+// Plain-room titles are backwards compatible with records that lack revision IDs.
 
 export const saveCachedThreadSummaries = async (
   sessionId: string,
@@ -43,6 +46,7 @@ export const saveCachedThreadSummaries = async (
         generatedTs: info.generatedTs,
         ...(info.eventTs !== undefined ? { eventTs: info.eventTs } : {}),
         ...(info.eventId ? { eventId: info.eventId } : {}),
+        ...(info.replacingEventId ? { replacingEventId: info.replacingEventId } : {}),
         messageCount: info.messageCount,
         ...(info.isManual ? { isManual: true } : {}),
         updatedAt,
@@ -51,11 +55,32 @@ export const saveCachedThreadSummaries = async (
     if (!records.length) return;
 
     await new Promise<void>((resolve, reject) => {
-      const transaction = db.transaction(THREAD_SUMMARIES_STORE, 'readwrite');
+      const listEdits =
+        records.some(({ replacingEventId }) => replacingEventId) &&
+        db.objectStoreNames.contains(EMBEDDED_EVENTS_STORE);
+      const transaction = db.transaction(
+        listEdits ? [THREAD_SUMMARIES_STORE, EMBEDDED_EVENTS_STORE] : THREAD_SUMMARIES_STORE,
+        'readwrite'
+      );
       const store = transaction.objectStore(THREAD_SUMMARIES_STORE);
+      const embeddedStore = listEdits ? transaction.objectStore(EMBEDDED_EVENTS_STORE) : undefined;
       const start = store.getKey(records[0]!.cacheKey);
       start.onsuccess = () => {
-        if (isCacheStoreWriteLeaseCurrent(lease)) records.forEach((record) => store.put(record));
+        if (!isCacheStoreWriteLeaseCurrent(lease)) return;
+        records.forEach((record) => {
+          store.put(record);
+          if (record.replacingEventId) {
+            embeddedStore?.put(
+              1,
+              buildEmbeddedEventKey(
+                roomId,
+                record.replacingEventId,
+                EMBED_OWNER_SUMMARY,
+                record.cacheKey
+              )
+            );
+          }
+        });
       };
 
       transaction.oncomplete = () => resolve();
@@ -93,6 +118,7 @@ export const loadCachedThreadSummaries = async (
       generatedTs: record.generatedTs,
       ...(record.eventTs !== undefined ? { eventTs: record.eventTs } : {}),
       ...(record.eventId ? { eventId: record.eventId } : {}),
+      ...(record.replacingEventId ? { replacingEventId: record.replacingEventId } : {}),
       messageCount: record.messageCount,
       ...(record.isManual ? { isManual: true } : {}),
     });

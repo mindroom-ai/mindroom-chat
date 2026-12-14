@@ -37,7 +37,6 @@ import { pendingThreadReplyCount } from './threadReplyCounts';
 
 /** Roots per thread list page. */
 const PAGE_SIZE = 30;
-const MAX_GAP_PAGES = 10;
 const MAX_TIMER_DELAY_MS = 2 ** 31 - 1; // Browsers store timeout delays as signed 32-bit integers.
 
 const isRateLimited = (error: unknown): boolean =>
@@ -111,7 +110,7 @@ const isUsableWireEvent = (
 
 const missesWireReply = (room: Room, thread: Thread, raw?: IEvent): boolean => {
   if (!isUsableWireEvent(room, raw)) return false;
-  const held = thread.findEventById?.(raw.event_id);
+  const held = thread.findEventById(raw.event_id);
   if (!held || held.status) return true;
   const edit = getSameSenderBundledEdit(raw);
   if (!isUsableWireEvent(room, edit)) return false;
@@ -180,9 +179,7 @@ const catchUpLoadedThread = async (
     return;
   // Without a cursor the SDK requests the newest page, which cannot be prepended to live events.
   const canPaginateBack =
-    typeof target.getEvents !== 'function' ||
-    target.getEvents().length === 0 ||
-    Boolean(target.getPaginationToken?.(Direction.Backward));
+    target.getEvents().length === 0 || Boolean(target.getPaginationToken(Direction.Backward));
   if (!reset && !canPaginateBack) {
     if (current?.gap === startedGap && !current.unfinished) gaps.delete(thread);
     return;
@@ -209,7 +206,7 @@ const relistSince = async (
   const mapper = mx.getEventMapper();
   let from: string | null = null;
   let page1MaxWireTs = 0;
-  for (let pageCount = 1; pageCount <= MAX_GAP_PAGES && !isStopped(); pageCount += 1) {
+  while (!isStopped()) {
     // eslint-disable-next-line no-await-in-loop
     const page = await mx.createThreadListMessagesRequest(
       room.roomId,
@@ -236,27 +233,22 @@ const relistSince = async (
           hasUnbridgedPostGapTimeline(thread, state?.preGap));
       const count = bundle?.count;
       const stale = missing || summaryChanged(previousBundle, bundle);
-      const loaded = thread.initialEventsFetched
-        ? {
-            thread,
-            previous,
-            catchUp:
-              missing ||
-              (typeof count === 'number' &&
-                count > thread.length - pendingThreadReplyCount(thread)) ||
-              (hasPendingReset(thread) && !thread.findEventById),
-          }
-        : undefined;
-      return { raw, ts, stale, loaded };
+      const catchUp =
+        missing ||
+        (thread.initialEventsFetched &&
+          hasPendingReset(thread) &&
+          typeof count === 'number' &&
+          count > thread.length - pendingThreadReplyCount(thread));
+      return { raw, ts, stale, existing: { thread, previous, catchUp } };
     });
-    if (pageCount === 1) page1MaxWireTs = Math.max(0, ...entries.map(({ ts }) => ts));
+    if (from === null) page1MaxWireTs = Math.max(0, ...entries.map(({ ts }) => ts));
     const news = entries.filter(({ ts, stale }) => since === 0 || ts > since || stale);
     const wire = news.map(({ raw }) => raw);
     const roots = wire.map((raw) => mapper({ ...raw, room_id: room.roomId }));
     if (roots.length) room.processListedThreadRoots(roots, false, wire);
     if (isStopped()) break;
-    const loaded = news.flatMap((entry) => entry.loaded ?? []);
-    for (const { thread, previous } of loaded) {
+    const existing = news.flatMap((entry) => entry.existing ?? []);
+    for (const { thread, previous } of existing) {
       if (isStopped()) break;
       if (summaryChanged(previous, thread.serverThreadSummary))
         thread.emit(ThreadEvent.Update, thread);
@@ -265,7 +257,7 @@ const relistSince = async (
     // Let every page finish before a chained relist can start.
     // eslint-disable-next-line no-await-in-loop
     const results = await Promise.allSettled(
-      loaded
+      existing
         .filter(({ catchUp }) => catchUp)
         .map(({ thread }) => catchUpLoadedThread(mx, thread, gaps, getGapSeq(), isStopped))
     );
@@ -276,8 +268,7 @@ const relistSince = async (
     if (
       !page.end ||
       page.end === from ||
-      since === 0 ||
-      (entries.some(({ ts }) => ts <= since) && !entries.at(-1)?.stale)
+      (since > 0 && entries.some(({ ts }) => ts <= since) && !entries.at(-1)?.stale)
     )
       break;
     from = page.end;

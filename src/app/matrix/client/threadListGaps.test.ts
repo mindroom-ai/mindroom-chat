@@ -123,7 +123,7 @@ const wireBundle = (root?: Partial<IEvent>) => root?.unsigned?.['m.relations']?.
 const fixtureThread = (
   held = new MatrixEvent({ event_id: '$loaded-reply', origin_server_ts: 500 })
 ) => {
-  const target = {};
+  const target = { getEvents: () => [held], getPaginationToken: () => 'older' };
   return {
     initialEventsFetched: true,
     pendingTimelineReset: false,
@@ -253,6 +253,30 @@ describe('relistThreadsAfterGaps', () => {
     page.resolve(false);
   });
 
+  it('publishes a changed title on an unopened thread that keeps its shown reply', async () => {
+    const root = listedRoot('$unopened', 500, {
+      'io.mindroom.title': { event_id: '$new-title', origin_server_ts: 550 },
+    });
+    const { room, gap, paginate, stop } = setup([{ chunk: [root] }], 600);
+    const thread = {
+      ...fixtureThread(),
+      initialEventsFetched: false,
+      serverThreadSummary: wireBundle(listedRoot('$unopened', 500)),
+    };
+    room.getThread.mockReturnValue(thread);
+    room.processListedThreadRoots.mockImplementation((_roots, _backwards, [raw]) => {
+      thread.serverThreadSummary = wireBundle(raw);
+    });
+    try {
+      gap();
+      await settle();
+      expect(thread.emit).toHaveBeenCalledExactlyOnceWith(ThreadEvent.Update, thread);
+      expect(paginate).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
+  });
+
   it('uses the confirmed live sync floor, but repairs stale known threads below it', async () => {
     const { room, requests, gap, listedIds } = setup(
       [
@@ -326,38 +350,61 @@ describe('relistThreadsAfterGaps', () => {
     expect(listedIds()).toEqual(['$edited', '$title', '$conversation']);
   });
 
-  it('reads one page without a sync floor and uses its wire maximum on the next gap', async () => {
-    const { room, gap, requests, listedIds } = setup(
+  it('reads every page without a sync floor and uses the first page maximum on the next gap', async () => {
+    const older = deferred<Page>();
+    const { room, gap, requests, listedIds, ready, stop } = setup(
       [
-        { chunk: [listedRoot('$first', 900)], end: 'old' },
-        { chunk: [listedRoot('$second', 1000), listedRoot('$old', 700)], end: 'old' },
+        { chunk: [listedRoot('$first', 900)], end: 'p2' },
+        older.promise,
+        { chunk: [listedRoot('$new', 1000), listedRoot('$between', 800)], end: 'old' },
       ],
       0
     );
     const pending = new MatrixEvent({ origin_server_ts: 1500 });
     pending.setStatus(EventStatus.SENDING);
     room.getThreads.mockReturnValue([{ replyToEvent: pending }]);
-    gap();
-    await settle();
-    expect(requests).toEqual([null]);
-    gap();
-    await settle();
-    expect(requests).toEqual([null, null]);
-    expect(listedIds()).toEqual(['$first', '$second']);
+    try {
+      gap();
+      await settle();
+      expect(requests).toEqual([null, 'p2']);
+      expect(listedIds()).toEqual(['$first']);
+      expect(appJotaiStore.get(ready)).toBe(false);
+      older.resolve({ chunk: [listedRoot('$second', 700)] });
+      await settle();
+      expect(listedIds()).toEqual(['$first', '$second']);
+      expect(appJotaiStore.get(ready)).toBe(true);
+
+      gap();
+      await settle();
+      expect(requests).toEqual([null, 'p2', null]);
+      expect(listedIds()).toEqual(['$first', '$second', '$new']);
+    } finally {
+      stop();
+    }
   });
 
-  it('bounds a relist to ten pages even when every entry is new', async () => {
-    const { gap, requests, listedIds } = setup(
-      Array.from({ length: 11 }, (_, i) => ({
-        chunk: [listedRoot(`$root-${i}`, 900 - i)],
-        end: `page-${i + 1}`,
-      })),
-      600
+  it('reads more than ten pages until it reaches the confirmed sync floor', async () => {
+    const since = 600;
+    const pages = Array.from({ length: 11 }, (_, page) => ({
+      chunk: Array.from({ length: 30 }, (_, i) => {
+        const n = page * 30 + i;
+        return listedRoot(`$root-${n}`, 1000 - n);
+      }),
+      end: `page-${page + 2}`,
+    }));
+    const { gap, requests, listedIds, ready, stop } = setup(
+      [...pages, { chunk: [listedRoot('$at-floor', since)], end: 'older' }],
+      since
     );
-    gap();
-    await settle();
-    expect(requests).toHaveLength(10);
-    expect(listedIds()).toHaveLength(10);
+    try {
+      gap();
+      await settle();
+      expect(requests).toEqual([null, ...pages.map(({ end }) => end)]);
+      expect(listedIds()).toEqual(Array.from({ length: 330 }, (_, i) => `$root-${i}`));
+      expect(appJotaiStore.get(ready)).toBe(true);
+    } finally {
+      stop();
+    }
   });
 
   it('catches up on a higher encrypted reply count even when a pending echo makes the SDK length match', async () => {
@@ -509,6 +556,19 @@ describe('relistThreadsAfterGaps', () => {
     }
   });
 
+  it('reads again for a gap that comes while it reads', async () => {
+    const { requests, gap, stop } = setup(
+      [{ chunk: [listedRoot('$a', 900)] }, { chunk: [listedRoot('$b', 950)] }],
+      600
+    );
+    gap();
+    gap();
+    await settle();
+    await settle();
+    expect(requests).toEqual([null, null]);
+    stop();
+  });
+
   it.each(['list request', 'timeline reset', 'timeline pagination'])(
     'stops in-flight repair after the %s',
     async (phase) => {
@@ -521,11 +581,9 @@ describe('relistThreadsAfterGaps', () => {
         600
       );
       const thread = {
-        initialEventsFetched: true,
+        ...fixtureThread(),
         pendingTimelineReset: true,
         resetLiveTimeline: () => (phase === 'timeline reset' ? reset.promise : Promise.resolve()),
-        getUnfilteredTimelineSet: () => ({ getLiveTimeline: () => ({}) }),
-        emit: vi.fn(),
       };
       room.getThread.mockReturnValue(thread);
       paginate.mockReturnValue(page.promise);
@@ -667,13 +725,11 @@ describe('relistThreadsAfterGaps', () => {
       const latest = { chunk: [listedRoot('$loaded', 900)] };
       const { room, gap, ready, sync, stop, paginate } = setup([latest, latest], 600);
       const thread = {
-        initialEventsFetched: true,
+        ...fixtureThread(),
         pendingTimelineReset: true,
         resetLiveTimeline: vi.fn(async () => {
           thread.pendingTimelineReset = false;
         }),
-        getUnfilteredTimelineSet: () => ({ getLiveTimeline: () => ({}) }),
-        emit: vi.fn(),
       };
       room.getThread.mockReturnValue(thread);
       const page = deferred<boolean>();
