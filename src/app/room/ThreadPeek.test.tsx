@@ -90,10 +90,11 @@ const event = (
       ...options.content,
     },
   });
-const title = (body: string) =>
-  event('$title', body, {
-    root: ROOT,
-    ts: 50,
+const title = (body: string, root = ROOT, room = TARGET, ts = 50) =>
+  event(`$title-${root}-${ts}`, body, {
+    root,
+    room,
+    ts,
     content: {
       msgtype: 'm.notice',
       'io.mindroom.thread_summary': { version: 1, summary: body },
@@ -147,6 +148,11 @@ function fixture() {
   }
   const makeThread = (id: string, label: string, destination = room) => {
     const root = event(id, label, { room: destination.roomId });
+    root.setUnsigned({
+      'm.relations': {
+        'm.thread': { 'io.mindroom.title': title(label, id, destination.roomId, 15).event },
+      },
+    });
     destination.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
     return destination.createThread(id, root, [], false);
   };
@@ -215,7 +221,7 @@ const pointer = (
   fireEvent(element, event);
 };
 const named = () => screen.getByRole('link', { name: 'Read update' });
-const automatic = () => screen.getByRole('link', { name: /Thread in #Harbor operations/ });
+const automatic = () => screen.getByRole('link', { name: /Cargo plans/ });
 const peek = () => screen.getByRole('dialog');
 const openPeek = () => {
   pointer(named());
@@ -262,6 +268,26 @@ describe('Thread Peek on message links', () => {
       expect(f.request).not.toHaveBeenCalled();
     }
   );
+
+  it('finds a bundle-only reply permalink and identifies its sender in the lazy target room', () => {
+    const bundled = event('$bundle', 'A bundled forecast.', { root: ROOT, ts: 40 });
+    f.thread.rootEvent?.setUnsigned({
+      'm.relations': { 'm.thread': { 'io.mindroom.latest_reply': bundled.event } },
+    });
+    const member = event('$scout-member', '', {
+      type: 'm.room.member',
+      content: { membership: 'join', displayname: 'Scout' },
+    });
+    member.event.state_key = AGENT;
+    f.room.currentState.setStateEvents([member]);
+    vi.spyOn(f.room, 'membersLoaded').mockReturnValue(false);
+    expect(f.room.findEventById('$bundle')).toBeUndefined();
+    render(f.view(renderMatrixMention(f.mx, SOURCE, href('$bundle'), props, 'Read update')));
+    const card = openPeek();
+    expect(card.getByText('A bundled forecast.')).toBeTruthy();
+    expect(card.getByText(`Scout (${AGENT})`)).toBeTruthy();
+    expect(f.request).not.toHaveBeenCalled();
+  });
 
   it.each(['around the link', 'inside the link'])(
     'blocks hover and focus until a spoiler %s is revealed',

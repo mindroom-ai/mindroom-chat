@@ -7,7 +7,7 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
-import { sendThreadInRoom } from '../helpers/matrix';
+import { sendRoomMessage, sendThreadInRoom } from '../helpers/matrix';
 
 const TITLE = 'Harbor maintenance checklist for the crane repairs planned this weekend';
 const REPLY = 'The replacement pulley arrives on Saturday.';
@@ -18,21 +18,31 @@ test('a short zoomed viewport can scroll the reply and footer into view', async 
   const password = randomUUID();
   const { accessToken } = await registerDisposableUser(username, password);
   const roomId = await createRoom(HOMESERVER, accessToken, { name: 'Harbor operations' });
-  const target = await sendThreadInRoom(HOMESERVER, accessToken, roomId, {
-    rootBody: TITLE,
-    replyBody: REPLY,
-    txnPrefix: 'peek-target',
+  const targetRootId = await sendRoomMessage(HOMESERVER, accessToken, roomId, {
+    msgtype: 'm.text',
+    body: 'Harbor maintenance',
+  });
+  await sendRoomMessage(HOMESERVER, accessToken, roomId, {
+    msgtype: 'm.notice',
+    body: TITLE,
+    'io.mindroom.thread_summary': { version: 1, summary: TITLE },
+    'm.relates_to': { rel_type: 'm.thread', event_id: targetRootId },
+  });
+  await sendRoomMessage(HOMESERVER, accessToken, roomId, {
+    msgtype: 'm.text',
+    body: REPLY,
+    'm.relates_to': { rel_type: 'm.thread', event_id: targetRootId },
   });
   const source = await sendThreadInRoom(HOMESERVER, accessToken, roomId, {
     rootBody: 'Shift notes',
-    replyBody: `Read https://matrix.to/#/${roomId}/${target.rootId}`,
+    replyBody: `Read https://matrix.to/#/${roomId}/${targetRootId}`,
     txnPrefix: 'peek-source',
   });
   await loginWithPassword(page, { homeserver: HOMESERVER, username, password });
   await page.goto(
     `/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(source.rootId)}`
   );
-  const link = page.locator(`a[data-mention-event-id="${target.rootId}"][data-message-link]`);
+  const link = page.locator(`a[data-mention-event-id="${targetRootId}"][data-message-link]`);
   await expect(link).toBeVisible({ timeout: 30_000 });
 
   // Reproduce the CSS viewport at zoom and pin the actual host's link attributes to its center,

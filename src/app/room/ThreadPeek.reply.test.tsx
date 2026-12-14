@@ -63,8 +63,12 @@ function fixture(root: MatrixEvent, events: MatrixEvent[], summary?: MatrixEvent
 
 afterEach(cleanup);
 
-it('hides ignored replies from all sources and does not fall back to the ignored root', () => {
-  const root = message(ROOT, IGNORED, 1, 'Ignored root text');
+it('hides ignored replies from all sources and never previews the raw root title', () => {
+  const root = message(ROOT, IGNORED, 1, 'Hidden root text');
+  Object.assign(root.event.content!, {
+    format: 'org.matrix.custom.html',
+    formatted_body: '<span data-mx-spoiler>Hidden root text</span>',
+  });
   const older = message('$older', ME, 10, 'Earlier visible reply');
   const hidden = message('$hidden', IGNORED, 20, 'Ignored timeline reply');
   const summary = message('$summary', IGNORED, 30, 'Ignored summary reply');
@@ -72,7 +76,8 @@ it('hides ignored replies from all sources and does not fall back to the ignored
   root.setUnsigned({ 'm.relations': { 'm.thread': { 'io.mindroom.latest_reply': bundle.event } } });
   const f = fixture(root, [older, hidden], summary);
   f.show();
-  expect(screen.getByRole('heading', { name: 'Ignored root text' })).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'Thread' })).toBeTruthy();
+  expect(screen.queryByText('Hidden root text')).toBeNull();
   expect(screen.getByText('Ignored bundled reply')).toBeTruthy();
 
   const ignore = new MatrixEvent({
