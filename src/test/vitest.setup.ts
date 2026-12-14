@@ -121,7 +121,6 @@ vi.mock('../app/messages/reply/ReplyDetails.css', () => {
     HiddenLabel: 'reply-details-hidden-label',
     Caption: 'reply-details-caption',
     ChartTitle: 'reply-details-chart-title',
-    ChartReading: 'reply-details-chart-reading',
     Range: 'reply-details-range',
     Section: 'reply-details-section',
     SectionHeader: 'reply-details-section-header',

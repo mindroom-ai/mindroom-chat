@@ -187,7 +187,9 @@ test('reply stats show what a reply and the conversation so far cost', async ({
   await expect(conversation).toContainText('Through this reply');
   await expect(conversation).toContainText('Cost$0.0098');
   await expect(conversation).toContainText('2 replies');
-  await expect(conversation.getByText('Cost by reply', { exact: true })).toBeVisible();
+  await expect(
+    conversation.getByRole('heading', { name: 'Cost by reply', exact: true })
+  ).toBeVisible();
   const history = conversation.getByRole('list', {
     name: 'Cost of each reply in this conversation',
   });
@@ -353,7 +355,7 @@ test('reply stats show what a reply and the conversation so far cost', async ({
   const esHistory = esConversation.getByRole('list', {
     name: es.mindroomUi.messages.mindroomReplyDetails!.costHistory,
   });
-  const esCaption = esConversation.getByText('Coste por respuesta', { exact: true }).locator('..');
+  const esCaption = esHistory.locator('..').locator('ol + div');
   await esHistory.locator('..').scrollIntoViewIfNeeded();
   const { x, y, width, height } = (await esHistory.boundingBox())!;
   const lowerBound = esCaption.getByText('Respuesta 3: ≥ 0,0026 US$', { exact: true });
@@ -365,6 +367,27 @@ test('reply stats show what a reply and the conversation so far cost', async ({
   expect((await esHistory.boundingBox())?.y).toBeCloseTo(y, 0);
   await page.mouse.move(x + 8, y + 4);
   await expect(esCaption.getByText('Respuesta 1: 0,0034 US$', { exact: true })).toBeVisible();
+
+  // Hover the center of the short bar when the dialog is tall enough not to scroll.
+  await page.mouse.move(0, 0);
+  await page.setViewportSize({ width: 360, height: 930 });
+  await esHistory.locator('..').scrollIntoViewIfNeeded();
+  const scrolling = await esHistory.evaluate((list) => {
+    const viewport = list.closest('[data-y-scrollbar-width]')!;
+    return viewport.scrollHeight > viewport.clientHeight;
+  });
+  expect(scrolling).toBe(false);
+  const chartTop = (await esHistory.boundingBox())!.y;
+  await esHistory.getByRole('listitem').last().hover();
+  const hoveredTop = await esHistory.evaluate(async (list) => {
+    // Give the browser a paint and a chance to send pointerleave after any reflow.
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+    );
+    return list.getBoundingClientRect().top;
+  });
+  expect(hoveredTop).toBeCloseTo(chartTop, 0);
+  await expect(lowerBound).toBeInViewport();
 });
 
 test('streamed reply costs load directly and reopen without more relations requests', async ({

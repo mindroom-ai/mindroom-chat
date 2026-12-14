@@ -151,26 +151,27 @@ export const Bar = styleVariants({
   later: [barBase, { backgroundColor: color.Primary.ContainerLine }],
 });
 
-// A wrapping readout below the bars does not move their hit area.
-export const Caption = style({
-  display: 'flex',
-  justifyContent: 'space-between',
-  flexWrap: 'wrap',
-  alignItems: 'baseline',
-  gap: `${toRem(2)} ${config.space.S300}`,
-  marginBlockStart: toRem(4),
+const chartText = {
   fontSize: toRem(12),
   lineHeight: toRem(16),
   color: color.SurfaceVariant.OnContainer,
-  fontVariantNumeric: 'tabular-nums',
+};
+
+export const ChartTitle = style({
+  ...chartText,
+  margin: 0,
+  marginBlockEnd: toRem(4),
+  fontWeight: config.fontWeight.W600,
 });
 
-export const ChartTitle = style({ fontWeight: config.fontWeight.W600 });
-
-export const ChartReading = style({
+// Leave the whole row for the changing caption and its optional range.
+export const Caption = style({
+  ...chartText,
   display: 'flex',
-  flexWrap: 'wrap',
-  gap: `${toRem(2)} ${config.space.S200}`,
+  justifyContent: 'space-between',
+  gap: config.space.S300,
+  marginBlockStart: toRem(4),
+  fontVariantNumeric: 'tabular-nums',
 });
 
 export const Range = style({

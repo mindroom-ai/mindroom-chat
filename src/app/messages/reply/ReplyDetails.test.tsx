@@ -131,9 +131,8 @@ const costThread = (runs: readonly Record<string, unknown>[], historyComplete = 
 const histogram = () =>
   container.querySelector('ol[aria-label="Cost of each reply in this conversation"]');
 const bars = () => [...(histogram()?.querySelectorAll('li') ?? [])];
-const chartCaption = () => histogram()?.nextElementSibling;
 const caption = () =>
-  [...(chartCaption()?.lastElementChild?.children ?? [])].map((part) => part.textContent);
+  [...(histogram()?.nextElementSibling?.children ?? [])].map((part) => part.textContent);
 /** A pointer event as React reads it, which jsdom cannot construct with a pointer type. */
 const pointer = (target: Element, type: string, clientX: number, pointerType: string) => {
   const event = new MouseEvent(type, { bubbles: true, clientX, relatedTarget: document.body });
@@ -534,7 +533,7 @@ describe('ReplyDetails', () => {
       ['Reply 3: $0.0051', 'current', 'true'],
       ['Reply 4: $0.0026', 'later', null],
     ]);
-    expect(chartCaption()?.firstElementChild?.textContent).toBe('Cost by reply');
+    expect(histogram()?.previousElementSibling?.textContent).toBe('Cost by reply');
     expect(caption()).toEqual(['This reply · 3 of 4']);
   });
 
