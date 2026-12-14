@@ -131,7 +131,9 @@ export function ThreadPeek({
     ? resolveThreadRevision(
         room,
         replyId,
-        [loaded, newest, sdkReply, retainedCopy, bundled].filter((event) => event && belongs(event)),
+        [loaded, newest, sdkReply, retainedCopy, bundled].filter(
+          (event) => event && belongs(event)
+        ),
         undefined,
         thread.getUnfilteredTimelineSet()
       )
