@@ -480,6 +480,48 @@ describe('RoomTriggersDialog', () => {
     }
   });
 
+  it('follows the highlighted row across the open-time status refresh until the user selects a filter', () => {
+    const target = makeTrigger({ triggerId: 'tr_a', description: 'Highlighted trigger' });
+    const other = makeTrigger({ triggerId: 'tr_b', description: 'Other active' });
+    const off = makeTrigger({ triggerId: 'tr_off', enabled: false });
+    const scrollIntoView = vi.fn();
+    const restore = stubScrollIntoView(scrollIntoView);
+    try {
+      const { rerenderDialog } = renderDialog({
+        triggers: [target, other, off],
+        highlightTriggerId: 'tr_a',
+      });
+      const initiallyHighlighted = disclosure('Highlighted trigger');
+      expect(button('Active 2').getAttribute('aria-pressed')).toBe('true');
+      expect(initiallyHighlighted.getAttribute('aria-expanded')).toBe('true');
+      expect(document.activeElement).toBe(initiallyHighlighted);
+      expect(scrollIntoView.mock.contexts).toEqual([initiallyHighlighted]);
+      scrollIntoView.mockClear();
+
+      button('Close').focus();
+      rerenderDialog({ triggers: [{ ...target }, other, off], loading: true });
+      expect(document.activeElement).toBe(button('Close'));
+      expect(scrollIntoView).not.toHaveBeenCalled();
+
+      const expired = { ...target, enabled: false, disabledReason: 'expired' };
+      rerenderDialog({ triggers: [other, expired, off], loading: false });
+      const updatedDisclosure = disclosure('Highlighted trigger');
+      expect(button('Off 2').getAttribute('aria-pressed')).toBe('true');
+      expect(updatedDisclosure.getAttribute('aria-expanded')).toBe('true');
+      expect(document.activeElement).toBe(updatedDisclosure);
+      expect(scrollIntoView.mock.contexts).toEqual([updatedDisclosure]);
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+
+      fireEvent.click(button('Active 1'));
+      rerenderDialog({ triggers: [{ ...other }, { ...expired }, { ...off }] });
+      expect(button('Active 1').getAttribute('aria-pressed')).toBe('true');
+      expect(screen.queryByRole('heading', { name: /^Highlighted trigger/ })).toBeNull();
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    } finally {
+      restore();
+    }
+  });
+
   it('reveals a requested row once, preserves search focus on refetch, and hides stale rows on load error', () => {
     const scrollIntoView = vi.fn();
     const restoreScrollIntoView = stubScrollIntoView(scrollIntoView);

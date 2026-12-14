@@ -100,7 +100,8 @@ export function RoomTriggersDialog({
   const renderOwner = useOwnerMention(roomId);
   const modalRef = useRef<HTMLDivElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
-  const appliedHighlightId = useRef<string>(undefined);
+  const seenHighlightId = useRef<string>(undefined);
+  const dismissedHighlightId = useRef<string>(undefined);
   const pendingRevealId = useRef<string | null>(null);
   const [filter, setFilter] = useState<TriggerFilter>();
   const [query, setQuery] = useState('');
@@ -110,11 +111,16 @@ export function RoomTriggersDialog({
   const [mutations, setMutations] = useState<ReadonlyMap<string, TriggerMutation>>(() => new Map());
   const activeRequests = useRef(new Set<string>());
 
+  const dismissHighlight = () => {
+    dismissedHighlightId.current = highlightTriggerId;
+  };
+
   const runMutation = async (trigger: RoomTrigger, kind: TriggerMutationKind) => {
     const { triggerId } = trigger;
     const requests = activeRequests.current;
     // Lock synchronously, even before React commits the pending state to the buttons.
     if (!trigger.canManage || requests.has(triggerId)) return false;
+    dismissHighlight();
     requests.add(triggerId);
     if (kind === 'toggle') {
       setPins((previous) => ({
@@ -224,12 +230,16 @@ export function RoomTriggersDialog({
     const filterChanged = !loadFailed && triggers.length > 0 && filter !== effectiveFilter;
     if (filterChanged) setFilter(effectiveFilter);
     const modal = modalRef.current;
+    if (seenHighlightId.current !== highlightTriggerId) {
+      seenHighlightId.current = highlightTriggerId;
+      dismissedHighlightId.current = undefined;
+      if (highlightTriggerId) pendingRevealId.current = highlightTriggerId;
+    }
     const revealExpanded =
       expandedId !== null &&
       (pendingRevealId.current === expandedId || (filterChanged && filter !== undefined));
     pendingRevealId.current = null;
-    if (appliedHighlightId.current !== highlightTriggerId) appliedHighlightId.current = undefined;
-    if (modal && target && appliedHighlightId.current !== target.triggerId) {
+    if (modal && target && dismissedHighlightId.current !== target.triggerId) {
       const inSearch = allMatches.includes(target);
       const status = statusOf(target);
       const needsStatus = effectiveFilter !== 'all' && status !== effectiveFilter;
@@ -237,16 +247,18 @@ export function RoomTriggersDialog({
         if (!inSearch) setQuery('');
         if (needsStatus) setFilter(status);
         setExpandedId(target.triggerId);
+        pendingRevealId.current = target.triggerId;
         return;
       }
-      const disclosure = modal.querySelector<HTMLButtonElement>(
-        `[data-highlighted="true"] ${DISCLOSURE}`
-      );
-      if (disclosure) {
-        appliedHighlightId.current = target.triggerId;
-        scrollDisclosureIntoView(modal, disclosure);
-        disclosure.focus({ preventScroll: true });
-        return;
+      if (revealExpanded || !modal.contains(modal.ownerDocument.activeElement)) {
+        const disclosure = modal.querySelector<HTMLButtonElement>(
+          `[data-highlighted="true"] ${DISCLOSURE}`
+        );
+        if (disclosure) {
+          scrollDisclosureIntoView(modal, disclosure);
+          disclosure.focus({ preventScroll: true });
+          return;
+        }
       }
     }
     if (!modal) return;
@@ -316,6 +328,7 @@ export function RoomTriggersDialog({
           formatter={formatter}
           renderOwner={renderOwner}
           onExpand={() => {
+            dismissHighlight();
             if (expandedId) dismissError(expandedId);
             const next = open ? null : triggerId;
             pendingRevealId.current = next;
@@ -338,8 +351,13 @@ export function RoomTriggersDialog({
     ['off', t('roomTriggers.stateOff'), offCount],
     ['all', t('roomTriggers.filterAll'), triggers.length],
   ] as const;
-  const clearSearch = () => setQuery('');
+  const updateSearch = (value: string) => {
+    dismissHighlight();
+    setQuery(value);
+  };
+  const clearSearch = () => updateSearch('');
   const selectFilter = (value: TriggerFilter) => {
+    dismissHighlight();
     setFilter(value);
     setPins(EMPTY_PINS);
   };
@@ -368,7 +386,7 @@ export function RoomTriggersDialog({
         )}
         <TextField
           value={query}
-          onChange={(event) => setQuery(event.currentTarget.value)}
+          onChange={(event) => updateSearch(event.currentTarget.value)}
           before={<Icon size="100" src={Icons.Search} aria-hidden />}
           clear={query ? { label: t('roomTriggers.clearSearch'), onClear: clearSearch } : undefined}
           ariaLabel={t('roomTriggers.searchLabel')}
