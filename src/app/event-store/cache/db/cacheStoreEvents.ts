@@ -1684,25 +1684,30 @@ const saveCacheScopes = async (
         );
       }
     }
-    if (!writable()) return false;
     const writes = threads.filter((entry) => entry.normalizedEvents.length || entry.rootEvent);
-    const hasWrites = room || writes.some(hasCurrentLease) || chunk?.offlineProgressPatch;
-    if (!hasWrites && !scrubbedRoots.size) return true;
-    const owners = [
-      ...(room?.attachmentOwners ?? []),
-      ...writes.flatMap((save) => save.attachmentOwners ?? []),
-    ];
-    const changed = await withAttachmentWriteScope(db, roomId, owners, (scope) => {
-      if (!writable()) return Promise.resolve(undefined);
-      const ready = writes.filter(hasCurrentLease);
-      return room || ready.length || chunk?.offlineProgressPatch
-        ? runSaveRoomAndThreadBatchTxn(db, roomId, room, ready, scope, chunk)
-        : Promise.resolve([]);
-    });
-    if (!changed) return false;
-    for (const threadId of scrubbedRoots) {
-      if (writable()) notifyThreadCacheChanged(sessionId, roomId, threadId);
+    let changed: string[] | undefined;
+    try {
+      if (!writable()) return false;
+      const hasWrites = room || writes.some(hasCurrentLease) || chunk?.offlineProgressPatch;
+      if (!hasWrites && !scrubbedRoots.size) return true;
+      const owners = [
+        ...(room?.attachmentOwners ?? []),
+        ...writes.flatMap((save) => save.attachmentOwners ?? []),
+      ];
+      changed = await withAttachmentWriteScope(db, roomId, owners, (scope) => {
+        if (!writable()) return Promise.resolve(undefined);
+        const ready = writes.filter(hasCurrentLease);
+        return room || ready.length || chunk?.offlineProgressPatch
+          ? runSaveRoomAndThreadBatchTxn(db, roomId, room, ready, scope, chunk)
+          : Promise.resolve([]);
+      });
+    } finally {
+      // Let the batch settle before readers load its final state. An abort cannot undo the scrub.
+      for (const threadId of scrubbedRoots) {
+        if (current()) notifyThreadCacheChanged(sessionId, roomId, threadId);
+      }
     }
+    if (!changed) return false;
     for (const threadId of changed) {
       if (
         !scrubbedRoots.has(threadId) &&

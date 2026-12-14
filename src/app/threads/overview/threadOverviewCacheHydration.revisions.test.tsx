@@ -1,11 +1,14 @@
 import 'fake-indexeddb/auto';
 import { Activity } from 'react';
 import { act, create } from 'react-test-renderer';
-import { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { type IEvent, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import {
   deleteCacheStoreDb,
+  EVENTS_STORE,
+  loadLatestCachedRoomEvents,
   loadLatestCachedThreadEvents,
+  loadLatestCachedThreadEventsBatch,
   saveThreadEventsToCache,
 } from '../../event-store/cache/db';
 import * as eventRepository from '../../event-store/cache/eventRepository';
@@ -311,8 +314,8 @@ it('announces committed changes only, scoped to the reader, and ignores an older
   }
 });
 
-const modes = ['visible', 'hidden'] as const;
-it.each(modes)('refreshes warm cache-only cards after writes while %s', async (mode) => {
+const modes = ['visible', 'hidden', 'room-write-abort'] as const;
+it.each(modes)('refreshes warm cache-only cards (%s)', async (mode) => {
   const sessionId = `preview-revisions-${mode}`;
   const mx = new MatrixClient({ baseUrl: 'https://example.org', userId: '@reader:example.org' });
   const room = new Room('!room:example.org', mx, '@reader:example.org');
@@ -451,25 +454,53 @@ it.each(modes)('refreshes warm cache-only cards after writes while %s', async (m
     if (mode === 'hidden') await act(async () => renderer?.update(tree('hidden')));
     notify.mockClear();
     reread.mockClear();
+    const redaction = {
+      ...reply,
+      event_id: '$withdraw-root-edit',
+      origin_server_ts: 1750,
+      type: 'm.room.redaction',
+      redacts: rootEdit.event_id,
+      content: { redacts: rootEdit.event_id },
+    };
     const withdrawEdit = () =>
       eventRepository.persistRoomChunkWithPreferLive({
         mx,
         sessionId,
         room,
-        chunk: [
-          {
-            ...reply,
-            event_id: '$withdraw-root-edit',
-            origin_server_ts: 1750,
-            type: 'm.room.redaction',
-            redacts: rootEdit.event_id,
-            content: { redacts: rootEdit.event_id },
-          },
-        ],
+        chunk: [redaction],
       });
-    await expect((await withdrawEdit())?.write).resolves.toBe(true);
+    if (mode === 'room-write-abort') {
+      const put = IDBObjectStore.prototype.put;
+      const fault = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+        this: IDBObjectStore,
+        value: { rawEvent?: Partial<IEvent> },
+        key?: IDBValidKey
+      ) {
+        const request = put.call(this, value, key);
+        // The scrub cannot put the incoming redaction row; only the following room save can.
+        if (this.name === EVENTS_STORE && value.rawEvent?.event_id === redaction.event_id)
+          request.addEventListener('success', () => this.transaction.abort());
+        return request;
+      });
+      try {
+        await expect(withdrawEdit()).rejects.toThrow('cache chunk did not commit');
+      } finally {
+        fault.mockRestore();
+      }
+      expect((await loadLatestCachedRoomEvents(sessionId, room.roomId, 32)).events).toEqual([]);
+      const pages = await loadLatestCachedThreadEventsBatch(
+        sessionId,
+        room.roomId,
+        roots,
+        32,
+        new Map([[rootId, rootEdit.event_id]])
+      );
+      expect(pages.get(rootId)?.removed).toEqual(new Set([rootEdit.event_id]));
+    } else {
+      await expect((await withdrawEdit())?.write).resolves.toBe(true);
+    }
     expect((await read()).rootEvent?.unsigned?.['m.relations']?.['m.replace']).toBeUndefined();
-    expect.soft(notify.mock.calls, 'room-only redaction commit').toEqual([[rootId]]);
+    expect.soft(notify.mock.calls, 'committed root scrub').toEqual([[rootId]]);
     if (mode === 'hidden') {
       expect(reread).not.toHaveBeenCalled();
       await act(async () => renderer?.update(tree('visible')));
