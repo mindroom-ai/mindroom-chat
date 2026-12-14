@@ -1,5 +1,6 @@
 /* eslint-disable no-await-in-loop -- one step after the other on one page. */
 import type { Locator, Page } from '@playwright/test';
+import { SCHEDULED_TASK_EVENT_TYPES } from '../../src/app/matrix/protocol/scheduledTaskContract';
 import {
   expect,
   openLobby,
@@ -40,7 +41,6 @@ test.describe.configure({ timeout: 600_000 });
 test.use({ viewport: { width: 1600, height: 900 } });
 
 const TAGS_EVENT = 'com.mindroom.thread.tags';
-const SCHEDULE_EVENT = 'com.mindroom.scheduled.task';
 
 /** The card of `rootId` in the board's column `column`. */
 const cardIn = (panel: Locator, column: string, rootId: string): Locator =>
@@ -106,7 +106,7 @@ const cancelSchedules = async (stack: AgentStack, rootId: string) => {
   );
   const tasks = state.filter(
     (event) =>
-      event.type === SCHEDULE_EVENT &&
+      SCHEDULED_TASK_EVENT_TYPES.includes(event.type) &&
       event.content.status === 'pending' &&
       scheduleThread(event) === rootId
   );
@@ -117,7 +117,7 @@ const cancelSchedules = async (stack: AgentStack, rootId: string) => {
     stack.homeserver,
     routerToken(stack),
     stack.rooms.lobby,
-    SCHEDULE_EVENT,
+    task.type,
     task.state_key,
     { ...task.content, status: 'cancelled' }
   );
