@@ -1,4 +1,4 @@
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { avatarCacheName } from '../../src/sw/avatarCache';
 import { getHomeserver } from '../env';
 import { readSessionStore } from '../helpers/accounts';
@@ -11,6 +11,7 @@ import {
   sendRoomMessage,
   setAccountData,
 } from '../helpers/matrix';
+import { goOffline, goOnline } from '../helpers/offlineApp';
 import { openThreadsCategory } from '../helpers/threadsCategory';
 
 // An offline start shows what the client showed online, from its caches: the sidebar's THREADS
@@ -123,40 +124,6 @@ const imageLoaded = (page: Page, selector: string) =>
     .first()
     .evaluate((img) => img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0)
     .catch(() => false);
-
-/** Cuts the page off from the homeserver; the app's own files still load. */
-const goOffline = async (context: BrowserContext, baseURL: string, browserName: string) => {
-  // Chromium treats the intercepted app document as public address space.
-  if (browserName === 'chromium') {
-    await context.grantPermissions(['local-network-access'], { origin: baseURL });
-  }
-  await context.route('**/*', async (route) => {
-    if (new URL(route.request().url()).origin === new URL(baseURL).origin) {
-      await route.fulfill({ response: await route.fetch() });
-    } else {
-      await route.abort('internetdisconnected');
-    }
-  });
-  // Desktop WebKit blocks navigation before routes can serve bundled assets.
-  if (browserName === 'webkit') {
-    await context.addInitScript(() =>
-      Object.defineProperty(navigator, 'onLine', { configurable: true, value: false })
-    );
-  } else {
-    await context.setOffline(true);
-  }
-};
-
-const goOnline = async (context: BrowserContext, page: Page, browserName: string) => {
-  await context.unrouteAll({ behavior: 'wait' });
-  await context.setOffline(false);
-  if (browserName === 'webkit') {
-    await page.evaluate(() => {
-      Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
-      window.dispatchEvent(new Event('online'));
-    });
-  }
-};
 
 test.use({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
 

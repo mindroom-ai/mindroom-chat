@@ -1,9 +1,10 @@
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { getHomeserver } from '../env';
 import { readSessionStore } from '../helpers/accounts';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import { joinRoom, matrixFetch, seedRoomOverviewState, sendRoomMessage } from '../helpers/matrix';
+import { goOffline, goOnline } from '../helpers/offlineApp';
 
 // A thread the reader opened online opens again offline from the client's caches, in a room
 // without agents or approvals. Its root lies outside the saved sync, as in a busy room. Offline,
@@ -80,40 +81,6 @@ const waitForSavedSync = async (page: Page, text: string) => {
       { message: `the saved sync holds ${text}`, timeout: 30_000 }
     )
     .toBe(true);
-};
-
-/** Cuts the pages off from the homeserver; the app's own files still load. */
-const goOffline = async (context: BrowserContext, baseURL: string, browserName: string) => {
-  // Chromium treats the intercepted app document as public address space.
-  if (browserName === 'chromium') {
-    await context.grantPermissions(['local-network-access'], { origin: baseURL });
-  }
-  await context.route('**/*', async (route) => {
-    if (new URL(route.request().url()).origin === new URL(baseURL).origin) {
-      await route.fulfill({ response: await route.fetch() });
-    } else {
-      await route.abort('internetdisconnected');
-    }
-  });
-  // Desktop WebKit blocks navigation before routes can serve bundled assets.
-  if (browserName === 'webkit') {
-    await context.addInitScript(() =>
-      Object.defineProperty(navigator, 'onLine', { configurable: true, value: false })
-    );
-  } else {
-    await context.setOffline(true);
-  }
-};
-
-const goOnline = async (context: BrowserContext, page: Page, browserName: string) => {
-  await context.unrouteAll({ behavior: 'wait' });
-  await context.setOffline(false);
-  if (browserName === 'webkit') {
-    await page.evaluate(() => {
-      Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
-      window.dispatchEvent(new Event('online'));
-    });
-  }
 };
 
 type ThreadRoom = {
