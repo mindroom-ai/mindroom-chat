@@ -4747,6 +4747,31 @@ describe('desktop access browser extension RPCs', () => {
     },
   };
   const notInstalled = { installed: false, installedManifestBrowsers: [], syncError: null };
+  const extensionModeStatus = () => {
+    const initial = makeBaseStatus();
+    initial.bridge.state = 'observe_only';
+    initial.browser = {
+      ...initial.browser!,
+      configured: true,
+      mode: 'extension',
+      extension: 'disconnected',
+    };
+    return initial;
+  };
+
+  const browserManifest = (
+    browserName: string,
+    state: 'missing' | 'ready' | 'unverified' | 'invalid' | 'write_failed',
+    error = state === 'missing'
+      ? { code: 'manifest_missing', message: 'The Native Messaging manifest is not installed.' }
+      : null
+  ) => ({
+    browser_name: browserName,
+    manifest_path: `/fixture-home/${browserName}/NativeMessagingHosts/chat.mindroom.browser.json`,
+    state,
+    error,
+  });
+
   const makeHarness = (
     extensionRequest?: Parameters<typeof createFakeBridgeClient>[1],
     { helperMissing = false, saved = false, initial = makeBaseStatus() } = {}
@@ -4820,36 +4845,16 @@ describe('desktop access browser extension RPCs', () => {
   });
 
   it('repairs late browser registrations only on explicit extension Connect', async () => {
-    const initial = makeBaseStatus();
-    initial.bridge.state = 'observe_only';
-    initial.browser = {
-      ...initial.browser!,
-      configured: true,
-      mode: 'extension',
-      extension: 'disconnected',
-    };
+    const initial = extensionModeStatus();
     let staged = false;
-    let registration: 'missing' | 'ready' | undefined;
+    let browsers: ReturnType<typeof browserManifest>[] = [];
     const extensionRequest = async (action: string) => {
       if (action === 'install_browser_extension') {
         await setImmediate();
         staged = true;
-        if (registration) registration = 'ready';
+        browsers = browsers.map(({ browser_name }) => browserManifest(browser_name, 'ready'));
       }
-      if (!registration) return staged ? { installation } : availableBundle;
-      const manifest = {
-        browser_name: 'Chrome',
-        manifest_path: '/fixture-home/NativeMessagingHosts/chat.mindroom.browser.json',
-        state: registration,
-        error:
-          registration === 'missing'
-            ? {
-                code: 'manifest_missing',
-                message: 'The Native Messaging manifest is not installed.',
-              }
-            : null,
-      };
-      return { installation: { ...installation, browsers: [manifest] } };
+      return staged ? { installation: { ...installation, browsers } } : availableBundle;
     };
     const { access, fake } = makeHarness(extensionRequest, { saved: true, initial });
     const request = vi.mocked(fake.client.request);
@@ -4860,7 +4865,7 @@ describe('desktop access browser extension RPCs', () => {
     let registrationReadyOnConnect = false;
     request.mockImplementation(async (action, params) => {
       if (action === 'browser_connect') {
-        registrationReadyOnConnect = registration === 'ready';
+        registrationReadyOnConnect = browsers.some(({ state }) => state === 'ready');
         throw new DesktopHelperError('browser_unavailable', 'Waiting for extension.');
       }
       return original(action, params);
@@ -4876,7 +4881,7 @@ describe('desktop access browser extension RPCs', () => {
     expect(fake.currentStatus().browser?.extension).toBe('disconnected');
     expect(request.mock.calls).toEqual([inspectCall, connectCall]);
 
-    registration = 'missing';
+    browsers = [browserManifest('Chrome', 'missing')];
     request.mockClear();
     fake.pushStatus({});
     await expect(access.getStatus()).resolves.toMatchObject({
@@ -4909,7 +4914,20 @@ describe('desktop access browser extension RPCs', () => {
     });
     expect(request.mock.calls).toEqual([inspectCall, connectCall]);
 
-    registration = 'missing';
+    browsers = [...browsers, browserManifest('Brave', 'missing')];
+    request.mockClear();
+    access.noteGesture();
+    await expect(access.browserConnect(testAccountKey)).resolves.toMatchObject({
+      ok: true,
+      value: { browserExtension: { installedManifestBrowsers: ['Chrome', 'Brave'] } },
+    });
+    expect(request.mock.calls).toEqual([
+      inspectCall,
+      ['install_browser_extension', {}],
+      connectCall,
+    ]);
+
+    browsers = [browserManifest('Chrome', 'missing')];
     fake.pushStatus({ browser: { ...initial.browser, mode: 'profile' } });
     request.mockClear();
     access.noteGesture();
@@ -4917,52 +4935,73 @@ describe('desktop access browser extension RPCs', () => {
     expect(request.mock.calls).toEqual([connectCall]);
   });
 
-  it('does not retry a failed Connect repair on status refresh after staging', async () => {
-    const initial = makeBaseStatus();
-    initial.bridge.state = 'observe_only';
-    initial.browser = {
-      ...initial.browser!,
-      configured: true,
-      mode: 'extension',
-      extension: 'disconnected',
-    };
-    let browserDetected = false;
-    const request = vi.fn(async (action: string) => {
-      const inspecting = action === 'inspect_browser_extension';
-      if (!browserDetected) return inspecting ? availableBundle : { installation };
-      return {
-        installation: {
-          ...installation,
-          browsers: [
-            {
-              browser_name: 'Chrome',
-              manifest_path: '/fixture-home/NativeMessagingHosts/chat.mindroom.browser.json',
-              ...(inspecting
-                ? { state: 'missing', error: { message: 'Missing manifest.' } }
-                : { state: 'write_failed', error: { message: 'Permission denied.' } }),
-            },
-          ],
-        },
-      };
-    });
-    const { access } = makeHarness(request, { saved: true, initial });
+  it.each([
+    ['write_failed', 'Chrome: Permission denied.'],
+    ['unverified', null],
+    ['invalid', 'Brave: Invalid host.'],
+  ] as const)('preserves staging on Connect with %s registration', async (state, syncError) => {
+    const request = vi.fn<(action: string) => Promise<unknown>>(async (action) =>
+      action === 'inspect_browser_extension' ? availableBundle : { installation }
+    );
+    const { access, fake } = makeHarness(request, { saved: true, initial: extensionModeStatus() });
     await access.start();
     expect(request).toHaveBeenCalledWith('install_browser_extension', {});
 
-    browserDetected = true;
-    request.mockClear();
+    const writing = state === 'write_failed';
+    const error = state === 'invalid' ? { code: 'invalid_host', message: 'Invalid host.' } : null;
+    const browsers = [browserManifest('Chrome', 'missing')];
+    if (!writing) browsers.push(browserManifest('Brave', state, error));
+    request.mockClear().mockResolvedValueOnce({ installation: { ...installation, browsers } });
+    if (writing) {
+      const failed = browserManifest('Chrome', state, {
+        code: 'manifest_write_failed',
+        message: 'Permission denied.',
+      });
+      request.mockResolvedValueOnce({ installation: { ...installation, browsers: [failed] } });
+    }
     access.noteGesture();
-    const failedRepair = {
-      ok: true,
-      value: { browserExtension: { installed: true, syncError: 'Chrome: Permission denied.' } },
-    };
-    await expect(access.browserConnect(testAccountKey)).resolves.toMatchObject(failedRepair);
-    expect(request).toHaveBeenCalledWith('install_browser_extension', {});
+    const staged = { ok: true, value: { browserExtension: { installed: true, syncError } } };
+    await expect(access.browserConnect(testAccountKey)).resolves.toMatchObject(staged);
+    expect(fake.currentStatus().browser?.extension).toBe('connected');
+    expect(request.mock.calls.map(([action]) => action)).toEqual(
+      writing
+        ? ['inspect_browser_extension', 'install_browser_extension']
+        : ['inspect_browser_extension']
+    );
 
     request.mockClear();
-    await expect(access.getStatus()).resolves.toMatchObject(failedRepair);
+    await expect(access.getStatus()).resolves.toMatchObject(staged);
     expect(request).not.toHaveBeenCalled();
   });
+
+  it.each(['rejects', 'returns a malformed reply'])(
+    'keeps staged controls when Connect inspection %s',
+    async (outcome) => {
+      const browsers = [browserManifest('Chrome', 'ready')];
+      const request = vi.fn<() => Promise<unknown>>(async () => ({
+        installation: { ...installation, browsers },
+      }));
+      const { access, fake, onStatusChange } = makeHarness(request, {
+        saved: true,
+        initial: extensionModeStatus(),
+      });
+      await access.start();
+      const status = onStatusChange.mock.lastCall![0].browserExtension;
+      expect(status.installed).toBe(true);
+      request.mockClear();
+      onStatusChange.mockClear();
+      if (outcome === 'rejects') request.mockRejectedValueOnce(new Error('Inspection failed.'));
+      else request.mockResolvedValueOnce({});
+
+      access.noteGesture();
+      await expect(access.browserConnect(testAccountKey)).resolves.toMatchObject({ ok: true });
+      expect(fake.currentStatus().browser?.extension).toBe('connected');
+      for (const [snapshot] of onStatusChange.mock.calls) {
+        expect(snapshot.browserExtension).toEqual(status);
+      }
+      expect(request.mock.calls).toEqual([['inspect_browser_extension', {}]]);
+    }
+  );
 
   it('writes extension files under the test helper home, not the inherited home', async () => {
     const userDataDir = makeTempDir();

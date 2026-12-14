@@ -93,7 +93,7 @@ const asNonEmptyNullableString = (value: unknown): string | null =>
 export const parseBrowserExtensionInstall = (
   result: unknown,
   action: 'inspect_browser_extension' | 'install_browser_extension'
-): { status: DesktopAccessBrowserExtensionInstall; hasMissingRegistrations: boolean } | null => {
+): { status: DesktopAccessBrowserExtensionInstall; canRepairRegistrations: boolean } | null => {
   if (!isRecord(result) || !isRecord(result.installation)) return null;
   const raw = result.installation;
   const extensionDir = asNonBlankString(raw.extension_dir);
@@ -142,7 +142,16 @@ export const parseBrowserExtensionInstall = (
       installedManifestBrowsers: [...installedManifestBrowsers],
       syncError: errors.join('; ') || null,
     },
-    hasMissingRegistrations,
+    // Install rewrites all registrations, not just missing ones.
+    canRepairRegistrations:
+      hasMissingRegistrations &&
+      Array.isArray(raw.browsers) &&
+      raw.browsers.every(
+        (browser: unknown) =>
+          isRecord(browser) &&
+          asNonEmptyNullableString(browser.browser_name) !== null &&
+          (browser.state === 'ready' || browser.state === 'missing')
+      ),
   };
 };
 

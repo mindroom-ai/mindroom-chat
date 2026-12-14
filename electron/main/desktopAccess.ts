@@ -222,11 +222,10 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   let browserExtensionStatus: DesktopAccessBrowserExtensionInstall | undefined;
   let extensionHelperGeneration = 0;
   let pendingExtension:
-    | Promise<{
+    | {
         install: boolean;
-        repair: boolean;
-        status: DesktopAccessBrowserExtensionInstall;
-      } | null>
+        result: Promise<DesktopAccessBrowserExtensionInstall | null>;
+      }
     | undefined;
   let revocationEpoch = 0;
   let stopControlEpoch = 0;
@@ -442,27 +441,28 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
     const shouldInstall = () => mode === 'force' || (mode === 'install' && !browserExtensionSynced);
     const repair = mode === 'repair';
 
-    // Share in-flight writes or repairs. A read-only result cannot satisfy a write request.
+    // Connect waits for earlier staging work but always needs a fresh inspection.
     while (pendingExtension) {
-      const pending = await pendingExtension;
+      const pending = pendingExtension;
+      const status = await pending.result;
       if (!isCurrent()) return unavailableExtension;
-      if (pending && (pending.install || (repair ? pending.repair : !shouldInstall()))) {
-        return pending.status;
-      }
+      if (!repair && status && (pending.install || !shouldInstall())) return status;
     }
     if (browserExtensionUnsupported) return unavailableExtension;
-    let install = shouldInstall();
+    const install = shouldInstall();
     if (!repair && !install && browserExtensionStatus?.extensionDir) return browserExtensionStatus;
     const result = (async () => {
-      let status = unavailableExtension;
+      let status: DesktopAccessBrowserExtensionInstall | null = null;
+      let write = install;
       try {
         const inspected = await bridge.request<unknown>('inspect_browser_extension', {});
         if (!isCurrent()) return null;
         const inspection = parseBrowserExtensionInstall(inspected, 'inspect_browser_extension');
+        if (repair && !inspection) return null;
         status = inspection?.status ?? unavailableExtension;
-        if (repair && inspection?.hasMissingRegistrations) install = true;
+        if (repair && inspection?.canRepairRegistrations) write = true;
         const { extensionDir } = status;
-        if (install && extensionDir) {
+        if (write && extensionDir) {
           // Released helpers replace the destination wholesale. Keep the old installer's guard
           // until the RPC enforces it, using the helper's current path rather than a cached one.
           const target = fs.lstatSync(extensionDir, { throwIfNoEntry: false });
@@ -480,30 +480,31 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
             unavailableExtension;
         }
       } catch (error) {
-        if (!isCurrent()) return null;
+        // An inconclusive Connect probe does not invalidate the staged copy.
+        if (!isCurrent() || (repair && !status)) return null;
         browserExtensionUnsupported = isUnsupportedExtensionAction(error);
         status = browserExtensionUnsupported
           ? unavailableExtension
           : {
-              ...status,
+              ...(status ?? unavailableExtension),
               installed: false,
               syncError: error instanceof Error ? error.message : String(error),
             };
       }
       if (!isCurrent()) return null;
       browserExtensionStatus = status;
-      if (install) {
+      if (write) {
         // A failed Connect repair must not re-enable setup installs on passive status refresh.
         browserExtensionSynced =
           (status.installed && !status.syncError) || (repair && browserExtensionSynced);
       }
       syncUi();
-      return { install, repair, status };
+      return status;
     })().finally(() => {
       pendingExtension = undefined;
     });
-    pendingExtension = result;
-    return (await result)?.status ?? unavailableExtension;
+    pendingExtension = { install, result };
+    return (await result) ?? unavailableExtension;
   };
 
   const consumeGesture = (): boolean => {
