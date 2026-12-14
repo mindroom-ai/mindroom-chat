@@ -2571,7 +2571,7 @@
         "downloadingOriginal": "正在下载原版...",
         "retryDownloadOriginal": "重试下载原件",
         "downloadOriginal": "下载原版",
-        "replyDetails": "回复详情"
+        "replyDetails": "回复统计"
       },
       "mindroomPasteAttachmentContent": {
         "pastedText": "粘贴的文本",
@@ -2703,7 +2703,7 @@
       "mindroomReplyDetails": {
         "tokens": "词元",
         "cost": "费用",
-        "conversationSoFar": "目前对话",
+        "costByReply": "每条回复的费用",
         "failed": "失败",
         "stopped": "已停止",
         "thisReply": "本条回复",

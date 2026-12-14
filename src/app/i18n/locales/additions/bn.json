@@ -1968,7 +1968,12 @@
         "workflows": "ওয়ার্কফ্লো",
         "writtenToCache": "ক্যাশে লেখা",
         "notCached": "ক্যাশে নেই",
-        "conversation": "কথোপকথন"
+        "conversation": "কথোপকথন",
+        "throughThisReply": "এই উত্তর পর্যন্ত",
+        "tokensAcrossRequests": "পুনরাবৃত্ত ইনপুটসহ সব অনুরোধের হিসাব।",
+        "finalRequestOnly": "শুধু শেষ অনুরোধ",
+        "tokenBreakdown": "টোকেনের বিভাজন",
+        "someUsageUnknown": "{{replies}} · কিছু টোকেনের ব্যবহার অজানা"
       },
       "pasteInline": {
         "chars": "{{formattedCount}} অক্ষর",

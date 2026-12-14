@@ -255,7 +255,6 @@ const legacy = {
   'members/invite/InviteUserPrompt.tsx': { NativeButton: 3 },
   'messages/Message.tsx': { ActionBar: 1 },
   'messages/reminders/RemindMeDialog.tsx': { Button: 1, Input: 1, TextArea: 1 },
-  'messages/reply/ReplyDetails.tsx': { NativeButton: 2 },
   'messages/viewers/ImageViewer.tsx': { Button: 3 },
   'rooms/create/CreateRoom.tsx': { Button: 1, Input: 1, TextArea: 1 },
   'rooms/create/CreateRoomAliasInput.tsx': { Input: 1 },

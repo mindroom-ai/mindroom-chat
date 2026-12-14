@@ -28,9 +28,14 @@ import { readOnlyEventMapper } from '../../event-store/sdk/readOnlyEventMapper';
 import { subscribeThreadCacheChanges } from '../../event-store/cache/threadCacheChanges';
 import { hydrateCachedEvents } from '../../event-store/cache/eventCacheEditUtils';
 import { collectExplicitRedactedEventIds } from '../../matrix/eventRevision';
+import { threadEditRevision } from '../../event-store/threads/threadRevision';
+import {
+  mapCachedPagesForOverview,
+  OVERVIEW_CACHE_EVENT_LIMIT,
+  watchCachedOverviewKeys,
+} from './threadOverviewCachedReplay';
 
 const OVERVIEW_CACHE_PUBLICATION_INTERVAL_MS = 250;
-const OVERVIEW_CACHE_EVENT_LIMIT = 32;
 // Derive one IndexedDB cursor chunk at a time, yielding naturally on the next read.
 const OVERVIEW_CACHE_READ_CHUNK_SIZE = 4;
 
@@ -103,13 +108,14 @@ const overviewUpdate = (
   { room, rootId, events, rootEvent }: FetchedRelationOverviewUpdateOptions,
   activityEvents: MatrixEvent[],
   coverage: ThreadCacheCoverage,
-  removals: string[] = []
+  removals: string[] = [],
+  bundledEdits: MatrixEvent[] = []
 ): CachedOverviewUpdate => {
   const rootCopy = rootEvent ?? events.find((event) => event.getId() === rootId);
   // Fetched relations can arrive as separate events. Read them without installing an edit
   // on the supplied SDK object. Cached relations also need the ordinary redaction pass.
   const edits = new Map<string, Set<MatrixEvent>>();
-  for (const event of events) {
+  for (const event of bundledEdits.length ? [...events, ...bundledEdits] : events) {
     if (!(event instanceof MatrixEvent)) continue;
     const relation = event.getRelation();
     if (relation?.rel_type !== 'm.replace' || !relation.event_id) continue;
@@ -215,46 +221,40 @@ export const resolveCachedOverviewUpdate = ({
     removals.push(id);
     return true;
   });
+  // A standalone revision can replace the hydrated bundle on the detached owner. Keep
+  // the decrypted bundle as evidence too, so the normal preview comparison sees both.
+  const bundledEdits = all.flatMap((event) => {
+    const edit = event.replacingEvent?.();
+    return edit?.isEncrypted() ? [edit] : [];
+  });
   hydrateCachedEvents({ room, events: accepted });
+  // A standalone edit in the cache tail may target a reply held outside that tail.
+  // Use the held reply only as evidence; never install the cached edit on it.
+  const projected = [...events];
+  const pageIds = new Set(all.map((event) => event.getId()));
+  for (const edit of events) {
+    if (!(edit instanceof MatrixEvent) || !edit.isEncrypted() || edit.isDecryptionFailure())
+      continue;
+    const relation = edit.getRelation();
+    const id = relation?.event_id;
+    if (relation?.rel_type !== 'm.replace' || !id || pageIds.has(id)) continue;
+    const target = room.findEventById(id);
+    if (
+      target?.threadRootId !== rootId ||
+      target.status != null ||
+      !threadEditRevision(room, id, target.getSender(), edit, target.getType())
+    )
+      continue;
+    projected.push(target);
+    pageIds.add(id);
+  }
   return overviewUpdate(
-    { room, rootId, events, rootEvent },
+    { room, rootId, events: projected, rootEvent },
     all,
     buildCachedOverviewCoverage(cachedPage),
-    removals
+    removals,
+    bundledEdits
   );
-};
-
-/**
- * The event mapper for one pass over cached pages. An encrypted room's cache holds ciphertext, and
- * a mapped copy decrypts only after its card's preview was read from it, which no later pass
- * reads again: after a reload, the cards of the threads the device had not loaded since showed the
- * person's question (P3-webkit-cards-F010). So in an encrypted room each cached event is mapped
- * once and decrypted before the pass reads any preview.
- */
-export const mapCachedPagesForOverview = async (
-  mx: Pick<MatrixClient, 'getEventMapper' | 'decryptEventIfNeeded'>,
-  room: Room,
-  pages: CachedThreadEventPage[]
-): Promise<(rawEvent: IEvent) => MatrixEvent> => {
-  const sdkMapper = mx.getEventMapper();
-  // A display read must not merge a cached unsigned bundle into a held SDK event.
-  const copy = (raw: IEvent) =>
-    room.findEventById(raw.event_id) ? new MatrixEvent(raw) : sdkMapper(raw);
-  if (!room.hasEncryptionStateEvent()) return copy;
-  const mapped = new Map<string, MatrixEvent>();
-  const mapper = (rawEvent: IEvent): MatrixEvent => {
-    const known = rawEvent.event_id ? mapped.get(rawEvent.event_id) : undefined;
-    if (known) return known;
-    const event = copy(rawEvent);
-    if (rawEvent.event_id) mapped.set(rawEvent.event_id, event);
-    return event;
-  };
-  const readCopy = readOnlyEventMapper(room, mapper);
-  const copies = pages.flatMap(({ rootEvent, events }) =>
-    (rootEvent ? [rootEvent, ...events] : events).map((raw) => readCopy(raw as IEvent))
-  );
-  await Promise.allSettled(copies.map((event) => mx.decryptEventIfNeeded(event)));
-  return mapper;
 };
 
 export const useThreadOverviewCacheHydration = ({
@@ -285,6 +285,7 @@ export const useThreadOverviewCacheHydration = ({
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
   const changedThreadsRef = useRef(new Map<string, number>());
+  const waitingForKeysRef = useRef<ReturnType<typeof watchCachedOverviewKeys>>(undefined);
   const [cacheRevision, setCacheRevision] = useState(0);
 
   useEffect(() => {
@@ -293,20 +294,30 @@ export const useThreadOverviewCacheHydration = ({
     pendingThreadReadsRef.current = new Map();
     let revision = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const unsubscribe = subscribeThreadCacheChanges(sessionId, room.roomId, (rootId) => {
+    const markChanged = (rootId: string) => {
       changedThreadsRef.current.set(rootId, ++revision);
       if (pausedRef.current) return;
-      // Several replies can stream at once. Refresh their previews together after the writes.
+      // Coalesce writes and key arrivals into one cache refresh.
       timer ??= setTimeout(() => {
         timer = undefined;
         if (!pausedRef.current) setCacheRevision((value) => value + 1);
       }, OVERVIEW_CACHE_PUBLICATION_INTERVAL_MS);
-    });
+    };
+    const unsubscribe = subscribeThreadCacheChanges(sessionId, room.roomId, markChanged);
+    const waitingForKeys = watchCachedOverviewKeys(
+      mx,
+      room.roomId,
+      overviewThreadMetadataCacheLimit,
+      markChanged
+    );
+    waitingForKeysRef.current = waitingForKeys;
     return () => {
       unsubscribe();
+      waitingForKeys.stop();
+      waitingForKeysRef.current = undefined;
       clearTimeout(timer);
     };
-  }, [sessionId, room.roomId]);
+  }, [mx, overviewThreadMetadataCacheLimit, room, sessionId]);
 
   useEffect(() => {
     if (
@@ -400,17 +411,19 @@ export const useThreadOverviewCacheHydration = ({
         }
         if (isObsolete()) return;
         if (!cachedPages) break;
-        const pages = cachedPages;
+        const pages = new Map(
+          cachedPages.flatMap((page, index) => (page ? [[batchIds[index]!, page] as const] : []))
+        );
         const mapper = await mapCachedPagesForOverview(
           mx,
           room,
-          pages.flatMap((page) => page ?? [])
+          pages,
+          signal,
+          waitingForKeysRef.current?.retain
         );
         if (isObsolete()) return;
         attemptedRootIds.push(...batchIds);
-        batchIds.forEach((rootId, index) => {
-          const cachedPage = pages[index];
-          if (!cachedPage) return;
+        for (const [rootId, cachedPage] of pages) {
           try {
             const update = resolveCachedOverviewUpdate({
               rootId,
@@ -423,7 +436,7 @@ export const useThreadOverviewCacheHydration = ({
           } catch {
             // A single unreadable cached page must not block the others.
           }
-        });
+        }
         hasBufferedUpdates = nextUpdates.length > 0;
         // Publish the first useful batch promptly, then amortize full-room
         // derivation while keeping progress visible during slower cache reads.
