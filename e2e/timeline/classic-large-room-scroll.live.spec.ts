@@ -28,7 +28,11 @@ type Sample = {
   latest: { top: number; height: number } | null;
   olderMounted: boolean;
 };
-type RecorderWindow = Window & { classicSamples: Sample[]; classicStop: boolean };
+type RecorderWindow = Window & {
+  classicSamples: Sample[];
+  classicStop: boolean;
+  classicOfflineCommitted?: boolean;
+};
 type Paint = { timestamp: number; data: string };
 type MatrixEventRef = { event_id: string; type: string };
 type StartupTimeline = { prev_batch?: string; events: MatrixEventRef[] };
@@ -41,6 +45,7 @@ type PaintedMarker = {
   anchorTop: number | null;
   anchorBottom: number | null;
   olderPainted: boolean;
+  offlineCommitPainted: boolean;
 };
 type BackPage = {
   kind: 'foreground' | 'offline' | 'unexpected-token';
@@ -112,6 +117,7 @@ const decodePaints = (page: Page, frames: Paint[]) =>
         anchorTop: null,
         anchorBottom: null,
         olderPainted: false,
+        offlineCommitPainted: false,
       };
       for (let y = 0; y < image.height; y += 1) {
         for (let x = 0; x < image.width; x += 1) {
@@ -123,7 +129,10 @@ const decodePaints = (page: Page, frames: Paint[]) =>
             mark.latestTop ??= y;
             mark.latestBottom = y;
           }
-          if (r < 10 && g > 245 && b > 245) mark.rootBottom = y;
+          if (r < 10 && g > 245 && (b > 245 || (b >= 124 && b <= 132))) {
+            mark.rootBottom = y;
+            mark.offlineCommitPainted = b <= 132;
+          }
           if (r > 245 && g >= 60 && g <= 68 && b < 10) mark.olderPainted = true;
           if (r > 245 && g > 245 && b < 10) {
             mark.anchorTop ??= y;
@@ -162,7 +171,7 @@ const startSampling = (page: Page, ids: { latestId: string; anchorId: string; ol
           element.style.outlineOffset = '-3px';
         };
         const older = findRow(olderId);
-        mark(root, 'rgb(0, 255, 255)');
+        mark(root, recorder.classicOfflineCommitted ? 'rgb(0, 255, 128)' : 'rgb(0, 255, 255)');
         mark(latest, 'rgb(255, 0, 255)');
         mark(findRow(anchorId), 'rgb(255, 255, 0)');
         mark(older, 'rgb(255, 64, 0)');
@@ -203,7 +212,7 @@ const tracksAnchors = (frame: PaintedMarker) =>
 const readOfflineCommit = (page: Page, sessionId: string, roomId: string, cursor: string) =>
   page.evaluate(
     ({ dbName, key, cursor }) =>
-      new Promise<number>((resolve, reject) => {
+      new Promise<boolean>((resolve, reject) => {
         const open = indexedDB.open(dbName);
         open.onupgradeneeded = () => open.transaction?.abort();
         open.onerror = () => reject(open.error);
@@ -219,13 +228,9 @@ const readOfflineCommit = (page: Page, sessionId: string, roomId: string, cursor
           request.onerror = () => reject(request.error);
           request.onsuccess = () => {
             const row = request.result as
-              | { updatedAt: number; offline?: { nextToken?: string; savedEvents?: number } }
+              | { offline?: { nextToken?: string; savedEvents?: number } }
               | undefined;
-            resolve(
-              row?.offline?.nextToken === cursor && row.offline.savedEvents === 200
-                ? row.updatedAt
-                : 0
-            );
+            resolve(row?.offline?.nextToken === cursor && row.offline.savedEvents === 200);
           };
         };
       }),
@@ -273,7 +278,7 @@ test.describe('ISSUE-077: classic large room loading scroll stability', () => {
     let openingToken: string | undefined;
     let openedAt = 0;
     let offlineCursor: string | undefined;
-    let offlineCommittedAt = 0;
+    let offlineCommitObservedAt = 0;
     await page.route(
       (url) =>
         url.origin === origin &&
@@ -433,17 +438,20 @@ test.describe('ISSUE-077: classic large room loading scroll stability', () => {
         .toBe(true);
 
       offline.resolve();
-      const readCommittedAt = async () => {
+      const hasCommitted = async () => {
         const entry = offlinePage();
         if (entry?.error || (entry?.status !== undefined && entry.status !== 200))
           throw new Error('Offline history request failed');
-        if (!entry?.deliveredAt || !offlineCursor) return 0;
-        offlineCommittedAt = await readOfflineCommit(page, activeSessionId, roomId, offlineCursor);
-        return offlineCommittedAt;
+        if (!entry?.deliveredAt || !offlineCursor) return false;
+        return readOfflineCommit(page, activeSessionId, roomId, offlineCursor);
       };
       await expect
-        .poll(readCommittedAt, { timeout: 24_000, message: 'Offline history never committed' })
-        .toBeGreaterThan(0);
+        .poll(hasCommitted, { timeout: 24_000, message: 'Offline history never committed' })
+        .toBe(true);
+      offlineCommitObservedAt = Date.now();
+      await page.evaluate(() => {
+        (window as unknown as RecorderWindow).classicOfflineCommitted = true;
+      });
       // Keep observing both paint and requests through the controller's next paging decision.
       await delay(OPENING_OBSERVATION_MS);
     } catch (error) {
@@ -489,7 +497,7 @@ test.describe('ISSUE-077: classic large room loading scroll stability', () => {
         openedAt,
         commitAt,
         pages,
-        offlineCommittedAt,
+        offlineCommitObservedAt,
         samples,
         painted,
         taskDrifts,
@@ -536,9 +544,10 @@ test.describe('ISSUE-077: classic large room loading scroll stability', () => {
       Math.max(...paintDrifts, ...totalPaintDrifts, ...anchorPaintDrifts),
       'Painted latest-event displacement, corrected for viewport and own row resize'
     ).toBeLessThanOrEqual(MAX_DRIFT_PX);
+    const offlinePaint = trackedFrames.find((f) => f.offlineCommitPainted && tracksAnchors(f));
     expect(
-      trackedFrames.at(-1)!.timestamp * 1000,
+      (offlinePaint?.timestamp ?? 0) * 1000,
       'Missing compositor coverage after the offline page was released and committed'
-    ).toBeGreaterThan(Math.max(offlinePage()!.releasedAt!, offlineCommittedAt));
+    ).toBeGreaterThan(offlinePage()!.releasedAt!);
   });
 });
