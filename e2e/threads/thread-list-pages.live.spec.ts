@@ -392,7 +392,9 @@ const checkThreadsPage = async (page: Page, name: string) => {
     .toBe(String(total));
   const listedAfterMs = Date.now() - startedAt;
   report({ type: 'all threads count values', description: seen.join(' -> ') });
-  expect(seen.filter((text) => !/^\d+$/.test(text))).toEqual([]);
+  // All Threads can show a loading ellipsis until the catalogue checkpoint is ready.
+  const counts = seen[0] === '…' ? seen.slice(1) : seen;
+  expect(counts.filter((text) => !/^\d+$/.test(text))).toEqual([]);
   await expectCompactCardCount(list, total);
   await expect(main.getByText(`Showing ${total} threads`, { exact: true })).toHaveCount(1);
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-all-threads.png` });
