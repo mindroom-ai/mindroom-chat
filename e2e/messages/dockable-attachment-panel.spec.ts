@@ -125,7 +125,9 @@ test('opens files in modals by default and docks independent, room-scoped tabs o
       .poll(() => tablist.evaluate((list) => list.scrollWidth > list.clientWidth))
       .toBe(true);
     await tab(HTML).press('Home');
+    await expect(tab(HTML)).toBeFocused();
     await expect(tab(HTML)).toBeInViewport({ ratio: 1 });
+    await expect(close(HTML)).toBeInViewport({ ratio: 1 });
     const filenameWidth = await tab(HTML).evaluate((button) => {
       const { paddingInlineStart, paddingInlineEnd } = getComputedStyle(button);
       return button.clientWidth - parseFloat(paddingInlineStart) - parseFloat(paddingInlineEnd);
@@ -137,6 +139,11 @@ test('opens files in modals by default and docks independent, room-scoped tabs o
     await tab(HTML).press('End');
     await expect(tab(TXT)).toBeFocused();
     await expect(tab(TXT)).toBeInViewport({ ratio: 1 });
+    await expect(close(TXT)).toBeInViewport({ ratio: 1 });
+    await tab(TXT).press('ArrowLeft');
+    await expect(tab(MD)).toBeFocused();
+    await expect(tab(MD)).toBeInViewport({ ratio: 1 });
+    await expect(close(MD)).toBeInViewport({ ratio: 1 });
     for (const name of [
       'Pop out to modal',
       'Fill the room with Attachments',

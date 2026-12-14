@@ -10,6 +10,8 @@ import * as SidePanel from '../ui/panels/SidePanel.css';
 
 const panel = createContainer();
 const compact = `${panel} (max-width: 18rem)`;
+const closeTabSize = 'max(24px, 1.25rem)';
+const tabGroupEndPadding = 4;
 
 export const Panel = style([
   SidePanel.Panel,
@@ -58,7 +60,7 @@ export const TabGroup = style({
   // Leave at least 48px for the filename after padding and the close button at 150% zoom.
   minInlineSize: 100,
   maxInlineSize: 'max(100px, 100%)',
-  paddingInlineEnd: 4,
+  paddingInlineEnd: tabGroupEndPadding,
   borderRadius: config.radii.R300,
   selectors: {
     '&:hover': { backgroundColor: color.Surface.ContainerHover },
@@ -94,14 +96,18 @@ export const Tab = style([
     textOverflow: 'ellipsis',
   },
 ]);
+// Leave room for the focused tab's close button on the tablist's inline end.
+globalStyle(`${Tabs}:has(> ${TabGroup} > ${Tab}:focus)`, {
+  scrollPaddingInlineEnd: `calc(${closeTabSize} + ${tabGroupEndPadding}px)`,
+});
 export const CloseTab = style([
   TabButton,
   {
     display: 'grid',
     placeItems: 'center',
     flexShrink: 0,
-    inlineSize: 'max(24px, 1.25rem)',
-    blockSize: 'max(24px, 1.25rem)',
+    inlineSize: closeTabSize,
+    blockSize: closeTabSize,
     padding: 0,
     color: color.SurfaceVariant.OnContainer,
     selectors: { '&:hover': { backgroundColor: color.SurfaceVariant.ContainerActive } },
