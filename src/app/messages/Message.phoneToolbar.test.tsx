@@ -391,7 +391,7 @@ describe('Message toolbar on a phone', () => {
     const dialog = screen.getByRole('dialog', { name: 'Reply details' });
     const close = within(dialog).getByRole('button', { name: 'Close' });
     await waitFor(() => expect(document.activeElement).toBe(close));
-    // The trap restores focus on a timer. Flush the resulting React update before asserting.
+    // Flush focus restoration and the resulting React update before asserting.
     vi.useFakeTimers();
     try {
       fireEvent.keyDown(close, { key: 'Escape' });
@@ -417,9 +417,16 @@ describe('Message toolbar on a phone', () => {
     const dialog = screen.getByRole('dialog', { name: 'Reply details' });
     const close = within(dialog).getByRole('button', { name: 'Close' });
     await waitFor(() => expect(document.activeElement).toBe(close));
-    await press(close, 'touch');
-    await waitFor(() => expect(document.activeElement).toBe(message));
-    expect(toolbarShown()).toBe(true);
+    // DOM focus returns before React commits the toolbar update. Flush both together.
+    vi.useFakeTimers();
+    try {
+      await press(close, 'touch');
+      await act(async () => vi.advanceTimersByTime(0));
+      expect(document.activeElement).toBe(message);
+      expect(toolbarShown()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
 
     await press(text, 'touch'); // The already focused row receives no new focus event.
     expect(toolbarShown()).toBe(false);
