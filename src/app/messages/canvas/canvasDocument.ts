@@ -409,7 +409,7 @@ const linkScript = `
         event.button !== (event.type === 'click' ? 0 : 1)) return;
     const path = event.composedPath();
     const link = path.find((node) => node instanceof HTMLAnchorElement || node instanceof SVGAElement);
-    if (!link || !httpHref(link)) return;
+    if (!link) return;
     const listeners = new AbortController();
     const finish = (next) => {
       if (next !== event || (!next.cancelBubble && next.currentTarget !== window)) return;

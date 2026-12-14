@@ -3,8 +3,6 @@ import { looksLikeMediaRequest } from '../../src/sw/swMediaAuth';
 import { APP_ORIGIN, isAllowedAppPage, isFramePage, parseAppUrl } from './bundleProtocol';
 import { handle } from './ipc';
 
-export { openableHref };
-
 const NETWORK_PERMISSIONS = new Set(['local-network', 'local-network-access', 'loopback-network']);
 const ALLOWED_PERMISSIONS = new Set([
   'media',

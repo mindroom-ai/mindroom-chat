@@ -832,7 +832,14 @@ test.describe('Electron script policy and canvas frame', () => {
       await panelInner.locator('#handled').click();
       await expect(panelInner.locator('#preview')).toHaveText('Trail map preview');
       await expect(linkDialog).not.toBeVisible();
-      await panelInner.locator('#notes').click();
+
+      // The page resolves the URL during the click, starting from a fragment-only href.
+      const panelNotes = panelInner.locator('#notes');
+      await panelNotes.evaluate((link, href) => {
+        link.setAttribute('href', '#');
+        link.addEventListener('click', () => link.setAttribute('href', href), { once: true });
+      }, FIELD_NOTES_URL);
+      await panelNotes.click();
       await expect(linkDialog.getByText(FIELD_NOTES_URL, { exact: true })).toBeVisible();
       await cancelLink.click();
 
