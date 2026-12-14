@@ -289,6 +289,7 @@ export const createBackgroundPrefetchSweep = ({
       const needsFirst = textRooms.filter((room) => !firstPageChecked.has(room.roomId));
       let advanced = false;
       for (const room of needsFirst) {
+        if (signal.aborted) return;
         advanced = await attempt(room, async () => {
           const progress = await readProgress(room.roomId);
           if (progress.exhausted || progress.nextToken != null || (progress.savedEvents ?? 0) > 0) {
@@ -304,9 +305,11 @@ export const createBackgroundPrefetchSweep = ({
 
       const needsText = textRooms.filter((room) => !textComplete.has(room.roomId));
       for (const room of needsText) {
+        if (signal.aborted) return;
         if (visitedThisRound.has(room.roomId)) continue;
         advanced = await attempt(room, async () => {
           const progress = await readProgress(room.roomId);
+          if (signal.aborted) return true;
           if (
             progress.exhausted ||
             hasReachedRoomRunawayGuard(progress.savedEvents ?? 0, await readTextBytes(room.roomId))
