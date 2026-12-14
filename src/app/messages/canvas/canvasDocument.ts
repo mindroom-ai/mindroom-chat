@@ -407,21 +407,26 @@ const linkScript = `
   const listenForLink = (event) => {
     if (!event.isTrusted || !event.cancelable || event.altKey ||
         event.button !== (event.type === 'click' ? 0 : 1)) return;
-    const link = event.composedPath().find((node) => node instanceof HTMLAnchorElement);
+    const path = event.composedPath();
+    const link = path.find((node) => node instanceof HTMLAnchorElement);
     if (!link || !httpHref(link)) return;
-    // Send the browser's default action to a popup the sandbox denies, rather than let it
-    // navigate the canvas. Leave cancellation to the page, even if it stops propagation.
-    const target = link.getAttribute('target');
-    if (target !== '_blank') link.setAttribute('target', '_blank');
-    setTimeout(() => {
-      if (target !== '_blank' && link.getAttribute('target') === '_blank') {
-        if (target === null) link.removeAttribute('target');
-        else link.setAttribute('target', target);
-      }
+    const listeners = new AbortController();
+    const finish = (next) => {
+      if (next !== event || (!next.cancelBubble && next.currentTarget !== window)) return;
+      listeners.abort();
       if (event.defaultPrevented) return;
       const href = httpHref(link);
-      if (href) parent.postMessage({ type: '${CANVAS_LINK_MESSAGE}', version: 1, href }, '*');
-    }, 0);
+      if (!href) return;
+      event.preventDefault();
+      parent.postMessage({ type: '${CANVAS_LINK_MESSAGE}', version: 1, href }, '*');
+    };
+    // Finish after the page's handlers on window, or on the node that stopped propagation.
+    for (const node of path) {
+      node.addEventListener(event.type, finish, { signal: listeners.signal });
+      if (node !== window) node.addEventListener(event.type, finish, { capture: true, signal: listeners.signal });
+    }
+    // A handler can stop all remaining listeners with stopImmediatePropagation().
+    setTimeout(() => listeners.abort(), 0);
   };
   addEventListener('click', listenForLink, true);
   addEventListener('auxclick', listenForLink, true);

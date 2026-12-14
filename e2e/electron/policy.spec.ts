@@ -68,7 +68,8 @@ const buildInteractiveCanvasHtml = (label: string, probeUrl: string): string => 
   <button id="escape-inner" type="button">Escape Inner</button>
   <div id="link-card">
     <a id="notes" href="${FIELD_NOTES_URL}"><span>Read the field notes</span></a>
-    <a id="handled" href="${MAP_URL}">Handled by canvas</a>
+    <a id="handled" href="${MAP_URL}" target="_self">Preview trail map</a>
+    <span id="preview"></span>
   </div>
   <div>
     <a id="map" href="${MAP_URL}" target="_blank">View trail map</a>
@@ -102,9 +103,13 @@ const buildInteractiveCanvasHtml = (label: string, probeUrl: string): string => 
   document.getElementById('escape-inner').addEventListener('click', () => {
     window.location.assign('about:blank');
   });
-  document.getElementById('link-card').addEventListener('click', (event) => {
-    event.stopPropagation();
-    if (event.target.id === 'handled') event.preventDefault();
+  const card = document.getElementById('link-card');
+  card.addEventListener('click', (event) => event.stopPropagation());
+  card.addEventListener('click', (event) => {
+    const link = event.target.closest('a');
+    if (link?.id !== 'handled' || link.target !== '_self') return;
+    event.preventDefault();
+    document.getElementById('preview').textContent = 'Trail map preview';
   });
   document.getElementById('scripted').addEventListener('click', () => {
     document.getElementById('map').click();
@@ -675,11 +680,16 @@ test.describe('Electron script policy and canvas frame', () => {
       expect(remoteAssetHits).toBe(0);
       await expect(inlineInner.locator('#saved')).toHaveText('none');
 
-      // A real click that stops propagation still asks, unless the canvas also prevents default.
-      for (const id of ['scripted', 'unsafe', 'handled']) {
+      for (const id of ['scripted', 'unsafe']) {
         await inlineInner.locator(`#${id}`).click();
         await expect(linkDialog).not.toBeVisible();
       }
+
+      // A same-tab anchor can be previewed by the canvas even after a handler stops propagation.
+      await inlineInner.locator('#handled').click();
+      await expect(inlineInner.locator('#preview')).toHaveText('Trail map preview');
+      await expect(linkDialog).not.toBeVisible();
+
       const notes = inlineInner.locator('#notes');
       await notes.click();
       await expect(linkDialog.getByText(FIELD_NOTES_URL, { exact: true })).toBeVisible();
@@ -818,6 +828,8 @@ test.describe('Electron script policy and canvas frame', () => {
       );
 
       await panelInner.locator('#handled').click();
+      await expect(panelInner.locator('#preview')).toHaveText('Trail map preview');
+      await expect(linkDialog).not.toBeVisible();
       await panelInner.locator('#notes').click();
       await expect(linkDialog.getByText(FIELD_NOTES_URL, { exact: true })).toBeVisible();
       await cancelLink.click();
