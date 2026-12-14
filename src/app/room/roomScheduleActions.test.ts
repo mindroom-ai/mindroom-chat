@@ -1,6 +1,7 @@
-import { MatrixEvent, RoomMember, type Room } from 'matrix-js-sdk';
-import { afterEach, describe, expect, it } from 'vitest';
+import { EventType, MatrixEvent, RoomMember, type Room, type RoomState } from 'matrix-js-sdk';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createParagraphElement } from '../editor/utils';
+import slot from '../matrix/protocol/__fixtures__/schedule-slot.json';
 import { setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
 import {
   MINDROOM_ACCOUNTS_STATE_EVENT,
@@ -33,13 +34,19 @@ const member = (id: string, membership = 'join') =>
   Object.assign(new RoomMember('!room:s', id), { membership });
 const agentA = member(a);
 const agentB = member(b);
-const roomWith = (members: RoomMember[], events: MatrixEvent[] = []) =>
+const roomWith = (
+  members: RoomMember[],
+  events: MatrixEvent[] = [],
+  permissions?: { maySendEvent?: RoomState['maySendEvent']; encrypted?: boolean }
+) =>
   ({
     roomId: '!room:s',
     myUserId: viewer,
     currentState: {
       getStateEvents: (type: string) => events.filter((event) => event.getType() === type),
+      maySendEvent: permissions?.maySendEvent,
     },
+    hasEncryptionStateEvent: () => permissions?.encrypted ?? false,
     getMembers: () => members,
     getMember: (id: string) => members.find(({ userId }) => userId === id),
   }) as unknown as Room;
@@ -48,7 +55,7 @@ const scheduleEvent = (owner?: string, sender = router, stateKey = task.taskId) 
     type: MINDROOM_SCHEDULED_TASK_EVENT,
     state_key: stateKey,
     sender,
-    content: { owner },
+    content: { owner, status: 'pending' },
   });
 
 describe('resolveScheduleEditRecipient', () => {
@@ -60,6 +67,89 @@ describe('resolveScheduleEditRecipient', () => {
       [scheduleEvent(a, router, 'other'), scheduleEvent(` ${b} `)]
     );
     expect(resolveScheduleEditRecipient(room, viewer, { ...task, message: a })).toBe(agentB);
+  });
+
+  it.each([undefined, a])('uses a slot task owner even when the prompt is %j', (message) => {
+    const event = new MatrixEvent({
+      ...slot,
+      sender: router,
+      room_id: '!room:s',
+      content: {
+        ...slot.content,
+        owner: b,
+        workflow: JSON.stringify({
+          schedule_type: 'once',
+          execute_at: '2030-01-02T12:00:00Z',
+          message: 'Check the example',
+          description: 'Check the example',
+          created_by: viewer,
+          room_id: '!room:s',
+        }),
+      },
+    });
+    const room = roomWith([agentA, agentB], [event]);
+    expect(
+      resolveScheduleEditRecipient(room, viewer, { ...task, taskId: slot.content.task_id, message })
+    ).toBe(agentB);
+  });
+
+  it('ignores a non-pending task owner', () => {
+    const event = new MatrixEvent({
+      ...scheduleEvent(b).event,
+      content: { owner: b, status: 'completed' },
+    });
+    expect(
+      resolveScheduleEditRecipient(roomWith([agentA, agentB], [event]), viewer, task)
+    ).toBeUndefined();
+  });
+
+  it.each(['SDK', 'power levels'] as const)('excludes muted responders using %s', (source) => {
+    const encrypted = source === 'SDK';
+    const agentC = member('@mindroom_c:s');
+    const expectedType: string = encrypted ? EventType.RoomMessageEncrypted : EventType.RoomMessage;
+    const roomFor = (owner: string, eligible: string[]) => {
+      const maySendEvent = vi.fn(
+        (type: string, id: string) => type === expectedType && eligible.includes(id)
+      );
+      const levels = new MatrixEvent({
+        type: EventType.RoomPowerLevels,
+        state_key: '',
+        content: {
+          events: { [expectedType]: 50 },
+          users: Object.fromEntries(eligible.map((id) => [id, 50])),
+        },
+      });
+      return roomWith([agentA, agentB, agentC], [scheduleEvent(owner), levels], {
+        encrypted,
+        maySendEvent: source === 'SDK' ? maySendEvent : undefined,
+      });
+    };
+    const legacy = roomFor(router, [b, agentC.userId]);
+    expect(resolveScheduleEditRecipient(legacy, viewer, task)).toBe(agentB);
+    const mentioned = { ...task, message: '@a ask @c' };
+    expect(resolveScheduleEditRecipient(legacy, viewer, mentioned)).toBe(agentC);
+    expect(resolveScheduleEditRecipient(roomFor(a, [b, agentC.userId]), viewer, mentioned)).toBe(
+      agentC
+    );
+    expect(resolveScheduleEditRecipient(roomFor(router, []), viewer, task)).toBeUndefined();
+  });
+
+  it('uses encrypted event levels and keeps privileged creators eligible in the fallback', () => {
+    const levels = new MatrixEvent({
+      type: EventType.RoomPowerLevels,
+      state_key: '',
+      content: { events: { [EventType.RoomMessageEncrypted]: 50 } },
+    });
+    const create = new MatrixEvent({
+      type: EventType.RoomCreate,
+      state_key: '',
+      sender: b,
+      content: { room_version: '12' },
+    });
+    const room = roomWith([agentA, agentB], [scheduleEvent(router), levels, create], {
+      encrypted: true,
+    });
+    expect(resolveScheduleEditRecipient(room, viewer, task)).toBe(agentB);
   });
 
   it('uses a trusted sender when owner is absent or blank', () => {

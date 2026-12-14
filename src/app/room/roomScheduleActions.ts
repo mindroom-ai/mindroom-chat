@@ -1,5 +1,5 @@
 import type { createStore } from 'jotai';
-import { MsgType, type MatrixClient, type Room, type RoomMember } from 'matrix-js-sdk';
+import { EventType, MsgType, type MatrixClient, type Room, type RoomMember } from 'matrix-js-sdk';
 import type { RoomMessageEventContent } from 'matrix-js-sdk/lib/types';
 import { Element, Text, type Descendant } from 'slate';
 import { liveCaptureAtom } from '../composer/capture/liveCapture';
@@ -21,17 +21,41 @@ import {
   isTrustedMindroomResponder,
 } from '../matrix/protocol/agentTrustStore';
 import { discardFailedLocalEcho } from '../matrix/protocol/pendingLocalEcho';
+import { parsePowerLevels, readPowerLevel } from '../matrix/protocol/powerLevels';
 import { isRoomOwnerUserId, roomBoundRoster } from '../matrix/protocol/roomAgentTrust';
+import { readRoomCreators } from '../matrix/protocol/roomCreators';
 import {
-  MINDROOM_SCHEDULED_TASK_EVENT,
+  isPendingScheduledTaskStatus,
+  parseScheduledTaskStateEvent,
+  SCHEDULED_TASK_EVENT_TYPES,
   type ParsedScheduledTask,
 } from '../matrix/protocol/scheduledTaskContract';
 import { getMessageRelation } from '../matrix/send/composeMessageRelation';
+import { StateEvent } from '../matrix/types/room';
 import {
   buildScheduleEditPrefix,
   isCommandSafeTaskId,
   isEditableTaskId,
 } from '../schedules/roomSchedules';
+
+function maySendRoomMessage(room: Room, userId: string): boolean {
+  const eventType = room.hasEncryptionStateEvent?.()
+    ? EventType.RoomMessageEncrypted
+    : EventType.RoomMessage;
+  const state = room.currentState;
+  if (state?.maySendEvent) return state.maySendEvent(eventType, userId);
+
+  const stateEvent = (type: StateEvent) =>
+    state?.getStateEvents?.(type)?.find((event) => event.getStateKey() === '');
+  const power = stateEvent(StateEvent.RoomPowerLevels);
+  if (!power) return true;
+  const create = stateEvent(StateEvent.RoomCreate);
+  if (create && readRoomCreators(create.getWireContent(), create.getSender()).has(userId)) {
+    return true;
+  }
+  const levels = parsePowerLevels(power.getWireContent());
+  return readPowerLevel.user(levels, userId) >= readPowerLevel.event(levels, eventType);
+}
 
 function scheduleAgentNamespace(
   room: Room,
@@ -118,9 +142,13 @@ export function resolveScheduleEditRecipient(
   myUserId: string,
   task: ParsedScheduledTask
 ): RoomMember | undefined {
-  const event = room.currentState
-    ?.getStateEvents?.(MINDROOM_SCHEDULED_TASK_EVENT)
-    ?.find((candidate) => candidate.getStateKey() === task.taskId && !candidate.isRedacted?.());
+  const event = SCHEDULED_TASK_EVENT_TYPES.flatMap(
+    (type) => room.currentState?.getStateEvents?.(type) ?? []
+  ).find((candidate) => {
+    if (candidate.isRedacted?.()) return false;
+    const parsed = parseScheduledTaskStateEvent(candidate);
+    return parsed?.taskId === task.taskId && isPendingScheduledTaskStatus(parsed.status);
+  });
   const sender = event?.getSender();
   let legacyRouterId: string | undefined;
   if (event && isTrustedMindroomAgent(sender, myUserId, room)) {
@@ -129,7 +157,7 @@ export function resolveScheduleEditRecipient(
     if (ownerId && isRoomOwnerUserId(room, ownerId)) legacyRouterId = ownerId;
     if (ownerId && isTrustedMindroomResponder(ownerId, myUserId, room)) {
       const member = room.getMember?.(ownerId);
-      if (member?.membership === 'join') return member;
+      if (member?.membership === 'join' && maySendRoomMessage(room, ownerId)) return member;
     }
   }
 
@@ -137,7 +165,9 @@ export function resolveScheduleEditRecipient(
   const responders = members
     .filter(
       (member) =>
-        member.membership === 'join' && isTrustedMindroomResponder(member.userId, myUserId, room)
+        member.membership === 'join' &&
+        isTrustedMindroomResponder(member.userId, myUserId, room) &&
+        maySendRoomMessage(room, member.userId)
     )
     .sort((a, b) => (a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0));
   if (responders.length < 2) return responders[0];

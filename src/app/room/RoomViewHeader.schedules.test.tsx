@@ -419,7 +419,7 @@ describe('RoomViewHeader schedule actions', () => {
         type: MINDROOM_SCHEDULED_TASK_EVENT,
         state_key: 'sched-1',
         sender: '@mindroom_router:example.org',
-        content: { owner: ownerId },
+        content: { owner: ownerId, status: 'pending' },
       }),
     ];
     const onFocusComposer = vi.fn();
