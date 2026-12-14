@@ -3,7 +3,7 @@ import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const {
-  bumpRecentThreadMock,
+  updateRecentThreadSummaryMock,
   navigateRoomMock,
   navigateRoomThreadMock,
   navigateRoomThreadDirectMock,
@@ -11,7 +11,7 @@ const {
   roomViewModeState,
   summaryTextState,
 } = vi.hoisted(() => ({
-  bumpRecentThreadMock: vi.fn(),
+  updateRecentThreadSummaryMock: vi.fn(),
   navigateRoomMock: vi.fn(),
   navigateRoomThreadMock: vi.fn(),
   navigateRoomThreadDirectMock: vi.fn(),
@@ -117,7 +117,7 @@ vi.mock('../../matrix/hooks/useRoomMeta', () => ({
 }));
 
 vi.mock('../../event-store/threads/recentThreads', () => ({
-  bumpRecentThread: bumpRecentThreadMock,
+  updateRecentThreadSummary: updateRecentThreadSummaryMock,
   rekeyRecentThread: rekeyRecentThreadMock,
 }));
 
@@ -225,10 +225,9 @@ describe('RecentThreadEntry', () => {
       );
     });
 
-    expect(bumpRecentThreadMock).toHaveBeenCalledWith(
+    expect(updateRecentThreadSummaryMock).toHaveBeenCalledWith(
       '!room:example.org',
       '$resolved',
-      expect.any(Number),
       'Thread summary'
     );
   });

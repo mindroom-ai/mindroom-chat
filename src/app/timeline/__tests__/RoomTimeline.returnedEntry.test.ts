@@ -18,6 +18,7 @@ import {
 } from '../test-utils/RoomTimeline.test.shared';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 import type { OpenRoomEventHandler } from '../roomEventOpenController';
+import { InRoomEventRouteContext } from '../inRoomEventRoute';
 
 // Captures the timeline's own "open this event" handler, as a tapped quote invokes it.
 const opener = vi.hoisted(() => ({ open: undefined as OpenRoomEventHandler | undefined }));
@@ -60,6 +61,7 @@ const mountRoom = async (
     roomThreadListThreadsMock.push({ id: ROOT, rootEvent: threadRoot, length: 2 } as never);
   }
   let renderer: ReturnType<typeof create> | undefined;
+  const publishInRoomEvent = vi.fn();
   const show = async (
     eventId: string | undefined,
     {
@@ -81,7 +83,7 @@ const mountRoom = async (
             }
           )
         : null;
-    const element = React.createElement(
+    const route = React.createElement(
       UNSAFE_LocationContext.Provider,
       {
         value: {
@@ -101,13 +103,23 @@ const mountRoom = async (
         }),
       })
     );
+    const element = React.createElement(
+      InRoomEventRouteContext,
+      { value: publishInRoomEvent },
+      route
+    );
     await act(async () => {
       if (renderer) renderer.update(element);
       else renderer = create(element);
       await flushAsyncWork();
     });
   };
-  return { room, show, renderedEventIds: () => (renderer ? getRenderedEventIds(renderer) : []) };
+  return {
+    room,
+    show,
+    publishInRoomEvent,
+    renderedEventIds: () => (renderer ? getRenderedEventIds(renderer) : []),
+  };
 };
 
 /** A promise the test settles. */
@@ -344,9 +356,10 @@ describe('RoomTimeline resolving an event link from a parked overview', () => {
     async (result) => {
       const context = held<ReturnType<typeof makeTimeline> | undefined>();
       matrixClientMock.getEventTimeline.mockReturnValue(context.promise);
-      const { show } = await mountRoom();
+      const { room, show, publishInRoomEvent } = await mountRoom();
       await show(REPLY, { pending: true });
       expect(navigatePathMock).not.toHaveBeenCalled();
+      expect(publishInRoomEvent).not.toHaveBeenCalled();
       if (result === 'stale') await show(undefined);
       const timeline =
         result === 'missing'
@@ -361,9 +374,18 @@ describe('RoomTimeline resolving an event link from a parked overview', () => {
       if (result === 'redirect')
         expect(navigateRoomThreadMock).toHaveBeenCalledExactlyOnceWith(...promotion(REPLY));
       else expect(navigateRoomThreadMock).not.toHaveBeenCalled();
-      if (result === 'plain' || result === 'missing')
+      if (result === 'plain' || result === 'missing') {
         expect(navigatePathMock).toHaveBeenCalledExactlyOnceWith(...cleared(REPLY));
-      else expect(navigatePathMock).not.toHaveBeenCalled();
+        expect(publishInRoomEvent).toHaveBeenCalledExactlyOnceWith({
+          roomId: room.roomId,
+          eventId: REPLY,
+        });
+      } else {
+        expect(navigatePathMock).not.toHaveBeenCalled();
+        expect(publishInRoomEvent).not.toHaveBeenCalledWith(
+          expect.objectContaining({ eventId: REPLY })
+        );
+      }
     }
   );
 

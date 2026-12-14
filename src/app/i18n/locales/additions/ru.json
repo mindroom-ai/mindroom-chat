@@ -1780,7 +1780,9 @@
   "mindroomUi": {
     "titlebar": {
       "back": "Назад",
-      "forward": "Вперёд"
+      "forward": "Вперёд",
+      "recentlyOpenedEmpty": "Здесь будут показаны страницы, которые вы открываете.",
+      "roomOverview": "Обзор комнаты"
     },
     "messages": {
       "messageModerationActions": {

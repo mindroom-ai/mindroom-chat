@@ -1696,7 +1696,9 @@
   "mindroomUi": {
     "titlebar": {
       "back": "Kembali",
-      "forward": "Maju"
+      "forward": "Maju",
+      "recentlyOpenedEmpty": "Halaman yang Anda buka akan muncul di sini.",
+      "roomOverview": "Ikhtisar ruang"
     },
     "messages": {
       "messageModerationActions": {
