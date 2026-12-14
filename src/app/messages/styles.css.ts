@@ -218,6 +218,10 @@ export const MessageOptionsBaseAbove = style({
   },
 });
 
+// When neither edge fits, the keyboard pill must not cover any pointer targets.
+export const ObstructedMessageOptions = style({ pointerEvents: 'none' });
+globalStyle(`${ObstructedMessageOptions} *`, { pointerEvents: 'none' });
+
 const readingToolbarFade = keyframes({ from: { opacity: 0 } });
 export const ReadingToolbar = style({
   selectors: { '&&': { insetBlockStart: '50%', insetInlineEnd: 0, translate: '0 -50%' } },

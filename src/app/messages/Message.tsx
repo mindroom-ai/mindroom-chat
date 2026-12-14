@@ -1572,6 +1572,7 @@ export function Message({
         }
       />
     );
+    const obstructedToolbar = !readingToolbar && clearance?.placement === 'obstructed';
     const toolbarAnchorClass =
       reading || embedded || messageLayout !== MessageLayout.Modern
         ? css.MessageOptionsBaseAbove
@@ -1582,14 +1583,15 @@ export function Message({
         data-find-ignore="true"
         className={classNames(
           css.MessageOptionsBase,
-          readingToolbar ? css.ReadingToolbar : toolbarAnchorClass
+          readingToolbar ? css.ReadingToolbar : toolbarAnchorClass,
+          obstructedToolbar && css.ObstructedMessageOptions
         )}
         style={
           readingToolbar
             ? { visibility: identityWidth === undefined ? 'hidden' : undefined }
             : {
                 insetBlockStart: clearance?.offset,
-                visibility: clearance?.placement === 'obstructed' ? 'hidden' : undefined,
+                visibility: obstructedToolbar && !focusInside ? 'hidden' : undefined,
                 insetInlineStart: clearance?.placement === 'start' ? config.space.S400 : undefined,
                 insetInlineEnd: clearance?.placement === 'start' ? 'auto' : undefined,
               }
