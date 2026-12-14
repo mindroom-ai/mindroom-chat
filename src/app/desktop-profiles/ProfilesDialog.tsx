@@ -254,6 +254,7 @@ export default function ProfilesDialog({
                 {draft.id !== 'default' && (
                   <Text as="label" className={css.Actions} size="T300">
                     <Checkbox
+                      variant="Primary"
                       checked={openOnLaunch}
                       disabled={busy}
                       readOnly

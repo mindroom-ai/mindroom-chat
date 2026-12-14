@@ -16,7 +16,7 @@ import { ViewportCenter } from './ModalLayer.css';
 
 type TrapOptions = NonNullable<ComponentProps<typeof FocusTrap>['focusTrapOptions']>;
 
-/** Where focus goes as the layer opens and closes; focus-trap's defaults apply to what is left out. */
+/** Where focus goes as the layer opens and closes. Initial and fallback focus default to the dialog. */
 export type ModalLayerFocus = Pick<
   TrapOptions,
   'initialFocus' | 'fallbackFocus' | 'returnFocusOnDeactivate' | 'setReturnFocus'
@@ -33,7 +33,7 @@ export type ModalLayerProps = ModalLayerName & {
   onClose: () => void;
   /** While a request runs, Escape and outside clicks leave the dialog open. */
   busy?: boolean;
-  /** The named dialog is the focus trap's default fallback when no controls are tabbable. */
+  /** Override the focus trap's default targets. */
   focus?: ModalLayerFocus;
   /** Additional class applied to the overlay center. */
   centerClassName?: string;
@@ -82,6 +82,12 @@ export function ModalLayer({
     latest.current.onClose();
     return true;
   };
+  const focusDialog = () => {
+    const dialog = dialogRef.current;
+    const active = dialog?.ownerDocument.activeElement;
+    // focus-trap asks again when it resumes after a nested picker has restored its opener.
+    return active instanceof HTMLElement && dialog?.contains(active) ? active : (dialog ?? false);
+  };
   // A top layer to react-aria: a bottom sheet or the command palette it opens over neither
   // hides it nor takes a press or the focus in it for leaving, which would close them.
   return (
@@ -98,6 +104,7 @@ export function ModalLayer({
         <FocusTrap
           focusTrapOptions={{
             ...focus,
+            initialFocus: focus?.initialFocus ?? focusDialog,
             fallbackFocus: focus?.fallbackFocus ?? (() => dialogRef.current ?? document.body),
             escapeDeactivates: (event) => !hasMenu() && stopPropagation(event) && dismiss(),
             clickOutsideDeactivates: () => !hasMenu() && !hadMenuOnPress.current && dismiss(),

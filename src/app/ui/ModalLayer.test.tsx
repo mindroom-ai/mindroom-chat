@@ -78,7 +78,7 @@ it('can fill a custom overlay center instead of sizing to its children', () => {
 
 it.each([
   { target: 'the named dialog', focus: undefined },
-  { target: 'the supplied fallback', focus: { fallbackFocus: '#save-status' } },
+  { target: 'the supplied target', focus: { initialFocus: '#save-status' } },
 ])('focuses $target when no controls are tabbable', async ({ focus }) => {
   render(
     <ModalLayer aria-label="Details" onClose={vi.fn()} busy focus={focus}>
@@ -94,6 +94,32 @@ it.each([
     ? screen.getByText('Saving')
     : screen.getByRole('dialog', { name: 'Details' });
   await waitFor(() => expect(document.activeElement).toBe(fallback));
+});
+
+it('starts on the named dialog and moves to the first control on Tab', async () => {
+  const close = vi.fn();
+  render(
+    <ActionDialog label="Archive notes?" busy={false} onClose={close}>
+      <button type="button">Archive</button>
+      <button type="button">Cancel</button>
+    </ActionDialog>
+  );
+  const dialog = screen.getByRole('dialog', { name: 'Archive notes?' });
+  await waitFor(() => expect(document.activeElement).toBe(dialog));
+  fireEvent.keyDown(dialog, { key: 'Tab' });
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Archive' }));
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it('respects explicit input autofocus even with another button first', async () => {
+  render(
+    <ActionDialog label="Rename notes" busy={false} onClose={vi.fn()} initialFocus="#name">
+      <button type="button">Cancel</button>
+      <input id="name" aria-label="Name" />
+    </ActionDialog>
+  );
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox')));
 });
 
 function NestedMenu({ dismissOnDisabledPress = false }: { dismissOnDisabledPress?: boolean }) {

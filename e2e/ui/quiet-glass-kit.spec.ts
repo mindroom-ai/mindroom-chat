@@ -163,6 +163,20 @@ for (const phone of [false, true]) {
       await openInspector(page);
     });
 
+    test('opens on the sheet without focusing its close button @webkit', async ({ page }) => {
+      const sheet = inspector(page);
+      const close = sheet.getByRole('button', { name: 'Close inspector' });
+      await expect(sheet).toBeFocused();
+      await expect(sheet).toHaveCSS('outline-style', 'none');
+      await expect(close).not.toBeFocused();
+      await pressTab(page);
+      await expect(sheet.getByRole('textbox', { name: 'Trail title' })).toBeFocused();
+      await pressTab(page);
+      await expect(close).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(sheet).toBeHidden();
+    });
+
     test('keeps the form actions on the same surface as its fields @webkit', async ({ page }) => {
       const save = inspector(page).getByRole('button', { name: 'Save changes' });
       const footer = save.locator('../..');
@@ -426,12 +440,18 @@ for (const phone of [false, true]) {
     test('stacks full-width actions in focus order with room for the focus ring @webkit', async ({
       page,
     }) => {
-      await page.goto(path);
-      await page.getByRole('button', { name: 'Archive trail' }).click();
+      await page.goto(`${path}?theme=midnight&showSpinner`);
+      const trigger = page.getByRole('button', { name: 'Archive trail' });
+      await trigger.click();
       const dialog = page.getByRole('dialog', { name: 'Archive this trail?' });
       const archive = dialog.getByRole('button', { name: 'Archive', exact: true });
       const cancel = dialog.getByRole('button', { name: 'Cancel' });
-      await expect(cancel).toBeFocused();
+      await expect(dialog).toBeFocused();
+      await expect(dialog).toHaveCSS('outline-style', 'none');
+      await expect(cancel).not.toBeFocused();
+      await expect(archive).toHaveCSS('background-color', 'rgb(160, 39, 63)');
+      await expect(archive).toHaveCSS('color', 'rgb(255, 255, 255)');
+      await expect(archive.locator('svg path').last()).toHaveCSS('fill', 'rgb(255, 255, 255)');
       await expect(dialog.getByRole('button')).toHaveText(['Archive', 'Cancel']);
 
       const [top, bottom] = await Promise.all([bounds(archive), bounds(cancel)]);
@@ -442,7 +462,9 @@ for (const phone of [false, true]) {
         expect(top.height).toBeGreaterThanOrEqual(36);
         expect(bottom.height).toBeGreaterThanOrEqual(36);
       }
-      await pressTab(page, true);
+      await page.keyboard.press('Enter');
+      await expect(dialog).toBeVisible();
+      await pressTab(page);
       await expect(archive).toBeFocused();
       await pressTab(page);
       await expect(cancel).toBeFocused();
@@ -468,9 +490,203 @@ for (const phone of [false, true]) {
 
       await page.keyboard.press('Enter');
       await expect(dialog).toBeHidden();
+      await expect(trigger).toBeFocused();
+    });
+
+    test('only stretches a single acknowledgment button on touch @webkit', async ({ page }) => {
+      await page.goto(path);
+      await page.getByRole('button', { name: 'Preview acknowledgment' }).click();
+      const dialog = page.getByRole('dialog', { name: 'Trail report ready' });
+      await expect(dialog).toBeFocused();
+      const ok = dialog.getByRole('button', { name: 'OK' });
+      const [action, row] = await Promise.all([bounds(ok), bounds(ok.locator('..'))]);
+      expect(action.right).toBeCloseTo(row.right);
+      if (phone) expect(action.width).toBeCloseTo(row.width);
+      else {
+        expect(action.width).toBeGreaterThanOrEqual(96);
+        expect(action.width).toBeLessThan(row.width);
+      }
+      await pressTab(page);
+      await expect(ok).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(dialog).toBeHidden();
     });
   });
 }
+
+test('sizes the picker from its live trigger and fades only overflowing scroll edges @webkit', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1200, height: 820 });
+  await page.goto(path);
+  const trigger = page.getByRole('button', { name: 'Survey route', exact: true });
+  await trigger.click();
+  const menu = page.getByRole('menu', { name: 'Survey route' });
+  const rows = menu.getByRole('menuitemradio').first().locator('..');
+  const expectWidth = () =>
+    expect
+      .poll(async () => Math.abs((await bounds(menu)).width - (await bounds(trigger)).width))
+      .toBeLessThan(1);
+  await expectWidth();
+  await page.setViewportSize({ width: 390, height: 820 });
+  await expectWidth();
+  expect((await bounds(menu)).width).toBeLessThanOrEqual(390 - 32);
+  await expect(rows).toHaveAttribute('data-more-end', '');
+  await expect(rows).not.toHaveAttribute('data-more-start');
+  await expect(rows).toHaveCSS('mask-image', /linear-gradient/);
+  await rows.evaluate((element) => {
+    element.scrollTop = 200;
+  });
+  await expect(rows).toHaveAttribute('data-more-start', '');
+  await expect(rows).toHaveAttribute('data-more-end', '');
+  await rows.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await expect(rows).toHaveAttribute('data-more-start', '');
+  await expect(rows).not.toHaveAttribute('data-more-end');
+  await menu.getByRole('searchbox').fill('route 35');
+  await expect(menu.getByRole('menuitemradio')).toHaveCount(1);
+  await expect(rows).toHaveCSS('mask-image', 'none');
+  await menu.getByRole('menuitemradio', { name: 'Survey route 35' }).click();
+  await expect(trigger).toHaveText('Survey route 35');
+});
+
+const backgroundAlpha = (surface: Locator) =>
+  surface.evaluate((element) => {
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d')!;
+    context.fillStyle = getComputedStyle(element).backgroundColor;
+    context.fillRect(0, 0, 1, 1);
+    return context.getImageData(0, 0, 1, 1).data[3]! / 255;
+  });
+
+for (const theme of ['light', 'solarizedLight', 'midnight', 'nord']) {
+  test(`keeps dense text from bleeding into phone sheets and pickers in ${theme} @webkit`, async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      reducedMotion: 'reduce',
+    });
+    try {
+      const page = await context.newPage();
+      await page.goto(`${path}?theme=${theme}&denseBackdrop`);
+      const sheet = await openInspector(page);
+      const surface = sheet.locator(':scope > div').first();
+      const alpha = theme === 'light' || theme === 'solarizedLight' ? 0.95 : 0.92;
+      for (const panel of [surface, sheet.getByRole('menu', { name: 'Owner' })]) {
+        if (panel !== surface)
+          await sheet.getByRole('button', { name: 'Owner', exact: true }).click();
+        await expect
+          .poll(() =>
+            panel.evaluate((element) =>
+              [
+                getComputedStyle(element).backdropFilter,
+                getComputedStyle(element, '::after').backdropFilter,
+              ].join(' ')
+            )
+          )
+          .toMatch(/(?:blur|url)\(/);
+        expect(await backgroundAlpha(panel)).toBeCloseTo(alpha, 2);
+        expect(
+          await panel.evaluate((element) => getComputedStyle(element, '::before').padding)
+        ).toBe('1px');
+      }
+      // A ghost trigger is much narrower than the picker but the choices still have room.
+      expect(
+        (await bounds(sheet.getByRole('menu', { name: 'Owner' }))).width
+      ).toBeGreaterThanOrEqual(192);
+    } finally {
+      await context.close();
+    }
+  });
+}
+
+test('keeps RTL counters and English punctuation isolated on a narrow viewport @webkit', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 430, height: 820 });
+  await page.goto(`${path}?dir=rtl&localizedCount`);
+  const description = page.getByRole('textbox', { name: 'Description' });
+  await expect(description).toHaveCSS('resize', 'none');
+  const count = page.getByText('52 / 42', { exact: true });
+  const suffix = page.getByText('.net', { exact: true });
+  await expect(suffix).toHaveCount(2);
+  const hint = page.getByText('Shown on the trail card.', { exact: true });
+  const error = page.getByRole('alert').locator('bdi');
+  for (const inline of [
+    count,
+    ...(await suffix.all()),
+    page.getByText('km', { exact: true }),
+    hint,
+    error,
+  ]) {
+    await expect(inline).toHaveCSS('direction', 'ltr');
+    await expect(inline).toHaveCSS('unicode-bidi', 'isolate');
+  }
+  const localizedCount = page.getByText(/حرفًا$/);
+  await expect(localizedCount).toHaveCSS('unicode-bidi', 'isolate');
+  const leftToRight = await localizedCount.evaluate(
+    (counter, parts) => {
+      const text = counter.firstChild as Text;
+      const range = document.createRange();
+      return parts
+        .map((part) => {
+          const start = text.data.indexOf(part);
+          range.setStart(text, start);
+          range.setEnd(text, start + part.length);
+          return { part, left: range.getBoundingClientRect().left };
+        })
+        .sort((a, b) => a.left - b.left)
+        .map(({ part }) => part);
+    },
+    ['12', '200', 'حرفًا']
+  );
+  expect(leftToRight).toEqual(['حرفًا', '200', '12']);
+  await expect(localizedCount).toHaveCSS('direction', 'rtl');
+  const prefixes = page.getByText('@', { exact: true });
+  await expect(prefixes).toHaveCount(3);
+  for (const prefix of await prefixes.all())
+    await expect(prefix).toHaveCSS('unicode-bidi', 'isolate');
+  for (const feedback of [hint, error]) {
+    const aligned = await feedback.evaluate((inline) =>
+      Math.abs(
+        inline.getBoundingClientRect().right - inline.parentElement!.getBoundingClientRect().right
+      )
+    );
+    expect(aligned).toBeLessThan(1);
+  }
+  const meetAt = page.getByLabel('Meet at', { exact: true });
+  await expect(meetAt).toHaveCSS('text-align', 'right');
+  await meetAt.fill('2030-06-18T16:30');
+  await expect(meetAt).toHaveValue('2030-06-18T16:30');
+});
+
+test('keeps dark tag actions legible and choice controls operable @webkit', async ({ page }) => {
+  await page.goto(`${path}?theme=nord`);
+  const checkbox = page.getByRole('checkbox', { name: 'Share the trail map' });
+  await expect(checkbox).toBeChecked();
+  await checkbox.uncheck();
+  await expect(checkbox).not.toBeChecked();
+  const radios = page.getByRole('radio');
+  await expect(radios.first()).toHaveAttribute('aria-checked', 'true');
+  await radios.first().focus();
+  await page.keyboard.press('ArrowUp');
+  await expect(radios.last()).toBeFocused();
+  await expect(radios.last()).toHaveAttribute('aria-checked', 'true');
+  await expect(radios.first()).toHaveAttribute('tabindex', '-1');
+  const remove = page.getByRole('button', { name: 'Remove Field notes tag' });
+  const chip = remove.locator('..');
+  const alpha = await backgroundAlpha(chip);
+  expect(alpha).toBeCloseTo(0.42, 2);
+  await expect(remove).toHaveCSS(
+    'color',
+    await chip.evaluate((element) => getComputedStyle(element).color)
+  );
+  await remove.click();
+  await expect(chip).toHaveCount(0);
+});
 
 test('aligns the sort trigger with its toolbar buttons and changes the order @webkit', async ({
   page,

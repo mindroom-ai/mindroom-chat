@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Box, Button, Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -47,7 +47,6 @@ function ConfirmAction({ userId, action, onClose, onDone }: ConfirmActionProps) 
   const alive = useAlive();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
-  const cancelRef = useRef<HTMLButtonElement>(null);
   const label = t(`serverAccounts.actions.${action}`);
 
   const run = () => {
@@ -64,12 +63,7 @@ function ConfirmAction({ userId, action, onClose, onDone }: ConfirmActionProps) 
   };
 
   return (
-    <ActionDialog
-      label={label}
-      onClose={onClose}
-      busy={busy}
-      initialFocus={() => cancelRef.current ?? false}
-    >
+    <ActionDialog label={label} onClose={onClose} busy={busy}>
       <Text size="T300">{t(`serverAccounts.confirm.${action}`, { user: userId })}</Text>
       {error !== undefined && (
         <Text role="alert" size="T200" style={{ color: color.Critical.Main }}>
@@ -87,7 +81,7 @@ function ConfirmAction({ userId, action, onClose, onDone }: ConfirmActionProps) 
         >
           {label}
         </KitButton>
-        <KitButton ref={cancelRef} tone="neutral" disabled={busy} onClick={onClose}>
+        <KitButton tone="neutral" disabled={busy} onClick={onClose}>
           {t('threadActions.cancel')}
         </KitButton>
       </SheetActions>

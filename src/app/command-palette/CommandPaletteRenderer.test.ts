@@ -223,8 +223,7 @@ describe('CommandPaletteRenderer', () => {
     expect(store.get(commandPaletteOpenAtom)).toBeUndefined();
     const confirmation = screen.getByRole('dialog', { name: 'Logout' });
     expect(screen.getAllByRole('dialog')).toEqual([confirmation]);
-    const [cancel] = within(confirmation).getAllByRole('button', { name: 'Cancel' });
-    await waitFor(() => expect(document.activeElement).toBe(cancel));
+    await waitFor(() => expect(document.activeElement).toBe(confirmation));
     press('Escape');
     expect(screen.queryByRole('dialog')).toBeNull();
   });

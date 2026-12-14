@@ -18,14 +18,13 @@ const hashString = (str: string): number => {
   return Math.abs(hash);
 };
 
+export const tagHue = (name: string): number => hashString(name) % 360;
+
 /**
  * Get a deterministic pastel HSL color string for a tag name.
  * Uses hsl(hash, 65%, 82%) for consistent pastel backgrounds.
  */
-export const tagColor = (name: string): string => {
-  const hue = hashString(name) % 360;
-  return `hsl(${hue}, 65%, 82%)`;
-};
+export const tagColor = (name: string): string => `hsl(${tagHue(name)}, 65%, 82%)`;
 
 /** Dark text color for contrast on pastel backgrounds. */
 export const TAG_TEXT_COLOR = '#1a1a1a';

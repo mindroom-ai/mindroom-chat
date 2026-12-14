@@ -38,7 +38,6 @@ function ConfirmDelete({ email, onClose, onDone }: ConfirmDeleteProps) {
   const alive = useAlive();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
-  const cancelRef = useRef<HTMLButtonElement>(null);
   const label = t('serverAccounts.invites.delete');
 
   const run = () => {
@@ -55,12 +54,7 @@ function ConfirmDelete({ email, onClose, onDone }: ConfirmDeleteProps) {
   };
 
   return (
-    <ActionDialog
-      label={label}
-      onClose={onClose}
-      busy={busy}
-      initialFocus={() => cancelRef.current ?? false}
-    >
+    <ActionDialog label={label} onClose={onClose} busy={busy}>
       <Text size="T300">{t('serverAccounts.invites.confirmDelete', { email })}</Text>
       {error !== undefined && (
         <Text role="alert" size="T200" style={{ color: color.Critical.Main }}>
@@ -78,7 +72,7 @@ function ConfirmDelete({ email, onClose, onDone }: ConfirmDeleteProps) {
         >
           {label}
         </KitButton>
-        <KitButton ref={cancelRef} tone="neutral" disabled={busy} onClick={onClose}>
+        <KitButton tone="neutral" disabled={busy} onClick={onClose}>
           {t('threadActions.cancel')}
         </KitButton>
       </SheetActions>

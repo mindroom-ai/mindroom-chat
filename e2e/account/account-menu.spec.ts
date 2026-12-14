@@ -139,7 +139,7 @@ test('switches accounts through the account menu, and hidden rail buttons stay h
   await page.keyboard.press('Enter');
   const logoutDialog = page.getByRole('dialog', { name: 'Logout' });
   await expect(logoutDialog).toBeVisible();
-  await expect(logoutDialog.locator(':focus')).toBeVisible();
+  await expect(logoutDialog).toBeFocused();
   await logoutDialog.getByRole('button', { name: 'Cancel', exact: true }).last().click();
   await expect(logoutDialog).toHaveCount(0);
   await expect(avatarButton).toBeFocused();

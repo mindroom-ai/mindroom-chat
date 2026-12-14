@@ -118,7 +118,7 @@ test('undisclosed results stay out of the DOM until the author closes the poll',
     page.getByText('Closing the poll is permanent. Voters will no longer be able to vote.')
   ).toBeVisible();
   const confirmation = page.getByRole('dialog', { name: 'Close this poll?' });
-  await expect(confirmation.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await expect(confirmation).toBeFocused();
   await confirmation.getByRole('button', { name: 'Close poll', exact: true }).click();
   await expect(confirmation).toHaveCount(0);
   await expect(card.getByText('Poll closed')).toBeVisible();

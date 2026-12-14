@@ -233,13 +233,13 @@ test('on a phone, a side panel over the conversation keeps the recording under i
     const question = page.getByRole('dialog', { name: 'Discard voice recording?' });
     const cancel = question.getByRole('button', { name: 'Cancel', exact: true });
     await pillDiscard.tap();
-    await expect(cancel).toBeFocused();
+    await expect(question).toBeFocused();
     await page.screenshot({ path: test.info().outputPath('phone-sheet-discard-question.png') });
     await cancel.tap();
     await expect(question).toHaveCount(0);
     await expect(sheet).toBeVisible();
     await pillDiscard.tap();
-    await expect(cancel).toBeFocused();
+    await expect(question).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(question).toHaveCount(0);
     await expect(sheet).toBeVisible();

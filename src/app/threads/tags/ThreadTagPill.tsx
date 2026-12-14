@@ -2,8 +2,8 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { motion } from '../../ui/styles/Motion.css';
 import { transition } from '../../ui/styles/transition';
-import { tagColor, TAG_TEXT_COLOR } from './threadTagColor';
-import { CardTag, TAG_DOT_COLOR } from './ThreadTagPill.css';
+import { tagHue } from './threadTagColor';
+import { CardTag, PillTag, TAG_HUE } from './ThreadTagPill.css';
 
 export interface ThreadTagPillProps {
   name: string;
@@ -24,15 +24,6 @@ const tagStyle: React.CSSProperties = {
   verticalAlign: 'middle',
 };
 
-const pillStyle: React.CSSProperties = {
-  ...tagStyle,
-  gap: '0.2rem',
-  fontSize: '0.65rem',
-  padding: '0.1rem 0.4rem',
-  borderRadius: '0.5rem',
-  color: TAG_TEXT_COLOR,
-};
-
 const labelStyle: React.CSSProperties = {
   overflow: 'hidden',
   textOverflow: 'ellipsis',
@@ -45,7 +36,7 @@ const removeButtonStyle: React.CSSProperties = {
   padding: 0,
   fontSize: '0.6rem',
   lineHeight: 1,
-  color: TAG_TEXT_COLOR,
+  color: 'inherit',
   transition: transition(['opacity'], motion.duration.Normal),
   display: 'inline-flex',
   alignItems: 'center',
@@ -59,17 +50,10 @@ export function ThreadTagPill({
   removeBusy = false,
 }: ThreadTagPillProps) {
   const { t } = useTranslation();
-  const swatch = tagColor(name);
   const onCard = variant === 'card';
-  const style = onCard
-    ? ({ ...tagStyle, [TAG_DOT_COLOR]: swatch } as React.CSSProperties)
-    : { ...pillStyle, backgroundColor: swatch };
+  const style = { ...tagStyle, [TAG_HUE]: tagHue(name) };
   return (
-    <span
-      style={style}
-      title={name}
-      className={onCard ? `thread-tag-pill ${CardTag}` : 'thread-tag-pill'}
-    >
+    <span style={style} title={name} className={`thread-tag-pill ${onCard ? CardTag : PillTag}`}>
       <span style={labelStyle} dir="auto">
         {label ?? name}
       </span>
