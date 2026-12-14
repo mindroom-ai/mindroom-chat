@@ -8,9 +8,10 @@ import { LightTheme } from '../../src/app/theme/useTheme';
 import { TimelineFindBar } from '../../src/app/timeline/find/TimelineFindBar';
 
 applyThemeToDom(LightTheme);
-const state = new URLSearchParams(location.search).get('state');
+const params = new URLSearchParams(location.search);
+const state = params.get('state');
 const hasMatches = state === 'matches';
-if (!hasMatches) document.documentElement.style.fontSize = '150%';
+if (params.get('zoom') === '150') document.documentElement.style.fontSize = '150%';
 const noop = () => undefined;
 
 function Fixture() {

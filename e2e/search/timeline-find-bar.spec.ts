@@ -3,11 +3,8 @@ import { expect, test } from '@playwright/test';
 test.describe('desktop Find', () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
-  test.beforeEach(async ({ page }) => {
-    await page.goto('/e2e/fixtures/timeline-find-bar.html?state=matches');
-  });
-
   test('shows the full query and short counter @webkit', async ({ page }) => {
+    await page.goto('/e2e/fixtures/timeline-find-bar.html?state=matches');
     const bar = page.getByRole('search', { name: 'Find in conversation' });
     const input = bar.getByRole('searchbox');
     const counter = bar.getByText('1 of 2', { exact: true });
@@ -24,26 +21,37 @@ test.describe('desktop Find', () => {
     expect(await counter.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
   });
 
-  test('fits a long counter and the controls inside a 400px pane @webkit', async ({ page }) => {
-    await page.addStyleTag({ content: '#root { position: relative; inline-size: 400px; }' });
-    const bar = page.getByRole('search', { name: 'Find in conversation' });
-    const counter = bar.getByText('1 of 2', { exact: true });
-    await counter.evaluate((el) => {
-      el.textContent = `1 of ${'9'.repeat(80)}`;
-    });
+  test.describe('localized searching status', () => {
+    test.use({ locale: 'fr-FR' });
 
-    const layout = await bar.evaluate((el) => ({
-      width: el.getBoundingClientRect().width,
-      inset: parseFloat(getComputedStyle(el).insetInlineEnd),
-      overflow: el.scrollWidth - el.clientWidth,
-    }));
-    expect(layout.width + 2 * layout.inset).toBeLessThanOrEqual(401);
-    expect(layout.overflow).toBeLessThanOrEqual(1);
-    const fieldWidth = await bar
-      .getByRole('searchbox')
-      .evaluate((el) => el.parentElement!.getBoundingClientRect().width);
-    expect(fieldWidth).toBeGreaterThanOrEqual(88);
-    expect(fieldWidth).toBeLessThan(168);
+    for (const width of [480, 400]) {
+      test(`keeps the editable input usable in a ${width}px pane @webkit`, async ({ page }) => {
+        await page.goto('/e2e/fixtures/timeline-find-bar.html?state=searching');
+        await page.addStyleTag({
+          content: `#root { position: relative; inline-size: ${width}px; }`,
+        });
+        const bar = page.getByRole('search');
+        const input = bar.getByRole('searchbox');
+        const status = bar.getByText('Recherche dans les anciens messages...', { exact: true });
+        await expect(status).toBeVisible();
+        await input.fill('test');
+
+        const layout = await bar.evaluate((el) => ({
+          width: el.getBoundingClientRect().width,
+          inset: parseFloat(getComputedStyle(el).insetInlineEnd),
+          overflow: el.scrollWidth - el.clientWidth,
+        }));
+        expect(layout.width + 2 * layout.inset).toBeLessThanOrEqual(width + 1);
+        expect(layout.overflow).toBeLessThanOrEqual(1);
+
+        const editable = await input.evaluate((el) => ({
+          width: el.clientWidth,
+          overflow: el.scrollWidth - el.clientWidth,
+        }));
+        expect(editable.width).toBeGreaterThanOrEqual(80);
+        expect(editable.overflow).toBeLessThanOrEqual(1);
+      });
+    }
   });
 });
 
@@ -58,7 +66,7 @@ test.describe('phone Find', () => {
     ] as const) {
       test(`keeps ${width}px Find usable at 150% zoom (${state}) @webkit`, async ({ page }) => {
         await page.setViewportSize({ width, height: 844 });
-        await page.goto(`/e2e/fixtures/timeline-find-bar.html?state=${state}`);
+        await page.goto(`/e2e/fixtures/timeline-find-bar.html?state=${state}&zoom=150`);
         const bar = page.getByRole('search', { name: 'Find in conversation' });
         const field = bar.getByRole('searchbox');
         const actions = ['Previous match', 'Next match', 'Close find'].map((name) =>
