@@ -429,16 +429,38 @@ test.describe('agent reasoning header', () => {
     // While the tool runs, only the responding indicator follows its row: no empty line or
     // paragraph. Text that arrives sits the paragraph spacing below the row, while the reply still
     // streams and once it completes.
-    const afterRow = await streaming.evaluate((element) => {
-      const activity = element.querySelector('button[aria-controls]')?.parentElement;
-      const nodes: string[] = [];
-      for (let node = activity?.nextSibling; node; node = node.nextSibling) {
-        if (node instanceof Element) nodes.push(node.getAttribute('role') ?? node.tagName);
-        else if (node.textContent?.trim()) nodes.push('text');
+    const responding = streaming.getByRole('status', { name: 'AI is responding', exact: true });
+    await expect.soft(responding).toHaveCount(1);
+    await expect.soft(responding.first()).toBeVisible();
+    const afterRow = await responding.evaluateAll(([indicator]) => {
+      const activity = indicator
+        ?.closest('[data-message-item]')
+        ?.querySelector('button[aria-controls]')?.parentElement;
+      if (!indicator || !activity) return false;
+
+      const onlyIndicator = (node: ChildNode): boolean => {
+        if (node instanceof Element) {
+          if (node.matches('p, br')) return false;
+          if (node === indicator) return !node.querySelector('p, br');
+          return node.contains(indicator) && Array.from(node.childNodes).every(onlyIndicator);
+        }
+        if (node.nodeType === Node.COMMENT_NODE) return true;
+        if (!(node instanceof Text) || /[^ \t\r\n\f]/.test(node.data)) return false;
+        if (!node.data) return true;
+        const collapse = getComputedStyle(node.parentElement!).whiteSpaceCollapse;
+        return (
+          collapse === 'collapse' ||
+          (collapse === 'preserve-breaks' && !/[\r\n\f]/.test(node.data))
+        );
+      };
+      let followsRow = false;
+      for (let node = activity.nextSibling; node; node = node.nextSibling) {
+        if (!onlyIndicator(node)) return false;
+        followsRow ||= node.contains(indicator);
       }
-      return nodes;
+      return followsRow;
     });
-    expect.soft(afterRow).toEqual(['status']);
+    expect.soft(afterRow, 'only the responding indicator follows the running tool row').toBe(true);
     const edit = async (body: string, status: string) => {
       const content = {
         msgtype: 'm.text',
