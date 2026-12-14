@@ -1,4 +1,4 @@
-import { globalStyle, style, styleVariants } from '@vanilla-extract/css';
+import { createVar, globalStyle, style, styleVariants } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 
 export const ModalDialog = style({
@@ -73,13 +73,19 @@ export const Allowed = style({
 
 export const RowText = style([WrapText, { flex: '1 1 min(100%, 14rem)' }]);
 
+const noticeAccent = createVar();
 const notice = style([WrapText, { display: 'flex', alignItems: 'start', gap: config.space.S200 }]);
-globalStyle(`${notice} > svg`, { flexShrink: 0, marginBlockStart: toRem(2) });
+// Text inherits the dialog foreground for contrast; only the icon uses the accent.
+globalStyle(`${notice} > svg`, {
+  color: noticeAccent,
+  flexShrink: 0,
+  marginBlockStart: toRem(2),
+});
 
 export const Notice = styleVariants({
-  warning: [notice, { color: color.Warning.Main, fontWeight: 600 }],
-  critical: [notice, { color: color.Critical.Main }],
-  success: [notice, { color: color.Success.Main, fontWeight: 600 }],
+  warning: [notice, { vars: { [noticeAccent]: color.Warning.Main }, fontWeight: 600 }],
+  critical: [notice, { vars: { [noticeAccent]: color.Critical.Main } }],
+  success: [notice, { vars: { [noticeAccent]: color.Success.Main }, fontWeight: 600 }],
 });
 
 export const VerificationDigits = style({
