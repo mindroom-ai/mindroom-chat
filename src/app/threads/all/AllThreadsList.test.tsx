@@ -155,6 +155,51 @@ describe('AllThreadsList', () => {
     expect(layout.scrollTop).toBe(6000);
   });
 
+  it('defers warm Space Back placement until the provisional card press ends', () => {
+    vi.useFakeTimers();
+    const layout = stubCompactLayout({ viewAttr: 'data-space-threads-list', clampScrollTop: true });
+    const live = Array.from({ length: 8 }, (_, i) =>
+      makeEntry(ROOM_A, `$live${i}`, `Live thread ${i}`, NOW - i)
+    );
+    const cached = Array.from({ length: 4 }, (_, i) =>
+      makeEntry(ROOM_A, `$cached${i}`, `Cached thread ${i}`, NOW - 100 - i)
+    );
+    const entries = [...live, ...cached];
+    const scrollMemory: AllThreadsListProps['scrollMemory'] = new Map();
+    const props = { scrollMemory, scrollMemoryKey: '!space:example.org' };
+    const restored = { checkpointRestored: true, countPending: false, isSettled: true };
+    const first = renderList(entries, { ...props, ...restored, onViewport: vi.fn() });
+    layout.scroll(first.container.querySelector('[data-space-threads-list]')!, 850);
+    first.unmount();
+    expect(scrollMemory.get(props.scrollMemoryKey)?.anchors.map(({ key }) => key)).toEqual(
+      cached.map(({ key }) => key)
+    );
+
+    layout.scrollTop = 0;
+    const back = renderList(live, { ...props, countPending: true, isSettled: false });
+    const pressed = back.shellOf(ROOM_A, '$live2');
+    const card = screen.getByRole('button', { name: /Live thread 2/ });
+    const pointer = { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0 };
+    const before = pressed.getBoundingClientRect().top;
+    fireEvent.pointerDown(card, pointer);
+    back.rerenderProps({
+      ...restored,
+      entryKeys: entries.map(({ key }) => key),
+      entryByKey: new Map(entries.map((entry) => [entry.key, entry])),
+      onViewport: vi.fn(),
+    });
+    expect(back.shellOf(ROOM_A, '$live2')).toBe(pressed);
+    expect(pressed.getBoundingClientRect().top).toBe(before);
+    expect(layout.scrollTop).toBe(0);
+
+    fireEvent.pointerUp(card, pointer);
+    fireEvent.click(card);
+    expect(back.onOpenThread).toHaveBeenCalledExactlyOnceWith(ROOM_A, '$live2');
+    fireEvent.pointerLeave(card, pointer);
+    expect(layout.scrollTop).toBe(850);
+    expect(back.shellOf(ROOM_A, '$cached0').getBoundingClientRect().top).toBe(-50);
+  });
+
   it('ignores in a read-only room, focuses the next card, and lets Show restore the thread', () => {
     const first = makeEntry(ROOM_A, '$herbs', 'Potting herbs', NOW - 1000);
     const second = makeEntry(ROOM_B, '$seedlings', 'Watering seedlings', NOW);

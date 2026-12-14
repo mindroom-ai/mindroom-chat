@@ -62,6 +62,7 @@ export type CompactRoomVerticalBodyProps = CompactListBodyProps & {
   focusScope?: string;
   filterBarShown?: boolean;
   indexPending?: boolean;
+  deferRestore: boolean;
   menuProtectedId?: string;
   emptyContent?: ReactNode;
   centerEmptyContent?: boolean;
@@ -91,6 +92,7 @@ export function CompactRoomVerticalBody({
   focusScope,
   filterBarShown = false,
   indexPending,
+  deferRestore,
   onViewport,
   menuProtectedId,
   pinError,
@@ -157,7 +159,7 @@ export function CompactRoomVerticalBody({
   // slide before Activity hides the overview.
   const placeList = useScrollAnchorMemory({
     ...blocks.scrollAnchorProps,
-    ready: hasRenderedCards && blocks.placeReady,
+    ready: hasRenderedCards && blocks.placeReady && !deferRestore,
     passive: variant === 'room' || onViewport ? passivePeek : undefined,
     onViewport: passive ? undefined : onViewport,
     viewportRevision: onViewport ? records : undefined,
@@ -200,6 +202,7 @@ export function CompactRoomVerticalBody({
   const placingCheckpoint =
     onViewport &&
     !passive &&
+    !deferRestore &&
     blocks.ids.length > 0 &&
     !indexPending &&
     !notice &&

@@ -400,6 +400,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           pinError={props.pinError}
           passive={passive}
           indexPending={loading}
+          deferRestore={deferArrivals === true}
           onViewport={props.onViewport}
           groupDescriptors={groupDescriptors}
           folded={folded}
