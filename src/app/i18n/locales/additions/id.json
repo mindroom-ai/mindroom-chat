@@ -3407,7 +3407,6 @@
     },
     "composer": {
       "postTo": "Kirim ke:",
-      "postToRoom": "Kirim ke #{{room}}",
       "chooseRoomAria": "Pilih ruang tujuan kirim",
       "draftPinned": "Draf untuk #{{room}}",
       "readOnly": "Tidak ada ruang di space ini yang mengizinkan pengiriman."

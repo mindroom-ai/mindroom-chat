@@ -3530,7 +3530,6 @@
     },
     "composer": {
       "postTo": "Post to:",
-      "postToRoom": "Post to #{{room}}",
       "chooseRoomAria": "Choose room to post to",
       "draftPinned": "Draft for #{{room}}",
       "readOnly": "No rooms in this space allow posting."

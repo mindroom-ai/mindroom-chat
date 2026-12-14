@@ -3653,7 +3653,6 @@
     },
     "composer": {
       "postTo": "Enviar para:",
-      "postToRoom": "Enviar para #{{room}}",
       "chooseRoomAria": "Escolher sala para enviar",
       "draftPinned": "Rascunho para #{{room}}",
       "readOnly": "Nenhuma sala neste espaço permite enviar mensagens."

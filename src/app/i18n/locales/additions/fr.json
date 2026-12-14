@@ -3653,7 +3653,6 @@
     },
     "composer": {
       "postTo": "Publier dans :",
-      "postToRoom": "Publier dans #{{room}}",
       "chooseRoomAria": "Choisir le salon de publication",
       "draftPinned": "Brouillon pour #{{room}}",
       "readOnly": "Aucun salon de cet espace ne permet de publier."

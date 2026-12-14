@@ -3530,7 +3530,6 @@
     },
     "composer": {
       "postTo": "Gönder:",
-      "postToRoom": "#{{room}} odasına gönder",
       "chooseRoomAria": "Gönderilecek odayı seç",
       "draftPinned": "#{{room}} için taslak",
       "readOnly": "Bu alandaki hiçbir oda mesaj göndermeye izin vermiyor."

@@ -3407,7 +3407,6 @@
     },
     "composer": {
       "postTo": "投稿先:",
-      "postToRoom": "#{{room}}に投稿",
       "chooseRoomAria": "投稿先のルームを選択",
       "draftPinned": "#{{room}}の下書き",
       "readOnly": "このスペースに投稿できるルームがありません。"
