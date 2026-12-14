@@ -60,6 +60,7 @@ import { usePluginClientConfig } from '../../plugins/pluginConfig';
 import { registeredPlugins } from '../../plugins/registry';
 import { revealDirectionControls } from '../../ui/directional';
 import { isPollStartEventType } from '../../event-store/polls/pollProtocol';
+import { PollPreview } from './PollPreview';
 
 const PollCard = lazy(async () => ({ default: (await import('./PollCard')).PollCard }));
 
@@ -209,6 +210,7 @@ function CoreMessageContent({
   );
 
   if (mEvent && isPollStartEventType(eventType ?? mEvent.getType())) {
+    if (passive) return <PollPreview content={content} />;
     return (
       <Suspense fallback={null}>
         <PollCard

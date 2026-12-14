@@ -1,10 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Icon, Icons, Text } from 'folds';
-import { RoomEvent, type MatrixClient, type Room, type Thread } from 'matrix-js-sdk';
+import {
+  RoomEvent,
+  type MatrixClient,
+  type MatrixEvent,
+  type Room,
+  type Thread,
+} from 'matrix-js-sdk';
 import { useTranslation } from 'react-i18next';
+import { useHref } from 'react-router-dom';
 import { getAvatarFallbackStyle } from '../avatars/UserAvatar';
 import { getBundledThreadPreviews } from '../event-store/threads/threadBundledPreviews';
 import { getThreadMessagePreviewText } from '../event-store/threads/threadMessagePreview';
+import { resolveThreadRevision } from '../event-store/threads/threadRevision';
 import { useThreadSummaryStateMap } from '../event-store/threads/threadSummaryState';
 import {
   getKnownThreadReplyCount,
@@ -15,7 +23,7 @@ import { useThreadStreamingState } from '../event-store/threads/useThreadStreami
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import { useForceUpdate } from '../lib/hooks/useForceUpdate';
 import { timeHourMinute } from '../lib/time';
-import { getThreadSummaryReplyThrough } from '../matrix/client/unopenedThreadEdits';
+import { getRetainedThreadSummaryReply } from '../matrix/client/unopenedThreadEdits';
 import { isKnownRedactedEventId } from '../matrix/eventRevision';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { getCanonicalAliasRoomId } from '../matrix/matrix';
@@ -94,26 +102,41 @@ export function ThreadPeek({
   const summaries = useThreadSummaryStateMap({ roomId, sessionId });
   const root = thread.rootEvent;
   const bundle = getBundledThreadPreviews(room, root);
-  const summary = getThreadSummaryReplyThrough(thread);
-  const belongs = (event: NonNullable<typeof summary>) =>
+  const sdkReply = thread.replyToEvent;
+  const retained = getRetainedThreadSummaryReply(thread);
+  const belongs = (event: MatrixEvent) =>
     event.getRoomId() === roomId &&
     event.threadRootId === threadId &&
     isVisibleThreadReplyEvent(event, room) &&
     !isThreadSummaryEvent(event) &&
     !isKnownRedactedEventId(room, event.getId()!) &&
     !isFoldedSecretRequestEvent(event, mx.getUserId() ?? undefined, room);
-  const reply = [thread.events.findLast(belongs), summary, bundle.reply].reduce<typeof summary>(
+  const candidates = [thread.events.findLast(belongs), sdkReply, retained, bundle.reply];
+  const newest = candidates.reduce<MatrixEvent | undefined>(
     (latest, event) =>
       event && belongs(event) && (!latest || event.getTs() > latest.getTs()) ? event : latest,
     undefined
   );
+  // Send time chooses the reply ID, not which revision of that reply to render.
+  const replyId = newest?.getId();
+  const loaded = replyId ? thread.findEventById(replyId) : undefined;
+  const revision = replyId
+    ? resolveThreadRevision(
+        room,
+        replyId,
+        [loaded, ...candidates].filter((event) => event && belongs(event)),
+        undefined,
+        thread.getUnfilteredTimelineSet()
+      )
+    : undefined;
+  const reply = revision?.event ?? newest;
+  const content = revision?.content ?? reply?.getContent();
   const tracked = useMemo(
-    () => [root, reply, thread.replyToEvent],
-    [root, reply, thread.replyToEvent]
+    () => [root, loaded, sdkReply, retained],
+    [root, loaded, sdkReply, retained]
   );
   useThreadEventRefresh(thread, tracked, refresh, undefined, true, true);
 
-  const content = reply && getLatestReplyContent(room, reply);
   const title =
     getMessageLinkThreadTitle(room, threadId, thread, root, summaries.get(threadId)) ??
     (root && getThreadMessagePreviewText(getLatestReplyContent(room, root))) ??
@@ -132,6 +155,7 @@ export function ThreadPeek({
     Number(!!reply)
   );
   const { roomPath, navigateRoomThread } = useRoomNavigate();
+  const openHref = useHref(withSearchParam(roomPath(roomId), { threadId }));
   const htmlReactParserOptions = useMemo(
     () =>
       getReactCustomHtmlParser(mx, roomId, {
@@ -189,7 +213,7 @@ export function ThreadPeek({
                     eventType={reply.getType()}
                     displayName={name}
                     ts={reply.getTs()}
-                    edited={!!reply.replacingEvent()}
+                    edited={!!revision?.shown}
                     msgType={typeof content.msgtype === 'string' ? content.msgtype : ''}
                     getContent={(() => content) as <T>() => T}
                     htmlReactParserOptions={htmlReactParserOptions}
@@ -217,7 +241,7 @@ export function ThreadPeek({
         </span>
         <a
           className={css.Open}
-          href={withSearchParam(roomPath(roomId), { threadId })}
+          href={openHref}
           onClick={(event) => {
             if (
               event.defaultPrevented ||

@@ -8,6 +8,7 @@ import {
   ThreadEvent,
   type IContent,
 } from 'matrix-js-sdk';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { translateFromEn } from '../../test/utils/i18n';
 import { ClientConfigProvider } from '../config/useClientConfig';
@@ -23,21 +24,21 @@ import { getLiveReplyStore } from '../messages/live/liveReplyStore';
 import type { RegisteredPlugin } from '../plugins/registry';
 import { CheckedMessageLink } from '../rich-text/CheckedMessageLink';
 import { HOVER_CARD_DELAY_MS, MessageLinkCards } from './MessageLinkCards';
+import { useRoomEscapeReadReceipts } from './useRoomEscapeReadReceipts';
 
 const mocks = vi.hoisted(() => ({
-  open: vi.fn(),
+  follow: vi.fn(),
+  markMainTimelineAsRead: vi.fn(),
+  markThreadAsRead: vi.fn(),
   renderPlugin: vi.fn(() => 'Active plugin control'),
 }));
 vi.mock('react-i18next', async (original) => ({
   ...(await original<object>()),
   useTranslation: () => ({ t: translateFromEn, i18n: { language: 'en' } }),
 }));
-vi.mock('../navigation/useRoomNavigate', () => ({
-  useRoomNavigate: () => ({
-    navigateRoom: mocks.open,
-    navigateRoomThread: mocks.open,
-    roomPath: (room: string, event?: string) => `/rooms/${room}/${event ?? ''}`,
-  }),
+vi.mock('../notifications/readReceipts', () => ({
+  markMainTimelineAsRead: mocks.markMainTimelineAsRead,
+  markThreadAsRead: mocks.markThreadAsRead,
 }));
 vi.mock('../plugins/registry', async (original) => ({
   ...(await original<object>()),
@@ -118,8 +119,13 @@ const plugin = {
 const PLUGINS = [plugin];
 const props = makeMentionCustomProps((event) => {
   event.preventDefault();
-  mocks.open(event.currentTarget.getAttribute('href'));
+  mocks.follow(event.currentTarget.getAttribute('href'));
 });
+
+function EscapeReadReceipts({ threadId }: { threadId?: string }) {
+  useRoomEscapeReadReceipts({ roomId: SOURCE, threadId, hideActivity: false });
+  return null;
+}
 
 function fixture() {
   const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
@@ -140,7 +146,7 @@ function fixture() {
   const thread = makeThread(ROOT, 'Berth plans');
   thread.initialEventsFetched = false;
   makeThread(ROOT, 'Wrong room', source);
-  const second = makeThread(SECOND, 'Cargo plans');
+  makeThread(SECOND, 'Cargo plans');
   const stopTrust = registerTrustClient(mx);
   const stopEdits = keepUnopenedThreadEditsShown(mx);
   const store = getLiveReplyStore(mx);
@@ -153,23 +159,26 @@ function fixture() {
         {renderMatrixMention(mx, SOURCE, href(), props, 'Read update')}
         {renderMatrixMention(mx, SOURCE, href(SECOND), props)}
         <CheckedMessageLink href="https://plugin.example.org/1">Plugin</CheckedMessageLink>
-        <span>Outside</span>
+        <button type="button">Outside</button>
       </>
-    )
+    ),
+    threadId?: string
   ) => (
-    <MatrixClientProvider value={mx}>
-      <ClientConfigProvider value={{}}>
-        <MessageLinkCards roomId={SOURCE} plugins={PLUGINS}>
-          {links}
-        </MessageLinkCards>
-      </ClientConfigProvider>
-    </MatrixClientProvider>
+    <MemoryRouter>
+      <MatrixClientProvider value={mx}>
+        <ClientConfigProvider value={{}}>
+          <EscapeReadReceipts threadId={threadId} />
+          <MessageLinkCards roomId={SOURCE} plugins={PLUGINS}>
+            {links}
+          </MessageLinkCards>
+        </ClientConfigProvider>
+      </MatrixClientProvider>
+    </MemoryRouter>
   );
   return {
     mx,
     room,
     thread,
-    second,
     first,
     summary,
     store,
@@ -216,8 +225,7 @@ beforeEach(() => {
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
   }));
-  mocks.open.mockClear();
-  mocks.renderPlugin.mockClear();
+  vi.clearAllMocks();
   f = fixture();
 });
 afterEach(() => {
@@ -241,10 +249,6 @@ describe('Thread Peek on message links', () => {
     expect(card.getByRole('heading', { name: 'Berth plans' })).toBeTruthy();
     expect(card.getByText('The latest forecast.')).toBeTruthy();
     expect(f.request).not.toHaveBeenCalled();
-    const link = card.getByRole('link', { name: 'Open thread' });
-    fireEvent.click(link);
-    expect(mocks.open).toHaveBeenCalledWith(TARGET, ROOT);
-    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('changes targets without stacking cards and tolerates crossing to the automatic pill’s card', () => {
@@ -275,8 +279,23 @@ describe('Thread Peek on message links', () => {
     expect(document.activeElement).toBe(body);
     fireEvent.keyDown(body, { key: 'Escape' });
     expect(document.activeElement).toBe(named());
+    expect(mocks.markMainTimelineAsRead).not.toHaveBeenCalled();
     wait();
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('dismisses a hovered peek without marking the unfocused source thread read', () => {
+    render(f.view(undefined, ROOT));
+    const outside = screen.getByRole('button', { name: 'Outside' });
+    outside.focus();
+    openPeek();
+    fireEvent.keyDown(outside, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(outside);
+    expect(mocks.markThreadAsRead).not.toHaveBeenCalled();
+    expect(mocks.markMainTimelineAsRead).not.toHaveBeenCalled();
+    fireEvent.keyDown(outside, { key: 'Escape' });
+    expect(mocks.markThreadAsRead).toHaveBeenCalledExactlyOnceWith(f.mx, SOURCE, ROOT, false);
   });
 
   it('does not intercept source clicks or touch, and leaves plugin hover cards alone', () => {
@@ -286,7 +305,7 @@ describe('Thread Peek on message links', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     openPeek();
     fireEvent.click(named());
-    expect(mocks.open).toHaveBeenCalledWith(href());
+    expect(mocks.follow).toHaveBeenCalledWith(href());
     expect(screen.queryByRole('dialog')).toBeNull();
     // The capture listener records whether the source's own handler allowed browser navigation.
     window.addEventListener(
@@ -298,7 +317,7 @@ describe('Thread Peek on message links', () => {
       { once: true }
     );
     fireEvent.click(named(), { ctrlKey: true });
-    expect(mocks.open).toHaveBeenCalledTimes(1);
+    expect(mocks.follow).toHaveBeenCalledTimes(1);
     pointer(screen.getByRole('link', { name: 'Plugin' }));
     wait();
     expect(screen.getByRole('tooltip').textContent).toBe('Plugin hover');
@@ -312,25 +331,46 @@ describe('Thread Peek on message links', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('updates titles and durable replacements without mistaking a title notice for a reply', () => {
+  it('uses a detached final edit when a title displaces the retained streaming reply', () => {
+    edit(f.first, { body: 'Checking.', 'io.mindroom.stream_status': 'streaming' });
     render(f.view());
     const card = openPeek();
+    expect(card.getByText('Checking.')).toBeTruthy();
+    const nextTitle = title('Revised berth plan');
+    const detached = new MatrixEvent({ ...f.first.event });
+    edit(
+      detached,
+      { body: 'The completed forecast.', 'io.mindroom.stream_status': 'completed' },
+      110
+    );
     void act(() => {
-      f.thread.initialEventsFetched = false;
-      f.room.emit(ThreadEvent.Update, f.thread);
-      edit(f.first, { body: 'Latest edit for the berth.' });
-      f.summary.mockReturnValue(title('Revised berth plan'));
+      f.thread.rootEvent?.setUnsigned({
+        'm.relations': {
+          'm.thread': {
+            latest_event: nextTitle.event,
+            'io.mindroom.latest_reply': {
+              ...detached.event,
+              unsigned: { 'm.relations': { 'm.replace': detached.replacingEvent()!.event } },
+            },
+          },
+        },
+      });
+      f.summary.mockReturnValue(nextTitle);
       f.thread.emit(ThreadEvent.Update, f.thread);
     });
     expect(card.getByRole('heading', { name: 'Revised berth plan' })).toBeTruthy();
-    expect(card.getByText('Latest edit for the berth.')).toBeTruthy();
+    expect(card.getByText('The completed forecast.')).toBeTruthy();
+    expect(card.queryByText('Checking.')).toBeNull();
+    expect(f.first.getContent().body).toBe('Checking.');
+    void act(() => edit(f.first, { body: 'A later edit to the forecast.' }, 120));
+    expect(card.getByText('A later edit to the forecast.')).toBeTruthy();
     const next = event('$next', 'A newly arrived reply.', { root: ROOT, ts: 90 });
     void act(() => {
       f.summary.mockReturnValue(next);
       f.thread.emit(ThreadEvent.NewReply, f.thread, next);
     });
     expect(card.getByText('A newly arrived reply.')).toBeTruthy();
-    expect(card.queryByText('Latest edit for the berth.')).toBeNull();
+    expect(card.queryByText('A later edit to the forecast.')).toBeNull();
   });
 
   it('refreshes after decryption and removes the selected reply’s listeners when the source disappears', async () => {

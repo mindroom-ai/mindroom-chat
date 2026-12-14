@@ -40,6 +40,7 @@ const HOVER_CARD_STYLE = { maxWidth: toRem(320), padding: config.space.S300 };
 
 type Source = { link: HTMLAnchorElement; href: string };
 type Shown = Source & { card: MessageLinkCard };
+type HoverSource = Source & { card?: MessageLinkCard };
 type Hovered = (Shown | (Source & { target: ThreadPeekTarget })) & { roomId: string };
 
 const threadPlacement = (rect: DOMRect) => {
@@ -169,9 +170,7 @@ export function MessageLinkCards({
   useEffect(() => {
     if (!hoverCards) return undefined;
     const fine = window.matchMedia?.(FINE_POINTER);
-    let link: HTMLAnchorElement | undefined;
-    let href: string | undefined;
-    let title: string | null = null;
+    let source: (HoverSource & { title: string | null }) | undefined;
     // A link whose card a press or Escape hid keeps it hidden until the pointer leaves it.
     let dismissed: Element | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -180,7 +179,7 @@ export function MessageLinkCards({
     const inCard = (target: EventTarget | null) =>
       target instanceof Node && interactiveSurface.current?.contains(target);
     const inPreview = (target: EventTarget | null) =>
-      target instanceof Node && (link?.contains(target) || inCard(target));
+      target instanceof Node && (source?.link.contains(target) || inCard(target));
     const cancelClose = () => {
       clearTimeout(closeTimer);
       closeTimer = undefined;
@@ -189,7 +188,7 @@ export function MessageLinkCards({
       if (!closeTimer && !inCard(document.activeElement))
         closeTimer = setTimeout(hide, HOVER_CARD_DELAY_MS);
     };
-    const cardOf = (target: EventTarget | null | undefined) => {
+    const cardOf = (target: EventTarget | null | undefined): HoverSource | undefined => {
       const found = target instanceof Element ? target.closest('a[data-message-link]') : null;
       const at = found?.getAttribute('href');
       if (!(found instanceof HTMLAnchorElement) || !at || !found.isConnected) return undefined;
@@ -202,16 +201,14 @@ export function MessageLinkCards({
     };
     // An edit can change the link's address or make its text mislead; a removal takes it away.
     const changes = new MutationObserver((records) => {
-      const shownLink = link;
-      if (!shownLink) return;
-      if (shownLink.isConnected && !records.some(({ target }) => shownLink.contains(target))) {
-        return;
-      }
-      if (cardOf(shownLink)?.href !== href) hide();
+      if (!source) return;
+      const { link, href } = source;
+      if (link.isConnected && !records.some(({ target }) => link.contains(target))) return;
+      if (cardOf(link)?.href !== href) hide();
     });
     const press = (event: Event) => {
       if (inCard(event.target)) return;
-      dismissed = link;
+      dismissed = source?.link;
       hide();
     };
     const onScroll = (event: Event) => {
@@ -219,9 +216,15 @@ export function MessageLinkCards({
     };
     const onKeyDown = (event: KeyboardEvent) => {
       const surface = interactiveSurface.current;
+      const link = source?.link;
       if (surface && event.defaultPrevented) return;
       if (event.key === 'Escape') {
-        if (surface && inPreview(event.target)) event.preventDefault();
+        if (surface && source && !source.card) {
+          // Even a mouse-opened peek owns its dismissal. Escape reaching the window marks the
+          // source conversation read, including when the composer handles the key first.
+          event.preventDefault();
+          event.stopPropagation();
+        } else if (surface && inPreview(event.target)) event.preventDefault();
         hide(true);
       } else if (surface && link && event.key === 'Tab' && inPreview(event.target)) {
         // The PopOut is portaled. Enter at its first control and leave at the link's tab stop.
@@ -238,7 +241,8 @@ export function MessageLinkCards({
       }
     };
     const hide = (dismiss = false) => {
-      if (!link) return;
+      if (!source) return;
+      const { link, title } = source;
       if (dismiss) dismissed = link;
       clearTimeout(timer);
       timer = undefined;
@@ -252,17 +256,17 @@ export function MessageLinkCards({
       window.visualViewport?.removeEventListener('resize', onResize);
       if (title !== null && !link.hasAttribute('title')) link.setAttribute('title', title);
       restoreHoverFocus(link, interactiveSurface.current);
-      link = undefined;
+      source = undefined;
       if (hideActive === hide) hideActive = undefined;
       setHovered(undefined);
     };
     const onResize = () => hide();
-    const arm = (found: NonNullable<ReturnType<typeof cardOf>>, still: () => boolean) => {
-      if (found.link !== link) {
+    const arm = (found: HoverSource, still: () => boolean) => {
+      const { link } = found;
+      if (link !== source?.link) {
         hideActive?.();
         hideActive = hide;
-        ({ link, href } = found);
-        title = link.getAttribute('title');
+        source = { ...found, title: link.getAttribute('title') };
         link.removeAttribute('title');
         changes.observe(document.body, { subtree: true, childList: true, characterData: true });
         changes.observe(link, { attributes: true, attributeFilter: ['href', 'data-message-link'] });
@@ -275,8 +279,8 @@ export function MessageLinkCards({
       clearTimeout(timer);
       timer = setTimeout(() => {
         timer = undefined;
-        const now = cardOf(link);
-        if (!now || now.href !== href || !still() || latest.current.shown) return hide();
+        const now = cardOf(source?.link);
+        if (!now || now.href !== source?.href || !still() || latest.current.shown) return hide();
         const from = latest.current.roomId;
         if (now.card) return setHovered({ ...now, card: now.card, roomId: from });
         const target = mx && resolveThreadPeek(mx, now.href);
@@ -312,7 +316,7 @@ export function MessageLinkCards({
         else if (inPreview(event.target)) leave();
         return;
       }
-      const left = link ?? dismissed;
+      const left = source?.link ?? dismissed;
       if (to instanceof Node && !(left?.contains(event.target as Node) && !left.contains(to))) {
         return;
       }
@@ -332,7 +336,7 @@ export function MessageLinkCards({
     const onFocusOut = (event: FocusEvent) => {
       // Let focusin handle interactive cards. WebKit may blur a link without focusing a clicked
       // button in the card, and closing here would remove that button before its click.
-      if (event.target === link && !interactiveSurface.current) hide();
+      if (event.target === source?.link && !interactiveSurface.current) hide();
     };
     const listeners: [string, EventListener][] = [
       ['pointermove', onMove as EventListener],
