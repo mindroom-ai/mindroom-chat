@@ -1113,13 +1113,15 @@ describe('useRoomInputDictation', () => {
   it('unlocks Mic and submit on detached Cancel, not Escape, keeping the new text', async () => {
     const editor = makeSlateEditor();
     const store = createStore();
-    const { session } = createMockSession({ initial: { phase: 'finishing', elapsedMs: 1_000 } });
+    const elapsedMs = 1_000;
+    const { session } = createMockSession({ initial: { phase: 'finishing', elapsedMs } });
     const discard = vi.fn(async () => {
       store.set(detachedDictationSendsAtom, new Map());
     });
     const entry = {
       ownerKey: 'composer-1',
       roomId: '!room:example.org',
+      elapsedMs,
       roomName: 'Sample Room',
       status: 'sending' as const,
       session,

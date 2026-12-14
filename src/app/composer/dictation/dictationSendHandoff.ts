@@ -22,6 +22,7 @@ import { composeTextMessage, withMention } from '../composeTextMessage';
 import {
   hasMissingPasteAttachmentForText,
   prepareAndUploadDeferredAttachments,
+  type DeferredPreparation,
   type RoomInputAttachmentAccess,
 } from '../roomInputAttachmentAccess';
 import {
@@ -190,7 +191,11 @@ export type StartDetachedDictationSendInput = {
   /** Uploads a staged attachment right before send when deferred (Home) or voice fallback. */
   uploadItem?: (item: TUploadItem) => Promise<string>;
   /** Prepares/encrypts deferred staged attachments for `room` right before uploading them. */
-  prepareAttachmentsForSend?: (room: Room, items: TUploadItem[]) => Promise<TUploadItem[]>;
+  prepareAttachmentsForSend?: (
+    room: Room,
+    items: TUploadItem[],
+    options?: DeferredPreparation
+  ) => Promise<TUploadItem[]>;
 };
 
 export type HandoffComposerDictationInput = Omit<
@@ -335,7 +340,11 @@ export const startDetachedDictationSend = (
   };
 
   const clearEnrollments = () => {
-    if (enrolledFileRefs.size > 0) attachments.clearEnrollment([...enrolledFileRefs]);
+    if (enrolledFileRefs.size === 0) return;
+    const files = [...enrolledFileRefs];
+    // A later continuation must not release a new send's claim on these files.
+    enrolledFileRefs.clear();
+    attachments.clearEnrollment(files);
   };
 
   const clearMatchingError = () => {
@@ -434,6 +443,7 @@ export const startDetachedDictationSend = (
       roomId,
       roomName: input.roomName,
       status,
+      elapsedMs,
       canCancel: !sendCommitted,
       ...(errorMessage !== undefined ? { errorMessage } : {}),
       session,
@@ -533,7 +543,8 @@ export const startDetachedDictationSend = (
     | { status: 'failedUpload' }
     | { status: 'ready'; items: TUploadItem[] }
   > => {
-    if (!input.prepareAttachmentsForSend) {
+    const { prepareAttachmentsForSend } = input;
+    if (!prepareAttachmentsForSend) {
       return { status: 'ready', items: activeStaged };
     }
     const hasUnsentStaged = (
@@ -550,13 +561,21 @@ export const startDetachedDictationSend = (
     };
     if (activeStaged.length > 0) {
       let failedUpload = false;
+      const isAborted = () => !isLive();
       const prepResult = await prepareAndUploadDeferredAttachments({
         room: liveRoom,
         items: activeStaged,
         batchItems: activeStaged,
         textContent,
         prepareForSend: (targetRoom, items) =>
-          input.prepareAttachmentsForSend!(targetRoom, items ?? activeStaged),
+          prepareAttachmentsForSend(targetRoom, items ?? activeStaged, {
+            isAborted,
+            onReplace: (prev, next) => {
+              currentStaged = currentStaged.map((item) => (item.file === prev.file ? next : item));
+              enrolledFileRefs.delete(prev.file);
+              enrolledFileRefs.add(next.file);
+            },
+          }),
         uploadItem: input.uploadItem
           ? (item) =>
               input.uploadItem!(item).then(
@@ -595,7 +614,7 @@ export const startDetachedDictationSend = (
           currentStaged = merged;
           prepared.forEach((item) => enrolledFileRefs.add(item.file));
         },
-        isAborted: () => !isLive(),
+        isAborted,
       }).catch((error: unknown) => {
         if (isLive()) throw error;
         return undefined;
@@ -998,8 +1017,10 @@ export const startDetachedDictationSend = (
       store.get(spaceThreadsHasContentDraftAtom(ownerKey)) ? roomId : undefined
     );
   }
-  const entry = setEntryStatus('sending');
   const finishPromise = session.finish();
+  // Finish publishes the final duration synchronously, then resets on success.
+  const { elapsedMs } = session.getSnapshot();
+  const entry = setEntryStatus('sending');
   void finishPromise.then(handleFinishResult, () => handleFinishResult({ status: 'cancelled' }));
   return entry;
 };

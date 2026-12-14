@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import React, { useRef } from 'react';
+import React, { createRef, useRef } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { Provider, atom, createStore } from 'jotai';
+import { Provider, atom, createStore, useAtomValue } from 'jotai';
 import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { createEditor, Node, Transforms, type Descendant, type Editor } from 'slate';
@@ -13,6 +13,7 @@ import { createSessionId } from '../../matrix/session/sessions';
 import { MID_TURN_MODE_KEY } from '../../matrix/protocol/midTurn';
 import { createPasteMarker } from '../../matrix/protocol/pasteAttachmentMarker';
 import { threadModelContent } from '../../matrix/protocol/threadModel';
+import * as uploadPreparation from '../../matrix/send/roomInputUploadPreparation';
 import { UploadStatus, type TUploadItem } from '../../matrix/state/upload';
 import { ALL_THREADS_SCOPE, getAllThreadsScopeKey } from '../../threads/all/roomCatalog';
 import type { SlashCommand } from '../commands/useCommands';
@@ -23,6 +24,7 @@ import {
   type StartRoomInputSendSessionOptions,
 } from '../useRoomInputSendSessionController';
 import { captureDiscardsInFlightAtom, liveCaptureAtom } from '../capture/liveCapture';
+import { useRoomInputAttachments } from '../useRoomInputAttachments';
 import {
   ALL_THREADS_SCOPE_KEY,
   composersHoldUnsavedWork,
@@ -39,6 +41,7 @@ import {
   spaceThreadsHasDraftAtom,
   type IReplyDraft,
 } from '../roomInputDrafts';
+import { useDetachedDictationCapsule } from './DictationCapsule';
 import { createBrowserCaptureFactory } from './dictationAudioCapture';
 import { DictationSendErrorNotice } from './DictationSendErrorNotice';
 import {
@@ -215,7 +218,7 @@ const makeMockSession = (
               previewText: res.completedSegments > 0 ? partial : '',
               errorMessage: res.errorMessage,
             }
-          : { phase: 'idle' }
+          : { phase: 'idle', elapsedMs: 0 }
       );
       finishDef.resolve(res);
     },
@@ -1066,6 +1069,140 @@ describe('dictationSendHandoff', () => {
     ]);
     expect(input.sessions.startSendSession).not.toHaveBeenCalled();
     expect(mocks.releaseCapture).not.toHaveBeenCalled();
+  });
+
+  it('releases the first encrypted replacement and leaves the board alone after cancelling during the second preparation', async ({
+    onTestFinished,
+  }) => {
+    const store = createStore();
+    const room = makeRoom('!sample-encrypted:example.org', 'Sample room', true);
+    const send = makeMockSession();
+    const first = makeFileItem('first.txt');
+    const second = makeFileItem('second.txt');
+    const encrypt = (item: TUploadItem): TUploadItem => ({
+      ...item,
+      file: new File(['sample ciphertext'], item.file.name),
+      encInfo: { v: 'v2' } as TUploadItem['encInfo'],
+    });
+    const encryptedFirst = encrypt(first);
+    const preparingSecond = deferred<TUploadItem[]>();
+    const prepare = vi
+      .spyOn(uploadPreparation, 'createRoomUploadItems')
+      .mockResolvedValueOnce([encryptedFirst])
+      .mockReturnValueOnce(preparingSecond.promise);
+    onTestFinished(() => {
+      prepare.mockRestore();
+    });
+
+    const mx = { getRoom: () => room } as unknown as MatrixClient;
+    const editor = withInlineElements(createEditor());
+    const stagedListKey = getHomeAskDraftKey('@alice:example.org');
+    const fileDropContainerRef = createRef<HTMLElement>();
+    let attachments!: ReturnType<typeof useRoomInputAttachments>;
+    function AttachmentHost() {
+      attachments = useRoomInputAttachments({
+        mx,
+        userId: '@alice:example.org',
+        room,
+        roomId: room.roomId,
+        editor,
+        isMarkdown: false,
+        fileDropContainerRef,
+        createUploadItems: async () => [],
+        stagedListKey,
+      });
+      return null;
+    }
+    render(
+      <Provider store={store}>
+        <AttachmentHost />
+      </Provider>
+    );
+    const { access, prepareForSend } = attachments;
+    const uploadItem = vi.fn(async () => 'mxc://example.org/sample');
+    const input = makeStartInput({
+      store,
+      mx,
+      room,
+      session: send.session,
+      attachments: access,
+      stagedSnapshot: [first, second],
+      tracksEnrollment: true,
+      prepareAttachmentsForSend: prepareForSend,
+      uploadItem,
+    });
+    await act(async () => {
+      access.append(room.roomId, [first, second]);
+      access.enroll([first, second]);
+      startDetachedDictationSend(input);
+      send.resolveFinish({ status: 'completed', text: 'Sample transcript' });
+    });
+    expect(prepare).toHaveBeenNthCalledWith(2, [second.originalFile], room, expect.any(Function));
+    expect(access.snapshot().enrolled[0]?.file).toBe(encryptedFirst.file);
+
+    await act(async () => getDetached(store, input.ownerKey)!.discard());
+    expect(getDetached(store, input.ownerKey)).toBeUndefined();
+    expect(access.snapshot().enrolled).toEqual([]);
+
+    // The next Send can claim the first file while the cancelled preparation is still pending.
+    act(() => access.enroll([encryptedFirst]));
+    await act(async () => preparingSecond.resolve([encrypt(second)]));
+    const { staged, enrolled } = access.snapshot();
+    expect(staged).toHaveLength(2);
+    expect(staged[0]?.file).toBe(encryptedFirst.file);
+    expect(staged[1]?.file).toBe(second.file);
+    expect(enrolled).toEqual([encryptedFirst]);
+    expect(uploadItem).not.toHaveBeenCalled();
+    expect(input.sessions.startSendSession).not.toHaveBeenCalled();
+  });
+
+  it('confirms discarding a long dictation after transcription resets the session during an upload', async () => {
+    const store = createStore();
+    const journalId = 'sample-upload';
+    const send = makeMockSession('recording', journalId);
+    send.setSnap({ elapsedMs: 10_000 });
+    const item = makeFileItem('sample.txt');
+    const upload = deferred<string>();
+    const uploadItem = vi.fn(() => upload.promise);
+    const input = makeStartInput({
+      store,
+      session: send.session,
+      attachments: makeAttachmentAccess([item]).access,
+      stagedSnapshot: [item],
+      prepareAttachmentsForSend: async (_room, items) => items,
+      uploadItem,
+    });
+    function Capsule() {
+      return useDetachedDictationCapsule(
+        useAtomValue(detachedDictationSendsAtom).get(input.ownerKey)
+      );
+    }
+    render(
+      <Provider store={store}>
+        <Capsule />
+      </Provider>
+    );
+    await act(async () => {
+      startDetachedDictationSend(input);
+      vi.mocked(send.session.getJournalId).mockReturnValue(undefined);
+      send.resolveFinish({ status: 'completed', text: 'Sample transcript', journalId });
+    });
+    expect(uploadItem).toHaveBeenCalledWith(item);
+    expect(send.session.getSnapshot().elapsedMs).toBe(0);
+
+    fireEvent.click(screen.getByLabelText('composer.dictation.cancel'));
+    const dialog = screen.getByRole('dialog');
+    expect(send.session.discard).not.toHaveBeenCalled();
+    expect(mocks.deleteCapture).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(
+        within(dialog).getByRole('button', { name: 'mindroomUi.voice.voiceRecorderDialog.discard' })
+      );
+    });
+    expect(mocks.deleteCapture).toHaveBeenCalledExactlyOnceWith(journalId);
+    expect(getDetached(store, input.ownerKey)).toBeUndefined();
+    await act(async () => upload.resolve('mxc://example.org/sample'));
+    expect(input.sessions.startSendSession).not.toHaveBeenCalled();
   });
 
   it('aborts on account switch by resetting and releasing (not deleting) journal, restoring draft to old account only', async () => {

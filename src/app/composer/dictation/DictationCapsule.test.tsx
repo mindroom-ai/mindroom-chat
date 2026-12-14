@@ -496,6 +496,7 @@ describe('useDetachedDictationCapsule', () => {
         roomId: '!test:example.org',
         roomName: 'Sample Room',
         status: 'sending',
+        elapsedMs: snapshot.elapsedMs,
         session: { ...createDictationSession({}), getSnapshot: () => snapshot },
         retryAndSend: vi.fn(),
         sendAsVoice: vi.fn(),

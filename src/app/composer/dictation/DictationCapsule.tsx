@@ -335,6 +335,7 @@ export function ConnectedDictationCapsule({
     ? {
         ...displaySnapshot,
         phase: detachedEntry.status === 'failed' ? 'failed' : 'finishing',
+        elapsedMs: detachedEntry.elapsedMs,
         ...(detachedEntry.status === 'failed' && detachedTargetMismatch
           ? {
               errorMessage: t('composer.dictation.sendFailedOffTarget', {
@@ -373,7 +374,7 @@ export function useDetachedDictationCapsule(
     store.get(detachedDictationSendsAtom).get(target.ownerKey) === target;
   const requestDiscard = () => {
     if (!entry || entry.canCancel === false || !isCurrent(entry)) return;
-    if (shouldConfirmCaptureDiscard(entry.session.getSnapshot().elapsedMs)) {
+    if (shouldConfirmCaptureDiscard(entry.elapsedMs)) {
       setDiscardTarget(entry);
     } else {
       void trackCaptureDiscard(store, entry.discard);
