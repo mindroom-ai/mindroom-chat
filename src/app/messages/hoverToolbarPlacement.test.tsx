@@ -85,6 +85,7 @@ const renderRow = (
     cardBelow?: boolean;
     reactionHeight?: number;
     readingAside?: boolean;
+    collapsedLinkTop?: number;
   } = {}
 ) => {
   const {
@@ -94,6 +95,7 @@ const renderRow = (
     cardBelow,
     reactionHeight,
     readingAside,
+    collapsedLinkTop,
   } = options;
   const rowRect = { top: rowTop, bottom: rowTop + rowHeight, left: 0, right: 1000 };
   unmountRow();
@@ -133,7 +135,16 @@ const renderRow = (
         {!cardBelow && canvas}
         {readingAside ? (
           <div data-timeline-rows="">
-            <div data-index="0" data-testid="tile">
+            {collapsedLinkTop !== undefined && (
+              <div data-index="0" data-testid="previous">
+                <div data-expanded="false" data-testid="clip">
+                  <a href="#proof" data-testid="link">
+                    Proof
+                  </a>
+                </div>
+              </div>
+            )}
+            <div data-index="1" data-testid="tile">
               {message}
               <aside>
                 <button type="button" data-testid="approval">
@@ -157,6 +168,9 @@ const renderRow = (
     body: rowRect,
     tile: { ...rowRect, bottom: rowRect.bottom + 40 },
     approval: { ...rowRect, top: rowRect.bottom + 4, bottom: rowRect.bottom + 40 },
+    previous: { ...rowRect, top: rowTop - 50, bottom: rowTop },
+    clip: { ...rowRect, top: rowTop - 45, bottom: rowTop - 1 },
+    link: { ...rowRect, top: collapsedLinkTop ?? 0, bottom: rowRect.bottom + 40 },
     sender: { top: rowTop + 4, bottom: rowTop + 26, left: 60, right: senderRight ?? 0 },
     code: { top: codeTop, bottom: codeTop + 24, left: 900, right: 980 },
     ...(card && { canvas: card }),
@@ -169,6 +183,11 @@ const renderRow = (
       return rectOf({ top, bottom: top + height, left: 850, right: 1000 });
     }
     return rectOf(rects[this.dataset.testid ?? ''] ?? { top: 0, bottom: 0, left: 0, right: 0 });
+  });
+  vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function (
+    this: HTMLElement
+  ) {
+    return [this.getBoundingClientRect()] as unknown as DOMRectList;
   });
   vi.spyOn(window, 'getComputedStyle').mockImplementation((element) => {
     const style = computed(element);
@@ -197,11 +216,6 @@ describe('useToolbarClearance', () => {
   });
 
   it('clears the approval history button outside the hovered message but in its tile', () => {
-    vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function (
-      this: HTMLElement
-    ) {
-      return [this.getBoundingClientRect()] as unknown as DOMRectList;
-    });
     expect(
       renderRow(140, 900, undefined, undefined, undefined, {
         rowHeight: 30,
@@ -210,6 +224,23 @@ describe('useToolbarClearance', () => {
       })
     ).toBe(-2);
   });
+
+  it.each([
+    ['fully', 139, -2],
+    ['partially', 136, -1],
+  ] as const)(
+    'uses only the visible area of a %s clipped link',
+    (_kind, collapsedLinkTop, offset) => {
+      expect(
+        renderRow(140, 900, undefined, undefined, undefined, {
+          rowHeight: 30,
+          toolbar: [-30, 32],
+          readingAside: true,
+          collapsedLinkTop,
+        })
+      ).toBe(offset);
+    }
+  );
 
   it('moves the toolbar of the row right under the [+all] toggle below the toggle', () => {
     // The toggle ends at 130, plus an 8 px gap; the row starts at 140.

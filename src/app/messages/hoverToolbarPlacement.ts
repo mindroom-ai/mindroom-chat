@@ -325,9 +325,12 @@ export const useToolbarClearance = (
         const [left, right] = currentEdge
           ? [bar.left, bar.right]
           : [rowRect.left + rowRect.right - bar.right, rowRect.left + rowRect.right - bar.left];
-        const underBar = (rect: DOMRect): Span[] => {
+        const underBar = (rect: DOMRect, clip?: DOMRect): Span[] => {
           if (!(rect.width > 0 && rect.left < right && rect.right > left)) return [];
-          return [{ top: rect.top - rowRect.top, bottom: rect.bottom - rowRect.top }];
+          const top = clip ? Math.max(rect.top, clip.top) : rect.top;
+          const bottom = clip ? Math.min(rect.bottom, clip.bottom) : rect.bottom;
+          if (clip && bottom <= top) return [];
+          return [{ top: top - rowRect.top, bottom: bottom - rowRect.top }];
         };
         const controlSpan = (control: Element) => underBar(control.getBoundingClientRect());
         const folds = Array.from(scroller.querySelectorAll(FOLD_BUTTON)).flatMap((button) =>
@@ -372,7 +375,11 @@ export const useToolbarClearance = (
         const targetsIn = (scope: Element, exclude: Element, selector = READING_HIT_TARGETS) =>
           Array.from(scope.querySelectorAll(selector))
             .filter((target) => !exclude.contains(target))
-            .flatMap((target) => Array.from(target.getClientRects()).flatMap(underBar));
+            .flatMap((target) => {
+              // Client rects still include the part hidden by a collapsed message.
+              const clip = target.closest('[data-expanded="false"]')?.getBoundingClientRect();
+              return Array.from(target.getClientRects()).flatMap((rect) => underBar(rect, clip));
+            });
         // A tile can contain other messages and controls outside the hovered message.
         const neighboringTargets = Array.from(scopes).flatMap((scope) => {
           if (scope === row) return [];
