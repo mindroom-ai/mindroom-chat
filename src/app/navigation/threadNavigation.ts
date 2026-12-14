@@ -1,11 +1,12 @@
 import type { Location, NavigateOptions, Path } from 'react-router-dom';
 import type { MatrixClient } from 'matrix-js-sdk';
+import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { isRecord } from '../lib/isRecord';
 import { onNextFrame } from '../lib/nextPaint';
 import { getActiveSession } from '../matrix/session/sessions';
 import { isInSpace } from '../matrix/state/spaceAncestors';
 import type { RoomToParents } from '../matrix/types/room';
-import { isNativeIOS } from '../native/nativeSso';
+import { isMobileTouchPlatform, isNativeIOS } from '../native/nativeSso';
 import {
   getLocationRoomThreadExitTarget,
   getRoomThreadExitTargetFromHistoryState,
@@ -38,6 +39,10 @@ export type NavigateRoomThreadOptions = NavigateOptions & {
   returnToOrigin?: boolean;
   preserveOverviewOrigin?: boolean;
 };
+
+/** Phones and mobile apps keep one step back to the overview for swipes and hardware Back. */
+export const useDesktopThreadHistory = (): boolean =>
+  useScreenSizeContext() !== ScreenSize.Mobile && !isMobileTouchPlatform();
 
 type OverviewRoute = {
   mx: MatrixClient;
@@ -133,6 +138,7 @@ export type RoomThreadNavigationOptions = {
   navigateRoomThreadDirect: NavigateRoomThreadDirect;
   location?: Path;
   overviewRoute?: OverviewRoute;
+  desktopThreadHistory?: boolean;
   getHistoryState?: () => unknown;
   replaceHistoryState?: (state: unknown) => void;
   schedule?: (callback: () => void) => void;
@@ -149,6 +155,7 @@ export const navigateToRoomThread = ({
   navigateRoomThreadDirect,
   location,
   overviewRoute,
+  desktopThreadHistory = false,
   getHistoryState = () => window.history.state,
   replaceHistoryState = (state) => window.history.replaceState(state, ''),
   schedule = onNextFrame,
@@ -165,7 +172,11 @@ export const navigateToRoomThread = ({
           getSessionId()
         )
       : undefined;
-  const push = !inherited && !routerOpts?.replace;
+  const replaceInherited =
+    inherited &&
+    (!desktopThreadHistory ||
+      ('threadId' in inherited && inherited.roomId === roomId && inherited.threadId === threadId));
+  const push = !routerOpts?.replace && !replaceInherited;
   const exitTarget = inherited
     ? { ...inherited, roomId, threadId }
     : push
@@ -181,7 +192,7 @@ export const navigateToRoomThread = ({
   const nextOpts = exitTarget
     ? {
         ...routerOpts,
-        ...(inherited ? { replace: true } : {}),
+        ...(replaceInherited ? { replace: true } : {}),
         state: withRoomThreadExitTargetState(
           inherited ? withoutPendingThreadOriginState(routerOpts?.state) : routerOpts?.state,
           exitTarget

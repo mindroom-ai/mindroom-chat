@@ -2,6 +2,7 @@ import React from 'react';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Location, NavigateOptions } from 'react-router-dom';
+import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import {
   getActivityRoomPath,
   getDirectRoomPath,
@@ -54,6 +55,7 @@ const mocks = vi.hoisted(() => ({
       const membership = mocks.memberships.get(roomId);
       return {
         isSpaceRoom: () => mocks.spaces.has(roomId),
+        findEventById: (id: string) => (id === '$in-a' ? { threadRootId: '$a' } : undefined),
         ...(membership ? { getMyMembership: () => membership } : {}),
       };
     },
@@ -150,6 +152,7 @@ vi.mock('../matrix/room', async (importOriginal) => ({
 }));
 
 vi.mock('../native/nativeSso', () => ({
+  isMobileTouchPlatform: mocks.isNativeIOS,
   isNativeIOS: mocks.isNativeIOS,
 }));
 
@@ -162,7 +165,9 @@ function Harness({ onRender }: HarnessProps) {
   return null;
 }
 
-const renderHookHarness = (): {
+const renderHookHarness = (
+  size = ScreenSize.Desktop
+): {
   getSnapshot: () => ReturnType<typeof useRoomNavigate>;
   renderer: ReactTestRenderer;
 } => {
@@ -171,11 +176,15 @@ const renderHookHarness = (): {
 
   act(() => {
     renderer = create(
-      React.createElement(Harness, {
-        onRender: (value) => {
-          latestValue = value;
-        },
-      })
+      React.createElement(
+        ScreenSizeProvider,
+        { value: size },
+        React.createElement(Harness, {
+          onRender: (value) => {
+            latestValue = value;
+          },
+        })
+      )
     );
   });
 
@@ -258,7 +267,7 @@ describe('useRoomNavigate', () => {
         const { navigateRoom, navigateRoomThread } = getSnapshot();
 
         navigateRoomThread(roomB, '$b', undefined, optIn);
-        expect(lastOptions()?.replace === true).toBe(eligible);
+        expect(lastOptions()?.replace).not.toBe(true);
         const target = getRoomThreadExitTargetFromHistoryState({ usr: lastOptions()?.state });
         expect(target?.returnToOrigin === true).toBe(eligible);
         if (eligible)
@@ -270,7 +279,7 @@ describe('useRoomNavigate', () => {
           });
 
         navigateRoom(roomB, '$event', optIn);
-        expect(lastOptions()?.replace === true).toBe(eligible);
+        expect(lastOptions()?.replace).not.toBe(true);
         const pending = getPendingThreadOriginFromHistoryState({ usr: lastOptions()?.state });
         if (eligible)
           expect(pending).toMatchObject({
@@ -283,6 +292,34 @@ describe('useRoomNavigate', () => {
         renderer.unmount();
       }
     );
+
+    it('replaces navigations within the same thread without losing the overview', () => {
+      mocks.memberships.set(roomA, 'join');
+      openFrom('/threads/');
+      const { getSnapshot, renderer } = renderHookHarness();
+      const { navigateRoom, navigateRoomThread } = getSnapshot();
+      navigateRoomThread(roomA, '$a', '$reply', optIn);
+      expect(lastOptions()?.replace).toBe(true);
+      expect(getRoomThreadExitTargetFromHistoryState({ usr: lastOptions()?.state })).toMatchObject({
+        exitPath: '/threads/',
+        returnToOrigin: true,
+      });
+      navigateRoom(roomA, '$in-a', optIn);
+      expect(lastOptions()?.replace).toBe(true);
+      renderer.unmount();
+    });
+
+    it('continues replacing the open thread for both kinds of link on phones', () => {
+      mocks.memberships.set(roomB, 'join');
+      openFrom('/threads/');
+      const { getSnapshot, renderer } = renderHookHarness(ScreenSize.Mobile);
+      const { navigateRoom, navigateRoomThread } = getSnapshot();
+      navigateRoomThread(roomB, '$b', undefined, optIn);
+      expect(lastOptions()?.replace).toBe(true);
+      navigateRoom(roomB, '$event', optIn);
+      expect(lastOptions()?.replace).toBe(true);
+      renderer.unmount();
+    });
 
     it('never inherits for an explicit room open, plain room link, or another thread/account', () => {
       mocks.memberships.set(roomB, 'join');

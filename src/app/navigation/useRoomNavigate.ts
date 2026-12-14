@@ -26,6 +26,7 @@ import {
 import {
   navigateToRoomThread,
   resolveInheritableOverviewOrigin,
+  useDesktopThreadHistory,
   type NavigateRoomThreadOptions,
 } from './threadNavigation';
 import { withPendingThreadOriginState } from '../routes/roomNavigateState';
@@ -137,6 +138,7 @@ export const useRoomNavigate = ({ keepHomeDms = false }: { keepHomeDms?: boolean
   const client = useMatrixClient();
   const navigate = useNavigate();
   const locationRef = useLatestRef(useLocation());
+  const desktopThreadHistory = useDesktopThreadHistory();
   // The route's room segment, an alias unresolved: it resolves only when navigating, not in every
   // row's render.
   const { roomIdOrAlias: roomSegment } = useRoomRouteParams();
@@ -198,9 +200,16 @@ export const useRoomNavigate = ({ keepHomeDms = false }: { keepHomeDms?: boolean
           : undefined;
       if (eventId && origin) {
         const { exitPath, useHistoryBack, sessionId } = origin;
+        const replace =
+          routerOpts.replace ||
+          !desktopThreadHistory ||
+          (origin.roomId === roomId &&
+            (eventId === origin.threadId ||
+              client.getRoom(roomId)?.findEventById(eventId)?.threadRootId === origin.threadId));
+        // The event resolver replaces this route with its thread; the click owns the history entry.
         void navigate(roomPath(roomId, eventId), {
           ...routerOpts,
-          replace: true,
+          replace,
           state: withPendingThreadOriginState(routerOpts.state, {
             roomId,
             eventId,
@@ -213,7 +222,7 @@ export const useRoomNavigate = ({ keepHomeDms = false }: { keepHomeDms?: boolean
       }
       void navigate(roomPath(roomId, eventId), opts ? routerOpts : undefined);
     },
-    [client, directChats, locationRef, navigate, roomPath, roomToParents]
+    [client, desktopThreadHistory, directChats, locationRef, navigate, roomPath, roomToParents]
   );
 
   /** Opens a space's own page, addressed by its canonical alias when it has one. */
@@ -253,11 +262,19 @@ export const useRoomNavigate = ({ keepHomeDms = false }: { keepHomeDms?: boolean
         eventId,
         opts,
         location: currentHistoryLocation(),
+        desktopThreadHistory,
         overviewRoute: opts?.preserveOverviewOrigin
           ? { mx: client, roomToParents, directRooms: directChats, location: locationRef.current }
           : undefined,
       }),
-    [client, directChats, locationRef, navigateRoomThreadDirect, roomToParents]
+    [
+      client,
+      desktopThreadHistory,
+      directChats,
+      locationRef,
+      navigateRoomThreadDirect,
+      roomToParents,
+    ]
   );
 
   return useMemo(

@@ -16,6 +16,7 @@ import { UNSAFE_LocationContext } from 'react-router-dom';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
+import { useDesktopThreadHistory } from '../navigation/threadNavigation';
 import { createSessionId, getActiveSession } from '../matrix/session/sessions';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import { isIOSStandaloneWebApp, isMobileTouchPlatform, isNativeIOS } from '../native/nativeSso';
@@ -245,6 +246,7 @@ export const useRoomViewThreadState = ({
   const location = useContext(UNSAFE_LocationContext)?.location;
   const locationKey = location?.key;
   const locationState: unknown = location?.state;
+  const desktopThreadHistory = useDesktopThreadHistory();
 
   const resolveThreadExit = useCallback(() => {
     if (!effectiveThreadId) return { returnsToRoom: false, returnsToSpaceThreads: false };
@@ -270,12 +272,22 @@ export const useRoomViewThreadState = ({
     // The page the thread was opened from, when the app has shown it; a redirect to the thread
     // may have replaced the entry that recorded it. Before the history recorder's passive effect
     // records a newly mounted thread, fall back to the exit target recorded on the location.
+    const recordedPath = exitTarget?.exitPath;
+    const recordedPage =
+      desktopThreadHistory && exitTarget?.returnToOrigin && recordedPath
+        ? historyPageOf(recordedPath)
+        : undefined;
+    const overview = recordedPage && isThreadOverviewPage(recordedPage) ? recordedPage : undefined;
     const currentEntry = currentHistoryLocation();
     const origin =
       currentEntry && showsRoom(currentEntry, addresses, threadIds)
-        ? previousHistoryOrigin((page) => !showsRoom(page, addresses, threadIds))
+        ? previousHistoryOrigin((page) =>
+            overview
+              ? page.pathname === overview.pathname && page.search === overview.search
+              : !showsRoom(page, addresses, threadIds)
+          )
         : undefined;
-    const originPath = origin?.path ?? exitTarget?.exitPath;
+    const originPath = (overview ? recordedPath : origin?.path) ?? recordedPath;
     if (!originPath) {
       return {
         exitTarget,
@@ -285,12 +297,11 @@ export const useRoomViewThreadState = ({
         returnsToSpaceThreads: false,
       };
     }
-    const originPage = historyPageOf(originPath);
+    const originPage = overview ?? historyPageOf(originPath);
     const returnsToRoom = showsRoom(originPage, addresses, ['']);
     const originFocusEventId = returnsToRoom ? roomFocusEventOf(originPage) : undefined;
-    const openedForOrigin = origin
-      ? origin.returnToOrigin === true
-      : exitTarget?.returnToOrigin === true;
+    const openedForOrigin =
+      !!overview || (origin ? origin.returnToOrigin === true : exitTarget?.returnToOrigin === true);
     const returnsToOverview = openedForOrigin && isThreadOverviewPage(originPage);
     const returnsToSpaceThreads = returnsToOverview && isSpaceThreadsPage(originPage);
     return {
@@ -302,7 +313,16 @@ export const useRoomViewThreadState = ({
       returnsToOverview,
       returnsToSpaceThreads,
     };
-  }, [effectiveThreadId, locationKey, locationState, mx, roomId, sessionId, threadId]);
+  }, [
+    desktopThreadHistory,
+    effectiveThreadId,
+    locationKey,
+    locationState,
+    mx,
+    roomId,
+    sessionId,
+    threadId,
+  ]);
 
   const leaveThread = useCallback(
     (toRoom: () => void) => {
@@ -315,7 +335,9 @@ export const useRoomViewThreadState = ({
       }
       const historyBack =
         (exitTarget?.useHistoryBack ?? !isNativeIOS()) && !isIOSStandaloneWebApp();
-      if (!historyBack) {
+      // After a reload the overview may be outside the recorded stack. A blind Back could land
+      // on a previous thread, so reopen the recorded overview directly in that case.
+      if (!historyBack || (desktopThreadHistory && returnsToOverview && !origin)) {
         navigatePath(originPath, {
           replace: true,
           ...(returnsToRoom ? { state: RETURN_TO_ROOM_STATE } : {}),
@@ -323,7 +345,7 @@ export const useRoomViewThreadState = ({
       } else if (!origin || origin.steps === 1) window.history.back();
       else window.history.go(-origin.steps);
     },
-    [navigatePath, resolveThreadExit]
+    [desktopThreadHistory, navigatePath, resolveThreadExit]
   );
 
   const spaceUnderLayer = useSpaceUnderLayer();

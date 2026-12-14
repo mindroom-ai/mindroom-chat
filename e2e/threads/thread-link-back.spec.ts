@@ -211,10 +211,14 @@ const seedOverviews = async (form: string) => {
     createRoom(HOMESERVER, token, { name: 'Sample Shelf' }),
     createRoom(HOMESERVER, token, { name: 'Sample Bench' }),
   ]);
-  const [, , , linked, outside] = await Promise.all([
+  const [, , , sameRoom, linked, outside] = await Promise.all([
     addRoomToSpace(HOMESERVER, token, spaceId, sourceRoomId),
     addRoomToSpace(HOMESERVER, token, spaceId, linkedRoomId),
     addRoomToSpace(HOMESERVER, token, otherSpaceId, outsideRoomId),
+    sendThreadInRoom(HOMESERVER, token, sourceRoomId, {
+      rootBody: 'Cut the sample strips',
+      replyBody: 'The sample strips are ready.',
+    }),
     sendThreadInRoom(HOMESERVER, token, linkedRoomId, {
       rootBody: 'Fold the sample stars',
       replyBody: 'The sample stars are ready.',
@@ -229,11 +233,11 @@ const seedOverviews = async (form: string) => {
     body: 'Sort the sample shapes',
   });
   const href = ({ roomId, replyId }: typeof linked) => `https://matrix.to/#/${roomId}/${replyId}`;
-  await sendRoomMessage(HOMESERVER, token, sourceRoomId, {
+  const sourceReplyId = await sendRoomMessage(HOMESERVER, token, sourceRoomId, {
     msgtype: 'm.text',
-    body: `See [paper stars](${href(linked)}) and [clay tiles](${href(outside)}).`,
+    body: `See [paper strips](${href(sameRoom)}), [paper stars](${href(linked)}) and [clay tiles](${href(outside)}).`,
     format: 'org.matrix.custom.html',
-    formatted_body: `See <a href="${href(linked)}">paper stars</a> and <a href="${href(outside)}">clay tiles</a>.`,
+    formatted_body: `See <a href="${href(sameRoom)}">paper strips</a>, <a href="${href(linked)}">paper stars</a> and <a href="${href(outside)}">clay tiles</a>.`,
     'm.relates_to': {
       rel_type: 'm.thread',
       event_id: sourceRootId,
@@ -241,7 +245,18 @@ const seedOverviews = async (form: string) => {
       'm.in_reply_to': { event_id: sourceRootId },
     },
   });
-  return { reader, spaceId, otherSpaceId, sourceRootId, linked, outside };
+  return { reader, spaceId, otherSpaceId, sourceRootId, sourceReplyId, sameRoom, linked, outside };
+};
+
+const overviewCard = (page: Page, rootId: string) =>
+  page
+    .locator('[data-space-threads-list]')
+    .locator(`button[data-thread-root-id="${rootId}"]${LIVE}`);
+
+const expectOverview = async (page: Page, path: string, sourceCard: Locator) => {
+  await expect(page).toHaveURL((url) => url.pathname === path && url.search === '');
+  await expect(banner(page)).toHaveCount(0);
+  await expect(sourceCard).toBeVisible();
 };
 
 for (const [form, options] of [
@@ -257,9 +272,7 @@ for (const [form, options] of [
       await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
       const touch = form === 'phone';
       const spaceOverview = `/${encodeURIComponent(spaceId)}/threads/`;
-      const sourceCard = page
-        .locator('[data-space-threads-list]')
-        .locator(`button[data-thread-root-id="${sourceRootId}"]${LIVE}`);
+      const sourceCard = overviewCard(page, sourceRootId);
       const followFromOverview = async (target: typeof linked) => {
         await expect(sourceCard).toBeVisible({ timeout: 30_000 });
         await press(touch, sourceCard);
@@ -269,16 +282,11 @@ for (const [form, options] of [
         await expectThread(page, target.rootId, target.replyId, 'the link opens the linked thread');
         await press(touch, back(page));
       };
-      const expectOverview = async (path: string) => {
-        await expect(page).toHaveURL((url) => url.pathname === path && url.search === '');
-        await expect(banner(page)).toHaveCount(0);
-        await expect(sourceCard).toBeVisible();
-      };
 
       await test.step('a link inside the Space returns to Space All Threads', async () => {
         await page.goto(spaceOverview);
         await followFromOverview(linked);
-        await expectOverview(spaceOverview);
+        await expectOverview(page, spaceOverview, sourceCard);
       });
 
       await test.step('a link outside the Space returns to the linked thread’s own room', async () => {
@@ -299,8 +307,54 @@ for (const [form, options] of [
       await test.step('a link from app-wide All Threads returns to app-wide All Threads', async () => {
         await page.goto('/threads/');
         await followFromOverview(linked);
-        await expectOverview('/threads/');
+        await expectOverview(page, '/threads/', sourceCard);
       });
     });
   });
 }
+
+test.describe('desktop All Threads browser history', () => {
+  test.use(DESKTOP);
+
+  for (const scope of ['space', 'global'] as const) {
+    test(`Back and Forward restore both threads from the ${scope} overview`, async ({ page }) => {
+      const { reader, spaceId, sourceRootId, sourceReplyId, sameRoom } = await seedOverviews(scope);
+      await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+      const overview = scope === 'space' ? `/${encodeURIComponent(spaceId)}/threads/` : '/threads/';
+      await page.goto(overview);
+      const sourceCard = overviewCard(page, sourceRootId);
+      await expect(sourceCard).toBeVisible({ timeout: 30_000 });
+      await sourceCard.click();
+      await expectThread(page, sourceRootId, sourceReplyId, 'the overview opens the first thread');
+      await page.locator(`a[data-mention-event-id="${sameRoom.replyId}"]${LIVE}`).click();
+      await expectThread(page, sameRoom.rootId, sameRoom.replyId, 'the permalink opens its reply');
+
+      await page.goBack();
+      await expectThread(
+        page,
+        sourceRootId,
+        sourceReplyId,
+        'one browser Back restores the first thread'
+      );
+      await page.goBack();
+      await expectOverview(page, overview, sourceCard);
+      await page.goForward();
+      await expectThread(
+        page,
+        sourceRootId,
+        sourceReplyId,
+        'one browser Forward restores the first thread'
+      );
+      await page.goForward();
+      await expectThread(
+        page,
+        sameRoom.rootId,
+        sameRoom.replyId,
+        'two browser Forwards restore the linked thread'
+      );
+
+      await back(page).click();
+      await expectOverview(page, overview, sourceCard);
+    });
+  }
+});

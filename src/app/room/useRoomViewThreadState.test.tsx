@@ -6,6 +6,7 @@ import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { NavigationType, UNSAFE_LocationContext } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import {
   getRoomThreadFilterStorageKey,
   roomThreadFilterAtomFamily,
@@ -160,6 +161,7 @@ const mountThreadState = ({
   spaceUnderLayer?: SpaceUnderLayerContextValue | null;
   allThreadsUnderLayer?: ReturnType<typeof useAllThreadsUnderLayer>;
   locationState?: unknown;
+  screenSize?: ScreenSize;
 } = {}) => {
   const store = createStore();
   let latest: RoomViewThreadState | undefined;
@@ -167,6 +169,7 @@ const mountThreadState = ({
     spaceUnderLayer = null,
     allThreadsUnderLayer = null,
     locationState,
+    screenSize = ScreenSize.Desktop,
     ...initialHookOptions
   } = options;
   let currentHookOptions = initialHookOptions;
@@ -191,7 +194,9 @@ const mountThreadState = ({
               navigationType: NavigationType.Push,
             }}
           >
-            <Probe />
+            <ScreenSizeProvider value={screenSize}>
+              <Probe />
+            </ScreenSizeProvider>
           </UNSAFE_LocationContext>
         </SpaceUnderLayerContext>
       </AllThreadsUnderLayerContext>
@@ -256,7 +261,7 @@ describe('useRoomViewThreadState', () => {
     expect(store.get(lastExitedThreadAtom)).toEqual({ roomId: ROOM_ID, threadId: '$a' });
   });
 
-  it('steps Back to the /threads overview', () => {
+  it('steps Back to the /threads overview on phones even if its history is not recorded', () => {
     const savedHistoryState: unknown = window.history.state;
     window.history.replaceState(
       {
@@ -272,7 +277,10 @@ describe('useRoomViewThreadState', () => {
     );
     const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
     try {
-      const { current } = mountThreadState({ threadId: '$thread' });
+      const { current } = mountThreadState({
+        threadId: '$thread',
+        screenSize: ScreenSize.Mobile,
+      });
       act(() => current().handleExitThread());
       expect(back).toHaveBeenCalledOnce();
       expect(navigation.navigateRoomFocusEvent).not.toHaveBeenCalled();
