@@ -1724,7 +1724,10 @@
   "mindroomUi": {
     "titlebar": {
       "back": "Terug",
-      "forward": "Vooruit"
+      "forward": "Vooruit",
+      "recentlyOpened": "Recent geopend",
+      "recentlyOpenedEmpty": "Wat je opent, verschijnt hier.",
+      "roomOverview": "Kameroverzicht"
     },
     "messages": {
       "messageModerationActions": {

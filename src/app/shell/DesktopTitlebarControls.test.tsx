@@ -11,6 +11,8 @@ import { archivedRoomsAtom } from '../matrix/state/archivedRooms';
 import { allRoomsAtom } from '../matrix/state/roomList';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import type { DesktopBridge } from '../lib/desktopBridge';
+import { getOutsideNeedsYouPath } from '../routes/pathSearchParam';
+import { getSpaceThreadsPath } from '../routes/pathUtils';
 import { DesktopPageNavContext, type DesktopPageNav } from '../sidebar/desktopPageNavState';
 import { InRoomEventRouteContext } from '../timeline/inRoomEventRoute';
 import { DesktopTitlebarControls } from './DesktopTitlebarControls';
@@ -109,7 +111,8 @@ const frame = (pageNav: Partial<DesktopPageNav> = {}, next = '/next', store = cr
             <Link to={next}>Next page</Link>
             <Link to={`/home/${ROOM}`}>Room</Link>
             <Link to={`/direct/${PEOPLE}?threadId=$sample`}>Thread</Link>
-            <Link to={`/${SPACE}/threads/`}>Space threads</Link>
+            <Link to={getSpaceThreadsPath(SPACE)}>Space threads</Link>
+            <Link to={getOutsideNeedsYouPath(SPACE)}>Needs you elsewhere</Link>
             <Link to="/threads/">Global threads</Link>
             <Link to={roomMessage}>Room message</Link>
             <SettleRoomMessage />
@@ -275,6 +278,28 @@ describe('DesktopTitlebarControls', () => {
     const menu = openRecents();
     expect(menu.getByRole('menuitem', { name: /All threads/ })).toBeTruthy();
     expect(menu.queryByRole('menuitem', { name: /Sample people/ })).toBeNull();
+  });
+
+  it('does not count Needs you elsewhere as a Space All threads visit', () => {
+    window.history.replaceState({ idx: 0 }, '', getOutsideNeedsYouPath(SPACE));
+    const store = createStore();
+    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [SPACE] });
+    render(frame({}, '/next', store));
+    const go = (name: string) => fireEvent.click(screen.getByRole('link', { name }));
+    const openRecents = () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Recently opened' }));
+      return within(screen.getByRole('menu', { name: 'Recently opened' }));
+    };
+    const spaceOverview = { name: /All threads.*Sample space/ };
+
+    go('Next page');
+    expect(openRecents().queryByRole('menuitem', spaceOverview)).toBeNull();
+
+    go('Space threads');
+    go('Needs you elsewhere');
+    fireEvent.click(openRecents().getByRole('menuitem', spaceOverview));
+    expect(window.location.pathname).toBe(getSpaceThreadsPath(SPACE));
+    expect(window.location.search).toBe('');
   });
 
   it('does not record the destination room when a cross-room fork is opened and canceled', () => {

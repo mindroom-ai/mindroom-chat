@@ -10,6 +10,7 @@ import { isJoinedRoom } from '../navigation/routeVisibility';
 import { resolveKnownRoomId } from '../navigation/useResolvedRoomIdOrAlias';
 import { routeSegment } from '../navigation/useRoomRouteParams';
 import { isAllThreadsPage, isReturnToRoom, isSpaceThreadsPage } from '../routes/historyStack';
+import { getSpaceThreadsSearchParams } from '../routes/pathSearchParam';
 import { isRoomIdOrAliasSegment } from '../routes/pathUtils';
 import { parseCrossRoomForkParams } from '../event-store/threads/threadFork';
 import type { InRoomEventRoute } from '../timeline/inRoomEventRoute';
@@ -39,7 +40,9 @@ function titlebarPlace(
     ? joinedRoom(mx, resolveKnownRoomId(mx, section))
     : undefined;
   if (space?.isSpaceRoom() && isSpaceThreadsPage(location)) {
-    return { kind: 'overview', roomId: space.roomId };
+    return getSpaceThreadsSearchParams(new URLSearchParams(location.search)).needsYouOutside
+      ? undefined
+      : { kind: 'overview', roomId: space.roomId };
   }
   if (
     !isRoomIdOrAliasSegment(roomSegment) ||

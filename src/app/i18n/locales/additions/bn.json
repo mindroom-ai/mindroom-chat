@@ -1724,7 +1724,10 @@
   "mindroomUi": {
     "titlebar": {
       "back": "পেছনে",
-      "forward": "সামনে"
+      "forward": "সামনে",
+      "recentlyOpened": "সম্প্রতি খোলা হয়েছে",
+      "recentlyOpenedEmpty": "আপনি যে জায়গাগুলো খুলবেন, সেগুলো এখানে দেখা যাবে।",
+      "roomOverview": "রুমের সংক্ষিপ্ত বিবরণ"
     },
     "messages": {
       "messageModerationActions": {

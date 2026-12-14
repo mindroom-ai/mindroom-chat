@@ -1724,7 +1724,10 @@
   "mindroomUi": {
     "titlebar": {
       "back": "Geri",
-      "forward": "İleri"
+      "forward": "İleri",
+      "recentlyOpened": "Son açılanlar",
+      "recentlyOpenedEmpty": "Açtığınız yerler burada görünecek.",
+      "roomOverview": "Odaya genel bakış"
     },
     "messages": {
       "messageModerationActions": {
