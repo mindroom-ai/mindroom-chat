@@ -200,6 +200,45 @@ test('on a phone the menu comes first, a page covers it, and Back returns to it'
   await expect(dialog.getByRole('option').first()).toContainText('24-Hour Time Format');
 });
 
+test.describe('notification scope on a touch phone', () => {
+  test.use({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test('All Messages scope labels stay clear of the loudness pickers', async ({ page }) => {
+    await signIn(page, 'settings_scope');
+    await openSettings(page);
+    const dialog = page.getByRole('dialog');
+    await menuButton(dialog, 'Notifications').click();
+    await expect(dialog.getByText('All Messages', { exact: true })).toBeVisible();
+    const tiles = ['notifyDirect', 'notifyRooms'].map((id) => setting(dialog, id));
+    await Promise.all(tiles.map((tile) => expect(tile.getByRole('button')).toBeVisible()));
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+    for (const width of [390, 375, 360]) {
+      // eslint-disable-next-line no-await-in-loop -- the layout is measured at each width.
+      await page.setViewportSize({ width, height: 844 });
+      // eslint-disable-next-line no-await-in-loop -- measure before changing widths again.
+      await Promise.all(
+        tiles.map(async (tile) => {
+          const scope = tile.locator('[data-setting-scope="account"]');
+          await expect(scope).toHaveText('Your account (all devices)');
+          const spill = await scope.evaluate((label) => {
+            const range = document.createRange();
+            range.selectNodeContents(label);
+            const column = label.parentElement!.getBoundingClientRect();
+            return Math.max(
+              ...[...range.getClientRects()].map((rect) =>
+                Math.max(column.left - rect.left, rect.right - column.right)
+              )
+            );
+          });
+          expect(Number.isFinite(spill)).toBe(true);
+          expect(spill, `scope spills out of its column at ${width}px`).toBeLessThanOrEqual(1);
+        })
+      );
+    }
+  });
+});
+
 test('screenshots of the regrouped Settings', async ({ page }) => {
   test.skip(!SHOTS, 'Set SETTINGS_SHOTS=<directory> to save the screenshots');
   test.slow();
