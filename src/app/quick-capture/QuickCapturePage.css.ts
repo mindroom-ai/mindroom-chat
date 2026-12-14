@@ -6,7 +6,7 @@ import {
   type GlobalStyleRule,
 } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { touchBlockReach, touchInlineReach } from '../ui/kit/Button.css';
+import { touchInlineReach } from '../ui/kit/Button.css';
 
 /**
  * The widget's own colors: the label, fill and separator colors of a Mac panel in the light and
@@ -511,9 +511,11 @@ export const Sender = style({
 
 export const PeekActions = style({
   ...strip,
-  gap: toRem(6),
+  columnGap: toRem(6),
+  rowGap: toRem(6),
   flexWrap: 'wrap',
-  vars: { [touchInlineReach]: toRem(3), [touchBlockReach]: toRem(3) },
+  vars: { [touchInlineReach]: toRem(3) },
+  '@media': { '(pointer: coarse)': { rowGap: toRem(12) } },
 });
 
 /** A small push button, as AppKit draws one, for the notice. */

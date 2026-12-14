@@ -95,6 +95,39 @@ for (const phone of [false, true]) {
       }
     });
 
+    test('profile actions stay gapless and only grow on touch screens @webkit', async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1200, height: 820 });
+      await page.goto(`${path}?peekAndProfile`);
+      const actions = page.getByRole('group', { name: 'Profile actions' }).getByRole('button');
+      await expect(actions).toHaveCount(2);
+      for (const action of await actions.all()) {
+        await expect(action).toHaveCSS('height', phone ? '44px' : '28px');
+      }
+      const [open, edit] = await Promise.all([bounds(actions.first()), bounds(actions.last())]);
+      expect(edit.top).toBe(open.top);
+      expect(edit.left - open.right).toBe(0);
+      if (phone) await expectFullBlockHits(actions);
+      await expectNoCompetingHits(actions);
+    });
+
+    test('wrapped capture peek actions reserve room for each hit target @webkit', async ({
+      page,
+    }) => {
+      await page.goto(`${path}?peekAndProfile`);
+      const actions = page.getByRole('group', { name: 'Peek actions' }).getByRole('button');
+      await expect(actions).toHaveCount(2);
+      if (phone) await expectFullBlockHits(actions);
+      const [copy, open] = await Promise.all([bounds(actions.first()), bounds(actions.last())]);
+      expect(open.top - copy.bottom).toBe(phone ? 12 : 6);
+      await expectNoCompetingHits(actions);
+      if (phone) {
+        await setMinimumPageZoom(page);
+        await expectNoCompetingHits(actions);
+      }
+    });
+
     if (phone) {
       test('clear and apply share one row with full hit targets @webkit', async ({ page }) => {
         await page.goto(path);

@@ -9,7 +9,10 @@ import { ScreenSizeProvider, useScreenSize } from '../../src/app/lib/hooks/useSc
 import { installOverlayFocus } from '../../src/app/lib/overlayFocus';
 import { MatrixClientProvider } from '../../src/app/matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../../src/app/matrix/state/roomList';
+import * as profileCss from '../../src/app/desktop-profiles/ProfilesDialog.css';
+import * as captureCss from '../../src/app/quick-capture/QuickCapturePage.css';
 import { ForkToRoomDialog } from '../../src/app/threads/fork/ForkToRoomDialog';
+import { KitButton } from '../../src/app/ui/kit/Button';
 
 export function TouchFamilies() {
   const userId = '@gardener:example.invalid';
@@ -99,5 +102,29 @@ export function ForkRoomTouch() {
         </MatrixClientProvider>
       </ScreenSizeProvider>
     </Provider>
+  );
+}
+
+export function PeekAndProfileTouch() {
+  return (
+    <Box direction="Column" gap="400" style={{ padding: toRem(24) }}>
+      <div
+        role="group"
+        aria-label="Peek actions"
+        className={captureCss.PeekActions}
+        style={{ inlineSize: toRem(128) }}
+      >
+        <KitButton size="sm">Copy reply</KitButton>
+        <KitButton size="sm">Open capture</KitButton>
+      </div>
+      <div role="group" aria-label="Profile actions" className={profileCss.RowActions}>
+        <KitButton size="sm" fill="None" className={profileCss.Control}>
+          Open
+        </KitButton>
+        <KitButton size="sm" fill="None" className={profileCss.Control}>
+          Edit
+        </KitButton>
+      </div>
+    </Box>
   );
 }

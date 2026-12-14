@@ -1,4 +1,4 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { touchBlockReach, touchInlineReach } from '../ui/kit/Button.css';
 
@@ -72,6 +72,10 @@ export const RowActions = style({
   justifyContent: 'flex-end',
   maxInlineSize: '100%',
   marginInlineStart: 'auto',
+});
+// A gapless row has no room for a touch layer outside the button.
+globalStyle(`${RowActions} > button`, {
+  '@media': { '(pointer: coarse)': { minBlockSize: `max(44px, ${toRem(44)})` } },
 });
 // Keep longer translations inside the sheet, even with zoom.
 export const Control = style({
