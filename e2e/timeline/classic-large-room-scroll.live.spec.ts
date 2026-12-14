@@ -158,6 +158,67 @@ const decodePaints = (page: Page, frames: Paint[]) =>
     return output;
   }, frames);
 
+const startSampling = (page: Page, ids: { latestId: string; anchorId: string; olderId: string }) =>
+  page.evaluate(
+    ({ latestId, anchorId, olderId }) => {
+      const recorder = window as unknown as RecorderWindow;
+      recorder.classicSamples = [];
+      recorder.classicStop = false;
+      let root: HTMLElement | null | undefined;
+      const sample = (phase: 'raf' | 'task') => {
+        if (recorder.classicStop) return;
+        const inner = document.querySelector('[data-testid="room-virtual-inner"]');
+        const findRow = (id: string) =>
+          inner?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`);
+        const latest = findRow(latestId);
+        if (!root) {
+          root = inner?.parentElement;
+          while (root && !['auto', 'scroll'].includes(getComputedStyle(root).overflowY))
+            root = root.parentElement;
+        }
+        if (!root) return;
+        // Outlines affect paint only, not layout or measurement.
+        const mark = (element: HTMLElement | null | undefined, color: string) => {
+          if (!element || element.style.outlineColor === color) return;
+          element.style.outline = `3px solid ${color}`;
+          element.style.outlineOffset = '-3px';
+        };
+        mark(root, 'rgb(0, 255, 255)');
+        mark(latest, 'rgb(255, 0, 255)');
+        mark(findRow(anchorId), 'rgb(255, 255, 0)');
+        mark(findRow(olderId), 'rgb(255, 64, 0)');
+        const rect = root.getBoundingClientRect();
+        const row = (element: HTMLElement): Row => {
+          const { top, bottom, height } = element.getBoundingClientRect();
+          return { id: element.dataset.messageId ?? '', top, bottom, height };
+        };
+        const latestRow = latest ? row(latest) : null;
+        if (!recorder.classicSamples.length && !latestRow) return;
+        recorder.classicSamples.push({
+          time: performance.timeOrigin + performance.now(),
+          phase,
+          rootTop: rect.top,
+          rootBottom: rect.bottom,
+          clientHeight: root.clientHeight,
+          scrollTop: root.scrollTop,
+          scrollHeight: root.scrollHeight,
+          latest: latestRow,
+          latestPaintVisible: !!latest && getComputedStyle(latest).visibility === 'visible',
+          rows: Array.from(root.querySelectorAll<HTMLElement>('[data-message-id]')).map(row),
+        });
+      };
+      const tick = () => {
+        if (recorder.classicStop) return;
+        sample('raf');
+        // ResizeObserver runs after rAF; pair it with a task and retain painted proof.
+        setTimeout(() => sample('task'), 0);
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    },
+    ids
+  );
+
 const firstRowPaint = (frames: PaintedMarker[]) =>
   frames.findIndex(
     (frame) => frame.latestTop !== null || frame.anchorTop !== null || frame.olderPainted
@@ -172,9 +233,14 @@ const paintDrift = (before: PaintedMarker, after: PaintedMarker, marker: 'latest
   const bTop = after[`${marker}Top`];
   const bBottom = after[`${marker}Bottom`];
   if (
-    aTop === null || aBottom === null || bTop === null || bBottom === null ||
-    before.rootBottom === null || after.rootBottom === null
-  ) return Infinity;
+    aTop === null ||
+    aBottom === null ||
+    bTop === null ||
+    bBottom === null ||
+    before.rootBottom === null ||
+    after.rootBottom === null
+  )
+    return Infinity;
   const resize = after.rootBottom - before.rootBottom;
   return Math.min(Math.abs(bTop - aTop - resize), Math.abs(bBottom - aBottom - resize));
 };
@@ -246,72 +312,6 @@ test.describe('ISSUE-077: classic large room loading scroll stability', () => {
         }
       }
     );
-    const startSampling = () => page.evaluate(({ latestId, anchorId, olderId }) => {
-        const recorder = window as unknown as RecorderWindow;
-        recorder.classicSamples = [];
-        recorder.classicStop = false;
-        let root: HTMLElement | null = null;
-        let started = false;
-        const sample = (phase: 'raf' | 'task') => {
-          if (recorder.classicStop) return;
-          const inner = document.querySelector('[data-testid="room-virtual-inner"]');
-          const findRow = (id: string) =>
-            inner?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`);
-          const latest = findRow(latestId);
-          if (!root && latest) {
-            let candidate = latest.parentElement;
-            while (candidate) {
-              if (['auto', 'scroll'].includes(getComputedStyle(candidate).overflowY)) {
-                root = candidate;
-                break;
-              }
-              candidate = candidate.parentElement;
-            }
-          }
-          if (!root) return;
-          // Outlines affect paint only, not layout or measurement.
-          const mark = (element: HTMLElement | null | undefined, color: string) => {
-            if (!element) return;
-            element.style.outline = `3px solid ${color}`;
-            element.style.outlineOffset = '-3px';
-          };
-          mark(root, 'rgb(0, 255, 255)');
-          mark(latest, 'rgb(255, 0, 255)');
-          mark(findRow(anchorId), 'rgb(255, 255, 0)');
-          mark(findRow(olderId), 'rgb(255, 64, 0)');
-          const rect = root.getBoundingClientRect();
-          const row = (element: HTMLElement): Row => {
-            const { top, bottom, height } = element.getBoundingClientRect();
-            return { id: element.dataset.messageId ?? '', top, bottom, height };
-          };
-          const latestRow = latest ? row(latest) : null;
-          if (latestRow && latestRow.bottom > rect.top && latestRow.top < rect.bottom)
-            started = true;
-          if (!started) return;
-          recorder.classicSamples.push({
-            time: performance.timeOrigin + performance.now(),
-            phase,
-            rootTop: rect.top,
-            rootBottom: rect.bottom,
-            clientHeight: root.clientHeight,
-            scrollTop: root.scrollTop,
-            scrollHeight: root.scrollHeight,
-            latest: latestRow,
-            latestPaintVisible: !!latest && getComputedStyle(latest).visibility === 'visible',
-            rows: Array.from(root.querySelectorAll<HTMLElement>('[data-message-id]')).map(row),
-          });
-        };
-        const tick = () => {
-          if (recorder.classicStop) return;
-          sample('raf');
-          // ResizeObserver runs after rAF; pair it with a task and retain painted proof.
-          setTimeout(() => sample('task'), 0);
-          requestAnimationFrame(tick);
-        };
-        requestAnimationFrame(tick);
-      },
-      { latestId: latestEventId, anchorId: anchorEventId, olderId: olderEventId }
-    );
     const session = await page.context().newCDPSession(page);
     const frames: Paint[] = [];
     const acknowledgements: Promise<void>[] = [];
@@ -321,7 +321,9 @@ test.describe('ISSUE-077: classic large room loading scroll stability', () => {
       acknowledgements.push(
         session.send('Page.screencastFrameAck', { sessionId: frame.sessionId }).then(
           () => undefined,
-          () => { captureErrors.push('Compositor acknowledgement failed'); }
+          () => {
+            captureErrors.push('Compositor acknowledgement failed');
+          }
         )
       );
     });
@@ -337,20 +339,26 @@ test.describe('ISSUE-077: classic large room loading scroll stability', () => {
     const foregroundPages = () => pages.filter((entry) => entry.kind === 'foreground');
     try {
       const [startup] = await Promise.all([
-        page.waitForResponse((response) => {
-          const url = new URL(response.url());
-          return (
-            url.origin === origin && url.pathname.endsWith('/sync') && !url.searchParams.has('since')
-          );
-        }, { timeout: 30_000 }),
+        page.waitForResponse(
+          (response) => {
+            const url = new URL(response.url());
+            return (
+              url.origin === origin &&
+              url.pathname.endsWith('/sync') &&
+              !url.searchParams.has('since')
+            );
+          },
+          { timeout: 30_000 }
+        ),
         loginWithPassword(page, { homeserver, username, password }),
       ]);
       expect(startup.status(), 'Initial Matrix sync').toBe(200);
       const sync = (await startup.json()) as StartupSync;
       const timeline = sync.rooms?.join?.[roomId]?.timeline;
       initialRows =
-        timeline?.events.filter((event) => event.type === 'm.room.message')
-          .map((event) => event.event_id) ?? [];
+        timeline?.events.flatMap((event) =>
+          event.type === 'm.room.message' ? [event.event_id] : []
+        ) ?? [];
       openingToken = timeline?.prev_batch;
       expect(openingToken, 'Startup must leave a real backward cursor').toBeTruthy();
       expect(initialRows, 'Startup slice must not have prefilled older rows').toEqual([
@@ -364,55 +372,74 @@ test.describe('ISSUE-077: classic large room loading scroll stability', () => {
         viewMode: 'classic',
         filterState: createDefaultThreadFilterState(),
       });
-      await startSampling();
+      await startSampling(page, {
+        latestId: latestEventId,
+        anchorId: anchorEventId,
+        olderId: olderEventId,
+      });
       await session.send('Page.startScreencast', { format: 'png', everyNthFrame: 1 });
       openedAt = Date.now();
       await page.evaluate((path) => {
         window.history.pushState(null, '', path);
         window.dispatchEvent(new PopStateEvent('popstate'));
       }, `/home/${encodeURIComponent(roomId)}`);
-      await expect.poll(() => foregroundPages().length, {
-        timeout: 12_000,
-        message: 'Classic opening did not request the startup cursor',
-      }).toBeGreaterThan(0);
-      await expect.poll(async () => {
+      await expect
+        .poll(() => foregroundPages().length, {
+          timeout: 12_000,
+          message: 'Classic opening did not request the startup cursor',
+        })
+        .toBeGreaterThan(0);
+      const readFirstPaint = async () => {
         await decodePending();
         return firstRowPaint(painted);
-      }, { timeout: 8_000, message: 'No row painted with the interactive page held' }).toBeGreaterThanOrEqual(0);
+      };
+      await expect
+        .poll(readFirstPaint, { message: 'No row painted with the interactive page held' })
+        .toBeGreaterThanOrEqual(0);
       const first = painted[firstRowPaint(painted)]!;
       expect(tracksAnchors(first) && !first.olderPainted, 'Incomplete first row paint').toBe(true);
       interactive.release();
       const backPage = foregroundPages()[0]!;
-      await expect.poll(() => Boolean(backPage.deliveredAt || backPage.error), {
-        timeout: 10_000,
-        message: 'No interactive history response delivered',
-      }).toBe(true);
+      await expect
+        .poll(() => Boolean(backPage.deliveredAt || backPage.error), {
+          message: 'No interactive history response delivered',
+        })
+        .toBe(true);
       expect(backPage.error, 'Interactive request failed').toBeUndefined();
       expect(backPage.status, 'Real interactive history response').toBe(200);
       expect(backPage.hasOlder, 'Interactive response lacks the older message').toBe(true);
-      await expect.poll(async () => {
-        const observation = await page.evaluate(({ eventId, releasedAt }) => {
-          const { classicSamples } = window as unknown as RecorderWindow;
-          return {
-            commitAt: classicSamples.find((sample) => sample.time >= releasedAt &&
-              sample.rows.some((row) => row.id === eventId))?.time ?? 0,
-            taskCount: classicSamples.filter((sample) => sample.phase === 'task').length,
-          };
-        }, { eventId: olderEventId, releasedAt: backPage.releasedAt! });
+      const openingCoverage = async () => {
+        const observation = await page.evaluate(
+          ({ eventId, releasedAt }) => {
+            const { classicSamples } = window as unknown as RecorderWindow;
+            const commit = classicSamples.find(
+              (sample) => sample.time >= releasedAt && sample.rows.some((row) => row.id === eventId)
+            );
+            return {
+              commitAt: commit?.time ?? 0,
+              taskCount: classicSamples.filter((sample) => sample.phase === 'task').length,
+            };
+          },
+          { eventId: olderEventId, releasedAt: backPage.releasedAt! }
+        );
         commitAt = observation.commitAt;
         await decodePending();
         const tracked = painted.slice(firstRowPaint(painted));
+        const olderPainted = tracked.some(
+          (frame) => frame.olderPainted && frame.timestamp * 1000 >= commitAt && tracksAnchors(frame)
+        );
         return {
-          enoughTaskSamples: observation.taskCount > 100,
-          enoughPaints: tracked.length >= 3,
-          olderRowCommittedAndPainted: commitAt > 0 && tracked.some((frame) => frame.olderPainted &&
-            frame.timestamp * 1000 >= commitAt && tracksAnchors(frame)),
+          tasks: observation.taskCount > 100,
+          paints: tracked.length >= 3,
+          older: commitAt > 0 && olderPainted,
         };
-      }, { timeout: 8_000, message: 'Missing coverage of the older-row commit' }).toEqual({
-        enoughTaskSamples: true,
-        enoughPaints: true,
-        olderRowCommittedAndPainted: true,
-      });
+      };
+      await expect
+        .poll(openingCoverage, {
+          timeout: 8_000,
+          message: 'Missing coverage of the older-row commit',
+        })
+        .toEqual({ tasks: true, paints: true, older: true });
     } catch (error) {
       failure = error;
     } finally {
@@ -449,31 +476,29 @@ test.describe('ISSUE-077: classic large room loading scroll stability', () => {
     const totalPaintDrifts = trackedFrames.map((frame) => paintDrift(baseline!, frame, 'latest'));
     const anchorPaintDrifts = trackedFrames.map((frame) => paintDrift(baseline!, frame, 'anchor'));
     await testInfo.attach('classic-visual-evidence', {
-      body: JSON.stringify(
-        {
-          latestEventId,
-          anchorEventId,
-          olderEventId,
-          initialRows,
-          openedAt,
-          commitAt,
-          pages,
-          visitPageCount,
-          samples,
-          painted,
-          taskDrifts,
-          paintDrifts,
-          totalPaintDrifts,
-          anchorPaintDrifts,
-          captureErrors,
-        },
-        null,
-        2
-      ),
+      body: JSON.stringify({
+        latestEventId,
+        anchorEventId,
+        olderEventId,
+        initialRows,
+        openedAt,
+        commitAt,
+        pages,
+        visitPageCount,
+        samples,
+        painted,
+        taskDrifts,
+        paintDrifts,
+        totalPaintDrifts,
+        anchorPaintDrifts,
+        captureErrors,
+      }),
       contentType: 'application/json',
     });
-    const badFrame = trackedFrames.findIndex((_, index) =>
-      Math.max(paintDrifts[index - 1] ?? 0, totalPaintDrifts[index]!, anchorPaintDrifts[index]!) > MAX_DRIFT_PX
+    const badFrame = trackedFrames.findIndex(
+      (_, index) =>
+        Math.max(paintDrifts[index - 1] ?? 0, totalPaintDrifts[index]!, anchorPaintDrifts[index]!) >
+        MAX_DRIFT_PX
     );
     if (badFrame >= 0)
       await testInfo.attach('classic-bad-painted-frame', {
