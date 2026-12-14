@@ -10,6 +10,7 @@ import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { isComposingKey } from '../../lib/keyboard';
 import { documentIsRightToLeft } from '../directional';
+import { useVerticalScrollFade } from '../useVerticalScrollFade';
 import { KitButton } from './Button';
 import { FieldChrome, type FieldFeedback } from './FieldChrome';
 import { PickerPopover, usePicker } from './PickerPopover';
@@ -60,6 +61,7 @@ function DateInput({
   'aria-invalid': ariaInvalid,
   'aria-describedby': describedBy,
   onChange,
+  className,
   ...props
 }: DateInputProps) {
   return (
@@ -72,7 +74,7 @@ function DateInput({
           data-invalid={ariaInvalid && ariaInvalid !== 'false' ? '' : a11y['data-invalid']}
           type={mode === 'datetime' ? 'datetime-local' : 'date'}
           onChange={(event) => onChange(event.currentTarget.value)}
-          className={classNames(fields.Inset, fields.NativeScheme, css.Input)}
+          className={classNames(fields.Inset, fields.NativeScheme, css.Input, className)}
         />
       )}
     </FieldChrome>
@@ -323,6 +325,36 @@ function MonthCalendar({
   );
 }
 
+function DatePresetRail({
+  presets,
+  draft,
+  onChoose,
+}: {
+  presets: readonly DatePreset[];
+  draft: string;
+  onChoose: (value: string) => void;
+}) {
+  const list = useRef<HTMLDivElement>(null);
+  useVerticalScrollFade(list, presets.length);
+  return (
+    <div className={css.PresetRail}>
+      <div ref={list} className={css.Presets}>
+        {presets.map(({ value, label }) => (
+          <button
+            key={value}
+            type="button"
+            className={css.PresetRow}
+            data-selected={draft === value ? '' : undefined}
+            onClick={() => onChoose(value)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function DatePopover({
   variant,
   name,
@@ -419,21 +451,7 @@ function DatePopover({
     >
       <div className={css.Panel}>
         <div className={classNames(css.Body, hasPresets && css.BodyWithPresets)}>
-          {hasPresets && (
-            <div className={css.Presets}>
-              {presets.map((preset) => (
-                <button
-                  key={preset.value}
-                  type="button"
-                  className={css.PresetRow}
-                  data-selected={draft === preset.value ? '' : undefined}
-                  onClick={() => apply(preset.value)}
-                >
-                  {preset.label}
-                </button>
-              ))}
-            </div>
-          )}
+          {hasPresets && <DatePresetRail presets={presets} draft={draft} onChoose={apply} />}
           <MonthCalendar
             month={clampDay(month, earliest, latest)}
             onMonthChange={setMonth}
@@ -447,22 +465,30 @@ function DatePopover({
           />
         </div>
         <div className={css.Footer}>
-          <DateInput
-            {...inputProps}
-            ref={inputRef}
-            mode={mode}
-            required={required}
-            ariaLabel={ariaLabel}
-            aria-invalid={ariaInvalid}
-            aria-describedby={describedBy}
-            value={draft}
-            onChange={changeDraft}
-            onKeyDown={(event) => {
-              if (event.key !== 'Enter' || isComposingKey(event)) return;
-              event.preventDefault();
-              apply();
-            }}
-          />
+          <div className={css.FooterInput}>
+            <DateInput
+              {...inputProps}
+              ref={inputRef}
+              mode={mode}
+              className={mode !== 'datetime' ? css.NoNativePicker : undefined}
+              required={required}
+              ariaLabel={ariaLabel}
+              aria-invalid={ariaInvalid}
+              aria-describedby={describedBy}
+              value={draft}
+              onChange={changeDraft}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter' || isComposingKey(event)) return;
+                event.preventDefault();
+                apply();
+              }}
+            />
+            {selected && (
+              <span className={css.Readout} aria-hidden="true">
+                {formatLocalValue(draft, mode, i18n.language)}
+              </span>
+            )}
+          </div>
           <SheetActions>
             {clearable && !required && (
               <KitButton size="sm" onClick={() => commit('')}>

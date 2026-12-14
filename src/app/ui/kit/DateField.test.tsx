@@ -503,3 +503,36 @@ it('preserves a datetime wall time that falls in a daylight-saving gap', () => {
   }).format(new Date(Date.UTC(2030, 2, 10, 2, 30)));
   expect(screen.getByRole('button', { name: 'Due', description })).toBeTruthy();
 });
+
+it.each([
+  ['date', '2030-06-12', 'Jun 12, 2030', '2030-06-13', 'Jun 13, 2030'],
+  [
+    'datetime',
+    '2030-06-12T10:30',
+    'Jun 12, 2030, 10:30 AM',
+    '2030-06-13T11:15',
+    'Jun 13, 2030, 11:15 AM',
+  ],
+] as const)(
+  'mirrors the localized %s draft without replacing the native input',
+  (mode, value, display, next, nextDisplay) => {
+    const onChange = vi.fn();
+    render(
+      <DateField ariaLabel="Due" mode={mode} value={value} onChange={onChange} variant="popover" />
+    );
+    const trigger = screen.getByRole('button', { name: 'Due' });
+    expect(within(trigger).getByText(display)).toBeTruthy();
+    fireEvent.click(trigger);
+    const popup = within(screen.getByRole('dialog', { name: 'Due' }));
+    const field = popup.getByLabelText<HTMLInputElement>('Due');
+    expect(field.type).toBe(mode === 'date' ? 'date' : 'datetime-local');
+    expect(field.value).toBe(value);
+    expect(popup.getByText(display).getAttribute('aria-hidden')).toBe('true');
+    fireEvent.change(field, { target: { value: next } });
+    expect(popup.getByText(nextDisplay)).toBeTruthy();
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.change(field, { target: { value: '' } });
+    expect(popup.queryByText(nextDisplay)).toBeNull();
+    expect(field.value).toBe('');
+  }
+);

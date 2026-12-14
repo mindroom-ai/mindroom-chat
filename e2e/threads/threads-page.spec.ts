@@ -31,14 +31,14 @@ const PASSWORD = 'all-threads-e2e-password';
 const RUN = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const SPACE = 'Paper Workshop';
 const SKETCH_ROOM = 'Sketch Pad';
-const CUTTING_ROOM = 'Cutting Table';
+const CUTTING_ROOM = 'Cutting Table for the Weekend Folded Paper and Envelope Exhibit';
 const SKETCH = 'Draw lantern patterns';
 const CUTTING = 'Cut folded paper stars';
 const UNSPACED = 'Sort envelope samples';
 const HUMAN_DM = 'Swap bookmark templates';
 const AGENT_DM = 'Choose a paper size';
 const TITLES = [SKETCH, CUTTING, UNSPACED, HUMAN_DM, AGENT_DM];
-const SAVED_VIEW = 'Workshop this month';
+const SAVED_VIEW = 'Workshop this month: lantern patterns, paper stars and envelope samples';
 const RENAMED_VIEW = 'Monthly workshop review';
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -71,6 +71,27 @@ const openScope = async (page: Page) => {
 const openViews = (page: Page) => openFilterFacet(overview(page), 'Saved');
 const viewButton = (panel: Locator, name: string) =>
   panel.getByRole('tabpanel').getByRole('button', { name, exact: true });
+
+const expectListRowActionsToFit = async (row: Locator) => {
+  await expect(row).toBeVisible();
+  expect(
+    await row.evaluate((element) => {
+      const list = element.parentElement!;
+      const left = list.getBoundingClientRect().left + list.clientLeft;
+      const right = left + list.clientWidth;
+      const buttons = [...element.querySelectorAll('button')];
+      return {
+        overflow: list.scrollWidth - list.clientWidth,
+        actionsFit:
+          buttons.length > 0 &&
+          buttons.every((button) => {
+            const box = button.getBoundingClientRect();
+            return box.left >= left - 1 && box.right <= right + 1;
+          }),
+      };
+    })
+  ).toEqual({ overflow: 0, actionsFit: true });
+};
 
 const applyView = async (page: Page, name: string) => {
   const panel = await openViews(page);
@@ -414,6 +435,7 @@ test('scope includes a Space subtree, excludes individual rooms, and exposes rem
     name: `Exclude: ${CUTTING_ROOM}`,
     exact: true,
   });
+  await expectListRowActionsToFit(excludeCutting.locator('..'));
   await excludeCutting.click();
   await expect(excludeCutting).toHaveAttribute('aria-pressed', 'true');
   await expect(includeSpace).toBeChecked();
@@ -517,6 +539,7 @@ test('time filters seeded events and named views persist across devices and relo
     await expect(viewButton(secondViews, SAVED_VIEW)).toHaveCount(0);
 
     const views = await saveCurrentThreadFilter(overview(page), SAVED_VIEW);
+    await expectListRowActionsToFit(viewButton(views, SAVED_VIEW).locator('..'));
     await expect(views.getByText('Saved views', { exact: true })).toBeVisible();
     await expect(chipLabel(page, SAVED_VIEW)).toBeVisible();
     await expect(removeChip(page, `Include: ${SPACE}`)).toHaveCount(0);

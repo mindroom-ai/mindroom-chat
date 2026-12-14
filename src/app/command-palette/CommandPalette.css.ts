@@ -1,6 +1,7 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { SheetFooter } from '../ui/DialogChrome.css';
+import { inlineScrollFadeReach } from '../ui/inlineScrollFade.css';
 import { touchTarget } from '../ui/styles/touchTarget';
 
 export const Palette = style({
@@ -64,11 +65,17 @@ export const PageChipTitle = style({
   textOverflow: 'ellipsis',
 });
 
+const tabInset = '20px';
+const tabFadeReach = `calc(${tabInset} + 1.75rem)`;
+
 // One row of tabs under the field; on a narrow screen it scrolls sideways.
 export const Tabs = style({
   display: 'flex',
   gap: 4,
-  padding: '0 20px 12px',
+  paddingBlockEnd: toRem(12),
+  paddingInline: tabInset,
+  vars: { [inlineScrollFadeReach]: tabFadeReach },
+  scrollPaddingInline: tabFadeReach,
   overflowX: 'auto',
   overscrollBehaviorInline: 'contain',
   // The row scrolls by swipe or by switching tabs; a scrollbar under it would read as a divider.

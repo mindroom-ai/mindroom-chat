@@ -1,4 +1,4 @@
-import type { KeyboardEvent, RefObject } from 'react';
+import type { KeyboardEvent, Ref, RefObject } from 'react';
 import { Icon, Icons, Spinner, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useComposingCheck } from '../../lib/hooks/useComposingCheck';
@@ -25,6 +25,7 @@ export type TimelineFindBarProps = {
 };
 
 export function TimelineFindBar({
+  ref,
   inputRef,
   query,
   onQueryChange,
@@ -37,7 +38,7 @@ export function TimelineFindBar({
   onNext,
   onPrevious,
   onClose,
-}: TimelineFindBarProps) {
+}: TimelineFindBarProps & { ref?: Ref<HTMLDivElement> }) {
   const { t } = useTranslation();
   const composing = useComposingCheck();
   const hasQuery = query.trim().length > 0;
@@ -72,83 +73,95 @@ export function TimelineFindBar({
   };
 
   return (
-    <Surface
-      role="search"
-      aria-label={t('timelineFind.label')}
-      className={css.Bar}
-      data-owns-focus="true"
-      onKeyDown={onKeyDown}
-    >
-      <div className={css.Field}>
-        <TextField
-          ref={inputRef}
-          className={css.Input}
-          type="text"
-          role="searchbox"
-          aria-label={t('timelineFind.label')}
-          before={<Icon src={Icons.Search} size="100" aria-hidden />}
-          clear={
-            query.length > 0
-              ? { label: t('commandPalette.clearSearch'), onClear: () => onQueryChange('') }
-              : undefined
-          }
-          placeholder={t('timelineFind.placeholder')}
-          autoComplete="off"
-          spellCheck={false}
-          value={query}
-          onChange={(event) => onQueryChange(event.currentTarget.value)}
-        />
-      </div>
-      <Text as="span" size="T200" priority="300" className={css.Status} aria-live="polite">
-        {showSearching && <Spinner size="50" variant="Secondary" aria-hidden />}
-        {counter}
-      </Text>
-      {onLoadOlder && hasMoreOlder && !searchingOlder && hasQuery && (
-        <Chip type="button" radii="Pill" size="400" disabled={loadingOlder} onClick={onLoadOlder}>
-          <Text size="L400">
-            {t(loadingOlder ? 'timelineFind.loadingOlder' : 'timelineFind.loadOlder')}
+    <div className={css.Anchor}>
+      <Surface
+        ref={ref}
+        role="search"
+        aria-label={t('timelineFind.label')}
+        className={css.Bar}
+        data-owns-focus="true"
+        onKeyDown={onKeyDown}
+      >
+        <div className={css.PrimaryRow}>
+          <div className={css.Field}>
+            <TextField
+              ref={inputRef}
+              className={css.Input}
+              type="text"
+              role="searchbox"
+              aria-label={t('timelineFind.label')}
+              before={<Icon src={Icons.Search} size="100" aria-hidden />}
+              clear={
+                query.length > 0
+                  ? { label: t('commandPalette.clearSearch'), onClear: () => onQueryChange('') }
+                  : undefined
+              }
+              placeholder={t('timelineFind.placeholder')}
+              autoComplete="off"
+              spellCheck={false}
+              value={query}
+              onChange={(event) => onQueryChange(event.currentTarget.value)}
+            />
+          </div>
+          <Text as="span" size="T200" priority="300" className={css.Status} aria-live="polite">
+            {showSearching && <Spinner size="50" variant="Secondary" aria-hidden />}
+            {counter && <span className={css.Counter}>{counter}</span>}
           </Text>
-        </Chip>
-      )}
-      <div className={css.Actions}>
-        {(
-          [
-            ['findPrevious', t('timelineFind.previous'), Icons.ChevronTop, onPrevious],
-            ['findNext', t('timelineFind.next'), Icons.ChevronBottom, onNext],
-          ] as const
-        ).map(([shortcut, label, icon, onClick]) => (
-          <IconTooltip key={shortcut} label={label} shortcut={shortcut}>
-            {(ref) => (
-              <IconButton
-                ref={ref}
-                type="button"
-                size="300"
-                radii="Pill"
-                aria-label={label}
-                aria-keyshortcuts={ariaShortcut(shortcut)}
-                disabled={matchCount === 0}
-                onClick={onClick}
-              >
-                <Icon size="100" src={icon} aria-hidden />
-              </IconButton>
-            )}
-          </IconTooltip>
-        ))}
-        <IconTooltip label={t('timelineFind.close')}>
-          {(ref) => (
-            <IconButton
-              ref={ref}
-              type="button"
-              size="300"
-              radii="Pill"
-              aria-label={t('timelineFind.close')}
-              onClick={onClose}
-            >
-              <Icon size="100" src={Icons.Cross} aria-hidden />
-            </IconButton>
-          )}
-        </IconTooltip>
-      </div>
-    </Surface>
+          <div className={css.Actions}>
+            {(
+              [
+                ['findPrevious', t('timelineFind.previous'), Icons.ChevronTop, onPrevious],
+                ['findNext', t('timelineFind.next'), Icons.ChevronBottom, onNext],
+              ] as const
+            ).map(([shortcut, label, icon, onClick]) => (
+              <IconTooltip key={shortcut} label={label} shortcut={shortcut}>
+                {(ref) => (
+                  <IconButton
+                    ref={ref}
+                    type="button"
+                    size="300"
+                    radii="Pill"
+                    aria-label={label}
+                    aria-keyshortcuts={ariaShortcut(shortcut)}
+                    disabled={matchCount === 0}
+                    onClick={onClick}
+                  >
+                    <Icon size="100" src={icon} aria-hidden />
+                  </IconButton>
+                )}
+              </IconTooltip>
+            ))}
+            <IconTooltip label={t('timelineFind.close')}>
+              {(ref) => (
+                <IconButton
+                  ref={ref}
+                  type="button"
+                  size="300"
+                  radii="Pill"
+                  aria-label={t('timelineFind.close')}
+                  onClick={onClose}
+                >
+                  <Icon size="100" src={Icons.Cross} aria-hidden />
+                </IconButton>
+              )}
+            </IconTooltip>
+          </div>
+        </div>
+        {onLoadOlder && hasMoreOlder && !searchingOlder && hasQuery && (
+          <Chip
+            className={css.LoadOlder}
+            type="button"
+            radii="Pill"
+            size="400"
+            disabled={loadingOlder}
+            onClick={onLoadOlder}
+          >
+            <Text size="L400">
+              {t(loadingOlder ? 'timelineFind.loadingOlder' : 'timelineFind.loadOlder')}
+            </Text>
+          </Chip>
+        )}
+      </Surface>
+    </div>
   );
 }

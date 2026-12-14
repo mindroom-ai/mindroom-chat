@@ -4,7 +4,7 @@ import { menuItemRadius } from '../../ui/glass/Surface.css';
 import * as segmented from '../../ui/styles/Segmented.css';
 import { touchTarget } from '../../ui/styles/touchTarget';
 import { NARROW_BAR, SPLIT_CONTROL_SIZE, SplitFilterButton } from './RoomThreadOverview.css';
-import { Clear } from './ThreadFilterDropdown.css';
+import { Clear, OptionRow } from './ThreadFilterDropdown.css';
 
 const visuallyHidden = {
   position: 'absolute',
@@ -37,7 +37,7 @@ export const SplitClear = style([
   },
 ]);
 
-// Keep the tightly packed Saved view form controls touchable without overlapping hit layers.
+// Keep the stacked saved view actions touchable without adding overlapping hit layers.
 const touchBlockSize = style({ '@media': { '(pointer: coarse)': { minBlockSize: '44px' } } });
 const touchControl = style([
   touchBlockSize,
@@ -167,9 +167,25 @@ export const FooterButton = style([
 ]);
 export const FooterClear = style([FooterButton, { marginInlineStart: 'auto' }]);
 
-export const SavedViewField = style({ flex: 1, minInlineSize: 0 });
-export const SavedViewAction = style([touchControl, { flexShrink: 0 }]);
-export const SavedViewSave = style([SavedViewAction, { alignSelf: 'stretch' }]);
+export const SavedViewForm = style([OptionRow, { selectors: { '&&': { alignItems: 'stretch' } } }]);
+// Stretch FieldChrome and its inset field with the form row, not just the flex item.
+export const SavedViewField = style({ display: 'grid', flex: 1, minInlineSize: 0 });
+export const SavedViewSaveInput = style({
+  '@media': { '(pointer: coarse)': { selectors: { '&&&': { minBlockSize: toRem(36) } } } },
+});
+export const SavedViewAction = style([
+  touchControl,
+  {
+    flexShrink: 0,
+    // Let the editing buttons stretch to the field instead of using the icon size for height.
+    selectors: { [`${SavedViewForm} > &&`]: { blockSize: 'auto' } },
+  },
+]);
+// KitButton already provides the 44px block hit area, even when stretched to just 36px.
+export const SavedViewSave = style({
+  flexShrink: 0,
+  '@media': { '(pointer: coarse)': { minInlineSize: '44px' } },
+});
 export const SavedViewApply = style([
   Clear,
   touchBlockSize,

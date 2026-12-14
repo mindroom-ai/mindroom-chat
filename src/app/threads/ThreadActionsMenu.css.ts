@@ -11,6 +11,8 @@ export const ThreadMenu = style({
     'calc(100dvh - 4.5rem - var(--app-inset-top, env(safe-area-inset-top, 0px)) - env(safe-area-inset-bottom, 0px))',
 });
 
+export const TagsView = style({ inlineSize: 'min(20rem, calc(100vi - 1rem))' });
+
 export const ThreadMenuRows = style({
   minHeight: 0,
   overflowY: 'auto',
