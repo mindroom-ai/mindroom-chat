@@ -254,7 +254,7 @@ export const useReadingToolbarFit = (
   }, [rowRef, toolbarRef, onFit]);
 };
 
-const OCCUPIED = `a, button, input, select, textarea, summary, [tabindex], [role="button"], [role="link"], [role="img"], [contenteditable], pre, table, img, svg, video, audio, canvas, iframe`;
+const OCCUPIED = `button, input, select, textarea, summary, [tabindex], [role="button"], [role="img"], [contenteditable], pre, table, img, svg, video, audio, canvas, iframe`;
 const READING_FITS = ['menu', 'compact', 'regular', 'full'] as const;
 type Clearance = {
   offset?: number;
@@ -307,9 +307,12 @@ const readingClearance = (
   };
   const range = document.createRange();
   const scan = (node: Node) => {
-    if (node instanceof Text && node.data.trim()) {
-      range.selectNodeContents(node);
-      Array.from(range.getClientRects()).forEach((rect) => occupy(rect));
+    const link = node instanceof Element && node.matches('a, [role="link"]');
+    if ((node instanceof Text && node.data.trim()) || link) {
+      // Include descendants: an inline link's fragments can miss a block image.
+      range.selectNode(node);
+      for (const rect of range.getClientRects()) occupy(rect);
+      return;
     }
     if (!(node instanceof Element) || node === toolbar) return;
     const boxes = Array.from(node.getClientRects());

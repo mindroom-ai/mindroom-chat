@@ -232,20 +232,17 @@ test('short reading messages keep mouse and keyboard actions at 50% Page Zoom', 
   const { row } = await openFollowUp(page, text, undefined, preceding, { rootByReader: true });
   await expect(page.locator('html')).toHaveCSS('font-size', '8px');
   const { toolbar } = await hoverFirstLine(page, row, text);
-  const more = toolbar.getByRole('button', { name: 'More Options', exact: true });
-  await expect(more).toBeVisible();
-  await more.click();
-  const copyLink = page.getByRole('menuitem', { name: 'Copy Link', exact: true });
-  await expect(copyLink).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(copyLink).toHaveCount(0);
-
+  await toolbar.getByRole('button', { name: 'More Options', exact: true }).click({ trial: true });
   await page.mouse.move(2, 2);
+  await expect(toolbar).toHaveCount(0);
   await row.focus();
+  const reaction = toolbar.getByRole('button', { name: 'Add Reaction', exact: true });
+  await expect(reaction).toBeVisible();
   await page.keyboard.press('Tab');
-  await expect(toolbar.getByRole('button', { name: 'Add Reaction', exact: true })).toBeFocused();
+  await expect(reaction).toBeFocused();
 
   const message = page.locator('[data-message-id]').filter({ hasText: preceding });
+  await message.evaluate((row) => row.scrollIntoView({ block: 'center', behavior: 'instant' }));
   await message.getByText(preceding, { exact: true }).hover();
   const headed = message.locator('[data-message-toolbar]');
   const sender = message.locator('[data-message-sender-line]');

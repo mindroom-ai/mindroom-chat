@@ -205,10 +205,7 @@ export const MessageOptionsBaseCollapsed = style({
   },
 });
 
-/**
- * Phone reading, Bubble and Compact rows keep the pill above their header and content rather
- * than trying to fit it beside the sender and time.
- */
+/** Embedded, Bubble and Compact messages anchor the pill above their content. */
 export const MessageOptionsBaseAbove = style({
   insetBlockStart: toRem(-26),
   '@media': {
