@@ -329,6 +329,12 @@ export const useRoomWindowPaginator = (o: {
       const direction = back ? Direction.Backward : Direction.Forward;
       const tokenBefore = edge?.getPaginationToken(direction);
       const edgeEventBefore = edge && loadedEdgeEventId(edge, back);
+      // A retained live reset can change only the forward edge of a back page's window.
+      const tail = back ? lastRoomTimelineRef.current : undefined;
+      const forwardEdge = () =>
+        tail?.getPaginationToken(Direction.Forward) ??
+        tail?.getNeighbouringTimeline(Direction.Forward);
+      const forwardEdgeBefore = forwardEdge();
       const rowsBefore = roomRowsRef.current.length;
       const page = paginateRoom(back);
       if (back && backPageRef.current?.page === page) {
@@ -341,7 +347,8 @@ export const useRoomWindowPaginator = (o: {
         if (!edge || !alive()) return;
         const progressed =
           edge.getPaginationToken(direction) !== tokenBefore ||
-          loadedEdgeEventId(edge, back) !== edgeEventBefore;
+          loadedEdgeEventId(edge, back) !== edgeEventBefore ||
+          forwardEdge() !== forwardEdgeBefore;
         if (!back) {
           if (progressed) setSettledRoomPage({ rowsBefore, chainReplaced: false });
           return;

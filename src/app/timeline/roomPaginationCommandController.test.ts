@@ -184,6 +184,48 @@ const mountRoomPagination = async (
   };
 };
 
+const makeBackSentinelWindow = () => {
+  let reachBackEdge!: () => void;
+  function Window({ timeline, setTimeline, paginateRoom }: PaginationWindowProps) {
+    const { linkedTimelines, range } = timeline;
+    const rows = linkedTimelines.flatMap((tl) => tl.getEvents());
+    const rowsRef = useLatestRef(rows);
+    // There is no cached history. The short window's back sentinel, if mounted, is in view.
+    const showBack = range.start > 0 || canPageRoom(linkedTimelines[0], Direction.Backward);
+    const scroller = {
+      scrollTop: 0,
+      offsetHeight: 720,
+      getBoundingClientRect: () => ({ top: 0, bottom: 720, height: 720 }),
+      querySelector: (selector: string) =>
+        showBack && selector.includes('data-paginator-anchor="B"')
+          ? { getBoundingClientRect: () => ({ top: 1, bottom: 2 }) }
+          : null,
+    } as unknown as HTMLElement;
+    const { paginator, settledRoomPage } = useRoomWindowPaginator({
+      alive: () => true,
+      roomRows: rows,
+      roomRowsRef: rowsRef,
+      activeTimelineRange: range,
+      activeRangeRef: useLatestRef(range),
+      loadedRangeOfRef: React.useRef((next: ItemRange) => next),
+      firstRoomTimelineRef: useLatestRef(linkedTimelines[0]),
+      lastRoomTimelineRef: useLatestRef(linkedTimelines.at(-1)),
+      scrollRef: useLatestRef(scroller as HTMLElement | null),
+      setTimeline,
+      paginateRoom,
+      suppressFocusPaginationRef: React.useRef(false),
+      windowLimit: 50,
+      getScrollElement: () => scroller,
+      deferAutomaticPagination: () => true,
+      readAhead: true,
+    });
+    useRetryAfterPageWithoutRows(settledRoomPage, rowsRef, paginator.retryPagination);
+    reachBackEdge = paginator.retryPagination;
+    return null;
+  }
+  return { Window, reachBackEdge: () => reachBackEdge() };
+};
+
 describe('useRoomPaginationCommandController', () => {
   it.each([
     { reason: 'the reader switches rooms', leftRoom: true },
@@ -233,8 +275,22 @@ describe('useRoomPaginationCommandController', () => {
 
     const shown = page.view.timeline;
     const token = first.getPaginationToken(Direction.Backward);
-    finish(change.startKnown ? { status: 'start-known' } : cacheHit);
+    // Cache order can put a later live event in this page, even at the same millisecond.
+    const incoming = change.retainOnReset
+      ? new MatrixEvent({ ...overlap.event, origin_server_ts: loaded.getTs() })
+      : undefined;
+    finish(
+      change.startKnown
+        ? { status: 'start-known' }
+        : incoming
+          ? { ...cacheHit, events: [incoming, message(1)] }
+          : cacheHit
+    );
     await act(() => work);
+    if (incoming) {
+      await room.addLiveEvents([new MatrixEvent(incoming.event)], { addToState: false });
+      expect(timelineSet.getTimelineForEvent(incoming.getId())).toBe(room.getLiveTimeline());
+    }
     expect(room.findEventById('$1')).toBeUndefined();
     expect(first.getPaginationToken(Direction.Backward)).toBe(token);
     expect(page.view.timeline).toBe(shown);
@@ -332,6 +388,36 @@ describe('useRoomPaginationCommandController', () => {
     }
   });
 
+  it.each([false, true])(
+    'retries older history when a permalink keeps showing the former live timeline (linked: %s)',
+    async (linked) => {
+      const { mx, room, message, first, loaded, initial, cacheHit } = makePaginationRoom('live');
+      loadRoomCachedPaginationSnapshotMock.mockClear();
+      const finish = deferCacheSnapshot();
+      loadRoomCachedPaginationSnapshotMock.mockResolvedValueOnce(cacheHit);
+      const { Window, reachBackEdge } = makeBackSentinelWindow();
+      const page = await mountRoomPagination(mx, room, initial, Window);
+      onTestFinished(page.unmount);
+
+      act(reachBackEdge);
+      room.resetLiveTimeline('new-live', 'old-forward');
+      await room.addLiveEvents([message(4)], { addToState: false });
+      expect(first.getPaginationToken(Direction.Backward)).toBe('before');
+      const live = room.getLiveTimeline();
+      if (linked) {
+        room.getUnfilteredTimelineSet().addEventsToTimeline([loaded], true, false, live, 'linked');
+      }
+      expect(getLinkedTimelines(first)).toEqual(linked ? [first, live] : [first]);
+      expect(page.view.timeline).toBe(initial);
+      await act(async () => finish({ ...cacheHit, events: [message(0)] }));
+
+      expect(room.findEventById('$0')).toBeUndefined();
+      expect(first.getEvents().map((event) => event.getId())).toEqual(['$1', '$2', '$3']);
+      expect(page.view.timeline.range).toEqual({ start: 2, end: 3 });
+      expect(loadRoomCachedPaginationSnapshotMock).toHaveBeenCalledTimes(2);
+    }
+  );
+
   it('recovers the tokenless live edge when an old forward page links it after a jump to latest', async () => {
     const { mx, room, message } = makePaginationRoom();
     mx.store.storeRoom(room);
@@ -349,44 +435,7 @@ describe('useRoomPaginationCommandController', () => {
     });
     loadRoomCachedPaginationSnapshotMock.mockClear().mockResolvedValue({ status: 'cache-miss' });
     const finishSnapshot = deferCacheSnapshot();
-    let reachBackEdge!: () => void;
-    function Window({ timeline, setTimeline, paginateRoom }: PaginationWindowProps) {
-      const { linkedTimelines, range } = timeline;
-      const rows = linkedTimelines.flatMap((tl) => tl.getEvents());
-      const rowsRef = useLatestRef(rows);
-      // There is no cached history. The short window's back sentinel, if mounted, is in view.
-      const showBack = range.start > 0 || canPageRoom(linkedTimelines[0], Direction.Backward);
-      const scroller = {
-        scrollTop: 0,
-        offsetHeight: 720,
-        getBoundingClientRect: () => ({ top: 0, bottom: 720, height: 720 }),
-        querySelector: (selector: string) =>
-          showBack && selector.includes('data-paginator-anchor="B"')
-            ? { getBoundingClientRect: () => ({ top: 1, bottom: 2 }) }
-            : null,
-      } as unknown as HTMLElement;
-      const { paginator, settledRoomPage } = useRoomWindowPaginator({
-        alive: () => true,
-        roomRows: rows,
-        roomRowsRef: rowsRef,
-        activeTimelineRange: range,
-        activeRangeRef: useLatestRef(range),
-        loadedRangeOfRef: React.useRef((next: ItemRange) => next),
-        firstRoomTimelineRef: useLatestRef(linkedTimelines[0]),
-        lastRoomTimelineRef: useLatestRef(linkedTimelines.at(-1)),
-        scrollRef: useLatestRef(scroller as HTMLElement | null),
-        setTimeline,
-        paginateRoom,
-        suppressFocusPaginationRef: React.useRef(false),
-        windowLimit: 50,
-        getScrollElement: () => scroller,
-        deferAutomaticPagination: () => true,
-        readAhead: true,
-      });
-      useRetryAfterPageWithoutRows(settledRoomPage, rowsRef, paginator.retryPagination);
-      reachBackEdge = paginator.retryPagination;
-      return null;
-    }
+    const { Window, reachBackEdge } = makeBackSentinelWindow();
     const { view, show, paginate, unmount, setRoomHasMoreCachedBack, persistRoomEventCache } =
       await mountRoomPagination(
         mx,
