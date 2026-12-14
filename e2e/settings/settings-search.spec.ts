@@ -240,7 +240,10 @@ test.describe('notification scope on a touch phone', () => {
               ),
               overlapsPicker: lines.some(
                 (rect) =>
-                  rect.right > control.left && rect.bottom > control.top && rect.top < control.bottom
+                  rect.right > control.left &&
+                  rect.left < control.right &&
+                  rect.bottom > control.top &&
+                  rect.top < control.bottom
               ),
             };
           });
