@@ -2,6 +2,7 @@ import { createContext, useContext, useId, useLayoutEffect, type ReactNode } fro
 import type { HTMLReactParserOptions } from 'html-react-parser';
 import type { TFunction } from 'i18next';
 import { Icons, type IconSrc } from 'folds';
+import type { ThreadApprovals } from '../../approvals/ThreadApprovalProvider';
 import type { ToolApprovalStatus } from '../../matrix/protocol/toolApproval';
 import type { ToolJobHandle } from '../../matrix/protocol/toolJobHandle';
 import type { ReplyCompaction } from '../../matrix/protocol/compactions';
@@ -21,6 +22,7 @@ export type ToolCallMessage = {
   threadId?: string;
   sender?: string;
   passive?: boolean;
+  passiveApprovals?: Pick<ThreadApprovals, 'records' | 'now'>;
 };
 export const ToolCallMessageContext = createContext<ToolCallMessage | undefined>(undefined);
 

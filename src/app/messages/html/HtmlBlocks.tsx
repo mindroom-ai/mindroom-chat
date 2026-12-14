@@ -426,9 +426,9 @@ const secretRequestMarkers = (
 const useToolCallStates = (reply: ReplyToolCalls): ReadonlyMap<number, ToolCallState> => {
   const message = useContext(ToolCallMessageContext);
   const approvalsContext = useThreadApprovals();
-  const eventId = message?.passive ? undefined : message?.eventId;
-  const context = message?.passive ? undefined : approvalsContext;
-  const secrets = useInlineSecretRequests(eventId);
+  const eventId = message?.eventId;
+  const context = message?.passive ? message.passiveApprovals : approvalsContext;
+  const secrets = useInlineSecretRequests(message?.passive ? undefined : eventId);
   const inputs = [eventId, context?.records, context?.now, secrets];
   if (reply.last?.inputs.every((input, index) => input === inputs[index])) return reply.last.states;
 
