@@ -341,9 +341,11 @@ export const useToolbarClearance = (
           window.innerHeight,
           scroller.getBoundingClientRect().bottom - readScrollPadding(scroller).bottom
         );
+        // The pointer must be able to reach the pill without leaving the hovered row first.
+        const firstTop = Math.max(covered, -bar.height);
         const lastTop = Math.min(rowRect.height, visibleBottom - rowRect.top - bar.height);
         const fallback = Math.min(resting, lastTop);
-        const firstY = rowRect.top + Math.min(covered, fallback);
+        const firstY = rowRect.top + Math.min(firstTop, fallback);
         const lastY = rowRect.top + lastTop + bar.height;
         const rowsInReach = Array.from(scroller.querySelectorAll('[data-message-id]')).filter(
           (message) => {
@@ -359,21 +361,21 @@ export const useToolbarClearance = (
         const blockers = [...folds, ...canvases, ...rowsInReach.flatMap(targetsIn)];
         const overlaps = (at: number, span: Span) => at < span.bottom && at + bar.height > span.top;
         const clearAt = (at: number) => !blockers.some((span) => overlaps(at, span));
-        if (top + bar.height > bodyTop || top < covered - 0.5 || top > lastTop || !clearAt(top)) {
+        if (top + bar.height > bodyTop || top < firstTop || top > lastTop || !clearAt(top)) {
           // Keep the usual sender-line clearance above the body. When moving inside or below the
           // row, check its other hit targets as well.
           blockers.push(...targetsIn(row));
           if (senderLine) blockers.push(senderLine);
-          const fits = (at: number) => at >= covered && at <= lastTop && clearAt(at);
+          const fits = (at: number) => at >= firstTop && at <= lastTop && clearAt(at);
           if (fits(rowRect.height)) {
             top = rowRect.height;
           } else if (!fits(top)) {
-            // Neither edge nor the usual travel position fits. Clear hit targets below the banner;
-            // the pill can straddle the row end without a hover gap.
+            // Neither edge nor the usual travel position fits. Find room clear of hit targets
+            // while still touching the row.
             blockers.sort((a, b) => a.top - b.top);
             const clearTop = blockers.reduce(
               (at, span) => (overlaps(at, span) ? span.bottom : at),
-              covered
+              firstTop
             );
             // With no full slot, move up rather than cover a hit target at the resting position.
             top = fits(clearTop)

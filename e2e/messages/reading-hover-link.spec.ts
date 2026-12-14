@@ -15,7 +15,12 @@ const label = 'caption proof thread';
 const intro = "Review the print team's notes in the ";
 const href = 'https://print-studio.test/proof';
 
-const openProof = async (page: Page, width: number, height: number, threeLines = false) => {
+const openProof = async (
+  page: Page,
+  width: number,
+  height: number,
+  { threeLines = false, nextIsLatest = false } = {}
+) => {
   test.skip(!(await disposableHomeserverIsUp()), 'Test homeserver is not running.');
   test.setTimeout(120_000);
   await page.setViewportSize({ width, height });
@@ -29,6 +34,12 @@ const openProof = async (page: Page, width: number, height: number, threeLines =
   await join(reader, room);
   const thread = await say(writer, room, 'Print proof handoff');
   await say(writer, room, 'The proofs are ready.', thread);
+  if (nextIsLatest) {
+    for (let index = 1; index <= 20; index += 1) {
+      // eslint-disable-next-line no-await-in-loop -- keep the replies in order
+      await say(writer, room, `Previous proof note ${index}.`, thread);
+    }
+  }
   const lead = await say(writer, room, 'A short checklist for the print team.', thread);
   const plain = `${intro}${label}.`;
   const linked = `${intro}<a href="${href}">${label}</a>.`;
@@ -39,8 +50,10 @@ const openProof = async (page: Page, width: number, height: number, threeLines =
     formatted_body: `<p>${lines(linked).join('<br>')}</p>`,
   });
   const next = await say(writer, room, 'Leave final wording in the linked conversation.', thread);
-  await say(writer, room, 'Keep one copy of the final proof at the desk.', thread);
-  await say(writer, room, 'We will check the translated labels in the morning.', thread);
+  if (!nextIsLatest) {
+    await say(writer, room, 'Keep one copy of the final proof at the desk.', thread);
+    await say(writer, room, 'We will check the translated labels in the morning.', thread);
+  }
 
   await loginWithPassword(page, {
     homeserver: HOMESERVER,
@@ -203,7 +216,7 @@ for (const direction of ['up', 'down'] as const) {
 }
 
 test('the full pill stays clickable between the banner, link and composer', async ({ page }) => {
-  const { row, link } = await openProof(page, 600, 300, true);
+  const { row, link } = await openProof(page, 600, 300, { threeLines: true });
   await placeByBanner(row, -16);
   const before = await readGeometry(link);
   await page.mouse.move(before.point.x, before.point.y);
@@ -216,4 +229,40 @@ test('the full pill stays clickable between the banner, link and composer', asyn
   expect(pill.y).toBeGreaterThanOrEqual(before.link.y + before.link.height);
   expect(pill.y + pill.height).toBeLessThanOrEqual(before.visibleBottom);
   await reactWithFullPill(toolbar);
+});
+
+test('the newest reply keeps its quick reaction within mouse reach of the row', async ({ page }) => {
+  const { link, next } = await openProof(page, 600, 850, { nextIsLatest: true });
+  await expect(next.locator('[data-message-sender-line]')).toHaveCount(0);
+  await next.evaluate((reply) => {
+    const scroller = reply.closest('[data-thread-header-scroller]')!;
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'instant' });
+  });
+  const before = await readGeometry(link);
+  const row = (await next.boundingBox())!;
+  await page.mouse.move(before.point.x, row.y + row.height - 2);
+  const toolbar = next.locator('[data-message-toolbar]');
+  const quick = toolbar.getByRole('button').filter({ hasText: '👍' });
+  await expect(quick).toBeVisible();
+  const pill = (await toolbar.boundingBox())!;
+  // The link blocks the usual spot and there isn't room immediately below the row.
+  const body = (await next.locator('[data-reading-body]').boundingBox())!;
+  expect(before.point.x).toBeGreaterThan(pill.x);
+  expect(before.point.x).toBeLessThan(pill.x + pill.width);
+  expect(before.link.y + before.link.height).toBeGreaterThan(body.y - pill.height);
+  expect(before.link.y).toBeLessThan(body.y);
+  expect(row.y + row.height + pill.height).toBeGreaterThan(before.visibleBottom);
+  expect(pill.y + pill.height).toBeGreaterThanOrEqual(row.y);
+  expect(before.hits).toEqual([true, true]);
+  expect(await readGeometry(link)).toEqual(before);
+
+  const button = (await quick.boundingBox())!;
+  const x = button.x + button.width / 2;
+  const y = button.y + button.height / 2;
+  await page.mouse.move(x, y, { steps: 8 });
+  await page.mouse.click(x, y);
+  await expect(next.locator('[data-reaction-chip]').filter({ hasText: '👍' })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
 });
