@@ -8,6 +8,7 @@ import {
   type DisposableUser,
 } from '../helpers/disposableAccounts';
 import { expectScrollbarBounds } from '../helpers/insetScrollbar';
+import { standInVisualViewport } from '../helpers/keyboardViewport';
 import {
   addRoomToSpace,
   createPrivateRoom,
@@ -391,6 +392,42 @@ test.describe('on phones', () => {
     await expect(
       page.getByRole('menuitemradio', { name: CUTTING_ROOM, exact: true })
     ).toBeVisible();
+  });
+
+  test('a multiline draft scrolls without hiding Send or room shortcuts above the keyboard', async ({
+    page,
+  }) => {
+    await standInVisualViewport(page.context());
+    await page.goto('/threads/');
+    const composer = page.locator('[data-space-composer]');
+    const editor = composer.locator('[contenteditable="true"]');
+    await editor.fill('Fold the paper.');
+    for (let line = 0; line < 9; line += 1) {
+      await editor.press('Shift+Enter');
+      await page.keyboard.insertText('Press the crease.');
+    }
+    await page.evaluate(() => window.__setKeyboardViewport?.(508, 0, 'resize'));
+    await expect(page.locator('html')).toHaveCSS('--app-height', '508px');
+    await expect(editor).toBeFocused();
+    const send = composer.getByRole('button', { name: 'Send message', exact: true });
+    const scrollport = composer.locator('[data-composer-editor-scrollport]');
+    expect(
+      await scrollport.evaluate((el) => el.clientHeight > 0 && el.scrollHeight > el.clientHeight)
+    ).toBe(true);
+    // Tap can scroll a clipped ancestor into view, so check the initial geometry first.
+    expect(
+      await send.evaluate((el) => {
+        const clip = el.closest('[data-space-composer]')!.parentElement!;
+        return el.getBoundingClientRect().bottom - clip.getBoundingClientRect().bottom;
+      })
+    ).toBeLessThanOrEqual(1);
+    await send.tap({ trial: true });
+    await composer
+      .getByRole('group', { name: 'Recent' })
+      .getByRole('button')
+      .first()
+      .tap({ trial: true });
+    await composer.locator('[data-space-composer-picker] button').tap({ trial: true });
   });
 
   test('All threads opens from the drawer and Back works at /threads without a trailing slash', async ({

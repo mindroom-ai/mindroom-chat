@@ -317,7 +317,7 @@ export function AllThreadsComposer({
           <PendingSubmissionPane pending={pane.selected} back={pane.back} docked />
         </>
       )}
-      <div hidden={!!pane.selected}>
+      <div className={css.ComposerEditorSlot} hidden={!!pane.selected}>
         <RoomInput
           pendingThread={pane}
           editor={editor}

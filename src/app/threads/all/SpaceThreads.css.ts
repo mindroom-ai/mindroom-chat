@@ -1,6 +1,7 @@
 import { createContainer, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { Anchor as AiEditAnchor, PhoneSelection } from '../../composer/aiEdit/ComposerAiEdit.css';
+import { Editor, EditorGrid } from '../../editor/Editor.css';
 import { touchInlineReach } from '../../ui/kit/Button.css';
 import { ClearButton } from '../../ui/kit/Fields.css';
 import { overviewInset, overviewZIndex } from '../../ui/styles/RoomOverlay.css';
@@ -118,6 +119,22 @@ export const ComposerDock = style({
   backgroundColor: color.Surface.Container,
   '@media': { '(pointer: coarse)': { rowGap: config.space.S300 } },
 });
+
+const shrinkableColumn = { display: 'flex', flexDirection: 'column', minBlockSize: 0 } as const;
+export const ComposerEditorSlot = style({
+  selectors: { '&:not([hidden])': shrinkableColumn },
+});
+
+// Reserve the same space for the filters as ThreadListHost does, even when the keyboard leaves
+// too little height for the draft. Only constrain the live editor, not the pending pane.
+globalStyle(`${ComposerDock}:has(> ${ComposerEditorSlot}:not([hidden]))`, {
+  maxBlockSize: `calc(100% - ${overviewInset})`,
+});
+const composerInput = `${ComposerEditorSlot} > ${AiEditAnchor}`;
+const composerEditor = `${composerInput} > ${Editor}`;
+globalStyle(`${composerInput}, ${composerEditor}`, shrinkableColumn);
+// The grid can give back text height to the controls; the textarea's own scrollport handles it.
+globalStyle(`${composerEditor} > ${EditorGrid}`, { minBlockSize: 0 });
 
 // Float above the destination bar while keeping AI controls next to the editor in tab order.
 const dockAiEditAnchor = `${ComposerDock} ${AiEditAnchor}`;
