@@ -43,17 +43,25 @@ export const Activity = style({
   display: 'inline-flex',
   alignItems: 'center',
   gap: config.space.S100,
-  color: color.Primary.Main,
+  color: color.SurfaceVariant.OnContainer,
   fontSize: toRem(11.5),
-  whiteSpace: 'nowrap',
-  '::before': {
-    content: '',
-    inlineSize: toRem(5),
-    blockSize: toRem(5),
-    borderRadius: config.radii.Pill,
-    backgroundColor: 'currentColor',
-  },
+  overflowWrap: 'anywhere',
 });
+export const Working = style([
+  Activity,
+  {
+    marginInlineStart: 'auto',
+    color: color.Primary.Main,
+    whiteSpace: 'nowrap',
+    '::before': {
+      content: '',
+      inlineSize: toRem(5),
+      blockSize: toRem(5),
+      borderRadius: config.radii.Pill,
+      backgroundColor: 'currentColor',
+    },
+  },
+]);
 export const Title = style({
   display: '-webkit-box',
   WebkitLineClamp: 2,
