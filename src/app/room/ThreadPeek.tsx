@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Icon, Icons, Text } from 'folds';
+import { Avatar, Icon, Icons, Text } from 'folds';
 import {
   RoomEvent,
   type MatrixClient,
@@ -11,7 +11,7 @@ import { useTranslation } from 'react-i18next';
 import { useHref } from 'react-router-dom';
 import { mergeThreadApprovalEvents } from '../approvals/threadApprovalEvents';
 import { useApprovalDeadlineClock } from '../approvals/useApprovalDeadlineClock';
-import { getAvatarFallbackStyle } from '../avatars/UserAvatar';
+import { UserAvatar } from '../avatars/UserAvatar';
 import { getFinishingEdit, getThreadReplyActivityTs } from '../event-store/threads/streamFinish';
 import {
   getBundledThreadPreviews,
@@ -42,14 +42,16 @@ import {
 import { isKnownRedactedEventId } from '../matrix/eventRevision';
 import { useIgnoredUsers } from '../matrix/hooks/useIgnoredUsers';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { useMediaAuthentication } from '../matrix/hooks/useMediaAuthentication';
 import { getCanonicalAliasRoomId } from '../matrix/matrix';
 import { parseMatrixToRoomEvent } from '../matrix/matrix-to';
+import { mxcUrlToHttp } from '../matrix/mediaUrl';
 import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { isFoldedSecretRequestEvent } from '../matrix/protocol/secretRequestPreview';
 import { collectThreadApprovals } from '../matrix/protocol/threadApprovalModel';
 import { isThreadSummaryContent } from '../matrix/protocol/threadSummary';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../matrix/protocol/toolApproval';
-import { getSenderName } from '../matrix/room';
+import { getMemberAvatarMxc, getSenderName } from '../matrix/room';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import {
   getMessageLinkThreadTitle,
@@ -124,6 +126,7 @@ export function ThreadPeek({
   const language = useAppLanguageCode();
   const [hour24Clock] = useHour24Clock();
   const mx = useMatrixClient();
+  const authenticated = useMediaAuthentication();
   const ignoredUsers = useIgnoredUsers();
   const ignoredSenders = useMemo(() => new Set(ignoredUsers), [ignoredUsers]);
   const sessionId = useActiveSession()?.sessionId;
@@ -227,6 +230,10 @@ export function ThreadPeek({
     t('thread.chip');
   const sender = reply?.getSender();
   const name = sender ? getSenderName(room, sender) : '';
+  const avatarMxc = sender && getMemberAvatarMxc(room, sender);
+  const avatarSrc = avatarMxc
+    ? (mxcUrlToHttp(mx, avatarMxc, authenticated, 32, 32, 'crop') ?? undefined)
+    : undefined;
   const working = useThreadStreamingState(room, threadId);
   const count = Math.max(
     getVisibleThreadMessageCount(thread, (root && getKnownThreadReplyCount(root)) ?? 0) -
@@ -311,9 +318,16 @@ export function ThreadPeek({
           <>
             <div className={css.Byline}>
               {sender && (
-                <span className={css.Initial} style={getAvatarFallbackStyle(sender)} aria-hidden>
-                  {Array.from(name.replace(/^@/, ''))[0]?.toLocaleUpperCase(language)}
-                </span>
+                <Avatar className={css.BylineAvatar} radii="300" aria-hidden>
+                  <UserAvatar
+                    userId={sender}
+                    src={avatarSrc}
+                    alt=""
+                    renderFallback={() =>
+                      Array.from(name.replace(/^@/, ''))[0]?.toLocaleUpperCase(language)
+                    }
+                  />
+                </Avatar>
               )}
               <bdi className={css.Author}>{name}</bdi>
               {ts && Number.isFinite(ts.getTime()) && (

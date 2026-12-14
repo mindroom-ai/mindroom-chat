@@ -76,12 +76,19 @@ const href = (root = ROOT, room = TARGET) => getMatrixToRoomEvent(room, root);
 const event = (
   id: string,
   body: string,
-  options: { root?: string; room?: string; ts?: number; type?: string; content?: IContent } = {}
+  options: {
+    root?: string;
+    room?: string;
+    ts?: number;
+    type?: string;
+    content?: IContent;
+    sender?: string;
+  } = {}
 ) =>
   new MatrixEvent({
     event_id: id,
     room_id: options.room ?? TARGET,
-    sender: AGENT,
+    sender: options.sender ?? AGENT,
     type: options.type ?? 'm.room.message',
     origin_server_ts: options.ts ?? 10,
     content: {
@@ -267,6 +274,7 @@ describe('Thread Peek on message links', () => {
       expect(card.getByText('Harbor operations')).toBeTruthy();
       expect(card.getByRole('heading', { name: 'Berth plans' })).toBeTruthy();
       expect(card.getByText('The latest forecast.')).toBeTruthy();
+      expect(card.getByText('M')).toBeTruthy();
       expect(f.request).not.toHaveBeenCalled();
     }
   );
@@ -301,23 +309,37 @@ describe('Thread Peek on message links', () => {
     expect(lookUp).toHaveBeenCalledTimes(2);
   });
 
-  it('finds a bundle-only reply permalink and identifies its sender in the lazy target room', () => {
-    const bundled = event('$bundle', 'A bundled forecast.', { root: ROOT, ts: 40 });
+  it('finds a bundle-only reply permalink and shows its sender’s target-room avatar', () => {
+    const sender = '@mindroom_navigator:example.org';
+    const bundled = event('$bundle', 'A bundled forecast.', { root: ROOT, ts: 40, sender });
     f.thread.rootEvent?.setUnsigned({
       'm.relations': { 'm.thread': { 'io.mindroom.latest_reply': bundled.event } },
     });
-    const member = event('$scout-member', '', {
+    const member = event('$navigator-member', '', {
       type: 'm.room.member',
-      content: { membership: 'join', displayname: 'Scout' },
+      sender,
+      content: {
+        membership: 'join',
+        displayname: 'Navigator',
+        avatar_url: 'mxc://example.org/nav',
+      },
     });
-    member.event.state_key = AGENT;
+    member.event.state_key = sender;
     f.room.currentState.setStateEvents([member]);
     vi.spyOn(f.room, 'membersLoaded').mockReturnValue(false);
     expect(f.room.findEventById('$bundle')).toBeUndefined();
     render(f.view(renderMatrixMention(f.mx, SOURCE, href('$bundle'), props, 'Read update')));
     const card = openPeek();
     expect(card.getByText('A bundled forecast.')).toBeTruthy();
-    expect(card.getByText(`Scout (\u2066${AGENT}\u2069)`)).toBeTruthy();
+    expect(card.getByText(`Navigator (\u2066${sender}\u2069)`)).toBeTruthy();
+    const avatar = card.getByAltText('');
+    expect(avatar.getAttribute('src')).toBe(
+      'https://example.org/_matrix/media/v3/thumbnail/example.org/nav?width=32&height=32&method=crop'
+    );
+    expect(avatar.closest('[aria-hidden="true"]')).toBeTruthy();
+    fireEvent.error(avatar);
+    expect(card.getByText('N').getAttribute('data-avatar-fallback-id')).toBe(sender);
+    expect(card.queryByAltText('')).toBeNull();
     expect(f.request).not.toHaveBeenCalled();
   });
 
