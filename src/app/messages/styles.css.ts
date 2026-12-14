@@ -249,12 +249,16 @@ export const MessageOptionsBar = style([
 /** The row of buttons and optional separator inside the pill. */
 export const MessageOptionsRow = style({ gap: compactToolbarPadding, alignItems: 'center' });
 
-// Compact pills use the same buttons. Keep the omitted slots measurable without giving them
-// space in the pill, pointer targets or tab stops.
+// Reading pills may use the other end of the row and omit slots without losing their measurements.
+globalStyle(`${MessageOptionsBase}[data-toolbar-side="start"]`, {
+  insetInlineStart: config.space.S400,
+  insetInlineEnd: 'auto',
+});
 globalStyle(`${MessageOptionsBase}[data-toolbar-fit="hidden"]`, { visibility: 'hidden' });
 globalStyle(
   [
-    `[data-toolbar-fit="compact"] ${MessageOptionsRow} > :not([data-reading-action])`,
+    `[data-toolbar-fit="regular"] ${MessageOptionsRow} > [data-reading-action="quick"]`,
+    `[data-toolbar-fit="compact"] ${MessageOptionsRow} > :not([data-reading-action="reply"], [data-reading-action="more"])`,
     `[data-toolbar-fit="reply"] ${MessageOptionsRow} > :not([data-reading-action="reply"])`,
     `[data-toolbar-fit="more"] ${MessageOptionsRow} > :not([data-reading-action="more"])`,
   ].join(', '),

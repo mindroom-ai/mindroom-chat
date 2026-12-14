@@ -14,6 +14,7 @@ import {
   readVisibleTopInset,
 } from '../ui/styles/threadHeaderInset';
 import { MESSAGE_SENDER_TARGET_PX } from './layout/config';
+import { AvatarColumn, ReadingLayout } from './layout/layout.css';
 
 /**
  * Whether focus that just landed on `target` came from the keyboard. A click on a message gives
@@ -254,10 +255,9 @@ export const useReadingToolbarFit = (
   }, [rowRef, toolbarRef, onFit]);
 };
 
-const OCCUPIED_CONTENT =
-  'a, button, input, select, textarea, summary, [tabindex], [role="button"], [role="link"], [contenteditable], pre, table, img, svg, video, audio, canvas, iframe';
+const OCCUPIED_CONTENT = `a, button, input, select, textarea, summary, [tabindex], [role="button"], [role="link"], [contenteditable], pre, table, img, svg, video, audio, canvas, iframe, .${AvatarColumn}`;
 
-type ReadingFit = 'compact' | 'reply' | 'more' | 'hidden';
+type ReadingFit = 'regular' | 'compact' | 'reply' | 'more' | 'hidden';
 
 /** Only measure text fragments in branches that reach the candidate pill. */
 const coversContent = (roots: Element[], bar: DOMRect): boolean => {
@@ -294,9 +294,14 @@ const coversContent = (roots: Element[], bar: DOMRect): boolean => {
 export const useToolbarClearance = (
   rowRef: RefObject<HTMLElement | null>,
   toolbarRef: RefObject<HTMLElement | null>,
-  shown: boolean
+  shown: boolean,
+  reading = false
 ) => {
-  const [clearance, setClearance] = useState<{ offset?: number; fit?: ReadingFit }>();
+  const [clearance, setClearance] = useState<{
+    offset?: number;
+    fit?: ReadingFit;
+    atStart: boolean;
+  }>();
   const clearanceRef = useRef<typeof clearance>(undefined);
   clearanceRef.current = clearance;
   // The toolbar's usual offset from the top of its row, measured while it sits there.
@@ -310,6 +315,8 @@ export const useToolbarClearance = (
     }
     const scroller = findScroller(row);
     if (!scroller) return undefined;
+    const readingBody = reading ? row.querySelector('[data-reading-body]') : null;
+    const layout = readingBody?.closest(`.${ReadingLayout}`);
     let frame = 0;
     const place = () => {
       frame = 0;
@@ -336,7 +343,7 @@ export const useToolbarClearance = (
       );
       const sender = row.querySelector(SENDER_LINE);
       const senderRect = sender?.getBoundingClientRect();
-      const offsetFor = (left: number, right: number, fit?: ReadingFit) => {
+      const offsetFor = (left: number, right: number, currentOffset?: number) => {
         const underBar = (rect: DOMRect): Span[] =>
           rect.width > 0 && rect.left < right && rect.right > left
             ? [{ top: rect.top - rowRect.top, bottom: rect.bottom - rowRect.top }]
@@ -351,20 +358,22 @@ export const useToolbarClearance = (
           ),
           senderRect && underBar(senderRect)[0],
           contentActions.flatMap(underBar),
-          fit === previous?.fit ? previous?.offset : undefined
+          currentOffset
         );
       };
 
-      const readingBody = row.querySelector('[data-reading-body]');
-      const actions = readingBody && toolbar.querySelector('[data-message-toolbar] > *');
+      const actions = layout && toolbar.querySelector('[data-message-toolbar] > *');
       let fit: ReadingFit | undefined;
       let offset: number | undefined;
-      if (!readingBody || !actions || !bar.width) {
-        offset = offsetFor(bar.left, bar.right);
+      let atStart = false;
+      const wasAtStart = previous?.atStart ?? false;
+      if (!layout || !actions || !bar.width) {
+        offset = offsetFor(bar.left, bar.right, previous?.offset);
       } else {
-        // Hidden actions are out of flow but still measurable. Recompute every candidate at the
-        // same logical end, regardless of the width of the currently displayed pill.
+        // Hidden actions are still measurable. Both sides use the same inset, recovered from the
+        // currently anchored edge so a different width or side never feeds back into the fit.
         const rtl = getComputedStyle(toolbar).direction === 'rtl';
+        const inset = rtl !== wasAtStart ? bar.left - rowRect.left : rowRect.right - bar.right;
         const chrome = bar.width - actions.getBoundingClientRect().width;
         const gap = parseFloat(getComputedStyle(actions).columnGap) || 0;
         const slots = Array.from(actions.children, (element) => ({
@@ -373,34 +382,43 @@ export const useToolbarClearance = (
         })).filter(({ width }) => width > 0);
         const tile = row.closest('[data-timeline-rows] > *');
         const preceding = row.previousElementSibling ?? tile?.previousElementSibling;
-        const nearby = preceding?.querySelectorAll('[data-reading-body]');
-        const roots = sender ? [readingBody, sender] : [readingBody];
-        const candidates = [undefined, 'compact', 'reply', 'more'] as const;
+        const nearby = preceding?.querySelectorAll(`.${ReadingLayout}`);
+        const candidates = [undefined, 'regular', 'compact', 'reply', 'more'] as const;
         fit = 'hidden';
         for (const candidate of candidates) {
-          const visible = slots.filter(
-            ({ action }) =>
-              candidate === undefined ||
-              (candidate === 'compact' ? action !== null : action === candidate)
-          );
-          if (!visible.length) continue;
+          const visible = slots.filter(({ action }) => {
+            if (candidate === undefined) return true;
+            if (candidate === 'regular') return action !== 'quick';
+            if (candidate === 'compact') return action === 'reply' || action === 'more';
+            return action === candidate;
+          });
+          if (!visible.length || (candidate !== undefined && visible.length === slots.length))
+            continue;
           const width =
             chrome +
             visible.reduce((sum, slot) => sum + slot.width, 0) +
             gap * (visible.length - 1);
-          const left = rtl ? bar.left : bar.right - width;
-          const right = rtl ? bar.left + width : bar.right;
-          if (left < rowRect.left - 0.5 || right > rowRect.right + 0.5) continue;
-          const at = offsetFor(left, right, candidate);
-          const top = rowRect.top + (at ?? usual);
-          const content = nearby && top < rowRect.top ? [...roots, ...nearby] : roots;
-          if (coversContent(content, new DOMRect(left, top, width, bar.height))) continue;
-          fit = candidate;
-          offset = at;
-          break;
+          for (const start of [false, true]) {
+            const left = rtl !== start ? rowRect.left + inset : rowRect.right - inset - width;
+            const right = left + width;
+            if (left < rowRect.left - 0.5 || right > rowRect.right + 0.5) continue;
+            const currentOffset =
+              candidate === previous?.fit && start === wasAtStart ? previous?.offset : undefined;
+            const at = offsetFor(left, right, currentOffset);
+            const top = rowRect.top + (at ?? usual);
+            const content = nearby && top < rowRect.top ? [layout, ...nearby] : [layout];
+            if (coversContent(content, new DOMRect(left, top, width, bar.height))) continue;
+            fit = candidate;
+            offset = at;
+            atStart = start;
+            break;
+          }
+          if (fit !== 'hidden') break;
         }
       }
-      if (offset !== previous?.offset || fit !== previous?.fit) setClearance({ offset, fit });
+      if (offset !== previous?.offset || fit !== previous?.fit || atStart !== wasAtStart) {
+        setClearance({ offset, fit, atStart });
+      }
     };
     place();
     const schedule = () => {
@@ -415,12 +433,17 @@ export const useToolbarClearance = (
     if (toolbarRef.current) resize?.observe(toolbarRef.current);
     const senderLine = row.querySelector(SENDER_LINE);
     if (senderLine) resize?.observe(senderLine);
+    // An edit can move the occupied text and link boxes without resizing the row.
+    const edits = readingBody ? new MutationObserver(schedule) : undefined;
+    if (readingBody)
+      edits?.observe(readingBody, { subtree: true, childList: true, characterData: true });
     return () => {
       scroller.removeEventListener('scroll', schedule);
       resize?.disconnect();
+      edits?.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [rowRef, toolbarRef, shown]);
+  }, [rowRef, toolbarRef, shown, reading]);
 
   return clearance;
 };

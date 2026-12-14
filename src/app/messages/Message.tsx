@@ -1225,7 +1225,7 @@ export function Message({
     [phoneTap, openMenu]
   );
   useReadingToolbarFit(baseRef, toolbarRef, readingToolbar ? fitReadingToolbar : undefined);
-  const clearance = useToolbarClearance(baseRef, toolbarRef, floatingToolbar);
+  const clearance = useToolbarClearance(baseRef, toolbarRef, floatingToolbar, reading);
 
   const eventId = mEvent.getId() ?? '';
   const senderId = mEvent.getSender() ?? '';
@@ -1571,6 +1571,7 @@ export function Message({
         ref={toolbarRef}
         data-find-ignore="true"
         data-toolbar-fit={reading && floatingToolbar ? clearance?.fit : undefined}
+        data-toolbar-side={reading && floatingToolbar && clearance?.atStart ? 'start' : undefined}
         className={classNames(
           css.MessageOptionsBase,
           readingToolbar ? css.ReadingToolbar : toolbarAnchorClass

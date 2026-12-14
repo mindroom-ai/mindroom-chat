@@ -165,7 +165,12 @@ export function MessageToolbarQuickReactions({
     return () => observer.disconnect();
   }, [rowRef, fitToRow]);
   return (
-    <div ref={stripRef} className={css.MessageToolbarQuickReactionStrip} hidden={fitToRow && !fits}>
+    <div
+      ref={stripRef}
+      className={css.MessageToolbarQuickReactionStrip}
+      data-reading-action={fitToRow ? undefined : 'quick'}
+      hidden={fitToRow && !fits}
+    >
       <QuickReactionItems items={items} onReaction={onReaction} toolbar relations={relations} />
       {trailingSeparator && <span aria-hidden="true" className={css.MessageToolbarSeparator} />}
     </div>
