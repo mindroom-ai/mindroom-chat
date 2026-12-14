@@ -89,7 +89,7 @@ const slotMatches = (slot: RoomTagSnapshotSlot, events: MatrixEvent[]): boolean 
 
 /** Reuse the room's snapshots when the caller already has its tag events. */
 export const getThreadTagSnapshotMapForState = (
-  roomState: RoomState | null,
+  roomState: RoomState | undefined,
   stateEvents: MatrixEvent[] | undefined,
   trustVersion: number
 ): ReadonlyMap<string, ThreadTagSnapshot> => {
