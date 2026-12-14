@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useReducer, useRef, type ComponentProps } from 'react';
-import type { IContent } from 'matrix-js-sdk';
+import type { IContent, MatrixClient, MatrixEvent } from 'matrix-js-sdk';
 import { RenderMessageContent } from '../../messages/content/RenderMessageContent';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import {
@@ -8,10 +8,24 @@ import {
 } from '../../messages/live/useLiveReplyContent';
 import { readReplyPhase } from '../../matrix/protocol/aiRun';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
+import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import type { GetReaderScrollWait } from '../useReaderScrollWait';
 
 type LiveReplyMessageContentProps = ComponentProps<typeof RenderMessageContent> & {
   getReaderScrollWait?: GetReaderScrollWait;
+  /** The resolved replacement behind getContent, if any. */
+  editedEvent?: MatrixEvent;
+};
+
+const isEditRedacted = (
+  mx: MatrixClient,
+  roomId: string | undefined,
+  edit: MatrixEvent | undefined
+): boolean => {
+  if (edit?.isRedacted()) return true;
+  const id = edit?.getId();
+  const room = id && roomId ? mx.getRoom(roomId) : null;
+  return !!room && !!id && isKnownRedactedEventId(room, id);
 };
 
 /**
@@ -21,13 +35,14 @@ type LiveReplyMessageContentProps = ComponentProps<typeof RenderMessageContent> 
  */
 export function LiveReplyMessageContent({
   getReaderScrollWait,
+  editedEvent,
   ...props
 }: LiveReplyMessageContentProps) {
   const { mEvent, getContent, urlPreview } = props;
   const mx = useMatrixClient();
   const durableContent = getContent<IContent>();
   const latest = useLiveReplyContent(mx, mEvent, durableContent, props.passive);
-  const committed = useRef<(LiveReplyContent & { identity: string }) | undefined>(undefined);
+  const committed = useRef<LiveReplyContent & { identity: string; edit?: MatrixEvent }>(undefined);
   const [, repaint] = useReducer((revision: number) => revision + 1, 0);
   const roomId = mEvent?.getRoomId();
   const replyId = mEvent?.getId();
@@ -41,14 +56,17 @@ export function LiveReplyMessageContent({
     rest &&
     readReplyPhase(durableContent) === 'live' &&
     readReplyPhase(latest.content) === 'live' &&
-    isTrustedMindroomAgent(mEvent?.getSender(), mx.getUserId(), roomId)
+    isTrustedMindroomAgent(mEvent?.getSender(), mx.getUserId(), roomId) &&
+    !isEditRedacted(mx, roomId, before?.edit)
       ? rest
       : undefined;
-  const { content, live } = hold && before ? before : latest;
+  const held = hold ? before : undefined;
+  const { content, live } = held ?? latest;
+  const edit = held ? held.edit : editedEvent;
 
   // Remember only committed presentation, not intermediate renders or store frames.
   useLayoutEffect(() => {
-    committed.current = identity ? { identity, content, live } : undefined;
+    committed.current = identity ? { identity, content, live, edit } : undefined;
     if (!hold) return;
     let current = true;
     void hold.then(() => {
@@ -57,7 +75,7 @@ export function LiveReplyMessageContent({
     return () => {
       current = false;
     };
-  }, [identity, content, live, hold]);
+  }, [identity, content, live, edit, hold]);
   const getLiveContent = useCallback(() => content, [content]) as <T>() => T;
 
   return (

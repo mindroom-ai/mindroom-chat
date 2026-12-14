@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { MatrixEvent, type IContent, type MatrixClient } from 'matrix-js-sdk';
+import { MatrixEvent, type IContent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
+import { getLatestMessageContent } from '../../matrix/room';
 import { getLiveReplyStore } from '../../messages/live/liveReplyStore';
-import { SCROLL_QUIESCENCE_IDLE_MS } from '../scrollQuiescence';
+import { SCROLL_QUIESCENCE_IDLE_MS, SCROLL_SESSION_STALE_MS } from '../scrollQuiescence';
 import { useReaderScrollWait } from '../useReaderScrollWait';
 import { LiveReplyMessageContent } from './LiveReplyMessageContent';
 
@@ -48,6 +49,20 @@ const durable = (status: string, body = 'See https://example.org/docs'): IConten
   body,
   'io.mindroom.stream_status': status,
 });
+const replacement = (id: string, ts: number, body: string) =>
+  new MatrixEvent({
+    type: 'm.room.message',
+    room_id: ROOM,
+    event_id: id,
+    sender: AGENT,
+    origin_server_ts: ts,
+    content: {
+      msgtype: 'm.text',
+      body: `* ${body}`,
+      'm.relates_to': { rel_type: 'm.replace', event_id: REPLY },
+      'm.new_content': durable('streaming', body),
+    },
+  });
 const sidecarCheckpoint: IContent = {
   ...durable('streaming', 'Preview'),
   msgtype: 'm.file',
@@ -56,7 +71,15 @@ const sidecarCheckpoint: IContent = {
 };
 
 describe('LiveReplyMessageContent', () => {
-  const mx = { getUserId: () => VIEWER, getRoom: () => null } as unknown as MatrixClient;
+  const redactedBundledEdits = new Set<string>();
+  const room = {
+    redactedBundledEdits,
+    getUnfilteredTimelineSet: () => undefined,
+  } as unknown as Room;
+  const mx = {
+    getUserId: () => VIEWER,
+    getRoom: (id: string) => (id === ROOM ? room : null),
+  } as unknown as MatrixClient;
   let renderer: ReactTestRenderer | undefined;
   let scroller: HTMLDivElement;
 
@@ -73,6 +96,7 @@ describe('LiveReplyMessageContent', () => {
     renderer = undefined;
     getLiveReplyStore(mx).clear();
     setKnownMindroomAgents(VIEWER, new Set());
+    redactedBundledEdits.clear();
     scroller.remove();
     window.dispatchEvent(new Event('touchcancel'));
     vi.runOnlyPendingTimers();
@@ -83,15 +107,18 @@ describe('LiveReplyMessageContent', () => {
     content,
     classic,
     event,
+    editedEvent,
   }: {
     content: IContent;
     classic: boolean;
     event: MatrixEvent;
+    editedEvent?: MatrixEvent;
   }) {
     const getReaderScrollWait = useReaderScrollWait(classic ? scroller : null);
     return (
       <MatrixClientProvider value={mx}>
         <LiveReplyMessageContent
+          editedEvent={editedEvent}
           getReaderScrollWait={classic ? getReaderScrollWait : undefined}
           mEvent={event}
           displayName="Agent"
@@ -105,8 +132,15 @@ describe('LiveReplyMessageContent', () => {
       </MatrixClientProvider>
     );
   }
-  const render = (content: IContent, classic = false, event = reply()) => {
-    const node = <Harness content={content} classic={classic} event={event} />;
+  const render = (
+    content: IContent,
+    classic = false,
+    event = reply(),
+    editedEvent?: MatrixEvent
+  ) => {
+    const node = (
+      <Harness content={content} classic={classic} event={event} editedEvent={editedEvent} />
+    );
     act(() => {
       if (renderer) renderer.update(node);
       else renderer = create(node);
@@ -178,6 +212,32 @@ describe('LiveReplyMessageContent', () => {
     expect(shown().getContent().body).toBe('Third line');
   });
 
+  it.each([false, true])(
+    'immediately shows the fallback when the displayed streaming edit is redacted (bundled: %s)',
+    (bundled) => {
+      const event = reply();
+      const older = replacement('$older', 2, 'Earlier checkpoint');
+      const removed = replacement('$removed', 3, 'Removed text');
+      const newer = replacement('$newer', 4, 'New checkpoint');
+      const renderEdit = (edit: MatrixEvent) =>
+        render(getLatestMessageContent(event, edit), true, event, edit);
+      renderEdit(removed);
+      wheel();
+      scroll();
+
+      if (bundled) redactedBundledEdits.add('$removed');
+      else
+        removed.makeRedacted(
+          new MatrixEvent({ type: 'm.room.redaction', event_id: '$redaction' }),
+          room
+        );
+      renderEdit(older);
+      expect(shown().getContent().body).toBe('Earlier checkpoint');
+      renderEdit(newer);
+      expect(shown().getContent().body).toBe('Earlier checkpoint');
+    }
+  );
+
   it('holds the body, type and preview policy of an ephemeral reply through a drag and momentum', async () => {
     render(sidecarCheckpoint, true);
     scroller.dispatchEvent(new Event('touchstart', { bubbles: true }));
@@ -198,6 +258,27 @@ describe('LiveReplyMessageContent', () => {
     expect(shown().getContent().body).toBe('Latest frame');
     expect(shown().msgType).toBe('m.text');
     expect(shown().urlPreview).toBe(false);
+  });
+
+  it('still holds during a drag after its touch origin unmounts, then releases after momentum', async () => {
+    render(durable('streaming', 'First checkpoint'), true);
+    const origin = scroller.appendChild(document.createElement('div'));
+    origin.dispatchEvent(new Event('touchstart', { bubbles: true }));
+    origin.dispatchEvent(new Event('touchmove', { bubbles: true }));
+    scroll();
+    render(durable('streaming', 'During drag'), true);
+    origin.remove();
+    await advance(SCROLL_SESSION_STALE_MS + SCROLL_QUIESCENCE_IDLE_MS);
+    expect(shown().getContent().body).toBe('First checkpoint');
+
+    origin.dispatchEvent(new Event('touchend', { bubbles: true }));
+    scroll();
+    render(durable('streaming', 'During momentum'), true);
+    await advance(SCROLL_QUIESCENCE_IDLE_MS - 1);
+    expect(shown().getContent().body).toBe('First checkpoint');
+    scroller.dispatchEvent(new Event('scrollend'));
+    await advance(SCROLL_QUIESCENCE_IDLE_MS);
+    expect(shown().getContent().body).toBe('During momentum');
   });
 
   it.each([

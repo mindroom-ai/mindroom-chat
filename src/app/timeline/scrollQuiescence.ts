@@ -77,30 +77,38 @@ const installTouchTracker = () => {
   // `touches` is read defensively: synthetic Events (tests, exotic
   // embedders) may lack it.
   const readActiveTouches = (event: Event): number => (event as TouchEvent).touches?.length ?? 0;
+  const touchOptions = { passive: true, capture: true };
+  let touchOrigins: AbortController | undefined;
+  const resetTouches = () => {
+    windowActiveTouches = 0;
+    touchOrigins?.abort();
+    touchOrigins = undefined;
+  };
+  const onTouchSettle = (event: Event) => {
+    windowActiveTouches = readActiveTouches(event);
+    if (windowActiveTouches === 0) resetTouches();
+  };
   window.addEventListener(
     'touchstart',
     (event) => {
       windowActiveTouches = Math.max(readActiveTouches(event), 1);
+      // A virtual row can unmount while the finger is down. Its end/cancel can
+      // still reach the touch origin without ever passing through the window.
+      const origin = event.target;
+      if (!origin || origin === window) return;
+      touchOrigins ??= new AbortController();
+      const options = { ...touchOptions, signal: touchOrigins.signal };
+      origin.addEventListener('touchend', onTouchSettle, options);
+      origin.addEventListener('touchcancel', onTouchSettle, options);
     },
-    { passive: true, capture: true }
+    touchOptions
   );
-  const onTouchSettle = (event: Event) => {
-    windowActiveTouches = readActiveTouches(event);
-  };
-  window.addEventListener('touchend', onTouchSettle, { passive: true, capture: true });
-  window.addEventListener('touchcancel', onTouchSettle, { passive: true, capture: true });
-  // A swallowed touchend/touchcancel (target unmounted mid-gesture, tab
-  // backgrounded during a touch, UA gesture-cancel racing listener
-  // install) would wedge the counter above zero for the rest of the
-  // session — and every Infinity-cap wait (the ledger settles) would
-  // pend forever, rescued only by the boundary guard (adversarial
-  // review 2026-07-07, periphery F1). No real touch survives a page
-  // lifecycle transition, so those transitions re-zero the model.
-  const onLifecycleReset = () => {
-    windowActiveTouches = 0;
-  };
-  window.addEventListener('visibilitychange', onLifecycleReset, { capture: true });
-  window.addEventListener('pagehide', onLifecycleReset, { capture: true });
+  window.addEventListener('touchend', onTouchSettle, touchOptions);
+  window.addEventListener('touchcancel', onTouchSettle, touchOptions);
+  // A touch does not survive a page lifecycle transition, even when the
+  // browser never dispatches its end/cancel (e.g. the tab was backgrounded).
+  window.addEventListener('visibilitychange', resetTouches, { capture: true });
+  window.addEventListener('pagehide', resetTouches, { capture: true });
 };
 installTouchTracker();
 
@@ -159,12 +167,8 @@ export const waitForScrollQuiescence = (
       resolve();
     };
 
-    // Touch state has a SINGLE source of truth: the window-level
-    // tracker (counts remaining touches, capture phase, observing from
-    // module load). A per-wait element flag was removed after PR #75
-    // review round 7 — any local boolean can wedge (stuck true blocks
-    // until the cap; stuck false is covered by the tracker anyway),
-    // and the tracker sees every touch the element would.
+    // Touch state comes from the shared tracker, including touches already
+    // down when this wait starts.
     const armIdleTimer = () => {
       if (idleTimer !== undefined) clearTimeout(idleTimer);
       sampledScrollTop = scrollElement.scrollTop;

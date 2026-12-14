@@ -912,6 +912,7 @@ export const useTimelineMessageFeature = ({
               showThreadRepliesInRoom &&
               !threadId && {
                 getReaderScrollWait,
+                editedEvent,
               })}
             hydrateLongText={hydrateLongText}
           />
