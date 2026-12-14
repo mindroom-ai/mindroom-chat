@@ -192,19 +192,10 @@ function UserMentionName({
 }
 
 /** Both labeled permalinks and auto pills belong to the nearest message link host. */
-function MessageEventLink({ children, href, onClick, ...props }: ComponentPropsWithoutRef<'a'>) {
+function MessageEventLink({ children, href, ...props }: ComponentPropsWithoutRef<'a'>) {
   const host = useContext(MessageLinkHostContext);
   return (
-    <a
-      {...props}
-      href={href}
-      data-message-link={host}
-      onClick={(event) => {
-        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
-          return;
-        onClick?.(event);
-      }}
-    >
+    <a {...props} href={href} data-message-link={host}>
       {children}
     </a>
   );

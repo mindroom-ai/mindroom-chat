@@ -81,7 +81,7 @@ it.each(
           getContent={<T,>() => getLatestMessageContent(root, edit) as T}
           htmlReactParserOptions={{}}
           linkifyOpts={{}}
-          readOnly
+          readOnly={!passive}
           passive={passive}
           edited
         />
@@ -89,11 +89,7 @@ it.each(
     </MatrixClientProvider>
   );
   if (passive) {
-    expect(screen.getByRole('heading', { name: 'Where to cycle?' })).toBeTruthy();
-    expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
-      'Hill',
-      'River',
-    ]);
+    expect(screen.getByText('Where to cycle?')).toBeTruthy();
     expect(screen.queryByRole('button')).toBeNull();
     expect(screen.queryByTestId('poll')).toBeNull();
     return;

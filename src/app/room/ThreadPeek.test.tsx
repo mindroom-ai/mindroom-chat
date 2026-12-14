@@ -310,17 +310,9 @@ describe('Thread Peek on message links', () => {
     fireEvent.click(named());
     expect(mocks.follow).toHaveBeenCalledWith(href());
     expect(screen.queryByRole('dialog')).toBeNull();
-    // The capture listener records whether the source's own handler allowed browser navigation.
-    window.addEventListener(
-      'click',
-      (e) => {
-        expect(e.defaultPrevented).toBe(false);
-        e.preventDefault();
-      },
-      { once: true }
-    );
-    fireEvent.click(named(), { ctrlKey: true });
-    expect(mocks.follow).toHaveBeenCalledTimes(1);
+    // The source mention handler still decides how modified clicks navigate.
+    expect(fireEvent.click(named(), { ctrlKey: true })).toBe(false);
+    expect(mocks.follow).toHaveBeenNthCalledWith(2, href());
     pointer(screen.getByRole('link', { name: 'Plugin' }));
     wait();
     expect(screen.getByRole('tooltip').textContent).toBe('Plugin hover');

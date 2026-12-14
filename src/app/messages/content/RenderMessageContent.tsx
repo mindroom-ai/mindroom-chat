@@ -5,6 +5,7 @@ import { MatrixEvent, MsgType } from 'matrix-js-sdk';
 import type { HTMLReactParserOptions } from 'html-react-parser';
 import type { Opts as LinkifyOpts } from 'linkifyjs';
 import { Box, Text } from 'folds';
+import { useTranslation } from 'react-i18next';
 import {
   MAudio,
   MBadEncrypted,
@@ -24,6 +25,7 @@ import { RenderBody } from './RenderBody';
 import { AttachmentActions } from './AttachmentActions';
 import { hasAttachmentLink } from '../MessageCopyLinkItem';
 import { FALLBACK_MIMETYPE } from '../../lib/mimeTypes';
+import { matchesEnum } from '../../lib/matchesEnum';
 import { FileContent, ReadPdfFile, isTextPreviewableFile } from './FileContent';
 import { InlineFilePreview } from './InlineFilePreview';
 import { ImageContent } from './ImageContent';
@@ -60,7 +62,8 @@ import { usePluginClientConfig } from '../../plugins/pluginConfig';
 import { registeredPlugins } from '../../plugins/registry';
 import { revealDirectionControls } from '../../ui/directional';
 import { isPollStartEventType } from '../../event-store/polls/pollProtocol';
-import { PollPreview } from './PollPreview';
+import { getLocalizedThreadMessagePreviewText } from '../../event-store/threads/threadMessagePreview';
+import { getLongTextSource } from '../../matrix/protocol/longText';
 
 const PollCard = lazy(async () => ({ default: (await import('./PollCard')).PollCard }));
 
@@ -68,6 +71,8 @@ const MSG_TYPES: ReadonlySet<string> = new Set(Object.values(MsgType));
 
 /** Whether `value`, an event's `msgtype`, is one the SDK names. */
 const isMsgType = (value: string): value is MsgType => MSG_TYPES.has(value);
+const isTextMsgType = (type: MsgType | undefined) =>
+  type === MsgType.Text || type === MsgType.Notice || type === MsgType.Emote;
 
 /** How text bodies are parsed and decorated. */
 type BodyOptions = {
@@ -175,9 +180,8 @@ function CoreMessageContent({
   const client = useMatrixClient();
   const viewerId = client.getUserId() ?? undefined;
   const type = isMsgType(msgType) ? msgType : undefined;
-  const isTextMsgType = type === MsgType.Text || type === MsgType.Notice || type === MsgType.Emote;
   const pluginFormattedBody = useMessageBodyFormatter(
-    isTextMsgType ? pluginEvent : undefined,
+    isTextMsgType(type) ? pluginEvent : undefined,
     viewerId
   );
   const fromMindroomAgent = isTrustedMindroomAgent(
@@ -210,7 +214,6 @@ function CoreMessageContent({
   );
 
   if (mEvent && isPollStartEventType(eventType ?? mEvent.getType())) {
-    if (passive) return <PollPreview content={content} />;
     return (
       <Suspense fallback={null}>
         <PollCard
@@ -312,11 +315,6 @@ function CoreMessageContent({
       />
     );
   };
-
-  if (passive && (eventType === MessageEvent.Sticker || matchesPassiveMedia(type))) {
-    const label = typeof content.body === 'string' ? revealDirectionControls(content.body) : '';
-    return renderCaption() ?? <Text size="T300">{label}</Text>;
-  }
 
   const renderFile = (auto = false) => (
     <MFile
@@ -475,14 +473,14 @@ function CoreMessageContent({
   }
 }
 
-const PASSIVE_MEDIA_TYPES: readonly (MsgType | undefined)[] = [
-  MsgType.Image,
-  MsgType.Video,
-  MsgType.Audio,
-  MsgType.File,
-  MsgType.Location,
-];
-const matchesPassiveMedia = (type: MsgType | undefined) => PASSIVE_MEDIA_TYPES.includes(type);
+function PassiveMessagePreview({ content }: { content: Content }) {
+  const { t } = useTranslation();
+  return (
+    <Text size="T300" dir="auto">
+      {getLocalizedThreadMessagePreviewText(content, t) ?? t('thread.peekUnavailable')}
+    </Text>
+  );
+}
 
 /**
  * The body of one timeline event: a client plugin's rendering when one of its message renderers
@@ -495,17 +493,33 @@ export function RenderMessageContent(props: RenderMessageContentProps) {
   useAgentTrustVersion(roomId ?? mEvent?.getRoomId());
   const content = getContent<Content>();
   const sender = mEvent?.getSender();
+  const type = eventType ?? mEvent?.getType();
   const event: PluginEvent | undefined =
     sender && !props.passive
       ? {
           eventId: eventId ?? mEvent?.getId(),
           roomId: roomId ?? mEvent?.getRoomId(),
-          type: eventType ?? mEvent?.getType(),
+          type,
           sender,
           content,
         }
       : undefined;
   const plugin = useMessageRenderer(event, viewerId);
+  if (props.passive) {
+    const { msgType } = props;
+    const contentType = isMsgType(msgType) ? msgType : undefined;
+    if (matchesEnum(type, MessageEvent.RoomMessageEncrypted) && msgType !== 'm.bad.encrypted') {
+      return <MNotDecrypted />;
+    }
+    // A long-text file still uses its inline reply renderer (without fetching the sidecar).
+    if (
+      isPollStartEventType(type) ||
+      matchesEnum(type, MessageEvent.Sticker) ||
+      (!isTextMsgType(contentType) && (contentType !== MsgType.File || !getLongTextSource(content)))
+    ) {
+      return <PassiveMessagePreview content={content} />;
+    }
+  }
   const owner =
     mEvent && (groupedAttachment || attachmentEdit)
       ? getEventAttachmentOwnerForEdit(mEvent, attachmentEdit)
