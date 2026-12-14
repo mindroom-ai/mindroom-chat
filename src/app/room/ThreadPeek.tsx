@@ -23,7 +23,10 @@ import { useThreadStreamingState } from '../event-store/threads/useThreadStreami
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import { useForceUpdate } from '../lib/hooks/useForceUpdate';
 import { timeHourMinute } from '../lib/time';
-import { getRetainedThreadSummaryReply } from '../matrix/client/unopenedThreadEdits';
+import {
+  getRetainedThreadSummaryReply,
+  getThreadSummaryReplyThrough,
+} from '../matrix/client/unopenedThreadEdits';
 import { isKnownRedactedEventId } from '../matrix/eventRevision';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { getCanonicalAliasRoomId } from '../matrix/matrix';
@@ -101,9 +104,9 @@ export function ThreadPeek({
 
   const summaries = useThreadSummaryStateMap({ roomId, sessionId });
   const root = thread.rootEvent;
-  const bundle = getBundledThreadPreviews(room, root);
+  const { reply: bundled } = getBundledThreadPreviews(room, root);
   const sdkReply = thread.replyToEvent;
-  const retained = getRetainedThreadSummaryReply(thread);
+  const summary = getThreadSummaryReplyThrough(thread);
   const belongs = (event: MatrixEvent) =>
     event.getRoomId() === roomId &&
     event.threadRootId === threadId &&
@@ -111,20 +114,24 @@ export function ThreadPeek({
     !isThreadSummaryEvent(event) &&
     !isKnownRedactedEventId(room, event.getId()!) &&
     !isFoldedSecretRequestEvent(event, mx.getUserId() ?? undefined, room);
-  const candidates = [thread.events.findLast(belongs), sdkReply, retained, bundle.reply];
+  const latestLoaded = thread.events.findLast(belongs);
+  const candidates = [latestLoaded, summary, bundled];
   const newest = candidates.reduce<MatrixEvent | undefined>(
     (latest, event) =>
       event && belongs(event) && (!latest || event.getTs() > latest.getTs()) ? event : latest,
     undefined
   );
-  // Send time chooses the reply ID, not which revision of that reply to render.
+  // Send time chooses the reply ID. A retained copy must not compete with a different SDK
+  // summary, but it can still contribute a newer edit of the chosen reply.
   const replyId = newest?.getId();
   const loaded = replyId ? thread.findEventById(replyId) : undefined;
+  const retained = getRetainedThreadSummaryReply(thread);
+  const retainedCopy = retained?.getId() === replyId ? retained : undefined;
   const revision = replyId
     ? resolveThreadRevision(
         room,
         replyId,
-        [loaded, ...candidates].filter((event) => event && belongs(event)),
+        [loaded, newest, sdkReply, retainedCopy, bundled].filter((event) => event && belongs(event)),
         undefined,
         thread.getUnfilteredTimelineSet()
       )
@@ -132,8 +139,8 @@ export function ThreadPeek({
   const reply = revision?.event ?? newest;
   const content = revision?.content ?? reply?.getContent();
   const tracked = useMemo(
-    () => [root, loaded, sdkReply, retained],
-    [root, loaded, sdkReply, retained]
+    () => [root, loaded, sdkReply, retainedCopy],
+    [root, loaded, sdkReply, retainedCopy]
   );
   useThreadEventRefresh(thread, tracked, refresh, undefined, true, true);
 
