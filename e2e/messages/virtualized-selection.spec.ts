@@ -8,7 +8,7 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
-import { sendRoomMessage } from '../helpers/matrix';
+import { joinRoom, matrixFetch, sendRoomMessage } from '../helpers/matrix';
 import { loadAllOlderThreadMessages } from '../helpers/threadTimeline';
 import { wordPoint } from '../helpers/wordPoint';
 
@@ -31,13 +31,19 @@ const seed = async () => {
     `mrc_select_${randomUUID().slice(0, 8)}`,
     randomUUID()
   );
+  const follower = await registerDisposableUser(
+    `follower_${randomUUID().slice(0, 8)}`,
+    randomUUID()
+  );
   const roomId = await createRoom(HOMESERVER, reader.accessToken, {
     name: 'Virtualized selection',
+    invite: [follower.userId],
   });
   const rootId = await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
     msgtype: 'm.text',
     body: ROOT_TITLE,
   });
+  let latestReplyId = rootId;
   for (let i = 1; i <= REPLIES; i += 1) {
     // Avoid timestamp ties, which the timeline breaks by event ID, not send order.
     // eslint-disable-next-line no-await-in-loop
@@ -49,7 +55,7 @@ const seed = async () => {
       `${after} text`,
     ];
     // eslint-disable-next-line no-await-in-loop
-    await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
+    latestReplyId = await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
       msgtype: 'm.text',
       body: lines.join('\n'),
       format: 'org.matrix.custom.html',
@@ -62,7 +68,7 @@ const seed = async () => {
       },
     });
   }
-  return { reader, roomId, rootId };
+  return { reader, follower, roomId, rootId, latestReplyId };
 };
 
 const open = async (page: Page, { reader, roomId, rootId }: Awaited<ReturnType<typeof seed>>) => {
@@ -187,69 +193,6 @@ test.describe('native selection across virtualized thread rows', { tag: '@webkit
     await page.mouse.up();
     await page.keyboard.up('Shift');
     await expectWholeThread(page);
-  });
-
-  test('holding a horizontal drag in the visible gap below the banner does not scroll', async ({
-    page,
-  }) => {
-    const { rows, scroller } = await open(page, fixture);
-    const marker = label(REPLIES / 2);
-    const row = target(rows, REPLIES / 2);
-    await scroller.evaluate((el) => {
-      el.scrollTo({ top: (el.scrollHeight - el.clientHeight) / 2, behavior: 'instant' });
-    });
-    await row.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
-    const line = (align: boolean) =>
-      row.evaluate(
-        (el, { align, marker }) => {
-          const scroll = el.closest('[data-thread-header-scroller]')!;
-          const banner = scroll.querySelector('[data-thread-header-banner]')!;
-          const targetY = banner.getBoundingClientRect().bottom + 11;
-          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-            const offset = node.textContent?.indexOf(marker) ?? -1;
-            if (offset < 0) continue;
-            const range = document.createRange();
-            range.setStart(node, offset);
-            range.setEnd(node, offset + marker.length);
-            const rect = range.getBoundingClientRect();
-            const y = Math.round(rect.top + rect.height / 2);
-            const x1 = Math.ceil(rect.left);
-            const x2 = Math.floor(rect.right);
-            const onRow = [x1, x2].every((x) => el.contains(document.elementFromPoint(x, y)));
-            if (align) scroll.scrollTop += y - targetY;
-            return { x1, x2, y, onRow, targetY };
-          }
-          throw new Error(`Cannot measure ${marker}`);
-        },
-        { align, marker }
-      );
-    await expect
-      .poll(async () => {
-        const { y, targetY } = await line(true);
-        return Math.abs(y - targetY);
-      })
-      .toBeLessThanOrEqual(1);
-    const { x1, x2, y, onRow } = await line(false);
-    expect(onRow).toBe(true);
-
-    const snapshot = () =>
-      scroller.evaluate((el) => ({
-        top: el.scrollTop,
-        text: document.getSelection()?.toString(),
-        padding: getComputedStyle(el).scrollPaddingTop,
-      }));
-    await page.mouse.move(x1, y);
-    const initial = await snapshot();
-    expect(initial.top).toBeGreaterThan(1000); // Room to scroll if autoscroll kicks in.
-    await page.mouse.down();
-    await page.mouse.move(x2, y);
-    await delay(1050); // Leave the mouse stationary with the left button held.
-    const held = await snapshot();
-    await page.mouse.up();
-    expect.soft(held.top).toBe(initial.top);
-    expect.soft(held.text).toBe(marker);
-    expect(await snapshot()).toEqual({ ...initial, text: marker });
   });
 
   test('releasing a drag over the sticky banner keeps the selected rows copyable', async ({
@@ -388,6 +331,100 @@ test.describe('native selection across virtualized thread rows', { tag: '@webkit
       ).toBe(true);
       const text = await selection(page);
       expect(normalize(await copiedText(page))).toBe(normalize(text));
+    });
+  }
+
+  for (const besideDock of [false, true]) {
+    const gap = besideDock ? 'beside the read receipt pill' : 'below the banner';
+    test(`holding a horizontal drag in the visible gap ${gap} does not scroll`, async ({
+      page,
+    }) => {
+      const { rows, scroller } = await open(page, fixture);
+      if (besideDock) {
+        const { follower, roomId, rootId, latestReplyId } = fixture;
+        await joinRoom(HOMESERVER, follower.accessToken, roomId);
+        await matrixFetch(
+          HOMESERVER,
+          `/rooms/${encodeURIComponent(roomId)}/receipt/m.read/${encodeURIComponent(latestReplyId)}`,
+          {
+            method: 'POST',
+            accessToken: follower.accessToken,
+            body: JSON.stringify({ thread_id: rootId }),
+          }
+        );
+        await expect(page.locator('[data-room-following]')).toBeVisible();
+      }
+      const marker = label(REPLIES / 2);
+      const row = target(rows, REPLIES / 2);
+      await scroller.evaluate((el) => {
+        el.scrollTo({ top: (el.scrollHeight - el.clientHeight) / 2, behavior: 'instant' });
+      });
+      await row.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      const line = (align: boolean) =>
+        row.evaluate(
+          (el, { align, besideDock, marker }) => {
+            const scroll = el.closest('[data-thread-header-scroller]')!;
+            const overlay = besideDock
+              ? scroll.closest('[data-page-panel-sibling]')!.querySelector('[data-room-following]')!
+              : scroll.querySelector('[data-thread-header-banner]')!;
+            const edge = overlay.getBoundingClientRect();
+            const targetY = besideDock ? edge.top + 12 : edge.bottom + 11;
+            const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+              const offset = node.textContent?.indexOf(marker) ?? -1;
+              if (offset < 0) continue;
+              const range = document.createRange();
+              range.setStart(node, offset);
+              range.setEnd(node, offset + marker.length);
+              const rect = range.getBoundingClientRect();
+              const y = Math.round(rect.top + rect.height / 2);
+              const x1 = Math.ceil(rect.left);
+              const x2 = Math.floor(rect.right);
+              const onRow = [x1, x2].every((x) => el.contains(document.elementFromPoint(x, y)));
+              const port = scroll.getBoundingClientRect();
+              const style = getComputedStyle(scroll);
+              const inPadding = besideDock
+                ? y > port.bottom - parseFloat(style.scrollPaddingBottom) &&
+                  y < port.bottom - parseFloat(style.getPropertyValue('--room-composer-height'))
+                : y < port.top + parseFloat(style.scrollPaddingTop);
+              if (align) scroll.scrollTop += y - targetY;
+              return { x1, x2, y, onRow, inPadding, targetY };
+            }
+            throw new Error(`Cannot measure ${marker}`);
+          },
+          { align, besideDock, marker }
+        );
+      await expect
+        .poll(async () => {
+          const { y, targetY } = await line(true);
+          return Math.abs(y - targetY);
+        })
+        .toBeLessThanOrEqual(1);
+      const { x1, x2, y, onRow, inPadding } = await line(false);
+      expect(onRow).toBe(true);
+      expect(inPadding).toBe(true);
+
+      const snapshot = () =>
+        scroller.evaluate((el, besideDock) => {
+          const style = getComputedStyle(el);
+          return {
+            top: el.scrollTop,
+            remaining: besideDock ? el.scrollHeight - el.clientHeight - el.scrollTop : el.scrollTop,
+            text: document.getSelection()?.toString(),
+            padding: besideDock ? style.scrollPaddingBottom : style.scrollPaddingTop,
+          };
+        }, besideDock);
+      await page.mouse.move(x1, y);
+      const initial = await snapshot();
+      expect(initial.remaining).toBeGreaterThan(1000); // Room to scroll if autoscroll kicks in.
+      await page.mouse.down();
+      await page.mouse.move(x2, y);
+      await delay(1050); // Leave the mouse stationary with the left button held.
+      const held = await snapshot();
+      await page.mouse.up();
+      expect.soft(held.top).toBe(initial.top);
+      expect.soft(held.text).toBe(marker);
+      expect(await snapshot()).toEqual({ ...initial, text: marker });
     });
   }
 });

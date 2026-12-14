@@ -1,9 +1,11 @@
+/** Only present while a primary mouse selection gesture is held on the timeline. */
+export const TIMELINE_SELECTION_DRAG_ATTRIBUTE = 'data-timeline-selection-drag';
+
 /** Marks the scroller a thread's sticky header (ThreadTimelineHeader) sits in, while it is mounted. */
 export const THREAD_HEADER_SCROLLER_ATTRIBUTE = 'data-thread-header-scroller';
 /** Measured transparent space between the painted banner and the bottom of its sticky wrapper. */
 export const THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE = 'data-thread-header-bottom-gap';
 export const THREAD_HEADER_BOTTOM_GAP_VAR = '--thread-header-bottom-gap';
-export const THREAD_HEADER_SELECTION_DRAG_ATTRIBUTE = 'data-thread-header-selection-drag';
 /** Marks that sticky header. */
 export const THREAD_HEADER_ATTRIBUTE = 'data-thread-header';
 /** Marks the painted banner inside the sticky header. */
@@ -28,7 +30,7 @@ export const readTopInset = (scroller: Element): number => {
   // Some tests stand in a computed style with the padding alone.
   if (typeof style.getPropertyValue !== 'function') return top;
   if (!style.getPropertyValue(HEADER_OUT_OF_PADDING).trim()) {
-    return scroller.hasAttribute(THREAD_HEADER_SELECTION_DRAG_ATTRIBUTE)
+    return scroller.hasAttribute(TIMELINE_SELECTION_DRAG_ATTRIBUTE)
       ? top + readBottomGap(scroller)
       : top;
   }
@@ -43,14 +45,14 @@ export const readVisibleTopInset = (scroller: Element): number => {
   return Math.max(0, readTopInset(scroller) - readBottomGap(scroller));
 };
 
-/**
- * Scroll padding covering the top (header and thread banner) and bottom (floating composer) bands
- * of a scroller, in px.
- */
+/** Full header and footer (composer plus dock) insets for app scrolling, even during selection. */
 export const readScrollPadding = (scrollElement: HTMLElement): { top: number; bottom: number } => {
   if (typeof getComputedStyle !== 'function') return { top: 0, bottom: 0 };
   const style = getComputedStyle(scrollElement);
-  const bottom = Number.parseFloat(style.scrollPaddingBottom ?? '');
+  const footer = scrollElement.hasAttribute(TIMELINE_SELECTION_DRAG_ATTRIBUTE)
+    ? style.getPropertyValue?.('--room-footer-height').trim()
+    : '';
+  const bottom = Number.parseFloat(footer || style.scrollPaddingBottom || '');
   return { top: readTopInset(scrollElement), bottom: Number.isFinite(bottom) ? bottom : 0 };
 };
 

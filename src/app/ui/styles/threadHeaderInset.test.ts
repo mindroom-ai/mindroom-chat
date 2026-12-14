@@ -9,7 +9,7 @@ import {
   THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE,
   THREAD_HEADER_ATTRIBUTE,
   THREAD_HEADER_SCROLLER_ATTRIBUTE,
-  THREAD_HEADER_SELECTION_DRAG_ATTRIBUTE,
+  TIMELINE_SELECTION_DRAG_ATTRIBUTE,
 } from './threadHeaderInset';
 
 vi.unmock('./RoomOverlay.css');
@@ -55,7 +55,7 @@ describe('readTopInset', () => {
   it('retains both reader insets while native selection trims the scroll padding', () => {
     const { scroller, applyRule } = mountThread();
     scroller.setAttribute(THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE, '32');
-    scroller.setAttribute(THREAD_HEADER_SELECTION_DRAG_ATTRIBUTE, '');
+    scroller.setAttribute(TIMELINE_SELECTION_DRAG_ATTRIBUTE, '');
     scroller.style.scrollPaddingTop = '110px';
     expect(readTopInset(scroller)).toBe(142);
     expect(readVisibleTopInset(scroller)).toBe(110);

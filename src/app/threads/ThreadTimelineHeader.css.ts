@@ -6,7 +6,7 @@ import {
   THREAD_HEADER_ATTRIBUTE,
   THREAD_HEADER_BOTTOM_GAP_VAR,
   THREAD_HEADER_SCROLLER_ATTRIBUTE,
-  THREAD_HEADER_SELECTION_DRAG_ATTRIBUTE,
+  TIMELINE_SELECTION_DRAG_ATTRIBUTE,
 } from '../ui/styles/threadHeaderInset';
 
 const headerHeight = 'var(--room-thread-header-height, 0px)';
@@ -48,7 +48,7 @@ globalStyle(`${Header} *`, {
 
 // Chromium treats scroll padding as an autoscroll zone during mouse selection. Leave text in the
 // transparent gap below the painted banner outside that zone, without changing the normal inset.
-globalStyle(`[${THREAD_HEADER_SCROLLER_ATTRIBUTE}][${THREAD_HEADER_SELECTION_DRAG_ATTRIBUTE}]`, {
+globalStyle(`[${THREAD_HEADER_SCROLLER_ATTRIBUTE}][${TIMELINE_SELECTION_DRAG_ATTRIBUTE}]`, {
   scrollPaddingTop: `calc(${headerInset} + ${headerHeight} - var(${THREAD_HEADER_BOTTOM_GAP_VAR}, 0px)) !important`,
 });
 

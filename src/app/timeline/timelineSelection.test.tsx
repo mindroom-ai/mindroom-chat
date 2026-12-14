@@ -4,8 +4,7 @@ import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi, type TestContext } from 'vitest';
 import {
   THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE,
-  THREAD_HEADER_SCROLLER_ATTRIBUTE,
-  THREAD_HEADER_SELECTION_DRAG_ATTRIBUTE,
+  TIMELINE_SELECTION_DRAG_ATTRIBUTE,
 } from '../ui/styles/threadHeaderInset';
 import { mergeSelectionIntoRange } from './timelineSelection';
 import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
@@ -382,7 +381,6 @@ it('leaves an intro-only selection alone when it ends at the first message bound
 
 it('stops bridging after a mouse move shows the primary button was released', () => {
   const { scroll, text, tile, scrollTo, getLedger } = mount(true, []);
-  scroll.setAttribute(THREAD_HEADER_SCROLLER_ATTRIBUTE, '');
   const anchor = text('row-2');
   act(() => {
     pointerdown(anchor);
@@ -390,7 +388,7 @@ it('stops bridging after a mouse move shows the primary button was released', ()
     scrollTo(60);
   });
   expect(tile('row-30')).not.toBeNull();
-  expect(scroll.hasAttribute(THREAD_HEADER_SELECTION_DRAG_ATTRIBUTE)).toBe(true);
+  expect(scroll.hasAttribute(TIMELINE_SELECTION_DRAG_ATTRIBUTE)).toBe(true);
   act(() => {
     const move = new MouseEvent('pointermove', { buttons: 0 });
     Object.defineProperty(move, 'pointerType', { value: 'mouse' });
@@ -398,7 +396,7 @@ it('stops bridging after a mouse move shows the primary button was released', ()
     scrollTo(140);
   });
   expect(tile('row-30')).toBeNull();
-  expect(scroll.hasAttribute(THREAD_HEADER_SELECTION_DRAG_ATTRIBUTE)).toBe(false);
+  expect(scroll.hasAttribute(TIMELINE_SELECTION_DRAG_ATTRIBUTE)).toBe(false);
   expect(getLedger().getPinnedSelectionRange()).toEqual({ start: 2, end: 4 });
 });
 
@@ -406,15 +404,14 @@ it.each(['pointercancel', 'dragstart', 'blur', 'unmount'])(
   'ends the native padding override on %s',
   (end) => {
     const { scroll, text } = mount(true);
-    scroll.setAttribute(THREAD_HEADER_SCROLLER_ATTRIBUTE, '');
     act(() => pointerdown(text('row-2')));
-    expect(scroll.hasAttribute(THREAD_HEADER_SELECTION_DRAG_ATTRIBUTE)).toBe(true);
+    expect(scroll.hasAttribute(TIMELINE_SELECTION_DRAG_ATTRIBUTE)).toBe(true);
     if (end === 'unmount') cleanup();
     else
       act(() => {
         window.dispatchEvent(new Event(end));
       });
-    expect(scroll.hasAttribute(THREAD_HEADER_SELECTION_DRAG_ATTRIBUTE)).toBe(false);
+    expect(scroll.hasAttribute(TIMELINE_SELECTION_DRAG_ATTRIBUTE)).toBe(false);
   }
 );
 
@@ -503,6 +500,12 @@ it.for(['top', 'bottom'] as const)(
     act(() => {
       scrollTo(5);
       pointerdown(text('row-5'));
+      // JSDOM does not apply the drag CSS. The app assist still uses the full dock inset.
+      if (top) scroll.style.scrollPaddingTop = '68px';
+      else {
+        scroll.style.setProperty('--room-footer-height', '80px');
+        scroll.style.scrollPaddingBottom = '48px';
+      }
       selection().setBaseAndExtent(text('row-5'), 0, text('row-5'), 3);
     });
     const moveTo = (x: number, y: number) => {
