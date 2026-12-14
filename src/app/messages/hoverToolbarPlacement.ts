@@ -293,11 +293,17 @@ const readingClearance = (
   const { paddingLeft, paddingRight, direction } = getComputedStyle(row);
   const left = box.left + (parseFloat(paddingLeft) || 0);
   const right = box.right - (parseFloat(paddingRight) || 0);
+  const gutterLeft = direction === 'rtl' ? right : box.left;
+  const gutterRight = direction === 'rtl' ? box.right : left;
+  let gutterClear =
+    gutterLeft >= viewport.left && gutterRight <= viewport.right && gutterRight > gutterLeft;
   let firstOccupied = right;
   let lastOccupied = left;
   const inBand = (rect: DOMRect, gap: number) => rect.bottom + gap > top && rect.top - gap < bottom;
   const occupy = (rect: DOMRect, gap = 0) => {
     if (!rect.width || !rect.height || !inBand(rect, gap)) return;
+    if (rect.left - gap < gutterRight && rect.right + gap > gutterLeft) gutterClear = false;
+    if (rect.right <= left || rect.left >= right) return;
     firstOccupied = Math.min(firstOccupied, rect.left - gap);
     lastOccupied = Math.max(lastOccupied, rect.right + gap);
   };
@@ -339,12 +345,14 @@ const readingClearance = (
     widths[tier] = (widths[tier] ?? 0) + action.getBoundingClientRect().width + gap;
   });
   let width = bar.width - actions.getBoundingClientRect().width - gap;
-  let placement: Clearance = { fit: 'hidden' };
+  const offset = top - box.top;
+  let placement: Clearance = gutterClear ? { fit: 'menu', offset } : { fit: 'hidden' };
   for (const [tier, fit] of READING_FITS.entries()) {
     width += widths[tier] ?? 0;
+    if (fit === 'menu') continue;
     if (width > Math.max(start, end) || (fit === 'full' && box.width < MIN_QUICK_REACTION_WIDTH))
       break;
-    placement = { fit, offset: top - box.top, atStart: width > end };
+    placement = { fit, offset, atStart: width > end };
   }
   return placement;
 };
@@ -449,6 +457,7 @@ export const useToolbarClearance = (
     const body = reading && row.querySelector('[data-reading-body]');
     const edits = body ? new MutationObserver(schedule) : undefined;
     if (body) edits?.observe(body, { subtree: true, childList: true, characterData: true });
+    edits?.observe(row, { childList: true }); // The floating saved mark is a sibling of the body.
     if (reading) resize?.observe(scroller);
     return () => {
       scroller.removeEventListener('scroll', schedule);

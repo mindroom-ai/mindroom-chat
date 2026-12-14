@@ -293,6 +293,25 @@ globalStyle(`${readingFloatingToolbar}[data-toolbar-side="start"]`, {
   insetInlineEnd: 'auto',
 });
 globalStyle(`${readingFloatingToolbar}[data-toolbar-fit="hidden"]`, { visibility: 'hidden' });
+// Center the dots in the start gutter. Clip the hit area without resizing the measured slots.
+const readingMenu = `${readingFloatingToolbar}[data-toolbar-fit="menu"]`;
+globalStyle(readingMenu, {
+  insetInlineStart: `calc(${config.space.S400} / 2)`,
+  insetInlineEnd: 'auto',
+  translate: '-50% 0',
+  clipPath: `inset(0 max(0px, calc((100% - ${config.space.S400}) / 2)))`,
+});
+globalStyle(`${readingMenu}:dir(rtl)`, { translate: '50% 0' });
+globalStyle(`${readingMenu} ${MessageOptionsBar}`, {
+  borderColor: 'transparent',
+  background: 'transparent',
+  backdropFilter: 'none',
+  boxShadow: 'none',
+});
+globalStyle(`${readingMenu} ${MessageOptionsBar}::before`, { display: 'none' });
+globalStyle(`${readingMenu} [data-reading-action="more"]:focus-visible`, {
+  backgroundColor: color.Surface.ContainerActive,
+});
 // Omitted slots keep their measurable width, but are not hit or tab targets.
 globalStyle(
   [

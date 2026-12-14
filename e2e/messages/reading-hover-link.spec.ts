@@ -198,7 +198,7 @@ test('an open pill yields to an edited link and returns focus to the message', a
   await expect(copy).toBeFocused();
   const before = await row.boundingBox();
   const pill = (await toolbar.boundingBox())!;
-  const longerLabel = `${label} and ink notes`;
+  const longerLabel = `${label} v2`;
   await say(writer, room, `* ${intro}${longerLabel}.`, undefined, {
     'm.relates_to': { rel_type: 'm.replace', event_id: event },
     'm.new_content': {
@@ -233,6 +233,32 @@ test('the narrow reading toolbar drops quick reactions before regular buttons', 
   await expect(toolbar.getByRole('button')).toHaveCount(4);
   const pill = (await toolbar.boundingBox())!;
   expect(pill.x).toBeGreaterThanOrEqual(line.x + line.width);
+});
+
+test('a full-width link leaves More Options reachable in the start gutter', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 300 });
+  const text = 'HighResolutionPrintProof'.repeat(4);
+  const { row } = await openFollowUp(page, text, {
+    format: 'org.matrix.custom.html',
+    formatted_body: `<a href="https://example.org/print/proof">${text}</a>`,
+  });
+  const { toolbar, line } = await hoverFirstLine(page, row, text);
+  const more = toolbar.getByRole('button', { name: 'More Options' });
+  await expect(toolbar.getByRole('button')).toHaveCount(1);
+  const dots = (await more.boundingBox())!;
+  expect(dots.x + dots.width / 2).toBeLessThan(line.x);
+  await row.getByRole('link', { name: text }).click({ position: { x: 4, y: 10 }, trial: true });
+  await more.click();
+  await page.getByRole('menuitem', { name: 'Save for later', exact: true }).click();
+  const mark = row.getByRole('img', { name: 'Saved for later' });
+  await expect(mark).toBeVisible();
+
+  await row.focus();
+  await page.keyboard.press('Tab');
+  await expect(more).toBeFocused();
+  await page.keyboard.press('Enter');
+  await page.getByRole('menuitem', { name: 'Remove from Saved', exact: true }).click();
+  await expect(mark).toHaveCount(0);
 });
 
 test('a right-aligned follow-up leaves its hover actions on the free inline-start side', async ({
