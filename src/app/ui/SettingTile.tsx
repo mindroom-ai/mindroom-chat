@@ -11,6 +11,8 @@ type SettingTileProps = {
   before?: ReactNode;
   /** Trailing control: a switch, button, or select. */
   after?: ReactNode;
+  /** Let a wide trailing control move below the text instead of squeezing it. */
+  wrapAfter?: boolean;
   /** Extra content under the description. */
   children?: ReactNode;
   /**
@@ -18,6 +20,8 @@ type SettingTileProps = {
    * applies (this device, the account, the room) at the end of its description line.
    */
   focusId?: string;
+  /** Turn off the row label only when the containing section supplies the same scope. */
+  showScope?: boolean;
 };
 
 /** A leading or trailing slot that keeps its content at natural size; empty slots vanish. */
@@ -62,24 +66,29 @@ const useNamedToggle = (titleId: string | undefined, descriptionId: string | und
 
 /** One setting: title and description with an optional control beside them. */
 export function SettingTile(props: SettingTileProps) {
-  const { focusId, before, after, title, description, children } = props;
+  const { focusId, before, after, title, description, children, wrapAfter, showScope = true } = props;
   const id = useId();
   const titleId = title ? `${id}-title` : undefined;
   const descriptionId = description ? `${id}-description` : undefined;
   const afterRef = useNamedToggle(titleId, descriptionId);
-  // The scope follows the description when there is room, sharing its text treatment.
+  const scopeId = showScope ? focusId : undefined;
   const descriptionLine =
-    description || focusId ? (
+    description || scopeId ? (
       <Text priority="300" size="T200" className={ScopeLine}>
         {description ? <span id={descriptionId}>{description}</span> : null}
-        {focusId && <SettingScopeLabel id={focusId} />}
+        {scopeId && <SettingScopeLabel id={scopeId} />}
       </Text>
     ) : null;
 
   return (
-    <Box data-setting-id={focusId} gap="300" alignItems="Center">
+    <Box
+      data-setting-id={focusId}
+      className={wrapAfter ? css.WrapAfter : undefined}
+      gap="300"
+      alignItems="Center"
+    >
       <FixedSlot>{before}</FixedSlot>
-      <Box style={{ minWidth: 0 }} gap="100" direction="Column" grow="Yes">
+      <Box className={css.Main} gap="100" direction="Column" grow="Yes">
         {title ? (
           <Text id={titleId} size="T300">
             {title}

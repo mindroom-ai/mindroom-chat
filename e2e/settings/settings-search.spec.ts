@@ -5,6 +5,7 @@ import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
 } from '../helpers/disposableAccounts';
+import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
 // The Settings dialog built from the settings registry: its menu under group headings, the
 // search field over it, the Advanced fold a search opens, `/settings/<page>` with an earlier
@@ -206,53 +207,125 @@ test('on a phone the menu comes first, a page covers it, and Back returns to it'
   await expect(dialog.getByRole('option').first()).toContainText('24-Hour Time Format');
 });
 
-test.describe('notification scope on a touch phone', () => {
-  test.use({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } });
+/** Measure actual text fragments, not just their enclosing boxes, against the controls. */
+const textLayout = (text: Locator) =>
+  text.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const bounds = range.getBoundingClientRect();
+    const column = element.parentElement!.getBoundingClientRect();
+    const owner = element.closest('[data-setting-id], [role="group"]')!;
+    const controls = [...owner.querySelectorAll('button, input, [role="switch"]')].map(
+      (control) => control.getBoundingClientRect()
+    );
+    const lines = [...range.getClientRects()];
+    return {
+      spill: Math.max(
+        ...lines.map((rect) => Math.max(column.left - rect.left, rect.right - column.right))
+      ),
+      overlaps: lines.some((rect) =>
+        controls.some(
+          (control) =>
+            rect.right > control.left &&
+            rect.left < control.right &&
+            rect.bottom > control.top &&
+            rect.top < control.bottom
+        )
+      ),
+      top: bounds.top,
+      bottom: bounds.bottom,
+      start: getComputedStyle(element).direction === 'rtl' ? bounds.right : bounds.left,
+      controlTop: controls[0]?.top,
+      controlBottom: controls[0]?.bottom,
+    };
+  });
 
-  test('All Messages scope labels stay clear of the loudness pickers', async ({ page }) => {
-    await signIn(page, 'settings_scope');
-    await openSettings(page);
-    const dialog = page.getByRole('dialog');
-    await menuButton(dialog, 'Notifications').click();
-    await expect(dialog.getByText('All Messages', { exact: true })).toBeVisible();
-    const tiles = ['notifyDirect', 'notifyRooms'].map((id) => setting(dialog, id));
-    await Promise.all(tiles.map((tile) => expect(tile.getByRole('button')).toBeVisible()));
-    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+const tileTitle = (tile: Locator) => tile.locator('[id$="-title"]');
+const accountScope = 'Your account (all devices)';
+const phone = { isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } };
 
-    for (const width of [390, 375, 360]) {
-      // eslint-disable-next-line no-await-in-loop -- the layout is measured at each width.
-      await page.setViewportSize({ width, height: 844 });
-      // eslint-disable-next-line no-await-in-loop -- measure before changing widths again.
-      await Promise.all(
-        tiles.map(async (tile) => {
-          const scope = tile.locator('[data-setting-scope="account"]');
-          await expect(scope).toHaveText('Your account (all devices)');
-          const { spill, overlapsPicker } = await scope.evaluate((label) => {
-            const range = document.createRange();
-            range.selectNodeContents(label);
-            const column = label.parentElement!.getBoundingClientRect();
-            const picker = label.closest('[data-setting-id]')!.querySelector('button')!;
-            const control = picker.getBoundingClientRect();
-            const lines = [...range.getClientRects()];
-            return {
-              spill: Math.max(
-                ...lines.map((rect) => Math.max(column.left - rect.left, rect.right - column.right))
-              ),
-              overlapsPicker: lines.some(
-                (rect) =>
-                  rect.right > control.left &&
-                  rect.left < control.right &&
-                  rect.bottom > control.top &&
-                  rect.top < control.bottom
-              ),
-            };
-          });
-          expect(Number.isFinite(spill)).toBe(true);
-          expect(spill, `scope spills out of its column at ${width}px`).toBeLessThanOrEqual(1);
-          expect(overlapsPicker, `scope covers the loudness picker at ${width}px`).toBe(false);
-        })
-      );
+const checkPhoneNotifications = async (page: Page, prefix: string, german = false) => {
+  await signIn(page, `${prefix}_long_unbroken_account_name_for_notification_layout`);
+  if (german) {
+    await page.evaluate(() => localStorage.setItem('i18nextLng', 'de'));
+    await page.goto('/settings/notifications');
+  } else {
+    await menuButton(await openSettings(page), 'Notifications').click();
+  }
+  const dialog = page.getByRole('dialog');
+  const label = german ? 'Dein Konto (alle Geräte)' : accountScope;
+  const names = german
+    ? ['Alle Nachrichten', 'Besondere Nachrichten', 'Nachrichten mit Schlüsselwörtern']
+    : ['All Messages', 'Special Messages', 'Keyword Messages'];
+  const groups = names.map((name) => dialog.getByRole('group', { name, exact: true }));
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+  /* eslint-disable no-await-in-loop -- measure before changing widths again. */
+  for (const width of german ? [360] : [390, 375, 360]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const [index, group] of groups.entries()) {
+      const scope = group.locator('[data-setting-scope="account"]');
+      await expect(scope).toHaveCount(1);
+      await expect(scope).toHaveText(label);
+      await expect(group).toHaveAccessibleDescription(label);
+      const card = group.locator('[data-settings-heading] + [data-sequence-card]');
+      const heading = await textLayout(group.getByText(names[index]!, { exact: true }));
+      const layout = await textLayout(scope);
+      expect(layout.top).toBeGreaterThan(heading.top);
+      expect(Math.abs(layout.start - heading.start)).toBeLessThanOrEqual(1);
+      expect(
+        Math.abs(layout.start - (await textLayout(tileTitle(card).first())).start)
+      ).toBeLessThanOrEqual(1);
+      expect(layout.spill, `scope spills out of its column at ${width}px`).toBeLessThanOrEqual(1);
+      expect(layout.overlaps, `scope covers a control at ${width}px`).toBe(false);
     }
+    for (const id of ['desktopNotifications', 'notificationSound', 'emailNotifications']) {
+      const tile = setting(dialog, id);
+      const scope = tile.locator('[data-setting-scope]');
+      const layout = await textLayout(scope);
+      const help = await textLayout(scope.locator('xpath=preceding-sibling::*[1]'));
+      expect(layout.top, id).toBeGreaterThanOrEqual(help.bottom - 1);
+      expect(
+        Math.abs(layout.start - (await textLayout(tileTitle(tile))).start),
+        id
+      ).toBeLessThanOrEqual(1);
+      expect(layout.spill, id).toBeLessThanOrEqual(1);
+      expect(layout.overlaps, id).toBe(false);
+    }
+    for (const id of ['notifyDirect', 'notifyRooms', 'notifyUserMention']) {
+      const tile = setting(dialog, id);
+      await expect(tile.getByRole('button')).toBeVisible();
+      const title = await textLayout(tileTitle(tile));
+      expect(title.spill, `${id} spills at ${width}px`).toBeLessThanOrEqual(1);
+      expect(title.overlaps, `${id} covers its picker at ${width}px`).toBe(false);
+      if (id === 'notifyUserMention') {
+        expect(title.controlTop).toBeGreaterThanOrEqual(title.bottom - 1);
+      } else if (!german) {
+        expect(
+          Math.abs(title.top + title.bottom - (title.controlTop! + title.controlBottom!))
+        ).toBeLessThanOrEqual(4);
+      }
+    }
+  }
+  /* eslint-enable no-await-in-loop */
+};
+
+test.describe('notification scope on a touch phone', () => {
+  test.use(phone);
+
+  test('section scopes and System labels align and stay clear of controls', async ({ page }) => {
+    await checkPhoneNotifications(page, 'settings_scope');
+  });
+
+  test('long localized notification titles and labels clear the controls', async ({ page }) => {
+    await checkPhoneNotifications(page, 'settings_scope_de', true);
+  });
+
+  test('notification scopes align and clear the controls (WebKit)', async ({ baseURL }) => {
+    test.skip(!WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE to Playwright’s WebKit');
+    await onWebKitPage({ ...phone, baseURL }, (page) =>
+      checkPhoneNotifications(page, 'settings_scope_wk')
+    );
   });
 });
 
