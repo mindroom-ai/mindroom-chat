@@ -2599,6 +2599,7 @@ it.each([
   ['offscreen before restore', true, false, 'Harvest the plums'],
   ['offscreen after restore', true, false, 'Harvest the plums'],
   ['offscreen after restore', true, true, 'Harvest the plums'],
+  ['offscreen while away', true, true, 'Harvest the plums'],
   ['hydrated', false, true, 'Harvest the plums'],
   ['hydrated', false, false, '---'],
 ] as const)(
@@ -2628,6 +2629,8 @@ it.each([
     const older = edit('$old-edit', 200, 'Move the lavender', !mentions);
     event.setUnsigned({ 'm.relations': { 'm.replace': older.event } });
     const hydrated = mode === 'hydrated';
+    const whileAway = mode === 'offscreen while away';
+    const checkReuse = whileAway || mode === 'offscreen after restore';
     if (hydrated) {
       await saveRoomEventsToCache(SESSION, ORCHARD, [event.event]);
       await saveLocation({ scrollTop: 0, anchors: [{ roomId: ORCHARD, rootId, offset: 0 }] });
@@ -2647,9 +2650,8 @@ it.each([
           participants: [senderId],
         },
       },
-      ...(mode === 'offscreen after restore' ? [fact('$sibling', 'Orchard bench')] : []),
+      ...(checkReuse ? [fact('$sibling', 'Orchard bench')] : []),
     ]);
-    const checkReuse = mode === 'offscreen after restore';
     const projected = checkReuse ? trackCheckpointProjections() : undefined;
     const stop = keepSyncedEdits(mx);
     const newer = edit('$new-edit', 300, body, mentions);
@@ -2662,8 +2664,8 @@ it.each([
     try {
       const arrivedBeforeRestore = mode === 'offscreen before restore';
       if (arrivedBeforeRestore) await syncEdit();
-      const view = render(page(false));
-      const status = screen.getByRole('status');
+      let view = render(page(false));
+      let status = screen.getByRole('status');
       await waitFor(() => expect(status.textContent).not.toBe('restoring'));
       expect(status.dataset.localRoots).toBe(hydrated ? '1' : '0');
       const preview = () => entry(ORCHARD)?.threadRecord.presentation.rootPreviewText;
@@ -2681,7 +2683,13 @@ it.each([
         );
       if (hydrated) show(ORCHARD, rootId);
       if (projected) projected.length = 0;
+      if (whileAway) view.unmount();
       if (!arrivedBeforeRestore) await act(syncEdit);
+      if (whileAway) {
+        view = render(page(false));
+        status = screen.getByRole('status');
+        await waitFor(() => expect(status.dataset.count).toBe(expectedCount));
+      }
       if (projected) expect(new Set(projected)).toEqual(new Set([rootId]));
       expect.soft(preview()).toBe(expectedPreview);
       expect.soft(status.dataset.count).toBe(expectedCount);

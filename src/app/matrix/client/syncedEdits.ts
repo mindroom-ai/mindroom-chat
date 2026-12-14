@@ -36,7 +36,7 @@ const REMEMBERED_LIMIT = 5000;
 
 const forgottenListeners = new Set<(messageId: string) => void>();
 type EditListener = (mx: MatrixClient, edit: MatrixEvent, targetId: string) => void;
-type EditTargetOwner = (room: Room, targetId: string) => string | undefined;
+export type EditTargetOwner = (room: Room, targetId: string) => string | undefined;
 const editListeners = new Set<{ listener: EditListener; owner: EditTargetOwner | undefined }>();
 
 /** A reader of detached events cannot wait for the SDK to apply their replacement. */
@@ -58,14 +58,15 @@ const replacementTarget = (event: MatrixEvent): string | undefined => {
 /** Resolve an unopened edit target that the SDK's timeline lookup could not find. */
 export const getUnplacedEditThread = (
   room: Room,
-  eventOrId: MatrixEvent | string
+  eventOrId: MatrixEvent | string,
+  retainedOwner?: EditTargetOwner
 ): string | undefined => {
   const target = typeof eventOrId === 'string' ? eventOrId : replacementTarget(eventOrId);
   if (!target) return undefined;
   const thread =
     room.getThread(target) ?? room.getThreads().find((t) => t.replyToEvent?.getId() === target);
   if (thread) return thread.id;
-  let found: string | undefined;
+  let found = retainedOwner?.(room, target);
   for (const { owner } of editListeners) {
     const id = owner?.(room, target);
     if (!id) continue;

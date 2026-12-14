@@ -17,7 +17,11 @@ import {
   type ThreadRecordChanges,
 } from '../../event-store/threads/threadRecord';
 import { onClientClose } from '../../matrix/client/closeClient';
-import { getUnplacedEditThread, onSyncedEditForgotten } from '../../matrix/client/syncedEdits';
+import {
+  getUnplacedEditThread,
+  onSyncedEditForgotten,
+  type EditTargetOwner,
+} from '../../matrix/client/syncedEdits';
 import { receiptEventsVersion } from '../../matrix/receiptReadTs';
 import { isSeenThreadRoot } from '../../matrix/seenThreadRoots';
 import { changedThreadIds, receiptThreadIds } from '../overview/threadOverviewRefreshCounter';
@@ -152,6 +156,7 @@ export const createThreadSignalsReader = (
 };
 
 type ClientSignals = {
+  retainedEditOwner?: EditTargetOwner;
   reader: ThreadSignalsReader;
   version: (roomId: string, threadRootId?: string, contentOnly?: boolean) => number;
   /** Who listens to each room's changes, by room ID. */
@@ -197,12 +202,14 @@ const getClientSignals = (mx: MatrixClient): ClientSignals => {
       if (!receiptOnly) recordChange(contentChanges, roomId, threadRootId);
       listeners.get(roomId)?.forEach((listener) => listener());
     };
+    const unplacedEditThread = (room: Room, eventOrId: MatrixEvent | string) =>
+      getUnplacedEditThread(room, eventOrId, client?.retainedEditOwner);
     const markEvent = (event: MatrixEvent) => {
       const room = mx.getRoom(event.getRoomId());
       // A state event starts no thread; what signals read of the room's state is its members.
       if (!room || !event.getId() || event.isState()) return;
       changedThreadIds(room, event).forEach((threadId) =>
-        mark(room.roomId, threadId ?? getUnplacedEditThread(room, event))
+        mark(room.roomId, threadId ?? unplacedEditThread(room, event))
       );
     };
     mx.on(ClientEvent.Event, markEvent);
@@ -243,7 +250,7 @@ const getClientSignals = (mx: MatrixClient): ClientSignals => {
           changedThreadIds(room, held).forEach((threadId) => mark(room.roomId, threadId));
           return;
         }
-        const rootId = getUnplacedEditThread(room, messageId);
+        const rootId = unplacedEditThread(room, messageId);
         if (rootId) {
           mark(room.roomId, rootId);
           return;
@@ -270,6 +277,11 @@ const getClientSignals = (mx: MatrixClient): ClientSignals => {
     clients.set(mx, client);
   }
   return client;
+};
+
+/** The warm checkpoint can resolve edits while no Threads view is mounted. */
+export const setRetainedThreadEditOwner = (mx: MatrixClient, owner: EditTargetOwner) => {
+  getClientSignals(mx).retainedEditOwner = owner;
 };
 
 /** The client's one signals cache, shared by Activity and the Threads page. */

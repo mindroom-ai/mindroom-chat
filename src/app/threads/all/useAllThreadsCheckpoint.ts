@@ -32,6 +32,7 @@ import {
   type CrossRoomThreadIndexEntry,
 } from '../cross-room/crossRoomThreadIndex';
 import type { LocalThreadSignalEvents } from '../cross-room/threadSignals';
+import { setRetainedThreadEditOwner } from '../cross-room/threadSignalsReader';
 import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
 import { seedCompactColumnsPosition } from '../overview/useCompactColumnsBoard';
 import { createThreadDiscoveryReader, promoteDiscovery } from './allThreadsCheckpointModel';
@@ -77,6 +78,22 @@ const createCheckpointVisit = (engine: SyncEngine | undefined) => ({
 // Warm remounts reuse the catalogue and validate its projections within the same engine lifetime.
 const checkpoints = new WeakMap<MatrixClient, ReturnType<typeof createCheckpointVisit>>();
 
+const warmCheckpoint = (mx: MatrixClient) => {
+  const visit = checkpoints.get(mx);
+  return visit?.engine?.isStarted() &&
+    visit.locationLease &&
+    isCacheStoreWriteLeaseCurrent(visit.locationLease)
+    ? visit
+    : undefined;
+};
+
+const editTargetRoot = (room: Room, targetId: string, visit = warmCheckpoint(room.client)) => {
+  const held = visit?.rooms.get(room.roomId);
+  return held?.room === room && held.current() && joined(room.client, room)
+    ? held.editTargetRoot(targetId)
+    : undefined;
+};
+
 export function useAllThreadsCheckpoint({
   mx,
   roomById,
@@ -108,19 +125,16 @@ export function useAllThreadsCheckpoint({
   const engine = global !== undefined && providedEngine?.isStarted?.() ? providedEngine : undefined;
   const sessionId = engine?.sessionId;
   const visit = useMemo(() => {
-    const warm = global ? checkpoints.get(mx) : undefined;
-    if (
-      engine &&
-      warm?.engine === engine &&
-      warm.locationLease &&
-      isCacheStoreWriteLeaseCurrent(warm.locationLease)
-    )
-      return warm;
+    const warm = global && engine ? warmCheckpoint(mx) : undefined;
+    if (warm && warm.engine === engine) return warm;
     void scopeKey; // Space visits belong to a single scope.
     return createCheckpointVisit(engine);
   }, [mx, engine, global, scopeKey]);
   useLayoutEffect(() => {
-    if (sessionId && global) checkpoints.set(mx, visit);
+    if (sessionId && global) {
+      checkpoints.set(mx, visit);
+      setRetainedThreadEditOwner(mx, editTargetRoot);
+    }
   }, [global, mx, sessionId, visit]);
   const [windowVersion, refreshWindow] = useReducer((n: number) => n + 1, 0);
   const ready =
@@ -364,12 +378,10 @@ export function useAllThreadsCheckpoint({
         visit.projections.invalidateFact(held, stale);
         refreshWindow();
       },
-      (room, targetId) => {
-        const held = visit.rooms.get(room.roomId);
-        if (mx === room.client && held?.room === room && held.current())
-          return held.editTargetRoot(targetId);
-        return undefined;
-      }
+      global
+        ? undefined
+        : (room, targetId) =>
+            mx === room.client ? editTargetRoot(room, targetId, visit) : undefined
     );
     if (visit.engine?.isStarted()) {
       visit.rooms.forEach((held) => held.retainEdits());
@@ -379,7 +391,7 @@ export function useAllThreadsCheckpoint({
       stopSeen();
       stopEdits();
     };
-  }, [mx, sessionId, visit]);
+  }, [global, mx, sessionId, visit]);
 
   const flush = useCallback(() => {
     clearTimeout(visit.timer);
