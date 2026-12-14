@@ -135,9 +135,16 @@ const parseWorkflow = (workflow: unknown, slotRoomId?: string): ParsedWorkflow |
     }
   }
 
+  if (!isRecord(parsedWorkflow)) return null;
+  // Slots need the backend's required workflow fields, not just a matching room.
   if (
-    !isRecord(parsedWorkflow) ||
-    (slotRoomId !== undefined && parsedWorkflow.room_id !== slotRoomId)
+    slotRoomId !== undefined &&
+    (parsedWorkflow.room_id !== slotRoomId ||
+      (parsedWorkflow.schedule_type !== 'once' && parsedWorkflow.schedule_type !== 'cron') ||
+      typeof parsedWorkflow.message !== 'string' ||
+      typeof parsedWorkflow.description !== 'string' ||
+      typeof parsedWorkflow.created_by !== 'string' ||
+      !parsedWorkflow.created_by)
   ) {
     return null;
   }
@@ -153,7 +160,10 @@ const parseWorkflow = (workflow: unknown, slotRoomId?: string): ParsedWorkflow |
     ...parseDetails(parsedWorkflow),
     threadId: parseThreadId(threadIdValue),
     newThread: parseNewThread(newThreadValue),
-    executeAt: parseScheduledAt(executeAtValue) ?? parseScheduledAt(scheduledAtValue) ?? null,
+    executeAt:
+      parseScheduledAt(executeAtValue) ??
+      (slotRoomId === undefined ? parseScheduledAt(scheduledAtValue) : undefined) ??
+      null,
   };
 };
 
@@ -167,15 +177,7 @@ export const parseScheduledTaskStateEvent = (event: MatrixEvent): ParsedSchedule
   const content: unknown = event.getContent();
   if (!isRecord(content)) return null;
 
-  const {
-    status,
-    thread_id: topLevelThreadId,
-    new_thread: topLevelNewThread,
-    execute_at: topLevelExecuteAt,
-    scheduled_at: topLevelScheduledAt,
-    cron_description: topLevelCronDescription,
-    workflow,
-  } = content;
+  const { status, cron_description: topLevelCronDescription, workflow } = content;
   if (typeof status !== 'string') return null;
 
   let taskId = stateKey;
@@ -200,10 +202,14 @@ export const parseScheduledTaskStateEvent = (event: MatrixEvent): ParsedSchedule
   }
 
   const parsedWorkflow = parseWorkflow(workflow, slotRoomId);
-  const parsedTopLevelThreadId = parseThreadId(topLevelThreadId);
-  const parsedTopLevelNewThread = parseNewThread(topLevelNewThread);
+  // Slot task details and routing come from the workflow, not legacy top-level fields.
+  const topLevel: Record<string, unknown> = isSlot
+    ? { created_at: content.created_at, updated_at: content.updated_at }
+    : content;
+  const parsedTopLevelThreadId = parseThreadId(topLevel.thread_id);
+  const parsedTopLevelNewThread = parseNewThread(topLevel.new_thread);
   const parsedTopLevelExecuteAt =
-    parseScheduledAt(topLevelExecuteAt) ?? parseScheduledAt(topLevelScheduledAt);
+    parseScheduledAt(topLevel.execute_at) ?? parseScheduledAt(topLevel.scheduled_at);
   const cronDescription = parseCronDescription(topLevelCronDescription);
 
   if (
@@ -215,7 +221,7 @@ export const parseScheduledTaskStateEvent = (event: MatrixEvent): ParsedSchedule
 
   return {
     ...parsedWorkflow,
-    ...parseDetails(content),
+    ...parseDetails(topLevel),
     taskId,
     status,
     threadId:

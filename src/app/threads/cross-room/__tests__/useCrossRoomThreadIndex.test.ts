@@ -365,21 +365,29 @@ describe('useCrossRoomThreadIndex', () => {
       { id: '$other', body: 'Scheduled B' },
       { id: '$legacy', body: 'Legacy' },
     ]);
-    const schedule = (threadId: string, status = 'pending', sender = slot.sender) =>
+    const workflow = JSON.parse(slot.content.workflow) as Record<string, unknown>;
+    const schedule = (
+      threadId: string,
+      taskId = slot.content.task_id,
+      status = 'pending',
+      sender = slot.sender
+    ) =>
       new StateMatrixEvent({
         ...slot,
+        event_id: `$${taskId}-${status}`,
         sender,
         content: {
           ...slot.content,
           status,
-          task_id:
-            threadId === '$scheduled' ? slot.content.task_id : 's1_abc_defghijklmno_0123456789ABCDEF',
+          task_id: taskId,
           workflow: JSON.stringify({
-            room_id: room.roomId,
+            ...workflow,
             thread_id: threadId,
             schedule_type: 'cron',
+            execute_at: null,
+            cron_schedule: { minute: '0', hour: '9', day: '*', month: '*', weekday: '*' },
           }),
-          cron_description: 'Every day',
+          cron_description: 'At 09:00 (UTC)',
         },
       });
     const legacy = new StateMatrixEvent({
@@ -417,15 +425,18 @@ describe('useCrossRoomThreadIndex', () => {
       await flushScheduledWork();
     };
     room.getThread.mockClear();
-    await publish(schedule('$scheduled', 'completed'));
+    await publish(schedule('$scheduled', slot.content.task_id, 'completed'));
     expect(entry('$scheduled').threadRecord.status.scheduledTaskCount).toBe(0);
     expect(entry('$other')).toBe(other);
     expect(room.getThread.mock.calls.every(([id]) => id === '$scheduled')).toBe(true);
-    // The same state key now holds a different task in the other thread.
-    await publish(schedule('$other'));
+    await publish(schedule('$scheduled', 's1_abc_defghijklmno_0123456789ABCDEF'));
+    expect(entry('$scheduled').threadRecord.status.scheduledTaskCount).toBe(1);
+    // A sync gap skips settlement: the same key moves directly between pending generations.
+    const successorId = 's1_abc_defghijklmno_FEDCBA9876543210';
+    await publish(schedule('$other', successorId));
     expect(entry('$scheduled').threadRecord.status.scheduledTaskCount).toBe(0);
     expect(entry('$other').threadRecord.status.scheduledTaskCount).toBe(1);
-    await publish(schedule('$other', 'pending', '@mallory:example.org'));
+    await publish(schedule('$other', successorId, 'pending', '@mallory:example.org'));
     expect(entry('$other').threadRecord.status.scheduledTaskCount).toBe(0);
     room.getThread.mockClear();
     await publish(events[0]!);

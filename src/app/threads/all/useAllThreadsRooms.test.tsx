@@ -310,6 +310,7 @@ it('refreshes a cached zero-reply thread schedule on discovery grants and revoca
   const sender = '@custom:example.org';
   const root = '$standalone';
   const expiry = Date.now() + 60_000;
+  const workflow = JSON.parse(slot.content.workflow) as Record<string, unknown>;
   const schedule = (status: string) =>
     new MatrixEvent({
       ...slot,
@@ -319,6 +320,7 @@ it('refreshes a cached zero-reply thread schedule on discovery grants and revoca
         ...slot.content,
         status,
         workflow: JSON.stringify({
+          ...workflow,
           room_id: room.roomId,
           thread_id: root,
           execute_at: new Date(expiry).toISOString(),
