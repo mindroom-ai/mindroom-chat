@@ -22,8 +22,8 @@ import {
   getLongTextSource,
   hasLongTextMetadata,
 } from '../../matrix/protocol/longText';
+import { renderLive } from '../../rich-text/markdown/markdownCore';
 import { parseToolRefText } from '../html/blocks';
-import { renderLiveMarkdown, useLiveMarkdownReady } from './liveMarkdown';
 import { getLiveReplyStore, LIVE_REPLY_FRESHNESS_MS, type LiveReplyEntry } from './liveReplyStore';
 
 /** On durable writes: the content is at least as new as every frame up to this `(sid, seq)`. */
@@ -101,7 +101,7 @@ export const getShownToolCalls = (
   return getContentToolTraceEvents(hydrated ?? content) ?? [];
 };
 
-const getLiveContent = (content: IContent, docs: LiveDocs, renderMarkdown: boolean): IContent => {
+const getLiveContent = (content: IContent, docs: LiveDocs): IContent => {
   const live: IContent = {
     ...content,
     ...(content.msgtype === 'm.file' ? { msgtype: 'm.text' } : {}),
@@ -113,10 +113,9 @@ const getLiveContent = (content: IContent, docs: LiveDocs, renderMarkdown: boole
       delete live[key];
     }
   );
-  const html = docs.md && renderMarkdown ? renderLiveMarkdown(docs.md) : undefined;
-  if (html !== undefined) {
+  if (docs.md) {
     live.format = 'org.matrix.custom.html';
-    live.formatted_body = html;
+    live.formatted_body = renderLive(docs.md);
   }
   if (docs.tools.length > 0) live[MINDROOM_TOOL_TRACE_KEY] = { version: 2, events: docs.tools };
   if (docs.activity) live[LIVE_ACTIVITY_KEY] = docs.activity;
@@ -128,8 +127,8 @@ const getLiveContent = (content: IContent, docs: LiveDocs, renderMarkdown: boole
 };
 
 /** Live documents as message content with no durable reply under them (a sub-agent run's). */
-export const liveDocsContent = (docs: LiveDocs, renderMarkdown: boolean): IContent =>
-  getLiveContent({ msgtype: 'm.text' }, docs, renderMarkdown);
+export const liveDocsContent = (docs: LiveDocs): IContent =>
+  getLiveContent({ msgtype: 'm.text' }, docs);
 
 /**
  * The durable reply with its warm-up lines moved out of the body to the activity line, where
@@ -323,7 +322,6 @@ export const useLiveReplyContent = (
       ? shownRef.current.docs
       : undefined;
   const liveDocs = docs ?? heldDocs;
-  const markdownReady = useLiveMarkdownReady(liveDocs !== undefined);
 
   // When an agent reply mounts before its first stream_status edit arrives, keep a fresh matching
   // snapshot in the store so subsequent deltas have a base once streaming starts.
@@ -351,7 +349,7 @@ export const useLiveReplyContent = (
 
   const enrichmentDocs = waitDocs ?? (durableStreaming ? lastLiveDocsRef.current?.docs : undefined);
   const liveContent = useMemo(() => {
-    if (liveDocs) return getLiveContent(content, liveDocs, markdownReady);
+    if (liveDocs) return getLiveContent(content, liveDocs);
     const durable = withWarmupActivity(content);
     if (!enrichmentDocs) return durable;
     const covered = withRunningOutput(durable, enrichmentDocs.tools);
@@ -370,7 +368,7 @@ export const useLiveReplyContent = (
       extra[LIVE_COMPACTIONS_KEY] = enrichmentDocs.compactions;
     }
     return Object.keys(extra).length > 0 ? { ...covered, ...extra } : covered;
-  }, [content, enrichmentDocs, liveDocs, markdownReady]);
+  }, [content, enrichmentDocs, liveDocs]);
   return {
     content: liveContent,
     live: verdict === 'show' || verdict === 'wait' || heldDocs !== undefined,

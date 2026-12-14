@@ -10,8 +10,8 @@ import { useMemo, useSyncExternalStore } from 'react';
 import type { Room } from 'matrix-js-sdk';
 import { useOptionalClientConfig } from '../app/config/useClientConfig';
 import { replaceMatrixUserIdsWithDisplayNames as replaceInApp } from '../app/event-store/threads/threadMessagePreview';
-import { renderLiveMarkdown, useLiveMarkdownReady } from '../app/messages/live/liveMarkdown';
 import { ALL_THEME_NAMES, type ThemeName } from '../app/preferences/themeNames';
+import { renderLive } from '../app/rich-text/markdown/markdownCore';
 import { sanitizeCustomHtml } from '../app/rich-text/sanitize';
 import { subscribeAppliedTheme } from '../app/theme/appliedTheme';
 import { themePalettes, type ThemePalette } from '../app/theme/colors.css';
@@ -123,8 +123,7 @@ export const useThemePalette = (): ThemePalette =>
 export const sanitizeHtml = (html: string): string => sanitizeCustomHtml(html);
 
 /**
- * The sanitized HTML of `markdown` as the app renders an agent's reply, or undefined until the
- * Markdown renderer has loaded; it starts loading it and renders again once it has.
+ * The sanitized HTML of `markdown` as the app renders an agent's reply, computed synchronously.
  * Images keep only `mxc://` sources unless `options.imageSource` is given: the plugin's own mapping
  * then decides which other images load, and from where, by returning an absolute `https:` URL
  * without credentials for an image's source, or undefined to drop the image.
@@ -141,17 +140,18 @@ export const useMarkdownHtml = (
     commonMarkHtml?: boolean;
   }
 ): string | undefined => {
-  const ready = useLiveMarkdownReady();
   // The deployment's link schemes, which the timeline allows in an agent's reply too.
   const schemes = useOptionalClientConfig()?.messageRendering?.additionalAllowedUriSchemes;
   const imageSource = options?.imageSource;
   const commonMarkHtml = options?.commonMarkHtml;
-  return useMemo(() => {
-    const html = ready ? renderLiveMarkdown(markdown, { commonMarkHtml }) : undefined;
-    return html === undefined
-      ? undefined
-      : sanitizeCustomHtml(html, { additionalAllowedUriSchemes: schemes, imageSource });
-  }, [ready, markdown, schemes, imageSource, commonMarkHtml]);
+  return useMemo(
+    () =>
+      sanitizeCustomHtml(renderLive(markdown, commonMarkHtml), {
+        additionalAllowedUriSchemes: schemes,
+        imageSource,
+      }),
+    [markdown, schemes, imageSource, commonMarkHtml]
+  );
 };
 
 // Sanitized HTML drawn as the timeline draws an agent's reply, wide tables in their scroll box.

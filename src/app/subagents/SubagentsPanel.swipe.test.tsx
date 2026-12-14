@@ -2,13 +2,12 @@
 import { act, cleanup, render } from '@testing-library/react';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { createStore, Provider } from 'jotai';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import type { LiveDocs } from '../matrix/protocol/liveFrame';
 import type { SubagentFrame, SubagentMeta, SubagentStatus } from '../matrix/protocol/subagentFrame';
-import { loadLiveMarkdown } from '../messages/live/liveMarkdown';
 import { getSubagentRunStore } from '../messages/live/subagentRunStore';
 import { SWIPE_PRIORITY } from '../navigation/interactiveSwipe';
 import { finishSwipeTransitions } from '../navigation/__tests__/swipeTransitions';
@@ -160,10 +159,6 @@ function RoomSwipeHarness({
 
 describe('SubagentsPanel interactive inner detail swipes', () => {
   let store: ReturnType<typeof createStore>;
-
-  beforeAll(async () => {
-    await loadLiveMarkdown();
-  });
 
   beforeEach(() => {
     vi.useFakeTimers({
