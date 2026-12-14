@@ -113,7 +113,12 @@ export const getBundledThreadPreviews = (
     } else {
       const built = new MatrixEvent({ ...raw, room_id: room.roomId });
       if (!built.isRedacted()) {
-        if (object(replacement) && object(replacementContent) && !redactedEdit) {
+        if (redactedEdit) {
+          // The SDK's revision accessors read the bundled edit even if it was never applied.
+          const relations = { ...rawRelations };
+          delete relations['m.replace'];
+          built.setUnsigned({ ...built.getUnsigned(), 'm.relations': relations });
+        } else if (object(replacement) && object(replacementContent)) {
           const edit = new MatrixEvent({ room_id: room.roomId, ...replacement });
           if (threadEditRevision(room, raw.event_id, raw.sender, edit, raw.type))
             built.makeReplaced(edit);

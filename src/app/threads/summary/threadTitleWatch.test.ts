@@ -88,13 +88,18 @@ const titleNotice = (id = '$title', ts = 110, text = TITLE): IEvent =>
 const laterQuestion = (): IEvent =>
   message('$later', 200, { body: 'And the changelog?', ...inThread }, personId);
 /** The root as the server lists it: its summary names the latest thread event and the count. */
-const listedRoot = (latest: IEvent, count: number, title?: IEvent): IEvent => ({
+const listedRoot = (
+  latest: IEvent,
+  count: number,
+  title?: IEvent,
+  participated = true
+): IEvent => ({
   ...root(),
   unsigned: {
     'm.relations': {
       'm.thread': {
         count,
-        current_user_participated: true,
+        current_user_participated: participated,
         latest_event: latest,
         ...(title ? { 'io.mindroom.title': title } : {}),
       },
@@ -247,8 +252,8 @@ const loadedThread = async (replyCount = 0) => {
   thread.events.push(
     ...Array.from({ length: replyCount }, (_, i) => map(message(`$reply-${i}`, 300 + i, inThread)))
   );
-  const redaction = (id: string): IEvent => ({
-    ...message('$redaction', 800, {}),
+  const redaction = (id: string, sender = agentId): IEvent => ({
+    ...message('$redaction', 800, {}, sender),
     type: 'm.room.redaction',
     redacts: id,
   });
@@ -426,6 +431,58 @@ describe('thread titles a device did not see arrive', () => {
     await settle();
     expect(stored()?.summaryText).toBe('Newer manual title');
   });
+
+  it.each([
+    { target: '$title', sender: agentId, edited: false, expected: undefined },
+    { target: '$edit', sender: agentId, edited: true, expected: TITLE },
+    { target: '$title', sender: '@stranger:other.test', edited: false, expected: TITLE },
+  ])(
+    'handles redaction of detached $target from $sender',
+    async ({ target, sender, edited, expected }) => {
+      const f = await loadedThread();
+      const room = f.room();
+      const title = titleNotice();
+      if (edited) title.unsigned = { 'm.relations': { 'm.replace': editedNotice() } };
+      f.thread.initialEventsFetched = true;
+      f.insert(f.map(laterQuestion()));
+      await settle();
+      f.thread.setServerThreadSummary(listedRoot(laterQuestion(), 2, title));
+      stops.push(relistThreadsAfterGaps(f.mx));
+      f.watch();
+      const initial = edited ? 'Edited title' : TITLE;
+      expect(stored()?.summaryText).toBe(initial);
+      expect(f.title()).toBe(initial);
+      expect(room.findEventById('$title')).toBeUndefined();
+      expect(room.findEventById('$edit')).toBeUndefined();
+
+      const received = vi.fn();
+      const onEvent = (event: MatrixEvent) => {
+        if (event.isRedaction()) received(event.getAssociatedId());
+      };
+      f.mx.on(ClientEvent.Event, onEvent);
+      await f.deliver([f.redaction(target, sender)]);
+      f.mx.off(ClientEvent.Event, onEvent);
+      expect(received).toHaveBeenCalledExactlyOnceWith(target);
+      expect(f.thread.serverThreadSummary).toMatchObject({ 'io.mindroom.title': title });
+      expect(room.redactedBundledEdits.has(target)).toBe(sender === agentId);
+      expect(stored()?.summaryText).toBe(expected);
+      expect(f.title()).toBe(expected ?? 'What goes into the release?');
+
+      if (expected === undefined) {
+        const stale = listedRoot(laterQuestion(), 2, structuredClone(title), false);
+        vi.spyOn(f.mx, 'createThreadListMessagesRequest').mockResolvedValue({
+          start: 'recent',
+          chunk: [stale],
+        });
+        room.emit(RoomEvent.TimelineReset, room, room.getUnfilteredTimelineSet(), false);
+        await vi.waitFor(() =>
+          expect(f.thread.serverThreadSummary?.current_user_participated).toBe(false)
+        );
+        expect(stored()).toBeUndefined();
+        expect(f.title()).toBe('What goes into the release?');
+      }
+    }
+  );
 
   it('keeps the title a loaded page held', async () => {
     const f = fixture(() => [laterQuestion(), titleNotice(), reply()]);

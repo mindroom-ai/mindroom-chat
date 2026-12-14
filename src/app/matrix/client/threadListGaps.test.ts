@@ -22,6 +22,21 @@ import { appJotaiStore } from '../../lib/state/jotaiStore';
 import { relistThreadsAfterGaps, threadListGapReadyAtom } from './threadListGaps';
 
 const ROOM = '!room:example.org';
+const READER = '@reader:example.org';
+
+const sdkReply = (threadId: string, id: string, ts: number): IEvent => ({
+  event_id: id,
+  room_id: ROOM,
+  sender: READER,
+  type: 'm.room.message',
+  origin_server_ts: ts,
+  unsigned: {},
+  content: {
+    msgtype: 'm.text',
+    body: 'Recovered reply',
+    'm.relates_to': { rel_type: 'm.thread', event_id: threadId },
+  },
+});
 
 /** A listed root whose thread's newest event is at `latestTs`. */
 const listedRoot = (
@@ -169,6 +184,53 @@ describe('relistThreadsAfterGaps', () => {
       }
     }
   );
+
+  it('stops on an unchanged old page of unopened SDK threads', async () => {
+    const { hasServerSideListSupport, hasServerSideSupport } = Thread;
+    Thread.hasServerSideListSupport = Thread.hasServerSideSupport = FeatureSupport.Stable;
+    const mx = createClient({ baseUrl: 'https://example.org', userId: READER });
+    const room = new Room(ROOM, mx, READER, { timelineSupport: true });
+    mx.store.storeRoom(room);
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [] });
+    const chunk = ['$a', '$b'].map((id) => ({
+      ...listedRoot(id, 700, { latest_event: sdkReply(id, `${id}-reply`, 700) }),
+      room_id: ROOM,
+    }));
+    const request = vi
+      .spyOn(mx, 'createThreadListMessagesRequest')
+      .mockImplementation(async () => ({
+        start: 'recent',
+        end: 'older',
+        chunk: structuredClone(chunk),
+      }));
+    const stop = relistThreadsAfterGaps(mx);
+    try {
+      await room.createThreadsTimelineSets();
+      await room.fetchRoomThreads();
+      expect(
+        room
+          .getThreads()
+          .map((thread) => thread.id)
+          .sort()
+      ).toEqual(['$a', '$b']);
+      expect(room.getThreads().every((thread) => !thread.initialEventsFetched)).toBe(true);
+      expect(room.getThread('$b')?.findEventById('$b-reply')).toBeUndefined();
+      await room.addLiveEvents(
+        [new MatrixEvent({ ...chunk[0], event_id: '$live', origin_server_ts: 800, unsigned: {} })],
+        { addToState: false }
+      );
+      request.mockClear();
+      const process = vi.spyOn(room, 'processListedThreadRoots');
+      room.resetLiveTimeline(null, null);
+      await settle();
+      expect(request).toHaveBeenCalledOnce();
+      expect(process).not.toHaveBeenCalled();
+    } finally {
+      stop();
+      Object.assign(Thread, { hasServerSideListSupport, hasServerSideSupport });
+    }
+  });
 
   it('publishes a changed loaded summary before a /relations request can finish', async () => {
     const page = deferred<boolean>();
@@ -332,12 +394,22 @@ describe('relistThreadsAfterGaps', () => {
     async ({ back, forward, reply, paginates }) => {
       const previous = Thread.hasServerSideListSupport;
       Thread.hasServerSideListSupport = FeatureSupport.Stable;
+      const missed = sdkReply('$loaded', '$missed', 700);
+      const relations = vi.fn<(url: URL) => void>();
       const mx = createClient({
         baseUrl: 'https://example.org',
-        userId: '@reader:example.org',
+        userId: READER,
+        accessToken: 'token',
         timelineSupport: true,
+        fetchFn: async (input) => {
+          const url = new URL(String(input));
+          if (!decodeURIComponent(url.pathname).endsWith('/relations/$loaded'))
+            throw new Error(`Unexpected request ${url.pathname}`);
+          relations(url);
+          return Response.json({ chunk: [missed], next_batch: 'older' });
+        },
       });
-      const room = new Room(ROOM, mx, '@reader:example.org', { timelineSupport: true });
+      const room = new Room(ROOM, mx, READER, { timelineSupport: true });
       mx.store.storeRoom(room);
       vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
       const thread = room.createThread(
@@ -352,9 +424,8 @@ describe('relistThreadsAfterGaps', () => {
       vi.spyOn(mx, 'createMessagesRequest').mockReturnValue(convert.promise);
       vi.spyOn(mx, 'createThreadListMessagesRequest').mockResolvedValue({
         start: 'recent',
-        chunk: [listedRoot('$loaded', 700)],
+        chunk: [listedRoot('$loaded', 700, { latest_event: missed })],
       });
-      const paginate = vi.spyOn(mx, 'paginateEventTimeline').mockResolvedValue(false);
       const reset = vi.spyOn(thread, 'resetLiveTimeline');
       const stop = relistThreadsAfterGaps(mx);
       try {
@@ -365,7 +436,7 @@ describe('relistThreadsAfterGaps', () => {
             new MatrixEvent({
               event_id: '$loaded-reply',
               room_id: ROOM,
-              origin_server_ts: 700,
+              origin_server_ts: 800,
               type: 'm.room.encrypted',
               content: { 'm.relates_to': { rel_type: 'm.thread', event_id: thread.id } },
             }),
@@ -375,24 +446,70 @@ describe('relistThreadsAfterGaps', () => {
         const target = thread.liveTimeline;
         expect(target).not.toBe(oldTimeline);
         await settle();
-        if (forward) expect(paginate).not.toHaveBeenCalled();
+        if (forward) expect(relations).not.toHaveBeenCalled();
         convert.resolve({ chunk: [], start: 'converted-forward', end: 'converted-back' });
         await settle();
+        if (paginates) {
+          await vi.waitFor(() =>
+            expect(thread.findEventById('$missed')?.getContent().body).toBe('Recovered reply')
+          );
+          expect(relations).toHaveBeenCalledOnce();
+          expect(relations.mock.calls[0]?.[0].searchParams.get('from')).toBe(
+            back ? 'converted-back' : null
+          );
+        } else {
+          expect(relations).not.toHaveBeenCalled();
+        }
         expect(reset).toHaveBeenCalledTimes(resets);
         expect(thread.liveTimeline).toBe(target);
-        expect(target.getPaginationToken(Direction.Backward)).toBe(back ? 'converted-back' : null);
-        expect(target.getEvents().map((event) => event.getId())).toEqual(
-          reply ? ['$loaded-reply'] : []
-        );
-        if (paginates)
-          expect(paginate).toHaveBeenCalledExactlyOnceWith(target, { backwards: true });
-        else expect(paginate).not.toHaveBeenCalled();
+        expect(target.getPaginationToken(Direction.Backward)).toBe(paginates ? 'older' : null);
+        expect(target.getEvents().map((event) => event.getId())).toEqual([
+          ...(paginates ? ['$missed'] : []),
+          ...(reply ? ['$loaded-reply'] : []),
+        ]);
       } finally {
         stop();
         Thread.hasServerSideListSupport = previous;
       }
     }
   );
+
+  it('keeps a newer gap marker when an older pagination finishes', async () => {
+    const first = deferred<boolean>();
+    const latest = listedRoot('$loaded', 500);
+    const { room, gap, paginate, ready, stop } = setup(
+      [{ chunk: [latest] }, { chunk: [latest] }],
+      600
+    );
+    const thread = fixtureThread();
+    thread.pendingTimelineReset = true;
+    thread.resetLiveTimeline.mockImplementation(async () => {
+      thread.pendingTimelineReset = false;
+    });
+    room.getThreads.mockReturnValue([thread]);
+    room.getThread.mockReturnValue(thread);
+    paginate.mockReturnValueOnce(first.promise).mockResolvedValue(false);
+    // A larger count starts catch-up even though this device already has the named reply.
+    thread.length = 0;
+    thread.serverThreadSummary = undefined;
+    room.processListedThreadRoots.mockImplementation(() => {
+      thread.serverThreadSummary = wireBundle(latest);
+    });
+    try {
+      gap();
+      await settle();
+      expect(paginate).toHaveBeenCalledOnce();
+      thread.length = 1;
+      gap();
+      first.resolve(false);
+      await settle();
+      expect(paginate).toHaveBeenCalledTimes(2);
+      expect(thread.resetLiveTimeline).toHaveBeenCalledOnce();
+      expect(appJotaiStore.get(ready)).toBe(true);
+    } finally {
+      stop();
+    }
+  });
 
   it('reads again for a gap that comes while it reads', async () => {
     const { requests, gap, stop } = setup(

@@ -319,6 +319,36 @@ it('names a known parent even when Compact has never discovered it', async () =>
   await waitFor(() => expect(title.result.current).toBe('Thread started'));
 });
 
+it('updates a mounted parent label when only the listed summary changes', () => {
+  const userId = '@maya:example.org';
+  const mx = createClient({ baseUrl: 'https://example.org', userId });
+  const room = new Room(ROOM, mx, userId);
+  const parent = root('$parent', 5, undefined, { body: 'Original parent label' });
+  const thread = room.createThread('$parent', parent, [], false);
+  const title = renderHook(() => useThreadTitle(room, '$parent', undefined, undefined));
+  expect(title.result.current).toBe('Original parent label');
+
+  const summary = 'A title from the refreshed thread list';
+  const notice = rawRoot('$title', 10, undefined, {
+    msgtype: 'm.notice',
+    body: summary,
+    'm.relates_to': { rel_type: 'm.thread', event_id: '$parent' },
+    'io.mindroom.thread_summary': { version: 1, summary, message_count: 1 },
+  });
+  act(() => {
+    thread.setServerThreadSummary({
+      unsigned: {
+        'm.relations': {
+          'm.thread': { count: 1, latest_event: notice, 'io.mindroom.title': notice },
+        },
+      },
+    });
+    thread.emit(ThreadEvent.Update, thread);
+  });
+  expect(thread.rootEvent).toBe(parent);
+  expect(title.result.current).toBe(summary);
+});
+
 it('names a detached parent, updates its title on edit, and finds its detached forks', async () => {
   const userId = '@maya:example.org';
   const mx = createClient({ baseUrl: 'https://example.org', userId });

@@ -78,6 +78,16 @@ const createThreadTitleReader = (sessionId: string) => {
   const stops = new Set<() => void>();
   const read = (room: Room, thread: Thread, removed?: ThreadSummaryInfo) => {
     const rescan = removed !== undefined;
+    if (!rescan && room.redactedBundledEdits?.size) {
+      const winner = getThreadSummaryStateSnapshot(sessionId, room.roomId).get(thread.id);
+      const redactedId = [winner?.eventId, winner?.replacingEventId].find(
+        (id) => id !== undefined && room.redactedBundledEdits.has(id)
+      );
+      if (redactedId) {
+        forgetRedactedThreadSummaries(sessionId, room.roomId, new Set([redactedId]));
+        return;
+      }
+    }
     const { events, replyToEvent: latest } = thread;
     const edit = latest && getAppliedEdit(latest);
     const pending = latest && isUndecrypted(latest) ? latest : edit;
