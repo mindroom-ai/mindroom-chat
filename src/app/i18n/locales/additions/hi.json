@@ -2470,6 +2470,7 @@
         "noEffortLevels": "कोई प्रयास स्तर नहीं",
         "defaultLevel": "डिफ़ॉल्ट",
         "levelIsDefault": "{{level}}, डिफ़ॉल्ट",
+        "useModelDefault": "मॉडल का डिफ़ॉल्ट प्रयास स्तर इस्तेमाल करें",
         "withLevel": "{{model}} · {{level}}",
         "roomDefaultWith": "{{label}} · {{models}}",
         "agentDefault": "एजेंट डिफ़ॉल्ट",

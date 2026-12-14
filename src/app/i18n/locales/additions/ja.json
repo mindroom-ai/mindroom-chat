@@ -2381,6 +2381,7 @@
         "noEffortLevels": "推論レベルなし",
         "defaultLevel": "デフォルト",
         "levelIsDefault": "{{level}}、デフォルト",
+        "useModelDefault": "モデル既定の推論レベルを使う",
         "withLevel": "{{model}} · {{level}}",
         "roomDefaultWith": "{{label}} · {{models}}",
         "agentDefault": "エージェントの既定",

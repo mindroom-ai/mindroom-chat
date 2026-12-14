@@ -2470,6 +2470,7 @@
         "noEffortLevels": "No effort levels",
         "defaultLevel": "Default",
         "levelIsDefault": "{{level}}, default",
+        "useModelDefault": "Use model default effort",
         "withLevel": "{{model}} · {{level}}",
         "roomDefaultWith": "{{label}} · {{models}}",
         "agentDefault": "Agent default",

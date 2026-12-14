@@ -2,7 +2,7 @@ import { FocusTrap } from 'focus-trap-react';
 import { PopOutContainerProvider, Scroll, Spinner, config, toRem } from 'folds';
 import { PopOut } from '../ui/directional';
 import { Room } from 'matrix-js-sdk';
-import { IconCheck, IconRotateClockwise, IconSearch } from '@tabler/icons-react';
+import { IconCheck, IconChevronRight, IconRotateClockwise, IconSearch } from '@tabler/icons-react';
 import {
   ChangeEventHandler,
   KeyboardEventHandler,
@@ -17,7 +17,7 @@ import { useTranslation } from 'react-i18next';
 import { useInRouterContext, useNavigate } from 'react-router-dom';
 
 import { formatRelativeTime } from '../lib/time';
-import { stopPropagation } from '../lib/keyboard';
+import { isComposingKey, stopPropagation } from '../lib/keyboard';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { getUsagePath } from '../routes/pathUtils';
 import { mobileOrTablet } from '../lib/user-agent';
@@ -48,6 +48,8 @@ const POP_OUT_OFFSET = 8;
  */
 const MAX_HEIGHT = 420;
 const EFFORT_HEIGHT = 344;
+const entryRadio = (column: HTMLDivElement | null) =>
+  column?.querySelector<HTMLElement>('[role="radio"][tabindex="0"]');
 
 type ModelPickerPanelProps = {
   state: ModelPickerState;
@@ -195,10 +197,11 @@ function ModelPickerPanel({
     ? formatRelativeTime(checkedAtMs, i18n?.resolvedLanguage ?? i18n?.language ?? 'en')
     : '';
   const columnRef = useRef<HTMLDivElement>(null);
-  /** On a phone the levels show in place of the models, opened from the Effort row under them. */
+  // On a phone the levels show in place of the models, opened from a model or the Effort row.
   const [levelsShown, setLevelsShown] = useState(false);
+  const [preview, setPreview] = useState<{ runtimeId: string; key: string }>();
   const entryRef = useRef<HTMLButtonElement>(null);
-  /** Back from the levels, the keys return to the Effort row. */
+  /** Back from the levels, the keys return to the model list or the Effort row. */
   const backRef = useRef(false);
   /** The filter field or the list, whichever the keys left for the levels. */
   const columnOriginRef = useRef<HTMLElement>(undefined);
@@ -250,13 +253,30 @@ function ModelPickerPanel({
   const mutationsDisabled = !state.canMutate;
   const disabledItem = (item: PickerItem): boolean =>
     item.kind === 'default' && roomSetting ? !roomSetting.canReset : mutationsDisabled;
-  // The levels of the model the thread runs on, beside the models, once any model has levels.
-  // They never follow the highlight: a level is picked for the model the thread has.
-  const columnShown = !!state.runtime && state.models.some((model) => model.reasoning_levels);
+  const runtimeId = state.runtime?.id;
+  const columnShown = !!runtimeId && state.models.some((model) => model.reasoning_levels);
   const current = currentChoice(state);
-  const levels = current.model?.reasoning_levels;
-  // The view goes with the phone's layout, or with the levels of the model the thread runs on.
+  // Only explicit activation retargets the levels. Resolve against the latest catalog, not the
+  // entry that was clicked; don't revive a preview if its model or runtime goes away and returns.
+  const previewModel =
+    preview && preview.runtimeId === runtimeId && preview.key !== current.model?.key
+      ? state.models.find((model) => model.key === preview.key && model.reasoning_levels)
+      : undefined;
+  if (preview && !previewModel) {
+    setPreview(undefined);
+    setLevelsShown(false);
+  }
+  const previewKey = previewModel?.key;
+  const effortModel = previewModel ?? current.model;
+  const effortActive = previewModel ? undefined : current.level;
+  const levels = effortModel?.reasoning_levels;
   const levelsOpen = levelsShown && stacked && !!levels;
+  const opensLevels = (model: ModelCatalogEntry): boolean =>
+    !roomSetting &&
+    !!runtimeId &&
+    !!model.reasoning_levels &&
+    model.key !== current.model?.key &&
+    model.key !== previewKey;
 
   // A phone's keyboard would come up over the menu, so there the list takes focus, not the filter.
   useEffect(() => {
@@ -268,10 +288,7 @@ function ModelPickerPanel({
   useEffect(() => {
     if (document.activeElement !== document.body) return;
     // In the levels a focused level can go too, when the thread's model changes.
-    (
-      listRef.current ??
-      columnRef.current?.querySelector<HTMLElement>('[role="radio"][tabindex="0"]')
-    )?.focus();
+    (listRef.current ?? entryRadio(columnRef.current))?.focus();
   });
 
   useEffect(() => {
@@ -284,44 +301,50 @@ function ModelPickerPanel({
     document.getElementById(activeId ?? '')?.scrollIntoView?.({ block: 'nearest' });
   }, [activeId, levelsShown]);
 
-  // Opened, the levels take the keys on the checked one, else the default.
+  // Opening levels takes focus to the checked level, or the default for a preview.
   useEffect(() => {
-    if (levelsShown && !levelsOpen) {
-      backRef.current = true;
-      setLevelsShown(false);
-    }
-  }, [levelsShown, levelsOpen]);
-  useEffect(() => {
-    if (levelsShown) {
-      columnRef.current?.querySelector<HTMLElement>('[role="radio"][tabindex="0"]')?.focus();
+    if (levelsShown && !levelsOpen) setLevelsShown(false);
+    if (levelsOpen || (!stacked && previewKey)) {
+      entryRadio(columnRef.current)?.focus();
     } else if (backRef.current) {
       backRef.current = false;
-      entryRef.current?.focus();
+      (previewKey ? listRef.current : entryRef.current)?.focus();
     }
-  }, [levelsShown]);
+  }, [levelsShown, levelsOpen, previewKey, stacked]);
 
-  const selectItem = (item: PickerItem) => {
+  const selectItem = (item: PickerItem, index: number) => {
     if (disabledItem(item)) return;
+    if (item.kind === 'model' && runtimeId && opensLevels(item.model)) {
+      columnOriginRef.current =
+        (document.activeElement === inputRef.current ? inputRef.current : listRef.current) ??
+        undefined;
+      setMovedIndex(index);
+      setPreview({ runtimeId, key: item.model.key });
+      if (stacked) setLevelsShown(true);
+      return;
+    }
     // The current choice needs no command; choosing it again only closes the menu. A current model
     // at a named level goes back to its plain key, which runs it at its default.
     if (!roomSetting && isCurrent(item) && (item.kind === 'default' || state.reasoning === null)) {
       requestClose();
       return;
     }
+    // Activating the inspected row again explicitly chooses its plain key.
+    if (item.kind === 'default' || item.model.key !== previewKey) setPreview(undefined);
     onCommand();
     if (item.kind === 'default') state.resetToRoomDefault();
     else state.selectModel(item.model.key);
   };
 
   const selectLevel = (level: ReasoningLevel) => {
-    if (mutationsDisabled || !current.model) return;
-    // The level the thread already runs at needs no command.
-    if (level === current.level) {
+    if (mutationsDisabled || !effortModel?.reasoning_levels?.includes(level)) return;
+    // A preview has no current level, even if this level has the same name as the old one.
+    if (level === effortActive) {
       requestClose();
       return;
     }
     onCommand();
-    state.selectModel(current.model.key, level);
+    state.selectModel(effortModel.key, level);
   };
 
   // The keys come back to the control they left, the list when that one is gone.
@@ -336,7 +359,7 @@ function ModelPickerPanel({
 
   // The filter field or the list holds focus; the arrows move the highlight.
   const handleKeyDown: KeyboardEventHandler<HTMLElement> = (event) => {
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (isComposingKey(event)) return;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       if (items.length) setMovedIndex((activeIndex + 1) % items.length);
@@ -349,7 +372,7 @@ function ModelPickerPanel({
     }
     if (event.key === 'Enter' && activeItem) {
       event.preventDefault();
-      selectItem(activeItem);
+      if (!event.repeat) selectItem(activeItem, activeIndex);
       return;
     }
     // Right moves into the levels, onto the checked one, else the default; in the filter field
@@ -357,7 +380,7 @@ function ModelPickerPanel({
     const field = event.currentTarget instanceof HTMLInputElement ? event.currentTarget : undefined;
     if (
       event.key === 'ArrowRight' &&
-      current.model?.reasoning_levels &&
+      levels &&
       (!field || field.selectionStart === field.value.length)
     ) {
       event.preventDefault();
@@ -366,7 +389,7 @@ function ModelPickerPanel({
         return;
       }
       columnOriginRef.current = event.currentTarget;
-      columnRef.current?.querySelector<HTMLElement>('[role="radio"][tabindex="0"]')?.focus();
+      entryRadio(columnRef.current)?.focus();
       return;
     }
     if (event.key === 'Escape') {
@@ -384,6 +407,7 @@ function ModelPickerPanel({
 
   const option = (item: PickerItem, index: number) => {
     const selected = isCurrent(item);
+    const inspected = item.kind === 'model' && item.model.key === previewKey;
     return (
       // Keyboard activation belongs to the filter field or the list, which keeps DOM focus.
       // eslint-disable-next-line jsx-a11y/click-events-have-key-events
@@ -398,7 +422,7 @@ function ModelPickerPanel({
         tabIndex={-1}
         onMouseDown={(event) => event.preventDefault()}
         onPointerMove={() => setMovedIndex(index)}
-        onClick={() => selectItem(item)}
+        onClick={() => selectItem(item, index)}
       >
         <span className={css.OptionIcon} aria-hidden="true">
           {item.kind === 'default' ? (
@@ -420,10 +444,21 @@ function ModelPickerPanel({
             <span className={css.RoomDefaultDetail}>{defaults.agents}</span>
           )}
           <span className={item.kind === 'default' ? css.RoomDefaultDetail : css.OptionDetail}>
-            {item.kind === 'default' ? defaults.description : item.model.id}
+            {item.kind === 'default'
+              ? defaults.description
+              : inspected
+                ? t('mindroomUi.models.modelPicker.useModelDefault')
+                : item.model.id}
           </span>
         </span>
         {selected && <IconCheck className={css.Check} size={16} aria-hidden="true" />}
+        {item.kind === 'model' && opensLevels(item.model) && (
+          <IconChevronRight
+            className={`${css.EffortValue} ${css.Mirrored}`}
+            size={16}
+            aria-hidden="true"
+          />
+        )}
       </div>
     );
   };
@@ -586,9 +621,9 @@ function ModelPickerPanel({
 
   const effort = (mode: 'column' | 'view') => (
     <ModelEffortColumn
-      model={current.model}
-      active={current.level}
-      modelName={current.model?.display_name ?? state.override ?? defaults.label}
+      model={effortModel}
+      active={effortActive}
+      modelName={effortModel?.display_name ?? state.override ?? defaults.label}
       disabled={mutationsDisabled}
       columnRef={columnRef}
       onPick={selectLevel}
@@ -596,8 +631,7 @@ function ModelPickerPanel({
       onLeave={mode === 'view' ? closeLevels : leaveColumn}
     />
   );
-  // On a phone the levels take the models' place, opened from a row pinned under them; a model
-  // without levels has no row, so it opens nothing.
+  // On a phone the levels take the models' place, also accessible via the pinned Effort row.
   const panes = columnShown && (
     <>
       <div className={css.Picker}>{picker}</div>
@@ -605,7 +639,7 @@ function ModelPickerPanel({
       {stacked && levels && (
         <ModelEffortEntry
           levels={levels}
-          active={current.level}
+          active={effortActive}
           entryRef={entryRef}
           onOpen={() => setLevelsShown(true)}
         />
@@ -641,7 +675,8 @@ function ModelPickerPanel({
             <div
               className={`${css.Controls} ${css.ViewStatus}`}
               onKeyDown={(event) => {
-                if (event.key !== 'ArrowLeft' && event.key !== 'Escape') return;
+                if (isComposingKey(event) || (event.key !== 'ArrowLeft' && event.key !== 'Escape'))
+                  return;
                 event.preventDefault();
                 event.stopPropagation();
                 closeLevels();

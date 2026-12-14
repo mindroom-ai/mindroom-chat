@@ -2648,6 +2648,7 @@
         "noEffortLevels": "Нет уровней усилия",
         "defaultLevel": "По умолчанию",
         "levelIsDefault": "{{level}}, по умолчанию",
+        "useModelDefault": "Использовать уровень рассуждений модели по умолчанию",
         "withLevel": "{{model}} · {{level}}",
         "roomDefaultWith": "{{label}} · {{models}}",
         "agentDefault": "По умолчанию агента",

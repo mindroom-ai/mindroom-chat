@@ -2470,6 +2470,7 @@
         "noEffortLevels": "Geen inspanningsniveaus",
         "defaultLevel": "Standaard",
         "levelIsDefault": "{{level}}, standaard",
+        "useModelDefault": "Standaardinspanning van het model gebruiken",
         "withLevel": "{{model}} · {{level}}",
         "roomDefaultWith": "{{label}} · {{models}}",
         "agentDefault": "Agentstandaard",

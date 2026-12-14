@@ -2381,6 +2381,7 @@
         "noEffortLevels": "無推理強度等級",
         "defaultLevel": "預設",
         "levelIsDefault": "{{level}}，預設",
+        "useModelDefault": "使用模型的預設推理強度",
         "withLevel": "{{model}} · {{level}}",
         "roomDefaultWith": "{{label}} · {{models}}",
         "agentDefault": "代理程式預設",

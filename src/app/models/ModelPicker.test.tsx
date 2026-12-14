@@ -329,9 +329,13 @@ describe('composer model picker', () => {
     }
   );
 
-  it('renders for the next thread in main-room mode and closes immediately on pick', () => {
-    const selectModel = vi.fn();
-    const state = createState({ selectModel });
+  it('previews a next-thread model and closes immediately on the local level pick', async () => {
+    const models = createState().models.map((model): ModelCatalogEntry =>
+      model.key === 'reset'
+        ? { ...model, reasoning_levels: ['low', 'high'], reasoning_default: 'high' }
+        : model
+    );
+    const state = createState({ models });
     mocks.useModelPicker.mockReturnValue(state);
     const room = { roomId: '!room:test' } as Room;
 
@@ -349,11 +353,10 @@ describe('composer model picker', () => {
       'Choose model for the next thread'
     );
     expect(container.textContent).toContain('This pick applies to the next thread only.');
-    const fast = optionNamed('Quick helper');
-    act(() => {
-      (fast as HTMLElement).click();
-    });
-    expect(selectModel).toHaveBeenCalledWith('fast');
+    await click(optionNamed('Deep reasoning'));
+    expect(state.selectModel).not.toHaveBeenCalled();
+    await click(screen.getByRole('radio', { name: 'Low' }));
+    expect(state.selectModel).toHaveBeenCalledExactlyOnceWith('reset', 'low');
     // Local draft closes immediately without waiting for pending round-trip.
     expect(container.querySelector('[role="dialog"]')).toBeNull();
   });
@@ -1222,12 +1225,88 @@ describe('composer model picker', () => {
       expect(high.querySelector('.EffortDefault')?.textContent).toBe('Default');
     });
 
-    it('applies a model row at its default level, as before', async () => {
-      const state = levelled({ override: 'sol', reasoning: 'xhigh' });
+    it('inspects another model without a command, then applies its explicitly picked level', async () => {
+      const state = levelled({ override: sol.key, reasoning: 'low' });
       await open(state);
-      await click(optionNamed('Luna'));
+      const row = optionNamed(luna.display_name);
+      await click(row);
+
+      expect(state.selectModel).not.toHaveBeenCalled();
+      expect(list()).not.toBeNull();
+      expect(container.querySelector('[role="status"]')).toBeNull();
+      expect(row.getAttribute('aria-selected')).toBe('false');
+      expect(optionNamed(sol.display_name).getAttribute('aria-selected')).toBe('true');
+      expect(group()?.getAttribute('aria-label')).toBe(`Effort for ${luna.display_name}`);
+      expect(radios().every((radio) => radio.getAttribute('aria-checked') === 'false')).toBe(true);
+      const low = radio('Low, default');
+      expect(low.getAttribute('aria-disabled')).toBe('false');
+      expect(document.activeElement).toBe(low);
+
+      // Moving toward the column via another model must not retarget the radios.
+      await hover(sol.display_name);
+      expect(group()?.getAttribute('aria-label')).toBe(`Effort for ${luna.display_name}`);
+      await click(low);
+      expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(luna.key, 'low');
+      act(() => root.render(<ModelPicker state={{ ...state, pending: true, canMutate: false }} />));
+      expect(list()).not.toBeNull();
+      expect(low.getAttribute('aria-disabled')).toBe('true');
+      await click(low);
       expect(state.selectModel).toHaveBeenCalledTimes(1);
-      expect(state.selectModel).toHaveBeenCalledWith('luna');
+      act(() => root.render(<ModelPicker state={{ ...state, override: luna.key }} />));
+      expect(list()).toBeNull();
+      expect(document.activeElement).toBe(trigger());
+    });
+
+    it('separates the two Enter presses without confirming on IME or auto-repeat', async () => {
+      const state = levelled({ override: sol.key });
+      await open(state);
+      await keyDown(list()!, 'ArrowDown');
+      fireEvent.keyDown(list()!, { key: 'Enter', isComposing: true });
+      expect(header()).toBe(`Effort${sol.display_name}`);
+      await keyDown(list()!, 'Enter');
+      expect(document.activeElement).toBe(radio('Low, default'));
+      expect(state.selectModel).not.toHaveBeenCalled();
+      const focused = radio('Low, default');
+      expect(fireEvent.keyDown(focused, { key: 'Enter', repeat: true })).toBe(false);
+      expect(fireEvent.keyDown(focused, { key: 'Enter', isComposing: true })).toBe(false);
+      // The native button's next Enter dispatches a click (jsdom has no keyboard default actions).
+      await click(document.activeElement!);
+      expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(luna.key, 'low');
+    });
+
+    it('applies the plain key when activating the row marked to use model default effort', async () => {
+      const state = levelled({ override: 'fast' });
+      await open(state);
+      const row = optionNamed(luna.display_name);
+      await click(row);
+      await keyDown(document.activeElement!, 'ArrowLeft');
+      expect(document.activeElement).toBe(list());
+      expect(row.textContent).toContain('Use model default effort');
+      expect(state.selectModel).not.toHaveBeenCalled();
+      await keyDown(list()!, 'Enter');
+      expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(luna.key);
+    });
+
+    it('discards the preview on outside click and when its runtime or model goes away', async () => {
+      const state = levelled({ override: 'fast' });
+      await open(state);
+      await click(optionNamed(luna.display_name));
+      fireEvent.mouseDown(document.body);
+      expect(list()).toBeNull();
+      await click(trigger());
+      expect(group()).toBeNull();
+
+      await click(optionNamed(luna.display_name));
+      const other = { ...runtime, id: 'runtime-two' };
+      act(() => root.render(<ModelPicker state={{ ...state, runtime: other }} />));
+      expect(group()).toBeNull();
+      expect(document.activeElement).toBe(list());
+      await click(optionNamed(luna.display_name));
+      act(() => root.render(<ModelPicker state={{ ...state, models: [sol] }} />));
+      expect(group()).toBeNull();
+      act(() => root.render(<ModelPicker state={state} />));
+      expect(group()).toBeNull();
+      expect(state.selectModel).not.toHaveBeenCalled();
     });
 
     it('sends nothing from a level while mutations are blocked', async () => {
@@ -1387,6 +1466,26 @@ describe('composer model picker', () => {
         act(() => root.render(phone({ ...state, pending: true, canMutate: false })));
         act(() => root.render(phone({ ...state, reasoning: 'low' })));
         expect(container.querySelector('[role="dialog"]')).toBeNull();
+      });
+
+      it('opens another model directly on a tap and goes back without writing', async () => {
+        const state = levelled({ override: 'fast' });
+        await openOnPhone(state);
+        await click(optionNamed(luna.display_name));
+        expect(list()).toBeNull();
+        expect(column()?.getAttribute('data-mode')).toBe('view');
+        expect(document.activeElement).toBe(radio('Low, default'));
+        expect(state.selectModel).not.toHaveBeenCalled();
+
+        await click(back()!);
+        expect(list()).toBe(document.activeElement);
+        expect(optionNamed(luna.display_name).textContent).toContain('Use model default effort');
+        expect(state.selectModel).not.toHaveBeenCalled();
+        // Reopen the levels from the list, then pick one.
+        await keyDown(list()!, 'ArrowRight');
+        expect(document.activeElement).toBe(radio('Low, default'));
+        await click(radio('Medium'));
+        expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(luna.key, 'medium');
       });
 
       it('closes without a command on the level the thread runs at', async () => {
