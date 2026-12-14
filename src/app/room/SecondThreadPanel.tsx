@@ -7,9 +7,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
-import { focusOwnsTyping, isPasteKey, isTypingKey } from '../composer/typeToCompose';
-import { computerOwnsKeyboardEvent } from '../computer/computerFocus';
-import { editableActiveElement } from '../lib/dom';
+import { focusOwnsTyping, startsMessage } from '../composer/typeToCompose';
 import { useShortcut } from '../shortcuts/useShortcut';
 import { ThreadContextBanner } from '../threads/ThreadContextBanner';
 import { usePanelPresence } from '../ui/panels/panelPresence';
@@ -93,16 +91,7 @@ export function SecondThreadPanel({
 
   const handleKeyDown = (evt: KeyboardEvent<HTMLDivElement>) => {
     noteThreadViewKey(evt, threadId);
-    if (evt.defaultPrevented || !(isTypingKey(evt.nativeEvent) || isPasteKey(evt.nativeEvent))) {
-      return;
-    }
-    if (
-      computerOwnsKeyboardEvent(evt.nativeEvent) ||
-      editableActiveElement() ||
-      focusOwnsTyping()
-    ) {
-      return;
-    }
+    if (evt.defaultPrevented || !startsMessage(evt.nativeEvent)) return;
     focusComposer.current?.();
   };
 

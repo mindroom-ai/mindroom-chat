@@ -14,17 +14,22 @@ export const focusOwnsTyping = (): boolean =>
 
 // Paste (Cmd+V, Ctrl+V), with Shift too for paste as plain text, but no Alt combination. The V is
 // the layout's (Dvorak's sits on the physical period key), or the key's own on a non-Latin layout.
-export const isPasteKey = (evt: KeyboardEvent): boolean =>
+const isPasteKey = (evt: KeyboardEvent): boolean =>
   (evt.ctrlKey || evt.metaKey) && !evt.altKey && shortcutLetter(evt) === 'v';
 // A letter or digit without a modifier other than Shift.
-export const isTypingKey = (evt: KeyboardEvent): boolean =>
+const isTypingKey = (evt: KeyboardEvent): boolean =>
   !evt.ctrlKey && !evt.metaKey && !evt.altKey && /^(Key[A-Z]|Digit\d)$/.test(evt.code ?? '');
+
+export const startsMessage = (evt: KeyboardEvent): boolean =>
+  (isTypingKey(evt) || isPasteKey(evt)) &&
+  !computerOwnsKeyboardEvent(evt) &&
+  !editableActiveElement() &&
+  !focusOwnsTyping();
 
 /**
  * Shared by RoomView and AllThreadsComposer. Typing a letter or digit with nothing editable
  * focused starts a message, and Escape outside a field or menu returns to the composer. On
  * Cmd+V or Ctrl+V (with Shift too), moving focus during keydown lets the browser paste into it.
- * SecondThreadPanel uses the same key and focus guards within its own column.
  */
 export const useTypeToCompose = (
   focusComposer: (evt: KeyboardEvent) => boolean,
@@ -32,13 +37,10 @@ export const useTypeToCompose = (
 ) => {
   const handleKey = useCallback(
     (evt: KeyboardEvent) => {
-      if (!enabled || evt.defaultPrevented) return;
-      if (!isTypingKey(evt) && !isPasteKey(evt)) return;
-      // The agent's computer screen takes its own keystrokes.
-      if (computerOwnsKeyboardEvent(evt) || editableActiveElement() || focusOwnsTyping()) return;
+      if (evt.defaultPrevented || !startsMessage(evt)) return;
       focusComposer(evt);
     },
-    [enabled, focusComposer]
+    [focusComposer]
   );
   useKeyDown(enabled && typeof window !== 'undefined' ? window : null, handleKey);
   useShortcut(
