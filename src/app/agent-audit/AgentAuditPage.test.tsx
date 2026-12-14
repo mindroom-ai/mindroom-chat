@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { ReactNode } from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -14,13 +15,14 @@ import {
 } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as cacheDb from '../event-store/cache/db';
+import { forgetRedactedThreadSummaries } from '../event-store/threads/threadSummaryState';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { closeClient } from '../matrix/client/closeClient';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import * as sessionStore from '../matrix/session/useSessionStore';
 import { AgentAuditPage } from './AgentAuditPage';
 import '../ui/__tests__/kitSetup';
-import { action, page, roomId, userId } from './agentAudit.test.shared';
+import { action, detail, page, roomId, userId } from './agentAudit.test.shared';
 
 const serverA = 'https://audit.example.test';
 const serverB = 'https://second-audit.example.test';
@@ -41,6 +43,10 @@ vi.mock('../computer/clientSessions', async (importOriginal) => ({
   clientSessions: (_mx: unknown, origin: string) => ({
     send: (path: string) => mocks.send(path, origin),
   }),
+}));
+vi.unmock('../ui/glass/GlassPrimitives');
+vi.mock('focus-trap-react', () => ({
+  FocusTrap: ({ children }: { children: ReactNode }) => children,
 }));
 
 function CurrentPath() {
@@ -430,6 +436,69 @@ it.each(['$thread-root', '$audit-event'])(
     expect(screen.queryByRole('button', { name: 'Thread' })).toBeNull();
     expect(screen.getByRole('button', { name: /Read the checklist/ })).toBeTruthy();
     expect(mocks.send).toHaveBeenCalledOnce();
+  }
+);
+
+it.each(['$cached-root', '$unloaded-target'])(
+  'withdraws cached context and both jumps after an unplaced redaction of %s',
+  async (targetId) => {
+    const threadId = '$cached-root';
+    const sessionId = `audit-unplaced-${targetId}`;
+    const title = 'Title loaded only from the cache';
+    const record = { ...action, thread_id: threadId, event_id: '$unloaded-target' };
+    vi.spyOn(sessionStore, 'useActiveSession').mockReturnValue({
+      sessionId,
+      baseUrl: 'https://matrix.example.test',
+      userId,
+      deviceId: 'TEST',
+      accessToken: '',
+      lastUsedAt: 0,
+    });
+    vi.spyOn(cacheDb, 'loadCachedThreadSummaries').mockResolvedValue(
+      new Map([[threadId, { summaryText: title }]])
+    );
+    mocks.send.mockImplementation(async (path) =>
+      path.startsWith('/api/audit/agent-actions/')
+        ? Response.json({ ...detail, ...record })
+        : page([record])
+    );
+    const { mx } = renderAudit();
+    const room = mx.getRoom(roomId);
+    if (!room) throw new Error('Expected a joined room');
+    const redaction = new MatrixEvent({
+      event_id: '$unplaced-redaction',
+      room_id: roomId,
+      type: 'm.room.redaction',
+      sender: userId,
+      origin_server_ts: 102,
+      redacts: targetId,
+      content: { redacts: targetId },
+    });
+    const openDetail = () =>
+      fireEvent.click(screen.getByRole('button', { name: /Read the checklist/ }));
+    const dialog = () => within(screen.getByRole('dialog', { name: 'Action detail' }));
+    const detailJump = () => dialog().queryByRole('button', { name: 'Open thread' });
+    await screen.findByText(title);
+    expect(screen.getByRole('button', { name: 'Thread' })).toBeTruthy();
+    openDetail();
+    await dialog().findByText('Metadata');
+    expect(detailJump()).toBeTruthy();
+
+    await act(async () => {
+      await room.addLiveEvents([redaction], { addToState: false });
+      mx.emit(ClientEvent.Event, redaction);
+      // Mirror the engine's cache notification; the summary itself is not the redacted event.
+      forgetRedactedThreadSummaries(sessionId, roomId, new Set([targetId]));
+    });
+    expect(room.findEventById(targetId)).toBeUndefined();
+    expect(room.findEventById('$unplaced-redaction')).toBeUndefined();
+    expect.soft(detailJump()).toBeNull();
+    fireEvent.click(dialog().getByRole('button', { name: 'Close action detail' }));
+    expect.soft(screen.queryByText(title)).toBeNull();
+    expect.soft(screen.queryByRole('button', { name: 'Thread' })).toBeNull();
+    openDetail();
+    await dialog().findByText('Metadata');
+    expect(detailJump()).toBeNull();
   }
 );
 

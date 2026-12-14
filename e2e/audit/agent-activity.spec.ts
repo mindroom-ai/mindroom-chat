@@ -16,7 +16,7 @@ import {
   type MatrixSession,
 } from '../helpers/matrix';
 import { pressPaletteShortcut } from '../helpers/paletteShortcut';
-import { expectRoomCompact, setRoomCompact } from '../helpers/roomViewSwitch';
+import { expectRoomCompact, setRoomCompact, toggleRoomView } from '../helpers/roomViewSwitch';
 
 const apiUrl = 'http://127.0.0.1:29598';
 const auditPath = '/api/audit/agent-actions';
@@ -536,6 +536,11 @@ test('Review opens a standalone approval from a populated Compact room', async (
   const originalCard = page.locator(`[data-message-id="${approvalId}"]`);
   await expect(originalCard.getByRole('button', { name: 'Approve', exact: true })).toBeVisible();
   await expect(originalCard).toBeInViewport();
+  await expectRoomCompact(page, false);
+  await toggleRoomView(page);
+  await expectRoomCompact(page, true);
+  await expect(compactCard).toBeVisible();
+  await expect(originalCard).not.toBeVisible();
   await page.goto(roomPath);
   await expectRoomCompact(page, true);
   await expect(compactCard).toBeVisible();
