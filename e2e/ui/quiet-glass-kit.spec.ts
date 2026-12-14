@@ -383,6 +383,21 @@ test('scrolls to the date input and actions past wrapped presets in a short view
   await expect(inspector(page)).toBeVisible();
 });
 
+const expectLongPresetToWrap = async (popup: Locator) => {
+  const preset = popup.getByRole('button', { name: /^Donaudampfschifffahrtsgesellschaft/ });
+  const { horizontalOverflow, lines } = await preset.evaluate((button) => {
+    const list = button.parentElement!;
+    const text = document.createRange();
+    text.selectNodeContents(button);
+    return {
+      horizontalOverflow: list.scrollWidth - list.clientWidth,
+      lines: text.getClientRects().length,
+    };
+  });
+  expect(horizontalOverflow).toBe(0);
+  expect(lines).toBeGreaterThan(1);
+};
+
 test('uses the wider date preset rail without shrinking desktop calendar days @webkit', async ({
   page,
 }) => {
@@ -394,6 +409,7 @@ test('uses the wider date preset rail without shrinking desktop calendar days @w
   const calendar = popup.getByRole('group', { name: 'Calendar' });
   const days = calendar.locator('button[aria-pressed]');
   await expect(popup).toHaveCSS('width', '464px');
+  await expectLongPresetToWrap(popup);
   await expect(days).toHaveCount(42);
   const widths = await days.evaluateAll((buttons) =>
     buttons.map((button) => button.getBoundingClientRect().width)
@@ -414,6 +430,7 @@ test('stacks date presets above usable calendar days with enlarged text @webkit'
   const lastPreset = popup.getByRole('button', { name: 'End of the current month' });
   const days = calendar.locator('button[aria-pressed]');
   await expect(days).toHaveCount(42);
+  await expectLongPresetToWrap(popup);
 
   const presetRail = lastPreset.locator('..');
   await expect(presetRail).toHaveAttribute('data-more-end', '');

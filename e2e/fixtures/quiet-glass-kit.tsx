@@ -152,6 +152,10 @@ function Inspector({ placement, onClose }: { placement: 'modal' | 'side'; onClos
                       { label: 'Next equipment check', value: '2030-06-19' },
                       { label: 'End of next work week', value: '2030-06-21' },
                       { label: 'Next volunteer meeting', value: '2030-06-26' },
+                      {
+                        label: 'Donaudampfschifffahrtsgesellschaftskapitänsmützenbestellung',
+                        value: '2030-06-28',
+                      },
                       { label: 'End of the current month', value: '2030-06-30' },
                     ]
               }

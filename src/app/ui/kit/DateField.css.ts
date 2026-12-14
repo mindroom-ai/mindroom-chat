@@ -69,6 +69,7 @@ export const Presets = style([
   VerticalScrollFade,
   {
     display: 'grid',
+    gridTemplateColumns: 'minmax(0, 1fr)',
     alignContent: 'start',
     gap: toRem(2),
     padding: toRem(8),
