@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { MatrixEvent } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ParsedScheduledTask } from '../matrix/protocol/scheduledTaskContract';
+import slot from '../matrix/protocol/__fixtures__/schedule-slot.json';
 import { RoomSchedulesDialog } from './RoomSchedulesDialog';
+import { getPendingRoomSchedules } from './roomSchedules';
 
 const mocks = vi.hoisted(() => ({
   copyToClipboard: vi.fn(async () => true),
@@ -296,8 +299,8 @@ describe('RoomSchedulesDialog', () => {
   it('copies task ID with status feedback and opens Details with notice on clipboard failure', async () => {
     vi.useFakeTimers();
     const view = mountDialog({
-      roomId: '!r:example.org',
-      tasks: [makeTask({ taskId: 'copy-me' })],
+      roomId: slot.room_id,
+      tasks: getPendingRoomSchedules([new MatrixEvent(slot)]),
       onClose: vi.fn(),
       onOpenThread: vi.fn(),
     });
@@ -305,7 +308,7 @@ describe('RoomSchedulesDialog', () => {
 
     const copyBtn = btnText(view.host, 'Copy ID')!;
     await click(copyBtn);
-    expect(mocks.copyToClipboard).toHaveBeenCalledWith('copy-me', copyBtn);
+    expect(mocks.copyToClipboard).toHaveBeenCalledWith(slot.content.task_id, copyBtn);
     expect(view.host.querySelector('.copied-status')?.textContent).toBe('Copied');
     act(() => {
       vi.advanceTimersByTime(2_100);
@@ -314,7 +317,7 @@ describe('RoomSchedulesDialog', () => {
 
     mocks.copyToClipboard.mockResolvedValueOnce(false);
     await click(copyBtn);
-    expect(view.host.querySelector('dl code.task-id')?.textContent).toBe('copy-me');
+    expect(view.host.querySelector('dl code.task-id')?.textContent).toBe(slot.content.task_id);
     expect(view.host.querySelector('[data-schedule-action-status]')?.textContent).toBe(
       'Could not copy. Select the Task ID in Details.'
     );

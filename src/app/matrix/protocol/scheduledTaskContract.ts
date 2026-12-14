@@ -1,29 +1,23 @@
 import type { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
+import { isRecord } from '../../lib/isRecord';
 
 export const MINDROOM_SCHEDULED_TASK_EVENT = 'com.mindroom.scheduled.task';
+export const MINDROOM_SCHEDULED_SLOT_EVENT = 'com.mindroom.scheduled.slot';
+export const SCHEDULED_TASK_EVENT_TYPES: readonly string[] = [
+  MINDROOM_SCHEDULED_TASK_EVENT,
+  MINDROOM_SCHEDULED_SLOT_EVENT,
+];
+
+// Underscores can occur within either token, so match by width, not by delimiter.
+const SLOT_TASK_ID = /^s1_([A-Za-z0-9_-]{16})_[A-Za-z0-9_-]{16}$/;
 
 /** Whether a task with this status is still to run: the only tasks the client shows or keeps. */
 export const isPendingScheduledTaskStatus = (status: unknown): boolean => status === 'pending';
 
-type ScheduledTaskStateEventContent = Record<string, unknown> & {
-  status?: unknown;
-  workflow?: unknown;
-  thread_id?: unknown;
-  new_thread?: unknown;
-  execute_at?: unknown;
-  scheduled_at?: unknown;
-  cron_description?: unknown;
-};
-
-type ScheduledTaskWorkflow = Record<string, unknown> & {
-  thread_id?: unknown;
-  new_thread?: unknown;
-  execute_at?: unknown;
-  scheduled_at?: unknown;
-};
+type ScheduleType = 'once' | 'cron';
 
 type ScheduledTaskDetails = {
-  scheduleType?: 'once' | 'cron';
+  scheduleType?: ScheduleType;
   message?: string;
   description?: string;
   cronExpression?: string;
@@ -65,20 +59,14 @@ export const parseScheduleTimestamp = (value: string | null | undefined): number
   return Number.isFinite(timestamp) ? timestamp : undefined;
 };
 
-const parseThreadId = (value: unknown): string | null | undefined => {
-  if (typeof value === 'string') return value;
-  if (value === null) return null;
-  return undefined;
-};
+const isScheduleType = (value: unknown): value is ScheduleType =>
+  value === 'once' || value === 'cron';
+
+const parseNullableString = (value: unknown): string | null | undefined =>
+  typeof value === 'string' || value === null ? value : undefined;
 
 const parseNewThread = (value: unknown): boolean | undefined =>
   typeof value === 'boolean' ? value : undefined;
-
-const parseScheduledAt = (value: unknown): string | null | undefined => {
-  if (typeof value === 'string') return value;
-  if (value === null) return null;
-  return undefined;
-};
 
 const parseCronDescription = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -101,7 +89,7 @@ const parseDetails = (value: Record<string, unknown>): ScheduledTaskDetails => {
     const field = value[strings[key]];
     if (typeof field === 'string' && field.trim()) details[key] = field;
   });
-  if (value.schedule_type === 'once' || value.schedule_type === 'cron') {
+  if (isScheduleType(value.schedule_type)) {
     details.scheduleType = value.schedule_type;
   }
   if (typeof value.silent === 'boolean') details.silent = value.silent;
@@ -119,10 +107,8 @@ const parseDetails = (value: Record<string, unknown>): ScheduledTaskDetails => {
     details.historyLimit = value.history_limit;
   }
   const cron = value.cron_schedule;
-  if (cron && typeof cron === 'object' && !Array.isArray(cron)) {
-    const fields = ['minute', 'hour', 'day', 'month', 'weekday'].map(
-      (key) => (cron as Record<string, unknown>)[key] ?? '*'
-    );
+  if (isRecord(cron)) {
+    const fields = ['minute', 'hour', 'day', 'month', 'weekday'].map((key) => cron[key] ?? '*');
     if (fields.every((field) => typeof field === 'string' && field.trim())) {
       details.cronExpression = fields.join(' ');
     }
@@ -130,8 +116,8 @@ const parseDetails = (value: Record<string, unknown>): ScheduledTaskDetails => {
   return details;
 };
 
-const parseWorkflow = (workflow: unknown): ParsedWorkflow | null => {
-  if (workflow === undefined) return {};
+const parseWorkflow = (workflow: unknown, slotRoomId?: string): ParsedWorkflow | null => {
+  if (workflow === undefined && slotRoomId === undefined) return {};
 
   let parsedWorkflow: unknown = workflow;
 
@@ -143,61 +129,86 @@ const parseWorkflow = (workflow: unknown): ParsedWorkflow | null => {
     }
   }
 
-  if (!parsedWorkflow || typeof parsedWorkflow !== 'object' || Array.isArray(parsedWorkflow)) {
+  if (!isRecord(parsedWorkflow)) return null;
+  // Slots need the backend's required workflow fields, not just a matching room.
+  if (
+    slotRoomId !== undefined &&
+    (parsedWorkflow.room_id !== slotRoomId ||
+      !isScheduleType(parsedWorkflow.schedule_type) ||
+      typeof parsedWorkflow.message !== 'string' ||
+      typeof parsedWorkflow.description !== 'string' ||
+      typeof parsedWorkflow.created_by !== 'string' ||
+      !parsedWorkflow.created_by)
+  ) {
     return null;
   }
 
-  const {
-    thread_id: threadIdValue,
-    new_thread: newThreadValue,
-    execute_at: executeAtValue,
-    scheduled_at: scheduledAtValue,
-  } = parsedWorkflow as ScheduledTaskWorkflow;
-
   return {
-    ...parseDetails(parsedWorkflow as ScheduledTaskWorkflow),
-    threadId: parseThreadId(threadIdValue),
-    newThread: parseNewThread(newThreadValue),
-    executeAt: parseScheduledAt(executeAtValue) ?? parseScheduledAt(scheduledAtValue) ?? null,
+    ...parseDetails(parsedWorkflow),
+    threadId: parseNullableString(parsedWorkflow.thread_id),
+    newThread: parseNewThread(parsedWorkflow.new_thread),
+    executeAt:
+      parseNullableString(parsedWorkflow.execute_at) ??
+      (slotRoomId === undefined ? parseNullableString(parsedWorkflow.scheduled_at) : undefined) ??
+      null,
   };
 };
 
 export const parseScheduledTaskStateEvent = (event: MatrixEvent): ParsedScheduledTask | null => {
-  const taskId = event.getStateKey();
-  if (typeof taskId !== 'string') return null;
+  const type = event.getType();
+  if (!SCHEDULED_TASK_EVENT_TYPES.includes(type)) return null;
+  const isSlot = type === MINDROOM_SCHEDULED_SLOT_EVENT;
+  const stateKey = event.getStateKey();
+  if (typeof stateKey !== 'string') return null;
 
-  const content = event.getContent<ScheduledTaskStateEventContent>();
-  if (!content || typeof content !== 'object') return null;
+  const content: unknown = event.getContent();
+  if (!isRecord(content)) return null;
 
-  const {
-    status,
-    thread_id: topLevelThreadId,
-    new_thread: topLevelNewThread,
-    execute_at: topLevelExecuteAt,
-    scheduled_at: topLevelScheduledAt,
-    cron_description: topLevelCronDescription,
-    workflow,
-  } = content;
+  const { status, cron_description: topLevelCronDescription, workflow } = content;
   if (typeof status !== 'string') return null;
 
-  const parsedWorkflow = parseWorkflow(workflow);
-  const parsedTopLevelThreadId = parseThreadId(topLevelThreadId);
-  const parsedTopLevelNewThread = parseNewThread(topLevelNewThread);
+  let taskId = stateKey;
+  let slotRoomId: string | undefined;
+  if (isSlot) {
+    const { task_id: logicalId, owner, revision } = content;
+    if (typeof logicalId !== 'string') return null;
+    const slot = SLOT_TASK_ID.exec(logicalId)?.[1];
+    slotRoomId = event.getRoomId();
+    if (!slot || stateKey !== `v1:${slot}` || !slotRoomId || typeof workflow !== 'string')
+      return null;
+    if (typeof owner !== 'string' || !owner.trim()) return null;
+    if (isPendingScheduledTaskStatus(status)) {
+      if (typeof revision !== 'string' || !revision.trim()) return null;
+    } else if (status !== 'completed' && status !== 'cancelled' && status !== 'failed') {
+      return null;
+    }
+    taskId = logicalId;
+  } else if (SLOT_TASK_ID.test(stateKey)) {
+    // Cancellation routes a slot-shaped ID to its slot, never to legacy state.
+    return null;
+  }
+
+  const parsedWorkflow = parseWorkflow(workflow, slotRoomId);
+  // Slot task details and routing come from the workflow, not legacy top-level fields.
+  const topLevel: Record<string, unknown> = isSlot
+    ? { created_at: content.created_at, updated_at: content.updated_at }
+    : content;
+  const parsedTopLevelThreadId = parseNullableString(topLevel.thread_id);
+  const parsedTopLevelNewThread = parseNewThread(topLevel.new_thread);
   const parsedTopLevelExecuteAt =
-    parseScheduledAt(topLevelExecuteAt) ?? parseScheduledAt(topLevelScheduledAt);
+    parseNullableString(topLevel.execute_at) ?? parseNullableString(topLevel.scheduled_at);
   const cronDescription = parseCronDescription(topLevelCronDescription);
 
   if (
-    workflow !== undefined &&
     parsedWorkflow === null &&
-    (parsedTopLevelThreadId === undefined || parsedTopLevelNewThread === undefined)
+    (isSlot || parsedTopLevelThreadId === undefined || parsedTopLevelNewThread === undefined)
   ) {
     return null;
   }
 
   return {
     ...parsedWorkflow,
-    ...parseDetails(content),
+    ...parseDetails(topLevel),
     taskId,
     status,
     threadId:

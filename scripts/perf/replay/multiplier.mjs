@@ -130,7 +130,18 @@ function remapApprovalObject(obj, mapEv, suffixId) {
   return next;
 }
 
-function remapScheduledFields(obj, mapEv, deltaMs) {
+const SCHEDULE_SLOT_TYPE = 'com.mindroom.scheduled.slot';
+
+// Clone the physical address per room/thread copy, never per replay cycle. Logical IDs
+// still get a new generation each cycle, and a mismatched ID stays mismatched.
+function remapSlotToken(token, ctx, physical = false) {
+  const tagged = physical ? `${token}${copyTag(ctx.r, ctx.k)}` : ctx.suffixId(token);
+  return tagged === token
+    ? token
+    : crypto.createHash('sha256').update(tagged).digest('base64url').slice(0, 16);
+}
+
+function remapScheduledFields(obj, { mapEv, mapRm, deltaMs }) {
   if (!isRecord(obj)) return obj;
   let next = obj;
   const set = (key, val) => {
@@ -140,6 +151,7 @@ function remapScheduledFields(obj, mapEv, deltaMs) {
   };
   if (isEventId(obj.thread_id)) set('thread_id', mapEv(obj.thread_id));
   if (isEventId(obj.source_event_id)) set('source_event_id', mapEv(obj.source_event_id));
+  if (isRoomId(obj.room_id)) set('room_id', mapRm(obj.room_id));
   if (typeof obj.execute_at === 'string') {
     set('execute_at', shiftIsoTimestamp(obj.execute_at, deltaMs));
   }
@@ -152,7 +164,7 @@ function remapScheduledFields(obj, mapEv, deltaMs) {
 /** Copy-on-write content remapper preserving heavy payloads (body/tool_trace/reasoning) by ref. */
 function remapContent(content, eventType, ctx) {
   if (!isRecord(content)) return content;
-  const { mapEv, mapRm, suffixId, deltaMs } = ctx;
+  const { mapEv, mapRm, suffixId } = ctx;
   let next = content;
   const set = (key, val) => {
     if (val === next[key]) return;
@@ -216,18 +228,25 @@ function remapContent(content, eventType, ctx) {
   if (eventType === 'io.mindroom.thread_summary' && isEventId(content.event_id)) {
     set('event_id', mapEv(content.event_id));
   }
-  if (eventType === 'com.mindroom.scheduled.task') {
-    next = remapScheduledFields(next, mapEv, deltaMs);
+  if (eventType === 'com.mindroom.scheduled.task' || eventType === SCHEDULE_SLOT_TYPE) {
+    next = remapScheduledFields(next, ctx);
+    if (eventType === SCHEDULE_SLOT_TYPE && typeof content.task_id === 'string') {
+      const match = /^s1_([A-Za-z0-9_-]{16})_([A-Za-z0-9_-]{16})$/.exec(content.task_id);
+      if (match) {
+        const [, slot, generation] = match;
+        set('task_id', `s1_${remapSlotToken(slot, ctx, true)}_${remapSlotToken(generation, ctx)}`);
+      }
+    }
     if (typeof content.workflow === 'string') {
       try {
         const parsed = JSON.parse(content.workflow);
-        const remapped = remapScheduledFields(parsed, mapEv, deltaMs);
+        const remapped = remapScheduledFields(parsed, ctx);
         if (remapped !== parsed) set('workflow', JSON.stringify(remapped));
       } catch (_err) {
         // Leave unparseable workflow string intact.
       }
     } else if (isRecord(content.workflow)) {
-      set('workflow', remapScheduledFields(content.workflow, mapEv, deltaMs));
+      set('workflow', remapScheduledFields(content.workflow, ctx));
     }
   }
   return next;
@@ -251,6 +270,10 @@ function remapStateKey(event, ctx) {
   }
   if (type === 'io.mindroom.thread_summary' && isEventId(key)) return ctx.mapEv(key);
   if (type === 'com.mindroom.scheduled.task' && key) return ctx.suffixId(key);
+  if (type === SCHEDULE_SLOT_TYPE) {
+    const slot = /^v1:([A-Za-z0-9_-]{16})$/.exec(key)?.[1];
+    if (slot) return `v1:${remapSlotToken(slot, ctx, true)}`;
+  }
   return key;
 }
 

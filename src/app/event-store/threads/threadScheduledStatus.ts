@@ -3,7 +3,7 @@ import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import type { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
 import {
   isPendingScheduledTaskStatus,
-  MINDROOM_SCHEDULED_TASK_EVENT,
+  SCHEDULED_TASK_EVENT_TYPES,
   parseScheduleTimestamp,
   parseScheduledTaskStateEvent,
 } from '../../matrix/protocol/scheduledTaskContract';
@@ -80,7 +80,6 @@ export const getThreadScheduledStatus = (
 /** Same sender trust rule as the room's scheduled-task controls. Read once per index flush. */
 export const getRoomThreadSchedules = (room: Room) =>
   buildRoomThreadSchedules(
-    room.currentState
-      .getStateEvents(MINDROOM_SCHEDULED_TASK_EVENT)
+    SCHEDULED_TASK_EVENT_TYPES.flatMap((type) => room.currentState.getStateEvents(type))
       .filter((event) => isTrustedMindroomAgent(event.getSender(), room.myUserId, room))
   );

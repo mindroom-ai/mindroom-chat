@@ -3,7 +3,7 @@ import {
   getRoomThreadSchedules,
   getThreadScheduledStatus,
 } from '../../event-store/threads/threadScheduledStatus';
-import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../matrix/protocol/scheduledTaskContract';
+import { SCHEDULED_TASK_EVENT_TYPES } from '../../matrix/protocol/scheduledTaskContract';
 import { roomThreadBackgroundJobs } from '../../matrix/protocol/threadBackgroundJobs';
 import { isAgentTrustStateEvent } from '../../matrix/protocol/roomAgentTrust';
 import {
@@ -786,7 +786,7 @@ export const useCrossRoomThreadIndex = () => {
       const jobsChanged = type === MINDROOM_BACKGROUND_JOBS_EVENT;
       const activeRunsChanged = type === MINDROOM_ACTIVE_RUNS_EVENT;
       const trustChanged = isAgentTrustStateEvent(type);
-      const schedulesChanged = type === MINDROOM_SCHEDULED_TASK_EVENT;
+      const schedulesChanged = SCHEDULED_TASK_EVENT_TYPES.includes(type);
       if (
         type !== MINDROOM_THREAD_TAGS_EVENT &&
         !pinsChanged &&

@@ -20,7 +20,7 @@ import { getRenderableEvents } from '../../event-store/timeline/roomTimelineEven
 import { getTimelineMessageKind } from '../../event-store/timeline/timelineRowTypes';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
-import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../matrix/protocol/scheduledTaskContract';
+import slot from '../../matrix/protocol/__fixtures__/schedule-slot.json';
 import {
   MINDROOM_ACCOUNTS_STATE_EVENT,
   MINDROOM_ROUTER_STATE_EVENT,
@@ -310,15 +310,24 @@ it('refreshes a cached zero-reply thread schedule on discovery grants and revoca
   const sender = '@custom:example.org';
   const root = '$standalone';
   const expiry = Date.now() + 60_000;
-  room.currentState.setStateEvents([
+  const workflow = JSON.parse(slot.content.workflow) as Record<string, unknown>;
+  const schedule = (status: string) =>
     new MatrixEvent({
-      type: MINDROOM_SCHEDULED_TASK_EVENT,
-      state_key: 'task',
+      ...slot,
       room_id: room.roomId,
       sender,
-      content: { status: 'pending', thread_id: root, execute_at: new Date(expiry).toISOString() },
-    }),
-  ]);
+      content: {
+        ...slot.content,
+        status,
+        workflow: JSON.stringify({
+          ...workflow,
+          room_id: room.roomId,
+          thread_id: root,
+          execute_at: new Date(expiry).toISOString(),
+        }),
+      },
+    });
+  room.currentState.setStateEvents([schedule('pending')]);
   await room.addLiveEvents(
     [
       new MatrixEvent({
@@ -332,7 +341,7 @@ it('refreshes a cached zero-reply thread schedule on discovery grants and revoca
     ],
     { addToState: false }
   );
-  const { result } = harness({ standaloneRoom: room });
+  const { result, emitter } = harness({ standaloneRoom: room });
   const standalone = () => result.current.standalone.get(room.roomId);
   const status = () => standalone()?.entries[0]?.threadRecord.status;
   const publish = (ids: string[]) => {
@@ -347,6 +356,14 @@ it('refreshes a cached zero-reply thread schedule on discovery grants and revoca
     expect(status()?.scheduledTaskCount).toBe(1);
     expect(standalone()?.nextScheduleExpiryTs).toBe(expiry);
     publish([]);
+    expect(status()?.scheduledTaskCount).toBe(0);
+    publish([sender]);
+    const completed = schedule('completed');
+    act(() => {
+      room.currentState.setStateEvents([completed]);
+      emitter.emit(RoomStateEvent.Events, completed, room.currentState, null);
+      vi.advanceTimersByTime(150);
+    });
     expect(status()?.scheduledTaskCount).toBe(0);
     expect(standalone()?.nextScheduleExpiryTs).toBeUndefined();
   } finally {

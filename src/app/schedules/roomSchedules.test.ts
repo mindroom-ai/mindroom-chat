@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next';
 import { MatrixEvent } from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
+import slot from '../matrix/protocol/__fixtures__/schedule-slot.json';
 import {
   MINDROOM_SCHEDULED_TASK_EVENT,
   type ParsedScheduledTask,
@@ -51,6 +52,7 @@ describe('pending room schedules', () => {
       event('recurring', { schedule_type: 'cron', thread_id: '$thread-2' }),
       event('new-thread', { new_thread: true, execute_at: '2099-01-01T12:00:00Z' }),
       event('overdue', { thread_id: '$thread-1', execute_at: '2000-01-01T12:00:00Z' }),
+      new MatrixEvent(slot),
       event('room', { execute_at: '2099-01-01T10:00:00Z' }),
       event('completed', {}, 'completed'),
       event('cancelled', {}, 'cancelled'),
@@ -58,6 +60,7 @@ describe('pending room schedules', () => {
     ];
     expect(getPendingRoomSchedules(events).map((task) => task.taskId)).toEqual([
       'overdue',
+      slot.content.task_id,
       'room',
       'new-thread',
       'recurring',

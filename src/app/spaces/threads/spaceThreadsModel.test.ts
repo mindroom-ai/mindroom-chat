@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { MatrixClient, Room } from 'matrix-js-sdk';
+import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags';
 import { MINDROOM_SCHEDULED_TASK_EVENT } from '../../matrix/protocol/scheduledTaskContract';
 import { MINDROOM_ACTIVE_RUNS_EVENT } from '../../matrix/protocol/activeRunsContract';
@@ -276,15 +276,16 @@ describe('spaceThreadsModel', () => {
       if (stateKey !== undefined) return null;
       if (type === MINDROOM_SCHEDULED_TASK_EVENT) {
         return [
-          {
-            getSender: () => agentId,
-            getStateKey: () => 'task-1',
-            getContent: () => ({
+          new MatrixEvent({
+            type,
+            state_key: 'task-1',
+            sender: agentId,
+            content: {
               status: 'pending',
               thread_id: '$s2',
               execute_at: '2099-01-01T00:00:00Z',
-            }),
-          },
+            },
+          }),
         ];
       }
       if (type === MINDROOM_ACTIVE_RUNS_EVENT) {
