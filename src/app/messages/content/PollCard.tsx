@@ -350,7 +350,6 @@ export function PollCard({
           label={t('featureUi.polls.closePollTitle')}
           onClose={() => setConfirmEnd(false)}
           busy={endPending}
-          initialFocus="[data-poll-cancel]"
         >
           <p>{t('featureUi.polls.closePollDescription')}</p>
           {endFailed && (
@@ -367,12 +366,7 @@ export function PollCard({
             >
               {t('featureUi.polls.closePoll')}
             </KitButton>
-            <KitButton
-              tone="neutral"
-              data-poll-cancel=""
-              disabled={endPending}
-              onClick={() => setConfirmEnd(false)}
-            >
+            <KitButton tone="neutral" disabled={endPending} onClick={() => setConfirmEnd(false)}>
               {t('featureUi.polls.cancel')}
             </KitButton>
           </SheetActions>

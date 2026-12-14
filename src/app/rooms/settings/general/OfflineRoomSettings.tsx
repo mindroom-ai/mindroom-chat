@@ -1,10 +1,10 @@
 import { useId, useMemo, useState, useSyncExternalStore } from 'react';
 import { Box, Spinner, Switch, Text, color, config } from 'folds';
 import { useTranslation } from 'react-i18next';
-import { DialogCloseButton } from '../../../ui/DialogChrome';
 import { SheetTitleBar } from '../../../ui/DialogChrome.css';
 import { ModalLayer } from '../../../ui/ModalLayer';
 import { KitButton } from '../../../ui/kit/Button';
+import { CriticalSpinner } from '../../../ui/kit/Button.css';
 import { SheetActions } from '../../../ui/kit/PropertyList';
 import { Actions } from '../../../ui/kit/PropertyList.css';
 import { Dialog, Header } from '../../../ui/glass/GlassPrimitives';
@@ -73,7 +73,6 @@ function ClearContentDialog({ onCancel, onConfirm, clearing, failed }: ClearCont
       aria-describedby={descriptionId}
       busy={clearing}
       onClose={onCancel}
-      focus={{ initialFocus: false }}
     >
       <Dialog
         style={{
@@ -87,11 +86,6 @@ function ClearContentDialog({ onCancel, onConfirm, clearing, failed }: ClearCont
           <Text id={titleId} as="h2" size="H4" style={{ flexGrow: 1 }}>
             {t(`${OFFLINE_KEY}.clearTitle`)}
           </Text>
-          <DialogCloseButton
-            label={t('sharedUi.textViewer.close')}
-            disabled={clearing}
-            onClick={onCancel}
-          />
         </Header>
         <Box direction="Column" gap="400" style={{ padding: config.space.S400 }}>
           <Text id={descriptionId} priority="400">
@@ -107,7 +101,11 @@ function ClearContentDialog({ onCancel, onConfirm, clearing, failed }: ClearCont
               tone="critical"
               fill="Solid"
               disabled={clearing}
-              before={clearing ? <Spinner variant="Critical" fill="Solid" size="100" /> : undefined}
+              before={
+                clearing ? (
+                  <Spinner variant="Critical" fill="Solid" size="100" className={CriticalSpinner} />
+                ) : undefined
+              }
               onClick={onConfirm}
             >
               {t(`${OFFLINE_KEY}.clearConfirm`)}

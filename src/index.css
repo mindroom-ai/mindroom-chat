@@ -283,6 +283,8 @@ kbd[data-keys]::after {
 /* A dialog that holds focus itself as it opens (lib/overlayFocus.ts) already stands out on its
    own surface; a ring around all of it would only add noise. */
 [role='dialog'][tabindex='-1']:focus,
-[role='alertdialog'][tabindex='-1']:focus {
+[role='alertdialog'][tabindex='-1']:focus,
+:is([role='dialog'], [role='alertdialog'])
+  :is(h1, h2, h3, h4, h5, h6, [role='heading'])[tabindex='-1']:focus:not(:focus-visible) {
   outline: none;
 }

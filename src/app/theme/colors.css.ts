@@ -21,7 +21,7 @@ type Palette = {
 
 const lightAccents = {
   Primary: {
-    Main: '#694CCD',
+    Main: '#6548C6',
     MainHover: '#5E43BE',
     MainActive: '#573EB2',
     MainLine: '#5039A4',
@@ -69,10 +69,10 @@ const lightAccents = {
     OnContainer: '#783B00',
   },
   Critical: {
-    Main: '#C0383A',
-    MainHover: '#AE3234',
-    MainActive: '#A32F31',
-    MainLine: '#982C2D',
+    Main: '#B12D36',
+    MainHover: '#9E252D',
+    MainActive: '#8C1F27',
+    MainLine: '#7E1B22',
     OnMain: '#FFFFFF',
     Container: '#FBE9E9',
     ContainerHover: '#F7DDDD',
@@ -273,7 +273,7 @@ const catppuccinLattePalette: Palette = {
   },
   ...lightAccents,
   Primary: {
-    Main: '#8839EF',
+    Main: '#8435E8',
     MainHover: '#7D34DC',
     MainActive: '#7531CE',
     MainLine: '#6D2EBF',
@@ -417,10 +417,10 @@ const solarizedLightPalette: Palette = {
 // Every palette below this line is a dark one; scrollbarTheme.test.ts reads their hover tracks.
 const darkAccents = {
   Primary: {
-    Main: '#9B85F0',
-    MainHover: '#A893F2',
-    MainActive: '#B4A1F4',
-    MainLine: '#C0AFF6',
+    Main: '#AA94F7',
+    MainHover: '#B2A0F8',
+    MainActive: '#BCAAF9',
+    MainLine: '#C9B9FA',
     OnMain: '#17142B',
     Container: '#3C3857',
     ContainerHover: '#45405F',
@@ -466,10 +466,11 @@ const darkAccents = {
     OnContainer: '#F7DFC3',
   },
   Critical: {
-    Main: '#E57C7C',
-    MainHover: '#E98B8B',
-    MainActive: '#EC9A9A',
-    MainLine: '#EFA8A8',
+    // This accent also serves as foreground text. Solid kit buttons use a deeper fill.
+    Main: '#F18E94',
+    MainHover: '#F39CA1',
+    MainActive: '#F5A8AC',
+    MainLine: '#F7B6B9',
     OnMain: '#2E0B0B',
     Container: '#4D1E1F',
     ContainerHover: '#582426',
@@ -653,10 +654,10 @@ const orangePalette: Palette = {
   },
   ...darkAccents,
   Primary: {
-    Main: '#FF5000',
-    MainHover: '#FF621A',
-    MainActive: '#FF7333',
-    MainLine: '#FF844C',
+    Main: '#FF7138',
+    MainHover: '#FF824F',
+    MainActive: '#FF9466',
+    MainLine: '#FFA47D',
     OnMain: '#0F161B',
     Container: '#622F1D',
     ContainerHover: '#6B3725',

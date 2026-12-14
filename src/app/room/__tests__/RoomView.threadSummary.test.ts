@@ -92,7 +92,8 @@ vi.mock('../../matrix/hooks/useRoomMembers', () => {
   return { useRoomMembers: () => members };
 });
 
-vi.mock('../../matrix/hooks/useMatrixClient', () => ({
+vi.mock('../../matrix/hooks/useMatrixClient', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../matrix/hooks/useMatrixClient')>()),
   useMatrixClient: () => ({
     getRooms: () => [],
     getHomeserverUrl: () => 'https://mindroom.chat',

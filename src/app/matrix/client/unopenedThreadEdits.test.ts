@@ -22,6 +22,7 @@ import type { ThreadSource } from '../../event-store/threads/threadRevision';
 import { buildThreadRecord } from '../../event-store/threads/threadRecord';
 import { getThreadStreamingReplies } from '../../event-store/threads/useThreadStreamingState';
 import { buildCrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
+import { MINDROOM_TOOL_APPROVAL_EVENT } from '../protocol/toolApproval';
 import { ORIGINAL_SENDER_KEY } from '../protocol/originalSender';
 import { MINDROOM_SECRET_REQUEST_KEY } from '../protocol/secretRequest';
 import {
@@ -296,6 +297,29 @@ describe('edits of unopened threads', () => {
       preview: 'The build passed. All 412 tests are green.',
       streaming: false,
     });
+    expect(f.loadedThread()).toBe(false);
+  });
+
+  it('keeps editing a summary-only reply after an approval becomes the SDK summary', async () => {
+    const f = fixture(() => [reply()]);
+    await f.start();
+    await f.deliver([withSummary(reply())]);
+    const summary = getRetainedThreadSummaryReply(f.thread());
+    expect(summary?.getId()).toBe('$reply');
+    expect(f.thread().findEventById('$reply')).toBeUndefined();
+
+    await f.deliver([
+      {
+        ...message('$approval', 150, {
+          'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+        }),
+        type: MINDROOM_TOOL_APPROVAL_EVENT,
+      },
+      edit('Still checking.', 151),
+    ]);
+    expect(getThreadSummaryReply(f.thread())?.getId()).toBe('$approval');
+    expect(getRetainedThreadSummaryReply(f.thread())).toBe(summary);
+    expect(summary?.getContent().body).toBe('Still checking.');
     expect(f.loadedThread()).toBe(false);
   });
 

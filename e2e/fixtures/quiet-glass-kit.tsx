@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Box, Icon, Icons, Text, color, toRem, type RectCords } from 'folds';
+import { Box, Checkbox, Icon, Icons, Spinner, Text, color, toRem, type RectCords } from 'folds';
 import 'folds/dist/style.css';
 import '@fontsource-variable/inter';
 import '../../src/index.css';
@@ -15,11 +15,15 @@ import {
 } from '../../src/app/lib/hooks/useScreenSize';
 import { installOverlayFocus } from '../../src/app/lib/overlayFocus';
 import { useMobileKeyboardViewportFix } from '../../src/app/native/useMobileKeyboardViewportFix';
+import { CreateRoomAccess } from '../../src/app/matrix/createRoomTypes';
+import { CreateRoomAccessSelector } from '../../src/app/rooms/create/CreateRoomAccessSelector';
+import { ThreadTagPill } from '../../src/app/threads/tags/ThreadTagPill';
 import { ActionDialog } from '../../src/app/ui/ActionDialog';
 import { ChoiceMenu } from '../../src/app/ui/ChoiceMenu';
 import { PopOut } from '../../src/app/ui/directional';
 import { Chip, Surface } from '../../src/app/ui/glass/GlassPrimitives';
 import { KitButton } from '../../src/app/ui/kit/Button';
+import { CriticalSpinner } from '../../src/app/ui/kit/Button.css';
 import { DateField } from '../../src/app/ui/kit/DateField';
 import { FormSheet } from '../../src/app/ui/kit/FormSheet';
 import { InlineEditableText } from '../../src/app/ui/kit/InlineEditableText';
@@ -50,7 +54,7 @@ if (params.get('dir') === 'rtl') {
   i18n.on('languageChanged', applyRtl);
 }
 
-const TrailPrefix = () => '@';
+const TrailPrefix = () => <span dir="auto">@</span>;
 
 const stages = [
   {
@@ -168,12 +172,19 @@ function Inspector({ placement, onClose }: { placement: 'modal' | 'side'; onClos
 }
 
 const DESCRIPTION_LIMIT = 42;
+const routes = Array.from({ length: 35 }, (_, index) => ({
+  value: String(index + 1),
+  label: `Survey route ${index + 1}`,
+}));
+const denseText = 'Pear orchard survey, east gate, lower meadow, contour walk and riverside loop. ';
 
 function Gallery() {
   const size = useScreenSize();
   const [placement, setPlacement] = useState<'modal' | 'side'>();
-  const [confirmation, setConfirmation] = useState(false);
-  const cancelRef = useRef<HTMLButtonElement>(null);
+  const [prompt, setPrompt] = useState<'archive' | 'acknowledge'>();
+  const [route, setRoute] = useState('1');
+  const [access, setAccess] = useState<CreateRoomAccess>(CreateRoomAccess.Private);
+  const [hasLabel, setHasLabel] = useState(true);
   const [order, setOrder] = useState(0);
   const [orderAnchor, setOrderAnchor] = useState<RectCords>();
   const [name, setName] = useState('Orchard trail');
@@ -199,7 +210,25 @@ function Gallery() {
           color: color.Background.OnContainer,
         }}
       >
-        <Box direction="Column" gap="400" style={{ maxInlineSize: '44rem', marginInline: 'auto' }}>
+        {params.has('denseBackdrop') && (
+          <div
+            aria-hidden
+            style={{
+              position: 'fixed',
+              inset: 0,
+              pointerEvents: 'none',
+              overflow: 'hidden',
+              fontWeight: 600,
+            }}
+          >
+            {denseText.repeat(120)}
+          </div>
+        )}
+        <Box
+          direction="Column"
+          gap="400"
+          style={{ position: 'relative', maxInlineSize: '44rem', marginInline: 'auto' }}
+        >
           <Text as="h1" size="H2">
             Quiet Glass pattern kit
           </Text>
@@ -216,7 +245,7 @@ function Gallery() {
               Open modal inspector
             </KitButton>
             <KitButton onClick={() => setPlacement('side')}>Open side inspector</KitButton>
-            <KitButton tone="critical" onClick={() => setConfirmation(true)}>
+            <KitButton tone="critical" onClick={() => setPrompt('archive')}>
               Archive trail
             </KitButton>
             <PopOut
@@ -246,6 +275,7 @@ function Gallery() {
                 {choices[order]?.name}
               </KitButton>
             </PopOut>
+            <KitButton onClick={() => setPrompt('acknowledge')}>Preview acknowledgment</KitButton>
           </Box>
           <Surface level="panel" style={{ padding: toRem(20), borderRadius: toRem(18) }}>
             <Box direction="Column" gap="300">
@@ -259,6 +289,7 @@ function Gallery() {
               <TextAreaField
                 label="Description"
                 rows={3}
+                hint="Shown on the trail card."
                 value={description}
                 onChange={(event) => setDescription(event.currentTarget.value)}
                 count={{
@@ -273,6 +304,13 @@ function Gallery() {
                   ) : undefined
                 }
               />
+              {params.has('localizedCount') && (
+                <TextAreaField
+                  label="Arabic summary"
+                  defaultValue="Orchard path"
+                  count={{ text: '\u206812\u2069 / \u2068200\u2069 حرفًا' }}
+                />
+              )}
               <NativeSelect label="Reminder" defaultValue="1">
                 <option value="0">None</option>
                 <option value="1">One hour before</option>
@@ -284,6 +322,13 @@ function Gallery() {
                 mode="datetime"
                 value={date}
                 onChange={setDate}
+              />
+              <Select
+                ariaLabel="Survey route"
+                options={routes}
+                value={route}
+                onChange={setRoute}
+                searchable
               />
               <TextField label="Trail name" defaultValue="Old orchard" />
               <TextField appearance="quiet" label="Quiet trail name" defaultValue="Old orchard" />
@@ -328,8 +373,16 @@ function Gallery() {
           </Surface>
           <Surface level="panel" style={{ padding: toRem(20), borderRadius: toRem(18) }}>
             <Box direction="Column" gap="300">
+              <SectionLabel>Choice samples</SectionLabel>
+              <Text as="label" size="T300">
+                <Checkbox variant="Primary" defaultChecked /> Share the trail map
+              </Text>
+              <CreateRoomAccessSelector value={access} onSelect={setAccess} canRestrict />
               <SectionLabel>Chip samples</SectionLabel>
               <Box gap="200" wrap="Wrap" alignItems="Center">
+                {hasLabel && (
+                  <ThreadTagPill name="Field notes" onRemove={() => setHasLabel(false)} />
+                )}
                 <Chip type="button">Trail filter</Chip>
                 <Chip type="button" size="500">
                   Large filter
@@ -354,33 +407,48 @@ function Gallery() {
         </Box>
       </main>
       {placement && <Inspector placement={placement} onClose={() => setPlacement(undefined)} />}
-      {confirmation && (
-        <ActionDialog
-          label="Archive this trail?"
-          busy={false}
-          onClose={() => setConfirmation(false)}
-          initialFocus={() => cancelRef.current ?? false}
-        >
+      {prompt === 'archive' && (
+        <ActionDialog label="Archive this trail?" busy={false} onClose={() => setPrompt(undefined)}>
           <Text size="T300">The trail can be restored later.</Text>
           {params.has('wrappedActions') ? (
             <div style={{ inlineSize: toRem(112) }}>
               <SheetActions>
                 <KitButton size="sm">Archive</KitButton>
-                <KitButton ref={cancelRef} size="sm">
-                  Cancel
-                </KitButton>
+                <KitButton size="sm">Cancel</KitButton>
               </SheetActions>
             </div>
           ) : (
             <SheetActions layout="stacked">
-              <KitButton tone="critical" fill="Solid" onClick={() => setConfirmation(false)}>
+              <KitButton
+                tone="critical"
+                fill="Solid"
+                before={
+                  params.has('showSpinner') ? (
+                    <Spinner
+                      variant="Critical"
+                      fill="Solid"
+                      size="100"
+                      className={CriticalSpinner}
+                    />
+                  ) : undefined
+                }
+                onClick={() => setPrompt(undefined)}
+              >
                 Archive
               </KitButton>
-              <KitButton ref={cancelRef} tone="neutral" onClick={() => setConfirmation(false)}>
-                Cancel
-              </KitButton>
+              <KitButton onClick={() => setPrompt(undefined)}>Cancel</KitButton>
             </SheetActions>
           )}
+        </ActionDialog>
+      )}
+      {prompt === 'acknowledge' && (
+        <ActionDialog label="Trail report ready" busy={false} onClose={() => setPrompt(undefined)}>
+          <Text size="T300">You can now read the report on the trail board.</Text>
+          <SheetActions layout="stacked">
+            <KitButton tone="primary" onClick={() => setPrompt(undefined)}>
+              OK
+            </KitButton>
+          </SheetActions>
         </ActionDialog>
       )}
     </ScreenSizeProvider>

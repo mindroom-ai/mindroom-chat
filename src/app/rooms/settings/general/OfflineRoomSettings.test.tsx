@@ -140,7 +140,11 @@ describe('OfflineRoomSettings', () => {
     });
     const open = button('Clear downloaded content');
     fireEvent.click(open);
-    expect(screen.getByRole('alertdialog', { name: 'Clear downloaded content?' })).toBeTruthy();
+    const opened = screen.getByRole('alertdialog', { name: 'Clear downloaded content?' });
+    expect(within(opened).getAllByRole('button')).toEqual([
+      button('Clear content'),
+      button('Cancel'),
+    ]);
     expect(controller.clear).not.toHaveBeenCalled();
 
     fireEvent.click(button('Cancel'));

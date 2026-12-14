@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useMemo, useState } from 'react';
 import { Box, Text, config, toRem } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { Dialog, Header } from '../../ui/glass/GlassPrimitives';
@@ -26,14 +26,12 @@ type UnlistedServerPromptProps = {
 /** Names the server a single sign-on would send the login to, and asks before going there. */
 export function UnlistedServerPrompt({ host, onCancel, onContinue }: UnlistedServerPromptProps) {
   const { t } = useTranslation();
-  const cancelRef = useRef<HTMLButtonElement>(null);
   return (
     <ModalLayer
       role="alertdialog"
       aria-labelledby={HEADING_ID}
       aria-describedby={DESCRIPTION_ID}
       onClose={onCancel}
-      focus={{ initialFocus: () => cancelRef.current ?? false }}
     >
       <Dialog style={{ width: `min(calc(100vw - 2 * ${config.space.S400}), ${toRem(420)})` }}>
         <Header size="500" style={{ paddingInline: config.space.S400 }}>
@@ -62,7 +60,7 @@ export function UnlistedServerPrompt({ host, onCancel, onContinue }: UnlistedSer
             <KitButton tone="critical" fill="Solid" onClick={onContinue}>
               {t('sharedUi.unlistedServer.continue')}
             </KitButton>
-            <KitButton ref={cancelRef} tone="neutral" onClick={onCancel}>
+            <KitButton tone="neutral" onClick={onCancel}>
               {t('sharedUi.unlistedServer.cancel')}
             </KitButton>
           </SheetActions>

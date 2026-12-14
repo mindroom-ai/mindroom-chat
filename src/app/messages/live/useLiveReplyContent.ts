@@ -267,7 +267,8 @@ export type LiveReplyContent = {
 export const useLiveReplyContent = (
   mx: MatrixClient,
   event: MatrixEvent | undefined,
-  content: IContent
+  content: IContent,
+  passive = false
 ): LiveReplyContent => {
   const store = getLiveReplyStore(mx);
   const roomId = event?.getRoomId();
@@ -336,6 +337,7 @@ export const useLiveReplyContent = (
 
   useEffect(() => {
     if (
+      passive ||
       verdict !== 'drop' ||
       preserveEarlyEntry ||
       !roomId ||
@@ -345,7 +347,7 @@ export const useLiveReplyContent = (
       return;
     }
     store.drop(roomId, replyId);
-  }, [entry, preserveEarlyEntry, replyId, roomId, store, verdict]);
+  }, [entry, passive, preserveEarlyEntry, replyId, roomId, store, verdict]);
 
   const enrichmentDocs = waitDocs ?? (durableStreaming ? lastLiveDocsRef.current?.docs : undefined);
   const liveContent = useMemo(() => {

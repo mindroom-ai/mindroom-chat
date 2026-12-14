@@ -36,7 +36,6 @@ import {
   MINDROOM_TOOL_APPROVAL_EVENT,
   isUndecryptedApprovalCandidate,
   MINDROOM_TOOL_APPROVAL_RESPONSE_EVENT,
-  parseToolApprovalExpiryTimestamp,
 } from '../matrix/protocol/toolApproval';
 import {
   ApprovalAction,
@@ -45,6 +44,7 @@ import {
   isApprovalPending,
 } from './approvalActions';
 import { useApprovalActions } from './useApprovalActions';
+import { useApprovalDeadlineClock } from './useApprovalDeadlineClock';
 import { hydrateThreadApprovalEvents, mergeThreadApprovalEvents } from './threadApprovalEvents';
 import {
   collectThreadApprovals,
@@ -363,24 +363,7 @@ function ActiveThreadApprovalProvider({
     if (!fetching.current && !repairError && origins.length > 0)
       setRequest(({ revision }) => ({ revision: revision + 1, origins }));
   }, [events, loading, threadId, repairError, passive]);
-  useEffect(() => {
-    const deadlines = records.flatMap(({ approval }) => {
-      const expiry =
-        approval.status === 'pending'
-          ? parseToolApprovalExpiryTimestamp(approval.expiresAt)
-          : approval.autoApproval && !approval.autoApproval.revokedAt
-            ? parseToolApprovalExpiryTimestamp(approval.autoApproval.expiresAt)
-            : undefined;
-      if (expiry === undefined || expiry <= now) return [];
-      return [approval.status === 'pending' ? expiry : now + ((expiry - now) % 60_000 || 60_000)];
-    });
-    if (deadlines.length === 0) return undefined;
-    const timer = setTimeout(
-      () => setNow(Date.now()),
-      Math.max(1, Math.min(2_147_483_647, Math.min(...deadlines) - Date.now()))
-    );
-    return () => clearTimeout(timer);
-  }, [records, now]);
+  useApprovalDeadlineClock(records, now, setNow);
   const value = useMemo(
     () => ({
       roomId: room.roomId,

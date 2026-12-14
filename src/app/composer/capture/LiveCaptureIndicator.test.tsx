@@ -140,10 +140,8 @@ const openedQuestion = async (name = 'Discard voice recording?') => {
   await waitFor(() => expect(question(name)?.contains(document.activeElement)).toBe(true));
   return question(name)!;
 };
-const expectFocusOnCancel = async (name = 'Discard voice recording?') =>
-  expect(within(await openedQuestion(name)).getByRole('button', { name: 'Cancel' })).toBe(
-    document.activeElement
-  );
+const expectFocusOnDialog = async (name = 'Discard voice recording?') =>
+  expect(await openedQuestion(name)).toBe(document.activeElement);
 const layOut = () =>
   vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function rects(
     this: HTMLElement
@@ -203,10 +201,10 @@ describe('LiveCaptureIndicator', () => {
     expect(voicePill()?.textContent).toBe('Recording 0:10');
     expect(screen.queryByRole('button', { name: /send/i })).toBeNull();
 
-    // Discard asks first, with the focus on Cancel; Escape and Cancel keep the recording.
+    // Discard asks first, with the focus on the dialog; Escape and Cancel keep the recording.
     const discardButton = screen.getByRole('button', { name: 'Discard voice recording' });
     fireEvent.click(discardButton);
-    await expectFocusOnCancel();
+    await expectFocusOnDialog();
     expect(
       within(question()!)
         .getAllByRole('button')
@@ -330,7 +328,7 @@ describe('LiveCaptureIndicator', () => {
       })
     );
     fireEvent.click(screen.getByRole('button', { name: 'Discard dictation' }));
-    await expectFocusOnCancel('Discard dictation?');
+    await expectFocusOnDialog('Discard dictation?');
     fireEvent.click(
       within(question('Discard dictation?')!).getByRole('button', { name: 'Discard' })
     );
@@ -386,7 +384,7 @@ describe('LiveCaptureIndicator', () => {
     // The capture crosses the discard threshold before the next clock notification.
     update({ elapsedMs: 10_000 }, false);
     fireEvent.click(screen.getByRole('button', { name: 'Discard dictation' }));
-    await expectFocusOnCancel('Discard dictation?');
+    await expectFocusOnDialog('Discard dictation?');
     expect(discard).not.toHaveBeenCalled();
   });
 
@@ -507,7 +505,7 @@ describe('LiveCaptureIndicator', () => {
     await openLogout();
     const reopened = screen.getByRole('dialog', { name: 'Logout' });
     fireEvent.click(within(reopened).getByRole('button', { name: discardLabel }));
-    await expectFocusOnCancel();
+    await expectFocusOnDialog();
     expect(reopened.contains(voicePill())).toBe(true);
     fireEvent.keyDown(document.activeElement!, { key: 'Escape', keyCode: 27 });
     expect(question()).toBeNull();
@@ -580,7 +578,7 @@ describe('LiveCaptureIndicator', () => {
     const dialog = screen.getByRole('dialog', { name: 'Activity' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Discard voice recording' }));
     expect(discard).not.toHaveBeenCalled();
-    await expectFocusOnCancel();
+    await expectFocusOnDialog();
     fireEvent.keyDown(document.activeElement!, { key: 'Escape', keyCode: 27 });
     expect(question()).toBeNull();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Discard voice recording' }));
@@ -635,7 +633,7 @@ describe('LiveCaptureIndicator', () => {
     press(button);
     expect(store.get(commandPaletteOpenAtom)).toBe('all');
     expect(discard).not.toHaveBeenCalled();
-    await expectFocusOnCancel();
+    await expectFocusOnDialog();
     fireEvent.keyDown(document.activeElement!, { key: 'Escape', keyCode: 27 });
     expect(question()).toBeNull();
     expect(store.get(commandPaletteOpenAtom)).toBe('all');
@@ -750,7 +748,8 @@ describe('LiveCaptureIndicator', () => {
     );
 
     const ok = await screen.findByRole('button', { name: 'OK' });
-    await waitFor(() => expect(ok).toBe(document.activeElement));
+    const dialog = screen.getByRole('dialog', { name: 'Voice Recording Error' });
+    await waitFor(() => expect(dialog).toBe(document.activeElement));
     press(ok);
     expect(store.get(liveCaptureErrorAtom)).toBeUndefined();
     expect(screen.queryByText('Voice Recording Error')).toBeNull();

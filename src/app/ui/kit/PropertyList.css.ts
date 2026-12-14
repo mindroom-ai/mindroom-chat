@@ -49,6 +49,9 @@ export const ActionsStacked = style({
   gap: toRem(8),
   vars: { [touchBlockReach]: toRem(4) },
 });
+globalStyle(`${ActionsStacked} > button:only-child`, {
+  '@media': { '(pointer: fine)': { alignSelf: 'flex-end', minInlineSize: 'min(100%, 7rem)' } },
+});
 globalStyle(`${ActionsStacked} > button`, {
   '@media': { '(pointer: fine)': { minBlockSize: toRem(36) } },
 });

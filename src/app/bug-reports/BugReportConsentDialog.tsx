@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Box, Checkbox, Text, color } from 'folds';
 import { ActionDialog } from '../ui/ActionDialog';
@@ -28,18 +28,13 @@ export function BugReportConsentDialog({
 }) {
   const { t } = useTranslation();
   const [includeText, setIncludeText] = useState(false);
-  const introRef = useRef<HTMLParagraphElement>(null);
   return (
     <ActionDialog
       label={t('mindroomUi.messages.bugReport.consentTitle')}
       onClose={onClose}
       busy={false}
-      // Announce the title and keep the privacy disclosure at the top of the scroll area.
-      initialFocus={() => introRef.current?.closest<HTMLElement>('[role="dialog"]') ?? false}
     >
-      <Text ref={introRef} size="T300">
-        {t('mindroomUi.messages.bugReport.consentIntro')}
-      </Text>
+      <Text size="T300">{t('mindroomUi.messages.bugReport.consentIntro')}</Text>
       <Box
         as="ul"
         direction="Column"

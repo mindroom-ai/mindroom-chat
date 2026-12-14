@@ -1919,12 +1919,12 @@
         "hide_other": "{{count}} संदेश छिपाएँ"
       },
       "silentRun": {
-        "checks_one": "{{count, number}} मौन जाँच",
+        "checks_one": "{{count, number}} मौन रन",
         "errors_one": "{{count, number}} टूल त्रुटि",
-        "checks_other": "{{count, number}} मौन जाँचें",
+        "checks_other": "{{count, number}} मौन रन",
         "errors_other": "{{count, number}} टूल त्रुटियाँ",
         "showAll": "सभी {{count, number}} रन दिखाएँ",
-        "noReport": "कोई रिपोर्ट नहीं",
+        "noReport": "कोई उत्तर नहीं",
         "suppressed": "हुक ने छिपाया",
         "truncated": "कुछ विवरण काट दिए गए हैं।"
       },
@@ -2853,6 +2853,7 @@
     }
   },
   "thread": {
+    "peekUnavailable": "जवाब का पूर्वावलोकन उपलब्ध नहीं है।",
     "triggers": {
       "count_one": "{{count}} ट्रिगर",
       "count_other": "{{count}} ट्रिगर",

@@ -1885,10 +1885,10 @@
         "hide_other": "Sembunyikan {{count}} pesan"
       },
       "silentRun": {
-        "checks_other": "{{count, number}} pemeriksaan senyap",
+        "checks_other": "{{count, number}} eksekusi senyap",
         "errors_other": "{{count, number}} galat alat",
         "showAll": "Tampilkan semua {{count, number}} eksekusi",
-        "noReport": "Tidak ada laporan",
+        "noReport": "Tidak ada balasan",
         "suppressed": "Disembunyikan oleh hook",
         "truncated": "Beberapa detail dipotong."
       },
@@ -2760,6 +2760,7 @@
     }
   },
   "thread": {
+    "peekUnavailable": "Pratinjau balasan tidak tersedia.",
     "triggers": {
       "count_other": "{{count}} pemicu",
       "activeCount_other": "{{count}} pemicu aktif",

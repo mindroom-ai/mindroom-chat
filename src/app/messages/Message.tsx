@@ -23,7 +23,6 @@ import type { MatrixEvent, Relations, Room } from 'matrix-js-sdk';
 import {
   Avatar,
   Box,
-  Button,
   Icon,
   IconButton,
   Icons,
@@ -38,6 +37,7 @@ import { PopOut, revealDirectionControls } from '../ui/directional';
 import { DialogOpenerContext } from '../ui/ModalLayer';
 import { Line, Menu } from '../ui/glass/GlassPrimitives';
 import { ActionDialog } from '../ui/ActionDialog';
+import { KitButton } from '../ui/kit/Button';
 import { MenuEntry, MenuGroup } from '../ui/MenuEntry';
 import { ForkIcon } from './ForkIcon';
 import { RunStatsIcon } from './RunStatsIcon';
@@ -198,7 +198,7 @@ function MessageActionDialog({
   const { t } = useTranslation();
   const [reason, setReason] = useState('');
   return (
-    <ActionDialog label={title} onClose={onClose} busy={busy} initialFocus={false}>
+    <ActionDialog label={title} onClose={onClose} busy={busy}>
       <Text size="T300">{description}</Text>
       {reasonLabel && (
         <input
@@ -220,26 +220,18 @@ function MessageActionDialog({
         </Text>
       )}
       <Box justifyContent="End" gap="200">
-        <Button
-          type="button"
-          size="300"
-          variant="Secondary"
-          fill="Soft"
-          disabled={busy}
-          onClick={onClose}
-        >
-          <Text size="B300">{t('threadActions.cancel')}</Text>
-        </Button>
+        <KitButton disabled={busy} onClick={onClose}>
+          {t('threadActions.cancel')}
+        </KitButton>
         {!done && (
-          <Button
-            type="button"
-            size="300"
-            variant="Critical"
+          <KitButton
+            tone="critical"
+            fill="Solid"
             disabled={busy}
             onClick={() => onConfirm(reason.trim())}
           >
-            <Text size="B300">{busy ? busyLabel : confirmLabel}</Text>
-          </Button>
+            {busy ? busyLabel : confirmLabel}
+          </KitButton>
         )}
       </Box>
     </ActionDialog>

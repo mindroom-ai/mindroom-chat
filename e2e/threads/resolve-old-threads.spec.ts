@@ -230,6 +230,8 @@ test('Compact cleanup reviews, resolves, and restores inactive threads', async (
     if (SHOTS) await expect(page.getByTestId('client-sync-status')).toBeHidden();
     await shot(page, 'flat-list');
     await cleanup.press('Enter');
+    await expect(dialog).toBeFocused();
+    await page.keyboard.press('Tab');
     await expect(button(dialog, 'Close')).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
@@ -243,7 +245,7 @@ test('Compact cleanup reviews, resolves, and restores inactive threads', async (
     });
     await expect(page.locator('body')).toBeFocused();
     await review.click();
-    await expect(button(dialog, 'Close')).toBeFocused();
+    await expect(dialog).toBeFocused();
   });
 
   await test.step('Review exclusions and preserve a manual choice across cutoffs', async () => {

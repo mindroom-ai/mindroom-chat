@@ -1,8 +1,9 @@
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import * as css from '../../rich-text/CustomHtml.css';
 import { subscribeAppliedTheme } from '../../theme/appliedThemeListeners';
+import { ToolCallMessageContext } from '../agent-run/toolCallStatus';
 import { ImageOverlay } from '../content/ImageOverlay';
 import * as mermaidCss from './MermaidBlock.css';
 import { readMermaidTheme, renderMermaidDiagram } from './lazyMermaid';
@@ -39,6 +40,7 @@ function MermaidDiagramViewer({
   label: string;
 }) {
   const { t } = useTranslation();
+  const passive = useContext(ToolCallMessageContext)?.passive;
   const [viewerRequest, setViewerRequest] = useState<{ viewport?: DOMRectReadOnly }>();
   const viewerSrc = useMemo(
     () =>
@@ -46,6 +48,13 @@ function MermaidDiagramViewer({
     [viewerRequest, svg, textColor]
   );
   const closeViewer = () => setViewerRequest(undefined);
+  const diagram = (
+    <span
+      className={mermaidCss.MermaidSvg}
+      // Output passed through CSP-sandboxed Mermaid strict mode and sanitizeMermaidSvg().
+      dangerouslySetInnerHTML={{ __html: svg }}
+    />
+  );
 
   return (
     <>
@@ -56,24 +65,24 @@ function MermaidDiagramViewer({
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Native scroll areas need a tab stop for keyboard scrolling.
         tabIndex={0}
       >
-        <button
-          type="button"
-          className={mermaidCss.MermaidButton}
-          aria-label={label}
-          data-mermaid-diagram-trigger=""
-          onClick={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            const viewport = e.currentTarget.querySelector('svg')?.getBoundingClientRect();
-            setViewerRequest({ viewport });
-          }}
-        >
-          <span
-            className={mermaidCss.MermaidSvg}
-            // Output passed through CSP-sandboxed Mermaid strict mode and sanitizeMermaidSvg().
-            dangerouslySetInnerHTML={{ __html: svg }}
-          />
-        </button>
+        {passive ? (
+          diagram
+        ) : (
+          <button
+            type="button"
+            className={mermaidCss.MermaidButton}
+            aria-label={label}
+            data-mermaid-diagram-trigger=""
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              const viewport = e.currentTarget.querySelector('svg')?.getBoundingClientRect();
+              setViewerRequest({ viewport });
+            }}
+          >
+            {diagram}
+          </button>
+        )}
       </div>
       {viewerRequest && !viewerSrc && (
         <span className={mermaidCss.MermaidStatus} role="alert">

@@ -14,17 +14,8 @@ import { ActionDialog } from '../ui/ActionDialog';
 import { KitButton } from '../ui/kit/Button';
 import { SheetActions } from '../ui/kit/PropertyList';
 import { MessageLink } from './MessageLink';
-import { linkTextMisleads } from './linkDestination';
+import { displayAddress, linkTextMisleads } from './linkDestination';
 import { MessageLinkCardContext, MessageLinkHostContext } from './messageLinkCards';
-
-/** The address as the browser will open it, so an encoded or punycode host shows as such. */
-const displayAddress = (href: string): string => {
-  try {
-    return new URL(href).href;
-  } catch {
-    return href;
-  }
-};
 
 // The dialog renders in a portal, but React passes its events up through the link's ancestors,
 // such as a thread card that opens its thread on a click; they stop at the dialog.
@@ -37,12 +28,15 @@ const stop = (evt: SyntheticEvent) => evt.stopPropagation();
  * (also with a new-tab modifier) or Enter, a middle click, the context menu (the browser's offers
  * to open the link; a long press on Android opens it too), and dragging it to the tab bar.
  */
-export function CheckedMessageLink({ onClick, ...props }: ComponentProps<typeof MessageLink>) {
+export function CheckedMessageLink({
+  onClick,
+  passive,
+  ...props
+}: ComponentProps<typeof MessageLink> & { passive?: boolean }) {
   const { t } = useTranslation();
   const { href } = props;
   const [asking, setAsking] = useState(false);
   const anchor = useRef<HTMLAnchorElement | null>(null);
-  const cancelRef = useRef<HTMLButtonElement>(null);
   const confirmed = useRef(false);
   const showCard = useContext(MessageLinkCardContext);
   // While a plugin's link has a hover card, its host finds the links by it.
@@ -54,6 +48,8 @@ export function CheckedMessageLink({ onClick, ...props }: ComponentProps<typeof 
   const ask = (evt: MouseEvent<HTMLAnchorElement>) => {
     if (!misleads(evt.currentTarget)) return;
     evt.preventDefault();
+    // HTML labels can change in rendering. A passive surface still must not follow or ask.
+    if (passive) return;
     anchor.current = evt.currentTarget;
     setAsking(true);
   };
@@ -116,7 +112,6 @@ export function CheckedMessageLink({ onClick, ...props }: ComponentProps<typeof 
             label={t('mindroomUi.messages.linkCheck.title')}
             onClose={() => setAsking(false)}
             busy={false}
-            initialFocus={() => cancelRef.current ?? false}
           >
             <Text size="T300">{t('mindroomUi.messages.linkCheck.description')}</Text>
             <Text
@@ -131,7 +126,7 @@ export function CheckedMessageLink({ onClick, ...props }: ComponentProps<typeof 
               <KitButton tone="primary" {...externalOpenProps(href)} onClick={open}>
                 {t('mindroomUi.messages.linkCheck.open')}
               </KitButton>
-              <KitButton ref={cancelRef} tone="neutral" onClick={() => setAsking(false)}>
+              <KitButton tone="neutral" onClick={() => setAsking(false)}>
                 {t('threadActions.cancel')}
               </KitButton>
             </SheetActions>

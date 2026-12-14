@@ -64,24 +64,22 @@ export function FieldChrome({
             <div className={css.Feedback}>
               {hint && (
                 <Text as="div" id={hintId} size="T200" className={css.Description}>
-                  {hint}
+                  <bdi>{hint}</bdi>
                 </Text>
               )}
               {error && (
                 <Text as="div" role="alert" id={errorId} size="T200" className={css.ErrorText}>
-                  {error}
+                  <bdi>{error}</bdi>
                 </Text>
               )}
             </div>
           )}
           {count && (
-            <Text
-              id={countId}
-              size="T200"
-              className={classNames(css.Count, count.overLimit && css.ErrorText)}
-            >
-              {count.text}
-            </Text>
+            <span className={classNames(css.Count, count.overLimit && css.ErrorText)}>
+              <Text as="bdi" id={countId} size="T200">
+                {count.text}
+              </Text>
+            </span>
           )}
         </div>
       )}

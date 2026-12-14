@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen } from '@testing-library/react';
+import { Icon, Icons } from 'folds';
 import { createRef } from 'react';
 import { expect, it, vi } from 'vitest';
 import '../__tests__/kitSetup';
 import { KitButton } from './Button';
 import { Button } from './Button.css';
-import { Inset, Quiet } from './Fields.css';
+import { Count, Inset, Quiet } from './Fields.css';
 import { TextField } from './TextField';
 import { TextAreaField } from './TextAreaField';
 import { NativeSelect } from './NativeSelect';
@@ -48,44 +49,57 @@ it('connects text labels, descriptions and clear action to the actual input', ()
   );
   const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Title' });
   expect(input.value).toBe('Orchard');
-  expect(input.getAttribute('aria-describedby')).toBe(screen.getByText('Use a short title').id);
+  const hint = document.getElementById(input.getAttribute('aria-describedby')!);
+  expect(hint?.textContent).toBe('Use a short title');
   fireEvent.click(screen.getByRole('button', { name: 'Clear title' }));
   expect(onClear).toHaveBeenCalledTimes(1);
   expect(document.activeElement).toBe(input);
 });
 
 it.each([
-  ['prefix', 0],
-  [0, 'suffix'],
-  [1, 2],
-])('renders primitive slots %s and %s as adjacent elements', (before, after) => {
+  { name: 'text', before: '@', after: '.net', suffix: '.net' },
+  { name: 'fragment text', before: '@', after: <>.net</>, suffix: '.net' },
+  { name: 'numbers', before: 2, after: 0, suffix: '0' },
+])('isolates primitive slot content ($name)', ({ before, after, suffix }) => {
   render(<TextField label="Title" before={before} after={after} />);
   const input = screen.getByRole('textbox', { name: 'Title' });
-  expect(input.previousElementSibling?.tagName).toBe('SPAN');
-  expect(input.previousElementSibling?.textContent).toBe(String(before));
-  expect(input.nextElementSibling?.tagName).toBe('SPAN');
-  expect(input.nextElementSibling?.textContent).toBe(String(after));
+  expect(input.previousElementSibling).toMatchObject({
+    tagName: 'SPAN',
+    dir: 'auto',
+    textContent: String(before),
+  });
+  expect(input.nextElementSibling).toMatchObject({
+    tagName: 'SPAN',
+    dir: 'auto',
+    textContent: suffix,
+  });
 });
 
-it.each([undefined, null, false, true, ''])(
-  'omits absent slots (%s) and a read-only clear button',
-  (slot) => {
-    render(
-      <TextField
-        label="Title"
-        before={slot}
-        after={slot}
-        readOnly
-        clear={{ label: 'Clear title', onClear: vi.fn() }}
-      />
-    );
-    const input = screen.getByRole('textbox', { name: 'Title' });
-    expect(input.previousSibling).toBeNull();
-    expect(input.nextSibling).toBeNull();
-    expect(input.parentElement?.hasAttribute('data-ui-before')).toBe(false);
-    expect(input.parentElement?.hasAttribute('data-ui-after')).toBe(false);
-  }
-);
+it.each([
+  { name: 'undefined', slot: undefined },
+  { name: 'null', slot: null },
+  { name: 'false', slot: false },
+  { name: 'true', slot: true },
+  { name: 'empty text', slot: '' },
+  { name: 'empty fragment', slot: <></> },
+  { name: 'empty array', slot: [] },
+  { name: 'nested empty children', slot: [null, <>{[false, '']}</>, [undefined]] },
+])('omits absent slots ($name) and a read-only clear button', ({ slot }) => {
+  render(
+    <TextField
+      label="Title"
+      before={slot}
+      after={slot}
+      readOnly
+      clear={{ label: 'Clear title', onClear: vi.fn() }}
+    />
+  );
+  const input = screen.getByRole('textbox', { name: 'Title' });
+  expect(input.previousSibling).toBeNull();
+  expect(input.nextSibling).toBeNull();
+  expect(input.parentElement?.hasAttribute('data-ui-before')).toBe(false);
+  expect(input.parentElement?.hasAttribute('data-ui-after')).toBe(false);
+});
 
 it.each([false, true])('keeps element slots direct and ordered with readOnly=%s', (readOnly) => {
   render(
@@ -108,6 +122,31 @@ it.each([false, true])('keeps element slots direct and ordered with readOnly=%s'
   } else {
     expect(suffix.nextElementSibling).toBe(screen.getByRole('button', { name: 'Clear title' }));
   }
+});
+
+it('keeps composite slots direct and ordered through fragments and arrays', () => {
+  render(
+    <TextField
+      label="Search"
+      before={
+        <>
+          <Icon src={Icons.Search} role="img" aria-label="Search icon" />
+          <button type="button">Theme</button>
+        </>
+      }
+      after={[null, ['.', <em key="suffix">net</em>]]}
+    />
+  );
+  const input = screen.getByRole('textbox', { name: 'Search' });
+  const punctuation = screen.getByText('.', { exact: true });
+  expect(punctuation).toMatchObject({ tagName: 'SPAN', dir: 'auto' });
+  expect([...input.parentElement!.children]).toEqual([
+    screen.getByRole('img', { name: 'Search icon' }),
+    screen.getByRole('button', { name: 'Theme' }),
+    input,
+    punctuation,
+    screen.getByText('net', { exact: true }),
+  ]);
 });
 
 it.each(['appears', 'disappears'])('preserves the suffix selection when clear %s', (transition) => {
@@ -156,6 +195,24 @@ it('keeps the full textarea draft and describes rich errors and caller-owned cou
     screen.getByText('12 / 10').id,
   ]);
   expect(screen.getByRole('alert').querySelector('strong')?.textContent).toBe('Limit: 10');
+});
+
+it('inherits RTL direction on the counter flex item while isolating the described count', () => {
+  render(
+    <form dir="rtl">
+      <TextAreaField id="draft" ariaLabel="Draft" count={{ text: '2 / 10' }} />
+    </form>
+  );
+  const count = screen.getByText('2 / 10');
+  const item = count.closest(`.${Count}`);
+  expect(item?.getAttribute('dir')).toBeNull();
+  expect(item).toBe(count.parentElement);
+  expect(count.tagName).toBe('BDI');
+  expect(count.getAttribute('dir')).toBeNull();
+  expect(count.id).toBe('draft-count');
+  expect(screen.getByRole('textbox', { name: 'Draft' }).getAttribute('aria-describedby')).toBe(
+    count.id
+  );
 });
 
 it('leaves native selection and form submission semantics intact', () => {

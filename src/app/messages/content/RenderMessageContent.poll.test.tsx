@@ -32,58 +32,70 @@ vi.mock('./PollCard', () => ({
 
 afterEach(cleanup);
 
-it.each(POLL_START_EVENT_TYPES)(
-  'passes effective content and the read-only flag to a %s card',
-  async (type) => {
-    const roomId = '!polls:example.org';
-    const sender = '@writer:example.org';
-    const mx = { getRoom: () => null, getUserId: () => sender } as unknown as MatrixClient;
-    const draft: PollDraft = {
-      question: 'Where to walk?',
-      kind: 'disclosed',
-      maxSelections: 1,
-      answers: [
-        { id: 'first', text: 'Hill' },
-        { id: 'second', text: 'River' },
-      ],
-    };
-    const root = new MatrixEvent({
-      room_id: roomId,
-      sender,
-      event_id: '$poll',
-      type,
-      origin_server_ts: 1,
-      content: buildPollStartContent(draft, type),
-    });
-    const edit = new MatrixEvent({
-      room_id: roomId,
-      sender,
-      event_id: '$edit',
-      type,
-      origin_server_ts: 2,
-      content: buildPollEditContent(type, '$poll', { ...draft, question: 'Where to cycle?' }),
-    });
-    render(
-      <MatrixClientProvider value={mx}>
-        <ClientConfigProvider value={{}}>
-          <RenderMessageContent
-            mEvent={root}
-            roomId={roomId}
-            displayName="Writer"
-            msgType=""
-            ts={1}
-            getContent={<T,>() => getLatestMessageContent(root, edit) as T}
-            htmlReactParserOptions={{}}
-            linkifyOpts={{}}
-            readOnly
-            edited
-          />
-        </ClientConfigProvider>
-      </MatrixClientProvider>
-    );
-    const card = await screen.findByTestId('poll');
-    expect(card.textContent).toBe('Where to cycle?');
-    expect(card.getAttribute('data-edited')).toBe('true');
-    expect(card.getAttribute('data-readonly')).toBe('true');
+it.each(
+  POLL_START_EVENT_TYPES.flatMap(
+    (type) =>
+      [
+        [type, false],
+        [type, true],
+      ] as const
+  )
+)('renders the edited %s poll with passive=%s', async (type, passive) => {
+  const roomId = '!polls:example.org';
+  const sender = '@writer:example.org';
+  const mx = { getRoom: () => null, getUserId: () => sender } as unknown as MatrixClient;
+  const draft: PollDraft = {
+    question: 'Where to walk?',
+    kind: 'disclosed',
+    maxSelections: 1,
+    answers: [
+      { id: 'first', text: 'Hill' },
+      { id: 'second', text: 'River' },
+    ],
+  };
+  const root = new MatrixEvent({
+    room_id: roomId,
+    sender,
+    event_id: '$poll',
+    type,
+    origin_server_ts: 1,
+    content: buildPollStartContent(draft, type),
+  });
+  const edit = new MatrixEvent({
+    room_id: roomId,
+    sender,
+    event_id: '$edit',
+    type,
+    origin_server_ts: 2,
+    content: buildPollEditContent(type, '$poll', { ...draft, question: 'Where to cycle?' }),
+  });
+  render(
+    <MatrixClientProvider value={mx}>
+      <ClientConfigProvider value={{}}>
+        <RenderMessageContent
+          mEvent={root}
+          roomId={roomId}
+          displayName="Writer"
+          msgType=""
+          ts={1}
+          getContent={<T,>() => getLatestMessageContent(root, edit) as T}
+          htmlReactParserOptions={{}}
+          linkifyOpts={{}}
+          readOnly={!passive}
+          passive={passive}
+          edited
+        />
+      </ClientConfigProvider>
+    </MatrixClientProvider>
+  );
+  if (passive) {
+    expect(screen.getByText('Where to cycle?')).toBeTruthy();
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.queryByTestId('poll')).toBeNull();
+    return;
   }
-);
+  const card = await screen.findByTestId('poll');
+  expect(card.textContent).toBe('Where to cycle?');
+  expect(card.getAttribute('data-edited')).toBe('true');
+  expect(card.getAttribute('data-readonly')).toBe('true');
+});

@@ -5,6 +5,7 @@ import { MatrixEvent, MsgType } from 'matrix-js-sdk';
 import type { HTMLReactParserOptions } from 'html-react-parser';
 import type { Opts as LinkifyOpts } from 'linkifyjs';
 import { Box, Text } from 'folds';
+import { useTranslation } from 'react-i18next';
 import {
   MAudio,
   MBadEncrypted,
@@ -24,6 +25,7 @@ import { RenderBody } from './RenderBody';
 import { AttachmentActions } from './AttachmentActions';
 import { hasAttachmentLink } from '../MessageCopyLinkItem';
 import { FALLBACK_MIMETYPE } from '../../lib/mimeTypes';
+import { matchesEnum } from '../../lib/matchesEnum';
 import { FileContent, ReadPdfFile, isTextPreviewableFile } from './FileContent';
 import { InlineFilePreview } from './InlineFilePreview';
 import { ImageContent } from './ImageContent';
@@ -37,7 +39,7 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { renderAgentMessageContent } from './renderAgentMessageContent';
 import { MessageEditedContent } from './FallbackContent';
 import { getMessageStateSuffixRenderer } from './messageStateSuffix';
-import { getMediaCaption } from './bodyUrls';
+import { getFormattedMessageBody, getMediaCaption } from './bodyUrls';
 import {
   getEventAttachmentOwner,
   getEventAttachmentOwnerForEdit,
@@ -47,7 +49,7 @@ import { isVisibleRouterVoiceEcho } from '../../matrix/protocol/transcribingPlac
 import { hasMindroomAgentMessageMetadata } from '../../matrix/protocol/agentIdentity';
 import { MessageEvent } from '../../matrix/types/room';
 import { MEDIA_SPOILER_PROPERTY } from '../../matrix/send/msgContent';
-import { ToolCallMessageContext } from '../agent-run/toolCallStatus';
+import { ToolCallMessageContext, type ToolCallMessage } from '../agent-run/toolCallStatus';
 import { ToolCallsFold } from '../agent-run/ToolCallsFold';
 import { readCallRow } from '../../matrix/protocol/callRow';
 import { LazyCallRow } from '../../calls/transcription/LazyCallRow';
@@ -60,6 +62,8 @@ import { usePluginClientConfig } from '../../plugins/pluginConfig';
 import { registeredPlugins } from '../../plugins/registry';
 import { revealDirectionControls } from '../../ui/directional';
 import { isPollStartEventType } from '../../event-store/polls/pollProtocol';
+import { getLocalizedThreadMessagePreviewText } from '../../event-store/threads/threadMessagePreview';
+import { getLongTextSource } from '../../matrix/protocol/longText';
 
 const PollCard = lazy(async () => ({ default: (await import('./PollCard')).PollCard }));
 
@@ -67,6 +71,8 @@ const MSG_TYPES: ReadonlySet<string> = new Set(Object.values(MsgType));
 
 /** Whether `value`, an event's `msgtype`, is one the SDK names. */
 const isMsgType = (value: string): value is MsgType => MSG_TYPES.has(value);
+const isTextMsgType = (type: MsgType | undefined) =>
+  type === MsgType.Text || type === MsgType.Notice || type === MsgType.Emote;
 
 /** How text bodies are parsed and decorated. */
 type BodyOptions = {
@@ -109,6 +115,9 @@ type RenderMessageContentProps = BodyOptions & {
   outlineAttachment?: boolean;
   /** Shown in another thread's view (a fork's prefix): its cards offer no decisions there. */
   readOnly?: boolean;
+  /** Glance only: no plugin controls, outbound actions, URL previews or media hydration. */
+  passive?: boolean;
+  passiveApprovals?: ToolCallMessage['passiveApprovals'];
   /** Disable RunErrorCard, fallback error stripping, and restart seams (e.g. search previews). */
   disableRunErrorUi?: boolean;
 };
@@ -160,6 +169,8 @@ function CoreMessageContent({
   failedSend,
   hydrateLongText,
   readOnly,
+  passive,
+  passiveApprovals,
   disableRunErrorUi,
   pluginEvent,
 }: Omit<RenderMessageContentProps, 'getContent'> & {
@@ -171,9 +182,8 @@ function CoreMessageContent({
   const client = useMatrixClient();
   const viewerId = client.getUserId() ?? undefined;
   const type = isMsgType(msgType) ? msgType : undefined;
-  const isTextMsgType = type === MsgType.Text || type === MsgType.Notice || type === MsgType.Emote;
   const pluginFormattedBody = useMessageBodyFormatter(
-    isTextMsgType ? pluginEvent : undefined,
+    isTextMsgType(type) ? pluginEvent : undefined,
     viewerId
   );
   const fromMindroomAgent = isTrustedMindroomAgent(
@@ -200,8 +210,10 @@ function CoreMessageContent({
       roomId: toolRoomId,
       threadId: toolThreadId,
       sender: toolSender,
+      passive,
+      passiveApprovals,
     }),
-    [toolEventId, toolRoomId, toolThreadId, toolSender]
+    [toolEventId, toolRoomId, toolThreadId, toolSender, passive, passiveApprovals]
   );
 
   if (mEvent && isPollStartEventType(eventType ?? mEvent.getType())) {
@@ -222,7 +234,7 @@ function CoreMessageContent({
 
   // A call between people starts with MindRoom's row, shown as its latest edit has it: who is
   // in the call, Join and Transcript while live; how long it lasted once over.
-  const callRow = fromMindroomAgent ? readCallRow(content) : undefined;
+  const callRow = !passive && fromMindroomAgent ? readCallRow(content) : undefined;
   if (callRow && mEvent) {
     return (
       <>
@@ -260,6 +272,7 @@ function CoreMessageContent({
     wrapTextBody,
     hydrateLongText,
     readOnly,
+    passive,
     disableRunErrorUi,
   });
   // An agent reply's tool rows find the approval cards MindRoom posted for its calls by its ID.
@@ -463,6 +476,17 @@ function CoreMessageContent({
   }
 }
 
+function PassiveMessagePreview({ content }: { content: Content }) {
+  const { t } = useTranslation();
+  // The plain fallback can expose text the formatted body keeps hidden.
+  const previewContent = getFormattedMessageBody(content) ? { msgtype: content.msgtype } : content;
+  return (
+    <Text size="T300" dir="auto">
+      {getLocalizedThreadMessagePreviewText(previewContent, t) ?? t('thread.peekUnavailable')}
+    </Text>
+  );
+}
+
 /**
  * The body of one timeline event: a client plugin's rendering when one of its message renderers
  * takes the event (src/app/plugins/messageRenderers.ts), else the app's own.
@@ -474,35 +498,55 @@ export function RenderMessageContent(props: RenderMessageContentProps) {
   useAgentTrustVersion(roomId ?? mEvent?.getRoomId());
   const content = getContent<Content>();
   const sender = mEvent?.getSender();
-  const event: PluginEvent | undefined = sender
-    ? {
-        eventId: eventId ?? mEvent?.getId(),
-        roomId: roomId ?? mEvent?.getRoomId(),
-        type: eventType ?? mEvent?.getType(),
-        sender,
-        content,
-      }
-    : undefined;
+  const type = eventType ?? mEvent?.getType();
+  const event: PluginEvent | undefined =
+    sender && !props.passive
+      ? {
+          eventId: eventId ?? mEvent?.getId(),
+          roomId: roomId ?? mEvent?.getRoomId(),
+          type,
+          sender,
+          content,
+        }
+      : undefined;
   const plugin = useMessageRenderer(event, viewerId);
+  if (props.passive) {
+    const { msgType } = props;
+    const contentType = isMsgType(msgType) ? msgType : undefined;
+    if (matchesEnum(type, MessageEvent.RoomMessageEncrypted) && msgType !== 'm.bad.encrypted') {
+      return <MNotDecrypted />;
+    }
+    // A long-text file still uses its inline reply renderer (without fetching the sidecar).
+    if (
+      isPollStartEventType(type) ||
+      matchesEnum(type, MessageEvent.Sticker) ||
+      (!isTextMsgType(contentType) && (contentType !== MsgType.File || !getLongTextSource(content)))
+    ) {
+      return <PassiveMessagePreview content={content} />;
+    }
+  }
   const owner =
     mEvent && (groupedAttachment || attachmentEdit)
       ? getEventAttachmentOwnerForEdit(mEvent, attachmentEdit)
       : getEventAttachmentOwner(mEvent);
   // A replacement body hides the native media controls, and folded members have no own menu.
-  const source = groupedAttachment ? readMediaSource(content) : undefined;
-  const fallbackActions = groupedAttachment && (source || hasAttachmentLink(owner)) && (
-    <Box alignItems="Center" gap="100" data-file-actions="">
-      <AttachmentActions
-        {...source}
-        filename={readFileName(content) ?? ''}
-        mimeType={FALLBACK_MIMETYPE}
-        owner={owner}
-      />
-    </Box>
-  );
+  const source = groupedAttachment && !props.passive ? readMediaSource(content) : undefined;
+  const fallbackActions = !props.passive &&
+    groupedAttachment &&
+    (source || hasAttachmentLink(owner)) && (
+      <Box alignItems="Center" gap="100" data-file-actions="">
+        <AttachmentActions
+          {...source}
+          filename={readFileName(content) ?? ''}
+          mimeType={FALLBACK_MIMETYPE}
+          owner={owner}
+        />
+      </Box>
+    );
   const core = (
     <CoreMessageContent
       {...props}
+      {...(props.passive && { readOnly: true, urlPreview: false, hydrateLongText: false })}
       content={content}
       pluginEvent={event}
       owner={owner}

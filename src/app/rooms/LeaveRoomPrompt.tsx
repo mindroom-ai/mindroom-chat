@@ -1,11 +1,11 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Box, Spinner, Switch, Text, color, config } from 'folds';
-import { DialogCloseButton } from '../ui/DialogChrome';
 import { Dialog, Header } from '../ui/glass/GlassPrimitives';
 import { SheetTitleBar } from '../ui/DialogChrome.css';
 import { ModalLayer } from '../ui/ModalLayer';
 import { KitButton } from '../ui/kit/Button';
+import { CriticalSpinner } from '../ui/kit/Button.css';
 import { SheetActions } from '../ui/kit/PropertyList';
 import { SettingTile } from '../ui/SettingTile';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -45,7 +45,6 @@ export function LeaveRoomPrompt({ roomId, onLeft, requestClose }: LeaveRoomPromp
   const [leaveState, setLeaveState] = useState<LeaveState>({ kind: 'idle' });
   const [forget, setForget] = useState(false);
   const leaving = leaveState.kind === 'leaving';
-  const shellRef = useRef<HTMLDivElement>(null);
 
   const confirmLeave = () => {
     if (leaving) return;
@@ -70,13 +69,8 @@ export function LeaveRoomPrompt({ roomId, onLeft, requestClose }: LeaveRoomPromp
       }
       busy={leaving}
       onClose={requestClose}
-      // Announce the question without making Enter or Space activate an action.
-      focus={{
-        initialFocus: () => shellRef.current?.closest<HTMLElement>('[role="alertdialog"]') ?? false,
-      }}
     >
       <Dialog
-        ref={shellRef}
         style={{
           inlineSize: 'min(25rem, calc(100vi - 2rem))',
           maxInlineSize: 'none',
@@ -90,11 +84,6 @@ export function LeaveRoomPrompt({ roomId, onLeft, requestClose }: LeaveRoomPromp
               space ? 'sharedUi.leaveSpacePrompt.leaveSpace' : 'sharedUi.leaveRoomPrompt.leaveRoom'
             )}
           </Text>
-          <DialogCloseButton
-            label={t('sharedUi.leaveRoomPrompt.close')}
-            disabled={leaving}
-            onClick={requestClose}
-          />
         </Header>
         <Box direction="Column" gap="400" style={{ padding: bodyPadding }}>
           {roomName && (
@@ -138,7 +127,11 @@ export function LeaveRoomPrompt({ roomId, onLeft, requestClose }: LeaveRoomPromp
               fill="Solid"
               disabled={leaving}
               onClick={confirmLeave}
-              before={leaving ? <Spinner variant="Critical" fill="Solid" size="200" /> : undefined}
+              before={
+                leaving ? (
+                  <Spinner variant="Critical" fill="Solid" size="200" className={CriticalSpinner} />
+                ) : undefined
+              }
             >
               {t(leaving ? `${strings}.leaving` : `${strings}.leave`)}
             </KitButton>

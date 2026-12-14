@@ -1953,14 +1953,14 @@
         "hide_other": "Ocultar {{count}} mensagens"
       },
       "silentRun": {
-        "checks_many": "{{count, number}} verificações silenciosas",
+        "checks_many": "{{count, number}} execuções silenciosas",
         "errors_many": "{{count, number}} erros de ferramentas",
-        "checks_one": "{{count, number}} verificação silenciosa",
+        "checks_one": "{{count, number}} execução silenciosa",
         "errors_one": "{{count, number}} erro de ferramenta",
-        "checks_other": "{{count, number}} verificações silenciosas",
+        "checks_other": "{{count, number}} execuções silenciosas",
         "errors_other": "{{count, number}} erros de ferramentas",
         "showAll": "Mostrar todas as {{count, number}} execuções",
-        "noReport": "Sem relatório",
+        "noReport": "Sem resposta",
         "suppressed": "Ocultado pelo hook",
         "truncated": "Alguns detalhes foram truncados."
       },
@@ -2946,6 +2946,7 @@
     }
   },
   "thread": {
+    "peekUnavailable": "Não há prévia da resposta disponível.",
     "triggers": {
       "count_many": "{{count}} gatilhos",
       "count_one": "{{count}} gatilho",

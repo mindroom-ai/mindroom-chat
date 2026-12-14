@@ -424,9 +424,11 @@ const secretRequestMarkers = (
  * draw in its place (secretRequestMarkers) takes no card.
  */
 const useToolCallStates = (reply: ReplyToolCalls): ReadonlyMap<number, ToolCallState> => {
-  const eventId = useContext(ToolCallMessageContext)?.eventId;
-  const context = useThreadApprovals();
-  const secrets = useInlineSecretRequests(eventId);
+  const message = useContext(ToolCallMessageContext);
+  const approvalsContext = useThreadApprovals();
+  const eventId = message?.eventId;
+  const context = message?.passive ? message.passiveApprovals : approvalsContext;
+  const secrets = useInlineSecretRequests(message?.passive ? undefined : eventId);
   const inputs = [eventId, context?.records, context?.now, secrets];
   if (reply.last?.inputs.every((input, index) => input === inputs[index])) return reply.last.states;
 
@@ -676,9 +678,10 @@ function ToolRun({
   replyTools: ReplyToolCalls;
   replyEnded: boolean;
 }) {
+  const message = useContext(ToolCallMessageContext);
   const secrets = secretRequestMarkers(
     replyTools,
-    useInlineSecretRequests(useContext(ToolCallMessageContext)?.eventId)
+    useInlineSecretRequests(message?.passive ? undefined : message?.eventId)
   );
   const anchor = tools.at(-1)?.index ?? 0;
   return (

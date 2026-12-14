@@ -2055,20 +2055,20 @@
         "hide_other": "إخفاء ⁨{{count}}⁩ رسالة"
       },
       "silentRun": {
-        "checks_few": "⁨{{count, number}}⁩ فحوصات صامتة",
+        "checks_few": "⁨{{count, number}}⁩ عمليات تشغيل صامتة",
         "errors_few": "⁨{{count, number}}⁩ أخطاء في الأدوات",
-        "checks_many": "⁨{{count, number}}⁩ فحصًا صامتًا",
+        "checks_many": "⁨{{count, number}}⁩ عملية تشغيل صامتة",
         "errors_many": "⁨{{count, number}}⁩ خطأ في الأدوات",
-        "checks_one": "فحص صامت (⁨{{count, number}}⁩)",
+        "checks_one": "عملية تشغيل صامتة (⁨{{count, number}}⁩)",
         "errors_one": "خطأ أداة (⁨{{count, number}}⁩)",
-        "checks_two": "فحصان صامتان (⁨{{count, number}}⁩)",
+        "checks_two": "عمليتا تشغيل صامتتان (⁨{{count, number}}⁩)",
         "errors_two": "خطآن في الأدوات (⁨{{count, number}}⁩)",
-        "checks_zero": "⁨{{count, number}}⁩ من الفحوصات الصامتة",
+        "checks_zero": "⁨{{count, number}}⁩ من عمليات التشغيل الصامتة",
         "errors_zero": "⁨{{count, number}}⁩ من أخطاء الأدوات",
-        "checks_other": "⁨{{count, number}}⁩ فحص صامت",
+        "checks_other": "⁨{{count, number}}⁩ عملية تشغيل صامتة",
         "errors_other": "⁨{{count, number}}⁩ خطأ في الأدوات",
         "showAll": "عرض كل عمليات التشغيل (⁨{{count, number}}⁩)",
-        "noReport": "لا يوجد تقرير",
+        "noReport": "لا يوجد رد",
         "suppressed": "حجبه الخطاف",
         "truncated": "تم اختصار بعض التفاصيل."
       },
@@ -3225,6 +3225,7 @@
     }
   },
   "thread": {
+    "peekUnavailable": "لا تتوفر معاينة للرد.",
     "triggers": {
       "count_few": "⁨{{count}}⁩ مشغّلات",
       "count_many": "⁨{{count}}⁩ مشغّلًا",
