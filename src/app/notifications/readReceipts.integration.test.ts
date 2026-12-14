@@ -32,6 +32,15 @@ const message = (id: string, ts: number, threadId?: string) =>
     },
   });
 
+const replyEdit = (id: string, ts: number, target: string, content: Record<string, unknown>) =>
+  new MatrixEvent({
+    ...message(id, ts).event,
+    content: {
+      'm.relates_to': { rel_type: RelationType.Replace, event_id: target },
+      'm.new_content': { msgtype: 'm.text', ...content },
+    },
+  });
+
 const setupRoom = async () => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: USER_ID });
   vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
@@ -120,16 +129,9 @@ describe('thread receipt unread state with SDK models', () => {
       const { mx, room, thread, requests } = await setupRoom();
       const answer = message('$answer', 2500, '$root');
       const later = message('$reply', 3000, '$root');
-      const finish = new MatrixEvent({
-        ...message('$finish', 4000).event,
-        content: {
-          'm.relates_to': { rel_type: RelationType.Replace, event_id: '$answer' },
-          'm.new_content': {
-            msgtype: 'm.text',
-            body: 'Done',
-            'io.mindroom.stream_status': 'completed',
-          },
-        },
+      const finish = replyEdit('$finish', 4000, '$answer', {
+        body: 'Done',
+        'io.mindroom.stream_status': 'completed',
       });
       const acknowledge = (id: string, ts: number) =>
         room.addReceipt(
@@ -150,18 +152,9 @@ describe('thread receipt unread state with SDK models', () => {
 
       if (bundleEdit !== 'none') {
         const root = room.findEventById('$root')!;
-        const revision = new MatrixEvent({
-          ...finish.event,
-          event_id: '$revision',
-          origin_server_ts: 5000,
-          content: {
-            'm.relates_to': { rel_type: RelationType.Replace, event_id: '$answer' },
-            'm.new_content': {
-              msgtype: 'm.text',
-              body: 'Updated answer',
-              ...(bundleEdit === 'resumption' && { 'io.mindroom.stream_status': 'streaming' }),
-            },
-          },
+        const revision = replyEdit('$revision', 5000, '$answer', {
+          body: 'Updated answer',
+          ...(bundleEdit === 'resumption' && { 'io.mindroom.stream_status': 'streaming' }),
         });
         root.setUnsigned({
           'm.relations': {
@@ -199,18 +192,13 @@ describe('thread receipt unread state with SDK models', () => {
     }
   );
 
-  it.each([undefined, 4001, 4000, 3999])(
-    'only clears counts when the selected tail has not advanced during the root read (arrival: %s)',
-    async (arrivalTs) => {
+  it.each([false, true])(
+    'keeps the receipt on the finish without clearing newer counts (mention arrives: %s)',
+    async (arrives) => {
       const { mx, room, thread, requests } = await setupRoom();
-      const finish = new MatrixEvent({
-        ...message('$finish', 4000).event,
-        content: {
-          'm.relates_to': { rel_type: RelationType.Replace, event_id: '$reply' },
-          'm.new_content': { msgtype: 'm.text', 'io.mindroom.stream_status': 'completed' },
-        },
-      });
-      thread.replyToEvent!.makeReplaced(finish);
+      thread.replyToEvent!.makeReplaced(
+        replyEdit('$finish', 4000, '$reply', { 'io.mindroom.stream_status': 'completed' })
+      );
       const sendOwnReceipt = vi.spyOn(roomUnread, 'sendOwnReceipt');
       const mainReceipt = Promise.withResolvers<object>();
       requests.mockClear().mockReturnValueOnce(mainReceipt.promise);
@@ -224,8 +212,8 @@ describe('thread receipt unread state with SDK models', () => {
           { thread_id: 'main' }
         )
       );
-      if (arrivalTs !== undefined) {
-        const mention = message('$mention', arrivalTs, '$root');
+      if (arrives) {
+        const mention = message('$mention', 4001, '$root');
         mention.getContent()['m.mentions'] = { user_ids: [USER_ID] };
         thread.addEvent(mention, false, false);
         room.setThreadUnreadNotificationCount('$root', NotificationCountType.Highlight, 1);
@@ -242,7 +230,7 @@ describe('thread receipt unread state with SDK models', () => {
         { thread_id: '$root' }
       );
       // Only the main receipt may optimistically lower counts when a mention arrived meanwhile.
-      expect(sendOwnReceipt).toHaveBeenCalledTimes(arrivalTs === undefined ? 2 : 1);
+      expect(sendOwnReceipt).toHaveBeenCalledTimes(arrives ? 1 : 2);
     }
   );
 
