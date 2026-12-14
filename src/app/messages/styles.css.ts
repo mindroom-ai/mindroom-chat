@@ -249,22 +249,6 @@ export const MessageOptionsBar = style([
 /** The row of buttons and optional separator inside the pill. */
 export const MessageOptionsRow = style({ gap: compactToolbarPadding, alignItems: 'center' });
 
-// Reading pills may use the other end of the row and omit slots without losing their measurements.
-globalStyle(`${MessageOptionsBase}[data-toolbar-side="start"]`, {
-  insetInlineStart: config.space.S400,
-  insetInlineEnd: 'auto',
-});
-globalStyle(`${MessageOptionsBase}[data-toolbar-fit="hidden"]`, { visibility: 'hidden' });
-globalStyle(
-  [
-    `[data-toolbar-fit="regular"] ${MessageOptionsRow} > [data-reading-action="quick"]`,
-    `[data-toolbar-fit="compact"] ${MessageOptionsRow} > :not([data-reading-action="reply"], [data-reading-action="more"])`,
-    `[data-toolbar-fit="reply"] ${MessageOptionsRow} > :not([data-reading-action="reply"])`,
-    `[data-toolbar-fit="more"] ${MessageOptionsRow} > :not([data-reading-action="more"])`,
-  ].join(', '),
-  { position: 'absolute', visibility: 'hidden' }
-);
-
 /**
  * A compact 26 px square button inside the message hover toolbar: transparent at rest so the pill
  * is the only surface, taking the quiet hover tint on hovering pointers and keyboard focus.
@@ -297,6 +281,27 @@ export const MessageToolbarButton = style({
     },
   },
 });
+
+// The compact reading pill fits inside even a single-line follow-up, without borrowing space.
+const readingFloatingToolbar = `${MessageOptionsBase}[data-toolbar-fit]`;
+globalStyle(`${readingFloatingToolbar} ${MessageOptionsBar}`, { paddingBlock: 0 });
+globalStyle(`${readingFloatingToolbar} ${MessageToolbarButton}${MessageToolbarButton}`, {
+  blockSize: toRem(24),
+});
+globalStyle(`${readingFloatingToolbar}[data-toolbar-side="start"]`, {
+  insetInlineStart: config.space.S400,
+  insetInlineEnd: 'auto',
+});
+globalStyle(`${readingFloatingToolbar}[data-toolbar-fit="hidden"]`, { visibility: 'hidden' });
+// Omitted slots keep their measurable width, but are not hit or tab targets.
+globalStyle(
+  [
+    `[data-toolbar-fit="regular"] ${MessageOptionsRow} > [data-reading-action="quick"]`,
+    `[data-toolbar-fit="compact"] ${MessageOptionsRow} > :not([data-reading-action="reply"], [data-reading-action="more"])`,
+    `[data-toolbar-fit="menu"] ${MessageOptionsRow} > :not([data-reading-action="more"])`,
+  ].join(', '),
+  { position: 'absolute', visibility: 'hidden' }
+);
 
 /** Primary accent for the agent run stats button in the message hover toolbar. */
 export const MessageToolbarRunStatsButton = style({

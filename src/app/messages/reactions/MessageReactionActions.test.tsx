@@ -90,47 +90,63 @@ it('lazy-loads the original custom emoji to preserve animation and reacts with i
   expect(onReaction).toHaveBeenCalledWith(parrotMxc, 'party-parrot');
 });
 
-it('does not fetch custom media when the narrow toolbar hides the quick reactions', async () => {
-  mx.getAccountData.mockReturnValue(
-    new MatrixEvent({
-      type: 'io.element.recent_emoji',
-      content: { recent_emoji: [[parrotMxc, 5]] },
-    })
-  );
-  imagePacks.useRelevantImagePacks.mockReturnValue([parrotPack]);
-  // Without a controlling service worker, an eager authenticated image fetches in the renderer.
-  vi.stubGlobal('navigator', { serviceWorker: {} });
-  const fetchMedia = vi.fn(async () => new Response(null, { status: 404 }));
-  vi.stubGlobal('fetch', fetchMedia);
-  const observe = vi.fn();
-  let report!: (entries: Pick<IntersectionObserverEntry, 'isIntersecting'>[]) => void;
-  vi.stubGlobal(
-    'IntersectionObserver',
-    class {
-      constructor(callback: typeof report) {
-        report = callback;
-      }
-      observe = observe;
-      disconnect() {}
-    }
-  );
-  const rowRef = { current: { getBoundingClientRect: () => ({ width: 419 }) } as HTMLElement };
-  const strip = { closest: () => ({ parentElement: {} }) };
-  const sentinel = {};
-  await act(async () => {
-    renderer = create(
-      <MessageToolbarQuickReactions rowRef={rowRef} imagePackRooms={[]} onReaction={vi.fn()} />,
-      { createNodeMock: ({ type }) => (type === 'div' ? strip : type === 'span' ? sentinel : null) }
+it.each([undefined, false])(
+  'does not fetch omitted quick reactions (reading fit: %s)',
+  async (readingFit) => {
+    mx.getAccountData.mockReturnValue(
+      new MatrixEvent({
+        type: 'io.element.recent_emoji',
+        content: { recent_emoji: [[parrotMxc, 5]] },
+      })
     );
-  });
+    imagePacks.useRelevantImagePacks.mockReturnValue([parrotPack]);
+    // Without a controlling service worker, an eager authenticated image fetches in the renderer.
+    vi.stubGlobal('navigator', { serviceWorker: {} });
+    const fetchMedia = vi.fn(async () => new Response(null, { status: 404 }));
+    vi.stubGlobal('fetch', fetchMedia);
+    const observe = vi.fn();
+    let report!: (entries: Pick<IntersectionObserverEntry, 'isIntersecting'>[]) => void;
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(callback: typeof report) {
+          report = callback;
+        }
+        observe = observe;
+        disconnect() {}
+      }
+    );
+    const rowRef = { current: { getBoundingClientRect: () => ({ width: 419 }) } as HTMLElement };
+    const strip = { closest: () => ({ parentElement: {} }) };
+    const sentinel = {};
+    await act(async () => {
+      renderer = create(
+        <MessageToolbarQuickReactions
+          rowRef={rowRef}
+          imagePackRooms={[]}
+          onReaction={vi.fn()}
+          readingFit={readingFit}
+        />,
+        {
+          createNodeMock: ({ type }) =>
+            type === 'div' ? strip : type === 'span' ? sentinel : null,
+        }
+      );
+    });
 
-  expect(renderer!.root.findByType('div').props.hidden).toBe(true);
-  expect(renderer!.root.findByType(AuthenticatedImage).props.loading).toBe('lazy');
-  expect(observe).toHaveBeenCalledExactlyOnceWith(sentinel);
-  act(() => report([{ isIntersecting: false }]));
-  expect(renderer!.root.findAllByType('img')).toHaveLength(0);
-  expect(fetchMedia).not.toHaveBeenCalled();
-});
+    if (readingFit === false) {
+      expect(renderer!.root.findAllByType(AuthenticatedImage)).toHaveLength(0);
+      expect(observe).not.toHaveBeenCalled();
+    } else {
+      expect(renderer!.root.findByType('div').props.hidden).toBe(true);
+      expect(renderer!.root.findByType(AuthenticatedImage).props.loading).toBe('lazy');
+      expect(observe).toHaveBeenCalledExactlyOnceWith(sentinel);
+      act(() => report([{ isIntersecting: false }]));
+    }
+    expect(renderer!.root.findAllByType('img')).toHaveLength(0);
+    expect(fetchMedia).not.toHaveBeenCalled();
+  }
+);
 
 it('appends an Add Reaction button to the quick-reaction strip when onAddReaction is provided', async () => {
   mx.getAccountData.mockReturnValue(

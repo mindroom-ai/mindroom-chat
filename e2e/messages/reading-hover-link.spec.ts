@@ -11,7 +11,12 @@ import { seedRoomOverviewState } from '../helpers/matrix';
 
 test.use({ viewport: { width: 600, height: 300 }, reducedMotion: 'reduce' });
 
-const openFollowUp = async (page: Page, body: string, extra?: Record<string, unknown>) => {
+const openFollowUp = async (
+  page: Page,
+  body: string,
+  extra?: Record<string, unknown>,
+  preceding = 'The draft is ready for a final review.'
+) => {
   test.skip(!(await disposableHomeserverIsUp()), 'Test homeserver is not running.');
   test.setTimeout(120_000);
   const id = randomUUID().slice(0, 8);
@@ -23,7 +28,7 @@ const openFollowUp = async (page: Page, body: string, extra?: Record<string, unk
   });
   await join(reader, room);
   const thread = await say(writer, room, 'Print proof checklist');
-  await say(writer, room, 'The draft is ready for a final review.', thread);
+  await say(writer, room, preceding, thread);
   const event = await say(writer, room, body, thread, extra);
   await say(writer, room, 'Please verify the colors before the handoff.', thread);
   await say(writer, room, 'Keep a spare copy on the front desk.', thread);
@@ -155,7 +160,7 @@ test('a cold mouse entry keeps a reading-layout follow-up link still and clickab
   await expect(page.getByRole('menuitem', { name: 'Copy Link', exact: true })).toBeVisible();
 });
 
-/** Bring the first line up under the sticky thread header, where the pill travels into it. */
+/** Put the follow-up at the sticky header edge and move a real mouse onto its first line. */
 const hoverFirstLine = async (page: Page, row: Locator, text: string) => {
   const body = row.locator('[data-reading-body]');
   const target = body.getByText(text, { exact: true });
@@ -167,7 +172,6 @@ const hoverFirstLine = async (page: Page, row: Locator, text: string) => {
     const message = element.closest('[data-message-id]')!;
     const scroller = message.closest('[data-thread-header-scroller]')!;
     const inset = Number.parseFloat(getComputedStyle(scroller).scrollPaddingTop);
-    // Raise the row just enough to bring the pill down into the visible first line.
     scroller.scrollTop +=
       message.getBoundingClientRect().top - scroller.getBoundingClientRect().top - inset;
     await new Promise<void>((resolve) =>
@@ -178,53 +182,43 @@ const hoverFirstLine = async (page: Page, row: Locator, text: string) => {
   const line = await target.evaluate((element) => {
     const range = document.createRange();
     range.selectNodeContents(element);
-    const { left, right, top, height } = range.getClientRects()[0]!;
-    return { left, right, top, height };
+    const { x, y, width, height } = range.getClientRects()[0]!;
+    return { x, y, width, height };
   });
-  await page.mouse.move(line.left + 4, line.top + line.height / 2);
-  const toolbar = row.locator('[data-message-toolbar]');
-  await expect(toolbar).toHaveCount(1);
-  await row.evaluate(
-    () =>
-      new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-      )
-  );
-  return { line, toolbar };
+  await page.mouse.move(line.x + 4, line.y + line.height / 2);
+  return { line, toolbar: row.locator('[data-message-toolbar]') };
 };
 
-test('an incoming one-line edit keeps its new link clear of the open reading toolbar', async ({
-  page,
-}) => {
+test('an open pill yields to an edited link and returns focus to the message', async ({ page }) => {
   const text = 'The latest changes are ready.';
   const { row, writer, room, event } = await openFollowUp(page, text);
-  const { toolbar, line } = await hoverFirstLine(page, row, text);
-  await expect(toolbar.getByRole('button', { name: 'Add Reaction', exact: true })).toBeVisible();
-  const pill = (await toolbar.boundingBox())!;
-  const y = line.top + line.height / 2;
-  expect(pill.y).toBeLessThan(y);
-  expect(pill.y + pill.height).toBeGreaterThan(y);
+  const { toolbar } = await hoverFirstLine(page, row, text);
+  const copy = toolbar.getByRole('button', { name: 'Copy Text', exact: true });
+  await copy.focus();
+  await expect(copy).toBeFocused();
   const before = await row.boundingBox();
-  await say(writer, room, `* ${proof.body}`, undefined, {
+  const pill = (await toolbar.boundingBox())!;
+  const longerLabel = `${label} and ink notes`;
+  await say(writer, room, `* ${intro}${longerLabel}.`, undefined, {
     'm.relates_to': { rel_type: 'm.replace', event_id: event },
-    'm.new_content': proof,
+    'm.new_content': {
+      ...proof,
+      body: `${intro}${longerLabel}.`,
+      formatted_body: proof.formatted_body.replace(label, longerLabel),
+    },
   });
-  const link = row.getByRole('link', { name: label, exact: true });
+  const link = row.getByRole('link', { name: longerLabel, exact: true });
   await expect(link).toBeVisible();
   expect(await row.boundingBox()).toEqual(before);
-  const box = (await link.boundingBox())!;
-  const rightEdge = box.x + box.width - 2;
-  expect(rightEdge).toBeGreaterThan(pill.x);
-  expect(rightEdge).toBeLessThan(pill.x + pill.width);
-  await expect
-    .poll(() =>
-      link.evaluate((anchor) => {
-        const { right, top, height } = anchor.getBoundingClientRect();
-        return anchor.contains(document.elementFromPoint(right - 2, top + height / 2));
-      })
-    )
-    .toBe(true);
-  await expect(toolbar.getByRole('button', { name: 'Reply', exact: true })).toBeVisible();
+  const edge = (await link.boundingBox())!;
+  expect(edge.x + edge.width - 2).toBeGreaterThan(pill.x);
+  expect(edge.x + edge.width - 2).toBeLessThan(pill.x + pill.width);
+  await expect(copy).toHaveCount(0);
+  await expect(row).toBeFocused();
+  await expect(link).toBeInViewport();
+  await link.click({ position: { x: edge.width - 2, y: edge.height / 2 }, trial: true });
+  await page.keyboard.press('Shift+F10');
+  await expect(page.getByRole('menuitem', { name: 'Copy Link', exact: true })).toBeVisible();
 });
 
 test('the narrow reading toolbar drops quick reactions before regular buttons', async ({
@@ -238,7 +232,7 @@ test('the narrow reading toolbar drops quick reactions before regular buttons', 
   await expect(toolbar.getByRole('button', { name: 'Copy Text', exact: true })).toBeVisible();
   await expect(toolbar.getByRole('button')).toHaveCount(4);
   const pill = (await toolbar.boundingBox())!;
-  expect(pill.x).toBeGreaterThanOrEqual(line.right);
+  expect(pill.x).toBeGreaterThanOrEqual(line.x + line.width);
 });
 
 test('a right-aligned follow-up leaves its hover actions on the free inline-start side', async ({
@@ -246,13 +240,16 @@ test('a right-aligned follow-up leaves its hover actions on the free inline-star
 }) => {
   await page.setViewportSize({ width: 390, height: 300 });
   const text = 'يرجى مراجعة النسخة';
-  const { row } = await openFollowUp(page, text);
+  const { row } = await openFollowUp(page, text, undefined, 'W'.repeat(22));
   await expect(page.locator('html')).toHaveAttribute('dir', 'ltr');
   const { toolbar, line } = await hoverFirstLine(page, row, text);
   const more = toolbar.getByRole('button', { name: 'More Options', exact: true });
   await expect(more).toBeVisible();
   const pill = (await toolbar.boundingBox())!;
-  expect(pill.x + pill.width).toBeLessThanOrEqual(line.left);
+  expect(pill.x + pill.width).toBeLessThanOrEqual(line.x);
+  const bounds = (await row.boundingBox())!;
+  expect(pill.y).toBeGreaterThanOrEqual(bounds.y);
+  expect(pill.y + pill.height).toBeLessThanOrEqual(bounds.y + bounds.height);
   await more.click();
   await expect(page.getByRole('menuitem', { name: 'Copy Link', exact: true })).toBeVisible();
 });

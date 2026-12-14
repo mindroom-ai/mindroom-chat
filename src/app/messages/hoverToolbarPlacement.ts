@@ -13,8 +13,7 @@ import {
   readTopInset,
   readVisibleTopInset,
 } from '../ui/styles/threadHeaderInset';
-import { MESSAGE_SENDER_TARGET_PX } from './layout/config';
-import { AvatarColumn, ReadingLayout } from './layout/layout.css';
+import { MESSAGE_SENDER_TARGET_PX, MIN_QUICK_REACTION_WIDTH } from './layout/config';
 
 /**
  * Whether focus that just landed on `target` came from the keyboard. A click on a message gives
@@ -255,53 +254,109 @@ export const useReadingToolbarFit = (
   }, [rowRef, toolbarRef, onFit]);
 };
 
-const OCCUPIED_CONTENT = `a, button, input, select, textarea, summary, [tabindex], [role="button"], [role="link"], [contenteditable], pre, table, img, svg, video, audio, canvas, iframe, .${AvatarColumn}`;
-
-type ReadingFit = 'regular' | 'compact' | 'reply' | 'more' | 'hidden';
-
-/** Only measure text fragments in branches that reach the candidate pill. */
-const coversContent = (roots: Element[], bar: DOMRect): boolean => {
-  const intersects = ({ left, right, top, bottom, width, height }: DOMRect) =>
-    width > 0 &&
-    height > 0 &&
-    left < bar.right &&
-    right > bar.left &&
-    top < bar.bottom &&
-    bottom > bar.top;
-  const range = document.createRange();
-  const occupied = (node: Node): boolean => {
-    if (node instanceof Text) {
-      if (!node.data.trim()) return false;
-      range.selectNodeContents(node);
-      return Array.from(range.getClientRects()).some(intersects);
-    }
-    if (!(node instanceof Element)) return false;
-    const boxes = node.getClientRects();
-    if (node.matches(OCCUPIED_CONTENT)) return Array.from(boxes).some(intersects);
-    if (
-      boxes.length
-        ? !Array.from(boxes).some(intersects)
-        : getComputedStyle(node).display !== 'contents'
-    ) {
-      return false;
-    }
-    return Array.from(node.childNodes).some(occupied);
-  };
-  return roots.some(occupied);
+const OCCUPIED = `a, button, input, select, textarea, summary, [tabindex], [role="button"], [role="link"], [role="img"], [contenteditable], pre, table, img, svg, video, audio, canvas, iframe`;
+const READING_FITS = ['menu', 'compact', 'regular', 'full'] as const;
+type Clearance = {
+  offset?: number;
+  fit?: (typeof READING_FITS)[number] | 'hidden';
+  atStart?: boolean;
 };
 
-/** The floating pill travels to clear other controls, without changing the message layout. */
+const actionTier = (action: Element) => {
+  const kind = action.closest('[data-reading-action]')?.getAttribute('data-reading-action');
+  return kind === 'more' ? 0 : kind === 'reply' ? 1 : kind === 'quick' ? 3 : 2;
+};
+
+/** Reading pills stay within their own row. Measure free space at its two edges in one band. */
+const readingClearance = (
+  row: HTMLElement,
+  toolbar: HTMLElement,
+  scroller: HTMLElement
+): Clearance => {
+  const actions = toolbar.querySelector('[data-message-toolbar] > *');
+  const bar = toolbar.getBoundingClientRect();
+  if (!actions || !bar.height) return { fit: 'hidden' };
+  const box = row.getBoundingClientRect();
+  const viewport = scroller.getBoundingClientRect();
+  const sender = row.querySelector(SENDER_LINE)?.getBoundingClientRect();
+  const covered = Math.max(0, viewport.top + readVisibleTopInset(scroller));
+  const lastTop =
+    Math.min(box.bottom, viewport.bottom - readScrollPadding(scroller).bottom) - bar.height;
+  const firstTop = Math.max(
+    box.top + ROW_END_GAP_PX,
+    sender ? sender.bottom + CONTROL_GAP_PX : covered,
+    covered
+  );
+  if (firstTop > lastTop) return { fit: 'hidden' };
+  const top = Math.min(lastTop, Math.max(firstTop, covered + TRAVEL_GAP_PX));
+  const bottom = top + bar.height;
+  const { paddingLeft, paddingRight, direction } = getComputedStyle(row);
+  const left = box.left + (parseFloat(paddingLeft) || 0);
+  const right = box.right - (parseFloat(paddingRight) || 0);
+  let firstOccupied = right;
+  let lastOccupied = left;
+  const inBand = (rect: DOMRect, gap: number) => rect.bottom + gap > top && rect.top - gap < bottom;
+  const occupy = (rect: DOMRect, gap = 0) => {
+    if (!rect.width || !rect.height || !inBand(rect, gap)) return;
+    firstOccupied = Math.min(firstOccupied, rect.left - gap);
+    lastOccupied = Math.max(lastOccupied, rect.right + gap);
+  };
+  const range = document.createRange();
+  const scan = (node: Node) => {
+    if (node instanceof Text && node.data.trim()) {
+      range.selectNodeContents(node);
+      Array.from(range.getClientRects()).forEach((rect) => occupy(rect));
+    }
+    if (!(node instanceof Element) || node === toolbar) return;
+    const boxes = Array.from(node.getClientRects());
+    if (node.matches(`${OCCUPIED}, ${CONTENT_ACTIONS}`)) {
+      const gap = node.matches(`${FOLD_BUTTON}, ${CONTENT_ACTIONS}`) ? CONTROL_GAP_PX : 0;
+      boxes.forEach((rect) => occupy(rect, gap));
+    } else if (
+      boxes.some((rect) => inBand(rect, CONTROL_GAP_PX)) ||
+      (!boxes.length && getComputedStyle(node).display === 'contents')
+    ) {
+      node.childNodes.forEach(scan);
+    }
+  };
+  row.childNodes.forEach(scan);
+  const overlay = `[${TIMELINE_OVERLAY_ATTRIBUTE}]`;
+  scroller
+    .querySelectorAll(overlay)
+    .forEach((element) => occupy(element.getBoundingClientRect(), CONTROL_GAP_PX));
+  scroller.parentElement
+    ?.querySelectorAll(`:scope > ${overlay}`)
+    .forEach((element) => occupy(element.getBoundingClientRect(), CONTROL_GAP_PX));
+
+  const [start, end] =
+    direction === 'rtl'
+      ? [right - lastOccupied, firstOccupied - left]
+      : [firstOccupied - left, right - lastOccupied];
+  const gap = parseFloat(getComputedStyle(actions).columnGap) || 0;
+  const widths = [0, 0, 0, 0];
+  Array.from(actions.children).forEach((action) => {
+    const tier = actionTier(action);
+    widths[tier] = (widths[tier] ?? 0) + action.getBoundingClientRect().width + gap;
+  });
+  let width = bar.width - actions.getBoundingClientRect().width - gap;
+  let placement: Clearance = { fit: 'hidden' };
+  for (const [tier, fit] of READING_FITS.entries()) {
+    width += widths[tier] ?? 0;
+    if (width > Math.max(start, end) || (fit === 'full' && box.width < MIN_QUICK_REACTION_WIDTH))
+      break;
+    placement = { fit, offset: top - box.top, atStart: width > end };
+  }
+  return placement;
+};
+
+/** Position the floating pill without changing its message's layout. */
 export const useToolbarClearance = (
   rowRef: RefObject<HTMLElement | null>,
   toolbarRef: RefObject<HTMLElement | null>,
   shown: boolean,
   reading = false
 ) => {
-  const [clearance, setClearance] = useState<{
-    offset?: number;
-    fit?: ReadingFit;
-    atStart: boolean;
-  }>();
+  const [clearance, setClearance] = useState<Clearance>();
   const clearanceRef = useRef<typeof clearance>(undefined);
   clearanceRef.current = clearance;
   // The toolbar's usual offset from the top of its row, measured while it sits there.
@@ -315,110 +370,67 @@ export const useToolbarClearance = (
     }
     const scroller = findScroller(row);
     if (!scroller) return undefined;
-    const readingBody = reading ? row.querySelector('[data-reading-body]') : null;
-    const layout = readingBody?.closest(`.${ReadingLayout}`);
     let frame = 0;
     const place = () => {
       frame = 0;
       const toolbar = toolbarRef.current;
       if (!toolbar) return;
+      const previous = clearanceRef.current;
+      if (reading) {
+        const next = readingClearance(row, toolbar, scroller);
+        if (
+          next.fit !== previous?.fit ||
+          next.offset !== previous?.offset ||
+          next.atStart !== previous?.atStart
+        ) {
+          const focused = document.activeElement;
+          if (
+            focused &&
+            toolbar.contains(focused) &&
+            (next.fit === 'hidden' ||
+              (next.fit && actionTier(focused) > READING_FITS.indexOf(next.fit)))
+          ) {
+            row.focus({ preventScroll: true });
+          }
+          setClearance(next);
+        }
+        return;
+      }
       const rowRect = row.getBoundingClientRect();
       const bar = toolbar.getBoundingClientRect();
-      const previous = clearanceRef.current;
-      if (previous?.offset === undefined) usualOffset.current = bar.top - rowRect.top;
-      const usual = usualOffset.current ?? 0;
-      const folds = Array.from(scroller.querySelectorAll(FOLD_BUTTON), (button) => ({
-        rect: button.getBoundingClientRect(),
-        ownRow: row.contains(button),
-      }));
+      const currentOffset = previous?.fit ? undefined : previous?.offset;
+      if (currentOffset === undefined) usualOffset.current = bar.top - rowRect.top;
+      const underBar = (control: Element): Span[] => {
+        const rect = control.getBoundingClientRect();
+        if (!(rect.width > 0 && rect.left < bar.right && rect.right > bar.left)) return [];
+        const top = rect.top - rowRect.top;
+        return [{ top, bottom: top + rect.height }];
+      };
+      const folds = Array.from(scroller.querySelectorAll(FOLD_BUTTON)).flatMap((button) =>
+        underBar(button).map((span) => ({ ...span, ownRow: row.contains(button) }))
+      );
       const canvases = Array.from(scroller.querySelectorAll(`[${INLINE_CANVAS_ATTRIBUTE}]`))
         .filter(
           (card) =>
             !row.contains(card) &&
             Boolean(card.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING)
         )
-        .map((card) => ({ rect: card.getBoundingClientRect(), ownRow: false }));
-      const contentActions = Array.from(row.querySelectorAll(CONTENT_ACTIONS), (element) =>
-        element.getBoundingClientRect()
-      );
+        .flatMap((card) => underBar(card).map((span) => ({ ...span, ownRow: false })));
+      const contentActions = Array.from(row.querySelectorAll(CONTENT_ACTIONS)).flatMap(underBar);
       const sender = row.querySelector(SENDER_LINE);
-      const senderRect = sender?.getBoundingClientRect();
-      const offsetFor = (left: number, right: number, currentOffset?: number) => {
-        const underBar = (rect: DOMRect): Span[] =>
-          rect.width > 0 && rect.left < right && rect.right > left
-            ? [{ top: rect.top - rowRect.top, bottom: rect.bottom - rowRect.top }]
-            : [];
-        return toolbarOffset(
-          usual,
-          coveredUntilY(scroller, left, right) - rowRect.top,
-          rowRect.height,
-          bar.height,
-          [...folds, ...canvases].flatMap(({ rect, ownRow }) =>
-            underBar(rect).map((span) => ({ ...span, ownRow }))
-          ),
-          senderRect && underBar(senderRect)[0],
-          contentActions.flatMap(underBar),
-          currentOffset
-        );
-      };
-
-      const actions = layout && toolbar.querySelector('[data-message-toolbar] > *');
-      let fit: ReadingFit | undefined;
-      let offset: number | undefined;
-      let atStart = false;
-      const wasAtStart = previous?.atStart ?? false;
-      if (!layout || !actions || !bar.width) {
-        offset = offsetFor(bar.left, bar.right, previous?.offset);
-      } else {
-        // Hidden actions are still measurable. Both sides use the same inset, recovered from the
-        // currently anchored edge so a different width or side never feeds back into the fit.
-        const rtl = getComputedStyle(toolbar).direction === 'rtl';
-        const inset = rtl !== wasAtStart ? bar.left - rowRect.left : rowRect.right - bar.right;
-        const chrome = bar.width - actions.getBoundingClientRect().width;
-        const gap = parseFloat(getComputedStyle(actions).columnGap) || 0;
-        const slots = Array.from(actions.children, (element) => ({
-          width: element.getBoundingClientRect().width,
-          action: element.getAttribute('data-reading-action'),
-        })).filter(({ width }) => width > 0);
-        const tile = row.closest('[data-timeline-rows] > *');
-        const preceding = row.previousElementSibling ?? tile?.previousElementSibling;
-        const nearby = preceding?.querySelectorAll(`.${ReadingLayout}`);
-        const candidates = [undefined, 'regular', 'compact', 'reply', 'more'] as const;
-        fit = 'hidden';
-        for (const candidate of candidates) {
-          const visible = slots.filter(({ action }) => {
-            if (candidate === undefined) return true;
-            if (candidate === 'regular') return action !== 'quick';
-            if (candidate === 'compact') return action === 'reply' || action === 'more';
-            return action === candidate;
-          });
-          if (!visible.length || (candidate !== undefined && visible.length === slots.length))
-            continue;
-          const width =
-            chrome +
-            visible.reduce((sum, slot) => sum + slot.width, 0) +
-            gap * (visible.length - 1);
-          for (const start of [false, true]) {
-            const left = rtl !== start ? rowRect.left + inset : rowRect.right - inset - width;
-            const right = left + width;
-            if (left < rowRect.left - 0.5 || right > rowRect.right + 0.5) continue;
-            const currentOffset =
-              candidate === previous?.fit && start === wasAtStart ? previous?.offset : undefined;
-            const at = offsetFor(left, right, currentOffset);
-            const top = rowRect.top + (at ?? usual);
-            const content = nearby && top < rowRect.top ? [layout, ...nearby] : [layout];
-            if (coversContent(content, new DOMRect(left, top, width, bar.height))) continue;
-            fit = candidate;
-            offset = at;
-            atStart = start;
-            break;
-          }
-          if (fit !== 'hidden') break;
-        }
-      }
-      if (offset !== previous?.offset || fit !== previous?.fit || atStart !== wasAtStart) {
-        setClearance({ offset, fit, atStart });
-      }
+      const [senderLine] = sender ? underBar(sender) : [];
+      const covered = coveredUntilY(scroller, bar.left, bar.right) - rowRect.top;
+      const offset = toolbarOffset(
+        usualOffset.current ?? 0,
+        covered,
+        rowRect.height,
+        bar.height,
+        [...folds, ...canvases],
+        senderLine,
+        contentActions,
+        currentOffset
+      );
+      if (offset !== previous?.offset || previous?.fit) setClearance({ offset });
     };
     place();
     const schedule = () => {
@@ -433,10 +445,11 @@ export const useToolbarClearance = (
     if (toolbarRef.current) resize?.observe(toolbarRef.current);
     const senderLine = row.querySelector(SENDER_LINE);
     if (senderLine) resize?.observe(senderLine);
-    // An edit can move the occupied text and link boxes without resizing the row.
-    const edits = readingBody ? new MutationObserver(schedule) : undefined;
-    if (readingBody)
-      edits?.observe(readingBody, { subtree: true, childList: true, characterData: true });
+    // An edit can change the occupied width without changing the row's height.
+    const body = reading && row.querySelector('[data-reading-body]');
+    const edits = body ? new MutationObserver(schedule) : undefined;
+    if (body) edits?.observe(body, { subtree: true, childList: true, characterData: true });
+    if (reading) resize?.observe(scroller);
     return () => {
       scroller.removeEventListener('scroll', schedule);
       resize?.disconnect();

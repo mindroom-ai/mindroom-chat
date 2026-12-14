@@ -1226,6 +1226,8 @@ export function Message({
   );
   useReadingToolbarFit(baseRef, toolbarRef, readingToolbar ? fitReadingToolbar : undefined);
   const clearance = useToolbarClearance(baseRef, toolbarRef, floatingToolbar, reading);
+  const readingFit = reading && floatingToolbar ? (clearance?.fit ?? 'hidden') : undefined;
+  const floatingOffset = reading === Boolean(clearance?.fit) ? clearance?.offset : undefined;
 
   const eventId = mEvent.getId() ?? '';
   const senderId = mEvent.getSender() ?? '';
@@ -1264,7 +1266,11 @@ export function Message({
     setFocusInside(!opener?.fromTap);
     // Return focus after the dialog unmounts, before the overlay observer's fallback.
     window.setTimeout(() => {
-      const target = opener?.element.isConnected ? opener.element : baseRef.current;
+      const element = opener?.element;
+      const target =
+        element?.isConnected && (!reading || getComputedStyle(element).visibility !== 'hidden')
+          ? element
+          : baseRef.current;
       if (target)
         (opener?.fromTap ? tapReturnTarget(target) : target).focus({ preventScroll: true });
     }, 0);
@@ -1563,15 +1569,15 @@ export function Message({
       />
     );
     const toolbarAnchorClass =
-      reading || embedded || messageLayout !== MessageLayout.Modern
+      embedded || messageLayout !== MessageLayout.Modern
         ? css.MessageOptionsBaseAbove
         : !showHeader && css.MessageOptionsBaseCollapsed;
     const options = (
       <div
         ref={toolbarRef}
         data-find-ignore="true"
-        data-toolbar-fit={reading && floatingToolbar ? clearance?.fit : undefined}
-        data-toolbar-side={reading && floatingToolbar && clearance?.atStart ? 'start' : undefined}
+        data-toolbar-fit={readingFit}
+        data-toolbar-side={readingFit && clearance?.atStart ? 'start' : undefined}
         className={classNames(
           css.MessageOptionsBase,
           readingToolbar ? css.ReadingToolbar : toolbarAnchorClass
@@ -1579,7 +1585,7 @@ export function Message({
         style={
           readingToolbar
             ? { visibility: identityWidth === undefined ? 'hidden' : undefined }
-            : { insetBlockStart: clearance?.offset }
+            : { insetBlockStart: floatingOffset }
         }
       >
         <Menu
@@ -1613,7 +1619,7 @@ export function Message({
                   relations={relations}
                   onReaction={onReactionToggle}
                   trailingSeparator
-                  fitToRow={!reading}
+                  readingFit={readingFit === undefined ? undefined : readingFit === 'full'}
                 />
               )}
             {canSendReaction && confirmed && onReactionToggle && (
