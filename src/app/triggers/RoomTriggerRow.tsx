@@ -183,11 +183,11 @@ function TriggerDrawer({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [promptExpanded, setPromptExpanded] = useState(false);
-  const [copyStatus, setCopyStatus] = useState<'copied' | 'failed'>();
+  const [copyFeedback, setCopyFeedback] = useState<{ ok: boolean }>();
+  const copied = copyFeedback?.ok === true;
   const deleteBtnRef = useRef<HTMLButtonElement>(null);
   const keepBtnRef = useRef<HTMLButtonElement>(null);
   const confirmRef = useRef<HTMLDivElement>(null);
-  const copyTimer = useRef<number>(undefined);
   const mounted = useRef(false);
 
   const promptText = trigger.prompt?.trim() ? trigger.prompt : undefined;
@@ -209,17 +209,21 @@ function TriggerDrawer({
     mounted.current = true;
     return () => {
       mounted.current = false;
-      window.clearTimeout(copyTimer.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (!copyFeedback?.ok) return undefined;
+    const timer = window.setTimeout(() => setCopyFeedback(undefined), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copyFeedback]);
 
   const copyId = async (button: HTMLButtonElement) => {
     const ok = await copyToClipboard(trigger.triggerId, button);
     if (!mounted.current) return;
-    window.clearTimeout(copyTimer.current);
-    setCopyStatus(ok ? 'copied' : 'failed');
-    if (ok) copyTimer.current = window.setTimeout(() => setCopyStatus(undefined), 2000);
-    else setDetailsOpen(true);
+    // A new result also restarts the success timer after a repeated copy.
+    setCopyFeedback({ ok });
+    if (!ok) setDetailsOpen(true);
   };
   const deleteTrigger = async () => {
     if (!(await onMutate('delete')) || !mounted.current) return;
@@ -305,19 +309,13 @@ function TriggerDrawer({
           <KitButton
             size="sm"
             fill="None"
-            before={
-              copyStatus === 'copied' ? (
-                <Icon size="100" src={Icons.Check} aria-hidden />
-              ) : (
-                <CopyIcon />
-              )
-            }
+            before={copied ? <Icon size="100" src={Icons.Check} aria-hidden /> : <CopyIcon />}
             onClick={(event) => void copyId(event.currentTarget)}
           >
             {t('roomSchedules.copyId')}
           </KitButton>
-          <span className={copyStatus === 'copied' ? s.CopiedStatus : s.SrOnly} role="status">
-            {copyStatus === 'copied' ? t('roomSchedules.copied') : ''}
+          <span className={copied ? s.CopiedStatus : s.SrOnly} role="status">
+            {copied ? t('roomSchedules.copied') : ''}
           </span>
           {trigger.canManage && (
             <>
@@ -365,7 +363,7 @@ function TriggerDrawer({
           {t('roomTriggers.toggleError')}
         </Text>
       )}
-      {copyStatus === 'failed' && (
+      {copyFeedback?.ok === false && (
         <Text size="T200" role="status" className={s.NoticeBar}>
           {t('roomTriggers.copyFailed')}
         </Text>
@@ -423,7 +421,7 @@ function TriggerDetails({ row, id, kindLabel, disabledLabel }: DetailsContext & 
     'roomTriggers.executingAgent':
       agent && script && agent !== script.executingAgent && isolated(script.executingAgent),
     'roomTriggers.options': options,
-    'roomSchedules.owner': ownerUserId && <bdi>{renderOwner(ownerUserId)}</bdi>,
+    'roomTriggers.owner': ownerUserId && <bdi>{renderOwner(ownerUserId)}</bdi>,
     'roomTriggers.lastFiredLabel':
       lastFiredAt === null ? t('roomTriggers.neverFired') : formatTime(lastFiredAt),
     'roomTriggers.expires': expiresAt !== null && formatTime(expiresAt),

@@ -3573,6 +3573,7 @@
     "relation": "Relazione",
     "agent": "Agente",
     "executingAgent": "Agente esecutore",
+    "owner": "Proprietario del trigger",
     "options": "Opzioni",
     "optionOnce": "Monouso",
     "optionDraftOnly": "Solo bozza",

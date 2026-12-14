@@ -3694,6 +3694,7 @@
     "relation": "Связь",
     "agent": "Агент",
     "executingAgent": "Агент-исполнитель",
+    "owner": "Владелец триггера",
     "options": "Параметры",
     "optionOnce": "Одноразовый",
     "optionDraftOnly": "Только черновик",

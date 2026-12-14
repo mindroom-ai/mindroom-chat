@@ -3573,6 +3573,7 @@
     "relation": "Relation",
     "agent": "Agent",
     "executingAgent": "Agent exécutant",
+    "owner": "Propriétaire du déclencheur",
     "options": "Options",
     "optionOnce": "À usage unique",
     "optionDraftOnly": "Brouillon uniquement",

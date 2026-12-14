@@ -3331,6 +3331,7 @@
     "relation": "関連",
     "agent": "エージェント",
     "executingAgent": "実行エージェント",
+    "owner": "トリガーの所有者",
     "options": "オプション",
     "optionOnce": "一度だけ実行",
     "optionDraftOnly": "下書きのみ",

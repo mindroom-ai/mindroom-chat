@@ -3331,6 +3331,7 @@
     "relation": "关联",
     "agent": "代理",
     "executingAgent": "执行代理",
+    "owner": "触发器所有者",
     "options": "选项",
     "optionOnce": "仅触发一次",
     "optionDraftOnly": "仅草稿",

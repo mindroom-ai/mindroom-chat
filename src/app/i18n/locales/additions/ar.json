@@ -3936,6 +3936,7 @@
     "relation": "العلاقة",
     "agent": "الوكيل",
     "executingAgent": "الوكيل المنفّذ",
+    "owner": "مالك المشغّل",
     "options": "الخيارات",
     "optionOnce": "مرة واحدة",
     "optionDraftOnly": "مسودة فقط",

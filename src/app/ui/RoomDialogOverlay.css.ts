@@ -41,8 +41,15 @@ export const Dialog = style([
 ]);
 
 const headerDivider = `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`;
-export const TitleBar = style({ gap: config.space.S200, paddingInline: config.space.S400 });
-export const Header = style([TitleBar, { borderBlockEnd: headerDivider }]);
+const titleRow = { gap: config.space.S200, paddingInline: config.space.S400 };
+export const Header = style({ ...titleRow, borderBlockEnd: headerDivider });
+
+// Let title and toolbar share one sticky glass surface, including the scrolled tint.
+export const HeaderWithToolbar = style({
+  selectors: { '&&': { height: 'auto', flexDirection: 'column', alignItems: 'stretch' } },
+});
+
+export const TitleBar = style({ ...titleRow, minHeight: toRem(48) }); // Folds Header size 500.
 
 export const Toolbar = style({
   display: 'flex',
@@ -50,7 +57,6 @@ export const Toolbar = style({
   gap: config.space.S300,
   paddingInline: config.space.S400,
   paddingBlockEnd: config.space.S300,
-  backgroundColor: color.Surface.Container,
   borderBlockEnd: headerDivider,
 });
 

@@ -157,6 +157,21 @@ export function RoomDialogFrame({
     [modalRef, ref]
   );
 
+  const titleRow = (
+    <>
+      <Box grow="Yes" alignItems="Center" gap="200">
+        <Icon size="200" src={icon} />
+        <Text as="h2" id={titleId} size="H4">
+          {title}
+        </Text>
+        {count !== undefined && (
+          <span className={css.HeaderCount}>{localDigits(String(count), locale)}</span>
+        )}
+      </Box>
+      <DialogCloseButton ref={closeButtonRef} label={closeLabel} onClick={onClose} />
+    </>
+  );
+
   return (
     <Modal
       ref={setModalRef}
@@ -169,21 +184,18 @@ export function RoomDialogFrame({
     >
       <PageScroll
         header={
-          <>
-            <Header size="500" className={toolbar ? css.TitleBar : css.Header}>
-              <Box grow="Yes" alignItems="Center" gap="200">
-                <Icon size="200" src={icon} />
-                <Text as="h2" id={titleId} size="H4">
-                  {title}
-                </Text>
-                {count !== undefined && (
-                  <span className={css.HeaderCount}>{localDigits(String(count), locale)}</span>
-                )}
-              </Box>
-              <DialogCloseButton ref={closeButtonRef} label={closeLabel} onClick={onClose} />
-            </Header>
-            {toolbar && <div className={css.Toolbar}>{toolbar}</div>}
-          </>
+          <Header size="500" className={toolbar ? css.HeaderWithToolbar : css.Header}>
+            {toolbar ? (
+              <>
+                <Box className={css.TitleBar} alignItems="Center">
+                  {titleRow}
+                </Box>
+                <div className={css.Toolbar}>{toolbar}</div>
+              </>
+            ) : (
+              titleRow
+            )}
+          </Header>
         }
       >
         <Box direction="Column" gap="300" className={css.Content}>

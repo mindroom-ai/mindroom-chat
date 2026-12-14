@@ -3452,6 +3452,7 @@
     "relation": "Relatie",
     "agent": "Agent",
     "executingAgent": "Uitvoerende agent",
+    "owner": "Eigenaar van de trigger",
     "options": "Opties",
     "optionOnce": "Eenmalig",
     "optionDraftOnly": "Alleen concept",

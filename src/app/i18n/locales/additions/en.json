@@ -3452,6 +3452,7 @@
     "relation": "Relation",
     "agent": "Agent",
     "executingAgent": "Executing agent",
+    "owner": "Owner",
     "options": "Options",
     "optionOnce": "One-shot",
     "optionDraftOnly": "Draft only",

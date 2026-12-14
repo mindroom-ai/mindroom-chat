@@ -3452,6 +3452,7 @@
     "relation": "संबंध",
     "agent": "एजेंट",
     "executingAgent": "चलाने वाला एजेंट",
+    "owner": "ट्रिगर का मालिक",
     "options": "विकल्प",
     "optionOnce": "केवल एक बार",
     "optionDraftOnly": "सिर्फ़ ड्राफ़्ट",

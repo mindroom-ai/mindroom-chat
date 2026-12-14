@@ -3331,6 +3331,7 @@
     "relation": "Relasi",
     "agent": "Agen",
     "executingAgent": "Agen pelaksana",
+    "owner": "Pemilik pemicu",
     "options": "Opsi",
     "optionOnce": "Sekali pakai",
     "optionDraftOnly": "Hanya draf",

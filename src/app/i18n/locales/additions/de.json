@@ -3452,6 +3452,7 @@
     "relation": "Beziehung",
     "agent": "Agent",
     "executingAgent": "Ausführender Agent",
+    "owner": "Eigentümer des Auslösers",
     "options": "Optionen",
     "optionOnce": "Einmalig",
     "optionDraftOnly": "Nur Entwurf",

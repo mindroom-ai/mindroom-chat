@@ -3452,6 +3452,7 @@
     "relation": "İlişki",
     "agent": "Aracı",
     "executingAgent": "Çalıştıran aracı",
+    "owner": "Tetikleyici sahibi",
     "options": "Seçenekler",
     "optionOnce": "Tek kullanımlık",
     "optionDraftOnly": "Yalnızca taslak",

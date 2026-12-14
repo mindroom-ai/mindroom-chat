@@ -3331,6 +3331,7 @@
     "relation": "관계",
     "agent": "에이전트",
     "executingAgent": "실행 에이전트",
+    "owner": "트리거 소유자",
     "options": "옵션",
     "optionOnce": "한 번만 실행",
     "optionDraftOnly": "초안만",

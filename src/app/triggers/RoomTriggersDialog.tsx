@@ -135,13 +135,8 @@ export function RoomTriggersDialog({
   const activeCount = triggers.filter((trigger) => trigger.enabled).length;
   const offCount = triggers.length - activeCount;
   const canFilter = activeCount > 0 && offCount > 0;
-  const defaultFilter = activeCount > 0 ? 'active' : 'off';
-  const selected = filter ?? defaultFilter;
-  const effectiveFilter = !triggers.length
-    ? 'all'
-    : (selected === 'active' && !activeCount) || (selected === 'off' && !offCount)
-      ? defaultFilter
-      : selected;
+  const defaultFilter = canFilter ? 'active' : 'all';
+  const effectiveFilter = canFilter ? (filter ?? defaultFilter) : defaultFilter;
 
   const needle = query.trim().toLocaleLowerCase(locale);
   const allMatches = useMemo(
@@ -171,15 +166,19 @@ export function RoomTriggersDialog({
       : undefined;
 
   useLayoutEffect(() => {
+    // A single-status list looks unfiltered; keep it on All when both statuses appear.
+    if (!loadFailed && triggers.length > 0 && filter !== effectiveFilter)
+      setFilter(effectiveFilter);
     if (highlightRequest.current.id !== highlightTriggerId) {
       highlightRequest.current = { id: highlightTriggerId, applied: false };
     }
     if (target && !highlightRequest.current.applied) {
       const inSearch = allMatches.includes(target);
       const status = statusOf(target);
-      if (!inSearch || status !== effectiveFilter || expandedId !== target.triggerId) {
+      const needsStatus = effectiveFilter !== 'all' && status !== effectiveFilter;
+      if (!inSearch || needsStatus || expandedId !== target.triggerId) {
         if (!inSearch) setQuery('');
-        setFilter(status);
+        if (needsStatus) setFilter(status);
         setExpandedId(target.triggerId);
         return;
       }
@@ -192,8 +191,6 @@ export function RoomTriggersDialog({
         return;
       }
     }
-    if (!loadFailed && triggers.length > 0 && filter !== effectiveFilter)
-      setFilter(effectiveFilter);
     const modal = modalRef.current;
     if (!modal || modal.contains(modal.ownerDocument.activeElement)) return;
     const fallback =
@@ -244,7 +241,7 @@ export function RoomTriggersDialog({
           trigger={trigger}
           open={open}
           grouped={grouped}
-          showOffBadge={effectiveFilter === 'all'}
+          showOffBadge={canFilter && effectiveFilter === 'all'}
           highlighted={trigger === target}
           articleRef={trigger === target ? highlightedRef : undefined}
           now={now}

@@ -49,11 +49,13 @@ describe('RoomTriggersDialog', () => {
       enabled: false,
       disabledReason: 'pr_closed',
     });
-    const { rerenderDialog, onToggleTrigger } = renderDialog({ triggers: [active, off] });
+    const { rerenderDialog, onToggleTrigger } = renderDialog({ triggers: [], loading: true });
+    rerenderDialog({ triggers: [active, off], loading: false });
     expect(tab('Active 1').getAttribute('aria-pressed')).toBe('true');
     const search = screen.getByRole('textbox', { name: 'Search triggers' });
     expect(document.activeElement).not.toBe(search);
-    const sticky = search.closest('[data-page-scroll-header]');
+    const sticky = search.closest('header');
+    expect(sticky?.closest('[data-page-scroll-header]')).toBeTruthy();
     expect(sticky?.contains(tab('Active 1'))).toBe(true);
     expect(sticky?.contains(screen.getByRole('heading', { name: 'Triggers' }))).toBe(true);
     expect(screen.getAllByRole('article')).toHaveLength(1);
@@ -83,6 +85,35 @@ describe('RoomTriggersDialog', () => {
     expect(disclosure('Design triage').getAttribute('aria-expanded')).toBe('true');
     expect(tab('Enable')).toBeTruthy();
   });
+
+  it.each([undefined, 'tr_watch'])(
+    'keeps the disabled row open when filter pills first appear (highlight: %s)',
+    async (highlightTriggerId) => {
+      const first = makeTrigger();
+      const second = makeTrigger({ triggerId: 'tr_second', description: 'Second active' });
+      const { onToggleTrigger, rerenderDialog } = renderDialog({
+        triggers: [first, second],
+        highlightTriggerId,
+      });
+      expect(screen.queryByRole('group', { name: 'Filter triggers by status' })).toBeNull();
+      const toggle = disclosure('Design triage');
+      if (!highlightTriggerId) fireEvent.click(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      fireEvent.click(tab('Disable'));
+      expect(onToggleTrigger).toHaveBeenCalledWith('tr_watch', false);
+      await screen.findByRole('button', { name: 'Disable' });
+
+      rerenderDialog({
+        triggers: [{ ...first, enabled: false, disabledReason: 'manual' }, second],
+      });
+      expect(tab('All 2').getAttribute('aria-pressed')).toBe('true');
+      expect(disclosure('Design triage')).toBe(toggle);
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      const row = within(toggle.closest('article')!);
+      expect(row.getByRole('button', { name: 'Enable' })).toBeTruthy();
+      expect(row.getByText('Off', { exact: true })).toBeTruthy();
+    }
+  );
 
   it('searches row fields case-insensitively, preserves the query across tabs, and offers a matching broader view', () => {
     renderDialog({
@@ -214,6 +245,54 @@ describe('RoomTriggersDialog', () => {
         .querySelector('p')
         ?.classList.contains(s.PromptClamped)
     ).toBe(true);
+  });
+
+  it('shows an unknown, redacted trigger without owner-only controls', () => {
+    renderDialog({
+      triggers: [
+        makeTrigger({
+          kind: 'future_trigger',
+          prompt: null,
+          ownerUserId: null,
+          canManage: false,
+        }),
+      ],
+    });
+    const toggle = disclosure('Design triage');
+    expect(within(toggle).getByText('Trigger', { exact: true })).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(screen.queryByRole('button', { name: /^(Enable|Disable|Delete)$/ })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Prompt' })).toBeNull();
+    fireEvent.click(tab('Details'));
+    const details = within(screen.getByText('Trigger ID').closest('dl')!);
+    expect(details.getByText('tr_watch', { exact: true })).toBeTruthy();
+    expect(details.getByText('Trigger', { exact: true })).toBeTruthy();
+    expect(details.queryByText('Owner', { exact: true })).toBeNull();
+  });
+
+  it('clears copied feedback 1.8 seconds after the most recent success', async () => {
+    vi.useFakeTimers();
+    renderDialog();
+    fireEvent.click(disclosure('Design triage'));
+    const copy = tab('Copy ID');
+    await act(async () => {
+      fireEvent.click(copy);
+    });
+    expect(screen.getByRole('status').textContent).toBe('Copied');
+    act(() => {
+      vi.advanceTimersByTime(1200);
+    });
+    await act(async () => {
+      fireEvent.click(copy);
+    });
+    act(() => {
+      vi.advanceTimersByTime(1799);
+    });
+    expect(screen.getByRole('status').textContent).toBe('Copied');
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(screen.getByRole('status').textContent).toBe('');
   });
 
   it('surfaces current warnings without repeating them in the row or exposing old or redacted errors', () => {

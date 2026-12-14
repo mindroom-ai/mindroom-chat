@@ -3452,6 +3452,7 @@
     "relation": "সম্পর্ক",
     "agent": "এজেন্ট",
     "executingAgent": "কার্যনির্বাহী এজেন্ট",
+    "owner": "ট্রিগারের মালিক",
     "options": "বিকল্প",
     "optionOnce": "একবার মাত্র",
     "optionDraftOnly": "শুধু খসড়া",
