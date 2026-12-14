@@ -12,7 +12,7 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import { isJoinedRoom } from '../navigation/routeVisibility';
 import { visibleActionRoomId, type AgentAction } from './agentAuditTypes';
-import { hasRedactedActionTarget, useObserveAgentActionRedactions } from './useAgentActionJump';
+import { hasRedactedActionTarget, useObserveAgentActionTargets } from './useAgentActionJump';
 
 export const useAuditRooms = () => {
   const mx = useMatrixClient();
@@ -42,7 +42,7 @@ export const useAuditRooms = () => {
 
 export const useAgentActionContext = (items: AgentAction[], rooms: ReadonlyMap<string, Room>) => {
   const mx = useMatrixClient();
-  useObserveAgentActionRedactions(items);
+  useObserveAgentActionTargets(items);
   const session = useActiveSession();
   const sessionId =
     session?.userId === mx.getUserId() && session?.baseUrl === mx.getHomeserverUrl()

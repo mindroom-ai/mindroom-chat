@@ -15,7 +15,7 @@ import { actionHeadline } from './agentActionTimelineModel';
 import {
   hasRedactedActionTarget,
   useAgentActionJump,
-  useObserveAgentActionRedactions,
+  useObserveAgentActionTargets,
 } from './useAgentActionJump';
 import { useAgentActionDetail } from './useAgentAudit';
 import { visibleActionRoomId, type AgentAction } from './agentAuditTypes';
@@ -63,7 +63,7 @@ export function AgentActionDetailModal({
     isPaused,
   } = useAgentActionDetail(transport, userId, action.action_id);
   const record = detail ?? action;
-  useObserveAgentActionRedactions(record);
+  useObserveAgentActionTargets(record);
   const room = useJoinedRoom(mx, visibleActionRoomId(record) ?? undefined);
   const identifier = (value: string | null) =>
     value == null ? null : <bdi>{revealDirectionControls(value)}</bdi>;

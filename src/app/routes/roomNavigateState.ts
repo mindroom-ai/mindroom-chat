@@ -37,6 +37,12 @@ export type HomeRoomReveal = 'default' | 'preserve' | 'reveal';
 export const preserveHomeRoomsScrollState = { homeRoomReveal: 'preserve' } as const;
 export const revealHomeRoomOptions = { state: { homeRoomReveal: 'reveal' } } as const;
 
+/** Focus the room's message rows instead of its Compact thread cards for this visit. */
+export const focusRoomTimelineOptions = { state: { focusRoomTimeline: true } } as const;
+
+export const wantsRoomTimelineFocus = (state: unknown): boolean =>
+  isRecord(state) && state.focusRoomTimeline === true;
+
 export const getHomeRoomReveal = (state: unknown): HomeRoomReveal => {
   const intent = isRecord(state) ? state.homeRoomReveal : undefined;
   return intent === 'preserve' || intent === 'reveal' ? intent : 'default';
