@@ -519,7 +519,11 @@ export function RoomViewHeader({
 
   // The header's actions, in the order both the row and the room menu use.
   const triggerCount = roomTriggers.triggers.length;
-  const triggersLabel = t('roomTriggers.openLabel', { total: triggerCount });
+  const activeTriggerCount = roomTriggers.triggers.filter((trigger) => trigger.enabled).length;
+  const triggersLabel =
+    activeTriggerCount > 0
+      ? t('roomTriggers.openActiveLabel', { total: activeTriggerCount })
+      : t('roomTriggers.openOffLabel', { total: triggerCount });
   const listed: (RoomHeaderEntry | false | undefined)[] = [
     viewSwitch &&
       !threadId && {
@@ -570,7 +574,7 @@ export function RoomViewHeader({
         <RoomHeaderCountButton
           icon={TriggersIcon}
           label={triggersLabel}
-          total={triggerCount}
+          total={activeTriggerCount}
           open={triggersOpen && !triggersDialog?.triggerId && openedFromRow(triggersDialog?.opener)}
           onOpen={openTriggers}
         />
@@ -937,6 +941,7 @@ export function RoomViewHeader({
         <RoomDialogOverlay headerRef={headerRef} onClose={closeTriggers}>
           <RoomTriggersDialog
             roomId={room.roomId}
+            openThreadId={openThreadId}
             triggers={roomTriggers.triggers}
             loading={roomTriggers.loading}
             loadFailed={roomTriggers.loadFailed}

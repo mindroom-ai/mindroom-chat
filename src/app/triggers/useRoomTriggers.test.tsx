@@ -57,14 +57,15 @@ vi.mock('../computer/clientSessions', async (importOriginal) => ({
   }),
 }));
 
-const makeRow = (id: string, enabled = true) =>
-  triggerRowJson({
+const makeRow = (id: string, enabled = true) => ({
+  ...triggerRowJson({
     trigger_id: id,
     description: `Trigger ${id}`,
     target_room_id: '!roomA:example.org',
     enabled,
-    disabled_reason: enabled ? null : 'manual',
-  });
+  }),
+  disabled_reason: enabled ? null : 'manual',
+});
 
 const ROOM_ID = '!roomA:example.org';
 const clientResponse = (...rows: ReturnType<typeof makeRow>[]) =>
@@ -196,6 +197,66 @@ describe('useRoomTriggers', () => {
     expect(result.current.triggers).toEqual([]);
   });
 
+  it.each([
+    [409, { disabled_reason: 'expired' }, { disabledReason: 'expired' }],
+    [403, { can_manage: false }, { canManage: false }],
+  ] as const)(
+    'rejects a failed enable (%i) and refreshes the row in the background',
+    async (status, update, expected) => {
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const room = makeRoom(ROOM_ID);
+      const off = makeRow('tr_a', false);
+      mocks.send.mockResolvedValueOnce(clientResponse(off));
+      const { result } = renderHook(() => useRoomTriggers(room), {
+        wrapper: makeWrapper(queryClient),
+      });
+      await waitFor(() => expect(result.current.triggers[0]?.disabledReason).toBe('manual'));
+
+      let refresh!: (response: Response) => void;
+      mocks.send.mockResolvedValueOnce(new Response(null, { status })).mockReturnValueOnce(
+        new Promise<Response>((resolve) => {
+          refresh = resolve;
+        })
+      );
+      await act(async () => {
+        await expect(result.current.toggleTrigger('tr_a', true)).rejects.toMatchObject({
+          status,
+          message: `Request failed (${status}).`,
+        });
+      });
+      expect(mocks.send.mock.lastCall?.[0]).toBe('/api/client/triggers');
+      expect(result.current.triggers[0]?.disabledReason).toBe('manual');
+      await act(async () => refresh(clientResponse({ ...off, ...update })));
+      await waitFor(() => expect(result.current.triggers[0]).toMatchObject(expected));
+    }
+  );
+
+  it.each([0, 408, 429, 503])(
+    'keeps the loaded row after a transient toggle failure (%i)',
+    async (status) => {
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const room = makeRoom(ROOM_ID);
+      mocks.send.mockResolvedValueOnce(clientResponse(makeRow('tr_a')));
+      const { result } = renderHook(() => useRoomTriggers(room), {
+        wrapper: makeWrapper(queryClient),
+      });
+      await waitFor(() => expect(result.current.triggers[0]?.triggerId).toBe('tr_a'));
+      if (status === 0)
+        mocks.send.mockRejectedValueOnce(new MindroomServerError('connection lost', 0));
+      else mocks.send.mockResolvedValueOnce(new Response(null, { status }));
+
+      await act(async () => {
+        await expect(result.current.toggleTrigger('tr_a', false)).rejects.toMatchObject({ status });
+      });
+      expect(mocks.send.mock.calls.map(([, init]) => init?.method ?? 'GET')).toEqual([
+        'GET',
+        'PATCH',
+      ]);
+      expect(result.current.loadFailed).toBe(false);
+      expect(result.current.triggers[0]).toMatchObject({ triggerId: 'tr_a', enabled: true });
+    }
+  );
+
   it('keeps mutations for direct trigger rows pinned during a VPN outage', async () => {
     const origin = 'https://direct.example.org';
     const matrix = vi.fn(async () => new Response(null, { status: 204 }));
@@ -219,10 +280,11 @@ describe('useRoomTriggers', () => {
       await expect(result.current.deleteTrigger('lan')).rejects.toMatchObject({
         outcomeUnknown: true,
       });
-      expect(mocks.send.mock.calls.slice(-2).map(([, init]) => init?.method)).toEqual([
-        'PATCH',
-        'DELETE',
-      ]);
+      expect(
+        mocks.send.mock.calls
+          .map(([, init]) => init?.method)
+          .filter((method) => method === 'PATCH' || method === 'DELETE')
+      ).toEqual(['PATCH', 'DELETE']);
       expect(matrix).toHaveBeenCalledOnce();
     } finally {
       unmount();

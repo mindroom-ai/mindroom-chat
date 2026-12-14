@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { EventEmitter } from 'node:events';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createStore, Provider as JotaiProvider } from 'jotai';
 import { MemoryRouter } from 'react-router-dom';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
@@ -146,7 +146,7 @@ const makeRoom = (roomId: string) =>
     loadMembersIfNeeded: async () => true,
   }) as unknown as Room;
 
-const renderRoomHeader = (withWakePill?: string) => {
+const renderRoomHeader = (withWakePill?: string, openThreadId?: string) => {
   const emitter = new EventEmitter();
   const roomA = makeRoom(ROOM_ID);
   const roomB = makeRoom(OTHER_ROOM_ID);
@@ -169,7 +169,7 @@ const renderRoomHeader = (withWakePill?: string) => {
         <MatrixClientProvider value={mx}>
           <MemoryRouter>
             <RoomProvider value={activeRoom}>
-              <RoomViewHeader hasMindroomAgents />
+              <RoomViewHeader hasMindroomAgents openThreadId={openThreadId} />
               {withWakePill && (
                 <TriggerWakeMarker
                   roomId={activeRoom.roomId}
@@ -232,7 +232,7 @@ describe('RoomViewHeader triggers integration', () => {
         new Response(JSON.stringify({ rooms: { [ROOM_ID]: [rowJson()] } }), { status: 200 })
     );
     const { store, switchRoom } = renderRoomHeader();
-    const button = await screen.findByRole('button', { name: 'Triggers (1)' });
+    const button = await screen.findByRole('button', { name: 'Triggers (1 active)' });
     fireEvent.click(button);
 
     const dialog = await screen.findByRole('dialog', { name: 'Triggers' });
@@ -260,13 +260,37 @@ describe('RoomViewHeader triggers integration', () => {
     expect(screen.queryByRole('dialog', { name: 'Triggers' })).toBeNull();
   });
 
+  it('counts enabled rows including paused, keeps an all-off entry without a badge, and passes the open thread', async () => {
+    const here = rowJson({ target_thread_id: '$here', paused_reason: 'Waiting' });
+    const away = rowJson({ trigger_id: 'tr_away', target_thread_id: '$away' });
+    const off = rowJson({ trigger_id: 'tr_off', enabled: false });
+    let rows = [here, away, off];
+    mocks.send.mockImplementation(async () => Response.json({ rooms: { [ROOM_ID]: rows } }));
+    const { queryClient } = renderRoomHeader(undefined, '$here');
+    const opener = await screen.findByRole('button', { name: 'Triggers (2 active)' });
+    expect(opener.querySelector('span[aria-hidden="true"]')?.textContent).toBe('2');
+    fireEvent.click(opener);
+    const dialog = await screen.findByRole('dialog', { name: 'Triggers' });
+    expect(screen.getByRole('heading', { name: 'This thread' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Elsewhere in this room' })).toBeTruthy();
+    expect(dialog.querySelector('header')?.textContent).toContain('Triggers3');
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+
+    rows = [{ ...here, enabled: false }, { ...away, enabled: false }, off];
+    await act(async () => queryClient.invalidateQueries());
+    const offOpener = await screen.findByRole('button', { name: 'Triggers (3 off)' });
+    expect(offOpener.querySelector('span[aria-hidden="true"]')).toBeNull();
+    fireEvent.click(offOpener);
+    expect(await screen.findAllByRole('article')).toHaveLength(3);
+  });
+
   it('opens the dialog highlighted on the wake pill row, refetches on open, and closes on Escape', async () => {
     mocks.send.mockImplementation(
       async () =>
         new Response(JSON.stringify({ rooms: { [ROOM_ID]: [rowJson()] } }), { status: 200 })
     );
     renderRoomHeader('tr_design');
-    await screen.findByRole('button', { name: 'Triggers (1)' });
+    await screen.findByRole('button', { name: 'Triggers (1 active)' });
 
     fireEvent.click(screen.getByRole('button', { name: /Triggered/ }));
     fireEvent.click(screen.getByRole('button', { name: 'View trigger tr_design' }));
