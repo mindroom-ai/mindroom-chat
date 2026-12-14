@@ -231,6 +231,7 @@ export function ThreadPeek({
       foldedReplyIds.size,
     Number(!!reply)
   );
+  const replyUnavailable = !(bodyEvent && content) && count > 0;
   // Durable target-room changes refresh the approval snapshot, not live reply frames.
   const passiveApprovals = useMemo(() => {
     void refreshVersion;
@@ -349,7 +350,7 @@ export function ThreadPeek({
         ) : (
           <Text size="T300" priority="300">
             {t(
-              count > 0
+              replyUnavailable
                 ? 'thread.peekUnavailable'
                 : 'mindroomUi.threads.compactThreadCardViewModel.noRepliesYet'
             )}
@@ -358,8 +359,8 @@ export function ThreadPeek({
       </div>
       <footer className={css.Footer}>
         <span>
-          <Icon size="50" src={Icons.Thread} aria-hidden />
-          {t('thread.replyCount', { count })}
+          {!replyUnavailable && <Icon size="50" src={Icons.Thread} aria-hidden />}
+          {!replyUnavailable && t('thread.replyCount', { count })}
         </span>
         <a
           className={css.Open}

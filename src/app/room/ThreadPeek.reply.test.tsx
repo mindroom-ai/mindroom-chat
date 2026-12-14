@@ -136,6 +136,7 @@ it('hides a reply known only from the cached root after a valid sync redaction',
   expect(room.findEventById('$detached')).toBeUndefined();
   const peek = showPeek(mx, room, thread);
   expect(screen.getByText('A detached reply')).toBeTruthy();
+  expect(screen.getByText('2 replies')).toBeTruthy();
 
   const removeBy = async (id: string, sender: string) => {
     const redaction = new MatrixEvent({
@@ -153,11 +154,15 @@ it('hides a reply known only from the cached root after a valid sync redaction',
   expect(screen.getByText('A detached reply')).toBeTruthy();
   await removeBy('$valid', AGENT);
   expect(screen.queryByText('A detached reply')).toBeNull();
+  expect(screen.getByText('No reply preview available.')).toBeTruthy();
+  expect(screen.queryByText(/^\d+ repl(?:y|ies)$/)).toBeNull();
   expect(reply.getContent().body).toBeUndefined();
 
   peek.unmount();
   showPeek(mx, room, thread);
   expect(screen.queryByText('A detached reply')).toBeNull();
+  expect(screen.getByText('No reply preview available.')).toBeTruthy();
+  expect(screen.queryByText(/^\d+ repl(?:y|ies)$/)).toBeNull();
   expect(getBundledThreadPreviews(room, staleRoot).reply).toBeUndefined();
   expect(invalid.getAssociatedId()).toBeUndefined();
   expect(invalid.getContent().redacts).toBeUndefined();
