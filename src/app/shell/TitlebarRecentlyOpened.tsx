@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import {
   IconHash,
   IconHistory,
@@ -6,7 +6,7 @@ import {
   IconMessageCircle,
   IconMessages,
 } from '@tabler/icons-react';
-import { Text } from 'folds';
+import { Icon, Icons, Text } from 'folds';
 import { useAtomValue } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
 import { useTranslation } from 'react-i18next';
@@ -26,7 +26,7 @@ import { navigationRoomsAtom } from '../matrix/state/archivedRooms';
 import { isJoinedRoom } from '../navigation/routeVisibility';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
 import { isRoomInClassicView } from '../navigation/useRoomViewMode';
-import { getSpaceThreadsPath } from '../routes/pathUtils';
+import { getSpaceLobbyPath, getSpaceThreadsPath } from '../routes/pathUtils';
 import { THREADS_PATH } from '../routes/paths';
 import { DEFAULT_RECENTLY_OPENED_THREAD_LIMIT } from '../sidebar/threads/RecentlyOpenedNavCategory';
 import { ownDirectionLine, revealDirectionControls } from '../ui/directional';
@@ -36,16 +36,18 @@ import type { InRoomEventRoute } from '../timeline/inRoomEventRoute';
 import { titlebarPlaceKey, useTitlebarVisits, type TitlebarVisit } from './titlebarVisits';
 import * as css from './DesktopTitlebarControls.css';
 
+const recentIcon = (Glyph: typeof IconHistory) => <Glyph size={16} stroke={1.7} aria-hidden />;
+
 function RecentRow({
   title,
   detail,
-  icon: Glyph,
+  icon,
   openedAt,
   select,
 }: {
   title: string;
   detail?: string;
-  icon: typeof IconHistory;
+  icon: ReactNode;
   openedAt: number;
   select: () => void;
 }) {
@@ -58,11 +60,7 @@ function RecentRow({
       size="300"
       variant="Surface"
       radii="300"
-      before={
-        <span className={css.RecentIcon}>
-          <Glyph size={16} stroke={1.7} aria-hidden />
-        </span>
-      }
+      before={<span className={css.RecentIcon}>{icon}</span>}
       after={
         <Text
           as="time"
@@ -116,7 +114,7 @@ function ThreadRow({
     <RecentRow
       title={thread.summaryText}
       detail={thread.roomName}
-      icon={IconMessages}
+      icon={recentIcon(IconMessages)}
       openedAt={openedAt}
       select={() => select(thread.id.threadRootId)}
     />
@@ -125,26 +123,34 @@ function ThreadRow({
 
 function RoomRow({
   room,
-  overview,
+  kind,
   direct,
   openedAt,
   select,
 }: {
   room: Room;
-  overview: boolean;
+  kind: Exclude<TitlebarVisit['kind'], 'thread'>;
   direct: boolean;
   openedAt: number;
   select: () => void;
 }) {
   const { t } = useTranslation();
   const name = revealDirectionControls(useRoomName(room));
+  const isRoom = kind === 'room';
+  const spaceOverview = kind === 'spaceOverview';
+  const overviewLabel = spaceOverview ? 'featureUi.spaceNav.overview' : 'home.recent.allThreads';
+  const roomLabel = direct ? 'nav.directMessage' : 'mindroomUi.titlebar.roomOverview';
   return (
     <RecentRow
-      title={overview ? t('home.recent.allThreads') : name}
-      detail={
-        overview ? name : direct ? t('nav.directMessage') : t('mindroomUi.titlebar.roomOverview')
+      title={isRoom ? name : t(overviewLabel)}
+      detail={isRoom ? t(roomLabel) : name}
+      icon={
+        spaceOverview ? (
+          <Icon size="50" src={Icons.Category} aria-hidden />
+        ) : (
+          recentIcon(!isRoom ? IconListDetails : direct ? IconMessageCircle : IconHash)
+        )
       }
-      icon={overview ? IconListDetails : direct ? IconMessageCircle : IconHash}
       openedAt={openedAt}
       select={select}
     />
@@ -204,7 +210,7 @@ function RecentRows({
               <RecentRow
                 key={key}
                 title={t('home.recent.allThreads')}
-                icon={IconListDetails}
+                icon={recentIcon(IconListDetails)}
                 openedAt={openedAt}
                 select={() => {
                   close();
@@ -233,11 +239,15 @@ function RecentRows({
               room={room}
               openedAt={openedAt}
               direct={direct}
-              overview={visit.kind === 'overview'}
+              kind={visit.kind}
               select={() => {
                 close();
                 if (visit.kind === 'room') navigateRoom(roomId);
-                else navigatePath(getSpaceThreadsPath(getCanonicalAliasOrRoomId(mx, roomId)));
+                else {
+                  const path =
+                    visit.kind === 'spaceOverview' ? getSpaceLobbyPath : getSpaceThreadsPath;
+                  navigatePath(path(getCanonicalAliasOrRoomId(mx, roomId)));
+                }
               }}
             />
           );

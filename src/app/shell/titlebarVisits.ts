@@ -11,12 +11,14 @@ import { resolveKnownRoomId } from '../navigation/useResolvedRoomIdOrAlias';
 import { ROUTE_PARAM_SEGMENT, routeSegment } from '../navigation/useRoomRouteParams';
 import { isAllThreadsPage, isReturnToRoom, isSpaceThreadsPage } from '../routes/historyStack';
 import { getSpaceThreadsSearchParams } from '../routes/pathSearchParam';
-import { isRoomIdOrAliasSegment } from '../routes/pathUtils';
+import { isRoomIdOrAliasSegment, matchesIndexPath } from '../routes/pathUtils';
+import { SPACE_LOBBY_PATH } from '../routes/paths';
 import { getSameRoomForkAt, parseCrossRoomForkParams } from '../event-store/threads/threadFork';
 import type { InRoomEventRoute } from '../timeline/inRoomEventRoute';
 
 type Place =
   | { kind: 'overview'; roomId?: string }
+  | { kind: 'spaceOverview'; roomId: string }
   | { kind: 'room'; roomId: string }
   | { kind: 'thread'; roomId: string; threadId: string };
 export type TitlebarVisit = Place & { openedAt: number; summaryText?: string };
@@ -40,6 +42,9 @@ function titlebarPlace(
   const space = isRoomIdOrAliasSegment(section)
     ? joinedRoom(mx, resolveKnownRoomId(mx, section))
     : undefined;
+  if (space?.isSpaceRoom() && matchesIndexPath(pathname, SPACE_LOBBY_PATH)) {
+    return { kind: 'spaceOverview', roomId: space.roomId };
+  }
   if (space?.isSpaceRoom() && isSpaceThreadsPage(location)) {
     return getSpaceThreadsSearchParams(new URLSearchParams(location.search)).needsYouOutside
       ? undefined

@@ -13,7 +13,7 @@ import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { putSession } from '../matrix/session/sessions';
 import type { DesktopBridge } from '../lib/desktopBridge';
 import { getOutsideNeedsYouPath } from '../routes/pathSearchParam';
-import { getSpaceThreadsPath } from '../routes/pathUtils';
+import { getSpaceLobbyPath, getSpaceThreadsPath } from '../routes/pathUtils';
 import { DesktopPageNavContext, type DesktopPageNav } from '../sidebar/desktopPageNavState';
 import { InRoomEventRouteContext } from '../timeline/inRoomEventRoute';
 import { ClientLayout } from './ClientLayout';
@@ -118,6 +118,7 @@ const frame = (pageNav: Partial<DesktopPageNav> = {}, next = '/next', store = cr
               Invalid fork
             </Link>
             <Link to={getSpaceThreadsPath(SPACE)}>Space threads</Link>
+            <Link to={getSpaceLobbyPath(SPACE)}>Space overview</Link>
             <Link to={getOutsideNeedsYouPath(SPACE)}>Needs you elsewhere</Link>
             <Link to="/threads/">Global threads</Link>
             <Link to={roomMessage}>Room message</Link>
@@ -226,6 +227,7 @@ describe('DesktopTitlebarControls', () => {
     go('Room');
     go('Thread');
     go('Room');
+    go('Space overview');
     go('Space threads');
     go('Global threads');
     act(() => {
@@ -248,9 +250,10 @@ describe('DesktopTitlebarControls', () => {
     });
     const menu = openRecents();
     const rows = menu.getAllByRole('menuitem');
-    expect(rows).toHaveLength(3);
+    expect(rows).toHaveLength(4);
     expect(rows.map((row) => row.textContent)).toEqual([
-      expect.stringContaining('Sample space'),
+      expect.stringContaining('All threads'),
+      expect.stringContaining('Overview'),
       expect.stringContaining('Sample room'),
       expect.stringContaining('Sample topic'),
     ]);
@@ -272,6 +275,15 @@ describe('DesktopTitlebarControls', () => {
     expect(screen.queryByRole('menu')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     await waitFor(() => expect(window.location.pathname).toBe('/threads/'));
+
+    const overview = { name: /^Overview.*Sample space/ };
+    const beforeOverview: unknown = window.history.state?.idx;
+    fireEvent.click(openRecents().getByRole('menuitem', overview));
+    expect(window.location.pathname).toBe(getSpaceLobbyPath(SPACE));
+    expect(window.history.state?.idx).toBe(Number(beforeOverview) + 1);
+    const fromOverview = openRecents();
+    expect(fromOverview.queryByRole('menuitem', overview)).toBeNull();
+    expect(fromOverview.getAllByRole('menuitem', { name: /^All threads/ })).toHaveLength(2);
   });
 
   it('records All threads only when the active account actually opens it', () => {
