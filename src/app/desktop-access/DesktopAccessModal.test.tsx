@@ -3186,6 +3186,63 @@ describe('paired computers in the Desktop Access modal', () => {
     expect(screen.getByText('Shell ready')).toBeTruthy();
   });
 
+  it('preserves Full Access status in Manage with screen access off', async () => {
+    const screenOff = {
+      controllers: [controller],
+      consent: { [controller.controller_key]: { mode: 'full', grantedAt: 1000 } },
+      allowedAppIds: [],
+    } satisfies SnapshotOverrides;
+    const paused = makeSnapshot({
+      ...screenOff,
+      accessibility: 'granted',
+      screenRecording: 'granted',
+      bridgeState: 'observe_only',
+    });
+    makeDesktopAccessMock(paused);
+    open();
+
+    expect(await screen.findByText('Control paused')).toBeTruthy();
+    expect(screen.queryByText('Shell ready')).toBeNull();
+    expect(screen.queryByText('Screen Recording')).toBeNull();
+
+    pushSnapshot(makeSnapshot({ ...screenOff, bridgeState: 'observe_only' }));
+    expect(screen.getByText('Shell ready')).toBeTruthy();
+    expect(screen.queryByText(/Waiting for macOS screen & input permissions/)).toBeNull();
+
+    pushSnapshot(
+      makeSnapshot({
+        ...screenOff,
+        accessibility: 'granted',
+        screenRecording: 'granted',
+        bridgeState: 'stopped',
+        shellReady: false,
+      })
+    );
+    expect(screen.getByText('Stopped')).toBeTruthy();
+    expect(screen.queryByText('Control paused')).toBeNull();
+  });
+
+  it('shows live Restricted access status in Manage for a folder-only account', async () => {
+    const foldersOnly = {
+      controllers: [controller],
+      allowedAppIds: [],
+      fileRoots: ['/Users/alice/Notes'],
+      shellEnabled: false,
+    } satisfies SnapshotOverrides;
+    makeDesktopAccessMock(makeSnapshot({ ...foldersOnly, bridgeState: 'observe_only' }));
+    open();
+
+    expect(await screen.findByText('Restricted access active on this Mac.')).toBeTruthy();
+    expect(screen.queryByText('Shell ready')).toBeNull();
+    expect(screen.queryByText(/Waiting for macOS screen & input permissions/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Allow Accessibility' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Allow Screen Recording' })).toBeNull();
+
+    pushSnapshot(makeSnapshot({ ...foldersOnly, bridgeState: 'stopped' }));
+    expect(screen.getByText('Stopped')).toBeTruthy();
+    expect(screen.queryByText('Restricted access active on this Mac.')).toBeNull();
+  });
+
   it('shows pairing progress and defers the direct screen check while enabled policy is still finishing', async () => {
     const access = makeDesktopAccessMock(makeSnapshot());
     let finishPair!: (snapshot: DesktopAccessSnapshot) => void;

@@ -268,11 +268,34 @@ export function DesktopAccessManage({
   const control = fullAccessControlState(snapshot, controllerKey);
   const config = snapshot.status?.config;
   const guiConfigured = Boolean(config?.allowed_app_ids.length);
-  const guiReady = snapshot.permissions.gui_permissions_ready;
+  const waitingForGui = guiConfigured && !snapshot.permissions.gui_permissions_ready;
   const shellReady = snapshot.status?.shell.ready ?? false;
-  const showStatus = !pairingMissing && snapshot.availability === 'available';
-  const showActive =
-    showStatus && (guiConfigured ? guiReady && (!isFullAccess || control === 'active') : shellReady);
+  const foldersConfigured = Boolean(config?.file_roots.length);
+  const bridgeState = snapshot.status?.bridge.state;
+  const bridgeRunning =
+    snapshot.helperRunning &&
+    config?.enabled &&
+    (bridgeState === 'observe_only' || bridgeState === 'control');
+  let activeLabel: string | undefined;
+  let statusNotice: string | undefined;
+  if (!pairingMissing && snapshot.availability === 'available') {
+    if (waitingForGui) {
+      statusNotice = waitingForPermissions(dt, shellReady);
+    } else if (isFullAccess && (control !== null || !bridgeRunning)) {
+      const label = fullControlLabel(dt, control);
+      if (control === 'active') activeLabel = label;
+      else statusNotice = label;
+    } else if (!guiConfigured && shellReady) {
+      activeLabel = dt('featureUi.desktopAccess.status.shellReady', 'Shell ready');
+    } else if (guiConfigured || (foldersConfigured && bridgeRunning)) {
+      activeLabel = dt(
+        'featureUi.desktopAccess.banner.restrictedActive',
+        'Restricted access active on this Mac.'
+      );
+    } else if (foldersConfigured) {
+      statusNotice = dt('featureUi.desktopAccess.settings.statusStopped', 'Stopped');
+    }
+  }
   // The helper can publish a new pairing ID before the Full Access handshake finishes.
   const showReconnectForFull = needsReconnectForFull || busyAction === 'reconnect';
   const busy = busyAction !== null;
@@ -348,20 +371,13 @@ export function DesktopAccessManage({
         {...identity}
         compact
         status={
-          showActive && (
+          activeLabel && (
             <Text
               as="span"
               size="T200"
               className={classNames(css.StatusPill, css.StatusPillTone.active, css.ManageStatus)}
             >
-              {!guiConfigured
-                ? dt('featureUi.desktopAccess.status.shellReady', 'Shell ready')
-                : isFullAccess
-                  ? fullControlLabel(dt, control)
-                  : dt(
-                      'featureUi.desktopAccess.banner.restrictedActive',
-                      'Restricted access active on this Mac.'
-                    )}
+              {activeLabel}
             </Text>
           )
         }
@@ -379,20 +395,14 @@ export function DesktopAccessManage({
               )}
         </MacAccessNotice>
       ) : (
-        showStatus &&
-        guiConfigured &&
-        !showActive && (
+        statusNotice && (
           <Box direction="Column" gap="100">
-            {!isFullAccess && !guiReady && (
+            {!isFullAccess && waitingForGui && (
               <SectionLabel>
                 {dt('featureUi.desktopAccess.status.restricted', 'Restricted')}
               </SectionLabel>
             )}
-            <MacAccessNotice alert={false}>
-              {!guiReady
-                ? waitingForPermissions(dt, shellReady)
-                : fullControlLabel(dt, control)}
-            </MacAccessNotice>
+            <MacAccessNotice alert={false}>{statusNotice}</MacAccessNotice>
           </Box>
         )
       )}
