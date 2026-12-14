@@ -12,6 +12,7 @@ import { seedRoomOverviewState } from '../helpers/matrix';
 test.use({ reducedMotion: 'reduce' });
 
 const label = 'caption proof thread';
+const wideLabel = 'Review the updated print proof and the final captions before the press run';
 const intro = "Review the print team's notes in the ";
 const href = 'https://print-studio.test/proof';
 
@@ -19,7 +20,7 @@ const openProof = async (
   page: Page,
   width: number,
   height: number,
-  { threeLines = false, nextIsLatest = false } = {}
+  { threeLines = false, nextIsLatest = false, wideLink = false } = {}
 ) => {
   test.skip(!(await disposableHomeserverIsUp()), 'Test homeserver is not running.');
   test.setTimeout(120_000);
@@ -41,8 +42,10 @@ const openProof = async (
     }
   }
   const lead = await say(writer, room, 'A short checklist for the print team.', thread);
-  const plain = `${intro}${label}.`;
-  const linked = `${intro}<a href="${href}">${label}</a>.`;
+  const linkLabel = wideLink ? wideLabel : label;
+  const prefix = wideLink ? '' : intro;
+  const plain = `${prefix}${linkLabel}.`;
+  const linked = `${prefix}<a href="${href}">${linkLabel}</a>.`;
   const lines = (text: string) =>
     threeLines ? ['The editor finished the notes.', text, 'Print one copy for the desk.'] : [text];
   const sendLink = () =>
@@ -68,7 +71,7 @@ const openProof = async (
   await page.goto(`/home/${encodeURIComponent(room)}/?threadId=${encodeURIComponent(thread)}`);
   const message = (id: string) => page.locator(`[data-message-id="${id}"]`);
   const row = message(event);
-  const link = row.getByRole('link', { name: label, exact: true });
+  const link = row.getByRole('link', { name: linkLabel, exact: true });
   await expect(link).toBeVisible();
   await page.mouse.move(2, 2);
   await page.evaluate(async () => {
@@ -287,4 +290,43 @@ test('the newest reply keeps its quick reaction within mouse reach of the row', 
     'aria-pressed',
     'true'
   );
+});
+
+test('Tab reaches the full pill when neither edge can clear the links', async ({ page }) => {
+  const { link, next } = await openProof(page, 600, 850, { nextIsLatest: true, wideLink: true });
+  await next.evaluate((reply) => {
+    const scroller = reply.closest('[data-thread-header-scroller]')!;
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'instant' });
+  });
+  const newestLink = next.getByRole('link', { name: wideLabel, exact: true });
+  expect(await newestLink.evaluate((anchor) => anchor.getClientRects().length)).toBe(1);
+  const previous = await readGeometry(link);
+  const newest = await readGeometry(newestLink);
+  const toolbar = next.locator('[data-message-toolbar]');
+  await page.mouse.move(newest.point.x, newest.point.y);
+  await expect(toolbar).toHaveCount(1);
+  await expect(toolbar).toBeHidden();
+  await page.mouse.move(2, 2);
+
+  await page.keyboard.press('F8');
+  await next.evaluate((reply) => reply.focus({ preventScroll: true }));
+  await expect(next.and(page.locator(':focus-visible'))).toBeFocused();
+  await page.keyboard.press('Tab');
+  const firstAction = toolbar.getByRole('button').first();
+  await expect(firstAction).toBeFocused();
+  await expect(toolbar.getByRole('button').filter({ hasText: '👍' })).toBeVisible();
+  await page.mouse.move(newest.point.x, newest.point.y);
+  expect(await readGeometry(link)).toEqual(previous);
+  expect(await readGeometry(newestLink)).toEqual(newest);
+
+  await newestLink.focus();
+  await page.keyboard.press('Shift+Tab');
+  const more = toolbar.getByRole('button', { name: 'More Options', exact: true });
+  await expect(more).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('menuitem').first()).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(more).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(newestLink).toBeFocused();
 });
