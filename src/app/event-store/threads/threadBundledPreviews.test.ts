@@ -206,6 +206,57 @@ describe('fresh-device bundled thread presentation', () => {
     expect(presentation(room, root).summaryText).toBe('Launch checklist');
   });
 
+  it.each([
+    { ts: 4000, expected: '$listed-title' },
+    { ts: 2000, expected: '$title' },
+  ])('chooses the newer of the root and loaded thread titles ($expected)', ({ ts, expected }) => {
+    const { room, root } = fixture();
+    const thread = room.createThread(rootId, root, [], false);
+    thread.initialEventsFetched = true;
+    thread.serverThreadSummary = {
+      ...summaryShape(),
+      ...{ 'io.mindroom.title': reply('$listed-title', 'Updated checklist', ts, true) },
+    };
+    const previews = getBundledThreadPreviews(room, root);
+    expect(previews.title?.getId()).toBe(expected);
+    expect(previews).not.toHaveProperty('source');
+    const evidence = { bundle: undefined, through: 0 };
+    expect(getBundledThreadPreviews(room, root, evidence)).toEqual({
+      source: evidence,
+      title: undefined,
+      reply: undefined,
+    });
+  });
+
+  it('recovers the root title when only the detached page removes the newer listed title', () => {
+    const { room, root } = fixture();
+    const thread = room.createThread(rootId, root, [], false);
+    thread.initialEventsFetched = true;
+    thread.serverThreadSummary = {
+      ...summaryShape(),
+      ...{ 'io.mindroom.title': reply('$listed-title', 'Updated checklist', 4000, true) },
+    };
+    const options = { room, rootEvent: root, threadRootId: rootId };
+    expect(resolveThreadPresentationSnapshot(options).summaryInfo?.eventId).toBe('$listed-title');
+    expect(
+      resolveThreadPresentationSnapshot({ ...options, page: { removed: ['$listed-title'] } })
+        .summaryInfo
+    ).toMatchObject({ eventId: '$title', summaryText: 'Launch checklist' });
+  });
+
+  it('does not use a listed title after redaction or in an encrypted room', () => {
+    const { room, root } = fixture({});
+    const thread = room.createThread(rootId, root, [], false);
+    thread.initialEventsFetched = true;
+    thread.serverThreadSummary = summaryShape();
+    expect(getBundledThreadPreviews(room, root).title?.getId()).toBe('$title');
+    room.redactedBundledEdits.add('$title');
+    expect(getBundledThreadPreviews(room, root).title).toBeUndefined();
+    room.redactedBundledEdits.delete('$title');
+    vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
+    expect(getBundledThreadPreviews(room, root).title).toBeUndefined();
+  });
+
   it('does not let a later cached title make an older cached reply win', () => {
     const { room, root } = fixture();
     const record = buildThreadRecord({

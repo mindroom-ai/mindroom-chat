@@ -68,7 +68,7 @@ describe('navigateToRoomThread', () => {
       opts: { returnToOrigin: true },
       navigateRoomThreadDirect,
       location: { pathname: '/!space:example.org/threads/', search: '', hash: '' },
-      getHistoryState: () => ({ key: 'thread-navigation-test-return-origin' }),
+      getHistoryState: () => ({ key: 'thread-navigation-test-return-origin', idx: 0 }),
       schedule: () => undefined,
       isNativeIOSDevice: () => false,
       replaceHistoryState: () => undefined,
@@ -84,6 +84,7 @@ describe('navigateToRoomThread', () => {
           threadId: '$thread',
           useHistoryBack: true,
           returnToOrigin: true,
+          overviewHistoryIndex: 0,
         },
       },
     });

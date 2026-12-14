@@ -1,15 +1,18 @@
 import type { Location, NavigateOptions, Path } from 'react-router-dom';
 import type { MatrixClient } from 'matrix-js-sdk';
+import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { isRecord } from '../lib/isRecord';
+import { isDesktopApp } from '../lib/nativeShell';
 import { onNextFrame } from '../lib/nextPaint';
 import { getActiveSession } from '../matrix/session/sessions';
 import { isInSpace } from '../matrix/state/spaceAncestors';
 import type { RoomToParents } from '../matrix/types/room';
-import { isNativeIOS } from '../native/nativeSso';
+import { isMobileTouchPlatform, isNativeIOS } from '../native/nativeSso';
 import {
   getLocationRoomThreadExitTarget,
   getRoomThreadExitTargetFromHistoryState,
   getRoutedPendingThreadOrigin,
+  getRouterHistoryIndex,
   setRoomThreadExitTargetForHistoryState,
   withoutPendingThreadOriginState,
   type RoomThreadExitTarget,
@@ -21,6 +24,7 @@ import {
   isAllThreadsPage,
   isReturnToRoom,
   isSpaceThreadsPage,
+  isThreadOverviewPage,
   returnToRoomState,
 } from '../routes/historyStack';
 import { getSpaceThreadsSearchParams } from '../routes/pathSearchParam';
@@ -37,6 +41,12 @@ export type NavigateRoomThreadDirect = (
 export type NavigateRoomThreadOptions = NavigateOptions & {
   returnToOrigin?: boolean;
   preserveOverviewOrigin?: boolean;
+};
+
+/** Electron has browser history controls at any width; phones keep a one-step swipe/Back. */
+export const useDesktopThreadHistory = (): boolean => {
+  const screenSize = useScreenSizeContext();
+  return isDesktopApp() || (screenSize !== ScreenSize.Mobile && !isMobileTouchPlatform());
 };
 
 type OverviewRoute = {
@@ -85,6 +95,13 @@ export const resolveInheritableOverviewOrigin = (
   ) {
     return undefined;
   }
+  if (target.overviewHistoryIndex === undefined && typeof window !== 'undefined') {
+    // Old builds replaced thread hops, leaving the overview one entry back.
+    const index = getRouterHistoryIndex(window.history.state);
+    if (index !== undefined && index > 0) {
+      return { ...target, exitPath: target.exitPath, overviewHistoryIndex: index - 1 };
+    }
+  }
   return { ...target, exitPath: target.exitPath };
 };
 
@@ -119,8 +136,8 @@ const resolveReplacementOverviewOrigin = (
     pending?.roomId === roomId &&
     isRoomInThreadOverview(mx, roomToParents, directRooms, roomId, pending.exitPath)
   ) {
-    const { exitPath, useHistoryBack } = pending;
-    return { exitPath, useHistoryBack, sessionId: pending.sessionId, returnToOrigin: true };
+    const { exitPath, useHistoryBack, sessionId, overviewHistoryIndex } = pending;
+    return { exitPath, useHistoryBack, sessionId, overviewHistoryIndex, returnToOrigin: true };
   }
   return resolveInheritableOverviewOrigin(route, roomId, sessionId);
 };
@@ -133,6 +150,7 @@ export type RoomThreadNavigationOptions = {
   navigateRoomThreadDirect: NavigateRoomThreadDirect;
   location?: Path;
   overviewRoute?: OverviewRoute;
+  desktopThreadHistory?: boolean;
   getHistoryState?: () => unknown;
   replaceHistoryState?: (state: unknown) => void;
   schedule?: (callback: () => void) => void;
@@ -149,6 +167,7 @@ export const navigateToRoomThread = ({
   navigateRoomThreadDirect,
   location,
   overviewRoute,
+  desktopThreadHistory = false,
   getHistoryState = () => window.history.state,
   replaceHistoryState = (state) => window.history.replaceState(state, ''),
   schedule = onNextFrame,
@@ -165,7 +184,15 @@ export const navigateToRoomThread = ({
           getSessionId()
         )
       : undefined;
-  const push = !inherited && !routerOpts?.replace;
+  const replaceInherited =
+    inherited &&
+    (!desktopThreadHistory ||
+      ('threadId' in inherited && inherited.roomId === roomId && inherited.threadId === threadId));
+  const push = !routerOpts?.replace && !replaceInherited;
+  const overviewHistoryIndex =
+    !inherited && push && returnToOrigin && location && isThreadOverviewPage(location)
+      ? getRouterHistoryIndex(getHistoryState())
+      : undefined;
   const exitTarget = inherited
     ? { ...inherited, roomId, threadId }
     : push
@@ -176,12 +203,13 @@ export const navigateToRoomThread = ({
           useHistoryBack: !isNativeIOSDevice(),
           sessionId: getSessionId(),
           ...(returnToOrigin ? { returnToOrigin: true } : {}),
+          ...(overviewHistoryIndex === undefined ? {} : { overviewHistoryIndex }),
         }
       : undefined;
   const nextOpts = exitTarget
     ? {
         ...routerOpts,
-        ...(inherited ? { replace: true } : {}),
+        ...(replaceInherited ? { replace: true } : {}),
         state: withRoomThreadExitTargetState(
           inherited ? withoutPendingThreadOriginState(routerOpts?.state) : routerOpts?.state,
           exitTarget

@@ -1216,6 +1216,7 @@
         "relayDescription": "{{mac}} にペアリングリクエストを送信します。Mac で 6 桁のコードを確認し、フルアクセスまたは制限を選択します。",
         "selectMac": "Mac を選択",
         "sendToMac": "{{mac}} に送信",
+        "sessionId": "セッション ID",
         "waitingOnMac": "{{mac}} での確認を待機しています..."
       },
       "browserControl": {
@@ -1288,6 +1289,7 @@
         "statusRuntimeMissing": "ランタイムが見つかりません"
       },
       "consent": {
+        "externalOperator": "外部の運用者",
         "sharedDisclosure": "この共有エージェントは外部の運用者が管理しています。その運用者を信頼できる場合にのみアクセスを許可してください。",
         "fullDisclosure": "{{agent}} は再起動後も、あなたの画面を表示し、すべてのアプリを操作し、macOS ユーザーとしてシェルコマンドを実行できます。MindRoom はその都度確認しません。macOS が画面へのアクセス許可を求めることはあります。メニューバーからいつでもアクセスを停止できます。",
         "reconnectDescription": "この接続は以前のバージョンの MindRoom で設定されました。永続的なフルアクセスを再び有効にするには、{{agent}} に一度再接続してください。",
@@ -1300,15 +1302,14 @@
       "incoming": {
         "controllerDevice": "デバイス：{{device}}",
         "decline": "拒否",
-        "failedTitle": "{{agent}} をペアリングできませんでした",
+        "failedTitle": "ペアリングできませんでした",
         "sasHint": "承認する前に、この 6 桁のコードが {{requester}} と一致していることを確認してください。",
-        "title": "{{requester}} から {{agent}} をペアリングしますか？"
+        "title": "ペアリングのリクエスト"
       },
       "limits": {
         "addFolder": "フォルダを追加...",
         "allowShellOnMac": "この Mac でシェルコマンドを許可",
         "foldersLabel": "読み取り専用フォルダ",
-        "fullNote": "取り消すまでフルアクセスを有効にすると、取り消すまでフルスクリーン操作とシェルの自動承認が有効になります。",
         "fullReconnectNote": "永続的なフルアクセス（画面全体の操作と、取り消すまでのシェルコマンドの自動承認）を有効にするには、一度再接続が必要です。",
         "fullScreen": "フルスクリーン (primary-screen)",
         "gui15m": "15 分間操作を許可",
@@ -1322,7 +1323,7 @@
         "needCapability": "フルスクリーン、1 つ以上のアプリ、フォルダ、またはシェルコマンドを有効にしてください。",
         "noAppsFound": "インストール済みの Mac アプリが見つかりません。",
         "noFolders": "読み取り専用フォルダは追加されていません。",
-        "perAgentHeading": "{{agent}} の操作とシェル承認 (エージェント別)",
+        "perAgentHeading": "エージェント別の制限",
         "removeFolder": "削除",
         "save": "制限付きで許可",
         "saveChanges": "制限を保存",
@@ -1436,13 +1437,10 @@
         "signingIn": "この Mac でサインイン中..."
       },
       "title": {
-        "allowFull": "{{agent}} にこの Mac へのフルアクセスを許可しますか？",
-        "browserPair": "{{agent}} に Mac へのアクセスを許可",
-        "chooseLimits": "{{agent}} の制限を選択",
+        "chooseLimits": "制限を選択",
         "default": "Mac コンピューターアクセス",
-        "editLimits": "{{agent}} の制限を編集",
-        "manageAgent": "この Mac の {{agent}}",
-        "pickAgent": "エージェントにこの Mac へのアクセスを許可"
+        "editLimits": "制限を編集",
+        "manageAgent": "この Mac の {{agent}}"
       },
       "unavailable": {
         "description": "このデバイスでは Mac コンピューターアクセスを利用できません。"

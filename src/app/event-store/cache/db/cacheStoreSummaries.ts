@@ -6,13 +6,25 @@ import {
   isCacheStoreWriteLeaseCurrent,
 } from './cacheStoreDb';
 import {
+  EMBEDDED_EVENTS_STORE,
+  EMBED_OWNER_SUMMARY,
   THREAD_SUMMARIES_BY_ROOM_INDEX,
   THREAD_SUMMARIES_STORE,
+  buildEmbeddedEventKey,
   buildSummaryCacheKey,
   type CachedThreadSummaryRecord,
 } from './cacheStoreSchema';
 
-// Plain-room titles keep the same record shape as the legacy cache.
+// Plain-room titles are backwards compatible with records that lack revision IDs.
+const toSummaryFields = (info: ThreadSummaryInfo & { summaryText: string }) => ({
+  summaryText: info.summaryText,
+  generatedTs: info.generatedTs,
+  ...(info.eventTs !== undefined ? { eventTs: info.eventTs } : {}),
+  ...(info.eventId ? { eventId: info.eventId } : {}),
+  ...(info.replacingEventId ? { replacingEventId: info.replacingEventId } : {}),
+  messageCount: info.messageCount,
+  ...(info.isManual ? { isManual: true } : {}),
+});
 
 export const saveCachedThreadSummaries = async (
   sessionId: string,
@@ -39,23 +51,38 @@ export const saveCachedThreadSummaries = async (
         cacheKey: buildSummaryCacheKey(roomId, threadRootId),
         roomId,
         threadRootId,
-        summaryText: info.summaryText,
-        generatedTs: info.generatedTs,
-        ...(info.eventTs !== undefined ? { eventTs: info.eventTs } : {}),
-        ...(info.eventId ? { eventId: info.eventId } : {}),
-        messageCount: info.messageCount,
-        ...(info.isManual ? { isManual: true } : {}),
+        ...toSummaryFields({ ...info, summaryText: info.summaryText }),
         updatedAt,
       });
     });
     if (!records.length) return;
 
     await new Promise<void>((resolve, reject) => {
-      const transaction = db.transaction(THREAD_SUMMARIES_STORE, 'readwrite');
+      const listEdits = records.some(({ replacingEventId }) => replacingEventId);
+      const transaction = db.transaction(
+        listEdits ? [THREAD_SUMMARIES_STORE, EMBEDDED_EVENTS_STORE] : THREAD_SUMMARIES_STORE,
+        'readwrite'
+      );
       const store = transaction.objectStore(THREAD_SUMMARIES_STORE);
       const start = store.getKey(records[0]!.cacheKey);
       start.onsuccess = () => {
-        if (isCacheStoreWriteLeaseCurrent(lease)) records.forEach((record) => store.put(record));
+        if (!isCacheStoreWriteLeaseCurrent(lease)) return;
+        records.forEach((record) => {
+          store.put(record);
+          if (record.replacingEventId) {
+            transaction
+              .objectStore(EMBEDDED_EVENTS_STORE)
+              .put(
+                1,
+                buildEmbeddedEventKey(
+                  roomId,
+                  record.replacingEventId,
+                  EMBED_OWNER_SUMMARY,
+                  record.cacheKey
+                )
+              );
+          }
+        });
       };
 
       transaction.oncomplete = () => resolve();
@@ -88,14 +115,7 @@ export const loadCachedThreadSummaries = async (
     transaction.onabort = () => reject(transaction.error);
   });
   (request.result as CachedThreadSummaryRecord[]).forEach((record) => {
-    result.set(record.threadRootId, {
-      summaryText: record.summaryText,
-      generatedTs: record.generatedTs,
-      ...(record.eventTs !== undefined ? { eventTs: record.eventTs } : {}),
-      ...(record.eventId ? { eventId: record.eventId } : {}),
-      messageCount: record.messageCount,
-      ...(record.isManual ? { isManual: true } : {}),
-    });
+    result.set(record.threadRootId, toSummaryFields(record));
   });
   return result;
 };

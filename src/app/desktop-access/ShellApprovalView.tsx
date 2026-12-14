@@ -365,19 +365,13 @@ function ShellApprovalPending({
             })}
           </Text>
           {!controllerUserId && (
-            <div
-              className={classNames(css.StatusBanner, css.StatusBannerTone.waiting)}
-              role="alert"
-            >
+            <div className={css.StatusBanner} role="alert">
               <Icon size="100" src={Icons.Warning} />
               <Text size="T200">{t('unidentifiedController')}</Text>
             </div>
           )}
           {warningKey && (
-            <div
-              className={classNames(css.StatusBanner, css.StatusBannerTone.waiting)}
-              data-testid="shell-approval-warning"
-            >
+            <div className={css.StatusBanner} data-testid="shell-approval-warning">
               <Icon size="100" src={Icons.Warning} />
               <Text size="T200">{t(warningKey)}</Text>
             </div>

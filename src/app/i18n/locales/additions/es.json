@@ -1256,6 +1256,7 @@
         "relayDescription": "Envía una solicitud de emparejamiento a {{mac}}. Confirmarás el código de 6 dígitos y elegirás acceso completo o límites en tu Mac.",
         "selectMac": "Elegir un Mac",
         "sendToMac": "Enviar a {{mac}}",
+        "sessionId": "ID de sesión",
         "waitingOnMac": "Esperando confirmación en {{mac}}..."
       },
       "browserControl": {
@@ -1332,6 +1333,7 @@
         "statusRuntimeMissing": "Falta el entorno de ejecución"
       },
       "consent": {
+        "externalOperator": "Operador externo",
         "sharedDisclosure": "Un operador externo gestiona este agente compartido. Permite el acceso solo si confías en el operador.",
         "fullDisclosure": "{{agent}} podrá ver tu pantalla, controlar cualquier app y ejecutar comandos de shell como tu usuario de macOS, incluso tras reiniciar. MindRoom no te preguntará cada vez. macOS aún puede pedir acceso a la pantalla. Puedes detener el acceso en cualquier momento desde la barra de menús.",
         "reconnectDescription": "Esta conexión se configuró con una versión anterior de MindRoom. Vuelve a conectar con {{agent}} una vez para reactivar el acceso completo persistente.",
@@ -1344,15 +1346,14 @@
       "incoming": {
         "controllerDevice": "Dispositivo: {{device}}",
         "decline": "Rechazar",
-        "failedTitle": "No se pudo emparejar a {{agent}}",
+        "failedTitle": "No se pudo emparejar",
         "sasHint": "Asegúrate de que este código de 6 dígitos coincida con {{requester}} antes de aprobar.",
-        "title": "¿Emparejar a {{agent}} desde {{requester}}?"
+        "title": "Solicitud de emparejamiento"
       },
       "limits": {
         "addFolder": "Añadir carpeta...",
         "allowShellOnMac": "Permitir comandos de shell en este Mac",
         "foldersLabel": "Carpetas de solo lectura",
-        "fullNote": "El acceso completo hasta revocación habilita el control de pantalla completa y la shell autoaprobada hasta que lo revoques.",
         "fullReconnectNote": "Debes volver a conectar una vez antes de activar el acceso completo persistente (control de toda la pantalla y aprobación automática de comandos de shell hasta que se revoque).",
         "fullScreen": "Pantalla completa (primary-screen)",
         "gui15m": "Permitir control durante 15 min",
@@ -1366,7 +1367,7 @@
         "needCapability": "Activa pantalla completa, al menos una app, una carpeta o comandos de shell.",
         "noAppsFound": "No se encontraron apps de Mac instaladas.",
         "noFolders": "No se han añadido carpetas de solo lectura.",
-        "perAgentHeading": "Control y aprobación de shell para {{agent}} (por agente)",
+        "perAgentHeading": "Límites por agente",
         "removeFolder": "Quitar",
         "save": "Permitir con límites",
         "saveChanges": "Guardar límites",
@@ -1484,13 +1485,10 @@
         "signingIn": "Iniciando sesión en este Mac..."
       },
       "title": {
-        "allowFull": "¿Permitir a {{agent}} acceso completo a este Mac?",
-        "browserPair": "Dar a {{agent}} acceso a tu Mac",
-        "chooseLimits": "Elegir límites para {{agent}}",
+        "chooseLimits": "Elegir límites",
         "default": "Acceso al Mac",
-        "editLimits": "Editar límites para {{agent}}",
-        "manageAgent": "{{agent}} en este Mac",
-        "pickAgent": "Dar acceso a un agente a este Mac"
+        "editLimits": "Editar límites",
+        "manageAgent": "{{agent}} en este Mac"
       },
       "unavailable": {
         "description": "El acceso al Mac no está disponible en este dispositivo."
