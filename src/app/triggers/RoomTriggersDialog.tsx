@@ -22,6 +22,11 @@ import type { RoomTrigger } from './roomTriggersApi';
 
 type TriggerFilter = 'active' | 'off' | 'all';
 const DISCLOSURE = 'button[data-trigger-toggle]';
+const EXPANDED_DISCLOSURE = `[data-expanded="true"] ${DISCLOSURE}`;
+const scrollDisclosureIntoView = (modal: HTMLElement, disclosure: HTMLButtonElement) => {
+  syncScrollHeaderInset(modal.querySelector<HTMLElement>('[data-page-scroll-header]'));
+  disclosure.scrollIntoView?.({ block: 'nearest' });
+};
 const statusOf = (trigger: RoomTrigger): TriggerFilter => (trigger.enabled ? 'active' : 'off');
 
 /** Only wake the dialog when an off trigger's Enable action needs to change. */
@@ -85,9 +90,11 @@ export function RoomTriggersDialog({
   const modalRef = useRef<HTMLDivElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const appliedHighlightId = useRef<string>(undefined);
+  const pendingRevealId = useRef<string | null>(null);
   const [filter, setFilter] = useState<TriggerFilter>();
   const [query, setQuery] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [pinnedId, setPinnedId] = useState<string | null>(null);
   const now = useTriggerClock(triggers, loadFailed);
   const [mutations, setMutations] = useState<ReadonlyMap<string, TriggerMutation>>(() => new Map());
   const activeRequests = useRef(new Set<string>());
@@ -98,6 +105,7 @@ export function RoomTriggersDialog({
     // Lock synchronously, even before React commits the pending state to the buttons.
     if (!trigger.canManage || requests.has(triggerId)) return false;
     requests.add(triggerId);
+    if (kind === 'toggle') setPinnedId(triggerId);
     setMutations((previous) => new Map(previous).set(triggerId, { kind, phase: 'pending' }));
     let ok = false;
     try {
@@ -153,7 +161,8 @@ export function RoomTriggersDialog({
     [locale, needle, t, triggers]
   );
   const filtered = allMatches.filter(
-    (row) => effectiveFilter === 'all' || statusOf(row) === effectiveFilter
+    (row) =>
+      effectiveFilter === 'all' || statusOf(row) === effectiveFilter || row.triggerId === pinnedId
   );
   const target =
     !loadFailed && highlightTriggerId
@@ -165,6 +174,8 @@ export function RoomTriggersDialog({
     if (!loadFailed && triggers.length > 0 && filter !== effectiveFilter)
       setFilter(effectiveFilter);
     const modal = modalRef.current;
+    const revealExpanded = expandedId !== null && pendingRevealId.current === expandedId;
+    pendingRevealId.current = null;
     if (appliedHighlightId.current !== highlightTriggerId) appliedHighlightId.current = undefined;
     if (modal && target && appliedHighlightId.current !== target.triggerId) {
       const inSearch = allMatches.includes(target);
@@ -181,18 +192,23 @@ export function RoomTriggersDialog({
       );
       if (disclosure) {
         appliedHighlightId.current = target.triggerId;
-        syncScrollHeaderInset(modal.querySelector<HTMLElement>('[data-page-scroll-header]'));
-        disclosure.scrollIntoView?.({ block: 'nearest' });
+        scrollDisclosureIntoView(modal, disclosure);
         disclosure.focus({ preventScroll: true });
         return;
       }
     }
-    if (!modal || modal.contains(modal.ownerDocument.activeElement)) return;
-    const fallback =
-      modal.querySelector<HTMLButtonElement>(`[data-expanded="true"] ${DISCLOSURE}`) ??
-      modal.querySelector<HTMLButtonElement>(DISCLOSURE) ??
-      closeBtnRef.current;
-    fallback?.focus();
+    if (!modal) return;
+    const focusLost = !modal.contains(modal.ownerDocument.activeElement);
+    if (!revealExpanded && !focusLost) return;
+    const expandedDisclosure = modal.querySelector<HTMLButtonElement>(EXPANDED_DISCLOSURE);
+    if (revealExpanded && expandedDisclosure) scrollDisclosureIntoView(modal, expandedDisclosure);
+    if (focusLost) {
+      const fallback =
+        expandedDisclosure ??
+        modal.querySelector<HTMLButtonElement>(DISCLOSURE) ??
+        closeBtnRef.current;
+      fallback?.focus();
+    }
   }, [
     allMatches,
     effectiveFilter,
@@ -203,6 +219,7 @@ export function RoomTriggersDialog({
     mutations,
     now,
     openThreadId,
+    pinnedId,
     roomId,
     target,
     triggers.length,
@@ -234,12 +251,16 @@ export function RoomTriggersDialog({
           trigger={trigger}
           open={open}
           grouped={grouped}
-          showOffBadge={effectiveFilter === 'all'}
+          showOffBadge={effectiveFilter === 'all' || triggerId === pinnedId}
           highlighted={trigger === target}
           now={now}
           formatter={formatter}
           renderOwner={renderOwner}
-          onExpand={() => setExpandedId(open ? null : triggerId)}
+          onExpand={() => {
+            const next = open ? null : triggerId;
+            pendingRevealId.current = next;
+            setExpandedId(next);
+          }}
           onOpenThread={
             targetThreadId
               ? () => onOpenThread(targetThreadId, targetRoomId ?? undefined)
@@ -258,6 +279,10 @@ export function RoomTriggersDialog({
     ['all', t('roomTriggers.filterAll'), triggers.length],
   ] as const;
   const clearSearch = () => setQuery('');
+  const selectFilter = (value: TriggerFilter) => {
+    setFilter(value);
+    setPinnedId(null);
+  };
   const toolbar =
     !loadFailed && triggers.length > 0 ? (
       <>
@@ -272,7 +297,7 @@ export function RoomTriggersDialog({
                   s.FilterPill,
                   effectiveFilter === value && s.FilterPillActive
                 )}
-                onClick={() => setFilter(value)}
+                onClick={() => selectFilter(value)}
               >
                 {effectiveFilter === value && <Icon size="50" src={Icons.Check} aria-hidden />}
                 <span>{label}</span>{' '}
@@ -334,7 +359,7 @@ export function RoomTriggersDialog({
               <Box gap="200" wrap="Wrap" justifyContent="Center">
                 <KitButton onClick={clearSearch}>{t('roomTriggers.clearSearch')}</KitButton>
                 {allMatches.length > 0 && (
-                  <KitButton onClick={() => setFilter('all')}>
+                  <KitButton onClick={() => selectFilter('all')}>
                     {t('roomTriggers.showAllMatches', { count: allMatches.length })}
                   </KitButton>
                 )}

@@ -75,3 +75,15 @@ export const renderDialog = (
 export const button = (name: string) => screen.getByRole('button', { name });
 export const disclosure = (title: string) =>
   within(screen.getByRole('heading', { name: new RegExp(`^${title}`) })).getByRole('button');
+
+export const stubScrollIntoView = (scrollIntoView: Element['scrollIntoView']) => {
+  const prev = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+  Object.defineProperty(Element.prototype, 'scrollIntoView', {
+    value: scrollIntoView,
+    configurable: true,
+  });
+  return () => {
+    if (prev) Object.defineProperty(Element.prototype, 'scrollIntoView', prev);
+    else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+  };
+};

@@ -71,6 +71,37 @@ describe('RoomTriggersDialog mutations', () => {
     expect(screen.getByText('Trigger tr_watch is no longer in this room.')).toBeTruthy();
   });
 
+  it('keeps a just-disabled row expanded and focused on Active until a pill is clicked', async () => {
+    const first = makeTrigger({ triggerId: 'tr_a', description: 'First active' });
+    const second = makeTrigger({ triggerId: 'tr_b', description: 'Second active' });
+    const off = makeTrigger({ triggerId: 'tr_off', description: 'Already off', enabled: false });
+    const { onToggleTrigger, rerenderDialog } = renderDialog({ triggers: [first, second, off] });
+    expect(button('Active 2').getAttribute('aria-pressed')).toBe('true');
+    const toggle = disclosure('First active');
+    fireEvent.click(toggle);
+    const disable = button('Disable');
+    disable.focus();
+    await act(async () => {
+      fireEvent.click(disable);
+    });
+    expect(onToggleTrigger).toHaveBeenCalledWith('tr_a', false);
+
+    rerenderDialog({
+      triggers: [{ ...first, enabled: false, disabledReason: 'manual' }, second, off],
+    });
+    expect(button('Active 1').getAttribute('aria-pressed')).toBe('true');
+    expect(disclosure('First active')).toBe(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    const row = within(toggle.closest('article')!);
+    expect(row.getByText('Off', { exact: true })).toBeTruthy();
+    expect(document.activeElement).toBe(row.getByRole('button', { name: 'Enable' }));
+
+    fireEvent.click(button('Active 1'));
+    expect(toggle.isConnected).toBe(false);
+    fireEvent.click(button('Off 2'));
+    expect(disclosure('First active')).toBeTruthy();
+  });
+
   it('keeps focus on busy action buttons with aria-disabled and avoids stealing focus on row updates', async () => {
     const toggleRequest = deferred<void>();
     const deleteRequest = deferred<void>();

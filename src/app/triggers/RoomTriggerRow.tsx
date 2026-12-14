@@ -1,4 +1,12 @@
-import { Fragment, type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import {
+  Fragment,
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { Icon, Icons, Text } from 'folds';
@@ -190,6 +198,8 @@ function TriggerDrawer({
   const deleteBtnRef = useRef<HTMLButtonElement>(null);
   const keepBtnRef = useRef<HTMLButtonElement>(null);
   const confirmRef = useRef<HTMLDivElement>(null);
+  const promptToggleRef = useRef<HTMLButtonElement>(null);
+  const pendingPromptReveal = useRef(false);
   const isAlive = useAlive();
 
   const promptText = trigger.prompt?.trim() ? trigger.prompt : undefined;
@@ -201,6 +211,12 @@ function TriggerDrawer({
   const script = trigger.scriptCheck;
 
   useEffect(() => setPromptExpanded(false), [promptText]);
+  useLayoutEffect(() => {
+    if (!promptExpanded && pendingPromptReveal.current) {
+      pendingPromptReveal.current = false;
+      promptToggleRef.current?.scrollIntoView?.({ block: 'nearest' });
+    }
+  }, [promptExpanded]);
   useEffect(() => {
     if (confirmDelete) keepBtnRef.current?.focus();
   }, [confirmDelete]);
@@ -266,11 +282,15 @@ function TriggerDrawer({
           </Text>
           {longPrompt && (
             <button
+              ref={promptToggleRef}
               type="button"
               className={s.PromptToggle}
               aria-controls={`${id}-prompt`}
               aria-expanded={promptExpanded}
-              onClick={() => setPromptExpanded(!promptExpanded)}
+              onClick={() => {
+                pendingPromptReveal.current = promptExpanded;
+                setPromptExpanded(!promptExpanded);
+              }}
             >
               {t(promptExpanded ? 'roomSchedules.showLessPrompt' : 'roomSchedules.showFullPrompt')}
             </button>

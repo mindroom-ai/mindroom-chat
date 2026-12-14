@@ -7,6 +7,7 @@ import {
   NOW,
   renderDialog,
   ROOM_ID,
+  stubScrollIntoView,
   button,
 } from './RoomTriggersDialog.test.shared';
 import type { RoomTrigger } from './roomTriggersApi';
@@ -37,18 +38,6 @@ afterEach(() => {
   vi.useRealTimers();
   mocks.copy.mockClear();
 });
-
-const stubScrollIntoView = (scrollIntoView: Element['scrollIntoView']) => {
-  const prev = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
-  Object.defineProperty(Element.prototype, 'scrollIntoView', {
-    value: scrollIntoView,
-    configurable: true,
-  });
-  return () => {
-    if (prev) Object.defineProperty(Element.prototype, 'scrollIntoView', prev);
-    else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
-  };
-};
 
 describe('RoomTriggersDialog', () => {
   it('starts active-first with quiet, collapsed rows and falls back to Off when the last active trigger is disabled', async () => {
@@ -392,6 +381,41 @@ describe('RoomTriggersDialog', () => {
     });
     expect(screen.queryByRole('heading', { name: 'This thread' })).toBeNull();
     expect(screen.getByRole('heading', { level: 3, name: /^Implicit room/ })).toBeTruthy();
+  });
+
+  it('reveals user-opened disclosures and collapsed prompt toggles, not refetches', () => {
+    const first = makeTrigger({ prompt: 'Read the release notes.\n'.repeat(20) });
+    const second = makeTrigger({ triggerId: 'tr_next', description: 'Next row' });
+    const { rerenderDialog } = renderDialog({ triggers: [first, second] });
+    const scrollIntoView = vi.fn();
+    const restore = stubScrollIntoView(scrollIntoView);
+    try {
+      const firstToggle = disclosure('Design triage');
+      const secondToggle = disclosure('Next row');
+      fireEvent.click(firstToggle);
+      fireEvent.click(button('Show full prompt'));
+      rerenderDialog({
+        triggers: [{ ...first, prompt: `${first.prompt}Add an example.` }, { ...second }],
+      });
+      expect(scrollIntoView.mock.contexts).toEqual([firstToggle]);
+
+      fireEvent.click(button('Show full prompt'));
+      const promptToggle = button('Show less');
+      fireEvent.click(promptToggle);
+      expect(scrollIntoView.mock.contexts).toEqual([firstToggle, promptToggle]);
+      fireEvent.click(button('Show full prompt'));
+      fireEvent.click(secondToggle);
+      expect(firstToggle.getAttribute('aria-expanded')).toBe('false');
+      expect(scrollIntoView.mock.contexts).toEqual([firstToggle, promptToggle, secondToggle]);
+      expect(scrollIntoView.mock.calls).toEqual(
+        Array.from({ length: 3 }, () => [{ block: 'nearest' }])
+      );
+
+      rerenderDialog({ triggers: [{ ...first }, { ...second }] });
+      expect(scrollIntoView).toHaveBeenCalledTimes(3);
+    } finally {
+      restore();
+    }
   });
 
   it('syncs the taller header inset before scrolling and focusing a late-loaded disclosure', () => {
