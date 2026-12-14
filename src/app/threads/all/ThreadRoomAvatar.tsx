@@ -31,7 +31,12 @@ export function ThreadRoomAvatar({
     mx,
     useCallback(
       (event) => {
-        if (event.getRoomId() === roomId && matchesEnum(event.getType(), StateEvent.RoomAvatar)) {
+        if (event.getRoomId() !== roomId) return;
+        const type = event.getType();
+        if (
+          matchesEnum(type, StateEvent.RoomAvatar) ||
+          matchesEnum(type, StateEvent.RoomJoinRules)
+        ) {
           refresh();
         }
       },

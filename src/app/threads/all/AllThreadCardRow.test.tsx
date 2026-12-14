@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen } from '@testing-library/react';
-import { Direction, EventType, MatrixEvent, MatrixEventEvent, RoomStateEvent } from 'matrix-js-sdk';
+import { Direction, MatrixEvent, MatrixEventEvent, RoomStateEvent } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ClientConfigProvider, type ClientConfig } from '../../config/useClientConfig';
 import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { AI_RUN_METADATA_KEY } from '../../matrix/protocol/aiRun';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { JoinRule, StateEvent } from '../../matrix/types/room';
 import type { MessageRenderer } from '../../plugins/messageRenderers';
 import {
   buildCrossRoomThreadIndexEntry,
@@ -52,9 +53,15 @@ const disabled = {
   plugins: { 'example-preview': { enabled: false } },
 };
 
-const makeCardFixture = () => {
+const makeCardFixture = (kind: 'dm' | 'room' = 'dm') => {
   const room = setup();
   const { client: mx, myUserId: userId } = room;
+  const roomItem = {
+    room,
+    name: 'Studio',
+    kind,
+    badgeLabel: kind === 'dm' ? 'DM · Studio' : 'Studio',
+  };
   const noop = () => undefined;
   const card = (
     entry: CrossRoomThreadIndexEntry,
@@ -67,7 +74,7 @@ const makeCardFixture = () => {
         <AllThreadCardRow
           entry={entry}
           local={local}
-          roomItem={{ room, name: 'Studio', kind: 'dm', badgeLabel: 'DM · Studio' }}
+          roomItem={roomItem}
           scrollRootRef={{ current: null }}
           showRoomBadge={showRoomBadge}
           pinned={false}
@@ -103,18 +110,18 @@ it('shows the DM tile with its disambiguated room name only when the room badge 
   expect(view.container.querySelector('[data-space-thread-room-badge]')).toBeNull();
 });
 
-it('refreshes a mounted room badge when its avatar is set and removed', () => {
-  const { room, mx, card } = makeCardFixture();
+it('refreshes a mounted room badge when its avatar or join rule changes', () => {
+  const { room, mx, card } = makeCardFixture('room');
   mx.reEmitter.reEmit(room.currentState, [RoomStateEvent.Events]);
   const src = 'https://example.org/studio.png';
   vi.spyOn(mx, 'mxcUrlToHttp').mockReturnValue(src);
-  const update = (eventId: string, content: { url?: string }) =>
+  const update = (eventId: string, type: StateEvent, content: Record<string, string>) =>
     act(() =>
       room.currentState.setStateEvents([
         new MatrixEvent({
           event_id: eventId,
           room_id: room.roomId,
-          type: EventType.RoomAvatar,
+          type,
           state_key: '',
           content,
         }),
@@ -123,12 +130,17 @@ it('refreshes a mounted room badge when its avatar is set and removed', () => {
 
   const view = render(card(makeSpaceThreadEntry({ roomId: room.roomId, threadRootId: '$root' })));
   const badge = view.container.querySelector('[data-space-thread-room-badge]')!;
-  expect(badge.querySelector('[data-avatar-fallback-id]')).toBeTruthy();
-  update('$avatar', { url: 'mxc://example.org/studio' });
+  const icon = () => badge.querySelector('[data-avatar-fallback-id] svg')!.innerHTML;
+  const privateIcon = icon();
+  update('$public', StateEvent.RoomJoinRules, { join_rule: JoinRule.Public });
+  expect(icon()).not.toBe(privateIcon);
+  update('$avatar', StateEvent.RoomAvatar, { url: 'mxc://example.org/studio' });
   expect(badge.querySelector('img')?.getAttribute('src')).toBe(src);
-  update('$removed', {});
+  update('$removed', StateEvent.RoomAvatar, {});
   expect(badge.querySelector('img')).toBeNull();
-  expect(badge.querySelector('[data-avatar-fallback-id]')?.textContent).toBe('S');
+  expect(icon()).not.toBe(privateIcon);
+  update('$private', StateEvent.RoomJoinRules, { join_rule: JoinRule.Invite });
+  expect(icon()).toBe(privateIcon);
 });
 
 it('shows renderer previews in the card and its accessible name, but keeps AI titles', () => {

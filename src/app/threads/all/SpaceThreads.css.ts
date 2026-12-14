@@ -1,7 +1,7 @@
 import { createContainer, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { Anchor as AiEditAnchor, PhoneSelection } from '../../composer/aiEdit/ComposerAiEdit.css';
-import { touchBlockReach, touchInlineReach } from '../../ui/kit/Button.css';
+import { touchInlineReach } from '../../ui/kit/Button.css';
 import { ClearButton } from '../../ui/kit/Fields.css';
 import { overviewInset, overviewZIndex } from '../../ui/styles/RoomOverlay.css';
 
@@ -157,7 +157,7 @@ export const ComposerDestinations = style({
   paddingBlock: `${config.space.S200} 0`,
   paddingInline: config.space.S200,
   '@container': {
-    [narrowDestinations]: { flexDirection: 'column', alignItems: 'stretch', gap: toRem(2) },
+    [narrowDestinations]: { flexDirection: 'column', alignItems: 'stretch' },
   },
 });
 export const ComposerDestination = style({
@@ -178,28 +178,40 @@ export const DestinationLocked = style([
     gap: config.space.S200,
   },
 ]);
+const recentDestinationMin = toRem(72);
 export const RecentDestinations = style({
-  display: 'flex',
-  flexWrap: 'wrap',
+  display: 'grid',
+  gridAutoFlow: 'column',
+  gridTemplateColumns: 'max-content',
+  gridAutoColumns: `minmax(${recentDestinationMin}, max-content)`,
   alignItems: 'center',
   columnGap: config.space.S100,
   rowGap: toRem(2),
-  minInlineSize: 0,
   paddingInlineStart: config.space.S300,
   borderInlineStart: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
   '@container': {
-    [narrowDestinations]: { borderInlineStart: 0, paddingInlineStart: 0 },
+    [narrowDestinations]: {
+      display: 'flex',
+      borderInlineStart: 0,
+      paddingInlineStart: 0,
+      flexWrap: 'wrap',
+    },
   },
 });
-// Wrap by the room needed for an avatar and readable text, not by the names' intrinsic lengths.
-const recentDestinationMin = toRem(72);
 export const RecentDestination = style({
-  flex: `1 1 ${recentDestinationMin}`,
-  minInlineSize: `min(100%, ${recentDestinationMin})`,
+  minInlineSize: 0,
   maxInlineSize: '9rem',
   paddingInline: config.space.S100,
   color: color.SurfaceVariant.OnContainer,
-  vars: { [touchInlineReach]: '0px', [touchBlockReach]: toRem(1) },
+  vars: { [touchInlineReach]: '0px' },
+  '@media': { '(pointer: coarse)': { minBlockSize: '44px' } },
+  '@container': {
+    // In the stacked layout, wrap by the readable floor rather than each name's full width.
+    [narrowDestinations]: {
+      flex: `1 1 ${recentDestinationMin}`,
+      minInlineSize: `min(100%, ${recentDestinationMin})`,
+    },
+  },
 });
 
 export const ReadOnlyNotice = style({

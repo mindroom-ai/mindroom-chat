@@ -31,6 +31,7 @@ import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
 const PASSWORD = 'space-threads-e2e-password';
 const SPACE_NAME = 'Dev Workspace';
+const CI_ROOM_NAME = 'Build Coordination';
 const RUN = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const SHOTS_DIR =
   process.env.CAPTURE_SHOTS === '1'
@@ -182,7 +183,7 @@ const seedWorkspace = async (): Promise<SeededWorkspace> => {
   await addRoomToSpace(HOMESERVER, user.accessToken, platformSpaceId, infra.roomId);
 
   const ci = await createThreadFixture(HOMESERVER, user.accessToken, {
-    name: 'ci-runners',
+    name: CI_ROOM_NAME,
     topic: 'Build cache and CI jobs',
     rootBody: 'Cache build artifacts across runners',
     replyBody: 'Cut median CI job runtime by 40%.',
@@ -351,7 +352,7 @@ test.describe.serial('Space Threads overview', () => {
       await expect(threadsPage.getByText('Migrate session cache to Redis cluster')).toBeHidden();
 
       const excludeCI = roomsPanel.getByRole('button', {
-        name: 'Exclude: ci-runners',
+        name: `Exclude: ${CI_ROOM_NAME}`,
         exact: true,
       });
       await excludeCI.click();
@@ -472,6 +473,7 @@ test.describe.serial('Space Threads overview', () => {
       await expect(threadsPage.getByText('Blue-green deploy rollback checklist')).toBeVisible();
 
       // Pick backend-api, then quick-switch the draft to infra-ops without retyping it.
+      await page.setViewportSize({ width: 1160, height: 800 });
       const composer = page.locator('[data-space-composer]');
       const picker = composer.locator('[data-space-composer-picker] button');
       await picker.click();
@@ -487,6 +489,12 @@ test.describe.serial('Space Threads overview', () => {
       const composerInput = composer.locator('[contenteditable="true"]');
       await composerInput.fill('Rotate staging TLS certificates');
       const recent = composer.getByRole('group', { name: 'Recent' });
+      const label = recent.getByText(CI_ROOM_NAME, { exact: true });
+      await expect
+        .poll(() => label.evaluate((el) => el.scrollWidth - el.clientWidth), {
+          message: 'the full Recent room name fits at 1160px',
+        })
+        .toBe(0);
       await recent.getByRole('button', { name: 'Post to infra-ops', exact: true }).click();
       await expect(composer).toHaveAttribute('data-space-composer-active-target', infraRoomId);
       await expect(
@@ -617,6 +625,8 @@ test.describe.serial('Space Threads overview', () => {
             const tile = el.firstElementChild!.getBoundingClientRect();
             const label = el.lastElementChild!;
             return (
+              buttonRect.top === row.top &&
+              buttonRect.height >= 44 &&
               buttonRect.left >= row.left &&
               buttonRect.right <= row.right &&
               tile.left >= buttonRect.left &&
@@ -625,7 +635,7 @@ test.describe.serial('Space Threads overview', () => {
               (!short || label.clientWidth >= label.scrollWidth)
             );
           }, name === 'Lab'),
-          `the tile and label fit for ${name}`
+          `the shortcut for ${name} fits in one row with a 44px tap target`
         ).toBe(true);
       }
     } finally {
