@@ -1236,6 +1236,7 @@
         "relayDescription": "Sende eine Kopplungsanfrage an {{mac}}. Du bestätigst den 6-stelligen Code und wählst Vollzugriff oder Grenzen auf deinem Mac.",
         "selectMac": "Mac auswählen",
         "sendToMac": "An {{mac}} senden",
+        "sessionId": "Sitzungs-ID",
         "waitingOnMac": "Warte auf Bestätigung auf {{mac}}..."
       },
       "browserControl": {
@@ -1310,6 +1311,7 @@
         "statusRuntimeMissing": "Laufzeit fehlt"
       },
       "consent": {
+        "externalOperator": "Externer Betreiber",
         "sharedDisclosure": "Dieser freigegebene Agent wird von einem externen Betreiber betrieben. Erlaube den Zugriff nur, wenn du dem Betreiber vertraust.",
         "fullDisclosure": "{{agent}} kann deinen Bildschirm sehen, jede App steuern und Shell-Befehle als dein macOS-Benutzer ausführen, auch nach einem Neustart. MindRoom fragt nicht jedes Mal nach. macOS kann weiterhin nach Bildschirmzugriff fragen. Du kannst den Zugriff jederzeit über die Menüleiste stoppen.",
         "reconnectDescription": "Diese Verbindung wurde mit einer älteren Version von MindRoom eingerichtet. Verbinde {{agent}} einmal neu, um den dauerhaften Vollzugriff wieder zu aktivieren.",
@@ -1322,15 +1324,14 @@
       "incoming": {
         "controllerDevice": "Gerät: {{device}}",
         "decline": "Ablehnen",
-        "failedTitle": "{{agent}} konnte nicht gekoppelt werden",
+        "failedTitle": "Kopplung fehlgeschlagen",
         "sasHint": "Stelle vor dem Bestätigen sicher, dass dieser 6-stellige Code mit {{requester}} übereinstimmt.",
-        "title": "{{agent}} von {{requester}} koppeln?"
+        "title": "Kopplungsanfrage"
       },
       "limits": {
         "addFolder": "Ordner hinzufügen...",
         "allowShellOnMac": "Shell-Befehle auf diesem Mac erlauben",
         "foldersLabel": "Schreibgeschützte Ordner",
-        "fullNote": "Vollzugriff bis zum Widerruf aktiviert Vollbildsteuerung und automatisch genehmigte Shell-Befehle bis zum Widerruf.",
         "fullReconnectNote": "Diese Verbindung muss einmal neu hergestellt werden, bevor dauerhafter Vollzugriff möglich ist (Steuerung des gesamten Bildschirms und automatische Genehmigung von Shell-Befehlen bis zum Widerruf).",
         "fullScreen": "Vollbild (primary-screen)",
         "gui15m": "Steuerung für 15 Min. erlauben",
@@ -1344,7 +1345,7 @@
         "needCapability": "Aktiviere Vollbild, mindestens eine App, einen Ordner oder Shell-Befehle.",
         "noAppsFound": "Keine installierten Mac-Apps gefunden.",
         "noFolders": "Keine schreibgeschützten Ordner hinzugefügt.",
-        "perAgentHeading": "Steuerung und Shell-Freigabe für {{agent}} (pro Agent)",
+        "perAgentHeading": "Grenzen pro Agent",
         "removeFolder": "Entfernen",
         "save": "Mit Grenzen erlauben",
         "saveChanges": "Grenzen speichern",
@@ -1460,13 +1461,10 @@
         "signingIn": "Anmeldung auf diesem Mac..."
       },
       "title": {
-        "allowFull": "{{agent}} Vollzugriff auf diesen Mac erlauben?",
-        "browserPair": "{{agent}} Zugriff auf deinen Mac geben",
-        "chooseLimits": "Grenzen für {{agent}} festlegen",
+        "chooseLimits": "Grenzen festlegen",
         "default": "Mac-Computerzugriff",
-        "editLimits": "Grenzen für {{agent}} bearbeiten",
-        "manageAgent": "{{agent}} auf diesem Mac",
-        "pickAgent": "Einem Agenten Zugriff auf diesen Mac geben"
+        "editLimits": "Grenzen bearbeiten",
+        "manageAgent": "{{agent}} auf diesem Mac"
       },
       "unavailable": {
         "description": "Mac-Computerzugriff ist auf diesem Gerät nicht verfügbar."

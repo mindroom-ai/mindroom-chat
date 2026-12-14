@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { Modal500 } from './Modal500';
@@ -12,10 +12,25 @@ vi.mock('./Modal500.css', () => ({
   PhoneModal: 'modal-phone-fill',
 }));
 vi.unmock('./glass/GlassPrimitives');
-// jsdom lays nothing out, so focus-trap finds no tabbable node; the trap is not under test here.
-vi.mock('focus-trap-react', () => ({
-  FocusTrap: ({ children }: { children: React.ReactNode }) => children,
-}));
+vi.mock('focus-trap-react', async (importOriginal) => {
+  const { FocusTrap } = await importOriginal<typeof import('focus-trap-react')>();
+  return {
+    // Layout-only tests skip the trap. The focus test must ignore jsdom's missing layout.
+    FocusTrap: (props: React.ComponentProps<typeof FocusTrap>) =>
+      props.focusTrapOptions?.initialFocus ? (
+        <FocusTrap
+          {...props}
+          focusTrapOptions={{
+            ...props.focusTrapOptions,
+            delayInitialFocus: false,
+            tabbableOptions: { displayCheck: 'none' },
+          }}
+        />
+      ) : (
+        props.children
+      ),
+  };
+});
 
 const open = (screenSize: ScreenSize, fillPhoneScreen?: boolean) => {
   render(
@@ -33,6 +48,32 @@ const open = (screenSize: ScreenSize, fillPhoneScreen?: boolean) => {
 afterEach(cleanup);
 
 describe('Modal500', () => {
+  it('keeps focus inside a dialog when all actions become disabled', () => {
+    const requestClose = vi.fn();
+    const content = (busy: boolean) => (
+      <ScreenSizeProvider value={ScreenSize.Desktop}>
+        <button type="button">Outside</button>
+        <Modal500 requestClose={requestClose} focusDialog closeDisabled={busy}>
+          <h2>Pairing request</h2>
+          <button type="button" disabled={busy}>
+            Allow
+          </button>
+        </Modal500>
+      </ScreenSizeProvider>
+    );
+    const { rerender } = render(content(false));
+    const dialog = screen.getByRole('dialog');
+    expect(document.activeElement).toBe(dialog);
+    screen.getByRole('button', { name: 'Allow' }).focus();
+
+    rerender(content(true));
+    screen.getByRole('button', { name: 'Outside' }).focus();
+    expect(document.activeElement).toBe(dialog);
+    fireEvent.keyDown(document.activeElement ?? dialog, { key: 'Tab' });
+    expect(document.activeElement).toBe(dialog);
+    expect(requestClose).not.toHaveBeenCalled();
+  });
+
   it('offers a notice place inside the dialog, after its content', () => {
     const { dialog } = open(ScreenSize.Desktop);
     // Inside, the focus the dialog holds reaches a notice; last, its first control stays first.

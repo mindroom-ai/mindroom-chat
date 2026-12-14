@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import classNames from 'classnames';
 import { Box, Button, Spinner, Text, color } from 'folds';
@@ -13,6 +13,7 @@ import {
 } from '../lib/desktopAccessStatus';
 import type { DesktopAccessControllerConfig, DesktopBrowserMode } from '../lib/desktopBridge';
 import { errorMessage } from '../lib/errorMessage';
+import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { isDesktopAccessAvailable } from '../lib/nativeShell';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
@@ -37,6 +38,7 @@ import {
   useDesktopT,
 } from './desktopAccessHelpers';
 import { BrowserControlSection } from './BrowserControlSection';
+import { MacAccessButton } from './MacAccessPanel';
 import { ExtensionSetupTile } from './ExtensionSetupTile';
 import { PermissionsRow } from './PermissionsRow';
 import { OtherAccountsSection } from './OtherAccountsSection';
@@ -47,6 +49,9 @@ type StatusPillInfo = {
   label: string;
   tone: keyof typeof css.StatusPillTone;
 };
+
+const actionSlot = (stacked: boolean, actions: ReactNode) =>
+  stacked ? { children: actions } : { after: actions };
 
 /** Settings -> This Mac: account-scoped controls and device-wide permissions and revoke-all. */
 export function ThisMacSettingsPage(props: SettingsPageProps) {
@@ -61,6 +66,7 @@ function ThisMacSettings({
   accountKey,
 }: SettingsPageProps & { mx: MatrixClient; accountKey: string | null }) {
   const dt = useDesktopT();
+  const screenSize = useScreenSizeContext();
   const setModalRequest = useSetAtom(desktopAccessModalAtom);
   const desktopAvailable = isDesktopAccessAvailable();
   const {
@@ -194,6 +200,21 @@ function ThisMacSettings({
   const lastError = deviceSnapshot?.helperError ?? snapshot?.status?.bridge.last_error ?? null;
   const pairing = snapshot?.status?.pairing;
   const displayError = actionError ?? loadError ?? (available ? deviceSnapshot?.helperError : null);
+  const revokeAll = (
+    <MacAccessButton
+      tone="critical"
+      fill="Soft"
+      disabled={!hasAnythingToRevoke || busyKey !== null}
+      pending={busyKey === 'revokeAll'}
+      onClick={() =>
+        void runAction('revokeAll', async () =>
+          unwrapDesktopResult(await requireDesktopAccess().revokeAll())
+        )
+      }
+    >
+      {revokeAllLabel}
+    </MacAccessButton>
+  );
 
   return (
     <SettingsPageFrame
@@ -240,24 +261,7 @@ function ThisMacSettings({
               'featureUi.desktopAccess.settings.revokeAllAccountsDescription',
               'Disconnect all paired agents on every account and immediately stop computer access on this Mac.'
             )}
-            after={
-              <Button
-                type="button"
-                size="300"
-                radii="300"
-                variant="Critical"
-                fill="Soft"
-                disabled={!hasAnythingToRevoke || busyKey !== null}
-                before={busyKey === 'revokeAll' ? <Spinner size="100" /> : undefined}
-                onClick={() =>
-                  void runAction('revokeAll', async () =>
-                    unwrapDesktopResult(await requireDesktopAccess().revokeAll())
-                  )
-                }
-              >
-                <Text size="B300">{revokeAllLabel}</Text>
-              </Button>
-            }
+            {...actionSlot(screenSize === ScreenSize.Mobile, <Box>{revokeAll}</Box>)}
           />
         )}
       </SettingsSection>
@@ -302,8 +306,9 @@ function ThisMacSettings({
                           )
                         : ctrl.user_id
                     }
-                    after={
-                      <Box alignItems="Center" gap="200" wrap="Wrap">
+                    {...actionSlot(
+                      screenSize !== ScreenSize.Desktop,
+                      <div className={css.PairedAgentActions}>
                         <span
                           className={classNames(
                             css.StatusPill,
@@ -325,52 +330,38 @@ function ThisMacSettings({
                           </Text>
                         </span>
                         {control === 'paused' && (
-                          <Button
-                            type="button"
+                          <MacAccessButton
                             aria-label={dt(
                               'featureUi.desktopAccess.actions.resumeControlForAgent',
                               'Resume Control for {{agent}}',
                               { agent: primaryName }
                             )}
-                            size="300"
-                            radii="300"
-                            variant="Primary"
+                            size="sm"
+                            tone="primary"
                             fill="Soft"
                             disabled={busyKey !== null}
-                            before={busyKey === resumeKey ? <Spinner size="100" /> : undefined}
+                            pending={busyKey === resumeKey}
                             onClick={() => resumeControl(ctrl, primaryName)}
                           >
-                            <Text size="B300">
-                              {dt(
-                                'featureUi.desktopAccess.actions.resumeControl',
-                                'Resume Control'
-                              )}
-                            </Text>
-                          </Button>
+                            {dt('featureUi.desktopAccess.actions.resumeControl', 'Resume Control')}
+                          </MacAccessButton>
                         )}
-                        <Button
-                          type="button"
-                          size="300"
-                          radii="300"
-                          variant="Secondary"
+                        <MacAccessButton
+                          size="sm"
                           fill="Soft"
                           disabled={busyKey !== null}
                           onClick={() =>
                             setModalRequest({ agentUserId: ctrl.user_id, agentName: primaryName })
                           }
                         >
-                          <Text size="B300">
-                            {dt('featureUi.desktopAccess.settings.manage', 'Manage')}
-                          </Text>
-                        </Button>
-                        <Button
-                          type="button"
-                          size="300"
-                          radii="300"
-                          variant="Critical"
+                          {dt('featureUi.desktopAccess.settings.manage', 'Manage')}
+                        </MacAccessButton>
+                        <MacAccessButton
+                          size="sm"
+                          tone="critical"
                           fill="None"
                           disabled={busyKey !== null}
-                          before={busyKey === disconnectKey ? <Spinner size="100" /> : undefined}
+                          pending={busyKey === disconnectKey}
                           onClick={() => {
                             void runAction(disconnectKey, async () => {
                               const outcome = await disconnectAgentFromThisMac(
@@ -384,12 +375,10 @@ function ThisMacSettings({
                             });
                           }}
                         >
-                          <Text size="B300">
-                            {dt('featureUi.desktopAccess.actions.disconnect', 'Disconnect')}
-                          </Text>
-                        </Button>
-                      </Box>
-                    }
+                          {dt('featureUi.desktopAccess.actions.disconnect', 'Disconnect')}
+                        </MacAccessButton>
+                      </div>
+                    )}
                   />
                 );
               })
@@ -449,7 +438,7 @@ function ThisMacSettings({
             >
               <PermissionsRow
                 snapshot={deviceSnapshot}
-                showWhenAllGranted
+                showGranted
                 offerDirectCapture={
                   busyKey === null &&
                   accounts.some(({ status }) => hasDesktopGuiPolicy(status.config))
