@@ -12,6 +12,10 @@ test.describe('live shell i18n', () => {
   }) => {
     test.slow();
 
+    test.skip(
+      process.env.E2E_USERNAME === undefined && process.env.E2E_HOMESERVER === undefined,
+      'No live Matrix configuration'
+    );
     const homeserver = getHomeserver();
     expect(homeserver, 'Live i18n requires the disposable homeserver').toBe(DISPOSABLE_HOMESERVER);
     const { accessToken, userId, username, password } = await registerDisposableUser(
@@ -71,9 +75,9 @@ test.describe('live shell i18n', () => {
       const homeNav = page.getByRole('navigation', { name: home, exact: true });
       const homeSearch = homeNav.getByRole('button', { name: find, exact: true });
       const railSearch = page.getByRole('button', { name: openPalette, exact: true });
-      await expect(page.getByRole('button', { name: 'Threads', exact: true })).toBeVisible({
-        timeout: 30_000,
-      });
+      await expect(page.getByRole('button', { name: 'Threads', exact: true })).toBeVisible(
+        language === 'en' ? undefined : { timeout: 30_000 }
+      );
       await expect(railSearch).toBeVisible();
 
       const dialog = page.getByRole('dialog', { name: palette, exact: true });
