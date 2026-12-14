@@ -1293,7 +1293,25 @@ describe('composer model picker', () => {
       await click(row);
       await keyDown(document.activeElement!, 'ArrowLeft');
       expect(document.activeElement).toBe(list());
-      expect(row.textContent).toContain('Use model default effort');
+      expect(row.querySelector('.RoomDefaultDetail')?.textContent).toBe('Use model default effort');
+      expect(state.selectModel).not.toHaveBeenCalled();
+      await keyDown(list()!, 'Enter');
+      expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(luna.key);
+    });
+
+    it('applies the inspected model with Enter after a catalog insertion', async () => {
+      const state = levelled({ override: sol.key });
+      await open(state);
+      await keyDown(list()!, 'ArrowDown');
+      await keyDown(list()!, 'Enter');
+      expect(document.activeElement).toBe(radio('Low, default'));
+
+      const added = { key: 'nova', id: 'nova', display_name: 'Nova', provider: luna.provider };
+      const models = [...state.models.slice(0, -1), added, luna];
+      act(() => root.render(<ModelPicker state={{ ...state, models }} />));
+
+      await keyDown(document.activeElement!, 'ArrowLeft');
+      expect(document.activeElement).toBe(list());
       expect(state.selectModel).not.toHaveBeenCalled();
       await keyDown(list()!, 'Enter');
       expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(luna.key);
@@ -1481,8 +1499,9 @@ describe('composer model picker', () => {
       });
 
       it('opens another model directly on a tap and goes back without writing', async () => {
-        const state = levelled({ override: 'fast' });
+        const state = levelled({ override: 'fast', models: [...longCatalog(), luna] });
         await openOnPhone(state);
+        search().focus();
         await click(optionNamed(luna.display_name));
         expect(list()).toBeNull();
         expect(column()?.getAttribute('data-mode')).toBe('view');
@@ -1546,6 +1565,25 @@ describe('composer model picker', () => {
             </ScreenSizeProvider>
           )
         );
+
+      it.each([false, true])(
+        'returns from an Enter preview in Search (field removed: %s)',
+        async (fieldRemoved) => {
+          mocks.touch = true;
+          const state = levelled({ models: [...longCatalog(), luna] });
+          await openOnPhone(state);
+          expect(document.activeElement).toBe(list());
+          search().focus();
+          input(search(), luna.display_name);
+          await keyDown(search(), 'Enter');
+          expect(document.activeElement).toBe(radio('Low, default'));
+
+          if (fieldRemoved) show({ ...state, models: [luna] });
+          await click(back()!);
+          expect(document.activeElement).toBe(fieldRemoved ? list() : search());
+          expect(state.selectModel).not.toHaveBeenCalled();
+        }
+      );
 
       it('only shows discovery status under the levels when unready or retrying', async () => {
         const state = levelled({ override: 'sol', loading: true });

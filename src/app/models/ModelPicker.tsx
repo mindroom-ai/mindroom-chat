@@ -198,10 +198,10 @@ function ModelPickerPanel({
     : '';
   const columnRef = useRef<HTMLDivElement>(null);
   // On a phone the levels show in place of the models, opened from a model or the Effort row.
-  const [levelsShown, setLevelsShown] = useState<false | 'list' | 'entry'>(false);
+  const [levelsShown, setLevelsShown] = useState<false | 'list' | 'search' | 'entry'>(false);
   const [preview, setPreview] = useState<{ runtimeId: string; key: string }>();
   const entryRef = useRef<HTMLButtonElement>(null);
-  /** Back from the levels, the keys return to the model list or the Effort row. */
+  /** Back from the levels, restore focus after the opener remounts. */
   const backRef = useRef<typeof levelsShown>(false);
   /** The filter field or the list, whichever the keys left for the levels. */
   const columnOriginRef = useRef<HTMLElement>(undefined);
@@ -244,10 +244,13 @@ function ModelPickerPanel({
     item.kind === 'default'
       ? state.override === null && (!!roomSetting || !!state.runtime)
       : !!state.runtime && state.override === item.model.key;
-  // The highlight sits on the current choice, also once a late catalog lists it, until the user
-  // moves it with the keys, the pointer or the filter.
-  const [movedIndex, setMovedIndex] = useState<number>();
-  const activeIndex = movedIndex ?? Math.max(items.findIndex(isCurrent), 0);
+  // Follow the current choice until the user moves. A filter edit or missing moved item starts at
+  // the first result, while a moved item that is still listed keeps its highlight across refreshes.
+  const [movedId, setMovedId] = useState<string | null>();
+  const activeIndex = Math.max(
+    items.findIndex(movedId === undefined ? isCurrent : (item) => pickerItemId(item) === movedId),
+    0
+  );
   const activeItem = items[activeIndex];
   const activeId = activeItem ? optionId(listId, pickerItemId(activeItem)) : undefined;
   const mutationsDisabled = !state.canMutate;
@@ -291,15 +294,10 @@ function ModelPickerPanel({
     (listRef.current ?? entryRadio(columnRef.current))?.focus();
   });
 
-  useEffect(() => {
-    if (movedIndex === undefined || movedIndex < items.length) return;
-    setMovedIndex(Math.max(items.length - 1, 0));
-  }, [movedIndex, items.length]);
-
   // The list comes back from the levels at its top, so the highlight scrolls in again.
   useEffect(() => {
     document.getElementById(activeId ?? '')?.scrollIntoView?.({ block: 'nearest' });
-  }, [activeId, levelsShown]);
+  }, [activeId, activeIndex, levelsShown]);
 
   // Opening levels takes focus to the checked level, or the default for a preview.
   useEffect(() => {
@@ -307,21 +305,21 @@ function ModelPickerPanel({
     if (levelsOpen || (!stacked && previewKey)) {
       entryRadio(columnRef.current)?.focus();
     } else if (backRef.current) {
-      const back = backRef.current === 'list' ? listRef : entryRef;
+      const back = { list: listRef, search: inputRef, entry: entryRef }[backRef.current];
       backRef.current = false;
-      back.current?.focus();
+      (back.current ?? listRef.current)?.focus();
     }
   }, [levelsShown, levelsOpen, previewKey, stacked]);
 
-  const selectItem = (item: PickerItem, index: number) => {
+  const selectItem = (item: PickerItem, fromSearch = false) => {
     if (disabledItem(item)) return;
     if (item.kind === 'model' && runtimeId && opensLevels(item.model)) {
       columnOriginRef.current =
         (document.activeElement === inputRef.current ? inputRef.current : listRef.current) ??
         undefined;
-      setMovedIndex(index);
+      setMovedId(pickerItemId(item));
       setPreview({ runtimeId, key: item.model.key });
-      if (stacked) setLevelsShown('list');
+      if (stacked) setLevelsShown(fromSearch ? 'search' : 'list');
       return;
     }
     // The current choice needs no command; choosing it again only closes the menu. A current model
@@ -361,19 +359,17 @@ function ModelPickerPanel({
   // The filter field or the list holds focus; the arrows move the highlight.
   const handleKeyDown: KeyboardEventHandler<HTMLElement> = (event) => {
     if (isComposingKey(event)) return;
-    if (event.key === 'ArrowDown') {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
-      if (items.length) setMovedIndex((activeIndex + 1) % items.length);
-      return;
-    }
-    if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      if (items.length) setMovedIndex((activeIndex - 1 + items.length) % items.length);
+      if (!items.length) return;
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      const next = items[(activeIndex + step + items.length) % items.length];
+      if (next) setMovedId(pickerItemId(next));
       return;
     }
     if (event.key === 'Enter' && activeItem) {
       event.preventDefault();
-      if (!event.repeat) selectItem(activeItem, activeIndex);
+      if (!event.repeat) selectItem(activeItem, event.currentTarget === inputRef.current);
       return;
     }
     // Right moves into the levels, onto the checked one, else the default; in the filter field
@@ -402,13 +398,16 @@ function ModelPickerPanel({
 
   const handleQuery: ChangeEventHandler<HTMLInputElement> = (event) => {
     setQuery(event.currentTarget.value);
-    setMovedIndex(0);
+    setMovedId(null);
     if (resultsRef.current) resultsRef.current.scrollTop = 0;
   };
 
-  const option = (item: PickerItem, index: number) => {
+  const option = (item: PickerItem) => {
+    const itemId = pickerItemId(item);
+    const id = optionId(listId, itemId);
     const selected = isCurrent(item);
     const inspected = item.kind === 'model' && item.model.key === previewKey;
+    const wrapsDetail = item.kind === 'default' || inspected;
     const hasChevron = item.kind === 'model' && opensLevels(item.model);
     const effortHint = hasChevron
       ? t('mindroomUi.models.modelPicker.effortFor', { model: item.model.display_name })
@@ -417,18 +416,18 @@ function ModelPickerPanel({
       // Keyboard activation belongs to the filter field or the list, which keeps DOM focus.
       // eslint-disable-next-line jsx-a11y/click-events-have-key-events
       <div
-        key={pickerItemId(item)}
-        id={optionId(listId, pickerItemId(item))}
+        key={itemId}
+        id={id}
         role="option"
         aria-selected={selected}
         aria-disabled={disabledItem(item)}
         aria-description={inspected ? item.model.id : effortHint}
         className={css.Option}
-        data-active={index === activeIndex}
+        data-active={id === activeId}
         tabIndex={-1}
         onMouseDown={(event) => event.preventDefault()}
-        onPointerMove={() => setMovedIndex(index)}
-        onClick={() => selectItem(item, index)}
+        onPointerMove={() => setMovedId(itemId)}
+        onClick={() => selectItem(item)}
       >
         <span className={css.OptionIcon} aria-hidden="true">
           {item.kind === 'default' ? (
@@ -449,7 +448,7 @@ function ModelPickerPanel({
           {item.kind === 'default' && defaults.agents && (
             <span className={css.RoomDefaultDetail}>{defaults.agents}</span>
           )}
-          <span className={item.kind === 'default' ? css.RoomDefaultDetail : css.OptionDetail}>
+          <span className={wrapsDetail ? css.RoomDefaultDetail : css.OptionDetail}>
             {item.kind === 'default'
               ? defaults.description
               : inspected
@@ -568,7 +567,7 @@ function ModelPickerPanel({
           onKeyDown={handleKeyDown}
           className={css.Results}
         >
-          {defaultVisible && option({ kind: 'default' }, 0)}
+          {defaultVisible && option({ kind: 'default' })}
 
           {groups.map(([provider, models]) => {
             const account = usageSnapshot
@@ -597,12 +596,7 @@ function ModelPickerPanel({
                     <InlineQuotaSummary id={quotaId} account={account} />
                   )}
                 </div>
-                {models.map((model) =>
-                  option(
-                    { kind: 'model', model },
-                    items.findIndex((item) => item.kind === 'model' && item.model.key === model.key)
-                  )
-                )}
+                {models.map((model) => option({ kind: 'model', model }))}
               </div>
             );
           })}
