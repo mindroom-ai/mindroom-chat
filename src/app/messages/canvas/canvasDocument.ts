@@ -397,24 +397,31 @@ export const WEBRTC_LOCKDOWN_SCRIPT = `
   });
 `;
 
-// The browser also dispatches click for Enter on an anchor. Add the bubble listener during
-// capture so the page's existing handlers, even on window, get to cancel first.
+// The browser also dispatches click for Enter on an anchor.
 const linkScript = `
+  const httpHref = (link) => {
+    if (link.isContentEditable || link.hasAttribute('download')) return;
+    const href = link.getAttribute('href');
+    if (href && ${ABSOLUTE_HTTP_LINK}.test(href.trim())) return href;
+  };
   const listenForLink = (event) => {
     if (!event.isTrusted || !event.cancelable || event.altKey ||
         event.button !== (event.type === 'click' ? 0 : 1)) return;
     const link = event.composedPath().find((node) => node instanceof HTMLAnchorElement);
-    if (!link) return;
-    const follow = (next) => {
-      if (next !== event || event.defaultPrevented || link.isContentEditable || link.hasAttribute('download')) return;
-      const href = link.getAttribute('href');
-      if (!href || !${ABSOLUTE_HTTP_LINK}.test(href.trim())) return;
-      event.preventDefault();
-      parent.postMessage({ type: '${CANVAS_LINK_MESSAGE}', version: 1, href }, '*');
-    };
-    addEventListener(event.type, follow);
-    // Cleanup also runs when the page stops propagation before the event reaches window.
-    setTimeout(() => removeEventListener(event.type, follow), 0);
+    if (!link || !httpHref(link)) return;
+    // Send the browser's default action to a popup the sandbox denies, rather than let it
+    // navigate the canvas. Leave cancellation to the page, even if it stops propagation.
+    const target = link.getAttribute('target');
+    if (target !== '_blank') link.setAttribute('target', '_blank');
+    setTimeout(() => {
+      if (target !== '_blank' && link.getAttribute('target') === '_blank') {
+        if (target === null) link.removeAttribute('target');
+        else link.setAttribute('target', target);
+      }
+      if (event.defaultPrevented) return;
+      const href = httpHref(link);
+      if (href) parent.postMessage({ type: '${CANVAS_LINK_MESSAGE}', version: 1, href }, '*');
+    }, 0);
   };
   addEventListener('click', listenForLink, true);
   addEventListener('auxclick', listenForLink, true);
@@ -586,7 +593,8 @@ export const buildCanvasPage = (
 };
 
 // The wrapper's own activation propagates up from clicks inside the canvas frame, never down
-// from Chat, and cannot be tampered with by agent scripts. It attests an intent, not a destination.
+// from Chat, and cannot be tampered with by agent scripts. It attests recent canvas activation,
+// not that the user clicked a particular link.
 const canvasRelay = (externalLinks: boolean) => `
   window.addEventListener('message', (event) => {
     if (event.source !== frame.contentWindow || event.origin !== 'null') return;

@@ -66,10 +66,12 @@ const buildInteractiveCanvasHtml = (label: string, probeUrl: string): string => 
   <button id="inc" type="button">Increment</button>
   <button id="save" type="button">Save State</button>
   <button id="escape-inner" type="button">Escape Inner</button>
-  <div>
+  <div id="link-card">
     <a id="notes" href="${FIELD_NOTES_URL}"><span>Read the field notes</span></a>
+    <a id="handled" href="${MAP_URL}">Handled by canvas</a>
+  </div>
+  <div>
     <a id="map" href="${MAP_URL}" target="_blank">View trail map</a>
-    <a id="handled" href="${FIELD_NOTES_URL}">Handled by canvas</a>
     <a id="unsafe" href="https://example.org/private?access_token=example" target="_blank">Private link</a>
     <button id="scripted" type="button">Scripted link</button>
   </div>
@@ -100,7 +102,8 @@ const buildInteractiveCanvasHtml = (label: string, probeUrl: string): string => 
   document.getElementById('escape-inner').addEventListener('click', () => {
     window.location.assign('about:blank');
   });
-  window.addEventListener('click', (event) => {
+  document.getElementById('link-card').addEventListener('click', (event) => {
+    event.stopPropagation();
     if (event.target.id === 'handled') event.preventDefault();
   });
   document.getElementById('scripted').addEventListener('click', () => {
@@ -672,8 +675,8 @@ test.describe('Electron script policy and canvas frame', () => {
       expect(remoteAssetHits).toBe(0);
       await expect(inlineInner.locator('#saved')).toHaveText('none');
 
-      // Real clicks on a scripted opener, an opted-out anchor and a policy-denied URL do nothing.
-      for (const id of ['scripted', 'handled', 'unsafe']) {
+      // A real click that stops propagation still asks, unless the canvas also prevents default.
+      for (const id of ['scripted', 'unsafe', 'handled']) {
         await inlineInner.locator(`#${id}`).click();
         await expect(linkDialog).not.toBeVisible();
       }
@@ -696,6 +699,7 @@ test.describe('Electron script policy and canvas frame', () => {
       await openLink.click();
       await expect(linkDialog).not.toBeVisible();
       await expect.poll(externalOpens).toEqual([FIELD_NOTES_URL]);
+      await expect(notes).not.toHaveAttribute('target');
       await expect(inlineInner.locator('#count')).toHaveText('1');
 
       // 2a. Navigating the wrapper frame itself restarts the inline canvas with the same document and runs again.
@@ -812,6 +816,11 @@ test.describe('Electron script policy and canvas frame', () => {
         'v3-panel',
         true
       );
+
+      await panelInner.locator('#handled').click();
+      await panelInner.locator('#notes').click();
+      await expect(linkDialog.getByText(FIELD_NOTES_URL, { exact: true })).toBeVisible();
+      await cancelLink.click();
 
       // The raw panel's _blank anchor also asks, including on middle click.
       const map = panelInner.locator('#map');
