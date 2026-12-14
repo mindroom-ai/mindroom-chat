@@ -282,7 +282,7 @@ describe('DesktopTitlebarControls', () => {
     store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [ROOM, PEOPLE] });
     render(frame({ canCollapse: false }, '/next', store));
     for (const name of ['Room', 'Cross-room fork', 'Cancel fork', 'Global threads']) {
-      fireEvent.click(screen.getByRole('link', { name, exact: true }));
+      fireEvent.click(screen.getByRole('link', { name }));
     }
 
     fireEvent.click(screen.getByRole('button', { name: 'Recently opened' }));

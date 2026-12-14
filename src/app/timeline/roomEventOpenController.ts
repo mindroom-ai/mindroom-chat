@@ -522,9 +522,11 @@ export const useRoomEventRouteOpenController = ({
     // Activity can disconnect this effect without letting it observe the intervening thread route.
     let current = true;
     const publish = threadId ? undefined : setInRoomEventRoute;
-    void openRoomEventRouteRef.current(eventId, () => current, entryReturned).then((inRoom) => {
-      if (current && inRoom) publish?.({ roomId, eventId });
-    });
+    void openRoomEventRouteRef
+      .current(eventId, () => current, entryReturned)
+      .then((inRoom) => {
+        if (current && inRoom) publish?.({ roomId, eventId });
+      });
     return () => {
       current = false;
       publish?.(undefined);
