@@ -329,6 +329,16 @@ describe('composer model picker', () => {
     }
   );
 
+  it('applies a plain model key to the next thread and closes immediately', async () => {
+    const state = createState();
+    mocks.useModelPicker.mockReturnValue(state);
+    act(() => root.render(<ThreadModelPicker room={{ roomId: '!room:test' } as Room} newThread />));
+    await click(screen.getByRole('button', { name: /^Choose model for the next thread/ }));
+    await click(optionNamed('Quick helper'));
+    expect(state.selectModel).toHaveBeenCalledExactlyOnceWith('fast');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('previews a next-thread model and closes immediately on the local level pick', async () => {
     const models = createState().models.map((model): ModelCatalogEntry =>
       model.key === 'reset'
@@ -1229,12 +1239,14 @@ describe('composer model picker', () => {
       const state = levelled({ override: sol.key, reasoning: 'low' });
       await open(state);
       const row = optionNamed(luna.display_name);
+      expect(row.getAttribute('aria-description')).toBe(`Effort for ${luna.display_name}`);
       await click(row);
 
       expect(state.selectModel).not.toHaveBeenCalled();
       expect(list()).not.toBeNull();
       expect(container.querySelector('[role="status"]')).toBeNull();
       expect(row.getAttribute('aria-selected')).toBe('false');
+      expect(row.getAttribute('aria-description')).toBe(luna.id);
       expect(optionNamed(sol.display_name).getAttribute('aria-selected')).toBe('true');
       expect(group()?.getAttribute('aria-label')).toBe(`Effort for ${luna.display_name}`);
       expect(radios().every((radio) => radio.getAttribute('aria-checked') === 'false')).toBe(true);
@@ -1481,7 +1493,12 @@ describe('composer model picker', () => {
         expect(list()).toBe(document.activeElement);
         expect(optionNamed(luna.display_name).textContent).toContain('Use model default effort');
         expect(state.selectModel).not.toHaveBeenCalled();
+        await click(entry()!);
+        expect(document.activeElement).toBe(radio('Low, default'));
+        await click(back()!);
+        expect(document.activeElement).toBe(entry());
         // Reopen the levels from the list, then pick one.
+        screen.getByRole('listbox').focus();
         await keyDown(list()!, 'ArrowRight');
         expect(document.activeElement).toBe(radio('Low, default'));
         await click(radio('Medium'));

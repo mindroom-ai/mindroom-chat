@@ -198,11 +198,11 @@ function ModelPickerPanel({
     : '';
   const columnRef = useRef<HTMLDivElement>(null);
   // On a phone the levels show in place of the models, opened from a model or the Effort row.
-  const [levelsShown, setLevelsShown] = useState(false);
+  const [levelsShown, setLevelsShown] = useState<false | 'list' | 'entry'>(false);
   const [preview, setPreview] = useState<{ runtimeId: string; key: string }>();
   const entryRef = useRef<HTMLButtonElement>(null);
   /** Back from the levels, the keys return to the model list or the Effort row. */
-  const backRef = useRef(false);
+  const backRef = useRef<typeof levelsShown>(false);
   /** The filter field or the list, whichever the keys left for the levels. */
   const columnOriginRef = useRef<HTMLElement>(undefined);
   const [query, setQuery] = useState('');
@@ -307,8 +307,9 @@ function ModelPickerPanel({
     if (levelsOpen || (!stacked && previewKey)) {
       entryRadio(columnRef.current)?.focus();
     } else if (backRef.current) {
+      const back = backRef.current === 'list' ? listRef : entryRef;
       backRef.current = false;
-      (previewKey ? listRef.current : entryRef.current)?.focus();
+      back.current?.focus();
     }
   }, [levelsShown, levelsOpen, previewKey, stacked]);
 
@@ -320,7 +321,7 @@ function ModelPickerPanel({
         undefined;
       setMovedIndex(index);
       setPreview({ runtimeId, key: item.model.key });
-      if (stacked) setLevelsShown(true);
+      if (stacked) setLevelsShown('list');
       return;
     }
     // The current choice needs no command; choosing it again only closes the menu. A current model
@@ -353,7 +354,7 @@ function ModelPickerPanel({
     (origin?.isConnected ? origin : listRef.current)?.focus();
   };
   const closeLevels = () => {
-    backRef.current = true;
+    backRef.current = levelsShown;
     setLevelsShown(false);
   };
 
@@ -376,7 +377,7 @@ function ModelPickerPanel({
       return;
     }
     // Right moves into the levels, onto the checked one, else the default; in the filter field
-    // only from the end of its text.
+    // only from the end of its text. On a phone, the current model returns to the Effort row.
     const field = event.currentTarget instanceof HTMLInputElement ? event.currentTarget : undefined;
     if (
       event.key === 'ArrowRight' &&
@@ -385,7 +386,7 @@ function ModelPickerPanel({
     ) {
       event.preventDefault();
       if (stacked) {
-        setLevelsShown(true);
+        setLevelsShown(previewKey ? 'list' : 'entry');
         return;
       }
       columnOriginRef.current = event.currentTarget;
@@ -408,6 +409,10 @@ function ModelPickerPanel({
   const option = (item: PickerItem, index: number) => {
     const selected = isCurrent(item);
     const inspected = item.kind === 'model' && item.model.key === previewKey;
+    const hasChevron = item.kind === 'model' && opensLevels(item.model);
+    const effortHint = hasChevron
+      ? t('mindroomUi.models.modelPicker.effortFor', { model: item.model.display_name })
+      : undefined;
     return (
       // Keyboard activation belongs to the filter field or the list, which keeps DOM focus.
       // eslint-disable-next-line jsx-a11y/click-events-have-key-events
@@ -417,6 +422,7 @@ function ModelPickerPanel({
         role="option"
         aria-selected={selected}
         aria-disabled={disabledItem(item)}
+        aria-description={inspected ? item.model.id : effortHint}
         className={css.Option}
         data-active={index === activeIndex}
         tabIndex={-1}
@@ -452,7 +458,7 @@ function ModelPickerPanel({
           </span>
         </span>
         {selected && <IconCheck className={css.Check} size={16} aria-hidden="true" />}
-        {item.kind === 'model' && opensLevels(item.model) && (
+        {hasChevron && (
           <IconChevronRight
             className={`${css.EffortValue} ${css.Mirrored}`}
             size={16}
@@ -641,7 +647,7 @@ function ModelPickerPanel({
           levels={levels}
           active={effortActive}
           entryRef={entryRef}
-          onOpen={() => setLevelsShown(true)}
+          onOpen={() => setLevelsShown('entry')}
         />
       )}
     </>
