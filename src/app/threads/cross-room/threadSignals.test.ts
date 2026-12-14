@@ -8,11 +8,14 @@ import {
   ReceiptType,
   RelationType,
   Room,
+  RoomEvent,
 } from 'matrix-js-sdk';
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { markActivityRowsRead } from '../../activity/activityActions';
+import { buildActivityRows, filterActivityRows, unreadCount } from '../../activity/activityRows';
 import { classifyStaleThreads } from '../../event-store/threads/staleThreads';
 import { DAY_MS } from '../../event-store/threads/threadTimeFilter';
 import { isEventStreaming } from '../../event-store/threads/useThreadStreamingState';
@@ -30,7 +33,7 @@ import {
   buildCrossRoomThreadIndexEntry,
   buildRoomThreadSignalsEntry,
 } from './crossRoomThreadIndex';
-import { createThreadSignalsReader } from './threadSignalsReader';
+import { createThreadSignalsReader, getThreadSignalsReader } from './threadSignalsReader';
 
 const ROOM_ID = '!signals:example.org';
 const ME = '@alice:example.org';
@@ -1388,6 +1391,80 @@ describe('readThreadSignals in a loaded thread with edits', () => {
     expect(signals.lastReply).toMatchObject({ preview: { text: 'Leave at 7:45 AM.' } });
     expect(signals.newCount).toBe(0);
   });
+
+  it.each([false, true])(
+    'marks Activity read through a finish bundled only on the root (opened: %s)',
+    async (opened) => {
+      const root = event({ id: ROOT, ts: 1000, sender: ME });
+      const reply = event({ id: '$answer', ts: 2000, sender: AGENT });
+      const title = event({
+        id: '$title',
+        ts: 4000,
+        sender: AGENT,
+        content: { msgtype: 'm.notice', 'io.mindroom.thread_summary': { summary: 'Trip' } },
+      });
+      const finish = edit('$finish', '$answer', 184_000, {
+        body: 'Ready to leave',
+        'io.mindroom.stream_status': 'completed',
+        ...(!opened && { 'm.mentions': { user_ids: [ME] } }),
+      });
+      root.setUnsigned({
+        'm.relations': {
+          [RelationType.Thread]: {
+            count: 2,
+            current_user_participated: true,
+            latest_event: title.event,
+            'io.mindroom.latest_reply': {
+              ...reply.event,
+              unsigned: { 'm.relations': { [RelationType.Replace]: finish.event } },
+            },
+          },
+        },
+      });
+      const { mx, room, thread } = await setup(root, opened ? [reply, title] : [], { opened });
+      await vi.waitFor(() => expect(thread.replyToEvent?.getId()).toBe('$title'));
+      expect(thread.initialEventsFetched).toBe(opened);
+      // A hot timeline can have the same reply, without the edit that exists in the root bundle.
+      expect(thread.findEventById('$answer')).toBe(opened ? reply : undefined);
+      expect(reply.replacingEventId()).toBeUndefined();
+      expect(thread.findEventById('$finish')).toBeUndefined();
+      mx.reEmitter.reEmit(room, [RoomEvent.Receipt]);
+      readUpTo(room, '$title', 4500);
+      const entry = buildCrossRoomThreadIndexEntry({ room, threadRootId: ROOT, currentUserId: ME });
+      if (!entry) throw new Error('Expected a live index entry');
+      expect(entry.threadBundle).toBeUndefined();
+      const reader = getThreadSignalsReader(mx);
+      const readRows = () =>
+        buildActivityRows({
+          entries: [entry],
+          signals: () => reader.read(room, entry, ME, NOW),
+          invites: [],
+          now: NOW,
+          showAutomations: false,
+        }).rows;
+      const rows = readRows();
+      expect(rows).toMatchObject([
+        { kind: opened ? 'finished' : 'mention', unread: true, signals: { newCount: 1 } },
+      ]);
+      const requests = vi.mocked(mx.http.authedRequest);
+      requests.mockClear();
+
+      await markActivityRowsRead(mx, rows, true);
+
+      expect(requests).toHaveBeenCalledExactlyOnceWith(
+        'POST',
+        `/rooms/${encodeURIComponent(ROOM_ID)}/receipt/${ReceiptType.ReadPrivate}/%24finish`,
+        undefined,
+        { thread_id: ROOT }
+      );
+      const after = readRows();
+      expect(unreadCount(after)).toBe(0);
+      expect(filterActivityRows(after, 'all', true)).toEqual([]);
+      // Even if a second click still holds the old rows, the receipt now covers the finish.
+      await markActivityRowsRead(mx, rows, true);
+      expect(requests).toHaveBeenCalledOnce();
+    }
+  );
 
   it('keeps a late finish beyond the Activity window and reads through its bundled receipt', async () => {
     const answer = event({ id: '$answer', ts: 2000, sender: AGENT });

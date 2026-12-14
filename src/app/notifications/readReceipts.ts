@@ -11,8 +11,12 @@ import {
 import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { inMainTimelineForReceipt } from 'matrix-js-sdk/lib/client';
+import { hasLoadedFirstThreadPage } from '../event-store/sdk/threadBootstrapSdk';
 import { getThreadReadState, isThreadFinishRead } from '../event-store/threads/roomThreadList';
 import { getFinishingEdit } from '../event-store/threads/streamFinish';
+import { getBundledThreadPreviews } from '../event-store/threads/threadBundledPreviews';
+import { resolveThreadRootRevision } from '../event-store/threads/threadRecord';
+import { resolveThreadRevision } from '../event-store/threads/threadRevision';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { isVisibleThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { getMainTimelineReadTs } from '../matrix/mainTimelineRead';
@@ -63,23 +67,40 @@ const finishingEditOf = (reply: MatrixEvent, thread: Thread): MatrixEvent | unde
 };
 
 /** The latest known activity for an explicit whole-thread read, including bundled finishes. */
-const latestThreadReply = (thread: Thread): MatrixEvent | undefined => {
+const latestThreadReply = (thread: Thread, bundled?: MatrixEvent): MatrixEvent | undefined => {
   const { room } = thread;
-  const events = thread.events ?? [];
+  const sdkEvents = thread.events ?? [];
+  const sdkSummary = thread.replyToEvent ?? undefined;
+  const bundledId = bundled?.getId();
+  const loadedCopy = bundledId ? sdkEvents.find((event) => event.getId() === bundledId) : undefined;
+  const sdkCopy = loadedCopy ?? (sdkSummary?.getId() === bundledId ? sdkSummary : undefined);
+  // Like live signals: the root bundle can upgrade a loaded reply, but cannot add missing
+  // history once the first page has loaded. A same-id SDK copy may lack the finishing edit.
+  const revision =
+    bundledId && (sdkCopy || !hasLoadedFirstThreadPage(thread))
+      ? resolveThreadRevision(room, bundledId, [sdkCopy ?? room.findEventById(bundledId), bundled])
+          ?.event
+      : undefined;
+  const preferred = (event: MatrixEvent) =>
+    revision && event.getId() === bundledId ? revision : event;
+  const events = revision && loadedCopy ? sdkEvents.map(preferred) : sdkEvents;
+  const summary = sdkSummary && preferred(sdkSummary);
+  const detached = !sdkCopy && revision && isConfirmedReply(revision, room) ? revision : undefined;
   const loaded = events.findLast(
     (event) => isConfirmedReply(event, room) || isConfirmedFinishingEdit(event)
   );
-  const summary = thread.replyToEvent ?? undefined;
   // Don't move back to a summary already in the loaded stream, even if its timestamp is skewed.
   const hasSummary =
     summary &&
     isConfirmedReply(summary, room) &&
     !events.some((event) => event.getId() === summary.getId());
-  const tail = hasSummary ? newer(loaded, summary) : loaded;
+  const sdkTail = hasSummary ? newer(loaded, summary) : loaded;
+  // An unmatched bundle must advance the known tail, not displace a tied SDK event.
+  const tail = newer(detached, sdkTail);
   let latest =
     tail && isConfirmedReply(tail, room) ? newer(tail, finishingEditOf(tail, thread)) : tail;
-  for (const event of summary ? [...events, summary] : events) {
-    if (event === tail) continue;
+  for (const event of [...events, summary, detached]) {
+    if (!event || event === tail) continue;
     const finish = isConfirmedReply(event, room)
       ? finishingEditOf(event, thread)
       : isConfirmedFinishingEdit(event)
@@ -228,12 +249,21 @@ const forThreadReceipt = (event: MatrixEvent, roomId: string, rootId: string): M
  */
 const threadReceiptReads = (thread: Thread, userId: string | undefined, target: MatrixEvent) => {
   const targetId = target.getId();
-  if (!targetId || getThreadReadState(thread, userId)?.readEventIds.has(targetId)) return true;
+  if (!targetId) return true;
+  const readState = getThreadReadState(thread, userId, undefined, undefined, target);
+  if (readState?.readEventIds.has(targetId)) return true;
   if (!userId) return false;
   const events = thread.events ?? [];
   const position = (eventId: string | undefined) =>
     events.findIndex((event) => event.getId() === eventId);
   const targetPosition = position(targetId);
+  // A detached target has no SDK position. Do not send it behind a known receipt boundary.
+  if (
+    targetPosition < 0 &&
+    readState?.readUpToTs !== undefined &&
+    target.getTs() < readState.readUpToTs
+  )
+    return true;
   const finishId = getFinishingEdit(target, thread)?.getId();
   return [ReceiptType.Read, ReceiptType.ReadPrivate].some((type) => {
     const receiptId = thread.getReadReceiptForUserId(userId, false, type)?.eventId;
@@ -349,8 +379,12 @@ export const markThreadAsRead = async (
   if (!room) return;
   // What the reader has seen is taken now: an edit that arrives while the root is read was not.
   const thread = room.getThread(rootId);
+  const bundled =
+    thread && !shown
+      ? getBundledThreadPreviews(room, resolveThreadRootRevision(room, rootId)?.event).reply
+      : undefined;
   const known = newer(
-    thread && !shown ? latestThreadReply(thread) : undefined,
+    thread && !shown ? latestThreadReply(thread, bundled) : undefined,
     isConfirmed(seen) ? seen : undefined
   );
   // The root first, so views that update on the thread receipt find the root read too.

@@ -152,6 +152,46 @@ describe('thread receipt unread state with SDK models', () => {
     expect(getThreadUnread(thread, USER_ID)).toBe(false);
   });
 
+  it('does not send a detached tail behind a receipt on a newer edit', async () => {
+    const { mx, room, thread, requests } = await setupRoom();
+    const { rootEvent: root, replyToEvent: reply } = thread;
+    if (!root || !reply) throw new Error('Expected the thread summary');
+    const detached = message('$detached', 3500, '$root');
+    const correction = new MatrixEvent({
+      ...message('$correction', 4000).event,
+      content: {
+        'm.relates_to': { rel_type: RelationType.Replace, event_id: '$reply' },
+        'm.new_content': { msgtype: 'm.text', body: 'Corrected reply' },
+      },
+    });
+    reply.makeReplaced(correction);
+    root.setUnsigned({
+      'm.relations': {
+        [RelationType.Thread]: {
+          count: 2,
+          latest_event: reply.event,
+          'io.mindroom.latest_reply': detached.event,
+        },
+      },
+    });
+    room.addReceipt(
+      new MatrixEvent({
+        type: 'm.receipt',
+        room_id: ROOM_ID,
+        content: {
+          $correction: { [ReceiptType.Read]: { [USER_ID]: { thread_id: '$root', ts: 4500 } } },
+        },
+      })
+    );
+    expect(getThreadReadState(thread, USER_ID)?.readUpToTs).toBe(4000);
+    await markMainTimelineAsRead(mx, ROOM_ID, false);
+    requests.mockClear();
+
+    await markThreadAsRead(mx, ROOM_ID, '$root', false);
+
+    expect(requests).not.toHaveBeenCalled();
+  });
+
   it('reads no reply of a thread whose view shows only its root yet', async () => {
     const { mx, room, thread, requests } = await setupRoom();
     const root = room.findEventById('$root');
