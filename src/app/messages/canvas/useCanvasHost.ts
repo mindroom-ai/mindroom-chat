@@ -343,6 +343,8 @@ export function useCanvasHost({
         if (event.data?.type === CANVAS_LINK_MESSAGE) {
           const href = readCanvasLinkRequest(event.data);
           if (href !== undefined) {
+            // The dialog covers Undo and takes Escape, so stop any running countdown now.
+            pauseCountdown();
             const key = currentFrameKey.current;
             // A page cannot replace the address while the user is reviewing it.
             setLinkRequest((current) =>
@@ -488,8 +490,14 @@ export function useCanvasHost({
   const sendNow = useLatestRef(handleSend);
   const stagedSubmission = staged?.submission;
   const timerPhase = staged?.phase === 'arming' ? 'arming' : countingDown ? 'countdown' : undefined;
+  const pauseForLink = timerPhase === 'countdown' && linkRequest?.key === frameKey;
   useEffect(() => {
     if (!stagedSubmission || !timerPhase) return undefined;
+    // A submission can also arrive after the link request, including in the same render.
+    if (pauseForLink) {
+      pauseCountdown(stagedSubmission);
+      return undefined;
+    }
     const delay = timerPhase === 'arming' ? CANVAS_SEND_ARM_DELAY_MS : CANVAS_UNDO_DELAY_MS;
     const timer = window.setTimeout(() => {
       const current = stagedNow.current;
@@ -501,7 +509,7 @@ export function useCanvasHost({
       }
     }, delay);
     return () => window.clearTimeout(timer);
-  }, [sendNow, stagedSubmission, timerPhase, updateStaged]);
+  }, [pauseCountdown, pauseForLink, sendNow, stagedSubmission, timerPhase, updateStaged]);
 
   const reportStatus = useLocalEchoStatus(pageErrors.report?.echo);
   const reportState =
