@@ -14,8 +14,10 @@ const SLOT_TASK_ID = /^s1_([A-Za-z0-9_-]{16})_[A-Za-z0-9_-]{16}$/;
 /** Whether a task with this status is still to run: the only tasks the client shows or keeps. */
 export const isPendingScheduledTaskStatus = (status: unknown): boolean => status === 'pending';
 
+type ScheduleType = 'once' | 'cron';
+
 type ScheduledTaskDetails = {
-  scheduleType?: 'once' | 'cron';
+  scheduleType?: ScheduleType;
   message?: string;
   description?: string;
   cronExpression?: string;
@@ -57,20 +59,14 @@ export const parseScheduleTimestamp = (value: string | null | undefined): number
   return Number.isFinite(timestamp) ? timestamp : undefined;
 };
 
-const parseThreadId = (value: unknown): string | null | undefined => {
-  if (typeof value === 'string') return value;
-  if (value === null) return null;
-  return undefined;
-};
+const isScheduleType = (value: unknown): value is ScheduleType =>
+  value === 'once' || value === 'cron';
+
+const parseNullableString = (value: unknown): string | null | undefined =>
+  typeof value === 'string' || value === null ? value : undefined;
 
 const parseNewThread = (value: unknown): boolean | undefined =>
   typeof value === 'boolean' ? value : undefined;
-
-const parseScheduledAt = (value: unknown): string | null | undefined => {
-  if (typeof value === 'string') return value;
-  if (value === null) return null;
-  return undefined;
-};
 
 const parseCronDescription = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -93,7 +89,7 @@ const parseDetails = (value: Record<string, unknown>): ScheduledTaskDetails => {
     const field = value[strings[key]];
     if (typeof field === 'string' && field.trim()) details[key] = field;
   });
-  if (value.schedule_type === 'once' || value.schedule_type === 'cron') {
+  if (isScheduleType(value.schedule_type)) {
     details.scheduleType = value.schedule_type;
   }
   if (typeof value.silent === 'boolean') details.silent = value.silent;
@@ -111,10 +107,8 @@ const parseDetails = (value: Record<string, unknown>): ScheduledTaskDetails => {
     details.historyLimit = value.history_limit;
   }
   const cron = value.cron_schedule;
-  if (cron && typeof cron === 'object' && !Array.isArray(cron)) {
-    const fields = ['minute', 'hour', 'day', 'month', 'weekday'].map(
-      (key) => (cron as Record<string, unknown>)[key] ?? '*'
-    );
+  if (isRecord(cron)) {
+    const fields = ['minute', 'hour', 'day', 'month', 'weekday'].map((key) => cron[key] ?? '*');
     if (fields.every((field) => typeof field === 'string' && field.trim())) {
       details.cronExpression = fields.join(' ');
     }
@@ -140,7 +134,7 @@ const parseWorkflow = (workflow: unknown, slotRoomId?: string): ParsedWorkflow |
   if (
     slotRoomId !== undefined &&
     (parsedWorkflow.room_id !== slotRoomId ||
-      (parsedWorkflow.schedule_type !== 'once' && parsedWorkflow.schedule_type !== 'cron') ||
+      !isScheduleType(parsedWorkflow.schedule_type) ||
       typeof parsedWorkflow.message !== 'string' ||
       typeof parsedWorkflow.description !== 'string' ||
       typeof parsedWorkflow.created_by !== 'string' ||
@@ -158,11 +152,11 @@ const parseWorkflow = (workflow: unknown, slotRoomId?: string): ParsedWorkflow |
 
   return {
     ...parseDetails(parsedWorkflow),
-    threadId: parseThreadId(threadIdValue),
+    threadId: parseNullableString(threadIdValue),
     newThread: parseNewThread(newThreadValue),
     executeAt:
-      parseScheduledAt(executeAtValue) ??
-      (slotRoomId === undefined ? parseScheduledAt(scheduledAtValue) : undefined) ??
+      parseNullableString(executeAtValue) ??
+      (slotRoomId === undefined ? parseNullableString(scheduledAtValue) : undefined) ??
       null,
   };
 };
@@ -206,10 +200,10 @@ export const parseScheduledTaskStateEvent = (event: MatrixEvent): ParsedSchedule
   const topLevel: Record<string, unknown> = isSlot
     ? { created_at: content.created_at, updated_at: content.updated_at }
     : content;
-  const parsedTopLevelThreadId = parseThreadId(topLevel.thread_id);
+  const parsedTopLevelThreadId = parseNullableString(topLevel.thread_id);
   const parsedTopLevelNewThread = parseNewThread(topLevel.new_thread);
   const parsedTopLevelExecuteAt =
-    parseScheduledAt(topLevel.execute_at) ?? parseScheduledAt(topLevel.scheduled_at);
+    parseNullableString(topLevel.execute_at) ?? parseNullableString(topLevel.scheduled_at);
   const cronDescription = parseCronDescription(topLevelCronDescription);
 
   if (
