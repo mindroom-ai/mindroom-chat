@@ -21,7 +21,7 @@ import {
   isTrustedMindroomResponder,
 } from '../matrix/protocol/agentTrustStore';
 import { discardFailedLocalEcho } from '../matrix/protocol/pendingLocalEcho';
-import { isRoomOwnerUserId } from '../matrix/protocol/roomAgentTrust';
+import { isRoomOwnerUserId, roomBoundRoster } from '../matrix/protocol/roomAgentTrust';
 import {
   MINDROOM_SCHEDULED_TASK_EVENT,
   type ParsedScheduledTask,
@@ -33,17 +33,51 @@ import {
   isEditableTaskId,
 } from '../schedules/roomSchedules';
 
+function scheduleAgentNamespace(
+  room: Room,
+  members: RoomMember[],
+  responders: RoomMember[],
+  legacyRouterId: string | undefined
+): string | undefined {
+  const ownerIds = [
+    legacyRouterId,
+    roomBoundRoster(room)?.ownerUserId,
+    ...members.filter(({ membership }) => membership === 'join').map(({ userId }) => userId),
+  ];
+  for (const ownerId of ownerIds) {
+    const router = getMxIdLocalPart(ownerId)?.match(/^mindroom_router(?:_([a-z0-9]{4,32}))?$/i);
+    // A bare router rules out a namespace, even if agent names share a suffix.
+    if (
+      router &&
+      isTrustedMindroomAgent(ownerId, room.myUserId, room) &&
+      isRoomOwnerUserId(room, ownerId)
+    )
+      return router[1]?.toLowerCase();
+  }
+
+  const suffixes = responders.flatMap(({ userId }) => {
+    const localpart = getMxIdLocalPart(userId)?.toLowerCase();
+    return localpart?.startsWith(AGENT_USERNAME_PREFIX)
+      ? [localpart.slice(AGENT_USERNAME_PREFIX.length).match(/^.+_([a-z0-9]{4,32})$/)?.[1]]
+      : [];
+  });
+  const [namespace] = suffixes;
+  return suffixes.every((suffix) => suffix === namespace) ? namespace : undefined;
+}
+
 function firstMentionedResponder(
   message: string,
-  responders: RoomMember[]
+  responders: RoomMember[],
+  namespace?: string
 ): RoomMember | undefined {
   const handles = new Map<string, RoomMember | undefined>();
+  const suffix = namespace ? `_${namespace}` : undefined;
   let first: RoomMember | undefined;
   let offset = Infinity;
   const consider = (mention: string, member: RoomMember, short: boolean) => {
     const token = mention.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    // A colon extends a short handle into a Matrix ID; for a full ID it may introduce a port.
-    const end = short ? ':' : ':\\d';
+    // Reject server suffixes and ports, not a sentence colon followed by whitespace.
+    const end = short ? ':[a-zA-Z0-9\\[]' : ':\\d';
     const index = message.search(
       new RegExp(
         `(?<![\\p{L}\\p{M}\\p{N}_@.=+%-])${token}(?![\\p{L}\\p{M}\\p{N}_@-]|\\.[\\p{L}\\p{M}\\p{N}]|${end})`,
@@ -59,9 +93,15 @@ function firstMentionedResponder(
     consider(member.userId, member, false);
     const localpart = getMxIdLocalPart(member.userId)?.toLowerCase();
     if (!localpart) continue;
-    const aliases = [localpart];
+    const aliases = new Set([localpart]);
     if (localpart.startsWith(AGENT_USERNAME_PREFIX)) {
-      aliases.push(localpart.slice(AGENT_USERNAME_PREFIX.length));
+      const name = localpart.slice(AGENT_USERNAME_PREFIX.length);
+      aliases.add(name);
+      if (suffix && name.length > suffix.length && name.endsWith(suffix)) {
+        const stem = name.slice(0, -suffix.length);
+        aliases.add(stem);
+        aliases.add(`${AGENT_USERNAME_PREFIX}${stem}`);
+      }
     }
     for (const alias of aliases) {
       if (alias) handles.set(alias, handles.has(alias) ? undefined : member);
@@ -82,27 +122,34 @@ export function resolveScheduleEditRecipient(
     ?.getStateEvents?.(MINDROOM_SCHEDULED_TASK_EVENT)
     ?.find((candidate) => candidate.getStateKey() === task.taskId && !candidate.isRedacted?.());
   const sender = event?.getSender();
-  let isLegacyRouterOwned = false;
+  let legacyRouterId: string | undefined;
   if (event && isTrustedMindroomAgent(sender, myUserId, room)) {
     const { owner } = event.getContent<{ owner?: unknown }>();
     const ownerId = (typeof owner === 'string' && owner.trim()) || sender;
-    isLegacyRouterOwned = Boolean(ownerId && isRoomOwnerUserId(room, ownerId));
+    if (ownerId && isRoomOwnerUserId(room, ownerId)) legacyRouterId = ownerId;
     if (ownerId && isTrustedMindroomResponder(ownerId, myUserId, room)) {
       const member = room.getMember?.(ownerId);
       if (member?.membership === 'join') return member;
     }
   }
 
-  const responders = (room.getMembers?.() ?? [])
+  const members = room.getMembers?.() ?? [];
+  const responders = members
     .filter(
       (member) =>
         member.membership === 'join' && isTrustedMindroomResponder(member.userId, myUserId, room)
     )
     .sort((a, b) => (a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0));
   if (responders.length < 2) return responders[0];
-  const mentioned = task.message ? firstMentionedResponder(task.message, responders) : undefined;
+  const mentioned = task.message
+    ? firstMentionedResponder(
+        task.message,
+        responders,
+        scheduleAgentNamespace(room, members, responders, legacyRouterId)
+      )
+    : undefined;
   // The backend leaves the router in state when it restores the task under its heir.
-  return mentioned ?? (isLegacyRouterOwned ? responders[0] : undefined);
+  return mentioned ?? (legacyRouterId ? responders[0] : undefined);
 }
 
 export function buildScheduleEditOffer(taskId: string, recipient?: RoomMember): Descendant[] {

@@ -3,6 +3,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createParagraphElement } from '../editor/utils';
 import { setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
 import {
+  MINDROOM_ACCOUNTS_STATE_EVENT,
+  MINDROOM_ROUTER_STATE_EVENT,
+} from '../matrix/protocol/routerBinding';
+import {
   MINDROOM_SCHEDULED_TASK_EVENT,
   type ParsedScheduledTask,
 } from '../matrix/protocol/scheduledTaskContract';
@@ -32,8 +36,9 @@ const agentB = member(b);
 const roomWith = (members: RoomMember[], events: MatrixEvent[] = []) =>
   ({
     roomId: '!room:s',
+    myUserId: viewer,
     currentState: {
-      getStateEvents: (type: string) => (type === MINDROOM_SCHEDULED_TASK_EVENT ? events : []),
+      getStateEvents: (type: string) => events.filter((event) => event.getType() === type),
     },
     getMembers: () => members,
     getMember: (id: string) => members.find(({ userId }) => userId === id),
@@ -93,6 +98,68 @@ describe('resolveScheduleEditRecipient', () => {
     expect(resolveScheduleEditRecipient(room, viewer, { ...task, message })).toBe(recipient);
   });
 
+  it.each([true, false])(
+    'resolves namespaced handles (trusted router present: %s)',
+    (withRouter) => {
+      const analyst = member('@mindroom_analyst_t12345678:s');
+      const helper = member('@mindroom_helper_t12345678:s');
+      const ownerId = '@mindroom_router_t12345678:s';
+      const state = (type: string, key: string, content: Record<string, unknown>) =>
+        new MatrixEvent({ type, state_key: key, sender: ownerId, content });
+      const room = withRouter
+        ? roomWith(
+            // This account has a different suffix, so only the bound router can establish the namespace.
+            [analyst, helper, member(ownerId), member('@mindroom_other_different:s')],
+            [
+              state('m.room.power_levels', '', { users: { [ownerId]: 100 } }),
+              state(MINDROOM_ROUTER_STATE_EVENT, '', { user_id: ownerId }),
+              state(MINDROOM_ACCOUNTS_STATE_EVENT, ownerId, {
+                accounts: [ownerId, analyst.userId, helper.userId],
+                owner_user_id: ownerId,
+              }),
+              scheduleEvent(ownerId, ownerId),
+            ]
+          )
+        : roomWith([analyst, helper]);
+      for (const message of [
+        '@helper remind me',
+        '@helper: remind me',
+        '@helper:\nremind me',
+        '@mindroom_helper remind me',
+      ]) {
+        expect(resolveScheduleEditRecipient(room, viewer, { ...task, message }), message).toBe(
+          helper
+        );
+      }
+    }
+  );
+
+  it.each([
+    ['@helper: remind me', true],
+    ['@helper:\nremind me', true],
+    ['@helper:other.server remind me', false],
+    ['@helper:[::1] remind me', false],
+  ])('distinguishes punctuation from a server suffix in %j', (message, mentionsHelper) => {
+    const analyst = member('@mindroom_analyst:s');
+    const helper = member('@mindroom_helper:s');
+    const room = roomWith([analyst, helper, member(router)], [scheduleEvent(router)]);
+    expect(resolveScheduleEditRecipient(room, viewer, { ...task, message })).toBe(
+      mentionsHelper ? helper : analyst
+    );
+  });
+
+  it('does not strip agent name suffixes in a room with a bare router', () => {
+    const codeDocs = member('@mindroom_code_docs:s');
+    const apiDocs = member('@mindroom_api_docs:s');
+    const room = roomWith([codeDocs, apiDocs, member(router)]);
+    for (const message of ['@code remind me', '@api remind me']) {
+      expect(resolveScheduleEditRecipient(room, viewer, { ...task, message })).toBeUndefined();
+    }
+    expect(
+      resolveScheduleEditRecipient(room, viewer, { ...task, message: '@code_docs remind me' })
+    ).toBe(codeDocs);
+  });
+
   it.each([
     'foo@b.com',
     '@b2',
@@ -131,6 +198,15 @@ describe('resolveScheduleEditRecipient', () => {
     expect(resolveScheduleEditRecipient(room, viewer, { ...task, message: `@a ask ${a}` })).toBe(
       agentA
     );
+  });
+
+  it('does not let a foreign bare router override a shared agent namespace', () => {
+    const analyst = member('@mindroom_analyst_t12345678:s');
+    const helper = member('@mindroom_helper_t12345678:s');
+    const room = roomWith([analyst, helper, member('@mindroom_router:other.server')]);
+    expect(
+      resolveScheduleEditRecipient(room, viewer, { ...task, message: '@helper: remind me' })
+    ).toBe(helper);
   });
 
   it('does not guess for a departed non-router owner but accepts a joined mention', () => {

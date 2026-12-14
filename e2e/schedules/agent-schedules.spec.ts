@@ -15,7 +15,13 @@ import {
   waitForThreadEvent,
   type AgentStack,
 } from '../helpers/agentStack';
-import { getStateEvent, matrixFetch, sendRoomMessage, sendStateEvent } from '../helpers/matrix';
+import {
+  getStateEvent,
+  matrixFetch,
+  sendRoomMessage,
+  sendStateEvent,
+  threadRelation,
+} from '../helpers/matrix';
 
 // Room schedules with a live MindRoom backend: the agent's schedule tool makes a one-time task,
 // the header's clock counts it, the thread banner counts down to it, its dialog lists it, and the
@@ -83,6 +89,16 @@ async function editScheduleFromOverview(page: Page, stack: AgentStack, legacyRou
   const needsAdmin = (powerLevels.users?.[tester.userId] ?? powerLevels.users_default ?? 0) < 100;
   const writePowerLevels = (content: Record<string, unknown>) =>
     sendStateEvent(homeserver, routerToken(stack), roomId, 'm.room.power_levels', '', content);
+  const waitForCancellation = (id: string, timeout?: number) =>
+    waitForThreadEvent(
+      stack,
+      rootId,
+      (event) => bodyOf(event).includes(`Cancelled task \`${id}\``),
+      {
+        description: 'the cancellation reply',
+        timeout,
+      }
+    );
   const changeReplyMode = async (mode: 'mentions' | 'reset', reply: RegExp) => {
     const commandId = await sendRoomMessage(homeserver, tester.accessToken, roomId, {
       msgtype: 'm.text',
@@ -110,8 +126,9 @@ async function editScheduleFromOverview(page: Page, stack: AgentStack, legacyRou
       users: { ...powerLevels.users, [tester.userId]: 100 },
     });
   }
+  let taskId: string | null = null;
+  let cancelled = false;
   try {
-    await changeReplyMode('mentions', /now uses `mentions` reply mode/);
     await showPath(page, `/home/${encodeURIComponent(roomId)}`);
     await expect(page.locator('[data-thread-context-banner]')).toBeHidden();
 
@@ -119,37 +136,54 @@ async function editScheduleFromOverview(page: Page, stack: AgentStack, legacyRou
     const dialog = page.getByRole('dialog', { name: 'Scheduled tasks' });
     await clock.click({ timeout: 120_000 });
     const task = dialog.locator('article[data-schedule-task-id]');
+    const id = await task.getAttribute('data-schedule-task-id');
+    if (!id) throw new Error('Expected a scheduled task ID');
+    taskId = id;
     await expect(task).toContainText(stack.model === 'stub' ? 'Stretch reminder' : /stretch/i);
-    const taskId = await task.getAttribute('data-schedule-task-id');
-    if (!taskId) throw new Error('Expected a scheduled task ID');
-    if (legacyRouterOwned) {
-      const type = 'com.mindroom.scheduled.task';
-      const current = await getStateEvent(homeserver, tester.accessToken, roomId, type, taskId);
-      if (typeof current?.workflow !== 'string') throw new Error('Expected a stored workflow');
-      const workflow = JSON.parse(current.workflow) as Record<string, unknown>;
-      const description = 'Restored stretch reminder';
-      // Reproduce the room state left by a restore, which keeps the router as the stored owner.
-      await sendStateEvent(homeserver, routerToken(stack), roomId, type, taskId, {
-        ...current,
-        owner: stack.agents.router,
-        workflow: JSON.stringify({
-          ...workflow,
-          description,
-          message: '@helper remind me to stretch',
-        }),
-      });
-      await expect(task.getByText(description, { exact: true })).toBeVisible();
-    }
-    await task.getByRole('button', { name: 'Edit', exact: true }).click();
+    await changeReplyMode('mentions', /now uses `mentions` reply mode/);
 
     const input = composer(page);
-    const prefix = `Edit schedule ${taskId}: `;
-    await expect(dialog).toBeHidden();
-    await expect(input).toBeFocused();
-    await expect(input.locator('[data-editor-inline="mention"]')).toHaveText(/@Helper/i);
-    await expect
-      .poll(() => input.locator('[data-slate-string]').last().textContent())
-      .toBe(` ${prefix}`);
+    const prefix = `Edit schedule ${id}: `;
+    const openEdit = async (recipient: RegExp) => {
+      await task.getByRole('button', { name: 'Edit', exact: true }).click();
+      await expect(dialog).toBeHidden();
+      await expect(input).toBeFocused();
+      await expect(input.locator('[data-editor-inline="mention"]')).toHaveText(recipient);
+      await expect
+        .poll(() => input.locator('[data-slate-string]').last().textContent())
+        .toBe(` ${prefix}`);
+    };
+    if (legacyRouterOwned) {
+      const type = 'com.mindroom.scheduled.task';
+      const current = await getStateEvent(homeserver, tester.accessToken, roomId, type, id);
+      if (typeof current?.workflow !== 'string') throw new Error('Expected a stored workflow');
+      const workflow = JSON.parse(current.workflow) as Record<string, unknown>;
+      // Reproduce the room state left by a restore, which keeps the router as the stored owner.
+      const restoreWithPromptFor = async (agent: 'scout' | 'helper') => {
+        const description = `Restored stretch reminder for ${agent}`;
+        await sendStateEvent(homeserver, routerToken(stack), roomId, type, id, {
+          ...current,
+          owner: stack.agents.router,
+          workflow: JSON.stringify({
+            ...workflow,
+            description,
+            message: `@${agent}: remind me to stretch`,
+          }),
+        });
+        await expect(task.getByText(description, { exact: true })).toBeVisible();
+      };
+      if (stack.agents.scout) {
+        // Scout sorts after Helper, so the correct prefill cannot be the alphabetical fallback.
+        await restoreWithPromptFor('scout');
+        await openEdit(/@Scout/i);
+        await input.press('ControlOrMeta+A');
+        await input.press('Backspace');
+        await expect(input.locator('[data-slate-placeholder="true"]')).toBeVisible();
+        await clock.click();
+      }
+      await restoreWithPromptFor('helper');
+    }
+    await openEdit(/@Helper/i);
     const change = 'change reminder to drink water #editschedule';
     await page.keyboard.type(change);
     await page.keyboard.press('Enter');
@@ -171,7 +205,7 @@ async function editScheduleFromOverview(page: Page, stack: AgentStack, legacyRou
     expect(bodyOf(edited)).not.toContain('Unknown command');
 
     await clock.click();
-    await expect(task).toHaveAttribute('data-schedule-task-id', taskId);
+    await expect(task).toHaveAttribute('data-schedule-task-id', id);
     if (stack.model === 'stub') {
       await expect(task.getByText('Water reminder', { exact: true })).toBeVisible();
       await expect(
@@ -183,24 +217,23 @@ async function editScheduleFromOverview(page: Page, stack: AgentStack, legacyRou
 
     await task.getByRole('button', { name: 'Cancel', exact: true }).click();
     await task.getByRole('button', { name: 'Cancel task', exact: true }).click();
-    await waitForThreadEvent(
-      stack,
-      rootId,
-      (event) => bodyOf(event) === `!cancel_schedule ${taskId}`,
-      {
-        description: 'the cancel command in the original task thread',
-      }
-    );
-    await waitForThreadEvent(
-      stack,
-      rootId,
-      (event) => bodyOf(event).includes(`Cancelled task \`${taskId}\``),
-      {
-        description: 'the cancellation reply',
-      }
-    );
+    await waitForThreadEvent(stack, rootId, (event) => bodyOf(event) === `!cancel_schedule ${id}`, {
+      description: 'the cancel command in the original task thread',
+    });
+    await waitForCancellation(id);
+    cancelled = true;
     await expect(task).toHaveCount(0);
   } finally {
+    if (taskId && !cancelled) {
+      const id = taskId;
+      await sendRoomMessage(homeserver, tester.accessToken, roomId, {
+        msgtype: 'm.text',
+        body: `!cancel_schedule ${id}`,
+        ...threadRelation(rootId),
+      })
+        .then(() => waitForCancellation(id, 10_000))
+        .catch(() => undefined);
+    }
     try {
       await changeReplyMode('reset', /reply mode override removed|no reply mode override/);
     } finally {
