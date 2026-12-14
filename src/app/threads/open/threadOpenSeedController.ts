@@ -32,6 +32,7 @@ export type ThreadOpenSeedSession = {
     source?: ThreadOpenSeedSource
   ) => boolean;
   cleanup: () => void;
+  getPendingInitialEvents: () => MatrixEvent[];
   /** Whether the rows the open has now leave out replies the thread is known to have. */
   hasGap: () => boolean;
   startUntargetedSeedPrewarmWait: (isCurrentThreadOpen: () => boolean) => void;
@@ -104,7 +105,10 @@ export const createThreadOpenSeedSession = ({
     if (untargetedThreadSeedApplied) return true;
 
     hydrateInitialRoomThreadSeedEvents();
-    const nextUntargetedThreadSeedEvents = buildUntargetedThreadSeedEvents(memorySeedEvents);
+    const nextUntargetedThreadSeedEvents =
+      memorySeedEvents === initialThreadMemorySeedEvents
+        ? initialUntargetedThreadSeedEvents
+        : buildUntargetedThreadSeedEvents(memorySeedEvents);
     if (nextUntargetedThreadSeedEvents.length === 0) return false;
 
     untargetedThreadSeedApplied = true;
@@ -193,6 +197,8 @@ export const createThreadOpenSeedSession = ({
         untargetedThreadSeedFallbackTimeout = undefined;
       }
     },
+    getPendingInitialEvents: () =>
+      untargetedThreadSeedApplied ? [] : initialUntargetedThreadSeedEvents,
     hasGap: () => threadSeedHasGap(room, threadId, initialUntargetedThreadSeedEvents),
     startUntargetedSeedPrewarmWait,
   };
