@@ -47,6 +47,21 @@ const pagesWithReply = (ids: readonly string[], summary = false) => {
   return result;
 };
 
+const readFailures = ['rejected', 'missing', 'unreadable'] as const;
+const failedRead = (ids: readonly string[], failure: (typeof readFailures)[number]) => {
+  if (failure === 'rejected') throw new Error('cache unavailable');
+  if (failure === 'missing') return new Map<string, CachedThreadEventPage>();
+  const result = pages(ids);
+  for (const page of result.values()) {
+    Object.defineProperty(page, 'events', {
+      get() {
+        throw new Error('unreadable cached events');
+      },
+    });
+  }
+  return result;
+};
+
 let renderer: ReactTestRenderer | undefined;
 afterEach(async () => {
   await act(async () => renderer?.unmount());
@@ -346,32 +361,40 @@ describe('overview cache publication', () => {
     expect(loadBatch.mock.calls.filter((call) => call[2][0] === '$root-4')).toHaveLength(1);
   });
 
-  it.each(['rejected', 'missing', 'unreadable'] as const)(
-    'keeps completed batches and retries a later %s read',
-    async (failure) => {
-      vi.spyOn(performance, 'now').mockReturnValue(0);
-      let failed = false;
-      loadBatch.mockImplementation(async (_session, _room, ids) => {
-        const result = pages(ids);
-        if (ids[0] === '$root-4' && !failed) {
-          failed = true;
-          if (failure === 'rejected') throw new Error('cache unavailable');
-          if (failure === 'missing') return new Map<string, CachedThreadEventPage>();
-          for (const page of result.values()) {
-            Object.defineProperty(page, 'events', {
-              get() {
-                throw new Error('unreadable cached events');
-              },
-            });
-          }
-        }
-        return result;
-      });
-      const { publishedSizes } = await mount();
-      expect(publishedSizes).toEqual([0, 2, failure === 'rejected' ? 4 : 6, 8]);
-      expect(loadBatch.mock.calls.filter((call) => call[2][0] === '$root-4')).toHaveLength(2);
-    }
-  );
+  it.each(readFailures)('keeps completed batches and retries a later %s read', async (failure) => {
+    vi.spyOn(performance, 'now').mockReturnValue(0);
+    let failed = false;
+    loadBatch.mockImplementation(async (_session, _room, ids) => {
+      if (ids[0] === '$root-4' && !failed) {
+        failed = true;
+        return failedRead(ids, failure);
+      }
+      return pages(ids);
+    });
+    const { publishedSizes } = await mount();
+    expect(publishedSizes).toEqual([0, 2, failure === 'rejected' ? 4 : 6, 8]);
+    expect(loadBatch.mock.calls.filter((call) => call[2][0] === '$root-4')).toHaveLength(2);
+  });
+
+  it.each(readFailures)('keeps a warm root invalidated after a %s reread', async (failure) => {
+    vi.useFakeTimers();
+    loadBatch.mockImplementation(async (_session, _room, ids) => pages(ids));
+    const { publishedSizes, refresh, getReplyPreviews } = await mount({ rootCount: 3 });
+    expect(publishedSizes.at(-1)).toBe(3);
+
+    loadBatch.mockImplementationOnce(async (_session, _room, ids) => failedRead(ids, failure));
+    notifyThreadCacheChanged('batching', '!room:example.org', '$root-2');
+    await act(async () => {
+      await vi.runOnlyPendingTimersAsync();
+    });
+    expect(loadBatch.mock.calls.at(-1)?.[2]).toEqual(['$root-2']);
+    expect(loadBatch).toHaveBeenCalledTimes(3);
+
+    loadBatch.mockImplementation(async (_session, _room, ids) => pagesWithReply(ids));
+    await refresh();
+    expect(loadBatch).toHaveBeenCalledTimes(4);
+    expect(getReplyPreviews().get('$root-2')).toBe('Cached reply');
+  });
 
   it('keeps making progress when live record updates interrupt buffered publication', async () => {
     vi.useFakeTimers();

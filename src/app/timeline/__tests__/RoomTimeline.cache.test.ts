@@ -2087,6 +2087,55 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
       );
     });
 
+    it('does not reread completed overview misses while the next batch is pending', async () => {
+      const { RoomTimeline } = await import('../RoomTimeline');
+      const { loadLatestCachedThreadEventsBatch } = await import('../../event-store/cache/db');
+      const loadBatch = vi.mocked(loadLatestCachedThreadEventsBatch);
+      const originalRead = loadBatch.getMockImplementation()!;
+      const emptyPage: CachedThreadEventPage = {
+        events: [],
+        hasMoreBefore: false,
+        snapshotComplete: false,
+        relationSnapshotComplete: false,
+        tailLoaded: false,
+      };
+      const pending = new Promise<Map<string, CachedThreadEventPage>>(() => {});
+      loadBatch.mockImplementation(async (_sessionId, _roomId, ids) =>
+        ids.length === 1 ? pending : new Map(ids.map((id) => [id, emptyPage]))
+      );
+      const content = { msgtype: 'm.text', body: 'Complete live preview' };
+      const liveEvents = Array.from({ length: 5 }, (_, index) =>
+        makeEvent(`$thread-${index}`, { isThreadRoot: true, content, ts: index + 1 })
+      );
+      const room = makeRoom({ liveEvents });
+      const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
+      let renderer: ReturnType<typeof create> | undefined;
+      const records = () =>
+        renderer!.root.findByType(compactPlaceholderType).props.threadRecordMap as ReadonlyMap<
+          string,
+          ThreadRecord
+        >;
+      const reads = () => loadBatch.mock.calls.map(([, , ids]) => ids);
+
+      try {
+        await act(async () => {
+          renderer = create(React.createElement(Harness, { room, initialViewMode: 'compact' }));
+        });
+        const batches = reads();
+        expect(batches.map((ids) => ids.length)).toEqual([4, 1]);
+        for (const root of liveEvents)
+          expect(records().get(root.getId())?.presentation.rootPreviewText).toBe(content.body);
+
+        content.body = 'Updated live preview';
+        await act(async () => room.__listeners.get(ThreadEvent.Update)?.());
+        expect(records().get('$thread-0')?.presentation.rootPreviewText).toBe(content.body);
+        expect(reads()).toEqual(batches);
+      } finally {
+        await act(async () => renderer?.unmount());
+        loadBatch.mockImplementation(originalRead);
+      }
+    });
+
     it('preloads cached overview metadata in the frozen display order', async () => {
       const { RoomTimeline } = await import('../RoomTimeline');
       const { loadLatestCachedThreadEventsBatch } = await import('../../event-store/cache/db');
