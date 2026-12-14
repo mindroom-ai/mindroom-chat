@@ -12,7 +12,10 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { translateFromEn } from '../../test/utils/i18n';
 import { ClientConfigProvider } from '../config/useClientConfig';
-import { keepUnopenedThreadEditsShown } from '../matrix/client/unopenedThreadEdits';
+import {
+  getRetainedThreadSummaryReply,
+  keepUnopenedThreadEditsShown,
+} from '../matrix/client/unopenedThreadEdits';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { getMatrixToRoomEvent } from '../matrix/matrix-to';
 import { registerTrustClient } from '../matrix/protocol/agentTrustStore';
@@ -129,6 +132,7 @@ function EscapeReadReceipts({ threadId }: { threadId?: string }) {
 
 function fixture() {
   const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
+  mx.threadSupportPending = new Promise(() => {});
   const request = vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [] });
   const source = new Room(SOURCE, mx, ME);
   const room = new Room(TARGET, mx, ME);
@@ -144,7 +148,6 @@ function fixture() {
     return destination.createThread(id, root, [], false);
   };
   const thread = makeThread(ROOT, 'Berth plans');
-  thread.initialEventsFetched = false;
   makeThread(ROOT, 'Wrong room', source);
   makeThread(SECOND, 'Cargo plans');
   const stopTrust = registerTrustClient(mx);
@@ -335,14 +338,12 @@ describe('Thread Peek on message links', () => {
     edit(f.first, { body: 'Checking.', 'io.mindroom.stream_status': 'streaming' });
     render(f.view());
     const card = openPeek();
+    expect(getRetainedThreadSummaryReply(f.thread)).toBe(f.first);
     expect(card.getByText('Checking.')).toBeTruthy();
     const nextTitle = title('Revised berth plan');
     const detached = new MatrixEvent({ ...f.first.event });
-    edit(
-      detached,
-      { body: 'The completed forecast.', 'io.mindroom.stream_status': 'completed' },
-      110
-    );
+    const finished = 'The completed forecast.';
+    edit(detached, { body: finished, 'io.mindroom.stream_status': 'completed' }, 110);
     void act(() => {
       f.thread.rootEvent?.setUnsigned({
         'm.relations': {
@@ -359,7 +360,7 @@ describe('Thread Peek on message links', () => {
       f.thread.emit(ThreadEvent.Update, f.thread);
     });
     expect(card.getByRole('heading', { name: 'Revised berth plan' })).toBeTruthy();
-    expect(card.getByText('The completed forecast.')).toBeTruthy();
+    expect(card.getByText(finished)).toBeTruthy();
     expect(card.queryByText('Checking.')).toBeNull();
     expect(f.first.getContent().body).toBe('Checking.');
     void act(() => edit(f.first, { body: 'A later edit to the forecast.' }, 120));
