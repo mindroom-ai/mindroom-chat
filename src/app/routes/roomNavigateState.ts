@@ -59,6 +59,21 @@ const readOverviewHistoryIndex = (state: Record<string, unknown>) => {
   return index === undefined ? {} : { overviewHistoryIndex: index };
 };
 
+const readRoomThreadExitTarget = (value: unknown): RoomThreadExitTarget | undefined => {
+  if (!isRecord(value)) return undefined;
+  const { roomId, threadId } = value;
+  if (typeof roomId !== 'string' || typeof threadId !== 'string') return undefined;
+  return {
+    roomId,
+    threadId,
+    exitPath: typeof value.exitPath === 'string' ? value.exitPath : undefined,
+    useHistoryBack: typeof value.useHistoryBack === 'boolean' ? value.useHistoryBack : true,
+    sessionId: typeof value.sessionId === 'string' ? value.sessionId : undefined,
+    ...(value.returnToOrigin === true ? { returnToOrigin: true } : {}),
+    ...readOverviewHistoryIndex(value),
+  };
+};
+
 const getStoredRoomThreadExitTarget = (entryKey: string): RoomThreadExitTarget | undefined => {
   const memoryTarget = roomThreadExitTargetMemory.get(entryKey);
   if (memoryTarget) return memoryTarget;
@@ -69,25 +84,8 @@ const getStoredRoomThreadExitTarget = (entryKey: string): RoomThreadExitTarget |
     );
     if (!storedValue) return undefined;
 
-    const parsedValue = JSON.parse(storedValue);
-    if (!isRecord(parsedValue)) return undefined;
-    const roomId = parsedValue.roomId;
-    const threadId = parsedValue.threadId;
-    if (typeof roomId !== 'string' || typeof threadId !== 'string') return undefined;
-    const exitPath = typeof parsedValue.exitPath === 'string' ? parsedValue.exitPath : undefined;
-    const useHistoryBack =
-      typeof parsedValue.useHistoryBack === 'boolean' ? parsedValue.useHistoryBack : true;
-    const sessionId = typeof parsedValue.sessionId === 'string' ? parsedValue.sessionId : undefined;
-
-    const target: RoomThreadExitTarget = {
-      roomId,
-      threadId,
-      exitPath,
-      useHistoryBack,
-      sessionId,
-      ...(parsedValue.returnToOrigin === true ? { returnToOrigin: true } : {}),
-      ...readOverviewHistoryIndex(parsedValue),
-    };
+    const target = readRoomThreadExitTarget(JSON.parse(storedValue));
+    if (!target) return undefined;
     roomThreadExitTargetMemory.set(entryKey, target);
     return target;
   } catch {
@@ -126,32 +124,11 @@ export const withRoomThreadExitTargetState = (
 export const getRoomThreadExitTargetFromHistoryState = (
   historyState: unknown
 ): RoomThreadExitTarget | undefined => {
-  if (isRecord(historyState)) {
-    const userState = historyState.usr;
-    if (isRecord(userState)) {
-      const target = userState[ROOM_THREAD_EXIT_TARGET_STATE_KEY];
-      if (isRecord(target)) {
-        const roomId = target.roomId;
-        const threadId = target.threadId;
-        const exitPath = typeof target.exitPath === 'string' ? target.exitPath : undefined;
-        const useHistoryBack =
-          typeof target.useHistoryBack === 'boolean' ? target.useHistoryBack : true;
-        const sessionId = typeof target.sessionId === 'string' ? target.sessionId : undefined;
-
-        if (typeof roomId === 'string' && typeof threadId === 'string') {
-          return {
-            roomId,
-            threadId,
-            exitPath,
-            useHistoryBack,
-            sessionId,
-            ...(target.returnToOrigin === true ? { returnToOrigin: true } : {}),
-            ...readOverviewHistoryIndex(target),
-          };
-        }
-      }
-    }
-  }
+  const userState = isRecord(historyState) ? historyState.usr : undefined;
+  const target = isRecord(userState)
+    ? readRoomThreadExitTarget(userState[ROOM_THREAD_EXIT_TARGET_STATE_KEY])
+    : undefined;
+  if (target) return target;
 
   const entryKey = getHistoryEntryKey(historyState);
   if (!entryKey) return undefined;

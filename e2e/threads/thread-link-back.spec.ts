@@ -130,10 +130,19 @@ const messageRow = (page: Page, eventId: string) =>
   page.locator(`[data-message-id="${eventId}"]${LIVE}`);
 
 /** Waits until the open thread is the one of `rootId`, its reply shown. */
-const expectThread = async (page: Page, rootId: string, replyId: string, what: string) => {
-  await expect
-    .poll(() => openThread(page), { message: `${what}: the address`, timeout: 30_000 })
-    .toBe(rootId);
+const expectThread = async (
+  page: Page,
+  rootId: string,
+  replyId: string,
+  what: string,
+  { replyInPath = false } = {}
+) => {
+  await expect(page, `${what}: the address`).toHaveURL(
+    (url) =>
+      url.searchParams.get('threadId') === rootId &&
+      (!replyInPath || decodeURIComponent(url.pathname).endsWith(`/${replyId}`)),
+    { timeout: 30_000 }
+  );
   await expect(banner(page), what).toBeVisible({ timeout: 30_000 });
   await expect(messageRow(page, replyId), what).toBeVisible({ timeout: 30_000 });
 };
@@ -333,6 +342,28 @@ for (const [form, options] of [
   });
 }
 
+const openFromOverview = async (
+  page: Page,
+  seeded: Awaited<ReturnType<typeof seedOverviews>>,
+  { global = false, followLink = true } = {}
+) => {
+  const { reader, spaceId, sourceRootId, sourceReplyId, sameRoom } = seeded;
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+  const overview = global ? '/threads/' : `/${encodeURIComponent(spaceId)}/threads/`;
+  await page.goto(overview);
+  const sourceCard = overviewCard(page, sourceRootId);
+  await sourceCard.click({ timeout: 30_000 });
+  await expectThread(page, sourceRootId, sourceReplyId, 'the overview opens the first thread');
+  if (followLink) {
+    const { rootId, replyId } = sameRoom;
+    await page.locator(`a[data-mention-event-id="${replyId}"]${LIVE}`).click();
+    await expectThread(page, rootId, replyId, 'the permalink opens its reply', {
+      replyInPath: true,
+    });
+  }
+  return { overview, sourceCard };
+};
+
 test.describe('desktop All Threads browser history', () => {
   test.use(DESKTOP);
 
@@ -363,18 +394,11 @@ test.describe('desktop All Threads browser history', () => {
         electron
           ? titlebar.getByRole('button', { name: 'Forward', exact: true }).click()
           : page.goForward();
-      const { reader, spaceId, sourceRootId, sourceReplyId, sameRoom } = await seedOverviews(
-        electron ? 'narrow' : form
-      );
-      await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
-      const overview = form === 'global' ? '/threads/' : `/${encodeURIComponent(spaceId)}/threads/`;
-      await page.goto(overview);
-      const sourceCard = overviewCard(page, sourceRootId);
-      await expect(sourceCard).toBeVisible({ timeout: 30_000 });
-      await sourceCard.click();
-      await expectThread(page, sourceRootId, sourceReplyId, 'the overview opens the first thread');
-      await page.locator(`a[data-mention-event-id="${sameRoom.replyId}"]${LIVE}`).click();
-      await expectThread(page, sameRoom.rootId, sameRoom.replyId, 'the permalink opens its reply');
+      const seeded = await seedOverviews(electron ? 'narrow' : form);
+      const { sourceRootId, sourceReplyId, sameRoom } = seeded;
+      const { overview, sourceCard } = await openFromOverview(page, seeded, {
+        global: form === 'global',
+      });
 
       await goBack();
       await expectThread(
@@ -397,7 +421,8 @@ test.describe('desktop All Threads browser history', () => {
         page,
         sameRoom.rootId,
         sameRoom.replyId,
-        'two browser Forwards restore the linked thread'
+        'two browser Forwards restore the linked reply',
+        { replyInPath: true }
       );
 
       if (form === 'space') {
@@ -411,41 +436,37 @@ test.describe('desktop All Threads browser history', () => {
 
   for (const hop of ['direct', 'linked'] as const) {
     test(`contextual Back after reload returns to the overview (${hop})`, async ({ page }) => {
-      const { reader, spaceId, sourceRootId, sourceReplyId, sameRoom } = await seedOverviews(
-        `reload_${hop}`
-      );
-      await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
-      const overview = `/${encodeURIComponent(spaceId)}/threads/`;
-      await page.goto(overview);
-      const sourceCard = overviewCard(page, sourceRootId);
-      await sourceCard.click({ timeout: 30_000 });
-      await expectThread(page, sourceRootId, sourceReplyId, 'the overview opens the first thread');
-      if (hop === 'linked') {
-        await page.locator(`a[data-mention-event-id="${sameRoom.replyId}"]${LIVE}`).click();
-        await expectThread(
-          page,
-          sameRoom.rootId,
-          sameRoom.replyId,
-          'the link opens the next thread'
-        );
-        await page.setViewportSize({ width: 700, height: 800 });
-      }
+      const seeded = await seedOverviews(`reload_${hop}`);
+      const { sourceRootId, sourceReplyId, sameRoom } = seeded;
+      const { overview, sourceCard } = await openFromOverview(page, seeded, {
+        followLink: hop === 'linked',
+      });
+      if (hop === 'linked') await page.setViewportSize({ width: 700, height: 800 });
       await page.reload();
       const { rootId, replyId } =
         hop === 'linked' ? sameRoom : { rootId: sourceRootId, replyId: sourceReplyId };
-      await expectThread(page, rootId, replyId, 'the thread is restored after reload');
+      await expectThread(page, rootId, replyId, 'the thread is restored after reload', {
+        replyInPath: hop === 'linked',
+      });
 
       await back(page).click();
       await expectOverview(page, overview, sourceCard);
       await page.goForward();
       await expectThread(page, sourceRootId, sourceReplyId, 'Forward restores the first thread');
+      if (hop === 'linked') {
+        await page.goForward();
+        await expectThread(page, rootId, replyId, 'a second Forward restores the linked reply', {
+          replyInPath: true,
+        });
+      }
     });
   }
 
   test('contextual Back returns to Space All Threads after opening a pinned reply in the linked thread', async ({
     page,
   }) => {
-    const { reader, spaceId, sourceRootId, sourceReplyId, sameRoom } = await seedOverviews('pin');
+    const seeded = await seedOverviews('pin');
+    const { reader, sourceRootId, sourceReplyId, sameRoom } = seeded;
     const pinnedReply = await sendRoomMessage(HOMESERVER, reader.accessToken, sameRoom.roomId, {
       msgtype: 'm.text',
       body: 'The pinned sample strips.',
@@ -461,14 +482,7 @@ test.describe('desktop All Threads browser history', () => {
         pinned: [pinnedReply],
       }
     );
-    await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
-    const overview = `/${encodeURIComponent(spaceId)}/threads/`;
-    await page.goto(overview);
-    const sourceCard = overviewCard(page, sourceRootId);
-    await sourceCard.click({ timeout: 30_000 });
-    await expectThread(page, sourceRootId, sourceReplyId, 'the overview opens the first thread');
-    await page.locator(`a[data-mention-event-id="${sameRoom.replyId}"]${LIVE}`).click();
-    await expectThread(page, sameRoom.rootId, sameRoom.replyId, 'the permalink opens its reply');
+    const { overview, sourceCard } = await openFromOverview(page, seeded);
 
     await openRoomPins(page);
     await page
@@ -476,14 +490,12 @@ test.describe('desktop All Threads browser history', () => {
       .locator(`[data-pinned-event-id="${pinnedReply}"]`)
       .getByText('The pinned sample strips.')
       .click();
-    await expect(page).toHaveURL((url) =>
-      decodeURIComponent(url.pathname).endsWith(`/${pinnedReply}`)
-    );
     await expectThread(
       page,
       sameRoom.rootId,
       pinnedReply,
-      'the pin opens a reply in the same thread'
+      'the pin opens a reply in the same thread',
+      { replyInPath: true }
     );
     await back(page).click();
     await expectOverview(page, overview, sourceCard);

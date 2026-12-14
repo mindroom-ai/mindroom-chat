@@ -6,7 +6,6 @@ import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { NavigationType, UNSAFE_LocationContext } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import {
   getRoomThreadFilterStorageKey,
   roomThreadFilterAtomFamily,
@@ -161,7 +160,6 @@ const mountThreadState = ({
   spaceUnderLayer?: SpaceUnderLayerContextValue | null;
   allThreadsUnderLayer?: ReturnType<typeof useAllThreadsUnderLayer>;
   locationState?: unknown;
-  screenSize?: ScreenSize;
 } = {}) => {
   const store = createStore();
   let latest: RoomViewThreadState | undefined;
@@ -169,7 +167,6 @@ const mountThreadState = ({
     spaceUnderLayer = null,
     allThreadsUnderLayer = null,
     locationState,
-    screenSize = ScreenSize.Desktop,
     ...initialHookOptions
   } = options;
   let currentHookOptions = initialHookOptions;
@@ -194,9 +191,7 @@ const mountThreadState = ({
               navigationType: NavigationType.Push,
             }}
           >
-            <ScreenSizeProvider value={screenSize}>
-              <Probe />
-            </ScreenSizeProvider>
+            <Probe />
           </UNSAFE_LocationContext>
         </SpaceUnderLayerContext>
       </AllThreadsUnderLayerContext>
@@ -261,35 +256,39 @@ describe('useRoomViewThreadState', () => {
     expect(store.get(lastExitedThreadAtom)).toEqual({ roomId: ROOM_ID, threadId: '$a' });
   });
 
-  it('steps Back to the /threads overview on phones using its saved history index', () => {
-    const savedHistoryState: unknown = window.history.state;
-    window.history.replaceState(
-      {
-        idx: 1,
-        usr: withRoomThreadExitTargetState(undefined, {
-          exitPath: '/threads',
-          roomId: ROOM_ID,
-          threadId: '$thread',
-          useHistoryBack: true,
-          returnToOrigin: true,
-          overviewHistoryIndex: 0,
-        }),
-      },
-      ''
-    );
-    const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
-    try {
-      const { current } = mountThreadState({
-        threadId: '$thread',
-        screenSize: ScreenSize.Mobile,
-      });
-      act(() => current().handleExitThread());
-      expect(back).toHaveBeenCalledOnce();
-      expect(navigation.navigateRoomFocusEvent).not.toHaveBeenCalled();
-    } finally {
-      window.history.replaceState(savedHistoryState, '');
+  it.each([
+    ['a legacy overview marker', undefined],
+    ['a saved overview index', 0],
+  ] as const)(
+    'steps Back to /threads with %s and no recorded history',
+    (_, overviewHistoryIndex) => {
+      const savedHistoryState: unknown = window.history.state;
+      window.history.replaceState(
+        {
+          idx: 1,
+          usr: withRoomThreadExitTargetState(undefined, {
+            exitPath: '/threads',
+            roomId: ROOM_ID,
+            threadId: '$thread',
+            useHistoryBack: true,
+            returnToOrigin: true,
+            ...(overviewHistoryIndex === undefined ? {} : { overviewHistoryIndex }),
+          }),
+        },
+        ''
+      );
+      const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+      try {
+        const { current } = mountThreadState({ threadId: '$thread' });
+        act(() => current().handleExitThread());
+        expect(back).toHaveBeenCalledOnce();
+        expect(navigation.navigatePath).not.toHaveBeenCalled();
+        expect(navigation.navigateRoomFocusEvent).not.toHaveBeenCalled();
+      } finally {
+        window.history.replaceState(savedHistoryState, '');
+      }
     }
-  });
+  );
 
   it('remembers a thread opened in its room as recent', () => {
     mountThreadState({ threadId: '$root' });

@@ -317,19 +317,15 @@ export const useRoomViewThreadState = ({
       }
       const historyBack =
         (exitTarget?.useHistoryBack ?? !isNativeIOS()) && !isIOSStandaloneWebApp();
-      // After a reload the recorder may not know the overview. Use its saved browser position,
-      // not the viewport, and reopen the overview directly if the position is unavailable.
-      let steps = origin?.steps ?? (returnsToOverview ? undefined : 1);
-      if (historyBack && steps === undefined) {
+      // Legacy overview entries replaced thread hops, so without an index one Back is enough.
+      let steps: number | undefined = origin?.steps ?? 1;
+      const overviewIndex = returnsToOverview ? exitTarget?.overviewHistoryIndex : undefined;
+      if (historyBack && !origin && overviewIndex !== undefined) {
         const currentIndex = getRouterHistoryIndex(window.history.state);
-        const overviewIndex = exitTarget?.overviewHistoryIndex;
-        if (
-          currentIndex !== undefined &&
-          overviewIndex !== undefined &&
-          currentIndex > overviewIndex
-        ) {
-          steps = currentIndex - overviewIndex;
-        }
+        steps =
+          currentIndex !== undefined && currentIndex > overviewIndex
+            ? currentIndex - overviewIndex
+            : undefined;
       }
       if (!historyBack || steps === undefined) {
         navigatePath(originPath, {
