@@ -231,8 +231,9 @@ test('short reading messages keep mouse and keyboard actions at 50% Page Zoom', 
   const { row } = await openFollowUp(page, text, undefined, preceding);
   await expect(page.locator('html')).toHaveCSS('font-size', '8px');
   const { toolbar } = await hoverFirstLine(page, row, text);
-  await expect(toolbar).toHaveCount(1);
-  await toolbar.getByRole('button', { name: 'More Options', exact: true }).click();
+  const more = toolbar.getByRole('button', { name: 'More Options', exact: true });
+  await expect(more).toBeVisible();
+  await more.click();
   const copyLink = page.getByRole('menuitem', { name: 'Copy Link', exact: true });
   await expect(copyLink).toBeVisible();
   await page.keyboard.press('Escape');

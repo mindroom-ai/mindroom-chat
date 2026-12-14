@@ -282,13 +282,11 @@ const readingClearance = (
   const covered = Math.max(0, viewport.top + readVisibleTopInset(scroller));
   const lastTop =
     Math.min(box.bottom, viewport.bottom - readScrollPadding(scroller).bottom) - bar.height;
-  const firstTop = Math.max(
-    box.top + ROW_END_GAP_PX,
-    sender ? sender.bottom + CONTROL_GAP_PX : covered,
-    covered
-  );
+  const firstTop = Math.max(box.top, sender?.bottom ?? covered, covered);
   if (firstTop > lastTop) return { fit: 'hidden' };
-  const top = Math.min(lastTop, Math.max(firstTop, covered + TRAVEL_GAP_PX));
+  // Prefer the body's inset, but use the available band if zoom leaves less space.
+  const bodyTop = row.querySelector('[data-reading-body]')?.getBoundingClientRect().top ?? firstTop;
+  const top = Math.min(lastTop, Math.max(firstTop, bodyTop, covered + TRAVEL_GAP_PX));
   const bottom = top + bar.height;
   const { paddingLeft, paddingRight, direction } = getComputedStyle(row);
   const left = box.left + (parseFloat(paddingLeft) || 0);
