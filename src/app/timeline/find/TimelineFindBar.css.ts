@@ -1,4 +1,4 @@
-import { globalStyle, style } from '@vanilla-extract/css';
+import { createContainer, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { controlsTopInset } from '../../ui/styles/RoomOverlay.css';
 
@@ -16,6 +16,9 @@ globalStyle('[data-find-active-row="true"]', {
 });
 
 const narrow = '(max-width: 34rem)';
+const barWidth = createContainer();
+// At enlarged text sizes, give the live status its own line before it crowds the controls.
+const stackedStatus = `${barWidth} (inline-size < 15rem)`;
 
 export const Bar = style({
   position: 'absolute',
@@ -34,6 +37,8 @@ export const Bar = style({
   gap: config.space.S200,
   '@media': {
     [narrow]: {
+      containerName: barWidth,
+      containerType: 'inline-size',
       insetInline: config.space.S200,
       inlineSize: 'auto',
       maxInlineSize: 'none',
@@ -52,6 +57,7 @@ export const PrimaryRow = style({
   minInlineSize: 0,
   gap: config.space.S200,
   '@media': { [narrow]: { gap: config.space.S100 } },
+  '@container': { [stackedStatus]: { flexWrap: 'wrap' } },
 });
 
 export const LoadOlder = style({ '@media': { [narrow]: { alignSelf: 'end' } } });
@@ -60,6 +66,7 @@ export const Field = style({
   flex: '1 1 11rem',
   minInlineSize: toRem(88),
   '@media': { [narrow]: { flexBasis: '0%' } },
+  '@container': { [stackedStatus]: { minInlineSize: 0 } },
 });
 
 export const Input = style({
@@ -74,8 +81,15 @@ export const Status = style({
   gap: config.space.S100,
   fontVariantNumeric: 'tabular-nums',
   whiteSpace: 'nowrap',
-  flexShrink: 0,
+  minInlineSize: 0,
   maxInlineSize: '34%',
+  '@container': {
+    [stackedStatus]: {
+      order: 1,
+      maxInlineSize: '100%',
+      selectors: { '&:not(:empty)': { flexBasis: '100%' } },
+    },
+  },
 });
 
 export const Counter = style({ overflow: 'hidden', textOverflow: 'ellipsis' });

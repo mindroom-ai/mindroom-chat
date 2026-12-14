@@ -392,7 +392,14 @@ export function ThreadActionsMenu({
   if (dialog === 'tags') {
     const label = tagsEditable ? t('threadActions.tags') : t('thread.stats.tags');
     return (
-      <ActionDialog label={label} onClose={closeDialog} busy={false}>
+      <ActionDialog
+        label={label}
+        onClose={closeDialog}
+        busy={false}
+        initialFocus={
+          tagsEditable && !tagsUpdating ? () => tagInputRef.current ?? false : undefined
+        }
+      >
         {tagEditor(false, true)}
         <Box justifyContent="End">
           <Button

@@ -184,7 +184,7 @@ type Open = (options: BrowserContextOptions) => Promise<Page>;
 
 const field = (page: Page) => page.getByRole('textbox', { name: 'Filter or create tag' });
 
-/** Thread options, Edit tags, Add tag: the way a person adds the first tag to a thread. */
+/** Edit tags opens the inline filter ready to type. */
 const openTagField = async (page: Page) => {
   await banner(page).getByRole('button', { name: 'Thread options' }).click();
   await page
@@ -193,8 +193,9 @@ const openTagField = async (page: Page) => {
     .click();
   const dialog = page.getByRole('dialog', { name: 'Edit tags', exact: true });
   await expect(dialog).toBeVisible();
-  await dialog.getByRole('button', { name: 'Add tag', exact: true }).click();
-  await expect(field(page)).toBeVisible();
+  const input = dialog.getByRole('textbox', { name: 'Filter or create tag' });
+  await expect(input).toBeVisible();
+  await expect(input).toBeFocused();
   return dialog;
 };
 
@@ -240,9 +241,8 @@ const tagTogether = async (open: Open, engine: string, testInfo: TestInfo) => {
     await shoot(page, testInfo, `tags-${engine}-${name(page)}`);
   }
 
-  // The field of Edit tags takes the focus, so the keyboard can type a tag at once.
+  // The field also takes focus when opening an already tagged thread.
   await openTagField(desk);
-  await expect(field(desk)).toBeFocused();
 };
 
 const pinTogether = async (open: Open, engine: string, testInfo: TestInfo) => {

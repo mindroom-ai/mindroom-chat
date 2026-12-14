@@ -33,6 +33,7 @@ export const List = style([
     maxHeight: toRem(280),
     overflowY: 'auto',
     display: 'grid',
+    gridTemplateColumns: 'minmax(0, 1fr)',
   },
 ]);
 

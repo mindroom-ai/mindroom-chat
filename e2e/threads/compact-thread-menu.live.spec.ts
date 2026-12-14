@@ -62,9 +62,11 @@ test('compact thread actions update tags, summaries and status without opening t
   await page.getByRole('menuitem', { name: 'Edit tags', exact: true }).click();
   const tags = page.getByRole('dialog', { name: 'Edit tags', exact: true });
   await expect(tags).toBeVisible();
-  await tags.getByRole('button', { name: 'Add tag', exact: true }).click();
-  await page.getByRole('textbox', { name: 'Filter or create tag' }).fill('urgent');
-  await page.getByRole('textbox', { name: 'Filter or create tag' }).press('Enter');
+  const tagInput = tags.getByRole('textbox', { name: 'Filter or create tag' });
+  await expect(tagInput).toBeVisible();
+  await expect(tagInput).toBeFocused();
+  await tagInput.fill('urgent');
+  await tagInput.press('Enter');
   await expect(tags.getByRole('button', { name: 'Remove urgent tag' })).toBeVisible();
   await tags.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(card).toContainText('urgent');

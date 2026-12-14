@@ -196,7 +196,7 @@ describe('ThreadActionsMenu tags at its top', () => {
       });
 
     expect(host.querySelector('[role="menu"]')).toBeNull();
-    act(() => input.focus());
+    expect(document.activeElement).toBe(input);
     press('ArrowDown');
     expect(document.activeElement).toBe(suggestion('urgent'));
     press('ArrowDown');
