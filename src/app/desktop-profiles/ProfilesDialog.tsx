@@ -10,6 +10,7 @@ import {
 } from '../lib/desktopBridge';
 import { setOverlayOpener } from '../lib/overlayFocus';
 import { KitButton, type KitButtonProps } from '../ui/kit/Button';
+import { ErrorText } from '../ui/kit/Fields.css';
 import * as sheetCss from '../ui/kit/FormSheet.css';
 import { SheetActions } from '../ui/kit/PropertyList';
 import { TextField } from '../ui/kit/TextField';
@@ -72,6 +73,7 @@ export default function ProfilesDialog({
   const [confirm, setConfirm] = useState<string>();
   const contentRef = useRef<HTMLDivElement>(null);
   const swatchesId = useId();
+  const formId = useId();
   const nameInput = useRef<HTMLInputElement>(null);
   const confirmPanel = useRef<HTMLDivElement>(null);
   const confirmCancel = useRef<HTMLButtonElement>(null);
@@ -175,6 +177,7 @@ export default function ProfilesDialog({
             )}
             {draft && list && (
               <form
+                id={formId}
                 className={css.Panel}
                 onSubmit={(event) => {
                   event.preventDefault();
@@ -263,68 +266,77 @@ export default function ProfilesDialog({
                     {t(`${PREFIX}.openOnLaunch`)}
                   </Text>
                 )}
-                <SheetActions>
-                  {draft.id && draft.id !== 'default' && draft.id !== profiles.currentId && (
-                    <ProfileButton
-                      tone="critical"
-                      disabled={busy}
-                      onClick={() => {
-                        closeInline();
-                        setConfirm(draft.id);
-                      }}
-                    >
-                      {t(`${PREFIX}.delete`)}
-                    </ProfileButton>
-                  )}
-                  <ProfileButton disabled={busy} onClick={closeInline}>
-                    {t(`${PREFIX}.cancel`)}
-                  </ProfileButton>
-                  <ProfileButton type="submit" tone="primary" disabled={busy || !name.trim()}>
-                    {t(`${PREFIX}.save`)}
-                  </ProfileButton>
-                </SheetActions>
               </form>
             )}
             {removed && (
               <div className={css.Panel} ref={confirmPanel}>
                 <Text size="T300">{t(`${PREFIX}.confirmDelete`, { name: removed.name })}</Text>
-                <SheetActions>
-                  <ProfileButton ref={confirmCancel} disabled={busy} onClick={closeInline}>
-                    {t(`${PREFIX}.cancel`)}
-                  </ProfileButton>
-                  <ProfileButton
-                    tone="critical"
-                    fill="Solid"
-                    disabled={busy}
-                    onClick={() => void run(() => profiles.remove(removed.id), closeAndRefresh)}
-                  >
-                    {t(`${PREFIX}.delete`)}
-                  </ProfileButton>
-                </SheetActions>
               </div>
-            )}
-            {error && (
-              <Text role="alert" size="T300">
-                {t(
-                  `${PREFIX}.${error === 'PROFILE_RUNNING' ? 'running' : error === 'INVALID_IMAGE' ? 'invalidImage' : 'error'}`
-                )}
-              </Text>
             )}
           </div>
         </SheetScrollArea>
-        <div className={SheetFooter}>
+        <Box className={SheetFooter} direction="Column" gap="200">
+          {error && (
+            <Text role="alert" size="T300" className={ErrorText}>
+              {t(
+                `${PREFIX}.${error === 'PROFILE_RUNNING' ? 'running' : error === 'INVALID_IMAGE' ? 'invalidImage' : 'error'}`
+              )}
+            </Text>
+          )}
           <SheetActions>
-            <ProfileButton
-              tone={draft ? 'neutral' : 'primary'}
-              fill="Soft"
-              before={<Icon size="100" src={Icons.Plus} aria-hidden />}
-              disabled={!list || busy}
-              onClick={() => startEditing()}
-            >
-              {t(`${PREFIX}.create`)}
-            </ProfileButton>
+            {draft && list ? (
+              <>
+                {draft.id && draft.id !== 'default' && draft.id !== profiles.currentId && (
+                  <ProfileButton
+                    tone="critical"
+                    disabled={busy}
+                    onClick={() => {
+                      closeInline();
+                      setConfirm(draft.id);
+                    }}
+                  >
+                    {t(`${PREFIX}.delete`)}
+                  </ProfileButton>
+                )}
+                <ProfileButton disabled={busy} onClick={closeInline}>
+                  {t(`${PREFIX}.cancel`)}
+                </ProfileButton>
+                <ProfileButton
+                  type="submit"
+                  form={formId}
+                  tone="primary"
+                  disabled={busy || !name.trim()}
+                >
+                  {t(`${PREFIX}.save`)}
+                </ProfileButton>
+              </>
+            ) : removed ? (
+              <>
+                <ProfileButton ref={confirmCancel} disabled={busy} onClick={closeInline}>
+                  {t(`${PREFIX}.cancel`)}
+                </ProfileButton>
+                <ProfileButton
+                  tone="critical"
+                  fill="Solid"
+                  disabled={busy}
+                  onClick={() => void run(() => profiles.remove(removed.id), closeAndRefresh)}
+                >
+                  {t(`${PREFIX}.delete`)}
+                </ProfileButton>
+              </>
+            ) : (
+              <ProfileButton
+                tone="primary"
+                fill="Soft"
+                before={<Icon size="100" src={Icons.Plus} aria-hidden />}
+                disabled={!list || busy}
+                onClick={() => startEditing()}
+              >
+                {t(`${PREFIX}.create`)}
+              </ProfileButton>
+            )}
           </SheetActions>
-        </div>
+        </Box>
       </Dialog>
     </ModalLayer>
   );

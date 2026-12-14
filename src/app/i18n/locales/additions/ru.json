@@ -1624,8 +1624,6 @@
       "search": "Поиск комнат и личных чатов",
       "rooms": "Комнаты",
       "directs": "Личные сообщения",
-      "room": "Комната",
-      "dm": "Личный чат",
       "encrypted": "Зашифровано",
       "empty": "Подходящих получателей нет.",
       "thread": "Отправить в",
@@ -2063,7 +2061,12 @@
         "workflows": "Рабочие процессы",
         "writtenToCache": "Записано в кеш",
         "notCached": "Без кеша",
-        "conversation": "Разговор"
+        "conversation": "Разговор",
+        "throughThisReply": "До этого ответа включительно",
+        "tokensAcrossRequests": "По всем запросам, включая повторный ввод.",
+        "finalRequestOnly": "Только последний запрос",
+        "tokenBreakdown": "Разбивка по токенам",
+        "someUsageUnknown": "{{replies}} · расход токенов известен не полностью"
       },
       "pasteInline": {
         "chars": "{{formattedCount}} симв.",
@@ -2649,6 +2652,7 @@
         "noEffortLevels": "Нет уровней усилия",
         "defaultLevel": "По умолчанию",
         "levelIsDefault": "{{level}}, по умолчанию",
+        "useModelDefault": "Использовать уровень рассуждений модели по умолчанию",
         "withLevel": "{{model}} · {{level}}",
         "roomDefaultWith": "{{label}} · {{models}}",
         "agentDefault": "По умолчанию агента",

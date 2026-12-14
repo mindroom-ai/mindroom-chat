@@ -156,26 +156,26 @@ describe("an agent reply's header time", () => {
     expect(screen.queryByRole('button', { name: 'Reply' })).toBeNull();
   });
 
-  it('opens the reply details on a click with a hovering pointer, staying folded', async () => {
+  it('opens the reply stats on a click with a hovering pointer, staying folded', async () => {
     vi.stubGlobal('matchMedia', (query: string) => ({
       matches: query === '(hover: hover)',
       addEventListener: () => undefined,
       removeEventListener: () => undefined,
     }));
     const time = await renderMessage(MessageLayout.Modern, timing, WITH_RUN);
-    // Resting header shows no Reply details button; clicking the timestamp still opens the dialog.
-    expect(screen.queryByRole('button', { name: 'Reply details' })).toBeNull();
+    // Resting header shows no Reply stats button; clicking the timestamp still opens the dialog.
+    expect(screen.queryByRole('button', { name: 'Reply stats' })).toBeNull();
     await act(async () => {
       fireEvent.click(time);
     });
     expect(document.querySelector('[data-reply-details-open]')).not.toBeNull();
     expect(time.hasAttribute('data-open')).toBe(false);
-    // Focusing the row reveals the hover toolbar's Reply details button reflecting open state.
+    // Focusing the row reveals the hover toolbar's Reply stats button reflecting open state.
     const row = time.closest<HTMLElement>('[data-message-id="$event"]')!;
     await act(async () => {
       row.focus();
     });
-    const details = screen.getByRole('button', { name: 'Reply details' });
+    const details = screen.getByRole('button', { name: 'Reply stats' });
     expect(details.getAttribute('aria-expanded')).toBe('true');
   });
 
@@ -202,12 +202,12 @@ describe("an agent reply's header time", () => {
     async (layout) => {
       const withRun = await renderMessage(layout, timing, WITH_RUN, true);
       expect(withRun).not.toBeNull();
-      // No resting info button in the header; Reply details lives in the hover/focus toolbar.
-      expect(screen.queryByRole('button', { name: 'Reply details' })).toBeNull();
+      // No resting info button in the header; Reply stats lives in the hover/focus toolbar.
+      expect(screen.queryByRole('button', { name: 'Reply stats' })).toBeNull();
       await act(async () => {
         withRun.closest<HTMLElement>('[data-message-id="$event"]')?.focus();
       });
-      expect(screen.getByRole('button', { name: 'Reply details' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Reply stats' })).toBeTruthy();
       cleanup();
       expect(await renderMessage(layout, timing, PLAIN, true)).not.toBeNull();
       cleanup();
@@ -226,7 +226,7 @@ describe("an agent reply's header time", () => {
     expect(collapsedTime?.textContent).toBe('10:04');
   });
 
-  it('keeps unfolding on a tap, with the reply details in the toolbar', async () => {
+  it('keeps unfolding on a tap, with the reply stats in the toolbar', async () => {
     const time = await renderMessage(MessageLayout.Modern, timing, WITH_RUN);
     await act(async () => {
       fireEvent.click(time);
@@ -236,17 +236,17 @@ describe("an agent reply's header time", () => {
     await act(async () => {
       time.closest<HTMLElement>('[data-message-id="$event"]')?.focus();
     });
-    const details = screen.getByRole('button', { name: 'Reply details' });
+    const details = screen.getByRole('button', { name: 'Reply stats' });
     expect(details.getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('keeps the header and reply time for a bare completed ai_run while hiding the empty Reply details button', async () => {
+  it('keeps the header and reply time for a bare completed ai_run while hiding the empty Reply stats button', async () => {
     const time = await renderMessage(MessageLayout.Modern, timing, BARE_COMPLETED_RUN, true);
     expect(time).not.toBeNull();
     expect(time.textContent).toBe('10:04 – 10:11 · 7m 12s');
     await act(async () => {
       time.closest<HTMLElement>('[data-message-id="$event"]')?.focus();
     });
-    expect(screen.queryByRole('button', { name: 'Reply details' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reply stats' })).toBeNull();
   });
 });

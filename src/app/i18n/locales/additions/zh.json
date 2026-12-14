@@ -1543,8 +1543,6 @@
       "search": "搜索房间和私聊",
       "rooms": "房间",
       "directs": "私信",
-      "room": "房间",
-      "dm": "私聊",
       "encrypted": "已加密",
       "empty": "没有匹配的目标。",
       "thread": "发送至",
@@ -1925,7 +1923,12 @@
         "workflows": "工作流",
         "writtenToCache": "写入缓存",
         "notCached": "未缓存",
-        "conversation": "对话"
+        "conversation": "对话",
+        "throughThisReply": "截至此回复",
+        "tokensAcrossRequests": "包含所有请求及其中重复的输入。",
+        "finalRequestOnly": "仅最后一次请求",
+        "tokenBreakdown": "词元用量明细",
+        "someUsageUnknown": "{{replies}} · 部分词元用量未知"
       },
       "pasteInline": {
         "chars": "{{formattedCount}} 字符",
@@ -2382,6 +2385,7 @@
         "noEffortLevels": "无推理强度级别",
         "defaultLevel": "默认",
         "levelIsDefault": "{{level}}，默认",
+        "useModelDefault": "使用模型的默认推理强度",
         "withLevel": "{{model}} · {{level}}",
         "roomDefaultWith": "{{label}} · {{models}}",
         "agentDefault": "智能体默认",

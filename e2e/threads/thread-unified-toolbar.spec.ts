@@ -707,6 +707,8 @@ test('Compact toolbar fits one row with navigation and members beside the room',
   await search.click();
   const input = toolbar.getByRole('textbox', { name: 'Search threads', exact: true });
   await expect(input).toBeFocused();
+  expect(await search.boundingBox()).toMatchObject({ height: 32 });
+  expect(await input.locator('..').boundingBox()).toMatchObject({ height: 32 });
   await expect.poll(geometry).toEqual({ oneRow: false, searchWrapped: true, overflows: false });
   await input.press('Escape');
   await expect(search).toBeFocused();
@@ -820,7 +822,37 @@ const expectInsideViewport = async (panel: Locator) => {
 test.describe('375 px', () => {
   test.use({ viewport: { width: 375, height: 844 }, hasTouch: true, isMobile: true });
 
-  test('the active Time and retiring Clear animate on a single phone row', async ({ page }) => {
+  test('expanded search fills the phone toolbar and clears in place', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const { toolbar } = await openRoom(page);
+    const toggle = toolbar.locator('[data-search-toggle]');
+    expect(await toggle.boundingBox()).toMatchObject({ width: 32, height: 32 });
+    await toggle.tap();
+    const search = toolbar.locator('[data-search-input]');
+    await expect(search).toBeFocused();
+    expect(await toggle.boundingBox()).toMatchObject({ width: 36, height: 36 });
+    expect(await search.locator('..').boundingBox()).toMatchObject({ height: 36 });
+    await expectCoarseTouchHeight(toggle);
+    const { barWidth, fieldWidth, rightGap, overflow } = await search.evaluate((input) => {
+      const bar = input.closest('[role="toolbar"]')!;
+      const field = input.parentElement!;
+      return {
+        barWidth: bar.clientWidth,
+        fieldWidth: field.getBoundingClientRect().width,
+        rightGap: bar.getBoundingClientRect().right - field.getBoundingClientRect().right,
+        overflow: bar.scrollWidth - bar.clientWidth,
+      };
+    });
+    expect(fieldWidth).toBeGreaterThan(barWidth - 48);
+    expect(rightGap).toBeLessThan(2);
+    expect(overflow).toBeLessThanOrEqual(0);
+    await search.fill('planting');
+    await toolbar.getByRole('button', { name: 'Clear search' }).tap();
+    await expect(search).toHaveValue('');
+    await expect(search).toBeFocused();
+  });
+
+  test('the active Time and retiring Clear animate in the phone toolbar', async ({ page }) => {
     const { toolbar } = await openRoom(page);
     const time = toolbar.locator('[data-time-filter-button]');
     const timePanel = toolbar.locator('[data-time-filter-popover]');
@@ -831,7 +863,7 @@ test.describe('375 px', () => {
     const filters = await openFilterFacet(toolbar, 'Tags');
     await filters.locator('[data-tag-option="supplies"]').tap();
     await closeFilterPopover(toolbar);
-    await expect(toolbar).toHaveCSS('height', '28px');
+    await expect(time).toHaveCSS('height', '32px');
 
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     const clock = time.locator('svg[data-icon-motion="clock"]');
@@ -857,31 +889,35 @@ test.describe('375 px', () => {
     await expect(trigger).toBeFocused();
     await expect(clearGlyph).not.toHaveCSS('transform', 'none');
     await expect(clearGlyph).toHaveCSS('transform-origin', '7px 7px');
-    await expect(toolbar).toHaveCSS('height', '28px');
+    await expect(time).toHaveCSS('height', '32px');
     await finishIconGesture(clearGlyph);
     await expect(clearGlyph).toHaveCount(0);
     await expect(time.getByText('7d', { exact: true })).toBeVisible();
-    await expect(toolbar).toHaveCSS('height', '28px');
+    await expect(time).toHaveCSS('height', '32px');
     await expectInsideViewport(toolbar);
   });
 
-  test('the phone toolbar stays on one row while chips wrap inside Filters', async ({ page }) => {
+  test('phone controls stay inside the toolbar while chips wrap inside Filters', async ({
+    page,
+  }) => {
     await seedSettings(page, { useSystemTheme: false, themeId: 'light-theme' });
     const { overview, toolbar, compact } = await openRoom(page, true);
     await expect(page.locator('body')).toHaveClass(/\blight-theme\b/);
-    const barHeight = (await overview.boundingBox())!.height;
-    const expectSingleRow = async () => {
+    const cardBox = (await compact.locator(CARD).first().boundingBox())!;
+    const barBox = (await overview.boundingBox())!;
+    expect(Math.abs(cardBox.x - barBox.x), 'card left edge').toBeLessThanOrEqual(1);
+    expect(Math.abs(cardBox.width - barBox.width), 'card width').toBeLessThanOrEqual(1);
+    const expectPhoneGeometry = async () => {
       await expectInsideViewport(toolbar);
       const dimensions = await toolbar.evaluate((bar) => ({
         height: bar.getBoundingClientRect().height,
-        widths: [...bar.children].map((child) => Math.round(child.getBoundingClientRect().width)),
         overflow: bar.scrollWidth - bar.clientWidth,
         documentWidth: document.documentElement.scrollWidth,
       }));
-      expect(dimensions.height, `control widths: ${dimensions.widths.join(', ')}`).toBe(28);
+      expect(dimensions.height).toBeGreaterThanOrEqual(32);
+      expect(dimensions.height).toBeLessThanOrEqual(32 * 2 + 12);
       expect(dimensions.overflow).toBeLessThanOrEqual(0);
       expect(dimensions.documentWidth).toBeLessThanOrEqual(375);
-      expect((await overview.boundingBox())!.height).toBe(barHeight);
     };
     const robot = toolbar.getByRole('button', { name: 'Agents only' });
     await robot.tap();
@@ -889,7 +925,7 @@ test.describe('375 px', () => {
     const toolbarCleanup = toolbar.locator('[data-stale-cleanup-trigger="toolbar"]');
     await expect(toolbarCleanup).toHaveCount(1);
     await expect(toolbarCleanup).toBeHidden();
-    await expectSingleRow();
+    await expectPhoneGeometry();
     const review = compact.locator('[data-stale-cleanup-trigger="divider"]');
     await expect(review).toBeVisible();
     await review.tap();
@@ -904,7 +940,7 @@ test.describe('375 px', () => {
     await sort.tap();
     await expect(sort).toHaveAttribute('data-sort-direction', 'asc');
     await expect(review).toHaveCount(0);
-    await expectSingleRow();
+    await expectPhoneGeometry();
     const threadCount = toolbar.locator('[data-thread-count]');
     await threadCount.tap();
     const info = toolbar.locator('[data-info-popover]');
@@ -921,24 +957,23 @@ test.describe('375 px', () => {
     await expect(sort).toHaveAttribute('data-sort-direction', 'desc');
     await robot.tap();
     await expect(robot).toHaveAttribute('aria-pressed', 'false');
-    await expectSingleRow();
+    await expectPhoneGeometry();
     expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
-    const barY = (await toolbar.boundingBox())!.y;
     for (const name of ['For me', 'Agents only', 'Time', 'Search threads', 'List', 'Group']) {
       const button = toolbar.getByRole('button', { name, exact: true });
       const box = await button.boundingBox();
-      expect(box, name).toMatchObject({ y: barY, width: 28, height: 28 });
+      expect(box, name).toMatchObject({ width: 32, height: 32 });
       await expect(button.locator('svg:visible')).toHaveCSS('width', '14px');
       await expectCoarseTouchHeight(button);
     }
     const layouts = toolbar.getByRole('group', { name: 'Thread layout' });
     await expect(layouts.getByRole('button')).toHaveCount(2);
-    await expect(layouts).toHaveCSS('width', '56px');
-    await expectLayoutPill(layouts, 28);
+    await expect(layouts).toHaveCSS('width', '64px');
+    await expectLayoutPill(layouts, 32);
     const group = layouts.getByRole('button', { name: 'Group' });
     await group.tap();
     await expect(group).toHaveAttribute('aria-pressed', 'true');
-    await expectLayoutPill(layouts, 28);
+    await expectLayoutPill(layouts, 32);
     await selectThreadLayout(toolbar, 'list');
     await toolbar.locator('[data-thread-count]').click();
     await expectInsideViewport(toolbar.locator('[data-info-popover]'));
@@ -951,7 +986,7 @@ test.describe('375 px', () => {
     await timePanel.getByRole('button', { name: 'Last 7 days', exact: true }).tap();
     await expect(timePanel).toHaveCount(0);
     await expect(time.getByText('7d', { exact: true })).toBeVisible();
-    await expectSingleRow();
+    await expectPhoneGeometry();
     const filters = await openFilterFacet(toolbar, 'Visibility');
     await expectInsideViewport(filters);
     await expect(filters.getByRole('tablist')).toHaveAttribute('aria-orientation', 'horizontal');
@@ -973,11 +1008,12 @@ test.describe('375 px', () => {
     const trigger = toolbar.locator('[data-filters-button]');
     await expect(trigger).toHaveAccessibleName('Filters 6');
     await expect(overview.locator('[data-active-filter-chips]')).toHaveCount(0);
-    await expectSingleRow();
+    await expectPhoneGeometry();
     await openFilters(toolbar);
     await expectInsideViewport(filters);
+    const overviewBox = (await overview.boundingBox())!;
     expect((await filters.boundingBox())!.y).toBeGreaterThanOrEqual(
-      (await overview.boundingBox())!.y + barHeight
+      overviewBox.y + overviewBox.height
     );
 
     const strip = filters.getByRole('group', { name: 'Active thread filters', exact: true });
@@ -1063,7 +1099,7 @@ test.describe('375 px', () => {
     await filters.locator('[data-tag-option="supplies"]').tap();
     const clear = toolbar.locator('[data-filters-clear]');
     await expect(clear).toHaveAccessibleName('Clear facet filters');
-    expect(await clear.boundingBox()).toMatchObject({ width: 26, height: 26 });
+    expect(await clear.boundingBox()).toMatchObject({ width: 30, height: 30 });
     await expectCoarseTouchHeight(clear);
     const { x, y, width } = (await clear.boundingBox())!;
     // The split controls extend their hit area above the painted button on touch.
@@ -1073,7 +1109,7 @@ test.describe('375 px', () => {
     await expect(trigger).toHaveAccessibleName('Filters');
     await expect(trigger).toBeFocused();
     await expect(time.getByText('7d', { exact: true })).toBeVisible();
-    await expectSingleRow();
+    await expectPhoneGeometry();
 
     await openFilterFacet(toolbar, 'Tags');
     await filters.locator('[data-tag-option="supplies"]').tap();
@@ -1082,6 +1118,6 @@ test.describe('375 px', () => {
     await closeFilterPopover(toolbar);
     await expect(trigger).toHaveAccessibleName(`Filters ${savedName}`);
     await expect(trigger.getByText(savedName, { exact: true })).toHaveAttribute('title', savedName);
-    await expectSingleRow();
+    await expectPhoneGeometry();
   });
 });

@@ -5,6 +5,7 @@ import { Checkbox, config, Text, toRem } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { iconSizeStyle } from '../../ui/iconSize';
 import { TextField } from '../../ui/kit/TextField';
+import { useVerticalScrollFade } from '../../ui/useVerticalScrollFade';
 import * as css from './ThreadFilterDropdown.css';
 
 /** The data attribute of one part of the `name` dropdown: `data-<name>-filter-<part>`. */
@@ -96,6 +97,7 @@ export function ThreadFilterPanel({
   };
 
   const rows = options(query);
+  useVerticalScrollFade(listRef, rows.length, query);
   return (
     <div
       className={css.Panel}

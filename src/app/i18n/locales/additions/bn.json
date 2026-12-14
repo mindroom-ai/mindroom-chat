@@ -1570,8 +1570,6 @@
       "search": "ঘর ও সরাসরি বার্তা খুঁজুন",
       "rooms": "রুম",
       "directs": "সরাসরি বার্তা",
-      "room": "রুম",
-      "dm": "সরাসরি বার্তা",
       "encrypted": "এনক্রিপ্ট করা",
       "empty": "কোনো গন্তব্য মেলেনি।",
       "thread": "যেখানে পাঠাবেন",
@@ -1971,7 +1969,12 @@
         "workflows": "ওয়ার্কফ্লো",
         "writtenToCache": "ক্যাশে লেখা",
         "notCached": "ক্যাশে নেই",
-        "conversation": "কথোপকথন"
+        "conversation": "কথোপকথন",
+        "throughThisReply": "এই উত্তর পর্যন্ত",
+        "tokensAcrossRequests": "পুনরাবৃত্ত ইনপুটসহ সব অনুরোধের হিসাব।",
+        "finalRequestOnly": "শুধু শেষ অনুরোধ",
+        "tokenBreakdown": "টোকেনের বিভাজন",
+        "someUsageUnknown": "{{replies}} · কিছু টোকেনের ব্যবহার অজানা"
       },
       "pasteInline": {
         "chars": "{{formattedCount}} অক্ষর",
@@ -2471,6 +2474,7 @@
         "noEffortLevels": "কোনো প্রচেষ্টার স্তর নেই",
         "defaultLevel": "ডিফল্ট",
         "levelIsDefault": "{{level}}, ডিফল্ট",
+        "useModelDefault": "মডেলের ডিফল্ট চিন্তার মাত্রা ব্যবহার করুন",
         "withLevel": "{{model}} · {{level}}",
         "roomDefaultWith": "{{label}} · {{models}}",
         "agentDefault": "এজেন্টের ডিফল্ট",

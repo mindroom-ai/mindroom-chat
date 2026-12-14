@@ -76,8 +76,7 @@ test('opens files in modals by default and docks independent, room-scoped tabs o
     viewer.getByRole('tab', { name: label, exact: true });
   const inHtml = (viewer: Locator) =>
     viewer.frameLocator(`iframe[title="${HTML}"]`).frameLocator('iframe');
-  const close = (name: string) =>
-    panel.getByRole('button', { name: `Close ${name}`, exact: true }).click();
+  const close = (name: string) => panel.getByRole('button', { name: `Close ${name}`, exact: true });
 
   await open(HTML).click();
   await expect(dialog(HTML)).toBeVisible();
@@ -113,7 +112,7 @@ test('opens files in modals by default and docks independent, room-scoped tabs o
   await dock(dialog(PDF));
   await expect(pdfFrame(panel)).toHaveAttribute('src', /^\/pdf-frame\.html#/);
   expect(await pdfFrame(panel).getAttribute('src')).not.toBe(modalPdfUrl);
-  await close(PDF);
+  await close(PDF).click();
 
   await test.step('keeps readable tabs and frame controls at the 200px minimum at 150% zoom', async () => {
     await expect(page.locator('html')).toHaveCSS('font-size', '24px');
@@ -126,15 +125,25 @@ test('opens files in modals by default and docks independent, room-scoped tabs o
       .poll(() => tablist.evaluate((list) => list.scrollWidth > list.clientWidth))
       .toBe(true);
     await tab(HTML).press('Home');
+    await expect(tab(HTML)).toBeFocused();
     await expect(tab(HTML)).toBeInViewport({ ratio: 1 });
+    await expect(close(HTML)).toBeInViewport({ ratio: 1 });
     const filenameWidth = await tab(HTML).evaluate((button) => {
       const { paddingInlineStart, paddingInlineEnd } = getComputedStyle(button);
       return button.clientWidth - parseFloat(paddingInlineStart) - parseFloat(paddingInlineEnd);
     });
     expect(filenameWidth).toBeGreaterThanOrEqual(48);
+    const closeBox = await close(HTML).boundingBox();
+    expect(closeBox?.width).toBeGreaterThanOrEqual(24);
+    expect(closeBox?.height).toBeGreaterThanOrEqual(24);
     await tab(HTML).press('End');
     await expect(tab(TXT)).toBeFocused();
     await expect(tab(TXT)).toBeInViewport({ ratio: 1 });
+    await expect(close(TXT)).toBeInViewport({ ratio: 1 });
+    await tab(TXT).press('ArrowLeft');
+    await expect(tab(MD)).toBeFocused();
+    await expect(tab(MD)).toBeInViewport({ ratio: 1 });
+    await expect(close(MD)).toBeInViewport({ ratio: 1 });
     for (const name of [
       'Pop out to modal',
       'Fill the room with Attachments',
@@ -195,8 +204,10 @@ test('opens files in modals by default and docks independent, room-scoped tabs o
 
   await tab(HTML).press('Delete');
   await expect(tab(MD)).toBeFocused();
-  await close(TXT);
-  await tab(MD).press('Backspace');
+  await close(TXT).click({ button: 'middle' });
+  await expect(tab(TXT)).toHaveCount(0);
+  await expect(tab(MD)).toBeFocused();
+  await tab(MD).click({ button: 'middle' });
   await expect(panel).toHaveCount(0);
 
   await scrollTimeline(true);

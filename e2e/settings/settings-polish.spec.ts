@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { chooseFromAccountMenu, loginWithPassword } from '../helpers/auth';
+import { contrastRatio, type Rgba } from '../helpers/glassVisual';
 import { createPrivateRoom, matrixFetch } from '../helpers/matrix';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import {
@@ -63,16 +64,30 @@ const openSettings = async (page: Page) => {
   return dialog;
 };
 
+const computedRgb = (css: string): Rgba => {
+  const [red, green, blue, alpha = 1] = (css.match(/rgba?\(([^)]+)\)/)?.[1] ?? '')
+    .split(',')
+    .map(Number);
+  return [red!, green!, blue!, alpha];
+};
+
 /** The `/` key with nothing focused, from a switch, and in two text fields. */
 const exerciseSlash = async (page: Page) => {
   const dialog = await openSettings(page);
   const field = searchField(dialog);
   await expect(field).not.toBeFocused();
+  const frame = field.locator('..');
+  await expect(frame).toHaveCSS('box-shadow', 'none');
+  const fill = await frame.evaluate((element) => getComputedStyle(element).backgroundColor);
 
   // Nothing focused yet: the key goes to the search field and types nothing.
   await page.keyboard.press('/');
   await expect(field).toBeFocused();
   await expect(field).toHaveValue('');
+
+  const ring = await frame.evaluate((element) => getComputedStyle(element).boxShadow);
+  expect(ring).toContain('inset');
+  expect(contrastRatio(computedRgb(ring), computedRgb(fill))).toBeGreaterThanOrEqual(3);
 
   // From a switch, which takes no text, as well.
   const systemTheme = setting(dialog, 'systemTheme').getByRole('switch');
@@ -247,8 +262,8 @@ const expectMenuRows = (rows: RowMetrics[], open: string) => {
     expect(row.edge, row.label).toBeCloseTo(8, 0);
     expect(row.iconGap, row.label).toBeCloseTo(8, 0);
     if (row.gapAfter !== null) expect(row.gapAfter, row.label).toBeCloseTo(4, 0);
-    // Only the open page reads in full color while the pointer is away.
-    expect(row.labelOpacity, row.label).toBe(row.label === open ? 1 : 0.7);
+    // Inactive rows are quiet, not dimmed like disabled controls.
+    expect(row.labelOpacity, row.label).toBe(row.label === open ? 1 : 0.9);
   }
 };
 

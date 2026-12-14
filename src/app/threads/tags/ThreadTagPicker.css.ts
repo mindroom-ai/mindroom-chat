@@ -21,6 +21,12 @@ export const AddTag = style([
     whiteSpace: 'nowrap',
   },
 ]);
+export const Options = style({
+  display: 'flex',
+  flexDirection: 'column',
+  minBlockSize: 0,
+  maxBlockSize: 'min(18rem, 45dvb)',
+});
 export const Popover = style({
   selectors: { '&&': { inlineSize: 'min(16rem, calc(100vi - 2rem))' } },
 });
@@ -48,6 +54,6 @@ globalTouchTarget(
     blockReach: '0.5rem',
   }
 );
-globalTouchTarget(`${MENU_TAGS} button[aria-haspopup="menu"]`, '0.45rem', {
+globalTouchTarget(`${MENU_TAGS} [data-add-thread-tag]`, '0.45rem', {
   blockReach: '0.25rem',
 });

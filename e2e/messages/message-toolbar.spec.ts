@@ -444,7 +444,7 @@ test.describe('message hover toolbar', () => {
   // shows Show less there once unfolded. That corner is where the toolbar of the row below
   // floats, and where a long row's own toolbar ends up when the row is scrolled up under the
   // header. In both places the toolbar keeps 8 px clear of the button. With the local agent
-  // account, the thread's row below is an agent's reply, whose sender line, with its Reply details
+  // account, the thread's row below is an agent's reply, whose sender line, with its Reply stats
   // button, the toolbar keeps clear of as well.
   test('keeps clear of the fold button of a long message', async ({ page }) => {
     test.setTimeout(480_000);
@@ -594,10 +594,10 @@ test.describe('message hover toolbar', () => {
             below.pill.x >= sender.x + sender.width ||
             below.pill.y - (sender.y + sender.height) >= 7.5;
           expect(clearsSender, `${where}: the toolbar keeps clear of the sender line`).toBe(true);
-          // The Reply details button in the hover toolbar takes the click cleanly.
-          const details = page.getByRole('dialog', { name: 'Reply details' });
+          // The Reply stats button in the hover toolbar takes the click cleanly.
+          const details = page.getByRole('dialog', { name: 'Reply stats' });
           // eslint-disable-next-line no-await-in-loop
-          await next.getByRole('button', { name: 'Reply details' }).click({ timeout: 10_000 });
+          await next.getByRole('button', { name: 'Reply stats' }).click({ timeout: 10_000 });
           // eslint-disable-next-line no-await-in-loop
           await expect(details).toBeVisible();
           // eslint-disable-next-line no-await-in-loop

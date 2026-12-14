@@ -1543,8 +1543,6 @@
       "search": "Cari ruang dan pesan langsung",
       "rooms": "Ruang",
       "directs": "Pesan langsung",
-      "room": "Ruang",
-      "dm": "Pesan langsung",
       "encrypted": "Terenkripsi",
       "empty": "Tidak ada tujuan yang cocok.",
       "thread": "Kirim ke",
@@ -1925,7 +1923,12 @@
         "workflows": "Alur kerja",
         "writtenToCache": "Ditulis ke cache",
         "notCached": "Tidak di-cache",
-        "conversation": "Percakapan"
+        "conversation": "Percakapan",
+        "throughThisReply": "Hingga balasan ini",
+        "tokensAcrossRequests": "Dari semua permintaan, termasuk input yang berulang.",
+        "finalRequestOnly": "Hanya permintaan terakhir",
+        "tokenBreakdown": "Rincian token",
+        "someUsageUnknown": "{{replies}} · sebagian penggunaan token tidak diketahui"
       },
       "pasteInline": {
         "chars": "{{formattedCount}} karakter",
@@ -2382,6 +2385,7 @@
         "noEffortLevels": "Tidak ada tingkat upaya",
         "defaultLevel": "Bawaan",
         "levelIsDefault": "{{level}}, bawaan",
+        "useModelDefault": "Gunakan upaya bawaan model",
         "withLevel": "{{model}} · {{level}}",
         "roomDefaultWith": "{{label}} · {{models}}",
         "agentDefault": "Bawaan agen",

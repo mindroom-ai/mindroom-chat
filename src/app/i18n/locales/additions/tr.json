@@ -1570,8 +1570,6 @@
       "search": "Odaları ve doğrudan mesajları ara",
       "rooms": "Odalar",
       "directs": "Doğrudan mesajlar",
-      "room": "Oda",
-      "dm": "DM",
       "encrypted": "Şifreli",
       "empty": "Eşleşen hedef yok.",
       "thread": "Şuraya gönder",
@@ -1971,7 +1969,12 @@
         "workflows": "İş akışları",
         "writtenToCache": "Önbelleğe yazılan",
         "notCached": "Önbellekte değil",
-        "conversation": "Konuşma"
+        "conversation": "Konuşma",
+        "throughThisReply": "Bu yanıta kadar",
+        "tokensAcrossRequests": "Yinelenen girdiler dâhil tüm isteklerin toplamı.",
+        "finalRequestOnly": "Yalnızca son istek",
+        "tokenBreakdown": "Token dağılımı",
+        "someUsageUnknown": "{{replies}} · token kullanımının bir kısmı bilinmiyor"
       },
       "pasteInline": {
         "chars": "{{formattedCount}} karakter",
@@ -2471,6 +2474,7 @@
         "noEffortLevels": "Çaba düzeyi yok",
         "defaultLevel": "Varsayılan",
         "levelIsDefault": "{{level}}, varsayılan",
+        "useModelDefault": "Modelin varsayılan çabasını kullan",
         "withLevel": "{{model}} · {{level}}",
         "roomDefaultWith": "{{label}} · {{models}}",
         "agentDefault": "Ajan varsayılanı",

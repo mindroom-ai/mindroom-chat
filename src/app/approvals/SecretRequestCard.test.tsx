@@ -235,6 +235,10 @@ describe('SecretRequestCard', () => {
     expect(host.querySelector('input[type="password"]')).toBeNull();
     expect(button('Save')).toBeDefined();
     expect(button('Decline')).toBeDefined();
+    expect([...button('Save')!.parentElement!.querySelectorAll('button')]).toEqual([
+      button('Decline'),
+      button('Save'),
+    ]);
     expect(chip()).toBe('Waiting for you');
   });
 
@@ -1089,9 +1093,9 @@ describe('SecretRequestCard', () => {
   });
 
   it("titles a temporary secret's card with what the agent calls the secret", () => {
-    render(temporary({ label: 'GitHub token' }));
+    render(temporary({ label: 'Staging preview deploy token' }));
 
-    expect(title()).toBe('GitHub token');
+    expect(title()).toBe('Staging preview deploy token');
     expect(text()).not.toContain('Secret for Ada');
     expect(text()).toContain("Given to Ada's commands in this conversation as SUDO_PASSWORD.");
   });

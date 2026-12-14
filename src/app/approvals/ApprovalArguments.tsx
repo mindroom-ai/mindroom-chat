@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Button, Icon, Icons, Text } from 'folds';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { ToolApprovalData } from '../matrix/protocol/toolApproval';
@@ -11,7 +11,13 @@ import * as css from './ApprovalArgumentFields.css';
 
 const PREVIEW_FIELDS = 3;
 
-export function ApprovalArguments({ approval }: { approval: ToolApprovalData }) {
+export function ApprovalArguments({
+  approval,
+  actions,
+}: {
+  approval: ToolApprovalData;
+  actions?: ReactNode;
+}) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
   const [open, setOpen] = useState(false);
@@ -48,16 +54,18 @@ export function ApprovalArguments({ approval }: { approval: ToolApprovalData }) 
   const total = Object.keys(shown).length;
   if (total === 0 && approval.argumentsTruncated && !approval.argumentSource)
     return (
-      <div className={css.Arguments}>
+      <div className={css.Arguments} data-approval-arguments="">
         <p>{t('mindroomUi.messages.approvalArguments.tooLargeToPreview')}</p>
+        {actions}
       </div>
     );
   return (
-    <div ref={containerRef} className={css.Arguments}>
+    <div ref={containerRef} className={css.Arguments} data-approval-arguments="">
       {!open && (
         <ApprovalArgumentFields
           value={approvalPreviewArguments(approval)}
           limit={PREVIEW_FIELDS}
+          wideCode
           captions={approvalPreviewCaptions([approval], t)}
         />
       )}
@@ -89,7 +97,7 @@ export function ApprovalArguments({ approval }: { approval: ToolApprovalData }) 
         )}
       </Button>
       {open && (
-        <>
+        <div className={css.Expanded}>
           {approval.argumentsTruncated && !complete && (
             <p>
               {error
@@ -104,10 +112,15 @@ export function ApprovalArguments({ approval }: { approval: ToolApprovalData }) 
               )}
             </p>
           )}
-          <ApprovalArgumentFields value={shown} literal={approval.toolName === 'contacts_write'} />
+          <ApprovalArgumentFields
+            value={shown}
+            wideCode
+            literal={approval.toolName === 'contacts_write'}
+          />
           <small>{t('mindroomUi.messages.approvalArguments.sensitiveValuesMayBeRedacted')}</small>
-        </>
+        </div>
       )}
+      {actions}
     </div>
   );
 }

@@ -9,10 +9,10 @@ import {
   disposableHomeserverIsUp,
 } from '../helpers/disposableAccounts';
 
-// The Canvases page on a phone (live-test L9-F010): every column of a canvas shows inside the
-// viewport, and a long title wraps instead of being cut at the screen's edge. On a desktop the
-// list stays a table. Chromium and, when PLAYWRIGHT_WEBKIT_EXECUTABLE names it, WebKit; phone
-// 390x844 with touch, light and dark. Set CANVASES_SHOTS=<directory> for screenshots.
+// The Canvases page on a phone (live-test L9-F010): five entries fit at 390x844, and long names
+// and disclosed details fit without horizontal overflow. Desktop stays a seven-column table.
+// Chromium and, when PLAYWRIGHT_WEBKIT_EXECUTABLE names it, WebKit. Set CANVASES_SHOTS=<directory>
+// for screenshots.
 // The page names each canvas's agent by its display name, also on a device that has not loaded
 // the room's members since it started (live-test pass 2, P2-lane9-F004).
 
@@ -20,6 +20,8 @@ const SHOTS = process.env.CANVASES_SHOTS;
 const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
 // A thread title with one long token, as agents' generated titles have.
 const LONG_TOKEN = 'canvasoffmw4fjk96a6lq9xk2';
+const LONG_TITLE = 'CoastalPackingAndWeatherCoordinationWorksheetForTheWholeFamily';
+const TRIP_CANVAS = 'Packing list for the coast trip';
 
 test.use({ video: 'off' });
 
@@ -47,10 +49,11 @@ const seed = async (later = 0): Promise<Fixture> => {
   const username = `canvas_phone_${suffix}`;
   const viewer = await register(username);
   const agent = await register(`mindroom_planner_${suffix}`);
+  const agentName = 'Weekend itinerary planning assistant';
   await matrixFetch(HOMESERVER, `/profile/${encodeURIComponent(agent.user_id)}/displayname`, {
     method: 'PUT',
     accessToken: agent.access_token,
-    body: JSON.stringify({ displayname: 'Planner' }),
+    body: JSON.stringify({ displayname: agentName }),
   });
   const roomName = 'Weekend planning with the family';
   const fixture = await createThreadFixture(HOMESERVER, viewer.access_token, {
@@ -76,7 +79,10 @@ const seed = async (later = 0): Promise<Fixture> => {
         canvas: { title, html: `<h1>${title}</h1>` },
       },
     });
-  await showCanvas('Packing list for the coast trip', fixture.rootId);
+  await showCanvas('Weather notes', null);
+  await showCanvas(LONG_TITLE, null);
+  await showCanvas('Rainy day plans', null);
+  await showCanvas(TRIP_CANVAS, fixture.rootId);
   await showCanvas('Morning briefing', null);
   for (let index = 0; index < later; index += 1) {
     await sendRoomMessage(HOMESERVER, viewer.access_token, fixture.roomId, {
@@ -88,7 +94,7 @@ const seed = async (later = 0): Promise<Fixture> => {
     username,
     password,
     roomName,
-    agentName: 'Planner',
+    agentName,
     roomId: fixture.roomId,
     rootId: fixture.rootId,
   };
@@ -119,9 +125,8 @@ const openCanvases = async (page: Page, fixture: Fixture) => {
   });
   await page.goto('/canvases/');
   const list = page.getByTestId('canvases-view');
-  await expect(list.locator('tbody tr')).toHaveCount(2, { timeout: 30_000 });
-  // The newest canvas comes first; the one in the thread with the long title is second.
-  await expect(list.locator('tbody tr').nth(1)).toContainText(LONG_TOKEN);
+  await expect(list.locator('tbody tr')).toHaveCount(5, { timeout: 30_000 });
+  await expect(list.getByRole('button', { name: TRIP_CANVAS, exact: true })).toBeVisible();
   return list;
 };
 
@@ -147,13 +152,70 @@ const expectRowsInside = async (page: Page, fixture: Fixture, label: string) => 
   expect(layout.outside, `${label}: cells outside the viewport`).toEqual([]);
   expect(layout.overflowing, `${label}: boxes that scroll sideways or cut text`).toEqual([]);
   const rows = list.locator('tbody tr');
-  for (const index of [0, 1]) {
-    const row = rows.nth(index);
-    // Each row names its room and agent and both dates, all on screen.
+  for (const title of ['Morning briefing', TRIP_CANVAS]) {
+    const row = rows.filter({ hasText: title });
+    // The room and agent stay on screen, including after the thread is disclosed.
     await expect(row.getByRole('button', { name: fixture.roomName })).toBeInViewport();
     await expect(row.getByText(fixture.agentName, { exact: true })).toBeInViewport();
   }
-  await expect(rows.nth(1).getByText(LONG_TOKEN, { exact: false })).toBeInViewport({ ratio: 1 });
+  const thread = rows.filter({ hasText: TRIP_CANVAS }).getByText(LONG_TOKEN, { exact: false });
+  await expect(thread).toBeInViewport({ ratio: 1 });
+};
+
+const expectCompactRows = async (page: Page, label: string) => {
+  const table = page.getByTestId('canvases-view').getByRole('table');
+  const rows = table.locator('tbody').getByRole('row');
+  await expect(table.getByRole('columnheader')).toHaveCount(7);
+  const roomHeader = table.getByRole('columnheader', { name: 'Room' });
+  const roomCell = rows.first().getByRole('cell').filter({ hasText: 'Weekend planning' });
+  await expect(roomHeader).toHaveAttribute('aria-colindex', '4');
+  await expect(roomCell).toHaveAttribute('aria-colindex', '4');
+  const roomHeaderId = await roomHeader.getAttribute('id');
+  expect(roomHeaderId).toBeTruthy();
+  await expect(roomCell).toHaveAttribute('headers', roomHeaderId ?? '');
+  await expect(rows.first().getByRole('cell')).toHaveCount(5);
+  for (let index = 0; index < 5; index += 1) {
+    const row = rows.nth(index);
+    await expect(row, `${label}: entry ${index + 1} fits without scrolling`).toBeInViewport({
+      // Allow subpixel intersection rounding at the scroll edge in WebKit.
+      ratio: 0.995,
+    });
+  }
+  for (const row of await rows.all()) await expect(row.locator('time:visible')).toHaveCount(1);
+  const title = rows.getByRole('button', { name: LONG_TITLE, exact: true });
+  const lines = await title.locator('b').evaluate((text) => text.getClientRects().length);
+  expect(lines, `${label}: a long title wraps`).toBeGreaterThan(1);
+};
+
+const disclose = async (page: Page, keyboard: boolean) => {
+  const row = page
+    .getByTestId('canvases-view')
+    .locator('tbody tr')
+    .filter({ hasText: TRIP_CANVAS });
+  const details = row.getByRole('button', { name: 'Details' });
+  const thread = row.getByRole('button', { name: new RegExp(LONG_TOKEN) });
+  await expect(details).toHaveAttribute('aria-expanded', 'false');
+  await expect(thread).toBeHidden();
+  if (keyboard) {
+    await row.getByRole('button', { name: TRIP_CANVAS, exact: true }).focus();
+    await page.keyboard.press('Tab');
+    await expect(details).toBeFocused();
+    await page.keyboard.press('Space');
+    await page.keyboard.press('Tab');
+    await expect(thread).toBeFocused();
+  } else {
+    await details.tap();
+  }
+  await expect(details).toHaveAttribute('aria-expanded', 'true');
+  await expect(thread).toBeInViewport({ ratio: 1 });
+  const dates = row.locator('time:visible');
+  await expect(dates).toHaveCount(2);
+  await expect(dates.first()).toBeInViewport({ ratio: 1 });
+  await expect(dates.last()).toBeInViewport({ ratio: 1 });
+  const created = await dates.last().getAttribute('datetime');
+  expect(created).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  await expect(dates.first()).toHaveAttribute('datetime', created ?? '');
+  return { details, thread };
 };
 
 const shot = async (page: Page, name: string) => {
@@ -172,9 +234,56 @@ test('the Canvases page fits a phone in Chromium, light and dark', async ({ brow
     const context = await browser.newContext({ ...PHONE, colorScheme });
     await routeConfig(context);
     const page = await context.newPage();
-    await openCanvases(page, fixture);
-    await expectRowsInside(page, fixture, `Chromium phone ${colorScheme}`);
+    const list = await openCanvases(page, fixture);
+    const label = `Chromium phone ${colorScheme}`;
+    await expectCompactRows(page, label);
     await shot(page, `canvases-phone-chromium-${colorScheme}`);
+    if (colorScheme === 'dark') {
+      await page.evaluate(() => {
+        document.documentElement.dir = 'rtl';
+      });
+    }
+    const { details, thread } = await disclose(page, colorScheme === 'light');
+    await expectRowsInside(page, fixture, label);
+    const trip = list.locator('tbody tr').filter({ hasText: TRIP_CANVAS });
+    if (colorScheme === 'dark') {
+      await trip.getByRole('button', { name: `Pin ${TRIP_CANVAS}` }).tap();
+      await expect(list.locator('tbody tr').first()).toContainText(TRIP_CANVAS);
+      await expect(trip.getByRole('button', { name: `Unpin ${TRIP_CANVAS}` })).toHaveAttribute(
+        'aria-pressed',
+        'true'
+      );
+      await expect(details).toHaveAttribute('aria-expanded', 'true');
+      const targets = await trip
+        .locator('td[id]')
+        .evaluateAll((cells) => cells.map((cell) => cell.id));
+      expect(targets).toHaveLength(2);
+      await expect(details).toHaveAttribute('aria-controls', targets.join(' '));
+    }
+    await details.tap();
+    await expect(details).toHaveAttribute('aria-expanded', 'false');
+    await expect(thread).toBeHidden();
+    if (colorScheme === 'dark') {
+      await trip.getByRole('button', { name: TRIP_CANVAS, exact: true }).tap();
+      const panel = page.getByRole('complementary', { name: 'Canvas panel' });
+      await expect(panel).toContainText(TRIP_CANVAS);
+
+      await page.goto('/canvases/');
+      const reopened = await disclose(page, false);
+      await reopened.thread.tap();
+      await expect(page).toHaveURL((url) => url.searchParams.get('threadId') === fixture.rootId);
+      await expect(page.getByText('The trip conversation', { exact: true }).first()).toBeVisible();
+      await expect(panel).toBeHidden();
+
+      await page.goto('/canvases/');
+      await trip.getByRole('button', { name: fixture.roomName }).tap();
+      await expect(page).toHaveURL(
+        (url) =>
+          decodeURIComponent(url.pathname).includes(fixture.roomId) &&
+          !url.searchParams.has('threadId')
+      );
+      await expect(panel).toBeHidden();
+    }
     await context.close();
   }
 
@@ -183,6 +292,8 @@ test('the Canvases page fits a phone in Chromium, light and dark', async ({ brow
   await routeConfig(context);
   const page = await context.newPage();
   const list = await openCanvases(page, fixture);
+  await expect(list.getByRole('columnheader')).toHaveCount(7);
+  await expect(list.getByRole('button', { name: 'Details' })).toHaveCount(0);
   await expect(list.getByRole('columnheader', { name: 'Room' })).toBeVisible();
   await expect(list.getByRole('columnheader', { name: 'Updated' })).toBeVisible();
   const rowTops = await list
@@ -212,8 +323,10 @@ test('the Canvases page fits a phone in WebKit', async () => {
     await routeConfig(context);
     const page = await context.newPage();
     await openCanvases(page, fixture);
-    await expectRowsInside(page, fixture, 'WebKit phone');
+    await expectCompactRows(page, 'WebKit phone');
     await shot(page, 'canvases-phone-webkit');
+    await disclose(page, false);
+    await expectRowsInside(page, fixture, 'WebKit phone');
   } finally {
     await browser.close();
   }
@@ -250,14 +363,17 @@ const checkAgentName = async (browser: Browser, engine: string) => {
     const row = page
       .getByTestId('canvases-view')
       .locator('tbody tr')
-      .filter({ hasText: 'Packing list for the coast trip' });
+      .filter({ hasText: TRIP_CANVAS });
     await expect(row).toHaveCount(1, { timeout: 30_000 });
     await expect(row.getByText(fixture.agentName, { exact: true }), engine).toBeVisible({
       timeout: 15_000,
     });
     await expect(row).not.toContainText('mindroom_planner_');
-    // The thread's name follows once the thread is read; the screenshot waits for it.
-    await expect(row).toContainText(LONG_TOKEN, { timeout: 30_000 });
+    // The thread's live name is still available after opening details.
+    await row.getByRole('button', { name: 'Details' }).tap();
+    await expect(row.getByRole('button', { name: new RegExp(LONG_TOKEN) })).toBeVisible({
+      timeout: 30_000,
+    });
     await shot(page, `canvases-agent-name-${engine}`);
   } finally {
     await context.close();

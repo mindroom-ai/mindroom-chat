@@ -395,6 +395,21 @@ test.describe('a phone window with little room above the model button', () => {
     });
   }
 
+  test('tapping another reasoning model waits for a level before applying the pair', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 364 });
+    await page.goto('/e2e/fixtures/glass-surfaces.html?menus&theme=silver');
+    await page.getByRole('button', { name: /^Choose model / }).tap();
+    const dialog = page.getByRole('dialog', { name: 'Model for this thread' });
+    await dialog.getByRole('option', { name: /^Studio model 02 / }).tap();
+    const output = page.locator('output');
+    await expect(output).toBeEmpty();
+    const levels = dialog.getByRole('radiogroup', { name: 'Effort for Studio model 02' });
+    await levels.getByRole('radio', { name: 'Low', exact: true }).tap();
+    await expect(output).toHaveText(['model-2@low']);
+  });
+
   test('with an error over the models, swipes reach Retry and the models', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 200 });
     await page.goto('/e2e/fixtures/glass-surfaces.html?menus&error&theme=silver');

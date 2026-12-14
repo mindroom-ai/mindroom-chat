@@ -394,7 +394,7 @@ test('timed replies keep their details and require a new tap after scrolling out
   await expect(reply).toHaveCSS('box-shadow', 'none');
   expect(await stableGeometry(reply)).toEqual(before);
 
-  const details = page.getByRole('dialog', { name: 'Reply details' });
+  const details = page.getByRole('dialog', { name: 'Reply stats' });
   const closeDetails = async (dismiss: () => Promise<void>) => {
     await expect(details).toBeVisible();
     await expect(details.getByRole('button', { name: 'Close' })).toBeFocused();
@@ -404,7 +404,7 @@ test('timed replies keep their details and require a new tap after scrolling out
     await expect(time).toBeVisible();
     await expect(toolbar).toHaveCount(0);
   };
-  await toolbar.getByRole('button', { name: 'Reply details' }).tap();
+  await toolbar.getByRole('button', { name: 'Reply stats' }).tap();
   await closeDetails(() => details.getByRole('button', { name: 'Close' }).tap());
   await message.tap();
   await expect(toolbar).toBeVisible();
@@ -422,7 +422,7 @@ test('timed replies keep their details and require a new tap after scrolling out
   await expect(toolbar).toHaveCount(0);
   await expect(reply).toHaveCSS('box-shadow', 'none');
   expect(await stableGeometry(reply)).toEqual(partial);
-  await menu.getByRole('menuitem', { name: 'Reply details' }).tap();
+  await menu.getByRole('menuitem', { name: 'Reply stats' }).tap();
   await closeDetails(() => page.keyboard.press('Escape'));
   await expect(reply).not.toHaveCSS('box-shadow', 'none');
 });

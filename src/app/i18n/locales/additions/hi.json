@@ -1570,8 +1570,6 @@
       "search": "रूम और सीधे संदेश खोजें",
       "rooms": "रूम",
       "directs": "सीधे संदेश",
-      "room": "रूम",
-      "dm": "सीधा संदेश",
       "encrypted": "एन्क्रिप्टेड",
       "empty": "कोई मिलता-जुलता गंतव्य नहीं मिला।",
       "thread": "इन्हें भेजें",
@@ -1971,7 +1969,12 @@
         "workflows": "वर्कफ़्लो",
         "writtenToCache": "कैश में लिखे गए",
         "notCached": "कैश में नहीं",
-        "conversation": "बातचीत"
+        "conversation": "बातचीत",
+        "throughThisReply": "इस जवाब तक",
+        "tokensAcrossRequests": "दोहराए गए इनपुट समेत सभी अनुरोधों का योग।",
+        "finalRequestOnly": "केवल अंतिम अनुरोध",
+        "tokenBreakdown": "टोकन का ब्यौरा",
+        "someUsageUnknown": "{{replies}} · कुछ टोकन उपयोग अज्ञात है"
       },
       "pasteInline": {
         "chars": "{{formattedCount}} वर्ण",
@@ -2471,6 +2474,7 @@
         "noEffortLevels": "कोई प्रयास स्तर नहीं",
         "defaultLevel": "डिफ़ॉल्ट",
         "levelIsDefault": "{{level}}, डिफ़ॉल्ट",
+        "useModelDefault": "मॉडल का डिफ़ॉल्ट प्रयास स्तर इस्तेमाल करें",
         "withLevel": "{{model}} · {{level}}",
         "roomDefaultWith": "{{label}} · {{models}}",
         "agentDefault": "एजेंट डिफ़ॉल्ट",

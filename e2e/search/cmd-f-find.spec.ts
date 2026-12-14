@@ -293,6 +293,110 @@ test('Classic room Find searches and navigates the flat room timeline', async ({
   await expectNoHighlights(page);
 });
 
+test('keeps Classic room history anchored when Find opens, resizes and closes', async ({ page }) => {
+  const alice = await person('Alice');
+  const roomId = await privateRoom(alice, 'Find scroll anchoring');
+  const messages: string[] = [];
+  for (let i = 0; i < 48; i += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    messages.push(await say(alice, roomId, `Sample reading ${i + 1}`));
+  }
+  await openRoom(page, alice, roomId, 'classic');
+  const timeline = page.getByTestId('room-virtual-inner');
+  const scroller = timeline.locator('xpath=../..');
+  const anchor = row(timeline, messages.at(-7)!);
+  const bottomGap = () =>
+    scroller.evaluate((view) => Math.abs(view.scrollHeight - view.clientHeight - view.scrollTop));
+  const paddingTop = () =>
+    timeline.evaluate((inner) => parseFloat(getComputedStyle(inner.parentElement!).paddingTop));
+  const top = () => anchor.evaluate((message) => message.getBoundingClientRect().top);
+
+  await expect(anchor).toBeInViewport();
+  await expect.poll(bottomGap).toBeLessThan(2);
+  expect(await scroller.evaluate((view) => view.scrollTop)).toBeGreaterThan(0);
+  for (const atBottom of [true, false]) {
+    if (!atBottom) {
+      await scroller.evaluate((view) => view.scrollBy(0, -100));
+      await expect.poll(bottomGap).toBeGreaterThan(90);
+      await expect(anchor).toBeInViewport();
+    }
+    const before = await top();
+    const expectStationary = async () => {
+      await expect.poll(async () => Math.abs((await top()) - before)).toBeLessThan(1);
+      if (atBottom) await expect.poll(bottomGap).toBeLessThan(2);
+    };
+
+    const bar = await openTimelineFind(page, page);
+    await expectStationary();
+    const paddingBefore = await paddingTop();
+    const growth = await bar.evaluate((element) => {
+      const height = () => Math.round(element.getBoundingClientRect().height);
+      const before = height();
+      element.style.paddingBlockEnd = '60px';
+      return height() - before;
+    });
+    expect(growth).toBeGreaterThan(0);
+    await expect.poll(paddingTop).toBeCloseTo(paddingBefore + growth, 0);
+    await expectStationary();
+    await page.keyboard.press('Escape');
+    await expect(bar).toHaveCount(0);
+    await expectStationary();
+  }
+});
+
+test.describe('390 px Find', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('keeps the counter and actions on the main row above the active match', async ({ page }) => {
+    const alice = await person('Alice');
+    const roomId = await privateRoom(alice, 'Mobile find rehearsal');
+    const first = await say(alice, roomId, 'Deploy checklist is ready to review.');
+    await say(alice, roomId, 'Deploy checklist now includes a rollback step.');
+    await openRoom(page, alice, roomId, 'classic');
+    await expect(row(page, first)).toBeVisible();
+    const bar = await openTimelineFind(page, page);
+    const box = findBox(bar);
+    const expectOneRow = async (status: Locator) => {
+      const controls = [box, status, bar.getByRole('button', { name: 'Close find' })];
+      const [field, counter, close] = await Promise.all(controls.map((item) => item.boundingBox()));
+      if (!field || !counter || !close) throw new Error('Missing Find controls');
+      const center = ({ y, height }: { y: number; height: number }) => y + height / 2;
+      expect(center(counter)).toBeCloseTo(center(field), 0);
+      expect(center(close)).toBeCloseTo(center(field), 0);
+      expect(close.x + close.width).toBeLessThanOrEqual(390);
+      expect(await bar.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+    };
+    await box.fill('missing phrase');
+    await expectOneRow(bar.getByText('No matches', { exact: true }));
+    await box.fill('Deploy checklist');
+    await expectActiveRange(bar, first, 'Deploy checklist');
+    await expectOneRow(bar.getByText('1 of 2', { exact: true }));
+  });
+
+  test('keeps the first match in a short thread clear of Find', async ({ page }) => {
+    const alice = await person('Alice');
+    const roomId = await privateRoom(alice, 'Mobile thread find');
+    const root = await say(alice, roomId, `${QUERY} is ready to review.`);
+    await say(alice, roomId, 'Thanks for the update.', root);
+    await openRoom(page, alice, roomId);
+    await card(page, root).click();
+    const pane = primary(page);
+    const scroller = pane.locator('[data-thread-header-scroller]');
+    await expect(row(pane, root)).toBeVisible();
+    await expect(scroller).toHaveJSProperty('scrollTop', 0);
+
+    await composer(pane).focus();
+    const bar = await openTimelineFind(page, pane);
+    await expect(scroller).toHaveJSProperty('scrollTop', 0);
+    await expect
+      .poll(async () => (await row(pane, root).boundingBox())!.y)
+      .toBeGreaterThan(await bar.evaluate((element) => element.getBoundingClientRect().bottom));
+    await findBox(bar).fill(QUERY);
+    await expectActiveRange(bar, root, QUERY);
+    await expect(scroller).toHaveJSProperty('scrollTop', 0);
+  });
+});
+
 test('Find scrolls a clipped line into view without expanding a collapsed code block', async ({
   page,
 }) => {

@@ -2738,7 +2738,7 @@
         "downloadingOriginal": "جارٍ تنزيل الملف الأصلي...",
         "retryDownloadOriginal": "إعادة محاولة تنزيل الملف الأصلي",
         "downloadOriginal": "تنزيل الملف الأصلي",
-        "replyDetails": "تفاصيل الرد"
+        "replyDetails": "إحصاءات الرد"
       },
       "mindroomPasteAttachmentContent": {
         "pastedText": "نص ملصق",
@@ -2937,7 +2937,7 @@
       "mindroomReplyDetails": {
         "tokens": "الرموز المميزة",
         "cost": "التكلفة",
-        "conversationSoFar": "المحادثة حتى الآن",
+        "costByReply": "التكلفة لكل رد",
         "failed": "فشل",
         "stopped": "متوقف",
         "thisReply": "هذا الرد",

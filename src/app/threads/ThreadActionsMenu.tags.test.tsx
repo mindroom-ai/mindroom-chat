@@ -17,6 +17,7 @@ vi.mock('../ui/styles/Motion.css', () => ({
 
 const state = vi.hoisted(() => ({
   displayTags: ['flaky', 'uploads', 'networking'],
+  canEdit: true,
   updating: false,
   finish: (): void => undefined,
   removeTag: vi.fn(),
@@ -24,8 +25,8 @@ const state = vi.hoisted(() => ({
 vi.mock('./tags/useThreadTags', () => ({
   useThreadTags: () => ({
     displayTags: state.displayTags,
-    availableTags: ['urgent'],
-    canEdit: true,
+    availableTags: ['urgent', 'review'],
+    canEdit: state.canEdit,
     isResolved: false,
   }),
 }));
@@ -93,13 +94,13 @@ describe('ThreadActionsMenu tags at its top', () => {
   let root: Root;
   let host: HTMLDivElement;
   const onClose = vi.fn();
-  const renderMenu = () =>
+  const renderMenu = (tagsAtTop = true) =>
     act(() =>
       root.render(
         <ThreadActionsMenu
           room={room}
           rootId="$root"
-          tagsAtTop
+          tagsAtTop={tagsAtTop}
           anchor={{ x: 1, y: 1, width: 1, height: 1 }}
           onClose={onClose}
         />
@@ -126,6 +127,7 @@ describe('ThreadActionsMenu tags at its top', () => {
   beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     state.displayTags = ['flaky', 'uploads', 'networking'];
+    state.canEdit = true;
     state.updating = false;
     state.removeTag.mockImplementation(() => {
       state.updating = true;
@@ -142,6 +144,95 @@ describe('ThreadActionsMenu tags at its top', () => {
     host.remove();
     vi.unstubAllGlobals();
     vi.clearAllMocks();
+  });
+
+  it('opens Tags inside the same menu, and Back or Escape restores the Add tag button', async () => {
+    renderMenu();
+    const menu = host.querySelector('[role="menu"]');
+    const add = () => host.querySelector<HTMLButtonElement>('[data-add-thread-tag]')!;
+    const escape = () =>
+      act(() => {
+        document.activeElement!.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+        );
+      });
+
+    for (const leave of [
+      () => act(() => host.querySelector<HTMLButtonElement>('[aria-label="Back"]')!.click()),
+      escape,
+    ]) {
+      act(() => add().click());
+      const input = host.querySelector('input[aria-label="Filter or create tag"]');
+      expect(input).not.toBeNull();
+      expect(document.activeElement).toBe(input);
+      expect([...host.querySelectorAll('[role="menu"]')]).toEqual([menu]);
+      expect(removeButton('uploads')).not.toBeNull();
+      expect(menu?.querySelector('[data-thread-action="copy"]')).toBeNull();
+
+      leave();
+      expect(input?.isConnected).toBe(false);
+      expect(document.activeElement).toBe(add());
+      expect(host.querySelector('[role="menu"]')).toBe(menu);
+      expect(onClose).not.toHaveBeenCalled();
+    }
+
+    escape();
+    await act(async () => undefined);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('moves focus from the Edit tags filter through suggestions in the same dialog', () => {
+    renderMenu(false);
+    act(() => host.querySelector<HTMLButtonElement>('[data-thread-action="tags"]')!.click());
+    const dialog = host.querySelector('[role="dialog"][aria-label="Edit tags"]')!;
+    const input = dialog.querySelector<HTMLInputElement>(
+      'input[aria-label="Filter or create tag"]'
+    )!;
+    const suggestion = (name: string) =>
+      [...dialog.querySelectorAll('button')].find((button) => button.textContent === name);
+    const press = (key: string) =>
+      act(() => {
+        document.activeElement!.dispatchEvent(
+          new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+        );
+      });
+
+    expect(host.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(input);
+    press('ArrowDown');
+    expect(document.activeElement).toBe(suggestion('urgent'));
+    press('ArrowDown');
+    expect(document.activeElement).toBe(suggestion('review'));
+    press('ArrowUp');
+    expect(document.activeElement).toBe(suggestion('urgent'));
+    act(() => input.focus());
+    press('ArrowUp');
+    expect(document.activeElement).toBe(suggestion('review'));
+  });
+
+  it('returns to the main menu when editing becomes unavailable and stays there when it returns', () => {
+    state.displayTags = [];
+    renderMenu();
+    const add = () => host.querySelector<HTMLButtonElement>('[data-add-thread-tag]');
+    const editor = () => host.querySelector('input[aria-label="Filter or create tag"]');
+    const copy = () => host.querySelector('[data-thread-action="copy"]');
+
+    act(() => add()!.click());
+    expect(editor()).not.toBeNull();
+    expect(copy()).toBeNull();
+
+    state.canEdit = false;
+    renderMenu();
+    expect(editor()).toBeNull();
+    expect(add()).toBeNull();
+    expect(copy()).not.toBeNull();
+
+    state.canEdit = true;
+    renderMenu();
+    expect(editor()).toBeNull();
+    expect(add()).not.toBeNull();
+    expect(copy()).not.toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it('closes on Escape while a tag removal is still being saved', async () => {

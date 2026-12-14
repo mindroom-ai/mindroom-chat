@@ -1678,8 +1678,6 @@
       "search": "البحث في الغرف والرسائل المباشرة",
       "rooms": "الغرف",
       "directs": "الرسائل المباشرة",
-      "room": "الغرفة",
-      "dm": "رسالة مباشرة",
       "encrypted": "مشفرة",
       "empty": "لا توجد وجهات مطابقة.",
       "thread": "إرسال إلى",
@@ -2155,7 +2153,12 @@
         "workflows": "سير العمل",
         "writtenToCache": "مكتوبة في الذاكرة المؤقتة",
         "notCached": "غير مخزنة مؤقتًا",
-        "conversation": "المحادثة"
+        "conversation": "المحادثة",
+        "throughThisReply": "حتى هذا الرد",
+        "tokensAcrossRequests": "عبر جميع الطلبات، بما فيها المدخلات المتكررة.",
+        "finalRequestOnly": "الطلب الأخير فقط",
+        "tokenBreakdown": "تفصيل الرموز",
+        "someUsageUnknown": "⁨{{replies}}⁩ · بعض استخدام الرموز غير معروف"
       },
       "pasteInline": {
         "chars": "⁨{{formattedCount}}⁩ حرف",
@@ -2827,6 +2830,7 @@
         "noEffortLevels": "لا توجد مستويات جهد",
         "defaultLevel": "افتراضي",
         "levelIsDefault": "⁨{{level}}⁩، افتراضي",
+        "useModelDefault": "استخدام مستوى الجهد الافتراضي للنموذج",
         "withLevel": "⁨{{model}}⁩ · ⁨{{level}}⁩",
         "roomDefaultWith": "⁨{{label}}⁩ · ⁨{{models}}⁩",
         "agentDefault": "افتراضي الوكيل",

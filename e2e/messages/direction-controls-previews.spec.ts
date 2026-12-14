@@ -344,8 +344,9 @@ const check = async (page: Page, world: World, label: string) => {
     viewMode: 'compact',
     filterState: createDefaultThreadFilterState(),
   });
-  await page.goto(`/home/${encodeURIComponent(roomId)}/`);
-  const card = (eventId: string) => main.locator(`button[data-thread-root-id="${eventId}"]`);
+  await go(page, `/home/${encodeURIComponent(roomId)}/`);
+  const compact = main.locator('[data-compact-room-view]');
+  const card = (eventId: string) => compact.locator(`button[data-thread-root-id="${eventId}"]`);
   await expect(card(rootId)).toBeVisible({ timeout: 60_000 });
   await expectShown(card(rootId), PLAIN_SHOWN);
   await expectShown(card(rootId), `${MEMBER_NAME}: ${FILE_NAME_SHOWN}`);

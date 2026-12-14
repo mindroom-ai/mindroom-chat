@@ -1597,8 +1597,6 @@
       "search": "Cerca stanze e messaggi diretti",
       "rooms": "Stanze",
       "directs": "Messaggi diretti",
-      "room": "Stanza",
-      "dm": "MD",
       "encrypted": "Crittografata",
       "empty": "Nessuna destinazione corrispondente.",
       "thread": "Invia a",
@@ -2017,7 +2015,12 @@
         "workflows": "Flussi di lavoro",
         "writtenToCache": "Scritti nella cache",
         "notCached": "Non in cache",
-        "conversation": "Conversazione"
+        "conversation": "Conversazione",
+        "throughThisReply": "Fino a questa risposta",
+        "tokensAcrossRequests": "Da tutte le richieste, inclusi gli input ripetuti.",
+        "finalRequestOnly": "Solo l’ultima richiesta",
+        "tokenBreakdown": "Ripartizione dei token",
+        "someUsageUnknown": "{{replies}} · utilizzo dei token in parte sconosciuto"
       },
       "pasteInline": {
         "chars": "{{formattedCount}} car.",
@@ -2560,6 +2563,7 @@
         "noEffortLevels": "Nessun livello di impegno",
         "defaultLevel": "Predefinito",
         "levelIsDefault": "{{level}}, predefinito",
+        "useModelDefault": "Usa l’impegno predefinito del modello",
         "withLevel": "{{model}} · {{level}}",
         "roomDefaultWith": "{{label}} · {{models}}",
         "agentDefault": "Predefinito dell’agente",

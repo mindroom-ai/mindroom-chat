@@ -223,3 +223,50 @@ test('slash commands: the menu, a message command, commands that act, and a refu
   await page.screenshot({ path: testInfo.outputPath('slash-refused.png') });
   expect((await latestMessages(token, roomId)).length).toBe(before);
 });
+
+test('command syntax and help both fit on a narrow phone', async ({ page }) => {
+  test.setTimeout(240_000);
+  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+
+  const owner = `slash_narrow_${RUN}`;
+  const token = await register(owner);
+  const roomId = await createPrivateRoom(HOMESERVER, token, { name: 'Command Deck' });
+  await signIn(page, owner);
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+  await expect(composer(page)).toBeVisible({ timeout: 60_000 });
+
+  const expectReadableRow = async (syntax: string, help: string) => {
+    const listbox = page.getByRole('listbox');
+    const row = listbox.getByRole('option', { name: `${syntax} ${help}`, exact: true });
+    await expect(row).toBeInViewport({ ratio: 1 });
+    const label = row.getByText(syntax, { exact: true });
+    const description = row.getByText(help, { exact: true });
+    const labelBottom = await label.evaluate((element) => element.getBoundingClientRect().bottom);
+    const helpTop = await description.evaluate((element) => element.getBoundingClientRect().top);
+    expect(helpTop, 'help starts below syntax').toBeGreaterThanOrEqual(labelBottom);
+    const fits = (element: Element) => element.scrollWidth <= element.clientWidth;
+    expect(await label.evaluate(fits), 'the whole syntax fits').toBe(true);
+    expect(await description.evaluate(fits), 'the whole description fits').toBe(true);
+    expect(await listbox.evaluate(fits), 'no horizontal menu overflow').toBe(true);
+  };
+
+  await composer(page).click();
+  await page.keyboard.type('/help');
+  await expectReadableRow(
+    '/help [topic]',
+    'Get help about available capabilities or a specific topic.'
+  );
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('listbox')).toHaveCount(0);
+  for (let index = 0; index < '/help'.length; index += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    await page.keyboard.press('Backspace');
+  }
+
+  await page.keyboard.type('!desktop');
+  await expectReadableRow(
+    '!desktop [setup|status|confirm|rotate|disconnect]',
+    'Manage your Desktop target.'
+  );
+});

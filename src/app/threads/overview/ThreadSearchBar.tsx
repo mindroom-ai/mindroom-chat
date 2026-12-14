@@ -118,7 +118,12 @@ export function ThreadSearchBar({
   };
 
   return (
-    <div ref={containerRef} className={css.SearchContainer} data-search-bar="true">
+    <div
+      ref={containerRef}
+      className={css.SearchContainer}
+      data-search-bar="true"
+      data-expanded={expanded}
+    >
       <TooltipProvider
         position="Bottom"
         align="Center"
@@ -156,9 +161,13 @@ export function ThreadSearchBar({
         <TextField
           ref={inputRef}
           type="text"
-          appearance="quiet"
           className={css.SearchInput}
           value={searchQuery}
+          clear={
+            searchQuery.length > 0
+              ? { label: t('commandPalette.clearSearch'), onClear: () => onSearchQueryChange('') }
+              : undefined
+          }
           onChange={(e) => onSearchQueryChange(e.target.value)}
           onKeyDown={handleKeyDown}
           placeholder={

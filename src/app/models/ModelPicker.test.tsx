@@ -329,9 +329,23 @@ describe('composer model picker', () => {
     }
   );
 
-  it('renders for the next thread in main-room mode and closes immediately on pick', () => {
-    const selectModel = vi.fn();
-    const state = createState({ selectModel });
+  it('applies a plain model key to the next thread and closes immediately', async () => {
+    const state = createState();
+    mocks.useModelPicker.mockReturnValue(state);
+    act(() => root.render(<ThreadModelPicker room={{ roomId: '!room:test' } as Room} newThread />));
+    await click(screen.getByRole('button', { name: /^Choose model for the next thread/ }));
+    await click(optionNamed('Quick helper'));
+    expect(state.selectModel).toHaveBeenCalledExactlyOnceWith('fast');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('previews a next-thread model and closes immediately on the local level pick', async () => {
+    const models = createState().models.map((model): ModelCatalogEntry =>
+      model.key === 'reset'
+        ? { ...model, reasoning_levels: ['low', 'high'], reasoning_default: 'high' }
+        : model
+    );
+    const state = createState({ models });
     mocks.useModelPicker.mockReturnValue(state);
     const room = { roomId: '!room:test' } as Room;
 
@@ -349,11 +363,10 @@ describe('composer model picker', () => {
       'Choose model for the next thread'
     );
     expect(container.textContent).toContain('This pick applies to the next thread only.');
-    const fast = optionNamed('Quick helper');
-    act(() => {
-      (fast as HTMLElement).click();
-    });
-    expect(selectModel).toHaveBeenCalledWith('fast');
+    await click(optionNamed('Deep reasoning'));
+    expect(state.selectModel).not.toHaveBeenCalled();
+    await click(screen.getByRole('radio', { name: 'Low' }));
+    expect(state.selectModel).toHaveBeenCalledExactlyOnceWith('reset', 'low');
     // Local draft closes immediately without waiting for pending round-trip.
     expect(container.querySelector('[role="dialog"]')).toBeNull();
   });
@@ -1222,12 +1235,108 @@ describe('composer model picker', () => {
       expect(high.querySelector('.EffortDefault')?.textContent).toBe('Default');
     });
 
-    it('applies a model row at its default level, as before', async () => {
-      const state = levelled({ override: 'sol', reasoning: 'xhigh' });
+    it('inspects another model without a command, then applies its explicitly picked level', async () => {
+      const state = levelled({ override: sol.key, reasoning: 'low' });
       await open(state);
-      await click(optionNamed('Luna'));
+      const row = optionNamed(luna.display_name);
+      expect(row.getAttribute('aria-description')).toBe(`Effort for ${luna.display_name}`);
+      await click(row);
+
+      expect(state.selectModel).not.toHaveBeenCalled();
+      expect(list()).not.toBeNull();
+      expect(container.querySelector('[role="status"]')).toBeNull();
+      expect(row.getAttribute('aria-selected')).toBe('false');
+      expect(row.getAttribute('aria-description')).toBe(luna.id);
+      expect(optionNamed(sol.display_name).getAttribute('aria-selected')).toBe('true');
+      expect(group()?.getAttribute('aria-label')).toBe(`Effort for ${luna.display_name}`);
+      expect(radios().every((radio) => radio.getAttribute('aria-checked') === 'false')).toBe(true);
+      const low = radio('Low, default');
+      expect(low.getAttribute('aria-disabled')).toBe('false');
+      expect(document.activeElement).toBe(low);
+
+      // Moving toward the column via another model must not retarget the radios.
+      await hover(sol.display_name);
+      expect(group()?.getAttribute('aria-label')).toBe(`Effort for ${luna.display_name}`);
+      await click(low);
+      expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(luna.key, 'low');
+      act(() => root.render(<ModelPicker state={{ ...state, pending: true, canMutate: false }} />));
+      expect(list()).not.toBeNull();
+      expect(low.getAttribute('aria-disabled')).toBe('true');
+      await click(low);
       expect(state.selectModel).toHaveBeenCalledTimes(1);
-      expect(state.selectModel).toHaveBeenCalledWith('luna');
+      act(() => root.render(<ModelPicker state={{ ...state, override: luna.key }} />));
+      expect(list()).toBeNull();
+      expect(document.activeElement).toBe(trigger());
+    });
+
+    it('separates the two Enter presses without confirming on IME or auto-repeat', async () => {
+      const state = levelled({ override: sol.key });
+      await open(state);
+      await keyDown(list()!, 'ArrowDown');
+      fireEvent.keyDown(list()!, { key: 'Enter', isComposing: true });
+      expect(header()).toBe(`Effort${sol.display_name}`);
+      await keyDown(list()!, 'Enter');
+      expect(document.activeElement).toBe(radio('Low, default'));
+      expect(state.selectModel).not.toHaveBeenCalled();
+      const focused = radio('Low, default');
+      expect(fireEvent.keyDown(focused, { key: 'Enter', repeat: true })).toBe(false);
+      expect(fireEvent.keyDown(focused, { key: 'Enter', isComposing: true })).toBe(false);
+      // The native button's next Enter dispatches a click (jsdom has no keyboard default actions).
+      await click(document.activeElement!);
+      expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(luna.key, 'low');
+    });
+
+    it('applies the plain key when activating the row marked to use model default effort', async () => {
+      const state = levelled({ override: 'fast' });
+      await open(state);
+      const row = optionNamed(luna.display_name);
+      await click(row);
+      await keyDown(document.activeElement!, 'ArrowLeft');
+      expect(document.activeElement).toBe(list());
+      expect(row.querySelector('.RoomDefaultDetail')?.textContent).toBe('Use model default effort');
+      expect(state.selectModel).not.toHaveBeenCalled();
+      await keyDown(list()!, 'Enter');
+      expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(luna.key);
+    });
+
+    it('applies the inspected model with Enter after a catalog insertion', async () => {
+      const state = levelled({ override: sol.key });
+      await open(state);
+      await keyDown(list()!, 'ArrowDown');
+      await keyDown(list()!, 'Enter');
+      expect(document.activeElement).toBe(radio('Low, default'));
+
+      const added = { key: 'nova', id: 'nova', display_name: 'Nova', provider: luna.provider };
+      const models = [...state.models.slice(0, -1), added, luna];
+      act(() => root.render(<ModelPicker state={{ ...state, models }} />));
+
+      await keyDown(document.activeElement!, 'ArrowLeft');
+      expect(document.activeElement).toBe(list());
+      expect(state.selectModel).not.toHaveBeenCalled();
+      await keyDown(list()!, 'Enter');
+      expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(luna.key);
+    });
+
+    it('discards the preview on outside click and when its runtime or model goes away', async () => {
+      const state = levelled({ override: 'fast' });
+      await open(state);
+      await click(optionNamed(luna.display_name));
+      fireEvent.mouseDown(document.body);
+      expect(list()).toBeNull();
+      await click(trigger());
+      expect(group()).toBeNull();
+
+      await click(optionNamed(luna.display_name));
+      const other = { ...runtime, id: 'runtime-two' };
+      act(() => root.render(<ModelPicker state={{ ...state, runtime: other }} />));
+      expect(group()).toBeNull();
+      expect(document.activeElement).toBe(list());
+      await click(optionNamed(luna.display_name));
+      act(() => root.render(<ModelPicker state={{ ...state, models: [sol] }} />));
+      expect(group()).toBeNull();
+      act(() => root.render(<ModelPicker state={state} />));
+      expect(group()).toBeNull();
+      expect(state.selectModel).not.toHaveBeenCalled();
     });
 
     it('sends nothing from a level while mutations are blocked', async () => {
@@ -1389,6 +1498,32 @@ describe('composer model picker', () => {
         expect(container.querySelector('[role="dialog"]')).toBeNull();
       });
 
+      it('opens another model directly on a tap and goes back without writing', async () => {
+        const state = levelled({ override: 'fast', models: [...longCatalog(), luna] });
+        await openOnPhone(state);
+        search().focus();
+        await click(optionNamed(luna.display_name));
+        expect(list()).toBeNull();
+        expect(column()?.getAttribute('data-mode')).toBe('view');
+        expect(document.activeElement).toBe(radio('Low, default'));
+        expect(state.selectModel).not.toHaveBeenCalled();
+
+        await click(back()!);
+        expect(list()).toBe(document.activeElement);
+        expect(optionNamed(luna.display_name).textContent).toContain('Use model default effort');
+        expect(state.selectModel).not.toHaveBeenCalled();
+        await click(entry()!);
+        expect(document.activeElement).toBe(radio('Low, default'));
+        await click(back()!);
+        expect(document.activeElement).toBe(entry());
+        // Reopen the levels from the list, then pick one.
+        screen.getByRole('listbox').focus();
+        await keyDown(list()!, 'ArrowRight');
+        expect(document.activeElement).toBe(radio('Low, default'));
+        await click(radio('Medium'));
+        expect(state.selectModel).toHaveBeenCalledExactlyOnceWith(luna.key, 'medium');
+      });
+
       it('closes without a command on the level the thread runs at', async () => {
         const state = levelled({ override: 'sol', reasoning: 'xhigh' });
         await openOnPhone(state);
@@ -1430,6 +1565,25 @@ describe('composer model picker', () => {
             </ScreenSizeProvider>
           )
         );
+
+      it.each([false, true])(
+        'returns from an Enter preview in Search (field removed: %s)',
+        async (fieldRemoved) => {
+          mocks.touch = true;
+          const state = levelled({ models: [...longCatalog(), luna] });
+          await openOnPhone(state);
+          expect(document.activeElement).toBe(list());
+          search().focus();
+          input(search(), luna.display_name);
+          await keyDown(search(), 'Enter');
+          expect(document.activeElement).toBe(radio('Low, default'));
+
+          if (fieldRemoved) show({ ...state, models: [luna] });
+          await click(back()!);
+          expect(document.activeElement).toBe(fieldRemoved ? list() : search());
+          expect(state.selectModel).not.toHaveBeenCalled();
+        }
+      );
 
       it('only shows discovery status under the levels when unready or retrying', async () => {
         const state = levelled({ override: 'sol', loading: true });

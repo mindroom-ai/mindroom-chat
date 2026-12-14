@@ -70,8 +70,8 @@ describe('AiRunControls', () => {
       renderer.root.findByType('button').props.onClick();
     });
 
-    const card = renderer.root.findByProps({ 'aria-label': 'Cost' });
-    expect(card.findAllByType('span').map((span) => span.props.children)).toContain('≥ $0.25');
+    const stats = renderer.root.findByType('section');
+    expect(stats.findByType('bdi').props.children).toBe('≥ $0.25');
     renderer.unmount();
   });
 

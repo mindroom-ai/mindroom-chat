@@ -1543,8 +1543,6 @@
       "search": "ルームとダイレクトメッセージを検索",
       "rooms": "ルーム",
       "directs": "ダイレクトメッセージ",
-      "room": "ルーム",
-      "dm": "DM",
       "encrypted": "暗号化済み",
       "empty": "一致する転送先がありません。",
       "thread": "送信先",
@@ -1925,7 +1923,12 @@
         "workflows": "ワークフロー",
         "writtenToCache": "キャッシュに書き込み",
         "notCached": "キャッシュなし",
-        "conversation": "会話"
+        "conversation": "会話",
+        "throughThisReply": "この返信まで",
+        "tokensAcrossRequests": "繰り返しの入力も含めた全リクエストの合計。",
+        "finalRequestOnly": "最後のリクエストのみ",
+        "tokenBreakdown": "トークンの内訳",
+        "someUsageUnknown": "{{replies}} · トークン使用量は一部不明"
       },
       "pasteInline": {
         "chars": "{{formattedCount}} 文字",
@@ -2382,6 +2385,7 @@
         "noEffortLevels": "推論レベルなし",
         "defaultLevel": "デフォルト",
         "levelIsDefault": "{{level}}、デフォルト",
+        "useModelDefault": "モデル既定の推論レベルを使う",
         "withLevel": "{{model}} · {{level}}",
         "roomDefaultWith": "{{label}} · {{models}}",
         "agentDefault": "エージェントの既定",

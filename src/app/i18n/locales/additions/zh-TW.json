@@ -1543,8 +1543,6 @@
       "search": "搜索房間和私聊",
       "rooms": "房間",
       "directs": "私訊",
-      "room": "房間",
-      "dm": "私聊",
       "encrypted": "已加密",
       "empty": "沒有匹配的目標。",
       "thread": "傳送至",
@@ -1925,7 +1923,12 @@
         "workflows": "工作流程",
         "writtenToCache": "寫入快取",
         "notCached": "未快取",
-        "conversation": "對話"
+        "conversation": "對話",
+        "throughThisReply": "截至此回覆",
+        "tokensAcrossRequests": "包含所有請求及其中重複的輸入。",
+        "finalRequestOnly": "僅最後一次請求",
+        "tokenBreakdown": "詞元用量明細",
+        "someUsageUnknown": "{{replies}} · 部分詞元用量未知"
       },
       "pasteInline": {
         "chars": "{{formattedCount}} 個字元",
@@ -2382,6 +2385,7 @@
         "noEffortLevels": "無推理強度等級",
         "defaultLevel": "預設",
         "levelIsDefault": "{{level}}，預設",
+        "useModelDefault": "使用模型的預設推理強度",
         "withLevel": "{{model}} · {{level}}",
         "roomDefaultWith": "{{label}} · {{models}}",
         "agentDefault": "代理程式預設",

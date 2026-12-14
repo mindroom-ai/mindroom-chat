@@ -29,7 +29,7 @@ import {
 // is an object, a reaction whose key is an object) and plain messages that carry the metadata only
 // MindRoom's agents send (run details, a streaming status, a tool trace, reasoning). The reader's
 // room, Compact and thread views must keep rendering, show the edited messages as they were, give
-// the member's messages no agent affordances (model chip, Reply details, the streaming dots) while
+// the member's messages no agent affordances (model chip, Reply stats, the streaming dots) while
 // a real agent reply keeps them, and the page must throw nothing. Against the disposable
 // homeserver of a slot (scripts/e2e-slot.sh), on a phone (390 by 844, touch) and a desktop (1280
 // by 800), in Chromium and, when PLAYWRIGHT_WEBKIT_EXECUTABLE names Playwright's WebKit, in WebKit.
@@ -286,10 +286,15 @@ const expectNoCrash = async (page: Page) => {
 const expectAgentAffordances = async (target: Locator, present: boolean) => {
   const count = present ? 1 : 0;
   await expect(target.getByLabel(/^Model: /)).toHaveCount(count);
-  // Reply details lives in the hover/focus toolbar, never in the resting header.
-  await expect(target.getByRole('button', { name: 'Reply details' })).toHaveCount(0);
+  const stats = target.getByRole('button', { name: 'Reply stats' });
+  // Reply stats lives in the hover/focus toolbar, never in the resting header.
+  await expect(stats).toHaveCount(0);
+  // Switch to keyboard modality without Tab scrolling to a different row.
+  await target.page().keyboard.press('F8');
   await target.focus();
-  await expect(target.getByRole('button', { name: 'Reply details' })).toHaveCount(count);
+  await expect(target.locator('[data-message-toolbar]')).toBeVisible();
+  await expect(stats).toHaveCount(count);
+  if (present) await expect(stats).toBeVisible();
   await target.evaluate((element) => (element as HTMLElement).blur());
 };
 
@@ -317,7 +322,7 @@ const checkThreadView = async (page: Page, world: World, label: string) => {
   await expect(agentRow).toContainText(AGENT_REPLY, { timeout: 30_000 });
   await expect(row(page, world.memberReplyId)).toContainText(MEMBER_REPLY);
   await expect(row(page, world.memberReplyId)).not.toContainText('(edited)');
-  // A real agent reply keeps its chip and its Reply details.
+  // A real agent reply keeps its chip and its Reply stats.
   await expectAgentAffordances(agentRow, true);
   for (const key of Object.keys(IMITATIONS) as (keyof typeof IMITATIONS)[]) {
     const imitation = row(page, world.imitationIds[key]);

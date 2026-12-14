@@ -2,16 +2,17 @@ import { IconCheck, IconChevronLeft, IconChevronRight } from '@tabler/icons-reac
 import { KeyboardEventHandler, RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { isComposingKey } from '../lib/keyboard';
 import { EffortGlyph, effortBars } from './EffortGlyph';
 import type { ModelCatalogEntry, ReasoningLevel } from './modelProtocol';
 import * as css from './ModelPicker.css';
 
 type ModelEffortColumnProps = {
-  /** The model the thread runs on, when the catalog has it and the room's agents share it. */
+  /** The model being inspected, or the one the thread runs on. */
   model?: ModelCatalogEntry;
-  /** The level it runs at, which gets the check; none while the agents' levels differ. */
+  /** Only a level the thread already runs at gets a check. */
   active?: ReasoningLevel;
-  /** The name in the header: the model the thread runs on. */
+  /** The name in the header, even when the model has no levels. */
   modelName: string;
   disabled: boolean;
   columnRef: RefObject<HTMLDivElement | null>;
@@ -23,8 +24,7 @@ type ModelEffortColumnProps = {
 };
 
 /**
- * The levels of the model the thread runs on, each a radio, with a check on the level it runs at
- * and the model's default marked.
+ * A model's levels, each a radio, with its default marked and a check on the actual level, if any.
  */
 export function ModelEffortColumn({
   model,
@@ -41,6 +41,13 @@ export function ModelEffortColumn({
 
   // Up and Down move between the levels, which stop at either end; Left and Escape leave.
   const handleKeyDown: KeyboardEventHandler<HTMLElement> = (event) => {
+    const composing = isComposingKey(event);
+    // Enter that just opened this column can't also confirm a radio by key repeat.
+    if (event.key === 'Enter' && (event.repeat || composing)) {
+      event.preventDefault();
+      return;
+    }
+    if (composing) return;
     if (event.key === 'ArrowLeft' || event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();

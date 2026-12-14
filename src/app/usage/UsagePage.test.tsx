@@ -151,6 +151,9 @@ describe('UsagePage (M1 · A+ Unified) & QuotaBar', () => {
     expect(usage.ensureLoaded).toHaveBeenCalledTimes(1);
     expect(container.querySelector('[data-testid="total-cost-7d"]')?.textContent).toBe('$21.65');
     expect(container.querySelector('[data-testid="total-tokens-7d"]')?.textContent).toBe('31.6M');
+    expect(screen.getByTestId('spend-trend-badge').parentElement).toBe(
+      screen.getByTestId('total-cost-7d').parentElement
+    );
     expect(container.querySelector('[data-testid="token-mix-card"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="cache-savings-badge"]')?.textContent).toContain(
       'Saved ~$6.85 via cache'
@@ -665,6 +668,22 @@ describe('UsagePage (M1 · A+ Unified) & QuotaBar', () => {
     )!;
     act(() => retry.click());
     expect(unavailable.refresh).toHaveBeenCalledWith(true);
+  });
+
+  it('keeps Refresh with the title and before the runtime controls on phones', () => {
+    const usage = makeUsageState();
+    const other = { id: 'second', userId: '@bench:example.org', deviceId: 'TWO', curveKey: '2' };
+    renderPage({ ...usage, runtimes: [...usage.runtimes, other] }, ScreenSize.Mobile);
+
+    const heading = screen.getByRole('heading', { name: 'Usage & Limits' });
+    const refresh = screen.getByRole('button', { name: 'Refresh' });
+    const runtime = screen.getByRole('button', { name: 'Runtime' });
+    const updated = screen.getByText(/just now/);
+    expect(heading.parentElement?.nextElementSibling).toBe(refresh);
+    expect(refresh.nextElementSibling?.contains(runtime)).toBe(true);
+    expect(refresh.nextElementSibling?.contains(updated)).toBe(true);
+    fireEvent.click(refresh);
+    expect(usage.refresh).toHaveBeenCalledWith(true);
   });
 
   it('shows Not signed in / Usage limits unavailable for subscription providers with empty windows while keeping uncapped metered accounts out of quotas', () => {

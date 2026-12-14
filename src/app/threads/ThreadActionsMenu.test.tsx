@@ -278,18 +278,12 @@ describe('ThreadActionsMenu with the tags at its top', () => {
     renderer.root.findAll(
       (node) => typeof node.type === 'function' && node.type.name === 'ThreadTagPill'
     );
-  const pickers = (renderer: ReturnType<typeof create>) =>
-    renderer.root.findAll(
-      (node) => typeof node.type === 'function' && node.type.name === 'ThreadTagPicker'
-    );
+  const addButtons = (renderer: ReturnType<typeof create>) =>
+    renderer.root.findAllByProps({ 'data-add-thread-tag': '' });
   // The thread has one tag.
   const pill = (renderer: ReturnType<typeof create>) =>
     renderer.root.find(
       (node) => typeof node.type === 'function' && node.type.name === 'ThreadTagPill'
-    );
-  const picker = (renderer: ReturnType<typeof create>) =>
-    renderer.root.find(
-      (node) => typeof node.type === 'function' && node.type.name === 'ThreadTagPicker'
     );
   const onlySection = (renderer: ReturnType<typeof create>) =>
     renderer.root.find((node) => node.props['data-thread-menu-tags'] !== undefined);
@@ -317,8 +311,8 @@ describe('ThreadActionsMenu with the tags at its top', () => {
     expect(first?.props['data-thread-menu-tags']).toBeDefined();
     expect(pills(renderer).map((node) => node.props.name)).toEqual(['triage']);
     expect(pill(renderer).props.onRemove).toBeTypeOf('function');
-    expect(pickers(renderer)).toHaveLength(1);
-    expect(picker(renderer).props.availableTags).toEqual(['urgent']);
+    expect(addButtons(renderer)).toHaveLength(1);
+    expect(renderer.root.findAllByType('input')).toHaveLength(0);
     expect(renderer.root.findAllByProps({ 'data-thread-action': 'tags' })).toHaveLength(0);
     renderer.unmount();
   });
@@ -329,7 +323,7 @@ describe('ThreadActionsMenu with the tags at its top', () => {
     expect(section(renderer)).toHaveLength(1);
     expect(pills(renderer).map((node) => node.props.name)).toEqual(['triage']);
     expect(pill(renderer).props.onRemove).toBeUndefined();
-    expect(pickers(renderer)).toHaveLength(0);
+    expect(addButtons(renderer)).toHaveLength(0);
     expect(renderer.root.findAllByProps({ 'data-thread-action': 'tags' })).toHaveLength(0);
     renderer.unmount();
   });
@@ -352,11 +346,26 @@ describe('ThreadActionsMenu with the tags at its top', () => {
     renderer.unmount();
   });
 
+  it('opens a single dialog with the tags and input ready to use', () => {
+    const renderer = render();
+    click(renderer, 'tags');
+    expect(renderer.root.findAllByProps({ role: 'menu' })).toHaveLength(0);
+    expect(renderer.root.findByType('input').props['aria-label']).toBe('Filter or create tag');
+    expect(pills(renderer).map((node) => node.props.name)).toEqual(['triage']);
+    expect(addButtons(renderer)).toHaveLength(0);
+    renderer.unmount();
+  });
+
   it('stays open while tags are added and removed, and shows a failure in place', async () => {
     const onClose = vi.fn();
     const renderer = render({ tagsAtTop: true, onClose });
+    act(() => {
+      addButtons(renderer)[0]!.props.onClick();
+    });
+    const suggestion = renderer.root.findByType('input');
+    expect(suggestion.props['aria-label']).toBe('Filter or create tag');
     await act(async () => {
-      picker(renderer).props.onAddTag('urgent');
+      suggestion.props.onKeyDown({ key: 'Enter', preventDefault: vi.fn() });
     });
     expect(state.mutations.addTag).toHaveBeenCalledWith('$root', 'urgent');
     await act(async () => {
@@ -371,7 +380,7 @@ describe('ThreadActionsMenu with the tags at its top', () => {
     (state.mutations as { error: unknown }).error = new Error('denied');
     act(() => renderer.update(renderMenu({ tagsAtTop: true, onClose })));
     expect(pill(renderer).props.removeBusy).toBe(true);
-    expect(picker(renderer).props.disabled).toBe(true);
+    expect(addButtons(renderer)[0]!.props.disabled).toBe(true);
     expect(
       onlySection(renderer).findAll((node) => node.props.role === 'alert').length
     ).toBeGreaterThan(0);

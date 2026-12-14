@@ -33,7 +33,7 @@ import { relistThreadsAfterGaps } from '../../matrix/client/threadListGaps';
 import { getNoticeTitle } from '../../matrix/protocol/threadSummary';
 import { getAppliedEdit, installEventContentGuard } from '../../matrix/protocol/untrustedContent';
 import { keepThreadTitles } from './threadTitleWatch';
-import { mapCachedPagesForOverview } from '../overview/threadOverviewCacheHydration';
+import { mapCachedPagesForWriters } from '../overview/useThreadWritersBackfill';
 import { defined } from '../../../test/utils/defined';
 
 const {
@@ -513,7 +513,10 @@ describe('thread titles a device did not see arrive', () => {
     expect(thread.replyToEvent).toBe(latest);
     expect(latest.isRedacted()).toBe(true);
     expect(room.findEventById('$title')).toBeUndefined();
-    const roomEventIds = room.getLiveTimeline().getEvents().map((event) => event.getId());
+    const roomEventIds = room
+      .getLiveTimeline()
+      .getEvents()
+      .map((event) => event.getId());
     expect(roomEventIds).not.toContain('$title');
     expect(roomEventIds).not.toContain(titleRedaction.event_id);
     expect(stored()).toBeUndefined();
@@ -722,16 +725,22 @@ describe('thread titles a device did not see arrive', () => {
     expect(pending.listenerCount(MatrixEventEvent.Decrypted)).toBe(0);
   });
 
-  it('does not republish a redacted title from its detached overview copy', async () => {
+  it('does not republish a redacted older title read by the writers scan', async () => {
     const f = await loadedThread();
     await f.deliver([], [encryption()]);
     const wire = encrypted(titleNotice());
     vi.spyOn(f.mx, 'decryptEventIfNeeded').mockImplementation((event) =>
-      decrypt(event, titleNotice())
+      event.isEncrypted() ? decrypt(event, titleNotice()) : Promise.resolve()
     );
     f.watch();
-    const mapper = await mapCachedPagesForOverview(f.mx, f.room(), [
-      { events: [wire], hasMoreBefore: false },
+    const newer = Array.from({ length: 32 }, (_, index) => ({
+      ...wire,
+      event_id: `$newer-${index}`,
+      type: 'm.room.message',
+      content: { msgtype: 'm.text', body: 'Reply' },
+    }));
+    const mapper = await mapCachedPagesForWriters(f.mx, f.room(), [
+      { events: [wire, ...newer], hasMoreBefore: false },
     ]);
     const detached = mapper(wire);
     expect(detached.getThread()).toBeUndefined();

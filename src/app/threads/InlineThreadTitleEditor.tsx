@@ -136,7 +136,6 @@ export function InlineThreadTitleEditor({
       >
         <TextField
           ref={inputRef}
-          appearance="quiet"
           className={css.TitleInput}
           ariaLabel={t('threadActions.summary')}
           aria-invalid={tooLong ? true : undefined}

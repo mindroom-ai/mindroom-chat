@@ -63,6 +63,23 @@ export const RowWrap = style({
   gap: config.space.S200,
   minInlineSize: 0,
 });
+export const HeaderTitle = style([
+  RowInline,
+  { selectors: { [`${HeaderInner}[data-mobile] &`]: { flex: 1 } } },
+]);
+export const HeaderControls = style([
+  RowWrap,
+  {
+    selectors: {
+      [`${HeaderInner}[data-mobile] &`]: {
+        flex: '1 0 100%',
+        flexWrap: 'nowrap',
+        justifyContent: 'space-between',
+      },
+      '&:empty': { display: 'none' },
+    },
+  },
+]);
 export const PageStack = style({
   display: 'flex',
   flexDirection: 'column',
@@ -148,11 +165,33 @@ export const PillBadge = style({
 export const KpiGrid = style({
   display: 'grid',
   gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-  gap: config.space.S300,
+  columnGap: config.space.S300,
+  rowGap: config.space.S100,
   selectors: { '&[data-single="true"]': { gridTemplateColumns: 'minmax(0, 1fr)' } },
 });
-export const KpiCard = style({ ...card, padding: config.space.S300, gap: config.space.S100 });
+// The label, value and detail share row heights even when only one label wraps.
+export const KpiCard = style({
+  ...card,
+  display: 'grid',
+  gridRow: 'span 3',
+  gridTemplateRows: 'subgrid',
+  padding: config.space.S300,
+});
+export const KpiHeader = style({
+  alignSelf: 'start',
+  overflowWrap: 'anywhere',
+});
+export const KpiValueRow = style({
+  display: 'flex',
+  alignItems: 'center',
+  alignSelf: 'center',
+  flexWrap: 'wrap',
+  columnGap: config.space.S200,
+  rowGap: config.space.S100,
+  minInlineSize: 0,
+});
 export const KpiValue = style({
+  alignSelf: 'center',
   fontSize: config.fontSize.H3,
   fontWeight: config.fontWeight.W700,
   fontVariantNumeric: 'tabular-nums',

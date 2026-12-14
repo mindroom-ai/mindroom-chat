@@ -111,8 +111,6 @@ const render = (
   });
 
 const text = () => container.textContent ?? '';
-const costCard = () => container.querySelector('[aria-label="Cost"]');
-const replyCostFigure = () => costCard()?.firstElementChild?.firstElementChild;
 const costThread = (runs: readonly Record<string, unknown>[], historyComplete = true) => {
   const sender = '@mindroom_agent:example.org';
   const events = runs.map(
@@ -147,6 +145,21 @@ const section = (heading: string) =>
   [...container.querySelectorAll('section')].find(
     (element) => element.querySelector('h3')?.textContent === heading
   );
+const thisReply = () => section('This reply');
+const conversation = () => section('Conversation');
+const metric = (scope: Element | undefined, label: string) => {
+  const term = [...(scope?.querySelectorAll('dt') ?? [])].find(
+    (item) => item.textContent === label
+  );
+  return (
+    term?.nextElementSibling &&
+    [...term.nextElementSibling.children].map((part) => part.textContent).join(' ')
+  );
+};
+const tokenBreakdown = () => conversation()?.querySelector('details');
+const openBreakdown = () => act(() => tokenBreakdown()?.querySelector('summary')?.click());
+const legend = (scope: Element | null | undefined) =>
+  [...(scope?.querySelectorAll('ul > li') ?? [])].map((item) => item.textContent);
 
 describe('ReplyDetails', () => {
   it('leads with the model and leaves out a completed status', () => {
@@ -166,12 +179,38 @@ describe('ReplyDetails', () => {
     expect(text()).toContain(label);
   });
 
-  it('shows the reply cost beside the conversation so far', () => {
+  it('shows the reply cost separately from the conversation total', () => {
     render(reply, '$r3', thread([0.0012, 0.0034, 0.0051]));
 
-    expect(costCard()?.textContent).toContain('This reply$0.0051');
-    expect(costCard()?.textContent).toContain('Conversation so far$0.0097');
-    expect(costCard()?.textContent).toContain('3 replies');
+    expect(metric(thisReply(), 'Cost')).toBe('$0.0051');
+    expect(metric(conversation(), 'Cost')).toBe('$0.0097 3 replies');
+  });
+
+  it('keeps reply usage visible while revealing conversation tokens with their own count', () => {
+    const { events, cost } = costThread([
+      { cost: { usd: 1 } },
+      { usage: { input_tokens: 1_000_000 } },
+      { status: 'cancelled', cost: { usd: 2 } },
+      { cost: { usd: 0 }, usage: { output_tokens: 499_999 } },
+      { cost: { usd: 40 }, usage: { output_tokens: 123 } },
+    ]);
+    render(getAiRunInfo(events[3]!.getContent())!, '$r4', cost);
+    const selected = section('This reply');
+    const conversation = section('Conversation');
+
+    expect(metric(selected, 'Cost')).toBe('$0.00');
+    expect(metric(selected, 'Tokens')).toBe('499,999');
+    expect(metric(conversation, 'Cost')).toBe('$3.00 3 replies');
+    expect(metric(conversation, 'Tokens')).toBe('≥ 1,499,999 2 replies · some token usage unknown');
+    expect(conversation?.textContent).not.toContain('some spend unknown');
+    const disclosure = conversation?.querySelector('details');
+    expect(disclosure?.open).toBe(false);
+    expect(disclosure?.querySelector('summary')?.textContent).toBe('Token breakdown');
+    act(() => disclosure?.querySelector('summary')?.click());
+    expect(disclosure?.open).toBe(true);
+    expect(disclosure?.textContent).toContain('Input 1,000,000');
+    expect(metric(selected, 'Tokens')).toBe('499,999');
+    expect(caption()).toEqual(['This reply · 3 of 4']);
   });
 
   it.each([true, false])(
@@ -187,10 +226,9 @@ describe('ReplyDetails', () => {
       );
       render(getAiRunInfo(events[1]!.getContent())!, '$r2', cost);
 
-      expect(replyCostFigure()?.textContent).toBe(
-        'This reply≥ $0.0063Direct$0.0051Workflows$0.0012'
-      );
-      expect(costCard()?.textContent).toContain('Conversation so far≥ $0.0097');
+      expect(metric(thisReply(), 'Cost')).toBe('≥ $0.0063');
+      expect(thisReply()?.textContent).toContain('Direct$0.0051Workflows$0.0012');
+      expect(metric(conversation(), 'Cost')).toContain('≥ $0.0097');
       expect(bars().map((bar) => bar.textContent)).toEqual(
         historyComplete
           ? ['Reply 1: $0.0034', 'Reply 2: ≥ $0.0063', 'Reply 3: $0.0026']
@@ -202,8 +240,8 @@ describe('ReplyDetails', () => {
   it('marks the conversation cost as a lower bound while older replies are not loaded', () => {
     render(reply, '$r3', thread([0.0012, 0.0034, 0.0051], false));
 
-    expect(costCard()?.textContent).toContain('≥ $0.0097');
-    expect(costCard()?.textContent).toContain('3 loaded replies');
+    expect(conversation()?.textContent).toContain('≥ $0.0097');
+    expect(conversation()?.textContent).toContain('3 loaded replies');
   });
 
   it('shows a lower bound for a stopped workflow-priced reply before and after history loads', () => {
@@ -215,21 +253,21 @@ describe('ReplyDetails', () => {
     const completed = getAiRunInfo(events[1]!.getContent())!;
 
     render(stopped, '$r1');
-    expect(replyCostFigure()?.textContent).toBe('Workflows≥ $0.25');
+    expect(metric(thisReply(), 'Cost')).toBe('≥ $0.25 Workflows');
 
     render(stopped, '$r1', cost);
-    expect(replyCostFigure()?.textContent).toBe('Workflows≥ $0.25');
+    expect(metric(thisReply(), 'Cost')).toBe('≥ $0.25 Workflows');
     expect(bars().map((bar) => bar.textContent)).toEqual(['Reply 1: ≥ $0.25', 'Reply 2: $0.26']);
 
     render(completed, '$r2', cost);
-    expect(replyCostFigure()?.textContent).toBe('This reply$0.26');
+    expect(metric(thisReply(), 'Cost')).toBe('$0.26');
   });
 
   it('keeps exact numbering when all replies are loaded but spend is unknown', () => {
     render(reply, '$r2', thread([0.12, 0.006], true, [], true));
-    expect(costCard()?.textContent).toContain('≥ $0.12');
-    expect(costCard()?.textContent).toContain('2 replies · some spend unknown');
-    expect(costCard()?.textContent).not.toContain('loaded replies');
+    expect(conversation()?.textContent).toContain('≥ $0.12');
+    expect(conversation()?.textContent).toContain('2 replies · some spend unknown');
+    expect(conversation()?.textContent).not.toContain('loaded replies');
     expect(bars()[1]?.textContent).toBe('Reply 2: $0.006');
     expect(caption()).toEqual(['This reply · 2 of 2']);
   });
@@ -243,6 +281,8 @@ describe('ReplyDetails', () => {
     expect(text()).toContain('Luna');
     expect(read).not.toHaveBeenCalled();
     expect(text()).not.toMatch(/Calculating|Retry/);
+    expect(thisReply()).toBeUndefined();
+    expect(conversation()).toBeUndefined();
   });
 
   it('keeps the child subtotal, histogram, and tokens without Retry when the parent is inaccessible', () => {
@@ -254,11 +294,11 @@ describe('ReplyDetails', () => {
         cost: thread([1, 2], false, [{ input: 10 }, { input: 20 }]),
       })
     );
-    expect(costCard()?.textContent).toContain('≥ $3.002 loaded replies');
+    expect(metric(conversation(), 'Cost')).toBe('≥ $3.00 2 loaded replies');
     expect(bars()).toHaveLength(2);
-    const tokens = section('Tokens');
-    act(() => [...(tokens?.querySelectorAll('button') ?? [])][1]!.click());
-    expect(tokens?.textContent).toContain('Conversation so far · 2 loaded replies≥ 30');
+    expect(metric(conversation(), 'Tokens')).toBe('≥ 30 2 loaded replies');
+    openBreakdown();
+    expect(legend(tokenBreakdown())).toEqual(['Input 30 100.0%']);
     expect(text()).not.toContain('Retry');
   });
 
@@ -266,7 +306,8 @@ describe('ReplyDetails', () => {
     const read = vi.fn<ReadConversationCost>();
     render({ costUsd: 5 }, '$r1', undefined, { read });
     act(() => read.mock.calls[0]![1]({ status: 'unavailable' }));
-    expect(costCard()?.textContent).toBe('This reply$5.00');
+    expect(metric(thisReply(), 'Cost')).toBe('$5.00');
+    expect(conversation()).toBeUndefined();
   });
 
   it('keeps the stale price out of the subtotal when a shallow read finds an unpriced replacement', () => {
@@ -301,8 +342,9 @@ describe('ReplyDetails', () => {
     const read = vi.fn<ReadConversationCost>();
     render({ costUsd: 5 }, '$r1', undefined, { read });
     act(() => read.mock.calls[0]![1]({ status: 'failed', cost }));
-    expect(costCard()?.textContent).toBe('This reply$5.00Conversation so farRetry');
-    expect(costCard()?.querySelector('button')?.textContent).toBe('Retry');
+    expect(metric(thisReply(), 'Cost')).toBe('$5.00');
+    expect(metric(conversation(), 'Cost')).toBeUndefined();
+    expect(conversation()?.querySelector('button')?.textContent).toBe('Retry');
   });
 
   it('renders cached cost before the reopened dialog subscribes', () => {
@@ -314,7 +356,7 @@ describe('ReplyDetails', () => {
       </ThreadConversationCostProvider>
     );
     expect(read).not.toHaveBeenCalled();
-    expect(reopened).toContain('Conversation so far');
+    expect(reopened).toContain('Through this reply');
     expect(reopened).toContain('$0.13');
     expect(reopened).not.toContain('Calculating…');
   });
@@ -332,26 +374,26 @@ describe('ReplyDetails', () => {
     expect(read).toHaveBeenCalledTimes(1);
     const publish = read.mock.calls[0]![1];
     act(() => publish({ cost: partial, status: 'loading' }));
-    expect(costCard()?.textContent).toContain('This reply$0.0051');
-    expect(costCard()?.querySelector('[role="status"]')?.textContent).toBe('Calculating…');
-    expect(costCard()?.textContent).not.toContain('≥');
+    expect(metric(thisReply(), 'Cost')).toBe('$0.0051');
+    expect(conversation()?.querySelector('[role="status"]')?.textContent).toBe('Calculating…');
+    expect(conversation()?.textContent).not.toContain('≥');
     act(() => publish({ cost: partial, status: 'failed' }));
-    expect(costCard()?.textContent).toContain('≥ $0.0462 loaded replies');
-    const retry = costCard()?.querySelector('button');
+    expect(metric(conversation(), 'Cost')).toBe('≥ $0.046 2 loaded replies');
+    const retry = conversation()?.querySelector('button');
     expect(retry?.textContent).toBe('Retry');
     act(() => retry?.click());
     expect(read.mock.calls[0]![0].aborted).toBe(true);
     expect(read).toHaveBeenCalledTimes(2);
     expect(read.mock.calls[1]![2]).toEqual({ bypassCache: true });
     act(() => read.mock.calls[1]![1]({ cost: thread([0.08, 0.046]) }));
-    expect(costCard()?.textContent).toContain('Conversation so far$0.132 replies');
-    expect(costCard()?.textContent).not.toContain('≥');
+    expect(metric(conversation(), 'Cost')).toBe('$0.13 2 replies');
+    expect(conversation()?.textContent).not.toContain('≥');
   });
 
   it('keeps a lower bound numeric for tiny totals', () => {
     render(reply, '$r2', thread([0.00001, 0.00003], false));
 
-    expect(costCard()?.textContent).toContain('≥ $0.00004');
+    expect(conversation()?.textContent).toContain('≥ $0.00004');
   });
 
   it('does not fall back to the selected reply’s supersedable cost when history is incomplete', () => {
@@ -380,9 +422,9 @@ describe('ReplyDetails', () => {
       getEdits: () => [pending],
     });
     render({ ...reply, costUsd: 1 }, '$reply', cost, { status: 'failed' });
-    expect(costCard()?.textContent).toContain('This reply$1.00');
-    expect(costCard()?.textContent).toContain('Conversation so far≥ $0.00');
-    expect(costCard()?.textContent).not.toContain('≥ $1.00');
+    expect(metric(thisReply(), 'Cost')).toBe('$1.00');
+    expect(metric(conversation(), 'Cost')).toContain('≥ $0.00');
+    expect(conversation()?.textContent).not.toContain('≥ $1.00');
   });
 
   it('shows both loaded replies and unknown spend when a loaded reply was cancelled without a price', () => {
@@ -406,59 +448,74 @@ describe('ReplyDetails', () => {
       isTrustedSender: (id) => id === sender,
     });
     render({ ...reply, costUsd: 2 }, '$r2', cost, { status: 'failed' });
-    expect(costCard()?.textContent).toContain('2 loaded replies · some spend unknown');
+    expect(conversation()?.textContent).toContain('2 loaded replies · some spend unknown');
   });
 
   it('shows only the reply cost outside a thread', () => {
     render(reply, '$r3');
 
-    expect(costCard()?.textContent).toBe('This reply$0.0051');
+    expect(metric(thisReply(), 'Cost')).toBe('$0.0051');
+    expect(conversation()).toBeUndefined();
     expect(histogram()).toBeNull();
   });
 
   it.each([
-    [{ usd: '0.0051' }, 'This reply', '$0.0051', ''],
-    [{ subagents_usd: '0.42' }, 'Sub-agents', '$0.42', ''],
-    [{ workflows_usd: '0' }, 'Workflows', '$0.00', ''],
-    [
-      { usd: '0.0051', subagents_usd: '0.42' },
-      'This reply',
-      '$0.43',
-      'Direct$0.0051Sub-agents$0.42',
-    ],
-    [
-      { usd: '0.0051', workflows_usd: '0.0012' },
-      'This reply',
-      '$0.0063',
-      'Direct$0.0051Workflows$0.0012',
-    ],
+    [{ usd: '0.0051' }, '$0.0051', ''],
+    [{ subagents_usd: '0.42' }, '$0.42 Sub-agents', ''],
+    [{ workflows_usd: '0' }, '$0.00 Workflows', ''],
+    [{ usd: '0.0051', subagents_usd: '0.42' }, '$0.43', 'Direct$0.0051Sub-agents$0.42'],
+    [{ usd: '0.0051', workflows_usd: '0.0012' }, '$0.0063', 'Direct$0.0051Workflows$0.0012'],
     [
       { subagents_usd: '0.0000014', workflows_usd: '0.0000014' },
-      'This reply',
       '$0.000002',
       'Sub-agents$0.0000014Workflows$0.0000014',
     ],
     [
       { usd: '0.0051', subagents_usd: '0.42', workflows_usd: '0.03' },
-      'This reply',
       '$0.46',
       'Direct$0.0051Sub-agents$0.42Workflows$0.03',
     ],
   ] as const)(
     'matches the reply headline and histogram for costs %j',
-    (amounts, label, value, breakdown) => {
+    (amounts, value, breakdown) => {
       const { events, cost } = costThread([{ cost: { usd: '0.0034' } }, { cost: amounts }]);
       render(getAiRunInfo(events[1]!.getContent())!, '$r2', cost);
 
-      expect(replyCostFigure()?.textContent).toBe(`${label}${value}${breakdown}`);
-      expect(bars()[1]?.textContent).toBe(`Reply 2: ${value}`);
+      expect(metric(thisReply(), 'Cost')).toBe(value);
+      expect(thisReply()?.querySelector('dl:nth-of-type(2)')?.textContent ?? '').toBe(breakdown);
+      expect(bars()[1]?.textContent).toBe(`Reply 2: ${value.split(' ')[0]}`);
     }
   );
 
-  it('leaves out the cost card without a cost', () => {
-    render({ ...reply, costUsd: undefined }, '$r3', thread([0.0012, 0.0034, 0.0051]));
+  it('shows token totals and history states when the selected reply has no cost', () => {
+    const { events, cost } = costThread([
+      { cost: { usd: 10 } },
+      { usage: { output_tokens: 17 } },
+      { usage: { output_tokens: 25 } },
+    ]);
+    const read = vi.fn<ReadConversationCost>();
+    render(getAiRunInfo(events[2]!.getContent())!, '$r3', undefined, { read });
+    expect(metric(thisReply(), 'Tokens')).toBe('25');
+    expect(metric(thisReply(), 'Cost')).toBeUndefined();
+    expect(conversation()?.querySelector('[role="status"]')?.textContent).toBe('Calculating…');
+    act(() => read.mock.calls[0]![1]({ status: 'failed' }));
+    const retry = conversation()?.querySelector('button');
+    expect(retry?.textContent).toBe('Retry');
+    act(() => retry?.click());
+    act(() => read.mock.calls[1]![1]({ cost }));
+    expect(metric(conversation(), 'Tokens')).toBe('42 2 replies');
+    expect(metric(conversation(), 'Cost')).toBeUndefined();
+    expect(histogram()).toBeNull();
+  });
 
-    expect(costCard()).toBeNull();
+  it('shows cost totals but no token breakdown when the selected reply has no tokens', () => {
+    const { events, cost } = costThread([{ usage: { output_tokens: 17 } }, { cost: { usd: 6 } }]);
+    render(getAiRunInfo(events[1]!.getContent())!, '$r2', cost);
+    expect(metric(thisReply(), 'Cost')).toBe('$6.00');
+    expect(metric(thisReply(), 'Tokens')).toBeUndefined();
+    expect(metric(conversation(), 'Cost')).toBe('$6.00 1 reply');
+    expect(metric(conversation(), 'Tokens')).toBeUndefined();
+    expect(tokenBreakdown()).toBeNull();
   });
 
   it("draws each reply's cost with this reply highlighted", () => {
@@ -476,6 +533,7 @@ describe('ReplyDetails', () => {
       ['Reply 3: $0.0051', 'current', 'true'],
       ['Reply 4: $0.0026', 'later', null],
     ]);
+    expect(histogram()?.previousElementSibling?.textContent).toBe('Cost by reply');
     expect(caption()).toEqual(['This reply · 3 of 4']);
   });
 
@@ -569,76 +627,85 @@ describe('ReplyDetails', () => {
 
   it('shows what the tokens were spent on', () => {
     render(reply);
-    const tokens = section('Tokens');
 
-    expect(tokens?.textContent).toContain('This reply1,705');
-    expect(tokens?.querySelector('[role="group"]')).toBeNull();
-    expect([...(tokens?.querySelectorAll('li') ?? [])].map((item) => item.textContent)).toEqual([
-      'From cache 1,408',
-      'Uncached input 266',
-      'Output 31',
+    expect(metric(thisReply(), 'Tokens')).toBe('1,705');
+    expect(conversation()).toBeUndefined();
+    expect(legend(thisReply())).toEqual([
+      'From cache 1,408 82.6%',
+      'Uncached input 266 15.6%',
+      'Output 31 1.8%',
     ]);
+    expect(thisReply()?.querySelector('li')?.getAttribute('aria-label')).toBe(
+      'From cache 1,408 · 82.6%'
+    );
   });
 
   it('splits the new input into cache writes and the rest when the writes are counted', () => {
     render({ ...reply, cacheWriteTokens: 200 });
-    const tokens = section('Tokens');
 
-    expect(tokens?.textContent).toContain('This reply1,705');
-    expect([...(tokens?.querySelectorAll('li') ?? [])].map((item) => item.textContent)).toEqual([
-      'From cache 1,408',
-      'Written to cache 200',
-      'Not cached 66',
-      'Output 31',
+    expect(metric(thisReply(), 'Tokens')).toBe('1,705');
+    expect(legend(thisReply())).toEqual([
+      'From cache 1,408 82.6%',
+      'Written to cache 200 11.7%',
+      'Not cached 66 3.9%',
+      'Output 31 1.8%',
     ]);
   });
 
-  it("switches between this reply's tokens and the conversation's through it", () => {
+  it('keeps the conversation headline compact and each breakdown count exact', () => {
     const earlier = { cacheRead: 52_000_000, cacheWrite: 8_000_000, input: 1_000_000 };
     const shown = { cacheRead: 100_000, cacheWrite: 300_000, newInput: 100_000, output: 200_000 };
     render(reply, '$r2', thread([0.01, 0.02], true, [earlier, shown]));
-    const tokens = () => section('Tokens');
-    const total = () => tokens()?.querySelector('.reply-details-token-total')?.textContent;
-    const legend = () => [...(tokens()?.querySelectorAll('li') ?? [])].map((li) => li.textContent);
-    const button = (name: string) =>
-      [...(tokens()?.querySelectorAll('button') ?? [])].find((item) => item.textContent === name)!;
-
-    // It opens on this reply.
-    expect(button('This reply').getAttribute('aria-pressed')).toBe('true');
-    expect(total()).toBe('This reply1,705');
-    act(() => button('Conversation').click());
-    expect(button('Conversation').getAttribute('aria-pressed')).toBe('true');
-    // The same parts, summed over the conversation through this reply, add up to its total.
-    expect(total()).toBe('Conversation so far · 2 replies61.7M');
-    expect(legend()).toEqual([
-      'From cache 52.1M',
-      'Written to cache 8.3M',
-      'Uncached input 100K',
-      'Input 1M',
-      'Output 200K',
+    expect(metric(thisReply(), 'Tokens')).toBe('1,705');
+    expect(metric(conversation(), 'Tokens')).toBe('61.7M 2 replies');
+    expect(tokenBreakdown()?.open).toBe(false);
+    openBreakdown();
+    expect(tokenBreakdown()?.open).toBe(true);
+    expect(legend(tokenBreakdown())).toEqual([
+      'From cache 52,100,000 84.4%',
+      'Written to cache 8,300,000 13.5%',
+      'Uncached input 100,000 0.2%',
+      'Input 1,000,000 1.6%',
+      'Output 200,000 0.3%',
     ]);
+    expect(metric(thisReply(), 'Tokens')).toBe('1,705');
   });
 
   it("gives the conversation's tokens exactly, as a lower bound, while older replies are not loaded", () => {
     render(reply, '$r2', thread([0.01, 0.02], false, [{ input: 1_000_000 }, { output: 499_999 }]));
-    const tokens = section('Tokens');
-    act(() => [...(tokens?.querySelectorAll('button') ?? [])][1]!.click());
-
-    expect(tokens?.querySelector('.reply-details-token-total')?.textContent).toBe(
-      'Conversation so far · 2 loaded replies≥ 1,499,999'
-    );
-    expect([...(tokens?.querySelectorAll('li') ?? [])].map((li) => li.textContent)).toEqual([
-      'Input 1,000,000',
-      'Output 499,999',
-    ]);
+    expect(metric(conversation(), 'Tokens')).toBe('≥ 1,499,999 2 loaded replies');
+    openBreakdown();
+    expect(legend(tokenBreakdown())).toEqual(['Input 1,000,000 66.7%', 'Output 499,999 33.3%']);
   });
 
-  it("shows only this reply's tokens outside a thread or without a conversation count", () => {
-    render(reply);
-    expect(section('Tokens')?.querySelector('[role="group"]')).toBeNull();
-
+  it("shows only this reply's tokens when history has no token count through it", () => {
     render(reply, '$r3', thread([0.01, 0.02, 0.03], true, [{ output: 5 }, { output: 5 }]));
-    expect(section('Tokens')?.querySelector('[role="group"]')).toBeNull();
+    expect(metric(thisReply(), 'Tokens')).toBe('1,705');
+    expect(metric(conversation(), 'Tokens')).toBeUndefined();
+    expect(tokenBreakdown()).toBeNull();
+  });
+
+  it('shows exact counts and shares for tiny context slices without hitting the meter', () => {
+    render({
+      contextInputTokens: 200_000,
+      contextWindowTokens: 250_000,
+      contextCacheReadInputTokens: 199_750,
+      contextUncachedInputTokens: 250,
+    });
+
+    const context = section('Context window');
+    const disclosure = context?.querySelector('details');
+    const summary = disclosure?.querySelector('summary');
+    expect(summary?.textContent).toBe('200,000 of 250,000 · 80.0%');
+    expect(disclosure?.open).toBe(false);
+    summary?.focus();
+    expect(document.activeElement).toBe(summary);
+    act(() => summary?.click());
+    expect(disclosure?.open).toBe(true);
+    expect(legend(disclosure)).toEqual(['From cache 199,750 79.9%', 'Uncached input 250 0.1%']);
+    expect(context?.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe(
+      'From cache 199,750 · 79.9%, Uncached input 250 · 0.1%'
+    );
   });
 
   it('shows how full the context window was', () => {
@@ -649,7 +716,7 @@ describe('ReplyDetails', () => {
     expect(
       section('Context window')?.querySelector('[role="img"]')?.getAttribute('aria-label')
     ).toBe('From cache 49,886 · 19.3%, Uncached input 1,777 · 0.7%');
-    expect(section('Tokens')?.querySelector('[role="img"]')).toBeNull();
+    expect(thisReply()?.querySelector('[role="img"]')).toBeNull();
   });
 
   it('sums up the run activity in one line', () => {
@@ -664,6 +731,8 @@ describe('ReplyDetails', () => {
     render({ outputTokensPerSecond: 68.4 });
 
     expect(text()).toContain('Speed 68 tok/s');
+    expect(thisReply()).toBeUndefined();
+    expect(conversation()).toBeUndefined();
   });
 
   it('isolates the speed value from right-to-left text', () => {
@@ -675,10 +744,11 @@ describe('ReplyDetails', () => {
 
   it('keeps identifiers in collapsed technical details', () => {
     render(reply);
-    const details = container.querySelector('details');
+    const details = [...container.querySelectorAll('details')].find(
+      (item) => item.querySelector('summary')?.textContent === 'Technical details'
+    );
 
     expect(details?.open).toBe(false);
-    expect(details?.querySelector('summary')?.textContent).toBe('Technical details');
     expect(
       Object.fromEntries(
         [...(details?.querySelectorAll('dt') ?? [])].map((term) => [

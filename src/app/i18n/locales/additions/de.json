@@ -1570,8 +1570,6 @@
       "search": "Räume und Direktnachrichten durchsuchen",
       "rooms": "Räume",
       "directs": "Direktnachrichten",
-      "room": "Raum",
-      "dm": "DM",
       "encrypted": "Verschlüsselt",
       "empty": "Keine passenden Ziele.",
       "thread": "Senden an",
@@ -1971,7 +1969,12 @@
         "workflows": "Workflows",
         "writtenToCache": "In den Cache geschrieben",
         "notCached": "Nicht im Cache",
-        "conversation": "Unterhaltung"
+        "conversation": "Unterhaltung",
+        "throughThisReply": "Bis zu dieser Antwort",
+        "tokensAcrossRequests": "Über alle Anfragen hinweg, einschließlich wiederholter Eingaben.",
+        "finalRequestOnly": "Nur die letzte Anfrage",
+        "tokenBreakdown": "Token-Aufschlüsselung",
+        "someUsageUnknown": "{{replies}} · Tokenverbrauch teils unbekannt"
       },
       "pasteInline": {
         "chars": "{{formattedCount}} Zeichen",
@@ -2471,6 +2474,7 @@
         "noEffortLevels": "Keine Aufwandsstufen",
         "defaultLevel": "Standard",
         "levelIsDefault": "{{level}}, Standard",
+        "useModelDefault": "Standardaufwand des Modells verwenden",
         "withLevel": "{{model}} · {{level}}",
         "roomDefaultWith": "{{label}} · {{models}}",
         "agentDefault": "Agent-Standard",

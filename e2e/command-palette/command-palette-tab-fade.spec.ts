@@ -6,6 +6,7 @@ import {
   type Locator,
 } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
+import { seedSettings } from '../helpers/designChoices';
 import { createPrivateRoom, matrixFetch } from '../helpers/matrix';
 import { pressPaletteShortcut } from '../helpers/paletteShortcut';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
@@ -58,6 +59,10 @@ const openPalette = async (browser: Browser, options: BrowserContextOptions, lan
   await page.route('**/v1/local-mindroom/connections', (route) =>
     route.fulfill({ json: { connections: [] } })
   );
+  await seedSettings(page, {
+    useSystemTheme: false,
+    themeId: language ? 'dark-theme' : 'light-theme',
+  });
   await loginWithPassword(page, { homeserver: HOMESERVER, username, password: PASSWORD });
   await expect(page.getByTestId('client-sync-status')).toHaveCount(0, { timeout: 60_000 });
   if (language) {
@@ -108,6 +113,17 @@ const checkPhone = async (browser: Browser, engine: string, language?: string) =
   const { context, page, tablist } = await openPalette(browser, PHONE, language);
   const overflow = await tablist.evaluate((element) => element.scrollWidth - element.clientWidth);
   expect(overflow).toBeGreaterThan(0);
+  await expect.poll(() => fades(tablist)).toEqual({ start: false, end: true });
+  const { inset, scrollPadding, maskSize } = await tablist.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return {
+      inset: parseFloat(style.paddingInlineEnd),
+      scrollPadding: parseFloat(style.scrollPaddingInlineEnd),
+      maskSize: style.maskSize,
+    };
+  });
+  expect(scrollPadding - inset).toBeGreaterThanOrEqual(24);
+  expect(maskSize).toContain('100% 1px');
   const shot = async (name: string) => {
     if (SHOTS) {
       await page.screenshot({
@@ -116,7 +132,6 @@ const checkPhone = async (browser: Browser, engine: string, language?: string) =
     }
   };
 
-  await expect.poll(() => fades(tablist)).toEqual({ start: false, end: true });
   await shot('start');
   await scrollTo(tablist, 0.5);
   await expect.poll(() => fades(tablist)).toEqual({ start: true, end: true });

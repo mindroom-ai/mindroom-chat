@@ -1570,8 +1570,6 @@
       "search": "Ruimtes en privégesprekken zoeken",
       "rooms": "Kamers",
       "directs": "Directe berichten",
-      "room": "Kamer",
-      "dm": "DM",
       "encrypted": "Versleuteld",
       "empty": "Geen passende bestemmingen.",
       "thread": "Versturen naar",
@@ -1971,7 +1969,12 @@
         "workflows": "Workflows",
         "writtenToCache": "Naar cache geschreven",
         "notCached": "Niet in cache",
-        "conversation": "Gesprek"
+        "conversation": "Gesprek",
+        "throughThisReply": "Tot en met dit antwoord",
+        "tokensAcrossRequests": "Over alle verzoeken, inclusief herhaalde invoer.",
+        "finalRequestOnly": "Alleen het laatste verzoek",
+        "tokenBreakdown": "Tokenverdeling",
+        "someUsageUnknown": "{{replies}} · tokengebruik deels onbekend"
       },
       "pasteInline": {
         "chars": "{{formattedCount}} tekens",
@@ -2471,6 +2474,7 @@
         "noEffortLevels": "Geen inspanningsniveaus",
         "defaultLevel": "Standaard",
         "levelIsDefault": "{{level}}, standaard",
+        "useModelDefault": "Standaardinspanning van het model gebruiken",
         "withLevel": "{{model}} · {{level}}",
         "roomDefaultWith": "{{label}} · {{models}}",
         "agentDefault": "Agentstandaard",

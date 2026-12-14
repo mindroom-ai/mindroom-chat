@@ -1597,8 +1597,6 @@
       "search": "Rechercher des salons et des messages directs",
       "rooms": "Salles",
       "directs": "Messages directs",
-      "room": "Salle",
-      "dm": "MP",
       "encrypted": "Chiffrée",
       "empty": "Aucune destination ne correspond.",
       "thread": "Envoyer à",
@@ -2017,7 +2015,12 @@
         "workflows": "Flux de travail",
         "writtenToCache": "Écrits dans le cache",
         "notCached": "Hors cache",
-        "conversation": "Conversation"
+        "conversation": "Conversation",
+        "throughThisReply": "Jusqu’à cette réponse",
+        "tokensAcrossRequests": "Sur toutes les requêtes, y compris les entrées répétées.",
+        "finalRequestOnly": "Dernière requête uniquement",
+        "tokenBreakdown": "Répartition des jetons",
+        "someUsageUnknown": "{{replies}} · utilisation des jetons en partie inconnue"
       },
       "pasteInline": {
         "chars": "{{formattedCount}} car.",
@@ -2560,6 +2563,7 @@
         "noEffortLevels": "Aucun niveau d'effort",
         "defaultLevel": "Par défaut",
         "levelIsDefault": "{{level}}, par défaut",
+        "useModelDefault": "Utiliser l’effort par défaut du modèle",
         "withLevel": "{{model}} · {{level}}",
         "roomDefaultWith": "{{label}} · {{models}}",
         "agentDefault": "Par défaut de l’agent",
