@@ -1125,16 +1125,23 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
       const threadPath = (threadId: string) =>
         `/home/${encodeURIComponent(ROOM_ID)}/?threadId=${encodeURIComponent(threadId)}`;
       const overview = { ...historyStack.historyPageOf(exitPath), key: 'overview', hash: '' };
+      const threadExitTarget = {
+        roomId: ROOM_ID,
+        threadId: '$linked',
+        exitPath,
+        returnToOrigin: true,
+      };
       const source = {
         ...historyStack.historyPageOf(threadPath('$source')),
         key: 'source',
         hash: '',
-        returnToOrigin: true,
+        threadExitTarget: { ...threadExitTarget, threadId: '$source' },
       };
       const replacement = {
         ...source,
         ...historyStack.historyPageOf(threadPath('$linked')),
         key: 'linked',
+        threadExitTarget,
       };
       const opened = historyStack.advanceHistoryStack(
         historyStack.advanceHistoryStack(historyStack.emptyHistoryStack, overview, 'POP'),

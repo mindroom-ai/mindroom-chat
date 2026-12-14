@@ -18,9 +18,11 @@ import {
   joinRoom,
   registerAgentAccount,
   sendRoomMessage,
+  sendStateEvent,
   sendThreadInRoom,
   threadRelation,
 } from '../helpers/matrix';
+import { openRoomPins } from '../helpers/roomMenu';
 
 // A link in a thread to another thread of the same room opens that thread, and one Back from it
 // shows the room's cards and stays there, on a phone, in the iOS app and on a desktop. The room is
@@ -406,6 +408,55 @@ test.describe('desktop All Threads browser history', () => {
       await expectOverview(page, overview, sourceCard);
     });
   }
+
+  test('contextual Back returns to Space All Threads after opening a pinned reply in the linked thread', async ({
+    page,
+  }) => {
+    const { reader, spaceId, sourceRootId, sourceReplyId, sameRoom } = await seedOverviews('pin');
+    const pinnedReply = await sendRoomMessage(HOMESERVER, reader.accessToken, sameRoom.roomId, {
+      msgtype: 'm.text',
+      body: 'The pinned sample strips.',
+      ...threadRelation(sameRoom.rootId),
+    });
+    await sendStateEvent(
+      HOMESERVER,
+      reader.accessToken,
+      sameRoom.roomId,
+      'm.room.pinned_events',
+      '',
+      {
+        pinned: [pinnedReply],
+      }
+    );
+    await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+    const overview = `/${encodeURIComponent(spaceId)}/threads/`;
+    await page.goto(overview);
+    const sourceCard = overviewCard(page, sourceRootId);
+    await sourceCard.click({ timeout: 30_000 });
+    await expectThread(page, sourceRootId, sourceReplyId, 'the overview opens the first thread');
+    await page.locator(`a[data-mention-event-id="${sameRoom.replyId}"]${LIVE}`).click();
+    await expectThread(page, sameRoom.rootId, sameRoom.replyId, 'the permalink opens its reply');
+
+    await openRoomPins(page);
+    await page
+      .getByRole('dialog', { name: 'Pinned Messages', exact: true })
+      .locator(`[data-pinned-event-id="${pinnedReply}"]`)
+      .getByText('The pinned sample strips.')
+      .click();
+    await expect(page).toHaveURL((url) =>
+      decodeURIComponent(url.pathname).endsWith(`/${pinnedReply}`)
+    );
+    await expectThread(
+      page,
+      sameRoom.rootId,
+      pinnedReply,
+      'the pin opens a reply in the same thread'
+    );
+    await back(page).click();
+    await expectOverview(page, overview, sourceCard);
+    await page.goForward();
+    await expectThread(page, sourceRootId, sourceReplyId, 'Forward restores the first thread');
+  });
 
   test('Back after following an unloaded reply in the same thread returns to the overview', async ({
     page,

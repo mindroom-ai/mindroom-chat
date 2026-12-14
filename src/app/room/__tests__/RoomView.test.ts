@@ -1730,30 +1730,46 @@ describe('RoomView', { timeout: 30_000 }, () => {
       recorder?.unmount();
     });
 
-    it('steps back past thread reply entries to Space All threads', async () => {
+    it.each([
+      ['directly from the overview', false, true, -2],
+      ['through a linked thread', true, true, -3],
+      ['through an unrelated thread open', true, false, undefined],
+    ] as const)('exits an unmarked reply opened %s', async (_label, hop, marked, steps) => {
       const room = makeRoom(nextRoomId('room-a'));
-      const spaceThreadsPath = '/%21space%3Aexample.org/threads/';
+      const spaceThreadsPath = '/%21space%3Aexample.org/threads/?filter=open';
       const roomPath = `/%21space%3Aexample.org/${encodeURIComponent(room.roomId)}/`;
+      const stateForThread = (threadId: string) =>
+        withRoomThreadExitTargetState(undefined, {
+          exitPath: spaceThreadsPath,
+          roomId: room.roomId,
+          threadId,
+          useHistoryBack: true,
+          returnToOrigin: true,
+        });
       const recorder = await showPages([
         spaceThreadsPath,
+        ...(hop
+          ? [{ path: `${roomPath}?threadId=%24other`, state: stateForThread('$other') }]
+          : []),
         {
           path: `${roomPath}?threadId=%24thread`,
-          state: withRoomThreadExitTargetState(undefined, {
-            exitPath: spaceThreadsPath,
-            roomId: room.roomId,
-            threadId: '$thread',
-            useHistoryBack: true,
-            returnToOrigin: true,
-          }),
+          state: marked ? stateForThread('$thread') : undefined,
         },
         `${roomPath}%24reply?threadId=%24thread`,
       ]);
 
       await exitThread(room);
 
-      expect(historyGoMock).toHaveBeenCalledWith(-2);
       expect(historyBackMock).not.toHaveBeenCalled();
-      expect(navigateRoomFocusEventMock).not.toHaveBeenCalled();
+      if (steps === undefined) {
+        expect(historyGoMock).not.toHaveBeenCalled();
+        expect(navigateRoomFocusEventMock).toHaveBeenCalledExactlyOnceWith(room.roomId, '$thread', {
+          replace: true,
+        });
+      } else {
+        expect(historyGoMock).toHaveBeenCalledExactlyOnceWith(steps);
+        expect(navigateRoomFocusEventMock).not.toHaveBeenCalled();
+      }
       recorder?.unmount();
     });
 
