@@ -180,6 +180,7 @@ it('freezes matching Compact peeks and refreshes the warm snapshot when the drag
     expect(build).not.toHaveBeenCalled();
     expect(buildUnreads).not.toHaveBeenCalled();
     expect(sort).not.toHaveBeenCalled();
+    expect(readThreads).not.toHaveBeenCalled();
     expect(load).not.toHaveBeenCalled();
   };
 
@@ -202,9 +203,6 @@ it('freezes matching Compact peeks and refreshes the warm snapshot when the drag
   view.rerender(page(true));
   expect(waitingCommits).toBe(0);
   expectFrozen(frozen);
-  // At most the existing listener reconnect read, and no read on a warm repaint.
-  const peekListReads = readThreads.mock.calls.length;
-  expect(peekListReads).toBeLessThanOrEqual(1);
   act(() => {
     room.currentState.setStateEvents([
       new MatrixEvent({
@@ -217,7 +215,6 @@ it('freezes matching Compact peeks and refreshes the warm snapshot when the drag
     ]);
   });
   expect(snapshot().pinnedEventIds).toEqual(['$outside-index']);
-  expect(readThreads).toHaveBeenCalledTimes(peekListReads);
   expectFrozen(frozen);
 
   // Isolate each focus flag with the same cache key, then return to the frozen snapshot.
@@ -240,10 +237,14 @@ it('freezes matching Compact peeks and refreshes the warm snapshot when the drag
   view.rerender(page(false, null));
   clearWork();
   view.rerender(page(true));
+  expectFrozen(frozen);
   // Creating a thread delivers a real ThreadEvent.New while the peek is paused.
   await act(async () => {
     const reply = message('$reply-2', 'New reply', 2_100, '$root-2');
     room.createThread('$root-2', second, [reply], false);
+    // The SDK looks up the new reply for its synthetic sender receipt during createThread.
+    expect(readThreads).toHaveBeenCalledOnce();
+    readThreads.mockClear();
     room.addReceipt(
       new MatrixEvent({
         type: 'm.receipt',
