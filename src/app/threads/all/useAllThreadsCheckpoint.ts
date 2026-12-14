@@ -394,7 +394,9 @@ export function useAllThreadsCheckpoint({
         const source = [
           live,
           changes(roomId, id),
-          thread?.rootEvent ?? room.getUnfilteredTimelineSet().findEventById(id),
+          thread?.rootEvent,
+          // The revision reader also considers off-timeline roots learned by Compact.
+          room.findEventById(id),
           summary,
           getThreadListRoot(room, id),
           timeline,

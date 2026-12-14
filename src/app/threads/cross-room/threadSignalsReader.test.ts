@@ -361,6 +361,7 @@ describe('getThreadSignalsReader', () => {
     ({
       getId: () => id,
       getRoomId: () => roomId,
+      getType: () => (state ? 'm.room.name' : 'm.room.message'),
       isState: () => state,
       threadRootId,
       getAssociatedId: () => relatesTo,

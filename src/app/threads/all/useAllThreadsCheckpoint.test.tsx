@@ -204,10 +204,10 @@ const setup = (paused = false, freeText = '', lazyLoadMembers = false, checkWait
             snoozeNow: Date.now(),
           }).orderedKeys
         : [];
-    const contents = ready
-      ? (freeText ? matched.join(',') : entries.map(({ summaryText }) => summaryText).join(',')) ||
-        'empty'
-      : 'restoring';
+    const summaries = freeText
+      ? matched.join(',')
+      : entries.map(({ summaryText }) => summaryText).join(',');
+    const contents = ready || entries.length > 0 ? summaries || 'empty' : 'restoring';
     useLayoutEffect(() => {
       frames.push(contents);
     });
@@ -217,6 +217,7 @@ const setup = (paused = false, freeText = '', lazyLoadMembers = false, checkWait
     });
     return (
       <output
+        data-ready={ready}
         data-local-roots={roots?.size ?? 0}
         data-waiting={waiting.join(',')}
         data-count={matched.length}
@@ -2193,6 +2194,7 @@ it('does not blank a first passive pane with a usable live list', () => {
   const { page, roomById, frames } = setup(true);
   render(page(false, [liveBench(roomById.get(ORCHARD)!)]));
   expect(frames).toEqual(['Orchard bench']);
+  expect(screen.getByRole('status').dataset.ready).toBe('false');
 });
 
 it('shows existing live cards on the first frame of a warm remount', async () => {
@@ -3841,6 +3843,19 @@ it.each(['space', 'all'] as const)(
   }
 );
 
+const trackCheckpointProjections = () => {
+  const read = checkpointModel.createCheckpointRoomReader;
+  const projected: string[] = [];
+  vi.spyOn(checkpointModel, 'createCheckpointRoomReader').mockImplementation((...args) => {
+    const reader = read(...args);
+    return (...[fact, live, ...rest]) => {
+      projected.push(fact?.id ?? live!.threadRootId);
+      return reader(fact, live, ...rest);
+    };
+  });
+  return projected;
+};
+
 it('reconciles a synced edit without reprojecting unaffected All cards, including on Back', async () => {
   const { room, store, multi } = coldVisit();
   const { client: mx } = room;
@@ -3872,15 +3887,7 @@ it('reconciles a synced edit without reprojecting unaffected All cards, includin
     waiting: 'include',
   });
   const stop = keepSyncedEdits(mx);
-  const read = checkpointModel.createCheckpointRoomReader;
-  const projected: string[] = [];
-  vi.spyOn(checkpointModel, 'createCheckpointRoomReader').mockImplementation((...args) => {
-    const reader = read(...args);
-    return (...[fact, live, ...rest]) => {
-      projected.push(fact?.id ?? live!.threadRootId);
-      return reader(fact, live, ...rest);
-    };
-  });
+  const projected = trackCheckpointProjections();
   const edit = (id: string, ts: number, text: string) => {
     const event = reply(id, ts, `* ${text}`, {
       'm.relates_to': { rel_type: 'm.replace', event_id: original.getId() },
@@ -3925,6 +3932,54 @@ it('reconciles a synced edit without reprojecting unaffected All cards, includin
   } finally {
     stop();
   }
+});
+
+it('refreshes a standalone learned off-timeline by Compact on Back without reprojecting its sibling', async () => {
+  const { room, multi, compact } = coldVisit();
+  const event = root();
+  const before = 'Plant the lavender';
+  const after = 'Grow the sage';
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    { ...fact('$root', before), senderId: event.getSender(), rootTs: event.getTs() },
+    fact('$sibling', 'Orchard gate'),
+  ]);
+  const entry = (view: ReturnType<typeof multi>) =>
+    view.result.current.checkpoint.entries.find(({ threadRootId }) => threadRootId === '$root');
+  const view = multi('all');
+  await waitFor(() => expect(entry(view)?.threadRecord.presentation.rootPreviewText).toBe(before));
+  expect(room.findEventById('$root')).toBeUndefined();
+  view.unmount();
+
+  const edit = reply('$compact-edit', 300, `* ${after}`, {
+    'm.relates_to': { rel_type: 'm.replace', event_id: '$root' },
+    'm.new_content': { msgtype: 'm.text', body: after },
+  });
+  event.setUnsigned({ 'm.relations': { 'm.replace': edit.event } });
+  room.getLiveTimeline().setPaginationToken('older', Direction.Backward);
+  vi.spyOn(room.client, 'createMessagesRequest').mockResolvedValueOnce({
+    start: 'older',
+    chunk: [event.event],
+  });
+  const visit = compact();
+  await waitFor(() =>
+    expect(
+      visit.result.current.compactThreadRecordMap.get('$root')?.presentation.rootPreviewText
+    ).toBe(after)
+  );
+  visit.unmount();
+  expect(room.findEventById('$root')).toBeDefined();
+  expect(room.getUnfilteredTimelineSet().findEventById('$root')).toBeUndefined();
+  const stored = await loadAllThreadsCheckpoint(SESSION, [ORCHARD]);
+  expect(stored.facts.get(ORCHARD)?.find(({ id }) => id === '$root')?.presentation?.root).toBe(
+    before
+  );
+
+  const projected = trackCheckpointProjections();
+  const back = multi('all');
+  expect.soft(entry(back)?.threadRecord.presentation.rootPreviewText).toBe(after);
+  expect.soft(entry(back)?.searchableText).toContain('grow the sage');
+  expect(back.result.current.checkpoint.entries).toHaveLength(2);
+  expect(new Set(projected)).toEqual(new Set(['$root']));
 });
 
 it('picks up another visit on a warm All return without sharing position with Space', async () => {
