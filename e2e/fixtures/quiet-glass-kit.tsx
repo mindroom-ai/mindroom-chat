@@ -54,7 +54,7 @@ if (params.get('dir') === 'rtl') {
   i18n.on('languageChanged', applyRtl);
 }
 
-const TrailPrefix = () => '@';
+const TrailPrefix = () => <span dir="auto">@</span>;
 
 const stages = [
   {

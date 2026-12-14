@@ -1,4 +1,12 @@
-import { type ComponentPropsWithRef, type ReactNode, useRef } from 'react';
+import {
+  Children,
+  Fragment,
+  cloneElement,
+  isValidElement,
+  type ComponentPropsWithRef,
+  type ReactNode,
+  useRef,
+} from 'react';
 import { Icon, Icons, Input } from 'folds';
 import classNames from 'classnames';
 import { FieldChrome, type FieldFeedback } from './FieldChrome';
@@ -12,15 +20,20 @@ export type TextFieldProps = Omit<ComponentPropsWithRef<'input'>, 'size'> &
     clear?: { label: string; onClear: () => void };
   };
 
-function renderSlot(slot: ReactNode) {
+function renderSlot(slot: ReactNode): ReactNode {
   if (slot == null || slot === '' || typeof slot === 'boolean') return undefined;
-  // Fragments and components can render bare punctuation too. Isolate the whole slot, while
-  // allowing explicit direction on any element it contains.
-  return (
-    <span dir="auto" className={css.Slot}>
-      {slot}
-    </span>
-  );
+  // Isolate bare text without changing the input's flex layout for element slots.
+  if (typeof slot === 'string' || typeof slot === 'number') return <span dir="auto">{slot}</span>;
+  if (Array.isArray(slot)) {
+    const children = Children.map(slot, renderSlot);
+    // Folds uses truthiness for its slot flags, so do not pass it an empty array.
+    return children?.length ? children : undefined;
+  }
+  if (isValidElement<{ children?: ReactNode }>(slot) && slot.type === Fragment) {
+    const children = renderSlot(slot.props.children);
+    return children === undefined ? undefined : cloneElement(slot, { children });
+  }
+  return slot;
 }
 
 export function TextField({

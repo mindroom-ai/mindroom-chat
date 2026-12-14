@@ -186,7 +186,6 @@ globalStyle(`${TextInput}:dir(ltr) > input:dir(rtl), ${TextInput}:dir(rtl) > inp
   paddingInline: `${inputEndPadding} ${inputStartPadding}`,
 });
 globalStyle(`${TextInput} input::-webkit-search-cancel-button`, { display: 'none' });
-export const Slot = style({ display: 'inline-flex', alignItems: 'center' });
 export const ClearButton = style([
   ControlFocus,
   touchTarget('8px'),

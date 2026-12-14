@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen } from '@testing-library/react';
+import { Icon, Icons } from 'folds';
 import { createRef } from 'react';
 import { expect, it, vi } from 'vitest';
 import '../__tests__/kitSetup';
@@ -56,64 +57,97 @@ it('connects text labels, descriptions and clear action to the actual input', ()
 });
 
 it.each([
-  ['prefix', 0],
-  [0, 'suffix'],
-  [1, 2],
-])('renders primitive slots %s and %s as adjacent elements', (before, after) => {
+  { name: 'text', before: '@', after: '.net', suffix: '.net' },
+  { name: 'fragment text', before: '@', after: <>.net</>, suffix: '.net' },
+  { name: 'numbers', before: 2, after: 0, suffix: '0' },
+])('isolates primitive slot content ($name)', ({ before, after, suffix }) => {
   render(<TextField label="Title" before={before} after={after} />);
   const input = screen.getByRole('textbox', { name: 'Title' });
-  expect(input.previousElementSibling?.tagName).toBe('SPAN');
-  expect(input.previousElementSibling?.textContent).toBe(String(before));
-  expect(input.nextElementSibling?.tagName).toBe('SPAN');
-  expect(input.nextElementSibling?.textContent).toBe(String(after));
+  expect(input.previousElementSibling).toMatchObject({
+    tagName: 'SPAN',
+    dir: 'auto',
+    textContent: String(before),
+  });
+  expect(input.nextElementSibling).toMatchObject({
+    tagName: 'SPAN',
+    dir: 'auto',
+    textContent: suffix,
+  });
 });
 
-it.each([undefined, null, false, true, ''])(
-  'omits absent slots (%s) and a read-only clear button',
-  (slot) => {
-    render(
-      <TextField
-        label="Title"
-        before={slot}
-        after={slot}
-        readOnly
-        clear={{ label: 'Clear title', onClear: vi.fn() }}
-      />
-    );
-    const input = screen.getByRole('textbox', { name: 'Title' });
-    expect(input.previousSibling).toBeNull();
-    expect(input.nextSibling).toBeNull();
-    expect(input.parentElement?.hasAttribute('data-ui-before')).toBe(false);
-    expect(input.parentElement?.hasAttribute('data-ui-after')).toBe(false);
-  }
-);
+it.each([
+  { name: 'undefined', slot: undefined },
+  { name: 'null', slot: null },
+  { name: 'false', slot: false },
+  { name: 'true', slot: true },
+  { name: 'empty text', slot: '' },
+  { name: 'empty fragment', slot: <></> },
+  { name: 'empty array', slot: [] },
+  { name: 'nested empty children', slot: [null, <>{[false, '']}</>, [undefined]] },
+])('omits absent slots ($name) and a read-only clear button', ({ slot }) => {
+  render(
+    <TextField
+      label="Title"
+      before={slot}
+      after={slot}
+      readOnly
+      clear={{ label: 'Clear title', onClear: vi.fn() }}
+    />
+  );
+  const input = screen.getByRole('textbox', { name: 'Title' });
+  expect(input.previousSibling).toBeNull();
+  expect(input.nextSibling).toBeNull();
+  expect(input.parentElement?.hasAttribute('data-ui-before')).toBe(false);
+  expect(input.parentElement?.hasAttribute('data-ui-after')).toBe(false);
+});
 
-it.each([false, true])(
-  'isolates element slots without changing their order with readOnly=%s',
-  (readOnly) => {
-    render(
-      <TextField
-        label="Title"
-        before={<strong>Prefix</strong>}
-        after={<em>Suffix</em>}
-        readOnly={readOnly}
-        clear={{ label: 'Clear title', onClear: vi.fn() }}
-      />
-    );
-    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Title' });
-    const suffix = screen.getByText('Suffix').parentElement!;
-    expect(input.readOnly).toBe(readOnly);
-    expect(input.previousElementSibling).toBe(screen.getByText('Prefix').parentElement);
-    expect(input.nextElementSibling).toBe(suffix);
-    expect(suffix.dir).toBe('auto');
-    if (readOnly) {
-      expect(suffix.nextElementSibling).toBeNull();
-      expect(screen.queryByRole('button', { name: 'Clear title' })).toBeNull();
-    } else {
-      expect(suffix.nextElementSibling).toBe(screen.getByRole('button', { name: 'Clear title' }));
-    }
+it.each([false, true])('keeps element slots direct and ordered with readOnly=%s', (readOnly) => {
+  render(
+    <TextField
+      label="Title"
+      before={<strong>Prefix</strong>}
+      after={<em>Suffix</em>}
+      readOnly={readOnly}
+      clear={{ label: 'Clear title', onClear: vi.fn() }}
+    />
+  );
+  const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Title' });
+  const suffix = screen.getByText('Suffix');
+  expect(input.readOnly).toBe(readOnly);
+  expect(input.previousElementSibling).toBe(screen.getByText('Prefix'));
+  expect(input.nextElementSibling).toBe(suffix);
+  if (readOnly) {
+    expect(suffix.nextElementSibling).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Clear title' })).toBeNull();
+  } else {
+    expect(suffix.nextElementSibling).toBe(screen.getByRole('button', { name: 'Clear title' }));
   }
-);
+});
+
+it('keeps composite slots direct and ordered through fragments and arrays', () => {
+  render(
+    <TextField
+      label="Search"
+      before={
+        <>
+          <Icon src={Icons.Search} role="img" aria-label="Search icon" />
+          <button type="button">Theme</button>
+        </>
+      }
+      after={[null, ['.', <em key="suffix">net</em>]]}
+    />
+  );
+  const input = screen.getByRole('textbox', { name: 'Search' });
+  const punctuation = screen.getByText('.', { exact: true });
+  expect(punctuation).toMatchObject({ tagName: 'SPAN', dir: 'auto' });
+  expect([...input.parentElement!.children]).toEqual([
+    screen.getByRole('img', { name: 'Search icon' }),
+    screen.getByRole('button', { name: 'Theme' }),
+    input,
+    punctuation,
+    screen.getByText('net', { exact: true }),
+  ]);
+});
 
 it.each(['appears', 'disappears'])('preserves the suffix selection when clear %s', (transition) => {
   const showClear = transition === 'appears';

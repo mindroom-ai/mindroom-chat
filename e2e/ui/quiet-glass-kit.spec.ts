@@ -612,12 +612,23 @@ test('keeps RTL counters and English punctuation isolated on a narrow viewport @
   await expect(description).toHaveCSS('resize', 'none');
   const count = page.getByText('52 / 42', { exact: true });
   const suffix = page.getByText('.net', { exact: true });
+  await expect(suffix).toHaveCount(2);
   const hint = page.getByText('Shown on the trail card.', { exact: true });
   const error = page.getByRole('alert').locator('bdi');
-  for (const inline of [count, ...(await suffix.all()), hint, error]) {
+  for (const inline of [
+    count,
+    ...(await suffix.all()),
+    page.getByText('km', { exact: true }),
+    hint,
+    error,
+  ]) {
     await expect(inline).toHaveCSS('direction', 'ltr');
     await expect(inline).toHaveCSS('unicode-bidi', 'isolate');
   }
+  const prefixes = page.getByText('@', { exact: true });
+  await expect(prefixes).toHaveCount(3);
+  for (const prefix of await prefixes.all())
+    await expect(prefix).toHaveCSS('unicode-bidi', 'isolate');
   for (const feedback of [hint, error]) {
     const aligned = await feedback.evaluate((inline) =>
       Math.abs(
