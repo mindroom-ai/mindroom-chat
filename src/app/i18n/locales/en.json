@@ -2578,7 +2578,7 @@
         "downloadingOriginal": "Downloading Original...",
         "retryDownloadOriginal": "Retry Download Original",
         "downloadOriginal": "Download Original",
-        "replyDetails": "Reply details"
+        "replyDetails": "Reply stats"
       },
       "mindroomPasteAttachmentContent": {
         "pastedText": "Pasted text",
@@ -2717,7 +2717,7 @@
       "mindroomReplyDetails": {
         "tokens": "Tokens",
         "cost": "Cost",
-        "conversationSoFar": "Conversation so far",
+        "costByReply": "Cost by reply",
         "failed": "Failed",
         "stopped": "Stopped",
         "thisReply": "This reply",

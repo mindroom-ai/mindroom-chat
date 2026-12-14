@@ -2152,7 +2152,12 @@
         "workflows": "سير العمل",
         "writtenToCache": "مكتوبة في الذاكرة المؤقتة",
         "notCached": "غير مخزنة مؤقتًا",
-        "conversation": "المحادثة"
+        "conversation": "المحادثة",
+        "throughThisReply": "حتى هذا الرد",
+        "tokensAcrossRequests": "عبر جميع الطلبات، بما فيها المدخلات المتكررة.",
+        "finalRequestOnly": "الطلب الأخير فقط",
+        "tokenBreakdown": "تفصيل الرموز",
+        "someUsageUnknown": "⁨{{replies}}⁩ · بعض استخدام الرموز غير معروف"
       },
       "pasteInline": {
         "chars": "⁨{{formattedCount}}⁩ حرف",

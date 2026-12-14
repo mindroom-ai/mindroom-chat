@@ -1968,7 +1968,12 @@
         "workflows": "Workflows",
         "writtenToCache": "Written to cache",
         "notCached": "Not cached",
-        "conversation": "Conversation"
+        "conversation": "Conversation",
+        "throughThisReply": "Through this reply",
+        "tokensAcrossRequests": "Across all requests, including repeated input.",
+        "finalRequestOnly": "Final request only",
+        "tokenBreakdown": "Token breakdown",
+        "someUsageUnknown": "{{replies}} · some token usage unknown"
       },
       "pasteInline": {
         "chars": "{{formattedCount}} chars",

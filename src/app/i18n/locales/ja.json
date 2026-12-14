@@ -2571,7 +2571,7 @@
         "downloadingOriginal": "オリジナルをダウンロード中...",
         "retryDownloadOriginal": "オリジナルのダウンロードを再試行",
         "downloadOriginal": "オリジナルをダウンロード",
-        "replyDetails": "返信の詳細"
+        "replyDetails": "返信の統計"
       },
       "mindroomPasteAttachmentContent": {
         "pastedText": "貼り付けられたテキスト",
@@ -2703,7 +2703,7 @@
       "mindroomReplyDetails": {
         "tokens": "トークン",
         "cost": "コスト",
-        "conversationSoFar": "これまでの会話",
+        "costByReply": "返信ごとの費用",
         "failed": "失敗",
         "stopped": "停止",
         "thisReply": "この返信",

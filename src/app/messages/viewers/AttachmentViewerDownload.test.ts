@@ -9,7 +9,7 @@ const { downloadMediaMock, downloadSidecarMock, saveFileMock } = vi.hoisted(() =
   saveFileMock: vi.fn(),
 }));
 
-vi.mock('folds', async () => {
+vi.mock('folds', async (importOriginal) => {
   const reactModule = await import('react');
   const container =
     (tag: string) =>
@@ -21,6 +21,7 @@ vi.mock('folds', async () => {
       reactModule.createElement(tag, { ...props, ref }, children);
 
   return {
+    ...(await importOriginal<typeof import('folds')>()),
     Box: container('div'),
     Badge: container('span'),
     Button: container('button'),
@@ -56,7 +57,6 @@ vi.mock('folds', async () => {
       (render: (props: object, ref: React.Ref<unknown>) => React.ReactNode) =>
       ({ ref, ...props }: { ref?: React.Ref<unknown> } & Record<string, unknown>) =>
         render(props, ref ?? null),
-    config: { space: { S200: '8px' } },
     toRem: (value: number) => `${value / 16}rem`,
   };
 });
@@ -91,9 +91,7 @@ vi.mock('../../ui/page/PageScroll', async () => {
   };
 });
 
-vi.mock('../MessageControls.css', () => ({
-  ReplyDetailsScroll: 'ReplyDetailsScroll',
-}));
+vi.mock('../MessageControls.css', () => ({}));
 
 vi.mock('../../lib/hooks/useZoom', () => ({
   useZoom: () => ({

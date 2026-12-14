@@ -2618,7 +2618,7 @@
         "downloadingOriginal": "Download dell’originale...",
         "retryDownloadOriginal": "Riprova download originale",
         "downloadOriginal": "Scarica originale",
-        "replyDetails": "Dettagli della risposta"
+        "replyDetails": "Statistiche della risposta"
       },
       "mindroomPasteAttachmentContent": {
         "pastedText": "Testo incollato",
@@ -2772,7 +2772,7 @@
       "mindroomReplyDetails": {
         "tokens": "Token",
         "cost": "Costo",
-        "conversationSoFar": "Conversazione finora",
+        "costByReply": "Costo per risposta",
         "failed": "Non riuscita",
         "stopped": "Interrotta",
         "thisReply": "Questa risposta",
