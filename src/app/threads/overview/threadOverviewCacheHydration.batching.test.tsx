@@ -194,8 +194,13 @@ describe('overview cache publication', () => {
       if (mode === 'hidden') await refresh(incomplete, { hidden: true });
       loadBatch.mockImplementation(async (_session, _room, ids) => pagesWithReply(ids));
       notifyThreadCacheChanged('batching', '!room:example.org', '$root-2');
-      if (mode === 'hidden') await refresh(incomplete);
-      else await act(async () => vi.advanceTimersByTimeAsync(250));
+      if (mode === 'hidden') {
+        await refresh(incomplete);
+      } else {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(250);
+        });
+      }
       expect(getReplyPreviews().get('$root-2')).toBe('Cached reply');
     }
   );

@@ -17,6 +17,7 @@ import {
   getThreadOpenSeedSnapshot,
   saveThreadOpenSeedSnapshot,
 } from '../../event-store/cache/threadOpenSeedCache';
+import { notifyThreadCacheChanged } from '../../event-store/cache/threadCacheChanges';
 import {
   compactPlaceholderType,
   create,
@@ -2089,6 +2090,17 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
     it('preloads cached overview metadata in the frozen display order', async () => {
       const { RoomTimeline } = await import('../RoomTimeline');
       const { loadLatestCachedThreadEventsBatch } = await import('../../event-store/cache/db');
+      const loadBatch = vi.mocked(loadLatestCachedThreadEventsBatch);
+      loadBatch.mockImplementationOnce(async (_sessionId, _roomId, ids) => {
+        const emptyPage = {
+          events: [],
+          hasMoreBefore: false,
+          snapshotComplete: false,
+          relationSnapshotComplete: false,
+          tailLoaded: false,
+        };
+        return new Map(ids.map((id) => [id, emptyPage]));
+      });
       const firstThread = makeEvent('$thread-1', { isThreadRoot: true });
       const secondThread = makeEvent('$thread-2', { isThreadRoot: true });
       const thirdThread = makeEvent('$thread-3', { isThreadRoot: true });
@@ -2121,7 +2133,8 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
         await flushAsyncWork(2);
       });
 
-      vi.mocked(loadLatestCachedThreadEventsBatch).mockClear();
+      expect(loadBatch).toHaveBeenCalled();
+      loadBatch.mockClear();
       threadLastActivityTsMapMock.set(firstThread.getId(), 500);
 
       await act(async () => {
@@ -2129,8 +2142,21 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
         await flushAsyncWork(2);
       });
 
-      expect(vi.mocked(loadLatestCachedThreadEventsBatch)).toHaveBeenCalledWith(
-        expect.any(String),
+      // Cache writes make previously read roots eligible again after live order has changed.
+      vi.useFakeTimers();
+      try {
+        await act(async () => {
+          for (const thread of [firstThread, secondThread, thirdThread]) {
+            notifyThreadCacheChanged(harnessSyncEngine.sessionId, room.roomId, thread.getId());
+          }
+          await vi.runOnlyPendingTimersAsync();
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+
+      expect(loadBatch).toHaveBeenCalledExactlyOnceWith(
+        harnessSyncEngine.sessionId,
         room.roomId,
         [thirdThread.getId(), secondThread.getId(), firstThread.getId()],
         32
