@@ -12,10 +12,8 @@ import {
   type EventTimeline,
   type EventTimelineSet,
   type IEvent,
-  type IRoomTimelineData,
   type IThreadBundledRelationship,
   type MatrixClient,
-  type MatrixEvent,
   type Room,
   type SyncStateData,
 } from 'matrix-js-sdk';
@@ -44,24 +42,16 @@ const isRateLimited = (error: unknown): boolean =>
 
 const finiteTs = (ts = 0) => (Number.isFinite(ts) ? ts : 0);
 
-const eventRevisionTs = (event: MatrixEvent): number =>
-  Math.max(
-    finiteTs(event.getTs()),
-    finiteTs(event.replacingEventDate?.()?.getTime()),
-    finiteTs(event.replacingEvent?.()?.getTs())
-  );
-
-const fallbackConfirmedThreadsTs = (threads: Thread[]): number =>
+const confirmedThreadsTs = (threads: Thread[]): number =>
   threads.reduce((latest, thread) => {
     const reply = thread.replyToEvent;
-    const confirmed =
-      reply && !reply.status
+    const event =
+      (reply && !reply.status
         ? reply
         : thread.lastReply?.(
             (event) => !event.status && event.isRelation(THREAD_RELATION_TYPE.name)
-          );
-    const event = confirmed ?? thread.rootEvent;
-    return event && !event.status ? Math.max(latest, eventRevisionTs(event)) : latest;
+          )) ?? thread.rootEvent;
+    return event && !event.status ? Math.max(latest, finiteTs(event.getTs())) : latest;
   }, 0);
 
 const isThreadLoaded = (thread: Thread) => thread.initialEventsFetched === true;
@@ -199,7 +189,7 @@ const catchUpLoadedThread = async (
 
 /**
  * Reads recent pages from the room's thread list. Check known threads independently of the
- * room's sync watermark: a missed change in one thread can be older than activity in another.
+ * thread list's watermark: a missed change in one thread can be older than activity in another.
  */
 const relistSince = async (
   mx: MatrixClient,
@@ -211,7 +201,7 @@ const relistSince = async (
 ): Promise<number> => {
   const mapper = mx.getEventMapper();
   let from: string | null = null;
-  let page1MaxWireTs = 0;
+  let page1MaxListedTs = 0;
   while (!isStopped()) {
     // eslint-disable-next-line no-await-in-loop
     const page = await mx.createThreadListMessagesRequest(
@@ -226,6 +216,14 @@ const relistSince = async (
     const entries = page.chunk.map((raw) => {
       const bundle = raw.unsigned?.['m.relations']?.[THREAD_RELATION_TYPE.name] as
         ThreadBundle | undefined;
+      if (from === null) {
+        // Edits and preview slots can be newer without changing the server's list order.
+        page1MaxListedTs = Math.max(
+          page1MaxListedTs,
+          finiteTs(raw.origin_server_ts),
+          finiteTs(bundle?.latest_event?.origin_server_ts)
+        );
+      }
       const ts = wireActivityTs(raw, bundle);
       const thread = raw.event_id ? room.getThread(raw.event_id) : undefined;
       if (!thread) return { raw, ts, stale: false };
@@ -247,7 +245,6 @@ const relistSince = async (
       const stale = catchUp || summaryChanged(previousBundle, bundle);
       return { raw, ts, stale, existing: { thread, previous, catchUp } };
     });
-    if (from === null) page1MaxWireTs = Math.max(0, ...entries.map(({ ts }) => ts));
     const news = entries.filter(({ ts, stale }) => since === 0 || ts > since || stale);
     const wire = news.map(({ raw }) => raw);
     const roots = wire.map((raw) => mapper({ ...raw, room_id: room.roomId }));
@@ -279,7 +276,7 @@ const relistSince = async (
       break;
     from = page.end;
   }
-  return page1MaxWireTs;
+  return page1MaxListedTs;
 };
 
 /**
@@ -293,7 +290,7 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
     onRoom: (room) => {
       const gaps = new WeakMap<Thread, GapState>();
       let gapSeq = 0;
-      let lastSyncTs = 0;
+      let lastListedTs = 0;
       // Preserve any queued or failed portion of the gap until a read covers it.
       let pendingTs: number | undefined;
       let reading = false;
@@ -310,7 +307,7 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
           pendingTs = undefined;
           try {
             // eslint-disable-next-line no-await-in-loop
-            const wireTs = await relistSince(
+            const listedTs = await relistSince(
               mx,
               room,
               since,
@@ -318,7 +315,7 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
               () => gapSeq,
               () => stopped
             );
-            if (!stopped) lastSyncTs = Math.max(lastSyncTs, wireTs);
+            if (!stopped) lastListedTs = Math.max(lastListedTs, listedTs);
           } catch (error) {
             if (stopped) break;
             // eslint-disable-next-line no-console
@@ -362,45 +359,16 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
           if (!isThreadLoaded(thread)) continue;
           markGap(gaps, thread, gapSeq, gaps.get(thread)?.unfinished ?? false);
         }
-        const knownTs = lastSyncTs > 0 ? lastSyncTs : fallbackConfirmedThreadsTs(threads);
+        const knownTs = Math.max(lastListedTs, confirmedThreadsTs(threads));
         pendingTs = Math.min(pendingTs ?? knownTs, knownTs);
         if (!mx.listeners(ClientEvent.Sync).includes(onSync)) void read();
       };
-      const onTimeline = (
-        event: MatrixEvent,
-        _room: Room | undefined,
-        toStart: boolean | undefined,
-        removed: boolean,
-        data: IRoomTimelineData
-      ) => {
-        if (removed || event.status) return;
-        if (toStart || data?.liveEvent !== true) return;
-        const timelineSet = data.timeline.getTimelineSet();
-        if (room.threadsTimelineSets.some((set) => set === timelineSet)) return;
-
-        // Standalone room events do not tell us how far the thread list has caught up.
-        const bundle = event.getServerAggregatedRelation?.<ThreadBundle>(THREAD_RELATION_TYPE.name);
-        if (
-          timelineSet === room.getUnfilteredTimelineSet() &&
-          !bundle &&
-          !event.threadRootId &&
-          !event.isThreadRoot
-        )
-          return;
-        lastSyncTs = Math.max(
-          lastSyncTs,
-          eventRevisionTs(event),
-          bundle ? wireActivityTs(event.event, bundle) : 0
-        );
-      };
       room.on(RoomEvent.TimelineReset, onReset);
-      room.on(RoomEvent.Timeline, onTimeline);
       return () => {
         stopped = true;
         clearTimeout(retryTimer);
         mx.removeListener(ClientEvent.Sync, onSync);
         room.removeListener(RoomEvent.TimelineReset, onReset);
-        room.removeListener(RoomEvent.Timeline, onTimeline);
       };
     },
   });

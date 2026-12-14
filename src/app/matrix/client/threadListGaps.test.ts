@@ -279,31 +279,52 @@ describe('relistThreadsAfterGaps', () => {
     }
   });
 
-  it('discovers a thread older than a standalone live room message', async () => {
-    const { room, gap, listedIds, stop } = setup([{ chunk: [listedRoot('$missed', 900)] }], 500);
-    const standalone = new MatrixEvent({
-      event_id: '$standalone',
-      room_id: ROOM,
-      sender: READER,
-      type: 'm.room.message',
-      origin_server_ts: 1000,
-      content: { msgtype: 'm.text', body: 'A standalone message' },
-    });
-    try {
-      room.emit(RoomEvent.Timeline, standalone, room, false, false, {
-        liveEvent: true,
-        timeline: { getTimelineSet: room.getUnfilteredTimelineSet },
+  it.each(['standalone message', 'thread reaction', 'reply edit'] as const)(
+    'discovers a thread older than a live %s',
+    async (kind) => {
+      const { room, gap, listedIds, stop } = setup([{ chunk: [listedRoot('$missed', 900)] }], 500);
+      const held = new MatrixEvent(sdkReply('$loaded', '$held', 500));
+      const thread = fixtureThread(held);
+      room.getThreads.mockReturnValue([thread]);
+      const reaction = kind === 'thread reaction';
+      const edit = kind === 'reply edit';
+      const content = { msgtype: 'm.text', body: 'Updated text' };
+      const live = new MatrixEvent({
+        event_id: '$live',
+        room_id: ROOM,
+        sender: READER,
+        type: reaction ? 'm.reaction' : 'm.room.message',
+        origin_server_ts: 1000,
+        content: reaction
+          ? { 'm.relates_to': { rel_type: 'm.annotation', event_id: '$held', key: '+1' } }
+          : edit
+            ? {
+                ...content,
+                'm.new_content': content,
+                'm.relates_to': { rel_type: 'm.replace', event_id: '$held' },
+              }
+            : content,
       });
-      gap();
-      await settle();
-      expect(listedIds()).toEqual(['$missed']);
-    } finally {
-      stop();
+      if (reaction || edit) live.setThreadId('$loaded');
+      if (edit) held.makeReplaced(live);
+      const timelineSet =
+        reaction || edit ? thread.getUnfilteredTimelineSet() : room.getUnfilteredTimelineSet();
+      try {
+        room.emit(RoomEvent.Timeline, live, room, false, false, {
+          liveEvent: true,
+          timeline: { getTimelineSet: () => timelineSet },
+        });
+        gap();
+        await settle();
+        expect(listedIds()).toEqual(['$missed']);
+      } finally {
+        stop();
+      }
     }
-  });
+  );
 
-  it('uses the confirmed live sync floor, but repairs stale known threads below it', async () => {
-    const { room, requests, gap, listedIds } = setup(
+  it('uses the confirmed reply floor despite a pending echo and repairs stale threads below it', async () => {
+    const { room, requests, gap, listedIds, stop } = setup(
       [
         {
           chunk: [
@@ -317,30 +338,26 @@ describe('relistThreadsAfterGaps', () => {
         },
         { chunk: [listedRoot('$also-new', 750), listedRoot('$older', 100)], end: 'p3' },
       ],
-      1500
+      600
     );
-    room.getThread.mockImplementation((id) => (id === '$loaded' ? fixtureThread() : undefined));
-    const live = (
-      ts: number,
-      liveEvent: boolean,
-      set = room.getUnfilteredTimelineSet(),
-      pending = false
-    ) => {
-      const event = new MatrixEvent(sdkReply('$loaded', `$live-${ts}`, ts));
-      if (pending) event.setStatus(EventStatus.SENDING);
-      room.emit(RoomEvent.Timeline, event, room, false, false, {
-        liveEvent,
-        timeline: { getTimelineSet: () => set },
-      });
+    const confirmed = new MatrixEvent(sdkReply('$loaded', '$confirmed', 600));
+    const pending = new MatrixEvent(sdkReply('$loaded', '$pending', 1600));
+    pending.setStatus(EventStatus.SENDING);
+    const thread = {
+      ...fixtureThread(confirmed),
+      replyToEvent: pending,
+      lastReply: (matches: (event: MatrixEvent) => boolean) => [pending, confirmed].find(matches),
     };
-    live(600, true);
-    live(1600, true, room.getUnfilteredTimelineSet(), true);
-    live(1700, false);
-    live(1800, true, room.threadsTimelineSets[0]);
-    gap();
-    await settle();
-    expect(listedIds()).toEqual(['$new', '$loaded', '$also-new']);
-    expect(requests).toEqual([null, 'p2']);
+    room.getThreads.mockReturnValue([thread]);
+    room.getThread.mockImplementation((id) => (id === '$loaded' ? thread : undefined));
+    try {
+      gap();
+      await settle();
+      expect(listedIds()).toEqual(['$new', '$loaded', '$also-new']);
+      expect(requests).toEqual([null, 'p2']);
+    } finally {
+      stop();
+    }
   });
 
   it('uses title, conversational reply and same-sender edit times from the wire', async () => {
@@ -375,11 +392,13 @@ describe('relistThreadsAfterGaps', () => {
     expect(listedIds()).toEqual(['$edited', '$title', '$conversation']);
   });
 
-  it('reads every page without a sync floor and uses the first page maximum on the next gap', async () => {
+  it('reads every page without a floor and uses the first page ordering time on the next gap', async () => {
     const older = deferred<Page>();
+    const reply = sdkReply('$first', '$first-reply', 900);
+    reply.unsigned = { 'm.relations': { 'm.replace': { sender: READER, origin_server_ts: 1300 } } };
     const { room, gap, requests, listedIds, ready, stop } = setup(
       [
-        { chunk: [listedRoot('$first', 900)], end: 'p2' },
+        { chunk: [listedRoot('$first', 900, { latest_event: reply })], end: 'p2' },
         older.promise,
         { chunk: [listedRoot('$new', 1000), listedRoot('$between', 800)], end: 'old' },
       ],
