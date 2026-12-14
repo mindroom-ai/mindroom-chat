@@ -23,10 +23,11 @@ export const Header = style({
 });
 export const Topline = style({
   display: 'flex',
-  justifyContent: 'space-between',
   gap: config.space.S200,
 });
 export const Room = style({
+  // Let the room name take only the space left by the status labels.
+  flex: '1 1 0',
   display: 'flex',
   alignItems: 'center',
   gap: config.space.S100,
@@ -50,7 +51,6 @@ export const Activity = style({
 export const Working = style([
   Activity,
   {
-    marginInlineStart: 'auto',
     color: color.Primary.Main,
     whiteSpace: 'nowrap',
     '::before': {
