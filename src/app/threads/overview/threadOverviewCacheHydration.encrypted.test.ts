@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { MatrixClient, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
-import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
+import { createClient, MatrixClient, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
+import { DecryptionError, type CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
+import { keepBundledEditsInTheirRoom } from '../../matrix/client/bundledEditRoom';
+import { installEventContentGuard } from '../../matrix/protocol/untrustedContent';
 import { buildThreadRecord } from '../../event-store/threads/threadRecord';
 import {
   applyThreadOverviewCachedMetadataUpdates,
@@ -13,6 +15,7 @@ import {
   resolveCachedOverviewUpdate,
   resolveFetchedRelationOverviewUpdate,
 } from './threadOverviewCacheHydration';
+import { buildCompactThreadCardViewModelFromRecord } from './compactThreadCardViewModel';
 
 // Regression (P3-webkit-cards-F010): after a reload, the cards of an encrypted room's older threads
 // previewed the person's question instead of the helper's reply. The server bundles no previews for
@@ -96,6 +99,80 @@ describe("an encrypted room's cached thread pages", () => {
     expect(update?.reply?.text).toBe('word1 word2');
     expect(update?.reply?.senderId).toBe(HELPER);
   });
+
+  it.each(['detached', 'held', 'redacted'] as const)(
+    'replays a bundled edit (%s)',
+    async (mode) => {
+      const userId = '@reader:example.org';
+      const mx = createClient({ baseUrl: 'https://example.org', userId });
+      const room = new Room(ROOM, mx, userId);
+      mx.store.storeRoom(room);
+      vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
+      installEventContentGuard();
+      keepBundledEditsInTheirRoom(mx);
+
+      const placeholder = encrypted('$reply', 2);
+      const editContent = { msgtype: 'm.text', body: 'The release notes are ready.' };
+      const replaces = { 'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' } };
+      const finalEdit = { ...encrypted('$final', 3), room_id: undefined };
+      finalEdit.content = { ...finalEdit.content, ...replaces };
+      const cachedPage: CachedThreadEventPage = {
+        rootEvent: { ...encrypted(ROOT, 1), sender: userId, content: { ciphertext: ROOT } },
+        events: [
+          { ...placeholder, unsigned: { 'm.relations': { 'm.replace': finalEdit } } },
+          encrypted('$title', 4),
+        ],
+        hasMoreBefore: false,
+      };
+      const live = new MatrixEvent(placeholder);
+      if (mode === 'held') await room.addLiveEvents([live], { addToState: false });
+      if (mode === 'redacted') room.redactedBundledEdits.add('$final');
+      expect(room.findEventById('$reply')).toBe(mode === 'held' ? live : undefined);
+
+      const decryptEvent: CryptoBackend['decryptEvent'] = async (event) => {
+        if (event.getId() === '$final') {
+          // Only the bundled edit needs longer than the ordinary page events.
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          if (event.getRoomId() !== ROOM) throw new Error('Missing room context');
+          return {
+            clearEvent: {
+              type: 'm.room.message',
+              content: { ...editContent, 'm.new_content': editContent, ...replaces },
+            },
+          };
+        }
+        if (event.getId() === '$title') return { clearEvent: clear.$title! };
+        const content =
+          event.getId() === ROOT
+            ? { msgtype: 'm.text', body: 'What changed?' }
+            : { msgtype: 'm.text', body: '', ...inThread };
+        return { clearEvent: { type: 'm.room.message', content } };
+      };
+      Object.assign(mx, { cryptoBackend: { decryptEvent } });
+
+      const mapper = await mapCachedPagesForOverview(mx, room, [cachedPage]);
+      const update = resolveCachedOverviewUpdate({ rootId: ROOT, room, mapper, cachedPage })!;
+      const history = applyThreadOverviewCachedMetadataUpdates(room, new Map(), [update]).get(ROOT);
+      const record = buildThreadRecord({
+        room,
+        threadRootId: ROOT,
+        history,
+        summaryInfo: update.summaryCandidates?.[0],
+      });
+      const card = buildCompactThreadCardViewModelFromRecord({
+        record,
+        room,
+        mx,
+        useAuthentication: false,
+      });
+      expect(card.titleText).toBe('Release notes');
+      expect(card.previewText).toBe(
+        mode === 'redacted' ? 'What changed?' : `${HELPER}: ${editContent.body}`
+      );
+      expect(room.findEventById('$final')).toBeUndefined();
+      expect(live.getType()).toBe('m.room.encrypted');
+    }
+  );
 
   it('keeps localized failure labels on a history-only card without retaining preview text', async () => {
     const mx = new MatrixClient({ baseUrl: 'https://example.org', userId: '@reader:example.org' });
