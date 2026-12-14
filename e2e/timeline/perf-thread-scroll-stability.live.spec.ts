@@ -26,7 +26,7 @@ const MESSAGE_COUNT = Number(process.env.PERF_REPLY_COUNT ?? 250);
 const WHEEL_DELTA_PX = -1_000;
 const MIN_RIDE_TRAVEL_PX = 5_000;
 const LATEST_ALIGNMENT_PX = 2;
-const MIN_OLDER_DEPTH = 40; // Beyond the 20-event startup tail.
+const MIN_OLDER_DEPTH = Math.min(40, MESSAGE_COUNT - 1); // Target twice the 20-event startup tail.
 
 test.describe('PERF: timeline scroll stability under expand-all', () => {
   test.skip(!hasCredentials, 'E2E_USERNAME / E2E_PASSWORD not set');
