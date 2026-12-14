@@ -115,7 +115,7 @@ it('does not fetch custom media when the narrow toolbar hides the quick reaction
     }
   );
   const rowRef = { current: { getBoundingClientRect: () => ({ width: 419 }) } as HTMLElement };
-  const strip = { closest: () => ({ parentElement: {} }) };
+  const strip = { hidden: false, closest: () => ({ parentElement: {} }) };
   const sentinel = {};
   await act(async () => {
     renderer = create(
@@ -124,7 +124,7 @@ it('does not fetch custom media when the narrow toolbar hides the quick reaction
     );
   });
 
-  expect(renderer!.root.findByType('div').props.hidden).toBe(true);
+  expect(strip.hidden).toBe(true);
   expect(renderer!.root.findByType(AuthenticatedImage).props.loading).toBe('lazy');
   expect(observe).toHaveBeenCalledExactlyOnceWith(sentinel);
   act(() => report([{ isIntersecting: false }]));
@@ -266,7 +266,7 @@ it('freezes quick reaction keys while open, tracks own reactions and hides the w
   );
   const rowRef = { current: { getBoundingClientRect: () => ({ width }) } as HTMLElement };
   const toolbar = { getBoundingClientRect: () => ({ width: 280 }) };
-  const strip = { hidden: false, closest: () => ({ parentElement: toolbar }) };
+  const strip = { hidden: true, closest: () => ({ parentElement: toolbar }) };
   vi.stubGlobal('getComputedStyle', () => ({ insetInlineEnd: '16px' }));
   const mine = new Set<MatrixEvent>();
   const listeners = vi.fn();
@@ -291,11 +291,10 @@ it('freezes quick reaction keys while open, tracks own reactions and hides the w
     });
   };
   await act(async () => mount());
-  const hidden = () => renderer!.root.findByType('div').props.hidden;
   const buttons = () => renderer!.root.findAllByType('button');
   const keys = () => buttons().map((button) => button.findByType('span').children.join(''));
   expect(keys()).toEqual(['👍', '❤️', '😂']);
-  expect(hidden()).toBe(false);
+  expect(strip.hidden).toBe(false);
   expect(buttons()[0]!.props).toMatchObject({ 'aria-pressed': false });
   expect(buttons()[0]!.props.role).toBeUndefined();
   await act(() => buttons()[0]!.props.onClick());
@@ -319,10 +318,10 @@ it('freezes quick reaction keys while open, tracks own reactions and hides the w
   expect(react).toHaveBeenLastCalledWith('👍️', undefined);
   width = 419;
   act(resize);
-  expect(hidden()).toBe(true);
+  expect(strip.hidden).toBe(true);
   width = 420;
   act(resize);
-  expect(hidden()).toBe(false);
+  expect(strip.hidden).toBe(false);
   expect(keys()).toEqual(['👍', '❤️', '😂']);
 
   act(() => renderer!.unmount());

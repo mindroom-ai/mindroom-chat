@@ -132,7 +132,6 @@ export function MessageToolbarQuickReactions({
   const tone = useAtomValue(emojiSkinToneAtom);
   const [items] = useState(() => withQuickReactionDefaults(ranked, tone));
   const stripRef = useRef<HTMLDivElement>(null);
-  const [fits, setFits] = useState(false);
   useRelationsUpdates(relations);
   useLayoutEffect(() => {
     const row = rowRef.current;
@@ -142,16 +141,14 @@ export function MessageToolbarQuickReactions({
     const measure = () => {
       const rowWidth = row.getBoundingClientRect().width;
       if (rowWidth < MIN_QUICK_REACTION_WIDTH) {
-        setFits(false);
+        strip.hidden = true;
         return;
       }
-      // Lay out the full pill for measurement, then restore visibility before paint.
-      const hidden = strip.hidden;
+      // Finalize the strip here so the parent's layout effect measures the correct pill width.
       strip.hidden = false;
       const width = toolbar.getBoundingClientRect().width;
       const inset = parseFloat(getComputedStyle(toolbar).insetInlineEnd) || 0;
-      strip.hidden = hidden;
-      setFits(width + inset <= rowWidth);
+      strip.hidden = width + inset > rowWidth;
     };
     measure();
     if (typeof ResizeObserver === 'undefined') return undefined;
@@ -162,7 +159,7 @@ export function MessageToolbarQuickReactions({
     return () => observer.disconnect();
   }, [rowRef]);
   return (
-    <div ref={stripRef} className={css.MessageToolbarQuickReactionStrip} hidden={!fits}>
+    <div ref={stripRef} className={css.MessageToolbarQuickReactionStrip} hidden>
       <QuickReactionItems items={items} onReaction={onReaction} toolbar relations={relations} />
       {trailingSeparator && <span aria-hidden="true" className={css.MessageToolbarSeparator} />}
     </div>

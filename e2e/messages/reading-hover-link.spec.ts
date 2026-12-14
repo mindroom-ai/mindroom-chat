@@ -108,10 +108,7 @@ const readGeometry = (link: Locator) =>
 
 const openLink = async (page: Page, { x, y }: { x: number; y: number }) => {
   await page.context().route(href, (route) => route.fulfill({ body: 'Print proof' }));
-  const [opened] = await Promise.all([
-    page.context().waitForEvent('page'),
-    page.mouse.click(x, y),
-  ]);
+  const [opened] = await Promise.all([page.context().waitForEvent('page'), page.mouse.click(x, y)]);
   await expect(opened).toHaveURL(href);
   await opened.close();
 };
@@ -223,11 +220,24 @@ test('the full pill stays clickable between the banner, link and composer', asyn
   const { row, link } = await openProof(page, 600, 300, { threeLines: true });
   await placeByBanner(row, -16);
   const before = await readGeometry(link);
+  const firstFrames = await link.evaluateHandle((anchor, { x, y }) => {
+    let hit = true;
+    let frame = requestAnimationFrame(function sample() {
+      hit &&= anchor.contains(document.elementFromPoint(x, y));
+      frame = requestAnimationFrame(sample);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      return hit;
+    };
+  }, before.point);
   await page.mouse.move(before.point.x, before.point.y);
   const toolbar = row.locator('[data-message-toolbar]');
   await expect(toolbar).toBeVisible();
   expect(before.hits).toEqual([true, true]);
   expect(await readGeometry(link)).toEqual(before);
+  expect(await firstFrames.evaluate((stop) => stop())).toBe(true);
+  await firstFrames.dispose();
   const pill = (await toolbar.boundingBox())!;
   expect(before.row.y + before.row.height + pill.height).toBeGreaterThan(before.visibleBottom);
   expect(pill.y).toBeGreaterThanOrEqual(before.link.y + before.link.height);
@@ -235,7 +245,9 @@ test('the full pill stays clickable between the banner, link and composer', asyn
   await reactWithFullPill(toolbar);
 });
 
-test('the newest reply keeps its quick reaction within mouse reach of the row', async ({ page }) => {
+test('the newest reply keeps its quick reaction within mouse reach of the row', async ({
+  page,
+}) => {
   const { link, next } = await openProof(page, 600, 850, { nextIsLatest: true });
   await expect(next.locator('[data-message-sender-line]')).toHaveCount(0);
   await next.evaluate((reply) => {
