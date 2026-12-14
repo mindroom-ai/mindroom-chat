@@ -51,7 +51,7 @@ const fixture = (mx = client(), roomId = ROOM) =>
 const append = (room: Room, event: MatrixEvent) =>
   room.getUnfilteredTimelineSet().addLiveEvent(event, { addToState: false });
 const snapshot = (room: Room, root = ROOT) => getLoadedThreadSilentRuns(room, root);
-const candidate = (id: string, wireRoot?: string) =>
+const candidate = (id: string, wireRoot?: string, hinted = true) =>
   new MatrixEvent({
     room_id: ROOM,
     event_id: id,
@@ -59,6 +59,7 @@ const candidate = (id: string, wireRoot?: string) =>
     type: 'm.room.encrypted',
     content: {
       ciphertext: 'fixture',
+      ...(hinted && { 'io.mindroom.silent_scheduled': true }),
       ...(wireRoot !== undefined && { 'm.relates_to': reference(wireRoot) }),
     },
   });
@@ -77,6 +78,14 @@ const redaction = (id: string) =>
     redacts: id,
     content: {},
   });
+const message = (id: string) => ({
+  room_id: ROOM,
+  event_id: id,
+  sender: USER,
+  origin_server_ts: 20,
+  type: 'm.room.message',
+  content: { msgtype: 'm.text', body: 'fixture' },
+});
 const roomSignals = [RoomEvent.Timeline, RoomEvent.Redaction, RoomEvent.TimelineReset] as const;
 const roomListenerCounts = (room: Room) => [
   ...roomSignals.map((signal) => room.listenerCount(signal)),
@@ -311,14 +320,6 @@ describe('loaded thread silent runs', () => {
       const room = fixture();
       const set = room.getUnfilteredTimelineSet();
       const earlier = run('$earlier', 10, undefined, ROOT);
-      const message = (id: string) => ({
-        room_id: ROOM,
-        event_id: id,
-        sender: USER,
-        origin_server_ts: 20,
-        type: 'm.room.message',
-        content: { msgtype: 'm.text', body: 'fixture' },
-      });
       const overlap = message('$overlap');
       const next = message('$next');
       append(room, new MatrixEvent(message('$old-live')));
@@ -355,6 +356,59 @@ describe('loaded thread silent runs', () => {
       stop();
     }
   );
+
+  it('vetoes exhausted reference history when an overlap links unreadable backfill', async () => {
+    const room = fixture();
+    const set = room.getUnfilteredTimelineSet();
+    const overlap = message('$overlap');
+    const context = set.addTimeline();
+    const pending = candidate('$pending', ROOT);
+    const nonRun = candidate('$non-run', ROOT);
+    const removed = candidate('$removed', ROOT);
+    const copy = run('$duplicate', 10, ROOT);
+    set.addEventsToTimeline(
+      [
+        new MatrixEvent(overlap),
+        pending,
+        nonRun,
+        removed,
+        candidate('$duplicate', ROOT),
+        candidate('$unmarked', ROOT, false),
+      ],
+      true,
+      false,
+      context
+    );
+    const loader = registerThreadSilentRunsLoader(room, ROOT);
+    loader.update([copy], true);
+    const listener = vi.fn(() => snapshot(room));
+    const stop = subscribeLoadedThreadSilentRuns(room, ROOT, listener);
+    expect(snapshot(room)).toEqual({ events: [copy], complete: true });
+
+    const fetch = vi.spyOn(room.client, 'fetchRelations');
+    const requestDecryption = vi.spyOn(room.client, 'decryptEventIfNeeded');
+    const live = room.getLiveTimeline();
+    live.setPaginationToken('older', Direction.Backward);
+    vi.spyOn(room.client, 'createMessagesRequest').mockResolvedValue({
+      chunk: [overlap],
+      start: 'older',
+      end: 'next-page',
+    });
+    await paginateRoomHistory(room.client, room, live, true, 20, false);
+    expect(live.getNeighbouringTimeline(Direction.Backward)).toBe(context);
+    expect(listener).toHaveReturnedWith({ events: [copy], complete: false });
+
+    await decrypt(room, pending, run('$pending', 15, ROOT));
+    expect(snapshot(room)).toEqual({ events: [copy, pending], complete: false });
+    await decrypt(room, nonRun, new MatrixEvent(message('$non-run')));
+    removed.makeRedacted(redaction('$removed'), room);
+    await Promise.resolve();
+    expect(listener).toHaveLastReturnedWith({ events: [copy, pending], complete: true });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(requestDecryption).not.toHaveBeenCalled();
+    stop();
+    loader.dispose();
+  });
 
   it('multiplexes 25 cards per room and one decrypt listener per client, with complete teardown', async () => {
     const a = fixture();

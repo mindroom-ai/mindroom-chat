@@ -56,6 +56,7 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
     let exhausted = false;
     let failed = false;
     let trackedLive = new WeakSet<MatrixEvent>();
+    let decryptingPage: MatrixEvent[] | undefined;
     const publishStore = () => {
       const complete =
         exhausted &&
@@ -211,18 +212,21 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
     };
     const onDecrypted = (event: MatrixEvent) => {
       const id = event.getId();
-      if (
-        event.getType() === SILENT_SCHEDULE_RUN_EVENT_TYPE &&
-        event.getRoomId() === room.roomId &&
-        id
-      ) {
-        if (trackedLive.has(event) || room.findTimelineEventById(id) === event) onEvent(event);
-        else if (detached.get(id) === event) {
+      if (!id || event.getRoomId() !== room.roomId) return;
+      const isDetached = detached.get(id) === event;
+      const isRun = event.getType() === SILENT_SCHEDULE_RUN_EVENT_TYPE;
+      if (!isRun && !isDetached) return;
+      const isLive = trackedLive.has(event) || room.findTimelineEventById(id) === event;
+      // This page will publish as a batch. Live events and earlier-page keys still publish now.
+      if (isDetached && !isLive && decryptingPage?.includes(event)) return;
+      if (isRun) {
+        if (isLive) onEvent(event);
+        else if (isDetached) {
           remember(event);
           if (historyComplete || failed) publishLive(event);
         }
       }
-      if (id && detached.get(id) === event) publishStore();
+      if (isDetached) publishStore();
     };
 
     const map = mx.getEventMapper({ decrypt: false });
@@ -263,8 +267,13 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
           )
           .map((raw) => track(map({ ...raw, room_id: room.roomId }), raw.event_id))
           .filter((event) => !event.isRedacted());
-        // eslint-disable-next-line no-await-in-loop
-        await Promise.allSettled(events.map((event) => mx.decryptEventIfNeeded(event)));
+        decryptingPage = events;
+        try {
+          // eslint-disable-next-line no-await-in-loop
+          await Promise.allSettled(events.map((event) => mx.decryptEventIfNeeded(event)));
+        } finally {
+          if (decryptingPage === events) decryptingPage = undefined;
+        }
         if (signal.aborted) return;
         events.forEach(remember);
         from = page.next_batch ?? undefined;
@@ -308,6 +317,7 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
       releaseTargets((event) => visible.get(event.getId() ?? '') === event);
       byId.clear();
       detached.clear();
+      decryptingPage = undefined;
       pendingRedactions.clear();
       historyComplete = false;
       trackedLive = new WeakSet();

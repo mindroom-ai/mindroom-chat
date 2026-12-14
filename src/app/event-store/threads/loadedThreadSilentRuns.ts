@@ -16,6 +16,7 @@ import {
   readSilentRun,
   SILENT_SCHEDULE_RUN_EVENT_TYPE,
   silentRunTargets,
+  silentRunWireReference,
 } from '../../matrix/protocol/silentScheduleRun';
 import { getLinkedTimelines } from '../timeline/linkedTimelines';
 import { compareThreadRenderOrder } from './threadRenderUtils';
@@ -37,15 +38,19 @@ const usableId = (id: unknown): id is string =>
 export const isUnreadableSilentRunCandidate = (event: MatrixEvent): boolean =>
   event.isEncrypted() && (!event.getClearContent() || isUnreadableYet(event));
 
-const resolveSilentRunThreadTarget = (room: Room, event: MatrixEvent): string | undefined => {
+const resolveSilentRunThreadTarget = (room: Room, event: MatrixEvent, unreadable = false) => {
   if (
     event.getRoomId() !== room.roomId ||
     event.getStateKey() !== undefined ||
     event.status ||
-    !usableId(event.getId()) ||
-    !readSilentRun(event)
+    !usableId(event.getId())
   )
     return undefined;
+  if (unreadable) {
+    const root = silentRunWireReference(event);
+    return usableId(root) && !event.isRedacted() && event.getSender() ? root : undefined;
+  }
+  if (!readSilentRun(event)) return undefined;
   const targets = silentRunTargets(event);
   const root = targets[0];
   if (!usableId(root) || !targets.every((target) => target === root)) return undefined;
@@ -56,10 +61,15 @@ const resolveSilentRunThreadTarget = (room: Room, event: MatrixEvent): string | 
   return root;
 };
 
-type IndexedRun = { root: string; event: MatrixEvent };
+type IndexedRun = { root: string; event: MatrixEvent; unreadable: boolean };
+const indexRun = (room: Room, event: MatrixEvent): IndexedRun | undefined => {
+  const unreadable = isUnreadableSilentRunCandidate(event);
+  const root = resolveSilentRunThreadTarget(room, event, unreadable);
+  return root ? { root, event, unreadable } : undefined;
+};
 const newIndex = () => ({
   byId: new Map<string, IndexedRun>(),
-  byRoot: new Map<string, Map<string, MatrixEvent>>(),
+  byRoot: new Map<string, Map<string, IndexedRun>>(),
 });
 type LiveIndex = ReturnType<typeof newIndex>;
 
@@ -72,8 +82,8 @@ const setIndexedRun = ({ byId, byRoot }: LiveIndex, id: string, next?: IndexedRu
     byId.delete(id);
   }
   if (next) {
-    const events = byRoot.get(next.root) ?? new Map<string, MatrixEvent>();
-    events.set(id, next.event);
+    const events = byRoot.get(next.root) ?? new Map<string, IndexedRun>();
+    events.set(id, next);
     byRoot.set(next.root, events);
     byId.set(id, next);
   }
@@ -83,8 +93,8 @@ const scanLive = (room: Room, lists: MatrixEvent[][]) => {
   const index = newIndex();
   for (const events of lists)
     for (const event of events) {
-      const root = resolveSilentRunThreadTarget(room, event);
-      if (root) setIndexedRun(index, event.getId()!, { root, event });
+      const run = indexRun(room, event);
+      if (run) setIndexedRun(index, event.getId()!, run);
     }
   return index;
 };
@@ -177,8 +187,13 @@ class RoomSilentRunsProjection {
     };
     const loaders = [...(this.loaders.get(root) ?? [])];
     loaders.forEach(({ snapshot }) => snapshot.events.forEach(merge));
-    this.readLive().byRoot.get(root)?.forEach(merge); // Prefer the room's live copy.
-    const complete = loaders.length > 0 && loaders.every(({ snapshot }) => snapshot.complete);
+    let complete = loaders.length > 0 && loaders.every(({ snapshot }) => snapshot.complete);
+    const live = this.readLive().byRoot.get(root);
+    live?.forEach(({ event, unreadable }, id) => {
+      if (!unreadable) return merge(event); // Prefer the room's readable copy.
+      // Room backfill can include encrypted references that /relations omitted.
+      if (!merged.has(id) && !event.isRedacted()) complete = false;
+    });
     if (!complete && !merged.size) {
       this.snapshots.delete(root);
       return EMPTY_SNAPSHOT;
@@ -221,10 +236,16 @@ class RoomSilentRunsProjection {
     if (!this.live || !id) return;
     const previous = this.live.byId.get(id);
     if (removed && previous?.event !== event) return;
-    const root = removed ? undefined : resolveSilentRunThreadTarget(this.room, event);
-    if (previous?.event === event && previous.root === root) return;
+    const next = removed ? undefined : indexRun(this.room, event);
+    const root = next?.root;
+    if (
+      previous?.event === event &&
+      previous.root === root &&
+      previous.unreadable === next?.unreadable
+    )
+      return;
     previous?.event.off(MatrixEventEvent.BeforeRedaction, this.onBeforeRedaction);
-    setIndexedRun(this.live, id, root ? { root, event } : undefined);
+    setIndexedRun(this.live, id, next);
     if (root) event.on(MatrixEventEvent.BeforeRedaction, this.onBeforeRedaction);
     if (previous && previous.root !== root) this.notify(previous.root);
     if (root) this.notify(root);

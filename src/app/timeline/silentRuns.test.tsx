@@ -1037,44 +1037,69 @@ describe('silent scheduled audits', () => {
     expect(screen.getAllByText('@fixture')).toHaveLength(1);
   });
 
-  it('publishes multiple relations pages only when complete without delaying live audits', async () => {
+  it('publishes one SDK snapshot per encrypted page without delaying earlier keys or live audits', async () => {
     const { mx, room, live } = fixture();
     const last = deferPage();
-    const first = cipher('$first-page', 20, reference());
+    const lastKey = defer<void>();
     const decode = mockAuditDecrypt(mx);
+    const decrypt = decode.getMockImplementation()!;
+    decode.mockImplementation((item) => {
+      if (item.getId() === '$earlier-key') return Promise.resolve();
+      if (item.getId() === '$last-key') return lastKey.promise.then(() => decrypt(item));
+      return decrypt(item);
+    });
+    const encrypted = (id: string, ts: number) => wire(cipher(id, ts, reference()));
     live.push(run('$initial-live', 30, {}, reference()));
     const fetch = vi
       .spyOn(mx, 'fetchRelations')
       .mockResolvedValueOnce({
-        chunk: [wire(first)],
+        chunk: [encrypted('$first-page', 20), encrypted('$earlier-key', 25)],
         next_batch: 'older',
       })
       .mockReturnValueOnce(last.promise);
+    const changes = vi.fn();
+    const unsubscribe = subscribeLoadedThreadSilentRuns(room, ROOT, changes);
     const { result } = renderHook(() => useThreadSilentRuns(room, ROOT));
     expect(ids(result.current)).toEqual(['$initial-live']);
     const initial = result.current;
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
-    expect(decode).toHaveBeenCalledTimes(1);
+    expect(changes).toHaveBeenCalledOnce();
     expect(result.current).toBe(initial);
     expect(getLoadedThreadSilentRuns(room, ROOT).complete).toBe(false);
     expect(ids(getLoadedThreadSilentRuns(room, ROOT).events)).toEqual([
       '$first-page',
       '$initial-live',
     ]);
+    await act(async () => {
+      last.resolve({ chunk: [encrypted('$last-page', 10), encrypted('$last-key', 15)] });
+    });
+    expect(changes).toHaveBeenCalledOnce();
+    await act(async () => decrypt(room.getKnownEvent('$earlier-key')!));
+    expect(changes).toHaveBeenCalledTimes(2);
+    expect(ids(getLoadedThreadSilentRuns(room, ROOT).events)).toEqual([
+      '$first-page',
+      '$earlier-key',
+      '$initial-live',
+    ]);
     act(() => {
       mx.emit(ClientEvent.Event, run('$new-live', 40, {}, reference()));
     });
+    expect(changes).toHaveBeenCalledTimes(3);
     expect(ids(result.current)).toEqual(['$initial-live', '$new-live']);
-    await act(async () => last.resolve({ chunk: [wire(run('$last-page', 10, {}, reference()))] }));
-    expect(ids(result.current).sort()).toEqual([
-      '$first-page',
-      '$initial-live',
-      '$last-page',
-      '$new-live',
-    ]);
+    await act(async () => lastKey.resolve());
+    expect(changes).toHaveBeenCalledTimes(4);
     const loaded = getLoadedThreadSilentRuns(room, ROOT);
     expect(loaded.complete).toBe(true);
-    expect(ids(loaded.events)).toEqual(['$last-page', '$first-page', '$initial-live', '$new-live']);
+    expect(ids(loaded.events)).toEqual([
+      '$last-page',
+      '$last-key',
+      '$first-page',
+      '$earlier-key',
+      '$initial-live',
+      '$new-live',
+    ]);
+    expect(ids(result.current).sort()).toEqual(ids(loaded.events).sort());
+    unsubscribe();
   });
 
   it('publishes empty exhaustion and follows unreadable live and detached candidates', async () => {
