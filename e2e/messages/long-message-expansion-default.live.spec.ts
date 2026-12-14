@@ -121,12 +121,9 @@ const settleBulkLayout = (page: Page) =>
 
 const auditNativeWheel = (scroller: ElementHandle<HTMLElement>) =>
   scroller.evaluateHandle((scroll) => {
-    const { __appScrollWrites: writes } = window as Window & {
-      __appScrollWrites?: { kind: string; value: number; t: number }[];
-    };
-    if (!writes) throw new Error('Scroll write probe missing');
-    scroll.dataset.e2eScroller = '1';
-    const writeStart = writes.length;
+    const { __appScrollWrites: writes } = window as Window & { __appScrollWrites?: unknown[] };
+    if (!Array.isArray(writes)) throw new Error('Scroll write probe missing');
+    if (scroll.dataset.e2eScroller !== '1') throw new Error('Ride sampler marked the wrong scroller');
     const inputs: { deltaY: number; deltaMode: number; trusted: boolean }[] = [];
     const record = (event: WheelEvent) => {
       inputs.push({ deltaY: event.deltaY, deltaMode: event.deltaMode, trusted: event.isTrusted });
@@ -134,7 +131,7 @@ const auditNativeWheel = (scroller: ElementHandle<HTMLElement>) =>
     scroll.addEventListener('wheel', record, { capture: true, passive: true });
     return () => {
       scroll.removeEventListener('wheel', record, true);
-      return { inputs, appWrites: writes.slice(writeStart) };
+      return inputs;
     };
   });
 
@@ -336,8 +333,8 @@ test.describe('live long-message expand-all and collapse-all', () => {
 
     await jumpToLatest();
     const realWheelStart = await aimWheel();
-    const wheelAudit = await auditNativeWheel(scroller);
     await startRideSampling(page, { measureVisualTravel: true });
+    const wheelAudit = await auditNativeWheel(scroller);
     await settlePaint(page);
     for (let step = 0; step < WHEEL_STEPS; step += 1) {
       // eslint-disable-next-line no-await-in-loop
@@ -346,8 +343,9 @@ test.describe('live long-message expand-all and collapse-all', () => {
       await page.waitForTimeout(35);
     }
     await page.waitForTimeout(300);
-    const wheelSampling = await stopRideSampling(page);
-    const { inputs, appWrites } = await wheelAudit.evaluate((stop) => stop());
+    const { appWrites, frames, threadCountStart, threadCountEnd } = await stopRideSampling(page);
+    const wheelSampling = { frames, threadCountStart, threadCountEnd };
+    const inputs = await wheelAudit.evaluate((stop) => stop());
     await wheelAudit.dispose();
     const realWheelEnd = await view();
     const wheelIntervals = wheelSampling.frames.slice(1);
