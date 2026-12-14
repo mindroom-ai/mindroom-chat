@@ -841,6 +841,7 @@ describe('useRoomInputDictation', () => {
               roomId,
               roomName: 'Room',
               status: 'failed',
+              elapsedMs: 0,
               session: detached,
               retryAndSend: vi.fn(),
               sendAsVoice: vi.fn(),
@@ -1080,6 +1081,75 @@ describe('useRoomInputDictation', () => {
     });
     expect(session.finish).toHaveBeenCalledTimes(1);
     expect(readText(editor)).toBe('dictated words');
+  });
+
+  it('confirms focused Escape while finishing a long live dictation', async () => {
+    const editor = makeSlateEditor('Sample draft');
+    const store = createStore();
+    const mock = createMockSession({ initial: { phase: 'recording', elapsedMs: 10_000 } });
+    let resolveFinish!: (result: DictationFinishResult) => void;
+    mock.setFinishPromise(
+      new Promise((resolve) => {
+        resolveFinish = resolve;
+      })
+    );
+    restoreLiveCapture(store, { kind: 'dictation', session: mock.session });
+    renderHarness(editor, store, mock.session);
+
+    fireEvent.click(screen.getByLabelText('composer.dictation.finish'));
+    expect(screen.getByRole('status').textContent).toBe('composer.dictation.statusFinishing');
+    screen.getByTestId('editor-focus').focus();
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'Escape' });
+    });
+    expect(mock.session.discard).not.toHaveBeenCalled();
+    await confirmDiscardDialog();
+    expect(mock.session.discard).toHaveBeenCalledOnce();
+    await act(async () => resolveFinish({ status: 'cancelled' }));
+    expect(store.get(liveCaptureAtom)).toBeUndefined();
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(readText(editor)).toBe('Sample draft');
+  });
+
+  it('unlocks Mic and submit on detached Cancel, not Escape, keeping the new text', async () => {
+    const editor = makeSlateEditor();
+    const store = createStore();
+    const elapsedMs = 1_000;
+    const { session } = createMockSession({ initial: { phase: 'finishing', elapsedMs } });
+    const discard = vi.fn(async () => {
+      store.set(detachedDictationSendsAtom, new Map());
+    });
+    const entry = {
+      ownerKey: 'composer-1',
+      roomId: '!room:example.org',
+      elapsedMs,
+      roomName: 'Sample Room',
+      status: 'sending' as const,
+      session,
+      discard,
+      abort: vi.fn(),
+      retryAndSend: vi.fn(),
+      sendAsVoice: vi.fn(),
+      insertPartial: vi.fn(),
+    };
+    store.set(detachedDictationSendsAtom, new Map([[entry.ownerKey, entry]]));
+    const { getFeature } = renderHarness(editor, store, session);
+    const mic = screen.getByLabelText<HTMLButtonElement>('composer.dictation.label');
+    expect(screen.getByRole('status').textContent).toBe('composer.dictation.statusSending');
+    expect(mic.disabled).toBe(true);
+    expect(getFeature().blocksSubmit).toBe(true);
+    Transforms.insertText(editor, 'New sample draft', { at: { path: [0, 0], offset: 0 } });
+    screen.getByTestId('editor-focus').focus();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(discard).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText('composer.dictation.cancel'));
+    });
+    expect(discard).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(mic.disabled).toBe(false);
+    expect(getFeature().blocksSubmit).toBe(false);
+    expect(readText(editor)).toBe('New sample draft');
   });
 
   it('tracks selection via Slate RangeRef when text is edited before the cursor mid-dictation', async () => {
@@ -2761,6 +2831,7 @@ describe('useRoomInputDictation', () => {
             roomId: '!eng:example.org',
             roomName: 'Engineering',
             status: 'failed',
+            elapsedMs: 0,
             session,
             retryAndSend,
             sendAsVoice,
