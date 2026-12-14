@@ -33,5 +33,5 @@ it('keeps the bottom near a low RTL opener as the side peek grows upward', () =>
 });
 
 it('does not assign a negative height when neither vertical side has usable room', () => {
-  expect(measure(8, { width: 660, height: 34, left: 40 }).maxBlockSize).toBe(0);
+  expect(measure(8, { width: 340, height: 34, left: 40 }).maxBlockSize).toBe(0);
 });

@@ -142,7 +142,7 @@ export function MessageLinkCards({
     if (!hoverCards) return undefined;
     const fine = window.matchMedia?.(FINE_POINTER);
     let source: (HoverSource & { title: string | null }) | undefined;
-    // A link whose card a press or Escape hid keeps it hidden until the pointer leaves it.
+    // A dismissed card or cache miss stays hidden until the pointer leaves its link.
     let dismissed: Element | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let closeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -261,7 +261,7 @@ export function MessageLinkCards({
         const from = latest.current.roomId;
         if (now.card) return setHovered({ ...now, card: now.card, roomId: from });
         const target = mx && resolveThreadPeek(mx, now.href);
-        if (!target) return hide();
+        if (!target) return hide(true);
         window.addEventListener('resize', onResize);
         window.visualViewport?.addEventListener('resize', onResize);
         return setHovered({ ...now, target, roomId: from });
@@ -412,12 +412,11 @@ export function MessageLinkCards({
       ? measureThreadPeekPlacement(visible.link, hoverAnchor)
       : undefined;
   const maxBlockSize = placement?.maxBlockSize;
-  const hoverContent = useMemo(() => {
-    const HoverCard = plugin?.hoverCard;
-    if (!visible || (!thread && !HoverCard)) return undefined;
+  const surface = useMemo(() => {
+    if (!visible) return undefined;
     let resize: ResizeObserver | undefined;
-    // Once the card loads, wire up its surface and reposition as its data grows it.
-    const surface = (element: HTMLDivElement | null) => {
+    // Keep the ref stable when only the card's placement changes.
+    return (element: HTMLDivElement | null) => {
       if (interactive) {
         // React detaches the surface before an error boundary can call hide().
         if (!element) restoreHoverFocus(visible.link, interactiveSurface.current);
@@ -438,6 +437,10 @@ export function MessageLinkCards({
       resize = new ResizeObserver(() => relayout());
       resize.observe(element);
     };
+  }, [visible, interactive, thread, hoverId]);
+  const hoverContent = useMemo(() => {
+    const HoverCard = plugin?.hoverCard;
+    if (!visible || (!thread && !HoverCard)) return undefined;
     return (
       <ErrorBoundary
         key={visible.href}
@@ -482,7 +485,7 @@ export function MessageLinkCards({
         </Suspense>
       </ErrorBoundary>
     );
-  }, [visible, hoverId, interactive, closeHover, maxBlockSize, plugin, thread]);
+  }, [visible, hoverId, interactive, closeHover, maxBlockSize, plugin, thread, surface]);
 
   const anchor = shown?.link.getBoundingClientRect();
   return (

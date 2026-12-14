@@ -165,6 +165,7 @@ function fixture() {
   const first = event('$reply', 'The latest forecast.', { root: ROOT, ts: 20 });
   const summary = vi.spyOn(thread, 'replyToEvent', 'get').mockReturnValue(first);
   room.emit(ThreadEvent.Update, thread);
+  const config = {};
   const view = (
     links: React.ReactNode = (
       <>
@@ -178,7 +179,7 @@ function fixture() {
   ) => (
     <MemoryRouter>
       <MatrixClientProvider value={mx}>
-        <ClientConfigProvider value={{}}>
+        <ClientConfigProvider value={config}>
           <EscapeReadReceipts threadId={threadId} />
           <MessageLinkCards roomId={SOURCE} plugins={PLUGINS}>
             {links}
@@ -269,6 +270,36 @@ describe('Thread Peek on message links', () => {
     }
   );
 
+  it('keeps a non-thread link’s title after a miss until the pointer leaves', () => {
+    const lookUp = vi.spyOn(f.room, 'getThreads');
+    const link = renderMatrixMention(
+      f.mx,
+      SOURCE,
+      href('$not-a-thread'),
+      { ...props, title: 'Native tooltip' },
+      'Read update'
+    );
+    render(
+      f.view(
+        <>
+          {link}
+          <span>Outside</span>
+        </>
+      )
+    );
+    pointer(named());
+    wait();
+    expect(lookUp).toHaveBeenCalledTimes(1);
+    pointer(named());
+    expect(named().title).toBe('Native tooltip');
+    wait();
+    expect(lookUp).toHaveBeenCalledTimes(1);
+    pointer(named(), 'pointerout', 'mouse', screen.getByText('Outside'));
+    pointer(named());
+    wait();
+    expect(lookUp).toHaveBeenCalledTimes(2);
+  });
+
   it('finds a bundle-only reply permalink and identifies its sender in the lazy target room', () => {
     const bundled = event('$bundle', 'A bundled forecast.', { root: ROOT, ts: 40 });
     f.thread.rootEvent?.setUnsigned({
@@ -343,6 +374,23 @@ describe('Thread Peek on message links', () => {
     expect(mocks.markMainTimelineAsRead).not.toHaveBeenCalled();
     wait();
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('keeps focus in the peek when its available height changes', () => {
+    vi.stubGlobal('innerWidth', 1200);
+    vi.stubGlobal('innerHeight', 400);
+    const view = render(f.view());
+    const rect = vi
+      .spyOn(named(), 'getBoundingClientRect')
+      .mockReturnValue(new DOMRect(40, 60, 48, 20));
+    const open = openPeek().getByRole('link', { name: 'Open thread' });
+    void act(() => open.focus());
+    expect(document.activeElement).toBe(open);
+    const height = peek().style.maxBlockSize;
+    rect.mockReturnValue(new DOMRect(40, 100, 48, 20));
+    view.rerender(f.view());
+    expect(peek().style.maxBlockSize).not.toBe(height);
+    expect(document.activeElement).toBe(open);
   });
 
   it('dismisses a hovered peek without marking the unfocused source thread read', () => {
