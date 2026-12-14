@@ -1,8 +1,5 @@
 import { useEffect, useMemo } from 'react';
-import { ClientEvent, RoomEvent, RoomStateEvent } from 'matrix-js-sdk';
-import type { MatrixEvent, Room, RoomMember, RoomState } from 'matrix-js-sdk';
-import { MINDROOM_SERVER_EVENT } from '../computer/agentServer';
-import { roomAgentServers } from '../computer/useAgentServers';
+import { ClientEvent, RoomEvent, type Room } from 'matrix-js-sdk';
 import {
   ensureThreadSummaryStateLoaded,
   getThreadSummaryStateSnapshot,
@@ -11,16 +8,10 @@ import {
 } from '../event-store/threads/threadSummaryState';
 import { resolveRecentThreadSummaryText } from '../event-store/threads/recentThreadSummaryUtils';
 import { useForceUpdate } from '../lib/hooks/useForceUpdate';
-import { getMxIdLocalPart } from '../lib/matrixIds';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
-import {
-  AGENT_USERNAME_PREFIX,
-  isMindroomAgentUserIdForViewer,
-} from '../matrix/protocol/agentIdentity';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import { isJoinedRoom } from '../navigation/routeVisibility';
-import { isRedactedAction } from './agentActionTimelineModel';
-import type { AgentAction } from './agentAuditTypes';
+import { visibleActionRoomId, type AgentAction } from './agentAuditTypes';
 import { hasRedactedActionTarget, useObserveAgentActionRedactions } from './useAgentActionJump';
 
 export const useAuditRooms = () => {
@@ -49,11 +40,7 @@ export const useAuditRooms = () => {
   }, [mx, version]);
 };
 
-export const useAgentActionContext = (
-  items: AgentAction[],
-  rooms: ReadonlyMap<string, Room>,
-  origin: string | undefined
-) => {
+export const useAgentActionContext = (items: AgentAction[], rooms: ReadonlyMap<string, Room>) => {
   const mx = useMatrixClient();
   useObserveAgentActionRedactions(items);
   const session = useActiveSession();
@@ -62,33 +49,13 @@ export const useAgentActionContext = (
       ? session.sessionId
       : undefined;
   const [, update] = useForceUpdate();
-  useEffect(() => {
-    if (!origin) return undefined;
-    const onState = (event: MatrixEvent, state: RoomState) => {
-      if (event.getType() === MINDROOM_SERVER_EVENT && rooms.has(state.roomId)) update();
-    };
-    const onMember = (_event: MatrixEvent, state: RoomState, member: RoomMember) => {
-      if (rooms.has(state.roomId) && isMindroomAgentUserIdForViewer(member.userId, mx.getUserId()))
-        update();
-    };
-    mx.on(RoomStateEvent.Events, onState);
-    mx.on(RoomStateEvent.Members, onMember);
-    return () => {
-      mx.removeListener(RoomStateEvent.Events, onState);
-      mx.removeListener(RoomStateEvent.Members, onMember);
-    };
-  }, [mx, origin, rooms, update]);
   const threadRooms = useMemo(
     () =>
       new Set(
-        items.flatMap((action) =>
-          action.thread_id &&
-          action.room_id &&
-          rooms.has(action.room_id) &&
-          !isRedactedAction(action)
-            ? [action.room_id]
-            : []
-        )
+        items.flatMap((action) => {
+          const roomId = visibleActionRoomId(action);
+          return action.thread_id && roomId && rooms.has(roomId) ? [roomId] : [];
+        })
       ),
     [items, rooms]
   );
@@ -103,25 +70,9 @@ export const useAgentActionContext = (
     });
     return () => stops.forEach((stop) => stop());
   }, [sessionId, threadRooms, update]);
-  // Read each room's local bindings at most once per render, not once per action.
-  const agentsByRoom = new Map<string, RoomMember[]>();
-  const agentDisplayName = (room: Room, agent: string) => {
-    if (!origin) return undefined;
-    let members = agentsByRoom.get(room.roomId);
-    if (!members) {
-      members = roomAgentServers(room).flatMap(({ apiUrl, agentUserId }) => {
-        const member = apiUrl === origin ? room.getMember(agentUserId) : null;
-        return member?.membership === 'join' ? [member] : [];
-      });
-      agentsByRoom.set(room.roomId, members);
-    }
-    // An apparent namespace suffix can be part of a different agent's name.
-    const localpart = `${AGENT_USERNAME_PREFIX}${agent.toLowerCase()}`;
-    return members.find((member) => getMxIdLocalPart(member.userId) === localpart)?.name;
-  };
   return (action: AgentAction) => {
-    const redacted = isRedactedAction(action);
-    const room = !redacted && action.room_id ? rooms.get(action.room_id) : undefined;
+    const roomId = visibleActionRoomId(action);
+    const room = roomId ? rooms.get(roomId) : undefined;
     const canJump = !!room && !hasRedactedActionTarget(action, room);
     const threadId = action.thread_id;
     const title =
@@ -130,12 +81,11 @@ export const useAgentActionContext = (
             room,
             threadRootId: threadId,
             summaryInfo: getThreadSummaryStateSnapshot(sessionId, room.roomId).get(threadId),
-            rootEvent: room.findEventById(threadId),
+            rootEvent: room.getThread(threadId)?.rootEvent ?? room.findEventById(threadId),
           })
         : undefined;
     return {
-      agent: (room && agentDisplayName(room, action.agent_name)) || action.agent_name,
-      room: room?.name || (!redacted ? action.room_id : undefined),
+      room: room?.name || roomId,
       title,
       canJump,
     };

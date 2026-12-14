@@ -1692,8 +1692,16 @@
         "running": "執行中"
       },
       "milliseconds": "{{value, digits}} 毫秒",
+      "toolNames": {
+        "useScheduler": "使用排程器",
+        "delegate": "使用受委派的代理",
+        "readEmail": "查看電子郵件",
+        "sendEmail": "傳送電子郵件",
+        "readCalendar": "查看日曆",
+        "changeCalendar": "變更 Google 日曆"
+      },
       "timeline": {
-        "everyCall": "顯示原始記錄",
+        "everyCall": "顯示每次呼叫",
         "approvals": "核准",
         "writes": "寫入",
         "activeFilters": "篩選（{{count, digits}}）",
@@ -1722,9 +1730,12 @@
         "readEmail": "查看了郵件",
         "readCalendar": "查看了行事曆",
         "calendarCall": "完成了一次行事曆工具呼叫",
+        "readFiles": "讀取了檔案",
         "searchWeb": "搜尋了網頁",
         "readWeb": "讀取了網頁內容",
-        "failed": "工具執行失敗：{{operation}}"
+        "failed": "工具執行失敗：{{operation}}",
+        "commands_other": "執行了 {{count, digits}} 個指令",
+        "calls_other": "{{operation}}（呼叫 {{count, digits}} 次）"
       }
     }
   },
@@ -2240,13 +2251,7 @@
         "checkSchedule": "查看排程",
         "updateSchedule": "更新排程",
         "cancelSchedule": "取消排定的工作",
-        "use": "使用 {{tool}}",
-        "useScheduler": "使用排程器",
-        "delegate": "使用受委派的代理",
-        "readEmail": "查看電子郵件",
-        "sendEmail": "傳送電子郵件",
-        "readCalendar": "查看日曆",
-        "changeCalendar": "變更 Google 日曆"
+        "use": "使用 {{tool}}"
       },
       "jobTotal_other": "{{count}} 個背景工作",
       "jobTotalFinished_other": "{{count}} 個背景工作已完成",

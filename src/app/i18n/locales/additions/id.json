@@ -1692,8 +1692,16 @@
         "running": "Berjalan"
       },
       "milliseconds": "{{value, digits}} md",
+      "toolNames": {
+        "useScheduler": "Gunakan penjadwal",
+        "delegate": "Gunakan agen yang diberi tugas",
+        "readEmail": "Periksa email",
+        "sendEmail": "Kirim email",
+        "readCalendar": "Periksa kalender",
+        "changeCalendar": "Ubah Google Kalender"
+      },
       "timeline": {
-        "everyCall": "Tampilkan catatan asli",
+        "everyCall": "Tampilkan setiap panggilan",
         "approvals": "Persetujuan",
         "writes": "Operasi tulis",
         "activeFilters": "Filter ({{count, digits}})",
@@ -1722,9 +1730,12 @@
         "readEmail": "Memeriksa email",
         "readCalendar": "Memeriksa kalender",
         "calendarCall": "Menyelesaikan panggilan alat kalender",
+        "readFiles": "Membaca file",
         "searchWeb": "Menelusuri web",
         "readWeb": "Membaca konten web",
-        "failed": "Alat gagal: {{operation}}"
+        "failed": "Alat gagal: {{operation}}",
+        "commands_other": "Menjalankan {{count, digits}} perintah",
+        "calls_other": "{{operation}} ({{count, digits}} panggilan)"
       }
     }
   },
@@ -2240,13 +2251,7 @@
         "checkSchedule": "Periksa jadwal",
         "updateSchedule": "Perbarui jadwal",
         "cancelSchedule": "Batalkan tugas terjadwal",
-        "use": "Gunakan {{tool}}",
-        "useScheduler": "Gunakan penjadwal",
-        "delegate": "Gunakan agen yang diberi tugas",
-        "readEmail": "Periksa email",
-        "sendEmail": "Kirim email",
-        "readCalendar": "Periksa kalender",
-        "changeCalendar": "Ubah Google Kalender"
+        "use": "Gunakan {{tool}}"
       },
       "jobTotal_other": "{{count}} tugas latar belakang",
       "jobTotalFinished_other": "{{count}} tugas latar belakang selesai",

@@ -1720,8 +1720,16 @@
         "running": "চলছে"
       },
       "milliseconds": "{{value, digits}} মি.সে.",
+      "toolNames": {
+        "useScheduler": "সময়সূচি নির্ধারক ব্যবহার করুন",
+        "delegate": "অন্য এজেন্টকে কাজ দিন",
+        "readEmail": "ইমেল দেখুন",
+        "sendEmail": "একটি ইমেল পাঠান",
+        "readCalendar": "ক্যালেন্ডার দেখুন",
+        "changeCalendar": "Google ক্যালেন্ডারে পরিবর্তন করুন"
+      },
       "timeline": {
-        "everyCall": "মূল রেকর্ড দেখান",
+        "everyCall": "প্রতিটি কল দেখান",
         "approvals": "অনুমোদন",
         "writes": "লেখার কাজ",
         "activeFilters": "ফিল্টার ({{count, digits}})",
@@ -1750,9 +1758,14 @@
         "readEmail": "ইমেল দেখেছে",
         "readCalendar": "ক্যালেন্ডার দেখেছে",
         "calendarCall": "ক্যালেন্ডার টুলের একটি কল সম্পন্ন করেছে",
+        "readFiles": "ফাইল পড়েছে",
         "searchWeb": "ওয়েবে খুঁজেছে",
         "readWeb": "ওয়েবের বিষয়বস্তু পড়েছে",
-        "failed": "টুল ব্যর্থ হয়েছে: {{operation}}"
+        "failed": "টুল ব্যর্থ হয়েছে: {{operation}}",
+        "commands_one": "{{count, digits}}টি কমান্ড চালিয়েছে",
+        "calls_one": "{{operation}} ({{count, digits}}টি কল)",
+        "commands_other": "{{count, digits}}টি কমান্ড চালিয়েছে",
+        "calls_other": "{{operation}} ({{count, digits}}টি কল)"
       }
     }
   },
@@ -2302,13 +2315,7 @@
         "checkSchedule": "সময়সূচি দেখুন",
         "updateSchedule": "সময়সূচি আপডেট করুন",
         "cancelSchedule": "নির্ধারিত কাজ বাতিল করুন",
-        "use": "{{tool}} ব্যবহার করুন",
-        "useScheduler": "সময়সূচি নির্ধারক ব্যবহার করুন",
-        "delegate": "অন্য এজেন্টকে কাজ দিন",
-        "readEmail": "ইমেল দেখুন",
-        "sendEmail": "একটি ইমেল পাঠান",
-        "readCalendar": "ক্যালেন্ডার দেখুন",
-        "changeCalendar": "Google ক্যালেন্ডারে পরিবর্তন করুন"
+        "use": "{{tool}} ব্যবহার করুন"
       },
       "jobTotal_one": "{{count}}টি ব্যাকগ্রাউন্ড কাজ",
       "jobTotal_other": "{{count}}টি ব্যাকগ্রাউন্ড কাজ",

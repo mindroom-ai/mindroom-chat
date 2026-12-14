@@ -1692,8 +1692,16 @@
         "running": "실행 중"
       },
       "milliseconds": "{{value, digits}} ms",
+      "toolNames": {
+        "useScheduler": "스케줄러 사용",
+        "delegate": "위임한 에이전트 사용",
+        "readEmail": "이메일 확인",
+        "sendEmail": "이메일 보내기",
+        "readCalendar": "캘린더 확인",
+        "changeCalendar": "Google 캘린더 변경"
+      },
       "timeline": {
-        "everyCall": "원본 기록 표시",
+        "everyCall": "모든 호출 표시",
         "approvals": "승인",
         "writes": "쓰기 작업",
         "activeFilters": "필터({{count, digits}})",
@@ -1722,9 +1730,12 @@
         "readEmail": "이메일을 확인함",
         "readCalendar": "캘린더를 확인함",
         "calendarCall": "캘린더 도구 호출을 완료함",
+        "readFiles": "파일을 읽음",
         "searchWeb": "웹을 검색함",
         "readWeb": "웹 콘텐츠를 읽음",
-        "failed": "도구 실행 실패: {{operation}}"
+        "failed": "도구 실행 실패: {{operation}}",
+        "commands_other": "명령 {{count, digits}}개를 실행함",
+        "calls_other": "{{operation}} (호출 {{count, digits}}회)"
       }
     }
   },
@@ -2240,13 +2251,7 @@
         "checkSchedule": "일정 확인",
         "updateSchedule": "일정 업데이트",
         "cancelSchedule": "예약된 작업 취소",
-        "use": "{{tool}} 사용",
-        "useScheduler": "스케줄러 사용",
-        "delegate": "위임한 에이전트 사용",
-        "readEmail": "이메일 확인",
-        "sendEmail": "이메일 보내기",
-        "readCalendar": "캘린더 확인",
-        "changeCalendar": "Google 캘린더 변경"
+        "use": "{{tool}} 사용"
       },
       "jobTotal_other": "백그라운드 작업 {{count}}개",
       "jobTotalFinished_other": "백그라운드 작업 {{count}}개 완료됨",

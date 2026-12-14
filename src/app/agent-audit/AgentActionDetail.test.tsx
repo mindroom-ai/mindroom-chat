@@ -2,7 +2,7 @@
 import { type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { createClient, MatrixEvent, RoomEvent, type Room } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room, RoomEvent } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { AgentActionDetailModal } from './AgentActionDetailModal';
@@ -27,14 +27,11 @@ const open = (
   membership?: 'join' | 'invite' | 'leave'
 ) => {
   const mx = createClient({ baseUrl: 'https://matrix.example.test', userId });
-  const room = membership
-    ? ({
-        roomId,
-        name: 'Workshop',
-        getMyMembership: () => membership,
-        findEventById: (): MatrixEvent | undefined => undefined,
-      } as Room)
-    : null;
+  const room = membership ? new Room(roomId, mx, userId) : null;
+  if (room && membership) {
+    room.name = 'Workshop';
+    room.updateMyMembership(membership);
+  }
   vi.spyOn(mx, 'getRoom').mockReturnValue(room);
   const transport = { key: 'https://audit.example.test', send: vi.fn(() => response) };
   const close = vi.fn();
@@ -118,19 +115,23 @@ describe('audit detail', () => {
     expect(dialog.queryByRole('button', { name: /Jump to room/ })).toBeNull();
   });
 
-  it('removes the detail jump when its Matrix target is redacted', async () => {
+  it('blocks a stale jump at click time and removes it while the dialog stays open', async () => {
     const eventId = '$target';
     const record = { ...detail, event_id: eventId };
-    const { dialog, mx, room } = open(record, Promise.resolve(Response.json(record)), 'join');
+    const response = Promise.resolve(Response.json(record));
+    const { dialog, mx, room, close } = open(record, response, 'join');
     if (!room) throw new Error('Expected a joined room');
     await dialog.findByText('Metadata');
-    expect(dialog.getByRole('button', { name: 'Jump to room / message' })).toBeTruthy();
+    const jump = dialog.getByRole('button', { name: 'Jump to room / message' });
     const redaction = new MatrixEvent({ type: 'm.room.redaction', redacts: eventId });
     const target = new MatrixEvent({
       event_id: eventId,
       unsigned: { redacted_because: redaction.event },
     });
     vi.spyOn(room, 'findEventById').mockReturnValue(target);
+    fireEvent.click(jump);
+    expect(navigation.navigateRoomFocusEvent).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
     act(() => {
       mx.emit(RoomEvent.Redaction, redaction, room);
     });

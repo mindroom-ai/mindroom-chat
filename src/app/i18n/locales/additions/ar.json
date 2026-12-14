@@ -1832,8 +1832,16 @@
         "running": "قيد التشغيل"
       },
       "milliseconds": "\u2068{{value, digits}}\u2069 مللي ثانية",
+      "toolNames": {
+        "useScheduler": "استخدام مجدول المهام",
+        "delegate": "استخدام وكيل مفوَّض",
+        "readEmail": "التحقق من البريد الإلكتروني",
+        "sendEmail": "إرسال رسالة بريد إلكتروني",
+        "readCalendar": "التحقق من التقويم",
+        "changeCalendar": "إجراء تغيير في تقويم Google"
+      },
       "timeline": {
-        "everyCall": "عرض السجلات الأصلية",
+        "everyCall": "إظهار كل استدعاء",
         "approvals": "الموافقات",
         "writes": "عمليات الكتابة",
         "activeFilters": "عوامل التصفية (⁨{{count, digits}}⁩)",
@@ -1862,9 +1870,22 @@
         "readEmail": "راجع البريد الإلكتروني",
         "readCalendar": "راجع التقويم",
         "calendarCall": "أكمل استدعاء أداة التقويم",
+        "readFiles": "قرأ ملفات",
         "searchWeb": "بحث في الويب",
         "readWeb": "قرأ محتوى من الويب",
-        "failed": "فشل تشغيل الأداة: ⁨{{operation}}⁩"
+        "failed": "فشل تشغيل الأداة: ⁨{{operation}}⁩",
+        "commands_zero": "لم يشغّل أي أمر (⁨{{count, digits}}⁩)",
+        "calls_zero": "⁨{{operation}}⁩ (⁨{{count, digits}}⁩ استدعاء)",
+        "commands_one": "شغّل أمرًا واحدًا (⁨{{count, digits}}⁩)",
+        "calls_one": "⁨{{operation}}⁩ (الاستدعاءات: ⁨{{count, digits}}⁩)",
+        "commands_two": "شغّل أمرين (⁨{{count, digits}}⁩)",
+        "calls_two": "⁨{{operation}}⁩ (الاستدعاءات: ⁨{{count, digits}}⁩)",
+        "commands_few": "شغّل ⁨{{count, digits}}⁩ أوامر",
+        "calls_few": "⁨{{operation}}⁩ (⁨{{count, digits}}⁩ استدعاءات)",
+        "commands_many": "شغّل ⁨{{count, digits}}⁩ أمرًا",
+        "calls_many": "⁨{{operation}}⁩ (⁨{{count, digits}}⁩ استدعاءً)",
+        "commands_other": "شغّل ⁨{{count, digits}}⁩ أمر",
+        "calls_other": "⁨{{operation}}⁩ (⁨{{count, digits}}⁩ استدعاء)"
       }
     }
   },
@@ -2550,13 +2571,7 @@
         "checkSchedule": "مراجعة الجدول",
         "updateSchedule": "تحديث الجدول",
         "cancelSchedule": "إلغاء مهمة مجدولة",
-        "use": "استخدام ⁨{{tool}}⁩",
-        "useScheduler": "استخدام مجدول المهام",
-        "delegate": "استخدام وكيل مفوَّض",
-        "readEmail": "التحقق من البريد الإلكتروني",
-        "sendEmail": "إرسال رسالة بريد إلكتروني",
-        "readCalendar": "التحقق من التقويم",
-        "changeCalendar": "إجراء تغيير في تقويم Google"
+        "use": "استخدام ⁨{{tool}}⁩"
       },
       "jobTotal_zero": "مهام في الخلفية: ⁨{{count}}⁩",
       "jobTotal_one": "مهام في الخلفية: ⁨{{count}}⁩",

@@ -169,6 +169,9 @@ export const Marker = style({
 });
 export const ActionText = style({ display: 'grid', alignSelf: 'center', gap: '0.125rem', ...wrap });
 export const Headline = style({
+  display: 'flex',
+  alignItems: 'start',
+  gap: '0.375rem',
   lineHeight: 1.4,
   fontSize: config.fontSize.T400,
 });
@@ -188,6 +191,8 @@ export const JumpArrow = style([
 ]);
 export const ContextChevron = style([directionalArrow, { verticalAlign: 'middle' }]);
 export const ToolName = style({ fontFamily: 'monospace' });
+export const ExpandMark = style({ flex: 'none', marginBlockStart: '0.25rem' });
+globalStyle(`${ActionButton}[aria-expanded="true"] ${ExpandMark}`, { transform: 'rotate(180deg)' });
 export const ActionMeta = style({
   display: 'grid',
   gridTemplateColumns: 'minmax(0, 1fr) max-content',
@@ -218,6 +223,14 @@ export const Jump = style([
   },
 ]);
 globalStyle(`${Jump} > span`, wrap);
+export const Calls = style([
+  List,
+  {
+    marginInlineStart: '2.875rem',
+    paddingInlineStart: '0.5rem',
+    borderInlineStart: line,
+  },
+]);
 
 export const DetailTitle = style({ flexGrow: 1 });
 export const Detail = style({

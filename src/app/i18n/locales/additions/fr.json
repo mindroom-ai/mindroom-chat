@@ -1748,8 +1748,16 @@
         "running": "En cours"
       },
       "milliseconds": "{{value, digits}} ms",
+      "toolNames": {
+        "useScheduler": "Utiliser le planificateur",
+        "delegate": "Faire appel à un agent délégué",
+        "readEmail": "Consulter les e-mails",
+        "sendEmail": "Envoyer un e-mail",
+        "readCalendar": "Consulter le calendrier",
+        "changeCalendar": "Modifier Google Agenda"
+      },
       "timeline": {
-        "everyCall": "Afficher les enregistrements bruts",
+        "everyCall": "Afficher chaque appel",
         "approvals": "Approbations",
         "writes": "Écritures",
         "activeFilters": "Filtres ({{count, digits}})",
@@ -1778,9 +1786,16 @@
         "readEmail": "A consulté les e-mails",
         "readCalendar": "A consulté le calendrier",
         "calendarCall": "A terminé un appel à l’outil d’agenda",
+        "readFiles": "A lu des fichiers",
         "searchWeb": "A fait une recherche sur le Web",
         "readWeb": "A lu du contenu Web",
-        "failed": "Échec de l’outil : {{operation}}"
+        "failed": "Échec de l’outil : {{operation}}",
+        "commands_one": "A exécuté {{count, digits}} commande",
+        "calls_one": "{{operation}} ({{count, digits}} appel)",
+        "commands_many": "A exécuté {{count, digits}} commandes",
+        "calls_many": "{{operation}} ({{count, digits}} appels)",
+        "commands_other": "A exécuté {{count, digits}} commandes",
+        "calls_other": "{{operation}} ({{count, digits}} appels)"
       }
     }
   },
@@ -2364,13 +2379,7 @@
         "checkSchedule": "Consulter le planning",
         "updateSchedule": "Mettre à jour le planning",
         "cancelSchedule": "Annuler une tâche planifiée",
-        "use": "Utiliser {{tool}}",
-        "useScheduler": "Utiliser le planificateur",
-        "delegate": "Faire appel à un agent délégué",
-        "readEmail": "Consulter les e-mails",
-        "sendEmail": "Envoyer un e-mail",
-        "readCalendar": "Consulter le calendrier",
-        "changeCalendar": "Modifier Google Agenda"
+        "use": "Utiliser {{tool}}"
       },
       "jobTotal_one": "{{count}} tâche en arrière-plan",
       "jobTotal_many": "{{count}} tâches en arrière-plan",

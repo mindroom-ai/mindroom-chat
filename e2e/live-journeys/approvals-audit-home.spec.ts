@@ -128,10 +128,19 @@ test('approves a Helper action and finds its receipt in Agent Activity Audit', a
 
   const detail = page.getByRole('dialog', { name: 'Action detail' });
   const openDetail = async () => {
-    await matching.first().click();
+    await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          response.ok() &&
+          response.request().method() === 'GET' &&
+          new URL(response.url()).pathname.startsWith('/api/audit/agent-actions/')
+      ),
+      matching.first().click(),
+    ]);
+    await expect(detail.getByText('Loading action detail…', { exact: true })).toHaveCount(0);
     await expect(detail.getByText(tool, { exact: true })).toBeVisible();
     await expect(detail.getByText('Approved', { exact: true })).toBeVisible();
-    await expect(detail.getByRole('heading', { name: 'Metadata', exact: true })).toBeVisible();
+    await expect(detail.getByText(rootId, { exact: true })).toBeVisible();
     await expect(detail.getByRole('alert')).toHaveCount(0);
   };
   await openDetail();

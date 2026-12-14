@@ -11,14 +11,14 @@ import { KitButton } from '../ui/kit/Button';
 import { Modal500 } from '../ui/Modal500';
 import { AgentActionStatusBadge } from './AgentActionStatusBadge';
 import { agentAuditErrorKey } from './agentAuditApi';
-import { actionHeadline, isRedactedAction } from './agentActionTimelineModel';
+import { actionHeadline } from './agentActionTimelineModel';
 import {
   hasRedactedActionTarget,
   useAgentActionJump,
   useObserveAgentActionRedactions,
 } from './useAgentActionJump';
 import { useAgentActionDetail } from './useAgentAudit';
-import type { AgentAction } from './agentAuditTypes';
+import { visibleActionRoomId, type AgentAction } from './agentAuditTypes';
 import * as css from './agentAudit.css';
 
 type Props = {
@@ -64,13 +64,10 @@ export function AgentActionDetailModal({
   } = useAgentActionDetail(transport, userId, action.action_id);
   const record = detail ?? action;
   useObserveAgentActionRedactions(record);
-  const room = useJoinedRoom(
-    mx,
-    isRedactedAction(record) ? undefined : (record.room_id ?? undefined)
-  );
+  const room = useJoinedRoom(mx, visibleActionRoomId(record) ?? undefined);
   const identifier = (value: string | null) =>
     value == null ? null : <bdi>{revealDirectionControls(value)}</bdi>;
-  const headline = actionHeadline(record, t);
+  const headline = actionHeadline(record, 1, t);
   const fields: [string, ReactNode][] = [
     [t('featureUi.agentAudit.agent'), identifier(record.agent_name)],
     [t('featureUi.agentAudit.status'), <AgentActionStatusBadge key="status" action={record} />],

@@ -1692,8 +1692,16 @@
         "running": "运行中"
       },
       "milliseconds": "{{value, digits}} 毫秒",
+      "toolNames": {
+        "useScheduler": "使用任务计划程序",
+        "delegate": "使用受委派的智能体",
+        "readEmail": "查看邮件",
+        "sendEmail": "发送邮件",
+        "readCalendar": "查看日历",
+        "changeCalendar": "修改 Google 日历"
+      },
       "timeline": {
-        "everyCall": "显示原始记录",
+        "everyCall": "显示每次调用",
         "approvals": "审批",
         "writes": "写入",
         "activeFilters": "筛选（{{count, digits}}）",
@@ -1722,9 +1730,12 @@
         "readEmail": "查看了邮件",
         "readCalendar": "查看了日历",
         "calendarCall": "完成了一次日历工具调用",
+        "readFiles": "读取了文件",
         "searchWeb": "搜索了网页",
         "readWeb": "读取了网页内容",
-        "failed": "工具运行失败：{{operation}}"
+        "failed": "工具运行失败：{{operation}}",
+        "commands_other": "运行了 {{count, digits}} 条命令",
+        "calls_other": "{{operation}}（调用 {{count, digits}} 次）"
       }
     }
   },
@@ -2240,13 +2251,7 @@
         "checkSchedule": "查看日程",
         "updateSchedule": "更新日程",
         "cancelSchedule": "取消计划任务",
-        "use": "使用 {{tool}}",
-        "useScheduler": "使用任务计划程序",
-        "delegate": "使用受委派的智能体",
-        "readEmail": "查看邮件",
-        "sendEmail": "发送邮件",
-        "readCalendar": "查看日历",
-        "changeCalendar": "修改 Google 日历"
+        "use": "使用 {{tool}}"
       },
       "jobTotal_other": "{{count}} 个后台任务",
       "jobTotalFinished_other": "{{count}} 个后台任务已完成",

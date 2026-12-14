@@ -248,7 +248,6 @@ const legacy = {
   'account/verification/ResetVerificationDialog.tsx': { Button: 1 },
   'account/verification/VerificationRequestDialog.tsx': { Button: 7 },
   'activity/ActivityList.tsx': { Button: 4 },
-  'agent-audit/AgentActionDetailModal.tsx': { Button: 1 },
   'command-palette/CommandPalette.tsx': { NativeButton: 2 },
   'composer/voice/VoiceRecorderDialog.tsx': { Button: 2, ActionBar: 1 },
   'desktop-profiles/ProfilesDialog.tsx': { NativeButton: 1 },

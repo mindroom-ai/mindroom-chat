@@ -1692,8 +1692,16 @@
         "running": "実行中"
       },
       "milliseconds": "{{value, digits}} ms",
+      "toolNames": {
+        "useScheduler": "スケジューラーを使う",
+        "delegate": "委任先のエージェントを使う",
+        "readEmail": "メールを確認する",
+        "sendEmail": "メールを送信する",
+        "readCalendar": "カレンダーを確認する",
+        "changeCalendar": "Google カレンダーを変更する"
+      },
       "timeline": {
-        "everyCall": "元の記録を表示",
+        "everyCall": "すべての呼び出しを表示",
         "approvals": "承認",
         "writes": "書き込み",
         "activeFilters": "フィルター（{{count, digits}}）",
@@ -1722,9 +1730,12 @@
         "readEmail": "メールを確認しました",
         "readCalendar": "カレンダーを確認しました",
         "calendarCall": "カレンダーツールの呼び出しを完了しました",
+        "readFiles": "ファイルを読み取りました",
         "searchWeb": "ウェブで検索しました",
         "readWeb": "ウェブのコンテンツを読み取りました",
-        "failed": "ツールの実行に失敗：{{operation}}"
+        "failed": "ツールの実行に失敗：{{operation}}",
+        "commands_other": "コマンドを{{count, digits}}件実行",
+        "calls_other": "{{operation}}（呼び出し {{count, digits}} 回）"
       }
     }
   },
@@ -2240,13 +2251,7 @@
         "checkSchedule": "スケジュールを確認",
         "updateSchedule": "スケジュールを更新",
         "cancelSchedule": "予定したタスクを取り消し",
-        "use": "{{tool}} を使う",
-        "useScheduler": "スケジューラーを使う",
-        "delegate": "委任先のエージェントを使う",
-        "readEmail": "メールを確認する",
-        "sendEmail": "メールを送信する",
-        "readCalendar": "カレンダーを確認する",
-        "changeCalendar": "Google カレンダーを変更する"
+        "use": "{{tool}} を使う"
       },
       "jobTotal_other": "バックグラウンドジョブ {{count}} 件",
       "jobTotalFinished_other": "バックグラウンドジョブ {{count}} 件が完了",

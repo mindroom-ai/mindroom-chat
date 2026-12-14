@@ -116,7 +116,6 @@ function AgentActivityFeed({ origin }: { origin: ReturnType<typeof useAgentAudit
           items={feed.items}
           everyCall={everyCall}
           rooms={rooms}
-          origin={origin.selectedOrigin}
           openDetail={(action, opener) => setSelected({ action, opener })}
         />
       )}

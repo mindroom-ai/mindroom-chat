@@ -1720,8 +1720,16 @@
         "running": "Läuft"
       },
       "milliseconds": "{{value, digits}} ms",
+      "toolNames": {
+        "useScheduler": "Aufgabenplanung verwenden",
+        "delegate": "Einen beauftragten Agenten einsetzen",
+        "readEmail": "E-Mails prüfen",
+        "sendEmail": "Eine E-Mail senden",
+        "readCalendar": "Kalender prüfen",
+        "changeCalendar": "Google Kalender ändern"
+      },
       "timeline": {
-        "everyCall": "Rohdaten anzeigen",
+        "everyCall": "Jeden Aufruf anzeigen",
         "approvals": "Freigaben",
         "writes": "Schreibvorgänge",
         "activeFilters": "Filter ({{count, digits}})",
@@ -1750,9 +1758,14 @@
         "readEmail": "Hat E-Mails geprüft",
         "readCalendar": "Hat den Kalender geprüft",
         "calendarCall": "Hat einen Kalendertool-Aufruf abgeschlossen",
+        "readFiles": "Hat Dateien gelesen",
         "searchWeb": "Hat im Web gesucht",
         "readWeb": "Hat Webinhalte gelesen",
-        "failed": "Werkzeug fehlgeschlagen: {{operation}}"
+        "failed": "Werkzeug fehlgeschlagen: {{operation}}",
+        "commands_one": "{{count, digits}} Befehl ausgeführt",
+        "calls_one": "{{operation}} ({{count, digits}} Aufruf)",
+        "commands_other": "{{count, digits}} Befehle ausgeführt",
+        "calls_other": "{{operation}} ({{count, digits}} Aufrufe)"
       }
     }
   },
@@ -2302,13 +2315,7 @@
         "checkSchedule": "Zeitplan prüfen",
         "updateSchedule": "Zeitplan aktualisieren",
         "cancelSchedule": "Geplante Aufgabe abbrechen",
-        "use": "{{tool}} verwenden",
-        "useScheduler": "Aufgabenplanung verwenden",
-        "delegate": "Einen beauftragten Agenten einsetzen",
-        "readEmail": "E-Mails prüfen",
-        "sendEmail": "Eine E-Mail senden",
-        "readCalendar": "Kalender prüfen",
-        "changeCalendar": "Google Kalender ändern"
+        "use": "{{tool}} verwenden"
       },
       "jobTotal_one": "{{count}} Hintergrundaufgabe",
       "jobTotal_other": "{{count}} Hintergrundaufgaben",

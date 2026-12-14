@@ -5,11 +5,10 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import {
   ClientEvent,
   createClient,
+  type MatrixClient,
   MatrixEvent,
   Room,
   RoomEvent,
-  RoomState,
-  RoomStateEvent,
 } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as cacheDb from '../event-store/cache/db';
@@ -46,28 +45,31 @@ function CurrentPath() {
   return <output aria-label="Current path">{useLocation().pathname}</output>;
 }
 
-const makeRoom = (id: string, name: string, membership = 'join', space = false) =>
-  ({
-    roomId: id,
-    name,
-    getMyMembership: () => membership,
-    isSpaceRoom: () => space,
-    findEventById: () => undefined,
-    currentState: new RoomState(id),
-  }) as Room;
-const clients: ReturnType<typeof createClient>[] = [];
-const renderAudit = (
-  rooms = [
-    makeRoom(roomId, 'Workshop'),
-    makeRoom('!annex:example.test', 'Annex'),
-    makeRoom('!invite:example.test', 'Invite', 'invite'),
-    makeRoom('!space:example.test', 'Space', 'join', true),
-  ],
-  screenSize = ScreenSize.Desktop
+const makeRoom = (
+  mx: MatrixClient,
+  id: string,
+  name: string,
+  membership = 'join',
+  space = false
 ) => {
+  const room = new Room(id, mx, userId);
+  room.name = name;
+  room.updateMyMembership(membership);
+  if (space) vi.spyOn(room, 'isSpaceRoom').mockReturnValue(true);
+  return room;
+};
+const clients: ReturnType<typeof createClient>[] = [];
+const renderAudit = (rooms?: Room[], screenSize = ScreenSize.Desktop) => {
   const mx = createClient({ baseUrl: 'https://matrix.example.test', userId });
   clients.push(mx);
-  vi.spyOn(mx, 'getRooms').mockReturnValue(rooms);
+  vi.spyOn(mx, 'getRooms').mockReturnValue(
+    rooms ?? [
+      makeRoom(mx, roomId, 'Workshop'),
+      makeRoom(mx, '!annex:example.test', 'Annex'),
+      makeRoom(mx, '!invite:example.test', 'Invite', 'invite'),
+      makeRoom(mx, '!space:example.test', 'Space', 'join', true),
+    ]
+  );
   vi.spyOn(mx, 'getRoom').mockImplementation(
     (id) => mx.getRooms().find((room) => room.roomId === id) ?? null
   );
@@ -181,7 +183,7 @@ it.each(['leaves', 'is deleted'] as const)(
     chooseFilter('Status', 'Completed');
     await waitFor(() => expect(lastQuery().get('status')).toBe('completed'));
     act(() => {
-      const left = makeRoom(roomId, 'Workshop', 'leave');
+      const left = makeRoom(mx, roomId, 'Workshop', 'leave');
       vi.mocked(mx.getRooms).mockReturnValue(change === 'leaves' ? [left] : []);
       if (change === 'leaves') mx.emit(RoomEvent.MyMembership, left, 'leave', 'join');
       else mx.emit(ClientEvent.DeleteRoom, roomId);
@@ -272,62 +274,40 @@ it('does not send applied or pending filters to a new origin after server discov
   }
 });
 
-it('uses only the display name bound to the selected server and otherwise shows the agent identifier', async () => {
-  mocks.urls = [serverA, serverB, serverC];
+it('uses recorded agent IDs rather than room member names', async () => {
+  mocks.urls = [serverA, serverB];
   mocks.send.mockImplementation(async (_path, origin) =>
-    page([{ ...action, agent_name: origin === serverB ? 'maker_west' : 'maker' }])
+    page([{ ...action, agent_name: origin === serverB ? 'maker_east' : 'maker' }])
   );
-  const { mx } = renderAudit([]);
-  const room = new Room(roomId, mx, userId);
-  room.updateMyMembership('join');
-  mx.reEmitter.reEmit(room, [RoomStateEvent.Events, RoomStateEvent.Members]);
-  const member = (id: string, name: string, membership = 'join') =>
-    new MatrixEvent({
-      event_id: `$${id}-${membership}`,
-      type: 'm.room.member',
-      room_id: roomId,
-      sender: id,
-      state_key: id,
-      content: { membership, displayname: name },
-    });
-  const publish = (id: string, origin: string) =>
-    new MatrixEvent({
-      type: 'io.mindroom.server',
-      room_id: roomId,
-      sender: id,
-      state_key: id,
-      content: { api_origin: origin },
-    });
-  const mira = '@mindroom_maker:example.test';
-  const scout = '@mindroom_maker_west:example.test';
-  const piper = '@mindroom_maker_east:example.test';
-  room.currentState.setStateEvents([
-    member(userId, 'Reader'),
-    member(mira, 'Mira'),
-    publish(mira, serverA),
-    member(scout, 'Scout'),
-    publish(scout, serverB),
-    member(piper, 'Piper'),
-  ]);
-  vi.mocked(mx.getRooms).mockReturnValue([room]);
-  act(() => {
-    mx.emit(ClientEvent.Room, room);
-  });
-  expect(await screen.findByRole('button', { name: /^Mira.*Read the checklist/ })).toBeTruthy();
-  act(() => room.currentState.setStateEvents([publish(piper, serverA)]));
-  expect(screen.getByRole('button', { name: /^Mira.*Read the checklist/ })).toBeTruthy();
-  showFilters();
-  chooseFilter('MindRoom server', serverB);
-  expect(await screen.findByRole('button', { name: /^Scout.*Read the checklist/ })).toBeTruthy();
-  // Even an exact name from a different origin cannot label this record.
-  showFilters();
-  chooseFilter('MindRoom server', serverC);
+  const { mx } = renderAudit();
+  const room = mx.getRooms()[0];
+  if (!room) throw new Error('Expected a joined room');
+  for (const [id, name, origin] of [
+    ['@mindroom_maker:example.test', 'Mira', serverA],
+    ['@mindroom_maker_east:example.test', 'Scout', serverB],
+  ] as const) {
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        type: 'm.room.member',
+        room_id: roomId,
+        sender: id,
+        state_key: id,
+        content: { membership: 'join', displayname: name },
+      }),
+      new MatrixEvent({
+        type: 'io.mindroom.server',
+        room_id: roomId,
+        sender: id,
+        state_key: id,
+        content: { api_origin: origin },
+      }),
+    ]);
+  }
   expect(await screen.findByRole('button', { name: /^maker.*Read the checklist/ })).toBeTruthy();
   showFilters();
-  chooseFilter('MindRoom server', serverA);
-  expect(await screen.findByRole('button', { name: /^Mira.*Read the checklist/ })).toBeTruthy();
-  act(() => room.currentState.setStateEvents([member(mira, 'Mira', 'leave')]));
-  expect(screen.getByRole('button', { name: /^maker.*Read the checklist/ })).toBeTruthy();
+  chooseFilter('MindRoom server', serverB);
+  const otherRow = await screen.findByRole('button', { name: /^maker_east.*Read the checklist/ });
+  expect(otherRow).toBeTruthy();
 });
 
 it('keeps the selected server visible while filters are closed, including on an empty feed', async () => {
@@ -344,7 +324,7 @@ it('keeps the selected server visible while filters are closed, including on an 
   expect(screen.queryByText(serverA, { exact: true })).toBeNull();
 });
 
-it('shows consecutive commands with the same reply target individually across pages', async () => {
+it('groups adjacent same-request commands across pages', async () => {
   const command = {
     ...action,
     event_id: '$workshop',
@@ -358,29 +338,41 @@ it('shows consecutive commands with the same reply target individually across pa
   renderAudit();
   await screen.findByRole('button', { name: /ran a command/i });
   fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
-  await waitFor(() =>
-    expect(screen.getAllByRole('button', { name: /ran a command/i })).toHaveLength(2)
-  );
-  const rows = screen.getAllByRole('button', { name: /ran a command/i });
-  for (const row of rows) {
-    expect(row.getAttribute('aria-haspopup')).toBe('dialog');
-    expect(within(row).getByText('Completed').classList.contains('visually-hidden')).toBe(true);
-  }
-  const times = (buttons: HTMLElement[]) =>
-    buttons.map((row) => row.querySelector('time')?.dateTime);
-  fireEvent.click(screen.getByRole('switch', { name: 'Show raw records' }));
+  const group = await screen.findByRole('button', { name: /ran 2 commands/i });
+  expect(group.getAttribute('aria-expanded')).toBe('false');
+  expect(within(group).getByText('Completed').classList.contains('visually-hidden')).toBe(true);
+  const times = (rows: HTMLElement[]) => rows.map((row) => row.querySelector('time')?.textContent);
+  fireEvent.click(group);
+  const expandedTimes = times(screen.getAllByRole('button', { name: /ran a command/i }));
+  expect(new Set(expandedTimes).size).toBe(2);
+  fireEvent.click(screen.getByRole('switch', { name: 'Show every call' }));
   const rawRows = screen.getAllByRole('button', { name: /Tool call completed.*run_shell_command/ });
-  expect(times(rawRows)).toEqual(times(rows));
+  expect(times(rawRows)).toEqual(expandedTimes);
   for (const row of rawRows)
     expect(within(row).getByText('Completed').classList.contains('visually-hidden')).toBe(false);
 });
 
 it.each(['$thread-root', '$audit-event'])(
-  'removes the local root preview and jump when %s is redacted with the audit open',
+  'hides the title and jump when %s is redacted with the audit open',
   async (targetId) => {
     const threadId = '$thread-root';
     const eventId = '$audit-event';
-    const title = 'Local root without a saved summary';
+    const rootBody = 'Local thread root';
+    const cachedTitle = 'Cached thread title';
+    const title = targetId === threadId ? rootBody : cachedTitle;
+    if (targetId === eventId) {
+      vi.spyOn(sessionStore, 'useActiveSession').mockReturnValue({
+        sessionId: 'audit-redaction',
+        baseUrl: 'https://matrix.example.test',
+        userId,
+        deviceId: 'TEST',
+        accessToken: '',
+        lastUsedAt: 0,
+      });
+      vi.spyOn(cacheDb, 'loadCachedThreadSummaries').mockResolvedValue(
+        new Map([[threadId, { summaryText: cachedTitle }]])
+      );
+    }
     mocks.send.mockImplementation(async () =>
       page([{ ...action, thread_id: threadId, event_id: eventId }])
     );
@@ -396,7 +388,7 @@ it.each(['$thread-root', '$audit-event'])(
           room_id: roomId,
           sender: userId,
           origin_server_ts: 100,
-          content: { msgtype: 'm.text', body: title },
+          content: { msgtype: 'm.text', body: rootBody },
         }),
         new MatrixEvent({
           event_id: eventId,
@@ -465,7 +457,7 @@ it('uses the cached thread title on later pages without reloading room summaries
   expect(load).toHaveBeenCalledExactlyOnceWith(sessionId, roomId);
 });
 
-it('shows Pending for a pending approval in raw mode', async () => {
+it('shows Pending for a pending approval even when showing every call', async () => {
   mocks.send.mockResolvedValue(
     page([
       {
@@ -482,7 +474,7 @@ it('shows Pending for a pending approval in raw mode', async () => {
   renderAudit();
   await screen.findByRole('button', { name: /Asked for approval.*Pending/ });
   expect(screen.getByRole('button', { name: 'Review' })).toBeTruthy();
-  fireEvent.click(screen.getByRole('switch', { name: 'Show raw records' }));
+  fireEvent.click(screen.getByRole('switch', { name: 'Show every call' }));
   expect(
     screen.getByRole('button', { name: /Tool approval requested.*gmail_send.*Pending/ })
   ).toBeTruthy();

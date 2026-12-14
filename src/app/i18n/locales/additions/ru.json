@@ -1776,8 +1776,16 @@
         "running": "Выполняется"
       },
       "milliseconds": "{{value, digits}} мс",
+      "toolNames": {
+        "useScheduler": "Воспользоваться планировщиком",
+        "delegate": "Привлечь агента к выполнению задачи",
+        "readEmail": "Проверить почту",
+        "sendEmail": "Отправить письмо",
+        "readCalendar": "Посмотреть календарь",
+        "changeCalendar": "Внести изменения в Google Календарь"
+      },
       "timeline": {
-        "everyCall": "Показать исходные записи",
+        "everyCall": "Показывать каждый вызов",
         "approvals": "Согласования",
         "writes": "Запись данных",
         "activeFilters": "Фильтры ({{count, digits}})",
@@ -1806,9 +1814,18 @@
         "readEmail": "Проверил почту",
         "readCalendar": "Проверил календарь",
         "calendarCall": "Завершил вызов инструмента календаря",
+        "readFiles": "Прочитал файлы",
         "searchWeb": "Выполнил поиск в интернете",
         "readWeb": "Прочитал материалы в интернете",
-        "failed": "Сбой при вызове инструмента: {{operation}}"
+        "failed": "Сбой при вызове инструмента: {{operation}}",
+        "commands_one": "Выполнил {{count, digits}} команду",
+        "calls_one": "{{operation}} ({{count, digits}} вызов)",
+        "commands_few": "Выполнил {{count, digits}} команды",
+        "calls_few": "{{operation}} ({{count, digits}} вызова)",
+        "commands_many": "Выполнил {{count, digits}} команд",
+        "calls_many": "{{operation}} ({{count, digits}} вызовов)",
+        "commands_other": "Выполнил {{count, digits}} команды",
+        "calls_other": "{{operation}} ({{count, digits}} вызова)"
       }
     }
   },
@@ -2426,13 +2443,7 @@
         "checkSchedule": "Проверить расписание",
         "updateSchedule": "Обновить расписание",
         "cancelSchedule": "Отменить запланированную задачу",
-        "use": "Использовать {{tool}}",
-        "useScheduler": "Воспользоваться планировщиком",
-        "delegate": "Привлечь агента к выполнению задачи",
-        "readEmail": "Проверить почту",
-        "sendEmail": "Отправить письмо",
-        "readCalendar": "Посмотреть календарь",
-        "changeCalendar": "Внести изменения в Google Календарь"
+        "use": "Использовать {{tool}}"
       },
       "jobTotal_one": "Фоновых задач: {{count}}",
       "jobTotal_few": "Фоновых задач: {{count}}",

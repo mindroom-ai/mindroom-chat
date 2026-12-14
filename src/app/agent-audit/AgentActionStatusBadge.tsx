@@ -1,6 +1,10 @@
 import { Badge, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
-import type { AgentAction, AgentActionStatus } from './agentAuditTypes';
+import {
+  isPendingApprovalAction,
+  type AgentAction,
+  type AgentActionStatus,
+} from './agentAuditTypes';
 
 const statusVariant = {
   completed: 'Success',
@@ -12,15 +16,15 @@ const statusVariant = {
 } as const satisfies Record<AgentActionStatus, string>;
 
 export function AgentActionStatusBadge({
-  action: { status, category },
+  action,
   quietCompleted,
 }: {
   action: AgentAction;
   quietCompleted?: boolean;
 }) {
   const { t } = useTranslation();
-  const pending = category === 'approval' && status === 'running';
-  const label = pending
+  const { status } = action;
+  const label = isPendingApprovalAction(action)
     ? t('featureUi.reminders.statuses.pending')
     : t(`featureUi.agentAudit.statuses.${status}`);
   if (quietCompleted && status === 'completed')

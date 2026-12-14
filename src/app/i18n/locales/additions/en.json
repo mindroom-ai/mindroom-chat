@@ -1720,8 +1720,16 @@
         "running": "Running"
       },
       "milliseconds": "{{value, digits}} ms",
+      "toolNames": {
+        "useScheduler": "Use the scheduler",
+        "delegate": "Use a delegated agent",
+        "readEmail": "Check email",
+        "sendEmail": "Send an email",
+        "readCalendar": "Check the calendar",
+        "changeCalendar": "Change Google Calendar"
+      },
       "timeline": {
-        "everyCall": "Show raw records",
+        "everyCall": "Show every call",
         "approvals": "Approvals",
         "writes": "Writes",
         "activeFilters": "Filters ({{count, digits}})",
@@ -1750,9 +1758,14 @@
         "readEmail": "Checked email",
         "readCalendar": "Checked the calendar",
         "calendarCall": "Completed a calendar tool call",
+        "readFiles": "Read files",
         "searchWeb": "Searched the web",
         "readWeb": "Read web content",
-        "failed": "Tool failed: {{operation}}"
+        "failed": "Tool failed: {{operation}}",
+        "commands_one": "Ran {{count, digits}} command",
+        "calls_one": "{{operation}} ({{count, digits}} call)",
+        "commands_other": "Ran {{count, digits}} commands",
+        "calls_other": "{{operation}} ({{count, digits}} calls)"
       }
     }
   },
@@ -2302,13 +2315,7 @@
         "checkSchedule": "Check the schedule",
         "updateSchedule": "Update the schedule",
         "cancelSchedule": "Cancel a scheduled task",
-        "use": "Use {{tool}}",
-        "useScheduler": "Use the scheduler",
-        "delegate": "Use a delegated agent",
-        "readEmail": "Check email",
-        "sendEmail": "Send an email",
-        "readCalendar": "Check the calendar",
-        "changeCalendar": "Change Google Calendar"
+        "use": "Use {{tool}}"
       },
       "jobTotal_one": "{{count}} background job",
       "jobTotal_other": "{{count}} background jobs",

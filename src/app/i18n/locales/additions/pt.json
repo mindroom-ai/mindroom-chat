@@ -1748,8 +1748,16 @@
         "running": "Em execução"
       },
       "milliseconds": "{{value, digits}} ms",
+      "toolNames": {
+        "useScheduler": "Usar o agendador",
+        "delegate": "Usar um agente delegado",
+        "readEmail": "Verificar e-mails",
+        "sendEmail": "Enviar um e-mail",
+        "readCalendar": "Consultar o calendário",
+        "changeCalendar": "Alterar o Google Agenda"
+      },
       "timeline": {
-        "everyCall": "Mostrar registros originais",
+        "everyCall": "Mostrar cada chamada",
         "approvals": "Aprovações",
         "writes": "Gravações",
         "activeFilters": "Filtros ({{count, digits}})",
@@ -1778,9 +1786,16 @@
         "readEmail": "Consultou os e-mails",
         "readCalendar": "Consultou o calendário",
         "calendarCall": "Concluiu uma chamada à ferramenta de calendário",
+        "readFiles": "Leu arquivos",
         "searchWeb": "Pesquisou na web",
         "readWeb": "Leu conteúdo da web",
-        "failed": "Falha na ferramenta: {{operation}}"
+        "failed": "Falha na ferramenta: {{operation}}",
+        "commands_one": "Executou {{count, digits}} comando",
+        "calls_one": "{{operation}} ({{count, digits}} chamada)",
+        "commands_many": "Executou {{count, digits}} comandos",
+        "calls_many": "{{operation}} ({{count, digits}} chamadas)",
+        "commands_other": "Executou {{count, digits}} comandos",
+        "calls_other": "{{operation}} ({{count, digits}} chamadas)"
       }
     }
   },
@@ -2364,13 +2379,7 @@
         "checkSchedule": "Consultar o agendamento",
         "updateSchedule": "Atualizar o agendamento",
         "cancelSchedule": "Cancelar uma tarefa agendada",
-        "use": "Usar {{tool}}",
-        "useScheduler": "Usar o agendador",
-        "delegate": "Usar um agente delegado",
-        "readEmail": "Verificar e-mails",
-        "sendEmail": "Enviar um e-mail",
-        "readCalendar": "Consultar o calendário",
-        "changeCalendar": "Alterar o Google Agenda"
+        "use": "Usar {{tool}}"
       },
       "jobTotal_one": "{{count}} tarefa em segundo plano",
       "jobTotal_many": "{{count}} tarefas em segundo plano",

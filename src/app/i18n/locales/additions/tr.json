@@ -1720,8 +1720,16 @@
         "running": "Çalışıyor"
       },
       "milliseconds": "{{value, digits}} ms",
+      "toolNames": {
+        "useScheduler": "Zamanlayıcıyı kullan",
+        "delegate": "Görev devredilen bir ajanı kullan",
+        "readEmail": "E-postaya bak",
+        "sendEmail": "E-posta gönder",
+        "readCalendar": "Takvime bak",
+        "changeCalendar": "Google Takvim’de değişiklik yap"
+      },
       "timeline": {
-        "everyCall": "Ham kayıtları göster",
+        "everyCall": "Her çağrıyı göster",
         "approvals": "Onaylar",
         "writes": "Yazma işlemleri",
         "activeFilters": "Filtreler ({{count, digits}})",
@@ -1750,9 +1758,14 @@
         "readEmail": "E-postaları kontrol etti",
         "readCalendar": "Takvimi kontrol etti",
         "calendarCall": "Takvim aracı çağrısını tamamladı",
+        "readFiles": "Dosyaları okudu",
         "searchWeb": "Web’de arama yaptı",
         "readWeb": "Web içeriğini okudu",
-        "failed": "Araç başarısız oldu: {{operation}}"
+        "failed": "Araç başarısız oldu: {{operation}}",
+        "commands_one": "{{count, digits}} komut çalıştırdı",
+        "calls_one": "{{operation}} ({{count, digits}} çağrı)",
+        "commands_other": "{{count, digits}} komut çalıştırdı",
+        "calls_other": "{{operation}} ({{count, digits}} çağrı)"
       }
     }
   },
@@ -2302,13 +2315,7 @@
         "checkSchedule": "Planı kontrol et",
         "updateSchedule": "Planı güncelle",
         "cancelSchedule": "Planlanmış görevi iptal et",
-        "use": "{{tool}} kullan",
-        "useScheduler": "Zamanlayıcıyı kullan",
-        "delegate": "Görev devredilen bir ajanı kullan",
-        "readEmail": "E-postaya bak",
-        "sendEmail": "E-posta gönder",
-        "readCalendar": "Takvime bak",
-        "changeCalendar": "Google Takvim’de değişiklik yap"
+        "use": "{{tool}} kullan"
       },
       "jobTotal_one": "{{count}} arka plan işi",
       "jobTotal_other": "{{count}} arka plan işi",

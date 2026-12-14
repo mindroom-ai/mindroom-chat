@@ -1720,8 +1720,16 @@
         "running": "Actief"
       },
       "milliseconds": "{{value, digits}} ms",
+      "toolNames": {
+        "useScheduler": "De taakplanner gebruiken",
+        "delegate": "Een gedelegeerde agent inzetten",
+        "readEmail": "E-mail bekijken",
+        "sendEmail": "Een e-mail versturen",
+        "readCalendar": "De agenda bekijken",
+        "changeCalendar": "Google Agenda wijzigen"
+      },
       "timeline": {
-        "everyCall": "Oorspronkelijke records tonen",
+        "everyCall": "Elke aanroep tonen",
         "approvals": "Goedkeuringen",
         "writes": "Schrijfacties",
         "activeFilters": "Filters ({{count, digits}})",
@@ -1750,9 +1758,14 @@
         "readEmail": "Heeft e-mail bekeken",
         "readCalendar": "Heeft de agenda bekeken",
         "calendarCall": "Heeft een aanroep van de agendatool voltooid",
+        "readFiles": "Heeft bestanden gelezen",
         "searchWeb": "Heeft op het web gezocht",
         "readWeb": "Heeft webinhoud gelezen",
-        "failed": "Tool mislukt: {{operation}}"
+        "failed": "Tool mislukt: {{operation}}",
+        "commands_one": "Heeft {{count, digits}} opdracht uitgevoerd",
+        "calls_one": "{{operation}} ({{count, digits}} aanroep)",
+        "commands_other": "Heeft {{count, digits}} opdrachten uitgevoerd",
+        "calls_other": "{{operation}} ({{count, digits}} aanroepen)"
       }
     }
   },
@@ -2302,13 +2315,7 @@
         "checkSchedule": "De planning bekijken",
         "updateSchedule": "De planning bijwerken",
         "cancelSchedule": "Een geplande taak annuleren",
-        "use": "{{tool}} gebruiken",
-        "useScheduler": "De taakplanner gebruiken",
-        "delegate": "Een gedelegeerde agent inzetten",
-        "readEmail": "E-mail bekijken",
-        "sendEmail": "Een e-mail versturen",
-        "readCalendar": "De agenda bekijken",
-        "changeCalendar": "Google Agenda wijzigen"
+        "use": "{{tool}} gebruiken"
       },
       "jobTotal_one": "{{count}} achtergrondtaak",
       "jobTotal_other": "{{count}} achtergrondtaken",
