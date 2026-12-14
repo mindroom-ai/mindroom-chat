@@ -222,7 +222,10 @@ export function ChooseLimitsForm({
 
   const handleShellApprovalChange = (next: ShellApprovalChoice) => {
     setShellApproval(next);
-    if (fullAccess && next !== 'until_revoked') setGuiChoice('1h');
+    if (fullAccess && next !== 'until_revoked') {
+      setShellEnabled(true);
+      setGuiChoice('1h');
+    }
   };
 
   const handleShellEnabledChange = (next: boolean) => {
@@ -387,7 +390,7 @@ export function ChooseLimitsForm({
             label={shellLabel}
             value={shellApproval}
             options={shellApprovalOptions}
-            disabled={busy || !shellEnabled}
+            disabled={busy || !shellEnabled || (sharedCapabilitiesLocked && !config?.shell_enabled)}
             onChange={handleShellApprovalChange}
           />
           {!shellEnabled && (

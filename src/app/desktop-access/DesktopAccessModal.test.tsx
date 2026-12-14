@@ -665,6 +665,10 @@ describe('DesktopAccessModal', () => {
     const shell = screen.getByRole('switch', { name: 'Allow shell commands on this Mac' });
     const fullScreen = screen.getByRole('switch', { name: 'Full screen (primary-screen)' });
     expect(fullChoice.getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('radio', { name: 'Auto-approve for 15 min' })).toHaveProperty(
+      'disabled',
+      true
+    );
     fireEvent.click(screen.getByRole('radio', { name: 'Observe only' }));
     expect(shell.getAttribute('aria-checked')).toBe('false');
     expect(fullScreen.getAttribute('aria-checked')).toBe('false');
@@ -1783,6 +1787,30 @@ describe('DesktopAccessModal', () => {
       expect(onSave.mock.calls).toEqual([[grant], [grant]]);
     }
   );
+
+  it('saves an explicit timed shell approval when downgrading Full Access', () => {
+    const allowedAppIds = ['com.apple.Safari'];
+    const snapshot = makeSnapshot({ allowedAppIds, shellEnabled: false });
+    const onSave = vi.fn();
+    renderWithStore(
+      <ChooseLimitsForm agentName="Helper" snapshot={snapshot} onSave={onSave} onCancel={vi.fn()} />
+    );
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Full Access until revoked' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Auto-approve for 15 min' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Allow with limits' }));
+
+    expect(onSave).toHaveBeenCalledExactlyOnceWith({
+      mode: 'restricted',
+      limits: {
+        allowedAppIds,
+        fileRoots: [],
+        shellEnabled: true,
+        controlDurationSeconds: 3600,
+        shellAutoApproveSeconds: 900,
+      },
+    });
+  });
 
   it('lets app labels toggle their checkbox and keeps save errors beside the footer actions', async () => {
     const paired = makeSnapshot({
