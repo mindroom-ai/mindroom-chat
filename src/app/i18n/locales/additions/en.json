@@ -1236,6 +1236,7 @@
         "relayDescription": "Send a pairing request to {{mac}}. You will confirm the 6-digit code and choose Full Access or limits on your Mac.",
         "selectMac": "Choose a Mac",
         "sendToMac": "Send to {{mac}}",
+        "sessionId": "Session ID",
         "waitingOnMac": "Waiting for confirmation on {{mac}}..."
       },
       "browserControl": {
@@ -1330,7 +1331,6 @@
         "addFolder": "Add folder...",
         "allowShellOnMac": "Allow shell commands on this Mac",
         "foldersLabel": "Read-only folders",
-        "fullNote": "Full Access until revoked enables full-screen control and auto-approved shell until revoked.",
         "fullReconnectNote": "This connection needs a one-time reconnect before enabling persistent Full Access (full-screen control and auto-approved shell until revoked).",
         "fullScreen": "Full screen (primary-screen)",
         "gui15m": "Allow control for 15 min",

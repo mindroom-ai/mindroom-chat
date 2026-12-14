@@ -1216,6 +1216,7 @@
         "relayDescription": "向 {{mac}} 发送配对请求。你将在 Mac 上确认 6 位验证码，并选择完全访问或设置限制。",
         "selectMac": "选择一台 Mac",
         "sendToMac": "发送到 {{mac}}",
+        "sessionId": "会话 ID",
         "waitingOnMac": "正在等待 {{mac}} 确认..."
       },
       "browserControl": {
@@ -1308,7 +1309,6 @@
         "addFolder": "添加文件夹...",
         "allowShellOnMac": "允许在此 Mac 上运行 Shell 命令",
         "foldersLabel": "只读文件夹",
-        "fullNote": "“撤销前完全访问”会启用全屏控制和自动批准 Shell 命令，直到你撤销为止。",
         "fullReconnectNote": "启用持续的完全访问前，需要重新连接一次（控制整个屏幕，并在撤销前自动批准 Shell 命令）。",
         "fullScreen": "全屏 (primary-screen)",
         "gui15m": "允许控制 15 分钟",

@@ -1,7 +1,6 @@
 import classNames from 'classnames';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Box, Icon, Icons, Text } from 'folds';
-import { useTranslation } from 'react-i18next';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { copyToClipboard } from '../lib/dom';
 import { errorMessage } from '../lib/errorMessage';
@@ -53,7 +52,6 @@ export function BrowserPairSection({
   onRelayTargetChange,
   onClose,
 }: BrowserPairSectionProps) {
-  const { t } = useTranslation();
   const dt = useDesktopT();
   const macDevices = useRegisteredMacDevices(mx);
   const downloadUrl = useMacAppDownloadUrl(macDevices.length === 0);
@@ -274,7 +272,7 @@ export function BrowserPairSection({
           </>
         ) : null}
         <Text size="T200" priority="300" className={css.WrapText}>
-          {t('mindroomUi.messages.mindroomReplyDetails.sessionId')}
+          {dt('featureUi.desktopAccess.browser.sessionId', 'Session ID')}
           {': '}
           <bdi dir="ltr">{selectedMac.device_id}</bdi>
         </Text>

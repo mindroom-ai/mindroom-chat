@@ -1216,6 +1216,7 @@
         "relayDescription": "{{mac}}으로 페어링 요청을 보냅니다. Mac에서 6자리 코드를 확인하고 전체 접근 또는 제한을 선택하게 됩니다.",
         "selectMac": "Mac 선택",
         "sendToMac": "{{mac}}(으)로 보내기",
+        "sessionId": "세션 ID",
         "waitingOnMac": "{{mac}}에서 확인 대기 중..."
       },
       "browserControl": {
@@ -1308,7 +1309,6 @@
         "addFolder": "폴더 추가...",
         "allowShellOnMac": "이 Mac에서 셸 명령 허용",
         "foldersLabel": "읽기 전용 폴더",
-        "fullNote": "철회 시까지 전체 접근을 선택하면 철회할 때까지 전체 화면 제어와 셸 자동 승인이 활성화됩니다.",
         "fullReconnectNote": "지속적인 전체 접근을 활성화하려면 한 번 다시 연결해야 합니다(화면 전체 제어 및 철회할 때까지 셸 명령 자동 승인).",
         "fullScreen": "전체 화면 (primary-screen)",
         "gui15m": "15분 동안 제어 허용",

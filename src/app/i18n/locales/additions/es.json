@@ -1256,6 +1256,7 @@
         "relayDescription": "Envía una solicitud de emparejamiento a {{mac}}. Confirmarás el código de 6 dígitos y elegirás acceso completo o límites en tu Mac.",
         "selectMac": "Elegir un Mac",
         "sendToMac": "Enviar a {{mac}}",
+        "sessionId": "ID de sesión",
         "waitingOnMac": "Esperando confirmación en {{mac}}..."
       },
       "browserControl": {
@@ -1352,7 +1353,6 @@
         "addFolder": "Añadir carpeta...",
         "allowShellOnMac": "Permitir comandos de shell en este Mac",
         "foldersLabel": "Carpetas de solo lectura",
-        "fullNote": "El acceso completo hasta revocación habilita el control de pantalla completa y la shell autoaprobada hasta que lo revoques.",
         "fullReconnectNote": "Debes volver a conectar una vez antes de activar el acceso completo persistente (control de toda la pantalla y aprobación automática de comandos de shell hasta que se revoque).",
         "fullScreen": "Pantalla completa (primary-screen)",
         "gui15m": "Permitir control durante 15 min",

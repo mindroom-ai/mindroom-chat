@@ -380,7 +380,7 @@ export function DesktopAccessManage({
       {canUpgrade && (
         <FullAccessDisclosure
           agent={agent}
-          upgrade={needsReconnectForFull ? 'reconnect' : 'switch'}
+          upgrade={showReconnectForFull ? 'reconnect' : 'switch'}
         />
       )}
       {roster}

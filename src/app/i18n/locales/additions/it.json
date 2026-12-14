@@ -1256,6 +1256,7 @@
         "relayDescription": "Invia una richiesta di associazione a {{mac}}. Confermerai il codice a 6 cifre e sceglierai accesso completo o limiti sul tuo Mac.",
         "selectMac": "Scegli un Mac",
         "sendToMac": "Invia a {{mac}}",
+        "sessionId": "ID sessione",
         "waitingOnMac": "In attesa di conferma su {{mac}}..."
       },
       "browserControl": {
@@ -1352,7 +1353,6 @@
         "addFolder": "Aggiungi cartella...",
         "allowShellOnMac": "Consenti comandi shell su questo Mac",
         "foldersLabel": "Cartelle in sola lettura",
-        "fullNote": "L'accesso completo fino alla revoca abilita il controllo a schermo intero e la shell approvata automaticamente fino alla revoca.",
         "fullReconnectNote": "Prima di attivare l’accesso completo persistente, riconnetti l’agente una volta (controllo dell’intero schermo e approvazione automatica dei comandi shell fino alla revoca).",
         "fullScreen": "Schermo intero (primary-screen)",
         "gui15m": "Consenti controllo per 15 min",

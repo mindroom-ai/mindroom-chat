@@ -10,10 +10,12 @@ import * as css from './desktopAccess.css';
 export function DesktopAccessModalHeader({
   title,
   identity,
+  closeDisabled,
   onClose,
 }: {
   title: string;
   identity?: { agentName: string; requester?: string };
+  closeDisabled?: boolean;
   onClose: () => void;
 }) {
   const dt = useDesktopT();
@@ -34,6 +36,7 @@ export function DesktopAccessModalHeader({
       </Box>
       <DialogCloseButton
         label={dt('featureUi.desktopAccess.actions.close', 'Close')}
+        disabled={closeDisabled}
         onClick={onClose}
       />
     </Header>

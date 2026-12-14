@@ -3,6 +3,7 @@ import { withTestAccount } from '../lib/desktopAccessTestFixtures';
 // @vitest-environment jsdom
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { FocusTrap } from 'focus-trap-react';
 import { Provider, createStore } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -36,6 +37,7 @@ import type { disconnectAgentFromThisMac } from './desktopComputerManagement';
 import type { IncomingPairInvite } from './macPairInvite';
 
 const mocks = vi.hoisted(() => ({
+  trapOptions: undefined as React.ComponentProps<typeof FocusTrap>['focusTrapOptions'],
   bridge: undefined as DesktopBridge | undefined,
   shellListeners: new Set<(event: DesktopShellEvent) => void>(),
   mx: undefined as unknown as MatrixClient,
@@ -58,7 +60,10 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('focus-trap-react', () => ({
-  FocusTrap: ({ children }: { children: React.ReactNode }) => children,
+  FocusTrap: ({ children, focusTrapOptions }: React.ComponentProps<typeof FocusTrap>) => {
+    mocks.trapOptions = focusTrapOptions;
+    return children;
+  },
 }));
 
 vi.mock('../lib/nativeShell', () => ({
@@ -661,14 +666,15 @@ describe('DesktopAccessModal', () => {
     );
     mocks.mx = makeRoomClient([{ userId: agentUserId, name: 'Code' }]);
     const store = createStore();
-    store.set(desktopAccessModalAtom, {
-      agentUserId,
-      agentName: 'code',
-      resumeControllerKey: 'second',
-    });
+    const request = { agentUserId, agentName: 'code' };
+    store.set(desktopAccessModalAtom, request);
     renderWithStore(<DesktopAccessModalRenderer />, store);
+    await screen.findByRole('button', { name: 'Edit limits...' });
+    act(() => store.set(desktopAccessModalAtom, { ...request, resumeControllerKey: 'second' }));
 
     const fullChoice = await screen.findByRole('radio', { name: 'Full Access until revoked' });
+    const dialog = screen.getByRole('dialog', { name: /^Edit limits\s*:/ });
+    expect(dialog.classList.contains(css.ModalDialogLimits)).toBe(true);
     const shell = screen.getByRole('switch', { name: 'Allow shell commands on this Mac' });
     const fullScreen = screen.getByRole('switch', { name: 'Full screen (primary-screen)' });
     expect(fullChoice.getAttribute('aria-checked')).toBe('true');
@@ -1230,6 +1236,12 @@ describe('DesktopAccessModal', () => {
         );
         expect(screen.getByText('Restricted access active on this Mac.')).toBeTruthy();
         expect(
+          screen.getByRole('heading', { name: 'Reconnect required for Full Access' })
+        ).toBeTruthy();
+        expect(
+          screen.getByText(/Reconnect code once to re-enable persistent Full Access/)
+        ).toBeTruthy();
+        expect(
           screen.getByRole<HTMLButtonElement>('button', { name: 'Reconnect for Full Access' })
             .disabled
         ).toBe(true);
@@ -1695,7 +1707,14 @@ describe('DesktopAccessModal', () => {
     });
     renderWithStore(<DesktopAccessModalRenderer />, store);
 
-    expect(await screen.findByRole('button', { name: 'Allow Full Access' })).toBeTruthy();
+    const dialog = await screen.findByRole('dialog', {
+      name: /^Mac Computer Access\s*:\s*Helper$/,
+    });
+    expect(await within(dialog).findByRole('button', { name: 'Allow Full Access' })).toBeTruthy();
+    expect(within(dialog).getByText('Helper', { selector: 'dd bdi' })).toBeTruthy();
+    expect(within(dialog).getByTestId('desktop-access-agent-id').textContent).toBe(
+      '@mindroom_helper_t528831bc:matrix.localhost'
+    );
   });
 
   it('keeps a standalone mindroom_router_<ns> agent and falls back to agentName when display names equal userId', () => {
@@ -2475,8 +2494,24 @@ describe('IncomingPairInviteModal', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
     await waitFor(() => {
-      expect(mocks.declineIncomingPairInvite).toHaveBeenCalledWith(mocks.mx, sampleIncoming);
+      expect(mocks.declineIncomingPairInvite).toHaveBeenCalledWith(mocks.mx, sampleIncoming, store);
     });
+  });
+
+  it('shows a decline send failure after the invite has been consumed', async () => {
+    makeDesktopAccessMock(makeSnapshot());
+    mocks.mx = makeRoomClient([]);
+    const store = createStore();
+    store.set(incomingPairInviteAtom, sampleIncoming);
+    mocks.declineIncomingPairInvite.mockImplementationOnce(async () => {
+      store.set(incomingPairInviteAtom, null);
+      throw new Error('Could not notify Chrome on Mac.');
+    });
+    renderWithStore(<IncomingPairInviteModal />, store);
+    fireEvent.click(await screen.findByRole('button', { name: 'Decline' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('Could not notify Chrome on Mac.');
+    expectIdentity();
+    expect(screen.queryByRole('button', { name: 'Decline' })).toBeNull();
   });
 
   it.each(['GUI', 'shell-only'])(
@@ -2538,21 +2573,37 @@ describe('IncomingPairInviteModal', () => {
     }
   );
 
-  it('discloses the identity when approval fails', async () => {
+  it('locks dismissal while approval is pending and discloses the identity on failure', async () => {
     makeDesktopAccessMock(makeSnapshot());
     mocks.mx = makeRoomClient([]);
-    mocks.approveIncomingPairInvite.mockRejectedValueOnce(
-      new Error('Ownership could not be verified.')
+    let failApproval!: (error: Error) => void;
+    mocks.approveIncomingPairInvite.mockReturnValueOnce(
+      new Promise<never>((_, reject) => {
+        failApproval = reject;
+      })
     );
     const store = createStore();
     store.set(incomingPairInviteAtom, sampleIncoming);
     renderWithStore(<IncomingPairInviteModal />, store);
-    fireEvent.click(await screen.findByRole('button', { name: 'Allow Full Access' }));
+    const allow = await screen.findByRole('button', { name: 'Allow Full Access' });
+    const close = screen.getByRole('button', { name: 'Close' });
+    const { clickOutsideDeactivates, escapeDeactivates } = mocks.trapOptions!;
+    if (typeof clickOutsideDeactivates !== 'function' || typeof escapeDeactivates !== 'function') {
+      throw new Error('Expected dynamic dismiss handlers');
+    }
+    fireEvent.click(allow);
+    expect(close).toHaveProperty('disabled', true);
+    expect(clickOutsideDeactivates(new MouseEvent('mousedown'))).toBe(false);
+    expect(escapeDeactivates(new KeyboardEvent('keydown', { key: 'Escape' }))).toBe(false);
+    expect(mocks.declineIncomingPairInvite).not.toHaveBeenCalled();
+
+    failApproval(new Error('Ownership could not be verified.'));
     expect(
       await screen.findByRole('dialog', {
         name: /^Could not pair\s*:\s*code\s*,\s*Chrome on Mac$/,
       })
     ).toBeTruthy();
+    expect(close).toHaveProperty('disabled', false);
     expectIdentity();
   });
 

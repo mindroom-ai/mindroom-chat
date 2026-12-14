@@ -1236,6 +1236,7 @@
         "relayDescription": "{{mac}} cihazına bir eşleştirme isteği gönderin. Mac'inizde 6 haneli kodu onaylayıp Tam Erişim veya sınırları seçeceksiniz.",
         "selectMac": "Bir Mac seçin",
         "sendToMac": "{{mac}} cihazına gönder",
+        "sessionId": "Oturum kimliği",
         "waitingOnMac": "{{mac}} üzerinde onay bekleniyor..."
       },
       "browserControl": {
@@ -1330,7 +1331,6 @@
         "addFolder": "Klasör ekle...",
         "allowShellOnMac": "Bu Mac'te kabuk komutlarına izin ver",
         "foldersLabel": "Salt okunur klasörler",
-        "fullNote": "İptal edilene kadar Tam Erişim, iptal edilene dek tam ekran kontrolünü ve otomatik onaylı kabuğu etkinleştirir.",
         "fullReconnectNote": "Kalıcı Tam Erişimi etkinleştirmek için bir kez yeniden bağlanmanız gerekir (tam ekran denetimi ve iptal edilene kadar kabuk komutlarının otomatik onayı).",
         "fullScreen": "Tam ekran (primary-screen)",
         "gui15m": "15 dk kontrol izni ver",

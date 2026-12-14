@@ -1236,6 +1236,7 @@
         "relayDescription": "Sende eine Kopplungsanfrage an {{mac}}. Du bestätigst den 6-stelligen Code und wählst Vollzugriff oder Grenzen auf deinem Mac.",
         "selectMac": "Mac auswählen",
         "sendToMac": "An {{mac}} senden",
+        "sessionId": "Sitzungs-ID",
         "waitingOnMac": "Warte auf Bestätigung auf {{mac}}..."
       },
       "browserControl": {
@@ -1330,7 +1331,6 @@
         "addFolder": "Ordner hinzufügen...",
         "allowShellOnMac": "Shell-Befehle auf diesem Mac erlauben",
         "foldersLabel": "Schreibgeschützte Ordner",
-        "fullNote": "Vollzugriff bis zum Widerruf aktiviert Vollbildsteuerung und automatisch genehmigte Shell-Befehle bis zum Widerruf.",
         "fullReconnectNote": "Diese Verbindung muss einmal neu hergestellt werden, bevor dauerhafter Vollzugriff möglich ist (Steuerung des gesamten Bildschirms und automatische Genehmigung von Shell-Befehlen bis zum Widerruf).",
         "fullScreen": "Vollbild (primary-screen)",
         "gui15m": "Steuerung für 15 Min. erlauben",

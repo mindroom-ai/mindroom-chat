@@ -124,10 +124,10 @@ export const Block = style({ display: 'block' });
 
 export const PickerDetail = style([Block, WrapText, { fontFamily: 'monospace' }]);
 
-export const PickerRow = style([
-  WrapAction,
-  { width: '100%', selectors: { '&&': { justifyContent: 'space-between', textAlign: 'start' } } },
-]);
+export const PickerRow = style({
+  width: '100%',
+  selectors: { '&&': { justifyContent: 'space-between', textAlign: 'start' } },
+});
 globalStyle(`${Choice} > svg, ${PickerRow} > svg`, { flexShrink: 0 });
 
 export const PairedAgentActions = style([
@@ -191,28 +191,13 @@ export const StatusBanner = style({
   paddingBlock: config.space.S200,
   paddingInline: config.space.S300,
   borderRadius: config.radii.R400,
+  backgroundColor: color.Warning.Container,
+  color: color.Warning.OnContainer,
+  border: `${config.borderWidth.B300} solid ${color.Warning.ContainerLine}`,
 });
 
 globalStyle(`${StatusBanner} svg`, {
   flexShrink: 0,
-});
-
-export const StatusBannerTone = styleVariants({
-  active: {
-    backgroundColor: color.Success.Container,
-    color: color.Success.OnContainer,
-    border: `${config.borderWidth.B300} solid ${color.Success.ContainerLine}`,
-  },
-  waiting: {
-    backgroundColor: color.Warning.Container,
-    color: color.Warning.OnContainer,
-    border: `${config.borderWidth.B300} solid ${color.Warning.ContainerLine}`,
-  },
-  critical: {
-    backgroundColor: color.Critical.Container,
-    color: color.Critical.OnContainer,
-    border: `${config.borderWidth.B300} solid ${color.Critical.ContainerLine}`,
-  },
 });
 
 export const PairedComputersList = style({ listStyle: 'none', margin: 0, padding: 0 });

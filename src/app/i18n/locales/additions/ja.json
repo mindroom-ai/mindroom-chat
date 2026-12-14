@@ -1216,6 +1216,7 @@
         "relayDescription": "{{mac}} にペアリングリクエストを送信します。Mac で 6 桁のコードを確認し、フルアクセスまたは制限を選択します。",
         "selectMac": "Mac を選択",
         "sendToMac": "{{mac}} に送信",
+        "sessionId": "セッション ID",
         "waitingOnMac": "{{mac}} での確認を待機しています..."
       },
       "browserControl": {
@@ -1308,7 +1309,6 @@
         "addFolder": "フォルダを追加...",
         "allowShellOnMac": "この Mac でシェルコマンドを許可",
         "foldersLabel": "読み取り専用フォルダ",
-        "fullNote": "取り消すまでフルアクセスを有効にすると、取り消すまでフルスクリーン操作とシェルの自動承認が有効になります。",
         "fullReconnectNote": "永続的なフルアクセス（画面全体の操作と、取り消すまでのシェルコマンドの自動承認）を有効にするには、一度再接続が必要です。",
         "fullScreen": "フルスクリーン (primary-screen)",
         "gui15m": "15 分間操作を許可",

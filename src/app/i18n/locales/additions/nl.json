@@ -1236,6 +1236,7 @@
         "relayDescription": "Stuur een koppelverzoek naar {{mac}}. Je bevestigt de 6-cijferige code en kiest volledige toegang of grenzen op je Mac.",
         "selectMac": "Kies een Mac",
         "sendToMac": "Versturen naar {{mac}}",
+        "sessionId": "Sessie-ID",
         "waitingOnMac": "Wachten op bevestiging op {{mac}}..."
       },
       "browserControl": {
@@ -1330,7 +1331,6 @@
         "addFolder": "Map toevoegen...",
         "allowShellOnMac": "Shell-opdrachten op deze Mac toestaan",
         "foldersLabel": "Alleen-lezen mappen",
-        "fullNote": "Volledige toegang tot intrekking schakelt volledige schermbediening en automatisch goedgekeurde shell-opdrachten in tot je deze intrekt.",
         "fullReconnectNote": "Verbind één keer opnieuw voordat je blijvende volledige toegang inschakelt (bediening van het hele scherm en automatische goedkeuring van shellopdrachten tot intrekking).",
         "fullScreen": "Volledig scherm (primary-screen)",
         "gui15m": "Bediening 15 min toestaan",

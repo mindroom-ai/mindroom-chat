@@ -1,4 +1,4 @@
-import { dirname, resolve } from 'node:path';
+import { dirname, resolve, sep } from 'node:path';
 import ts from 'typescript';
 import { expect, it } from 'vitest';
 import {
@@ -27,7 +27,7 @@ const shells = new Set(
 );
 const rawControls = new Set<string>(['Button', 'Input', 'TextArea']);
 const modulePath = (file: string) => file.replace(/\.tsx$/, '');
-type Finding = 'Button' | 'Input' | 'TextArea' | 'ActionBar';
+type Finding = 'Button' | 'NativeButton' | 'Input' | 'TextArea' | 'ActionBar';
 type Binding = { module: string; name: string };
 type Tag = ts.JsxOpeningElement | ts.JsxSelfClosingElement;
 const tagOf = (node: ts.Node): Tag | undefined =>
@@ -78,13 +78,36 @@ const attrIs = (tag: Tag, name: string, value: string) =>
     return literal !== undefined && ts.isStringLiteral(literal) && literal.text === value;
   });
 
+const uiPrefix = `${appFile('ui')}${sep}`;
+const kitButton = appFile('ui/kit/Button');
+
+function actionCount(node: ts.Node, bindingOf: (tag: Tag) => Binding): number {
+  const tag = tagOf(node);
+  if (tag) {
+    const { name, module } = bindingOf(tag);
+    return Number(
+      tag.tagName.getText() === 'button' ||
+        (name === 'Button' && module === 'folds') ||
+        (name === 'KitButton' && module === kitButton)
+    );
+  }
+  if (ts.isConditionalExpression(node)) {
+    return Math.max(actionCount(node.whenTrue, bindingOf), actionCount(node.whenFalse, bindingOf));
+  }
+  // Look through fragments and conditional JSX, not through unrelated child controls.
+  let count = 0;
+  ts.forEachChild(node, (part) => {
+    count += actionCount(part, bindingOf);
+  });
+  return count;
+}
+
 function dialogFindings(sources: ts.SourceFile[]) {
   const modules = new Map(
     sources.map((source) => [modulePath(source.fileName), indexSource(source)])
   );
   const findings = new Map<ts.Node, Finding>();
   const visited = new WeakMap<ts.Node, number>();
-  const ui = appFile('ui');
   const scan = (file: ReturnType<typeof indexSource>, node: ts.Node, hopsLeft: number) => {
     const previousHops = visited.get(node);
     if (previousHops !== undefined && previousHops >= hopsLeft) return;
@@ -96,35 +119,18 @@ function dialogFindings(sources: ts.SourceFile[]) {
       if (shell) hopsLeft = 2;
       if (hopsLeft >= 0) {
         if (module === 'folds' && rawControls.has(name)) findings.set(tag, name as Finding);
+        if (tag.tagName.getText() === 'button') findings.set(tag, 'NativeButton');
         const actionBar =
           tag.tagName.getText() === 'footer' ||
           (module === 'folds' &&
             name === 'Box' &&
             (attrIs(tag, 'justifyContent', 'End') || attrIs(tag, 'as', 'footer')));
-        if (actionBar && ts.isJsxElement(node)) {
-          const actionCount = (child: ts.Node): number => {
-            const action = tagOf(child);
-            if (action) {
-              const binding = file.bindingOf(action);
-              return Number(
-                action.tagName.getText() === 'button' ||
-                  (binding.name === 'Button' && binding.module === 'folds') ||
-                  (binding.name === 'KitButton' && binding.module === `${ui}/kit/Button`)
-              );
-            }
-            if (ts.isConditionalExpression(child)) {
-              return Math.max(actionCount(child.whenTrue), actionCount(child.whenFalse));
-            }
-            // Look through fragments and conditional JSX, not through unrelated child controls.
-            let count = 0;
-            ts.forEachChild(child, (part) => {
-              count += actionCount(part);
-            });
-            return count;
-          };
-          if (node.children.reduce((count, child) => count + actionCount(child), 0) > 1) {
-            findings.set(tag, 'ActionBar');
-          }
+        if (
+          actionBar &&
+          ts.isJsxElement(node) &&
+          node.children.reduce((count, child) => count + actionCount(child, file.bindingOf), 0) > 1
+        ) {
+          findings.set(tag, 'ActionBar');
         }
         // After shell > content > view, follow only same-file JSX helpers, not more imports.
         // Shells and shared UI stay opaque.
@@ -133,7 +139,7 @@ function dialogFindings(sources: ts.SourceFile[]) {
           (hopsLeft > 0 || sameFile) &&
           !shell &&
           /^[A-Z]/.test(name) &&
-          !module.startsWith(`${ui}/`)
+          !module.startsWith(uiPrefix)
             ? modules.get(module)
             : undefined;
         const component = target?.components.get(name);
@@ -172,9 +178,9 @@ it('checks dialog interiors without ratcheting unrelated buttons on mixed pages'
       import {Content as Interior} from './Content';
       import {PageAction} from './PageAction';
       export function Mixed() {
-        return <><Layout justifyContent="End"><OldButton/><OldButton/></Layout><PageAction/>
+        return <><Layout justifyContent="End"><OldButton/><OldButton/></Layout><button/><PageAction/>
           <Shell><Interior/><Layout justifyContent="End"><KitButton/>{show && <KitButton/>}</Layout>
-            <footer><SheetActions><KitButton/><KitButton/></SheetActions></footer>
+            <footer><SheetActions><KitButton/><KitButton/></SheetActions></footer><button/>
           </Shell>
         </>;
       }
@@ -201,12 +207,12 @@ it('checks dialog interiors without ratcheting unrelated buttons on mixed pages'
         'PageAction',
         `
       import {Button as OldButton} from 'folds';
-      export const PageAction = () => <OldButton/>;
+      export const PageAction = () => <><OldButton/><button/></>;
     `
       ),
     ])
   ).toEqual({
-    'probe/Mixed.tsx': { ActionBar: 1 },
+    'probe/Mixed.tsx': { ActionBar: 1, NativeButton: 1 },
     'probe/Views.tsx': { Button: 1, Input: 1, TextArea: 1 },
   });
 });
@@ -243,16 +249,21 @@ const legacy = {
   'account/verification/VerificationRequestDialog.tsx': { Button: 7 },
   'activity/ActivityList.tsx': { Button: 4 },
   'agent-audit/AgentActionDetailModal.tsx': { Button: 1 },
+  'command-palette/CommandPalette.tsx': { NativeButton: 2 },
   'composer/voice/VoiceRecorderDialog.tsx': { Button: 2, ActionBar: 1 },
+  'desktop-profiles/ProfilesDialog.tsx': { NativeButton: 1 },
+  'members/invite/InviteUserPrompt.tsx': { NativeButton: 3 },
   'messages/Message.tsx': { Button: 2, ActionBar: 1 },
   'messages/reminders/RemindMeDialog.tsx': { Button: 1, Input: 1, TextArea: 1 },
+  'messages/reply/ReplyDetails.tsx': { NativeButton: 2 },
   'messages/viewers/ImageViewer.tsx': { Button: 3 },
   'rooms/create/CreateRoom.tsx': { Button: 1, Input: 1, TextArea: 1 },
+  'rooms/create/CreateRoomAccessSelector.tsx': { NativeButton: 1 },
   'rooms/create/CreateRoomAliasInput.tsx': { Input: 1 },
   'rooms/create/CreateSubRoomDialog.tsx': { Button: 1, Input: 1 },
   'rooms/create/RoomVersionSelector.tsx': { Button: 1 },
   'schedules/ConfirmBar.tsx': { Button: 2 },
-  'schedules/RoomSchedulesDialog.tsx': { Button: 3 },
+  'schedules/RoomSchedulesDialog.tsx': { Button: 3, NativeButton: 3 },
   'server-admin/CopyInvitation.tsx': { Button: 1 },
   'server-admin/InviteDialog.tsx': { Button: 3, TextArea: 1, ActionBar: 1 },
   'settings/SettingsSearch.tsx': { Input: 1 },
@@ -262,7 +273,7 @@ const legacy = {
   'shell/SpecVersions.tsx': { Button: 3 },
   'spaces/AddExistingModal.tsx': { Input: 1 },
   'threads/ThreadActionsMenu.tsx': { Button: 1 },
-  'threads/overview/ResolveOldThreadsDialog.tsx': { Button: 4, ActionBar: 1 },
+  'threads/overview/ResolveOldThreadsDialog.tsx': { Button: 4, ActionBar: 1, NativeButton: 1 },
   'timeline/jump-to-time/JumpToTime.tsx': { Button: 1 },
   'tour/TourDialog.tsx': { Button: 4 },
   'triggers/RoomTriggerRow.tsx': { Button: 2 },

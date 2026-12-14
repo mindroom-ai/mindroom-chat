@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import classNames from 'classnames';
 import { Text } from 'folds';
+import { useStore } from 'jotai';
 import {
   AuthenticationCancelled,
   useAuthenticatedAction,
@@ -17,6 +18,7 @@ import { DesktopAccessModalHeader, MacAccessIdentity } from './DesktopAccessModa
 import {
   approveIncomingPairInvite,
   declineIncomingPairInvite,
+  incomingPairInviteAtom,
   type IncomingPairInvite,
 } from './macPairInvite';
 import {
@@ -57,6 +59,7 @@ export function IncomingPairInviteModalDialog({
 }) {
   const dt = useDesktopT();
   const mx = useMatrixClient();
+  const store = useStore();
   const { run: runUia, prompt: uiaPrompt } = useAuthenticatedAction();
   const [showLimits, setShowLimits] = useState(false);
   const [busyAction, setBusyAction] = useState<BusyAction>(null);
@@ -92,10 +95,17 @@ export function IncomingPairInviteModalDialog({
     setBusyAction('decline');
     setError(null);
     try {
-      await declineIncomingPairInvite(mx, incoming);
+      await declineIncomingPairInvite(mx, incoming, store);
       setShowLimits(false);
     } catch (cause) {
-      setError(errorMessage(cause));
+      const message = errorMessage(cause);
+      // Decline consumes the invite before sending the response. Keep the error visible without it.
+      if (store.get(incomingPairInviteAtom) === null) {
+        setShowLimits(false);
+        setOutcome({ kind: 'error', ...inviteIdentity(incoming), message });
+      } else {
+        setError(message);
+      }
     } finally {
       setBusyAction(null);
     }
@@ -140,12 +150,18 @@ export function IncomingPairInviteModalDialog({
     <>
       <Modal500
         requestClose={handleClose}
+        closeDisabled={busy}
         fitContent
         focusDialog
         narrow={!showLimits}
         className={classNames(css.ModalDialog, showLimits && css.ModalDialogLimits)}
       >
-        <DesktopAccessModalHeader title={title} identity={identity} onClose={handleClose} />
+        <DesktopAccessModalHeader
+          title={title}
+          identity={identity}
+          closeDisabled={busy}
+          onClose={handleClose}
+        />
         <IncomingPairInviteBody
           identity={identity}
           incoming={incoming}

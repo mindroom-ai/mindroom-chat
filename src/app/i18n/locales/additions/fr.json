@@ -1256,6 +1256,7 @@
         "relayDescription": "Envoyez une demande d'association à {{mac}}. Vous confirmerez le code à 6 chiffres et choisirez l'accès complet ou des limites sur votre Mac.",
         "selectMac": "Choisir un Mac",
         "sendToMac": "Envoyer vers {{mac}}",
+        "sessionId": "ID de session",
         "waitingOnMac": "En attente de confirmation sur {{mac}}..."
       },
       "browserControl": {
@@ -1352,7 +1353,6 @@
         "addFolder": "Ajouter un dossier...",
         "allowShellOnMac": "Autoriser les commandes shell sur ce Mac",
         "foldersLabel": "Dossiers en lecture seule",
-        "fullNote": "L'accès complet jusqu'à révocation active le contrôle plein écran et le shell auto-approuvé jusqu'à révocation.",
         "fullReconnectNote": "Cette connexion doit être rétablie une fois avant d’activer l’accès complet persistant (contrôle de tout l’écran et approbation automatique des commandes shell jusqu’à révocation).",
         "fullScreen": "Plein écran (primary-screen)",
         "gui15m": "Autoriser le contrôle pendant 15 min",

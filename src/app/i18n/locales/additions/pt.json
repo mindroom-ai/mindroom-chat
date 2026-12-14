@@ -1256,6 +1256,7 @@
         "relayDescription": "Envie um pedido de emparelhamento para {{mac}}. Vai confirmar o código de 6 dígitos e escolher acesso total ou limites no seu Mac.",
         "selectMac": "Escolher um Mac",
         "sendToMac": "Enviar para {{mac}}",
+        "sessionId": "ID da sessão",
         "waitingOnMac": "Aguardando confirmação em {{mac}}..."
       },
       "browserControl": {
@@ -1352,7 +1353,6 @@
         "addFolder": "Adicionar pasta...",
         "allowShellOnMac": "Permitir comandos shell neste Mac",
         "foldersLabel": "Pastas só de leitura",
-        "fullNote": "O acesso total até revogação ativa o controlo de ecrã inteiro e a shell aprovada automaticamente até ser revogado.",
         "fullReconnectNote": "É necessário voltar a ligar uma vez antes de ativar o acesso total persistente (controlo de todo o ecrã e aprovação automática de comandos de shell até à revogação).",
         "fullScreen": "Ecrã inteiro (primary-screen)",
         "gui15m": "Permitir controlo por 15 min",

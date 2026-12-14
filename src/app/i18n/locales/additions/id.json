@@ -1216,6 +1216,7 @@
         "relayDescription": "Kirim permintaan pemasangan ke {{mac}}. Anda akan mengonfirmasi kode 6 digit dan memilih Akses Penuh atau batasan di Mac Anda.",
         "selectMac": "Pilih Mac",
         "sendToMac": "Kirim ke {{mac}}",
+        "sessionId": "ID sesi",
         "waitingOnMac": "Menunggu konfirmasi di {{mac}}..."
       },
       "browserControl": {
@@ -1308,7 +1309,6 @@
         "addFolder": "Tambah folder...",
         "allowShellOnMac": "Izinkan perintah shell di Mac ini",
         "foldersLabel": "Folder baca-saja",
-        "fullNote": "Akses Penuh hingga dicabut mengaktifkan kontrol layar penuh dan persetujuan otomatis shell hingga dicabut.",
         "fullReconnectNote": "Koneksi ini perlu disambungkan ulang sekali sebelum mengaktifkan Akses Penuh yang persisten (kontrol seluruh layar dan persetujuan otomatis untuk perintah shell hingga dicabut).",
         "fullScreen": "Layar penuh (primary-screen)",
         "gui15m": "Izinkan kontrol selama 15 mnt",
