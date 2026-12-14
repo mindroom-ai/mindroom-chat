@@ -6,7 +6,14 @@ import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import { getLatestMessageContent } from '../../matrix/room';
 import { getLiveReplyStore } from '../../messages/live/liveReplyStore';
+import { createBottomFollowOwner, type ScrollToBottomState } from '../bottomFollowOwner';
 import { SCROLL_QUIESCENCE_IDLE_MS, SCROLL_SESSION_STALE_MS } from '../scrollQuiescence';
+import {
+  contentResizeEntries,
+  stubResizeObserver,
+  stubScrollGeometry,
+} from '../test-utils/liveEndFixture';
+import { useTimelineLiveEnd } from '../timelineLiveEnd';
 import { useReaderScrollWait } from '../useReaderScrollWait';
 import { LiveReplyMessageContent } from './LiveReplyMessageContent';
 
@@ -82,6 +89,11 @@ describe('LiveReplyMessageContent', () => {
   } as unknown as MatrixClient;
   let renderer: ReactTestRenderer | undefined;
   let scroller: HTMLDivElement;
+  const scrollToBottomRef = { current: { count: 0, smooth: false } as ScrollToBottomState };
+  const atLiveEndRef = { current: true };
+  const latestAtTopRef = { current: false };
+  const contentRef = { current: null as HTMLDivElement | null };
+  let bottomFollow: ReturnType<typeof createBottomFollowOwner>;
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -89,6 +101,10 @@ describe('LiveReplyMessageContent', () => {
     scroller = document.createElement('div');
     document.body.append(scroller);
     scroller.scrollTop = 500;
+    scrollToBottomRef.current = { count: 0, smooth: false };
+    bottomFollow = createBottomFollowOwner(() => scrollToBottomRef.current.count);
+    atLiveEndRef.current = true;
+    contentRef.current = scroller.appendChild(document.createElement('div'));
   });
 
   afterEach(() => {
@@ -101,6 +117,7 @@ describe('LiveReplyMessageContent', () => {
     window.dispatchEvent(new Event('touchcancel'));
     vi.runOnlyPendingTimers();
     vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
 
   function Harness({
@@ -114,7 +131,20 @@ describe('LiveReplyMessageContent', () => {
     event: MatrixEvent;
     editedEvent?: MatrixEvent;
   }) {
-    const getReaderScrollWait = useReaderScrollWait(classic ? scroller : null);
+    const getReaderScrollWait = useReaderScrollWait(classic ? scroller : null, {
+      atLiveEndRef,
+      latestAtTopRef,
+      scrollToBottomRef,
+    });
+    useTimelineLiveEnd({
+      scrollElement: classic ? scroller : null,
+      contentRef,
+      atLiveEndRef,
+      bottomFollow,
+      scrollToBottomRef,
+      liveReplies: getLiveReplyStore(mx),
+      roomId: ROOM,
+    });
     return (
       <MatrixClientProvider value={mx}>
         <LiveReplyMessageContent
@@ -122,7 +152,7 @@ describe('LiveReplyMessageContent', () => {
           getReaderScrollWait={classic ? getReaderScrollWait : undefined}
           mEvent={event}
           displayName="Agent"
-          msgType="m.text"
+          msgType={content.msgtype ?? 'm.text'}
           ts={1}
           getContent={(() => content) as never}
           urlPreview
@@ -211,6 +241,54 @@ describe('LiveReplyMessageContent', () => {
     await advance(SCROLL_QUIESCENCE_IDLE_MS);
     expect(shown().getContent().body).toBe('Third line');
   });
+
+  it.each([
+    { gap: 0, atLiveEnd: true, updated: true, follows: true },
+    { gap: 40, atLiveEnd: true, updated: true, follows: false },
+    { gap: 0, atLiveEnd: false, updated: true, follows: false },
+    { gap: 0, atLiveEnd: true, updated: false, follows: false },
+  ])(
+    'follows only a changed presentation at the live edge (gap: $gap, live: $atLiveEnd, updated: $updated)',
+    async ({ gap, atLiveEnd, updated, follows }) => {
+      const observer = stubResizeObserver();
+      const sizes = { scrollHeight: 1000, clientHeight: 400 };
+      const scrollTo = (top: number) => {
+        scroller.scrollTop = top;
+        scroller.dispatchEvent(new Event('scroll'));
+      };
+      stubScrollGeometry(scroller, sizes, 500);
+      scroller.scrollTo = (options?: number | ScrollToOptions, y?: number) =>
+        scrollTo((typeof options === 'object' ? options.top : y) ?? 0);
+      atLiveEndRef.current = atLiveEnd;
+      const measure = (height: number) => {
+        sizes.scrollHeight = height;
+        act(() => observer.resize(contentResizeEntries(contentRef.current!, height)));
+      };
+      const event = reply();
+      const renderEdit = (id: string, ts: number, body: string) => {
+        const edit = replacement(id, ts, body);
+        render(getLatestMessageContent(event, edit), true, event, edit);
+      };
+      renderEdit('$first', 2, 'First line');
+      measure(1000);
+      scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: 100 }));
+      scrollTo(520);
+      // Still above the bottom when the edit arrives: the arrival has not requested a pin.
+      const nextBody = updated ? 'Second line' : 'First line';
+      renderEdit('$second', 3, nextBody);
+      expect(shown().getContent().body).toBe('First line');
+      scrollTo(600 - gap);
+      scroller.dispatchEvent(new Event('scrollend'));
+      await advance(SCROLL_QUIESCENCE_IDLE_MS);
+      expect(shown().getContent().body).toBe(nextBody);
+
+      // Growth at release and on a later measurement pass, without an arrival or live frame.
+      measure(1060);
+      expect(scroller.scrollTop).toBe(follows ? 660 : 600 - gap);
+      measure(1090);
+      expect(scroller.scrollTop).toBe(follows ? 690 : 600 - gap);
+    }
+  );
 
   it.each([false, true])(
     'immediately shows the fallback when the displayed streaming edit is redacted (bundled: %s)',

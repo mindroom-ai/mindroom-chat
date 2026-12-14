@@ -166,7 +166,11 @@ export function RoomRowsTimeline({
     scrollToBottomRef: state.scrollToBottomRef,
   });
   const { scrollRef, scrollElement, getScrollElement, latestAtTopRef, bottomFollow } = scroll;
-  const getReaderScrollWait = useReaderScrollWait(showThreadRepliesInRoom ? scrollElement : null);
+  const getReaderScrollWait = useReaderScrollWait(showThreadRepliesInRoom ? scrollElement : null, {
+    atLiveEndRef: state.atLiveEndRef,
+    latestAtTopRef,
+    scrollToBottomRef: state.scrollToBottomRef,
+  });
   const unreadMarkerShown = useShownInScrollArea(unreadMarker, scrollElement);
   const readerScrolledRef = useViewScopedFlag(viewKey);
 

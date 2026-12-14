@@ -1,19 +1,49 @@
-import { useCallback, useLayoutEffect, useRef } from 'react';
+import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react';
+import { isAtLatestEdge } from '../event-store/timeline/timelineScrollUtils';
+import { requestBottomPin, type ScrollToBottomState } from './bottomFollowOwner';
 import { waitForScrollQuiescence, wheelCanScroll } from './scrollQuiescence';
 
-export type GetReaderScrollWait = () => Promise<void> | undefined;
+type ReaderScrollWait = {
+  rest: Promise<void>;
+  preserveLiveEnd: () => void;
+};
+
+export type GetReaderScrollWait = () => ReaderScrollWait | undefined;
 
 /** One quiet-window wait per scroller. A programmatic scroll cannot start it. */
-export function useReaderScrollWait(scroller: HTMLElement | null): GetReaderScrollWait {
-  const pending = useRef<Promise<void>>(undefined);
+export function useReaderScrollWait(
+  scroller: HTMLElement | null,
+  {
+    atLiveEndRef,
+    latestAtTopRef,
+    scrollToBottomRef,
+  }: {
+    atLiveEndRef: RefObject<boolean>;
+    latestAtTopRef: RefObject<boolean>;
+    scrollToBottomRef: RefObject<ScrollToBottomState>;
+  }
+): GetReaderScrollWait {
+  const pending = useRef<ReaderScrollWait>(undefined);
   useLayoutEffect(() => {
     if (!scroller) return;
+    // A held reply may have arrived above the edge. Recheck just before its growth is revealed,
+    // and let the existing follow owner handle it like a live edit if the reader has reached it.
+    const preserveLiveEnd = () => {
+      if (
+        scroller.isConnected &&
+        atLiveEndRef.current &&
+        isAtLatestEdge(scroller, latestAtTopRef.current)
+      ) {
+        requestBottomPin(scrollToBottomRef, false, { followGrowth: true });
+      }
+    };
     const start = () => {
       if (pending.current) return;
       const rest = waitForScrollQuiescence(scroller, { maxWaitMs: Infinity });
-      pending.current = rest;
+      const wait = { rest, preserveLiveEnd };
+      pending.current = wait;
       void rest.then(() => {
-        if (pending.current === rest) pending.current = undefined;
+        if (pending.current === wait) pending.current = undefined;
       });
     };
     const onWheel = (event: WheelEvent) => {
@@ -26,6 +56,6 @@ export function useReaderScrollWait(scroller: HTMLElement | null): GetReaderScro
       scroller.removeEventListener('touchmove', start, true);
       pending.current = undefined;
     };
-  }, [scroller]);
+  }, [scroller, atLiveEndRef, latestAtTopRef, scrollToBottomRef]);
   return useCallback(() => pending.current, []);
 }

@@ -28,6 +28,17 @@ const isEditRedacted = (
   return !!room && !!id && isKnownRedactedEventId(room, id);
 };
 
+// Resolving a durable edit may produce a new outer content object without changing the message.
+const samePresentation = (before: LiveReplyContent, latest: LiveReplyContent): boolean => {
+  if (before.live !== latest.live) return false;
+  if (before.content === latest.content) return true;
+  const keys = Object.keys(before.content);
+  return (
+    keys.length === Object.keys(latest.content).length &&
+    keys.every((key) => Object.is(before.content[key], latest.content[key]))
+  );
+};
+
 /**
  * Message content of an agent reply with its live reply frames (MSC2477 ephemeral events) laid
  * over the durable edit while the reply streams. URL previews wait for the final edit: a live
@@ -63,19 +74,22 @@ export function LiveReplyMessageContent({
   const held = hold ? before : undefined;
   const { content, live } = held ?? latest;
   const edit = held ? held.edit : editedEvent;
+  const deferred = !!held && !samePresentation(held, latest);
 
   // Remember only committed presentation, not intermediate renders or store frames.
   useLayoutEffect(() => {
     committed.current = identity ? { identity, content, live, edit } : undefined;
     if (!hold) return;
     let current = true;
-    void hold.then(() => {
-      if (current) repaint();
+    void hold.rest.then(() => {
+      if (!current) return;
+      if (deferred) hold.preserveLiveEnd();
+      repaint();
     });
     return () => {
       current = false;
     };
-  }, [identity, content, live, edit, hold]);
+  }, [identity, content, live, edit, hold, deferred]);
   const getLiveContent = useCallback(() => content, [content]) as <T>() => T;
 
   return (
