@@ -2,6 +2,7 @@ import { devices, expect, test } from '@playwright/test';
 import { getHomeserver, getPrimaryCredentials } from '../env';
 import { readSessionStore } from '../helpers/accounts';
 import { loginWithPassword } from '../helpers/auth';
+import { COMPACT_VIEW, expectCompactCardCount, walkCompactCards } from '../helpers/compactCards';
 import {
   createPrivateRoom,
   loginToMatrix,
@@ -157,19 +158,17 @@ test('restores all 400 downloaded threads behind a long room history while offli
   await expect(reopened.getByText('Showing 400 threads', { exact: true })).toHaveCount(1, {
     timeout: 5_000,
   });
-  await expect(reopened.locator(`[data-thread-root-id="${roots[0]}"]`)).toContainText(
-    'Saved overview summary',
-    { timeout: 5_000 }
-  );
-  await expect(reopened.locator(`[data-thread-root-id="${roots[1]}"]`)).toContainText(
-    'Cached reply 1',
-    { timeout: 5_000 }
-  );
-  await expect(reopened.locator(`[data-thread-root-id="${roots[0]}"]`)).toContainText(
-    'Cached reply 0',
-    { timeout: 5_000 }
-  );
-  await reopened.locator(`[data-thread-root-id="${roots[0]}"]`).click();
+  const view = reopened.locator(`${COMPACT_VIEW}:not([inert], [inert] *)`);
+  await expectCompactCardCount(view, 400, { timeout: 5_000 });
+  const first = `button[data-thread-root-id="${roots[0]}"]:not([inert] *)`;
+  const second = `button[data-thread-root-id="${roots[1]}"]:not([inert] *)`;
+  await walkCompactCards(view, first);
+  await expect(view.locator(first)).toContainText('Saved overview summary', { timeout: 5_000 });
+  await walkCompactCards(view, second);
+  await expect(view.locator(second)).toContainText('Cached reply 1', { timeout: 5_000 });
+  await walkCompactCards(view, first);
+  await expect(view.locator(first)).toContainText('Cached reply 0', { timeout: 5_000 });
+  await view.locator(first).click();
   await expect(reopened.getByText('Saved overview summary', { exact: true }).first()).toBeVisible();
   await expect(reopened.getByText('Cached reply 0', { exact: true })).toBeVisible();
   const newReply = await sendRoomMessage(homeserver, session.accessToken, roomId, {
@@ -192,7 +191,8 @@ test('restores all 400 downloaded threads behind a long room history while offli
   }
   await expect(reopened.locator(`[data-message-id="${newReply}"]`)).toBeVisible();
   await reopened.goBack();
-  await expect(reopened.locator(`[data-thread-root-id="${roots[0]}"]`)).toContainText(
-    'Arrived during offline startup'
-  );
+  await expect(view).toBeVisible();
+  await expectCompactCardCount(view, 400, { timeout: 5_000 });
+  await walkCompactCards(view, first);
+  await expect(view.locator(first)).toContainText('Arrived during offline startup');
 });
