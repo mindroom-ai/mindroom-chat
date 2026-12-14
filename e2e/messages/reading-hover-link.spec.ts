@@ -15,7 +15,8 @@ const openFollowUp = async (
   page: Page,
   body: string,
   extra?: Record<string, unknown>,
-  preceding = 'The draft is ready for a final review.'
+  preceding = 'The draft is ready for a final review.',
+  { rootByReader = false } = {}
 ) => {
   test.skip(!(await disposableHomeserverIsUp()), 'Test homeserver is not running.');
   test.setTimeout(120_000);
@@ -27,7 +28,7 @@ const openFollowUp = async (
     invite: [reader.userId],
   });
   await join(reader, room);
-  const thread = await say(writer, room, 'Print proof checklist');
+  const thread = await say(rootByReader ? reader : writer, room, 'Print proof checklist');
   await say(writer, room, preceding, thread);
   const event = await say(writer, room, body, thread, extra);
   await say(writer, room, 'Please verify the colors before the handoff.', thread);
@@ -228,7 +229,7 @@ test('short reading messages keep mouse and keyboard actions at 50% Page Zoom', 
   await seedSettings(page, { pageZoom: 50 });
   const text = 'The proof is ready.';
   const preceding = 'A new print proof.';
-  const { row } = await openFollowUp(page, text, undefined, preceding);
+  const { row } = await openFollowUp(page, text, undefined, preceding, { rootByReader: true });
   await expect(page.locator('html')).toHaveCSS('font-size', '8px');
   const { toolbar } = await hoverFirstLine(page, row, text);
   const more = toolbar.getByRole('button', { name: 'More Options', exact: true });
