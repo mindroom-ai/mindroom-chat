@@ -94,20 +94,13 @@ export function RoomTriggersDialog({
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const now = useTriggerClock(triggers, loadFailed);
   const [mutations, setMutations] = useState<ReadonlyMap<string, TriggerMutation>>(() => new Map());
-  const activeRequests = useRef<Set<string> | null>(null);
-
-  useLayoutEffect(() => {
-    activeRequests.current = new Set();
-    return () => {
-      activeRequests.current = null;
-    };
-  }, []);
+  const activeRequests = useRef(new Set<string>());
 
   const runMutation = async (trigger: RoomTrigger, kind: TriggerMutationKind) => {
     const { triggerId } = trigger;
     const requests = activeRequests.current;
     // Lock synchronously, even before React commits the pending state to the buttons.
-    if (!trigger.canManage || !requests || requests.has(triggerId)) return false;
+    if (!trigger.canManage || requests.has(triggerId)) return false;
     requests.add(triggerId);
     setMutations((previous) => new Map(previous).set(triggerId, { kind, phase: 'pending' }));
     let ok = false;
@@ -118,9 +111,9 @@ export function RoomTriggersDialog({
       ok = true;
     } catch {
       // Keep the failure for the row even if it is currently hidden or collapsed.
+    } finally {
+      requests.delete(triggerId);
     }
-    if (activeRequests.current !== requests) return false;
-    requests.delete(triggerId);
     setMutations((previous) => {
       const next = new Map(previous);
       if (ok) next.delete(triggerId);
