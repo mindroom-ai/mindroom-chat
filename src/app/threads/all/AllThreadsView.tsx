@@ -75,6 +75,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     showLoading,
     emptyKey,
     allIgnored,
+    hideEmptyState,
     effectiveSortFreezeState,
     sortControlSignature,
     setThreadSortFreezeState,
@@ -184,11 +185,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
               totalThreadCount={result.scopedTotalCount}
               statusCounts={result.statusCounts}
               ignoredCount={result.ignoredCount}
-              hideEmptyState={
-                (scope.kind === 'space' && !outsideView && countPending) ||
-                showLoading ||
-                allIgnored
-              }
+              hideEmptyState={hideEmptyState}
               tagCounts={result.tagCounts}
               state={result.effectiveFilterState}
               availableTags={Object.keys(result.tagCounts)}

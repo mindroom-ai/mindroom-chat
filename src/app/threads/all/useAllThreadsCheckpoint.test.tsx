@@ -69,6 +69,7 @@ import {
   waitFor,
 } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { deferred } from '../open/test-utils/deferred';
 import { discardAllThreadsRoom } from '../../event-store/cache/db/cacheStoreAllThreads';
 import { clearRoomCachedContent } from '../../event-store/cache/db/cacheEviction';
 import { trackPendingThreadEvent } from '../../event-store/cache/pendingThreadEvents';
@@ -2910,6 +2911,17 @@ it.each([
   }
 );
 
+const holdNextCheckpointRead = () => {
+  const load = eventRepository.loadAllThreadsCheckpoint;
+  const { promise, resolve: release } = deferred<void>();
+  const read = vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint');
+  read.mockImplementationOnce(async (...args) => {
+    await promise;
+    return load(...args);
+  });
+  return { read, release };
+};
+
 const encryptedParticipationVisit = async () => {
   const visit = coldVisit([ORCHARD, GARDEN]);
   const { room } = visit;
@@ -2941,12 +2953,10 @@ const encryptedParticipationVisit = async () => {
   return { ...visit, alice, mx, giveKey };
 };
 
-it.each(['people', 'from', 'negated from', 'for me', 'unfiltered', 'Space Back'] as const)(
+it.each(['people', 'from', 'negated from', 'for me', 'unfiltered'] as const)(
   'uses available keys for offscreen encrypted participation (%s)',
   async (mode) => {
-    const { room, space, store, wrapper, alice, mx, giveKey } = await encryptedParticipationVisit();
-    const interrupted = mode === 'Space Back';
-    const scope = interrupted ? ({ kind: 'space', space } as const) : ALL_THREADS_SCOPE;
+    const { room, store, wrapper, alice, mx, giveKey } = await encryptedParticipationVisit();
     const filter = {
       ...createDefaultThreadFilterState(),
       ...(mode === 'people' && { people: [alice] }),
@@ -2957,18 +2967,13 @@ it.each(['people', 'from', 'negated from', 'for me', 'unfiltered', 'Space Back']
       }),
       ...(mode === 'for me' && { forMe: true }),
     };
-    const filterAtom = roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(scope));
+    const filterAtom = roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE));
     store.set(filterAtom, filter);
-    let release!: () => void;
-    const blocked = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
-      if (interrupted) await blocked;
-      giveKey(event);
-    });
+    const decrypt = vi
+      .spyOn(mx, 'decryptEventIfNeeded')
+      .mockImplementation(async (event) => giveKey(event));
     const Results = () => {
-      const { result, checkpoint } = useAllThreadsController(scope);
+      const { result, checkpoint } = useAllThreadsController(ALL_THREADS_SCOPE);
       return (
         <output data-ready={checkpoint.ready} data-total={result.scopedTotalCount}>
           {result.orderedKeys.length}
@@ -2979,30 +2984,7 @@ it.each(['people', 'from', 'negated from', 'for me', 'unfiltered', 'Space Back']
     try {
       const status = screen.getByRole('status');
       await waitFor(() => expect(status.dataset).toMatchObject({ ready: 'true', total: '1' }));
-      if (interrupted) {
-        act(() => store.set(filterAtom, { ...filter, people: [alice] }));
-        await waitFor(() => expect(decrypt).toHaveBeenCalled());
-        view.rerender(null);
-        view.rerender(<Results />);
-        expect(screen.getByRole('status').dataset.ready).toBe('false');
-        release();
-        await waitFor(() => expect(screen.getByRole('status').textContent).toBe('1'));
-        view.rerender(null);
-        const read = vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint');
-        read.mockReturnValue(new Promise(() => {}));
-        view.rerender(<Results />);
-        expect(screen.getByRole('status').dataset.ready).toBe('true');
-        expect(screen.getByRole('status').textContent).toBe('1');
-        view.rerender(null);
-        store.set(filterAtom, filter);
-        view.rerender(<Results />);
-        expect(screen.getByRole('status').dataset.ready).toBe('true');
-        view.rerender(null);
-        store.set(filterAtom, { ...filter, people: [alice] });
-        view.rerender(<Results />);
-        expect(screen.getByRole('status').dataset.ready).toBe('false');
-        read.mockRestore();
-      } else if (mode === 'unfiltered') {
+      if (mode === 'unfiltered') {
         expect(decrypt).not.toHaveBeenCalled();
         act(() => store.set(filterAtom, { ...filter, people: [alice] }));
         await waitFor(() => expect(status.textContent).toBe('1'));
@@ -3027,6 +3009,44 @@ it.each(['people', 'from', 'negated from', 'for me', 'unfiltered', 'Space Back']
   }
 );
 
+it('rejects interrupted or cleared Space search evidence but reuses completed coverage', async () => {
+  const { room, space, store, multi, alice, mx, giveKey } = await encryptedParticipationVisit();
+  const filter = roomThreadFilterAtomFamily(ME, space.roomId);
+  const defaults = createDefaultThreadFilterState();
+  const people = { ...defaults, people: [alice] };
+  const { promise, resolve } = deferred<void>();
+  const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+    await promise;
+    giveKey(event);
+  });
+  const first = multi('space');
+  await waitFor(() => expect(first.result.current.checkpoint.restored).toBe(true));
+  expect(first.result.current.result.scopedTotalCount).toBe(1);
+  act(() => store.set(filter, people));
+  await waitFor(() => expect(decrypt).toHaveBeenCalled());
+  first.unmount();
+
+  const back = multi('space');
+  expect(back.result.current.checkpoint.ready).toBe(false);
+  resolve();
+  await waitFor(() => expect(back.result.current.displayKeys).toHaveLength(1));
+  expect(room.getThread('$root')).toBeFalsy();
+  expect(JSON.stringify(await savedRow())).not.toMatch(/Grow mint here|presentation|search/);
+  back.unmount();
+
+  vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint').mockReturnValue(new Promise(() => {}));
+  const warm = multi('space');
+  expect(warm.result.current.checkpoint.ready).toBe(true);
+  expect(warm.result.current.displayKeys).toHaveLength(1);
+  warm.unmount();
+  store.set(filter, defaults);
+  const cleared = multi('space');
+  expect(cleared.result.current.checkpoint.ready).toBe(true);
+  cleared.unmount();
+  store.set(filter, people);
+  expect(multi('space').result.current.checkpoint.ready).toBe(false);
+});
+
 it('requires a new Space search read after a missing key, then reuses readable evidence', async () => {
   const { space, store, multi, alice, mx, giveKey } = await encryptedParticipationVisit();
   store.set(roomThreadFilterAtomFamily(ME, space.roomId), {
@@ -3043,19 +3063,10 @@ it('requires a new Space search read after a missing key, then reuses readable e
   first.unmount();
   decrypt.mockImplementation(async (event) => giveKey(event));
 
-  let release!: () => void;
-  const blocked = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const load = eventRepository.loadAllThreadsCheckpoint;
-  const read = vi
-    .spyOn(eventRepository, 'loadAllThreadsCheckpoint')
-    .mockImplementationOnce(async (...args) => {
-      await blocked;
-      return load(...args);
-    });
+  const { read, release } = holdNextCheckpointRead();
   const back = multi('space');
   expect(back.result.current.checkpoint.ready).toBe(false);
+  expect(back.result.current).toMatchObject({ hideEmptyState: true, emptyKey: undefined });
   release();
   await waitFor(() => expect(back.result.current.displayKeys).toHaveLength(1));
   back.unmount();
@@ -3538,7 +3549,11 @@ const coldVisit = (children = [ORCHARD]) => {
   for (const r of roomById.values())
     vi.spyOn(r, 'fetchRoomThreads').mockReturnValue(new Promise(() => {}));
   const wrapper = controllerWrapper(client);
-  const multi = (scope: 'space' | 'all', target = space, readyCounts?: number[]) =>
+  const multi = (
+    scope: 'space' | 'all',
+    target = space,
+    onCommit?: (view: ReturnType<typeof useAllThreadsController>) => void
+  ) =>
     renderHook(
       (outside: boolean) => {
         const view = useAllThreadsController(
@@ -3546,7 +3561,7 @@ const coldVisit = (children = [ORCHARD]) => {
           outside ? target.roomId : undefined
         );
         useLayoutEffect(() => {
-          if (!outside && !view.countPending) readyCounts?.push(view.displayKeys.length);
+          if (!outside) onCommit?.(view);
         });
         return view;
       },
@@ -4526,19 +4541,10 @@ it.each(['scope', 'Space object', 'room object', 'room set', 'room lease'] as co
 
 it('keeps cached Space cards in every commit when an eligible room is added', async () => {
   await save(ORCHARD, 'Cached orchard notes');
-  const { space, store, wrapper } = coldVisit();
+  const { space, store, multi } = coldVisit();
   const key = getCrossRoomThreadIndexKey(ORCHARD, '$root');
   const frames: (readonly string[])[] = [];
-  const view = renderHook(
-    () => {
-      const view = useAllThreadsController({ kind: 'space', space });
-      useLayoutEffect(() => {
-        frames.push(view.displayKeys);
-      });
-      return view;
-    },
-    { wrapper }
-  );
+  const view = multi('space', space, ({ displayKeys }) => frames.push(displayKeys));
   await waitFor(() => expect(view.result.current.displayKeys).toEqual([key]));
 
   const read = vi
@@ -4568,7 +4574,13 @@ it.each(['remount', 'Outside'] as const)(
       freeText: 'Orchard bench',
     });
     const readyCounts: number[] = [];
-    const first = multi('space', space, readyCounts);
+    const onCommit = ({
+      countPending,
+      displayKeys,
+    }: ReturnType<typeof useAllThreadsController>) => {
+      if (!countPending) readyCounts.push(displayKeys.length);
+    };
+    const first = multi('space', space, onCommit);
     await waitFor(() => expect(first.result.current.checkpoint.restored).toBe(true));
     expect(first.result.current.result.scopedTotalCount).toBe(1);
     expect(first.result.current.displayKeys).toEqual([]);
@@ -4587,7 +4599,7 @@ it.each(['remount', 'Outside'] as const)(
       .spyOn(eventRepository, 'loadAllThreadsCheckpoint')
       .mockReturnValueOnce(new Promise(() => {}));
     readyCounts.length = 0;
-    const warm = path === 'Outside' ? first : multi('space', space, readyCounts);
+    const warm = path === 'Outside' ? first : multi('space', space, onCommit);
     if (path === 'Outside') warm.rerender(false);
     expect(read).toHaveBeenCalledOnce();
     expect(readyCounts[0]).toBe(2);
@@ -4834,17 +4846,7 @@ it.each(['columns', 'group'] as const)('keeps Space %s warm on return', async (l
   expectOverview();
 
   view.rerender(null);
-  const load = eventRepository.loadAllThreadsCheckpoint;
-  let release!: () => void;
-  const pending = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const read = vi
-    .spyOn(eventRepository, 'loadAllThreadsCheckpoint')
-    .mockImplementationOnce(async (...args) => {
-      await pending;
-      return load(...args);
-    });
+  const { read, release } = holdNextCheckpointRead();
   view.rerender(page);
   expect(read).toHaveBeenCalledOnce();
   expect(count()).toBe('2');
@@ -4857,8 +4859,11 @@ it.each(['columns', 'group'] as const)('keeps Space %s warm on return', async (l
   expect(document.querySelector(`[data-room-option="${ORCHARD}"]`)?.textContent).toBe(
     `${roomName}2`
   );
-  release();
-  await waitFor(() => expect(count()).toBe('2'));
+  await act(async () => {
+    release();
+    await read.mock.results[0]?.value;
+  });
+  expect(count()).toBe('2'); // A changed count after refresh is covered by the pressed-card case.
 });
 
 it.each(['available', 'unavailable'])(

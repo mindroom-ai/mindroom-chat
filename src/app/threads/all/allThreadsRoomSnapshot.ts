@@ -2,7 +2,7 @@ import type { ThreadReplyObservation } from '../../matrix/client/threadReplyCoun
 import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import {
   captureAllThreadsWriteLease,
-  isCacheStoreWriteLeaseCurrent,
+  isAllThreadsWriteLeaseCurrent,
   saveAllThreadsFacts,
   scrubAllThreadsFact,
   type AllThreadsFact,
@@ -116,7 +116,7 @@ export const createAllThreadsRoomSnapshot = (
     if (!changed.has(id)) changed.set(id, { before });
     dirtyRooms.add(roomId);
   };
-  const current = () => !fence.discarded && isCacheStoreWriteLeaseCurrent(lease);
+  const current = () => isAllThreadsWriteLeaseCurrent(lease);
   const removed = (id: string) => fence.removed.has(id);
   const read = () => {
     if (!current()) rows.clear();
@@ -231,7 +231,7 @@ export const createAllThreadsRoomSnapshot = (
       // A removal may have been processed while this older page was hydrating. Recheck it on read.
       version = Math.min(version, pageVersion);
       if (mode === 'replace') {
-        // A fresh bounded page (including saved anchors) supersedes earlier pagination.
+        // A warm refresh replaces the retained first page, except for unsaved changes.
         const keep = new Set(page.map(({ id }) => id));
         rows.forEach((_row, id) => {
           if (!keep.has(id) && !changed.has(id)) rows.delete(id);

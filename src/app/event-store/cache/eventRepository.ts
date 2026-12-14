@@ -89,6 +89,7 @@ export {
 } from './db/cacheStoreThreadFacts';
 export {
   captureAllThreadsWriteLease,
+  isAllThreadsWriteLeaseCurrent,
   getAllThreadsRevision,
   subscribeAllThreadsInvalidation,
   loadAllThreadsCheckpoint,

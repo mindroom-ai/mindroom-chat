@@ -222,7 +222,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     global ? 'all-threads' : 'foreground',
     checkpoint.priority,
     checkpoint.onListed,
-    checkpoint.onPage
+    checkpoint.refresh
   );
   const mergedEntries = useMemo(
     () =>
@@ -450,13 +450,14 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     result.scopedTotalCount === 0 &&
     result.ignoredCount > 0 &&
     effectiveIgnoredFilter(result.effectiveFilterState) === 'exclude';
-  const overviewShowsFilteredEmpty = showsFilteredEmptyState(
-    displayKeys.length,
-    result.scopedTotalCount,
-    result.effectiveFilterState
-  );
+  const hideEmptyState = (!!space && countPending) || showLoading || allIgnored;
   const emptyKey: AllThreadsEmptyKey | undefined =
-    (space && countPending) || showLoading || allIgnored || overviewShowsFilteredEmpty
+    hideEmptyState ||
+    showsFilteredEmptyState(
+      displayKeys.length,
+      result.scopedTotalCount,
+      result.effectiveFilterState
+    )
       ? undefined
       : conversationRooms.length === 0
         ? 'no-rooms'
@@ -490,6 +491,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     countPending,
     showLoading,
     allIgnored,
+    hideEmptyState,
     emptyKey,
     effectiveSortFreezeState,
     sortControlSignature,

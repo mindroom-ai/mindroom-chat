@@ -1,4 +1,4 @@
-import { KnownMembership, type MatrixClient, type Room } from 'matrix-js-sdk';
+import type { MatrixClient, Room } from 'matrix-js-sdk';
 import {
   ALL_THREADS_LOCATION_ROOM,
   captureCacheStoreWriteLease,
@@ -6,13 +6,13 @@ import {
   type ThreadFactCursor,
 } from '../../event-store/cache/eventRepository';
 import type { SyncEngine } from '../../event-store/engine/types';
-import { matchesEnum } from '../../lib/matchesEnum';
+import { isJoined } from '../../matrix/state/roomList';
 import { setRetainedThreadEditOwner } from '../cross-room/threadSignalsReader';
 import { createCheckpointProjections } from './allThreadsProjection';
 import { createCheckpointWindow } from './allThreadsCheckpointWindow';
 
 export const joined = (mx: MatrixClient, room: Room) =>
-  matchesEnum(room.getMyMembership(), KnownMembership.Join) && mx.getRoom(room.roomId) === room;
+  isJoined(room) && mx.getRoom(room.roomId) === room;
 
 const createVisit = (engine: SyncEngine | undefined) => ({
   engine,

@@ -80,6 +80,9 @@ const bandAndCardOrder = (container: HTMLElement) =>
     (node) => node.dataset.timeBand ?? node.dataset.compactSection ?? node.dataset.scrollAnchor
   );
 
+const pendingRestore = { firstReadPending: true, countPending: true, isSettled: false };
+const settledRestore = { firstReadPending: false, countPending: false, isSettled: true };
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
@@ -167,12 +170,7 @@ describe('AllThreadsList', () => {
     const entries = [...live, ...cached];
     const scrollMemory: AllThreadsListProps['scrollMemory'] = new Map();
     const props = { scrollMemory, scrollMemoryKey: '!space:example.org' };
-    const restored = {
-      checkpointRestored: true,
-      firstReadPending: false,
-      countPending: false,
-      isSettled: true,
-    };
+    const restored = { ...settledRestore, checkpointRestored: true };
     const first = renderList(entries, { ...props, ...restored, onViewport: vi.fn() });
     const savedTop = liveCount * 100 + 50;
     tickFrames(8);
@@ -183,12 +181,7 @@ describe('AllThreadsList', () => {
     );
 
     layout.scrollTop = 0;
-    const back = renderList(live, {
-      ...props,
-      firstReadPending: true,
-      countPending: true,
-      isSettled: false,
-    });
+    const back = renderList(live, { ...props, ...pendingRestore });
     const pressed = back.shellOf(ROOM_A, '$live2');
     const card = pressed.querySelector('[data-thread-root-id]')!;
     const pointer = { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0 };
@@ -231,9 +224,7 @@ describe('AllThreadsList', () => {
       scrollMemory,
       scrollMemoryKey,
       onOpenThread,
-      firstReadPending: true,
-      countPending: true,
-      isSettled: false,
+      ...pendingRestore,
     });
     onOpenThread.mockImplementation(() => first.unmount());
     layout.scroll(first.container.querySelector('[data-space-threads-list]')!, 150);
@@ -345,9 +336,7 @@ describe('AllThreadsList', () => {
     const { container, onOpenThread, rerenderProps } = renderList([shown, removed], {
       columns: layout === 'Columns',
       ...sectionProps([{ id: 'working', rootIds: [shown.key, removed.key] }]),
-      firstReadPending: true,
-      countPending: true,
-      isSettled: false,
+      ...pendingRestore,
     });
     const roots = () =>
       Array.from(container.querySelectorAll('[data-scroll-anchor]:not([inert])'), (node) =>
@@ -365,9 +354,7 @@ describe('AllThreadsList', () => {
         { id: 'needsYou', rootIds: [earlierBucket.key] },
         { id: 'working', rootIds: [cached.key, shown.key] },
       ]),
-      firstReadPending: false,
-      countPending: false,
-      isSettled: true,
+      ...settledRestore,
     });
     expect(roots()).toEqual(['$shown']);
     if (gesture === 'press') fireEvent.pointerUp(card, pointer);
@@ -384,16 +371,14 @@ describe('AllThreadsList', () => {
         { id: 'needsYou', rootIds: [] },
         { id: 'working', rootIds: [working.key] },
       ],
-      firstReadPending: true,
-      countPending: true,
-      isSettled: false,
+      ...pendingRestore,
     });
     const card = screen.getByRole('button', { name: /Working thread/ });
     const pointer = { pointerId: 1, pointerType: 'touch', isPrimary: true };
     expect(screen.queryByText('Nothing needs you')).toBeNull();
     fireEvent.pointerDown(card, pointer);
     expect(container.querySelector('[data-order-held="true"]')).not.toBeNull();
-    rerenderProps({ firstReadPending: false, countPending: false, isSettled: true });
+    rerenderProps(settledRestore);
     expect(container.querySelector('[data-workflow-count="working"]')?.textContent).toBe('1');
     expect(screen.queryByText('Nothing needs you')).toBeNull();
     fireEvent.pointerUp(card, pointer);
@@ -628,9 +613,7 @@ describe('AllThreadsList', () => {
         columns,
         sections: [{ id: 'needsYou', rootIds: [entry.key] }],
         foldedSections: ['done'],
-        firstReadPending: true,
-        countPending: true,
-        isSettled: false,
+        ...pendingRestore,
       });
       const pointer = { pointerType: 'mouse' };
       fireEvent.pointerMove(screen.getByText('Held thread'), pointer);
@@ -642,7 +625,7 @@ describe('AllThreadsList', () => {
       expect(screen.queryByText('Held thread')).toBeNull();
       expect(screen.getByText('Loading threads...')).toBeTruthy();
 
-      rerenderProps({ sections, firstReadPending: false, countPending: false, isSettled: true });
+      rerenderProps({ sections, ...settledRestore });
       expect(screen.queryByText('Loading threads...')).toBeNull();
     }
   );

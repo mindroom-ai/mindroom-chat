@@ -14,6 +14,7 @@ import {
   captureAllThreadsWriteLease,
   captureCacheStoreWriteLease,
   getAllThreadsRevision,
+  isAllThreadsWriteLeaseCurrent,
   isCacheStoreWriteLeaseCurrent,
   loadAllThreadsCheckpoint,
   subscribeAllThreadsInvalidation,
@@ -94,12 +95,12 @@ export function useAllThreadsCheckpoint({
   const providedEngine = useOptionalSyncEngine();
   const engine = global !== undefined && providedEngine?.isStarted?.() ? providedEngine : undefined;
   const sessionId = engine?.sessionId;
-  const current = useLatestRef({ paused, roomById, searchRoomIds });
+  const latest = useLatestRef({ paused, roomById, searchRoomIds });
   const opened = useMemo(() => {
     void scopeKey; // Changing scope starts a new mounted visit.
-    const { roomById, searchRoomIds } = current.current;
+    const { roomById, searchRoomIds } = latest.current;
     return { visit: openCheckpointVisit(mx, engine, global, space, roomById, searchRoomIds) };
-  }, [current, engine, global, mx, scopeKey, space]);
+  }, [engine, global, latest, mx, scopeKey, space]);
   const { visit } = opened;
   useLayoutEffect(() => {
     if (sessionId && global) retainGlobalVisit(mx, visit);
@@ -192,7 +193,7 @@ export function useAllThreadsCheckpoint({
         const room = roomById.get(roomId)!;
         const held = visit.rooms.get(roomId);
         const facts = page?.facts.get(roomId);
-        const valid = !space || (!lease.fence.discarded && isCacheStoreWriteLeaseCurrent(lease));
+        const valid = !space || isAllThreadsWriteLeaseCurrent(lease);
         complete &&= valid;
         if (held?.room === room && held.current()) {
           if (valid) held.include(facts ?? [], mode, lease.version);
@@ -451,7 +452,7 @@ export function useAllThreadsCheckpoint({
 
   const onViewport = useCallback(
     (snapshot: ScrollAnchorSnapshot, departing?: boolean) => {
-      const { paused, roomById } = current.current;
+      const { paused, roomById } = latest.current;
       const { anchors, columns } = snapshot;
       if (!engine?.isStarted() || (paused && !departing) || (!anchors.length && !columns)) return;
       void reportCheckpointViewport(visit, mx, engine, roomById, snapshot, departing, global)
@@ -460,7 +461,7 @@ export function useAllThreadsCheckpoint({
         })
         .catch(() => {});
     },
-    [current, engine, mx, visit, global]
+    [engine, latest, mx, visit, global]
   );
 
   return {
@@ -475,7 +476,6 @@ export function useAllThreadsCheckpoint({
       !!(space && visit.locationLease && roomById.size) && !paused && firstRead !== opened,
     roots: merged.roots,
     onListed: sessionId ? invalidateRoom : undefined,
-    onPage: sessionId ? refreshWindow : undefined,
     refresh: sessionId ? refreshWindow : undefined,
     onViewport: sessionId && visit.placement ? onViewport : undefined,
   };
