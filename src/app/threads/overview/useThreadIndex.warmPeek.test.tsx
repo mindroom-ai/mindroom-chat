@@ -11,7 +11,7 @@ import type { ThreadFilterState } from '../../event-store/threads/roomThreadOver
 import * as roomThreadList from '../../event-store/threads/roomThreadList';
 import * as threadRecord from '../../event-store/threads/threadRecord';
 import { DIRECT_ROOM_TIMELINE_FILTER_STATE } from '../../event-store/timeline/roomTimelineViewState';
-import { PassivePeekContext } from '../../lib/hooks/usePaneCollapsed';
+import { PassivePeekContext, usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { StateEvent } from '../../matrix/types/room';
 import {
@@ -19,6 +19,11 @@ import {
   pendingIgnoredThreadsAtom,
   unignoreThread,
 } from '../../preferences/roamingIgnoredThreads';
+import {
+  useReusedRoomOverview,
+  useRoomOverviewReuse,
+  type RoomOverviewReuse,
+} from './roomOverviewReuse';
 import {
   useThreadOverviewListenedFirst,
   useThreadOverviewRefreshCounter,
@@ -97,7 +102,8 @@ it('freezes matching Compact peeks and refreshes the warm snapshot when the drag
     filter?: ThreadFilterState;
     uncommittedBackPeek?: boolean;
   };
-  type IndexProps = Props & { listened: ThreadOverviewRefresh | undefined };
+  type ListProps = Props & { roomOverviewReuse?: RoomOverviewReuse };
+  type IndexProps = ListProps & { listened: ThreadOverviewRefresh | undefined };
   let committed: UseThreadIndexResult | undefined;
   let waitingCommits = 0;
   const listCommits: string[][] = [];
@@ -106,6 +112,7 @@ it('freezes matching Compact peeks and refreshes the warm snapshot when the drag
     filter = DIRECT_ROOM_TIMELINE_FILTER_STATE,
     uncommittedBackPeek = false,
     listened,
+    roomOverviewReuse,
   }: IndexProps) {
     const { overviewRefreshCounter, overviewChanges } = useThreadOverviewRefreshCounter(
       room,
@@ -114,6 +121,7 @@ it('freezes matching Compact peeks and refreshes the warm snapshot when the drag
     );
     const index = useThreadIndex({
       room,
+      roomOverviewReuse,
       uncommittedBackPeek,
       threadId: undefined,
       eventId: focus ? '$root-2' : undefined,
@@ -147,20 +155,29 @@ it('freezes matching Compact peeks and refreshes the warm snapshot when the drag
     }, [index]);
     return null;
   }
-  function List(props: Props) {
-    const listened = useThreadOverviewListenedFirst(room, undefined, true);
+  function List(props: ListProps) {
+    const paused = usePanePaused();
+    const reuse = useReusedRoomOverview(props.roomOverviewReuse);
+    const listened = useThreadOverviewListenedFirst(room, undefined, !reuse);
     useLayoutEffect(() => {
       if (listened === 'waiting') waitingCommits += 1;
     }, [listened]);
-    return listened === 'waiting' ? null : <Index {...props} listened={listened} />;
+    if (listened === 'waiting' || (reuse && !paused && !reuse.overviewChanges.listened)) {
+      return null;
+    }
+    return <Index {...props} listened={reuse ?? listened} />;
   }
-  const page = (passive: boolean, props: Props | null = {}) => (
+  function RetainedList({ props }: { props: Props | null }) {
+    const roomOverviewReuse = useRoomOverviewReuse(room, true, !props);
+    return props && <List {...props} roomOverviewReuse={roomOverviewReuse} />;
+  }
+  const page = (passive: boolean, props: Props | null = {}, retain = false) => (
     <Provider store={store}>
       <QueryClientProvider client={queryClient}>
         <MatrixClientProvider value={mx}>
           <SyncEngineProvider engine={engine}>
             <PassivePeekContext.Provider value={passive}>
-              {props && <List {...props} />}
+              {retain ? <RetainedList props={props} /> : props && <List {...props} />}
             </PassivePeekContext.Provider>
           </SyncEngineProvider>
         </MatrixClientProvider>
@@ -234,10 +251,16 @@ it('freezes matching Compact peeks and refreshes the warm snapshot when the drag
   expect(build).toHaveBeenCalled();
   expect(cards()).toEqual(['$root-2']);
 
-  view.rerender(page(false, null));
+  // The retained owner keeps the unread baseline while the Index remounts paused.
   clearWork();
-  view.rerender(page(true));
-  expectFrozen(frozen);
+  view.rerender(page(false, {}, true));
+  const retained = snapshot();
+  const previousUnreads = sort.mock.lastCall?.[1];
+  expect(previousUnreads?.get('$root-1')).toBe(true);
+  view.rerender(page(false, null, true));
+  clearWork();
+  view.rerender(page(true, {}, true));
+  expectFrozen(retained);
   // Creating a thread delivers a real ThreadEvent.New while the peek is paused.
   await act(async () => {
     const reply = message('$reply-2', 'New reply', 2_100, '$root-2');
@@ -256,17 +279,19 @@ it('freezes matching Compact peeks and refreshes the warm snapshot when the drag
     );
     await Promise.resolve();
   });
-  expectFrozen(frozen);
+  expectFrozen(retained);
 
   listCommits.length = 0;
   await act(async () => {
-    view.rerender(page(false));
+    view.rerender(page(false, {}, true));
     await Promise.resolve();
   });
   expect(build).toHaveBeenCalled();
   expect(new Set(cards())).toEqual(new Set(['$root-1', '$root-2']));
   const refreshed = snapshot();
   // The older unread thread comes first, ahead of the more recent thread read during the peek.
+  expect(buildUnreads.mock.calls[0]?.[3]?.previous).toBe(previousUnreads);
+  expect(sort.mock.calls[0]?.[1]?.get('$root-1')).toBe(false);
   expect(listCommits[0]).toEqual(['$root-2', '$root-1']);
   expect(refreshed.triggersReady).toBe(true);
   const presentation = refreshed.compactThreadRecordMap.get('$root-2')?.presentation;
