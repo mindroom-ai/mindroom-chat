@@ -738,7 +738,14 @@ describe('DesktopAccessModal', () => {
     });
     const access = makeDesktopAccessMock(initial);
     vi.mocked(access.requestPermission).mockResolvedValueOnce({ ok: true, value: pairedWithAx });
-    mockPairAndPush(paired);
+    let finishPairing!: () => void;
+    mocks.pairAgentOnThisMac.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => {
+        finishPairing = resolve;
+      });
+      publishSnapshot(paired);
+      return paired;
+    });
     mocks.mx = makeRoomClient([{ userId: '@mindroom_code:example.org', name: 'Code' }]);
 
     const store = createStore();
@@ -757,6 +764,17 @@ describe('DesktopAccessModal', () => {
         expect.any(AbortSignal)
       );
     });
+
+    // The first pairing can publish its controller before the Full Access handshake completes.
+    pushSnapshot(makeSnapshot({ controllers: paired.status!.config.controllers }));
+    expect(screen.getByRole('button', { name: 'Done' })).toHaveProperty('disabled', true);
+    expect(
+      screen.queryByRole('heading', { name: 'Reconnect required for Full Access' })
+    ).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: /^(Reconnect for|Switch to) Full Access$/ })
+    ).toBeNull();
+    await act(async () => finishPairing());
 
     expect(
       await screen.findByText('Shell ready - Waiting for macOS screen & input permissions')

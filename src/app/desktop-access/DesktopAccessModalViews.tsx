@@ -219,7 +219,8 @@ const FullAccessDisclosure = ({
   );
 };
 
-export type DesktopAccessBusyAction = 'pair' | 'pair-again' | 'update' | 'disconnect' | 'roster';
+export type DesktopAccessBusyAction =
+  'pair' | 'reconnect' | 'pair-again' | 'update' | 'disconnect' | 'roster';
 
 export function DesktopAccessManage({
   intro,
@@ -264,9 +265,9 @@ export function DesktopAccessManage({
   const guiReady = snapshot.permissions.gui_permissions_ready;
   const showActive = guiReady && (!isFullAccess || control === 'active');
   const canEdit = !restriction && (!justPaired || pairingMissing);
-  const canUpgrade = canEdit && !pairingMissing && !isFullAccess;
+  const canUpgrade = canEdit && !pairingMissing && !isFullAccess && busyAction !== 'pair';
   // The helper can publish a new pairing ID before the Full Access handshake finishes.
-  const showReconnectForFull = needsReconnectForFull || busyAction === 'pair';
+  const showReconnectForFull = needsReconnectForFull || busyAction === 'reconnect';
   const busy = busyAction !== null;
   const done = (
     <MacAccessButton
@@ -304,7 +305,7 @@ export function DesktopAccessManage({
           {canUpgrade && (
             <MacAccessButton
               disabled={busy}
-              pending={busyAction === (showReconnectForFull ? 'pair' : 'update')}
+              pending={busyAction === (showReconnectForFull ? 'reconnect' : 'update')}
               onClick={onUpgrade}
             >
               {showReconnectForFull

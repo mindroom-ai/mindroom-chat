@@ -115,6 +115,7 @@ export function DesktopAccessModalContent({
     ? findPairedController(snapshot, activeAgent.userId, requesterId, resumeKey)
     : undefined;
   const busy = busyAction !== null;
+  const pairing = busyAction === 'pair' || busyAction === 'reconnect';
   const {
     section: roster,
     hasOtherComputer,
@@ -129,7 +130,7 @@ export function DesktopAccessModalContent({
     snapshot,
     pairedController,
     busy,
-    pairing: busyAction === 'pair',
+    pairing,
     runMutation,
     onDisconnected: (warning) => {
       setJustPaired(false);
@@ -182,7 +183,7 @@ export function DesktopAccessModalContent({
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
-    setBusyAction('pair');
+    setBusyAction(mode === 'full' && needsReconnectForFull ? 'reconnect' : 'pair');
     setError(null);
     setStep('requesting_offer');
     try {
@@ -214,7 +215,7 @@ export function DesktopAccessModalContent({
   };
 
   async function runMutation(
-    kind: Exclude<DesktopAccessBusyAction, 'pair'>,
+    kind: Exclude<DesktopAccessBusyAction, 'pair' | 'reconnect'>,
     action: () => Promise<void>,
     describeError = errorMessage
   ) {
@@ -486,7 +487,7 @@ export function DesktopAccessModalContent({
         intro={intro}
         agent={activeAgent.displayName}
         busy={busy}
-        pairing={busyAction === 'pair'}
+        pairing={pairing}
         progressText={progressText}
         error={error}
         roster={rosterView}

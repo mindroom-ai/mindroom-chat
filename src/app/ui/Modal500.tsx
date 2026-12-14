@@ -95,8 +95,11 @@ export function Modal500({
     if (opener) close.current.requestClose();
     return true;
   };
+  // The trap invokes these after the dialog ref is set, even if every action is disabled.
+  const focusTarget = () => modalRef.current!;
   const trapOptions: TrapOptions = {
-    initialFocus: focusDialog ? () => modalRef.current ?? false : false,
+    initialFocus: focusDialog ? focusTarget : false,
+    ...(focusDialog ? { fallbackFocus: focusTarget } : {}),
     returnFocusOnDeactivate: !opener,
     clickOutsideDeactivates: canDismiss,
     escapeDeactivates: (event) => stopPropagation(event) && canDismiss(),
