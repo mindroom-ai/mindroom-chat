@@ -33,22 +33,21 @@ export const SectionLabel = style({
   textTransform: 'uppercase',
   color: `color-mix(in srgb, ${color.Surface.OnContainer} 56%, transparent)`,
 });
-// Bound reach to half the row gap only when there is another action to wrap or stack with.
-const actionSpacing = {
-  gap: toRem(8),
-  selectors: { '&:has(> :nth-child(2))': { vars: { [touchBlockReach]: toRem(4) } } },
-};
 export const Actions = style({
   display: 'flex',
   justifyContent: 'end',
   flexWrap: 'wrap',
-  ...actionSpacing,
+  columnGap: toRem(8),
+  rowGap: toRem(8),
+  // Each small button can reach 6px into the gap between wrapped rows.
+  '@media': { '(pointer: coarse)': { rowGap: toRem(12) } },
 });
 export const ActionsStacked = style({
   display: 'flex',
   flexDirection: 'column',
   alignItems: 'stretch',
-  ...actionSpacing,
+  gap: toRem(8),
+  vars: { [touchBlockReach]: toRem(4) },
 });
 globalStyle(`${ActionsStacked} > button`, {
   '@media': { '(pointer: fine)': { minBlockSize: toRem(36) } },

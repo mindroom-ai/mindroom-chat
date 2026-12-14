@@ -362,18 +362,34 @@ function Gallery() {
           initialFocus={() => cancelRef.current ?? false}
         >
           <Text size="T300">The trail can be restored later.</Text>
-          <SheetActions layout="stacked">
-            <KitButton tone="critical" fill="Solid" onClick={() => setConfirmation(false)}>
-              Archive
-            </KitButton>
-            <KitButton ref={cancelRef} tone="neutral" onClick={() => setConfirmation(false)}>
-              Cancel
-            </KitButton>
-          </SheetActions>
+          {params.has('wrappedActions') ? (
+            <div style={{ inlineSize: toRem(112) }}>
+              <SheetActions>
+                <KitButton size="sm">Archive</KitButton>
+                <KitButton ref={cancelRef} size="sm">
+                  Cancel
+                </KitButton>
+              </SheetActions>
+            </div>
+          ) : (
+            <SheetActions layout="stacked">
+              <KitButton tone="critical" fill="Solid" onClick={() => setConfirmation(false)}>
+                Archive
+              </KitButton>
+              <KitButton ref={cancelRef} tone="neutral" onClick={() => setConfirmation(false)}>
+                Cancel
+              </KitButton>
+            </SheetActions>
+          )}
         </ActionDialog>
       )}
     </ScreenSizeProvider>
   );
 }
 
-createRoot(document.getElementById('root')!).render(<Gallery />);
+const root = createRoot(document.getElementById('root')!);
+if (params.has('touchFamilies')) {
+  void import('./quiet-glass-touch').then(({ TouchFamilies }) => root.render(<TouchFamilies />));
+} else {
+  root.render(<Gallery />);
+}

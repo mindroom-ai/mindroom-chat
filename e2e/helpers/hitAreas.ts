@@ -1,4 +1,4 @@
-import type { Locator, Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 /** What a finger can tap: the controls the scan measures, and the ones that end another's area. */
 const CONTROLS = [
@@ -179,3 +179,52 @@ export const measureHitAreas = (
     },
     { controls: CONTROLS, target: TARGET }
   );
+
+// Hit stacks catch layers hidden by a neighbour on the same surface.
+export const expectNoCompetingHits = async (buttons: Locator) => {
+  const overlaps = await buttons.evaluateAll(
+    (nodes, controls) =>
+      nodes.flatMap((button) => {
+        const dialog = button.closest('[role="dialog"]');
+        const { x, y, width, height } = button.getBoundingClientRect();
+        const cx = x + width / 2;
+        const cy = y + height / 2;
+        const competing = (px: number, py: number) => {
+          const hits = document.elementsFromPoint(px, py);
+          return hits.includes(button)
+            ? hits.filter(
+                (node) =>
+                  node !== button &&
+                  node.closest('[role="dialog"]') === dialog &&
+                  node.matches(controls)
+              )
+            : [];
+        };
+        const conflicts = new Set<string>();
+        const scan = (span: number, at: (offset: number) => Element[]) => {
+          let previous: Element[] = [];
+          for (let d = 0.5 - span / 2; d < span / 2; d += 1) {
+            const hits = at(d);
+            // A shared subpixel edge can return both neighbours. Require a full pixel of overlap.
+            const other = hits.find((node) => previous.includes(node));
+            if (other) {
+              conflicts.add(
+                `${button.textContent} overlaps ${other.getAttribute('aria-label') ?? other.textContent}`
+              );
+            }
+            previous = hits;
+          }
+        };
+        // Scan near both edges, inside the border where a wide button's hit layer ends.
+        for (const px of [x + 2, cx, x + width - 2]) {
+          scan(Math.max(height, 44), (d) => competing(px, cy + d));
+        }
+        for (const py of [y + 2, cy, y + height - 2]) {
+          scan(Math.max(width, 44), (d) => competing(cx + d, py));
+        }
+        return [...conflicts];
+      }),
+    CONTROLS
+  );
+  expect(overlaps).toEqual([]);
+};

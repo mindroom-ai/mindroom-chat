@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { PAGE_ZOOM_MIN } from '../../src/app/preferences/settings';
 import { pixelDifference, sampleScreenshot } from '../helpers/glassVisual';
-import { measureHitAreas } from '../helpers/hitAreas';
+import { expectNoCompetingHits, measureHitAreas } from '../helpers/hitAreas';
 import { pressTab } from '../helpers/keyboard';
 import { standInVisualViewport } from '../helpers/keyboardViewport';
 
@@ -417,51 +417,28 @@ const bounds = (target: Locator) =>
     return { top, bottom, left, right, height, width };
   });
 
-// Hit stacks catch layers hidden by a neighbour on the same surface.
-const expectNoCompetingHits = async (buttons: Locator) => {
-  const overlaps = await buttons.evaluateAll((nodes) =>
-    nodes.flatMap((button) => {
-      const dialog = button.closest('[role="dialog"]');
-      const { x, y, width, height } = button.getBoundingClientRect();
-      const cx = x + width / 2;
-      const cy = y + height / 2;
-      const competing = (px: number, py: number) => {
-        const hits = document.elementsFromPoint(px, py);
-        return hits.includes(button)
-          ? hits.filter(
-              (node) =>
-                node !== button &&
-                node.closest('[role="dialog"]') === dialog &&
-                node.matches('button, input, select, textarea, [role="switch"]')
-            )
-          : [];
+// Unlike measureHitAreas, do not excuse a clipped target at a scroll boundary.
+const expectFullBlockHits = async (buttons: Locator) => {
+  for (const button of await buttons.all()) {
+    const { label, height, hits } = await button.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      const hitHeight = parseFloat(getComputedStyle(node, '::after').height);
+      const hits = [-21, 21].map((offset) => {
+        const hit = document.elementFromPoint(
+          box.x + box.width / 2,
+          box.y + box.height / 2 + offset
+        );
+        return node.contains(hit);
+      });
+      return {
+        label: node.getAttribute('aria-label') ?? node.textContent,
+        height: hitHeight,
+        hits,
       };
-      const conflicts = new Set<string>();
-      const scan = (span: number, at: (offset: number) => Element[]) => {
-        let previous: Element[] = [];
-        for (let d = 0.5 - span / 2; d < span / 2; d += 1) {
-          const hits = at(d);
-          // A shared subpixel edge can return both neighbours. Require a full pixel of overlap.
-          const other = hits.find((node) => previous.includes(node));
-          if (other) {
-            conflicts.add(
-              `${button.textContent} overlaps ${other.getAttribute('aria-label') ?? other.textContent}`
-            );
-          }
-          previous = hits;
-        }
-      };
-      // Scan near both edges, inside the border where a wide button's hit layer ends.
-      for (const px of [x + 2, cx, x + width - 2]) {
-        scan(Math.max(height, 44), (d) => competing(px, cy + d));
-      }
-      for (const py of [y + 2, cy, y + height - 2]) {
-        scan(Math.max(width, 44), (d) => competing(cx + d, py));
-      }
-      return [...conflicts];
-    })
-  );
-  expect(overlaps).toEqual([]);
+    });
+    expect(height, `hit layer for ${label}`).toBeGreaterThanOrEqual(44);
+    expect(hits).toEqual([true, true]);
+  }
 };
 
 const openDueDate = async (page: Page) => {
@@ -514,6 +491,71 @@ for (const phone of [false, true]) {
     });
 
     if (phone) {
+      test('clear and apply share one row with full hit targets @webkit', async ({ page }) => {
+        await page.goto(path);
+        await openInspector(page);
+        const date = await openDueDate(page);
+        const clear = date.getByRole('button', { name: 'Clear', exact: true });
+        const apply = date.getByRole('button', { name: 'Apply', exact: true });
+        await apply.scrollIntoViewIfNeeded();
+        const first = await bounds(clear);
+        const second = await bounds(apply);
+        expect(first.top).toBe(second.top);
+        expect(second.left - first.right).toBe(8);
+        const actions = clear.or(apply);
+        expect(await measureHitAreas(page, actions)).toEqual({ checked: 2, misses: [] });
+        await expectFullBlockHits(actions);
+        await expectNoCompetingHits(actions);
+      });
+
+      test('wrapped small dialog actions have room for their full hit targets @webkit', async ({
+        page,
+      }) => {
+        await page.goto(`${path}?wrappedActions`);
+        await page.getByRole('button', { name: 'Archive trail' }).click();
+        const dialog = page.getByRole('dialog', { name: 'Archive this trail?' });
+        const archive = dialog.getByRole('button', { name: 'Archive', exact: true });
+        const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true });
+        await cancel.scrollIntoViewIfNeeded();
+        const actions = archive.or(cancel);
+        expect(await measureHitAreas(page, actions)).toEqual({ checked: 2, misses: [] });
+        await expectFullBlockHits(actions);
+        await expectNoCompetingHits(actions);
+        expect((await bounds(cancel)).top - (await bounds(archive)).bottom).toBe(12);
+      });
+
+      const openTouchFamilies = async (page: Page) => {
+        await page.route('**/_matrix/client/versions', (route) =>
+          route.fulfill({ json: { versions: ['v1.12'] } })
+        );
+        await page.goto(`${path}?touchFamilies`);
+      };
+
+      test('keeps wrapped AI edit actions full-height without overlapping @webkit', async ({
+        page,
+      }) => {
+        await openTouchFamilies(page);
+        const edit = page.getByRole('group', { name: 'AI edit' });
+        const buttons = edit.getByRole('button');
+        await expect(buttons).toHaveCount(9);
+        await expectFullBlockHits(buttons);
+        await expectNoCompetingHits(buttons);
+        await page.locator('html').evaluate((root, zoom) => {
+          root.style.fontSize = `${zoom}%`;
+        }, PAGE_ZOOM_MIN);
+        await expectNoCompetingHits(buttons);
+      });
+
+      test('keeps stacked keep-duration options full-height without overlapping @webkit', async ({
+        page,
+      }) => {
+        await openTouchFamilies(page);
+        const keep = page.getByRole('radiogroup').getByRole('radio');
+        await expect(keep).toHaveCount(2);
+        await expectFullBlockHits(keep);
+        await expectNoCompetingHits(keep);
+      });
+
       test('bounds KitButton reach next to actions and fields at minimum Page Zoom @webkit', async ({
         page,
       }) => {

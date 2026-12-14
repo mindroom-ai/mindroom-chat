@@ -75,6 +75,8 @@ export const Keep = style({
 export const KeepOption = style({
   vars: { [touchBlockReach]: toRem(2) },
   minInlineSize: 0,
+  // The stacked rows share a 4px gap, so give each option most of its target on the button.
+  '@media': { '(pointer: coarse)': { minBlockSize: toRem(40) } },
   selectors: {
     '&&': {
       justifyContent: 'flex-start',

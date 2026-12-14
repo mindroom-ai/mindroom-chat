@@ -73,10 +73,15 @@ export const PresetChip = style([
   { '@media': { 'not (pointer: coarse)': { selectors: { '&&': { minBlockSize: toRem(24) } } } } },
 ]);
 
+// Two rows of small actions can each reach 6px into the block gap.
+const touchRowGap = toRem(12);
+
 export const Prompt = style({
   display: 'grid',
   gridTemplateColumns: 'minmax(0, 1fr)',
-  gap: 8,
+  gap: toRem(8),
+  // The 28px icons sit 2px inside the 32px command button's row.
+  '@media': { '(pointer: coarse)': { rowGap: touchRowGap } },
   padding: '10px 14px 9px',
 });
 export const Command = style({
@@ -84,12 +89,14 @@ export const Command = style({
   flexWrap: 'wrap',
   alignItems: 'center',
   gap: toRem(8),
-  selectors: { [`${Phone} &`]: { gap: toRem(6) } },
+  selectors: { [`${Phone} &`]: { columnGap: toRem(6) } },
+  // If the command group wraps below the field, give the icons their full reach.
+  '@media': {
+    'not (pointer: coarse)': { selectors: { [`${Phone} &`]: { rowGap: toRem(6) } } },
+  },
 });
 export const InputWrap = style({ flex: '1 1 10rem', minInlineSize: 'min(100%, 10rem)' });
 export const CommandActions = style({
-  // Keep the command's hit layers clear of the presets 8px below.
-  vars: { [touchBlockReach]: toRem(4) },
   display: 'inline-flex',
   alignItems: 'center',
   gap: toRem(6),
@@ -97,15 +104,17 @@ export const CommandActions = style({
   marginInlineStart: 'auto',
 });
 export const IconAction = style([
-  touchTarget(toRem(2), '', { blockReach: toRem(6) }),
+  touchTarget(toRem(2), '', { blockReach: toRem(8) }),
   { selectors: { '&&': { inlineSize: toRem(28), blockSize: toRem(28) } } },
 ]);
 export const Presets = style({
   display: 'flex',
   flexWrap: 'wrap',
   alignItems: 'center',
-  gap: 6,
-  vars: { [touchInlineReach]: toRem(3), [touchBlockReach]: toRem(3) },
+  columnGap: toRem(6),
+  rowGap: toRem(6),
+  vars: { [touchInlineReach]: toRem(3) },
+  '@media': { '(pointer: coarse)': { rowGap: touchRowGap } },
 });
 export const Scope = style({
   marginInlineStart: 'auto',
@@ -126,9 +135,19 @@ export const Actions = style({
   flexWrap: 'wrap',
   alignItems: 'center',
   maxInlineSize: '100%',
-  gap: 4,
+  columnGap: toRem(4),
+  rowGap: toRem(4),
   marginInlineStart: 'auto',
-  vars: { [touchInlineReach]: toRem(2), [touchBlockReach]: toRem(2) },
+  vars: { [touchInlineReach]: toRem(2) },
+  '@media': {
+    '(pointer: coarse)': {
+      rowGap: touchRowGap,
+      // Floating status actions use the same 28px height as the selection pill.
+      selectors: {
+        [`${FloatingPill} &`]: { rowGap: toRem(16), vars: { [touchBlockReach]: toRem(8) } },
+      },
+    },
+  },
 });
 export const Status = style({
   display: 'inline-flex',
