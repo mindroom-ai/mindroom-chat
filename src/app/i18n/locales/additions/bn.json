@@ -3431,6 +3431,7 @@
     "deleteError": "ট্রিগার মুছে ফেলা যায়নি। আবার চেষ্টা করুন।",
     "openActiveLabel": "ট্রিগার ({{total}} সক্রিয়)",
     "openOffLabel": "ট্রিগার ({{total}} বন্ধ)",
+    "filterAll": "সব",
     "filterActive": "সক্রিয়",
     "filterLabel": "অবস্থা অনুযায়ী ট্রিগার ছাঁকুন",
     "searchLabel": "ট্রিগার খুঁজুন",

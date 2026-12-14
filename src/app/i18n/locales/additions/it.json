@@ -3552,6 +3552,7 @@
     "deleteError": "Impossibile eliminare il trigger. Riprova.",
     "openActiveLabel": "Trigger ({{total}} attivi)",
     "openOffLabel": "Trigger ({{total}} disattivati)",
+    "filterAll": "Tutti",
     "filterActive": "Attivi",
     "filterLabel": "Filtra i trigger per stato",
     "searchLabel": "Cerca trigger",

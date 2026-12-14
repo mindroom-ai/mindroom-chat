@@ -3310,6 +3310,7 @@
     "deleteError": "無法刪除觸發器，請重試。",
     "openActiveLabel": "觸發器（{{total}} 個啟用）",
     "openOffLabel": "觸發器（{{total}} 個停用）",
+    "filterAll": "全部",
     "filterActive": "啟用",
     "filterLabel": "依狀態篩選觸發器",
     "searchLabel": "搜尋觸發器",

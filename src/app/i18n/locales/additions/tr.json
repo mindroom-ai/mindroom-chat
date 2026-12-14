@@ -3431,6 +3431,7 @@
     "deleteError": "Tetikleyici silinemedi. Tekrar deneyin.",
     "openActiveLabel": "Tetikleyiciler ({{total}} etkin)",
     "openOffLabel": "Tetikleyiciler ({{total}} kapalı)",
+    "filterAll": "Tümü",
     "filterActive": "Etkin",
     "filterLabel": "Tetikleyicileri duruma göre filtrele",
     "searchLabel": "Tetikleyicileri ara",

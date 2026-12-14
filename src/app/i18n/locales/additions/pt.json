@@ -3552,6 +3552,7 @@
     "deleteError": "Não foi possível excluir o gatilho. Tente novamente.",
     "openActiveLabel": "Gatilhos ({{total}} ativos)",
     "openOffLabel": "Gatilhos ({{total}} desativados)",
+    "filterAll": "Todos",
     "filterActive": "Ativos",
     "filterLabel": "Filtrar gatilhos por status",
     "searchLabel": "Buscar gatilhos",

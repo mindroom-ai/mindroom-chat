@@ -3431,6 +3431,7 @@
     "deleteError": "Auslöser konnte nicht gelöscht werden. Erneut versuchen.",
     "openActiveLabel": "Auslöser ({{total}} aktiv)",
     "openOffLabel": "Auslöser ({{total}} aus)",
+    "filterAll": "Alle",
     "filterActive": "Aktiv",
     "filterLabel": "Auslöser nach Status filtern",
     "searchLabel": "Auslöser suchen",

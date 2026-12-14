@@ -3310,6 +3310,7 @@
     "deleteError": "트리거를 삭제하지 못했습니다. 다시 시도해 주세요.",
     "openActiveLabel": "트리거 (활성 {{total}}개)",
     "openOffLabel": "트리거 (비활성 {{total}}개)",
+    "filterAll": "전체",
     "filterActive": "활성",
     "filterLabel": "상태별로 트리거 필터링",
     "searchLabel": "트리거 검색",

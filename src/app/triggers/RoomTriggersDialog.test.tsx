@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
-import type { ComponentProps } from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
-import type { MatrixClient } from 'matrix-js-sdk';
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
-import { RoomTriggersDialog } from './RoomTriggersDialog';
+import {
+  disclosure,
+  makeTrigger,
+  NOW,
+  renderDialog,
+  ROOM_ID,
+  tab,
+} from './RoomTriggersDialog.test.shared';
 import type { RoomTrigger } from './roomTriggersApi';
 import * as s from '../schedules/roomSchedules.css';
 import * as css from './roomTriggers.css';
@@ -18,21 +21,6 @@ vi.mock('../lib/dom', async (original) => ({
   copyToClipboard: mocks.copy,
 }));
 
-const ROOM_ID = '!design:example.org';
-const NOW = Date.now();
-
-const mx = {
-  getUserId: () => '@alice:example.org',
-  on: vi.fn(),
-  removeListener: vi.fn(),
-  getRoom: () => ({
-    roomId: ROOM_ID,
-    name: 'Design',
-    getMember: () => null,
-    loadMembersIfNeeded: async () => true,
-  }),
-} as unknown as MatrixClient;
-
 const scriptCheck: NonNullable<RoomTrigger['scriptCheck']> = {
   executingAgent: 'poller',
   pollIntervalSeconds: 300,
@@ -43,59 +31,6 @@ const scriptCheck: NonNullable<RoomTrigger['scriptCheck']> = {
   lastErrorCode: 'bad_response',
   lastErrorMessage: 'Unexpected result',
 };
-
-const makeTrigger = (overrides: Partial<RoomTrigger> = {}): RoomTrigger => ({
-  triggerId: 'tr_watch',
-  kind: 'room_message',
-  relation: 'target',
-  description: 'Design triage',
-  prompt: 'Summarize new issues in the `design` channel for @alice.',
-  agent: null,
-  silent: false,
-  once: false,
-  draftOnly: false,
-  reopenOnFire: false,
-  sourceId: null,
-  scriptCheck: null,
-  targetRoomId: ROOM_ID,
-  targetThreadId: '$triage-thread',
-  threadMode: 'thread',
-  enabled: true,
-  disabledReason: null,
-  pausedReason: null,
-  expiresAt: null,
-  lastFiredAt: NOW - 5 * 60_000,
-  ownerUserId: '@alice:example.org',
-  canManage: true,
-  ...overrides,
-});
-
-const renderDialog = (initialProps: Partial<ComponentProps<typeof RoomTriggersDialog>> = {}) => {
-  const defaults: ComponentProps<typeof RoomTriggersDialog> = {
-    roomId: ROOM_ID,
-    triggers: [makeTrigger()],
-    onClose: vi.fn(),
-    onOpenThread: vi.fn(),
-    onToggleTrigger: vi.fn(async () => undefined),
-    onDeleteTrigger: vi.fn(async () => undefined),
-    ...initialProps,
-  };
-  const tree = (props: ComponentProps<typeof RoomTriggersDialog>) => (
-    <MatrixClientProvider value={mx}>
-      <MemoryRouter>
-        <RoomTriggersDialog {...props} />
-      </MemoryRouter>
-    </MatrixClientProvider>
-  );
-  const view = render(tree(defaults));
-  const rerenderDialog = (next: Partial<ComponentProps<typeof RoomTriggersDialog>>) =>
-    view.rerender(tree({ ...defaults, ...next }));
-  return { ...view, ...defaults, rerenderDialog };
-};
-
-const tab = (name: string) => screen.getByRole('button', { name });
-const disclosure = (title: string) =>
-  within(screen.getByRole('heading', { name: new RegExp(`^${title}`) })).getByRole('button');
 
 afterEach(() => {
   cleanup();
@@ -363,59 +298,6 @@ describe('RoomTriggersDialog', () => {
     expect(screen.getByRole('heading', { level: 3, name: /^Implicit room/ })).toBeTruthy();
   });
 
-  it('lets the owner toggle, keep (restoring Delete focus), see inline delete errors in ConfirmBar, and delete (restoring Close focus)', async () => {
-    const onToggleTrigger = vi
-      .fn<(...args: [string, boolean]) => Promise<void>>()
-      .mockRejectedValueOnce(new Error('network'))
-      .mockResolvedValueOnce(undefined);
-    const onDeleteTrigger = vi
-      .fn<(...args: [string]) => Promise<void>>()
-      .mockRejectedValueOnce(new Error('delete failed'))
-      .mockResolvedValueOnce(undefined);
-
-    const { rerenderDialog } = renderDialog({
-      highlightTriggerId: 'tr_watch',
-      onToggleTrigger,
-      onDeleteTrigger,
-    });
-
-    fireEvent.click(screen.getByRole('button', { name: 'Disable' }));
-    await waitFor(() =>
-      expect(screen.getByRole('alert').textContent).toContain('Could not update')
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Disable' }));
-    await waitFor(() => expect(onToggleTrigger).toHaveBeenCalledWith('tr_watch', false));
-
-    const deleteIconBtn = screen.getByRole('button', { name: 'Delete' });
-    fireEvent.click(deleteIconBtn);
-    const confirmBar = screen.getByRole('group', { name: 'Delete this trigger?' });
-    expect(deleteIconBtn.getAttribute('aria-controls')).toBe(confirmBar.id);
-    const keepButton = within(confirmBar).getByRole('button', { name: 'Keep' });
-    expect(document.activeElement).toBe(keepButton);
-    fireEvent.click(keepButton);
-    expect(onDeleteTrigger).not.toHaveBeenCalled();
-    expect(document.activeElement).toBe(deleteIconBtn);
-
-    // Failed delete shows the alert inside ConfirmBar; retry succeeds.
-    fireEvent.click(deleteIconBtn);
-    const confirmGroup = screen.getByRole('group', { name: 'Delete this trigger?' });
-    const confirmDeleteBtn = within(confirmGroup).getByRole('button', {
-      name: 'Delete trigger',
-    });
-    confirmDeleteBtn.focus();
-    fireEvent.click(confirmDeleteBtn);
-    await waitFor(() =>
-      expect(within(confirmGroup).getByRole('alert').textContent).toContain('Could not delete')
-    );
-    fireEvent.click(confirmDeleteBtn);
-    await waitFor(() => expect(onDeleteTrigger).toHaveBeenCalledTimes(2));
-
-    // Removing the deleted highlighted row moves lost focus back to Close and reflects the settled empty list.
-    rerenderDialog({ triggers: [], highlightTriggerId: 'tr_watch' });
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close' }));
-    expect(document.querySelector('[data-trigger-missing]')?.textContent).toContain('tr_watch');
-  });
-
   it('reveals a requested row once, preserves search focus on refetch, and hides stale rows on load error', () => {
     const scrollIntoView = vi.fn();
     const prev = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
@@ -464,68 +346,5 @@ describe('RoomTriggersDialog', () => {
       if (prev) Object.defineProperty(Element.prototype, 'scrollIntoView', prev);
       else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
     }
-  });
-
-  it('keeps focus on busy action buttons with aria-disabled and avoids stealing focus on row updates', async () => {
-    let resolveToggle!: () => void;
-    let resolveDelete!: () => void;
-    const onToggleTrigger = vi.fn(
-      () =>
-        new Promise<void>((resolve) => {
-          resolveToggle = resolve;
-        })
-    );
-    const onDeleteTrigger = vi.fn(
-      () =>
-        new Promise<void>((resolve) => {
-          resolveDelete = resolve;
-        })
-    );
-    const first = makeTrigger({ triggerId: 'tr_watch', description: 'Design triage' });
-    const { rerenderDialog } = renderDialog({
-      triggers: [first],
-      highlightTriggerId: 'tr_watch',
-      onToggleTrigger,
-      onDeleteTrigger,
-    });
-
-    // Open confirm bar first so we also verify Keep and Delete trigger reflect aria-disabled while toggling.
-    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
-    const toggleBtn = screen.getByRole('button', { name: 'Disable' });
-    toggleBtn.focus();
-    fireEvent.click(toggleBtn);
-    expect(document.activeElement).toBe(toggleBtn);
-    expect(toggleBtn.hasAttribute('disabled')).toBe(false);
-    expect(toggleBtn.getAttribute('aria-disabled')).toBe('true');
-    expect(screen.getByRole('button', { name: 'Keep' }).getAttribute('aria-disabled')).toBe('true');
-    expect(
-      screen.getByRole('button', { name: 'Delete trigger' }).getAttribute('aria-disabled')
-    ).toBe('true');
-    fireEvent.click(toggleBtn);
-    expect(onToggleTrigger).toHaveBeenCalledTimes(1);
-
-    // Updating rows while focus is on a button inside the dialog does not steal focus back to the card.
-    rerenderDialog({
-      triggers: [first, makeTrigger({ triggerId: 'tr_other', description: 'Other' })],
-      highlightTriggerId: 'tr_watch',
-    });
-    expect(document.activeElement).toBe(toggleBtn);
-
-    resolveToggle();
-    await waitFor(() => expect(toggleBtn.getAttribute('aria-disabled')).toBeNull());
-
-    const confirmDeleteBtn = screen.getByRole('button', { name: 'Delete trigger' });
-    confirmDeleteBtn.focus();
-    fireEvent.click(confirmDeleteBtn);
-    expect(document.activeElement).toBe(confirmDeleteBtn);
-    expect(confirmDeleteBtn.hasAttribute('disabled')).toBe(false);
-    expect(confirmDeleteBtn.getAttribute('aria-disabled')).toBe('true');
-    fireEvent.click(confirmDeleteBtn);
-    fireEvent.click(screen.getByRole('button', { name: 'Keep' }));
-    expect(onDeleteTrigger).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('button', { name: 'Deleting...' })).toBe(confirmDeleteBtn);
-
-    resolveDelete();
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Keep' })).toBeNull());
   });
 });

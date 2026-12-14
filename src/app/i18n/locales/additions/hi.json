@@ -3431,6 +3431,7 @@
     "deleteError": "ट्रिगर हटाया नहीं जा सका। फिर से प्रयास करें।",
     "openActiveLabel": "ट्रिगर ({{total}} सक्रिय)",
     "openOffLabel": "ट्रिगर ({{total}} बंद)",
+    "filterAll": "सभी",
     "filterActive": "सक्रिय",
     "filterLabel": "स्थिति के अनुसार ट्रिगर फ़िल्टर करें",
     "searchLabel": "ट्रिगर खोजें",

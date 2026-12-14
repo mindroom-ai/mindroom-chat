@@ -3673,6 +3673,7 @@
     "deleteError": "Не удалось удалить триггер. Попробуйте снова.",
     "openActiveLabel": "Триггеры (активно: {{total}})",
     "openOffLabel": "Триггеры (выключено: {{total}})",
+    "filterAll": "Все",
     "filterActive": "Активные",
     "filterLabel": "Фильтр триггеров по состоянию",
     "searchLabel": "Поиск триггеров",

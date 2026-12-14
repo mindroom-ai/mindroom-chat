@@ -3552,6 +3552,7 @@
     "deleteError": "Impossible de supprimer le déclencheur. Réessayez.",
     "openActiveLabel": "Déclencheurs ({{total}} actifs)",
     "openOffLabel": "Déclencheurs ({{total}} désactivés)",
+    "filterAll": "Tous",
     "filterActive": "Actifs",
     "filterLabel": "Filtrer les déclencheurs par état",
     "searchLabel": "Rechercher des déclencheurs",

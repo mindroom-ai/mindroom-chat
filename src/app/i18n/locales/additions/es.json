@@ -3552,6 +3552,7 @@
     "deleteError": "No se pudo eliminar el activador. Inténtalo de nuevo.",
     "openActiveLabel": "Disparadores ({{total}} activos)",
     "openOffLabel": "Disparadores ({{total}} desactivados)",
+    "filterAll": "Todos",
     "filterActive": "Activos",
     "filterLabel": "Filtrar disparadores por estado",
     "searchLabel": "Buscar disparadores",

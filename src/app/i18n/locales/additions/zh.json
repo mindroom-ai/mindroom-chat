@@ -3310,6 +3310,7 @@
     "deleteError": "无法删除触发器，请重试。",
     "openActiveLabel": "触发器（{{total}} 个启用）",
     "openOffLabel": "触发器（{{total}} 个停用）",
+    "filterAll": "全部",
     "filterActive": "启用",
     "filterLabel": "按状态筛选触发器",
     "searchLabel": "搜索触发器",

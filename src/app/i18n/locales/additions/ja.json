@@ -3310,6 +3310,7 @@
     "deleteError": "トリガーを削除できませんでした。もう一度お試しください。",
     "openActiveLabel": "トリガー（{{total}} 件有効）",
     "openOffLabel": "トリガー（{{total}} 件無効）",
+    "filterAll": "すべて",
     "filterActive": "有効",
     "filterLabel": "トリガーを状態で絞り込む",
     "searchLabel": "トリガーを検索",

@@ -63,6 +63,9 @@ function formatInterval(seconds: number, locale: string) {
   }).format(seconds / step);
 }
 
+export type TriggerMutationKind = 'toggle' | 'delete';
+export type TriggerMutation = { kind: TriggerMutationKind; phase: 'pending' | 'error' };
+
 type Props = {
   trigger: RoomTrigger;
   highlighted: boolean;
@@ -75,8 +78,9 @@ type Props = {
   articleRef?: Ref<HTMLElement>;
   onExpand: () => void;
   onOpenThread?: () => void;
-  onToggle: () => Promise<void>;
-  onDelete: () => Promise<void>;
+  mutation?: TriggerMutation;
+  onMutate: (kind: TriggerMutationKind) => Promise<boolean>;
+  onDismissDeleteError: () => void;
 };
 
 export function RoomTriggerRow(props: Props) {
@@ -172,10 +176,10 @@ function TriggerDrawer({
   errorLabel,
   onFocusDisclosure,
 }: DrawerProps) {
-  const { trigger, onOpenThread, onToggle, onDelete, now } = row;
+  const { trigger, onOpenThread, mutation, onMutate, onDismissDeleteError, now } = row;
   const { t } = useTranslation();
-  const [busy, setBusy] = useState<'toggle' | 'delete' | null>(null);
-  const [error, setError] = useState<'toggle' | 'delete' | null>(null);
+  const busy = mutation?.phase === 'pending' ? mutation.kind : undefined;
+  const error = mutation?.phase === 'error' ? mutation.kind : undefined;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [promptExpanded, setPromptExpanded] = useState(false);
@@ -189,7 +193,7 @@ function TriggerDrawer({
   const promptText = trigger.prompt?.trim() ? trigger.prompt : undefined;
   const longPrompt =
     promptText !== undefined && (promptText.length > 180 || promptText.split('\n').length > 3);
-  const showDeleteBar = trigger.canManage && confirmDelete;
+  const showDeleteBar = trigger.canManage && (confirmDelete || mutation?.kind === 'delete');
   const isBusy = Boolean(busy) || undefined;
   const expiredOff =
     !trigger.enabled &&
@@ -199,8 +203,8 @@ function TriggerDrawer({
 
   useEffect(() => setPromptExpanded(false), [promptText]);
   useEffect(() => {
-    if (showDeleteBar) keepBtnRef.current?.focus();
-  }, [showDeleteBar]);
+    if (confirmDelete) keepBtnRef.current?.focus();
+  }, [confirmDelete]);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -217,26 +221,15 @@ function TriggerDrawer({
     if (ok) copyTimer.current = window.setTimeout(() => setCopyStatus(undefined), 2000);
     else setDetailsOpen(true);
   };
-  const run = async (kind: 'toggle' | 'delete') => {
-    if (!trigger.canManage || busy) return;
-    setBusy(kind);
-    setError(null);
-    try {
-      await (kind === 'toggle' ? onToggle() : onDelete());
-      if (kind === 'delete') {
-        if (confirmRef.current?.contains(document.activeElement)) onFocusDisclosure();
-        setConfirmDelete(false);
-      }
-    } catch {
-      setError(kind);
-    } finally {
-      setBusy(null);
-    }
+  const deleteTrigger = async () => {
+    if (!(await onMutate('delete')) || !mounted.current) return;
+    if (confirmRef.current?.contains(document.activeElement)) onFocusDisclosure();
+    setConfirmDelete(false);
   };
   const closeConfirm = () => {
     if (busy) return;
     setConfirmDelete(false);
-    setError(null);
+    onDismissDeleteError();
     deleteBtnRef.current?.focus();
   };
   const titleId = `${id}-title`;
@@ -333,7 +326,7 @@ function TriggerDrawer({
                   size="sm"
                   aria-describedby={titleId}
                   aria-disabled={isBusy}
-                  onClick={() => void run('toggle')}
+                  onClick={() => void onMutate('toggle')}
                 >
                   {t(toggleKey)}
                 </KitButton>
@@ -390,7 +383,7 @@ function TriggerDrawer({
           )}
           busy={Boolean(busy)}
           onKeep={closeConfirm}
-          onConfirm={() => void run('delete')}
+          onConfirm={() => void deleteTrigger()}
         />
       )}
       {detailsOpen && <TriggerDetails row={row} {...{ id, kindLabel, disabledLabel }} />}

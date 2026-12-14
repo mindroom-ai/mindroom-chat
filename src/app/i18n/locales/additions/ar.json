@@ -3915,6 +3915,7 @@
     "deleteError": "تعذر حذف المشغّل. حاول مجددًا.",
     "openActiveLabel": "المشغّلات (⁨{{total}}⁩ نشطة)",
     "openOffLabel": "المشغّلات (⁨{{total}}⁩ متوقفة)",
+    "filterAll": "الكل",
     "filterActive": "نشطة",
     "filterLabel": "تصفية المشغّلات حسب الحالة",
     "searchLabel": "البحث في المشغّلات",

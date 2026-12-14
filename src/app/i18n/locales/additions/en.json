@@ -3431,6 +3431,7 @@
     "deleteError": "Could not delete trigger. Try again.",
     "openActiveLabel": "Triggers ({{total}} active)",
     "openOffLabel": "Triggers ({{total}} off)",
+    "filterAll": "All",
     "filterActive": "Active",
     "filterLabel": "Filter triggers by status",
     "searchLabel": "Search triggers",

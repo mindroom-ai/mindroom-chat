@@ -3431,6 +3431,7 @@
     "deleteError": "Kon trigger niet verwijderen. Probeer het opnieuw.",
     "openActiveLabel": "Triggers ({{total}} actief)",
     "openOffLabel": "Triggers ({{total}} uit)",
+    "filterAll": "Alle",
     "filterActive": "Actief",
     "filterLabel": "Triggers filteren op status",
     "searchLabel": "Triggers zoeken",

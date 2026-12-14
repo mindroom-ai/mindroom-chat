@@ -9,7 +9,12 @@ import { KitButton } from '../ui/kit/Button';
 import { TextField } from '../ui/kit/TextField';
 import { useOwnerMention } from '../messages/useOwnerMention';
 import * as s from '../schedules/roomSchedules.css';
-import { RoomTriggerRow, triggerKindKey } from './RoomTriggerRow';
+import {
+  RoomTriggerRow,
+  triggerKindKey,
+  type TriggerMutation,
+  type TriggerMutationKind,
+} from './RoomTriggerRow';
 import { TriggersIcon } from './TriggersIcon';
 import type { RoomTrigger } from './roomTriggersApi';
 
@@ -88,6 +93,51 @@ export function RoomTriggersDialog({
   const [query, setQuery] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const now = useTriggerClock(triggers, loadFailed);
+  const [mutations, setMutations] = useState<ReadonlyMap<string, TriggerMutation>>(() => new Map());
+  const activeRequests = useRef<Set<string> | null>(null);
+
+  useLayoutEffect(() => {
+    activeRequests.current = new Set();
+    return () => {
+      activeRequests.current = null;
+    };
+  }, []);
+
+  const runMutation = async (trigger: RoomTrigger, kind: TriggerMutationKind) => {
+    const { triggerId } = trigger;
+    const requests = activeRequests.current;
+    // Lock synchronously, even before React commits the pending state to the buttons.
+    if (!trigger.canManage || !requests || requests.has(triggerId)) return false;
+    requests.add(triggerId);
+    setMutations((previous) => new Map(previous).set(triggerId, { kind, phase: 'pending' }));
+    let ok = false;
+    try {
+      await (kind === 'toggle'
+        ? onToggleTrigger(triggerId, !trigger.enabled)
+        : onDeleteTrigger(triggerId));
+      ok = true;
+    } catch {
+      // Keep the failure for the row even if it is currently hidden or collapsed.
+    }
+    if (activeRequests.current !== requests) return false;
+    requests.delete(triggerId);
+    setMutations((previous) => {
+      const next = new Map(previous);
+      if (ok) next.delete(triggerId);
+      else next.set(triggerId, { kind, phase: 'error' });
+      return next;
+    });
+    return ok;
+  };
+
+  const dismissDeleteError = (triggerId: string) =>
+    setMutations((previous) => {
+      const state = previous.get(triggerId);
+      if (state?.kind !== 'delete' || state.phase !== 'error') return previous;
+      const next = new Map(previous);
+      next.delete(triggerId);
+      return next;
+    });
 
   const activeCount = triggers.filter((trigger) => trigger.enabled).length;
   const offCount = triggers.length - activeCount;
@@ -165,6 +215,7 @@ export function RoomTriggersDialog({
     filter,
     highlightTriggerId,
     loadFailed,
+    mutations,
     now,
     openThreadId,
     roomId,
@@ -212,8 +263,9 @@ export function RoomTriggersDialog({
               ? () => onOpenThread(targetThreadId, targetRoomId ?? undefined)
               : undefined
           }
-          onToggle={() => onToggleTrigger(triggerId, !trigger.enabled)}
-          onDelete={() => onDeleteTrigger(triggerId)}
+          mutation={mutations.get(triggerId)}
+          onMutate={(kind) => runMutation(trigger, kind)}
+          onDismissDeleteError={() => dismissDeleteError(triggerId)}
         />
       );
     }),
@@ -221,7 +273,7 @@ export function RoomTriggersDialog({
   const options = [
     ['active', t('roomTriggers.filterActive'), activeCount],
     ['off', t('roomTriggers.stateOff'), offCount],
-    ['all', t('roomSchedules.filterAll'), triggers.length],
+    ['all', t('roomTriggers.filterAll'), triggers.length],
   ] as const;
   const clearSearch = () => setQuery('');
   const toolbar =
