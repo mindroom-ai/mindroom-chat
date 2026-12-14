@@ -3958,7 +3958,17 @@ it('refreshes a standalone learned off-timeline by Compact on Back without repro
   room.getLiveTimeline().setPaginationToken('older', Direction.Backward);
   vi.spyOn(room.client, 'createMessagesRequest').mockResolvedValueOnce({
     start: 'older',
-    chunk: [event.event],
+    chunk: [
+      {
+        type: event.getType(),
+        event_id: event.getId()!,
+        room_id: room.roomId,
+        sender: event.getSender()!,
+        origin_server_ts: event.getTs(),
+        content: event.getContent(),
+        unsigned: event.getUnsigned(),
+      },
+    ],
   });
   const visit = compact();
   await waitFor(() =>
@@ -3982,14 +3992,27 @@ it('refreshes a standalone learned off-timeline by Compact on Back without repro
   expect(new Set(projected)).toEqual(new Set(['$root']));
 });
 
-it.each(['root', 'reply'] as const)(
-  'scrubs a pinned %s redacted by Compact on Back without reprojecting its sibling',
+it.each(['root', 'saved reply', 'listed reply'] as const)(
+  'scrubs a pinned %s redacted by Compact on Back without reprojecting another room',
   async (target) => {
     const { room, store, multi, compact } = coldVisit();
     const rootEvent = root();
     const answer = reply('$answer', 200, 'Water the lavender');
     const pinned = target === 'root' ? rootEvent : answer;
     const raw = pinned.event;
+    if (target === 'listed reply') {
+      rootEvent.event.content = { msgtype: 'm.text', body: 'Orchard tools' };
+      const title = reply('$title', 250, 'Garden plan', {
+        msgtype: 'm.notice',
+        'io.mindroom.thread_summary': { version: 1, summary: 'Garden plan' },
+      });
+      rootEvent.setUnsigned({
+        'm.relations': {
+          'm.thread': { count: 2, latest_event: title.event, 'io.mindroom.latest_reply': raw },
+        },
+      });
+      room.processListedThreadRoots([rootEvent], true, [rootEvent.event]);
+    }
     const id = pinned.getId()!;
     const held =
       target === 'root'
@@ -4016,12 +4039,16 @@ it.each(['root', 'reply'] as const)(
             ...saved,
             indexed: true,
             activity: answer.getTs(),
-            replyCount: 1,
-            replyId: id,
-            replyTs: answer.getTs(),
-            presentation: { ...saved.presentation, preview: 'Water the lavender' },
+            replyCount: target === 'listed reply' ? 2 : 1,
+            ...(target === 'saved reply' && {
+              replyId: id,
+              replyTs: answer.getTs(),
+              presentation: { ...saved.presentation, preview: 'Water the lavender' },
+            }),
           },
-      fact('$sibling', 'Orchard gate'),
+    ]);
+    await seedFacts(captureAllThreadsWriteLease(SESSION, GARDEN), [
+      fact('$sibling', 'Garden gate'),
     ]);
     store.set(roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE)), {
       ...createDefaultThreadFilterState(),
@@ -4031,6 +4058,11 @@ it.each(['root', 'reply'] as const)(
     const view = multi('all');
     await waitFor(() => expect(view.result.current.displayKeys).toEqual([key]));
     expect(view.result.current.checkpoint.entries).toHaveLength(2);
+    if (target === 'listed reply')
+      expect(
+        view.result.current.checkpoint.entries.find(({ key: k }) => k === key)?.threadRecord
+          .presentation.latestReplyPreviewText
+      ).toBe('Water the lavender');
     view.unmount();
     expect(room.findEventById(id)).toBe(held);
 
@@ -4053,7 +4085,8 @@ it.each(['root', 'reply'] as const)(
     visit.unmount();
     if (held) expect(room.findEventById(id)).toBe(held);
     expect(room.getUnfilteredTimelineSet().findEventById(id)).toBeUndefined();
-    expect(await savedIds(ORCHARD)).toEqual(['$root', '$sibling']);
+    expect(await savedIds(ORCHARD)).toEqual(['$root']);
+    if (target === 'listed reply') expect((await savedRow())?.replyId).toBeUndefined();
 
     const projected = trackCheckpointProjections();
     const back = multi('all');
@@ -4067,7 +4100,7 @@ it.each(['root', 'reply'] as const)(
     expect(new Set(projected)).toEqual(new Set(['$root']));
     back.unmount();
     if (target === 'root')
-      await waitFor(async () => expect(await savedIds(ORCHARD)).toEqual(['$sibling']));
+      await waitFor(async () => expect((await savedIds(ORCHARD)) ?? []).toEqual([]));
   }
 );
 
