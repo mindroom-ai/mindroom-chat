@@ -179,7 +179,7 @@ it('only uses positive room-tail observations as thread coverage', async () => {
       body: id,
       'm.relates_to': { rel_type: 'm.thread', event_id: threadId },
     });
-  const persist = (event: Partial<IEvent>, roomTailLoaded: boolean) =>
+  const persist = (event: Partial<IEvent>, roomTailLoaded?: boolean) =>
     persistRoomChunkWithPreferLive({
       mx,
       room,
@@ -190,6 +190,8 @@ it('only uses positive room-tail observations as thread coverage', async () => {
     });
   const read = () => loadLatestCachedThreadEvents(sessionId, roomId, threadId, 10);
 
+  await persist(reply('$unqualified'));
+  expect((await read()).tailLoaded).toBe(false);
   await persist(reply('$first'), false);
   expect((await read()).tailLoaded).toBe(false);
   await persist(reply('$second'), true);
