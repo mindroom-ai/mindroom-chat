@@ -836,6 +836,7 @@ describe("the Sub-agents panel's toggle in the room header", () => {
     renderHeader(
       {
         hasMindroomAgents: true,
+        threadId: THREAD,
         calls: (
           <Suspense fallback={null}>
             <CallButtons />

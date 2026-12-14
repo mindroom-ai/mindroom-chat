@@ -10,7 +10,10 @@ import { openPanel, openPanelRoom, panelLocator, widthOf } from '../helpers/side
 test.use({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
 test.afterEach(({ context }) => context.unrouteAll({ behavior: 'ignoreErrors' }));
 
-test('room identity and actions fit beside a wide desktop side panel', async ({ context, page }) => {
+test('room identity and actions fit beside a wide desktop side panel', async ({
+  context,
+  page,
+}) => {
   test.skip(!(await disposableHomeserverIsUp()), 'Needs the disposable homeserver.');
   test.setTimeout(90_000);
   const room = await openPanelRoom(context, page);
@@ -19,10 +22,17 @@ test('room identity and actions fit beside a wide desktop side panel', async ({ 
     `/rooms/${encodeURIComponent(room.roomId)}/state/m.room.power_levels`,
     { accessToken: room.viewer.accessToken }
   );
-  await sendStateEvent(HOMESERVER, room.viewer.accessToken, room.roomId, 'm.room.power_levels', '', {
-    ...powers,
-    users: { ...powers.users, [room.agent.userId]: 50 },
-  });
+  await sendStateEvent(
+    HOMESERVER,
+    room.viewer.accessToken,
+    room.roomId,
+    'm.room.power_levels',
+    '',
+    {
+      ...powers,
+      users: { ...powers.users, [room.agent.userId]: 50 },
+    }
+  );
   await sendStateEvent(
     HOMESERVER,
     room.agent.accessToken,
@@ -34,9 +44,16 @@ test('room identity and actions fit beside a wide desktop side panel', async ({ 
       workflow: JSON.stringify({ thread_id: room.rootId, description: 'Send a reminder' }),
     }
   );
-  await sendStateEvent(HOMESERVER, room.viewer.accessToken, room.roomId, 'm.room.pinned_events', '', {
-    pinned: [room.rootId],
-  });
+  await sendStateEvent(
+    HOMESERVER,
+    room.viewer.accessToken,
+    room.roomId,
+    'm.room.pinned_events',
+    '',
+    {
+      pinned: [room.rootId],
+    }
+  );
   await openPanel(page, room, 'subagents');
   await openPanel(page, room, 'computer');
 

@@ -763,9 +763,7 @@ export function RoomViewHeader({
           .sort((a, b) => Number(b === 'schedules') - Number(a === 'schedules'))
           .slice(0, slots)
       );
-  const rowEntries = entries.filter(
-    ({ placement, id }) => placement === 'row' || promoted.has(id)
-  );
+  const rowEntries = entries.filter(({ placement, id }) => placement === 'row' || promoted.has(id));
   // Keep plugin controls in their original order and parent, even when some move into the menu.
   const inTail = ({ id }: RoomHeaderEntry) => id.startsWith('panel:') || id.startsWith('action:');
   const drawRowEntry = (entry: RoomHeaderEntry) =>
