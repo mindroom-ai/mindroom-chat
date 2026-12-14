@@ -7,7 +7,7 @@ import {
   NOW,
   renderDialog,
   ROOM_ID,
-  tab,
+  button,
 } from './RoomTriggersDialog.test.shared';
 import type { RoomTrigger } from './roomTriggersApi';
 import * as s from '../schedules/roomSchedules.css';
@@ -27,7 +27,6 @@ const scriptCheck: NonNullable<RoomTrigger['scriptCheck']> = {
   lastRunAt: NOW - 42_000,
   consecutiveErrors: 3,
   autoWakeCount: 0,
-  sourceDigest: null,
   lastErrorCode: 'bad_response',
   lastErrorMessage: 'Unexpected result',
 };
@@ -35,7 +34,6 @@ const scriptCheck: NonNullable<RoomTrigger['scriptCheck']> = {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
-  vi.restoreAllMocks();
   mocks.copy.mockClear();
 });
 
@@ -51,12 +49,12 @@ describe('RoomTriggersDialog', () => {
     });
     const { rerenderDialog, onToggleTrigger } = renderDialog({ triggers: [], loading: true });
     rerenderDialog({ triggers: [active, off], loading: false });
-    expect(tab('Active 1').getAttribute('aria-pressed')).toBe('true');
+    expect(button('Active 1').getAttribute('aria-pressed')).toBe('true');
     const search = screen.getByRole('textbox', { name: 'Search triggers' });
     expect(document.activeElement).not.toBe(search);
     const sticky = search.closest('header');
     expect(sticky?.closest('[data-page-scroll-header]')).toBeTruthy();
-    expect(sticky?.contains(tab('Active 1'))).toBe(true);
+    expect(sticky?.contains(button('Active 1'))).toBe(true);
     expect(sticky?.contains(screen.getByRole('heading', { name: 'Triggers' }))).toBe(true);
     expect(screen.getAllByRole('article')).toHaveLength(1);
     const title = screen.getByText('Design triage');
@@ -67,23 +65,23 @@ describe('RoomTriggersDialog', () => {
     expect(screen.queryByRole('region', { name: 'Prompt' })).toBeNull();
     expect(screen.queryByText('On', { exact: true })).toBeNull();
 
-    fireEvent.click(tab('All 2'));
+    fireEvent.click(button('All 2'));
     const offRow = within(disclosure('Release PR').closest('article')!);
     expect(offRow.getByText('Off', { exact: true })).toBeTruthy();
     expect(offRow.getByText('GitHub PR')).toBeTruthy();
     expect(offRow.getByText('PR closed')).toBeTruthy();
-    fireEvent.click(tab('Off 1'));
+    fireEvent.click(button('Off 1'));
     expect(offRow.queryByText('Off', { exact: true })).toBeNull();
-    fireEvent.click(tab('Active 1'));
+    fireEvent.click(button('Active 1'));
     fireEvent.click(disclosure('Design triage'));
-    fireEvent.click(tab('Disable'));
+    fireEvent.click(button('Disable'));
     expect(onToggleTrigger).toHaveBeenCalledWith('tr_watch', false);
     await screen.findByRole('button', { name: 'Disable' });
     rerenderDialog({ triggers: [{ ...active, enabled: false, disabledReason: 'manual' }, off] });
     expect(screen.queryByRole('group', { name: 'Filter triggers by status' })).toBeNull();
     expect(screen.getAllByRole('article')).toHaveLength(2);
     expect(disclosure('Design triage').getAttribute('aria-expanded')).toBe('true');
-    expect(tab('Enable')).toBeTruthy();
+    expect(button('Enable')).toBeTruthy();
   });
 
   it.each([undefined, 'tr_watch'])(
@@ -99,14 +97,14 @@ describe('RoomTriggersDialog', () => {
       const toggle = disclosure('Design triage');
       if (!highlightTriggerId) fireEvent.click(toggle);
       expect(toggle.getAttribute('aria-expanded')).toBe('true');
-      fireEvent.click(tab('Disable'));
+      fireEvent.click(button('Disable'));
       expect(onToggleTrigger).toHaveBeenCalledWith('tr_watch', false);
       await screen.findByRole('button', { name: 'Disable' });
 
       rerenderDialog({
         triggers: [{ ...first, enabled: false, disabledReason: 'manual' }, second],
       });
-      expect(tab('All 2').getAttribute('aria-pressed')).toBe('true');
+      expect(button('All 2').getAttribute('aria-pressed')).toBe('true');
       expect(disclosure('Design triage')).toBe(toggle);
       expect(toggle.getAttribute('aria-expanded')).toBe('true');
       const row = within(toggle.closest('article')!);
@@ -150,11 +148,11 @@ describe('RoomTriggersDialog', () => {
     }
     fireEvent.change(search, { target: { value: 'archive' } });
     expect(screen.getByText('No matching triggers')).toBeTruthy();
-    fireEvent.click(tab('Show all (1)'));
+    fireEvent.click(button('Show all (1)'));
     expect(disclosure('Archive changes')).toBeTruthy();
-    fireEvent.click(tab('Off 1'));
+    fireEvent.click(button('Off 1'));
     expect(search.value).toBe('archive');
-    fireEvent.click(tab('Active 1'));
+    fireEvent.click(button('Active 1'));
     const empty = screen.getByText('No matching triggers').parentElement!;
     fireEvent.click(within(empty).getByRole('button', { name: 'Clear search' }));
     expect(search.value).toBe('');
@@ -185,18 +183,18 @@ describe('RoomTriggersDialog', () => {
     const assertClamp = (clamped: boolean) =>
       expect(paragraph.classList.contains(s.PromptClamped)).toBe(clamped);
     assertClamp(true);
-    fireEvent.click(tab('Show full prompt'));
+    fireEvent.click(button('Show full prompt'));
     assertClamp(false);
-    fireEvent.click(tab('Show less'));
+    fireEvent.click(button('Show less'));
     assertClamp(true);
-    fireEvent.click(tab('Show full prompt'));
+    fireEvent.click(button('Show full prompt'));
     rerenderDialog({ triggers: [{ ...rich, prompt: `${prompt}Include the changelog.` }, simple] });
     assertClamp(true);
     expect(screen.queryByText('Trigger ID')).toBeNull();
-    fireEvent.click(tab('Open thread'));
+    fireEvent.click(button('Open thread'));
     expect(onOpenThread).toHaveBeenCalledWith('$triage-thread', ROOM_ID);
 
-    const copy = tab('Copy ID');
+    const copy = button('Copy ID');
     fireEvent.click(copy);
     expect((await screen.findByText('Copied')).getAttribute('role')).toBe('status');
     expect(mocks.copy).toHaveBeenCalledWith('tr_watch', copy);
@@ -232,9 +230,9 @@ describe('RoomTriggersDialog', () => {
         new Date(ts).toISOString()
       )
     );
-    fireEvent.click(tab('Hide details'));
+    fireEvent.click(button('Hide details'));
     expect(details.isConnected).toBe(false);
-    fireEvent.click(tab('Show full prompt'));
+    fireEvent.click(button('Show full prompt'));
     fireEvent.click(disclosure('tr_simple'));
     expect(disclosure('Design triage').getAttribute('aria-expanded')).toBe('false');
     expect(promptRegion.isConnected).toBe(false);
@@ -253,7 +251,7 @@ describe('RoomTriggersDialog', () => {
         makeTrigger({
           kind: 'future_trigger',
           prompt: null,
-          ownerUserId: undefined,
+          ownerUserId: '@alice:example.org',
           canManage: false,
         }),
       ],
@@ -263,18 +261,18 @@ describe('RoomTriggersDialog', () => {
     fireEvent.click(toggle);
     expect(screen.queryByRole('button', { name: /^(Enable|Disable|Delete)$/ })).toBeNull();
     expect(screen.queryByRole('region', { name: 'Prompt' })).toBeNull();
-    fireEvent.click(tab('Details'));
+    fireEvent.click(button('Details'));
     const details = within(screen.getByText('Trigger ID').closest('dl')!);
     expect(details.getByText('tr_watch', { exact: true })).toBeTruthy();
     expect(details.getByText('Trigger', { exact: true })).toBeTruthy();
-    expect(details.queryByText('Owner', { exact: true })).toBeNull();
+    expect(details.getByText('Owner').nextElementSibling?.textContent).toContain('alice');
   });
 
   it('clears copied feedback 1.8 seconds after the most recent success', async () => {
     vi.useFakeTimers();
     renderDialog();
     fireEvent.click(disclosure('Design triage'));
-    const copy = tab('Copy ID');
+    const copy = button('Copy ID');
     await act(async () => {
       fireEvent.click(copy);
     });
@@ -339,7 +337,7 @@ describe('RoomTriggersDialog', () => {
     expect(screen.queryByRole('button', { name: 'Enable' })).toBeNull();
     expect(screen.getByText('Extend expiry before enabling.')).toBeTruthy();
     fireEvent.click(disclosure('Future expiry'));
-    tab('Enable').focus();
+    button('Enable').focus();
     act(() => {
       vi.advanceTimersByTime(1000);
     });
@@ -392,10 +390,10 @@ describe('RoomTriggersDialog', () => {
       const search = screen.getByRole<HTMLInputElement>('textbox', { name: 'Search triggers' });
       fireEvent.change(search, { target: { value: 'First' } });
       rerenderDialog({ triggers: [first, oldOff], highlightTriggerId: 'tr_target', loading: true });
-      expect(document.querySelector('[data-trigger-missing]')).toBeNull();
+      expect(screen.queryByText(/is no longer in this room/)).toBeNull();
       rerenderDialog({ triggers: [first, oldOff, target], highlightTriggerId: 'tr_target' });
       const targetToggle = disclosure('Target');
-      expect(tab('Off 2').getAttribute('aria-pressed')).toBe('true');
+      expect(button('Off 2').getAttribute('aria-pressed')).toBe('true');
       expect(targetToggle.closest('article')?.dataset.highlighted).toBe('true');
       expect(targetToggle.getAttribute('aria-expanded')).toBe('true');
       expect(document.activeElement).toBe(targetToggle);
@@ -420,10 +418,10 @@ describe('RoomTriggersDialog', () => {
       });
       expect(screen.getByRole('alert').textContent).toBe("Couldn't load triggers.");
       expect(screen.queryByRole('article')).toBeNull();
-      expect(document.querySelector('[data-trigger-missing]')).toBeNull();
-      expect(document.activeElement).toBe(tab('Close'));
+      expect(screen.queryByText(/is no longer in this room/)).toBeNull();
+      expect(document.activeElement).toBe(button('Close'));
       rerenderDialog({ triggers: [], highlightTriggerId: 'tr_gone' });
-      expect(document.querySelector('[data-trigger-missing]')?.textContent).toContain('tr_gone');
+      expect(screen.getByText('Trigger tr_gone is no longer in this room.')).toBeTruthy();
       expect(screen.getByText('No triggers in this room.')).toBeTruthy();
     } finally {
       if (prev) Object.defineProperty(Element.prototype, 'scrollIntoView', prev);

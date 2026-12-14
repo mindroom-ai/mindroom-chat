@@ -1,9 +1,10 @@
-import { Fragment, type ReactNode, type Ref, useEffect, useId, useRef, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
 import { Icon, Icons, Text } from 'folds';
 import { useRelativeTime } from '../i18n/useRelativeTime';
 import { copyToClipboard } from '../lib/dom';
+import { useAlive } from '../lib/hooks/useAlive';
 import { revealDirectionControls } from '../ui/directional';
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import { KitButton } from '../ui/kit/Button';
@@ -47,6 +48,7 @@ const timeEl = (ts: number, text: string) => (
   <time dateTime={new Date(ts).toISOString()}>{text}</time>
 );
 const isolated = (text: string) => <bdi>{revealDirectionControls(text)}</bdi>;
+const SHORT_UNIT_LOCALES = new Set(['ja', 'tr']);
 function formatInterval(seconds: number, locale: string) {
   const [step, unit] = (
     [
@@ -58,10 +60,13 @@ function formatInterval(seconds: number, locale: string) {
   return new Intl.NumberFormat(locale, {
     style: 'unit',
     unit,
-    unitDisplay: 'narrow',
+    unitDisplay: SHORT_UNIT_LOCALES.has(locale.split('-')[0] ?? locale) ? 'short' : 'narrow',
     maximumSignificantDigits: 4,
   }).format(seconds / step);
 }
+
+export const isExpiredOff = ({ enabled, disabledReason, expiresAt }: RoomTrigger, now: number) =>
+  !enabled && (disabledReason === 'expired' || (expiresAt !== null && expiresAt <= now));
 
 export type TriggerMutationKind = 'toggle' | 'delete';
 export type TriggerMutation = { kind: TriggerMutationKind; phase: 'pending' | 'error' };
@@ -75,7 +80,6 @@ type Props = {
   now: number;
   formatter: Intl.DateTimeFormat;
   renderOwner: (userId: string) => ReactNode;
-  articleRef?: Ref<HTMLElement>;
   onExpand: () => void;
   onOpenThread?: () => void;
   mutation?: TriggerMutation;
@@ -84,7 +88,7 @@ type Props = {
 };
 
 export function RoomTriggerRow(props: Props) {
-  const { trigger, highlighted, articleRef, open, grouped, showOffBadge, onExpand } = props;
+  const { trigger, highlighted, open, grouped, showOffBadge, onExpand } = props;
   const { t } = useTranslation();
   const id = useId();
   const toggleRef = useRef<HTMLButtonElement>(null);
@@ -105,7 +109,6 @@ export function RoomTriggerRow(props: Props) {
 
   return (
     <article
-      ref={articleRef}
       className={classNames(s.Item, css.TriggerCard)}
       data-trigger-id={trigger.triggerId}
       data-highlighted={highlighted ? 'true' : undefined}
@@ -116,7 +119,6 @@ export function RoomTriggerRow(props: Props) {
           ref={toggleRef}
           type="button"
           data-trigger-toggle=""
-          data-trigger-id={trigger.triggerId}
           className={s.RowHeader}
           aria-expanded={open}
           aria-controls={open ? `${id}-drawer` : undefined}
@@ -188,29 +190,20 @@ function TriggerDrawer({
   const deleteBtnRef = useRef<HTMLButtonElement>(null);
   const keepBtnRef = useRef<HTMLButtonElement>(null);
   const confirmRef = useRef<HTMLDivElement>(null);
-  const mounted = useRef(false);
+  const isAlive = useAlive();
 
   const promptText = trigger.prompt?.trim() ? trigger.prompt : undefined;
   const longPrompt =
     promptText !== undefined && (promptText.length > 180 || promptText.split('\n').length > 3);
   const showDeleteBar = trigger.canManage && (confirmDelete || mutation?.kind === 'delete');
   const isBusy = Boolean(busy) || undefined;
-  const expiredOff =
-    !trigger.enabled &&
-    (trigger.disabledReason === 'expired' ||
-      (trigger.expiresAt !== null && trigger.expiresAt <= now));
+  const expiredOff = isExpiredOff(trigger, now);
   const script = trigger.scriptCheck;
 
   useEffect(() => setPromptExpanded(false), [promptText]);
   useEffect(() => {
     if (confirmDelete) keepBtnRef.current?.focus();
   }, [confirmDelete]);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
 
   useEffect(() => {
     if (!copyFeedback?.ok) return undefined;
@@ -220,13 +213,13 @@ function TriggerDrawer({
 
   const copyId = async (button: HTMLButtonElement) => {
     const ok = await copyToClipboard(trigger.triggerId, button);
-    if (!mounted.current) return;
+    if (!isAlive()) return;
     // A new result also restarts the success timer after a repeated copy.
     setCopyFeedback({ ok });
     if (!ok) setDetailsOpen(true);
   };
   const deleteTrigger = async () => {
-    if (!(await onMutate('delete')) || !mounted.current) return;
+    if (!(await onMutate('delete')) || !isAlive()) return;
     if (confirmRef.current?.contains(document.activeElement)) onFocusDisclosure();
     setConfirmDelete(false);
   };
@@ -342,9 +335,8 @@ function TriggerDrawer({
                 aria-controls={showDeleteBar ? `${id}-confirm` : undefined}
                 aria-disabled={isBusy}
                 onClick={() => {
-                  if (busy) return;
                   if (showDeleteBar) closeConfirm();
-                  else setConfirmDelete(true);
+                  else if (!busy) setConfirmDelete(true);
                 }}
               >
                 <Icon size="100" src={Icons.Delete} />
@@ -405,38 +397,45 @@ function TriggerDetails({ row, id, kindLabel, disabledLabel }: DetailsContext & 
     .filter(Boolean)
     .join(' · ');
   const formatTime = (ts: number) => timeEl(ts, formatter.format(ts));
-  const digits = (n: number) => n.toLocaleString(formatter.resolvedOptions().locale);
-  const entries = {
-    'roomTriggers.triggerId': <code className={s.TaskId}>{isolated(trigger.triggerId)}</code>,
-    'roomTriggers.status': disabledLabel ? `${status} (${disabledLabel})` : status,
-    'roomTriggers.kindLabel': (
-      <>
-        {kindLabel}
-        {sourceId && <> · {isolated(sourceId)}</>}
-      </>
-    ),
-    'roomTriggers.relation': trigger.relation === 'watch' && t('roomTriggers.watchingRoom'),
-    'roomSchedules.destination': destKey && t(destKey),
-    'roomTriggers.agent': primaryAgent && isolated(primaryAgent),
-    'roomTriggers.executingAgent':
+  const locale = formatter.resolvedOptions().locale;
+  const digits = (n: number) => n.toLocaleString(locale);
+  const triggerId = <code className={s.TaskId}>{isolated(trigger.triggerId)}</code>;
+  const kind = (
+    <>
+      {kindLabel}
+      {sourceId && <> · {isolated(sourceId)}</>}
+    </>
+  );
+  const entries = [
+    ['roomTriggers.triggerId', triggerId],
+    ['roomTriggers.status', disabledLabel ? `${status} (${disabledLabel})` : status],
+    ['roomTriggers.kindLabel', kind],
+    ['roomTriggers.relation', trigger.relation === 'watch' && t('roomTriggers.watchingRoom')],
+    ['roomSchedules.destination', destKey && t(destKey)],
+    ['roomTriggers.agent', primaryAgent && isolated(primaryAgent)],
+    [
+      'roomTriggers.executingAgent',
       agent && script && agent !== script.executingAgent && isolated(script.executingAgent),
-    'roomTriggers.options': options,
-    'roomTriggers.owner': ownerUserId && <bdi>{renderOwner(ownerUserId)}</bdi>,
-    'roomTriggers.lastFiredLabel':
+    ],
+    ['roomTriggers.options', options],
+    ['roomTriggers.owner', ownerUserId && <bdi>{renderOwner(ownerUserId)}</bdi>],
+    [
+      'roomTriggers.lastFiredLabel',
       lastFiredAt === null ? t('roomTriggers.neverFired') : formatTime(lastFiredAt),
-    'roomTriggers.expires': expiresAt !== null && formatTime(expiresAt),
-    'roomTriggers.checkInterval':
-      script && formatInterval(script.pollIntervalSeconds, formatter.resolvedOptions().locale),
-    'roomTriggers.lastChecked': script?.lastRunAt != null && formatTime(script.lastRunAt),
-    'roomTriggers.consecutiveErrors':
+    ],
+    ['roomTriggers.expires', expiresAt !== null && formatTime(expiresAt)],
+    ['roomTriggers.checkInterval', script && formatInterval(script.pollIntervalSeconds, locale)],
+    ['roomTriggers.lastChecked', script?.lastRunAt != null && formatTime(script.lastRunAt)],
+    [
+      'roomTriggers.consecutiveErrors',
       script?.consecutiveErrors != null && digits(script.consecutiveErrors),
-    'roomTriggers.autoWakes': script?.autoWakeCount != null && digits(script.autoWakeCount),
-  };
+    ],
+    ['roomTriggers.autoWakes', script?.autoWakeCount != null && digits(script.autoWakeCount)],
+  ] as const;
   return (
     <dl id={`${id}-details`} className={s.Metadata}>
-      {(Object.keys(entries) as (keyof typeof entries)[]).map((label) => {
-        const value = entries[label];
-        return (
+      {entries.map(
+        ([label, value]) =>
           value && (
             <Fragment key={label}>
               <Text as="dt" size="T200" className={s.MetaLabel}>
@@ -447,8 +446,7 @@ function TriggerDetails({ row, id, kindLabel, disabledLabel }: DetailsContext & 
               </Text>
             </Fragment>
           )
-        );
-      })}
+      )}
     </dl>
   );
 }

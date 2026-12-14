@@ -12,14 +12,15 @@ const MUTATION_TIMEOUT_MS = 30_000;
 const MAX_TIMESTAMP_MS = 8.64e15;
 
 const asStr = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+const asTrimmed = (v: unknown): string | null => asStr(v)?.trim() || null;
 const asTimestamp = (v: unknown): number | null =>
-  typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= MAX_TIMESTAMP_MS ? v : null;
+  typeof v === 'number' && Math.abs(v) <= MAX_TIMESTAMP_MS ? v : null;
 const asNonNegativeInt = (v: unknown): number | null =>
   typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null;
 
 const parseScriptCheck = (raw: unknown) => {
   if (!isRecord(raw)) return null;
-  const executingAgent = asStr(raw.executing_agent)?.trim();
+  const executingAgent = asTrimmed(raw.executing_agent);
   const interval = raw.poll_interval_seconds;
   if (
     !executingAgent ||
@@ -31,12 +32,11 @@ const parseScriptCheck = (raw: unknown) => {
   return {
     executingAgent,
     pollIntervalSeconds: interval,
-    sourceDigest: asStr(raw.source_digest)?.trim() || null,
     lastRunAt: asTimestamp(raw.last_run_at),
     consecutiveErrors: asNonNegativeInt(raw.consecutive_errors),
     autoWakeCount: asNonNegativeInt(raw.auto_wake_count),
-    lastErrorCode: asStr(raw.last_error_code)?.trim() || null,
-    lastErrorMessage: asStr(raw.last_error_message)?.trim() || null,
+    lastErrorCode: asTrimmed(raw.last_error_code),
+    lastErrorMessage: asTrimmed(raw.last_error_message),
   };
 };
 
@@ -45,7 +45,7 @@ const triggersPath = (roomId: string, triggerId?: string): string =>
     triggerId ? `/${encodeURIComponent(triggerId)}` : ''
   }`;
 
-/** Parses one backend TriggerRow; unknown fields and unknown kind/thread_mode are kept safely. */
+/** Parses a backend TriggerRow, ignoring unknown fields but retaining unknown kind/thread_mode values. */
 const parseTriggerRow = (raw: unknown) => {
   if (
     !isRecord(raw) ||
@@ -67,19 +67,19 @@ const parseTriggerRow = (raw: unknown) => {
     relation: raw.relation,
     description: raw.description,
     prompt: asStr(raw.prompt),
-    agent: asStr(raw.agent)?.trim() || null,
+    agent: asTrimmed(raw.agent),
     reopenOnFire: raw.reopen_on_fire === true,
     silent: raw.silent === true,
     draftOnly: raw.draft_only === true,
     once: raw.once === true,
-    sourceId: asStr(raw.source_id)?.trim() || null,
+    sourceId: asTrimmed(raw.source_id),
     scriptCheck: parseScriptCheck(raw.script_check),
-    targetRoomId: asStr(raw.target_room_id),
+    targetRoomId: asTrimmed(raw.target_room_id),
     targetThreadId: asStr(raw.target_thread_id),
     threadMode: asStr(raw.thread_mode),
     enabled: raw.enabled,
-    disabledReason: asStr(raw.disabled_reason)?.trim() || null,
-    pausedReason: asStr(raw.paused_reason)?.trim() || null,
+    disabledReason: asTrimmed(raw.disabled_reason),
+    pausedReason: asTrimmed(raw.paused_reason),
     expiresAt: asTimestamp(raw.expires_at),
     lastFiredAt: asTimestamp(raw.last_fired_at),
     ownerUserId: raw.owner_user_id,
@@ -90,7 +90,7 @@ const parseTriggerRow = (raw: unknown) => {
 export type RoomTrigger = NonNullable<ReturnType<typeof parseTriggerRow>>;
 
 const parseTriggerRows = (rows: unknown[]): RoomTrigger[] =>
-  rows.map(parseTriggerRow).filter((row): row is RoomTrigger => row !== null);
+  rows.map(parseTriggerRow).filter((row) => row !== null);
 
 /** Parses `{ triggers: [...] }`; returns `null` if the envelope is malformed. */
 export const parseRoomTriggersResponse = (raw: unknown): RoomTrigger[] | null =>

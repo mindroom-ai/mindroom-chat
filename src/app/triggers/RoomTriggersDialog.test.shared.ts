@@ -72,6 +72,6 @@ export const renderDialog = (
   return { ...view, ...defaults, rerenderDialog };
 };
 
-export const tab = (name: string) => screen.getByRole('button', { name });
+export const button = (name: string) => screen.getByRole('button', { name });
 export const disclosure = (title: string) =>
   within(screen.getByRole('heading', { name: new RegExp(`^${title}`) })).getByRole('button');

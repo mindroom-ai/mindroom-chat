@@ -1,6 +1,5 @@
 import {
   type CSSProperties,
-  type MouseEvent,
   type ReactNode,
   type Ref,
   type RefObject,
@@ -88,6 +87,8 @@ export function RoomHeaderCountButton({
   open: boolean;
   onOpen: (opener: HTMLButtonElement) => void;
 }) {
+  const { i18n } = useTranslation();
+  const locale = i18n?.resolvedLanguage ?? i18n?.language ?? 'en';
   return (
     <TooltipProvider
       position="Bottom"
@@ -107,12 +108,12 @@ export function RoomHeaderCountButton({
           aria-label={label}
           aria-haspopup="dialog"
           aria-expanded={open}
-          onClick={(event: MouseEvent<HTMLButtonElement>) => onOpen(event.currentTarget)}
+          onClick={(event) => onOpen(event.currentTarget)}
         >
           <Icon size="400" src={icon} />
           {total > 0 && (
             <span className={css.Count} aria-hidden="true">
-              {total}
+              {localDigits(String(total), locale)}
             </span>
           )}
         </IconButton>
@@ -210,7 +211,6 @@ export function RoomDialogFrame({
 export function RoomDialogEmpty({
   title,
   hint,
-  role,
   children,
   ...props
 }: {
@@ -221,7 +221,7 @@ export function RoomDialogEmpty({
   children?: ReactNode;
 }) {
   return (
-    <Box direction="Column" gap="200" className={css.Empty} role={role} {...props}>
+    <Box direction="Column" gap="200" className={css.Empty} {...props}>
       {title && <Text size="T400">{title}</Text>}
       {hint && (
         <Text size="T300" priority="300">

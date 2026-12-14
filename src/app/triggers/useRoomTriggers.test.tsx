@@ -57,14 +57,15 @@ vi.mock('../computer/clientSessions', async (importOriginal) => ({
   }),
 }));
 
-const makeRow = (id: string, enabled = true) =>
-  triggerRowJson({
+const makeRow = (id: string, enabled = true) => ({
+  ...triggerRowJson({
     trigger_id: id,
     description: `Trigger ${id}`,
     target_room_id: '!roomA:example.org',
     enabled,
-    disabled_reason: enabled ? null : 'manual',
-  });
+  }),
+  disabled_reason: enabled ? null : 'manual',
+});
 
 const ROOM_ID = '!roomA:example.org';
 const clientResponse = (...rows: ReturnType<typeof makeRow>[]) =>
@@ -217,9 +218,7 @@ describe('useRoomTriggers', () => {
     });
     expect(mocks.send.mock.lastCall?.[0]).toBe('/api/client/triggers');
     expect(result.current.triggers[0]?.disabledReason).toBe('manual');
-    await act(async () =>
-      refresh(clientResponse(triggerRowJson({ ...off, disabled_reason: 'expired' })))
-    );
+    await act(async () => refresh(clientResponse({ ...off, disabled_reason: 'expired' })));
     await waitFor(() => expect(result.current.triggers[0]?.disabledReason).toBe('expired'));
   });
 

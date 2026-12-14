@@ -7,7 +7,7 @@ import {
 } from './roomTriggersApi';
 import { triggerRowJson } from './useRoomTriggers.test.shared';
 
-const sendMock = vi.hoisted(() => vi.fn());
+const sendMock = vi.fn();
 
 const transport = { send: sendMock };
 const OPTIONAL_DEFAULTS = {
@@ -40,6 +40,7 @@ describe('roomTriggersApi', () => {
           kind: 'cron_v2',
           relation: 'target',
           description: '',
+          target_room_id: '',
           thread_mode: 'dm_thread',
           enabled: false,
           last_fired_at: 1e20,
@@ -118,7 +119,6 @@ describe('roomTriggersApi', () => {
     const script = {
       executing_agent: ' poller ',
       poll_interval_seconds: 300,
-      source_digest: ' fixture-digest ',
       last_run_at: 1764000000000,
       consecutive_errors: 1,
       auto_wake_count: 0,
@@ -171,7 +171,6 @@ describe('roomTriggersApi', () => {
       scriptCheck: {
         executingAgent: 'poller',
         pollIntervalSeconds: 300,
-        sourceDigest: 'fixture-digest',
         lastRunAt: 1764000000000,
         consecutiveErrors: 1,
         autoWakeCount: 0,
@@ -184,7 +183,6 @@ describe('roomTriggersApi', () => {
       scriptCheck: {
         executingAgent: 'poller',
         pollIntervalSeconds: 30,
-        sourceDigest: null,
         lastRunAt: null,
         consecutiveErrors: null,
         autoWakeCount: null,

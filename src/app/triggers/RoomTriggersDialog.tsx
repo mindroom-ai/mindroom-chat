@@ -11,6 +11,7 @@ import { useOwnerMention } from '../messages/useOwnerMention';
 import * as s from '../schedules/roomSchedules.css';
 import {
   RoomTriggerRow,
+  isExpiredOff,
   triggerKindKey,
   type TriggerMutation,
   type TriggerMutationKind,
@@ -28,14 +29,9 @@ function useTriggerClock(triggers: readonly RoomTrigger[], loadFailed: boolean) 
   useLayoutEffect(() => {
     if (loadFailed) return undefined;
     let next = Infinity;
-    for (const { enabled, canManage, disabledReason, expiresAt } of triggers) {
-      if (
-        !enabled &&
-        canManage &&
-        disabledReason !== 'expired' &&
-        expiresAt !== null &&
-        expiresAt > now
-      ) {
+    for (const trigger of triggers) {
+      const { enabled, canManage, expiresAt } = trigger;
+      if (!enabled && canManage && expiresAt !== null && !isExpiredOff(trigger, now)) {
         next = Math.min(next, expiresAt);
       }
     }
@@ -87,8 +83,7 @@ export function RoomTriggersDialog({
   const renderOwner = useOwnerMention(roomId);
   const modalRef = useRef<HTMLDivElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
-  const highlightedRef = useRef<HTMLElement>(null);
-  const highlightRequest = useRef<{ id?: string; applied: boolean }>({ applied: false });
+  const appliedHighlightId = useRef<string>(undefined);
   const [filter, setFilter] = useState<TriggerFilter>();
   const [query, setQuery] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -135,8 +130,7 @@ export function RoomTriggersDialog({
   const activeCount = triggers.filter((trigger) => trigger.enabled).length;
   const offCount = triggers.length - activeCount;
   const canFilter = activeCount > 0 && offCount > 0;
-  const defaultFilter = canFilter ? 'active' : 'all';
-  const effectiveFilter = canFilter ? (filter ?? defaultFilter) : defaultFilter;
+  const effectiveFilter: TriggerFilter = canFilter ? (filter ?? 'active') : 'all';
 
   const needle = query.trim().toLocaleLowerCase(locale);
   const allMatches = useMemo(
@@ -169,10 +163,9 @@ export function RoomTriggersDialog({
     // A single-status list looks unfiltered; keep it on All when both statuses appear.
     if (!loadFailed && triggers.length > 0 && filter !== effectiveFilter)
       setFilter(effectiveFilter);
-    if (highlightRequest.current.id !== highlightTriggerId) {
-      highlightRequest.current = { id: highlightTriggerId, applied: false };
-    }
-    if (target && !highlightRequest.current.applied) {
+    const modal = modalRef.current;
+    if (appliedHighlightId.current !== highlightTriggerId) appliedHighlightId.current = undefined;
+    if (target && appliedHighlightId.current !== target.triggerId) {
       const inSearch = allMatches.includes(target);
       const status = statusOf(target);
       const needsStatus = effectiveFilter !== 'all' && status !== effectiveFilter;
@@ -182,16 +175,16 @@ export function RoomTriggersDialog({
         setExpandedId(target.triggerId);
         return;
       }
-      const row = highlightedRef.current;
-      const disclosure = row?.querySelector<HTMLButtonElement>(DISCLOSURE);
+      const disclosure = modal?.querySelector<HTMLButtonElement>(
+        `[data-highlighted="true"] ${DISCLOSURE}`
+      );
       if (disclosure) {
-        highlightRequest.current.applied = true;
-        row?.scrollIntoView?.({ block: 'nearest' });
+        appliedHighlightId.current = target.triggerId;
+        disclosure.closest('article')?.scrollIntoView?.({ block: 'nearest' });
         disclosure.focus({ preventScroll: true });
         return;
       }
     }
-    const modal = modalRef.current;
     if (!modal || modal.contains(modal.ownerDocument.activeElement)) return;
     const fallback =
       modal.querySelector<HTMLButtonElement>(`[data-expanded="true"] ${DISCLOSURE}`) ??
@@ -214,9 +207,7 @@ export function RoomTriggersDialog({
   ]);
 
   const inThread = (row: RoomTrigger) =>
-    openThreadId !== undefined &&
-    row.targetThreadId === openThreadId &&
-    (!row.targetRoomId || row.targetRoomId === roomId);
+    row.targetThreadId === openThreadId && (!row.targetRoomId || row.targetRoomId === roomId);
   const here = filtered.filter(inThread);
   const elsewhere = filtered.filter((row) => !inThread(row));
   const grouped = here.length > 0 && elsewhere.length > 0;
@@ -243,7 +234,6 @@ export function RoomTriggersDialog({
           grouped={grouped}
           showOffBadge={canFilter && effectiveFilter === 'all'}
           highlighted={trigger === target}
-          articleRef={trigger === target ? highlightedRef : undefined}
           now={now}
           formatter={formatter}
           renderOwner={renderOwner}
@@ -319,7 +309,7 @@ export function RoomTriggersDialog({
       ) : (
         <>
           {highlightTriggerId && !loading && !target && (
-            <div role="status" className={s.NoticeBar} data-trigger-missing="">
+            <div role="status" className={s.NoticeBar}>
               <Text size="T200">
                 {t('roomTriggers.missingTrigger', {
                   id: revealDirectionControls(highlightTriggerId),
@@ -341,7 +331,7 @@ export function RoomTriggersDialog({
             >
               <Box gap="200" wrap="Wrap" justifyContent="Center">
                 <KitButton onClick={clearSearch}>{t('roomTriggers.clearSearch')}</KitButton>
-                {effectiveFilter !== 'all' && allMatches.length > 0 && (
+                {allMatches.length > 0 && (
                   <KitButton onClick={() => setFilter('all')}>
                     {t('roomTriggers.showAllMatches', { count: allMatches.length })}
                   </KitButton>
