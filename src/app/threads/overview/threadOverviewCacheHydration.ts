@@ -27,7 +27,7 @@ import type {
 import { readOnlyEventMapper } from '../../event-store/sdk/readOnlyEventMapper';
 import { subscribeThreadCacheChanges } from '../../event-store/cache/threadCacheChanges';
 import { hydrateCachedEvents } from '../../event-store/cache/eventCacheEditUtils';
-import { mapCachedPagesForOverview } from './threadOverviewCachedReplay';
+import { mapCachedPagesForOverview, watchCachedOverviewKeys } from './threadOverviewCachedReplay';
 
 const OVERVIEW_CACHE_PUBLICATION_INTERVAL_MS = 250;
 const OVERVIEW_CACHE_EVENT_LIMIT = 32;
@@ -249,26 +249,32 @@ export const useThreadOverviewCacheHydration = ({
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
   const changedThreadsRef = useRef(new Map<string, number>());
+  const waitingForKeysRef = useRef<ReturnType<typeof watchCachedOverviewKeys>>(undefined);
   const [cacheRevision, setCacheRevision] = useState(0);
 
   useEffect(() => {
     changedThreadsRef.current = new Map();
     let revision = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const unsubscribe = subscribeThreadCacheChanges(sessionId, room.roomId, (rootId) => {
+    const markChanged = (rootId: string) => {
       changedThreadsRef.current.set(rootId, ++revision);
       if (pausedRef.current) return;
-      // Several replies can stream at once. Refresh their previews together after the writes.
+      // Coalesce writes and key arrivals into one cache refresh.
       timer ??= setTimeout(() => {
         timer = undefined;
         if (!pausedRef.current) setCacheRevision((value) => value + 1);
       }, OVERVIEW_CACHE_PUBLICATION_INTERVAL_MS);
-    });
+    };
+    const unsubscribe = subscribeThreadCacheChanges(sessionId, room.roomId, markChanged);
+    const waitingForKeys = watchCachedOverviewKeys(mx, room.roomId, markChanged);
+    waitingForKeysRef.current = waitingForKeys;
     return () => {
       unsubscribe();
+      waitingForKeys.stop();
+      waitingForKeysRef.current = undefined;
       clearTimeout(timer);
     };
-  }, [sessionId, room.roomId]);
+  }, [mx, room, sessionId]);
 
   useEffect(() => {
     if (
@@ -362,7 +368,8 @@ export const useThreadOverviewCacheHydration = ({
           mx,
           room,
           pages.flatMap((page) => page ?? []),
-          signal
+          signal,
+          waitingForKeysRef.current?.retain
         );
         if (isObsolete()) return;
         attemptedRootIds.push(...batchIds);

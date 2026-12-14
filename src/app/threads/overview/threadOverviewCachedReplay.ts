@@ -1,12 +1,71 @@
-import { MatrixEvent, type IEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
+import {
+  MatrixEvent,
+  MatrixEventEvent,
+  RelationType,
+  type IEvent,
+  type MatrixClient,
+  type Room,
+} from 'matrix-js-sdk';
 import {
   decryptDetachedEvents,
   type CachedThreadEventPage,
 } from '../../event-store/cache/eventRepository';
 import { threadEditRevision } from '../../event-store/threads/threadRevision';
 import { combineAbortSignals } from '../../lib/combineAbortSignals';
+import { releaseDetachedDecryptionsOnAbort } from '../../matrix/client/detachedEventDecryption';
 import { getSameSenderBundledEdit, getSerializedReplacementEvent } from '../../matrix/editEvent';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
+
+// A failed thread reply might be an encrypted title. Keep a bounded set of retry signals
+// for the overview, not a second cache of pages or a second title publisher.
+const MAX_PENDING_CACHED_REPLIES = 1024;
+
+export const watchCachedOverviewKeys = (
+  mx: MatrixClient,
+  roomId: string,
+  onReady: (rootId: string) => void
+) => {
+  const pending = new Map<string, MatrixEvent>();
+  const forget = (event: MatrixEvent) => {
+    event.off(MatrixEventEvent.Decrypted, onDecrypted);
+    pending.delete(event.getId()!);
+  };
+  const onDecrypted = (event: MatrixEvent) => {
+    if (event.isDecryptionFailure()) return;
+    forget(event);
+    const rootId = event.getRelation()?.event_id;
+    if (rootId) onReady(rootId);
+  };
+  return {
+    retain: (event: MatrixEvent): boolean => {
+      const id = event.getId();
+      const relation = event.getRelation();
+      if (
+        !id ||
+        pending.has(id) ||
+        event.getRoomId() !== roomId ||
+        event.isRedacted() ||
+        !event.isDecryptionFailure() ||
+        relation?.rel_type !== RelationType.Thread ||
+        !relation.event_id
+      )
+        return false;
+      if (pending.size === MAX_PENDING_CACHED_REPLIES) {
+        const oldest = pending.values().next().value!;
+        forget(oldest);
+        releaseDetachedDecryptionsOnAbort(mx, [oldest], AbortSignal.abort());
+      }
+      pending.set(id, event);
+      event.on(MatrixEventEvent.Decrypted, onDecrypted);
+      return true;
+    },
+    stop: () => {
+      const copies = [...pending.values()];
+      copies.forEach(forget);
+      releaseDetachedDecryptionsOnAbort(mx, copies, AbortSignal.abort());
+    },
+  };
+};
 
 const readBundle = (room: Room, event: MatrixEvent): MatrixEvent | undefined => {
   const id = event.getId();
@@ -30,7 +89,8 @@ export const mapCachedPagesForOverview = async (
   mx: MatrixClient,
   room: Room,
   pages: CachedThreadEventPage[],
-  signal: AbortSignal
+  signal: AbortSignal,
+  retainMissingKey?: (event: MatrixEvent) => boolean
 ): Promise<(rawEvent: IEvent) => MatrixEvent> => {
   if (!room.hasEncryptionStateEvent()) {
     const sdkMapper = mx.getEventMapper();
@@ -63,13 +123,19 @@ export const mapCachedPagesForOverview = async (
     }
   }
 
-  // The completed read keeps preview values, not event objects or missing-key retries.
-  const batchLife = new AbortController();
-  const lifetime = combineAbortSignals(signal, batchLife.signal);
+  const lifetime = combineAbortSignals(signal);
+  const detached = [...copies, ...bundles.values()];
+  let release = detached;
   try {
-    await decryptDetachedEvents(mx, [...copies, ...bundles.values()], lifetime.signal);
+    await decryptDetachedEvents(mx, detached, lifetime.signal);
+    if (!signal.aborted && retainMissingKey) {
+      // Do not hand off copies the following hydration pass may redact and strip of key metadata.
+      const removed = new Set(pages.flatMap((page) => [...(page.removed ?? [])]));
+      release = detached.filter((event) => removed.has(event.getId()!) || !retainMissingKey(event));
+    }
   } finally {
-    batchLife.abort();
+    lifetime.cleanup();
+    releaseDetachedDecryptionsOnAbort(mx, release, AbortSignal.abort());
   }
   if (!signal.aborted) {
     for (const [event, edit] of bundles) {
