@@ -1436,7 +1436,10 @@ describe('dictationSendHandoff', () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(prepareAttachmentsForSend).toHaveBeenCalledWith(encRoom, [askItem]);
+    expect(prepareAttachmentsForSend).toHaveBeenCalledWith(encRoom, [askItem], {
+      isAborted: expect.any(Function),
+      onReplace: expect.any(Function),
+    });
     expect(uploadAskItem).toHaveBeenCalledWith(encAskItem);
     expect(startSendSession.mock.calls[0]![0]!.textContent?.['m.mentions']?.user_ids).toContain(
       '@mindroom_helper:example.org'
