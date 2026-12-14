@@ -1,8 +1,8 @@
-import { IEventRelation, RelationType } from 'matrix-js-sdk';
+import { IEventRelation } from 'matrix-js-sdk';
 import { IReplyDraft } from './roomInputDrafts';
 import { Upload, UploadStatus } from '../matrix/state/upload';
 import { TUploadContent } from '../matrix/matrix';
-import { getMessageRelation } from '../matrix/send/composeMessageRelation';
+import { getMessageRelation, getReplyThreadRootId } from '../matrix/send/composeMessageRelation';
 import type { SubmissionMarker, SubmissionPart } from '../matrix/protocol/submission';
 import { randomUuid } from '../lib/randomUuid';
 
@@ -53,14 +53,7 @@ export const hasExplicitThreadContext = (
   threadId?: string,
   replyDraft?: IReplyDraft,
   threadingEnabled = true
-): boolean =>
-  threadingEnabled &&
-  Boolean(
-    threadId ||
-    (replyDraft?.relation?.rel_type === RelationType.Thread &&
-      typeof replyDraft.relation.event_id === 'string' &&
-      replyDraft.relation.event_id.length > 0)
-  );
+): boolean => threadingEnabled && Boolean(threadId || getReplyThreadRootId(replyDraft?.relation));
 
 export const createRoomInputSendSessionState = ({
   files,
@@ -254,6 +247,7 @@ type RelationSession = Pick<RoomInputSendSessionState, 'rootEventId'> & {
 };
 
 export const getSendSessionRelation = (session: RelationSession) => {
+  // Later parts join the confirmed root instead of repeating the original reply or thread.
   if (session.rootEventId) {
     return getMessageRelation(undefined, undefined, session.rootEventId);
   }

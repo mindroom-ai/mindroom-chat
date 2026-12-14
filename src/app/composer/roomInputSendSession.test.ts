@@ -276,12 +276,15 @@ describe('roomInputSendSession', () => {
       )
     ).toEqual({ kind: 'wait' });
 
-    expect(resolveRoomInputSendStep(session, [successUpload(second)], [second])).toEqual({
-      kind: 'send-upload',
-      file: second,
-      mxc: 'mxc://mindroom/second.png',
-      isRoot: true,
-    });
+    for (const remaining of [[second], [second, third]]) {
+      const uploads = remaining.map((file) => successUpload(file));
+      expect(resolveRoomInputSendStep(session, uploads, remaining)).toEqual({
+        kind: 'send-upload',
+        file: second,
+        mxc: 'mxc://mindroom/second.png',
+        isRoot: true,
+      });
+    }
   });
 
   it('skips failed non-root uploads without blocking later successful attachments', () => {

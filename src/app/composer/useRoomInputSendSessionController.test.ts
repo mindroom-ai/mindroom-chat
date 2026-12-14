@@ -938,7 +938,7 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
   });
 
   it('sends a file once when the composer moves to another thread before it goes', async () => {
-    const { api, mx, changeThread } = renderHarness({ threadId: '$first' });
+    const { api, mx, changeThread, current } = renderHarness({ threadId: '$first' });
     const file = createFile('first.txt');
     api.selectedFilesRef.current = [createUploadItem(file)];
     api.uploadsRef.current = [loadingUpload(file)];
@@ -947,7 +947,7 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
     });
     changeThread('$second');
     await act(async () => {
-      await api.startSendSession({ textContent: { msgtype: 'm.text', body: 'second' } });
+      await current().startSendSession({ textContent: { msgtype: 'm.text', body: 'second' } });
     });
     api.uploadsRef.current = [successUpload(file)];
     await act(async () => {
@@ -956,6 +956,7 @@ describe('useRoomInputSendSessionController after its composer unmounts', () => 
     await vi.waitFor(() => expect(sentBodies(mx)).toEqual(['first.txt', 'caption', 'second']));
     expect(relationOf(mx, 0)).toEqual(threadFallback('$first'));
     expect(relationOf(mx, 1)).toEqual(threadFallback('$first'));
+    expect(relationOf(mx, 2)).toEqual(threadFallback('$second'));
   });
 
   it('lets the composer that took a send over cancel its file, and sends what follows', async () => {
@@ -1957,24 +1958,28 @@ describe('useRoomInputSendSessionController sends that cannot go out yet', () =>
     });
   });
 
-  it('attaches io.mindroom.mid_turn to every event in an [upload, text] bundle', async () => {
-    const { api, mx } = renderHarness({ threadId: '$thread' });
-    const file = createFile('chart.pdf');
-    api.selectedFilesRef.current = [createUploadItem(file)];
-    api.uploadsRef.current = [successUpload(file)];
+  it.each(['steer', undefined] as const)(
+    'stamps both parts with the chosen mid-turn mode (override: %s)',
+    async (midTurnMode) => {
+      const { api, mx } = renderHarness({ threadId: '$thread' });
+      const file = createFile('chart.pdf');
+      api.selectedFilesRef.current = [createUploadItem(file)];
+      api.uploadsRef.current = [successUpload(file)];
 
-    await act(async () => {
-      await api.startSendSession({
-        textContent: { msgtype: 'm.text', body: 'Check this chart', [MID_TURN_MODE_KEY]: 'queue' },
+      await act(async () => {
+        await api.startSendSession({
+          midTurnMode,
+          textContent: { msgtype: 'm.text', body: 'Chart', [MID_TURN_MODE_KEY]: 'queue' },
+        });
       });
-    });
 
-    const sent = mx.sendMessage.mock.calls.map((call) => call[1] as Record<string, unknown>);
-    expect(sent.map((content) => [content.body, content[MID_TURN_MODE_KEY]])).toEqual([
-      ['chart.pdf', 'queue'],
-      ['Check this chart', 'queue'],
-    ]);
-  });
+      const sent = mx.sendMessage.mock.calls.map((call) => call[1] as Record<string, unknown>);
+      expect(sent.map((content) => [content.body, content[MID_TURN_MODE_KEY]])).toEqual([
+        ['chart.pdf', midTurnMode ?? 'queue'],
+        ['Chart', midTurnMode ?? 'queue'],
+      ]);
+    }
+  );
 
   it('preserves io.mindroom.mid_turn on ordinary retry and lets an explicit menu pick override it', async () => {
     const { api, mx } = renderHarness({ threadId: '$thread' });
@@ -2392,6 +2397,7 @@ describe('useRoomInputSendSessionController submission markers', () => {
     });
     expect(sentBodies(mx)).toEqual(['first.png']);
     await act(async () => {
+      localEvents.get('txn-0')!.status = EventStatus.NOT_SENT;
       rootSend.reject(new Error('offline'));
       await sending;
     });
