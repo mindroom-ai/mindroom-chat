@@ -789,23 +789,27 @@ describe('startLiveDictation and recovery', () => {
       }),
     });
     expect(started).toBe(true);
-    await waitForJournalSettled(20);
+    const recording = store.get(liveCaptureAtom);
+    if (recording?.kind !== 'dictation') throw new Error('expected dictation');
 
     // Push 260 speech frames -> real DictationSegmenter emits a hard cut at frame 250 with
     // consumedThroughFramePos=245, keeping partial tail chunk [240, 250) + [250, 260) on disk.
     for (let i = 0; i < 260; i += 1) pushFrame(makeFrame(0.3));
-    await waitFor(() => expect(transcribeCalls).toBe(1));
-    await waitForJournalSettled(80);
+    await waitFor(() => {
+      expect(recording.session.getSnapshot().previewText).toBe('please invite Sam');
+    });
+    expect(transcribeCalls).toBe(1);
 
-    // Crash / reload: release session lock without discarding journal.
+    // Crash / reload: reset keeps the journal and releases its lock after queued writes finish.
+    const journalLock = `mindroom-voice-recording:${recording.session.getJournalId()}`;
+    expect(heldLocks.has(journalLock)).toBe(true);
     endLiveCapturesOfAccount(store);
-    await waitForJournalSettled(40);
+    await waitFor(() => expect(heldLocks.has(journalLock)).toBe(false));
 
     // Recover via recoverDictationForAccount -> replays frames [245, 260) with initialOverlapped: true!
     const recoveredStore = createStore();
     recoveredStore.set(getComputerServicePreferenceAtom(USER_A), '');
     await recoverDictationForAccount(recoveredStore, makeMatrixClient(USER_A), {});
-    await waitForJournalSettled(60);
 
     const live = recoveredStore.get(liveCaptureAtom);
     expect(live?.kind).toBe('dictation');
