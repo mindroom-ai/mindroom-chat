@@ -15,19 +15,28 @@ globalStyle('[data-find-active-row="true"]', {
   backgroundColor: `color-mix(in srgb, ${color.Warning.Container} 35%, transparent)`,
 });
 
-const narrow = '(max-width: 34rem)';
-const barWidth = createContainer();
-// At enlarged text sizes, give the live status its own line before it crowds the controls.
-const stackedStatus = `${barWidth} (inline-size < 15rem)`;
+const findPane = createContainer();
+const tightPane = `${findPane} (inline-size < 26rem)`;
+// Give the live status its own row when the pane is tight, including at enlarged page zoom.
+const stackedStatus = `${findPane} (inline-size < 22rem)`;
 
-export const Bar = style({
+export const Anchor = style({
   position: 'absolute',
   insetBlockStart: `calc(${controlsTopInset} + ${config.space.S300})`,
-  insetInlineEnd: config.space.S300,
+  insetInline: config.space.S300,
   zIndex: 7,
+  pointerEvents: 'none',
+  containerName: findPane,
+  containerType: 'inline-size',
+  '@media': { '(max-width: 34rem)': { insetInline: config.space.S200 } },
+});
+
+export const Bar = style({
   boxSizing: 'border-box',
+  pointerEvents: 'auto',
+  marginInlineStart: 'auto',
   inlineSize: 'max-content',
-  maxInlineSize: `min(${toRem(560)}, calc(100% - 2 * ${config.space.S300}))`,
+  maxInlineSize: `min(${toRem(560)}, 100%)`,
   borderRadius: toRem(22),
   padding: config.space.S200,
   display: 'flex',
@@ -35,11 +44,8 @@ export const Bar = style({
   alignItems: 'center',
   justifyContent: 'flex-end',
   gap: config.space.S200,
-  '@media': {
-    [narrow]: {
-      containerName: barWidth,
-      containerType: 'inline-size',
-      insetInline: config.space.S200,
+  '@container': {
+    [tightPane]: {
       inlineSize: 'auto',
       maxInlineSize: 'none',
       flexDirection: 'column',
@@ -58,24 +64,26 @@ export const PrimaryRow = style({
   flex: '1 1 auto',
   minInlineSize: 0,
   gap: config.space.S200,
-  '@media': { [narrow]: { display: 'flex', gap: config.space.S100 } },
-  '@container': { [stackedStatus]: { flexWrap: 'wrap' } },
+  '@container': {
+    [tightPane]: { display: 'flex', gap: config.space.S100 },
+    [stackedStatus]: { flexWrap: 'wrap' },
+  },
 });
 
-export const LoadOlder = style({ '@media': { [narrow]: { alignSelf: 'end' } } });
+export const LoadOlder = style({ '@container': { [tightPane]: { alignSelf: 'end' } } });
 
 export const Field = style({
   inlineSize: toRem(168),
   maxInlineSize: '100%',
-  '@media': {
-    [narrow]: {
+  '@container': {
+    [tightPane]: {
       flex: '1 1 0%',
       inlineSize: 'auto',
       minInlineSize: toRem(88),
       maxInlineSize: 'none',
     },
+    [stackedStatus]: { minInlineSize: 0 },
   },
-  '@container': { [stackedStatus]: { minInlineSize: 0 } },
 });
 
 export const Input = style({
@@ -92,8 +100,9 @@ export const Status = style({
   whiteSpace: 'nowrap',
   minInlineSize: 0,
   overflow: 'hidden',
-  '@media': { [narrow]: { maxInlineSize: '34%', overflow: 'visible' } },
   '@container': {
+    // Leave room for the editable input as well as its search icon and clear button.
+    [tightPane]: { maxInlineSize: toRem(112) },
     [stackedStatus]: {
       order: 1,
       maxInlineSize: '100%',
@@ -111,5 +120,5 @@ export const Actions = style({
   gap: config.space.S100,
   borderInlineStart: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
   paddingInlineStart: config.space.S200,
-  '@media': { [narrow]: { gap: toRem(2), paddingInlineStart: config.space.S100 } },
+  '@container': { [tightPane]: { gap: toRem(2), paddingInlineStart: config.space.S100 } },
 });

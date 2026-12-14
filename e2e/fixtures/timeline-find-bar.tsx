@@ -11,7 +11,8 @@ applyThemeToDom(LightTheme);
 const params = new URLSearchParams(location.search);
 const state = params.get('state');
 const hasMatches = state === 'matches';
-if (params.get('zoom') === '150') document.documentElement.style.fontSize = '150%';
+const zoom = params.get('zoom');
+if (zoom === '125' || zoom === '150') document.documentElement.style.fontSize = `${zoom}%`;
 const noop = () => undefined;
 
 function Fixture() {
