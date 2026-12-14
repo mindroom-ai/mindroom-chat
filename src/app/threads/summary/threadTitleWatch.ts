@@ -136,17 +136,20 @@ const createThreadTitleReader = (sessionId: string) => {
       const info = getNoticeTitle(room, thread.id, event, true);
       return info && !isExcludedRevision(info, removed) ? info : undefined;
     };
-    const bundled = readDetached(getBundledThreadPreviews(room, thread.rootEvent).title);
+    const previews = getBundledThreadPreviews(room, thread.rootEvent);
+    const bundled = [previews.title, previews.fallbackTitle]
+      .map(readDetached)
+      .filter((info) => info !== undefined);
     const listed = waiting ? undefined : readDetached(latest);
     state.lastEvents = events;
     state.lastLength = events.length;
     scanned.set(thread, state);
-    if (bundled || listed || infos.length || suffix.length) {
+    if (bundled.length || listed || infos.length || suffix.length) {
       storeThreadSummaryInState(
         sessionId,
         room.roomId,
         thread.id,
-        bundled,
+        ...bundled,
         listed,
         ...infos,
         ...suffix

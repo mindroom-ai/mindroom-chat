@@ -487,6 +487,9 @@ describe('relistThreadsAfterGaps', () => {
       rootEvent: mapped(structuredClone(root)),
       serverThreadSummary: undefined,
     };
+    thread.resetLiveTimeline.mockImplementation(async () => {
+      thread.pendingTimelineReset = false;
+    });
     room.getThreads.mockReturnValue([thread]);
     room.getThread.mockImplementation((id) => (id === '$loaded' ? thread : undefined));
     paginate.mockResolvedValue(false);
@@ -788,6 +791,79 @@ describe('relistThreadsAfterGaps', () => {
       stop();
       warn.mockRestore();
       vi.useRealTimers();
+    }
+  });
+
+  it('retries an emptied timeline even when the retry stops on an unchanged first page', async () => {
+    const prior = sdkReply('$newer', '$prior', 900);
+    // A reply with the same ordering timestamp changes A's summary without raising the floor.
+    const first = {
+      chunk: [
+        listedRoot('$newer', 900, { latest_event: sdkReply('$newer', '$new', 900), count: 2 }),
+      ],
+      end: 'p2',
+    };
+    const held = new MatrixEvent(sdkReply('$loaded', '$held', 500));
+    const edited = {
+      ...held.event,
+      unsigned: {
+        'm.relations': {
+          'm.replace': { event_id: '$edit', sender: READER, origin_server_ts: 800 },
+        },
+      },
+    };
+    const second = { chunk: [listedRoot('$loaded', 500, { latest_event: edited })] };
+    const { room, gap, requests, sync, ready, paginate, stop } = setup([first, second, first], 900);
+    const newer = {
+      initialEventsFetched: false,
+      replyToEvent: new MatrixEvent(prior),
+      serverThreadSummary: wireBundle(listedRoot('$newer', 900, { latest_event: prior })),
+      emit: vi.fn(),
+    };
+    const empty = { getEvents: () => [], getPaginationToken: () => null };
+    let live = { getEvents: () => [held], getPaginationToken: () => null };
+    const loaded = {
+      ...fixtureThread(held),
+      pendingTimelineReset: true,
+      getUnfilteredTimelineSet: () => ({ getLiveTimeline: () => live }),
+      resetLiveTimeline: vi.fn(async () => {
+        loaded.pendingTimelineReset = false;
+        live = empty;
+      }),
+    };
+    room.getThreads.mockReturnValue([newer, loaded]);
+    room.getThread.mockImplementation((id) => (id === '$newer' ? newer : loaded));
+    room.processListedThreadRoots.mockImplementation((_roots, _toStart, wire) => {
+      const root = wire.find(({ event_id }) => event_id === '$newer');
+      if (root) newer.serverThreadSummary = wireBundle(root);
+    });
+    const page = deferred<boolean>();
+    const failure = new ConnectionError('edited reply page failed');
+    paginate.mockRejectedValueOnce(failure);
+    paginate.mockReturnValueOnce(page.promise);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      gap();
+      await settle();
+      expect(requests).toEqual([null, 'p2']);
+      expect(live).toBe(empty);
+      expect(paginate).toHaveBeenCalledOnce();
+      expect(warn.mock.calls.map(([, error]) => error)).toEqual([failure]);
+      expect(appJotaiStore.get(ready)).toBe(false);
+
+      sync();
+      await settle();
+      expect(requests).toEqual([null, 'p2', null]);
+      expect(paginate).toHaveBeenNthCalledWith(2, empty, { backwards: true });
+      expect(loaded.resetLiveTimeline).toHaveBeenCalledOnce();
+      expect(appJotaiStore.get(ready)).toBe(false);
+
+      page.resolve(false);
+      await settle();
+      expect(appJotaiStore.get(ready)).toBe(true);
+    } finally {
+      stop();
+      warn.mockRestore();
     }
   });
 

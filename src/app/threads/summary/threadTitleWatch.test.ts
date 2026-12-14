@@ -799,6 +799,29 @@ describe('thread titles a device did not see arrive', () => {
     }
   );
 
+  it('recovers the detached root title when a newer detached summary is removed', async () => {
+    const f = await loadedThread();
+    f.thread.initialEventsFetched = true;
+    f.insert(f.map(laterQuestion()));
+    await settle();
+    const older = titleNotice('$older-title', 110, 'Surviving title');
+    const newer = titleNotice('$newer-title', 150, 'Newer title');
+    f.thread.rootEvent = new MatrixEvent(listedRoot(laterQuestion(), 3, older));
+    f.thread.setServerThreadSummary(listedRoot(laterQuestion(), 3, newer));
+    f.watch();
+    await ensureThreadSummaryStateLoaded(sessionId, roomId);
+    expect(f.thread.findEventById('$older-title')).toBeUndefined();
+    expect(f.thread.findEventById('$newer-title')).toBeUndefined();
+    expect(stored()).toMatchObject({ eventId: '$newer-title', summaryText: 'Newer title' });
+
+    // Cache hydration can remove the revision without changing either SDK bundle.
+    forgetRedactedThreadSummaries(sessionId, roomId, new Set(['$newer-title']));
+    await Promise.resolve();
+    expect(stored()).toMatchObject({ eventId: '$older-title', summaryText: 'Surviving title' });
+    f.update();
+    expect(stored()?.eventId).toBe('$older-title');
+  });
+
   it('recovers a seen title when the redacted winner was discarded by a timeline reset', async () => {
     const f = await loadedThread();
     const discarded = f.map(titleNotice());

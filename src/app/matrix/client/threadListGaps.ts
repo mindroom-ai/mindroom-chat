@@ -200,6 +200,17 @@ const relistSince = async (
   isStopped: () => boolean
 ): Promise<number> => {
   const mapper = mx.getEventMapper();
+  const listingGap = getGapSeq();
+  const catchUpThreads = async (threads: Thread[]) => {
+    // Let every thread finish before a chained relist can start.
+    const results = await Promise.allSettled(
+      threads.map((thread) => catchUpLoadedThread(mx, thread, gaps, getGapSeq(), isStopped))
+    );
+    const failures = results.filter((result) => result.status === 'rejected');
+    // A loaded thread's 429 must hold off the relist even if another thread also failed.
+    const failure = failures.find(({ reason }) => isRateLimited(reason)) ?? failures[0];
+    if (failure) throw failure.reason;
+  };
   let from: string | null = null;
   let page1MaxListedTs = 0;
   while (!isStopped()) {
@@ -242,6 +253,9 @@ const relistSince = async (
           hasPendingReset(thread) &&
           typeof count === 'number' &&
           count > thread.length - pendingThreadReplyCount(thread));
+      // An older listing must not release the timeline anchor of an overlapping gap.
+      if (!catchUp && state?.gap === listingGap && !state.unfinished && !hasPendingReset(thread))
+        gaps.delete(thread);
       const stale = catchUp || summaryChanged(previousBundle, bundle);
       return { raw, ts, stale, existing: { thread, previous, catchUp } };
     });
@@ -257,17 +271,8 @@ const relistSince = async (
         thread.emit(ThreadEvent.Update, thread);
     }
     if (isStopped()) break;
-    // Let every page finish before a chained relist can start.
     // eslint-disable-next-line no-await-in-loop
-    const results = await Promise.allSettled(
-      existing
-        .filter(({ catchUp }) => catchUp)
-        .map(({ thread }) => catchUpLoadedThread(mx, thread, gaps, getGapSeq(), isStopped))
-    );
-    const failures = results.filter((result) => result.status === 'rejected');
-    // A loaded thread's 429 must hold off the relist even if another thread also failed.
-    const failure = failures.find(({ reason }) => isRateLimited(reason)) ?? failures[0];
-    if (failure) throw failure.reason;
+    await catchUpThreads(existing.filter(({ catchUp }) => catchUp).map(({ thread }) => thread));
     if (
       !page.end ||
       page.end === from ||
@@ -275,6 +280,12 @@ const relistSince = async (
     )
       break;
     from = page.end;
+  }
+  // A retry can stop before the page that led us to reset a loaded thread's timeline.
+  if (!isStopped()) {
+    await catchUpThreads(
+      room.getThreads().filter((thread) => isThreadLoaded(thread) && gaps.get(thread)?.unfinished)
+    );
   }
   return page1MaxListedTs;
 };
