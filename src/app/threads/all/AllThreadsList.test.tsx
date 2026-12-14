@@ -237,6 +237,50 @@ describe('AllThreadsList', () => {
     expect(document.activeElement).toBe(b);
   });
 
+  it.each([
+    ['List', 'press'],
+    ['Group', 'hover'],
+    ['Columns', 'press'],
+  ] as const)('keeps the card in place while restoring %s during a %s', (layout, gesture) => {
+    const shown = makeEntry(ROOM_A, '$shown', 'Provisional thread', NOW - 2);
+    const removed = makeEntry(ROOM_A, '$removed', 'Removed thread', NOW - 3);
+    const cached = makeEntry(ROOM_B, '$cached', 'Newly restored thread', NOW - 1);
+    const earlierBucket = makeEntry(ROOM_B, '$earlier', 'Earlier section thread', NOW);
+    const sectionProps = (sections: CompactThreadSection[]) =>
+      layout === 'List' ? {} : { sections };
+    const { container, onOpenThread, rerenderProps } = renderList([shown, removed], {
+      columns: layout === 'Columns',
+      ...sectionProps([{ id: 'working', rootIds: [shown.key, removed.key] }]),
+      countPending: true,
+      isSettled: false,
+    });
+    const roots = () =>
+      Array.from(container.querySelectorAll('[data-scroll-anchor]:not([inert])'), (node) =>
+        node.getAttribute('data-scroll-anchor')
+      );
+    const card = screen.getByRole('button', { name: /Provisional thread/ });
+    const pointer = { pointerType: 'mouse', pointerId: 1 };
+    if (gesture === 'press') fireEvent.pointerDown(card, { ...pointer, isPrimary: true });
+    else fireEvent.pointerMove(card, pointer);
+    const entries = [earlierBucket, cached, shown];
+    rerenderProps({
+      entryKeys: entries.map(({ key }) => key),
+      entryByKey: new Map(entries.map((entry) => [entry.key, entry])),
+      ...sectionProps([
+        { id: 'needsYou', rootIds: [earlierBucket.key] },
+        { id: 'working', rootIds: [cached.key, shown.key] },
+      ]),
+      countPending: false,
+      isSettled: true,
+    });
+    expect(roots()).toEqual(['$shown']);
+    if (gesture === 'press') fireEvent.pointerUp(card, pointer);
+    fireEvent.click(card);
+    expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(ROOM_A, '$shown');
+    fireEvent.pointerLeave(card, pointer);
+    expect(roots()).toEqual(['$earlier', '$cached', '$shown']);
+  });
+
   it('keeps a room-qualified tag bypass until the coalesced section move commits', () => {
     const a = makeEntry(ROOM_A, '$shared', 'First card', NOW);
     const b = makeEntry(ROOM_B, '$shared', 'Second card', NOW - 1000);

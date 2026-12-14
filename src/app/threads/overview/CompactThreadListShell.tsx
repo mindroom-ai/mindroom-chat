@@ -67,6 +67,7 @@ type CompactThreadListShellProps = {
   suppressColumns?: boolean;
   countsSettled?: boolean;
   countPending?: boolean | undefined;
+  restorePending?: boolean;
   emptyNeedsYouFiltered?: boolean;
   filterScopeKey?: string;
   ignoredFilter?: ThreadFilterState['ignored'];
@@ -128,6 +129,7 @@ type ShownOrder = {
   filterScopeKey: string;
   sections?: readonly CompactThreadSection[];
   rows: readonly string[];
+  provisional: boolean;
   tiers?: ReturnType<typeof compactListTiers>;
 };
 
@@ -142,6 +144,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     sectionOrder,
     foldedSections,
     filterScopeKey = '',
+    restorePending = false,
     pinnedIds = NO_PINS,
     passive = false,
     resolveRoom,
@@ -205,22 +208,28 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   // Locally changed cards can move until the hover ends (700 ms rest or leave); others stay held.
   const bypassIds = hoverHeld && !hardHeld && localBypass.size ? localBypass : undefined;
   const shownRef = useRef<ShownOrder>(undefined);
-  const heldSections = useMemo(() => {
+  const getHeldOrder = useCallback(() => {
     const shown = shownRef.current;
-    return orderHeld &&
-      sections?.length &&
-      shown?.scopeKey === scopeKey &&
-      shown.filterScopeKey === filterScopeKey &&
-      shown.sections
-      ? step(
-          shown.sections,
-          [...sections],
-          true,
-          sectionOrder ?? COMPACT_THREAD_SECTION_ORDER,
-          bypassIds
-        )
-      : sections;
-  }, [bypassIds, filterScopeKey, orderHeld, scopeKey, sectionOrder, sections]);
+    return orderHeld && shown?.scopeKey === scopeKey && shown.filterScopeKey === filterScopeKey
+      ? shown
+      : undefined;
+  }, [filterScopeKey, orderHeld, scopeKey]);
+  const held = getHeldOrder();
+  // Defer discoveries until release, even if the catalogue finishes during this hold.
+  const deferArrivals = held && (held.provisional || (restorePending && held.rows.length > 0));
+  const heldSections = useMemo(() => {
+    const shown = getHeldOrder()?.sections;
+    if (!shown || !sections?.length) return sections;
+    let live = [...sections];
+    if (deferArrivals) {
+      const known = new Set(shown.flatMap(({ rootIds }) => rootIds));
+      live = live.flatMap(({ id, rootIds }) => {
+        const kept = rootIds.filter((rootId) => known.has(rootId));
+        return kept.length ? [{ id, rootIds: kept }] : [];
+      });
+    }
+    return step(shown, live, true, sectionOrder ?? COMPACT_THREAD_SECTION_ORDER, bypassIds);
+  }, [bypassIds, deferArrivals, getHeldOrder, sectionOrder, sections]);
   const doneForcedOpen = Boolean(heldSections && props.expandDone);
   const folded = useMemo(
     () => (doneForcedOpen ? foldedSections.filter((id) => id !== 'done') : foldedSections),
@@ -237,11 +246,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   const flat = !heldSections;
   const { rows: shownRows, tiers } = useMemo(() => {
     if (!flat) return { rows: listedRows };
-    const shown = shownRef.current;
-    const held =
-      orderHeld && shown?.scopeKey === scopeKey && shown.filterScopeKey === filterScopeKey
-        ? shown
-        : undefined;
+    const held = getHeldOrder();
     if (variant === 'room') {
       const live = compactListTiers(listedRows, pins);
       const displayed = held
@@ -258,11 +263,22 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
         : live;
       return { rows: displayed.flatMap((tier) => tier.rootIds), tiers: displayed };
     }
+    if (held && deferArrivals) {
+      const live = new Set(listedRows);
+      return { rows: held.rows.filter((id) => live.has(id)) };
+    }
     return { rows: held ? holdCompactRowOrder(held.rows, listedRows) : listedRows };
-  }, [bypassIds, filterScopeKey, flat, listedRows, orderHeld, pins, scopeKey, variant]);
+  }, [bypassIds, deferArrivals, flat, getHeldOrder, listedRows, pins, variant]);
   useLayoutEffect(() => {
-    shownRef.current = { scopeKey, filterScopeKey, sections: heldSections, rows: shownRows, tiers };
-  }, [filterScopeKey, heldSections, scopeKey, shownRows, tiers]);
+    shownRef.current = {
+      scopeKey,
+      filterScopeKey,
+      sections: heldSections,
+      rows: shownRows,
+      provisional: deferArrivals || (restorePending && shownRows.length > 0),
+      tiers,
+    };
+  }, [deferArrivals, filterScopeKey, heldSections, restorePending, scopeKey, shownRows, tiers]);
 
   const columnsShown = Boolean(
     props.columnsMode && heldSections && !props.suppressColumns && itemIds.length > 0
@@ -270,9 +286,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   // Only show the folded notice when no cards are displayed, including while the order is held.
   const notice =
     props.notice ??
-    (props.noticeWhenAllFolded &&
-    heldSections?.length &&
-    heldSections.every(({ id, rootIds }) => !rootIds.length || folded.includes(id))
+    (props.noticeWhenAllFolded && heldSections?.length && listedRows.length === heldSections.length
       ? props.noticeWhenAllFolded
       : undefined);
   const loading = Boolean(props.indexPending && !props.unreachable);

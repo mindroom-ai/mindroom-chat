@@ -262,6 +262,7 @@ export function AllThreadsList({
       suppressColumns={showLoading || !!emptyKey}
       countsSettled={isSettled}
       countPending={countPending}
+      restorePending={!appWide && countPending}
       filterScopeKey={filterScopeKey}
       ignoredFilter={ignoredFilter}
       timeBands={timeBands}
