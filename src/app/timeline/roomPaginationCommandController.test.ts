@@ -20,6 +20,13 @@ import { useTimelinePagination } from './timelinePaginationController';
 import { getLinkedTimelines } from '../event-store/timeline/linkedTimelines';
 import type { Timeline } from '../event-store/timeline/timelinePagination';
 import * as roomUtils from '../matrix/room';
+import { useLatestRef } from '../lib/hooks/useLatestRef';
+import {
+  canPageRoomBack,
+  useRetryAfterPageWithoutRows,
+  useRoomWindowPaginator,
+} from './roomTimelinePaginationWindow';
+import type { ItemRange } from './useVirtualPaginator';
 
 const { loadRoomCachedPaginationSnapshotMock, hydrateCachedEventsMock, reconcileMock } = vi.hoisted(
   () => ({
@@ -98,7 +105,18 @@ const deferCacheSnapshot = () => {
   return finish;
 };
 
-const mountRoomPagination = async (mx: MatrixClient, room: Room, initial: Timeline) => {
+type PaginationWindowProps = {
+  timeline: Timeline;
+  setTimeline: React.Dispatch<React.SetStateAction<Timeline>>;
+  paginateRoom: (backwards: boolean) => Promise<void>;
+};
+
+const mountRoomPagination = async (
+  mx: MatrixClient,
+  room: Room,
+  initial: Timeline,
+  Window?: React.ComponentType<PaginationWindowProps>
+) => {
   const roomIdRef = { current: room.roomId };
   const roomPaginatingBackRef = { current: false };
   const filterOptsRef = { current: undefined };
@@ -130,7 +148,9 @@ const mountRoomPagination = async (mx: MatrixClient, room: Room, initial: Timeli
       setTimeline,
       timeline,
     });
-    return null;
+    return Window
+      ? React.createElement(Window, { timeline, setTimeline, paginateRoom: paginate })
+      : null;
   }
   await act(async () => {
     renderer = create(React.createElement(Harness));
@@ -346,34 +366,76 @@ describe('useRoomPaginationCommandController', () => {
     });
     loadRoomCachedPaginationSnapshotMock.mockClear().mockResolvedValue({ status: 'cache-miss' });
     const finishSnapshot = deferCacheSnapshot();
-    const { view, show, paginate, unmount, setRoomHasMoreCachedBack, persistRoomEventCache } =
-      await mountRoomPagination(mx, room, {
-        linkedTimelines: [older],
-        range: { start: 0, end: 1 },
+    let reachBackEdge!: () => void;
+    function Window({ timeline, setTimeline, paginateRoom }: PaginationWindowProps) {
+      const { linkedTimelines, range } = timeline;
+      const rows = linkedTimelines.flatMap((tl) => tl.getEvents());
+      const rowsRef = useLatestRef(rows);
+      // There is no cached history. The short window's back sentinel, if mounted, is in view.
+      const showBack = range.start > 0 || canPageRoomBack(linkedTimelines[0]);
+      const scroller = {
+        scrollTop: 0,
+        offsetHeight: 720,
+        getBoundingClientRect: () => ({ top: 0, bottom: 720, height: 720 }),
+        querySelector: (selector: string) =>
+          showBack && selector.includes('data-paginator-anchor="B"')
+            ? { getBoundingClientRect: () => ({ top: 1, bottom: 2 }) }
+            : null,
+      } as unknown as HTMLElement;
+      const { paginator, settledRoomPage } = useRoomWindowPaginator({
+        alive: () => true,
+        roomRows: rows,
+        roomRowsRef: rowsRef,
+        activeTimelineRange: range,
+        activeRangeRef: useLatestRef(range),
+        loadedRangeOfRef: React.useRef((next: ItemRange) => next),
+        firstRoomTimelineRef: useLatestRef(linkedTimelines[0]),
+        lastRoomTimelineRef: useLatestRef(linkedTimelines.at(-1)),
+        scrollRef: useLatestRef(scroller as HTMLElement | null),
+        setTimeline,
+        paginateRoom,
+        suppressFocusPaginationRef: React.useRef(false),
+        windowLimit: 50,
+        getScrollElement: () => scroller,
+        deferAutomaticPagination: () => true,
+        readAhead: true,
       });
+      useRetryAfterPageWithoutRows(settledRoomPage, rowsRef, paginator.retryPagination);
+      reachBackEdge = paginator.retryPagination;
+      return null;
+    }
+    const { view, show, paginate, unmount, setRoomHasMoreCachedBack, persistRoomEventCache } =
+      await mountRoomPagination(
+        mx,
+        room,
+        { linkedTimelines: [older], range: { start: 0, end: 1 } },
+        Window
+      );
     try {
       const forward = paginate(false);
       const liveWindow = { linkedTimelines: [live], range: { start: 0, end: 1 } };
       show(liveWindow);
-      const staleBack = paginate(true);
+      act(() => reachBackEdge());
       await act(() => forward);
       expect(getLinkedTimelines(live)).toHaveLength(2);
       expect(live.getPaginationToken(Direction.Backward)).toBeNull();
       expect(view.timeline).toBe(liveWindow);
 
-      finishSnapshot({
-        status: 'cache-hit',
-        events: [message(0)],
-        beforeToken: null,
-        hasMoreCachedBack: false,
+      await act(async () => {
+        finishSnapshot({
+          status: 'cache-hit',
+          events: [message(0)],
+          beforeToken: null,
+          hasMoreCachedBack: false,
+        });
       });
-      await act(() => staleBack);
-      expect(view.timeline).toBe(liveWindow);
       expect(room.findEventById('$0')).toBeUndefined();
 
-      await act(() => paginate(true));
+      // The page settle retries via the mounted sentinel, without a direct pagination command.
       expect(view.timeline.range).toEqual({ start: 2, end: 3 });
       expect(view.timeline.linkedTimelines).toEqual([older, live]);
+      act(() => reachBackEdge());
+      expect(view.timeline.range).toEqual({ start: 0, end: 3 });
       expect(
         view.timeline.linkedTimelines.flatMap((tl) => tl.getEvents().map((e) => e.getId()))
       ).toEqual(['$1', '$2', '$3']);
