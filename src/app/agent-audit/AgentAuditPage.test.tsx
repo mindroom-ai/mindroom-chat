@@ -302,7 +302,9 @@ it('uses only the display name bound to the selected server and otherwise shows 
     member(piper, 'Piper'),
   ]);
   vi.mocked(mx.getRooms).mockReturnValue([room]);
-  act(() => mx.emit(ClientEvent.Room, room));
+  act(() => {
+    mx.emit(ClientEvent.Room, room);
+  });
   expect(await screen.findByRole('button', { name: /^Mira.*Read the checklist/ })).toBeTruthy();
   showFilters();
   chooseFilter('MindRoom server', serverB);
