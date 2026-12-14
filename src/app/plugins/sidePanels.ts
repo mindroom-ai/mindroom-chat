@@ -28,8 +28,8 @@ export type SidePanel = {
   icon?: IconSrc;
   /**
    * Where its toggle shows: `row` in the header's row on every screen, phones included; `auto` in
-   * the header's row, except on phones, where it goes in the room menu; `menu`, the default, always
-   * in the room menu; `none` leaves out the header button, the room menu entry and the command
+   * the desktop header's row when space permits, otherwise in the room menu; `menu`, the default,
+   * always in the room menu; `none` leaves out the header button, the room menu entry and the command
    * palette entry, for panels opened only from code (such as {@link useRoomSidePanel}, message links
    * or thread header slots). The toggle is pressed while the room shows the panel, not folded to its
    * tab; folded, choosing it unfolds the panel.

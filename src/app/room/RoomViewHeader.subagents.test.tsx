@@ -939,6 +939,25 @@ describe("the Sub-agents panel's toggle in the room header", () => {
     }
   });
 
+  it('returns focus to More Options when a focused overflow toggle closes the menu', async () => {
+    const { host, unmount } = renderDomHeader({ hasMindroomAgents: true }, 210);
+    const more = host.querySelector<HTMLButtonElement>('[data-room-more-options]')!;
+    try {
+      actInDom(() => more.click());
+      const item = host.querySelector<HTMLButtonElement>(
+        '[data-thread-filter-bar-toggle][role="menuitemcheckbox"]'
+      )!;
+      item.focus();
+      expect(document.activeElement).toBe(item);
+      actInDom(() => item.click());
+      expect(item.isConnected).toBe(false);
+      await nextFrame();
+      expect(document.activeElement).toBe(more);
+    } finally {
+      unmount();
+    }
+  });
+
   it('opens the only canvas from More Options without forcing focus back to the menu button', async () => {
     screen.size = 'Mobile';
     const onCanvasOpen = vi.fn();

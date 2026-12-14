@@ -153,7 +153,7 @@ test('a thread fills the page, goes beside the messages once chosen, fills it ag
     })
     .toBe(true);
   await shot(page, 'three-columns');
-  await roomHeader(page).getByRole('button', { name: 'Example panel', exact: true }).click();
+  await examplePanel(page).getByRole('button', { name: 'Close Example panel', exact: true }).click();
   await expect(examplePanel(page)).toHaveCount(0, { timeout: 30_000 });
   await expect(column(page)).toBeVisible();
 

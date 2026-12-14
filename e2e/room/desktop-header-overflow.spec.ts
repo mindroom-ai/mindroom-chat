@@ -110,4 +110,19 @@ test('room identity and actions fit beside a wide desktop side panel', async ({
   await expect(page.locator('html')).toHaveCSS('font-size', '16px');
   await splitter.press('Home');
   await expect(pins).toBeVisible();
+
+  // The room list's filter toggle also overflows. Choosing it with the keyboard opens no popup.
+  await page.goto(`/home/${encodeURIComponent(room.roomId)}`);
+  const filters = header.getByRole('button', { name: 'Thread filters', exact: true });
+  await expect(filters).toBeVisible();
+  await openPanel(page, room, 'computer');
+  await splitter.press('End');
+  await expect(filters).toHaveCount(0);
+  await more.press('Enter');
+  const filterEntry = page.getByRole('menuitemcheckbox', { name: 'Thread filters', exact: true });
+  await filterEntry.focus();
+  await expect(filterEntry).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(filterEntry).toHaveCount(0);
+  await expect(more).toBeFocused();
 });
