@@ -346,7 +346,7 @@ test.describe('ISSUE-077: classic large room loading scroll stability', () => {
         painted.push(...(await decodePaints(page, frames.slice(painted.length))));
       return firstRowPaint(painted);
     };
-    let samples: Sample[] = [];
+    let samples: Sample[];
     let commitAt = 0;
     let initialRows: string[] = [];
     let failure: unknown;
