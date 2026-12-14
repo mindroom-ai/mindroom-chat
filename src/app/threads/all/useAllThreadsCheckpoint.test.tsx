@@ -2647,7 +2647,10 @@ it.each([
           participants: [senderId],
         },
       },
+      ...(mode === 'offscreen after restore' ? [fact('$sibling', 'Orchard bench')] : []),
     ]);
+    const checkReuse = mode === 'offscreen after restore';
+    const projected = checkReuse ? trackCheckpointProjections() : undefined;
     const stop = keepSyncedEdits(mx);
     const newer = edit('$new-edit', 300, body, mentions);
     const expectedPreview = body === '---' ? undefined : body;
@@ -2677,7 +2680,9 @@ it.each([
           })
         );
       if (hydrated) show(ORCHARD, rootId);
+      if (projected) projected.length = 0;
       if (!arrivedBeforeRestore) await act(syncEdit);
+      if (projected) expect(new Set(projected)).toEqual(new Set([rootId]));
       expect.soft(preview()).toBe(expectedPreview);
       expect.soft(status.dataset.count).toBe(expectedCount);
       expect.soft(entry(ORCHARD)).toMatchObject({ isInvolved: mentions, isForUser: mentions });
@@ -2768,7 +2773,7 @@ it.each([
   async (mode) => {
     const start = mode === 'start during restore';
     const clear = mode === 'clear during restore';
-    const { mx, page, frames, roomById, reportViewport } = setup(
+    const { mx, page, frames, roomById, entries, reportViewport } = setup(
       false,
       start || mode === 'unfiltered' ? '' : 'lavender'
     );
@@ -2871,6 +2876,12 @@ it.each([
       const key = getCrossRoomThreadIndexKey(ORCHARD, offscreen);
       expect((await screen.findByText(key)).dataset.count).toBe('1');
       expect(frames.find((frame) => frame !== 'restoring')).toBe(key);
+      if (mode === 'offline root') {
+        const sibling = entries().find(({ threadRootId }) => threadRootId === first);
+        expect(sibling?.threadRecord.presentation.rootPreviewText).toBe('Orchard bench');
+        rerender(page(false, [], 1));
+        expect(entries().find(({ threadRootId }) => threadRootId === first)).toBe(sibling);
+      }
       act(() => reportViewport({ scrollTop: 100, anchors: [{ key, offset: 0 }] }));
       act(() =>
         reportViewport({

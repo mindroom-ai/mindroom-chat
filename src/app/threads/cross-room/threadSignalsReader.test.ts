@@ -24,7 +24,8 @@ const mocks = vi.hoisted(() => ({
   receiptEvents: { version: 0 },
   forgotten: new Set<(messageId: string) => void>(),
 }));
-vi.mock('../../matrix/client/syncedEdits', () => ({
+vi.mock('../../matrix/client/syncedEdits', async (load) => ({
+  ...(await load<typeof import('../../matrix/client/syncedEdits')>()),
   onSyncedEditForgotten: (listener: (messageId: string) => void) => {
     mocks.forgotten.add(listener);
     return () => mocks.forgotten.delete(listener);
@@ -349,6 +350,7 @@ describe('getThreadSignalsReader', () => {
     roomId?: string;
     threadRootId?: string;
     relatesTo?: string;
+    replacement?: boolean;
     state?: boolean;
   };
   const event = ({
@@ -356,6 +358,7 @@ describe('getThreadSignalsReader', () => {
     roomId = '!r:x',
     threadRootId,
     relatesTo,
+    replacement = false,
     state = false,
   }: EventInit = {}) =>
     ({
@@ -363,6 +366,9 @@ describe('getThreadSignalsReader', () => {
       getRoomId: () => roomId,
       getType: () => (state ? 'm.room.name' : 'm.room.message'),
       isState: () => state,
+      isRedacted: () => false,
+      getWireContent: () =>
+        replacement ? { 'm.relates_to': { rel_type: 'm.replace', event_id: relatesTo } } : {},
       threadRootId,
       getAssociatedId: () => relatesTo,
       getRelation: () => (relatesTo ? { event_id: relatesTo } : null),
@@ -387,10 +393,12 @@ describe('getThreadSignalsReader', () => {
     const receipts = { oldest: Infinity };
     const room = {
       roomId: '!r:x',
-      getThread: (threadId: string) => (rootOnly.has(threadId) ? { events: [] } : null),
+      getThread: (threadId: string) =>
+        rootOnly.has(threadId) ? { id: threadId, events: [] } : null,
       getThreadUnreadNotificationCount: () => 0,
       findEventById: (eventId: string) => held.get(eventId),
-      getThreads: () => summarized.map((replyToEvent) => ({ replyToEvent })),
+      getThreads: () =>
+        summarized.map((replyToEvent) => ({ replyToEvent, id: replyToEvent.threadRootId })),
       getOldestThreadedReceiptTs: () => receipts.oldest,
     } as unknown as Room;
     const mx = Object.assign(new EventEmitter(), {
@@ -451,6 +459,15 @@ describe('getThreadSignalsReader', () => {
     held.set('$reply', event({ id: '$reply', threadRootId: '$b' }));
     mx.emit(ClientEvent.Event, event({ relatesTo: '$reply' }));
     expect(readAgain()).toEqual(['$b']);
+  });
+
+  it('targets an unopened summary reply but still rereads the room for an unknown edit', () => {
+    const { mx, summarized, readAgain } = setup();
+    summarized.push(event({ id: '$summary-reply', threadRootId: '$b' }));
+    mx.emit(ClientEvent.Event, event({ relatesTo: '$summary-reply', replacement: true }));
+    expect(readAgain()).toEqual(['$b']);
+    mx.emit(ClientEvent.Event, event({ relatesTo: '$unknown', replacement: true }));
+    expect(readAgain()).toEqual(['$a', '$b']);
   });
 
   it('reads the thread whose root an event is or relates to', () => {

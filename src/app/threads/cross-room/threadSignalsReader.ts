@@ -17,7 +17,7 @@ import {
   type ThreadRecordChanges,
 } from '../../event-store/threads/threadRecord';
 import { onClientClose } from '../../matrix/client/closeClient';
-import { onSyncedEditForgotten } from '../../matrix/client/syncedEdits';
+import { getUnplacedEditThread, onSyncedEditForgotten } from '../../matrix/client/syncedEdits';
 import { receiptEventsVersion } from '../../matrix/receiptReadTs';
 import { isSeenThreadRoot } from '../../matrix/seenThreadRoots';
 import { changedThreadIds, receiptThreadIds } from '../overview/threadOverviewRefreshCounter';
@@ -201,7 +201,9 @@ const getClientSignals = (mx: MatrixClient): ClientSignals => {
       const room = mx.getRoom(event.getRoomId());
       // A state event starts no thread; what signals read of the room's state is its members.
       if (!room || !event.getId() || event.isState()) return;
-      changedThreadIds(room, event).forEach((threadId) => mark(room.roomId, threadId));
+      changedThreadIds(room, event).forEach((threadId) =>
+        mark(room.roomId, threadId ?? getUnplacedEditThread(room, event))
+      );
     };
     mx.on(ClientEvent.Event, markEvent);
     mx.on(RoomEvent.Timeline, (event) => {
@@ -236,18 +238,14 @@ const getClientSignals = (mx: MatrixClient): ClientSignals => {
     // it stops when the client is closed. The listeners above are the client's own.
     const stopForgotten = onSyncedEditForgotten((messageId) => {
       for (const room of mx.getRooms()) {
-        // In a timeline, or the reply an unopened thread's summary names, which signals read too.
-        const held =
-          room.findEventById(messageId) ??
-          room.getThreads().find((thread) => thread.replyToEvent?.getId() === messageId)
-            ?.replyToEvent;
+        const held = room.findEventById(messageId);
         if (held) {
           changedThreadIds(room, held).forEach((threadId) => mark(room.roomId, threadId));
           return;
         }
-        // Or the root of an unopened thread, which only its thread may hold.
-        if (room.getThread(messageId)) {
-          mark(room.roomId, messageId);
+        const rootId = getUnplacedEditThread(room, messageId);
+        if (rootId) {
+          mark(room.roomId, rootId);
           return;
         }
       }

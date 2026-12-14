@@ -99,7 +99,7 @@ export function useAllThreadsCheckpoint({
   showLiveWhileRestoring?: boolean;
   scrollMemory: ScrollAnchorMemory;
   scopeKey: string;
-  roomsVersion: { metadata: number; roomReads?: ReadonlyMap<string, number> };
+  roomsVersion: { metadata: number; roomReads?: number };
   pinnedByRoom?: ReadonlyMap<string, readonly string[]>;
   memberVersion?: number;
   searchRoomIds?: ReadonlySet<string>;
@@ -351,19 +351,26 @@ export function useAllThreadsCheckpoint({
   useEffect(() => {
     if (!sessionId) return undefined;
     const stopSeen = onSeenThreadRootsChange((id) => {
-      const held = visit.rooms.get(id);
-      if (held?.read().size) invalidateRoom(held.room);
+      if (visit.rooms.has(id)) refreshWindow();
     });
-    const stopEdits = onSyncedEdit((client, edit, targetId) => {
-      const roomId = edit.getRoomId();
-      if (mx !== client || !roomId || !visit.engine?.isStarted()) return;
-      const held = visit.rooms.get(roomId);
-      if (!held) return;
-      const stale = held.retainEdit(targetId);
-      if (!stale) return;
-      visit.projections.invalidateFact(held, stale);
-      refreshWindow();
-    });
+    const stopEdits = onSyncedEdit(
+      (client, edit, targetId) => {
+        const roomId = edit.getRoomId();
+        if (mx !== client || !roomId || !visit.engine?.isStarted()) return;
+        const held = visit.rooms.get(roomId);
+        if (!held) return;
+        const stale = held.retainEdit(targetId);
+        if (!stale) return;
+        visit.projections.invalidateFact(held, stale);
+        refreshWindow();
+      },
+      (room, targetId) => {
+        const held = visit.rooms.get(room.roomId);
+        if (mx === room.client && held?.room === room && held.current())
+          return held.editTargetRoot(targetId);
+        return undefined;
+      }
+    );
     if (visit.engine?.isStarted()) {
       visit.rooms.forEach((held) => held.retainEdits());
       if (visit.dirty.size) refreshWindow();
@@ -372,7 +379,7 @@ export function useAllThreadsCheckpoint({
       stopSeen();
       stopEdits();
     };
-  }, [invalidateRoom, mx, sessionId, visit]);
+  }, [mx, sessionId, visit]);
 
   const flush = useCallback(() => {
     clearTimeout(visit.timer);

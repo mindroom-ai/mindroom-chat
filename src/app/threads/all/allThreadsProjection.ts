@@ -11,6 +11,7 @@ import {
   getThreadScheduledStatus,
 } from '../../event-store/threads/threadScheduledStatus';
 import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
+import { getSyncedEdit } from '../../matrix/client/syncedEdits';
 import { roomActiveRuns } from '../../matrix/protocol/activeRunsContract';
 import { getAgentTrustVersion } from '../../matrix/protocol/agentTrustStore';
 import { roomThreadBackgroundJobs } from '../../matrix/protocol/threadBackgroundJobs';
@@ -22,7 +23,7 @@ import { hasPendingThreadTags } from '../tags/threadTagPending';
 import { getRoomThreadTagSnapshotMap } from '../tags/threadTagSnapshots';
 import { createCheckpointRoomReader } from './allThreadsCheckpointModel';
 import type { RoomSnapshot } from './allThreadsCheckpointWindow';
-import type { AllThreadsRow } from './allThreadsRoomSnapshot';
+import type { AllThreadsLocalEvents, AllThreadsRow } from './allThreadsRoomSnapshot';
 
 const sameInputs = <T extends object>(before: T, after: T) => {
   for (const key in after) if (!Object.is(before[key], after[key])) return false;
@@ -68,6 +69,7 @@ const threadInputs = (
     live,
     change,
     replies: row?.replies,
+    local: row?.local,
     root: thread?.rootEvent,
     knownRoot,
     rootRedacted: knownRoot?.isRedacted(),
@@ -82,9 +84,29 @@ const threadInputs = (
   };
 };
 
+// Only private copies need this stamp. They are replaced by hydration, but an attached
+// edit may finish decrypting in place and the kept synced edit can change while away.
+const detachedRevisions = (room: RoomSnapshot['room'], local: AllThreadsLocalEvents) =>
+  [local.root, local.reply, local.caption, local.title, ...(local.waiting ?? [])].flatMap(
+    (event) => {
+      if (!event) return [];
+      const edit = event.replacingEvent();
+      const id = event.getId();
+      const synced = id && getSyncedEdit(id, room.client);
+      return [
+        event.getClearContent(),
+        edit,
+        edit?.getClearContent(),
+        synced,
+        synced ? synced.getClearContent() : undefined,
+      ];
+    }
+  );
+
 type Projection = {
   inputs: ReturnType<typeof threadInputs>;
   schedule: ReturnType<typeof getThreadScheduledStatus>;
+  detached: readonly unknown[] | undefined;
   result: ReturnType<ReturnType<typeof createCheckpointRoomReader>>;
 };
 
@@ -135,12 +157,15 @@ export const createCheckpointProjections = () => {
         ) {
           const inputs = threadInputs(room, userId, id, change(roomId, id), live, row);
           const schedule = getThreadScheduledStatus(statusMap, id);
-          // Detached copies can acquire decrypted content without an SDK event.
-          const reusable = !row?.local && !hasPendingThreadTags(roomId, id);
+          const detached = inputs.local && detachedRevisions(room, inputs.local);
+          const reusable = !hasPendingThreadTags(roomId, id);
           const cached = fact && reusable && rows.get(fact);
           if (
             cached &&
             sameInputs(cached.inputs, inputs) &&
+            (cached.detached === detached ||
+              (cached.detached?.length === detached?.length &&
+                detached?.every((value, i) => Object.is(value, cached.detached?.[i])))) &&
             arePlainValuesEqual(cached.schedule, schedule) &&
             now < (cached.result.waitsUntil ?? Infinity)
           )
@@ -150,7 +175,7 @@ export const createCheckpointProjections = () => {
           const key = result.next?.fact ?? fact;
           if (key && reusable) {
             if (result.next) inputs.replies = result.next.replies;
-            rows.set(key, { inputs, schedule, result });
+            rows.set(key, { inputs, schedule, detached, result });
           }
           return result;
         },
