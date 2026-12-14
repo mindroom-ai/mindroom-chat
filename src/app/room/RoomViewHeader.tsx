@@ -52,11 +52,7 @@ import {
   RoomSchedulesOverlay,
   usePendingRoomSchedules,
 } from '../schedules/RoomSchedulesButton';
-import {
-  buildScheduleEditPrefix,
-  getRoomScheduleCount,
-  isEditableTaskId,
-} from '../schedules/roomSchedules';
+import { getRoomScheduleCount } from '../schedules/roomSchedules';
 import { RoomDialogOverlay, RoomHeaderCountButton } from '../ui/RoomDialogOverlay';
 import { RoomTriggersDialog } from '../triggers/RoomTriggersDialog';
 import { TriggersIcon } from '../triggers/TriggersIcon';
@@ -64,16 +60,6 @@ import { useRoomTriggers } from '../triggers/useRoomTriggers';
 import { roomTriggersDialogAtom } from '../navigation/roomTriggersDialog';
 import type { EditScheduledTaskResult } from '../schedules/RoomSchedulesDialog';
 import type { ParsedScheduledTask } from '../matrix/protocol/scheduledTaskContract';
-import {
-  composerOfferAtom,
-  getRoomInputDraftKey,
-  pendingVoiceSendDraftAtom,
-  roomIdToMsgDraftAtomFamily,
-} from '../composer/roomInputDrafts';
-import { confirmedVoiceThreadId } from '../composer/RoomInputExtensions';
-import { liveCaptureAtom } from '../composer/capture/liveCapture';
-import { toPlainText } from '../editor/output';
-import { createParagraphElement } from '../editor/utils';
 import { CanvasHeaderButton, CanvasMenu } from '../canvas/CanvasHeaderButton';
 import { MenuEntry } from '../ui/MenuEntry';
 import type { CanvasListEntry } from '../canvas/canvasIndexStore';
@@ -92,7 +78,7 @@ import {
 } from '../event-store/threads/roomThreadOverviewModel';
 import { listedThreadFilterState } from '../event-store/timeline/roomTimelineViewState';
 import { RoomActionsMenu, useRoomActionDialog } from './RoomActionsMenu';
-import { sendCancelScheduledTask } from './roomScheduleActions';
+import { prepareScheduleEditDraft, sendCancelScheduledTask } from './roomScheduleActions';
 import { CompactViewIcon } from './CompactViewIcon';
 import {
   HeaderActionButton,
@@ -495,29 +481,13 @@ export function RoomViewHeader({
     [mx, room]
   );
   const editScheduledTask = (task: ParsedScheduledTask): EditScheduledTaskResult => {
-    if (task.preApprovedCall || !isEditableTaskId(task.taskId)) return undefined;
-    if (
-      store.get(liveCaptureAtom) !== undefined ||
-      store.get(pendingVoiceSendDraftAtom)?.recovered
-    ) {
-      return 'draft-busy';
-    }
-    const prefix = buildScheduleEditPrefix(task.taskId);
-    const draftAtom = roomIdToMsgDraftAtomFamily(
-      getRoomInputDraftKey(myUserId, room.roomId, threadId)
-    );
-    const existing = store.get(draftAtom);
-    const offer = [createParagraphElement(prefix)];
-    const targetOffer = toPlainText(existing).startsWith(prefix) ? existing : offer;
-    const offerState = store.get(
-      composerOfferAtom([myUserId, room.roomId, threadId], targetOffer, confirmedVoiceThreadId)
-    );
-    if (offerState === 'busy') return 'draft-busy';
+    const applyDraft = prepareScheduleEditDraft(store, room, myUserId, threadId, task);
+    if (typeof applyDraft !== 'function') return applyDraft;
     const opener = schedules?.opener;
     flushSync(() => setSchedules(undefined));
     if (onFocusComposer) onFocusComposer(threadId);
     else restoreFocusAfterDismiss(opener);
-    if (offerState === 'empty') store.set(draftAtom, offer);
+    applyDraft();
     return 'prefilled';
   };
 

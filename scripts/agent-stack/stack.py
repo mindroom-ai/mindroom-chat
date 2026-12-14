@@ -113,6 +113,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -767,10 +768,11 @@ REAL_INSTRUCTIONS = [
     "#schedule (without 'soon'): schedule a one-time task with message '@helper remind me to stretch', "
     "new_thread false, delay_seconds 150, and description 'Stretch reminder' (use scheduler(action='create', ...) "
     "or schedule), then reply 'Scheduled.'",
-    "#editschedule: copy the task_id exactly from between 'Edit schedule ' and the ': ' delimiter in the person's "
-    "message. Call scheduler once with action 'edit', that task_id, message '@helper remind me to drink water', "
-    "and description 'Water reminder'. If only edit_schedule is offered, call it with the same arguments except "
-    "action. Then reply with what the tool returned.",
+    "#editschedule: ignore an optional leading @mention. Read task_id exactly from between 'Edit schedule ' and "
+    "its ': ' delimiter, decoding it first if it is a JSON-quoted string. Call scheduler once with action 'edit', "
+    "that task_id, message '@helper remind me to drink water', and description 'Water reminder'. If only "
+    "edit_schedule is offered, omit action; if it takes request instead of message and description, pass "
+    "request 'change reminder to drink water'. Then reply with what the tool returned.",
     "#canvas: call show_canvas once with title 'Stub canvas' and exactly this html: "
     "<!doctype html><html><body style='font-family:sans-serif;padding:16px'><h1>Pick a color</h1>"
     "<button id='red'>Red</button> <button id='blue'>Blue</button><script>for (const id of ['red', 'blue']) "
@@ -1306,6 +1308,13 @@ def transcription_setting(args: argparse.Namespace, checkout: Path, sha: str) ->
     return {"stt": args.transcription, "notesModel": notes}
 
 
+def fixture_fingerprint() -> str:
+    """Hash the stack setup and stub model that this run would launch."""
+    digest = hashlib.sha256((HERE / "stack.py").read_bytes())
+    digest.update((HERE / "stub_model.py").read_bytes())
+    return digest.hexdigest()
+
+
 def started_with(
     state: dict,
     args: argparse.Namespace,
@@ -1313,13 +1322,14 @@ def started_with(
     homeserver: str,
     plugin_dirs: list[dict] | None = None,
     transcription: dict | None = None,
+    fixture_hash: str | None = None,
 ) -> bool:
     """Whether a stack's state comes from a start with this model, calls, call transcripts, client sessions, computers,
-    terminals, approval expiry and plugin directories (as check_plugin_dirs reports them), of this commit, on this
-    homeserver; a state without clientSessions, computers, terminals or pluginDirs counts as one started without
-    them."""
+    terminals, approval expiry and plugin directories (as check_plugin_dirs reports them), of this backend commit
+    and fixture, on this homeserver; an absent clientSessions, computers, terminals or pluginDirs counts as off."""
     return (
-        state.get("model", "stub") == args.model
+        state.get("fixtureHash") == (fixture_fingerprint() if fixture_hash is None else fixture_hash)
+        and state.get("model", "stub") == args.model
         and state.get("calls") == calls_setting(args)
         and state.get("transcription") == transcription
         and state.get("clientSessions", False) == args.client_sessions
@@ -1362,17 +1372,18 @@ def up(slot: int, args: argparse.Namespace) -> dict:
     directories = plugin_dir_paths()
     plugin_dirs = check_plugin_dirs(backend_bin(checkout, sha, args), directories) if directories else []
     slot_dir = stack_root() / f"slot-{slot}"
+    fixture_hash = fixture_fingerprint()
     state = read_state(slot_dir)
     if (
         running(state, slot_dir)
-        and started_with(state, args, sha, homeserver, plugin_dirs, transcription)
+        and started_with(state, args, sha, homeserver, plugin_dirs, transcription, fixture_hash)
         and token_is_valid(homeserver, (state.get("tester") or {}).get("accessToken"))
         and token_is_valid(homeserver, state.get("routerToken"))
     ):
         return state
     if state:
         log(
-            "the stack is stale (other commit, model or options, stopped, a start that failed, or its homeserver was "
+            "the stack is stale (other commit, fixture, model or options, stopped, a start that failed, or its homeserver was "
             "reset); "
             "restarting it"
         )
@@ -1401,7 +1412,10 @@ def up(slot: int, args: argparse.Namespace) -> dict:
     stop(slot_dir)
     processes: dict[str, subprocess.Popen[bytes]] = {}
     try:
-        return start(slot, args, checkout, sha, homeserver, port, slot_dir, keys, plugin_dirs, transcription, processes)
+        return start(
+            slot, args, checkout, sha, homeserver, port, slot_dir, keys, plugin_dirs, transcription, processes,
+            fixture_hash=fixture_hash,
+        )
     except BaseException:
         # Whatever this start launched stops; its logs stay in the slot directory until the next start.
         stop_processes(slot_dir, processes)
@@ -1420,6 +1434,8 @@ def start(
     plugin_dirs: list[dict],
     transcription: dict | None,
     processes: dict[str, subprocess.Popen[bytes]] | None = None,
+    *,
+    fixture_hash: str,
 ) -> dict:
     """Starts the stack with the checked `plugin_dirs`; `keys` (paid models only) go to the backend's process
     environment and nowhere else."""
@@ -1534,6 +1550,7 @@ def start(
         "consolidatedThreadTags": consolidated_thread_tags,
         "expireApprovalTool": "thread_tags" if consolidated_thread_tags else "untag_thread",
         "pluginDirs": plugin_dirs,
+        "fixtureHash": fixture_hash,
         "sha": sha,
         "checkout": str(checkout),
         "namespace": namespace,

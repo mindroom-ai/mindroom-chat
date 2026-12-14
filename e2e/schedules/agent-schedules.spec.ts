@@ -2,15 +2,18 @@ import {
   bodyOf,
   composer,
   expect,
+  lobbyEvents,
   openLobby,
+  routerToken,
+  showPath,
   showThread,
   startThread,
-  streamStatus,
   test,
   uniqueWord,
   waitForAgentReply,
   waitForThreadEvent,
 } from '../helpers/agentStack';
+import { matrixFetch, sendRoomMessage, sendStateEvent } from '../helpers/matrix';
 
 // Room schedules with a live MindRoom backend: the agent's schedule tool makes a one-time task,
 // the header's clock counts it, the thread banner counts down to it, its dialog lists it, and the
@@ -68,66 +71,113 @@ test('editing a scheduled task from the dialog updates it through the agent', as
   await openLobby(page, stack);
   const rootId = await startThread(stack, `${uniqueWord('edit')} #schedule`);
   await showThread(page, stack, rootId);
-  const created = await waitForAgentReply(stack, rootId, () => true);
+  await waitForAgentReply(stack, rootId, () => true);
 
-  const clock = page.getByRole('button', { name: 'Scheduled tasks (1)' });
-  const dialog = page.getByRole('dialog', { name: 'Scheduled tasks' });
-  await clock.click({ timeout: 120_000 });
-  const task = dialog.locator('article[data-schedule-task-id]');
-  await expect(task).toContainText(stack.model === 'stub' ? 'Stretch reminder' : /stretch/i);
-  const taskId = await task.getAttribute('data-schedule-task-id');
-  expect(taskId).toBeTruthy();
-  await task.getByRole('button', { name: 'Edit', exact: true }).click();
-
-  const input = composer(page);
-  const prefix = `Edit schedule ${taskId}: `;
-  await expect(dialog).toBeHidden();
-  await expect(input).toBeFocused();
-  await expect.poll(() => input.locator('[data-slate-string]').textContent()).toBe(prefix);
-  const change = 'change reminder to drink water #editschedule';
-  await page.keyboard.type(change);
-  await page.keyboard.press('Enter');
-  await waitForThreadEvent(stack, rootId, (event) => bodyOf(event) === prefix + change, {
-    description: 'the edit prompt with changes appended to the prefill',
-  });
-  const edited = await waitForThreadEvent(
-    stack,
-    rootId,
-    (event) =>
-      bodyOf(event).includes('Unknown command') ||
-      (event.event_id !== created.event_id &&
-        event.sender === stack.agents.helper &&
-        streamStatus(event) === 'completed'),
-    { description: 'the reply to the edit prompt' }
+  const roomId = stack.rooms.lobby;
+  const { homeserver, tester } = stack;
+  const roomPath = `/rooms/${encodeURIComponent(roomId)}`;
+  const powerLevels = await matrixFetch<{ users?: Record<string, number>; users_default?: number }>(
+    homeserver,
+    `${roomPath}/state/m.room.power_levels`,
+    { accessToken: tester.accessToken }
   );
-  expect(bodyOf(edited)).not.toContain('Unknown command');
-
-  await clock.click();
-  await expect(task).toHaveAttribute('data-schedule-task-id', taskId!);
-  if (stack.model === 'stub') {
-    await expect(task.getByText('Water reminder', { exact: true })).toBeVisible();
-    await expect(task.getByText('@helper remind me to drink water', { exact: true })).toBeVisible();
-  } else {
-    await expect(task).toContainText(/water/i);
+  const needsAdmin = (powerLevels.users?.[tester.userId] ?? powerLevels.users_default ?? 0) < 100;
+  const writePowerLevels = (content: Record<string, unknown>) =>
+    sendStateEvent(homeserver, routerToken(stack), roomId, 'm.room.power_levels', '', content);
+  const changeReplyMode = async (mode: 'mentions' | 'reset', reply: RegExp) => {
+    await sendRoomMessage(homeserver, tester.accessToken, roomId, {
+      msgtype: 'm.text',
+      body: `!reply_mode ${mode}`,
+    });
+    await expect
+      .poll(async () => (await lobbyEvents(stack)).some((event) => reply.test(bodyOf(event))), {
+        message: `the reply to !reply_mode ${mode}`,
+      })
+      .toBe(true);
+  };
+  if (needsAdmin) {
+    await writePowerLevels({
+      ...powerLevels,
+      users: { ...powerLevels.users, [tester.userId]: 100 },
+    });
   }
+  try {
+    await changeReplyMode('mentions', /now uses `mentions` reply mode/);
+    await showPath(page, `/home/${encodeURIComponent(roomId)}`);
+    await expect(page.locator('[data-thread-context-banner]')).toBeHidden();
 
-  await task.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await task.getByRole('button', { name: 'Cancel task', exact: true }).click();
-  await waitForThreadEvent(
-    stack,
-    rootId,
-    (event) => bodyOf(event) === `!cancel_schedule ${taskId}`,
-    {
-      description: 'the cancel command',
+    const clock = page.getByRole('button', { name: 'Scheduled tasks (1)' });
+    const dialog = page.getByRole('dialog', { name: 'Scheduled tasks' });
+    await clock.click({ timeout: 120_000 });
+    const task = dialog.locator('article[data-schedule-task-id]');
+    await expect(task).toContainText(stack.model === 'stub' ? 'Stretch reminder' : /stretch/i);
+    const taskId = await task.getAttribute('data-schedule-task-id');
+    expect(taskId).toBeTruthy();
+    await task.getByRole('button', { name: 'Edit', exact: true }).click();
+
+    const input = composer(page);
+    const prefix = `Edit schedule ${taskId}: `;
+    await expect(dialog).toBeHidden();
+    await expect(input).toBeFocused();
+    await expect(input.locator('[data-editor-inline="mention"]')).toHaveText(/@Helper/i);
+    await expect
+      .poll(() => input.locator('[data-slate-string]').last().textContent())
+      .toBe(` ${prefix}`);
+    const change = 'change reminder to drink water #editschedule';
+    await page.keyboard.type(change);
+    await page.keyboard.press('Enter');
+
+    const sentEdit = () =>
+      lobbyEvents(stack).then((events) =>
+        events.find(
+          (event) => event.sender === tester.userId && bodyOf(event).endsWith(prefix + change)
+        )
+      );
+    await expect
+      .poll(async () => (await sentEdit())?.content['m.mentions'])
+      .toEqual({
+        user_ids: [stack.agents.helper],
+      });
+    const sent = (await sentEdit())!;
+    expect(sent.content['m.relates_to']).toBeUndefined();
+    const edited = await waitForAgentReply(stack, sent.event_id, () => true);
+    expect(bodyOf(edited)).not.toContain('Unknown command');
+
+    await clock.click();
+    await expect(task).toHaveAttribute('data-schedule-task-id', taskId!);
+    if (stack.model === 'stub') {
+      await expect(task.getByText('Water reminder', { exact: true })).toBeVisible();
+      await expect(
+        task.getByText('@helper remind me to drink water', { exact: true })
+      ).toBeVisible();
+    } else {
+      await expect(task).toContainText(/water/i);
     }
-  );
-  await waitForThreadEvent(
-    stack,
-    rootId,
-    (event) => bodyOf(event).includes(`Cancelled task \`${taskId}\``),
-    {
-      description: 'the cancellation reply',
+
+    await task.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await task.getByRole('button', { name: 'Cancel task', exact: true }).click();
+    await waitForThreadEvent(
+      stack,
+      rootId,
+      (event) => bodyOf(event) === `!cancel_schedule ${taskId}`,
+      {
+        description: 'the cancel command in the original task thread',
+      }
+    );
+    await waitForThreadEvent(
+      stack,
+      rootId,
+      (event) => bodyOf(event).includes(`Cancelled task \`${taskId}\``),
+      {
+        description: 'the cancellation reply',
+      }
+    );
+    await expect(task).toHaveCount(0);
+  } finally {
+    try {
+      await changeReplyMode('reset', /reply mode override removed|no reply mode override/);
+    } finally {
+      if (needsAdmin) await writePowerLevels(powerLevels);
     }
-  );
-  await expect(task).toHaveCount(0);
+  }
 });

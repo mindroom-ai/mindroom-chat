@@ -123,8 +123,12 @@ describe('schedule edit prompts', () => {
     'a\u2068b\u2069',
   ])('rejects the unsafe ID %j', (id) => expect(isEditableTaskId(id)).toBe(false));
 
-  it('retains the exact ID and trailing space in the edit prefix', () => {
-    expect(buildScheduleEditPrefix('slot:Daily-Brief')).toBe('Edit schedule slot:Daily-Brief: ');
+  it.each(['abc12345', 'all', 'task/1', 'slot:Daily-Brief'])('leaves %j unquoted', (id) => {
+    expect(buildScheduleEditPrefix(id)).toBe(`Edit schedule ${id}: `);
+  });
+
+  it.each(['slot: daily', 'Daily Brief', 'task"1', 'task\\1'])('JSON-quotes %j', (id) => {
+    expect(buildScheduleEditPrefix(id)).toBe(`Edit schedule ${JSON.stringify(id)}: `);
   });
 });
 

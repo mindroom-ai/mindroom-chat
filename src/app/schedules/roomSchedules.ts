@@ -55,7 +55,8 @@ export const isEditableTaskId = (taskId: string): boolean =>
   !/[\u0000-\u001F\u007F-\u009F\u2028\u2029\u200E\u200F\u202A-\u202E\u2066-\u2069]/.test(taskId);
 
 /** Prompt prefix asking an agent with the scheduler tool to edit an existing task by ID. */
-export const buildScheduleEditPrefix = (taskId: string): string => `Edit schedule ${taskId}: `;
+export const buildScheduleEditPrefix = (taskId: string): string =>
+  `Edit schedule ${/[\s"\\]/.test(taskId) ? JSON.stringify(taskId) : taskId}: `;
 
 export const isRecurringTask = (task: ParsedScheduledTask): boolean =>
   task.scheduleType === 'cron' || !!task.cronExpression || !!task.cronDescription;

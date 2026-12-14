@@ -184,12 +184,30 @@ def edit_schedule_tool_name(turn: Turn) -> str:
 
 
 def edit_schedule_arguments(turn: Turn) -> dict | str:
-    request = turn.said.removeprefix("Edit schedule ")
-    task_id, separator, _ = request.partition(": ")
-    if request == turn.said or not separator or not task_id:
-        return "Expected an edit prompt starting with 'Edit schedule <id>: '."
+    expected = "Expected an edit prompt with 'Edit schedule <id>: '."
+    prefix = re.match(r"(?:@[^\r\n]+? )?Edit schedule ", turn.said)
+    if not prefix:
+        return expected
+    request = turn.said[prefix.end():]
+    if request.startswith('"'):
+        try:
+            task_id, end = json.JSONDecoder().raw_decode(request)
+        except json.JSONDecodeError:
+            return expected
+        if not request.startswith(": ", end):
+            return expected
+    else:
+        task_id, separator, _ = request.partition(": ")
+        if not separator:
+            return expected
+    if not task_id:
+        return expected
     arguments = {"task_id": task_id, "message": "@helper remind me to drink water", "description": "Water reminder"}
-    return {"action": "edit", **arguments} if "scheduler" in turn.tool_properties else arguments
+    if "scheduler" in turn.tool_properties:
+        return {"action": "edit", **arguments}
+    if turn.tool_properties.get("edit_schedule", frozenset()) & {"message", "description"}:
+        return arguments
+    return {"task_id": task_id, "request": "change reminder to drink water"}
 
 
 TOOL_SCENARIOS: dict[str, list[Step]] = {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createStore, Provider } from 'jotai';
-import { MatrixEvent, MsgType, RelationType, type Room } from 'matrix-js-sdk';
+import { MatrixEvent, MsgType, RelationType, RoomMember, type Room } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Node as SlateNode } from 'slate';
@@ -13,9 +13,12 @@ import {
 } from '../composer/roomInputDrafts';
 import { liveCaptureAtom } from '../composer/capture/liveCapture';
 import type { VoiceCaptureSession } from '../composer/voice/voiceCaptureSession';
-import { createParagraphElement } from '../editor/utils';
+import { createMentionElement, createParagraphElement } from '../editor/utils';
 import slot from '../matrix/protocol/__fixtures__/schedule-slot.json';
-import type { ParsedScheduledTask } from '../matrix/protocol/scheduledTaskContract';
+import {
+  MINDROOM_SCHEDULED_TASK_EVENT,
+  type ParsedScheduledTask,
+} from '../matrix/protocol/scheduledTaskContract';
 import { StateEvent } from '../matrix/types/room';
 import { getPendingRoomSchedules } from '../schedules/roomSchedules';
 import type { EditScheduledTaskResult } from '../schedules/RoomSchedulesDialog';
@@ -38,7 +41,11 @@ const {
   overlayCapture,
 } = vi.hoisted(() => ({
   perms: { canSend: true },
-  roomState: { tombstone: undefined as { getType: () => StateEvent } | undefined },
+  roomState: {
+    tombstone: undefined as { getType: () => StateEvent } | undefined,
+    schedules: [] as MatrixEvent[],
+    members: [] as RoomMember[],
+  },
   sendMessage: vi.fn(async () => ({ event_id: '$sent' })),
   makeTxnId: vi.fn(() => 'txn-1'),
   getEventForTxnId: vi.fn((_txnId: string) => undefined as unknown),
@@ -95,6 +102,12 @@ vi.mock('../matrix/hooks/useRoom', () => ({
     getJoinRule: () => undefined,
     isSpaceRoom: () => false,
     getEventForTxnId,
+    currentState: {
+      getStateEvents: (type: string) =>
+        type === MINDROOM_SCHEDULED_TASK_EVENT ? roomState.schedules : [],
+    },
+    getMembers: () => roomState.members,
+    getMember: (id: string) => roomState.members.find(({ userId }) => userId === id),
   }),
   useIsDirectRoom: () => false,
 }));
@@ -177,6 +190,8 @@ afterEach(() => {
   localStorage.clear();
   perms.canSend = true;
   roomState.tombstone = undefined;
+  roomState.schedules = [];
+  roomState.members = [];
   sendMessage.mockReset();
   sendMessage.mockResolvedValue({ event_id: '$sent' });
   makeTxnId.mockClear();
@@ -386,6 +401,43 @@ describe('RoomViewHeader schedule actions', () => {
     expect(store.get(draftAtomFor())).toEqual([createParagraphElement('Edit schedule all: ')]);
     await expect(onCancelTask!(opaque)).rejects.toThrow('Unsupported task ID');
     expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('addresses an edit to the task owner without moving to the task thread', () => {
+    const ownerId = '@mindroom_helper:example.org';
+    roomState.members = [
+      Object.assign(new RoomMember('!room:example.org', '@mindroom_scout:example.org'), {
+        membership: 'join',
+      }),
+      Object.assign(new RoomMember('!room:example.org', ownerId), {
+        membership: 'join',
+        rawDisplayName: 'Helper',
+      }),
+    ];
+    roomState.schedules = [
+      new MatrixEvent({
+        type: MINDROOM_SCHEDULED_TASK_EVENT,
+        state_key: 'sched-1',
+        sender: '@mindroom_router:example.org',
+        content: { owner: ownerId },
+      }),
+    ];
+    const onFocusComposer = vi.fn();
+    const store = renderAndOpen({ onFocusComposer });
+    const edit = task({ threadId: '$other' });
+    act(() => expect(overlayCapture.props!.onEditTask!(edit)).toBe('prefilled'));
+    expect(store.get(draftAtomFor())).toEqual([
+      {
+        type: 'paragraph',
+        children: [
+          { text: '' },
+          createMentionElement(ownerId, '@Helper', false),
+          { text: ' Edit schedule sched-1: ' },
+        ],
+      },
+    ]);
+    expect(onFocusComposer).toHaveBeenCalledExactlyOnceWith(undefined);
+    expect(navigateRoomThread).not.toHaveBeenCalled();
   });
 
   it.each([{ taskId: 'bad\nid' }, { preApprovedCall: true }])(
