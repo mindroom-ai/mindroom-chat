@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { getHomeserver, getPrimaryCredentials } from '../env';
 import { loginWithPassword } from '../helpers/auth';
 import {
@@ -16,13 +16,9 @@ import {
 import { startRideSampling, stopRideSampling } from '../helpers/rideRecorder';
 
 /**
- * Scroll-stability probe for the virtualized timeline (informational). A
- * thread has no expand-all toggle, so the long messages are the room's own,
- * in a room without agents, which shows them in order like the Full view.
- * Expands all rows, then wheel-scrolls up fast with real input while sampling
- * the viewport position of a mid-screen row every frame. A frame where the
- * row's viewport delta does not match the scroll delta is a user-visible jump
- * (content shifted under the viewport). Reports jump count/magnitude.
+ * Wheel probe through expanded history in a chronological, agentless room.
+ * Offset-vs-anchor residuals are diagnostic: offset and visual motion can
+ * disagree without a user-visible jump.
  */
 
 const hasCredentials = !!process.env.E2E_USERNAME;
@@ -30,12 +26,13 @@ const MESSAGE_COUNT = Number(process.env.PERF_REPLY_COUNT ?? 250);
 const WHEEL_DELTA_PX = -1_000;
 const MIN_RIDE_TRAVEL_PX = 5_000;
 const LATEST_ALIGNMENT_PX = 2;
+const MIN_OLDER_DEPTH = 40; // Beyond the 20-event startup tail.
 
 test.describe('PERF: timeline scroll stability under expand-all', () => {
   test.skip(!hasCredentials, 'E2E_USERNAME / E2E_PASSWORD not set');
   test.setTimeout(600_000);
 
-  test('measure visible jumps during fast upward wheel scrolling', async ({ page }, testInfo) => {
+  test('sample anchor motion during a fast upward wheel ride', async ({ page }, testInfo) => {
     const diagnostics = attachBrowserDiagnostics(page);
     const homeserver = getHomeserver();
     const { username, password } = getPrimaryCredentials();
@@ -51,21 +48,22 @@ test.describe('PERF: timeline scroll stability under expand-all', () => {
     const roomId = await createPrivateRoom(homeserver, session.accessToken, {
       name: `Scroll stability ${Date.now()}`,
     });
-    await sendRoomMessage(homeserver, session.accessToken, roomId, {
+    const rootId = await sendRoomMessage(homeserver, session.accessToken, roomId, {
       msgtype: 'm.text',
       body: 'Scroll stability root',
     });
-    let latestId = '';
+    const messageIds: string[] = [];
     for (let i = 1; i <= MESSAGE_COUNT; i += 1) {
       const lines = Array.from(
         { length: 10 },
         (_v, l) => `line ${l} of reply ${i} with some longer text for real row height`
       ).join('\n');
       // eslint-disable-next-line no-await-in-loop
-      latestId = await sendRoomMessage(homeserver, session.accessToken, roomId, {
+      const id = await sendRoomMessage(homeserver, session.accessToken, roomId, {
         msgtype: 'm.text',
         body: `Stability reply ${i}\n${lines}`,
       });
+      messageIds.push(id);
     }
 
     await loginWithPassword(page, { homeserver, username, password });
@@ -78,64 +76,88 @@ test.describe('PERF: timeline scroll stability under expand-all', () => {
     });
     await page.goto(`/home/${encodeURIComponent(roomId)}`);
     const inner = page.getByTestId('room-virtual-inner');
-    const latest = inner.locator(`[data-message-id="${latestId}"]`);
-    const showFull = latest.getByRole('button', { name: 'Show full message', exact: true });
-    const showLess = latest.getByRole('button', { name: 'Show less', exact: true });
-    const clippedPixels = (expanded: boolean) =>
-      latest
+    const message = (id: string) => inner.locator(`[data-message-id="${id}"]`);
+    const oldest = message(messageIds[0]!);
+    const latest = message(messageIds.at(-1)!);
+    const clippedPixels = (row: Locator, expanded: boolean) =>
+      row
         .locator(`[data-expanded="${expanded}"]`)
         .evaluate((content) => content.scrollHeight - content.clientHeight, undefined, {
           timeout: 5_000,
         });
-    await expect(latest).toBeInViewport({ timeout: 30_000 });
-    await expect(showFull).toBeVisible();
-    await expect.poll(() => clippedPixels(false)).toBeGreaterThan(1);
-
-    const readWheelTarget = () =>
-      inner.evaluate((list) => {
-        let scroller = list.parentElement;
-        while (scroller && !['auto', 'scroll'].includes(getComputedStyle(scroller).overflowY))
-          scroller = scroller.parentElement;
-        if (!scroller || scroller.scrollHeight <= scroller.clientHeight)
-          throw new Error('Scrollable room rows not found');
-        const { left, top } = scroller.getBoundingClientRect();
-        const x = left + scroller.clientWidth / 2;
-        const y = top + scroller.clientHeight / 2;
-        if (!scroller.contains(document.elementFromPoint(x, y)))
-          throw new Error('Wheel target is outside the room scroller');
-        const bottomGapPx = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
-        return { x, y, bottomGapPx };
-      });
-    const aimWheel = async () => {
-      const { x, y } = await readWheelTarget();
-      await page.mouse.move(x, y);
+    const expectExpanded = async (row: Locator) => {
+      await expect(row.getByRole('button', { name: 'Show less', exact: true })).toBeVisible();
+      await expect.poll(() => clippedPixels(row, true)).toBeLessThanOrEqual(1);
     };
+    await expect(latest).toBeInViewport({ timeout: 30_000 });
+    const showFull = latest.getByRole('button', { name: 'Show full message', exact: true });
+    await expect(showFull).toBeVisible();
+    await expect.poll(() => clippedPixels(latest, false)).toBeGreaterThan(1);
+
+    const readWheelTarget = (probe?: { ids: string[]; expanded?: boolean }) =>
+      inner.evaluate(
+        (list, witness) => {
+          let scroller = list.parentElement;
+          while (scroller && !['auto', 'scroll'].includes(getComputedStyle(scroller).overflowY))
+            scroller = scroller.parentElement;
+          if (!scroller || scroller.scrollHeight <= scroller.clientHeight)
+            throw new Error('Scrollable room rows not found');
+          const { left, top } = scroller.getBoundingClientRect();
+          const x = left + scroller.clientWidth / 2;
+          const y = top + scroller.clientHeight / 2;
+          if (!scroller.contains(document.elementFromPoint(x, y)))
+            throw new Error('Wheel target is outside the room scroller');
+          const bottomGapPx = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+          const bottom = top + scroller.clientHeight;
+          const row =
+            witness &&
+            Array.from(list.querySelectorAll('[data-message-id]')).find((item) => {
+              if (!witness.ids.includes(item.getAttribute('data-message-id') ?? '')) return false;
+              const content = witness.expanded
+                ? item.querySelector('[data-expanded="true"]')
+                : item;
+              if (!content?.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))
+                return false;
+              const rect = content.getBoundingClientRect();
+              return (
+                Math.min(rect.bottom, bottom) - Math.max(rect.top, top) >= 1 &&
+                (!witness.expanded || content.scrollHeight - content.clientHeight <= 1)
+              );
+            });
+          return { x, y, bottomGapPx, visibleId: row?.getAttribute('data-message-id') ?? null };
+        },
+        probe,
+        { timeout: 1_000 }
+      );
     const wheelUp = async () => {
       await page.mouse.wheel(0, WHEEL_DELTA_PX);
       await page.waitForTimeout(35);
     };
-    // The toggle belongs to the leading virtual tile. Bound navigation independently of
-    // the profiling row-count override, allowing real wheel input time across page loads.
+    // Expand All leads any loaded window. Only the seed root proves we reached the start.
     const expandAll = inner.getByRole('button', { name: 'Expand all long messages', exact: true });
-    await aimWheel();
     const setupDeadline = Date.now() + 15_000;
-    while (Date.now() < setupDeadline) {
-      // eslint-disable-next-line no-await-in-loop
-      if (await expandAll.isVisible()) break;
+    let setup = await readWheelTarget({ ids: [rootId] });
+    await page.mouse.move(setup.x, setup.y);
+    while (!setup.visibleId && Date.now() < setupDeadline) {
       // eslint-disable-next-line no-await-in-loop
       await wheelUp();
+      // eslint-disable-next-line no-await-in-loop
+      setup = await readWheelTarget({ ids: [rootId] });
     }
-    await expect(expandAll, 'Wheel navigation did not mount the leading bulk control').toBeVisible();
+    expect(setup.visibleId, 'Wheel preflight did not reach the seed root in 15 seconds').toBe(
+      rootId
+    );
     await expandAll.click({ timeout: 5_000 });
     await expect(
       inner.getByRole('button', { name: 'Collapse all long messages', exact: true })
     ).toBeVisible();
+    await expect(oldest).toBeInViewport();
+    await expectExpanded(oldest);
     const jump = page.getByRole('button', { name: 'Jump to Latest', exact: true });
     await jump.click({ timeout: 5_000 });
     await expect(jump).toBeHidden();
     await expect(latest).toBeInViewport();
-    await expect(showLess).toBeVisible();
-    await expect.poll(() => clippedPixels(true)).toBeLessThanOrEqual(1);
+    await expectExpanded(latest);
     // Jump to Latest hides near the end; the wheel stream starts at the actual end.
     await expect
       .poll(async () => Math.abs((await readWheelTarget()).bottomGapPx), {
@@ -143,7 +165,8 @@ test.describe('PERF: timeline scroll stability under expand-all', () => {
       })
       .toBeLessThanOrEqual(LATEST_ALIGNMENT_PX);
 
-    await aimWheel();
+    const { x, y } = await readWheelTarget();
+    await page.mouse.move(x, y);
     await startRideSampling(page, { measureVisualTravel: true });
     await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
     // Keep the original real wheel stream and settling tail.
@@ -152,16 +175,22 @@ test.describe('PERF: timeline scroll stability under expand-all', () => {
       await wheelUp();
     }
     await page.waitForTimeout(2_000);
+    const settled = await readWheelTarget({ ids: messageIds, expanded: true });
     const { frames } = await stopRideSampling(page);
     const report = {
       frames: frames.length,
       startBottomGapPx: frames[0]?.distFromBottom ?? null,
       anchoredFrames: 0,
+      // Legacy field names are retained for readers of this report.
+      jumpMetric: 'Offset-vs-anchor residual, not a confirmed visible jump',
       visibleJumpFrames: 0,
       maxVisibleJumpPx: 0,
       totalJumpPx: 0,
       signedVisualTravelPx: 0,
       movingComparisons: 0,
+      settledExpandedDepth: settled.visibleId
+        ? messageIds.length - 1 - messageIds.indexOf(settled.visibleId)
+        : null,
     };
     frames.slice(1).forEach((frame, index) => {
       // visualDeltaPx compares the same row, visible at the start of the interval.
@@ -186,7 +215,7 @@ test.describe('PERF: timeline scroll stability under expand-all', () => {
       contentType: 'application/json',
     });
 
-    // The jump metric is informational. Idle anchor samples are not wheel coverage.
+    // Residuals are informational. Idle samples and movement in the latest tail are not coverage.
     expect(report.frames).toBeGreaterThan(20);
     expect(
       Math.abs(report.startBottomGapPx ?? Infinity),
@@ -195,6 +224,10 @@ test.describe('PERF: timeline scroll stability under expand-all', () => {
     expect(report.anchoredFrames).toBeGreaterThan(20);
     expect(report.signedVisualTravelPx).toBeGreaterThan(MIN_RIDE_TRAVEL_PX);
     expect(report.movingComparisons).toBeGreaterThanOrEqual(MIN_RIDE_TRAVEL_PX / -WHEEL_DELTA_PX);
+    expect(
+      report.settledExpandedDepth ?? -1,
+      'The real wheel ride settles on unclipped seeded content older than the startup tail'
+    ).toBeGreaterThanOrEqual(MIN_OLDER_DEPTH);
     await expectNoUnexpectedBrowserDiagnostics(diagnostics, 'perf-thread-scroll-stability');
   });
 });
