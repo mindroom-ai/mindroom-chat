@@ -4928,7 +4928,7 @@ describe('desktop access browser extension RPCs', () => {
     ]);
 
     browsers = [browserManifest('Chrome', 'missing')];
-    fake.pushStatus({ browser: { ...initial.browser, mode: 'profile' } });
+    fake.pushStatus({ browser: { ...initial.browser!, mode: 'profile' } });
     request.mockClear();
     access.noteGesture();
     await expect(access.browserConnect(testAccountKey)).resolves.toMatchObject({ ok: true });
@@ -4987,7 +4987,7 @@ describe('desktop access browser extension RPCs', () => {
       });
       await access.start();
       const status = onStatusChange.mock.lastCall![0].browserExtension;
-      expect(status.installed).toBe(true);
+      expect(status?.installed).toBe(true);
       request.mockClear();
       onStatusChange.mockClear();
       if (outcome === 'rejects') request.mockRejectedValueOnce(new Error('Inspection failed.'));
