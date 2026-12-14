@@ -270,18 +270,23 @@ it('resets the background phase immediately when stopped during a page', async (
   }
 });
 
-it('stops reading room progress when a background sweep is cancelled during a read', async () => {
+it.each([
+  { scan: 'first-page', stopOnRead: 1, checkpoint: { exhausted: true } },
+  { scan: 'deeper', stopOnRead: 2, checkpoint: { nextToken: 'older' } },
+])('stops scanning on cancellation during a $scan read', async ({ checkpoint, stopOnRead }) => {
   const f = fixture();
   const { roomId } = f.add('before-stop');
   const { sessionId } = f.engine;
-  await updateRoomOfflineProgress(sessionId, roomId, { exhausted: true });
+  await updateRoomOfflineProgress(sessionId, roomId, checkpoint);
+  const textBytes = vi.spyOn(cacheDb, 'readRoomTextBytes');
   let observeNext!: (roomId: string) => void;
   const nextRead = new Promise<string>((resolve) => {
     observeNext = resolve;
   });
   const read = cacheMeta.readRoomOfflineProgress;
-  const progress = vi
-    .spyOn(cacheMeta, 'readRoomOfflineProgress')
+  const progress = vi.spyOn(cacheMeta, 'readRoomOfflineProgress');
+  if (stopOnRead === 2) progress.mockImplementationOnce(read);
+  progress
     .mockImplementationOnce(async (...args) => {
       const saved = await read(...args);
       f.engine.stop();
@@ -298,7 +303,8 @@ it('stops reading room progress when a background sweep is cancelled during a re
 
   f.engine.start();
   expect(await nextRead).toBe('!after-restart');
-  expect(progress).toHaveBeenNthCalledWith(1, sessionId, roomId);
+  expect(progress).toHaveBeenNthCalledWith(stopOnRead, sessionId, roomId);
+  expect(textBytes).not.toHaveBeenCalled();
 });
 
 it('honors scope and membership changes, and isolates failed rooms until recheck', async () => {
