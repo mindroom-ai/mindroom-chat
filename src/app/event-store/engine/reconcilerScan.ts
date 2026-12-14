@@ -1,12 +1,6 @@
 import { Direction } from 'matrix-js-sdk';
 import type { IEvent, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import to from 'await-to-js';
-import { abortDeadline } from '../../lib/combineAbortSignals';
-import {
-  collectExplicitRedactedEventIds,
-  isKnownRedactedEventId,
-} from '../../matrix/eventRevision';
-import { isLocalEchoEventId } from '../threads/threadRouteUtils';
 import { countCacheProbe } from '../cache/cacheProbe';
 import {
   captureCacheStoreWriteLease,
@@ -21,6 +15,7 @@ import {
 import { getKnownThreadReplyCount } from '../threads/threadUtils';
 import type { HydratedThreadCachePage } from '../threads/types';
 import { logTimelineDebug } from '../../diagnostics/timelineDebug';
+import { isRawThreadReply, verifyOmittedThreadReplies } from './reconcilerOmittedReplies';
 
 const RECONCILE_BATCH_SIZE = 200;
 const MAX_RECONCILE_ITERATIONS = 25;
@@ -75,16 +70,6 @@ export type ThreadRelationScanResult = {
   settleWithoutRepair: () => Promise<void>;
   prepareRepairPersistence: () => Promise<boolean>;
   commitRepairPersistence: (writeCommitted: boolean) => Promise<boolean>;
-};
-
-const isRawThreadReply = (
-  rawEvent: Partial<IEvent>,
-  threadId: string
-): rawEvent is Partial<IEvent> & { event_id: string } => {
-  const eventId = rawEvent.event_id;
-  if (typeof eventId !== 'string' || eventId.length === 0 || eventId === threadId) return false;
-  const relatesTo = rawEvent.content?.['m.relates_to'];
-  return relatesTo?.rel_type === 'm.thread' && relatesTo.event_id === threadId;
 };
 
 const fetchThreadRelationPage = async (
@@ -401,6 +386,7 @@ export const scanThreadRelations = async ({
   let scanExit: ReconcileScanExit = 'fetch-failed';
   let fetchFailed = false;
   let recoveredInvalidToken = false;
+  let freshHeadExhausted = false;
   for (;;) {
     const phaseStartToken = fromToken;
     // eslint-disable-next-line no-await-in-loop
@@ -444,52 +430,29 @@ export const scanThreadRelations = async ({
         continue;
       }
     }
+    freshHeadExhausted = phaseStartToken === undefined && scanExit === 'end' && !phase.fetchFailed;
     break;
   }
 
   const serverConfirmedStart = accumulator.drainedToExhaustion && !fetchFailed;
-  if (serverConfirmedStart && scanExit === 'end' && cachedPage?.events.length && current()) {
-    // An exhausted /relations scan can omit both a redacted reply and its redaction.
-    // Check retained direct replies by ID; omission itself is not redaction evidence.
-    const skipIds = collectExplicitRedactedEventIds([
-      ...accumulator.allRaw,
-      ...(cachedPage.rootEvent ? [cachedPage.rootEvent] : []),
-      ...cachedPage.events,
-      ...(cachedPage.hydratedEvents?.map((event) => event.event) ?? []),
-    ]);
-    accumulator.allRaw.forEach(({ event_id }) => {
-      if (event_id) skipIds.add(event_id);
+  // A rejected saved cursor prevents stamping the cache start, but does not
+  // invalidate a subsequent successful from-head scan for by-ID verification.
+  if (freshHeadExhausted && cachedPage?.events.length && current()) {
+    const confirmed = await verifyOmittedThreadReplies({
+      mx,
+      roomId,
+      threadId,
+      cachedEvents: cachedPage.events,
+      fetchedEvents: accumulator.allRaw,
+      signal,
+      current,
+      limit: RECONCILE_BATCH_SIZE,
+      timeoutMs: RECONCILE_REQUEST_TIMEOUT_MS,
     });
-
-    // Check at most one relation page's worth of IDs under a single request deadline.
-    const deadline = abortDeadline(RECONCILE_REQUEST_TIMEOUT_MS, signal);
-    let remaining = RECONCILE_BATCH_SIZE;
-    try {
-      for (const raw of cachedPage.events) {
-        if (!current() || deadline.signal.aborted || remaining === 0) break;
-        if (!isRawThreadReply(raw, threadId)) continue;
-        const id = raw.event_id;
-        if (skipIds.has(id) || isLocalEchoEventId(id) || isKnownRedactedEventId(room, id)) continue;
-        skipIds.add(id);
-        remaining -= 1;
-        // eslint-disable-next-line no-await-in-loop -- At most one direct lookup in flight.
-        const [, refreshed] = await to(
-          mx.fetchRoomEvent(roomId, id, { abortSignal: deadline.signal })
-        );
-        if (!current() || deadline.signal.aborted) break;
-        if (
-          refreshed?.event_id !== id ||
-          (refreshed.room_id !== undefined && refreshed.room_id !== roomId) ||
-          !refreshed.unsigned?.redacted_because
-        )
-          continue;
-        const confirmed = { ...refreshed, room_id: roomId };
-        accumulator.allMapped.push(preferLive(confirmed));
-        accumulator.allRaw.push(confirmed);
-        accumulator.fetchedCount += 1;
-      }
-    } finally {
-      deadline.stop();
+    if (current()) {
+      accumulator.allMapped.push(...confirmed.map(preferLive));
+      accumulator.allRaw.push(...confirmed);
+      accumulator.fetchedCount += confirmed.length;
     }
   }
 

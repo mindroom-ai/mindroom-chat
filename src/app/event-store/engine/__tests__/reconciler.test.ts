@@ -729,6 +729,19 @@ describe('scheduleReconcile (ISSUE-207 P5.1)', () => {
       });
       expect(fetch).not.toHaveBeenCalled();
     });
+
+    it('does not probe or persist when an exhausted scan returns the retained reply', async () => {
+      const mx = createClient({ baseUrl: 'http://127.0.0.1' });
+      const retained = reply('$retained');
+      vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [retained] });
+      const fetch = vi.spyOn(mx, 'fetchRoomEvent');
+      const { result, persistRepair, onRepaired } = run(mx, [retained]);
+
+      await expect(result).resolves.toMatchObject({ repaired: false, iterations: 1 });
+      expect(fetch).not.toHaveBeenCalled();
+      expect(persistRepair).not.toHaveBeenCalled();
+      expect(onRepaired).not.toHaveBeenCalled();
+    });
   });
 
   it('repairs when a fetched same-id target newly carries redaction state', async () => {
