@@ -76,6 +76,54 @@ describe('createThreadSignalsReader', () => {
     expect(mocks.read).toHaveBeenCalledTimes(2);
   });
 
+  it('reuses both the live and checkpoint signals until their shared inputs change', () => {
+    const { room, counts } = makeRoom();
+    const reader = createThreadSignalsReader();
+    const live = entry(1);
+    const projected = entry(-2, false);
+    const read = (row: CrossRoomThreadIndexEntry) => reader.read(room, row, '@me:x', NOW);
+    const question = { eventId: '$q', senderId: '@mindroom_a:x', text: 'q', options: [] };
+    mocks.read.mockImplementation(() => ({ ...quiet, pendingQuestion: question }));
+
+    const liveSignals = read(live);
+    const projectedSignals = read(projected);
+    expect(liveSignals.pendingQuestion).toBe(question);
+    expect(projectedSignals.pendingQuestion).toBeUndefined();
+    expect(read(live)).toBe(liveSignals);
+    expect(read(projected)).toBe(projectedSignals);
+
+    // A value that goes back to its original value must not revive the untouched slot.
+    counts.highlight = 1;
+    read(live);
+    counts.highlight = 0;
+    expect(read(projected)).not.toBe(projectedSignals);
+
+    expect(read({ ...projected, isInvolved: true }).pendingQuestion).toBe(question);
+    const current = read(projected);
+    expect(current.pendingQuestion).toBeUndefined();
+    read(entry(2));
+    expect(read(projected)).not.toBe(current);
+  });
+
+  it('keeps detached events out of both slots and does not reuse pruned or replaced rooms', () => {
+    const { room } = makeRoom();
+    const reader = createThreadSignalsReader();
+    const live = entry(0);
+    const projected = entry(-1);
+    const read = (row: CrossRoomThreadIndexEntry) => reader.read(room, row, '@me:x', NOW);
+    mocks.read.mockImplementation(() => ({ ...quiet }));
+    const liveSignals = read(live);
+    const projectedSignals = read(projected);
+    expect(reader.read(room, projected, '@me:x', NOW, { waiting: [] })).not.toBe(projectedSignals);
+    expect(read(live)).toBe(liveSignals);
+    expect(read(projected)).toBe(projectedSignals);
+    reader.prune(new Set());
+    expect(read(live)).not.toBe(liveSignals);
+    const afterPrune = read(projected);
+    expect(afterPrune).not.toBe(projectedSignals);
+    expect(reader.read(makeRoom().room, projected, '@me:x', NOW)).not.toBe(afterPrune);
+  });
+
   it('reads again when the thread gains an event the index entry does not show', () => {
     mocks.read.mockReturnValue(quiet);
     const { room, thread } = makeRoom();

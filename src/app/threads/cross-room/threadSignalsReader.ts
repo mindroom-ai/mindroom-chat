@@ -26,9 +26,19 @@ import {
 } from './threadSignals';
 
 type Cached = {
-  key: string;
   signals: ThreadSignals;
-  bundle?: LocalThreadSignalEvents['threadBundle'];
+  bundle?: WeakRef<NonNullable<LocalThreadSignalEvents['threadBundle']>>;
+  involved: boolean;
+  resolvedTs?: number;
+  repliesRead?: boolean;
+};
+
+type CachedThread = {
+  key: string;
+  room: WeakRef<Room>;
+  userId: string;
+  live?: Cached;
+  checkpoint?: Cached;
 };
 
 export type ThreadSignalsReader = {
@@ -55,7 +65,7 @@ export type ThreadSignalsReader = {
 export const createThreadSignalsReader = (
   threadChanges: (room: Room, threadRootId: string) => number = () => 0
 ): ThreadSignalsReader => {
-  const cache = new Map<string, Cached>();
+  const cache = new Map<string, CachedThread>();
   return {
     read: (room, entry, userId, now, local) => {
       const bundle = entry.threadBundle;
@@ -75,9 +85,12 @@ export const createThreadSignalsReader = (
       };
       // Detached All threads events belong to this visit, never the shared signals cache.
       if (local) return readSignals();
+      const variant = entry.generation < 0 ? 'checkpoint' : 'live';
+      const repliesRead = bundle ? !entry.isUnread : undefined;
       const events = room.getThread(entry.threadRootId)?.events ?? [];
       const key = [
-        entry.generation,
+        // The checkpoint encodes the same live generation as -(generation + 1).
+        variant === 'checkpoint' ? -entry.generation - 1 : entry.generation,
         getAgentTrustVersion(room.roomId),
         threadChanges(room, entry.threadRootId),
         // A root this device took for read, which sends no receipt and so no room event.
@@ -92,13 +105,32 @@ export const createThreadSignalsReader = (
         events.length,
         events.at(-1)?.getId() ?? '',
       ].join(':');
-      const previous = cache.get(entry.key);
+      let thread = cache.get(entry.key);
+      // A change in shared evidence invalidates both slots, even if the key later returns.
+      if (thread?.key !== key || thread.room.deref() !== room || thread.userId !== userId) {
+        thread = { key, room: new WeakRef(room), userId };
+        cache.set(entry.key, thread);
+      }
+      const previous = thread[variant];
       const waitsUntil = previous?.signals.waitsUntil;
       const lapsed = waitsUntil !== undefined && now >= waitsUntil;
-      if (previous && previous.key === key && previous.bundle === bundle && !lapsed)
+      if (
+        previous &&
+        (bundle ? previous.bundle?.deref() === bundle : !previous.bundle) &&
+        previous.involved === entry.isInvolved &&
+        previous.resolvedTs === resolvedTs &&
+        previous.repliesRead === repliesRead &&
+        !lapsed
+      )
         return previous.signals;
       const signals = readSignals();
-      cache.set(entry.key, { key, signals, bundle });
+      thread[variant] = {
+        signals,
+        bundle: bundle && new WeakRef(bundle),
+        involved: entry.isInvolved,
+        resolvedTs,
+        repliesRead,
+      };
       return signals;
     },
     prune: (keep) => {
