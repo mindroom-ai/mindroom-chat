@@ -23,6 +23,7 @@ import { isTrustedMindroomResponder } from '../../matrix/protocol/agentTrustStor
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { getRoomThreadMode } from '../../matrix/protocol/roomThreadMode';
 import { navigationRoomsAtom } from '../../matrix/state/archivedRooms';
+import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { StateEvent } from '../../matrix/types/room';
 import { getRecentRoomsAtom } from '../../navigation/recentRooms';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
@@ -110,6 +111,7 @@ export function ForkToRoomDialog({
   const myUserId = mx.getSafeUserId();
   const trustVersion = useAgentTrustVersion();
   const navRoomIds = useAtomValue(navigationRoomsAtom);
+  const dmIds = useAtomValue(mDirectAtom);
   const recentRooms = useAtomValue(getRecentRoomsAtom(myUserId));
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -316,7 +318,11 @@ export function ForkToRoomDialog({
                 onClick={() => onSelect(item.room.roomId)}
               >
                 <span className={css.RoomTitle}>
-                  <RoomIcon joinRule={item.room.getJoinRule?.()} size="100" />
+                  {dmIds.has(item.room.roomId) ? (
+                    <Icon size="100" src={Icons.User} data-fork-room-dm="" aria-hidden />
+                  ) : (
+                    <RoomIcon joinRule={item.room.getJoinRule?.()} size="100" />
+                  )}
                   <Text as="span" size="T300" truncate {...ownDirectionLine}>
                     {item.name}
                   </Text>

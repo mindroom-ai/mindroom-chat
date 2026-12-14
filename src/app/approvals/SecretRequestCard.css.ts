@@ -3,10 +3,25 @@ import { color, config, toRem } from 'folds';
 import { touchBlockReach } from '../ui/kit/Button.css';
 import { SectionHeader, SectionTitle } from './ThreadApprovals.css';
 
-/** "GitHub key": a long service name ends in an ellipsis before it pushes the chip out. */
+export const Header = style([
+  SectionHeader,
+  { selectors: { '&&': { alignItems: 'flex-start', gap: config.space.S200 } } },
+]);
+globalStyle(`${Header} > [data-secret-request-status]`, {
+  maxInlineSize: '45%',
+  overflowWrap: 'anywhere',
+  marginBlockStart: toRem(2),
+});
+
+/** Wrap the service name beside the status rather than cutting it short. */
 export const Title = style([
   SectionTitle,
-  { flexShrink: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' },
+  {
+    minInlineSize: 0,
+    paddingBlockStart: toRem(3),
+    overflowWrap: 'anywhere',
+    selectors: { '&&': { flex: '1 1 auto', whiteSpace: 'normal' } },
+  },
 ]);
 
 /** A card that is done: folded to its header, which opens it as a tool approval's receipt opens. */
@@ -14,7 +29,7 @@ export const Fold = style({ minWidth: 0 });
 
 /** The folded card's header, the same row as the open card's, with the arrow after its status. */
 export const FoldRow = style([
-  SectionHeader,
+  Header,
   {
     cursor: 'pointer',
     listStyle: 'none',
@@ -64,7 +79,12 @@ export const LinkText = style({ minInlineSize: 0, overflowWrap: 'anywhere' });
 /** The requester's choice, field and buttons, which lie in the card as if no element held them. */
 export const Answer = style({ display: 'contents' });
 
-export const ErrorActions = style({ alignSelf: 'flex-start' });
+// Keep the field and its eye toggle on their own full-width row, even in a narrow bubble.
+export const AnswerForm = style({
+  display: 'grid',
+  gridTemplateColumns: 'minmax(0, 1fr)',
+  gap: config.space.S200,
+});
 
 /** The choice of how long a temporary secret is kept: its options, one to a line. */
 export const Keep = style({
@@ -78,12 +98,14 @@ export const KeepOption = style({
   vars: { [touchBlockReach]: toRem(2) },
   minInlineSize: 0,
   // The stacked rows share a 4px gap, so give each option most of its target on the button.
-  '@media': { '(pointer: coarse)': { minBlockSize: toRem(40) } },
+  '@media': { '(pointer: coarse)': { minBlockSize: 'max(40px, 2.5rem)' } },
   selectors: {
     '&&': {
       justifyContent: 'flex-start',
       textAlign: 'start',
       whiteSpace: 'normal',
+      overflowWrap: 'anywhere',
+      paddingBlock: config.space.S100,
       lineHeight: 1.4,
     },
   },

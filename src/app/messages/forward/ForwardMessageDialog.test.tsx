@@ -321,6 +321,22 @@ it('explains why encrypted text cannot be sent even after selecting an encrypted
   expect(sendForward).not.toHaveBeenCalled();
 });
 
+it('uses one selectable button for each destination and describes encrypted rooms', () => {
+  setup();
+  const plain = roomButton('Plain room');
+  const secure = roomButton('Secure chat');
+  expect(plain).toBe(screen.getByText('Plain room').closest('button'));
+  expect(secure).toBe(screen.getByText('Secure chat').closest('button'));
+  const lock = within(secure).getByRole('img', { name: 'Encrypted' });
+  expect(secure.getAttribute('aria-describedby')).toBe(lock.id);
+
+  fireEvent.click(plain);
+  expect(plain.getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(secure);
+  expect(secure.getAttribute('aria-pressed')).toBe('true');
+  expect(plain.getAttribute('aria-pressed')).toBe('false');
+});
+
 it('requires a new selection when search hides the selected room and thread', () => {
   setup();
   const query = screen.getByRole('searchbox');
@@ -542,24 +558,28 @@ it('defaults source sharing per destination and resets explicit choices on room 
   expect(sourceLinkChecked()).toBe('false');
 });
 
-it('keeps the full cross-room disclosure with Send before and after opting in', () => {
-  setup();
-  const disclosure = () => screen.queryByText(/Including the link shares the source room/);
-  const send = screen.getByRole('button', { name: 'Send' });
-  expect(disclosure()).toBeNull();
-  chooseRoom('Plain room');
-  const warning = disclosure();
-  expect(warning?.textContent).toMatch(
-    /source room and message IDs.*even people who don't have access/
-  );
-  expect(sourceSwitch().getAttribute('aria-describedby')).toBe(warning?.id);
-  expect(warning?.parentElement).toBe(send.parentElement?.parentElement);
-  fireEvent.click(sourceSwitch());
-  expect(disclosure()).toBe(warning);
-  chooseRoom('Source room');
-  expect(disclosure()).toBeNull();
-  expect(sourceSwitch().hasAttribute('aria-describedby')).toBe(false);
-});
+it.each([ScreenSize.Desktop, ScreenSize.Mobile])(
+  'keeps the full cross-room disclosure with its switch on %s',
+  (size) => {
+    setup(false, undefined, undefined, { size });
+    const disclosure = () => screen.queryByText(/Including the link shares the source room/);
+    const send = screen.getByRole('button', { name: 'Send' });
+    expect(disclosure()).toBeNull();
+    chooseRoom('Plain room');
+    const warning = disclosure();
+    expect(warning?.textContent).toMatch(
+      /source room and message IDs.*even people who don't have access/
+    );
+    expect(sourceSwitch().getAttribute('aria-describedby')).toBe(warning?.id);
+    expect(sourceSwitch().parentElement?.nextElementSibling).toBe(warning);
+    expect(send.parentElement?.parentElement?.contains(warning)).toBe(false);
+    fireEvent.click(sourceSwitch());
+    expect(disclosure()).toBe(warning);
+    chooseRoom('Source room');
+    expect(disclosure()).toBeNull();
+    expect(sourceSwitch().hasAttribute('aria-describedby')).toBe(false);
+  }
+);
 
 it('checks source-link bytes while preserving the preview of a valid message', () => {
   setup();

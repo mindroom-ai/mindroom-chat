@@ -20,6 +20,8 @@ export const Key = style({
   lineHeight: toRem(20),
   opacity: config.opacity.P400,
   overflowWrap: 'anywhere',
+  // Give a command or code block the full grid width with its label on the preceding line.
+  selectors: { [`${Fields}[data-wide-code] > &:has(+ dd > pre)`]: { gridColumn: '1 / -1' } },
 });
 
 export const Value = style({
@@ -27,13 +29,14 @@ export const Value = style({
   minWidth: 0,
   whiteSpace: 'pre-line',
   overflowWrap: 'anywhere',
+  selectors: { [`${Fields}[data-wide-code] > &:has(> pre)`]: { gridColumn: '1 / -1' } },
 });
 
 export const Literal = style({ whiteSpace: 'pre-wrap' });
 
 export const Clamped = style({
   display: '-webkit-box',
-  WebkitLineClamp: 1,
+  WebkitLineClamp: 3,
   WebkitBoxOrient: 'vertical',
   overflow: 'hidden',
 });

@@ -203,7 +203,7 @@ export function UsageOverviewSection({
       >
         {totalCost !== null && (
           <div className={css.KpiCard}>
-            <div className={css.RowBetween}>
+            <div className={css.KpiHeader}>
               <span className={css.MutedText}>{t('mindroomUi.usage.kpiSpend7d')}</span>
               {trendLabel !== undefined && roundedTrendPct !== undefined && (
                 <span
@@ -228,7 +228,9 @@ export function UsageOverviewSection({
         )}
 
         <div className={css.KpiCard}>
-          <span className={css.MutedText}>{t('mindroomUi.usage.kpiTokens7d')}</span>
+          <div className={css.KpiHeader}>
+            <span className={css.MutedText}>{t('mindroomUi.usage.kpiTokens7d')}</span>
+          </div>
           <span className={css.KpiValue} data-testid="total-tokens-7d">
             {formatCompactTokens(totalTokens, language)}
           </span>

@@ -7,6 +7,7 @@ import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import '../../ui/__tests__/kitSetup';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../../matrix/state/roomList';
+import { mDirectAtom } from '../../matrix/state/mDirectList';
 import { clearRecentRoomsStore, getRecentRoomsAtom } from '../../navigation/recentRooms';
 import { ROOM_THREAD_MODE_EVENT } from '../../matrix/protocol/roomThreadMode';
 import { StateEvent } from '../../matrix/types/room';
@@ -138,6 +139,7 @@ describe('ForkToRoomDialog', () => {
   const renderDialog = ({
     sourceRoom,
     rooms,
+    directRoomIds = [],
     recentRoomIds = [],
     onSelect = vi.fn(),
     onClose = vi.fn(),
@@ -145,6 +147,7 @@ describe('ForkToRoomDialog', () => {
   }: {
     sourceRoom: Room;
     rooms: Room[];
+    directRoomIds?: string[];
     recentRoomIds?: string[];
     onSelect?: (roomId: string) => void;
     onClose?: () => void;
@@ -158,6 +161,7 @@ describe('ForkToRoomDialog', () => {
     } as unknown as MatrixClient;
     const store = createStore();
     store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: rooms.map((r) => r.roomId) });
+    store.set(mDirectAtom, { type: 'INITIALIZE', rooms: new Set(directRoomIds) });
     // Record visits with distinct timestamps so newest appears first.
     const recentAtom = getRecentRoomsAtom(MY_USER);
     const nowSpy = vi.spyOn(Date, 'now');
@@ -179,6 +183,25 @@ describe('ForkToRoomDialog', () => {
     );
     return { ...rendered, onSelect, onClose };
   };
+
+  it('uses a user glyph for a direct message and the room glyph for an invite-only room', () => {
+    const source = makeRoom({ roomId: '!source:example.org', name: 'Source' });
+    const dm = makeRoom({ roomId: '!dm:example.org', name: 'Jamie' });
+    const room = makeRoom({ roomId: '!planning:example.org', name: 'Planning' });
+    const dmJoinRule = vi.spyOn(dm, 'getJoinRule');
+    const roomJoinRule = vi.spyOn(room, 'getJoinRule');
+    renderDialog({ sourceRoom: source, rooms: [source, dm, room], directRoomIds: [dm.roomId] });
+
+    const directOption = screen.getByRole('option', { name: 'Jamie' });
+    const roomOption = screen.getByRole('option', { name: 'Planning' });
+    expect(directOption.querySelector('svg[data-fork-room-dm]')?.getAttribute('aria-hidden')).toBe(
+      'true'
+    );
+    expect(directOption.querySelectorAll('svg')).toHaveLength(1);
+    expect(dmJoinRule).not.toHaveBeenCalled();
+    expect(roomOption.querySelector('svg:not([data-fork-room-dm])')).not.toBeNull();
+    expect(roomJoinRule).toHaveReturnedWith('invite');
+  });
 
   it('excludes spaces, source room, tombstoned, unwritable, room-thread-mode, and unencrypted rooms when source is encrypted', () => {
     const source = makeRoom({

@@ -64,6 +64,23 @@ export function ApprovalDecisionControls({
       {eligibility.deny && !submitted && !denying && (
         <>
           <div className={css.Actions}>
+            <Button
+              ref={denyTrigger}
+              size="300"
+              variant="Critical"
+              fill="Soft"
+              disabled={disabled}
+              onClick={() => {
+                if (!disabled) {
+                  setReason('');
+                  setDenying(true);
+                }
+              }}
+              outlined
+              radii="300"
+            >
+              <Text size="B300">{t('mindroomUi.messages.approvalDecisionControls.deny')}</Text>
+            </Button>
             {eligibility.approve && (
               <Button
                 size="300"
@@ -91,23 +108,6 @@ export function ApprovalDecisionControls({
                 </Text>
               </Button>
             )}
-            <Button
-              ref={denyTrigger}
-              size="300"
-              variant="Critical"
-              fill="Soft"
-              disabled={disabled}
-              onClick={() => {
-                if (!disabled) {
-                  setReason('');
-                  setDenying(true);
-                }
-              }}
-              outlined
-              radii="300"
-            >
-              <Text size="B300">{t('mindroomUi.messages.approvalDecisionControls.deny')}</Text>
-            </Button>
           </div>
           {scheduledScopes.includes('any_arguments') && (
             <div className={css.Stack}>
@@ -175,21 +175,6 @@ export function ApprovalDecisionControls({
           />
           <div className={css.Actions}>
             <Button
-              type="submit"
-              size="300"
-              variant="Critical"
-              fill="Soft"
-              disabled={disabled}
-              outlined
-              radii="300"
-            >
-              <Text size="B300">
-                {index === undefined
-                  ? t('mindroomUi.messages.approvalDecisionControls.confirmDeny')
-                  : t('mindroomUi.messages.approvalDecisionControls.confirmDeny2')}
-              </Text>
-            </Button>
-            <Button
               type="button"
               size="300"
               variant="Secondary"
@@ -205,6 +190,21 @@ export function ApprovalDecisionControls({
               radii="300"
             >
               <Text size="B300">{t('mindroomUi.messages.approvalDecisionControls.cancel')}</Text>
+            </Button>
+            <Button
+              type="submit"
+              size="300"
+              variant="Critical"
+              fill="Soft"
+              disabled={disabled}
+              outlined
+              radii="300"
+            >
+              <Text size="B300">
+                {index === undefined
+                  ? t('mindroomUi.messages.approvalDecisionControls.confirmDeny')
+                  : t('mindroomUi.messages.approvalDecisionControls.confirmDeny2')}
+              </Text>
             </Button>
           </div>
         </form>

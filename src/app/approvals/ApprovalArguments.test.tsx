@@ -153,7 +153,7 @@ it('translates a retained failure without downloading again on language changes'
   expect(mocks.download).toHaveBeenCalledTimes(1);
 });
 
-it('previews the key filled-in arguments on one line each and reveals all in the same order', async () => {
+it('previews the key filled-in arguments and reveals all in the same order', async () => {
   // Matrix canonical JSON sorts keys, so events arrive with body before to.
   const body = 'Hi Grace,\n\nHere is what changed between the releases.';
   const email = parseToolApprovalContent('io.mindroom.tool_approval', {
@@ -179,6 +179,29 @@ it('previews the key filled-in arguments on one line each and reveals all in the
   expect(rendered()).toContain(JSON.stringify(body).slice(1, -1));
   expect(rendered()).toContain('Hide arguments');
   expect(mocks.download).not.toHaveBeenCalled();
+});
+
+it('shows a command as code and preserves its exact spacing in the preview and full view', async () => {
+  const command = 'printf "%s\\n" "sample  release"\nprintf "%s\\n" "ready"';
+  act(() => {
+    renderer = create(
+      <ApprovalArguments
+        approval={{
+          ...approval,
+          toolName: 'shell',
+          arguments: { command, timeout: 3 },
+          argumentsTruncated: false,
+          argumentSource: null,
+        }}
+      />
+    );
+  });
+  const code = () => renderer.root.findByType('pre');
+  expect(code().children).toEqual([command]);
+  expect(code().props.className).toBe('Code Clamped');
+  await toggle(true);
+  expect(code().children).toEqual([command]);
+  expect(code().props.className).toBe('Code');
 });
 
 it('expands JSON objects into nested fields for non-contact tools', async () => {

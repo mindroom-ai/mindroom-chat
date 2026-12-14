@@ -336,7 +336,7 @@ function SecretRequestAnswer({
         </div>
       )}
       <form
-        className={sectionCss.DenyRow}
+        className={css.AnswerForm}
         onSubmit={(event) => {
           event.preventDefault();
           void send(false);
@@ -386,7 +386,20 @@ function SecretRequestAnswer({
             }
           />
         )}
-        <div className={classNames(sectionCss.Actions, error && css.ErrorActions)}>
+        <div className={sectionCss.Actions}>
+          <KitButton
+            tone="critical"
+            className={css.Busy}
+            disabled={!ready}
+            aria-disabled={sending || undefined}
+            aria-describedby={declineOnly && error ? errorId : undefined}
+            onClick={(event) => {
+              notePress(event);
+              void send(true);
+            }}
+          >
+            {t('mindroomUi.messages.secretRequestCard.decline')}
+          </KitButton>
           {!declineOnly && (
             <KitButton
               type="submit"
@@ -401,19 +414,6 @@ function SecretRequestAnswer({
               {saveLabel}
             </KitButton>
           )}
-          <KitButton
-            tone="critical"
-            className={css.Busy}
-            disabled={!ready}
-            aria-disabled={sending || undefined}
-            aria-describedby={declineOnly && error ? errorId : undefined}
-            onClick={(event) => {
-              notePress(event);
-              void send(true);
-            }}
-          >
-            {t('mindroomUi.messages.secretRequestCard.decline')}
-          </KitButton>
         </div>
       </form>
       {apiUrl && (
@@ -797,7 +797,7 @@ export function SecretRequestCard({
       )}
     >
       {open || !foldable ? (
-        <div className={sectionCss.SectionHeader}>{header}</div>
+        <div className={css.Header}>{header}</div>
       ) : (
         // Done, the card folds to its row, which opens it again.
         <details ref={detailsRevealRef} className={css.Fold}>

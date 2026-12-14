@@ -88,6 +88,60 @@ function TargetAvatar({ target, useAuth }: { target: ForwardTarget; useAuth: boo
   );
 }
 
+function DestinationRow({
+  target,
+  useAuth,
+  chosen,
+  sending,
+  onSelect,
+}: {
+  target: ForwardTarget;
+  useAuth: boolean;
+  chosen: boolean;
+  sending: boolean;
+  onSelect: () => void;
+}) {
+  const { t } = useTranslation();
+  const id = useId();
+  const name = revealDirectionControls(target.name);
+  const warningId = target.blockedReason && `${id}-warning`;
+  const lockId = target.encrypted ? `${id}-lock` : undefined;
+  return (
+    <KitButton
+      className={css.Row}
+      fill="None"
+      aria-label={name}
+      aria-pressed={chosen}
+      aria-describedby={[warningId, lockId].filter(Boolean).join(' ') || undefined}
+      data-blocked={target.blockedReason || undefined}
+      disabled={sending || !!target.blockedReason}
+      onClick={onSelect}
+    >
+      <TargetAvatar target={target} useAuth={useAuth} />
+      <Box as="span" direction="Column" className={css.TargetText}>
+        <Text as="span" size="T300" truncate {...ownDirectionLine}>
+          {name}
+        </Text>
+        {target.blockedReason && (
+          <Text as="span" size="T200" className={css.Warning} id={warningId}>
+            {t(errorKeys[target.blockedReason])}
+          </Text>
+        )}
+      </Box>
+      {target.encrypted && (
+        <Icon
+          size="100"
+          src={Icons.Lock}
+          id={lockId}
+          role="img"
+          aria-label={t('featureUi.forwardMessage.encrypted')}
+        />
+      )}
+      {chosen && <Icon size="100" src={Icons.Check} className={css.SelectedCheck} aria-hidden />}
+    </KitButton>
+  );
+}
+
 export function ForwardMessageDialog({
   room,
   event,
@@ -300,11 +354,6 @@ export function ForwardMessageDialog({
       }
       footer={
         <div className={css.Fields}>
-          {selected && !sameRoom && (
-            <Text size="T200" priority="300" id={sourceDisclosureId}>
-              {t('featureUi.forwardMessage.sourceLinkDisclosure')}
-            </Text>
-          )}
           {feedback && (
             <Text size="T200" role={warning ? 'status' : 'alert'} className={css.Warning}>
               {t(errorKeys[feedback])}
@@ -357,45 +406,18 @@ export function ForwardMessageDialog({
             return (
               <section key={String(dm)} aria-label={label} className={css.Group}>
                 <SectionLabel>{label}</SectionLabel>
-                {group.map((target) => {
-                  const id = target.room.roomId;
-                  const chosen = id === roomId;
-                  const name = revealDirectionControls(target.name);
-                  return (
-                    <div key={id} className={css.Row} data-selected={chosen ? '' : undefined}>
-                      <TargetAvatar target={target} useAuth={useAuth} />
-                      <Box direction="Column" className={css.TargetText}>
-                        <Text as="span" size="T300" truncate {...ownDirectionLine}>
-                          {name}
-                        </Text>
-                        {target.blockedReason && (
-                          <Text as="span" size="T200" className={css.Warning}>
-                            {t(errorKeys[target.blockedReason])}
-                          </Text>
-                        )}
-                      </Box>
-                      {target.encrypted && (
-                        <Icon
-                          size="100"
-                          src={Icons.Lock}
-                          role="img"
-                          aria-label={t('featureUi.forwardMessage.encrypted')}
-                        />
-                      )}
-                      <KitButton
-                        size="sm"
-                        tone={chosen ? 'primary' : 'neutral'}
-                        fill="Soft"
-                        aria-label={name}
-                        aria-pressed={chosen}
-                        disabled={sending || !!target.blockedReason}
-                        onClick={() => selectRoom(id)}
-                      >
-                        {dm ? t('featureUi.forwardMessage.dm') : t('featureUi.forwardMessage.room')}
-                      </KitButton>
-                    </div>
-                  );
-                })}
+                <div className={css.GroupRows}>
+                  {group.map((target) => (
+                    <DestinationRow
+                      key={target.room.roomId}
+                      target={target}
+                      useAuth={useAuth}
+                      chosen={target.room.roomId === roomId}
+                      sending={sending}
+                      onSelect={() => selectRoom(target.room.roomId)}
+                    />
+                  ))}
+                </div>
               </section>
             );
           })}
@@ -434,16 +456,23 @@ export function ForwardMessageDialog({
           onChange={(e) => setNote(e.currentTarget.value)}
         />
         {selected && (
-          <Box alignItems="Center" justifyContent="SpaceBetween" gap="200">
-            <Text size="T200">{t('featureUi.forwardMessage.includeSourceLink')}</Text>
-            <Switch
-              variant="Primary"
-              aria-label={t('featureUi.forwardMessage.includeSourceLink')}
-              aria-describedby={sameRoom ? undefined : sourceDisclosureId}
-              value={includeSourceLink}
-              onChange={setSourceLinkChoice}
-              disabled={sending}
-            />
+          <Box direction="Column" gap="100">
+            <Box alignItems="Center" justifyContent="SpaceBetween" gap="200">
+              <Text size="T200">{t('featureUi.forwardMessage.includeSourceLink')}</Text>
+              <Switch
+                variant="Primary"
+                aria-label={t('featureUi.forwardMessage.includeSourceLink')}
+                aria-describedby={sameRoom ? undefined : sourceDisclosureId}
+                value={includeSourceLink}
+                onChange={setSourceLinkChoice}
+                disabled={sending}
+              />
+            </Box>
+            {!sameRoom && (
+              <Text size="T200" priority="300" id={sourceDisclosureId}>
+                {t('featureUi.forwardMessage.sourceLinkDisclosure')}
+              </Text>
+            )}
           </Box>
         )}
         {agentRoom && (

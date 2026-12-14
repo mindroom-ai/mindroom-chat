@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-import React, { act as domAct } from 'react';
-import { act, create, ReactTestRenderer } from 'react-test-renderer';
-import { createRoot, Root } from 'react-dom/client';
+import { type ComponentPropsWithRef } from 'react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApprovalReviewCall } from './ApprovalReviewCall';
 import { parseToolApprovalContent } from '../matrix/protocol/toolApproval';
@@ -9,7 +8,6 @@ import { ThreadApprovalRecord } from '../matrix/protocol/threadApprovalModel';
 
 const mocks = vi.hoisted(() => ({
   submit: vi.fn(),
-  actions: new Map(),
 }));
 vi.mock('./ApprovalArguments', () => ({ ApprovalArguments: () => null }));
 vi.mock('./ThreadApprovals.css', () => ({
@@ -39,7 +37,7 @@ vi.mock('./ThreadApprovals.css', () => ({
   BarDetail: 'BarDetail',
 }));
 vi.mock('folds', () => ({
-  Button: ({ type, onClick, disabled, children, ref }: React.ComponentPropsWithRef<'button'>) => (
+  Button: ({ type, onClick, disabled, children, ref }: ComponentPropsWithRef<'button'>) => (
     <button ref={ref} type={type ?? 'button'} onClick={onClick} disabled={disabled}>
       {children}
     </button>
@@ -62,107 +60,64 @@ const record = (id: string): ThreadApprovalRecord => ({
     approver_user_id: '@alice:example.org',
   })!,
 });
-let renderer: ReactTestRenderer;
-let domRoot: Root | undefined;
 afterEach(() => {
-  act(() => renderer?.unmount());
-  domAct(() => domRoot?.unmount());
-  domRoot = undefined;
-  document.body.replaceChildren();
-  vi.unstubAllGlobals();
+  cleanup();
   mocks.submit.mockReset();
-  mocks.actions.clear();
 });
 
-it('moves focus into the denial reason and restores the Deny trigger on cancel', () => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  const container = document.createElement('div');
-  document.body.append(container);
-  domRoot = createRoot(container);
-  domAct(() =>
-    domRoot!.render(
-      <ApprovalReviewCall
-        record={record('$one')}
-        index={0}
-        userId="@alice:example.org"
-        action={mocks.actions.get('$one')}
-        now={Date.now()}
-        submit={mocks.submit}
-      />
-    )
+const renderCalls = (records: ThreadApprovalRecord[], submitted = false) =>
+  render(
+    <>
+      {records.map((item, index) => (
+        <ApprovalReviewCall
+          key={item.eventId}
+          record={item}
+          index={index}
+          userId="@alice:example.org"
+          action={submitted ? { kind: 'decision', status: 'submitted' } : undefined}
+          now={Date.now()}
+          submit={mocks.submit}
+        />
+      ))}
+    </>
   );
-  const button = (label: string) =>
-    [...container.querySelectorAll('button')].find((item) => item.textContent === label)!;
+
+it('moves focus into the denial reason and restores the Deny trigger on cancel', () => {
+  renderCalls([record('$one')]);
+  const button = (name: string) => screen.getByRole('button', { name });
+  expect(screen.getAllByRole('button')).toEqual([button('Deny'), button('Approve')]);
   button('Deny').focus();
-  domAct(() => button('Deny').click());
-  expect(document.activeElement).toBe(container.querySelector('input'));
+  fireEvent.click(button('Deny'));
+  expect(document.activeElement).toBe(screen.getByRole('textbox'));
+  expect(screen.getAllByRole('button')).toEqual([button('Cancel'), button('Confirm deny')]);
   button('Cancel').focus();
-  domAct(() => button('Cancel').click());
+  fireEvent.click(button('Cancel'));
   expect(document.activeElement).toBe(button('Deny'));
 });
+
 it('lets the same review approve one call and deny another with its own reason', () => {
   const one = record('$one');
   const two = record('$two');
-  act(() => {
-    renderer = create(
-      <>
-        <ApprovalReviewCall
-          record={one}
-          index={0}
-          userId="@alice:example.org"
-          action={mocks.actions.get('$one')}
-          now={Date.now()}
-          submit={mocks.submit}
-        />
-        <ApprovalReviewCall
-          record={two}
-          index={1}
-          userId="@alice:example.org"
-          action={mocks.actions.get('$two')}
-          now={Date.now()}
-          submit={mocks.submit}
-        />
-      </>
-    );
-  });
-  const first = renderer.root.findByProps({ 'data-approval-id': '$one' });
-  const second = renderer.root.findByProps({ 'data-approval-id': '$two' });
-  act(() => {
-    first.findAllByType('button')[0]!.props.onClick();
-  });
+  const { container } = renderCalls([one, two]);
+  const first = within(container.querySelector<HTMLElement>('[data-approval-id="$one"]')!);
+  const second = within(container.querySelector<HTMLElement>('[data-approval-id="$two"]')!);
+  fireEvent.click(first.getByRole('button', { name: 'Approve' }));
   expect(mocks.submit).toHaveBeenNthCalledWith(1, one, { status: 'approved' });
-  act(() => {
-    second.findAllByType('button')[1]!.props.onClick();
-  });
-  act(() => {
-    second.findByType('input').props.onChange({ currentTarget: { value: 'Wrong workspace' } });
-  });
-  act(() => {
-    second.findByType('form').props.onSubmit({ preventDefault: vi.fn() });
-  });
+  fireEvent.click(second.getByRole('button', { name: 'Deny' }));
+  fireEvent.change(second.getByRole('textbox'), { target: { value: 'Wrong workspace' } });
+  fireEvent.click(second.getByRole('button', { name: 'Confirm deny' }));
   expect(mocks.submit).toHaveBeenNthCalledWith(2, two, {
     status: 'denied',
     reason: 'Wrong workspace',
   });
 });
+
 it('removes individual actions while the submitted call awaits its Matrix decision', () => {
-  mocks.actions.set('$one', { kind: 'decision', status: 'submitted' });
-  act(() => {
-    renderer = create(
-      <ApprovalReviewCall
-        record={record('$one')}
-        index={0}
-        userId="@alice:example.org"
-        action={mocks.actions.get('$one')}
-        now={Date.now()}
-        submit={mocks.submit}
-      />
-    );
-  });
-  expect(renderer.root.findAllByType('button')).toHaveLength(0);
-  expect(JSON.stringify(renderer.toJSON())).toContain('Submitted');
+  renderCalls([record('$one')], true);
+  expect(screen.queryAllByRole('button')).toHaveLength(0);
+  expect(screen.getByRole('status').textContent).toContain('Submitted');
 });
-it('offers exact and any-arguments approval for a scheduled call', async () => {
+it('offers exact and any-arguments approval for a scheduled call', () => {
   const scheduled: ThreadApprovalRecord = {
     ...record('$scheduled'),
     approval: parseToolApprovalContent('io.mindroom.tool_approval', {
@@ -181,30 +136,13 @@ it('offers exact and any-arguments approval for a scheduled call', async () => {
       scheduled_scope_options: ['exact_arguments', 'any_arguments'],
     })!,
   };
-  act(() => {
-    renderer = create(
-      <ApprovalReviewCall
-        record={scheduled}
-        index={0}
-        userId="@alice:example.org"
-        action={undefined}
-        now={Date.now()}
-        submit={mocks.submit}
-      />
-    );
-  });
-  const text = (node: { children: unknown[] }): string =>
-    node.children
-      .map((child) => (typeof child === 'string' ? child : text(child as never)))
-      .join('');
-  const buttons = renderer.root.findAllByType('button');
-  expect(buttons.map((button) => text(button))).toEqual([
-    'Approve this exact call',
-    'Deny',
-    'Approve any arguments',
-  ]);
-  await act(() => buttons[0]!.props.onClick());
-  await act(() => buttons[2]!.props.onClick());
+  renderCalls([scheduled]);
+  const button = (name: string) => screen.getByRole('button', { name });
+  const exact = button('Approve this exact call');
+  const any = button('Approve any arguments');
+  expect(screen.getAllByRole('button')).toEqual([button('Deny'), exact, any]);
+  fireEvent.click(exact);
+  fireEvent.click(any);
   expect(mocks.submit.mock.calls).toEqual([
     [scheduled, { status: 'approved', scheduledScope: 'exact_arguments' }],
     [scheduled, { status: 'approved', scheduledScope: 'any_arguments' }],

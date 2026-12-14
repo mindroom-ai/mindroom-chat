@@ -58,6 +58,7 @@ export function ApprovalArguments({ approval }: { approval: ToolApprovalData }) 
         <ApprovalArgumentFields
           value={approvalPreviewArguments(approval)}
           limit={PREVIEW_FIELDS}
+          wideCode
           captions={approvalPreviewCaptions([approval], t)}
         />
       )}
@@ -104,7 +105,11 @@ export function ApprovalArguments({ approval }: { approval: ToolApprovalData }) 
               )}
             </p>
           )}
-          <ApprovalArgumentFields value={shown} literal={approval.toolName === 'contacts_write'} />
+          <ApprovalArgumentFields
+            value={shown}
+            wideCode
+            literal={approval.toolName === 'contacts_write'}
+          />
           <small>{t('mindroomUi.messages.approvalArguments.sensitiveValuesMayBeRedacted')}</small>
         </>
       )}
