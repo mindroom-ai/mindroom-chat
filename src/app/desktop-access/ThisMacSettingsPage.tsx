@@ -7,6 +7,7 @@ import {
   FULL_ACCESS_REVIEW_REQUIRED,
   fullAccessControlState,
   hasActiveControlAuthority,
+  hasDesktopGuiPolicy,
   hasSharedFullAccessCapabilities,
   needsDesktopAccessRevoke,
 } from '../lib/desktopAccessStatus';
@@ -446,7 +447,14 @@ function ThisMacSettings({
                 'Device-wide macOS Permissions'
               )}
             >
-              <PermissionsRow snapshot={deviceSnapshot} showWhenAllGranted />
+              <PermissionsRow
+                snapshot={deviceSnapshot}
+                showWhenAllGranted
+                offerDirectCapture={
+                  busyKey === null &&
+                  accounts.some(({ status }) => hasDesktopGuiPolicy(status.config))
+                }
+              />
             </SettingsSection>
           )}
 

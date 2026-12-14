@@ -387,6 +387,9 @@ export const registerDesktopAccessHandlers = (
         : undefined,
     (permission) => access.requestPermission(permission)
   );
+  handle('desktop:access-check-direct-capture', mainOwners, noArgs, () =>
+    access.checkDirectCapture()
+  );
   handle('desktop:access-relaunch', mainOwners, noArgs, () => access.relaunch());
   handle('desktop:access-list-apps', mainOwners, noArgs, () => access.listInstalledApps());
   handle('desktop:access-pick-folder', mainOwners, noArgs, () => access.pickFolder());

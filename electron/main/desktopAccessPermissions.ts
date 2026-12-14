@@ -61,6 +61,9 @@ export function createDesktopPermissions(options: PermissionOptions) {
         accessibility,
         screen_recording: screenRecording,
         gui_permissions_ready: accessibility === 'granted' && screenRecording === 'granted',
+        ...(platform === 'darwin' && raw?.permissions.direct_capture_check_supported === true
+          ? { direct_capture_check_supported: true as const }
+          : {}),
       },
       relaunchRequired,
     };

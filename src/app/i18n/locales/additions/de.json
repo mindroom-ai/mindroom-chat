@@ -1311,7 +1311,7 @@
       },
       "consent": {
         "sharedDisclosure": "Dieser freigegebene Agent wird von einem externen Betreiber betrieben. Erlaube den Zugriff nur, wenn du dem Betreiber vertraust.",
-        "fullDisclosure": "{{agent}} kann deinen Bildschirm sehen, jede App steuern und Shell-Befehle als dein macOS-Benutzer ohne Rückfrage ausführen, auch nach einem Neustart. Jederzeit über die Menüleiste stoppbar.",
+        "fullDisclosure": "{{agent}} kann deinen Bildschirm sehen, jede App steuern und Shell-Befehle als dein macOS-Benutzer ausführen, auch nach einem Neustart. MindRoom fragt nicht jedes Mal nach. macOS kann weiterhin nach Bildschirmzugriff fragen. Du kannst den Zugriff jederzeit über die Menüleiste stoppen.",
         "reconnectDescription": "Diese Verbindung wurde mit einer älteren Version von MindRoom eingerichtet. Verbinde {{agent}} einmal neu, um den dauerhaften Vollzugriff wieder zu aktivieren.",
         "reconnectHeading": "Für Vollzugriff ist eine neue Verbindung nötig",
         "upgradeHeading": "Wechsel zu Vollzugriff"
@@ -1364,9 +1364,15 @@
         "allowAccessibility": "Bedienungshilfen erlauben",
         "allowScreenRecording": "Bildschirmaufnahme erlauben",
         "allowed": "Erlaubt",
+        "directCapture": "Direkter Bildschirmzugriff",
+        "directCaptureCheck": "Jetzt prüfen",
+        "directCaptureChecked": "Fensterliste geprüft. macOS kann beim ersten Bildschirmfoto oder später noch nachfragen.",
+        "directCaptureFailed": "Die Fensterliste konnte nicht geprüft werden. Versuche es erneut, wenn du bereit bist.",
+        "directCaptureHint": "Prüft nur die Fensterliste auf diesem Mac. Nichts wird gespeichert oder geteilt. macOS kann jetzt, beim ersten Bildschirmfoto oder später nachfragen.",
+        "directCaptureUnavailable": "Dieses Hilfsprogramm kann die Prüfung nicht ausführen. macOS kann beim ersten Bildschirmfoto oder später nachfragen.",
         "relaunchToActivate": "Neu starten, um Bildschirmsteuerung zu aktivieren",
         "screenRecording": "Bildschirmaufnahme",
-        "screenRecordingGrantedHint": "Bildschirmansicht erlaubt.",
+        "screenRecordingGrantedHint": "In macOS aktiviert.",
         "screenRecordingMissingHint": "Erlaubt gekoppelten Agenten, deinen Bildschirm zu sehen.",
         "screenRecordingRelaunchHint": "Starte MindRoom Chat einmal neu, damit macOS die Bildschirmaufnahme aktiviert."
       },
