@@ -958,26 +958,34 @@ describe("the Sub-agents panel's toggle in the room header", () => {
     }
   });
 
-  it('opens the only canvas from More Options without forcing focus back to the menu button', async () => {
-    screen.size = 'Mobile';
+  it.each(['Mobile', 'Desktop'])('toggles a single canvas from More Options on %s', async (size) => {
+    screen.size = size;
+    const phone = size === 'Mobile';
     const onCanvasOpen = vi.fn();
+    const onCanvasClose = vi.fn();
     const { host, unmount } = renderDomHeader(
-      { canvases: canvases.slice(0, 1), onCanvasOpen, onCanvasClose: vi.fn() },
-      250
+      {
+        canvases: canvases.slice(0, 1),
+        openCanvasId: phone ? undefined : canvases[0]?.canvasId,
+        onCanvasOpen,
+        onCanvasClose,
+      },
+      210
     );
     const more = host.querySelector<HTMLButtonElement>('[data-room-more-options]')!;
     try {
       actInDom(() => more.click());
       const item = Array.from(host.querySelectorAll('button')).find(
-        (button) => button.textContent === 'Show Canvas'
+        (button) => button.textContent === (phone ? 'Show Canvas' : 'Hide Canvas')
       )!;
       item.focus();
       expect(document.activeElement).toBe(item);
       actInDom(() => item.click());
-      expect(onCanvasOpen).toHaveBeenCalledWith(canvases[0]?.canvasId);
+      if (phone) expect(onCanvasOpen).toHaveBeenCalledWith(canvases[0]?.canvasId);
+      else expect(onCanvasClose).toHaveBeenCalledOnce();
       expect(item.isConnected).toBe(false);
       await nextFrame();
-      expect(document.activeElement).toBe(document.body);
+      expect(document.activeElement).toBe(phone ? document.body : more);
     } finally {
       unmount();
     }

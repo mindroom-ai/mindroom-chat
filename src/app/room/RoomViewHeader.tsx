@@ -466,11 +466,11 @@ export function RoomViewHeader({
   });
 
   const fromMenu =
-    (act: (menuButton: HTMLButtonElement | undefined) => void, restoreFocus = false) =>
+    (act: (menuButton: HTMLButtonElement | undefined) => void, overflowToggle = false) =>
     () => {
       menu.close();
       act(menu.opener);
-      if (restoreFocus) restoreFocusAfterDismiss(menu.opener);
+      if (!mobile && overflowToggle) restoreFocusAfterDismiss(menu.opener);
     };
   const canvasShownHere = canvasesHere.some((canvas) => canvas.canvasId === openCanvasId);
   const toggleCanvas = (canvasId: string) => {
@@ -612,7 +612,7 @@ export function RoomViewHeader({
               const [only] = canvasesHere;
               if (needsCanvasChooser) canvasMenu.open(menuButton);
               else if (only) toggleCanvas(only.canvasId);
-            })}
+            }, !needsCanvasChooser)}
           />
         ),
       },
@@ -786,7 +786,7 @@ export function RoomViewHeader({
         <HeaderActionEntry
           key={entry.id}
           action={entry}
-          onSelect={fromMenu(entry.run, !entry.popup)}
+          onSelect={fromMenu(entry.run, entry.placement === 'auto' && !entry.popup)}
         />
       ) : (
         <Fragment key={entry.id}>{entry.menu}</Fragment>
