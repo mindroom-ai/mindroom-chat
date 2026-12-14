@@ -2,7 +2,8 @@ import { createContainer, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { MOBILE_MAX_WIDTH } from '../../lib/screenBreakpoints';
 import { BackTarget } from '../../ui/page/PhoneBackButton.css';
-import { ListHeaderAction } from '../ListNavigation.css';
+import { LoneTouchTarget, PairedTouchTarget } from '../../ui/styles/TouchTarget.css';
+import { ListHeaderActionIdle } from '../ListNavigation.css';
 
 export const SpaceHeader = style({
   selectors: { '&&': { paddingInline: config.space.S200 } },
@@ -65,14 +66,22 @@ globalStyle(`${SpaceHeader} .${BackTarget}`, {
   '@media': { '(pointer: fine)': { maxInlineSize: '2rem' } },
 });
 
-/** Keep the add and options actions in one row, without shrinking their touch targets. */
-export const SpaceHeaderAction = style([
-  ListHeaderAction,
-  {
-    '@media': {
-      '(pointer: fine)': {
-        selectors: { '&&': { inlineSize: toRem(28), paddingInline: 0 } },
-      },
+/** Keep the actions compact without shrinking their coarse-pointer touch targets. */
+const SpaceHeaderActionLayout = style({
+  '@media': {
+    '(pointer: fine)': {
+      selectors: { '&&': { inlineSize: toRem(28), paddingInline: 0 } },
     },
   },
+});
+
+export const SpaceHeaderPairedAction = style([
+  PairedTouchTarget,
+  ListHeaderActionIdle,
+  SpaceHeaderActionLayout,
+]);
+export const SpaceHeaderLoneAction = style([
+  LoneTouchTarget,
+  ListHeaderActionIdle,
+  SpaceHeaderActionLayout,
 ]);
