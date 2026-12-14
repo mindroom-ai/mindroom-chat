@@ -360,7 +360,9 @@ describe('overview cache publication', () => {
           void event.attemptDecryption({ decryptEvent } as CryptoBackend);
         }
       });
-      await act(async () => vi.advanceTimersByTimeAsync(250));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(250);
+      });
       expect(storeSummary).toHaveBeenCalledWith(
         '$root-0',
         expect.objectContaining({ summaryText: 'Cached title' })
