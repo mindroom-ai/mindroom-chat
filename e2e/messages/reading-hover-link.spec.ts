@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
-import { join, PASSWORD, register, say } from '../helpers/designChoices';
+import { join, PASSWORD, register, say, seedSettings } from '../helpers/designChoices';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
@@ -219,6 +219,38 @@ test('an open pill yields to an edited link and returns focus to the message', a
   await link.click({ position: { x: edge.width - 2, y: edge.height / 2 }, trial: true });
   await page.keyboard.press('Shift+F10');
   await expect(page.getByRole('menuitem', { name: 'Copy Link', exact: true })).toBeVisible();
+});
+
+test('short reading messages keep mouse and keyboard actions at 50% Page Zoom', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 300 });
+  await seedSettings(page, { pageZoom: 50 });
+  const text = 'The proof is ready.';
+  const preceding = 'A new print proof.';
+  const { row } = await openFollowUp(page, text, undefined, preceding);
+  await expect(page.locator('html')).toHaveCSS('font-size', '8px');
+  const { toolbar } = await hoverFirstLine(page, row, text);
+  await expect(toolbar).toHaveCount(1);
+  await toolbar.getByRole('button', { name: 'More Options', exact: true }).click();
+  const copyLink = page.getByRole('menuitem', { name: 'Copy Link', exact: true });
+  await expect(copyLink).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(copyLink).toHaveCount(0);
+
+  await page.mouse.move(2, 2);
+  await row.focus();
+  await page.keyboard.press('Tab');
+  await expect(toolbar.getByRole('button', { name: 'Add Reaction', exact: true })).toBeFocused();
+
+  const message = page.locator('[data-message-id]').filter({ hasText: preceding });
+  await message.getByText(preceding, { exact: true }).hover();
+  const headed = message.locator('[data-message-toolbar]');
+  const sender = message.locator('[data-message-sender-line]');
+  await expect(sender).toBeVisible();
+  await expect(headed).toBeVisible();
+  const header = (await sender.boundingBox())!;
+  expect((await headed.boundingBox())!.y).toBeGreaterThanOrEqual(header.y + header.height);
 });
 
 test('the narrow reading toolbar drops quick reactions before regular buttons', async ({
