@@ -17,10 +17,15 @@ import {
   setDesktopBrowserConfig,
 } from './desktopAccessController';
 import { useDesktopT } from './desktopAccessHelpers';
+import { ExtensionStoreButton } from './ExtensionStoreButton';
 import * as css from './desktopAccess.css';
 
 const CDP_URL_PROTOCOLS = new Set(['http:', 'https:', 'ws:', 'wss:']);
 const LOOPBACK_CDP_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+// The no-peer diagnostic from local_browser_extension.py, not other relay or pause failures.
+const NO_EXTENSION_PEER_DIAGNOSTIC =
+  'MindRoom Browser Control extension is not connected. ' +
+  'Run `mindroom desktop install-browser-extension` to register the local host. ';
 
 const isValidLocalCdpUrl = (value: string): boolean => {
   try {
@@ -39,6 +44,9 @@ const isValidLocalCdpUrl = (value: string): boolean => {
 type BrowserControlSectionProps = {
   accountKey: string;
   snapshot: ScopedDesktopAccess | null;
+  effectivePendingMode: DesktopBrowserMode | null;
+  setPendingMode: (mode: DesktopBrowserMode | null) => void;
+  canSetUpExtension: boolean;
   disabled?: boolean;
 };
 
@@ -53,6 +61,9 @@ type BusyAction = 'toggle' | 'mode' | 'cdp' | 'loopback' | 'connect' | 'disconne
 export function BrowserControlSection({
   accountKey,
   snapshot,
+  effectivePendingMode,
+  setPendingMode,
+  canSetUpExtension,
   disabled = false,
 }: BrowserControlSectionProps) {
   const { t } = useTranslation();
@@ -72,7 +83,6 @@ export function BrowserControlSection({
 
   const [busyKey, setBusyKey] = useState<BusyAction | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [pendingMode, setPendingMode] = useState<DesktopBrowserMode | null>(null);
   const [cdpDraft, setCdpDraft] = useState(savedCdpUrl);
   const [cdpError, setCdpError] = useState<string | null>(null);
 
@@ -81,8 +91,6 @@ export function BrowserControlSection({
     setCdpError(null);
   }, [savedCdpUrl]);
 
-  const effectivePendingMode =
-    modeSupported && pendingMode !== null && pendingMode !== advertisedMode ? pendingMode : null;
   const selectedMode: DesktopBrowserMode = effectivePendingMode ?? advertisedMode ?? 'profile';
 
   const controlsDisabled = disabled || busyKey !== null || !configReady;
@@ -288,6 +296,59 @@ export function BrowserControlSection({
   const cdpUrlTitle = t('featureUi.desktopAccess.browserControl.cdpUrlTitle');
   const allowLoopbackTitle = t('featureUi.desktopAccess.browserControl.allowLoopbackTitle');
   const displayError = actionError ?? browser?.last_error ?? null;
+  const noPeerError = displayError?.startsWith(NO_EXTENSION_PEER_DIAGNOSTIC) === true;
+  const showNoPeerError = canSetUpExtension && noPeerError;
+  const showExtensionInstall = canSetUpExtension && snapshot?.browserExtension?.installed === true;
+  const extensionSetupHint = t('featureUi.desktopAccess.browserControl.connectionExtensionSetup');
+  // Don't move a focused Connect button when the shared extension peer comes online.
+  const stackConnectionActions = selectedMode === 'extension';
+
+  const connectionActions = (
+    <Box alignItems="Center" gap="200" wrap="Wrap">
+      <span className={classNames(css.StatusPill, css.StatusPillTone[statusPill.tone])}>
+        <span className={classNames(css.StatusDot, css.StatusDotTone[statusPill.tone])} />
+        <Text as="span" size="T200">
+          {statusPill.label}
+        </Text>
+      </span>
+      {showExtensionInstall && <ExtensionStoreButton disabled={disabled} />}
+      {connectionState === 'connected' ? (
+        <Button
+          type="button"
+          size="300"
+          radii="300"
+          variant="Secondary"
+          fill="Soft"
+          disabled={disabled || busyKey !== null || !bridgeActive}
+          before={busyKey === 'disconnect' ? <Spinner size="100" /> : undefined}
+          onClick={handleDisconnect}
+        >
+          <Text size="B300">{t('featureUi.desktopAccess.browserControl.disconnect')}</Text>
+        </Button>
+      ) : (
+        <Button
+          type="button"
+          size="300"
+          radii="300"
+          variant={showExtensionInstall ? 'Secondary' : 'Primary'}
+          fill="Soft"
+          disabled={
+            disabled ||
+            busyKey !== null ||
+            !configReady ||
+            !enabled ||
+            !bridgeActive ||
+            runtimeMissing ||
+            effectivePendingMode !== null
+          }
+          before={busyKey === 'connect' ? <Spinner size="100" /> : undefined}
+          onClick={handleConnect}
+        >
+          <Text size="B300">{t('featureUi.desktopAccess.browserControl.connect')}</Text>
+        </Button>
+      )}
+    </Box>
+  );
 
   return (
     <SettingsSection
@@ -322,7 +383,7 @@ export function BrowserControlSection({
             {t('featureUi.desktopAccess.browserControl.legacyHelperNote')}
           </Text>
         )}
-        {displayError && (
+        {displayError && !noPeerError && (
           <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
             {displayError}
           </Text>
@@ -417,53 +478,24 @@ export function BrowserControlSection({
 
       <SettingTile
         title={t('featureUi.desktopAccess.browserControl.connectionTitle')}
-        description={connectionDescription}
-        after={
-          <Box alignItems="Center" gap="200" wrap="Wrap">
-            <span className={classNames(css.StatusPill, css.StatusPillTone[statusPill.tone])}>
-              <span className={classNames(css.StatusDot, css.StatusDotTone[statusPill.tone])} />
-              <Text as="span" size="T200">
-                {statusPill.label}
-              </Text>
-            </span>
-            {connectionState === 'connected' ? (
-              <Button
-                type="button"
-                size="300"
-                radii="300"
-                variant="Secondary"
-                fill="Soft"
-                disabled={disabled || busyKey !== null || !bridgeActive}
-                before={busyKey === 'disconnect' ? <Spinner size="100" /> : undefined}
-                onClick={handleDisconnect}
-              >
-                <Text size="B300">{t('featureUi.desktopAccess.browserControl.disconnect')}</Text>
-              </Button>
-            ) : (
-              <Button
-                type="button"
-                size="300"
-                radii="300"
-                variant="Primary"
-                fill="Soft"
-                disabled={
-                  disabled ||
-                  busyKey !== null ||
-                  !configReady ||
-                  !enabled ||
-                  !bridgeActive ||
-                  runtimeMissing ||
-                  effectivePendingMode !== null
-                }
-                before={busyKey === 'connect' ? <Spinner size="100" /> : undefined}
-                onClick={handleConnect}
-              >
-                <Text size="B300">{t('featureUi.desktopAccess.browserControl.connect')}</Text>
-              </Button>
-            )}
-          </Box>
+        description={
+          showNoPeerError
+            ? undefined
+            : showExtensionInstall
+              ? t('featureUi.desktopAccess.browserControl.extensionDescription')
+              : connectionDescription
         }
-      />
+        after={stackConnectionActions ? undefined : connectionActions}
+      >
+        {showNoPeerError && (
+          <Text size="T200" priority="300" role="alert">
+            {showExtensionInstall
+              ? extensionSetupHint
+              : t('featureUi.desktopAccess.browserControl.connectionExtensionSetupBlocked')}
+          </Text>
+        )}
+        {stackConnectionActions && connectionActions}
+      </SettingTile>
     </SettingsSection>
   );
 }

@@ -158,7 +158,8 @@ describe('RoomTimeline Compact sections wiring', () => {
       },
     };
     const host = {
-      querySelector: (selector: string) => (selector === '[data-compact-room-view]' ? view : null),
+      querySelector: (selector: string) =>
+        selector.split(/,\s*/).includes('[data-compact-room-view]') ? view : null,
     };
 
     // Match browser frame timing: React commits setPagesSettled before the next animation frame runs.

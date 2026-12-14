@@ -28,6 +28,20 @@ import {
 } from '../../event-store/threads/roomThreadOverviewModel';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 import type { RoomRowsPlace } from '../roomTimelineScroll';
+import type { useTimelineFind } from '../find/useTimelineFind';
+
+const findOptions = vi.hoisted(() => ({
+  current: undefined as Parameters<typeof useTimelineFind>[0] | undefined,
+}));
+vi.mock(import('../find/useTimelineFind'), async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    useTimelineFind: (options: Parameters<typeof useTimelineFind>[0]) => {
+      findOptions.current = options;
+      return actual.useTimelineFind(options);
+    },
+  };
+});
 
 const makeScroll = () => {
   const listeners = new Map<string, Set<EventListener>>();
@@ -55,9 +69,14 @@ const makeScroll = () => {
   };
 };
 
+type SetupProps = Omit<
+  React.ComponentProps<ReturnType<typeof createControlledRoomTimelineHarness>>,
+  'room' | 'initialViewMode' | 'viewModeControl'
+>;
+
 const setup = async (
   initialViewMode: 'classic' | 'threaded',
-  extra: Record<string, unknown>,
+  extra: SetupProps,
   fixture?: ReturnType<typeof makeRoom>,
   strictMode = false
 ) => {
@@ -97,11 +116,15 @@ const setup = async (
     scroll,
     room,
     ControlledRoomTimeline,
-    root,
     viewModeControl,
     setViewMode: viewModeControl.setViewMode!,
   };
 };
+
+const hasAlignPin = (align: 'start' | 'end') =>
+  roomTimelineVirtualizerState.scrollToIndexMock.mock.calls.some(
+    ([, opts]) => (opts as { align?: string } | undefined)?.align === align
+  );
 
 importBeforeTests(() => import('../RoomTimeline'));
 
@@ -339,39 +362,43 @@ describe('RoomTimeline scroll-to-bottom request', () => {
     act(() => renderer.unmount());
   });
 
-  it('does not move a reader who scrolled when the window is rebuilt', async () => {
-    const { RoomTimeline } = await import('../RoomTimeline');
-    const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
-    const room = makeRoom({ liveEvents: [makeEvent('$a', { ts: 1 }), makeEvent('$b', { ts: 2 })] });
-    const scroll = makeScroll();
-    isTimelineAtLiveEndMock.mockReturnValue(false);
-    let renderer: ReturnType<typeof create> | undefined;
-    await act(async () => {
-      renderer = create(
-        React.createElement(ControlledRoomTimeline, { room, initialViewMode: 'classic' }),
-        {
-          createNodeMock: (element) => (element.type === scrollType ? scroll.el : null),
-        }
+  it.each(['wheel', 'Find result'] as const)(
+    'does not replay an opening pin on rebuild after a %s',
+    async (gesture) => {
+      const room = makeRoom({
+        liveEvents: [makeEvent('$a', { ts: 1 }), makeEvent('$b', { ts: 2 })],
+      });
+      const { renderer, scroll } = await setup('classic', {}, room);
+      await act(async () => {
+        getClickableByText(renderer, 'Jump to Latest').props.onClick();
+        await flushAsyncWork();
+      });
+      if (gesture === 'wheel') scroll.fire('wheel');
+      else {
+        act(() => {
+          findOptions.current?.scrollToEvent('$a');
+        });
+        expect(roomTimelineVirtualizerState.scrollToIndexMock).toHaveBeenCalledWith(
+          1,
+          expect.objectContaining({ align: 'center' })
+        );
+      }
+      roomTimelineVirtualizerState.scrollToIndexMock.mockClear();
+
+      // A rebuilt window moves the latest row's index; no new request was made.
+      (room.getLiveTimeline().getEvents() as unknown[]).push(makeEvent('$c', { ts: 3 }));
+      await act(async () => {
+        room.__listeners.get('Room.TimelineRefresh')?.(room);
+        await flushAsyncWork();
+      });
+
+      expect(roomTimelineVirtualizerState.scrollToIndexMock).not.toHaveBeenCalledWith(
+        expect.any(Number),
+        { align: 'end' }
       );
-      await flushAsyncWork();
-    });
-    await act(async () => {
-      getClickableByText(renderer!, 'Jump to Latest').props.onClick();
-      await flushAsyncWork();
-    });
-    scroll.fire('wheel');
-    roomTimelineVirtualizerState.scrollToIndexMock.mockClear();
-
-    // A rebuilt window moves the latest row's index; no new request was made.
-    (room.getLiveTimeline().getEvents() as unknown[]).push(makeEvent('$c', { ts: 3 }));
-    await act(async () => {
-      room.__listeners.get('Room.TimelineRefresh')?.(room);
-      await flushAsyncWork();
-    });
-
-    expect(roomTimelineVirtualizerState.scrollToIndexMock).not.toHaveBeenCalled();
-    renderer!.unmount();
-  });
+      renderer.unmount();
+    }
+  );
 
   it('keeps the reader where they scrolled after a view switch that never commits', async () => {
     const { RoomTimeline } = await import('../RoomTimeline');
@@ -482,11 +509,7 @@ describe('RoomTimeline scroll-to-bottom request', () => {
     });
 
     // Initial mount with unread info opens at the unread marker (align: 'start'), not pinned to latest (align: 'end').
-    const hasEndPin = () =>
-      roomTimelineVirtualizerState.scrollToIndexMock.mock.calls.some(
-        ([, opts]) => (opts as { align?: string } | undefined)?.align === 'end'
-      );
-    expect(hasEndPin()).toBe(false);
+    expect(hasAlignPin('end')).toBe(false);
 
     // Toggle Expand All on and record a per-message manual override.
     const findExpansionProvider = () =>
@@ -524,7 +547,7 @@ describe('RoomTimeline scroll-to-bottom request', () => {
     });
     expect(threadReturnPlaceRef.current).toBeUndefined();
     expect(scrollToItemMock).not.toHaveBeenCalled();
-    expect(hasEndPin()).toBe(true);
+    expect(hasAlignPin('end')).toBe(true);
     const afterSwitchProvider = findExpansionProvider();
     expect(afterSwitchProvider.props.expandAllInit).toBe(true);
     expect(afterSwitchProvider.props.manualExpansionState).toBe(manualMap);
@@ -564,10 +587,6 @@ describe('RoomTimeline scroll-to-bottom request', () => {
     const threadReturnPlaceRef: { current: RoomRowsPlace | undefined } = {
       current: { roomId: roomA.roomId, eventId: '$a1', offset: 80 },
     };
-    const hasAlignPin = (align: 'start' | 'end') =>
-      roomTimelineVirtualizerState.scrollToIndexMock.mock.calls.some(
-        ([, opts]) => (opts as { align?: string } | undefined)?.align === align
-      );
 
     vi.useFakeTimers();
     let renderer: ReturnType<typeof create> | undefined;
@@ -645,10 +664,6 @@ describe('RoomTimeline scroll-to-bottom request', () => {
     });
     const scroll = makeScroll();
     const viewModeControl: ViewModeControl = {};
-    const hasAlignPin = (align: 'start' | 'end') =>
-      roomTimelineVirtualizerState.scrollToIndexMock.mock.calls.some(
-        ([, opts]) => (opts as { align?: string } | undefined)?.align === align
-      );
 
     let renderer: ReturnType<typeof create> | undefined;
     try {
@@ -824,28 +839,18 @@ describe('RoomTimeline scroll-to-bottom request', () => {
   it('preserves expanded membership folds and avoids blank hideInitialRows flash across Classic → Compact → Classic', async () => {
     const { RoomTimeline } = await import('../RoomTimeline');
     const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
-    const m1 = makeEvent('$m1', {
-      type: 'm.room.member',
-      stateKey: '@u1:example.org',
-      content: { membership: 'join' },
-      ts: 1,
-    });
-    const m2 = makeEvent('$m2', {
-      type: 'm.room.member',
-      stateKey: '@u2:example.org',
-      content: { membership: 'join' },
-      ts: 2,
-    });
-    const m3 = makeEvent('$m3', {
-      type: 'm.room.member',
-      stateKey: '@u3:example.org',
-      content: { membership: 'join' },
-      ts: 3,
-    });
+    const members = [1, 2, 3].map((index) =>
+      makeEvent(`$m${index}`, {
+        type: 'm.room.member',
+        stateKey: `@u${index}:example.org`,
+        content: { membership: 'join' },
+        ts: index,
+      })
+    );
     const root = makeEvent('$root', { isThreadRoot: true, ts: 4 });
     const reply1 = makeEvent('$reply1', { threadRootId: '$root', ts: 5 });
     const room = makeRoom({
-      liveEvents: [m1, m2, m3, root, reply1],
+      liveEvents: [...members, root, reply1],
       threads: [{ id: '$root', rootEvent: root, events: [root, reply1] }] as never,
     });
     const scroll = makeScroll();

@@ -1,4 +1,9 @@
+import type { Location } from 'react-router-dom';
+import { isRecord } from '../lib/isRecord';
+import { decodeRouteParam } from './pathUtils';
+
 export const ROOM_THREAD_EXIT_TARGET_STATE_KEY = '__roomThreadExitTarget';
+const PENDING_THREAD_ORIGIN_STATE_KEY = '__pendingThreadOrigin';
 const ROOM_THREAD_EXIT_TARGET_STORAGE_PREFIX = 'mindroom.roomThreadExitTarget:';
 
 export type RoomThreadExitTarget = {
@@ -12,10 +17,16 @@ export type RoomThreadExitTarget = {
   returnToOrigin?: boolean;
 };
 
-const roomThreadExitTargetMemory = new Map<string, RoomThreadExitTarget>();
+/** Carries the overview only while a room event URL is being resolved. Never cached. */
+export type PendingThreadOrigin = {
+  roomId: string;
+  eventId: string;
+  exitPath: string;
+  useHistoryBack?: boolean;
+  sessionId?: string;
+};
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null;
+const roomThreadExitTargetMemory = new Map<string, RoomThreadExitTarget>();
 
 export type HomeRoomReveal = 'default' | 'preserve' | 'reveal';
 
@@ -129,4 +140,59 @@ export const getRoomThreadExitTargetFromHistoryState = (
   const entryKey = getHistoryEntryKey(historyState);
   if (!entryKey) return undefined;
   return getStoredRoomThreadExitTarget(entryKey);
+};
+
+export const getLocationRoomThreadExitTarget = (
+  location: Location
+): RoomThreadExitTarget | undefined => {
+  const target = getRoomThreadExitTargetFromHistoryState({
+    key: location.key,
+    usr: location.state,
+  });
+  if (target) return target;
+  const browserState: unknown = typeof window === 'undefined' ? undefined : window.history?.state;
+  return getHistoryEntryKey(browserState) === location.key
+    ? getRoomThreadExitTargetFromHistoryState(browserState)
+    : undefined;
+};
+
+export const withPendingThreadOriginState = (
+  state: unknown,
+  origin: PendingThreadOrigin
+): Record<string, unknown> => ({
+  ...(isRecord(state) ? state : {}),
+  [PENDING_THREAD_ORIGIN_STATE_KEY]: origin,
+});
+
+export const withoutPendingThreadOriginState = (state: unknown): Record<string, unknown> => {
+  const { [PENDING_THREAD_ORIGIN_STATE_KEY]: _pending, ...rest } = isRecord(state) ? state : {};
+  return rest;
+};
+
+export const getPendingThreadOriginFromHistoryState = (
+  historyState: unknown
+): PendingThreadOrigin | undefined => {
+  if (!isRecord(historyState) || !isRecord(historyState.usr)) return undefined;
+  const origin = historyState.usr[PENDING_THREAD_ORIGIN_STATE_KEY];
+  if (!isRecord(origin)) return undefined;
+  const { roomId, eventId, exitPath, useHistoryBack, sessionId } = origin;
+  if (typeof roomId !== 'string' || typeof eventId !== 'string' || typeof exitPath !== 'string') {
+    return undefined;
+  }
+  return {
+    roomId,
+    eventId,
+    exitPath,
+    useHistoryBack: typeof useHistoryBack === 'boolean' ? useHistoryBack : undefined,
+    sessionId: typeof sessionId === 'string' ? sessionId : undefined,
+  };
+};
+
+/** Match the routed event, not the eventual thread permalink (a root or edit can change it). */
+export const getRoutedPendingThreadOrigin = (
+  location: Location
+): PendingThreadOrigin | undefined => {
+  const origin = getPendingThreadOriginFromHistoryState({ usr: location.state });
+  const eventId = decodeRouteParam(location.pathname.split('/')[3] ?? '');
+  return eventId && origin?.eventId === eventId ? origin : undefined;
 };

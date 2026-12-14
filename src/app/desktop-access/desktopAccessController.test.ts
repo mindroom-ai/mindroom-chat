@@ -137,6 +137,7 @@ const createMockBridge = (initialSnapshot: DesktopAccessSnapshot) => {
     removeController: vi.fn(async () => ({ ok: true as const, value: current })),
     revokeAccount: vi.fn(async () => ({ ok: true as const, value: current })),
     revokeAll: vi.fn(async () => ({ ok: true as const, value: current })),
+    checkDirectCapture: vi.fn(async () => ({ ok: true as const, value: undefined })),
     requestPermission: vi.fn(async () => ({ ok: true as const, value: current })),
     relaunch: vi.fn(async () => ({ ok: true as const, value: undefined })),
     listInstalledApps: vi.fn(async () => ({ ok: true as const, value: [] })),

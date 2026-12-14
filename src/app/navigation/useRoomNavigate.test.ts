@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { NavigateOptions } from 'react-router-dom';
+import type { Location, NavigateOptions } from 'react-router-dom';
 import {
   getActivityRoomPath,
   getDirectRoomPath,
@@ -11,7 +11,21 @@ import {
   withSearchParam,
 } from '../routes/pathUtils';
 import { useRoomNavigate } from './useRoomNavigate';
-import { ROOM_THREAD_EXIT_TARGET_STATE_KEY } from '../routes/roomNavigateState';
+import {
+  getPendingThreadOriginFromHistoryState,
+  getRoomThreadExitTargetFromHistoryState,
+  ROOM_THREAD_EXIT_TARGET_STATE_KEY,
+  withPendingThreadOriginState,
+  withRoomThreadExitTargetState,
+} from '../routes/roomNavigateState';
+
+const location = vi.hoisted((): Location<unknown> => ({
+  pathname: '/home/!room:example.org',
+  search: '',
+  hash: '',
+  key: 'room-entry',
+  state: null,
+}));
 
 const mocks = vi.hoisted(() => ({
   isNativeIOS: vi.fn(() => false),
@@ -46,7 +60,7 @@ const mocks = vi.hoisted(() => ({
   },
   historyState: { idx: 1, key: 'room-entry' },
   replaceState: vi.fn(),
-  location: { pathname: '/home/!room:example.org', search: '', hash: '' },
+  location,
 }));
 
 vi.stubGlobal('window', {
@@ -61,6 +75,7 @@ vi.mock('react-router-dom', async (importOriginal) => {
   return {
     ...actual,
     useNavigate: () => mocks.navigate,
+    useLocation: () => mocks.location,
   };
 });
 
@@ -199,6 +214,150 @@ describe('useRoomNavigate', () => {
     mocks.location.pathname = '/home/!room:example.org';
     mocks.location.search = '';
     mocks.location.hash = '';
+    mocks.location.state = null;
+  });
+
+  describe('in-thread links that opt into an overview origin', () => {
+    const roomA = '!room:example.org';
+    const roomB = '!target:example.org';
+    const space = '!space:example.org';
+    const alias = '#space:example.org';
+    const spaceThreads = (address: string) => `/${encodeURIComponent(address)}/threads/`;
+    const optIn = { preserveOverviewOrigin: true };
+    const openFrom = (exitPath: string, threadId = '$a', sessionId?: string) => {
+      mocks.location.search = '?threadId=%24a';
+      mocks.location.state = withRoomThreadExitTargetState(null, {
+        roomId: roomA,
+        threadId,
+        exitPath,
+        returnToOrigin: true,
+        useHistoryBack: false,
+        sessionId,
+      });
+    };
+    const lastOptions = () => mocks.navigate.mock.lastCall?.[1] as NavigateOptions | undefined;
+
+    it.each([
+      ['/threads/', true, true, 'join', true],
+      [spaceThreads(alias), true, false, 'join', true],
+      [spaceThreads(space), true, false, 'join', true],
+      [spaceThreads(space), false, false, 'join', false],
+      [spaceThreads(space), true, true, 'join', false],
+      [`${spaceThreads(space)}?needsYouOutside=1`, true, false, 'join', false],
+      ['/threads/', true, false, 'invite', false],
+      ['/activity/', true, false, 'join', false],
+    ] as const)(
+      'on %s (same Space=%s, DM=%s, membership=%s) inherits=%s',
+      (path, inSpace, dm, membership, eligible) => {
+        mocks.aliases.set(alias, space);
+        mocks.memberships.set(roomB, membership);
+        if (inSpace) mocks.roomToParents.set(roomB, new Set([space]));
+        if (dm) mocks.mDirects.add(roomB);
+        openFrom(path);
+        const { getSnapshot, renderer } = renderHookHarness();
+        const { navigateRoom, navigateRoomThread } = getSnapshot();
+
+        navigateRoomThread(roomB, '$b', undefined, optIn);
+        expect(lastOptions()?.replace === true).toBe(eligible);
+        const target = getRoomThreadExitTargetFromHistoryState({ usr: lastOptions()?.state });
+        expect(target?.returnToOrigin === true).toBe(eligible);
+        if (eligible)
+          expect(target).toMatchObject({
+            roomId: roomB,
+            threadId: '$b',
+            exitPath: path,
+            useHistoryBack: false,
+          });
+
+        navigateRoom(roomB, '$event', optIn);
+        expect(lastOptions()?.replace === true).toBe(eligible);
+        const pending = getPendingThreadOriginFromHistoryState({ usr: lastOptions()?.state });
+        if (eligible)
+          expect(pending).toMatchObject({
+            roomId: roomB,
+            eventId: '$event',
+            exitPath: path,
+            useHistoryBack: false,
+          });
+        else expect(pending).toBeUndefined();
+        renderer.unmount();
+      }
+    );
+
+    it('never inherits for an explicit room open, plain room link, or another thread/account', () => {
+      mocks.memberships.set(roomB, 'join');
+      const { getSnapshot, renderer } = renderHookHarness();
+      const { navigateRoom, navigateRoomThread } = getSnapshot();
+      openFrom('/threads/');
+      navigateRoom(roomB, '$event');
+      expect(lastOptions()).toBeUndefined();
+      navigateRoom(roomB, undefined, optIn);
+      expect(lastOptions()).toEqual({});
+      openFrom('/threads/', '$other');
+      navigateRoomThread(roomB, '$b', undefined, optIn);
+      expect(lastOptions()?.replace).toBeUndefined();
+      openFrom('/threads/', '$a', 'another-account');
+      navigateRoom(roomB, '$event', optIn);
+      expect(lastOptions()).toEqual({});
+      renderer.unmount();
+    });
+
+    it.each([undefined, '$reply'])(
+      'promotes the routed event even when the thread permalink event is %s',
+      (eventId) => {
+        mocks.memberships.set(roomB, 'join');
+        mocks.location.pathname = getHomeRoomPath(roomB, '$routed');
+        mocks.location.state = withPendingThreadOriginState(
+          { source: 'mention' },
+          {
+            roomId: roomB,
+            eventId: '$routed',
+            exitPath: '/threads/',
+          }
+        );
+        const { getSnapshot, renderer } = renderHookHarness();
+        const replace = { ...optIn, replace: true, state: mocks.location.state };
+        getSnapshot().navigateRoomThread(roomB, '$root', eventId, replace);
+        expect(lastOptions()).toMatchObject({ replace: true, state: { source: 'mention' } });
+        expect(
+          getPendingThreadOriginFromHistoryState({ usr: lastOptions()?.state })
+        ).toBeUndefined();
+        expect(
+          getRoomThreadExitTargetFromHistoryState({ usr: lastOptions()?.state })
+        ).toMatchObject({
+          threadId: '$root',
+          roomId: roomB,
+          exitPath: '/threads/',
+          returnToOrigin: true,
+        });
+        renderer.unmount();
+      }
+    );
+
+    it('preserves Jump to Latest and same-Space recovery but drops the origin on cross-Space recovery', () => {
+      openFrom(spaceThreads(space));
+      mocks.memberships.set(roomA, 'join');
+      mocks.memberships.set(roomB, 'join');
+      mocks.roomToParents.set(roomA, new Set([space]));
+      mocks.roomToParents.set(roomB, new Set([space]));
+      const { getSnapshot, renderer } = renderHookHarness();
+      const replace = { ...optIn, replace: true };
+      for (const roomId of [roomA, roomB]) {
+        getSnapshot().navigateRoomThread(roomId, '$a', undefined, replace);
+        expect(
+          getRoomThreadExitTargetFromHistoryState({ usr: lastOptions()?.state })
+        ).toMatchObject({
+          roomId,
+          threadId: '$a',
+          exitPath: spaceThreads(space),
+          returnToOrigin: true,
+        });
+      }
+      mocks.roomToParents.delete(roomB);
+      getSnapshot().navigateRoomThread(roomB, '$a', undefined, replace);
+      expect(lastOptions()).toEqual({ replace: true });
+      renderer.unmount();
+    });
   });
 
   it('marks pushed thread opens for history back without rewriting the current entry', () => {

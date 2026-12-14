@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { touchInlineReach } from '../../ui/kit/Button.css';
 import { Label } from '../../ui/kit/Fields.css';
 import { Segment as SegmentControl } from '../../ui/styles/Segmented.css';
 
@@ -26,7 +27,11 @@ export const Segment = style([
     flex: 1,
     minInlineSize: 0,
     overflowWrap: 'anywhere',
-    selectors: { '&&': { whiteSpace: 'normal', lineHeight: 1.35 } },
+    vars: { [touchInlineReach]: toRem(1) },
+    // Keep KitButton's border geometry instead of the shared segment's borderless reset.
+    selectors: {
+      '&&': { border: '1px solid transparent', whiteSpace: 'normal', lineHeight: 1.35 },
+    },
   },
 ]);
 export const Note = style({

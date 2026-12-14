@@ -1,3 +1,4 @@
+import type { BottomFollowOwner, ScrollToBottomState } from './bottomFollowOwner';
 import {
   useCallback,
   useEffect,
@@ -13,7 +14,6 @@ import type {
   ScrollToElement,
   ScrollToItem,
 } from './useVirtualPaginator';
-import type { ScrollToBottomState } from './roomFocusScrollController';
 import type { ThreadBackPaginationController } from './threadBackPaginationController';
 import { useViewScopedFlag, type ViewScopedFlag } from './roomTimelineViewScope';
 import {
@@ -84,7 +84,7 @@ export const scrollToLatestEnd = (
   else scrollToBottom(element, behavior);
 };
 
-/** Whether the view is within the follow threshold of the rows' latest end (`scrollToLatestEnd`). */
+/** Whether the view is within the Jump to Latest threshold of the rows' latest end. */
 export const isNearLatestEnd = (element: HTMLElement, latestAtTop: boolean): boolean => {
   const { scrollHeight, scrollTop, clientHeight } = element;
   if (latestAtTop) return scrollTop <= TIMELINE_BOTTOM_THRESHOLD_PX;
@@ -93,7 +93,7 @@ export const isNearLatestEnd = (element: HTMLElement, latestAtTop: boolean): boo
 
 /**
  * Whether the latest-end anchor (the mark at the rows' latest end) is within `reach` (by default
- * the follow threshold) of the scroll area, so the reader counts as at the latest end: at most
+ * the Jump to Latest threshold) of the scroll area, so the reader counts as at the latest end: at most
  * that far below its lower edge or, with the newest row first, above its upper edge. Without a
  * scroll area, the window's.
  */
@@ -109,21 +109,6 @@ export const isLatestAnchorInReach = (
   const lowerEdge = areaRect?.bottom ?? window.innerHeight;
   return anchorRect.top <= lowerEdge + reach;
 };
-
-/**
- * Whether the scroll area is at its bottom now, or with `latestAtTopRef` at the rows' latest end;
- * before it mounts, the last known answer.
- */
-export const useViewportAtBottomNow = (
-  scrollRef: MutableRefObject<HTMLElement | null>,
-  atBottomRef: MutableRefObject<boolean>,
-  latestAtTopRef?: MutableRefObject<boolean>
-) =>
-  useCallback(() => {
-    const element = scrollRef.current;
-    if (!element) return atBottomRef.current;
-    return isNearLatestEnd(element, !!latestAtTopRef?.current);
-  }, [atBottomRef, latestAtTopRef, scrollRef]);
 
 /**
  * A place in the room's rows: the row of `eventId` starts `offset` px below the scroll area's top.
@@ -234,45 +219,34 @@ export const useFlickStop = (getScrollElement: () => HTMLElement | null): (() =>
  */
 export const useGestureBottomPins = ({
   backController,
-  scrollToBottomRef,
   readerScrolledRef,
   onFirstGesture,
   onThreadTakeover,
+  bottomFollow,
 }: {
   backController?: ThreadBackPaginationController;
-  scrollToBottomRef: MutableRefObject<ScrollToBottomState>;
   /** Whether the reader has scrolled the view shown now. */
   readerScrolledRef: MutableRefObject<ViewScopedFlag>;
   /** Runs once per view, at the reader's first gesture. */
   onFirstGesture: () => void;
   /** Cancels any active programmatic scroll when the reader gestures in a thread. */
   onThreadTakeover?: () => void;
+  bottomFollow: BottomFollowOwner;
 }) => {
-  // The request count when the reader last touched, scrolled or pressed a key.
-  const countAtGestureRef = useRef<number | undefined>(undefined);
   const onThreadTakeoverRef = useLatestRef(onThreadTakeover);
-  const onThreadGesture = useCallback(() => {
-    onThreadTakeoverRef.current?.();
-    const { count } = scrollToBottomRef.current;
-    backController?.cancelOpenBottomPin(count);
-    countAtGestureRef.current = count;
-    if (readerScrolledRef.current.value) return;
-    readerScrolledRef.current.value = true;
-    onFirstGesture();
-  }, [backController, onFirstGesture, onThreadTakeoverRef, readerScrolledRef, scrollToBottomRef]);
-  /** The room rows' gestures (`useTimelineLiveEnd`), which have no opening pin to end. */
+  // useTimelineLiveEnd releases the room's pin before notifying us of reader intent.
   const onRoomGesture = useCallback(() => {
-    countAtGestureRef.current = scrollToBottomRef.current.count;
     if (readerScrolledRef.current.value) return;
     readerScrolledRef.current.value = true;
     onFirstGesture();
-  }, [onFirstGesture, readerScrolledRef, scrollToBottomRef]);
-  const shouldApplyBottomPin = useCallback(
-    (count: number) =>
-      count !== countAtGestureRef.current && (backController?.shouldApplyBottomPin(count) ?? true),
-    [backController]
-  );
-  return { onThreadGesture, onRoomGesture, shouldApplyBottomPin };
+  }, [onFirstGesture, readerScrolledRef]);
+  const onThreadGesture = useCallback(() => {
+    bottomFollow.disarm();
+    onThreadTakeoverRef.current?.();
+    backController?.suppressOpenBottomPin();
+    onRoomGesture();
+  }, [backController, bottomFollow, onRoomGesture, onThreadTakeoverRef]);
+  return { onThreadGesture, onRoomGesture };
 };
 
 /**

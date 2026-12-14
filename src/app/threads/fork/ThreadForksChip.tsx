@@ -92,7 +92,9 @@ export function ThreadForksChip({ room, forks }: { room: Room; forks: ThreadFork
                       fork={fork}
                       onOpen={() => {
                         setAnchor(undefined);
-                        navigateRoomThread(room.roomId, fork.threadId);
+                        navigateRoomThread(room.roomId, fork.threadId, undefined, {
+                          preserveOverviewOrigin: true,
+                        });
                       }}
                     />
                   ))}

@@ -124,8 +124,8 @@ describe('useRoomLiveRenderController pending thread replies', () => {
     renderer.unmount();
   });
 
-  it('arms smooth bottom-follow when a local echo arrives near the bottom', () => {
-    const { emitPendingReply, renderer, scrollToBottomRef } = renderController(600);
+  it('arms smooth bottom-follow when a local echo arrives 60px above the bottom', () => {
+    const { emitPendingReply, renderer, scrollToBottomRef } = renderController(540);
 
     act(() => emitPendingReply(makePendingReply()));
 

@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SWIPE_PRIORITY } from '../../navigation/interactiveSwipe';
 import { ImageViewer } from './ImageViewer';
 
-vi.mock('../../matrix/matrix', () => ({ downloadMedia: async () => new Blob(['picture']) }));
+const downloadMedia = vi.hoisted(() => vi.fn(async (_src: string) => new Blob(['picture'])));
+vi.mock('../../matrix/matrix', () => ({ downloadMedia }));
 const saveFile = vi.hoisted(() => vi.fn(async (_blob?: Blob, _fileName?: string) => true));
 vi.mock('../../native/nativeFileSave', () => ({ saveFile }));
 const edgeSwipe = vi.hoisted(() => ({
@@ -448,8 +449,27 @@ describe('ImageViewer loading', () => {
 });
 
 describe('ImageViewer download', () => {
-  it("keeps the next picture's save showing Saving when the one before finishes later", async () => {
+  beforeEach(() => {
+    downloadMedia.mockClear();
     saveFile.mockClear();
+  });
+
+  it('adds an image suffix to an inline label without changing alt text or the save MIME', async () => {
+    const alt = 'Sample v2.1 overview';
+    downloadMedia.mockResolvedValueOnce(new Blob(['picture'], { type: 'image/png' }));
+    render(
+      <ImageViewer src="blob:sample" alt={alt} inferDownloadExtension requestClose={vi.fn()} />
+    );
+    expect(screen.getByRole('img', { name: alt })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    await waitFor(() => expect(saveFile).toHaveBeenCalledOnce());
+    expect(downloadMedia).toHaveBeenCalledExactlyOnceWith('blob:sample');
+    const [savedBlob, savedName] = saveFile.mock.calls[0] ?? [];
+    expect(savedBlob?.type).toBe('application/octet-stream');
+    expect(savedName).toBe('Sample v2.1 overview.png');
+  });
+
+  it("keeps the next picture's save showing Saving when the one before finishes later", async () => {
     let finishA!: (saved: boolean) => void;
     saveFile.mockImplementationOnce(
       () =>
@@ -485,7 +505,6 @@ describe('ImageViewer download', () => {
     ['converted display copy', 'blob:converted-jpeg', undefined],
     ['failed display decode', undefined, vi.fn()],
   ])('saves original downloadBlob bytes for %s', async (_label, src, onRetry) => {
-    saveFile.mockClear();
     saveFile.mockResolvedValueOnce(true);
     const originalHeic = new Blob(['raw-heic-bytes'], { type: 'image/heic' });
     render(
@@ -493,7 +512,8 @@ describe('ImageViewer download', () => {
         src={src}
         downloadBlob={originalHeic}
         onRetry={onRetry}
-        alt="photo.heic"
+        alt="Original photo"
+        inferDownloadExtension
         requestClose={vi.fn()}
       />
     );
@@ -502,7 +522,9 @@ describe('ImageViewer download', () => {
     fireEvent.click(button);
     await waitFor(() => expect(saveFile).toHaveBeenCalledOnce());
     const [savedBlob, savedName] = saveFile.mock.calls[0] ?? [];
-    expect(savedName).toBe('photo.heic');
-    expect(savedBlob?.size).toBe(originalHeic.size);
+    expect(savedName).toBe('Original photo.heic');
+    expect(downloadMedia).not.toHaveBeenCalled();
+    expect(savedBlob?.type).toBe('application/octet-stream');
+    expect(await savedBlob?.text()).toBe('raw-heic-bytes');
   });
 });

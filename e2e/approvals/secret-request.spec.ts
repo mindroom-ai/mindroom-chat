@@ -528,6 +528,11 @@ test('an error after Save from the keyboard leaves the focus on Save to retry', 
   await expect(save).toBeFocused();
   await expect(save).not.toHaveAttribute('aria-disabled', 'true');
   await expect(seeded.field).toHaveValue(key);
+
+  const fieldBox = await seeded.field.boundingBox();
+  const saveBox = await save.boundingBox();
+  if (!fieldBox || !saveBox) throw new Error('The key field and Save must be visible');
+  expect(Math.abs(saveBox.y - fieldBox.y), 'Save stays aligned with the key field').toBeLessThan(1);
 });
 
 test('the requester sends a temporary secret and chooses to keep it for 24 hours', async ({

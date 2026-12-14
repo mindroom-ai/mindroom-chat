@@ -195,7 +195,7 @@ export const useDesktopAccessSnapshot = ({
       deviceSnapshot && accountKey ? scopeDesktopAccessSnapshot(deviceSnapshot, accountKey) : null,
     [accountKey, deviceSnapshot]
   );
-  return { snapshot, deviceSnapshot, loading, error };
+  return { snapshot, deviceSnapshot, loading, error, refresh };
 };
 
 export const cachedDesktopAccessSnapshot = (): DesktopAccessSnapshot | null =>

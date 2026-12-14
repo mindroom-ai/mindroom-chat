@@ -9,16 +9,13 @@ import {
   Room,
 } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { buildThreadRecord, buildThreadRecordMap } from './threadRecord';
-import type { CachedThreadReply } from './threadPresentation';
+import { buildThreadRecord, buildThreadRecordMap, type ThreadHistory } from './threadRecord';
+import { threadRecordSearchText } from './threadFreeText';
 import {
   resolveCachedOverviewUpdate,
   resolveFetchedRelationOverviewUpdate,
 } from '../../threads/overview/threadOverviewCacheHydration';
-import {
-  applyThreadOverviewCachedMetadataUpdates,
-  createEmptyThreadOverviewCachedMetadata,
-} from '../../threads/overview/threadOverviewCacheMetadata';
+import { applyThreadOverviewCachedMetadataUpdates } from '../../threads/overview/threadOverviewCacheMetadata';
 import * as threadUtils from './threadUtils';
 import * as roomThreadList from './roomThreadList';
 import { trackPendingThreadEvent } from '../cache/pendingThreadEvents';
@@ -75,6 +72,39 @@ const makeRoom = ({
   }) as unknown as Room;
 
 describe('buildThreadRecord', () => {
+  it('does not reintroduce a removed detached edit through the root preview or search', () => {
+    const room = makeRoom();
+    const root = new MatrixEvent({
+      room_id: room.roomId,
+      event_id: '$root',
+      sender: '@sender:server',
+      origin_server_ts: 100,
+      type: 'm.room.message',
+      content: { msgtype: 'm.text', body: 'Original' },
+    });
+    root.makeReplaced(
+      new MatrixEvent({
+        ...root.event,
+        event_id: '$removed',
+        origin_server_ts: 200,
+        content: {
+          msgtype: 'm.text',
+          body: '* Stale',
+          'm.new_content': { msgtype: 'm.text', body: 'Stale' },
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$root' },
+        },
+      })
+    );
+    const options = { room, threadRootId: '$root', threadRootEvent: root };
+    const before = buildThreadRecord(options).presentation.rootSource!;
+    expect(before.edit?.eventId).toBe('$removed');
+    Object.assign(room, { redactedBundledEdits: new Set(['$removed']) });
+    const record = buildThreadRecord({ ...options, history: { root: before } });
+    expect(threadRecordSearchText(record)).not.toContain('Stale');
+    expect(record.presentation.rootPreviewText).toBe('Original');
+    expect(record.presentation.rootSource?.edit).toBeUndefined();
+  });
+
   it('shares one visible-reply snapshot within a build and refreshes it after redaction', () => {
     const root = makeEvent({ eventId: '$root', sender: '@me:server', body: 'Root' });
     const reply = makeEvent({
@@ -197,12 +227,16 @@ describe('buildThreadRecord', () => {
     const loaded = [root, caption];
     const thread = Object.assign(makeSdkThread(root, loaded, 1), { replyToEvent: caption });
     const room = makeRoom({ rootEvent: root, thread });
-    const build = (fallbackLatestReplyPreviewText?: string, fallbackLatestReplyTs?: number) =>
+    const build = (text?: string, edit?: { eventId: string; ts: number }) =>
       buildThreadRecord({
         room,
         threadRootId: '$root',
-        fallbackLatestReplyPreviewText,
-        fallbackLatestReplyTs,
+        history: {
+          reply:
+            text || edit
+              ? { eventId: '$caption', ts: 1500, text, edit, senderId: caption.getSender() }
+              : undefined,
+        },
       });
     expect(build()).toMatchObject({
       foldedAttachmentReplies: 1,
@@ -210,6 +244,21 @@ describe('buildThreadRecord', () => {
       presentation: { rootPreviewText: 'The notes', latestReplyPreviewText: undefined },
     });
     expect(build('The notes').presentation.latestReplyPreviewText).toBeUndefined();
+    const edit = { eventId: '$change', ts: 2000 };
+    const revised = build('Revised caption', edit);
+    expect(revised).toMatchObject({
+      foldedAttachmentReplies: 1,
+      presentation: {
+        rootPreviewText: 'Revised caption',
+        latestReplyPreviewText: undefined,
+        captionSource: { edit: { eventId: '$change' } },
+      },
+    });
+    expect(threadRecordSearchText(revised)).not.toContain('The notes');
+    expect(build(undefined, edit)).toMatchObject({
+      foldedAttachmentReplies: 1,
+      presentation: { rootPreviewText: 'notes.txt', latestReplyPreviewText: undefined },
+    });
     const restored = buildThreadRecord({
       room,
       threadRootId: '$root',
@@ -233,6 +282,13 @@ describe('buildThreadRecord', () => {
       messageCount: 1,
     });
     expect(restored.presentation.replySource).toBeUndefined();
+    loaded.push(...makeReplies(1));
+    expect(build()).toMatchObject({
+      foldedAttachmentReplies: 1,
+      status: { replyCount: 2 },
+      presentation: { latestReplyPreviewText: 'Reply 0' },
+    });
+    loaded.pop();
     // An independent reply can arrive between the root and the final part of the send.
     const independent = new MatrixEvent({
       ...caption.event,
@@ -263,7 +319,12 @@ describe('buildThreadRecord', () => {
         },
       },
     });
-    expect(build('Newer cached reply', 3000).presentation).toMatchObject({
+    const newer = buildThreadRecord({
+      room,
+      threadRootId: '$root',
+      history: { reply: { eventId: '$newer', text: 'Newer cached reply', ts: 3000 } },
+    });
+    expect(newer.presentation).toMatchObject({
       rootPreviewText: 'The notes',
       latestReplyPreviewText: 'Newer cached reply',
     });
@@ -271,7 +332,7 @@ describe('buildThreadRecord', () => {
     expect(build().foldedAttachmentReplies).toBeUndefined();
   });
 
-  it('counts a text-anchored reply once unless a member owns a row, and updates the preview', () => {
+  const relatedSend = () => {
     const key = 'org.example.source_id';
     const root = makeRootWithServerCount(5);
     const reply = (id: string, content: Record<string, unknown>) =>
@@ -307,17 +368,6 @@ describe('buildThreadRecord', () => {
       retainedAttachmentReplies: replies,
       fallbackReplyCountMap: new Map([['$root', 5]]),
     };
-    for (const record of [
-      buildThreadRecord(options),
-      buildThreadRecordMap(retainedOptions).get('$root'),
-    ]) {
-      expect(record).toMatchObject({
-        foldedAttachmentReplies: 2,
-        status: { replyCount: 5 },
-        presentation: { latestReplyPreviewText: 'My reply', messageCount: 5 },
-        cache: { expectedReplyCount: 5 },
-      });
-    }
     const editedOwner = (body: string, ts: number) => {
       const event = new MatrixEvent({ ...text.event });
       event.makeReplaced(
@@ -336,87 +386,38 @@ describe('buildThreadRecord', () => {
       return event;
     };
     const retainedText = editedOwner('Edited reply', 4000);
-    const withCachedReplies = (fallbackReplyMap: ReadonlyMap<string, CachedThreadReply>) =>
-      buildThreadRecordMap({
-        ...retainedOptions,
-        retainedAttachmentReplies: [first, retainedText, tail],
-        fallbackReplyMap,
-      }).get('$root');
-    const cacheRoom = new Room(
-      room.roomId,
-      createClient({ baseUrl: 'https://example.org' }),
-      '@viewer:example.org'
-    );
-    const fromCache = (event: MatrixEvent, source: 'fetched' | 'disk') => {
-      const options = {
-        rootId: '$root',
-        room: cacheRoom,
-        currentRecord: withCachedReplies(new Map()),
-      };
-      const edit = event.replacingEvent();
-      const update =
-        source === 'fetched'
-          ? resolveFetchedRelationOverviewUpdate({ ...options, events: [event] })
-          : resolveCachedOverviewUpdate({
-              ...options,
-              mapper: (raw) => new MatrixEvent(raw),
-              cachedPage: {
-                events: (edit ? [event, edit] : [event]).map((entry) => ({
-                  ...entry.event,
-                  event_id: entry.getId()!,
-                  origin_server_ts: entry.getTs(),
-                })),
-                hasMoreBefore: false,
-              },
-              showCompactRoomView: true,
-              compactCachedThreadRootBodyMap: new Map(),
-              compactThreadRootBodyMap: new Map(),
-            });
-      return withCachedReplies(
-        applyThreadOverviewCachedMetadataUpdates(
-          createEmptyThreadOverviewCachedMetadata(),
-          update ? [update] : [],
-          {
-            includeCompactRootBody: false,
-          }
-        ).replyMap
-      );
+    const ownerPreview = {
+      latestReplyPreviewText: 'Edited reply',
+      latestReplyTs: 4000,
+      replySource: { eventId: '$description', ts: 2000, edit: { eventId: '$edit-4000' } },
     };
-    const ownerPreview = { latestReplyPreviewText: 'Edited reply', latestReplyTs: 4000 };
-    const sameSenderReply = new MatrixEvent({
-      ...text.event,
-      event_id: '$same-sender',
-      origin_server_ts: 3000,
-      content: { ...text.getContent(), body: 'Newer reply from the same sender' },
-    });
-    const read = (event: MatrixEvent) => {
-      const fromFetched = fromCache(event, 'fetched')?.presentation;
-      const fromDisk = fromCache(event, 'disk')?.presentation;
-      expect(fromDisk).toEqual(fromFetched);
-      return fromFetched;
+    return {
+      room,
+      thread,
+      options,
+      retainedOptions,
+      text,
+      first,
+      tail,
+      retainedText,
+      editedOwner,
+      ownerPreview,
     };
-    expect(read(tail)).toMatchObject(ownerPreview);
-    expect(read(editedOwner('First edit', 3000))).toMatchObject(ownerPreview);
-    expect(read(sameSenderReply)).toMatchObject({
-      latestReplyPreviewText: 'Newer reply from the same sender',
-      latestReplyTs: 3000,
-    });
-    expect(
-      withCachedReplies(
-        new Map([
-          ['$root', { text: 'Newer ordinary reply', ts: 3000, senderId: '@replier:example.org' }],
-        ])
-      )
-    ).toMatchObject({
-      foldedAttachmentReplies: 2,
-      status: { replyCount: 5 },
-      presentation: {
-        messageCount: 5,
-        latestReplyPreviewText: 'Newer ordinary reply',
-        latestReplyTs: 3000,
-        lastSenderId: '@replier:example.org',
-      },
-    });
+  };
+
+  it('counts a text-anchored reply once unless a member owns a row, and updates the preview', () => {
+    const { room, thread, options, retainedOptions } = relatedSend();
+    for (const record of [
+      buildThreadRecord(options),
+      buildThreadRecordMap(retainedOptions).get('$root'),
+    ]) {
+      expect(record).toMatchObject({
+        foldedAttachmentReplies: 2,
+        status: { replyCount: 5 },
+        presentation: { latestReplyPreviewText: 'My reply', messageCount: 5 },
+        cache: { expectedReplyCount: 5 },
+      });
+    }
     expect(thread.length).toBe(5);
     expect(
       buildThreadRecord({ ...options, relatedAttachments: undefined }).foldedAttachmentReplies
@@ -447,6 +448,141 @@ describe('buildThreadRecord', () => {
     expect(buildThreadRecord(options)).toMatchObject({
       foldedAttachmentReplies: 2,
       presentation: { latestReplyPreviewText: 'My reply', messageCount: 5 },
+    });
+  });
+
+  it('resolves a Classic-only owner against edits retained in room relations', () => {
+    const { retainedOptions, text, retainedText, ownerPreview } = relatedSend();
+    const room = new Room(
+      retainedOptions.room.roomId,
+      createClient({ baseUrl: 'https://example.org' }),
+      '@me:server'
+    );
+    room.relations.aggregateChildEvent(retainedText.replacingEvent()!);
+    const record = buildThreadRecordMap({ ...retainedOptions, room }).get('$root');
+    expect(record).toMatchObject({ foldedAttachmentReplies: 2, presentation: ownerPreview });
+    expect(text.replacingEvent()).toBeFalsy();
+  });
+
+  it('applies a clear or a removal before projecting the owner of a bundled file', () => {
+    const { options, text, first, tail, retainedText, ownerPreview } = relatedSend();
+    // The live segment can still carry the unedited owner and a bundled file.
+    const both = { ...options, retainedAttachmentReplies: [first, retainedText, tail] };
+    expect(buildThreadRecord(both).presentation).toMatchObject(ownerPreview);
+    const clear = { eventId: '$clear', ts: 5000 };
+    const cleared = buildThreadRecord({
+      ...both,
+      history: {
+        reply: {
+          eventId: '$description',
+          senderId: text.getSender(),
+          ts: 2000,
+          edit: clear,
+        },
+      },
+    });
+    expect(cleared).toMatchObject({
+      foldedAttachmentReplies: 2,
+      presentation: {
+        replySource: { eventId: '$description', ts: 2000, edit: clear },
+        latestReplyPreviewText: undefined,
+      },
+    });
+    expect(threadRecordSearchText(cleared)).not.toMatch(/My reply|Edited reply|First|Last/);
+    expect(
+      buildThreadRecord({ ...both, history: { removed: ['$edit-4000'] } }).presentation
+    ).toMatchObject({
+      latestReplyPreviewText: 'My reply',
+      replySource: { eventId: '$description' },
+    });
+    const removed = buildThreadRecord({ ...both, history: { removed: ['$description'] } });
+    expect(removed.foldedAttachmentReplies).toBeUndefined();
+    expect(removed.presentation.latestReplyPreviewText).toBe('Last');
+    expect(text.replacingEvent()).toBeFalsy();
+  });
+
+  it('compares fetched and cached replies to the retained owner by ID and activity', () => {
+    const { room, retainedOptions, text, first, tail, retainedText, editedOwner, ownerPreview } =
+      relatedSend();
+    const withCachedReplies = (historyMap: ReadonlyMap<string, ThreadHistory>) =>
+      buildThreadRecordMap({
+        ...retainedOptions,
+        retainedAttachmentReplies: [first, retainedText, tail],
+        historyMap,
+      }).get('$root');
+    const cacheRoom = new Room(
+      room.roomId,
+      createClient({ baseUrl: 'https://example.org' }),
+      '@viewer:example.org'
+    );
+    const fromCache = (event: MatrixEvent, source: 'fetched' | 'disk') => {
+      const options = {
+        rootId: '$root',
+        room: cacheRoom,
+      };
+      const edit = event.replacingEvent();
+      const update =
+        source === 'fetched'
+          ? resolveFetchedRelationOverviewUpdate({ ...options, events: [event] })
+          : resolveCachedOverviewUpdate({
+              ...options,
+              mapper: (raw) => new MatrixEvent(raw),
+              cachedPage: {
+                events: (edit ? [event, edit] : [event]).map((entry) => ({
+                  ...entry.event,
+                  event_id: entry.getId()!,
+                  origin_server_ts: entry.getTs(),
+                })),
+                hasMoreBefore: false,
+              },
+            });
+      return withCachedReplies(
+        applyThreadOverviewCachedMetadataUpdates(cacheRoom, new Map(), update ? [update] : [])
+      );
+    };
+    const sameSenderReply = new MatrixEvent({
+      ...text.event,
+      event_id: '$same-sender',
+      origin_server_ts: 3000,
+      content: { ...text.getContent(), body: 'Newer reply from the same sender' },
+    });
+    const read = (event: MatrixEvent) => {
+      const fromFetched = fromCache(event, 'fetched')?.presentation;
+      const fromDisk = fromCache(event, 'disk')?.presentation;
+      expect(fromDisk).toEqual(fromFetched);
+      return fromFetched;
+    };
+    expect(read(tail)).toMatchObject(ownerPreview);
+    expect(read(editedOwner('First edit', 3000))).toMatchObject(ownerPreview);
+    expect(read(sameSenderReply)).toMatchObject({
+      latestReplyPreviewText: 'Newer reply from the same sender',
+      latestReplyTs: 3000,
+    });
+    expect(
+      withCachedReplies(
+        new Map([
+          [
+            '$root',
+            {
+              reply: {
+                eventId: '$newer',
+                text: 'Newer ordinary reply',
+                ts: 3000,
+                senderId: '@replier:example.org',
+              },
+            },
+          ],
+        ])
+      )
+    ).toMatchObject({
+      foldedAttachmentReplies: 2,
+      status: { replyCount: 5 },
+      presentation: {
+        messageCount: 5,
+        latestReplyPreviewText: 'Newer ordinary reply',
+        latestReplyTs: 3000,
+        lastSenderId: '@replier:example.org',
+      },
     });
   });
 
@@ -540,7 +676,11 @@ describe('buildThreadRecord', () => {
       thread: makeSdkThread(rootEvent, makeReplies(13), 24),
     });
 
-    const record = buildThreadRecord({ room, threadRootId: '$root', fallbackMessageCount: 13 });
+    const record = buildThreadRecord({
+      room,
+      threadRootId: '$root',
+      history: { messageCount: 13 },
+    });
 
     expect(record.presentation.messageCount).toBe(24);
     expect(record.status.replyCount).toBe(24);
@@ -554,7 +694,7 @@ describe('buildThreadRecord', () => {
       room,
       threadRootId: '$root',
       threadRootEvent: rootEvent,
-      fallbackMessageCount: 13,
+      history: { messageCount: 13 },
     });
 
     expect(record.presentation.messageCount).toBe(24);
@@ -570,7 +710,7 @@ describe('buildThreadRecord', () => {
       threadRootId: '$root',
       threadRootEvent: rootEvent,
       fallbackReplyCount: 1,
-      fallbackMessageCount: 13,
+      history: { messageCount: 13 },
     });
 
     expect(record.presentation.messageCount).toBe(13);
@@ -585,7 +725,7 @@ describe('buildThreadRecord', () => {
       thread: makeSdkThread(rootEvent, [rootEvent, ...makeReplies(1)], 1),
     });
 
-    const record = buildThreadRecord({ room, threadRootId: '$root', fallbackMessageCount: 2 });
+    const record = buildThreadRecord({ room, threadRootId: '$root', history: { messageCount: 2 } });
 
     expect(record.presentation.messageCount).toBe(1);
     expect(record.status.replyCount).toBe(1);
@@ -605,7 +745,7 @@ describe('buildThreadRecord', () => {
       threadRootId: '$root',
       threadRootEvent: rootEvent,
       fallbackReplyCount: 12,
-      fallbackMessageCount: 12,
+      history: { messageCount: 12 },
     };
 
     const record = buildThreadRecord(options);
@@ -680,9 +820,15 @@ describe('buildThreadRecord', () => {
         messageCount: 8,
         generatedTs: 2000,
       },
-      rootPreviewText: 'Cached root preview',
-      fallbackLatestReplyPreviewText: 'stale cached reply',
-      fallbackMessageCount: 4,
+      history: {
+        root: {
+          eventId: '$root',
+          edit: { eventId: '$edit', ts: 2000 },
+          text: 'Cached root preview',
+        },
+        reply: { eventId: '$old', text: 'stale cached reply', ts: 100 },
+        messageCount: 4,
+      },
       scheduledStatus: {
         scheduledTaskCount: 1,
         cronDescription: 'At 09:00',
@@ -835,8 +981,9 @@ describe('buildThreadRecord', () => {
         ],
       ]),
       fallbackReplyCountMap: new Map([['$root', 1]]),
-      rootPreviewTextMap: new Map([['$root', 'Cached root']]),
-      fallbackMessageCountMap: new Map([['$root', 1]]),
+      historyMap: new Map([
+        ['$root', { root: { eventId: '$root', text: 'Cached root' }, messageCount: 1 }],
+      ]),
       fallbackParticipantMap: new Map([['$root', ['@fallback:server']]]),
       threadResolutionMap: new Map([
         [
@@ -877,7 +1024,7 @@ describe('buildThreadRecord', () => {
     });
   });
 
-  it('builds a per-room record map directly from overview fallback maps', () => {
+  it('builds a per-room record map directly from overview history', () => {
     const rootEvent = makeEvent({
       eventId: '$root',
       sender: '@me:server',
@@ -890,23 +1037,32 @@ describe('buildThreadRecord', () => {
       room,
       threadRootIds: ['$root'],
       threadRootEventMap: new Map([['$root', rootEvent]]),
-      rootPreviewTextMap: new Map([['$root', 'Cached root preview']]),
-      fallbackReplyMap: new Map([
-        ['$root', { text: 'Cached latest reply', senderId: '@cached:server' }],
-      ]),
-      fallbackMessageCountMap: new Map([['$root', 3]]),
-      fallbackLastActivityTsMap: new Map([['$root', 9000]]),
-      cacheCoverageMap: new Map([
+      historyMap: new Map([
         [
           '$root',
           {
-            eventCount: 3,
-            oldestTs: 1000,
-            newestTs: 9000,
-            backwardToken: null,
-            relationSnapshotComplete: true,
-            tailLoaded: true,
-            expectedReplyCount: 3,
+            root: {
+              eventId: '$root',
+              edit: { eventId: '$edit', ts: 2000 },
+              text: 'Cached root preview',
+            },
+            reply: {
+              eventId: '$reply',
+              senderId: '@cached:server',
+              ts: 9000,
+              text: 'Cached latest reply',
+            },
+            messageCount: 3,
+            activity: 9000,
+            coverage: {
+              eventCount: 3,
+              oldestTs: 1000,
+              newestTs: 9000,
+              backwardToken: null,
+              relationSnapshotComplete: true,
+              tailLoaded: true,
+              expectedReplyCount: 3,
+            },
           },
         ],
       ]),

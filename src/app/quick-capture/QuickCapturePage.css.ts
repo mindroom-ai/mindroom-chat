@@ -6,6 +6,7 @@ import {
   type GlobalStyleRule,
 } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { touchInlineReach } from '../ui/kit/Button.css';
 
 /**
  * The widget's own colors: the label, fill and separator colors of a Mac panel in the light and
@@ -248,7 +249,12 @@ export const EntryField = style({
   '@media': { '(pointer: coarse)': { selectors: { '&&&&': { minBlockSize: toRem(44) } } } },
 });
 
-export const EntryTools = style({ ...strip, minBlockSize: toRem(34), columnGap: toRem(4) });
+export const EntryTools = style({
+  ...strip,
+  minBlockSize: toRem(34),
+  columnGap: toRem(4),
+  vars: { [touchInlineReach]: toRem(2) },
+});
 
 const EntryButton = style({
   selectors: { '&&': { inlineSize: toRem(26), minBlockSize: toRem(26), paddingInline: 0 } },
@@ -484,6 +490,8 @@ export const Peek = style({
   rowGap: toRem(8),
   marginBlockStart: toRem(3),
   paddingBlockEnd: toRem(2),
+  // Actions need their full block reach even without an answer or a reply field.
+  '@media': { '(pointer: coarse)': { marginBlockStart: toRem(6), paddingBlockEnd: toRem(6) } },
 });
 
 export const Answer = style({
@@ -503,7 +511,14 @@ export const Sender = style({
   lineHeight: toRem(16),
 });
 
-export const PeekActions = style({ ...strip, gap: toRem(6), flexWrap: 'wrap' });
+export const PeekActions = style({
+  ...strip,
+  columnGap: toRem(6),
+  rowGap: toRem(6),
+  flexWrap: 'wrap',
+  vars: { [touchInlineReach]: toRem(3) },
+  '@media': { '(pointer: coarse)': { rowGap: toRem(12) } },
+});
 
 /** A small push button, as AppKit draws one, for the notice. */
 export const SmallButton = style({

@@ -120,7 +120,7 @@ const getFilteredRoomOverviewEvents = (
 
   const visibleThreadRootIds: string[] = [];
   const absoluteIndexMap = new Map<string, number>();
-  const bodyMap = new Map<string, string>();
+  const eventMap = new Map<string, MatrixEvent>();
 
   renderableEvents.forEach((event, index) => {
     const currentEventId = event.getId();
@@ -131,8 +131,7 @@ const getFilteredRoomOverviewEvents = (
 
     visibleThreadRootIds.push(currentEventId);
     absoluteIndexMap.set(currentEventId, index);
-    const body = event.getContent()?.body;
-    if (typeof body === 'string') bodyMap.set(currentEventId, body);
+    eventMap.set(currentEventId, event);
   });
 
   const activeThreadRootData = compactViewRequested
@@ -140,34 +139,21 @@ const getFilteredRoomOverviewEvents = (
         room,
         visibleIds: visibleThreadRootIds,
         visibleIndexMap: absoluteIndexMap,
-        visibleBodyMap: bodyMap,
+        visibleEventMap: eventMap,
         threads: roomThreads,
       })
     : {
         ids: visibleThreadRootIds,
         indexMap: absoluteIndexMap,
-        bodyMap,
+        eventMap,
       };
-  const activeThreadRootEventMap = new Map<string, MatrixEvent>();
-  renderableEvents.forEach((event) => {
-    const eventId = event.getId();
-    if (eventId && activeThreadRootData.indexMap.has(eventId)) {
-      activeThreadRootEventMap.set(eventId, event);
-    }
-  });
-  roomThreads.forEach((thread) => {
-    if (thread.id && thread.rootEvent && activeThreadRootData.indexMap.has(thread.id)) {
-      activeThreadRootEventMap.set(thread.id, thread.rootEvent);
-    }
-  });
   const recordMap = buildThreadRecordMap({
     room,
     threadRootIds: activeThreadRootData.ids,
-    threadRootEventMap: activeThreadRootEventMap,
+    threadRootEventMap: activeThreadRootData.eventMap,
     summaryMap,
     fallbackSummaryMap: summaryMap,
     fallbackReplyCountMap: threadReplyCountMapForMeta,
-    rootPreviewTextMap: activeThreadRootData.bodyMap,
     fallbackParticipantMap: threadParticipantMap,
     threadResolutionMap,
     currentUserId,

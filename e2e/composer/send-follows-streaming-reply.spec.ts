@@ -1,4 +1,5 @@
-import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
+import { setTimeout as wait } from 'node:timers/promises';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { getHomeserver, getPrimaryCredentials, hasPrimaryCredentials } from '../env';
 import { loginWithPassword } from '../helpers/auth';
 import {
@@ -7,11 +8,16 @@ import {
   loginToMatrix,
   matrixFetch,
   registerAgentAccount,
+  sendLiveReplyFrame,
   sendRoomMessage,
+  setRoomTyping,
+  threadRelation,
   type MatrixSession,
 } from '../helpers/matrix';
 import { CHROMIUM_WITH_SCROLLBARS } from '../helpers/disposableAccounts';
 import { COMPOSER_NAME } from '../helpers/composerName';
+import { threadPath } from '../helpers/threadHistory';
+import { WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
 // Regression: a reader at the bottom sends a message, and right away an agent starts typing and
 // streams its reply as a run of edits. The view must go to the sent message and stay at the
@@ -21,9 +27,17 @@ import { COMPOSER_NAME } from '../helpers/composerName';
 // The conditions match a real desktop: a long conversation with long agent replies (code blocks
 // and the thread summary lines), a wide window, and classic scrollbars.
 
+const VIEWPORT = { width: 2000, height: 1100 };
+const TIMELINE_ROWS = '[data-thread-count], [data-testid="room-virtual-inner"]';
+
 test.use({
-  viewport: { width: 2000, height: 1100 },
-  launchOptions: CHROMIUM_WITH_SCROLLBARS,
+  viewport: VIEWPORT,
+  launchOptions: async ({ browserName }, provide) =>
+    provide(
+      browserName === 'webkit'
+        ? { executablePath: WEBKIT_EXECUTABLE, args: [] }
+        : CHROMIUM_WITH_SCROLLBARS
+    ),
 });
 test.describe.configure({ timeout: 240_000 });
 
@@ -33,7 +47,6 @@ type Fixture = {
   homeserver: string;
   roomId: string;
   rootId?: string;
-  user: MatrixSession;
   agent: MatrixSession;
 };
 
@@ -65,20 +78,31 @@ const longAgentBody = (index: number) =>
     '📍 Now: Recommended shape: coordinator, implementer, reviewer.',
   ].join('\n');
 
-/** The streamed reply after `step` chunks: paragraphs, then a code block that grows. */
-const streamedHtml = (step: number) => {
-  const paragraphs = Array.from(
+const streamedParagraphs = (step: number) =>
+  Array.from(
     { length: Math.min(step, 4) },
-    (_, line) => `<p>Streamed paragraph ${line + 1}: the reply keeps growing as tokens arrive.</p>`
+    (_, line) => `Streamed paragraph ${line + 1}: the reply keeps growing as tokens arrive.`
   );
+const streamedCode = (step: number) =>
+  Array.from({ length: (step - 4) * 3 }, (_, line) => `value_${line} = compute(${line})`);
+
+/** The streamed reply after `step` chunks: paragraphs, then a code block that grows. */
+const streamedContent = (step: number, status: 'streaming' | 'completed') => {
+  const body = `STREAM-STEP-${step}`;
+  const paragraphs = streamedParagraphs(step)
+    .map((paragraph) => `<p>${paragraph}</p>`)
+    .join('');
   const code =
     step > 4
-      ? `<pre><code class="language-py">${Array.from(
-          { length: (step - 4) * 3 },
-          (_, line) => `value_${line} = compute(${line})`
-        ).join('\n')}\n</code></pre>`
+      ? `<pre><code class="language-py">${streamedCode(step).join('\n')}\n</code></pre>`
       : '';
-  return `${paragraphs.join('')}${code}<p>STREAM-STEP-${step}</p>`;
+  return {
+    msgtype: 'm.text',
+    body,
+    format: 'org.matrix.custom.html',
+    formatted_body: `${paragraphs}${code}<p>${body}</p>`,
+    'io.mindroom.stream_status': status,
+  };
 };
 
 const seedFixture = async (surface: 'thread' | 'room'): Promise<Fixture> => {
@@ -104,16 +128,8 @@ const seedFixture = async (surface: 'thread' | 'room'): Promise<Fixture> => {
           body: 'How should the coordinator hand work to the implementer?',
         })
       : undefined;
-  const relation = rootId
-    ? {
-        'm.relates_to': {
-          rel_type: 'm.thread',
-          event_id: rootId,
-          is_falling_back: true,
-          'm.in_reply_to': { event_id: rootId },
-        },
-      }
-    : {};
+  const relation = rootId ? threadRelation(rootId) : {};
+  let latestReplyId = '';
   for (let index = 0; index < HISTORY_EXCHANGES; index += 1) {
     // eslint-disable-next-line no-await-in-loop
     await sendRoomMessage(homeserver, user.accessToken, roomId, {
@@ -122,7 +138,7 @@ const seedFixture = async (surface: 'thread' | 'room'): Promise<Fixture> => {
       ...relation,
     });
     // eslint-disable-next-line no-await-in-loop
-    await sendRoomMessage(homeserver, agent.accessToken, roomId, {
+    latestReplyId = await sendRoomMessage(homeserver, agent.accessToken, roomId, {
       msgtype: 'm.text',
       body: longAgentBody(index),
       format: 'org.matrix.custom.html',
@@ -131,13 +147,14 @@ const seedFixture = async (surface: 'thread' | 'room'): Promise<Fixture> => {
       ...relation,
     });
     if (rootId && index % 10 === 0) {
+      const summary = `Scroll fixture summary ${index}`;
       // eslint-disable-next-line no-await-in-loop
       await sendRoomMessage(homeserver, agent.accessToken, roomId, {
         msgtype: 'm.notice',
-        body: `Scroll fixture summary ${index}`,
+        body: summary,
         'io.mindroom.thread_summary': {
           version: 1,
-          summary: `Scroll fixture summary ${index}`,
+          summary,
           message_count: index * 2 + 2,
           generated_at: new Date().toISOString(),
           model: 'test',
@@ -146,71 +163,23 @@ const seedFixture = async (surface: 'thread' | 'room'): Promise<Fixture> => {
       });
     }
   }
-  return { homeserver, roomId, rootId, user, agent };
+  // This test starts with a reader caught up, not a Classic room opening at an unread marker.
+  if (!rootId) {
+    await matrixFetch(homeserver, `/rooms/${encodeURIComponent(roomId)}/read_markers`, {
+      method: 'POST',
+      accessToken: user.accessToken,
+      body: JSON.stringify({ 'm.fully_read': latestReplyId, 'm.read': latestReplyId }),
+    });
+  }
+  return { homeserver, roomId, rootId, agent };
 };
-
-const setTyping = (fixture: Fixture, typing: boolean) =>
-  matrixFetch(
-    fixture.homeserver,
-    `/rooms/${encodeURIComponent(fixture.roomId)}/typing/${encodeURIComponent(
-      fixture.agent.userId
-    )}`,
-    {
-      method: 'PUT',
-      accessToken: fixture.agent.accessToken,
-      body: JSON.stringify({ typing, timeout: 30_000 }),
-    }
-  );
-
-const wait = (ms: number) =>
-  new Promise<void>((resolve) => {
-    setTimeout(resolve, ms);
-  });
 
 const streamedMarkdown = (step: number) =>
   [
-    ...Array.from(
-      { length: Math.min(step, 4) },
-      (_, line) => `Streamed paragraph ${line + 1}: the reply keeps growing as tokens arrive.`
-    ),
-    ...(step > 4
-      ? [
-          '```py',
-          ...Array.from(
-            { length: (step - 4) * 3 },
-            (_, line) => `value_${line} = compute(${line})`
-          ),
-          '```',
-        ]
-      : []),
+    ...streamedParagraphs(step),
+    ...(step > 4 ? ['```py', ...streamedCode(step), '```'] : []),
     `STREAM-STEP-${step}`,
   ].join('\n\n');
-
-const sendLiveFrame = (
-  fixture: Fixture,
-  { reply, sid, seq, md }: { reply: string; sid: string; seq: number; md: string }
-) =>
-  fetch(
-    `${fixture.homeserver}/_matrix/client/unstable/org.matrix.msc2477/rooms/${encodeURIComponent(
-      fixture.roomId
-    )}/ephemeral/io.mindroom.live/frame-${sid}-${seq}`,
-    {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${fixture.agent.accessToken}`,
-      },
-      body: JSON.stringify({
-        v: 1,
-        reply,
-        sid,
-        seq,
-        snapshot: { md, reasoning: '', tools: [], status: 'streaming', activity: '' },
-      }),
-    }
-  ).then((response) => {
-    if (!response.ok) throw new Error(`Live frame refused: ${response.status}`);
-  });
 
 /** The agent answers as MindRoom streams: typing, a first chunk, then edits that grow it. */
 const streamAgentReply = async (
@@ -221,31 +190,14 @@ const streamAgentReply = async (
     frames,
   }: { typingAfterMs: number; replyAfterMs: number; frames: boolean }
 ) => {
-  const relation = fixture.rootId
-    ? {
-        'm.relates_to': {
-          rel_type: 'm.thread',
-          event_id: fixture.rootId,
-          is_falling_back: true,
-          'm.in_reply_to': { event_id: fixture.rootId },
-        },
-      }
-    : {};
-  const typing = wait(typingAfterMs).then(() => setTyping(fixture, true));
+  const { homeserver, roomId, rootId, agent } = fixture;
+  const relation = rootId ? threadRelation(rootId) : {};
+  const typing = wait(typingAfterMs).then(() => setRoomTyping(homeserver, roomId, agent, true));
   await wait(replyAfterMs);
-  const replyId = await sendRoomMessage(
-    fixture.homeserver,
-    fixture.agent.accessToken,
-    fixture.roomId,
-    {
-      msgtype: 'm.text',
-      body: 'STREAM-STEP-1',
-      format: 'org.matrix.custom.html',
-      formatted_body: streamedHtml(1),
-      'io.mindroom.stream_status': 'streaming',
-      ...relation,
-    }
-  );
+  const replyId = await sendRoomMessage(homeserver, agent.accessToken, roomId, {
+    ...streamedContent(1, 'streaming'),
+    ...relation,
+  });
   const sid = `${Date.now()}-${Math.random().toString(16).slice(2, 10).padEnd(8, '0')}`;
   for (let step = 2; step <= 10; step += 1) {
     // eslint-disable-next-line no-await-in-loop
@@ -254,26 +206,28 @@ const streamAgentReply = async (
     if (frames && step < 10) {
       // MindRoom's live frames: ephemeral snapshots that grow the reply between durable edits.
       // eslint-disable-next-line no-await-in-loop
-      await sendLiveFrame(fixture, { reply: replyId, sid, seq: step, md: streamedMarkdown(step) });
+      await sendLiveReplyFrame(homeserver, roomId, agent.accessToken, `frame-${sid}-${step}`, {
+        reply: replyId,
+        sid,
+        seq: step,
+        md: streamedMarkdown(step),
+      }).then((response) => {
+        if (!response.ok) throw new Error(`Live frame refused: ${response.status}`);
+      });
       // eslint-disable-next-line no-continue
       if (step % 4 !== 0) continue;
     }
+    const content = streamedContent(step, status);
     // eslint-disable-next-line no-await-in-loop
-    await sendRoomMessage(fixture.homeserver, fixture.agent.accessToken, fixture.roomId, {
+    await sendRoomMessage(homeserver, agent.accessToken, roomId, {
       msgtype: 'm.text',
-      body: `* STREAM-STEP-${step}`,
-      'm.new_content': {
-        msgtype: 'm.text',
-        body: `STREAM-STEP-${step}`,
-        format: 'org.matrix.custom.html',
-        formatted_body: streamedHtml(step),
-        'io.mindroom.stream_status': status,
-      },
+      body: `* ${content.body}`,
+      'm.new_content': content,
       'm.relates_to': { rel_type: 'm.replace', event_id: replyId },
     });
   }
   await typing;
-  await setTyping(fixture, false);
+  await setRoomTyping(homeserver, roomId, agent, false);
   return replyId;
 };
 
@@ -282,19 +236,20 @@ const streamAgentReply = async (
  * bottom; with `place`, it first scrolls there.
  */
 const scrollGap = (page: Page, place?: number) =>
-  page.evaluate((distance) => {
-    let element = document.querySelector<HTMLElement>(
-      '[data-thread-count], [data-testid="room-virtual-inner"]'
-    )?.parentElement;
-    while (element && !/auto|scroll/.test(getComputedStyle(element).overflowY)) {
-      element = element.parentElement;
-    }
-    if (!element) throw new Error('Timeline scroller missing');
-    if (distance !== undefined) {
-      element.scrollTop = element.scrollHeight - element.clientHeight - distance;
-    }
-    return Math.round(element.scrollHeight - element.clientHeight - element.scrollTop);
-  }, place);
+  page.evaluate(
+    ({ selector, distance }) => {
+      let element = document.querySelector<HTMLElement>(selector)?.parentElement;
+      while (element && !/auto|scroll/.test(getComputedStyle(element).overflowY)) {
+        element = element.parentElement;
+      }
+      if (!element) throw new Error('Timeline scroller missing');
+      if (distance !== undefined) {
+        element.scrollTop = element.scrollHeight - element.clientHeight - distance;
+      }
+      return Math.round(element.scrollHeight - element.clientHeight - element.scrollTop);
+    },
+    { selector: TIMELINE_ROWS, distance: place }
+  );
 
 /** The bottom edge of the row is on screen and nothing (the floating composer) covers it. */
 const bottomShows = (row: Locator): Promise<boolean> =>
@@ -303,8 +258,7 @@ const bottomShows = (row: Locator): Promise<boolean> =>
     if (rect.height === 0 || rect.bottom > window.innerHeight) return false;
     const y = Math.max(rect.top + 1, rect.bottom - 6);
     const x = rect.left + Math.min(rect.width / 2, 120);
-    const hit = document.elementFromPoint(x, y);
-    return !!hit && element.contains(hit);
+    return element.contains(document.elementFromPoint(x, y));
   });
 
 /**
@@ -313,24 +267,39 @@ const bottomShows = (row: Locator): Promise<boolean> =>
  * timeline's own rule for a reader at the bottom.
  */
 const readUpAndBack = async (page: Page) => {
-  const rows = page.locator('[data-thread-count], [data-testid="room-virtual-inner"]').first();
-  const box = await rows.boundingBox();
-  if (!box) throw new Error('Timeline rows missing');
-  await page.mouse.move(box.x + 400, 500);
-  for (let step = 0; step < 3; step += 1) {
-    // eslint-disable-next-line no-await-in-loop
-    await page.mouse.wheel(0, -400);
-    // eslint-disable-next-line no-await-in-loop
-    await page.waitForTimeout(80);
-  }
-  await expect.poll(() => scrollGap(page)).toBeGreaterThan(800);
-  for (let step = 0; step < 8; step += 1) {
-    // eslint-disable-next-line no-await-in-loop
-    await page.mouse.wheel(0, 400);
-    // eslint-disable-next-line no-await-in-loop
-    await page.waitForTimeout(80);
-  }
-  await expect.poll(() => scrollGap(page)).toBeLessThanOrEqual(2);
+  const rows = page.locator(TIMELINE_ROWS).first();
+  const point = await rows.evaluate((node) => {
+    let scroller = node.parentElement;
+    while (scroller && !/^(auto|scroll)$/.test(getComputedStyle(scroller).overflowY)) {
+      scroller = scroller.parentElement;
+    }
+    if (!scroller) throw new Error('Timeline scroller missing');
+    const { right, top, height } = scroller.getBoundingClientRect();
+    return { x: right - 24, y: top + height / 2 };
+  });
+  await page.mouse.move(point.x, point.y);
+  // Wheel dispatch does not wait for movement. Base the next gesture on the measured gap:
+  // WebKit can merge steps, and a history/measurement commit can change the distance to travel.
+  await expect
+    .poll(
+      async () => {
+        const gap = await scrollGap(page);
+        if (gap <= 800) await page.mouse.wheel(0, -400);
+        return gap;
+      },
+      { intervals: [200] }
+    )
+    .toBeGreaterThan(800);
+  await expect
+    .poll(
+      async () => {
+        const gap = await scrollGap(page);
+        if (gap > 2) await page.mouse.wheel(0, Math.min(gap + 64, 800));
+        return gap;
+      },
+      { intervals: [200] }
+    )
+    .toBeLessThanOrEqual(2);
 };
 
 /**
@@ -338,7 +307,7 @@ const readUpAndBack = async (page: Page) => {
  * Jump to Latest stays hidden. Nothing moves them while no row arrives.
  */
 const restAboveBottom = async (page: Page, gap: number) => {
-  const rows = page.locator('[data-thread-count], [data-testid="room-virtual-inner"]').first();
+  const rows = page.locator(TIMELINE_ROWS).first();
   const box = await rows.boundingBox();
   if (!box) throw new Error('Timeline rows missing');
   await page.mouse.move(box.x + 400, 500);
@@ -354,27 +323,22 @@ const restAboveBottom = async (page: Page, gap: number) => {
 
 let shared: Page;
 
-const openShared = async (browser: Browser) => {
-  const context = await browser.newContext({ viewport: { width: 2000, height: 1100 } });
+test.beforeAll(async ({ browser }) => {
+  test.skip(!hasPrimaryCredentials(), 'E2E_USERNAME / E2E_PASSWORD not set');
+  const context = await browser.newContext({ viewport: VIEWPORT });
   shared = await context.newPage();
   const homeserver = getHomeserver();
   await loginWithPassword(shared, { homeserver, ...getPrimaryCredentials() });
-};
-
-test.beforeAll(async ({ browser }) => {
-  test.skip(!hasPrimaryCredentials(), 'E2E_USERNAME / E2E_PASSWORD not set');
-  await openShared(browser);
 });
 
 test.afterAll(async () => {
   await shared?.context().close();
 });
 
-// `gap`: how far above the bottom the reader rests when they send.
+// The 60px cases send above the bottom while Jump to Latest is still hidden.
 const SCENARIOS = [
-  { surface: 'thread', view: 'threaded', typingAfterMs: 0, replyAfterMs: 50, frames: true, gap: 0 },
+  { view: 'threaded', typingAfterMs: 0, replyAfterMs: 50, frames: true, gap: 0 },
   {
-    surface: 'thread',
     view: 'threaded',
     typingAfterMs: 150,
     replyAfterMs: 300,
@@ -382,17 +346,15 @@ const SCENARIOS = [
     gap: 0,
   },
   {
-    surface: 'thread',
     view: 'compact',
     typingAfterMs: 300,
     replyAfterMs: 100,
     frames: true,
     gap: 0,
   },
-  { surface: 'thread', view: 'compact', typingAfterMs: 0, replyAfterMs: 0, frames: false, gap: 0 },
-  { surface: 'room', view: 'classic', typingAfterMs: 0, replyAfterMs: 50, frames: true, gap: 0 },
+  { view: 'compact', typingAfterMs: 0, replyAfterMs: 0, frames: false, gap: 0 },
+  { view: 'classic', typingAfterMs: 0, replyAfterMs: 50, frames: true, gap: 0 },
   {
-    surface: 'room',
     view: 'classic',
     typingAfterMs: 200,
     replyAfterMs: 300,
@@ -400,7 +362,6 @@ const SCENARIOS = [
     gap: 0,
   },
   {
-    surface: 'thread',
     view: 'threaded',
     typingAfterMs: 0,
     replyAfterMs: 50,
@@ -408,41 +369,59 @@ const SCENARIOS = [
     gap: 60,
   },
   {
-    surface: 'thread',
     view: 'compact',
     typingAfterMs: 150,
     replyAfterMs: 300,
     frames: false,
     gap: 60,
   },
-  { surface: 'room', view: 'classic', typingAfterMs: 0, replyAfterMs: 50, frames: true, gap: 60 },
+  { view: 'classic', typingAfterMs: 0, replyAfterMs: 50, frames: true, gap: 60 },
 ] as const;
 
 for (const scenario of SCENARIOS) {
+  const surface = scenario.view === 'classic' ? 'room' : 'thread';
   const stream = scenario.frames ? 'live frames' : 'edits';
   const timing = `typing after ${scenario.typingAfterMs} ms, reply after ${scenario.replyAfterMs} ms`;
   const where = scenario.gap ? `${scenario.gap} px above the bottom` : 'at the bottom';
-  test(`a send ${where} of a ${scenario.surface} (${scenario.view}) follows a reply streamed with ${stream}, ${timing}`, async () => {
+  test(`a send ${where} of a ${surface} (${scenario.view}) follows a reply streamed with ${stream}, ${timing} @webkit`, async () => {
     const page = shared;
-    const fixture = await seedFixture(scenario.surface);
+    const fixture = await seedFixture(surface);
     await page.evaluate(
       ({ roomId, view }) => localStorage.setItem(`roomViewMode:${roomId}`, JSON.stringify(view)),
       { roomId: fixture.roomId, view: scenario.view }
     );
     const path = fixture.rootId
-      ? `/home/${encodeURIComponent(fixture.roomId)}?threadId=${encodeURIComponent(fixture.rootId)}`
+      ? threadPath(fixture.roomId, fixture.rootId)
       : `/home/${encodeURIComponent(fixture.roomId)}`;
-    await page.evaluate((url) => {
-      window.history.pushState(null, '', url);
-      window.dispatchEvent(new PopStateEvent('popstate'));
-    }, path);
+    if (surface === 'room') await page.goto(path);
+    else {
+      await page.evaluate((url) => {
+        window.history.pushState(null, '', url);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      }, path);
+    }
 
     const lastHistory = page
       .locator('[data-message-id]')
       .filter({ hasText: `Reply ${HISTORY_EXCHANGES - 1}:` })
       .first();
-    await expect(lastHistory).toBeVisible({ timeout: 60_000 });
     const jump = page.getByRole('button', { name: 'Jump to Latest' });
+    if (surface === 'room') {
+      // Position the caught-up reader for the send test; Classic's initial landing is
+      // covered separately. The wheel round trip below releases any pin this creates.
+      await expect(page.getByTestId('room-virtual-inner')).toBeVisible();
+      await expect
+        .poll(
+          async () => {
+            if (await jump.isVisible()) await jump.click();
+            else await scrollGap(page, 0);
+            return (await lastHistory.isVisible()) && (await scrollGap(page)) <= 2;
+          },
+          { timeout: 20_000 }
+        )
+        .toBe(true);
+    }
+    await expect(lastHistory).toBeVisible({ timeout: 60_000 });
     await expect.poll(() => scrollGap(page), { timeout: 20_000 }).toBeLessThanOrEqual(2);
     await expect(jump).toBeHidden();
     // Let late measurements settle, as a reader who has been here for a while.

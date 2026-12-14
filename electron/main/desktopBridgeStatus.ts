@@ -90,10 +90,10 @@ const parseBrowserRuntime = (value: unknown): DesktopBrowserRuntimeState =>
 const asNonEmptyNullableString = (value: unknown): string | null =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 
-export const normalizeBrowserExtensionInstall = (
+export const parseBrowserExtensionInstall = (
   result: unknown,
   action: 'inspect_browser_extension' | 'install_browser_extension'
-): DesktopAccessBrowserExtensionInstall | null => {
+): { status: DesktopAccessBrowserExtensionInstall; canRepairRegistrations: boolean } | null => {
   if (!isRecord(result) || !isRecord(result.installation)) return null;
   const raw = result.installation;
   const extensionDir = asNonBlankString(raw.extension_dir);
@@ -120,26 +120,45 @@ export const normalizeBrowserExtensionInstall = (
     if (error) errors.push(error);
   }
   const installedManifestBrowsers = new Set<string>();
+  let hasMissingRegistrations = false;
   if (Array.isArray(raw.browsers)) {
     for (const browser of raw.browsers.filter(isRecord)) {
       const name = asNonEmptyNullableString(browser.browser_name);
       if (!name) continue;
       if (browser.state === 'ready') installedManifestBrowsers.add(name);
-      else if (!inspecting || browser.state !== 'missing') {
+      else if (inspecting && browser.state === 'missing') hasMissingRegistrations = true;
+      else {
         const error = parseBridgeError(browser.error);
         if (error) errors.push(`${name}: ${error}`);
       }
     }
   }
   return {
-    extensionId,
-    extensionDir,
-    bundledVersion,
-    installed: installed || canInstall,
-    installedManifestBrowsers: [...installedManifestBrowsers],
-    syncError: errors.join('; ') || null,
+    status: {
+      extensionId,
+      extensionDir,
+      bundledVersion,
+      installed: installed || canInstall,
+      installedManifestBrowsers: [...installedManifestBrowsers],
+      syncError: errors.join('; ') || null,
+    },
+    // Install rewrites all registrations, not just missing ones.
+    canRepairRegistrations:
+      hasMissingRegistrations &&
+      Array.isArray(raw.browsers) &&
+      raw.browsers.every(
+        (browser: unknown) =>
+          isRecord(browser) &&
+          asNonEmptyNullableString(browser.browser_name) !== null &&
+          (browser.state === 'ready' || browser.state === 'missing')
+      ),
   };
 };
+
+export const normalizeBrowserExtensionInstall = (
+  ...args: Parameters<typeof parseBrowserExtensionInstall>
+): DesktopAccessBrowserExtensionInstall | null =>
+  parseBrowserExtensionInstall(...args)?.status ?? null;
 
 const parseConnectedBrowsers = (value: unknown): string[] => {
   if (!Array.isArray(value)) return [];
@@ -203,6 +222,9 @@ const normalizeDevice = (raw: Record<string, unknown>): DesktopAccessDeviceStatu
         typeof perms?.gui_permissions_ready === 'boolean'
           ? perms.gui_permissions_ready
           : accessibility === 'granted' && screenRecording === 'granted',
+      ...(perms?.direct_capture_check_supported === true
+        ? { direct_capture_check_supported: true }
+        : {}),
     },
     extensionPeer: parseExtensionPeer(raw.extension_peer),
   };

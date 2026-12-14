@@ -1,6 +1,7 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { ScrollableMenuRows } from '../ScrollableMenu.css';
+import { touchInlineReach } from './Button.css';
 import { ControlFocus, textFieldInset } from './Fields.css';
 
 const divider = `1px solid color-mix(in srgb, ${color.Surface.ContainerLine} 48%, transparent)`;
@@ -99,7 +100,8 @@ export const CalendarHeader = style({
 export const MonthButton = style({
   inlineSize: toRem(28),
   flexShrink: 0,
-  selectors: { '&&': { paddingInline: 0 } },
+  paddingInline: 0,
+  vars: { [touchInlineReach]: toRem(8) },
 });
 export const Weekdays = style({
   display: 'grid',

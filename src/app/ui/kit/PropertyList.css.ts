@@ -1,5 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { touchBlockReach } from './Button.css';
 
 export const List = style({
   display: 'grid',
@@ -36,13 +37,17 @@ export const Actions = style({
   display: 'flex',
   justifyContent: 'end',
   flexWrap: 'wrap',
-  gap: toRem(8),
+  columnGap: toRem(8),
+  rowGap: toRem(8),
+  // Each small button can reach 6px into the gap between wrapped rows.
+  '@media': { '(pointer: coarse)': { rowGap: toRem(12) } },
 });
 export const ActionsStacked = style({
   display: 'flex',
   flexDirection: 'column',
   alignItems: 'stretch',
   gap: toRem(8),
+  vars: { [touchBlockReach]: toRem(4) },
 });
 globalStyle(`${ActionsStacked} > button:only-child`, {
   '@media': { '(pointer: fine)': { alignSelf: 'flex-end', minInlineSize: 'min(100%, 7rem)' } },

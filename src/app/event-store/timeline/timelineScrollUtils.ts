@@ -47,7 +47,7 @@ export const isTimelineAtLiveEnd = ({
 
 /**
  * How far above the end of its scroll range the timeline still counts as at the bottom: within
- * it, the view follows new rows and Jump to Latest stays hidden; beyond it, Jump to Latest shows.
+ * it, Jump to Latest stays hidden; beyond it, Jump to Latest shows.
  */
 export const TIMELINE_BOTTOM_THRESHOLD_PX = 96;
 
@@ -57,6 +57,18 @@ export const isScrollNearBottom = ({
   clientHeight,
   thresholdPx = TIMELINE_BOTTOM_THRESHOLD_PX,
 }: ScrollNearBottomOpts): boolean => scrollHeight - scrollTop - clientHeight <= thresholdPx;
+
+export const TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX = 2;
+
+export const isAtLatestEdge = (scroll: ScrollNearBottomOpts, latestAtTop = false): boolean =>
+  latestAtTop
+    ? scroll.scrollTop <= TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX
+    : isScrollNearBottom({
+        scrollHeight: scroll.scrollHeight,
+        scrollTop: scroll.scrollTop,
+        clientHeight: scroll.clientHeight,
+        thresholdPx: TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX,
+      });
 
 export const shouldAutoScrollThreadOnLiveEvent = ({
   relationType,
@@ -268,16 +280,13 @@ export const setupFocusObserver = (opts: {
   }
 
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
-  let hardTimer: ReturnType<typeof setTimeout> | undefined;
   let rafId: number | undefined;
   let done = false;
-
-  let ro: ResizeObserver | undefined;
 
   const finish = () => {
     if (done) return;
     done = true;
-    ro?.disconnect();
+    ro.disconnect();
     if (idleTimer) clearTimeout(idleTimer);
     if (hardTimer) clearTimeout(hardTimer);
     if (rafId !== undefined) cancelAnimationFrame(rafId);
@@ -294,12 +303,12 @@ export const setupFocusObserver = (opts: {
     });
   };
 
-  ro = new ResizeObserver(scheduleRecenter);
+  const ro = new ResizeObserver(scheduleRecenter);
   ro.observe(opts.target);
   ro.observe(opts.scrollContainer);
 
   idleTimer = setTimeout(finish, opts.idleMs ?? ROOM_FOCUS_OBSERVER_IDLE_MS);
-  hardTimer = setTimeout(() => {
+  const hardTimer = setTimeout(() => {
     opts.onRecenter();
     finish();
   }, opts.hardMs ?? ROOM_FOCUS_OBSERVER_HARD_TIMEOUT_MS);

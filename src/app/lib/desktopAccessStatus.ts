@@ -32,6 +32,12 @@ export const scopeDesktopAccessSnapshot = (
   return { ...snapshot, status: account?.status ?? null, consent: account?.consent ?? {} };
 };
 
+export const hasDesktopGuiPolicy = (config?: DesktopAccessHelperStatus['config']): boolean =>
+  config?.state === 'ready' &&
+  config.enabled &&
+  config.controllers.length > 0 &&
+  config.allowed_app_ids.length > 0;
+
 export const needsDesktopAccessRevoke = ({
   config,
   bridge,

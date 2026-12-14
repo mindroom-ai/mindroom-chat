@@ -28,6 +28,7 @@ import { getFirstLinkedTimeline } from '../event-store/timeline/linkedTimelines'
 import {
   getEventElementById,
   TIMELINE_BOTTOM_THRESHOLD_PX,
+  TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX,
 } from '../event-store/timeline/timelineScrollUtils';
 import { isLatestAnchorInReach } from './roomTimelineScroll';
 import { waitForScrollQuiescence } from './scrollQuiescence';
@@ -236,12 +237,11 @@ export const useTimelineReadReceiptController = (
       mountedRef.current = false;
     };
   }, []);
-  // Measured when the frame comes, not taken from the "at bottom" state, which lags behind the
-  // reader's scroll: the anchor is within reach of the scroll area's lower edge (its upper edge
-  // when the newest row is first).
+  // Measured when the frame comes, not taken from the "at bottom" state (which uses the wider
+  // Jump to Latest threshold): read receipts require the anchor at the live follow edge.
   const latestAtTopRef = useLatestRef(latestAtTop);
   const stillReading = useCallback<StillReading>(
-    (roomId, threadId, reach) => {
+    (roomId, threadId, reach = TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX) => {
       const context = contextRef.current;
       if (!mountedRef.current || context.room.roomId !== roomId || context.threadId !== threadId)
         return false;
@@ -260,15 +260,24 @@ export const useTimelineReadReceiptController = (
   );
   const settleScrolledAway = useDebounce(confirmScrolledAway, { wait: SCROLLED_AWAY_DELAY_MS });
 
-  // The scroll area is the root, grown by the bottom threshold below its lower edge only (above
-  // its upper edge when the anchor is at the top), so the anchor counts as reached while it is at
-  // most that far beyond the visible rows.
+  // Jump to Latest uses the wider bottom threshold (96 px) so a small nudge does not flash the
+  // button, while read receipts watch the exact live-follow edge (2 px) so unfollowed arrivals
+  // inside the 96 px band stay unread until the reader scrolls all the way to the edge.
   const getObserverOptions = useCallback(
     (): IntersectionObserverInit => ({
       root: getScrollElement() ?? null,
       rootMargin: latestAtTop
         ? `${TIMELINE_BOTTOM_THRESHOLD_PX}px 0px 0px`
         : `0px 0px ${TIMELINE_BOTTOM_THRESHOLD_PX}px`,
+    }),
+    [getScrollElement, latestAtTop]
+  );
+  const getReadEdgeObserverOptions = useCallback(
+    (): IntersectionObserverInit => ({
+      root: getScrollElement() ?? null,
+      rootMargin: latestAtTop
+        ? `${TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX}px 0px 0px`
+        : `0px 0px ${TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX}px`,
     }),
     [getScrollElement, latestAtTop]
   );
@@ -283,23 +292,34 @@ export const useTimelineReadReceiptController = (
     // loaded there: Jump to Latest stays offered.
     if (!report.isIntersecting || !atLiveEndRef.current) return;
     setAtBottom(true);
-    if (!readerSees()) return;
+  };
+  const handleReadEdgeReports = (entries: IntersectionObserverEntry[]) => {
+    const report = getIntersectionObserverEntry(atBottomAnchorRef.current, entries);
+    if (!report || !report.isIntersecting || !atLiveEndRef.current || !readerSees()) return;
     const context = contextRef.current;
     if (context.threadId) readThreadOnceLanded(context, stillReading);
     else readRoomOnNextFrame(context, readUptoEventIdRef?.current, stillReading);
   };
   const observer = useIntersectionObserver(handleAnchorReports, getObserverOptions, getAnchor);
+  const readEdgeObserver = useIntersectionObserver(
+    handleReadEdgeReports,
+    getReadEdgeObserverOptions,
+    getAnchor
+  );
 
   // Coming back to the live end, or showing another room there (the view stays mounted), while
-  // the anchor stayed within reach changes nothing the observer watches, so it would stay silent:
-  // observing the anchor afresh makes it report again.
+  // the anchor stayed within reach changes nothing the observers watch, so they would stay silent:
+  // observing the anchor afresh makes both report again.
   const shownRoomId = room.roomId;
   useEffect(() => {
     const anchor = atBottomAnchorRef.current;
-    if (!timelineAtLiveEnd || !observer || !anchor) return;
-    observer.unobserve(anchor);
-    observer.observe(anchor);
-  }, [atBottomAnchorRef, observer, shownRoomId, timelineAtLiveEnd]);
+    if (!timelineAtLiveEnd || !anchor) return;
+    for (const activeObserver of [observer, readEdgeObserver]) {
+      if (!activeObserver) continue;
+      activeObserver.unobserve(anchor);
+      activeObserver.observe(anchor);
+    }
+  }, [atBottomAnchorRef, observer, readEdgeObserver, shownRoomId, timelineAtLiveEnd]);
 
   const handleWindowFocus = useCallback(
     (inFocus: boolean) => {

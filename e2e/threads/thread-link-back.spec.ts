@@ -13,7 +13,13 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
-import { addRoomToSpace, joinRoom, registerAgentAccount, sendRoomMessage } from '../helpers/matrix';
+import {
+  addRoomToSpace,
+  joinRoom,
+  registerAgentAccount,
+  sendRoomMessage,
+  sendThreadInRoom,
+} from '../helpers/matrix';
 
 // A link in a thread to another thread of the same room opens that thread, and one Back from it
 // shows the room's cards and stays there, on a phone, in the iOS app and on a desktop. The room is
@@ -57,6 +63,7 @@ const seed = async (label: string) => {
   await addRoomToSpace(HOMESERVER, reader.accessToken, spaceId, roomId);
   await joinRoom(HOMESERVER, agent.accessToken, roomId);
   const roots: string[] = [];
+  const replies: string[] = [];
   for (let index = 1; index <= TOPICS; index += 1) {
     // eslint-disable-next-line no-await-in-loop
     const rootId = await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
@@ -67,7 +74,7 @@ const seed = async (label: string) => {
     const href = `https://matrix.to/#/${roomId}/${roots[LINKED - 1] ?? ''}?via=localhost`;
     const linking = index === TOPICS;
     // eslint-disable-next-line no-await-in-loop
-    await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
+    const replyId = await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
       msgtype: 'm.text',
       body: linking ? `${reply(index)} See [the earlier one](${href}).` : reply(index),
       ...(linking
@@ -83,6 +90,7 @@ const seed = async (label: string) => {
         'm.in_reply_to': { event_id: rootId },
       },
     });
+    replies.push(replyId);
   }
   return {
     reader,
@@ -90,6 +98,8 @@ const seed = async (label: string) => {
     spaceId,
     sourceRootId: roots[TOPICS - 1] ?? '',
     linkedRootId: roots[LINKED - 1] ?? '',
+    sourceReplyId: replies[TOPICS - 1] ?? '',
+    linkedReplyId: replies[LINKED - 1] ?? '',
   };
 };
 
@@ -113,15 +123,16 @@ const openThread = (page: Page) => new URL(page.url()).searchParams.get('threadI
 const compactRoom = (page: Page) => page.locator(`[data-compact-room-view="true"]${LIVE}`);
 const card = (page: Page, rootId: string) =>
   page.locator(`button[data-thread-root-id="${rootId}"]${LIVE}`);
+const messageRow = (page: Page, eventId: string) =>
+  page.locator(`[data-message-id="${eventId}"]${LIVE}`);
 
 /** Waits until the open thread is the one of `rootId`, its reply shown. */
-const expectThread = async (page: Page, rootId: string, index: number, what: string) => {
+const expectThread = async (page: Page, rootId: string, replyId: string, what: string) => {
   await expect
     .poll(() => openThread(page), { message: `${what}: the address`, timeout: 30_000 })
     .toBe(rootId);
   await expect(banner(page), what).toBeVisible({ timeout: 30_000 });
-  const shown = page.getByText(reply(index)).and(page.locator(LIVE));
-  await expect(shown.first(), what).toBeVisible({ timeout: 30_000 });
+  await expect(messageRow(page, replyId), what).toBeVisible({ timeout: 30_000 });
 };
 
 /** Waits until no thread is open and the room shows its cards, and checks it stays that way. */
@@ -142,7 +153,8 @@ const followLinkAndBack = async (
   ios: boolean,
   label: string
 ) => {
-  const { reader, roomId, spaceId, sourceRootId, linkedRootId } = await seed(label);
+  const { reader, roomId, spaceId, sourceRootId, linkedRootId, sourceReplyId, linkedReplyId } =
+    await seed(label);
   await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
   if (ios) {
     await context.addInitScript(fakeIOS, FAKE_IOS_KEY);
@@ -156,12 +168,12 @@ const followLinkAndBack = async (
   expect(platform, 'the platform the app runs on').toBe(ios ? 'ios' : 'web');
   await expect(card(page, sourceRootId)).toBeVisible({ timeout: 60_000 });
   await press(touch, card(page, sourceRootId));
-  await expectThread(page, sourceRootId, TOPICS, 'the card opens its thread');
+  await expectThread(page, sourceRootId, sourceReplyId, 'the card opens its thread');
 
   const link = page.locator(`a[data-mention-event-id="${linkedRootId}"]${LIVE}`).first();
   await expect(link).toBeVisible({ timeout: 30_000 });
   await press(touch, link);
-  await expectThread(page, linkedRootId, LINKED, 'the link opens the linked thread');
+  await expectThread(page, linkedRootId, linkedReplyId, 'the link opens the linked thread');
 
   // Leaving a thread leads to its room, whichever page opened it (room/useRoomViewThreadState.ts).
   await press(touch, back(page));
@@ -182,6 +194,113 @@ for (const [form, options, ios] of [
       page,
     }) => {
       await followLinkAndBack(context, page, options === PHONE, ios, form[0] ?? 'x');
+    });
+  });
+}
+
+const seedOverviews = async (form: string) => {
+  const reader = await registerDisposableUser(
+    `tlb_overview_${form}_${RUN}${test.info().repeatEachIndex}`,
+    PASSWORD
+  );
+  const token = reader.accessToken;
+  const [spaceId, otherSpaceId, sourceRoomId, linkedRoomId, outsideRoomId] = await Promise.all([
+    createRoom(HOMESERVER, token, { name: 'Paper Space', space: true }),
+    createRoom(HOMESERVER, token, { name: 'Clay Space', space: true }),
+    createRoom(HOMESERVER, token, { name: 'Sample Desk' }),
+    createRoom(HOMESERVER, token, { name: 'Sample Shelf' }),
+    createRoom(HOMESERVER, token, { name: 'Sample Bench' }),
+  ]);
+  const [, , , linked, outside] = await Promise.all([
+    addRoomToSpace(HOMESERVER, token, spaceId, sourceRoomId),
+    addRoomToSpace(HOMESERVER, token, spaceId, linkedRoomId),
+    addRoomToSpace(HOMESERVER, token, otherSpaceId, outsideRoomId),
+    sendThreadInRoom(HOMESERVER, token, linkedRoomId, {
+      rootBody: 'Fold the sample stars',
+      replyBody: 'The sample stars are ready.',
+    }),
+    sendThreadInRoom(HOMESERVER, token, outsideRoomId, {
+      rootBody: 'Shape the sample tiles',
+      replyBody: 'The sample tiles are ready.',
+    }),
+  ]);
+  const sourceRootId = await sendRoomMessage(HOMESERVER, token, sourceRoomId, {
+    msgtype: 'm.text',
+    body: 'Sort the sample shapes',
+  });
+  const href = ({ roomId, replyId }: typeof linked) => `https://matrix.to/#/${roomId}/${replyId}`;
+  await sendRoomMessage(HOMESERVER, token, sourceRoomId, {
+    msgtype: 'm.text',
+    body: `See [paper stars](${href(linked)}) and [clay tiles](${href(outside)}).`,
+    format: 'org.matrix.custom.html',
+    formatted_body: `See <a href="${href(linked)}">paper stars</a> and <a href="${href(outside)}">clay tiles</a>.`,
+    'm.relates_to': {
+      rel_type: 'm.thread',
+      event_id: sourceRootId,
+      is_falling_back: true,
+      'm.in_reply_to': { event_id: sourceRootId },
+    },
+  });
+  return { reader, spaceId, otherSpaceId, sourceRootId, linked, outside };
+};
+
+for (const [form, options] of [
+  ['phone', PHONE],
+  ['desktop', DESKTOP],
+] as const) {
+  test.describe(`${form} All Threads origins`, () => {
+    test.use(options);
+
+    test('Back after an in-thread link respects the overview scope', async ({ page }) => {
+      const { reader, spaceId, otherSpaceId, sourceRootId, linked, outside } =
+        await seedOverviews(form);
+      await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+      const touch = form === 'phone';
+      const spaceOverview = `/${encodeURIComponent(spaceId)}/threads/`;
+      const sourceCard = page
+        .locator('[data-space-threads-list]')
+        .locator(`button[data-thread-root-id="${sourceRootId}"]${LIVE}`);
+      const followFromOverview = async (target: typeof linked) => {
+        await expect(sourceCard).toBeVisible({ timeout: 30_000 });
+        await press(touch, sourceCard);
+        await expect.poll(() => openThread(page)).toBe(sourceRootId);
+        const link = page.locator(`a[data-mention-event-id="${target.replyId}"]${LIVE}`);
+        await press(touch, link);
+        await expectThread(page, target.rootId, target.replyId, 'the link opens the linked thread');
+        await press(touch, back(page));
+      };
+      const expectOverview = async (path: string) => {
+        await expect(page).toHaveURL((url) => url.pathname === path && url.search === '');
+        await expect(banner(page)).toHaveCount(0);
+        await expect(sourceCard).toBeVisible();
+      };
+
+      await test.step('a link inside the Space returns to Space All Threads', async () => {
+        await page.goto(spaceOverview);
+        await followFromOverview(linked);
+        await expectOverview(spaceOverview);
+      });
+
+      await test.step('a link outside the Space returns to the linked thread’s own room', async () => {
+        await followFromOverview(outside);
+        await expect(page).toHaveURL((url) => {
+          const [space, room] = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
+          return (
+            space === otherSpaceId &&
+            room === outside.roomId &&
+            url.searchParams.get('focusEvent') === '1' &&
+            !url.searchParams.has('threadId')
+          );
+        });
+        await expect(banner(page)).toHaveCount(0);
+        await expect(messageRow(page, outside.rootId)).toBeVisible();
+      });
+
+      await test.step('a link from app-wide All Threads returns to app-wide All Threads', async () => {
+        await page.goto('/threads/');
+        await followFromOverview(linked);
+        await expectOverview('/threads/');
+      });
     });
   });
 }

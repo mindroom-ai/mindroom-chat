@@ -555,6 +555,50 @@ describe('TimelineMinimap', () => {
     expect(observed).toEqual(new Set([scrollRoot, content]));
   });
 
+  it('defers ResizeObserver registration to rAF and keeps the observer across item updates', () => {
+    const flushRaf = mockAnimationFrames();
+    let constructions = 0;
+    let observeCalls = 0;
+    const observed = new Set<Element>();
+    class TestResizeObserver implements ResizeObserver {
+      constructor(_callback: ResizeObserverCallback) {
+        constructions += 1;
+      }
+
+      observe(target: Element) {
+        observeCalls += 1;
+        observed.add(target);
+      }
+
+      unobserve(target: Element) {
+        observed.delete(target);
+      }
+
+      disconnect() {
+        observed.clear();
+      }
+    }
+    vi.stubGlobal('ResizeObserver', TestResizeObserver);
+
+    const { rerender } = render(<InViewHarness items={makeItems(3)} />);
+    const scrollRoot = screen.getByTestId('scroll-root');
+    const content = scrollRoot.firstElementChild!;
+
+    // No synchronous observe() during useEffect (avoids RO loop errors when flushSync runs mid-RO).
+    expect(observeCalls).toBe(0);
+
+    flushRaf();
+    expect(constructions).toBe(1);
+    expect(observed).toEqual(new Set([scrollRoot, content]));
+    const initialObserveCalls = observeCalls;
+
+    // Appending/prepending items updates stripe slots without recreating or re-observing.
+    rerender(<InViewHarness items={makeItems(6)} />);
+    flushRaf();
+    expect(constructions).toBe(1);
+    expect(observeCalls).toBe(initialObserveCalls);
+  });
+
   it('activates the exact stripe under the pointer for every stripe center at 45 turns', () => {
     const items = makeItems(TIMELINE_MINIMAP_MAX_SLOTS + 1);
     const { container } = render(

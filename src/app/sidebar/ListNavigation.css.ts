@@ -1,6 +1,6 @@
 import { createVar, style } from '@vanilla-extract/css';
 import { color, toRem } from 'folds';
-import { PairedTouchTarget } from '../ui/styles/TouchTarget.css';
+import { LoneTouchTarget } from '../ui/styles/TouchTarget.css';
 
 // Keep secondary copy readable on palettes with softer foregrounds; apply only one tint.
 export const quietNavInk = 'color-mix(in srgb, currentColor 89%, transparent)';
@@ -33,16 +33,15 @@ export const ListNavigation = style({
   },
 });
 
-/** Keep the header's menu targets while letting its background show through idle actions. */
-export const ListHeaderAction = style([
-  PairedTouchTarget,
-  {
-    selectors: {
-      '&&[aria-expanded=false]:not(:is(:hover, :focus-visible, :active))': {
-        backgroundColor: 'transparent',
-      },
+/** Let the header's background show through idle actions. */
+export const ListHeaderActionIdle = style({
+  selectors: {
+    '&&[aria-expanded=false]:not(:is(:hover, :focus-visible, :active))': {
+      backgroundColor: 'transparent',
     },
   },
-]);
+});
+
+export const ListHeaderAction = style([LoneTouchTarget, ListHeaderActionIdle]);
 
 export const ListInset = style({ selectors: { '&&': { paddingInlineStart: listInset } } });

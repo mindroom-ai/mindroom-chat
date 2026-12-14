@@ -116,14 +116,15 @@ const makeFakeEvent = ({
 };
 
 const makeCachedPage = (ids: string[]): HydratedThreadCachePage => ({
-  beforeToken: null,
-  cacheCoverage: {} as never,
+  cacheCoverage: {
+    eventCount: 0,
+    relationSnapshotComplete: true,
+    snapshotComplete: true,
+    tailLoaded: true,
+  },
   events: ids.map((id) => ({ event_id: id })),
   hasMoreBefore: false,
-  relationSnapshotComplete: true,
   rootEvent: undefined,
-  snapshotComplete: true,
-  tailLoaded: true,
 });
 
 type FetchRelationsCall = {

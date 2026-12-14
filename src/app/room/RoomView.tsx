@@ -3,6 +3,7 @@ import {
   type RefObject,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -10,6 +11,7 @@ import {
   useState,
 } from 'react';
 import { flushSync } from 'react-dom';
+import { NavigationType, UNSAFE_LocationContext } from 'react-router-dom';
 import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
@@ -418,6 +420,7 @@ export function RoomView(props: RoomViewProps) {
 
   // Detect same-room forward push (Room -> Thread) synchronously during render so
   // ConversationLayout stays uncollapsed as the live under-layer during the 280 ms slide.
+  const navigationType = useContext(UNSAFE_LocationContext)?.navigationType;
   const [prevRoomColumn, setPrevRoomColumn] = useState({ roomId, columnFills });
   if (prevRoomColumn.roomId !== roomId || prevRoomColumn.columnFills !== columnFills) {
     const sameRoom = prevRoomColumn.roomId === roomId;
@@ -425,6 +428,7 @@ export function RoomView(props: RoomViewProps) {
     setPrevRoomColumn({ roomId, columnFills });
     if (
       entering &&
+      navigationType !== NavigationType.Replace &&
       phone &&
       !crossRoomFork &&
       liveLayer?.kind !== 'forward-peek' &&

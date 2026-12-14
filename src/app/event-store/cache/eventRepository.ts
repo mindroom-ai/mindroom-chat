@@ -83,14 +83,18 @@ export {
   ALL_THREADS_LOCATION_ROOM,
   THREAD_CATALOGUE_LIMIT,
   scrubAllThreadsFact,
+  type AllThreadsFact,
+  type AllThreadsLocation,
+} from './db/cacheStoreThreadFacts';
+export {
   captureAllThreadsWriteLease,
   getAllThreadsRevision,
   subscribeAllThreadsInvalidation,
   loadAllThreadsCheckpoint,
   saveAllThreadsFacts,
   saveAllThreadsLocation,
-  type AllThreadsFact,
-  type AllThreadsLocation,
+  type ThreadFactChange,
+  type ThreadFactCursor,
 } from './db/cacheStoreAllThreads';
 
 export {
@@ -367,13 +371,6 @@ export const mapCachedThreadPageEvents = ({
 export type ThreadCachedSnapshot = {
   cachedPage: CachedThreadSnapshot;
   events: MatrixEvent[];
-  rootEvent?: Partial<IEvent>;
-  beforeToken?: string | null;
-  hasMoreBefore: boolean;
-  expectedReplyCount?: number;
-  relationSnapshotComplete?: boolean;
-  snapshotComplete?: boolean;
-  tailLoaded?: boolean;
 };
 
 export const loadThreadCachedSnapshot = async ({
@@ -387,25 +384,13 @@ export const loadThreadCachedSnapshot = async ({
 
   return {
     cachedPage,
-    events: mapCachedThreadPageEvents({
-      events: cachedPage.events,
-      rootEvent: cachedPage.rootEvent,
-      mapEvent,
-    }),
-    rootEvent: cachedPage.rootEvent,
-    beforeToken: cachedPage.beforeToken,
-    hasMoreBefore: cachedPage.hasMoreBefore,
-    expectedReplyCount: cachedPage.expectedReplyCount,
-    relationSnapshotComplete: cachedPage.relationSnapshotComplete,
-    snapshotComplete: cachedPage.snapshotComplete,
-    tailLoaded: cachedPage.tailLoaded,
+    events: mapCachedThreadPageEvents({ ...cachedPage, mapEvent }),
   };
 };
 
 export type ThreadCachedPaginationSnapshot = {
   cachedPage: CachedThreadEventPage;
   events: MatrixEvent[];
-  hasMoreCachedBack: boolean;
   status: 'cache-hit' | 'cache-miss';
 };
 
@@ -470,7 +455,6 @@ export const loadThreadCachedPaginationSnapshot = async ({
   return {
     cachedPage,
     events,
-    hasMoreCachedBack: cachedPage.hasMoreBefore || typeof cachedPage.beforeToken === 'string',
     // Hit/miss is judged on the RAW older-reply page, not the mapped list:
     // `normalizeCachedThreadEvents` folds the thread root into `events`,
     // and the root is always already rendered at index 0. A root-only page

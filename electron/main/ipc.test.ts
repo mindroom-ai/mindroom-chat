@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const ipcMainMock = vi.hoisted(() => ({
   handle: vi.fn(),
+  on: vi.fn(),
 }));
 
 vi.mock('electron', () => ({
@@ -9,7 +10,7 @@ vi.mock('electron', () => ({
 }));
 
 import { APP_ORIGIN } from './bundleProtocol';
-import { handle, isAuthorized, registerDebugModeHandler } from './ipc';
+import { handle, handleSync, isAuthorized, registerDebugModeHandler } from './ipc';
 
 const makeOwner = (frame: { url: string; origin: string }, destroyed = false) =>
   ({
@@ -198,4 +199,37 @@ describe('ipc', () => {
       expect(onChange.mock.calls).toEqual([[true], [false]]);
     });
   });
+});
+
+it('returns a synchronous result only for authorized owner main frames', () => {
+  const frame = { url: `${APP_ORIGIN}/home`, origin: APP_ORIGIN };
+  const owner = makeOwner(frame);
+  const quickCapture = makeOwner({ url: `${APP_ORIGIN}/quick-capture/`, origin: APP_ORIGIN });
+  const read = vi.fn(() => 'code');
+  handleSync('desktop:paste-source', () => [owner], 'none', read);
+  expect(ipcMainMock.on).toHaveBeenCalledWith('desktop:paste-source', expect.any(Function));
+  const listener = ipcMainMock.on.mock.lastCall?.[1] as (
+    event: {
+      sender: Electron.WebContents;
+      senderFrame: typeof frame | null;
+      returnValue: unknown;
+    },
+    ...args: unknown[]
+  ) => void;
+  const dispatch = (
+    sender: Electron.WebContents,
+    senderFrame: typeof frame | null,
+    ...args: unknown[]
+  ) => {
+    const event = { sender, senderFrame, returnValue: undefined };
+    listener(event, ...args);
+    return event.returnValue;
+  };
+  expect(dispatch(quickCapture, quickCapture.mainFrame)).toBe('none');
+  expect(dispatch(owner, { ...frame })).toBe('none');
+  expect(dispatch(owner, null)).toBe('none');
+  expect(dispatch(owner, frame, 'unexpected')).toBe('none');
+  expect(read).not.toHaveBeenCalled();
+  expect(dispatch(owner, frame)).toBe('code');
+  expect(read).toHaveBeenCalledExactlyOnceWith(owner);
 });

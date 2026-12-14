@@ -58,9 +58,6 @@ it('reads cached pages without leaving their events on the thread (one per visit
       room,
       mapper: mx.getEventMapper(),
       cachedPage: { hasMoreBefore: false, events: [rawReply(1), rawReply(2)] },
-      showCompactRoomView: true,
-      compactCachedThreadRootBodyMap: new Map(),
-      compactThreadRootBodyMap: new Map(),
     });
   }
 
@@ -136,9 +133,6 @@ it('leaves the newer thread summary on the live root when it reads an older cach
     room,
     mapper: mx.getEventMapper(),
     cachedPage: { hasMoreBefore: false, events: [rootWith(placeholder, placeholder), placeholder] },
-    showCompactRoomView: true,
-    compactCachedThreadRootBodyMap: new Map(),
-    compactThreadRootBodyMap: new Map(),
   });
 
   expect(previewOfLiveRoot()).toBe('The release notes are ready.');

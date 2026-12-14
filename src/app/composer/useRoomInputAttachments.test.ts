@@ -1,10 +1,16 @@
 import React, { createRef } from 'react';
 import { Provider, atom, createStore, useAtomValue } from 'jotai';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
-import { createEditor, Transforms } from 'slate';
+import { createEditor, Editor, Transforms } from 'slate';
+import { withHistory } from 'slate-history';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Room } from 'matrix-js-sdk';
-import { resetEditor } from '../editor/utils';
+import { createLinkElement, resetEditor, withInlineElements } from '../editor/utils';
+import { toPlainText } from '../editor/output';
+import {
+  estimateTextMessageContentBytes,
+  MINDROOM_PASTE_EVENT_CONTENT_BUDGET_BYTES,
+} from './pasteAttachment';
 import * as dom from '../lib/dom';
 import { DEFAULT_SETTINGS, settingsAtom } from '../preferences/settings';
 import {
@@ -26,6 +32,9 @@ import { UploadCardRenderer } from './upload/UploadCardRenderer';
 import { createRoomInputPasteMarkerElement } from './RoomInputExtensions';
 import { useRoomInputAttachments } from './useRoomInputAttachments';
 import { useRoomInputDraft } from './useRoomInputDraft';
+import { composeTextMessage } from './composeTextMessage';
+import type { SlashCommand } from './commands/useCommands';
+import { readActingCommand } from './slashCommandQuery';
 
 const diagnostics = vi.hoisted(() => ({ buildDiagnosticsExport: vi.fn() }));
 const mediaCompressMocks = vi.hoisted(() => ({
@@ -119,10 +128,11 @@ const renderHarness = (
     view?: string;
     draftKey?: string;
     uploadContent?: ReturnType<typeof vi.fn>;
+    isMarkdown?: boolean;
   }
 ) => {
   const store = createStore();
-  const editor = createEditor();
+  const editor = withHistory(createEditor());
   editor.children = [{ type: 'paragraph', children: [{ text: '' }] }];
   const mx = {
     cancelUpload: vi.fn(),
@@ -155,7 +165,7 @@ const renderHarness = (
         options?.draftKey ??
         (threadId ? getRoomInputDraftKey('@tester:example.org', roomId, threadId) : undefined),
       editor,
-      isMarkdown: true,
+      isMarkdown: options?.isMarkdown ?? true,
       fileDropContainerRef: createRef<HTMLElement>(),
       createUploadItems: prepare,
       stagedListKey: options?.stagedListKey,
@@ -198,6 +208,201 @@ const renderHarness = (
     },
   };
 };
+
+describe('smart paste routing', () => {
+  const paste = (text: string, isTrusted = true) => ({
+    clipboardData: { files: [], items: [], getData: vi.fn(() => text) },
+    nativeEvent: { isTrusted },
+    preventDefault: vi.fn(),
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  const actingCommands = {
+    join: { name: 'join', source: 'app', description: '', run: vi.fn() },
+    kick: { name: 'kick', source: 'app', description: '', run: vi.fn() },
+    leave: { name: 'leave', source: 'app', description: '', runBare: vi.fn() },
+  } satisfies Record<string, SlashCommand>;
+
+  it.each([undefined, '$thread'])(
+    'handles native code paste in room and thread drafts (%s)',
+    (thread) => {
+      const getPasteSource = vi.fn(() => 'code');
+      vi.stubGlobal('window', { ...globalThis.window, mindroomDesktop: { getPasteSource } });
+      const harness = renderHarness();
+      if (thread) harness.changeThread(thread);
+      Transforms.select(harness.editor, Editor.start(harness.editor, []));
+      const event = paste('git status');
+      act(() => harness.feature.onPaste(event as never));
+      expect(event.preventDefault).toHaveBeenCalledOnce();
+      expect(getPasteSource).toHaveBeenCalledOnce();
+      expect(toPlainText(harness.editor.children)).toBe('`git status`');
+    }
+  );
+
+  it.each([
+    ['/join', ' #engineering:example.org', true, '#engineering:example.org', ''],
+    [
+      '/kick ',
+      '@one:example.org\n@two:example.org',
+      false,
+      '@one:example.org\n@two:example.org',
+      '',
+    ],
+    ['/leave', '/tmp/script\n', false, undefined, ''],
+    ['/leave', '/tmp/script\n', false, undefined, 'old'],
+    ['/notice', ' hello', true, undefined, ''],
+  ])(
+    'uses ordinary paste (%s, %j, markdown=%s, args=%s, replacing %s)',
+    (prefix, text, isMarkdown, args, suffix) => {
+      vi.stubGlobal('window', {
+        ...globalThis.window,
+        mindroomDesktop: { getPasteSource: () => 'code' },
+      });
+      const { editor, feature } = renderHarness(undefined, { isMarkdown });
+      Transforms.select(editor, Editor.start(editor, []));
+      Editor.insertText(editor, prefix + suffix);
+      if (suffix) {
+        const end = Editor.end(editor, []);
+        Transforms.select(editor, { anchor: end, focus: { ...end, offset: prefix.length } });
+      }
+      const event = paste(text);
+      act(() => {
+        feature.onPaste(event as never);
+        if (!event.preventDefault.mock.calls.length) {
+          for (const [index, line] of text.split('\n').entries()) {
+            if (index) Editor.insertBreak(editor);
+            Editor.insertText(editor, line);
+          }
+        }
+      });
+      expect(readActingCommand(editor.children, actingCommands)?.args).toBe(args);
+      expect(event.preventDefault).not.toHaveBeenCalled();
+      expect(toPlainText(editor.children)).toBe(prefix + text);
+    }
+  );
+
+  it('still smart-pastes when replacing the command word itself', () => {
+    vi.stubGlobal('window', {
+      ...globalThis.window,
+      mindroomDesktop: { getPasteSource: () => 'code' },
+    });
+    const { editor, feature } = renderHarness();
+    Transforms.select(editor, Editor.start(editor, []));
+    Editor.insertText(editor, '/join ');
+    Transforms.select(editor, { anchor: Editor.end(editor, []), focus: Editor.start(editor, []) });
+    const event = paste('/kick @user:example.org');
+    act(() => feature.onPaste(event as never));
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    expect(toPlainText(editor.children)).toBe('`/kick @user:example.org`');
+  });
+
+  it('sends a literal command when Terminal paste replaces a whole Markdown code draft', () => {
+    vi.stubGlobal('window', {
+      ...globalThis.window,
+      mindroomDesktop: { getPasteSource: () => 'code' },
+    });
+    const { editor, feature } = renderHarness();
+    Transforms.select(editor, Editor.start(editor, []));
+    act(() => feature.onPaste(paste('git status') as never));
+    Transforms.select(editor, { anchor: Editor.start(editor, []), focus: Editor.end(editor, []) });
+    const text = '/notice hello';
+    const event = paste(text);
+    act(() => {
+      feature.onPaste(event as never);
+      if (!event.preventDefault.mock.calls.length) Editor.insertText(editor, text);
+    });
+    expect(composeTextMessage(editor, true, undefined)).toMatchObject({
+      body: '`/notice hello`',
+      formatted_body: expect.stringContaining('<code>/notice hello</code>'),
+    });
+  });
+
+  it.each([
+    [['    echo '], 'hi', 'echo hi'],
+    [['    echo hi', '    '], 'git status', 'echo hi\ngit status'],
+    [['    echo hi', '  \t'], 'git status', 'echo hi\ngit status'],
+  ] as const)(
+    'sends a Terminal paste inside indented Markdown code literally (%j)',
+    (lines, text, code) => {
+      vi.stubGlobal('window', {
+        ...globalThis.window,
+        mindroomDesktop: { getPasteSource: () => 'code' },
+      });
+      const { editor, feature } = renderHarness();
+      Transforms.select(editor, Editor.start(editor, []));
+      for (const [index, line] of lines.entries()) {
+        if (index) Editor.insertBreak(editor);
+        Editor.insertText(editor, line);
+      }
+      const event = paste(text);
+      act(() => {
+        feature.onPaste(event as never);
+        if (!event.preventDefault.mock.calls.length) Editor.insertText(editor, text);
+      });
+      expect(composeTextMessage(editor, true, undefined)).toMatchObject({
+        body: lines.join('\n') + text,
+        formatted_body: `<pre><code>${code}\n</code></pre>`,
+      });
+      expect(event.preventDefault).not.toHaveBeenCalled();
+    }
+  );
+
+  it('does not send smart-pasted code in a rich link as a bare command', () => {
+    vi.stubGlobal('window', {
+      ...globalThis.window,
+      mindroomDesktop: { getPasteSource: () => 'code' },
+    });
+    const { editor, feature } = renderHarness(undefined, { isMarkdown: false });
+    withInlineElements(editor);
+    Transforms.insertNodes(editor, createLinkElement('https://example.org', ' linked text'), {
+      at: Editor.start(editor, []),
+    });
+    Transforms.select(editor, Editor.start(editor, [0, 1]));
+    const event = paste('/compact');
+    act(() => feature.onPaste(event as never));
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    expect(composeTextMessage(editor, false, undefined)).toMatchObject({
+      body: '`/compact` linked text',
+      formatted_body: '<a href="https://example.org"><code>/compact</code> linked text</a>',
+    });
+  });
+
+  it.each([
+    { stagedListKey: 'staged-list', trusted: true, text: 'git status' },
+    { stagedListKey: undefined, trusted: false, text: 'git status' },
+    { stagedListKey: undefined, trusted: true, text: '  \n' },
+  ])(
+    'does not intercept staged, untrusted, or whitespace-only pastes (%j)',
+    ({ stagedListKey, trusted, text }) => {
+      const getPasteSource = vi.fn(() => 'code');
+      vi.stubGlobal('window', { ...globalThis.window, mindroomDesktop: { getPasteSource } });
+      const harness = renderHarness(undefined, { stagedListKey });
+      const event = paste(text, trusted);
+      act(() => harness.feature.onPaste(event as never));
+      expect(event.preventDefault).not.toHaveBeenCalled();
+      expect(getPasteSource).not.toHaveBeenCalled();
+    }
+  );
+
+  it('attaches the original text if only the smart wrapper goes over budget', async () => {
+    const getPasteSource = vi.fn(() => 'code');
+    vi.stubGlobal('window', { ...globalThis.window, mindroomDesktop: { getPasteSource } });
+    const prepare = vi.fn<Parameters<typeof useRoomInputAttachments>[0]['createUploadItems']>(
+      async () => []
+    );
+    const harness = renderHarness(prepare);
+    Transforms.select(harness.editor, Editor.start(harness.editor, []));
+    const overhead = estimateTextMessageContentBytes({ body: '', formattedBody: '' });
+    const text = 'x'.repeat(Math.floor((MINDROOM_PASTE_EVENT_CONTENT_BUDGET_BYTES - overhead) / 2));
+    const event = paste(text);
+    await act(async () => harness.feature.onPaste(event as never));
+    expect(getPasteSource).toHaveBeenCalledOnce();
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    expect(await prepare.mock.calls[0]?.[0][0]?.text()).toBe(text);
+    expect(toPlainText(harness.editor.children)).toBe('');
+  });
+});
 
 describe('attachment staging ownership', () => {
   it.each([false, true])(

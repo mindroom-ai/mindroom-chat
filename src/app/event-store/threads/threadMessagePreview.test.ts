@@ -3,9 +3,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { hasLikelyIncompleteStreamingBody } from './threadEditBackfill';
 import {
   getThreadMessagePreviewText,
-  getThreadPreviewLocalization,
   localizeThreadPreview,
   resolveThreadBodyPreview,
+  resolveThreadPreview,
   stripPreviewMarkdown,
   VOICE_MESSAGE_PREVIEW_TEXT,
 } from './threadMessagePreview';
@@ -145,7 +145,7 @@ describe('getThreadMessagePreviewText', () => {
 
   it('localizes only actual tool calls when code examples are present', () => {
     const content = textContent('```\n🔧 `example` [1]\n```\n\n🔧 `read_file` [2]');
-    expect(getThreadPreviewLocalization(content, getThreadMessagePreviewText(content))).toEqual({
+    expect(resolveThreadPreview(content).localization).toEqual({
       kind: 'tools',
       count: 1,
       prose: '🔧 example [1]',
@@ -346,8 +346,7 @@ describe('agent restart previews', () => {
 
   it('uses and localizes the inline tool count when a restart moved the trace to a sidecar', () => {
     const content = { body: marker, ...sidecar, ...streaming, ...aiRun(10) };
-    const preview = getThreadMessagePreviewText(content);
-    const localization = getThreadPreviewLocalization(content, preview);
+    const { text: preview, localization } = resolveThreadPreview(content);
     const translate = vi.fn(() => '10 outils');
     expect(preview).toBe('🔧 10 tools');
     expect(localization).toEqual({ kind: 'tools', count: 10, prose: '' });
@@ -406,11 +405,11 @@ describe('agent restart previews', () => {
 
   it('uses the localized thinking placeholder for a streaming restart without tools', () => {
     const content = { ...textContent(marker), ...streaming };
-    const preview = getThreadMessagePreviewText(content);
-    const localization = getThreadPreviewLocalization(content, preview);
+    const { text: preview, localization } = resolveThreadPreview(content);
     const translate = vi.fn(() => 'Réflexion…');
     expect(preview).toBe('Thinking…');
     expect(localization).toEqual({ kind: 'thinking' });
+    expect(resolveThreadPreview(textContent('Thinking…')).localization).toBeUndefined();
     expect(localizeThreadPreview(preview, localization, translate as unknown as TFunction)).toBe(
       'Réflexion…'
     );
@@ -483,9 +482,9 @@ describe('folded-work post-tool answer previews', () => {
     'shows only the post-tool answer without a tool badge for finished (%s, %s) replies',
     (aiStatus, streamStatus) => {
       const content = finishedContent(sampleBody, aiStatus, streamStatus);
-      const preview = getThreadMessagePreviewText(content);
-      expect(preview).toBe('All checks passed.');
-      expect(getThreadPreviewLocalization(content, preview)).toBeUndefined();
+      const { text, localization } = resolveThreadPreview(content);
+      expect(text).toBe('All checks passed.');
+      expect(localization).toBeUndefined();
     }
   );
 
@@ -498,9 +497,9 @@ describe('folded-work post-tool answer previews', () => {
     ['regenerated streaming', finishedContent(sampleBody, 'completed', 'streaming')],
     ['non-agent', textContent(sampleBody)],
   ])('keeps the full badged preview for %s replies', (_label, content) => {
-    const preview = getThreadMessagePreviewText(content);
-    expect(preview).toBe('🔧 1 tool · Checking logs first. All checks passed.');
-    expect(getThreadPreviewLocalization(content, preview)).toEqual({
+    const { text, localization } = resolveThreadPreview(content);
+    expect(text).toBe('🔧 1 tool · Checking logs first. All checks passed.');
+    expect(localization).toEqual({
       kind: 'tools',
       count: 1,
       prose: 'Checking logs first. All checks passed.',
@@ -541,16 +540,15 @@ describe('folded-work post-tool answer previews', () => {
     'falls back to the full preview when post-tool content is non-visible (%s)',
     (_label, body, expected) => {
       const content = finishedContent(body);
-      const preview = getThreadMessagePreviewText(content);
-      expect(preview).toBe(expected);
-      expect(getThreadPreviewLocalization(content, preview)?.kind).toBe('tools');
+      const { text, localization } = resolveThreadPreview(content);
+      expect(text).toBe(expected);
+      expect(localization?.kind).toBe('tools');
     }
   );
 
   it('treats an emoji-only post-tool answer as visible', () => {
     const content = finishedContent('Checking status.\n\n🔧 `check` [1]\n\n✅');
-    expect(getThreadMessagePreviewText(content)).toBe('✅');
-    expect(getThreadPreviewLocalization(content, '✅')).toBeUndefined();
+    expect(resolveThreadPreview(content)).toEqual({ text: '✅', localization: undefined });
   });
 
   it('does not split on fenced or indented tool markers', () => {
@@ -586,18 +584,20 @@ describe('folded-work post-tool answer previews', () => {
       'io.mindroom.stream_status': 'completed',
       'm.new_content': { msgtype: 'm.text', body: sampleBody },
     };
-    expect(getThreadMessagePreviewText(wrapper)).toBe('All checks passed.');
-    expect(getThreadPreviewLocalization(wrapper, 'All checks passed.')).toBeUndefined();
+    expect(resolveThreadPreview(wrapper)).toEqual({
+      text: 'All checks passed.',
+      localization: undefined,
+    });
   });
 
   it('preserves leading punctuation like ::1 in extracted post-tool answers', () => {
     const content = finishedContent(
       'Checking interfaces.\n\n🔧 `shell` [1]\n\n::1 is the IPv6 loopback address.'
     );
-    expect(getThreadMessagePreviewText(content)).toBe('::1 is the IPv6 loopback address.');
-    expect(
-      getThreadPreviewLocalization(content, '::1 is the IPv6 loopback address.')
-    ).toBeUndefined();
+    expect(resolveThreadPreview(content)).toEqual({
+      text: '::1 is the IPv6 loopback address.',
+      localization: undefined,
+    });
   });
 });
 

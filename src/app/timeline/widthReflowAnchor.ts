@@ -1,5 +1,5 @@
 import type { VirtualItem, Virtualizer } from '@tanstack/react-virtual';
-import { isScrollNearBottom } from '../event-store/timeline/timelineScrollUtils';
+import { isAtLatestEdge } from '../event-store/timeline/timelineScrollUtils';
 
 type VirtualItemKey = VirtualItem['key'];
 type RowMeasurement = Pick<VirtualItem, 'key' | 'index' | 'start' | 'end' | 'size'>;
@@ -184,23 +184,7 @@ export function findVisibleBlockInRow(rowEl: Element, scrollEl: HTMLElement, hea
   return intersecting;
 }
 
-export function captureWidthReflowSession({
-  measurements,
-  pendingClickAnchor,
-  visibleBlockAnchor,
-  latestAtTop,
-  scrollTop: preScrollTop,
-  holdOffset = 0,
-  scrollHeight,
-  clientHeight: preClientHeight,
-  wasNearBottom = isScrollNearBottom({
-    scrollTop: preScrollTop,
-    scrollHeight,
-    clientHeight: preClientHeight,
-  }),
-  listTop,
-  headerInset,
-}: ScrollGeometry & {
+type WidthReflowCaptureInput = ScrollGeometry & {
   measurements: readonly RowMeasurement[];
   pendingClickAnchor?: PendingClickAnchor;
   visibleBlockAnchor?: VisibleBlockAnchor;
@@ -209,7 +193,24 @@ export function captureWidthReflowSession({
   latestAtTop: boolean;
   listTop: number;
   headerInset: number;
-}): WidthReflowSession | undefined {
+};
+
+export function captureWidthReflowSession(
+  input: WidthReflowCaptureInput
+): WidthReflowSession | undefined {
+  const {
+    measurements,
+    pendingClickAnchor,
+    visibleBlockAnchor,
+    latestAtTop,
+    scrollTop: preScrollTop,
+    holdOffset = 0,
+    scrollHeight,
+    clientHeight: preClientHeight,
+    wasNearBottom = isAtLatestEdge(input, latestAtTop),
+    listTop,
+    headerInset,
+  } = input;
   const row = ({ key, index }: RowMeasurement, offsetInRow: number, anchorY: number) =>
     ({ kind: 'row', key, index, offsetInRow, anchorY, settled: false }) as const;
   const elementRow = (item: RowMeasurement, anchor: ElementAnchor) => ({
@@ -220,20 +221,14 @@ export function captureWidthReflowSession({
     ),
     element: anchor.element,
   });
-  if (
-    isPendingClickAnchorValid(pendingClickAnchor, {
-      scrollTop: preScrollTop,
-      scrollHeight,
-      clientHeight: preClientHeight,
-    })
-  ) {
+  if (isPendingClickAnchorValid(pendingClickAnchor, input)) {
     const { rowKey, rowIndex } = pendingClickAnchor;
     const item = findRow(measurements, rowKey, rowIndex) ?? measurements[rowIndex];
     if (item) return { ...elementRow(item, pendingClickAnchor), clickOwned: true };
   }
   // On a short scrollable list, zero is the start even inside the bottom-follow threshold.
   const wasAtStart = preScrollTop <= 0 && scrollHeight > preClientHeight;
-  const atLiveEnd = latestAtTop ? preScrollTop <= 1 : wasNearBottom && !wasAtStart;
+  const atLiveEnd = wasNearBottom && (latestAtTop || !wasAtStart);
   if (atLiveEnd) return { kind: 'live-end', settled: false };
   if (preScrollTop <= 0) return { kind: 'start', settled: false };
   const logicalTop = preScrollTop + holdOffset;

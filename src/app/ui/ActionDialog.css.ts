@@ -16,6 +16,8 @@ export const DialogShell = style({
   '@media': { '(prefers-reduced-motion: reduce)': { animation: 'none' } },
 });
 
+const touchEndInset = `max(4px, ${toRem(6)})`;
+
 /** The dialog's content: it scrolls when the window is too low for it. */
 export const Body = style({
   minBlockSize: 0,
@@ -23,6 +25,13 @@ export const Body = style({
   // Reserve 4 CSS pixels for the focus ring at any Page Zoom without changing the content inset.
   padding: '4px',
   margin: '-4px',
+  // Keep the last small action's hit layer inside the scrollport without moving the action.
+  '@media': {
+    '(pointer: coarse)': {
+      paddingBlockEnd: touchEndInset,
+      marginBlockEnd: `calc(-1 * ${touchEndInset})`,
+    },
+  },
 });
 
 // A part of the content keeps its height rather than being squeezed; one that scrolls on its own

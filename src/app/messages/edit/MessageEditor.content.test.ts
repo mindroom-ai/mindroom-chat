@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { createEditor, type Descendant } from 'slate';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { composeTextMessage } from '../../composer/composeTextMessage';
 import { htmlHasEditorAtoms, htmlToEditorInput } from '../../editor/input';
 import { createMarkdownDecorate } from '../../editor/markdownDecorations';
 import { createMentionElement, withInlineElements } from '../../editor/utils';
@@ -144,6 +145,17 @@ describe('the content of an edit', () => {
     const edited = resave(content);
     expect(edited).toBeDefined();
     expect(isUnchanged(content, edited!)).toBe(true);
+  });
+
+  it('does not send an edit when saving unchanged rich inline code that looks like a command', () => {
+    const editor = editorWith([
+      { type: 'paragraph', children: [{ text: '/compact', code: true }] },
+    ]);
+    const sent = composeTextMessage(editor, false, ME)!;
+    expect(sent.body).toBe('`/compact`');
+    const edited = resave(sent, false)!;
+    expect(edited.body).toBe('`/compact`');
+    expect(isUnchanged(sent, edited)).toBe(true);
   });
 
   it.each([

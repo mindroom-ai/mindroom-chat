@@ -11,6 +11,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type ComponentProps,
   type CSSProperties,
   type Dispatch,
@@ -81,13 +82,13 @@ import * as overlay from '../ui/styles/RoomOverlay.css';
 import { TimelineMinimap } from './TimelineMinimap';
 import { notifyTimelineRowsChanged } from './typing/RoomViewTyping';
 import type { useRoomTimelineMinimap } from './useRoomTimelineMinimap';
-import { useFooterBottomPin } from './useFooterBottomPin';
 import {
-  useFlickStop,
-  useGestureBottomPins,
-  useTimelineScrollElement,
-  useViewportAtBottomNow,
-} from './roomTimelineScroll';
+  createBottomFollowOwner,
+  type ScrollToBottomState,
+  requestBottomPin,
+} from './bottomFollowOwner';
+import { useFooterBottomPin } from './useFooterBottomPin';
+import { useFlickStop, useGestureBottomPins, useTimelineScrollElement } from './roomTimelineScroll';
 import { useViewScopedState, type ViewScopedFlag } from './roomTimelineViewScope';
 import type { ThreadBackPaginationController } from './threadBackPaginationController';
 import {
@@ -96,7 +97,7 @@ import {
 } from './timelineScrollLedgerController';
 import { clearVirtualizerHoldOffset } from './virtualizerPort';
 import { useHeldRowsLayout } from './timelineLiveEnd';
-import type { RoomTimelineFocusItem, ScrollToBottomState } from './roomFocusScrollController';
+import type { RoomTimelineFocusItem } from './roomFocusScrollController';
 import { useRoomTimelineNavigationController } from './roomTimelineNavigationController';
 import { useTimelineReadReceiptController } from './timelineReadReceiptController';
 import { renderTimelineTiles } from './roomTimelineRows';
@@ -122,7 +123,7 @@ export const useTimelineEnvironment = () => {
   const alive = useAlive();
   const engine = useSyncEngine();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
-  const { navigateRoom, navigateRoomThread } = useRoomNavigate();
+  const { navigatePath, navigateRoom, navigateRoomThread } = useRoomNavigate();
   const ignoredUsers = useIgnoredUsers();
   const ignoredUsersSet = useMemo(() => new Set(ignoredUsers), [ignoredUsers]);
   const settings = {
@@ -146,6 +147,7 @@ export const useTimelineEnvironment = () => {
     engine,
     sessionId: engine.sessionId,
     phone,
+    navigatePath,
     navigateRoom,
     navigateRoomThread,
     ignoredUsersSet,
@@ -309,15 +311,29 @@ export const useTimelineScrollSetup = ({
   const internalScrollToBottomRef = useRef<ScrollToBottomState>({ count: 0, smooth: false });
   const scrollToBottomRef = externalScrollToBottomRef ?? internalScrollToBottomRef;
   const latestAtTopRef = useLatestRef(latestAtTop);
-  const followLatestRows = useCallback(() => {
-    if (latestAtTopRef.current) return;
-    const count = scrollToBottomRef.current.count + 1;
-    scrollToBottomRef.current = { count, smooth: false, footerPinRequest: count };
-  }, [latestAtTopRef, scrollToBottomRef]);
+  const requestsRef = useLatestRef(scrollToBottomRef);
+  const [bottomFollow] = useState(() =>
+    createBottomFollowOwner(() => requestsRef.current.current.count)
+  );
+  const followLatestRows = useCallback(
+    (deferredForHold: boolean) => {
+      if (latestAtTopRef.current) return;
+      requestBottomPin(scrollToBottomRef, false, { footerPinDeferred: deferredForHold });
+    },
+    [latestAtTopRef, scrollToBottomRef]
+  );
   const widthReflowRef = useRef<WidthReflowControl>({});
-  useFooterBottomPin(scroll.scrollElement, footerProbeRef, followLatestRows, widthReflowRef);
+  useFooterBottomPin(
+    scroll.scrollElement,
+    footerProbeRef,
+    followLatestRows,
+    widthReflowRef,
+    bottomFollow,
+    latestAtTop
+  );
   return {
     ...scroll,
+    bottomFollow,
     footerProbeRef,
     contentRef,
     atBottomAnchorRef,
@@ -341,7 +357,7 @@ export const useTimelineListLedger = (
     ...ledgerOptions
   }: Omit<
     Parameters<typeof useTimelineScrollLedgerController>[0],
-    'getScrollElement' | 'widthReflowRef'
+    'getScrollElement' | 'widthReflowRef' | 'bottomFollow'
   > & {
     startAligned: boolean;
     forceRender: () => void;
@@ -354,6 +370,7 @@ export const useTimelineListLedger = (
     ...ledgerOptions,
     getScrollElement: scroll.getScrollElement,
     widthReflowRef: scroll.widthReflowRef,
+    bottomFollow: scroll.bottomFollow,
   });
   const virtualizerRef = useLatestRef(ledger.virtualizer);
   const heldLayout = useHeldRowsLayout({
@@ -366,9 +383,9 @@ export const useTimelineListLedger = (
   });
   const gesturePins = useGestureBottomPins({
     backController,
-    scrollToBottomRef: scroll.scrollToBottomRef,
     readerScrolledRef,
     onFirstGesture: forceRender,
+    bottomFollow: scroll.bottomFollow,
     onThreadTakeover,
   });
   const clearHoldOffset = useCallback(
@@ -391,6 +408,7 @@ export type TimelineListLedger = ReturnType<typeof useTimelineListLedger>;
 const timelinePinBase = (scroll: TimelineScrollSetup, list: TimelineListLedger) => ({
   listHeightHeld: list.heldLayout.listHeightHeld,
   pendingListShrinkPx: list.heldLayout.pendingListShrinkPx,
+  readMeasurementCorrectionPx: list.ledger.readMeasurementCorrectionPx,
   registerLiveEndPin: list.ledger.registerLiveEndPin,
   contentRef: scroll.contentRef,
   startAligned: list.startAligned,
@@ -406,7 +424,6 @@ export const timelineFocusBase = (
   feature: Pick<ReturnType<typeof useTimelineMessageFeature>, 'editingEventId'>
 ) => ({
   ...timelinePinBase(scroll, list),
-  readMeasurementCorrectionPx: list.ledger.readMeasurementCorrectionPx,
   widthReflowRef: scroll.widthReflowRef,
   alive: env.alive,
   atBottomAnchorRef: scroll.atBottomAnchorRef,
@@ -415,12 +432,8 @@ export const timelineFocusBase = (
   roomId: room.roomId,
   scrollRef: scroll.scrollRef,
   onBottomPin: list.clearHoldOffset,
-  shouldApplyThreadBottomPin: (count: number) =>
-    list.gesturePins.shouldApplyBottomPin(count) &&
-    !(
-      scroll.scrollToBottomRef.current.footerPinRequest === count &&
-      scroll.widthReflowRef.current.ownsHeldOffset?.()
-    ),
+  ownsHeldOffset: () => scroll.widthReflowRef.current.ownsHeldOffset?.() ?? false,
+  bottomFollow: scroll.bottomFollow,
 });
 
 /** Shared base fields for `useTimelineLiveEnd` from viewport setup. */
@@ -434,6 +447,7 @@ export const timelineLiveEndBase = (
   scrollElement: scroll.scrollElement,
   widthReflowRef: scroll.widthReflowRef,
   onReaderGesture: list.gesturePins.onRoomGesture,
+  bottomFollow: scroll.bottomFollow,
   footerProbeRef: scroll.footerProbeRef,
   liveReplies: getLiveReplyStore(mx),
 });
@@ -476,7 +490,7 @@ export const useTimelineNavReceipts = (
     threadId: opts.threadId,
     readUptoEventId: opts.unreadInfo?.readUptoEventId,
   });
-  const { widthReflowRef } = scroll;
+  const { widthReflowRef, bottomFollow } = scroll;
   const { clearHoldOffset } = opts;
   const handleJumpToLatest = useCallback(() => {
     widthReflowRef.current.reset?.();
@@ -487,8 +501,9 @@ export const useTimelineNavReceipts = (
   const stopFlick = useFlickStop(scroll.getScrollElement);
   const handleJumpToLatestTap = useCallback(() => {
     stopFlick();
+    bottomFollow.arm();
     handleJumpToLatest();
-  }, [handleJumpToLatest, stopFlick]);
+  }, [bottomFollow, handleJumpToLatest, stopFlick]);
   const { handleMarkAsRead } = useTimelineReadReceiptController({
     ...opts,
     room,
@@ -498,14 +513,12 @@ export const useTimelineNavReceipts = (
     atBottomAnchorRef: scroll.atBottomAnchorRef,
     getScrollElement: scroll.getScrollElement,
   });
-  const isViewportAtBottomNow = useViewportAtBottomNow(scroll.scrollRef, opts.atBottomRef);
   return {
     handleJumpToLatest,
     handleJumpToLatestTap,
     handleJumpToUnread,
     handleOpenReply,
     handleMarkAsRead,
-    isViewportAtBottomNow,
   };
 };
 
@@ -525,7 +538,6 @@ export type TimelineViewportProps = {
   scroll: TimelineScrollSetup;
   list: TimelineListLedger;
   hideRows?: boolean;
-  threadCount?: number;
   virtualInnerTestId?: string;
   threadConversationCost?: ComponentProps<typeof ThreadConversationCostProvider>['value'];
   imageSlideSource: ReturnType<typeof useTimelineImageSlides>;
@@ -700,7 +712,7 @@ export function TimelineViewport(p: TimelineViewportProps) {
                   className={VirtualGeometry}
                   // This timeline's rows, for a row that looks for another (SecretRequestCard.tsx).
                   data-timeline-rows=""
-                  data-thread-count={p.threadCount}
+                  data-thread-count={p.tiles.threadEvents?.length}
                   data-testid={p.virtualInnerTestId}
                   style={{
                     ...overlay.overviewInsetStop,

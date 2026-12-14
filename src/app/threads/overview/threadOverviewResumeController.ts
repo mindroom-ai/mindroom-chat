@@ -11,7 +11,6 @@ import { type MatrixClient, type Room } from 'matrix-js-sdk';
 import { usePageResume } from '../../lib/hooks/usePageResume';
 import { loadRoomThreads } from '../../event-store/threads/roomThreadList';
 import { logTimelineDebug } from '../../diagnostics/timelineDebug';
-import { type ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
 import { fetchAndPersistThreadContent } from '../open/threadContentPrefetch';
 import { resolveThreadOverviewRefreshTargets } from './threadOverviewRefreshTargets';
 import type { TimelineEventEntry } from '../../event-store/timeline/roomTimelineEvents';
@@ -34,7 +33,6 @@ export const useThreadOverviewResumeController = ({
   mx,
   newestFirst,
   overviewThreadRootIds,
-  onStoreThreadSummary,
   onApplyThreadRelations,
   beginThreadCacheWrite,
   refreshCompactThreadList,
@@ -55,7 +53,6 @@ export const useThreadOverviewResumeController = ({
   mx: MatrixClient;
   newestFirst: boolean;
   overviewThreadRootIds: string[];
-  onStoreThreadSummary: (threadRootId: string, info: ThreadSummaryInfo | undefined) => void;
   onApplyThreadRelations: (options: FetchedRelationOverviewUpdateOptions) => void;
   beginThreadCacheWrite: () => PersistThreadEventCache;
   refreshCompactThreadList: () => Promise<void>;
@@ -171,18 +168,9 @@ export const useThreadOverviewResumeController = ({
           getThreadSummaryStateSnapshot(sessionId, room.roomId).get(threadRootId),
         beginThreadCacheWrite,
         onApplyThreadRelations,
-        onStoreThreadSummary,
       });
     },
-    [
-      mx,
-      onApplyThreadRelations,
-      onStoreThreadSummary,
-      beginThreadCacheWrite,
-      room,
-      sessionId,
-      syncEngine,
-    ]
+    [mx, onApplyThreadRelations, beginThreadCacheWrite, room, sessionId, syncEngine]
   );
 
   const refreshOverviewThreadsOnResume = useCallback(

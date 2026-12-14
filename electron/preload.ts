@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
   DesktopBridge,
+  DesktopPasteSource,
   DesktopResult,
   DesktopShellEvent,
   DesktopUpdateCheckResult,
@@ -68,6 +69,22 @@ const titlebarControlsLeft = /^\d+$/.test(titlebarControlsLeftArg ?? '')
 const hasDesktopAccess = process.argv.includes('--mindroom-desktop-access=1');
 const hasShellApproval = process.argv.includes('--mindroom-shell-approval=1');
 
+let trustedPaste: ClipboardEvent | undefined;
+if (process.argv.includes('--mindroom-smart-paste=1')) {
+  window.addEventListener(
+    'paste',
+    (event) => {
+      if (!event.isTrusted) return;
+      trustedPaste = event;
+      // Keep the event through capture and bubble; getPasteSource checks its dispatch phase.
+      setTimeout(() => {
+        if (trustedPaste === event) trustedPaste = undefined;
+      }, 0);
+    },
+    true
+  );
+}
+
 const hasProfiles = process.argv.includes('--mindroom-profiles=1');
 const currentProfileId =
   process.argv
@@ -102,6 +119,13 @@ const bridge = {
     void ipcRenderer.invoke('desktop:set-debug-mode', enabled).catch(() => undefined);
   },
   isWindowFocused: () => windowFocused,
+  getPasteSource: (): DesktopPasteSource => {
+    const event = trustedPaste;
+    trustedPaste = undefined;
+    if (!event?.isTrusted || event.eventPhase === Event.NONE) return 'none';
+    const source: unknown = ipcRenderer.sendSync('desktop:paste-source');
+    return source === 'code' || source === 'vscode' ? source : 'none';
+  },
   screenShare: process.argv.includes('--mindroom-screen-share=1'),
   customTitlebar: process.argv.includes('--mindroom-custom-titlebar=1'),
   ...(Number.isSafeInteger(titlebarControlsLeft) && titlebarControlsLeft > 0
@@ -193,6 +217,7 @@ const bridge = {
           revokeAll: () => ipcRenderer.invoke('desktop:access-revoke-all'),
           requestPermission: (permission) =>
             ipcRenderer.invoke('desktop:access-request-permission', permission),
+          checkDirectCapture: () => ipcRenderer.invoke('desktop:access-check-direct-capture'),
           relaunch: () => ipcRenderer.invoke('desktop:access-relaunch'),
           listInstalledApps: () => ipcRenderer.invoke('desktop:access-list-apps'),
           pickFolder: () => ipcRenderer.invoke('desktop:access-pick-folder'),

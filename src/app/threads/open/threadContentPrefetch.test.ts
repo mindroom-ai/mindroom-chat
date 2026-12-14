@@ -58,8 +58,7 @@ describe('fetchAndPersistThreadContent', () => {
     } as unknown as MatrixClient;
     const persistThreadEventCache = vi.fn();
     const onApplyThreadRelations = vi.fn();
-    const onStoreThreadSummary = vi.fn();
-    let currentSummary: ThreadSummaryInfo | undefined;
+    const getCurrentThreadSummary = vi.fn<() => ThreadSummaryInfo | undefined>();
 
     const load = fetchAndPersistThreadContent({
       mx,
@@ -67,26 +66,24 @@ describe('fetchAndPersistThreadContent', () => {
       room,
       threadId,
       priority: 2,
-      getCurrentThreadSummary: () => currentSummary,
+      getCurrentThreadSummary,
       beginThreadCacheWrite: () => persistThreadEventCache,
       onApplyThreadRelations,
-      onStoreThreadSummary,
     });
     await vi.waitFor(() => expect(fetchRelations).toHaveBeenCalledOnce());
 
-    currentSummary = {
+    getCurrentThreadSummary.mockReturnValue({
       generatedTs: 3_000,
       isManual: true,
       messageCount: 1,
       summaryText: 'accepted manual title',
-    };
+    });
     finishRelationRequest?.();
 
     await expect(load).resolves.toBeUndefined();
     expect(saveThreadOpenSeedSnapshot).not.toHaveBeenCalled();
     expect(onApplyThreadRelations).not.toHaveBeenCalled();
     expect(persistThreadEventCache).not.toHaveBeenCalled();
-    expect(onStoreThreadSummary).not.toHaveBeenCalled();
 
     const rawNewerSummary: Partial<IEvent> = {
       ...rawStaleSummary,
@@ -112,18 +109,14 @@ describe('fetchAndPersistThreadContent', () => {
         room,
         threadId,
         priority: 2,
-        getCurrentThreadSummary: () => currentSummary,
+        getCurrentThreadSummary,
         beginThreadCacheWrite: () => persistThreadEventCache,
         onApplyThreadRelations,
-        onStoreThreadSummary,
       })
     ).resolves.toMatchObject({ fetchedCount: 1 });
     expect(saveThreadOpenSeedSnapshot).toHaveBeenCalledOnce();
     expect(onApplyThreadRelations).toHaveBeenCalledOnce();
     expect(persistThreadEventCache).toHaveBeenCalledOnce();
-    expect(onStoreThreadSummary).toHaveBeenCalledWith(
-      threadId,
-      expect.objectContaining({ summaryText: 'newer agent summary' })
-    );
+    expect(onApplyThreadRelations.mock.calls[0]?.[0].events[0].getId()).toBe('$newer-summary');
   });
 });

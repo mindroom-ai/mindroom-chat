@@ -71,6 +71,15 @@ private extension MindRoomDiagnosticState {
         if let terminationReason { value["terminationReason"] = terminationReason }
         if let availableMemoryBytes { value["availableMemoryBytes"] = availableMemoryBytes }
         if let msSinceMemoryWarning { value["msSinceMemoryWarning"] = msSinceMemoryWarning }
+        if let osLogStatus { value["osLogStatus"] = osLogStatus.rawValue }
+        if let webkitTerminationReason { value["webkitTerminationReason"] = webkitTerminationReason.rawValue }
+        if gpuProcessExited == true { value["gpuProcessExited"] = true }
+        if networkProcessExited == true { value["networkProcessExited"] = true }
+        if invalidMessage == true { value["invalidMessage"] = true }
+        if let rbsInvalidationReason { value["rbsInvalidationReason"] = rbsInvalidationReason }
+        if let webContentFootprintMb { value["webContentFootprintMb"] = webContentFootprintMb }
+        if let webContentJsHeapMb { value["webContentJsHeapMb"] = webContentJsHeapMb }
+        if let webContentFootprintAgeMs { value["webContentFootprintAgeMs"] = webContentFootprintAgeMs }
         return value
     }
 }

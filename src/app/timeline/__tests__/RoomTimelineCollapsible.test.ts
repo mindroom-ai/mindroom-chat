@@ -848,6 +848,7 @@ const makeEvent = (
 const makeTimeline = (getEvents: () => MockEvent[]) => ({
   getEvents,
   getNeighbouringTimeline: () => null,
+  getBackwardPaginationTokenForCache: () => null,
   getPaginationToken: () => null,
   getRoomId: () => ROOM_ID,
   getTimelineSet: (() => undefined) as () => unknown,
@@ -874,6 +875,7 @@ const makeRoom = ({
   const threadTimeline = makeTimeline(getThreadEvents);
   const roomTimelineSet = {
     getLiveTimeline: () => liveTimeline,
+    getTimelines: () => [liveTimeline],
     getTimelineForEvent: (eventId: string) =>
       liveEvents.some((event) => event.getId() === eventId) ? liveTimeline : undefined,
   };

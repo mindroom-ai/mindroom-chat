@@ -21,6 +21,19 @@ it('reads later overview batches even when the first threads have no cached repl
   const mx = new MatrixClient({ baseUrl: 'https://example.org', userId: '@alice:example.org' });
   const room = new Room('!room:example.org', mx, '@alice:example.org');
   const roots = ['$empty-a', '$empty-b', '$saved-a', '$saved-b'];
+  const saved = (rootId: string) => ({
+    event_id: `${rootId}-summary`,
+    room_id: room.roomId,
+    sender: '@alice:example.org',
+    origin_server_ts: 2000,
+    type: 'm.room.message',
+    content: {
+      msgtype: 'm.notice',
+      body: 'Saved summary',
+      'io.mindroom.thread_summary': true,
+      'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
+    },
+  });
   for (const rootId of roots.slice(2)) {
     await saveThreadEventsToCache(sessionId, room.roomId, rootId, [
       {
@@ -35,39 +48,26 @@ it('reads later overview batches even when the first threads have no cached repl
           'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
         },
       },
-      {
-        event_id: `${rootId}-summary`,
-        room_id: room.roomId,
-        sender: '@alice:example.org',
-        origin_server_ts: 2000,
-        type: 'm.room.message',
-        content: {
-          msgtype: 'm.notice',
-          body: 'Saved summary',
-          'io.mindroom.thread_summary': true,
-          'm.relates_to': { rel_type: 'm.thread', event_id: rootId },
-        },
-      },
+      saved(rootId),
     ]);
   }
-  const noThreads: [] = [];
-  const noBodies = new Map();
   const noRecords = new Map();
-  let previews: ReturnType<typeof useThreadOverviewCachedMetadata>['replyMap'] = new Map();
+  let previews: ReadonlyMap<string, string> = new Map();
   function Harness() {
     const { storeThreadSummary } = useRoomThreadSummaryState({ sessionId, roomId: room.roomId });
-    const cachedMetadata = useThreadOverviewCachedMetadata(room);
-    previews = cachedMetadata.replyMap;
+    const cachedMetadata = useThreadOverviewCachedMetadata(room, sessionId);
+    previews = new Map(
+      [...cachedMetadata.rows].flatMap(([id, row]) =>
+        row.reply?.text ? [[id, row.reply.text] as const] : []
+      )
+    );
     useThreadOverviewCacheHydration({
       overviewThreadRootIds: roots,
       overviewThreadMetadataCacheLimit: 2,
       room,
-      roomThreadListThreads: noThreads,
       sessionId,
       mx,
       showCompactRoomView: true,
-      compactThreadRootBodyMap: noBodies,
-      compactThreadRecordMap: noRecords,
       threadRecordMap: noRecords,
       cachedMetadata,
       onStoreThreadSummary: storeThreadSummary,
@@ -83,7 +83,7 @@ it('reads later overview batches even when the first threads have no cached repl
     });
     await vi.waitFor(async () => {
       await act(async () => {});
-      expect(previews.get('$saved-b')?.text).toBe('Saved reply');
+      expect(previews.get('$saved-b')).toBe('Saved reply');
       const summaries = getThreadSummaryStateSnapshot(sessionId, room.roomId);
       expect(summaries.get('$saved-b')).toEqual({
         summaryText: 'Saved summary',
@@ -93,6 +93,40 @@ it('reads later overview batches even when the first threads have no cached repl
       const cached = await loadCachedThreadSummaries(sessionId, room.roomId);
       expect([...cached.keys()].sort()).toEqual(roots.slice(2));
       expect(notify).toHaveBeenCalledTimes(1);
+    });
+    // The current title must not beat the surviving notice when the cache removes it.
+    const rootId = '$saved-b';
+    const title = saved(rootId);
+    await saveThreadEventsToCache(sessionId, room.roomId, rootId, [
+      {
+        ...title,
+        content: {},
+        unsigned: {
+          redacted_because: {
+            ...title,
+            event_id: '$redact',
+            unsigned: {},
+            type: 'm.room.redaction',
+            redacts: title.event_id,
+            content: {},
+          },
+        },
+      },
+      {
+        ...title,
+        event_id: '$prior',
+        origin_server_ts: 1500,
+        content: { ...title.content, body: 'Prior title' },
+      },
+    ]);
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(getThreadSummaryStateSnapshot(sessionId, room.roomId).get(rootId)?.eventId).toBe(
+        '$prior'
+      );
+      expect((await loadCachedThreadSummaries(sessionId, room.roomId)).get(rootId)?.eventId).toBe(
+        '$prior'
+      );
     });
   } finally {
     await act(async () => renderer?.unmount());

@@ -95,7 +95,6 @@ export const useAllThreadsRooms = (
   const standaloneCache = useRef(standalone);
   const catalogDirtyOnReveal = useRef(false);
   const trustVersion = useAgentTrustVersion();
-  const global = !indexOnly && scope.kind === 'all';
   const [roomReads, refreshCheckpoint] = useReducer(
     (versions: ReadonlyMap<string, number>, id: string) =>
       new Map(versions).set(id, (versions.get(id) ?? 0) + 1),
@@ -193,7 +192,7 @@ export const useAllThreadsRooms = (
   }, [conversationRooms, indexOnly, mx, passive, refreshStandalone, roomById]);
 
   useEffect(() => {
-    if (passive && !global) return undefined;
+    if (passive && indexOnly) return undefined;
     const myUserId = mx.getSafeUserId();
     const dirtyRoomIds = new Set<string>();
     const changedDirects = new Set<string>();
@@ -255,7 +254,7 @@ export const useAllThreadsRooms = (
       const id = room.roomId;
       if (!latest.current.roomById.has(id)) return;
       const threads = receiptThreadIds(event, myUserId);
-      if (global && threads?.length !== 0) refreshCheckpoint(id);
+      if (threads?.length !== 0) refreshCheckpoint(id);
       if (!passive && !threads) dirtyRoom(id);
     };
     const onRedaction = (event: MatrixEvent, room: Room) =>
@@ -276,7 +275,7 @@ export const useAllThreadsRooms = (
       const id = state?.roomId ?? event.getRoomId?.();
       if (!id || !latest.current.visibleIdSet.has(id)) return;
       const type = event.getType();
-      if (global && type === (StateEvent.RoomEncryption as string)) refreshCheckpoint(id);
+      if (!indexOnly && type === (StateEvent.RoomEncryption as string)) refreshCheckpoint(id);
       if (passive) return;
       if (type === (StateEvent.RoomCanonicalAlias as string) && event.getStateKey() === '') {
         catalogDirty = true;
@@ -362,7 +361,7 @@ export const useAllThreadsRooms = (
         mx.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
       }
     };
-  }, [global, indexOnly, latest, mx, passive, refreshStandalone, store]);
+  }, [indexOnly, latest, mx, passive, refreshStandalone, store]);
 
   // The SDK emits Summary on the room, not on the client.
   useEffect(() => {

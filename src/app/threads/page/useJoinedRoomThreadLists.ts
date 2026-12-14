@@ -7,6 +7,7 @@ import {
   loadRoomThreads,
   roomThreadListHasFirstPage,
   roomThreadListIsListed,
+  roomThreadListRevision,
 } from '../../event-store/threads/roomThreadList';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { matchesEnum } from '../../lib/matchesEnum';
@@ -42,13 +43,18 @@ export const useJoinedRoomThreadLists = (
   enabled = true,
   mode: 'foreground' | 'background' | 'all-threads' = 'foreground',
   priorityRoomIds: readonly string[] = NO_PRIORITY_ROOMS,
-  onListed?: (room: Room) => void
+  onListed?: (room: Room) => void,
+  onPage?: () => void
 ): boolean => {
   const mx = useMatrixClient();
   const joinedRoomIds = useAtomValue(allRoomsAtom);
   const roomIdsKey = (roomIds ?? joinedRoomIds).join('\0');
   const targetRoomIds = useMemo(() => (roomIdsKey ? roomIdsKey.split('\0') : []), [roomIdsKey]);
-  const listedRef = useRef<{ client: typeof mx; rooms: Set<string> }>(undefined);
+  const listedRef = useRef<{
+    client: typeof mx;
+    rooms: Set<string>;
+    initialRevisions: WeakMap<Room, number>;
+  }>(undefined);
   const targetRooms = useMemo(
     () => targetRoomIds.map((roomId) => mx.getRoom(roomId)).filter(isListedRoom),
     [mx, targetRoomIds]
@@ -58,8 +64,10 @@ export const useJoinedRoomThreadLists = (
 
   useEffect(() => {
     if (!enabled) return undefined;
-    if (listedRef.current?.client !== mx) listedRef.current = { client: mx, rooms: new Set() };
-    const listed = listedRef.current.rooms;
+    if (listedRef.current?.client !== mx) {
+      listedRef.current = { client: mx, rooms: new Set(), initialRevisions: new WeakMap() };
+    }
+    const { rooms: listed, initialRevisions } = listedRef.current;
     const background = mode === 'background';
     const breadthFirst = allPages && mode === 'all-threads';
     const needsList = (room: Room) =>
@@ -67,6 +75,12 @@ export const useJoinedRoomThreadLists = (
     const waiting = targetRooms.filter(needsList);
     if (allPages) setFinishedRooms(waiting.length === 0 ? targetRooms : undefined);
     if (waiting.length === 0) return undefined;
+    if (breadthFirst && onListed) {
+      // Start before the first-page pass. A shared load can also finish while we are paused.
+      for (const room of waiting) {
+        if (!initialRevisions.has(room)) initialRevisions.set(room, roomThreadListRevision(room));
+      }
+    }
     const lastActive = new Map(waiting.map((room) => [room, room.getLastActiveTimestamp?.() ?? 0]));
     // Cold placement may arrive after discovery starts. Reorder only work not yet requested.
     const firstPages = breadthFirst
@@ -104,11 +118,17 @@ export const useJoinedRoomThreadLists = (
       try {
         await loadRoomThreads(
           room,
-          allPages ? undefined : leave,
+          allPages ? onPage : leave,
           page.signal,
           breadthFirst ? { resume: true } : undefined
         );
-        if (!visit.signal.aborted && roomThreadListIsListed(room)) onListed?.(room);
+        if (
+          !visit.signal.aborted &&
+          onListed &&
+          roomThreadListIsListed(room) &&
+          (!breadthFirst || initialRevisions.get(room) !== roomThreadListRevision(room))
+        )
+          onListed(room);
         if ((allPages || page.signal.aborted) && !visit.signal.aborted) listed.add(room.roomId);
       } catch {
         // A room whose list fails keeps the threads it knows; the others go on.
@@ -139,7 +159,14 @@ export const useJoinedRoomThreadLists = (
               new Promise<void>((resolve) =>
                 page.signal.addEventListener('abort', () => resolve(), { once: true })
               ),
-              loadRoomThreads(room, abort, page.signal),
+              loadRoomThreads(
+                room,
+                () => {
+                  onPage?.();
+                  abort();
+                },
+                page.signal
+              ),
             ]);
           } catch {
             // A failed first page does not prevent the other rooms from getting their turn.
@@ -164,7 +191,7 @@ export const useJoinedRoomThreadLists = (
     // A room the room list changed under, or the page left, before its first page arrived is
     // listed by the next run; the shared load keeps a room from being requested twice meanwhile.
     return () => visit.abort();
-  }, [mx, targetRooms, allPages, enabled, mode, priority, onListed]);
+  }, [mx, targetRooms, allPages, enabled, mode, priority, onListed, onPage]);
 
   return (allPages && finishedRooms === targetRooms) || targetRooms.every(roomThreadListIsListed);
 };
