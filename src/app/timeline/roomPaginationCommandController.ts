@@ -89,7 +89,7 @@ export const useRoomPaginationCommandController = ({
         roomIdRef.current === room.roomId &&
         !threadIdRef?.current &&
         matchesPageChain(linkedTimelinesRef.current) &&
-        (!followsLive || timelineSet.getLiveTimeline() === liveAtStart);
+        stillRegistered();
 
       const rFilterOpts = recalibrateFilterOptsRef.current;
       const earliestLoadedEvent = getEarliestLoadedRoomEvent(room, currentLinkedTimelines);
@@ -107,7 +107,8 @@ export const useRoomPaginationCommandController = ({
         mapEvent: createPreferLiveEventMapper(room, mapper),
       });
 
-      if (!stillViewingChain() || !stillRegistered()) return;
+      if (!stillViewingChain()) return;
+      if (followsLive && timelineSet.getLiveTimeline() !== liveAtStart) return;
       // A limited sync can relink a registered timeline before React shows the new chain.
       // The page's cursor and room-start proof apply only to the chain and anchor it read.
       const sdkChain = getLinkedTimelines(firstTimeline);
@@ -177,7 +178,8 @@ export const useRoomPaginationCommandController = ({
           beforeToken: cachedPaginationSnapshot.beforeToken,
           showThreadRepliesInRoom: rFilterOpts?.showThreadRepliesInRoom ?? false,
         });
-        if (!stillViewingChain() || !stillRegistered()) return;
+        // The prepend already happened. A permalink can still show this chain after a reset.
+        if (!stillViewingChain()) return;
         // The Classic view also shows the page's thread replies, which the cache keeps apart.
         const oldestCached = getRoomCursorAnchor(cachedPaginationSnapshot.cachedPage?.events[0]);
         if (rFilterOpts?.showThreadRepliesInRoom && oldestCached) {

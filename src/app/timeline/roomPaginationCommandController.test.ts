@@ -19,6 +19,7 @@ import { useRoomPaginationCommandController } from './roomPaginationCommandContr
 import { useTimelinePagination } from './timelinePaginationController';
 import { getLinkedTimelines } from '../event-store/timeline/linkedTimelines';
 import type { Timeline } from '../event-store/timeline/timelinePagination';
+import * as roomUtils from '../matrix/room';
 
 const { loadRoomCachedPaginationSnapshotMock, hydrateCachedEventsMock, reconcileMock } = vi.hoisted(
   () => ({
@@ -82,7 +83,9 @@ describe('useRoomPaginationCommandController', () => {
     'earliest event change',
     'live tail append',
     'unrelated live reset in detached context',
-  ])('revalidates the cached decision after %s during the read', async (changedBy) => {
+    'live reset during decryption with the old chain still displayed',
+    'live reset during decryption with the new chain displayed',
+  ])('keeps cached pagination tied to the displayed rows after %s', async (changedBy) => {
     const userId = '@alice:example.org';
     const mx = createClient({ baseUrl: 'http://127.0.0.1:1', userId, timelineSupport: true });
     const room = new Room('!room:example.org', mx, userId, { timelineSupport: true });
@@ -193,16 +196,65 @@ describe('useRoomPaginationCommandController', () => {
       if (changedBy === 'limited sync relink') act(() => show(relinked));
       const shownBefore = shown;
       const tokenBefore = first.getPaginationToken(Direction.Backward);
-      finishSnapshot({
+      const snapshot = {
         status: changedBy === 'earliest event change' ? 'start-known' : 'cache-hit',
         events: [overlap, oldest],
         beforeToken: null,
         hasMoreCachedBack: false,
-      });
-      await act(() => work);
+      };
 
       const shownIds = () =>
         shown.linkedTimelines.flatMap((tl) => tl.getEvents().map((e) => e.getId()));
+      const keepsOldChain =
+        changedBy === 'live reset during decryption with the old chain still displayed';
+      const showsNewChain =
+        changedBy === 'live reset during decryption with the new chain displayed';
+      if (keepsOldChain || showsNewChain) {
+        let finishDecryption!: () => void;
+        vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
+        const decrypt = vi.spyOn(roomUtils, 'decryptAllTimelineEvent').mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finishDecryption = resolve;
+            })
+        );
+        await act(async () => {
+          finishSnapshot(snapshot);
+        });
+        decrypt.mockRestore();
+        expect(finishDecryption).toBeTypeOf('function');
+        expect(shownIds()).toEqual(['$1', '$2', '$3']);
+        expect(shown).toBe(shownBefore);
+
+        room.resetLiveTimeline('new-live', 'old-forward');
+        expect(timelineSet.getTimelines()).toContain(first);
+        if (showsNewChain) {
+          const live = room.getLiveTimeline();
+          timelineSet.addEventsToTimeline([message(4)], true, false, live, 'new-live');
+          act(() => show({ linkedTimelines: [live], range: { start: 0, end: 1 } }));
+        }
+        const shownAfterReset = shown;
+        await act(async () => {
+          finishDecryption();
+          await work;
+        });
+
+        if (keepsOldChain) {
+          // A permalink can keep showing this registered chain after the live reset.
+          expect(shown.linkedTimelines).toEqual([first]);
+          expect(shown.range).toEqual({ start: 2, end: 3 });
+          expect(shownIds().slice(shown.range.start, shown.range.end)).toEqual(['$3']);
+          expect(setRoomHasMoreCachedBack).toHaveBeenCalledExactlyOnceWith(false);
+        } else {
+          expect(shown).toBe(shownAfterReset);
+          expect(setRoomHasMoreCachedBack).not.toHaveBeenCalled();
+        }
+        return;
+      }
+
+      finishSnapshot(snapshot);
+      await act(() => work);
+
       if (detached || liveTailAppend) {
         expect(shownIds()).toEqual(['$1', '$2', '$3', ...(liveTailAppend ? ['$4'] : [])]);
         expect(shown.range).toEqual({ start: 2, end: liveTailAppend ? 4 : 3 });
