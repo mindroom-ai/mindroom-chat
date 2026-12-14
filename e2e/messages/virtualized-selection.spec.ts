@@ -273,18 +273,19 @@ test.describe('native selection across virtualized thread rows', { tag: '@webkit
       await expect(down ? last : first).toHaveCount(0);
       await page.mouse.move(start.x, start.y);
       await page.mouse.down();
-      const { y, initialTop } = await scroller.evaluate((el, towardsEnd) => {
+      const { y, edge, initialTop } = await scroller.evaluate((el, towardsEnd) => {
         const rect = el.getBoundingClientRect();
-        const style = getComputedStyle(el);
+        const edge = towardsEnd
+          ? rect.bottom - parseFloat(getComputedStyle(el).scrollPaddingBottom)
+          : el.querySelector('[data-thread-header-banner]')!.getBoundingClientRect().bottom;
         return {
-          y: towardsEnd
-            ? rect.bottom - parseFloat(style.scrollPaddingBottom) - 3
-            : rect.top + parseFloat(style.scrollPaddingTop) + 3,
+          y: edge + (towardsEnd ? 24 : -24),
+          edge,
           initialTop: el.scrollTop,
         };
       }, down);
       await page.mouse.move(start.x, y, { steps: 8 });
-      await test.step('holding the pointer at the readable edge scrolls past the overlay', async () => {
+      await test.step('holding past the readable edge scrolls the timeline', async () => {
         await expect
           .poll(
             () =>
@@ -303,14 +304,14 @@ test.describe('native selection across virtualized thread rows', { tag: '@webkit
         .poll(
           () =>
             scroller.evaluate(
-              (el, { towardsEnd, pointerY }) => {
+              (el, { towardsEnd, readableEdge }) => {
                 const list = el.querySelector('[data-timeline-rows]')!.getBoundingClientRect();
                 const fromBottom = el.scrollHeight - el.clientHeight - el.scrollTop;
                 return towardsEnd
-                  ? Math.min(fromBottom, list.bottom - pointerY)
-                  : Math.min(el.scrollTop, pointerY - list.top);
+                  ? Math.min(fromBottom, list.bottom - readableEdge)
+                  : Math.min(el.scrollTop, readableEdge - list.top);
               },
-              { towardsEnd: down, pointerY: y }
+              { towardsEnd: down, readableEdge: edge }
             ),
           { timeout: 30_000 }
         )
