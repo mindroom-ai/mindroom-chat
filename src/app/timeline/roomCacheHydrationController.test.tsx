@@ -3,13 +3,19 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { Direction, MatrixClient, MatrixEvent, Room, type IEvent } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { deleteCacheStoreDb, saveRoomEventsToCache } from '../event-store/cache/db';
+import {
+  deleteCacheStoreDb,
+  saveRoomEventsToCache,
+  saveThreadEventsToCache,
+} from '../event-store/cache/db';
+import { getHistoryReplies } from '../event-store/timeline/classicHistoryReplies';
 import { createBottomFollowOwner } from './bottomFollowOwner';
 import { useRoomCacheHydrationController } from './roomCacheHydrationController';
 import { getInitialTimeline, type Timeline } from '../event-store/timeline/timelinePagination';
 import { getLinkedTimelines } from '../event-store/timeline/linkedTimelines';
 import * as eventRepository from '../event-store/cache/eventRepository';
 import type { RoomTimelineFocusItem } from './roomFocusScrollController';
+import { useRoomRowEntries } from './roomTimelineRows';
 
 const SESSION_ID = 'room-hydration-session';
 const ROOM_ID = '!room:example.org';
@@ -52,10 +58,12 @@ describe('room cache hydration with a restored SDK tail', () => {
     mx: MatrixClient,
     afterRead?: () => void,
     view = roomView(),
-    options: {
-      opensAtLatestRef?: { current: boolean };
-      isViewportAtLatestNow?: () => boolean | undefined;
-    } = {}
+    options: Partial<
+      Pick<
+        Parameters<typeof useRoomCacheHydrationController>[0],
+        'opensAtLatestRef' | 'isViewportAtLatestNow' | 'recalibrateFilterOptsRef'
+      >
+    > = {}
   ) => {
     const published: string[][] = [];
     let hydrated = false;
@@ -74,8 +82,8 @@ describe('room cache hydration with a restored SDK tail', () => {
       buildInitialTimeline: () => getInitialTimeline(room, 200),
       focusItemRef: view.focusItemRef,
       mx,
-      ...options,
       recalibrateFilterOptsRef: { current: undefined },
+      ...options,
       room,
       roomDebugTraceId: 'cached-room-open',
       roomIdRef: { current: room.roomId },
@@ -96,7 +104,8 @@ describe('room cache hydration with a restored SDK tail', () => {
       },
     };
     act(() => {
-      renderer = create(<Harness {...props} />);
+      if (renderer) renderer.update(<Harness {...props} />);
+      else renderer = create(<Harness {...props} />);
     });
     await vi.waitFor(async () => {
       await act(async () => {});
@@ -136,6 +145,64 @@ describe('room cache hydration with a restored SDK tail', () => {
       expect(room.getLiveTimeline().getPaginationToken(Direction.Backward)).toBeNull();
     }
   );
+
+  it('keeps Classic replies visible when a suffix-only cache peer is prepended', async () => {
+    const mx = new MatrixClient({ baseUrl: 'http://127.0.0.1:1', userId: USER_ID });
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    const room = new Room(ROOM_ID, mx, USER_ID, { timelineSupport: true });
+    const serverOrder = [message('$z', 200), message('$a', 200), message('$tail', 300)];
+    await saveRoomEventsToCache(SESSION_ID, ROOM_ID, serverOrder, null);
+    const restored = serverOrder.slice(1).map((raw) => new MatrixEvent(raw));
+    await room.addLiveEvents(restored, { fromCache: true, addToState: false });
+    const reply = (id: string, ts: number) => ({
+      ...message(id, ts),
+      content: {
+        msgtype: 'm.text',
+        body: id,
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$a' },
+      },
+    });
+    const thread = room.createThread('$a', restored[0], [], false);
+    thread.timelineSet.addEventsToTimeline(
+      [new MatrixEvent(reply('$m', 200)), new MatrixEvent(reply('$older', 199))],
+      true,
+      false,
+      thread.liveTimeline
+    );
+    await saveThreadEventsToCache(SESSION_ID, ROOM_ID, '$a', [reply('$n', 200)], serverOrder[1]);
+    const filters = {
+      room,
+      threadId: undefined,
+      ignoredUsersSet: new Set<string>(),
+      showHiddenEvents: false,
+      hideMembershipEvents: false,
+      hideNickAvatarEvents: false,
+      showThreadRepliesInRoom: true,
+    };
+    function ClassicRows() {
+      const { renderableEventEntries } = useRoomRowEntries({
+        ...filters,
+        timeline: getInitialTimeline(room, 200),
+        setTimeline: () => {},
+      });
+      return <output>{renderableEventEntries.map(({ event }) => event.getId()).join(' ')}</output>;
+    }
+    const rows = () => renderer?.root.findByType('output').children;
+    await act(async () => {
+      renderer = create(<ClassicRows />);
+    });
+    expect(rows()).toEqual(['$a $m $tail']);
+
+    const published = await openRoom(room, mx, undefined, undefined, {
+      recalibrateFilterOptsRef: { current: filters },
+    });
+    expect(published).toEqual([serverOrder.map((raw) => raw.event_id)]);
+    expect(getHistoryReplies([room.getLiveTimeline()]).map((event) => event.getId())).toEqual([
+      '$n',
+    ]);
+    await act(async () => renderer?.update(<ClassicRows />));
+    expect(rows()).toEqual(['$m $n $z $a $tail']);
+  });
 
   it.each([true, false])(
     'hydrates missing events of the overlap millisecond (cache prefix: %s)',

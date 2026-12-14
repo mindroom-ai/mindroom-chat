@@ -184,8 +184,8 @@ export const useRoomPaginationCommandController = ({
           beforeToken: cachedPaginationSnapshot.beforeToken,
           showThreadRepliesInRoom: rFilterOpts?.showThreadRepliesInRoom ?? false,
         });
-        // The prepend already happened. A permalink can still show this chain after a reset.
-        if (!stillViewingChain()) return;
+        // The prepend already happened: its replies belong to the SDK timeline, not the view.
+        if (!stillRegistered()) return;
         // The Classic view also shows the page's thread replies, which the cache keeps apart.
         const oldestCached = getRoomCursorAnchor(cachedPaginationSnapshot.cachedPage?.events[0]);
         if (rFilterOpts?.showThreadRepliesInRoom && oldestCached) {

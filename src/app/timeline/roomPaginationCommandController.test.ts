@@ -14,11 +14,13 @@ import {
   loadCachedRoomPaginationToken,
   loadLatestCachedThreadEvents,
   resetCacheStoreForTesting,
+  saveThreadEventsToCache,
 } from '../event-store/cache/db';
 import { useRoomPaginationCommandController } from './roomPaginationCommandController';
 import { useTimelinePagination } from './timelinePaginationController';
 import { getLinkedTimelines } from '../event-store/timeline/linkedTimelines';
-import type { Timeline } from '../event-store/timeline/timelinePagination';
+import { getHistoryReplies } from '../event-store/timeline/classicHistoryReplies';
+import type { RecalibrateFilterOpts, Timeline } from '../event-store/timeline/timelinePagination';
 import * as roomUtils from '../matrix/room';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import {
@@ -131,11 +133,12 @@ const mountRoomPagination = async (
   mx: MatrixClient,
   room: Room,
   initial: Timeline,
-  Window?: React.ComponentType<PaginationWindowProps>
+  Window?: React.ComponentType<PaginationWindowProps>,
+  filters?: RecalibrateFilterOpts
 ) => {
   const roomIdRef = { current: room.roomId };
   const roomPaginatingBackRef = { current: false };
-  const filterOptsRef = { current: undefined };
+  const filterOptsRef = { current: filters };
   const setRoomHasMoreCachedBack = vi.fn();
   const handleTimelinePagination = vi.fn<(backwards: boolean) => Promise<void>>();
   const persistRoomEventCache = vi.fn();
@@ -386,6 +389,62 @@ describe('useRoomPaginationCommandController', () => {
       expect(ids().slice(start, end)).toEqual(['$3']);
       expect(page.setRoomHasMoreCachedBack).toHaveBeenCalledExactlyOnceWith(false);
     }
+  });
+
+  it('keeps a prepended Classic reply with its SDK timeline after a context jump', async () => {
+    const { mx, room, message, timelineSet, first, initial, cacheHit } = makePaginationRoom('live');
+    const root = message(1).event;
+    const reply = {
+      ...message(2).event,
+      event_id: '$reply',
+      content: {
+        msgtype: 'm.text',
+        body: 'Reply',
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$1' },
+      },
+    };
+    await saveThreadEventsToCache('session', room.roomId, '$1', [reply], root);
+    const page = await mountRoomPagination(mx, room, initial, undefined, {
+      room,
+      threadId: undefined,
+      ignoredUsersSet: new Set(),
+      showHiddenEvents: false,
+      hideMembershipEvents: false,
+      hideNickAvatarEvents: false,
+      showThreadRepliesInRoom: true,
+    });
+    onTestFinished(page.unmount);
+    const finish = deferCacheSnapshot();
+    const pending = Promise.withResolvers<void>();
+    const encrypted = vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
+    const decrypt = vi
+      .spyOn(roomUtils, 'decryptAllTimelineEvent')
+      .mockReturnValueOnce(pending.promise);
+    onTestFinished(() => {
+      encrypted.mockRestore();
+      decrypt.mockRestore();
+    });
+    const work = page.paginate(true);
+    await act(async () => finish({ ...cacheHit, cachedPage: { events: [root] } }));
+    expect(decrypt).toHaveBeenCalledExactlyOnceWith(mx, first);
+    expect(first.getEvents().map((event) => event.getId())).toEqual(['$1', '$2', '$3']);
+
+    const context = timelineSet.addTimeline();
+    timelineSet.addEventsToTimeline([message(6)], true, false, context, 'before-context');
+    const focused = { ...initial, linkedTimelines: [context] };
+    page.show(focused);
+    await act(() => {
+      pending.resolve();
+      return work;
+    });
+    expect(page.view.timeline).toBe(focused);
+    expect(page.setRoomHasMoreCachedBack).not.toHaveBeenCalled();
+
+    page.show(initial);
+    expect(timelineSet.getTimelines()).toContain(first);
+    expect(getHistoryReplies(page.view.timeline.linkedTimelines).map((e) => e.getId())).toEqual([
+      '$reply',
+    ]);
   });
 
   it.each([false, true])(
