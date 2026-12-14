@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { _resetIOSDetectionForTests } from '@tanstack/react-virtual';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { requestBottomPin, type ScrollToBottomState } from './bottomFollowOwner';
+import { createBottomFollowOwner, requestBottomPin, type ScrollToBottomState } from './bottomFollowOwner';
 import { ROOM_INTRO_KEY } from './roomTimelineRows';
 import { useTimelineRowJumps } from './roomTimelineScroll';
 import { useHeldRowsLayout, useThreadOpeningPin, useTimelineLiveEnd } from './timelineLiveEnd';
@@ -148,6 +148,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     };
 
     const pins: { current: ScrollToBottomState } = { current: { count: 0, smooth: false } };
+    const bottomFollow = createBottomFollowOwner(() => pins.current.count);
     const setAtBottom = () => undefined;
     const isThreadOpenBottomPinSuppressed = () => threadOpenSuppressed;
     const requestThreadOpenBottomPin = () => !threadOpenSuppressed;
@@ -232,6 +233,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
       });
 
       useTimelineLiveEnd({
+        bottomFollow,
         surface: withThreadOpeningPin ? undefined : 'room',
         itemCount: keys.length,
         virtualizer: controller.virtualizer,

@@ -6,6 +6,7 @@ import { _resetIOSDetectionForTests } from '@tanstack/react-virtual';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EXPAND_ALL_LINE_ESTIMATE_PX, ROOM_INTRO_KEY } from './roomTimelineRows';
 import { useTimelineRowJumps } from './roomTimelineScroll';
+import { createBottomFollowOwner } from './bottomFollowOwner';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
 import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
 import { domRect, installControllableResizeObserver } from './test-utils/virtualizerScrollFixture';
@@ -107,6 +108,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
       holdBanner?: (delta: number, before: number) => void;
     } = {};
     const pins = { current: { count: 0, smooth: false } };
+    const bottomFollow = createBottomFollowOwner(() => pins.current.count);
 
     function RoomHarness({
       keys,
@@ -162,6 +164,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
       if (withRowJumps) mounted.jumps = jumps;
 
       useTimelineLiveEnd({
+        bottomFollow,
         surface: thread ? 'thread' : 'room',
         itemCount: keys.length,
         virtualizer: controller.virtualizer,

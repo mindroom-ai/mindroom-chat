@@ -88,7 +88,7 @@ import {
   requestBottomPin,
 } from './bottomFollowOwner';
 import { useFooterBottomPin } from './useFooterBottomPin';
-import { useFlickStop, useGestureBottomPins, useTimelineScrollElement } from './roomTimelineScroll';
+import { useFlickStop, useReaderGestureNotification, useTimelineScrollElement } from './roomTimelineScroll';
 import { useViewScopedState, type ViewScopedFlag } from './roomTimelineViewScope';
 import type { ThreadBackPaginationController } from './threadBackPaginationController';
 import {
@@ -345,7 +345,7 @@ export const useTimelineScrollSetup = ({
 
 export type TimelineScrollSetup = ReturnType<typeof useTimelineScrollSetup>;
 
-/** Shared ledger -> held layout -> gesture pin setup for virtualized timeline rows. */
+/** Shared ledger -> held layout -> reader gesture setup for virtualized timeline rows. */
 export const useTimelineListLedger = (
   scroll: TimelineScrollSetup,
   {
@@ -353,7 +353,6 @@ export const useTimelineListLedger = (
     forceRender,
     readerScrolledRef,
     backController,
-    onThreadTakeover,
     ...ledgerOptions
   }: Omit<
     Parameters<typeof useTimelineScrollLedgerController>[0],
@@ -363,7 +362,6 @@ export const useTimelineListLedger = (
     forceRender: () => void;
     readerScrolledRef: MutableRefObject<ViewScopedFlag>;
     backController?: ThreadBackPaginationController;
-    onThreadTakeover?: () => void;
   }
 ) => {
   const ledger = useTimelineScrollLedgerController({
@@ -381,12 +379,10 @@ export const useTimelineListLedger = (
     startAligned,
     forceRender,
   });
-  const gesturePins = useGestureBottomPins({
+  const onReaderGesture = useReaderGestureNotification({
     backController,
     readerScrolledRef,
     onFirstGesture: forceRender,
-    bottomFollow: scroll.bottomFollow,
-    onThreadTakeover,
   });
   const clearHoldOffset = useCallback(
     () => clearVirtualizerHoldOffset(virtualizerRef.current),
@@ -397,7 +393,7 @@ export const useTimelineListLedger = (
     virtualizer: ledger.virtualizer,
     virtualizerRef,
     heldLayout,
-    gesturePins,
+    onReaderGesture,
     clearHoldOffset,
     startAligned,
   };
@@ -446,7 +442,7 @@ export const timelineLiveEndBase = (
   virtualizer: list.virtualizer,
   scrollElement: scroll.scrollElement,
   widthReflowRef: scroll.widthReflowRef,
-  onReaderGesture: list.gesturePins.onRoomGesture,
+  onReaderGesture: list.onReaderGesture,
   bottomFollow: scroll.bottomFollow,
   footerProbeRef: scroll.footerProbeRef,
   liveReplies: getLiveReplyStore(mx),

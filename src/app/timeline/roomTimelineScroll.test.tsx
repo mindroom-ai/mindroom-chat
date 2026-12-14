@@ -16,7 +16,7 @@ import type { DirectLiveEndPinFollow } from './timelineScrollLedgerController';
 import { useViewScopedFlag } from './roomTimelineViewScope';
 import {
   useFlickStop,
-  useGestureBottomPins,
+  useReaderGestureNotification,
   useLatestPinAsked,
   useThreadOpenedAtLatest,
   useThreadReturnPlace,
@@ -101,8 +101,7 @@ function OpenThread({
   onPort?.(() => {
     if (backController.requestOpenBottomPin(pins)) pinnedAtLatest();
   }, backController);
-  const gesturePins = useGestureBottomPins({
-    bottomFollow,
+  const onReaderGesture = useReaderGestureNotification({
     backController,
     readerScrolledRef,
     onFirstGesture: rerender,
@@ -138,7 +137,7 @@ function OpenThread({
     scrollToBottomRef: pins,
     committedView: '!room|$thread|threaded',
     focusItem: undefined,
-    onReaderGesture: gesturePins.onThreadGesture,
+    onReaderGesture,
     bottomFollow,
     registerLiveEndPin,
   });
@@ -261,7 +260,7 @@ describe('useThreadOpenedAtLatest', () => {
   });
 });
 
-describe('useGestureBottomPins in an open thread', () => {
+describe('useReaderGestureNotification in an open thread', () => {
   it.each(['opening', 'live edit'] as const)(
     'does not snap back after a pre-commit gesture cancels a pending %s pin',
     (kind) => {
@@ -360,8 +359,7 @@ function RoomRows({ scroller, pins, rows, scrollToIndex, latestAtTop = false }: 
   latestAtTopRef.current = latestAtTop;
   const readerScrolledRef = useViewScopedFlag('!room|');
   const [bottomFollow] = useState(() => createBottomFollowOwner(() => pins.current.count));
-  const gesturePins = useGestureBottomPins({
-    bottomFollow,
+  const onReaderGesture = useReaderGestureNotification({
     readerScrolledRef,
     onFirstGesture: () => undefined,
   });
@@ -392,7 +390,7 @@ function RoomRows({ scroller, pins, rows, scrollToIndex, latestAtTop = false }: 
     scrollToBottomRef: pins,
     committedView: '!room||classic',
     focusItem: undefined,
-    onReaderGesture: gesturePins.onRoomGesture,
+    onReaderGesture,
   });
   return null;
 }
@@ -432,7 +430,7 @@ const roomAtLatest = () => {
   return { fire, showRows, followNewRow, scrollUp, pinned, scrollToIndex, element };
 };
 
-describe('useGestureBottomPins in the room rows', () => {
+describe('useReaderGestureNotification in the room rows', () => {
   it('drops a follow pin a row asked for when the reader scrolls up before it is applied', () => {
     const room = roomAtLatest();
 
@@ -484,6 +482,8 @@ describe('useTimelineLiveEnd and the virtual list', () => {
         list.scrollState = null;
       },
     };
+    const scrollToBottomRef = { current: { count: 0, smooth: false } };
+    const bottomFollow = createBottomFollowOwner(() => scrollToBottomRef.current.count);
     function Pin() {
       useTimelineLiveEnd({
         surface: 'room',
@@ -492,7 +492,8 @@ describe('useTimelineLiveEnd and the virtual list', () => {
         opensAtLatest: true,
         roomId: '!room',
         scrollElement: element as unknown as HTMLElement,
-        scrollToBottomRef: { current: { count: 0, smooth: false } },
+        scrollToBottomRef,
+        bottomFollow,
         committedView: '!room||classic',
         focusItem: undefined,
         onReaderGesture: () => undefined,
@@ -570,6 +571,8 @@ describe('useTimelineLiveEnd and the virtual list', () => {
       scrollToIndex: (index: number) => pins.push(index),
       cancelScroll: () => undefined,
     };
+    const scrollToBottomRef = { current: { count: 0, smooth: false } };
+    const bottomFollow = createBottomFollowOwner(() => scrollToBottomRef.current.count);
     function Pin() {
       useTimelineLiveEnd({
         surface: 'room',
@@ -578,7 +581,8 @@ describe('useTimelineLiveEnd and the virtual list', () => {
         opensAtLatest: true,
         roomId: '!room',
         scrollElement: element as unknown as HTMLElement,
-        scrollToBottomRef: { current: { count: 0, smooth: false } },
+        scrollToBottomRef,
+        bottomFollow,
         committedView: '!room||classic',
         focusItem: undefined,
         onReaderGesture: () => undefined,

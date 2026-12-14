@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createBottomFollowOwner } from './bottomFollowOwner';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
 
 // The composer's inset shrinking (its typing line going) in the frame a row shrank: the list
@@ -20,8 +21,11 @@ const scroll = {
   removeEventListener: vi.fn(),
 };
 
+const bottomFollow = createBottomFollowOwner();
+
 function Harness() {
   useTimelineLiveEnd({
+    bottomFollow,
     scrollElement: scroll as unknown as HTMLElement,
     contentRef: { current: content },
     footerProbeRef: { current: probe },

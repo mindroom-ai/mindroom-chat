@@ -1118,9 +1118,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     forceRender: forceLayoutRender,
     readerScrolledRef,
     backController,
-    onThreadTakeover: onPrependBegin,
   });
-  const { ledger, virtualizer, virtualizerRef, heldLayout, clearHoldOffset, gesturePins } = list;
+  const { ledger, virtualizer, virtualizerRef, heldLayout, clearHoldOffset } = list;
   cancelThreadScrollRef.current = () => virtualizerRef.current.cancelScroll();
   useTimelineRowMeasurementResets({
     virtualizer,
@@ -1469,7 +1468,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     latestAtTop: false,
     committedView: `${viewKey}|${viewMode}`,
     focusItem,
-    onReaderGesture: gesturePins.onThreadGesture,
     matchesReply: (id) =>
       id !== displayOnlyEvent?.getId() &&
       (ownThreadEventIndexMapRef.current.has(id) ||
