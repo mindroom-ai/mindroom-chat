@@ -309,6 +309,38 @@ it.each(['after restart', 'same-batch state_after'] as const)(
   }
 );
 
+it.each(['initial sync', 'cached replay'] as const)(
+  'saves current-state redactions applied before room registration during %s',
+  async (source) => {
+    const live = syncFixture();
+    saveRedactions(live.mx);
+    live.wantsSave.mockReturnValue(true);
+    const redaction = redact(topic.event_id);
+    let room: Room;
+    if (source === 'initial sync') {
+      // Redacting the timeline copy does not change the raw state_after copy.
+      room = await live.sync([structuredClone(topic), redaction], [...baseState, topic]);
+    } else {
+      // Replay a cache that still has the original state-only event and a timeline redaction.
+      const initial = syncFixture();
+      initial.wantsSave.mockReturnValue(true);
+      await initial.sync([message()], [...baseState, topic]);
+      const cached = initial.saved();
+      cached.roomsData.join[ROOM]!.timeline.events.push(redaction);
+      room = await live.reload(cached);
+    }
+    expect(current(room, topic).isRedacted()).toBe(true);
+
+    await live.sync(Array.from({ length: 40 }, (_, index) => message(`$later-${index}`)));
+    const saved = live.saved();
+    expect(saved.roomsData.join[ROOM]?.timeline.events.map((event) => event.type)).not.toContain(
+      'm.room.redaction'
+    );
+    const reloaded = await syncFixture().reload(saved);
+    expect(current(reloaded, topic).event).toEqual(current(room, topic).event);
+  }
+);
+
 it('keeps a new slot occupant synced between the redaction and its deferred save', async () => {
   const { mx, sync, wantsSave, saved } = syncFixture();
   saveRedactions(mx);

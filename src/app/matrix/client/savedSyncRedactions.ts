@@ -312,7 +312,9 @@ export const keepRedactionsInSavedSync = (
     const stateKey = event.getStateKey();
     const { roomId } = state;
     if (!event.isRedacted() || !event.getId() || stateKey === undefined) return;
-    if (state !== mx.getRoom(roomId)?.currentState || !getSavedSync(mx)) return;
+    // The SDK emits state events before storing a new room. Recheck current state when saving.
+    const room = mx.getRoom(roomId);
+    if ((room && state !== room.currentState) || !getSavedSync(mx)) return;
     const type = event.getType();
     redactedState.set(JSON.stringify([roomId, type, stateKey]), {
       roomId,
