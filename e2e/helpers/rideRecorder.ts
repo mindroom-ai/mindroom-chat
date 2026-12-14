@@ -80,7 +80,7 @@ export const FULL_RIDE_BUDGETS: RideBudgets = {
 export type RideViolation = { budget: keyof RideBudgets; actual: number; allowed: number };
 
 export const analyzeRide = (
-  report: RideReport,
+  report: Pick<RideReport, 'frames'>,
   budgets: RideBudgets = FULL_RIDE_BUDGETS
 ): { violations: RideViolation[]; maxGapPx: number; maxJumpPx: number; totalJumpPx: number } => {
   const maxGapPx = Math.round(Math.max(0, ...report.frames.map((f) => f.gapPx)));
@@ -114,7 +114,7 @@ export const analyzeRide = (
 export const installScrollWriteProbe = async (page: Page): Promise<void> => {
   await page.addInitScript(() => {
     const w = window as Window & {
-      __appScrollWrites?: { kind: string; value: number; t: number }[];
+      __appScrollWrites?: RideReport['appWrites'];
       __driverDepth?: number;
     };
     w.__appScrollWrites = [];
@@ -295,7 +295,7 @@ const recordFlickRide = (
   page.evaluate(async (rideOpts) => {
     const w = window as Window &
       FlickRideHandshake & {
-        __appScrollWrites?: { kind: string; value: number; t: number }[];
+        __appScrollWrites?: RideReport['appWrites'];
         __driverDepth?: number;
         __MINDROOM_CACHE_PROBE__?: { snapshot: () => Record<string, number | undefined> };
       };
@@ -341,7 +341,6 @@ const recordFlickRide = (
         )
       );
     };
-    type TileSnap = { i: string | null; id: string | null; top: number; h: number };
     const readTileSnaps = (): TileSnap[] =>
       Array.from(scroller.querySelectorAll('[data-index]')).map((tile) => ({
         i: tile.getAttribute('data-index'),
@@ -398,18 +397,8 @@ const recordFlickRide = (
       return best;
     };
 
-    const frames: {
-      t: number;
-      scrollTop: number;
-      scrollHeight: number;
-      gapPx: number;
-      jumpPx: number;
-      driven: number;
-      threadCount: number;
-      distFromBottom: number;
-      ledgerPx: number;
-    }[] = [];
-    const jumpEvents: { t: number; jump: number; before: TileSnap[]; after: TileSnap[] }[] = [];
+    const frames: (RideFrame & { ledgerPx: number })[] = [];
+    const jumpEvents: RideReport['jumpEvents'] = [];
     let jumpAnchor: Element | null = null;
     let jumpAnchorTop = 0;
     let lastTileSnaps: TileSnap[] = [];
