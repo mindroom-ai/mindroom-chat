@@ -14,24 +14,19 @@ const placeThreadPeek = (
   const right = width - horizontal.right;
   const left = horizontal.left;
   const side = Math.max(right, left) >= minSide;
-  const openRight = rtl ? left < minSide : right >= minSide;
+  const openAtEnd = (rtl ? left : right) >= minSide;
   const cap = maxHeightRem * rem;
-  const maxBlockSize = Math.min(cap, (side ? height : Math.max(above, below)) - gap - rem);
-  // Reserve space in the placement calculation, not in the card. Incoming frames cannot shift
-  // its top on the side of a link, even at the foot of the viewport.
-  const anchor = side
-    ? new DOMRect(
-        horizontal.x,
-        Math.min(rect.y, height - maxBlockSize - rem),
-        horizontal.width,
-        rect.height
-      )
-    : rect;
+  const fromTop = height - rect.top - rem;
+  const fromBottom = rect.bottom - rem;
+  // A low opener grows upward from the row instead of starting above it at the reserved cap.
+  const alignEnd = side && fromTop < cap && fromBottom > fromTop;
+  const available = side ? (alignEnd ? fromBottom : fromTop) : Math.max(above, below) - gap - rem;
   return {
-    anchor,
+    anchor: side ? new DOMRect(horizontal.x, rect.y, horizontal.width, rect.height) : rect,
+    align: alignEnd ? 'End' : 'Start',
     gap,
-    maxBlockSize,
-    position: side ? (openRight !== rtl ? 'Right' : 'Left') : above > below ? 'Top' : 'Bottom',
+    maxBlockSize: Math.max(0, Math.min(cap, available)),
+    position: side ? (openAtEnd ? 'Right' : 'Left') : above > below ? 'Top' : 'Bottom',
   } as const;
 };
 

@@ -504,7 +504,7 @@ export function MessageLinkCards({
             position={
               placement?.position ?? (hoverAnchor.top > window.innerHeight / 2 ? 'Top' : 'Bottom')
             }
-            align="Start"
+            align={placement?.align ?? 'Start'}
             offset={placement?.gap ?? 4}
             style={{ pointerEvents: 'none' }}
             {...(interactive && { [OWNS_FOCUS_ATTRIBUTE]: '' })}
