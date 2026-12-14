@@ -1717,7 +1717,37 @@
         "failed": "Failed",
         "running": "Running"
       },
-      "milliseconds": "{{value, digits}} ms"
+      "milliseconds": "{{value, digits}} ms",
+      "timeline": {
+        "everyCall": "Show every call",
+        "approvals": "Approvals",
+        "writes": "Writes",
+        "activeFilters": "Filters ({{count, digits}})",
+        "review": "Review",
+        "actionId": "Action ID",
+        "threadId": "Thread ID",
+        "eventId": "Event ID",
+        "redacted": "Action redacted",
+        "command": "Ran a command",
+        "readFile": "Read a file",
+        "searchFiles": "Searched files",
+        "requestedEmail": "Asked for approval to send an email",
+        "delivered": "Delivered a scheduled task",
+        "deliveryFailed": "Could not deliver a scheduled task",
+        "automation": "Automation run",
+        "delegated": "Delegated task",
+        "calendarFailed": "Google Calendar change failed",
+        "requested": "Asked for approval: {{operation}}",
+        "approved": "Approval granted: {{operation}}",
+        "denied": "Approval denied: {{operation}}",
+        "expired": "Approval expired: {{operation}}",
+        "completed": "Ran a tool: {{operation}}",
+        "failed": "Tool failed: {{operation}}",
+        "commands_one": "Ran {{count, digits}} command",
+        "calls_one": "Ran {{count, digits}} call: {{operation}}",
+        "commands_other": "Ran {{count, digits}} commands",
+        "calls_other": "Ran {{count, digits}} calls: {{operation}}"
+      }
     }
   },
   "mindroomUi": {
@@ -2266,7 +2296,13 @@
         "checkSchedule": "Check the schedule",
         "updateSchedule": "Update the schedule",
         "cancelSchedule": "Cancel a scheduled task",
-        "use": "Use {{tool}}"
+        "use": "Use {{tool}}",
+        "useScheduler": "Use the scheduler",
+        "delegate": "Use a delegated agent",
+        "readEmail": "Check email",
+        "sendEmail": "Send an email",
+        "readCalendar": "Check the calendar",
+        "changeCalendar": "Change Google Calendar"
       },
       "jobTotal_one": "{{count}} background job",
       "jobTotal_other": "{{count}} background jobs",

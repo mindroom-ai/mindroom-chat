@@ -1745,7 +1745,39 @@
         "failed": "Fallida",
         "running": "En curso"
       },
-      "milliseconds": "{{value, digits}} ms"
+      "milliseconds": "{{value, digits}} ms",
+      "timeline": {
+        "everyCall": "Mostrar cada llamada",
+        "approvals": "Aprobaciones",
+        "writes": "Escrituras",
+        "activeFilters": "Filtros ({{count, digits}})",
+        "review": "Revisar",
+        "actionId": "ID de acción",
+        "threadId": "ID del hilo",
+        "eventId": "ID del evento",
+        "redacted": "Acción censurada",
+        "command": "Ejecutó un comando",
+        "readFile": "Leyó un archivo",
+        "searchFiles": "Buscó en los archivos",
+        "requestedEmail": "Pidió permiso para enviar un correo",
+        "delivered": "Entregó una tarea programada",
+        "deliveryFailed": "No pudo entregar una tarea programada",
+        "automation": "Ejecución de una automatización",
+        "delegated": "Tarea delegada",
+        "calendarFailed": "No se pudo hacer el cambio en Google Calendar",
+        "requested": "Pidió aprobación: {{operation}}",
+        "approved": "Aprobación concedida: {{operation}}",
+        "denied": "Aprobación rechazada: {{operation}}",
+        "expired": "La solicitud de aprobación caducó: {{operation}}",
+        "completed": "Ejecutó una herramienta: {{operation}}",
+        "failed": "Falló la herramienta: {{operation}}",
+        "commands_one": "Ejecutó {{count, digits}} comando",
+        "calls_one": "Hizo {{count, digits}} llamada: {{operation}}",
+        "commands_many": "Ejecutó {{count, digits}} comandos",
+        "calls_many": "Hizo {{count, digits}} llamadas: {{operation}}",
+        "commands_other": "Ejecutó {{count, digits}} comandos",
+        "calls_other": "Hizo {{count, digits}} llamadas: {{operation}}"
+      }
     }
   },
   "mindroomUi": {
@@ -2328,7 +2360,13 @@
         "checkSchedule": "Consultar la agenda",
         "updateSchedule": "Actualizar la agenda",
         "cancelSchedule": "Cancelar una tarea programada",
-        "use": "Usar {{tool}}"
+        "use": "Usar {{tool}}",
+        "useScheduler": "Usar el programador de tareas",
+        "delegate": "Recurrir a un agente delegado",
+        "readEmail": "Consultar el correo",
+        "sendEmail": "Enviar un correo",
+        "readCalendar": "Consultar el calendario",
+        "changeCalendar": "Hacer un cambio en Google Calendar"
       },
       "jobTotal_one": "{{count}} tarea en segundo plano",
       "jobTotal_many": "{{count}} tareas en segundo plano",

@@ -1717,7 +1717,37 @@
         "failed": "ব্যর্থ",
         "running": "চলছে"
       },
-      "milliseconds": "{{value, digits}} মি.সে."
+      "milliseconds": "{{value, digits}} মি.সে.",
+      "timeline": {
+        "everyCall": "প্রতিটি কল দেখান",
+        "approvals": "অনুমোদন",
+        "writes": "লেখার কাজ",
+        "activeFilters": "ফিল্টার ({{count, digits}})",
+        "review": "পর্যালোচনা",
+        "actionId": "কাজের আইডি",
+        "threadId": "থ্রেড আইডি",
+        "eventId": "ইভেন্ট আইডি",
+        "redacted": "কাজের বিবরণ গোপন করা হয়েছে",
+        "command": "একটি কমান্ড চালিয়েছে",
+        "readFile": "একটি ফাইল পড়েছে",
+        "searchFiles": "ফাইলে খুঁজেছে",
+        "requestedEmail": "ইমেল পাঠানোর অনুমোদন চেয়েছে",
+        "delivered": "নির্ধারিত কাজটি পৌঁছে দিয়েছে",
+        "deliveryFailed": "নির্ধারিত কাজটি পৌঁছে দেওয়া যায়নি",
+        "automation": "অটোমেশন চালানো",
+        "delegated": "অর্পিত কাজ",
+        "calendarFailed": "Google ক্যালেন্ডারে পরিবর্তন ব্যর্থ হয়েছে",
+        "requested": "অনুমোদন চেয়েছে: {{operation}}",
+        "approved": "অনুমোদন দেওয়া হয়েছে: {{operation}}",
+        "denied": "অনুমোদন প্রত্যাখ্যান করা হয়েছে: {{operation}}",
+        "expired": "অনুমোদনের মেয়াদ শেষ: {{operation}}",
+        "completed": "টুল চালিয়েছে: {{operation}}",
+        "failed": "টুল ব্যর্থ হয়েছে: {{operation}}",
+        "commands_one": "{{count, digits}}টি কমান্ড চালিয়েছে",
+        "calls_one": "{{count, digits}}টি কল চালিয়েছে: {{operation}}",
+        "commands_other": "{{count, digits}}টি কমান্ড চালিয়েছে",
+        "calls_other": "{{count, digits}}টি কল চালিয়েছে: {{operation}}"
+      }
     }
   },
   "mindroomUi": {
@@ -2266,7 +2296,13 @@
         "checkSchedule": "সময়সূচি দেখুন",
         "updateSchedule": "সময়সূচি আপডেট করুন",
         "cancelSchedule": "নির্ধারিত কাজ বাতিল করুন",
-        "use": "{{tool}} ব্যবহার করুন"
+        "use": "{{tool}} ব্যবহার করুন",
+        "useScheduler": "সময়সূচি নির্ধারক ব্যবহার করুন",
+        "delegate": "অন্য এজেন্টকে কাজ দিন",
+        "readEmail": "ইমেল দেখুন",
+        "sendEmail": "একটি ইমেল পাঠান",
+        "readCalendar": "ক্যালেন্ডার দেখুন",
+        "changeCalendar": "Google ক্যালেন্ডারে পরিবর্তন করুন"
       },
       "jobTotal_one": "{{count}}টি ব্যাকগ্রাউন্ড কাজ",
       "jobTotal_other": "{{count}}টি ব্যাকগ্রাউন্ড কাজ",

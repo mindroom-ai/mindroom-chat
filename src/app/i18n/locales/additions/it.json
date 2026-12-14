@@ -1745,7 +1745,39 @@
         "failed": "Non riuscita",
         "running": "In esecuzione"
       },
-      "milliseconds": "{{value, digits}} ms"
+      "milliseconds": "{{value, digits}} ms",
+      "timeline": {
+        "everyCall": "Mostra ogni chiamata",
+        "approvals": "Approvazioni",
+        "writes": "Scritture",
+        "activeFilters": "Filtri ({{count, digits}})",
+        "review": "Esamina",
+        "actionId": "ID azione",
+        "threadId": "ID discussione",
+        "eventId": "ID evento",
+        "redacted": "Azione oscurata",
+        "command": "Ha eseguito un comando",
+        "readFile": "Ha letto un file",
+        "searchFiles": "Ha cercato nei file",
+        "requestedEmail": "Ha chiesto l’approvazione per inviare un’email",
+        "delivered": "Ha consegnato un’attività pianificata",
+        "deliveryFailed": "Non ha potuto consegnare un’attività pianificata",
+        "automation": "Esecuzione di un’automazione",
+        "delegated": "Attività delegata",
+        "calendarFailed": "Modifica in Google Calendar non riuscita",
+        "requested": "Ha chiesto l’approvazione: {{operation}}",
+        "approved": "Approvazione concessa: {{operation}}",
+        "denied": "Approvazione negata: {{operation}}",
+        "expired": "Richiesta di approvazione scaduta: {{operation}}",
+        "completed": "Ha eseguito uno strumento: {{operation}}",
+        "failed": "Errore dello strumento: {{operation}}",
+        "commands_one": "Ha eseguito {{count, digits}} comando",
+        "calls_one": "Ha effettuato {{count, digits}} chiamata: {{operation}}",
+        "commands_many": "Ha eseguito {{count, digits}} comandi",
+        "calls_many": "Ha effettuato {{count, digits}} chiamate: {{operation}}",
+        "commands_other": "Ha eseguito {{count, digits}} comandi",
+        "calls_other": "Ha effettuato {{count, digits}} chiamate: {{operation}}"
+      }
     }
   },
   "mindroomUi": {
@@ -2328,7 +2360,13 @@
         "checkSchedule": "Controllare la pianificazione",
         "updateSchedule": "Aggiornare la pianificazione",
         "cancelSchedule": "Annullare un’attività pianificata",
-        "use": "Usare {{tool}}"
+        "use": "Usare {{tool}}",
+        "useScheduler": "Usa lo strumento di pianificazione",
+        "delegate": "Ricorri a un agente delegato",
+        "readEmail": "Controlla la posta",
+        "sendEmail": "Invia un’email",
+        "readCalendar": "Controlla il calendario",
+        "changeCalendar": "Modifica Google Calendar"
       },
       "jobTotal_one": "{{count}} attività in background",
       "jobTotal_many": "{{count}} attività in background",

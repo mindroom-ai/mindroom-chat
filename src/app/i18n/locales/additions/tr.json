@@ -1717,7 +1717,37 @@
         "failed": "Başarısız",
         "running": "Çalışıyor"
       },
-      "milliseconds": "{{value, digits}} ms"
+      "milliseconds": "{{value, digits}} ms",
+      "timeline": {
+        "everyCall": "Her çağrıyı göster",
+        "approvals": "Onaylar",
+        "writes": "Yazma işlemleri",
+        "activeFilters": "Filtreler ({{count, digits}})",
+        "review": "İncele",
+        "actionId": "Eylem kimliği",
+        "threadId": "Konuşma dizisi kimliği",
+        "eventId": "Olay kimliği",
+        "redacted": "Eylem gizlendi",
+        "command": "Bir komut çalıştırdı",
+        "readFile": "Bir dosya okudu",
+        "searchFiles": "Dosyalarda arama yaptı",
+        "requestedEmail": "E-posta göndermek için onay istedi",
+        "delivered": "Zamanlanmış görevi iletti",
+        "deliveryFailed": "Zamanlanmış görevi iletemedi",
+        "automation": "Otomasyon çalıştırması",
+        "delegated": "Devredilen görev",
+        "calendarFailed": "Google Takvim değişikliği başarısız oldu",
+        "requested": "Onay istedi: {{operation}}",
+        "approved": "Onay verildi: {{operation}}",
+        "denied": "Onay reddedildi: {{operation}}",
+        "expired": "Onay isteğinin süresi doldu: {{operation}}",
+        "completed": "Araç çalıştırdı: {{operation}}",
+        "failed": "Araç başarısız oldu: {{operation}}",
+        "commands_one": "{{count, digits}} komut çalıştırdı",
+        "calls_one": "{{count, digits}} çağrı yaptı: {{operation}}",
+        "commands_other": "{{count, digits}} komut çalıştırdı",
+        "calls_other": "{{count, digits}} çağrı yaptı: {{operation}}"
+      }
     }
   },
   "mindroomUi": {
@@ -2266,7 +2296,13 @@
         "checkSchedule": "Planı kontrol et",
         "updateSchedule": "Planı güncelle",
         "cancelSchedule": "Planlanmış görevi iptal et",
-        "use": "{{tool}} kullan"
+        "use": "{{tool}} kullan",
+        "useScheduler": "Zamanlayıcıyı kullan",
+        "delegate": "Görev devredilen bir ajanı kullan",
+        "readEmail": "E-postaya bak",
+        "sendEmail": "E-posta gönder",
+        "readCalendar": "Takvime bak",
+        "changeCalendar": "Google Takvim’de değişiklik yap"
       },
       "jobTotal_one": "{{count}} arka plan işi",
       "jobTotal_other": "{{count}} arka plan işi",

@@ -1689,7 +1689,35 @@
         "failed": "Gagal",
         "running": "Berjalan"
       },
-      "milliseconds": "{{value, digits}} md"
+      "milliseconds": "{{value, digits}} md",
+      "timeline": {
+        "everyCall": "Tampilkan setiap panggilan",
+        "approvals": "Persetujuan",
+        "writes": "Operasi tulis",
+        "activeFilters": "Filter ({{count, digits}})",
+        "review": "Tinjau",
+        "actionId": "ID tindakan",
+        "threadId": "ID utas",
+        "eventId": "ID peristiwa",
+        "redacted": "Tindakan disamarkan",
+        "command": "Menjalankan satu perintah",
+        "readFile": "Membaca satu berkas",
+        "searchFiles": "Mencari di berkas",
+        "requestedEmail": "Meminta persetujuan untuk mengirim email",
+        "delivered": "Menyampaikan tugas terjadwal",
+        "deliveryFailed": "Gagal menyampaikan tugas terjadwal",
+        "automation": "Eksekusi otomatisasi",
+        "delegated": "Tugas yang didelegasikan",
+        "calendarFailed": "Perubahan di Google Kalender gagal",
+        "requested": "Meminta persetujuan: {{operation}}",
+        "approved": "Persetujuan diberikan: {{operation}}",
+        "denied": "Persetujuan ditolak: {{operation}}",
+        "expired": "Permintaan persetujuan kedaluwarsa: {{operation}}",
+        "completed": "Menjalankan alat: {{operation}}",
+        "failed": "Alat gagal: {{operation}}",
+        "commands_other": "Menjalankan {{count, digits}} perintah",
+        "calls_other": "Memanggil alat {{count, digits}} kali: {{operation}}"
+      }
     }
   },
   "mindroomUi": {
@@ -2204,7 +2232,13 @@
         "checkSchedule": "Periksa jadwal",
         "updateSchedule": "Perbarui jadwal",
         "cancelSchedule": "Batalkan tugas terjadwal",
-        "use": "Gunakan {{tool}}"
+        "use": "Gunakan {{tool}}",
+        "useScheduler": "Gunakan penjadwal",
+        "delegate": "Gunakan agen yang diberi tugas",
+        "readEmail": "Periksa email",
+        "sendEmail": "Kirim email",
+        "readCalendar": "Periksa kalender",
+        "changeCalendar": "Ubah Google Kalender"
       },
       "jobTotal_other": "{{count}} tugas latar belakang",
       "jobTotalFinished_other": "{{count}} tugas latar belakang selesai",

@@ -1,5 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config } from 'folds';
+import { globalTouchTarget } from '../ui/styles/touchTarget';
 
 const line = `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`;
 const focusRing = { outline: `0.125rem solid ${color.Primary.Main}`, outlineOffset: '0.125rem' };
@@ -8,9 +9,11 @@ const wrap = { minInlineSize: 0, overflowWrap: 'anywhere' } as const;
 export const Header = style({ gap: config.space.S200 });
 export const HeaderIcon = style({ flexShrink: 0 });
 
+export const Content = style({ maxInlineSize: '56rem', inlineSize: '100%', marginInline: 'auto' });
 export const Activity = style({
   display: 'grid',
   gap: '1rem',
+  containerType: 'inline-size',
   paddingBlockEnd: '1.5rem',
   ...wrap,
 });
@@ -22,18 +25,47 @@ export const Filters = style({
   borderBlockEnd: line,
 });
 
-export const FilterGrid = style({
-  display: 'grid',
-  gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 12rem), 1fr))',
-  alignItems: 'start',
-  gap: '0.75rem',
-});
-
 export const Inline = style({
   display: 'flex',
   alignItems: 'center',
   flexWrap: 'wrap',
   gap: '0.5rem',
+});
+
+export const Toolbar = style([Inline, { justifyContent: 'space-between' }]);
+export const Search = style({ flex: '1 1 13rem', maxInlineSize: '28rem', minInlineSize: 0 });
+export const WrapButton = style({
+  whiteSpace: 'normal',
+  lineHeight: 1.2,
+  paddingBlock: '0.25rem',
+  ...wrap,
+});
+export const Refresh = style({ paddingInline: '0.5rem', minInlineSize: '2rem' });
+
+export const Toggle = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: '0.625rem',
+  padding: '0.25rem 0.625rem',
+  minBlockSize: '2.25rem',
+  color: color.Surface.OnContainer,
+  backgroundColor: color.SurfaceVariant.Container,
+  border: line,
+  borderRadius: config.radii.R300,
+  fontSize: config.fontSize.T300,
+  fontWeight: config.fontWeight.W600,
+  cursor: 'pointer',
+  ...wrap,
+});
+globalTouchTarget(`${Toggle} > [role="switch"]`, '0px');
+globalStyle(`${Toggle} > [role="switch"]`, { flexShrink: 0 });
+
+export const FilterGrid = style({
+  display: 'grid',
+  gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 12rem), 1fr))',
+  alignItems: 'start',
+  gap: '0.75rem',
+  paddingBlock: '0.75rem',
 });
 
 export const State = style({
@@ -45,50 +77,135 @@ export const State = style({
 });
 
 export const Error = style({ color: color.Critical.Main });
+export const Timeline = style({ display: 'grid', gap: '1.25rem' });
+export const Day = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: '0.75rem',
+  marginBlock: '0 0.375rem',
+  fontSize: config.fontSize.T300,
+  fontWeight: config.fontWeight.W600,
+  color: color.SurfaceVariant.OnContainer,
+  '::after': { content: '', borderBlockEnd: line, flex: '1 1 1.5rem' },
+});
 
-export const List = style({
-  listStyle: 'none',
-  display: 'grid',
-  gap: '0.5rem',
-  marginBlock: 0,
-  paddingInline: 0,
+export const List = style({ listStyle: 'none', marginBlock: 0, paddingInline: 0 });
+export const TimelineItem = style({ position: 'relative' });
+globalStyle(`${List} > ${TimelineItem}:not(:last-child)::before`, {
+  content: '',
+  position: 'absolute',
+  insetBlock: '1.5rem -1.5rem',
+  insetInlineStart: '1.375rem',
+  borderInlineStart: line,
+  pointerEvents: 'none',
 });
 
 export const ActionRow = style({
   display: 'grid',
   gridTemplateColumns: 'minmax(0, 1fr) auto',
   alignItems: 'center',
-  gap: '0.75rem',
-  inlineSize: '100%',
-  paddingBlock: '0.75rem',
-  paddingInline: '0.875rem',
-  border: line,
   borderRadius: config.radii.R400,
-  backgroundColor: color.Surface.Container,
+  selectors: { '&:hover, &:focus-within': { backgroundColor: color.Surface.ContainerHover } },
+  '@container': { '(max-width: 29rem)': { gridTemplateColumns: 'minmax(0, 1fr)' } },
+});
+
+export const ActionButton = style({
+  position: 'relative',
+  display: 'grid',
+  gridTemplateColumns: '2rem minmax(0, 1fr) minmax(min-content, 8rem)',
+  alignItems: 'start',
+  gap: '0.625rem',
+  inlineSize: '100%',
+  minBlockSize: '2.75rem',
+  padding: '0.5rem 0.375rem',
+  border: 0,
+  borderRadius: config.radii.R400,
+  background: 'transparent',
   color: color.Surface.OnContainer,
   font: 'inherit',
   textAlign: 'start',
   cursor: 'pointer',
-  transition: 'background-color 120ms ease',
-  selectors: {
-    '&:hover': { backgroundColor: color.Surface.ContainerHover },
-    '&:focus-visible': focusRing,
-  },
-  '@media': {
-    '(max-width: 60em)': { gridTemplateColumns: 'minmax(0, 1fr)' },
-    '(prefers-reduced-motion: reduce)': { transition: 'none' },
+  selectors: { '&:focus-visible': focusRing },
+  '@container': {
+    '(max-width: 36rem)': {
+      gridTemplateColumns: '2rem minmax(0, 1fr)',
+      columnGap: '0.5rem',
+      rowGap: '0.25rem',
+    },
   },
 });
 
-export const ActionText = style({ display: 'grid', gap: '0.375rem', ...wrap });
-export const ActionMeta = style({
+export const Marker = style({
   display: 'grid',
-  justifyItems: 'end',
-  gap: '0.375rem',
+  placeItems: 'center',
+  blockSize: '2rem',
+  borderRadius: config.radii.R400,
+  background: color.SurfaceVariant.Container,
+  color: color.SurfaceVariant.OnContainer,
+  selectors: {
+    '&[data-tone="critical"]': {
+      background: color.Critical.Container,
+      color: color.Critical.OnContainer,
+    },
+    '&[data-tone="warning"]': {
+      background: color.Warning.Container,
+      color: color.Warning.OnContainer,
+    },
+    '&[data-tone="primary"]': {
+      background: color.Primary.Container,
+      color: color.Primary.OnContainer,
+    },
+  },
+});
+export const ActionText = style({ display: 'grid', alignSelf: 'center', gap: '0.125rem', ...wrap });
+export const Headline = style({ lineHeight: 1.4, fontSize: config.fontSize.T400 });
+export const Dot = style({ color: color.SurfaceVariant.OnContainer });
+export const Context = style({
+  color: color.SurfaceVariant.OnContainer,
+  fontSize: config.fontSize.T300,
+});
+export const ToolName = style({ fontFamily: 'monospace' });
+export const ExpandMark = style({ verticalAlign: 'middle', marginInlineStart: '0.375rem' });
+globalStyle(`${ActionButton}[aria-expanded="true"] ${ExpandMark}`, { transform: 'rotate(180deg)' });
+export const ActionMeta = style({
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignSelf: 'center',
+  justifyContent: 'end',
+  alignItems: 'center',
+  gap: '0.25rem 0.5rem',
   color: color.SurfaceVariant.OnContainer,
   fontSize: config.fontSize.T200,
-  '@media': { '(max-width: 60em)': { justifyItems: 'start' } },
+  ...wrap,
+  '@container': { '(max-width: 36rem)': { gridColumn: 2, justifyContent: 'start' } },
 });
+export const Jump = style([
+  WrapButton,
+  {
+    color: color.Primary.Main,
+    marginInline: '0.375rem',
+    maxInlineSize: '9rem',
+    '@container': {
+      '(max-width: 29rem)': {
+        justifySelf: 'start',
+        marginInlineStart: '2.875rem',
+        marginBlockEnd: '0.375rem',
+      },
+    },
+  },
+]);
+export const JumpArrow = style({
+  flex: 'none',
+  selectors: { '&:dir(rtl)': { transform: 'scaleX(-1)' } },
+});
+export const Calls = style([
+  List,
+  {
+    marginInlineStart: '2.875rem',
+    paddingInlineStart: '0.5rem',
+    borderInlineStart: line,
+  },
+]);
 
 export const DetailTitle = style({ flexGrow: 1 });
 export const Detail = style({

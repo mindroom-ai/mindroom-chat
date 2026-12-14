@@ -1689,7 +1689,35 @@
         "failed": "失敗",
         "running": "実行中"
       },
-      "milliseconds": "{{value, digits}} ms"
+      "milliseconds": "{{value, digits}} ms",
+      "timeline": {
+        "everyCall": "すべての呼び出しを表示",
+        "approvals": "承認",
+        "writes": "書き込み",
+        "activeFilters": "フィルター（{{count, digits}}）",
+        "review": "確認",
+        "actionId": "アクションID",
+        "threadId": "スレッドID",
+        "eventId": "イベントID",
+        "redacted": "伏せられたアクション",
+        "command": "コマンドを1件実行",
+        "readFile": "ファイルを読み取った",
+        "searchFiles": "ファイルを検索した",
+        "requestedEmail": "メール送信の承認を求めた",
+        "delivered": "スケジュール済みタスクを配信した",
+        "deliveryFailed": "スケジュール済みタスクを配信できなかった",
+        "automation": "自動化の実行",
+        "delegated": "委任されたタスク",
+        "calendarFailed": "Google カレンダーを変更できなかった",
+        "requested": "承認を求めた：{{operation}}",
+        "approved": "承認された：{{operation}}",
+        "denied": "承認が拒否された：{{operation}}",
+        "expired": "承認依頼の期限切れ：{{operation}}",
+        "completed": "ツールを実行した：{{operation}}",
+        "failed": "ツールの実行に失敗：{{operation}}",
+        "commands_other": "コマンドを{{count, digits}}件実行",
+        "calls_other": "{{count, digits}}回呼び出した：{{operation}}"
+      }
     }
   },
   "mindroomUi": {
@@ -2204,7 +2232,13 @@
         "checkSchedule": "スケジュールを確認",
         "updateSchedule": "スケジュールを更新",
         "cancelSchedule": "予定したタスクを取り消し",
-        "use": "{{tool}} を使う"
+        "use": "{{tool}} を使う",
+        "useScheduler": "スケジューラーを使う",
+        "delegate": "委任先のエージェントを使う",
+        "readEmail": "メールを確認する",
+        "sendEmail": "メールを送信する",
+        "readCalendar": "カレンダーを確認する",
+        "changeCalendar": "Google カレンダーを変更する"
       },
       "jobTotal_other": "バックグラウンドジョブ {{count}} 件",
       "jobTotalFinished_other": "バックグラウンドジョブ {{count}} 件が完了",

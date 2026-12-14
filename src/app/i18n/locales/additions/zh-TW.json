@@ -1689,7 +1689,35 @@
         "failed": "失敗",
         "running": "執行中"
       },
-      "milliseconds": "{{value, digits}} 毫秒"
+      "milliseconds": "{{value, digits}} 毫秒",
+      "timeline": {
+        "everyCall": "顯示每次呼叫",
+        "approvals": "核准",
+        "writes": "寫入",
+        "activeFilters": "篩選（{{count, digits}}）",
+        "review": "審查",
+        "actionId": "動作 ID",
+        "threadId": "討論串 ID",
+        "eventId": "事件 ID",
+        "redacted": "動作詳細資料已隱藏",
+        "command": "執行了一個指令",
+        "readFile": "讀取了檔案",
+        "searchFiles": "搜尋了檔案",
+        "requestedEmail": "請求核准傳送電子郵件",
+        "delivered": "已傳送排程工作",
+        "deliveryFailed": "無法傳送排程工作",
+        "automation": "自動化執行",
+        "delegated": "委派工作",
+        "calendarFailed": "Google 日曆變更失敗",
+        "requested": "請求核准：{{operation}}",
+        "approved": "已核准：{{operation}}",
+        "denied": "已拒絕：{{operation}}",
+        "expired": "核准請求已過期：{{operation}}",
+        "completed": "執行了工具：{{operation}}",
+        "failed": "工具執行失敗：{{operation}}",
+        "commands_other": "執行了 {{count, digits}} 個指令",
+        "calls_other": "呼叫了 {{count, digits}} 次：{{operation}}"
+      }
     }
   },
   "mindroomUi": {
@@ -2204,7 +2232,13 @@
         "checkSchedule": "查看排程",
         "updateSchedule": "更新排程",
         "cancelSchedule": "取消排定的工作",
-        "use": "使用 {{tool}}"
+        "use": "使用 {{tool}}",
+        "useScheduler": "使用排程器",
+        "delegate": "使用受委派的代理",
+        "readEmail": "查看電子郵件",
+        "sendEmail": "傳送電子郵件",
+        "readCalendar": "查看日曆",
+        "changeCalendar": "變更 Google 日曆"
       },
       "jobTotal_other": "{{count}} 個背景工作",
       "jobTotalFinished_other": "{{count}} 個背景工作已完成",

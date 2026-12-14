@@ -1745,7 +1745,39 @@
         "failed": "Falhou",
         "running": "Em execução"
       },
-      "milliseconds": "{{value, digits}} ms"
+      "milliseconds": "{{value, digits}} ms",
+      "timeline": {
+        "everyCall": "Mostrar cada chamada",
+        "approvals": "Aprovações",
+        "writes": "Gravações",
+        "activeFilters": "Filtros ({{count, digits}})",
+        "review": "Revisar",
+        "actionId": "ID da ação",
+        "threadId": "ID da conversa",
+        "eventId": "ID do evento",
+        "redacted": "Ação ocultada",
+        "command": "Executou um comando",
+        "readFile": "Leu um arquivo",
+        "searchFiles": "Pesquisou nos arquivos",
+        "requestedEmail": "Pediu aprovação para enviar um e-mail",
+        "delivered": "Entregou uma tarefa agendada",
+        "deliveryFailed": "Não conseguiu entregar uma tarefa agendada",
+        "automation": "Execução de uma automação",
+        "delegated": "Tarefa delegada",
+        "calendarFailed": "Falha ao alterar o Google Agenda",
+        "requested": "Pediu aprovação: {{operation}}",
+        "approved": "Aprovação concedida: {{operation}}",
+        "denied": "Aprovação negada: {{operation}}",
+        "expired": "O pedido de aprovação expirou: {{operation}}",
+        "completed": "Executou uma ferramenta: {{operation}}",
+        "failed": "Falha na ferramenta: {{operation}}",
+        "commands_one": "Executou {{count, digits}} comando",
+        "calls_one": "Fez {{count, digits}} chamada: {{operation}}",
+        "commands_many": "Executou {{count, digits}} comandos",
+        "calls_many": "Fez {{count, digits}} chamadas: {{operation}}",
+        "commands_other": "Executou {{count, digits}} comandos",
+        "calls_other": "Fez {{count, digits}} chamadas: {{operation}}"
+      }
     }
   },
   "mindroomUi": {
@@ -2328,7 +2360,13 @@
         "checkSchedule": "Consultar o agendamento",
         "updateSchedule": "Atualizar o agendamento",
         "cancelSchedule": "Cancelar uma tarefa agendada",
-        "use": "Usar {{tool}}"
+        "use": "Usar {{tool}}",
+        "useScheduler": "Usar o agendador",
+        "delegate": "Usar um agente delegado",
+        "readEmail": "Verificar e-mails",
+        "sendEmail": "Enviar um e-mail",
+        "readCalendar": "Consultar o calendário",
+        "changeCalendar": "Alterar o Google Agenda"
       },
       "jobTotal_one": "{{count}} tarefa em segundo plano",
       "jobTotal_many": "{{count}} tarefas em segundo plano",

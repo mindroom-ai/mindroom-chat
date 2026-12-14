@@ -1745,7 +1745,39 @@
         "failed": "Échec",
         "running": "En cours"
       },
-      "milliseconds": "{{value, digits}} ms"
+      "milliseconds": "{{value, digits}} ms",
+      "timeline": {
+        "everyCall": "Afficher chaque appel",
+        "approvals": "Approbations",
+        "writes": "Écritures",
+        "activeFilters": "Filtres ({{count, digits}})",
+        "review": "Examiner",
+        "actionId": "Identifiant de l’action",
+        "threadId": "Identifiant du fil",
+        "eventId": "Identifiant de l’événement",
+        "redacted": "Action masquée",
+        "command": "A exécuté une commande",
+        "readFile": "A lu un fichier",
+        "searchFiles": "A effectué une recherche dans les fichiers",
+        "requestedEmail": "A demandé l’autorisation d’envoyer un e-mail",
+        "delivered": "A livré une tâche planifiée",
+        "deliveryFailed": "N’a pas pu livrer une tâche planifiée",
+        "automation": "Exécution d’une automatisation",
+        "delegated": "Tâche déléguée",
+        "calendarFailed": "Échec de la modification dans Google Agenda",
+        "requested": "A demandé une autorisation : {{operation}}",
+        "approved": "Autorisation accordée : {{operation}}",
+        "denied": "Autorisation refusée : {{operation}}",
+        "expired": "Demande d’autorisation expirée : {{operation}}",
+        "completed": "A exécuté un outil : {{operation}}",
+        "failed": "Échec de l’outil : {{operation}}",
+        "commands_one": "A exécuté {{count, digits}} commande",
+        "calls_one": "A effectué {{count, digits}} appel : {{operation}}",
+        "commands_many": "A exécuté {{count, digits}} commandes",
+        "calls_many": "A effectué {{count, digits}} appels : {{operation}}",
+        "commands_other": "A exécuté {{count, digits}} commandes",
+        "calls_other": "A effectué {{count, digits}} appels : {{operation}}"
+      }
     }
   },
   "mindroomUi": {
@@ -2328,7 +2360,13 @@
         "checkSchedule": "Consulter le planning",
         "updateSchedule": "Mettre à jour le planning",
         "cancelSchedule": "Annuler une tâche planifiée",
-        "use": "Utiliser {{tool}}"
+        "use": "Utiliser {{tool}}",
+        "useScheduler": "Utiliser le planificateur",
+        "delegate": "Faire appel à un agent délégué",
+        "readEmail": "Consulter les e-mails",
+        "sendEmail": "Envoyer un e-mail",
+        "readCalendar": "Consulter le calendrier",
+        "changeCalendar": "Modifier Google Agenda"
       },
       "jobTotal_one": "{{count}} tâche en arrière-plan",
       "jobTotal_many": "{{count}} tâches en arrière-plan",

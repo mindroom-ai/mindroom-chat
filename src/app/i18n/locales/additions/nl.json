@@ -1717,7 +1717,37 @@
         "failed": "Mislukt",
         "running": "Actief"
       },
-      "milliseconds": "{{value, digits}} ms"
+      "milliseconds": "{{value, digits}} ms",
+      "timeline": {
+        "everyCall": "Elke aanroep tonen",
+        "approvals": "Goedkeuringen",
+        "writes": "Schrijfacties",
+        "activeFilters": "Filters ({{count, digits}})",
+        "review": "Beoordelen",
+        "actionId": "Actie-ID",
+        "threadId": "Thread-ID",
+        "eventId": "Gebeurtenis-ID",
+        "redacted": "Actie afgeschermd",
+        "command": "Heeft een opdracht uitgevoerd",
+        "readFile": "Heeft een bestand gelezen",
+        "searchFiles": "Heeft bestanden doorzocht",
+        "requestedEmail": "Heeft toestemming gevraagd om een e-mail te sturen",
+        "delivered": "Heeft een geplande taak afgeleverd",
+        "deliveryFailed": "Kon een geplande taak niet afleveren",
+        "automation": "Uitvoering van een automatisering",
+        "delegated": "Gedelegeerde taak",
+        "calendarFailed": "Wijziging in Google Agenda mislukt",
+        "requested": "Heeft goedkeuring gevraagd: {{operation}}",
+        "approved": "Goedkeuring verleend: {{operation}}",
+        "denied": "Goedkeuring geweigerd: {{operation}}",
+        "expired": "Goedkeuringsverzoek verlopen: {{operation}}",
+        "completed": "Heeft een tool uitgevoerd: {{operation}}",
+        "failed": "Tool mislukt: {{operation}}",
+        "commands_one": "Heeft {{count, digits}} opdracht uitgevoerd",
+        "calls_one": "Heeft {{count, digits}} aanroep uitgevoerd: {{operation}}",
+        "commands_other": "Heeft {{count, digits}} opdrachten uitgevoerd",
+        "calls_other": "Heeft {{count, digits}} aanroepen uitgevoerd: {{operation}}"
+      }
     }
   },
   "mindroomUi": {
@@ -2266,7 +2296,13 @@
         "checkSchedule": "De planning bekijken",
         "updateSchedule": "De planning bijwerken",
         "cancelSchedule": "Een geplande taak annuleren",
-        "use": "{{tool}} gebruiken"
+        "use": "{{tool}} gebruiken",
+        "useScheduler": "De taakplanner gebruiken",
+        "delegate": "Een gedelegeerde agent inzetten",
+        "readEmail": "E-mail bekijken",
+        "sendEmail": "Een e-mail versturen",
+        "readCalendar": "De agenda bekijken",
+        "changeCalendar": "Google Agenda wijzigen"
       },
       "jobTotal_one": "{{count}} achtergrondtaak",
       "jobTotal_other": "{{count}} achtergrondtaken",

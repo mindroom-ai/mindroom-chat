@@ -37,7 +37,13 @@ function CurrentPath() {
 }
 
 const makeRoom = (id: string, name: string, membership = 'join', space = false) =>
-  ({ roomId: id, name, getMyMembership: () => membership, isSpaceRoom: () => space }) as Room;
+  ({
+    roomId: id,
+    name,
+    getMyMembership: () => membership,
+    isSpaceRoom: () => space,
+    getJoinedMembers: (): ReturnType<Room['getJoinedMembers']> => [],
+  }) as Room;
 const clients: ReturnType<typeof createClient>[] = [];
 const renderAudit = (
   rooms = [
@@ -51,6 +57,9 @@ const renderAudit = (
   const mx = createClient({ baseUrl: 'https://matrix.example.test', userId });
   clients.push(mx);
   vi.spyOn(mx, 'getRooms').mockReturnValue(rooms);
+  vi.spyOn(mx, 'getRoom').mockImplementation(
+    (id) => mx.getRooms().find((room) => room.roomId === id) ?? null
+  );
   const client = new QueryClient();
   const auditPage = () => (
     <MemoryRouter initialEntries={['/audit/']}>
@@ -76,7 +85,9 @@ afterEach(() => {
   clients.splice(0).forEach(closeClient);
 });
 
-const filterTrigger = (name: string) => screen.getByRole('button', { name });
+const filterTrigger = (name: string) => screen.getByRole('button', { name, expanded: false });
+const filtersButton = () => screen.getByRole('button', { name: /^Filters(?: \(.*\))?$/ });
+const showFilters = () => fireEvent.click(filtersButton());
 const openFilter = (name: string) => {
   fireEvent.click(filterTrigger(name));
   return within(screen.getByRole('menu', { name }));
@@ -91,6 +102,8 @@ it('shows Agent actions and lists only joined rooms that are not spaces', async 
   expect(audit.getByRole('heading', { level: 1, name: 'Agent actions' })).toBeTruthy();
   expect(audit.queryByRole('button', { name: 'Back' })).toBeNull();
   expect(await audit.findByRole('button', { name: /Read the checklist/ })).toBeTruthy();
+  expect(audit.queryByRole('button', { name: 'Room', expanded: false })).toBeNull();
+  showFilters();
   const roomMenu = openFilter('Room');
   expect(roomMenu.getAllByRole('menuitemradio').map((option) => option.textContent)).toEqual([
     'All rooms',
@@ -104,6 +117,8 @@ it('renders an expired approval and requests only expired actions when filtered'
     ...action,
     action_id: 'approval:fixture:2',
     status: 'expired',
+    category: 'approval',
+    source_kind: 'approval',
     summary: 'Review the sketch',
   } as const;
   mocks.send.mockImplementation(async (path) =>
@@ -117,6 +132,7 @@ it('renders an expired approval and requests only expired actions when filtered'
   const row = await screen.findByRole('button', { name: /Review the sketch/ });
   expect(within(row).getByText('Expired')).toBeTruthy();
   expect(screen.getByRole('button', { name: /Read the checklist/ })).toBeTruthy();
+  showFilters();
   chooseFilter('Status', 'Expired');
   await waitFor(() => expect(mocks.send.mock.lastCall?.[0]).toContain('status=expired'));
   expect(await screen.findByRole('button', { name: /Review the sketch/ })).toBeTruthy();
@@ -144,6 +160,7 @@ it.each(['leaves', 'is deleted'] as const)(
   async (change) => {
     const { mx } = renderAudit();
     await screen.findByRole('button', { name: /Read the checklist/ });
+    showFilters();
     const picker = filterTrigger('Room');
     const lastQuery = () =>
       new URL(mocks.send.mock.lastCall?.[0] ?? '', 'https://audit.example.test').searchParams;
@@ -168,6 +185,7 @@ it.each(['leaves', 'is deleted'] as const)(
 it('blocks invalid date ranges and applies text filters on Enter', async () => {
   renderAudit();
   await screen.findByRole('button', { name: /Read the checklist/ });
+  showFilters();
   const since = screen.getByLabelText('Since');
   const until = screen.getByLabelText('Until');
   fireEvent.change(since, { target: { value: '2026-12-02T00:00' } });
@@ -204,6 +222,7 @@ it('does not send applied or pending filters to a new origin after server discov
   try {
     mocks.urls = [serverA, serverB];
     const { rerender } = renderAudit();
+    showFilters();
     expect(filterTrigger('MindRoom server').textContent).toBe(serverA);
     chooseFilter('Room', 'Workshop');
     fireEvent.change(screen.getByRole('textbox', { name: 'Agent name' }), {
@@ -231,6 +250,7 @@ it('does not send applied or pending filters to a new origin after server discov
 
     mocks.urls = [serverB, serverC];
     rerender();
+    showFilters();
     expect(filterTrigger('MindRoom server').textContent).toBe(serverB);
     await act(() => vi.advanceTimersByTimeAsync(300));
     expect(requestsTo(serverB)).toEqual([{ limit: '50' }]);
@@ -238,4 +258,54 @@ it('does not send applied or pending filters to a new origin after server discov
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('groups consecutive commands from one event across pages and lets each call be inspected', async () => {
+  const command = {
+    ...action,
+    event_id: '$workshop',
+    summary: 'Tool call completed',
+    tool_name: 'run_shell_command',
+  };
+  const second = { ...command, action_id: 'tool:fixture:2' };
+  mocks.send.mockImplementation(async (path) =>
+    new URL(path, serverA).searchParams.has('cursor') ? page([second]) : page([command], 'next')
+  );
+  renderAudit();
+  await screen.findByRole('button', { name: /ran a command/i });
+  fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+  const group = await screen.findByRole('button', { name: /ran 2 commands/i });
+  expect(group.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(group);
+  expect(screen.getAllByRole('button', { name: /ran a command/i })).toHaveLength(2);
+  fireEvent.click(screen.getByRole('switch', { name: 'Show every call' }));
+  expect(
+    screen.getAllByRole('button', { name: /Tool call completed.*run_shell_command/ })
+  ).toHaveLength(2);
+});
+
+it('uses API presets and lets people see and clear filters while the panel is closed', async () => {
+  renderAudit();
+  const lastQuery = () => new URL(mocks.send.mock.lastCall?.[0] ?? '', serverA).searchParams;
+  await screen.findByRole('button', { name: /Read the checklist/ });
+  fireEvent.click(screen.getByRole('button', { name: 'Approvals' }));
+  await waitFor(() => expect(lastQuery().get('category')).toBe('approval'));
+  fireEvent.click(screen.getByRole('button', { name: 'Writes' }));
+  await waitFor(() => expect(lastQuery().get('category')).toBe('external_write'));
+  fireEvent.click(screen.getByRole('button', { name: 'Failed' }));
+  await waitFor(() => expect(lastQuery().get('status')).toBe('failed'));
+  expect(lastQuery().has('category')).toBe(false);
+  showFilters();
+  expect(filterTrigger('Status').textContent).toBe('Failed');
+  chooseFilter('Room', 'Workshop');
+  showFilters();
+  expect(filtersButton().textContent).toBe('Filters (2)');
+  expect(screen.queryByRole('button', { name: 'Room', expanded: false })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'All' }));
+  await waitFor(() => expect(lastQuery().get('room_id')).toBe(roomId));
+  expect(lastQuery().has('status')).toBe(false);
+  expect(filtersButton().textContent).toBe('Filters (1)');
+  fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
+  await waitFor(() => expect([...lastQuery()]).toEqual([['limit', '50']]));
+  expect(filtersButton().textContent).toBe('Filters');
 });

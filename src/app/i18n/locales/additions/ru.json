@@ -1773,7 +1773,41 @@
         "failed": "Ошибка",
         "running": "Выполняется"
       },
-      "milliseconds": "{{value, digits}} мс"
+      "milliseconds": "{{value, digits}} мс",
+      "timeline": {
+        "everyCall": "Показывать каждый вызов",
+        "approvals": "Согласования",
+        "writes": "Запись данных",
+        "activeFilters": "Фильтры ({{count, digits}})",
+        "review": "Проверить",
+        "actionId": "ID действия",
+        "threadId": "ID ветки",
+        "eventId": "ID события",
+        "redacted": "Сведения о действии скрыты",
+        "command": "Выполнил команду",
+        "readFile": "Прочитал файл",
+        "searchFiles": "Искал в файлах",
+        "requestedEmail": "Запросил разрешение на отправку письма",
+        "delivered": "Доставил запланированное задание",
+        "deliveryFailed": "Не удалось доставить запланированное задание",
+        "automation": "Запуск автоматизации",
+        "delegated": "Делегированная задача",
+        "calendarFailed": "Не удалось внести изменения в Google Календарь",
+        "requested": "Запросил разрешение: {{operation}}",
+        "approved": "Разрешение получено: {{operation}}",
+        "denied": "В разрешении отказано: {{operation}}",
+        "expired": "Срок запроса истёк: {{operation}}",
+        "completed": "Вызвал инструмент: {{operation}}",
+        "failed": "Сбой при вызове инструмента: {{operation}}",
+        "commands_one": "Выполнил {{count, digits}} команду",
+        "calls_one": "Сделал {{count, digits}} вызов: {{operation}}",
+        "commands_few": "Выполнил {{count, digits}} команды",
+        "calls_few": "Сделал {{count, digits}} вызова: {{operation}}",
+        "commands_many": "Выполнил {{count, digits}} команд",
+        "calls_many": "Сделал {{count, digits}} вызовов: {{operation}}",
+        "commands_other": "Выполнил {{count, digits}} команды",
+        "calls_other": "Сделал {{count, digits}} вызова: {{operation}}"
+      }
     }
   },
   "mindroomUi": {
@@ -2390,7 +2424,13 @@
         "checkSchedule": "Проверить расписание",
         "updateSchedule": "Обновить расписание",
         "cancelSchedule": "Отменить запланированную задачу",
-        "use": "Использовать {{tool}}"
+        "use": "Использовать {{tool}}",
+        "useScheduler": "Воспользоваться планировщиком",
+        "delegate": "Привлечь агента к выполнению задачи",
+        "readEmail": "Проверить почту",
+        "sendEmail": "Отправить письмо",
+        "readCalendar": "Посмотреть календарь",
+        "changeCalendar": "Внести изменения в Google Календарь"
       },
       "jobTotal_one": "Фоновых задач: {{count}}",
       "jobTotal_few": "Фоновых задач: {{count}}",

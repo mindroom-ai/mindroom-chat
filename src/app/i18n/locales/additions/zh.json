@@ -1689,7 +1689,35 @@
         "failed": "失败",
         "running": "运行中"
       },
-      "milliseconds": "{{value, digits}} 毫秒"
+      "milliseconds": "{{value, digits}} 毫秒",
+      "timeline": {
+        "everyCall": "显示每次调用",
+        "approvals": "审批",
+        "writes": "写入",
+        "activeFilters": "筛选（{{count, digits}}）",
+        "review": "审核",
+        "actionId": "操作 ID",
+        "threadId": "话题 ID",
+        "eventId": "事件 ID",
+        "redacted": "操作详情已隐去",
+        "command": "运行了一条命令",
+        "readFile": "读取了文件",
+        "searchFiles": "搜索了文件",
+        "requestedEmail": "请求批准发送邮件",
+        "delivered": "已投递计划任务",
+        "deliveryFailed": "无法投递计划任务",
+        "automation": "自动化运行",
+        "delegated": "委派任务",
+        "calendarFailed": "Google 日历修改失败",
+        "requested": "请求批准：{{operation}}",
+        "approved": "已批准：{{operation}}",
+        "denied": "未批准：{{operation}}",
+        "expired": "审批请求已过期：{{operation}}",
+        "completed": "运行了工具：{{operation}}",
+        "failed": "工具运行失败：{{operation}}",
+        "commands_other": "运行了 {{count, digits}} 条命令",
+        "calls_other": "调用了 {{count, digits}} 次：{{operation}}"
+      }
     }
   },
   "mindroomUi": {
@@ -2204,7 +2232,13 @@
         "checkSchedule": "查看日程",
         "updateSchedule": "更新日程",
         "cancelSchedule": "取消计划任务",
-        "use": "使用 {{tool}}"
+        "use": "使用 {{tool}}",
+        "useScheduler": "使用任务计划程序",
+        "delegate": "使用受委派的智能体",
+        "readEmail": "查看邮件",
+        "sendEmail": "发送邮件",
+        "readCalendar": "查看日历",
+        "changeCalendar": "修改 Google 日历"
       },
       "jobTotal_other": "{{count}} 个后台任务",
       "jobTotalFinished_other": "{{count}} 个后台任务已完成",
