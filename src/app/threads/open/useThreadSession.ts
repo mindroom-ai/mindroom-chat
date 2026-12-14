@@ -387,7 +387,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         const thread = runtimeRef.current?.room.getThread(lease.threadId);
         if (!thread || !hasLoadedFirstThreadPage(thread)) return;
         const backwardStart = readBackwardStart(thread);
-        if (backwardStart?.getPaginationToken(Direction.Backward)) return;
+        if (backwardStart?.getBackwardPaginationTokenForCache() !== null) return;
         publish((current) => ({
           ...current,
           unbackedBackwardGap: false,
@@ -683,7 +683,8 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               : undefined;
             const cacheOnly = cacheResult?.shouldContinue === false && cachedPage !== undefined;
             if (cacheOnly && cachedPage.cacheCoverage.relationSnapshotComplete) {
-              firstTimeline?.setPaginationToken(null, Direction.Backward);
+              if (firstTimeline?.getBackwardPaginationTokenForCache() !== undefined)
+                firstTimeline.setPaginationToken(null, Direction.Backward);
             } else if (firstTimeline && cachedPage && thread) {
               // A complete cache page reaching past the SDK's loaded replies proves the start.
               reconcileCachedThreadBackwardToken(
@@ -796,12 +797,12 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         const live = thread.getUnfilteredTimelineSet().getLiveTimeline();
         const hasForwardGap = !!live.getPaginationToken(Direction.Forward);
         const start = getFirstLinkedTimeline(live, Direction.Backward);
-        const hasCursor = typeof start.getPaginationToken(Direction.Backward) === 'string';
+        const terminal = start.getBackwardPaginationTokenForCache() === null;
         publish((current) => {
           if (current.failedBackward !== failedBackward) return current;
           return {
             ...recoverFailedBackwardState(current, hasForwardGap),
-            confirmedBackwardStart: hasCursor ? undefined : start,
+            confirmedBackwardStart: terminal ? start : undefined,
             unbackedBackwardGap: false,
           };
         });
@@ -820,7 +821,9 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
   }, [failedBackward, generation, publish, thread]);
   const hasSdkBackwardCursor =
     typeof backwardStart?.getPaginationToken(Direction.Backward) === 'string';
-  // Bind a confirmed no-model open to its first observed SDK window (or reopen if it has a cursor).
+  const canBindBoundary =
+    !backwardStart || backwardStart.getBackwardPaginationTokenForCache() === null;
+  // Bind a confirmed no-model open only if its first SDK window has an anchored boundary.
   useLayoutEffect(() => {
     if (lifetime.current.generation !== generation) return;
     if (confirmedBackwardStart !== null || !backwardStart) return;
@@ -828,11 +831,11 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
       current.confirmedBackwardStart === null
         ? {
             ...current,
-            confirmedBackwardStart: hasSdkBackwardCursor ? undefined : backwardStart,
+            confirmedBackwardStart: canBindBoundary ? backwardStart : undefined,
           }
         : current
     );
-  }, [backwardStart, confirmedBackwardStart, generation, hasSdkBackwardCursor, publish]);
+  }, [backwardStart, canBindBoundary, confirmedBackwardStart, generation, publish]);
   const retryableLoadError =
     !!failedBackward?.retryableCursor &&
     failedBackward.start === backwardStart &&
@@ -841,7 +844,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
   const hasMatchingCompleteCache =
     !!completeCacheProof && completeCacheProof.roomWindow === room?.getLiveTimeline();
   const confirmedByBoundary =
-    !hasSdkBackwardCursor &&
+    canBindBoundary &&
     (confirmedBackwardStart === null || confirmedBackwardStart === backwardStart);
   const needsConfirmedSdkReplyCount =
     !hasSdkBackwardCursor && !confirmedByBoundary && (hasMatchingCompleteCache || !loadError);

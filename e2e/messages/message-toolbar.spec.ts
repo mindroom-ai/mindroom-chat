@@ -6,6 +6,7 @@ import {
   hasPrimaryCredentials,
 } from '../env';
 import { activeAccountButton } from '../helpers/auth';
+import { pixelDifference, sampleScreenshot } from '../helpers/glassVisual';
 import { createPrivateRoom, joinRoom, loginToMatrix, sendRoomMessage } from '../helpers/matrix';
 
 // The hover toolbar of a message is a compact bordered glass pill of quiet icon buttons: every
@@ -176,6 +177,29 @@ const setTheme = async (page: Page, themeId: string) => {
 const pointAt = async (page: Page, target: Locator) => {
   const box = (await target.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+};
+
+/** Sample the paint just inside both pane edges, outside the scrollbar thumb. */
+const expectPaneWideHover = async (page: Page, text: Locator, view: string) => {
+  const points = await text.evaluate((element) => {
+    const pane = element.closest('[data-y-scrollbar-width="0"]')!;
+    const { left, right } = pane.getBoundingClientRect();
+    const { top, height } = element.getBoundingClientRect();
+    const y = top + height / 2;
+    return [
+      { x: Math.ceil(left) + 1, y },
+      { x: Math.floor(right) - 1, y },
+    ];
+  });
+  await page.mouse.move(0, 0);
+  const resting = await sampleScreenshot(page, points);
+  await pointAt(page, text);
+  const hovered = await sampleScreenshot(page, points);
+  for (const [i, edge] of ['left', 'right'].entries()) {
+    expect
+      .soft(pixelDifference(resting[i]!, hovered[i]!), `${view}: hover tint at ${edge} edge`)
+      .toBeGreaterThan(8);
+  }
 };
 
 /** A close crop of the toolbar, a `[+all]` toggle above it and, with `above`, its tooltip. */
@@ -560,7 +584,9 @@ test.describe('message hover toolbar', () => {
         // eslint-disable-next-line no-await-in-loop
         await expect(lastStep).toBeInViewport();
         // eslint-disable-next-line no-await-in-loop
-        await pointAt(page, lastStep);
+        if (viewport.width === 1280) await expectPaneWideHover(page, lastStep, view);
+        // eslint-disable-next-line no-await-in-loop
+        else await pointAt(page, lastStep);
         // eslint-disable-next-line no-await-in-loop
         expectApart(await boxes(long, long), `${where}, the long row scrolled under the header`);
 

@@ -40,6 +40,7 @@ const makeTimeline = (initialBackwardToken: string | null) => {
     getPaginationToken: vi.fn((dir: Direction) =>
       dir === Direction.Backward ? backwardToken : null
     ),
+    getBackwardPaginationTokenForCache: vi.fn((): string | null | undefined => backwardToken),
     setPaginationToken: vi.fn((token: string | null, dir: Direction) => {
       if (dir === Direction.Backward) backwardToken = token;
     }),
@@ -49,14 +50,18 @@ const makeTimeline = (initialBackwardToken: string | null) => {
 };
 
 describe('refreshLatestThreadSlice', () => {
-  const setup = (initialBackwardToken: string | null, exhaustAfterPaginateCall?: number) => {
+  const setup = (
+    initialBackwardToken: string | null,
+    exhaustAfterPaginateCall?: number,
+    initialEventsFetched = true
+  ) => {
     const timeline = makeTimeline(initialBackwardToken);
     const rootEvent = makeMessageEvent(THREAD_ID, 1_000);
     const replyEvent = makeMessageEvent('$reply-1:example.org', 2_000, THREAD_ID);
     const thread = {
       getUnfilteredTimelineSet: () => ({ getLiveTimeline: () => timeline }),
       events: [replyEvent],
-      initialEventsFetched: true,
+      initialEventsFetched,
       rootEvent,
     };
     const room = {
@@ -114,6 +119,48 @@ describe('refreshLatestThreadSlice', () => {
     }
   );
 
+  it('does not persist a continuation that resumes inside a reconnected segment', async () => {
+    const {
+      timeline,
+      rootEvent,
+      replyEvent,
+      paginateEventTimeline,
+      persistThreadEventCache,
+      refresh,
+    } = setup('interior');
+    timeline.getBackwardPaginationTokenForCache.mockReturnValue(undefined);
+    paginateEventTimeline.mockResolvedValueOnce(false);
+
+    expect((await refresh())?.confirmedBackwardStart).toBeUndefined();
+
+    expect(paginateEventTimeline).toHaveBeenCalledOnce();
+    expect(persistThreadEventCache).toHaveBeenCalledExactlyOnceWith(
+      THREAD_ID,
+      [replyEvent],
+      rootEvent,
+      undefined,
+      true,
+      false
+    );
+    expect(timeline.getPaginationToken(Direction.Backward)).toBe('interior');
+  });
+
+  it('does not treat an unopened thread with an anchored null cursor as terminal', async () => {
+    const { paginateEventTimeline, persistThreadEventCache, refresh, replyEvent, rootEvent } =
+      setup(null, undefined, false);
+
+    expect((await refresh())?.confirmedBackwardStart).toBeUndefined();
+    expect(paginateEventTimeline).not.toHaveBeenCalled();
+    expect(persistThreadEventCache).toHaveBeenCalledExactlyOnceWith(
+      THREAD_ID,
+      [replyEvent],
+      rootEvent,
+      undefined,
+      true,
+      false
+    );
+  });
+
   it('skips pagination entirely when the SDK has no backward token', async () => {
     const { paginateEventTimeline, persistThreadEventCache, refresh } = setup(null);
 
@@ -170,6 +217,29 @@ describe('refreshLatestThreadSlice', () => {
       true,
       false
     );
+  });
+});
+
+describe('reconcileCachedThreadBackwardToken', () => {
+  it.each([null, 'cached-older'])('preserves a live barrier when cache has %s', (backwardToken) => {
+    const timeline = makeTimeline(null);
+    timeline.getBackwardPaginationTokenForCache.mockReturnValue(undefined);
+    reconcileCachedThreadBackwardToken(
+      timeline,
+      {
+        cacheCoverage: {
+          eventCount: 1,
+          backwardToken,
+          tailLoaded: true,
+          relationSnapshotComplete: false,
+        },
+        events: [makeMessageEvent('$older', 1_000, THREAD_ID).event],
+        hasMoreBefore: false,
+      },
+      [],
+      THREAD_ID
+    );
+    expect(timeline.setPaginationToken).not.toHaveBeenCalled();
   });
 });
 

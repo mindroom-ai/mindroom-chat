@@ -329,34 +329,49 @@ describe('thread pagination request ownership', () => {
     }
   });
 
-  it('uses an available server cursor without waiting for a blocked cache read', async () => {
-    vi.mocked(loadThreadCachedPaginationSnapshot).mockReturnValueOnce(new Promise(() => {}));
-    const f = fixture();
-    f.useNetwork();
-    const reply = new MatrixEvent({ event_id: '$network-page' });
-    f.paginate.mockImplementation(async () => {
-      f.thread.events.push(reply);
-      return true;
-    });
-    try {
-      let completed = false;
-      await act(async () => {
-        void f
-          .current()
-          .paginateBack()
-          .then(() => {
-            completed = true;
-          });
+  it.each([false, true])(
+    'uses an available server cursor without waiting for a blocked cache read (unanchored: %s)',
+    async (unanchored) => {
+      vi.mocked(loadThreadCachedPaginationSnapshot).mockReturnValueOnce(new Promise(() => {}));
+      const f = fixture();
+      f.useNetwork();
+      const live = f.room.getLiveTimeline();
+      live.setPaginationToken('older', Direction.Backward, unanchored);
+      const reply = new MatrixEvent({ event_id: '$network-page' });
+      f.paginate.mockImplementation(async () => {
+        f.thread.events.push(reply);
+        return true;
       });
-      expect(f.thread.events).toContain(reply);
-      expect(completed).toBe(true);
-      expect(f.current().snapshot.backward).toBe('idle');
-    } finally {
-      f.unmount();
+      try {
+        let completed = false;
+        await act(async () => {
+          void f
+            .current()
+            .paginateBack()
+            .then(() => {
+              completed = true;
+            });
+        });
+        expect(f.paginate).toHaveBeenCalledExactlyOnceWith(
+          live,
+          expect.objectContaining({ backwards: true })
+        );
+        expect(f.runtime.beginCacheWrite()).toHaveBeenCalledExactlyOnceWith(
+          '$a',
+          f.thread.events,
+          undefined,
+          unanchored ? undefined : 'older'
+        );
+        expect(f.thread.events).toContain(reply);
+        expect(completed).toBe(true);
+        expect(f.current().snapshot.backward).toBe('idle');
+      } finally {
+        f.unmount();
+      }
     }
-  });
+  );
 
-  it.each(['exhausted', 'aborted', 'replaced'] as const)(
+  it.each(['exhausted', 'live barrier', 'aborted', 'replaced'] as const)(
     'distinguishes cursor-less pagination returning false (%s)',
     async (outcome) => {
       const f = fixture();
@@ -368,6 +383,7 @@ describe('thread pagination request ownership', () => {
       vi.spyOn(f.runtime.mx, 'getBackgroundAbortSignal').mockReturnValueOnce(controller.signal);
       const commit = vi.spyOn(f.current().commands, 'commitPage');
       f.paginate.mockImplementationOnce(async () => {
+        if (outcome === 'live barrier') live.stopBackPaginationAtLiveBarrier();
         if (outcome === 'aborted') controller.abort();
         if (outcome === 'replaced') f.room.getUnfilteredTimelineSet().resetLiveTimeline();
         return false;
@@ -378,22 +394,49 @@ describe('thread pagination request ownership', () => {
           live,
           expect.objectContaining({ backwards: true })
         );
-        if (outcome === 'exhausted') {
+        if (outcome === 'exhausted' || outcome === 'live barrier') {
+          const exhausted = outcome === 'exhausted';
           expect(f.runtime.beginCacheWrite()).toHaveBeenCalledWith(
             '$a',
             f.thread.events,
             undefined,
-            null
+            exhausted ? null : undefined
           );
           expect(commit).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
             kind: 'back-network',
-            confirmedBackwardStart: live,
+            confirmedBackwardStart: exhausted ? live : undefined,
           });
         } else {
           expect(f.runtime.beginCacheWrite()).not.toHaveBeenCalled();
           expect(commit).not.toHaveBeenCalled();
         }
         expect(f.current().snapshot.backward).toBe('idle');
+      } finally {
+        f.unmount();
+      }
+    }
+  );
+
+  it.each(['cache-hit', 'cache-miss'] as const)(
+    'keeps a live barrier across a %s',
+    async (status) => {
+      const f = fixture();
+      f.useNetwork();
+      const live = f.room.getLiveTimeline();
+      live.stopBackPaginationAtLiveBarrier();
+      const cachePage = page('$cached-older');
+      vi.mocked(loadThreadCachedPaginationSnapshot).mockResolvedValueOnce({
+        ...cachePage,
+        status,
+        cachedPage: { ...cachePage.cachedPage, beforeToken: 'cached-cursor' },
+      });
+      const exhausted = vi.spyOn(f.current().commands, 'markBackwardExhausted');
+      try {
+        await act(async () => f.current().paginateBack());
+        expect(f.paginate).not.toHaveBeenCalled();
+        expect(exhausted).not.toHaveBeenCalled();
+        expect(live.getPaginationToken(Direction.Backward)).toBeNull();
+        expect(live.getBackwardPaginationTokenForCache()).toBeUndefined();
       } finally {
         f.unmount();
       }

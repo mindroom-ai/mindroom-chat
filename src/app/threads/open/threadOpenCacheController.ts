@@ -227,7 +227,8 @@ export const refreshLatestThreadSlice = async (
     );
   }
 
-  const confirmedBackwardStart = confirmBackwardStart(firstThreadTimeline, backwardToken);
+  const confirmedBackwardStart =
+    backwardToken === null ? confirmBackwardStart(firstThreadTimeline) : undefined;
 
   logTimelineDebug(debugTraceId, 'thread-refresh-latest-complete', {
     snapshotComplete,

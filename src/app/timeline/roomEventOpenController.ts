@@ -80,6 +80,13 @@ export type OpenRoomEventRoute = (
 ) => Promise<void>;
 type OpenRoomEventArgs = [...Parameters<OpenRoomEventHandler>, context?: RoomEventLoadContext];
 
+export type ApplyLoadedEventTimeline = (
+  eventId: string,
+  linkedTimelines: EventTimeline[],
+  absoluteIndex: number,
+  options: { highlight: boolean; scrollTo: boolean; unread?: boolean }
+) => void;
+
 const EMPTY_LIST: never[] = [];
 const EMPTY_MAP = new Map<never, never>();
 const EMPTY_REF: RefObject<undefined> = { current: undefined };
@@ -142,6 +149,7 @@ export const useRoomEventOpenController = (opts: {
 }): {
   handleOpenEvent: OpenRoomEventHandler;
   openRoomEventRoute: OpenRoomEventRoute;
+  applyLoadedEventTimeline: ApplyLoadedEventTimeline;
 } => {
   const optsRef = useLatestRef(opts);
   const threadJumpGenerationRef = useRef(0);
@@ -172,18 +180,10 @@ export const useRoomEventOpenController = (opts: {
     [optsRef]
   );
 
-  const loadEventTimeline = useEventTimelineLoader(
-    opts.mx,
-    opts.room,
-    (evtId, linkedTimelines, eventAbsoluteIndex, context) => {
+  const applyLoadedEventTimeline = useCallback<ApplyLoadedEventTimeline>(
+    (evtId, linkedTimelines, eventAbsoluteIndex, { highlight, scrollTo, unread }) => {
       const o = optsRef.current;
       if (!o.alive()) return;
-      if (
-        !context?.returned &&
-        redirectRoomEventDeepLink(evtId, linkedTimelines, context?.fromRoute)
-      ) {
-        return;
-      }
       const filterOpts = o.recalibrateFilterOptsRef?.current;
       const renderableEntries = getRenderableEventEntries(
         linkedTimelines,
@@ -200,20 +200,18 @@ export const useRoomEventOpenController = (opts: {
         linkedTimelines.flatMap((timeline) => timeline.getEvents()),
         o.room
       );
-      const readUptoId = o.readUptoEventIdRef?.current;
-      const anchor =
-        evtId === readUptoId
-          ? getUnreadTargetAnchor({
-              renderableEntries,
-              eventId: evtId,
-              absoluteIndex: eventAbsoluteIndex,
-            })
-          : getTimelineTargetAnchor({
-              linkedTimelines,
-              renderableEntries,
-              eventId: evtId,
-              absoluteIndex: eventAbsoluteIndex,
-            });
+      const anchor = unread
+        ? getUnreadTargetAnchor({
+            renderableEntries,
+            eventId: evtId,
+            absoluteIndex: eventAbsoluteIndex,
+          })
+        : getTimelineTargetAnchor({
+            linkedTimelines,
+            renderableEntries,
+            eventId: evtId,
+            absoluteIndex: eventAbsoluteIndex,
+          });
       const {
         index: focusIndex,
         count,
@@ -248,8 +246,8 @@ export const useRoomEventOpenController = (opts: {
           ? {
               eventId: anchor.eventId,
               index: focusIndex,
-              scrollTo: !o.threadId,
-              highlight: evtId !== readUptoId,
+              scrollTo,
+              highlight,
             }
           : undefined
       );
@@ -257,6 +255,28 @@ export const useRoomEventOpenController = (opts: {
       o.setTimeline({
         linkedTimelines,
         range: { start: Math.max(focusIndex - depth, 0), end: Math.min(focusIndex + depth, count) },
+      });
+    },
+    [optsRef]
+  );
+
+  const loadEventTimeline = useEventTimelineLoader(
+    opts.mx,
+    opts.room,
+    (evtId, linkedTimelines, eventAbsoluteIndex, context) => {
+      const o = optsRef.current;
+      if (!o.alive()) return;
+      if (
+        !context?.returned &&
+        redirectRoomEventDeepLink(evtId, linkedTimelines, context?.fromRoute)
+      ) {
+        return;
+      }
+      const unread = evtId === o.readUptoEventIdRef?.current;
+      applyLoadedEventTimeline(evtId, linkedTimelines, eventAbsoluteIndex, {
+        highlight: !unread,
+        scrollTo: !o.threadId,
+        unread,
       });
     },
     () => {
@@ -432,7 +452,7 @@ export const useRoomEventOpenController = (opts: {
     [handleOpenEvent, optsRef, redirectRoomEventDeepLink]
   );
 
-  return { handleOpenEvent, openRoomEventRoute };
+  return { handleOpenEvent, openRoomEventRoute, applyLoadedEventTimeline };
 };
 
 export const useRoomEventRouteOpenController = ({

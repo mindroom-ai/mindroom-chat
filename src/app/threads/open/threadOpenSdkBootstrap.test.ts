@@ -35,9 +35,11 @@ const flushAsyncWork = async () => {
 };
 
 describe('runThreadOpenSdkBootstrap', () => {
-  it.each([false, true])(
-    'requests a cursor-less first page for a tiny live slice (offline: %s)',
-    async (offline) => {
+  it.each(['terminal', 'live barrier', 'offline'] as const)(
+    'requests a cursor-less first page for a tiny live slice (%s)',
+    async (outcome) => {
+      const offline = outcome === 'offline';
+      const cacheToken = outcome === 'live barrier' ? undefined : null;
       const root = makeEvent('$root', { isThreadRoot: true });
       const replies = Array.from({ length: 8 }, (_, index) =>
         makeEvent(`$reply-${index}`, {
@@ -48,6 +50,7 @@ describe('runThreadOpenSdkBootstrap', () => {
       const timeline = {
         getEvents: () => replies,
         getNeighbouringTimeline: () => null,
+        getBackwardPaginationTokenForCache: () => cacheToken,
         getPaginationToken: (direction: Direction) =>
           direction === Direction.Backward ? null : undefined,
         setPaginationToken: vi.fn(),
@@ -81,7 +84,14 @@ describe('runThreadOpenSdkBootstrap', () => {
       if (offline) {
         expect(onBootstrap).toHaveBeenCalledWith({ kind: 'load-error' });
         expect(persistThreadEventCache).not.toHaveBeenCalled();
-      } else expect(persistThreadEventCache).toHaveBeenCalledWith('$root', replies, root, null);
+      } else {
+        expect(persistThreadEventCache).toHaveBeenCalledWith('$root', replies, root, cacheToken);
+        if (outcome === 'live barrier') {
+          expect(onBootstrap).not.toHaveBeenCalledWith(
+            expect.objectContaining({ kind: 'backward-boundary' })
+          );
+        }
+      }
       expect(timeline.setPaginationToken).not.toHaveBeenCalled();
     }
   );
@@ -99,6 +109,7 @@ describe('runThreadOpenSdkBootstrap', () => {
       getEvents: () => events,
       getNeighbouringTimeline: () => null,
       getPaginationToken: () => backward,
+      getBackwardPaginationTokenForCache: () => backward,
       setPaginationToken: (value: string | null) => {
         backward = value;
       },
@@ -313,7 +324,8 @@ describe('runThreadOpenSdkBootstrap', () => {
       const room = makeRoom({ liveEvents: [root], threads: [thread] });
       const mx = {
         fetchRelations: vi.fn().mockResolvedValue({ chunk: [] }),
-        getEventMapper: vi.fn(),
+        getEventMapper: () => (event: ConstructorParameters<typeof MatrixEvent>[0]) =>
+          new MatrixEvent(event),
         getEventTimeline: vi.fn(),
         paginateEventTimeline: vi.fn().mockResolvedValue(false),
       };
@@ -395,56 +407,61 @@ describe('runThreadOpenSdkBootstrap', () => {
     expect(onBootstrap.mock.calls).toEqual([[{ kind: 'root-ready' }]]);
   });
 
-  it.each(['live cursor', 'forward gap', 'initialized', 'initialized during open'] as const)(
-    'only publishes offline root readiness without a live cursor (%s)',
-    async (mode) => {
-      const hasForwardGap = mode === 'forward gap';
-      const hasCursor = mode === 'live cursor' || hasForwardGap;
-      const root = makeEvent('$root', {
-        isThreadRoot: true,
-        ts: 1,
-        unsigned: hasCursor ? { 'm.relations': { 'm.thread': { count: 0 } } } : undefined,
-      });
-      const timeline = {
-        getEvents: () => [],
-        getNeighbouringTimeline: () => null,
-        getPaginationToken: (direction: Direction) => {
-          if (direction === Direction.Backward) return hasCursor ? 'converted:older' : null;
-          return hasForwardGap ? 'newer' : null;
-        },
-      };
-      const detached = { ...timeline, getEvents: () => [root] };
-      const thread = {
-        id: '$root',
-        rootEvent: root,
-        events: [],
-        length: 0,
-        initialEventsFetched: mode !== 'initialized during open',
-        async initialize() {
-          this.initialEventsFetched = true;
-        },
-        getUnfilteredTimelineSet: () => ({
-          getLiveTimeline: () => timeline,
-          getTimelines: () => (hasForwardGap ? [detached, timeline] : [timeline]),
-        }),
-      };
-      const room = makeRoom({ liveEvents: [root], threads: [thread] });
-      const mx = {
-        paginateEventTimeline: vi.fn().mockRejectedValue(new Error('Offline')),
-        fetchRelations: vi.fn().mockRejectedValue(new Error('Offline')),
-      };
-      const onBootstrap = vi.fn();
+  it.each([
+    'unanchored recovery cursor',
+    'forward gap',
+    'initialized',
+    'initialized during open',
+  ] as const)('only publishes offline root readiness without a live cursor (%s)', async (mode) => {
+    const hasForwardGap = mode === 'forward gap';
+    const unanchored = mode === 'unanchored recovery cursor';
+    const hasCursor = unanchored || hasForwardGap;
+    const root = makeEvent('$root', {
+      isThreadRoot: true,
+      ts: 1,
+      unsigned: hasCursor ? { 'm.relations': { 'm.thread': { count: 0 } } } : undefined,
+    });
+    const timeline = {
+      getEvents: () => [],
+      getNeighbouringTimeline: () => null,
+      getBackwardPaginationTokenForCache: () =>
+        unanchored ? undefined : hasCursor ? 'converted:older' : null,
+      getPaginationToken: (direction: Direction) => {
+        if (direction === Direction.Backward) return hasCursor ? 'converted:older' : null;
+        return hasForwardGap ? 'newer' : null;
+      },
+    };
+    const detached = { ...timeline, getEvents: () => [root] };
+    const thread = {
+      id: '$root',
+      rootEvent: root,
+      events: [],
+      length: 0,
+      initialEventsFetched: mode !== 'initialized during open',
+      async initialize() {
+        this.initialEventsFetched = true;
+      },
+      getUnfilteredTimelineSet: () => ({
+        getLiveTimeline: () => timeline,
+        getTimelines: () => (hasForwardGap ? [detached, timeline] : [timeline]),
+      }),
+    };
+    const room = makeRoom({ liveEvents: [root], threads: [thread] });
+    const mx = {
+      paginateEventTimeline: vi.fn().mockRejectedValue(new Error('Offline')),
+      fetchRelations: vi.fn().mockRejectedValue(new Error('Offline')),
+    };
+    const onBootstrap = vi.fn();
 
-      expect(await runThreadOpenSdkBootstrap(makeOptions(mx, room, { onBootstrap }))).toBe(false);
-      expect(mx.paginateEventTimeline).toHaveBeenCalledExactlyOnceWith(timeline, {
-        backwards: true,
-      });
-      expect(mx.fetchRelations).toHaveBeenCalledTimes(hasCursor ? 0 : 1);
-      expect(onBootstrap).toHaveBeenCalledExactlyOnceWith(
-        hasCursor ? { kind: 'load-error', retryableCursor: true } : { kind: 'root-ready' }
-      );
-    }
-  );
+    expect(await runThreadOpenSdkBootstrap(makeOptions(mx, room, { onBootstrap }))).toBe(false);
+    expect(mx.paginateEventTimeline).toHaveBeenCalledExactlyOnceWith(timeline, {
+      backwards: true,
+    });
+    expect(mx.fetchRelations).toHaveBeenCalledTimes(hasCursor ? 0 : 1);
+    expect(onBootstrap).toHaveBeenCalledExactlyOnceWith(
+      hasCursor ? { kind: 'load-error', retryableCursor: true } : { kind: 'root-ready' }
+    );
+  });
 
   it.each([undefined, 'older'])(
     'keeps a successful fallback reply after the initial request fails (next batch: %s)',

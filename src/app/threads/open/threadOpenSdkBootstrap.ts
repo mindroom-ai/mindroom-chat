@@ -60,13 +60,8 @@ type RunThreadOpenSdkBootstrapOptions = {
   threadId: string;
 };
 
-const mapBootstrapRelations = (mx: MatrixClient, chunk: IEvent[]): MatrixEvent[] => {
-  const mapper = mx.getEventMapper();
-  return chunk
-    .slice()
-    .reverse()
-    .map((event) => mapper(event));
-};
+const mapBootstrapRelations = (mx: MatrixClient, chunk: IEvent[]): MatrixEvent[] =>
+  chunk.slice().reverse().map(mx.getEventMapper());
 
 export const runThreadOpenSdkBootstrap = async ({
   debugTraceId,
@@ -89,9 +84,7 @@ export const runThreadOpenSdkBootstrap = async ({
     logTimelineDebug(debugTraceId, 'thread-open-pending-local-echo-root', {
       threadId,
     });
-    if (shouldScrollToLatestOnOpen) {
-      pinThreadToBottomOnOpen();
-    }
+    if (shouldScrollToLatestOnOpen) pinThreadToBottomOnOpen();
     return false;
   }
 
@@ -130,9 +123,7 @@ export const runThreadOpenSdkBootstrap = async ({
     logTimelineDebug(debugTraceId, 'thread-open-zero-reply-root', {
       threadId,
     });
-    if (shouldScrollToLatestOnOpen) {
-      pinThreadToBottomOnOpen();
-    }
+    if (shouldScrollToLatestOnOpen) pinThreadToBottomOnOpen();
   }
 
   const failMissingModel = async (error: unknown, phase: 'context' | 'relations') => {
@@ -232,7 +223,7 @@ export const runThreadOpenSdkBootstrap = async ({
         !hasCompleteCache() &&
         missingKnownReplies()));
   let firstPageError: Error | undefined;
-  let paginated = false;
+  let paginatedWindow: EventTimeline | undefined;
   if (firstPageRequested) {
     const signal = mx.getBackgroundAbortSignal?.();
     const [err] = await to(
@@ -264,13 +255,9 @@ export const runThreadOpenSdkBootstrap = async ({
       }
     } else {
       // The SDK's boolean reports whether another page exists, not whether this page loaded.
-      paginated = live === loadedThreadTimelineSet.getLiveTimeline();
+      paginatedWindow = live;
     }
   }
-
-  const readBackwardStart = () =>
-    getFirstLinkedTimeline(loadedThreadTimelineSet.getLiveTimeline(), Direction.Backward);
-  let firstThreadTimeline = readBackwardStart();
 
   // A root is a renderable placeholder, not evidence that reply history loaded.
   if (
@@ -296,8 +283,7 @@ export const runThreadOpenSdkBootstrap = async ({
         events: mappedEvents,
         nextBatch: relData.next_batch,
       });
-      firstThreadTimeline = readBackwardStart();
-      paginated = true;
+      paginatedWindow = loadedThreadTimelineSet.getLiveTimeline();
       logTimelineDebug(debugTraceId, 'thread-sdk-bootstrap-empty-thread-relations-fill', {
         mappedCount: mappedEvents.length,
         nextBatchPresent: typeof relData.next_batch === 'string',
@@ -312,17 +298,22 @@ export const runThreadOpenSdkBootstrap = async ({
     sdkEventCount: getThreadTimelineEvents(threadModel).length,
     threadId,
   });
-  const sdkBackwardToken = readSdkBackwardToken(threadModel, firstThreadTimeline, paginated);
+  const currentLive = loadedThreadTimelineSet.getLiveTimeline();
+  const firstThreadTimeline = getFirstLinkedTimeline(currentLive, Direction.Backward);
+  const sdkBackwardToken = readSdkBackwardToken(
+    threadModel,
+    firstThreadTimeline,
+    paginatedWindow === currentLive
+  );
   persistThreadEventCache(
     threadId,
     getThreadTimelineEvents(threadModel),
     threadModel.rootEvent,
     sdkBackwardToken
   );
-  const confirmedBackwardStart = confirmBackwardStart(firstThreadTimeline, sdkBackwardToken);
-  if (confirmedBackwardStart) {
-    onBootstrap({ kind: 'backward-boundary', confirmedBackwardStart });
-  }
+  const confirmedBackwardStart =
+    sdkBackwardToken === null ? confirmBackwardStart(firstThreadTimeline) : undefined;
+  if (confirmedBackwardStart) onBootstrap({ kind: 'backward-boundary', confirmedBackwardStart });
 
   // Newly created models still need the caller's history refresh to exhaust
   // fallback pagination cursors and settle the open-thread render state.
@@ -340,6 +331,7 @@ export const reconcileCachedThreadBackwardToken = (
   const threadTimelineAnchor = getEarliestLoadedReplyAnchor(threadEvents, threadId);
   if (
     backwardToken !== undefined &&
+    firstThreadTimeline.getBackwardPaginationTokenForCache() !== undefined &&
     cachedEarliestAnchor &&
     (!threadTimelineAnchor ||
       compareCachedPaginationAnchors(threadTimelineAnchor, cachedEarliestAnchor) >= 0)

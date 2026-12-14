@@ -103,6 +103,12 @@ afterEach(() => {
 });
 
 describe('@mindroom/client-sdk/ui', () => {
+  it('accepts an optional SheetActions layout for stacked confirmations', () => {
+    expectTypeOf<ui.SheetActionsProps['layout']>().toEqualTypeOf<
+      'inline' | 'stacked' | undefined
+    >();
+  });
+
   it('accepts a DateField name only in native field mode', () => {
     type NamedDate = {
       ariaLabel: string;

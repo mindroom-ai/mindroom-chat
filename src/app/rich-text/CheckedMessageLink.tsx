@@ -8,9 +8,11 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Text } from 'folds';
+import { Text } from 'folds';
 import { externalOpenProps, isDesktopApp } from '../lib/nativeShell';
 import { ActionDialog } from '../ui/ActionDialog';
+import { KitButton } from '../ui/kit/Button';
+import { SheetActions } from '../ui/kit/PropertyList';
 import { MessageLink } from './MessageLink';
 import { linkTextMisleads } from './linkDestination';
 import { MessageLinkCardContext, MessageLinkHostContext } from './messageLinkCards';
@@ -40,6 +42,7 @@ export function CheckedMessageLink({ onClick, ...props }: ComponentProps<typeof 
   const { href } = props;
   const [asking, setAsking] = useState(false);
   const anchor = useRef<HTMLAnchorElement | null>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const confirmed = useRef(false);
   const showCard = useContext(MessageLinkCardContext);
   // While a plugin's link has a hover card, its host finds the links by it.
@@ -113,6 +116,7 @@ export function CheckedMessageLink({ onClick, ...props }: ComponentProps<typeof 
             label={t('mindroomUi.messages.linkCheck.title')}
             onClose={() => setAsking(false)}
             busy={false}
+            initialFocus={() => cancelRef.current ?? false}
           >
             <Text size="T300">{t('mindroomUi.messages.linkCheck.description')}</Text>
             <Text
@@ -123,26 +127,14 @@ export function CheckedMessageLink({ onClick, ...props }: ComponentProps<typeof 
             >
               {displayAddress(href)}
             </Text>
-            <Box justifyContent="End" gap="200">
-              <Button
-                type="button"
-                size="300"
-                variant="Secondary"
-                fill="Soft"
-                onClick={() => setAsking(false)}
-              >
-                <Text size="B300">{t('threadActions.cancel')}</Text>
-              </Button>
-              <Button
-                type="button"
-                size="300"
-                variant="Primary"
-                {...externalOpenProps(href)}
-                onClick={open}
-              >
-                <Text size="B300">{t('mindroomUi.messages.linkCheck.open')}</Text>
-              </Button>
-            </Box>
+            <SheetActions layout="stacked">
+              <KitButton tone="primary" {...externalOpenProps(href)} onClick={open}>
+                {t('mindroomUi.messages.linkCheck.open')}
+              </KitButton>
+              <KitButton ref={cancelRef} tone="neutral" onClick={() => setAsking(false)}>
+                {t('threadActions.cancel')}
+              </KitButton>
+            </SheetActions>
           </ActionDialog>
         </span>
       )}

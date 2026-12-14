@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Box, Button, Spinner, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
@@ -9,6 +9,8 @@ import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import { ActionDialog } from '../ui/ActionDialog';
 import { ErrorDetail } from '../ui/ErrorDetail';
 import { SettingTile } from '../ui/SettingTile';
+import { KitButton } from '../ui/kit/Button';
+import { SheetActions } from '../ui/kit/PropertyList';
 import { SettingsCard } from '../ui/settings/SettingsCard';
 import { AccountBadges } from './AccountBadges';
 import {
@@ -45,6 +47,7 @@ function ConfirmAction({ userId, action, onClose, onDone }: ConfirmActionProps) 
   const alive = useAlive();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const label = t(`serverAccounts.actions.${action}`);
 
   const run = () => {
@@ -61,7 +64,12 @@ function ConfirmAction({ userId, action, onClose, onDone }: ConfirmActionProps) 
   };
 
   return (
-    <ActionDialog label={label} onClose={onClose} busy={busy}>
+    <ActionDialog
+      label={label}
+      onClose={onClose}
+      busy={busy}
+      initialFocus={() => cancelRef.current ?? false}
+    >
       <Text size="T300">{t(`serverAccounts.confirm.${action}`, { user: userId })}</Text>
       {error !== undefined && (
         <Text role="alert" size="T200" style={{ color: color.Critical.Main }}>
@@ -69,30 +77,20 @@ function ConfirmAction({ userId, action, onClose, onDone }: ConfirmActionProps) 
           <ErrorDetail error={error} />
         </Text>
       )}
-      <Box justifyContent="End" gap="200">
-        <Button
-          type="button"
-          size="300"
-          variant="Secondary"
-          fill="Soft"
-          radii="300"
-          disabled={busy}
-          onClick={onClose}
-        >
-          <Text size="B300">{t('threadActions.cancel')}</Text>
-        </Button>
-        <Button
-          type="button"
-          size="300"
-          variant={action === 'deactivate' ? 'Critical' : 'Primary'}
-          radii="300"
+      <SheetActions layout="stacked">
+        <KitButton
+          tone={action === 'deactivate' ? 'critical' : 'primary'}
+          fill="Solid"
           disabled={busy}
           data-confirm-action={action}
           onClick={run}
         >
-          <Text size="B300">{label}</Text>
-        </Button>
-      </Box>
+          {label}
+        </KitButton>
+        <KitButton ref={cancelRef} tone="neutral" disabled={busy} onClick={onClose}>
+          {t('threadActions.cancel')}
+        </KitButton>
+      </SheetActions>
     </ActionDialog>
   );
 }

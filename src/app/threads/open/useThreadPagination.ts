@@ -180,14 +180,14 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
               : undefined;
             const beforeToken = cached.cachedPage.beforeToken;
             const liveSdkCursor = cachedTimeline?.getPaginationToken(Direction.Backward);
-            const canUpdateSdkCursor = !current.loadError && typeof liveSdkCursor !== 'string';
+            const canUpdateSdkCursor =
+              !current.loadError && cachedTimeline?.getBackwardPaginationTokenForCache() === null;
             const backwardBoundaryConfirmed =
               canUpdateSdkCursor &&
               !!thread &&
               hasLoadedFirstThreadPage(thread) &&
               beforeToken === null;
             if (
-              cachedTimeline &&
               canUpdateSdkCursor &&
               (typeof beforeToken === 'string' || backwardBoundaryConfirmed)
             ) {
@@ -211,7 +211,7 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
 
           countCacheProbe('threadPaginateBackCacheMisses');
           if (!thread) countCacheProbe('threadPaginateBackNoThread');
-          else if (!serverCursor) {
+          else if (!serverCursor && first?.getBackwardPaginationTokenForCache() === null) {
             countCacheProbe('threadPaginateBackNoToken');
             session.markBackwardExhausted(lease);
           }
@@ -226,7 +226,7 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
         const token = readSdkBackwardToken(thread, backwardStart, true);
         const committed = session.commitPage(lease, {
           kind: 'back-network',
-          confirmedBackwardStart: confirmBackwardStart(backwardStart, token),
+          confirmedBackwardStart: token === null ? confirmBackwardStart(backwardStart) : undefined,
         });
         if (committed) countCacheProbe('threadPaginateBackNetworkCommits');
         return committed;

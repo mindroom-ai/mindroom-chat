@@ -38,6 +38,19 @@ const startRecording = (elapsedMs?: number) =>
     if (elapsedMs !== undefined) vi.advanceTimersByTime(elapsedMs);
   });
 
+const getButton = (renderer: ReactTestRenderer, name: string) => {
+  const buttons = renderer.root
+    .findAllByType('button')
+    .filter((button) => button.props['aria-label'] === name || button.children.includes(name));
+  expect(buttons, `Expected one button named "${name}"`).toHaveLength(1);
+  return buttons[0]!;
+};
+
+const clickButton = (renderer: ReactTestRenderer, name: string) =>
+  act(async () => {
+    getButton(renderer, name).props.onClick();
+  });
+
 type Listener = (event: Event) => void;
 
 class MockMediaStreamTrack {
@@ -108,7 +121,7 @@ const setupSupportedRecorder = () => {
   vi.stubGlobal('MediaRecorder', MockMediaRecorder);
 };
 
-vi.mock('folds', () => {
+vi.mock('folds', async (original) => {
   const Wrapper = ({ children, ...props }: { children?: React.ReactNode }) =>
     React.createElement('div', props, children);
   const Button = ({
@@ -121,6 +134,7 @@ vi.mock('folds', () => {
   }) => React.createElement('button', { ...props, onClick, ref }, children);
 
   return {
+    ...(await original<typeof import('folds')>()),
     Box: Wrapper,
     Button,
     Dialog: Wrapper,
@@ -144,14 +158,6 @@ vi.mock('folds', () => {
     Tooltip: () => null,
     TooltipProvider: ({ children }: { children: (triggerRef: () => void) => React.ReactNode }) =>
       children(() => undefined),
-    config: {
-      space: new Proxy(
-        {},
-        {
-          get: () => '0px',
-        }
-      ),
-    },
   };
 });
 
@@ -320,12 +326,7 @@ describe('VoiceRecorderComposer', () => {
       renderer.root.findAllByProps({ 'aria-label': 'Retry sending voice recording' })
     ).toHaveLength(0);
 
-    const retryButton = renderer.root
-      .findAllByType('button')
-      .find((button) => button.props.children === 'Retry');
-    await act(async () => {
-      retryButton?.props.onClick();
-    });
+    await clickButton(renderer, 'Retry');
     expect(onRetryRequest).toHaveBeenCalledOnce();
     expect(onSendRecording).toHaveBeenCalledOnce();
 
@@ -350,28 +351,19 @@ describe('VoiceRecorderComposer', () => {
       );
     });
     await startRecording(10_000);
-    const click = async (name: string) => {
-      await act(async () => {
-        renderer.root
-          .findByType(VoiceRecorderComposer)
-          .findAllByType('button')
-          .find((button) => button.props['aria-label'] === name || button.props.children === name)!
-          .props.onClick();
-      });
-    };
-    if (phase === 'paused') await click('Pause voice recording');
-    await click('Discard voice recording');
+    if (phase === 'paused') await clickButton(renderer, 'Pause voice recording');
+    await clickButton(renderer, 'Discard voice recording');
     expect(JSON.stringify(renderer.toJSON())).toContain('Discard voice recording?');
     expect(ref.current?.phase()).toBe(phase);
     // Send does nothing behind the question.
     await act(async () => {
       expect(await ref.current?.send()).toBe(false);
     });
-    await click('Cancel');
+    await clickButton(renderer, 'Cancel');
     expect(ref.current?.phase()).toBe(phase);
     expect(store.get(liveCaptureAtom)).toBeDefined();
-    await click('Discard voice recording');
-    await click('Discard');
+    await clickButton(renderer, 'Discard voice recording');
+    await clickButton(renderer, 'Discard');
     expect(ref.current?.phase()).toBe('idle');
     expect(store.get(liveCaptureAtom)).toBeUndefined();
     renderer.unmount();
@@ -402,11 +394,7 @@ describe('VoiceRecorderComposer', () => {
       await recorderRef.current?.send();
     });
 
-    const findRetryDialogDiscard = () =>
-      renderer.root.findAllByType('button').find((button) => button.props.children === 'Discard');
-    await act(async () => {
-      findRetryDialogDiscard()?.props.onClick();
-    });
+    await clickButton(renderer, 'Discard');
 
     expect(store.get(pendingVoiceSendDraftAtom)).toBeDefined();
     const afterFirstDiscard = JSON.stringify(renderer.toJSON());
@@ -418,24 +406,11 @@ describe('VoiceRecorderComposer', () => {
       'This recording has not been sent. Discard it permanently?'
     );
 
-    const cancelButton = renderer.root
-      .findAllByType('button')
-      .find((button) => button.props.children === 'Cancel');
-    await act(async () => {
-      cancelButton?.props.onClick();
-    });
+    await clickButton(renderer, 'Cancel');
     expect(JSON.stringify(renderer.toJSON())).toContain('Voice send failed');
 
-    await act(async () => {
-      findRetryDialogDiscard()?.props.onClick();
-    });
-    const confirmDiscard = renderer.root
-      .findAllByType('button')
-      .filter((button) => button.props.children === 'Discard')
-      .at(-1);
-    await act(async () => {
-      confirmDiscard?.props.onClick();
-    });
+    await clickButton(renderer, 'Discard');
+    await clickButton(renderer, 'Discard');
 
     expect(store.get(pendingVoiceSendDraftAtom)).toBeUndefined();
     expect(JSON.stringify(renderer.toJSON())).not.toContain('Discard voice recording?');
@@ -482,11 +457,7 @@ describe('VoiceRecorderComposer', () => {
         });
         expect(JSON.stringify(renderer.toJSON())).not.toContain('Voice send failed');
       }
-      const click = renderer.root
-        .findAllByType('button')
-        .find(
-          (button) => (failureDialog ? button.props.children : button.props['aria-label']) === label
-        )!.props.onClick;
+      const click = getButton(renderer, label).props.onClick;
       await act(async () => {
         click();
         click();
@@ -600,21 +571,11 @@ describe('VoiceRecorderComposer', () => {
     // unmounts and the mock fires the (snapshot) onDeactivate just like the
     // real library does. Under the BUG, this would call the defer code and
     // record errorMessage as deferred.
-    const discardInOverlay = renderer.root
-      .findAllByType('button')
-      .find((b) => b.props.children === 'Discard');
-    await act(async () => {
-      discardInOverlay?.props.onClick();
-    });
+    await clickButton(renderer, 'Discard');
     expect(JSON.stringify(renderer.toJSON())).toContain('Discard voice recording?');
 
     // Cancel the discard confirmation. The retry overlay must re-appear.
-    const cancelButton = renderer.root
-      .findAllByType('button')
-      .find((b) => b.props.children === 'Cancel');
-    await act(async () => {
-      cancelButton?.props.onClick();
-    });
+    await clickButton(renderer, 'Cancel');
     expect(JSON.stringify(renderer.toJSON())).toContain('Voice send failed');
 
     renderer.unmount();

@@ -17,18 +17,14 @@ export const readSdkBackwardToken = (
   thread: Thread,
   first: EventTimeline | undefined,
   paginated: boolean
-): string | null | undefined =>
-  first?.getPaginationToken(Direction.Backward) ??
-  (first && (paginated || hasLoadedFirstThreadPage(thread)) ? null : undefined);
-
-/** Normalize the terminal cursor only once the caller has accepted and persisted its observation. */
-export const confirmBackwardStart = (start: EventTimeline, token: string | null | undefined) => {
-  if (token !== null) return undefined;
-  if (start.getPaginationToken(Direction.Backward) !== null) {
-    start.setPaginationToken(null, Direction.Backward);
-  }
-  return start;
+): string | null | undefined => {
+  const token = first?.getBackwardPaginationTokenForCache();
+  return token === null && !paginated && !hasLoadedFirstThreadPage(thread) ? undefined : token;
 };
+
+/** Confirm an accepted terminal cursor only while the SDK still proves it. */
+export const confirmBackwardStart = (start: EventTimeline) =>
+  start.getBackwardPaginationTokenForCache() === null ? start : undefined;
 
 /** Caller supplies an identified root and retains the subsequent server bootstrap. */
 export function createInitializedThreadForRoot(room: Room, root: MatrixEvent): Thread {

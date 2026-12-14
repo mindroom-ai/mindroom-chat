@@ -1485,6 +1485,7 @@ const makeTimeline = (
 
   return {
     __paginationTokens: paginationTokens,
+    getBackwardPaginationTokenForCache: () => paginationTokens.backward,
     getEvents: () => events,
     getNeighbouringTimeline: () => null,
     getPaginationToken: (direction: Direction) =>
@@ -1527,6 +1528,7 @@ const makeRoom = ({
   const timelineSet = {
     findEventById: getEventFromTimelines,
     getLiveTimeline: () => roomLiveTimeline,
+    getTimelines: () => [roomLiveTimeline, ...timelinesByEventId.values()],
     getTimelineForEvent: (eventId: string) =>
       currentLiveEvents.some((event) => event.getId() === eventId)
         ? roomLiveTimeline

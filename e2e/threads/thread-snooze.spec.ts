@@ -212,19 +212,15 @@ test.describe('thread snooze', () => {
       await card.locator('..').getByRole('button', { name: 'Thread options', exact: true }).tap();
       await page.getByRole('menuitem', { name: 'Snooze', exact: true }).tap();
 
-      // A sheet along the screen's bottom edge, not the desktop menu.
+      // A floating sheet with room for the backdrop on three sides, not the desktop menu.
       const sheet = page.getByRole('dialog', { name: 'Snooze until' });
       await expect(sheet).toBeVisible();
       await expect(page.getByRole('menu', { name: 'Snooze until' })).toHaveCount(0);
-      // Its slide-up ends first.
-      await expect
-        .poll(async () => {
-          const box = await sheet.boundingBox();
-          return box ? Math.round(box.y + box.height) : 0;
-        })
-        .toBeGreaterThanOrEqual(PHONE.viewport.height - 2);
-      const box = await sheet.boundingBox();
-      expect(box?.width).toBeGreaterThanOrEqual(PHONE.viewport.width - 2);
+      const box = (await sheet.boundingBox())!;
+      const inset = 10;
+      expect(box.x).toBeGreaterThanOrEqual(inset);
+      expect(box.x + box.width).toBeLessThanOrEqual(PHONE.viewport.width - inset);
+      expect(box.y + box.height).toBeLessThanOrEqual(PHONE.viewport.height - inset);
 
       const before = Date.now();
       await sheet.getByRole('button', { name: /^In 1 hour/ }).tap();
