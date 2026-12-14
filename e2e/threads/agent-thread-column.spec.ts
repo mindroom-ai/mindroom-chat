@@ -138,7 +138,7 @@ test('a thread fills the page, goes beside the messages once chosen, fills it ag
     await panelToggle.click();
   } else {
     await roomMoreOptions(page).click();
-    const panelEntry = page.getByRole('menuitem', { name: 'Example panel', exact: true });
+    const panelEntry = page.getByRole('menuitemcheckbox', { name: 'Example panel', exact: true });
     await expect(panelEntry).toBeVisible();
     await panelEntry.click();
   }
