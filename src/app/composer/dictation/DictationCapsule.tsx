@@ -61,7 +61,7 @@ export function DictationCapsule({
   snapshot,
   sending = false,
   showingLive = false,
-  onCancel = noop,
+  onCancel,
   onPause = noop,
   onResume = noop,
   resumeDisabled = false,
@@ -248,8 +248,8 @@ export function DictationCapsule({
         top={previewNode}
         dismissIcon={Icons.Cross}
         dismissLabel={t('composer.dictation.cancel')}
-        dismissDisabled={sending}
-        onDismiss={onCancel}
+        dismissDisabled={!onCancel}
+        onDismiss={onCancel ?? noop}
         waveform={waveform}
         liveSampleCount={recording ? sampleCount : undefined}
         waveformDimmed={paused || finishing || requesting || sending}
@@ -362,14 +362,17 @@ export function useDetachedDictationCapsule(
   const store = useStore();
   const [discardTarget, setDiscardTarget] = useState<DetachedDictationSend>();
   const discardInFlight = useAtomValue(captureDiscardsInFlightAtom) > 0;
-  const discardOpen = discardTarget !== undefined && discardTarget === entry;
+  const discardOpen =
+    discardTarget !== undefined &&
+    entry?.session === discardTarget.session &&
+    entry.canCancel !== false;
   useEffect(() => {
     if (discardTarget && !discardOpen && !discardInFlight) setDiscardTarget(undefined);
   }, [discardInFlight, discardOpen, discardTarget]);
   const isCurrent = (target: DetachedDictationSend) =>
     store.get(detachedDictationSendsAtom).get(target.ownerKey) === target;
   const requestDiscard = () => {
-    if (entry?.status !== 'failed' || !isCurrent(entry)) return;
+    if (!entry || entry.canCancel === false || !isCurrent(entry)) return;
     if (shouldConfirmCaptureDiscard(entry.session.getSnapshot().elapsedMs)) {
       setDiscardTarget(entry);
     } else {
@@ -379,7 +382,10 @@ export function useDetachedDictationCapsule(
   const confirmDiscard = async () => {
     if (!discardTarget) return;
     try {
-      if (isCurrent(discardTarget)) await trackCaptureDiscard(store, discardTarget.discard);
+      const current = store.get(detachedDictationSendsAtom).get(discardTarget.ownerKey);
+      if (current?.session === discardTarget.session && current.canCancel !== false) {
+        await trackCaptureDiscard(store, current.discard);
+      }
     } finally {
       setDiscardTarget(undefined);
     }
@@ -395,6 +401,7 @@ export function useDetachedDictationCapsule(
           detachedEntry={entry}
           detachedTargetMismatch={targetMismatch}
           sending
+          onCancel={entry.canCancel === false ? undefined : requestDiscard}
           onRetry={allowSend ? entry.retryAndSend : undefined}
           onVoiceFallback={allowSend ? entry.sendAsVoice : undefined}
           onInsertPartial={entry.insertPartial}

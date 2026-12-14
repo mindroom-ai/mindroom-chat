@@ -1,15 +1,16 @@
 // @vitest-environment jsdom
 import React, { type ComponentProps } from 'react';
-import { createStore, Provider } from 'jotai';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { createStore, Provider, useAtomValue } from 'jotai';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConversationViewContext, HOME_ASK_VIEW } from '../../navigation/conversationView';
 import { glassDenseOverBackdrop } from '../../ui/styles/Glass.css';
 import { liveCaptureCapsulesShownAtom } from '../capture/liveCapture';
+import { detachedDictationSendsAtom, type DetachedDictationSend } from '../roomInputDrafts';
 import * as voiceCss from '../voice/VoiceRecordingCapsule.css';
-import { DictationCapsule } from './DictationCapsule';
+import { DictationCapsule, useDetachedDictationCapsule } from './DictationCapsule';
 import * as css from './DictationCapsule.css';
-import type { DictationSnapshot } from './dictationSession';
+import { createDictationSession, type DictationSnapshot } from './dictationSession';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -257,27 +258,27 @@ describe('DictationCapsule', () => {
     expect(preview.scrollTop).toBe(260);
   });
 
-  it('renders disabled controls with statusSending and Retry & send recovery when sending is true', () => {
-    const h = handlers();
+  it('offers Cancel only with a handler while sending, and Retry & send on failure', () => {
+    const { onCancel, ...h } = handlers();
+    const snapshot = baseSnapshot({ phase: 'finishing', previewText: 'Draft in flight.' });
     const { rerender } = render(
-      <DictationCapsule
-        snapshot={baseSnapshot({ phase: 'finishing', previewText: 'Draft in flight.' })}
-        sending
-        {...h}
-      />
+      <DictationCapsule snapshot={snapshot} sending onCancel={onCancel} {...h} />
     );
 
     expect(screen.getAllByText('composer.dictation.statusSending').length).toBeGreaterThan(0);
     expect(screen.getByTestId('dictation-preview').textContent).toBe('Draft in flight.');
-    expect(screen.getByLabelText<HTMLButtonElement>('composer.dictation.cancel').disabled).toBe(
-      true
-    );
+    const cancel = screen.getByLabelText<HTMLButtonElement>('composer.dictation.cancel');
+    expect(cancel.disabled).toBe(false);
+    fireEvent.click(cancel);
+    expect(onCancel).toHaveBeenCalledOnce();
     expect(screen.getByLabelText<HTMLButtonElement>('composer.dictation.pause').disabled).toBe(
       true
     );
     expect(screen.getByLabelText<HTMLButtonElement>('composer.dictation.finish').disabled).toBe(
       true
     );
+    rerender(<DictationCapsule snapshot={snapshot} sending {...h} />);
+    expect(cancel.disabled).toBe(true);
 
     rerender(
       <DictationCapsule
@@ -479,4 +480,72 @@ describe('DictationCapsule', () => {
     rerender(<DictationCapsule snapshot={baseSnapshot({ phase: 'recording' })} {...h} />);
     expect(container.getElementsByClassName(css.StatusNote)).toHaveLength(0);
   });
+});
+
+describe('useDetachedDictationCapsule', () => {
+  it.each(['short', 'failed', 'committed', 'completed'] as const)(
+    'handles cancelling a %s detached send',
+    async (outcome) => {
+      const store = createStore();
+      const snapshot = baseSnapshot({
+        phase: 'finishing',
+        elapsedMs: outcome === 'short' ? 9_999 : 10_000,
+      });
+      const entry = {
+        ownerKey: 'test-composer',
+        roomId: '!test:example.org',
+        roomName: 'Sample Room',
+        status: 'sending',
+        session: { ...createDictationSession({}), getSnapshot: () => snapshot },
+        retryAndSend: vi.fn(),
+        sendAsVoice: vi.fn(),
+        insertPartial: vi.fn(),
+        discard: vi.fn(async () => undefined),
+        abort: vi.fn(),
+      } satisfies DetachedDictationSend;
+      const updateEntry = (next?: DetachedDictationSend) =>
+        store.set(detachedDictationSendsAtom, new Map(next ? [[next.ownerKey, next]] : []));
+      function Capsule() {
+        return useDetachedDictationCapsule(
+          useAtomValue(detachedDictationSendsAtom).get(entry.ownerKey)
+        );
+      }
+      updateEntry(entry);
+      render(
+        <Provider store={store}>
+          <Capsule />
+        </Provider>
+      );
+      const cancel = screen.getByLabelText<HTMLButtonElement>('composer.dictation.cancel');
+      await act(async () => {
+        fireEvent.click(cancel);
+      });
+      if (outcome === 'short') {
+        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(entry.discard).toHaveBeenCalledOnce();
+        return;
+      }
+
+      expect(screen.getByRole('dialog')).toBeTruthy();
+      const discard = vi.fn(async () => undefined);
+      const next =
+        outcome === 'failed'
+          ? { ...entry, status: 'failed' as const, discard }
+          : { ...entry, canCancel: false, discard };
+      act(() => updateEntry(outcome === 'completed' ? undefined : next));
+      if (outcome === 'failed') {
+        await act(async () => {
+          fireEvent.click(
+            screen.getByRole('button', { name: 'mindroomUi.voice.voiceRecorderDialog.discard' })
+          );
+        });
+        expect(discard).toHaveBeenCalledOnce();
+      } else {
+        if (outcome === 'committed') expect(cancel.disabled).toBe(true);
+        expect(discard).not.toHaveBeenCalled();
+      }
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(entry.discard).not.toHaveBeenCalled();
+    }
+  );
 });

@@ -599,6 +599,8 @@ export type DetachedDictationSend = {
   readonly roomId: string;
   readonly roomName: string;
   readonly status: 'sending' | 'failed';
+  /** False once the Matrix send controller owns the handoff. */
+  readonly canCancel?: boolean;
   readonly errorMessage?: string;
   readonly session: DictationSession;
   readonly retryAndSend: () => void;

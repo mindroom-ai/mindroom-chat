@@ -940,6 +940,134 @@ describe('dictationSendHandoff', () => {
     notice.unmount();
   });
 
+  it.each(['finish completes', 'finish fails', 'retry completes'] as const)(
+    'discards while transcribing, before %s',
+    async (outcome) => {
+      const store = createStore();
+      const room = makeRoom('!discard-transcription:example.org');
+      const journalId = 'sample-journal';
+      const send = makeMockSession('recording', journalId);
+      const item = makeFileItem('sample.txt');
+      const { access, getEnrolled } = makeAttachmentAccess([item]);
+      access.enroll([item]);
+      const rootModel = threadModelContent('@sample:example.org', 'DEV1', 'fast@high');
+      const replyDraft = {
+        userId: '@sample:example.org',
+        eventId: '$sample',
+        body: 'Sample reply',
+      };
+      const onSendingChange = vi.fn();
+      const input = makeStartInput({
+        store,
+        room,
+        session: send.session,
+        docSnapshot: makeDoc('Original sample'),
+        attachments: access,
+        stagedSnapshot: [item],
+        tracksEnrollment: true,
+        rootModel,
+        restoreRootModelDraft: vi.fn(),
+        ask: { ...HOME_ASK, onSendingChange },
+      });
+      input.sendContext.replyDraft = replyDraft;
+      const draft = roomIdToMsgDraftAtomFamily(input.draftKey);
+      const owner = {
+        insertDictatedText: vi.fn(),
+        restoreText: (doc: Descendant[]) => restoreTextToDraft(store, input.draftKey, doc),
+        restoreReplyDraft: vi.fn(),
+        restoreAttachments: vi.fn(),
+        onCommandProblem: vi.fn(),
+        onNoSpeech: vi.fn(),
+      };
+      registerMountedDictationOwner(store, input.ownerKey, owner);
+      startDetachedDictationSend(input);
+      if (outcome === 'retry completes') {
+        await failFinish(send);
+        getDetached(store, input.ownerKey)!.retryAndSend();
+        expect(send.session.retryFailed).toHaveBeenCalledOnce();
+      }
+      store.set(draft, makeDoc('New sample'));
+      const deletion = deferred<void>();
+      mocks.deleteCapture.mockReturnValueOnce(deletion.promise);
+      vi.mocked(send.session.discard).mockImplementationOnce(() => mocks.deleteCapture(journalId));
+
+      const entry = getDetached(store, input.ownerKey)!;
+      expect(entry).toMatchObject({ status: 'sending', canCancel: true });
+      const discarded = entry.discard();
+      expect(getDetached(store, input.ownerKey)).toBeUndefined();
+      expect(onSendingChange).toHaveBeenCalledExactlyOnceWith(false);
+      expect(owner.restoreReplyDraft).toHaveBeenCalledExactlyOnceWith(replyDraft);
+      expect(owner.restoreAttachments).toHaveBeenCalledExactlyOnceWith(room.roomId, [item]);
+      expect(input.restoreRootModelDraft).toHaveBeenCalledExactlyOnceWith(room, rootModel);
+      expect(getEnrolled()).toEqual([]);
+      expect(mocks.deleteCapture).toHaveBeenCalledExactlyOnceWith(journalId);
+
+      if (outcome === 'finish completes') {
+        entry.abort();
+        forgetComposerStateOfSession(store);
+      }
+      const completed = { status: 'completed', text: 'Late sample', journalId } as const;
+      if (outcome === 'finish fails') await failFinish(send);
+      else
+        await act(async () =>
+          outcome === 'retry completes'
+            ? send.resolveRetry(completed)
+            : send.resolveFinish(completed)
+        );
+      deletion.resolve();
+      await discarded;
+      expect(store.get(draft)).toEqual([...makeDoc('New sample'), ...makeDoc('Original sample')]);
+      expect(getDetached(store, input.ownerKey)).toBeUndefined();
+      expect(store.get(detachedDictationErrorAtom)).toBeUndefined();
+      expect(input.sessions.startSendSession).not.toHaveBeenCalled();
+      expect(send.session.reset).not.toHaveBeenCalled();
+      expect(mocks.releaseCapture).not.toHaveBeenCalled();
+    }
+  );
+
+  it('deletes a journal already taken by Finish when cancelling pending attachment preparation', async () => {
+    const store = createStore();
+    const journalId = 'sample-preparing';
+    const send = makeMockSession('recording', journalId);
+    const item = makeFileItem('sample.txt');
+    const replacement = makeFileItem('sample-prepared.txt');
+    const gate = deferred<TUploadItem[]>();
+    const prepareAttachmentsForSend = vi.fn(() => gate.promise);
+    const uploadItem = vi.fn(async () => 'mxc://example.org/sample');
+    const input = makeStartInput({
+      store,
+      session: send.session,
+      room: makeRoom('!discard-companion:example.org'),
+      docSnapshot: makeDoc('Sample draft'),
+      stagedSnapshot: [item],
+      prepareAttachmentsForSend,
+      uploadItem,
+    });
+    const entry = startDetachedDictationSend(input);
+    vi.mocked(send.session.getJournalId).mockReturnValue(undefined);
+    send.resolveFinish({ status: 'completed', text: 'Sample transcript', journalId });
+    await vi.waitFor(() => expect(prepareAttachmentsForSend).toHaveBeenCalledOnce());
+
+    await entry.discard();
+    expect(mocks.deleteCapture).toHaveBeenCalledExactlyOnceWith(journalId);
+    await act(async () => gate.resolve([replacement]));
+    expect(getDetached(store, input.ownerKey)).toBeUndefined();
+    expect(input.sessions.restoreText).toHaveBeenCalledExactlyOnceWith(
+      input.composerContext,
+      input.docSnapshot
+    );
+    expect(store.get(roomIdToMsgDraftAtomFamily(input.draftKey))).not.toContainEqual(
+      input.docSnapshot[0]
+    );
+    expect(uploadItem).not.toHaveBeenCalled();
+    expect(input.attachments.clearEnrollment).not.toHaveBeenCalledWith([
+      item.file,
+      replacement.file,
+    ]);
+    expect(input.sessions.startSendSession).not.toHaveBeenCalled();
+    expect(mocks.releaseCapture).not.toHaveBeenCalled();
+  });
+
   it('aborts on account switch by resetting and releasing (not deleting) journal, restoring draft to old account only', async () => {
     const store = createStore();
     const room = makeRoom();
@@ -1664,6 +1792,11 @@ describe('dictationSendHandoff', () => {
       const mx = {
         getRoom: (id: string) => (id === room.roomId ? room : null),
       } as unknown as MatrixClient;
+      const handoff = deferred<void>();
+      const startSendSession = vi.fn(async (options?: StartRoomInputSendSessionOptions) => {
+        await handoff.promise;
+        options?.onTextConsumed?.();
+      });
       startDetachedDictationSend(
         makeStartInput({
           store,
@@ -1671,12 +1804,7 @@ describe('dictationSendHandoff', () => {
           room,
           session: send.session,
           ownerKey,
-          sessions: {
-            startSendSession: async (options) => {
-              options?.onTextConsumed?.();
-            },
-            restoreText: vi.fn(),
-          },
+          sessions: { startSendSession, restoreText: vi.fn() },
         })
       );
       expect(store.get(destination)).toBeUndefined();
@@ -1693,6 +1821,13 @@ describe('dictationSendHandoff', () => {
       } else {
         failed.retryAndSend();
         send.resolveRetry({ status: 'completed', text: 'Release notes' });
+        await vi.waitFor(() => expect(startSendSession).toHaveBeenCalledOnce());
+        const committed = getDetached(store, ownerKey)!;
+        expect(committed).toMatchObject({ status: 'sending', canCancel: false });
+        await committed.discard();
+        expect(getDetached(store, ownerKey)).toBe(committed);
+        expect(send.session.discard).not.toHaveBeenCalled();
+        handoff.resolve();
         await vi.waitFor(() => expect(store.get(hasDraft)).toBe(false));
       }
       expect(store.get(hasDraft)).toBe(false);
@@ -1721,6 +1856,7 @@ describe('dictationSendHandoff', () => {
     await expect(getDetached(store, input.ownerKey)!.discard()).rejects.toThrow(
       'Could not restore draft'
     );
+    expect(send.session.discard).toHaveBeenCalledOnce();
     expect(getDetached(store, input.ownerKey)).toBeUndefined();
     expect(store.get(detachedDictationErrorAtom)).toBeUndefined();
   });
@@ -2186,6 +2322,43 @@ describe('dictationSendHandoff', () => {
     expect(entry.ownerKey).toBe(key);
   });
 
+  it.each(['uploaded', 'rejected'] as const)(
+    'discards a pending voice upload that later is %s',
+    async (outcome) => {
+      const store = createStore();
+      const { voiceAudio, voiceFile, createVoiceUploadItems } = makeVoiceFixture();
+      const send = makeMockSession('recording', undefined, voiceAudio);
+      const gate = deferred<typeof outcome>();
+      const uploadItem = vi.fn(async () => {
+        if ((await gate.promise) === 'rejected') throw new Error('Sample upload failure');
+        return 'mxc://example.org/sample';
+      });
+      const input = makeStartInput({
+        store,
+        session: send.session,
+        createVoiceUploadItems,
+        uploadItem,
+      });
+      startDetachedDictationSend(input);
+      await failFinish(send);
+      getDetached(store, input.ownerKey)!.sendAsVoice();
+      await vi.waitFor(() => expect(uploadItem).toHaveBeenCalledOnce());
+      const uploadAtom = roomUploadAtomFamily(voiceFile);
+
+      const entry = getDetached(store, input.ownerKey)!;
+      expect(entry.status).toBe('sending');
+      const discarded = entry.discard();
+      expect(getDetached(store, input.ownerKey)).toBeUndefined();
+      await discarded;
+      gate.resolve(outcome);
+      await vi.waitFor(() => expect(roomUploadAtomFamily(voiceFile)).not.toBe(uploadAtom));
+      expect(input.sessions.startSendSession).not.toHaveBeenCalled();
+      expect(send.session.reset).not.toHaveBeenCalled();
+      expect(getDetached(store, input.ownerKey)).toBeUndefined();
+      expect(store.get(detachedDictationErrorAtom)).toBeUndefined();
+    }
+  );
+
   it('keeps detached entry failed with error message and intact journal if voice prep, upload, or send fails, then succeeds on retry', async () => {
     const store = createStore();
     const room = makeRoom('!retry-voice:example.org', 'Retry Room');
@@ -2214,9 +2387,11 @@ describe('dictationSendHandoff', () => {
       return `mxc://example.org/${item.file.name}`;
     });
     let sendAttempt = 0;
+    const handoff = deferred<void>();
     const startSendSession = vi.fn(async (opts?: StartRoomInputSendSessionOptions) => {
       sendAttempt += 1;
       if (sendAttempt === 1) {
+        await handoff.promise;
         // Simulate real useRoomInputSendSessionController clearing enrollments on failFast error.
         access.clearEnrollment((opts?.batch?.fileItems ?? []).map((item) => item.file));
         throw new Error('Homeserver 500');
@@ -2259,7 +2434,17 @@ describe('dictationSendHandoff', () => {
     // 1. Voice prep, 2. upload, and 3. pre-send Matrix failures keep entry failed and journal intact.
     for (const expectedError of ['E2EE encryption failed', 'Media upload 502', 'Homeserver 500']) {
       getDetached(store, key)!.sendAsVoice();
+      if (expectedError === 'Homeserver 500') {
+        await vi.waitFor(() => expect(startSendSession).toHaveBeenCalledOnce());
+        const committed = getDetached(store, key)!;
+        expect(committed).toMatchObject({ status: 'sending', canCancel: false });
+        await committed.discard();
+        expect(getDetached(store, key)).toBe(committed);
+        expect(s.session.discard).not.toHaveBeenCalled();
+        handoff.resolve();
+      }
       await expectFailed(store, key, expectedError);
+      expect(getDetached(store, key)?.canCancel).toBe(true);
       expect(mocks.deleteCapture).not.toHaveBeenCalled();
       expect(s.session.completeVoiceFallback).not.toHaveBeenCalled();
       expect(onSendingChange).not.toHaveBeenCalledWith(false);
