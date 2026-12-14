@@ -146,7 +146,7 @@ function ToolbarAction({
   iconClassName,
 }: ToolbarActionProps) {
   return (
-    <IconTooltip label={label} icon={icon === RunStatsIcon ? icon : undefined} position="Top">
+    <IconTooltip label={label} position="Top">
       {(tooltipRef) => (
         <IconButton
           ref={tooltipRef}
@@ -1099,7 +1099,7 @@ export function Message({
     selectedAtMenuPress.current = opensMenu ? hasSelectedText() : undefined;
   };
   // The kind of pointer that last pressed on the header's time: a touch there unfolds the time,
-  // other pointers open the reply details. A touchscreen laptop's primary pointer hovers too.
+  // other pointers open Reply stats. A touchscreen laptop's primary pointer hovers too.
   const timePointer = useRef<string>(undefined);
   // Focus from the keyboard, or from a tap on the message itself, shows the toolbar. A tap on
   // a nested control, such as a streaming reply's Stop, should not open it. A tap on one of the
@@ -1445,7 +1445,7 @@ export function Message({
             timing={replyTiming}
             hour24Clock={hour24Clock}
             dateFormatString={dateFormatString}
-            // With a hovering pointer the time opens the reply details. A tap keeps unfolding it.
+            // With a hovering pointer the time opens Reply stats. A tap keeps unfolding it.
             onPointerDown={(evt: PointerEvent<HTMLTimeElement>) => {
               timePointer.current = evt.pointerType;
             }}

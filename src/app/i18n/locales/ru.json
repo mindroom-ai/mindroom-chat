@@ -2827,7 +2827,7 @@
       "mindroomReplyDetails": {
         "tokens": "Токены",
         "cost": "Стоимость",
-        "conversationSoFar": "Разговор на данный момент",
+        "costByReply": "Стоимость по ответам",
         "failed": "Ошибка",
         "stopped": "Остановлен",
         "thisReply": "Этот ответ",

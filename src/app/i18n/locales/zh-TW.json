@@ -2703,7 +2703,7 @@
       "mindroomReplyDetails": {
         "tokens": "詞元",
         "cost": "費用",
-        "conversationSoFar": "目前對話",
+        "costByReply": "每則回覆的費用",
         "failed": "失敗",
         "stopped": "已停止",
         "thisReply": "這則回覆",

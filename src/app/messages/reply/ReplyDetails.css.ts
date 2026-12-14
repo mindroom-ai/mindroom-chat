@@ -5,10 +5,11 @@ const hairline = `${config.borderWidth.B300} solid ${color.Surface.ContainerLine
 export const Body = style({
   display: 'flex',
   flexDirection: 'column',
-  gap: config.space.S400,
+  gap: config.space.S300,
   padding: `${config.space.S300} ${config.space.S400} ${config.space.S400}`,
   overflowWrap: 'anywhere',
   containerType: 'inline-size',
+  '@media': { '(max-width: 420px)': { paddingInline: config.space.S300 } },
 });
 
 export const Lead = style({
@@ -81,7 +82,7 @@ export const MetricValue = style([
 ]);
 
 export const Conversation = style({
-  padding: `${config.space.S300} ${config.space.S400}`,
+  padding: config.space.S300,
   border: hairline,
   borderRadius: config.radii.R500,
   backgroundColor: `color-mix(in srgb, ${color.Background.Container} 52%, transparent)`,
@@ -150,16 +151,26 @@ export const Bar = styleVariants({
   later: [barBase, { backgroundColor: color.Primary.ContainerLine }],
 });
 
-// One line under the bars: this reply's place, or the reply under the pointer.
+// Keep the chart unit beside its readout, even when long strings wrap.
 export const Caption = style({
   display: 'flex',
   justifyContent: 'space-between',
-  gap: config.space.S300,
-  marginTop: toRem(6),
+  flexWrap: 'wrap',
+  alignItems: 'baseline',
+  gap: `${toRem(2)} ${config.space.S300}`,
+  marginBlockEnd: toRem(4),
   fontSize: toRem(12),
   lineHeight: toRem(16),
   color: color.SurfaceVariant.OnContainer,
   fontVariantNumeric: 'tabular-nums',
+});
+
+export const ChartTitle = style({ fontWeight: config.fontWeight.W600 });
+
+export const ChartReading = style({
+  display: 'flex',
+  flexWrap: 'wrap',
+  gap: `${toRem(2)} ${config.space.S200}`,
 });
 
 export const Range = style({
@@ -169,7 +180,7 @@ export const Range = style({
 export const Section = style({
   display: 'flex',
   flexDirection: 'column',
-  gap: config.space.S200,
+  gap: toRem(6),
 });
 
 export const SectionHeader = style({
@@ -192,7 +203,6 @@ export const Meter = style({
   borderRadius: config.radii.Pill,
   overflow: 'hidden',
   backgroundColor: color.SurfaceVariant.Container,
-  '@media': { '(pointer: coarse)': { height: toRem(12) } },
 });
 
 // Cache writes keep the colour of the new input they are part of; the rest takes the neutral
@@ -223,20 +233,43 @@ export const Rows = style({
   listStyle: 'none',
 });
 
-export const BreakdownRow = style({
+export const PartRows = style([
+  Rows,
+  {
+    gridTemplateColumns: 'auto minmax(0, 1fr) auto auto',
+    columnGap: config.space.S200,
+    '@container': { '(max-width: 14rem)': { gridTemplateColumns: 'auto minmax(0, 1fr) auto' } },
+  },
+]);
+
+export const PartRow = style({
   display: 'grid',
-  gridTemplateColumns: 'auto minmax(0, 1fr) auto',
-  alignItems: 'center',
-  gap: config.space.S200,
+  gridTemplateColumns: 'subgrid',
+  gridColumn: '1 / -1',
+  alignItems: 'baseline',
+});
+globalStyle(`${PartRow} > ${Number}`, { textAlign: 'end' });
+
+export const PartShare = style({
+  whiteSpace: 'nowrap',
+  fontVariantNumeric: 'tabular-nums',
+  textAlign: 'end',
+  '@container': { '(max-width: 14rem)': { gridColumn: '-2 / -1' } },
 });
 
-export const CostPart = style({ gridTemplateColumns: 'minmax(0, 1fr) auto' });
+export const CostPart = style({
+  display: 'grid',
+  gridTemplateColumns: 'minmax(0, 1fr) auto',
+  alignItems: 'baseline',
+  gap: config.space.S200,
+});
 globalStyle(`${CostPart} dd`, { margin: 0 });
 
 export const Swatch = styleVariants(partFills, (fill) => ({
   ...keepDataColors,
   width: toRem(8),
   height: toRem(8),
+  alignSelf: 'center',
   borderRadius: toRem(2),
   flexShrink: 0,
   ...fill,
@@ -258,7 +291,6 @@ export const MetaValue = style([
 
 export const Summary = style({
   cursor: 'pointer',
-  width: 'fit-content',
   minBlockSize: toRem(26),
   alignContent: 'center',
   paddingBlock: config.space.S100,
@@ -272,6 +304,8 @@ export const Summary = style({
     },
   },
 });
+
+export const ContextSummary = style([Summary, ContextUsage]);
 
 export const Disclosure = style({ borderBlockStart: hairline });
 globalStyle(`${Disclosure} > div`, { marginBlockStart: config.space.S100 });

@@ -187,6 +187,7 @@ test('reply stats show what a reply and the conversation so far cost', async ({
   await expect(conversation).toContainText('Through this reply');
   await expect(conversation).toContainText('Cost$0.0098');
   await expect(conversation).toContainText('2 replies');
+  await expect(conversation.getByText('Cost by reply', { exact: true })).toBeVisible();
   const history = conversation.getByRole('list', {
     name: 'Cost of each reply in this conversation',
   });
@@ -221,7 +222,18 @@ test('reply stats show what a reply and the conversation so far cost', async ({
   await expect(replyStats).toContainText('From cache 1,408');
   await expect(replyStats).toContainText('Written to cache 250');
   await expect(replyStats).toContainText('Not cached 16');
-  await expect(section('Context window')).toContainText('51,663 of 258,000 · 20.0%');
+  const contextWindow = section('Context window');
+  const contextSummary = contextWindow.locator('summary');
+  await expect(contextSummary).toHaveText('51,663 of 258,000 · 20.0%');
+  await contextSummary.focus();
+  await page.keyboard.press('Enter');
+  await expect(contextWindow.locator('li').first()).toBeVisible();
+  await expect(contextWindow.locator('li')).toHaveText([
+    'From cache 49,886 19.3%',
+    'Uncached input 1,777 0.7%',
+  ]);
+  await page.keyboard.press('Enter');
+  await expect(contextWindow.locator('li').first()).not.toBeVisible();
   await expect(dialog).toContainText('2 tool calls');
   await expect(dialog).toContainText('First token 412 ms');
   await expect(dialog.getByText('Speed 68 tok/s', { exact: true })).toBeVisible();
@@ -253,15 +265,15 @@ test('reply stats show what a reply and the conversation so far cost', async ({
   await page.keyboard.press('Space');
   await expect(breakdown.locator('li').first()).toBeVisible();
   await expect(breakdown.locator('li')).toHaveText([
-    'From cache 2.8K',
-    'Written to cache 250',
-    'Not cached 16',
-    'Uncached input 266',
-    'Input 1.7K',
-    'Output 93',
+    'From cache 2,816 55.1%',
+    'Written to cache 250 4.9%',
+    'Not cached 16 0.3%',
+    'Uncached input 266 5.2%',
+    'Input 1,674 32.7%',
+    'Output 93 1.8%',
   ]);
   await expect(conversation).toContainText('Tokens5.1K3 replies');
-  await expect(replyStats.locator('li')).toHaveText(['Input 1,674', 'Output 31']);
+  await expect(replyStats.locator('li')).toHaveText(['Input 1,674 98.2%', 'Output 31 1.8%']);
   await page.screenshot({ path: testInfo.outputPath('conversation-desktop-dialog-dark.png') });
   await page.emulateMedia({ colorScheme: 'light' });
   await page.screenshot({ path: testInfo.outputPath('conversation-desktop-dialog-light.png') });
@@ -311,25 +323,29 @@ test('reply stats show what a reply and the conversation so far cost', async ({
   const esRow = page.locator('[data-message-id]').filter({ hasText: 'Then tag it.' });
   // The keyboard entry point is covered above. Use the stable time trigger after reload.
   await esRow.locator('time').click();
-  const esReplyStats = page.getByRole('dialog', { name: esReplyStatsLabel }).getByRole('region', {
+  const esDialog = page.getByRole('dialog', { name: esReplyStatsLabel });
+  const esReplyStats = esDialog.getByRole('region', {
     name: es.mindroomUi.messages.mindroomReplyDetails!.thisReply,
     exact: true,
   });
   await expect(esReplyStats).toContainText('Coste directo');
   await expect(esReplyStats).toContainText('Flujos de trabajo');
   await expect(esReplyStats).toContainText('US$');
-  // Every element stays inside its parent, so no figure spills into its neighbour or past the card.
-  const outside = await esReplyStats.evaluate((card) =>
-    [card, ...card.querySelectorAll('*')]
-      .filter((element) => element !== card || card.parentElement)
-      .flatMap((element) => {
-        const parent = element === card ? card.parentElement! : element.parentElement!;
+  const esConversation = esDialog.getByRole('region', { name: 'Conversación', exact: true });
+  await expect(esConversation).toContainText('US$');
+  // Check the rendered figures in both scopes, without geometry from collapsed disclosures.
+  const outside = await esReplyStats.or(esConversation).evaluateAll((regions) =>
+    regions.flatMap((region) =>
+      [region, ...region.querySelectorAll('*')].flatMap((element) => {
+        if (!element.parentElement || element.closest('details:not([open]) > :not(summary)'))
+          return [];
         const rect = element.getBoundingClientRect();
-        const box = parent.getBoundingClientRect();
+        const box = element.parentElement.getBoundingClientRect();
         return rect.width > 0 && (rect.right > box.right + 1 || rect.left < box.left - 1)
           ? [`${element.tagName} ${element.textContent?.slice(0, 24)}`]
           : [];
       })
+    )
   );
   expect(outside).toEqual([]);
   await page.screenshot({ path: testInfo.outputPath('phone-dialog-es.png') });

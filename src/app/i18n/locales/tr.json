@@ -2717,7 +2717,7 @@
       "mindroomReplyDetails": {
         "tokens": "Tokenler",
         "cost": "Maliyet",
-        "conversationSoFar": "Şu ana kadarki konuşma",
+        "costByReply": "Yanıt başına maliyet",
         "failed": "Başarısız",
         "stopped": "Durduruldu",
         "thisReply": "Bu yanıt",

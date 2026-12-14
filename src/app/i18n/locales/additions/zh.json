@@ -1926,8 +1926,8 @@
         "throughThisReply": "截至此回复",
         "tokensAcrossRequests": "包含所有请求及其中重复的输入。",
         "finalRequestOnly": "仅最后一次请求",
-        "tokenBreakdown": "令牌用量明细",
-        "someUsageUnknown": "{{replies}} · 部分令牌用量未知"
+        "tokenBreakdown": "词元用量明细",
+        "someUsageUnknown": "{{replies}} · 部分词元用量未知"
       },
       "pasteInline": {
         "chars": "{{formattedCount}} 字符",

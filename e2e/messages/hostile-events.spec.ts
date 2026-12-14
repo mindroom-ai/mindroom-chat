@@ -286,10 +286,15 @@ const expectNoCrash = async (page: Page) => {
 const expectAgentAffordances = async (target: Locator, present: boolean) => {
   const count = present ? 1 : 0;
   await expect(target.getByLabel(/^Model: /)).toHaveCount(count);
+  const stats = target.getByRole('button', { name: 'Reply stats' });
   // Reply stats lives in the hover/focus toolbar, never in the resting header.
-  await expect(target.getByRole('button', { name: 'Reply stats' })).toHaveCount(0);
+  await expect(stats).toHaveCount(0);
+  // Switch to keyboard modality without Tab scrolling to a different row.
+  await target.page().keyboard.press('F8');
   await target.focus();
-  await expect(target.getByRole('button', { name: 'Reply stats' })).toHaveCount(count);
+  await expect(target.locator('[data-message-toolbar]')).toBeVisible();
+  await expect(stats).toHaveCount(count);
+  if (present) await expect(stats).toBeVisible();
   await target.evaluate((element) => (element as HTMLElement).blur());
 };
 

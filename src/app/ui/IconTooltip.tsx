@@ -1,12 +1,11 @@
 import { type ReactNode, type RefCallback } from 'react';
-import { Box, Icon, Text, Tooltip, type Align, type IconSrc, type Position } from 'folds';
+import { Box, Text, Tooltip, type Align, type Position } from 'folds';
 import { TooltipProvider } from './directional';
 import { ShortcutLabel } from '../shortcuts/ShortcutKeys';
 import type { ShortcutId } from '../shortcuts/shortcuts';
 
 export type IconTooltipProps = {
   label: string;
-  icon?: IconSrc;
   /** A second, quieter line, e.g. what pressing the button does. */
   hint?: string;
   /** The keyboard shortcut for the button's action, shown after the label. */
@@ -23,7 +22,6 @@ export type IconTooltipProps = {
 // as its aria-label.
 export function IconTooltip({
   label,
-  icon,
   hint,
   shortcut,
   position = 'Bottom',
@@ -40,14 +38,7 @@ export function IconTooltip({
       tooltip={
         <Tooltip>
           <Box direction="Column">
-            {icon ? (
-              <Box alignItems="Center" gap="200">
-                <Icon src={icon} size="50" />
-                <ShortcutLabel label={label} id={shortcut} />
-              </Box>
-            ) : (
-              <ShortcutLabel label={label} id={shortcut} />
-            )}
+            <ShortcutLabel label={label} id={shortcut} />
             {hint && (
               <Text size="T200" priority="300">
                 {hint}

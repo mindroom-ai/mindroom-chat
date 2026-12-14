@@ -1452,7 +1452,7 @@
       "mindroomReplyDetails": {
         "tokens": "টোকেন",
         "cost": "খরচ",
-        "conversationSoFar": "এখন পর্যন্ত কথোপকথন",
+        "costByReply": "উত্তরভিত্তিক খরচ",
         "failed": "ব্যর্থ",
         "stopped": "থামানো হয়েছে",
         "thisReply": "এই উত্তর",

@@ -2717,7 +2717,7 @@
       "mindroomReplyDetails": {
         "tokens": "Token",
         "cost": "Kosten",
-        "conversationSoFar": "Unterhaltung bisher",
+        "costByReply": "Kosten pro Antwort",
         "failed": "Fehlgeschlagen",
         "stopped": "Gestoppt",
         "thisReply": "Diese Antwort",

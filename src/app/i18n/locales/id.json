@@ -2703,7 +2703,7 @@
       "mindroomReplyDetails": {
         "tokens": "Token",
         "cost": "Biaya",
-        "conversationSoFar": "Percakapan sejauh ini",
+        "costByReply": "Biaya per balasan",
         "failed": "Gagal",
         "stopped": "Dihentikan",
         "thisReply": "Balasan ini",

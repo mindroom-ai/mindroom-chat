@@ -23,7 +23,7 @@ import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { RunStatsIcon } from './RunStatsIcon';
 import * as css from './MessageControls.css';
 
-/** What a message hands to its header and menu so both open the same reply details. */
+/** What a message hands to its header and menu so both open the same Reply stats dialog. */
 export type AiRunControlsRenderProps = {
   open: boolean;
   openDetails: (returnFocus?: () => HTMLElement | false) => void;

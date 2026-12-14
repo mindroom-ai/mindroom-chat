@@ -131,8 +131,9 @@ const costThread = (runs: readonly Record<string, unknown>[], historyComplete = 
 const histogram = () =>
   container.querySelector('ol[aria-label="Cost of each reply in this conversation"]');
 const bars = () => [...(histogram()?.querySelectorAll('li') ?? [])];
+const chartHeader = () => histogram()?.previousElementSibling;
 const caption = () =>
-  [...(histogram()?.nextElementSibling?.children ?? [])].map((part) => part.textContent);
+  [...(chartHeader()?.lastElementChild?.children ?? [])].map((part) => part.textContent);
 /** A pointer event as React reads it, which jsdom cannot construct with a pointer type. */
 const pointer = (target: Element, type: string, clientX: number, pointerType: string) => {
   const event = new MouseEvent(type, { bubbles: true, clientX, relatedTarget: document.body });
@@ -298,7 +299,7 @@ describe('ReplyDetails', () => {
     expect(bars()).toHaveLength(2);
     expect(metric(conversation(), 'Tokens')).toBe('≥ 30 2 loaded replies');
     openBreakdown();
-    expect(legend(tokenBreakdown())).toEqual(['Input 30']);
+    expect(legend(tokenBreakdown())).toEqual(['Input 30 100.0%']);
     expect(text()).not.toContain('Retry');
   });
 
@@ -533,6 +534,7 @@ describe('ReplyDetails', () => {
       ['Reply 3: $0.0051', 'current', 'true'],
       ['Reply 4: $0.0026', 'later', null],
     ]);
+    expect(chartHeader()?.firstElementChild?.textContent).toBe('Cost by reply');
     expect(caption()).toEqual(['This reply · 3 of 4']);
   });
 
@@ -629,7 +631,11 @@ describe('ReplyDetails', () => {
 
     expect(metric(thisReply(), 'Tokens')).toBe('1,705');
     expect(conversation()).toBeUndefined();
-    expect(legend(thisReply())).toEqual(['From cache 1,408', 'Uncached input 266', 'Output 31']);
+    expect(legend(thisReply())).toEqual([
+      'From cache 1,408 82.6%',
+      'Uncached input 266 15.6%',
+      'Output 31 1.8%',
+    ]);
     expect(thisReply()?.querySelector('li')?.getAttribute('aria-label')).toBe(
       'From cache 1,408 · 82.6%'
     );
@@ -640,14 +646,14 @@ describe('ReplyDetails', () => {
 
     expect(metric(thisReply(), 'Tokens')).toBe('1,705');
     expect(legend(thisReply())).toEqual([
-      'From cache 1,408',
-      'Written to cache 200',
-      'Not cached 66',
-      'Output 31',
+      'From cache 1,408 82.6%',
+      'Written to cache 200 11.7%',
+      'Not cached 66 3.9%',
+      'Output 31 1.8%',
     ]);
   });
 
-  it("shows the conversation's complete token total and breakdown in compact numbers", () => {
+  it("keeps the conversation headline compact and each breakdown count exact", () => {
     const earlier = { cacheRead: 52_000_000, cacheWrite: 8_000_000, input: 1_000_000 };
     const shown = { cacheRead: 100_000, cacheWrite: 300_000, newInput: 100_000, output: 200_000 };
     render(reply, '$r2', thread([0.01, 0.02], true, [earlier, shown]));
@@ -657,11 +663,11 @@ describe('ReplyDetails', () => {
     openBreakdown();
     expect(tokenBreakdown()?.open).toBe(true);
     expect(legend(tokenBreakdown())).toEqual([
-      'From cache 52.1M',
-      'Written to cache 8.3M',
-      'Uncached input 100K',
-      'Input 1M',
-      'Output 200K',
+      'From cache 52,100,000 84.4%',
+      'Written to cache 8,300,000 13.5%',
+      'Uncached input 100,000 0.2%',
+      'Input 1,000,000 1.6%',
+      'Output 200,000 0.3%',
     ]);
     expect(metric(thisReply(), 'Tokens')).toBe('1,705');
   });
@@ -670,7 +676,7 @@ describe('ReplyDetails', () => {
     render(reply, '$r2', thread([0.01, 0.02], false, [{ input: 1_000_000 }, { output: 499_999 }]));
     expect(metric(conversation(), 'Tokens')).toBe('≥ 1,499,999 2 loaded replies');
     openBreakdown();
-    expect(legend(tokenBreakdown())).toEqual(['Input 1,000,000', 'Output 499,999']);
+    expect(legend(tokenBreakdown())).toEqual(['Input 1,000,000 66.7%', 'Output 499,999 33.3%']);
   });
 
   it("shows only this reply's tokens when history has no token count through it", () => {
@@ -678,6 +684,29 @@ describe('ReplyDetails', () => {
     expect(metric(thisReply(), 'Tokens')).toBe('1,705');
     expect(metric(conversation(), 'Tokens')).toBeUndefined();
     expect(tokenBreakdown()).toBeNull();
+  });
+
+  it('shows exact counts and shares for tiny context slices without hitting the meter', () => {
+    render({
+      contextInputTokens: 200_000,
+      contextWindowTokens: 250_000,
+      contextCacheReadInputTokens: 199_750,
+      contextUncachedInputTokens: 250,
+    });
+
+    const context = section('Context window');
+    const disclosure = context?.querySelector('details');
+    const summary = disclosure?.querySelector('summary');
+    expect(summary?.textContent).toBe('200,000 of 250,000 · 80.0%');
+    expect(disclosure?.open).toBe(false);
+    summary?.focus();
+    expect(document.activeElement).toBe(summary);
+    act(() => summary?.click());
+    expect(disclosure?.open).toBe(true);
+    expect(legend(disclosure)).toEqual(['From cache 199,750 79.9%', 'Uncached input 250 0.1%']);
+    expect(context?.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe(
+      'From cache 199,750 · 79.9%, Uncached input 250 · 0.1%'
+    );
   });
 
   it('shows how full the context window was', () => {
@@ -689,9 +718,6 @@ describe('ReplyDetails', () => {
       section('Context window')?.querySelector('[role="img"]')?.getAttribute('aria-label')
     ).toBe('From cache 49,886 · 19.3%, Uncached input 1,777 · 0.7%');
     expect(thisReply()?.querySelector('[role="img"]')).toBeNull();
-    const contextBar = section('Context window')?.querySelector('[role="img"]');
-    pointer(contextBar!.querySelector('span')!, 'pointerup', 0, 'touch');
-    expect(section('Context window')?.textContent).toContain('From cache 49,886 · 19.3%');
   });
 
   it('sums up the run activity in one line', () => {
@@ -719,10 +745,11 @@ describe('ReplyDetails', () => {
 
   it('keeps identifiers in collapsed technical details', () => {
     render(reply);
-    const details = container.querySelector('details');
+    const details = [...container.querySelectorAll('details')].find(
+      (item) => item.querySelector('summary')?.textContent === 'Technical details'
+    );
 
     expect(details?.open).toBe(false);
-    expect(details?.querySelector('summary')?.textContent).toBe('Technical details');
     expect(
       Object.fromEntries(
         [...(details?.querySelectorAll('dt') ?? [])].map((term) => [

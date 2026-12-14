@@ -2703,7 +2703,7 @@
       "mindroomReplyDetails": {
         "tokens": "トークン",
         "cost": "コスト",
-        "conversationSoFar": "これまでの会話",
+        "costByReply": "返信ごとの費用",
         "failed": "失敗",
         "stopped": "停止",
         "thisReply": "この返信",

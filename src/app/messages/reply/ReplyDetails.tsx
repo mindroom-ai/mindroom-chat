@@ -1,4 +1,4 @@
-import { type ReactNode, useId, useState } from 'react';
+import { type ReactNode, useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import classNames from 'classnames';
@@ -52,78 +52,70 @@ const partHint = (part: MeterPart, language: string) =>
 /** The legend names the token parts to screen readers; the context bar names its own. */
 function Meter({ parts, legend = false }: { parts: MeterPart[]; legend?: boolean }) {
   const language = useAppLanguageCode();
-  const [touchedKey, setTouchedKey] = useState<MeterPart['key']>();
-  const touched = parts.find(({ key }) => key === touchedKey);
   return (
-    <>
-      <div
-        className={css.Meter}
-        aria-hidden={legend || undefined}
-        role={legend ? undefined : 'img'}
-        aria-label={
-          legend
-            ? undefined
-            : parts.map((part) => `${part.label} ${partHint(part, language)}`).join(', ')
-        }
-      >
-        {parts.map((part) => (
-          <IconTooltip
-            key={part.key}
-            label={part.label}
-            hint={partHint(part, language)}
-            position="Top"
-          >
-            {(triggerRef) => (
-              <span
-                ref={triggerRef}
-                className={css.Segment[part.key]}
-                style={{ inlineSize: `${part.percentage}%` }}
-                onPointerUp={(event) => {
-                  if (event.pointerType === 'touch')
-                    setTouchedKey(touchedKey === part.key ? undefined : part.key);
-                }}
-              />
-            )}
-          </IconTooltip>
-        ))}
-      </div>
-      {touched && (
-        <Text size="T200" priority="300" aria-hidden>
-          {touched.label} <bdi>{partHint(touched, language)}</bdi>
-        </Text>
-      )}
-    </>
+    <div
+      className={css.Meter}
+      aria-hidden={legend || undefined}
+      role={legend ? undefined : 'img'}
+      aria-label={
+        legend
+          ? undefined
+          : parts.map((part) => `${part.label} ${partHint(part, language)}`).join(', ')
+      }
+    >
+      {parts.map((part) => (
+        <IconTooltip
+          key={part.key}
+          label={part.label}
+          hint={partHint(part, language)}
+          position="Top"
+        >
+          {(triggerRef) => (
+            <span
+              ref={triggerRef}
+              className={css.Segment[part.key]}
+              style={{ inlineSize: `${part.percentage}%` }}
+            />
+          )}
+        </IconTooltip>
+      ))}
+    </div>
   );
 }
 
-function TokenBreakdown({ parts, compact }: { parts: MeterPart[]; compact?: boolean }) {
+function PartRows({ parts }: { parts: MeterPart[] }) {
   const language = useAppLanguageCode();
+  return (
+    // Keep list semantics in Safari VoiceOver when list-style is none.
+    // eslint-disable-next-line jsx-a11y/no-redundant-roles
+    <ul role="list" className={css.PartRows}>
+      {parts.map((part) => (
+        <Text
+          as="li"
+          key={part.key}
+          size="T200"
+          className={css.PartRow}
+          aria-label={`${part.label} ${partHint(part, language)}`}
+        >
+          <span className={css.Swatch[part.key]} aria-hidden />
+          <Text as="span" size="T200" priority="300">
+            {part.label}
+          </Text>{' '}
+          <bdi className={css.Number}>{formatAiRunNumber(part.tokens, language)}</bdi>{' '}
+          <Text as="bdi" size="T200" priority="300" className={css.PartShare}>
+            {formatAiRunPercentage(part.percentage, language)}
+          </Text>
+        </Text>
+      ))}
+    </ul>
+  );
+}
+
+function TokenBreakdown({ parts }: { parts: MeterPart[] }) {
   return (
     <div className={css.Section}>
       <Meter parts={parts} legend />
-      {/* Keep list semantics in Safari VoiceOver when list-style is none. */}
-      {/* eslint-disable-next-line jsx-a11y/no-redundant-roles */}
-      <ul role="list" className={css.Rows}>
-        {parts.map((part) => (
-          <Text
-            as="li"
-            key={part.key}
-            size="T200"
-            className={css.BreakdownRow}
-            aria-label={`${part.label} ${partHint(part, language)}`}
-          >
-            <span className={css.Swatch[part.key]} aria-hidden />
-            <Text as="span" size="T200" priority="300">
-              {part.label}
-            </Text>{' '}
-            <bdi className={css.Number}>
-              {compact
-                ? formatAiRunCompactNumber(part.tokens, language)
-                : formatAiRunNumber(part.tokens, language)}
-            </bdi>
-          </Text>
-        ))}
-      </ul>
+      <PartRows parts={parts} />
     </div>
   );
 }
@@ -229,7 +221,7 @@ function Conversation({
           <Text as="summary" size="T200" priority="300" className={css.Summary}>
             {t(`${DETAILS}.tokenBreakdown`)}
           </Text>
-          <TokenBreakdown parts={tokens.parts} compact={usageComplete} />
+          <TokenBreakdown parts={tokens.parts} />
         </details>
       )}
       {loading && (
@@ -264,10 +256,21 @@ function ContextWindow({ info }: { info: AiRunInfo }) {
           {t(`${DETAILS}.finalRequestOnly`)}
         </Text>
       </div>
-      <Text as="span" size="T200" className={css.ContextUsage}>
-        {usage}
-      </Text>
-      {segments && <Meter parts={segments} />}
+      {segments ? (
+        <>
+          <details>
+            <Text as="summary" size="T200" className={css.ContextSummary}>
+              {usage}
+            </Text>
+            <PartRows parts={segments} />
+          </details>
+          <Meter parts={segments} />
+        </>
+      ) : (
+        <Text as="span" size="T200" className={css.ContextUsage}>
+          {usage}
+        </Text>
+      )}
     </section>
   );
 }
@@ -396,7 +399,7 @@ export function ReplyDetails({
           {parts.length > 1 && (
             <dl className={css.Rows}>
               {parts.map(({ field, label, usd }) => (
-                <div className={classNames(css.BreakdownRow, css.CostPart)} key={field}>
+                <div className={css.CostPart} key={field}>
                   <Text as="dt" size="T200" priority="300">
                     {t(`${DETAILS}.${label}`)}
                   </Text>

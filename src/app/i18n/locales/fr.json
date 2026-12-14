@@ -2772,7 +2772,7 @@
       "mindroomReplyDetails": {
         "tokens": "Jetons",
         "cost": "Coût",
-        "conversationSoFar": "Conversation jusqu’ici",
+        "costByReply": "Coût par réponse",
         "failed": "Échec",
         "stopped": "Arrêtée",
         "thisReply": "Cette réponse",

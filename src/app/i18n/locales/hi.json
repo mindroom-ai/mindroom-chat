@@ -1452,7 +1452,7 @@
       "mindroomReplyDetails": {
         "tokens": "टोकन",
         "cost": "लागत",
-        "conversationSoFar": "अब तक की बातचीत",
+        "costByReply": "हर जवाब की लागत",
         "failed": "विफल",
         "stopped": "रोका गया",
         "thisReply": "यह जवाब",
