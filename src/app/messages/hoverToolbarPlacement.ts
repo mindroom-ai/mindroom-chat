@@ -74,6 +74,8 @@ const SENDER_LINE = '[data-message-sender-line]';
 // Reading pills can cover neighboring text, but not links or other hit targets.
 const READING_HIT_TARGETS = `a[href], a[href] img, button, [role="button"], summary, input, textarea, select,
   [contenteditable="true"], audio[controls], video[controls], ${CONTENT_ACTIONS}, [${INLINE_CANVAS_ATTRIBUTE}]`;
+// The sender line includes the reading clock, whose own wrapper can be display: contents.
+const READING_NEIGHBOR_TARGETS = `${READING_HIT_TARGETS}, ${SENDER_LINE}, [data-user-id]`;
 // Space kept between the toolbar and such controls, so a control does not read as part of it.
 const CONTROL_GAP_PX = 8;
 // Breathing room below the sticky room header or thread banner while a tall row's toolbar travels.
@@ -303,6 +305,11 @@ export const useToolbarClearance = (
       const bar = toolbar.getBoundingClientRect();
       const readingBody = row.querySelector('[data-reading-body]');
       const floats = readingBody ? timelineSiblingFloats(scroller) : [];
+      const tile = readingBody && row.closest('[data-timeline-rows] > [data-index]');
+      const scopes = readingBody
+        ? (tile?.parentElement?.querySelectorAll(':scope > [data-index]') ??
+          scroller.querySelectorAll('[data-message-id]'))
+        : [];
       const previous = clearanceRef.current;
       if (previous?.offset === undefined) usualOffset.current = bar.top - rowRect.top;
       const usual = usualOffset.current ?? 0;
@@ -362,31 +369,32 @@ export const useToolbarClearance = (
         if (firstTop > lastTop) return undefined;
         const firstY = rowRect.top + firstTop;
         const lastY = rowRect.top + lastTop + bar.height;
-        const rowsInReach = Array.from(scroller.querySelectorAll('[data-message-id]')).filter(
-          (message) => {
-            if (message === row) return false;
-            const rect = message.getBoundingClientRect();
-            return rect.top < lastY && rect.bottom > firstY;
-          }
-        );
-        const targetsIn = (message: Element) =>
-          Array.from(message.querySelectorAll(READING_HIT_TARGETS))
-            .filter((target) => !toolbar.contains(target))
+        const targetsIn = (scope: Element, exclude: Element, selector = READING_HIT_TARGETS) =>
+          Array.from(scope.querySelectorAll(selector))
+            .filter((target) => !exclude.contains(target))
             .flatMap((target) => Array.from(target.getClientRects()).flatMap(underBar));
+        // A tile can contain other messages and controls outside the hovered message.
+        const neighboringTargets = Array.from(scopes).flatMap((scope) => {
+          if (scope === row) return [];
+          const rect = scope.getBoundingClientRect();
+          return rect.top < lastY && rect.bottom > firstY
+            ? targetsIn(scope, row, READING_NEIGHBOR_TARGETS)
+            : [];
+        });
         const blockers = [
           ...folds,
           ...canvases,
           ...floats.flatMap(controlSpan),
-          ...rowsInReach.flatMap(targetsIn),
+          ...neighboringTargets,
         ];
         // At the opposite edge, the resting pill can reach the row's avatar-side controls.
-        if (inlineStart) blockers.push(...targetsIn(row));
+        if (inlineStart) blockers.push(...targetsIn(row, toolbar));
         const overlaps = (at: number, span: Span) => at < span.bottom && at + bar.height > span.top;
         const fits = (at: number) =>
           at >= firstTop && at <= lastTop && !blockers.some((span) => overlaps(at, span));
         if (top + bar.height <= bodyTop && fits(top)) return top;
 
-        if (!inlineStart) blockers.push(...targetsIn(row));
+        if (!inlineStart) blockers.push(...targetsIn(row, toolbar));
         if (senderLine) blockers.push(senderLine);
         if (fits(rowRect.height)) return rowRect.height;
         if (fits(top)) return top;

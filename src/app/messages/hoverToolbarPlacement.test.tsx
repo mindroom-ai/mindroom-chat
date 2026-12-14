@@ -84,6 +84,7 @@ const renderRow = (
     card?: Rect;
     cardBelow?: boolean;
     reactionHeight?: number;
+    readingAside?: boolean;
   } = {}
 ) => {
   const {
@@ -92,6 +93,7 @@ const renderRow = (
     card,
     cardBelow,
     reactionHeight,
+    readingAside,
   } = options;
   const rowRect = { top: rowTop, bottom: rowTop + rowHeight, left: 0, right: 1000 };
   unmountRow();
@@ -102,32 +104,47 @@ const renderRow = (
     const clearance = useToolbarClearance(rowRef, toolbarRef, true);
     seen.push(clearance?.offset);
     const canvas = card && <div {...{ [INLINE_CANVAS_ATTRIBUTE]: '' }} data-testid="canvas" />;
+    const message = (
+      <div ref={rowRef} data-testid="row" data-message-id="message">
+        <div
+          ref={toolbarRef}
+          data-testid="toolbar"
+          style={{ insetBlockStart: `${clearance?.offset ?? offset}px` }}
+        >
+          {reactionHeight !== undefined && (
+            <button
+              type="button"
+              onClick={() => {
+                rowRect.bottom += reactionHeight;
+              }}
+            >
+              👍
+            </button>
+          )}
+        </div>
+        {senderRight !== undefined && <div data-message-sender-line="" data-testid="sender" />}
+        {codeActionsAt !== undefined && <div {...{ [actionsAttribute]: '' }} data-testid="code" />}
+        {readingAside && <div data-reading-body="" data-testid="body" />}
+      </div>
+    );
     return (
       <div data-testid="scroller" style={{ overflowY: 'auto', scrollPaddingTop: '100px' }}>
         <div {...{ [TIMELINE_OVERLAY_ATTRIBUTE]: '' }} data-testid="overlay" />
         {!cardBelow && canvas}
-        <div ref={rowRef} data-testid="row">
-          <div
-            ref={toolbarRef}
-            data-testid="toolbar"
-            style={{ insetBlockStart: `${clearance?.offset ?? offset}px` }}
-          >
-            {reactionHeight !== undefined && (
-              <button
-                type="button"
-                onClick={() => {
-                  rowRect.bottom += reactionHeight;
-                }}
-              >
-                👍
-              </button>
-            )}
+        {readingAside ? (
+          <div data-timeline-rows="">
+            <div data-index="0" data-testid="tile">
+              {message}
+              <aside>
+                <button type="button" data-testid="approval">
+                  Approval history
+                </button>
+              </aside>
+            </div>
           </div>
-          {senderRight !== undefined && <div data-message-sender-line="" data-testid="sender" />}
-          {codeActionsAt !== undefined && (
-            <div {...{ [actionsAttribute]: '' }} data-testid="code" />
-          )}
-        </div>
+        ) : (
+          message
+        )}
         {cardBelow && canvas}
       </div>
     );
@@ -137,6 +154,9 @@ const renderRow = (
     scroller: { top: 0, bottom: 800, left: 0, right: 1000 },
     overlay: { top: 110, bottom: 130, left: overlayLeft, right: overlayLeft + 50 },
     row: rowRect,
+    body: rowRect,
+    tile: { ...rowRect, bottom: rowRect.bottom + 40 },
+    approval: { ...rowRect, top: rowRect.bottom + 4, bottom: rowRect.bottom + 40 },
     sender: { top: rowTop + 4, bottom: rowTop + 26, left: 60, right: senderRight ?? 0 },
     code: { top: codeTop, bottom: codeTop + 24, left: 900, right: 980 },
     ...(card && { canvas: card }),
@@ -174,6 +194,21 @@ describe('useToolbarClearance', () => {
 
   it('keeps the usual place above a row with room above it', () => {
     expect(renderRow(400)).toBeUndefined();
+  });
+
+  it('clears the approval history button outside the hovered message but in its tile', () => {
+    vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      return [this.getBoundingClientRect()] as unknown as DOMRectList;
+    });
+    expect(
+      renderRow(140, 900, undefined, undefined, undefined, {
+        rowHeight: 30,
+        toolbar: [-30, 32],
+        readingAside: true,
+      })
+    ).toBe(-2);
   });
 
   it('moves the toolbar of the row right under the [+all] toggle below the toggle', () => {
