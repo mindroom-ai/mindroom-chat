@@ -931,16 +931,19 @@ describe('the first paint of a thread', () => {
 
   // Roots the client knows only from their cards: two replies each on the server, none here. As
   // notices they are no standalone roots, so the SDK bootstrap renders the relations fallback.
-  const setup = (mode: 'gap' | 'sdk' | 'seed' = 'gap') => {
+  const setup = (mode: 'gap' | 'sdk' | 'seed' | 'seed with silent replies' = 'gap') => {
     const mx = createClient({ baseUrl: 'https://example.org', userId: '@alice:example.org' });
     const room = new Room('!room:example.org', mx, '@alice:example.org', { timelineSupport: true });
     mx.store.storeRoom(room);
+    const silentReplyCount = mode === 'seed with silent replies' ? 10 : 0;
     const makeRoot = (id: string) =>
       threadMessage(room.roomId, id, 1, {
         sender: '@alice:example.org',
         body: `Root ${id}`,
         msgtype: 'm.notice',
-        unsigned: { 'm.relations': { 'm.thread': { count: 2 } } },
+        unsigned: {
+          'm.relations': { 'm.thread': { count: id === '$root' ? 2 + silentReplyCount : 2 } },
+        },
       });
     const roots = new Map(['$root', '$other'].map((id) => [id, makeRoot(id)]));
     vi.spyOn(room, 'findEventById').mockImplementation((id) => roots.get(id));
@@ -1015,7 +1018,16 @@ describe('the first paint of a thread', () => {
         room
           .getUnfilteredTimelineSet()
           .addEventsToTimeline([newest, root], true, false, room.getLiveTimeline(), null);
-        saveThreadOpenSeedSnapshot(room, '$root', [new MatrixEvent(long)]);
+        // The server counts these replies, but the renderer hides the trusted agent's wakes.
+        const silentReplies = Array.from({ length: silentReplyCount }, (_, index) =>
+          new MatrixEvent({
+            ...newest.event,
+            event_id: `$silent-${index}`,
+            origin_server_ts: newest.getTs() + index + 1,
+            content: { ...newest.getContent(), 'io.mindroom.silent_scheduled': true },
+          })
+        );
+        saveThreadOpenSeedSnapshot(room, '$root', [new MatrixEvent(long), ...silentReplies]);
       }
     }
     const sidecar = deferred<Record<string, unknown>>();
@@ -1049,6 +1061,7 @@ describe('the first paint of a thread', () => {
     ['sdk', false],
     ['seed', false],
     ['seed', true],
+    ['seed with silent replies', true],
   ] as const)(
     'holds a gap-free %s paint for its cold tail (deferred: %s)',
     async (mode, deferWork) => {

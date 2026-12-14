@@ -32,6 +32,7 @@ import {
   pendingThreadReplyCount,
   readConfirmedSdkThreadReplyCount,
 } from '../../matrix/client/threadReplyCounts';
+import { isSilentScheduledEvent } from '../../matrix/protocol/silentScheduleRun';
 import { createThreadOpenSeedSession } from './threadOpenSeedController';
 import { runThreadOpenCacheFirst } from './threadOpenCacheFirst';
 import {
@@ -482,7 +483,10 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         });
         const readTail = () => {
           const rows = readRows();
-          const pending = threadOpenSeedSession.getPendingInitialEvents();
+          // Unapplied seed events have not passed the renderer's visibility check yet.
+          const pending = threadOpenSeedSession
+            .getPendingInitialEvents()
+            .filter((event) => !isSilentScheduledEvent(event, room));
           // The SDK shares relation aggregations between the room and thread timeline sets.
           return getTailLongTextSources(
             pending.length > 0 ? mergeThreadBackfillEvents(rows, pending) : rows,
