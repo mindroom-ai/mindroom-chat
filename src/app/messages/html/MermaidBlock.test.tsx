@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyAppTheme } from '../../theme/appliedTheme';
 import { LightTheme, MidnightTheme } from '../../theme/useTheme';
 import { collectPaneFindRanges } from '../../timeline/find/timelineFindHighlights';
+import { ToolCallMessageContext } from '../agent-run/toolCallStatus';
 import type { ImageOverlay } from '../content/ImageOverlay';
 import { getReactCustomHtmlParser, LINKIFY_OPTS } from './react-custom-html-parser';
 import {
@@ -263,6 +264,24 @@ describe('MermaidBlock', () => {
       expect(viewerImage()).toBeNull();
     }
   );
+
+  it('keeps passive diagrams inline without a zoom trigger', async () => {
+    sandboxRenderMock.mockResolvedValue(sampleSvg('A to B'));
+    const options = getReactCustomHtmlParser({} as MatrixClient, undefined, {
+      linkifyOpts: LINKIFY_OPTS,
+    });
+    render(
+      <ToolCallMessageContext value={{ passive: true }}>
+        {parse('<pre><code class="language-mermaid">graph TD\n  A --&gt; B</code></pre>', options)}
+      </ToolCallMessageContext>
+    );
+    const region = await screen.findByRole('region', { name: 'Mermaid diagram' });
+    const svg = region.querySelector('svg')!;
+    expect(svg.textContent).toBe('A to B');
+    fireEvent.click(svg);
+    expect(overlay).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Mermaid diagram' })).toBeNull();
+  });
 
   it('finds the rendered diagram label without matching the code-block controls', async () => {
     sandboxRenderMock.mockResolvedValue(sampleSvg('Source'));
