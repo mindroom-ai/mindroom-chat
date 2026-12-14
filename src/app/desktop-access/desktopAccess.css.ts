@@ -18,26 +18,6 @@ export const ModalDialogLimits = style({
   },
 });
 
-const shortWindow = '(max-height: 32rem)';
-
-export const Panel = style({
-  display: 'flex',
-  flexDirection: 'column',
-  minBlockSize: 0,
-  inlineSize: '100%',
-  // Let very tall translated footers scroll rather than squeezing the body out of the dialog.
-  overflowY: 'auto',
-});
-
-export const PanelScroll = style({
-  selectors: { '&&': { minBlockSize: 'min(5rem, 25dvb)' } },
-  '@media': { [shortWindow]: { flex: '0 0 auto', overflow: 'visible' } },
-});
-
-export const PanelViewport = style({
-  '@media': { [shortWindow]: { selectors: { '&&': { overflow: 'visible' } } } },
-});
-
 export const WrapText = style({ minInlineSize: 0, overflowWrap: 'anywhere' });
 
 export const ApprovalTitleBar = style({
@@ -51,11 +31,11 @@ export const ApprovalTitleBar = style({
 });
 export const ApprovalSummary = style({ gridColumn: '1 / -1', minInlineSize: 0 });
 export const ApprovalCode = style({
-  flexShrink: 0,
+  fontSize: toRem(16),
   fontWeight: 600,
   fontVariantNumeric: 'tabular-nums',
+  whiteSpace: 'nowrap',
 });
-export const ApprovalRequester = style({ flex: '1 1 0', minInlineSize: 0 });
 
 export const PanelContent = style([
   WrapText,
@@ -251,6 +231,9 @@ export const MonospaceText = style([
   WrapText,
   { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace' },
 ]);
+
+// Keep ordinary IDs readable in full and allow inspection even when an ID exceeds three lines.
+export const ApprovalId = style([MonospaceText, { maxBlockSize: '3lh', overflowY: 'auto' }]);
 
 export const ShellApprovalRoot = style({
   display: 'flex',

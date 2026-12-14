@@ -433,7 +433,7 @@ describe('DesktopAccessModal', () => {
     expect(approvalField('shared-warning')).toBeNull();
     const id = screen.getByTestId('desktop-access-agent-id');
     expect(id.textContent).toBe('@mindroom_code:example.org');
-    expect(id.querySelector('bdi')?.dir).toBe('ltr');
+    expect(id.querySelector('bdi')).toBe(approvalField('agent-id'));
     const actions = within(allow.closest('footer')!).getAllByRole('button');
     expect(actions.map((button) => button.textContent)).toEqual([
       'Allow Full Access',
@@ -2521,12 +2521,19 @@ describe('IncomingPairInviteModal', () => {
         name: /^Pairing request\s*:\s*code\s*,\s*Chrome on Mac$/,
       })
     ).toBeTruthy();
-    expect(screen.getByTestId('incoming-sas-code').textContent).toBe('654321');
+    const code = screen.getByTestId('incoming-sas-code');
+    expect(code).toBe(approvalField('verification-code'));
+    expect(code.textContent).toBe('654321');
+    expect(code.parentElement).toBe(screen.getByText('Verification code:'));
     expectIdentity();
+    const disclosure = screen.getByText(
+      'code can see your screen, control every app, and run shell commands as your macOS user, including after restart. MindRoom won’t ask each time. macOS may still ask about screen access. Stop anytime from the menu bar.'
+    );
+    const grant = screen.getByRole('button', { name: 'Allow Full Access' });
+    const scroll = disclosure.closest('[data-y-scrollbar-width]');
+    expect(scroll?.contains(grant)).toBe(true);
     expect(
-      screen.getByText(
-        'code can see your screen, control every app, and run shell commands as your macOS user, including after restart. MindRoom won’t ask each time. macOS may still ask about screen access. Stop anytime from the menu bar.'
-      )
+      disclosure.compareDocumentPosition(grant) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
@@ -2657,11 +2664,9 @@ describe('IncomingPairInviteModal', () => {
     const sharedSection = screen.getByTestId('limits-shared-section');
     await within(sharedSection).findByRole('checkbox', { name: 'Safari' });
     expectIdentity();
-    expect(screen.getByTestId('incoming-sas-code').textContent).toBe('654321');
+    expect(screen.getByTestId('incoming-sas-code')).toBe(approvalField('verification-code'));
     expect(approvalField('agent-id')?.textContent).toBe(sampleIncoming.invite.agent_user_id);
     expect(approvalField('verification-code')).toMatchObject({ dir: 'ltr', textContent: '654321' });
-    expect(approvalField('requester')?.matches('bdi')).toBe(true);
-    expect(approvalField('requester')?.textContent).toBe('Chrome on Mac');
     expect(
       screen.getByText('Make sure this 6-digit code matches Chrome on Mac before approving.')
     ).toBeTruthy();

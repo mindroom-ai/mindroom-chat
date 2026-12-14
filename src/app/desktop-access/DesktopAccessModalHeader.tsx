@@ -47,13 +47,9 @@ export function DesktopAccessModalHeader({
       />
       {summary && (
         <div className={css.ApprovalSummary} data-approval-summary="">
-          <Text as="div" size="T200" className={css.MonospaceText} truncate>
-            <bdi dir="ltr" data-approval-field="agent-id">
-              {summary.agentUserId}
-            </bdi>
-          </Text>
+          <AgentId id={summary.agentUserId} pinned />
           {(summary.shared || verificationCode) && (
-            <Box alignItems="Center" gap="200">
+            <Box alignItems="Center" gap="200" wrap="Wrap">
               {summary.shared && (
                 <Text as="span" size="T200" className={css.Notice.warning}>
                   <Icon size="100" src={Icons.Warning} aria-hidden />
@@ -63,25 +59,17 @@ export function DesktopAccessModalHeader({
                 </Text>
               )}
               {verificationCode && (
-                <Text as="span" size="T200" className={css.ApprovalCode}>
-                  <span className="visually-hidden">
-                    {dt('featureUi.desktopAccess.sas.label', 'Verification code')}
-                    {': '}
-                  </span>
-                  <code dir="ltr" data-approval-field="verification-code">
+                <Text as="span" size="T200" className={css.WrapText}>
+                  {dt('featureUi.desktopAccess.sas.label', 'Verification code')}
+                  {': '}
+                  <code
+                    dir="ltr"
+                    className={css.ApprovalCode}
+                    data-approval-field="verification-code"
+                    data-testid="incoming-sas-code"
+                  >
                     {verificationCode}
                   </code>
-                </Text>
-              )}
-              {summary.requester && (
-                <Text
-                  as="span"
-                  size="T200"
-                  priority="300"
-                  truncate
-                  className={css.ApprovalRequester}
-                >
-                  <bdi data-approval-field="requester">{summary.requester}</bdi>
                 </Text>
               )}
             </Box>
@@ -92,7 +80,24 @@ export function DesktopAccessModalHeader({
   );
 }
 
-/** Keep the complete, wrapping identity and disclosure in the scrollable content. */
+function AgentId({ id, pinned = false }: { id: string; pinned?: boolean }) {
+  return (
+    <Text
+      as="div"
+      size="T200"
+      priority={pinned ? undefined : '300'}
+      className={pinned ? css.ApprovalId : css.MonospaceText}
+      data-testid="desktop-access-agent-id"
+      tabIndex={pinned ? 0 : undefined}
+    >
+      <bdi dir="ltr" data-approval-field={pinned ? 'agent-id' : undefined}>
+        {id}
+      </bdi>
+    </Text>
+  );
+}
+
+/** Keep the identity details and trust disclosure in the body. Omit an ID already in the header. */
 export function MacAccessIdentity({
   agent,
   agentUserId,
@@ -103,7 +108,7 @@ export function MacAccessIdentity({
   shared,
 }: {
   agent: string;
-  agentUserId: string;
+  agentUserId?: string;
   requester?: string;
   agentDeviceId?: string;
   requesterDeviceId?: string;
@@ -118,15 +123,7 @@ export function MacAccessIdentity({
           <Text size="T300">
             <bdi>{agent}</bdi>
           </Text>
-          <Text
-            as="div"
-            size="T200"
-            priority="300"
-            className={css.MonospaceText}
-            data-testid="desktop-access-agent-id"
-          >
-            <bdi dir="ltr">{agentUserId}</bdi>
-          </Text>
+          {agentUserId && <AgentId id={agentUserId} />}
           {agentDeviceId && <DeviceIdentity id={agentDeviceId} />}
           {installName && (
             <Text size="T200" priority="300">

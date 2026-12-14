@@ -9,7 +9,7 @@ import { useRevealFocusedEditorOnResize } from '../ui/useRevealFocusedEditorOnRe
 import { useDesktopT, type DesktopT } from './desktopAccessHelpers';
 import * as css from './desktopAccess.css';
 
-/** The interior of the existing Modal500 shell. On short windows the footer scrolls with the body. */
+/** Keep the actions in the same scroll flow as the content that explains them. */
 export function MacAccessPanel({
   children,
   footer,
@@ -22,21 +22,15 @@ export function MacAccessPanel({
   const scrollRef = useRef<HTMLDivElement>(null);
   useRevealFocusedEditorOnResize(scrollRef);
   return (
-    <div className={css.Panel}>
-      <SheetScrollArea
-        scrollRef={scrollRef}
-        className={css.PanelScroll}
-        viewportClassName={css.PanelViewport}
-      >
-        <div className={css.PanelContent}>{children}</div>
-      </SheetScrollArea>
+    <SheetScrollArea scrollRef={scrollRef}>
+      <div className={css.PanelContent}>{children}</div>
       <footer className={SheetFooter}>
         <SheetActions layout="stacked">
           {feedback}
           {footer}
         </SheetActions>
       </footer>
-    </div>
+    </SheetScrollArea>
   );
 }
 

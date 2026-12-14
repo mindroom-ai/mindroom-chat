@@ -330,7 +330,7 @@ export function DesktopAccessModalContent({
   const intro = activeAgent && (
     <MacAccessIdentity
       agent={activeAgent.displayName}
-      agentUserId={activeAgent.userId}
+      agentUserId={showApprovalSummary ? undefined : activeAgent.userId}
       agentDeviceId={pairedController?.device_id}
       installName={ownedAgent?.installName}
       shared={shared}

@@ -25,7 +25,6 @@ import {
   MacAccessButton,
   MacAccessNotice,
   MacAccessPanel,
-  VerificationCode,
   waitingForPermissions,
 } from './MacAccessPanel';
 import { PermissionsRow } from './PermissionsRow';
@@ -159,7 +158,7 @@ export function IncomingPairInviteModalDialog({
         <DesktopAccessModalHeader
           title={title}
           identity={identity}
-          showApprovalSummary={!outcome && !!incoming}
+          showApprovalSummary={!outcome}
           verificationCode={incoming?.invite.sas_code}
           closeDisabled={busy}
           onClose={handleClose}
@@ -216,7 +215,7 @@ function IncomingPairInviteBody({
   const intro = (
     <MacAccessIdentity
       agent={identity.agentName}
-      agentUserId={identity.agentUserId}
+      agentUserId={outcome ? identity.agentUserId : undefined}
       agentDeviceId={identity.agentDeviceId}
       requester={identity.requester}
       requesterDeviceId={identity.requesterDeviceId}
@@ -264,11 +263,10 @@ function IncomingPairInviteBody({
     );
   }
   if (!incoming) return null;
-  const { agent_name: agentName, requester_label: requester, sas_code: code } = incoming.invite;
+  const { agent_name: agentName, requester_label: requester } = incoming.invite;
   const verification = (
     <>
       {intro}
-      <VerificationCode code={code} testId="incoming-sas-code" />
       <Text size="T300">
         {dt(
           'featureUi.desktopAccess.incoming.sasHint',

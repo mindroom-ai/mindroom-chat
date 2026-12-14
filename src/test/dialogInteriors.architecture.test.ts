@@ -221,8 +221,8 @@ it('reaches the incoming Mac pairing body from its dialog shell', () => {
   const file = 'desktop-access/IncomingPairInviteModalDialog.tsx';
   const path = appFile(file);
   const bodyProbe = readSource(path).replace(
-    '<VerificationCode',
-    '<LegacyButton /><VerificationCode'
+    '{fullAccessDisclosure(dt, agentName)}',
+    '<LegacyButton />{fullAccessDisclosure(dt, agentName)}'
   );
   const source = ts.createSourceFile(
     path,
