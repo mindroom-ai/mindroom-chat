@@ -5,15 +5,19 @@ import {
   captureCacheStoreWriteLease,
   isCacheStoreWriteLeaseCurrent,
 } from './cacheStoreDb';
+import { loadBatchRedactions } from './cacheStoreRedactions';
 import {
   EMBEDDED_EVENTS_STORE,
   EMBED_OWNER_SUMMARY,
+  META_STORE,
   THREAD_SUMMARIES_BY_ROOM_INDEX,
   THREAD_SUMMARIES_STORE,
   buildEmbeddedEventKey,
   buildSummaryCacheKey,
   type CachedThreadSummaryRecord,
 } from './cacheStoreSchema';
+
+const NO_REDACTIONS: ReadonlySet<string> = new Set();
 
 // Plain-room titles are backwards compatible with records that lack revision IDs.
 const toSummaryFields = (info: ThreadSummaryInfo & { summaryText: string }) => ({
@@ -57,17 +61,31 @@ export const saveCachedThreadSummaries = async (
     });
     if (!records.length) return;
 
+    const candidates = new Set<string>();
+    const stores = [THREAD_SUMMARIES_STORE];
+    let listEdits = false;
+    for (const { eventId, replacingEventId } of records) {
+      if (eventId) candidates.add(eventId);
+      if (replacingEventId) {
+        candidates.add(replacingEventId);
+        listEdits = true;
+      }
+    }
+    if (listEdits) stores.push(EMBEDDED_EVENTS_STORE);
+    if (candidates.size) stores.push(META_STORE);
+
     await new Promise<void>((resolve, reject) => {
-      const listEdits = records.some(({ replacingEventId }) => replacingEventId);
-      const transaction = db.transaction(
-        listEdits ? [THREAD_SUMMARIES_STORE, EMBEDDED_EVENTS_STORE] : THREAD_SUMMARIES_STORE,
-        'readwrite'
-      );
+      const transaction = db.transaction(stores, 'readwrite');
       const store = transaction.objectStore(THREAD_SUMMARIES_STORE);
-      const start = store.getKey(records[0]!.cacheKey);
-      start.onsuccess = () => {
+      const write = (removed?: ReadonlySet<string>) => {
         if (!isCacheStoreWriteLeaseCurrent(lease)) return;
-        records.forEach((record) => {
+        for (const record of records) {
+          if (
+            removed?.size &&
+            ((record.eventId && removed.has(record.eventId)) ||
+              (record.replacingEventId && removed.has(record.replacingEventId)))
+          )
+            continue;
           store.put(record);
           if (record.replacingEventId) {
             transaction
@@ -82,8 +100,22 @@ export const saveCachedThreadSummaries = async (
                 )
               );
           }
-        });
+        }
       };
+
+      // In both paths, wait for a request before checking the lease, so a queued clear can win.
+      if (candidates.size) {
+        loadBatchRedactions(
+          transaction.objectStore(META_STORE),
+          roomId,
+          candidates,
+          NO_REDACTIONS,
+          (removed) => write(removed)
+        );
+      } else {
+        const start = store.getKey(records[0]!.cacheKey);
+        start.onsuccess = () => write();
+      }
 
       transaction.oncomplete = () => resolve();
       transaction.onerror = () => reject(transaction.error);

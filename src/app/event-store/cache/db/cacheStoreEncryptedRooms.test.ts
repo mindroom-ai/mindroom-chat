@@ -186,7 +186,7 @@ describe('thread titles in the offline cache', () => {
       ])
     );
     expect(transactions.mock.calls).toEqual([
-      [THREAD_SUMMARIES_STORE, 'readwrite'],
+      [[THREAD_SUMMARIES_STORE, META_STORE], 'readwrite'],
       [THREAD_SUMMARIES_STORE, 'readonly'],
     ]);
     expect(getAll.mock.calls).toEqual([[PLAIN]]);
