@@ -1922,7 +1922,12 @@
         "workflows": "ワークフロー",
         "writtenToCache": "キャッシュに書き込み",
         "notCached": "キャッシュなし",
-        "conversation": "会話"
+        "conversation": "会話",
+        "throughThisReply": "この返信まで",
+        "tokensAcrossRequests": "繰り返しの入力も含めた全リクエストの合計。",
+        "finalRequestOnly": "最後のリクエストのみ",
+        "tokenBreakdown": "トークンの内訳",
+        "someUsageUnknown": "{{replies}} · トークン使用量は一部不明"
       },
       "pasteInline": {
         "chars": "{{formattedCount}} 文字",

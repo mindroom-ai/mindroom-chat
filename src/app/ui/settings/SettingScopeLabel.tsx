@@ -24,7 +24,7 @@ export function SettingScopeLabel({ id }: { id: string }) {
   if (!scope) return null;
 
   return (
-    <Text as="span" size="T200" priority="300" className={ScopeLabel} data-setting-scope={scope}>
+    <Text as="span" size="T200" className={ScopeLabel} data-setting-scope={scope}>
       <Icon size="50" src={SCOPE_ICONS[scope]} aria-hidden />
       {t(SETTING_SCOPE_LABEL_KEYS[scope])}
     </Text>

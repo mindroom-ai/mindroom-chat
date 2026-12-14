@@ -2571,7 +2571,7 @@
         "downloadingOriginal": "Mengunduh berkas asli...",
         "retryDownloadOriginal": "Coba lagi mengunduh berkas asli",
         "downloadOriginal": "Unduh berkas asli",
-        "replyDetails": "Detail balasan"
+        "replyDetails": "Statistik balasan"
       },
       "mindroomPasteAttachmentContent": {
         "pastedText": "Teks yang ditempel",
@@ -2703,7 +2703,7 @@
       "mindroomReplyDetails": {
         "tokens": "Token",
         "cost": "Biaya",
-        "conversationSoFar": "Percakapan sejauh ini",
+        "costByReply": "Biaya per balasan",
         "failed": "Gagal",
         "stopped": "Dihentikan",
         "thisReply": "Balasan ini",

@@ -2578,7 +2578,7 @@
         "downloadingOriginal": "Origineel downloaden...",
         "retryDownloadOriginal": "Download van origineel opnieuw proberen",
         "downloadOriginal": "Origineel downloaden",
-        "replyDetails": "Antwoorddetails"
+        "replyDetails": "Antwoordstatistieken"
       },
       "mindroomPasteAttachmentContent": {
         "pastedText": "Geplakte tekst",
@@ -2717,7 +2717,7 @@
       "mindroomReplyDetails": {
         "tokens": "Tokens",
         "cost": "Kosten",
-        "conversationSoFar": "Gesprek tot nu toe",
+        "costByReply": "Kosten per antwoord",
         "failed": "Mislukt",
         "stopped": "Gestopt",
         "thisReply": "Dit antwoord",

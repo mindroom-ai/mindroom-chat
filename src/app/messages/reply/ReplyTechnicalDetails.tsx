@@ -9,8 +9,8 @@ export function ReplyTechnicalDetails({ info }: { info: AiRunInfo }) {
   const { t } = useTranslation();
   if (!info.modelConfig && !info.runId && !info.sessionId && !info.error) return null;
   return (
-    <details>
-      <Text as="summary" size="T200" priority="300" className={css.TechnicalSummary}>
+    <details className={css.Disclosure}>
+      <Text as="summary" size="T200" priority="300" className={css.Summary}>
         {t('mindroomUi.messages.mindroomReplyDetails.technicalDetails')}
       </Text>
       <dl className={css.TechnicalRows}>

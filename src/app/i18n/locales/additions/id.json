@@ -1922,7 +1922,12 @@
         "workflows": "Alur kerja",
         "writtenToCache": "Ditulis ke cache",
         "notCached": "Tidak di-cache",
-        "conversation": "Percakapan"
+        "conversation": "Percakapan",
+        "throughThisReply": "Hingga balasan ini",
+        "tokensAcrossRequests": "Dari semua permintaan, termasuk input yang berulang.",
+        "finalRequestOnly": "Hanya permintaan terakhir",
+        "tokenBreakdown": "Rincian token",
+        "someUsageUnknown": "{{replies}} · sebagian penggunaan token tidak diketahui"
       },
       "pasteInline": {
         "chars": "{{formattedCount}} karakter",

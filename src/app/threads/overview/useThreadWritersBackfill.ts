@@ -5,13 +5,17 @@
  * newest reply, so without this the People filter misses everyone who wrote only in the middle.
  */
 import { useEffect, useRef } from 'react';
-import type { IEvent, MatrixClient, Room } from 'matrix-js-sdk';
+import { MatrixEvent, type IEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { afterNextPaint } from '../../lib/nextPaint';
 import { abortableDelay } from '../../lib/waitForScheduledWork';
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import { getAgentTrustVersion } from '../../matrix/protocol/agentTrustStore';
 import { waitForInteractionIdle } from '../../navigation/interactionIdle';
-import { loadLatestCachedThreadEventsBatch } from '../../event-store/cache/eventRepository';
+import {
+  loadLatestCachedThreadEventsBatch,
+  type CachedThreadEventPage,
+} from '../../event-store/cache/eventRepository';
+import { readOnlyEventMapper } from '../../event-store/sdk/readOnlyEventMapper';
 import { useSyncEngine } from '../../event-store/engine';
 import type { PersistThreadEventCache } from '../../event-store/engine/enginePersistFacade';
 import { getPreferredVisibleThreadReplyEvents } from '../../event-store/threads/threadUtils';
@@ -23,10 +27,7 @@ import {
 } from '../../event-store/threads/threadWriters';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import { fetchAndPersistThreadContent } from '../open/threadContentPrefetch';
-import {
-  mapCachedPagesForOverview,
-  type FetchedRelationOverviewUpdateOptions,
-} from './threadOverviewCacheHydration';
+import type { FetchedRelationOverviewUpdateOptions } from './threadOverviewCacheHydration';
 
 /** Threads per cache read, as the overview's own cache reads take them. */
 const CACHE_BATCH_SIZE = 16;
@@ -64,6 +65,33 @@ export type UseThreadWritersBackfillOptions = {
   /** Takes every fetched page; the caller notes its writers. */
   onApplyThreadRelations: (options: FetchedRelationOverviewUpdateOptions) => void;
   beginThreadCacheWrite: () => PersistThreadEventCache;
+};
+
+// The one-shot writers scan keeps the SDK notifications consumed by the existing title watcher.
+export const mapCachedPagesForWriters = async (
+  mx: Pick<MatrixClient, 'getEventMapper' | 'decryptEventIfNeeded'>,
+  room: Room,
+  pages: CachedThreadEventPage[]
+): Promise<(rawEvent: IEvent) => MatrixEvent> => {
+  const sdkMapper = mx.getEventMapper();
+  // A display read must not merge a cached unsigned bundle into a held SDK event.
+  const copy = (raw: IEvent) =>
+    room.findEventById(raw.event_id) ? new MatrixEvent(raw) : sdkMapper(raw);
+  if (!room.hasEncryptionStateEvent()) return copy;
+  const mapped = new Map<string, MatrixEvent>();
+  const mapper = (rawEvent: IEvent): MatrixEvent => {
+    const known = rawEvent.event_id ? mapped.get(rawEvent.event_id) : undefined;
+    if (known) return known;
+    const event = copy(rawEvent);
+    if (rawEvent.event_id) mapped.set(rawEvent.event_id, event);
+    return event;
+  };
+  const readCopy = readOnlyEventMapper(room, mapper);
+  const copies = pages.flatMap(({ rootEvent, events }) =>
+    (rootEvent ? [rootEvent, ...events] : events).map((raw) => readCopy(raw as IEvent))
+  );
+  await Promise.allSettled(copies.map((event) => mx.decryptEventIfNeeded(event)));
+  return mapper;
 };
 
 type BackfillState = {
@@ -170,7 +198,7 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
         const encryptedPages =
           encrypted && pages ? [...pages.values()].filter((page) => page.events.length > 0) : [];
         const mapEvent = encryptedPages.length
-          ? await mapCachedPagesForOverview(latestRef.current.mx, room, encryptedPages).catch(
+          ? await mapCachedPagesForWriters(latestRef.current.mx, room, encryptedPages).catch(
               () => undefined
             )
           : undefined;
