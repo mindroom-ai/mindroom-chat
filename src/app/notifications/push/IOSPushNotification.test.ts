@@ -14,11 +14,6 @@ const nativeState = vi.hoisted(() => ({
   toggle: vi.fn<(enabled: boolean) => Promise<void>>(),
 }));
 
-vi.mock('../../ui/SequenceCard', () => ({
-  SequenceCard: ({ children }: { children?: React.ReactNode }) =>
-    React.createElement('section', null, children),
-}));
-
 vi.mock('../../ui/SettingTile', () => ({
   SettingTile: ({
     title,
@@ -29,10 +24,6 @@ vi.mock('../../ui/SettingTile', () => ({
     description: React.ReactNode;
     after: React.ReactNode;
   }) => React.createElement('div', { 'data-renderer': 'setting-tile' }, title, description, after),
-}));
-
-vi.mock('../../ui/settings/styles.css', () => ({
-  SequenceCardStyle: 'sequence-card',
 }));
 
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({

@@ -4,7 +4,6 @@ import { Capacitor } from '@capacitor/core';
 import { useTranslation } from 'react-i18next';
 import { Box, Switch, Text, color } from 'folds';
 import { SettingTile } from '../../ui/SettingTile';
-import { SettingsCard } from '../../ui/settings/SettingsCard';
 import { MINDROOM_APP_NAME } from '../../ui/branding/branding';
 import { useAppLanguageCode } from '../../i18n/useAppLanguageCode';
 import { useAlive } from '../../lib/hooks/useAlive';
@@ -154,27 +153,25 @@ function IOSPushNotificationTile() {
   }
 
   return (
-    <SettingsCard>
-      <SettingTile
-        focusId={isAndroid ? 'androidPushNotifications' : 'pushNotifications'}
-        title={title}
-        description={
-          <PushDescription
-            summary={summary}
-            status={status}
-            failed={toggleState.status === AsyncStatus.Error}
-          />
-        }
-        after={
-          <Switch
-            variant="Primary"
-            value={!!pushConfig && enabled && permission === 'granted'}
-            disabled={busy || !pushConfig}
-            onChange={handleChange}
-          />
-        }
-      />
-    </SettingsCard>
+    <SettingTile
+      focusId={isAndroid ? 'androidPushNotifications' : 'pushNotifications'}
+      title={title}
+      description={
+        <PushDescription
+          summary={summary}
+          status={status}
+          failed={toggleState.status === AsyncStatus.Error}
+        />
+      }
+      after={
+        <Switch
+          variant="Primary"
+          value={!!pushConfig && enabled && permission === 'granted'}
+          disabled={busy || !pushConfig}
+          onChange={handleChange}
+        />
+      }
+    />
   );
 }
 
