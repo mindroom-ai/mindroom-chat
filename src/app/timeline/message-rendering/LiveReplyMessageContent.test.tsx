@@ -1,8 +1,12 @@
+// @vitest-environment jsdom
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { MatrixEvent, type IContent, type MatrixClient } from 'matrix-js-sdk';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import { getLiveReplyStore } from '../../messages/live/liveReplyStore';
+import { SCROLL_QUIESCENCE_IDLE_MS } from '../scrollQuiescence';
+import { useReaderScrollWait } from '../useReaderScrollWait';
 import { LiveReplyMessageContent } from './LiveReplyMessageContent';
 
 vi.mock('../../messages/content/RenderMessageContent', async () => {
@@ -15,53 +19,101 @@ vi.mock('../../messages/content/RenderMessageContent', async () => {
 
 const ROOM = '!room:example';
 const REPLY = '$reply';
-const AGENT = '@mindroom_agent:example';
+const AGENT = '@agent:example';
+const VIEWER = '@viewer:example';
 
-const reply = new MatrixEvent({
-  type: 'm.room.message',
-  room_id: ROOM,
-  event_id: REPLY,
-  sender: AGENT,
-  origin_server_ts: 1,
-  content: { msgtype: 'm.text', body: 'Thinking...' },
-});
-const durable = (status: string): IContent => ({
+const reply = (room = ROOM, redacted = false, id = REPLY) =>
+  new MatrixEvent({
+    type: 'm.room.message',
+    room_id: room,
+    event_id: id,
+    sender: AGENT,
+    origin_server_ts: 1,
+    content: redacted ? {} : { msgtype: 'm.text', body: 'Thinking...' },
+    ...(redacted && {
+      unsigned: {
+        redacted_because: {
+          type: 'm.room.redaction',
+          event_id: '$redaction',
+          sender: AGENT,
+          origin_server_ts: 2,
+          content: { redacts: id },
+          unsigned: {},
+        },
+      },
+    }),
+  });
+const durable = (status: string, body = 'See https://example.org/docs'): IContent => ({
   msgtype: 'm.text',
-  body: 'See https://example.org/docs',
+  body,
   'io.mindroom.stream_status': status,
 });
+const sidecarCheckpoint: IContent = {
+  ...durable('streaming', 'Preview'),
+  msgtype: 'm.file',
+  url: 'mxc://example/sidecar',
+  'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+};
 
 describe('LiveReplyMessageContent', () => {
-  const mx = { getUserId: () => '@viewer:example', getRoom: () => null } as unknown as MatrixClient;
+  const mx = { getUserId: () => VIEWER, getRoom: () => null } as unknown as MatrixClient;
   let renderer: ReactTestRenderer | undefined;
+  let scroller: HTMLDivElement;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    setKnownMindroomAgents(VIEWER, new Set([AGENT]));
+    scroller = document.createElement('div');
+    document.body.append(scroller);
+    scroller.scrollTop = 500;
+  });
 
   afterEach(() => {
     act(() => renderer?.unmount());
     renderer = undefined;
     getLiveReplyStore(mx).clear();
+    setKnownMindroomAgents(VIEWER, new Set());
+    scroller.remove();
+    window.dispatchEvent(new Event('touchcancel'));
+    vi.runOnlyPendingTimers();
+    vi.useRealTimers();
   });
 
-  const renderedUrlPreview = (content: IContent) => {
+  function Harness({
+    content,
+    classic,
+    event,
+  }: {
+    content: IContent;
+    classic: boolean;
+    event: MatrixEvent;
+  }) {
+    const getReaderScrollWait = useReaderScrollWait(classic ? scroller : null);
+    return (
+      <MatrixClientProvider value={mx}>
+        <LiveReplyMessageContent
+          getReaderScrollWait={classic ? getReaderScrollWait : undefined}
+          mEvent={event}
+          displayName="Agent"
+          msgType="m.text"
+          ts={1}
+          getContent={(() => content) as never}
+          urlPreview
+          htmlReactParserOptions={{}}
+          linkifyOpts={{}}
+        />
+      </MatrixClientProvider>
+    );
+  }
+  const render = (content: IContent, classic = false, event = reply()) => {
+    const node = <Harness content={content} classic={classic} event={event} />;
     act(() => {
-      renderer = create(
-        <MatrixClientProvider value={mx}>
-          <LiveReplyMessageContent
-            mEvent={reply}
-            displayName="Agent"
-            msgType="m.text"
-            ts={1}
-            getContent={(() => content) as never}
-            urlPreview
-            htmlReactParserOptions={{}}
-            linkifyOpts={{}}
-          />
-        </MatrixClientProvider>
-      );
+      if (renderer) renderer.update(node);
+      else renderer = create(node);
     });
-    return renderer?.root.findByType('render-message-content' as never).props.urlPreview;
   };
-
-  it('holds URL previews while live frames show over the reply', () => {
+  const shown = () => renderer!.root.findByType('render-message-content' as never).props;
+  const ingest = (seq: number, md: string) =>
     act(() =>
       getLiveReplyStore(mx).ingest(
         ROOM,
@@ -69,9 +121,9 @@ describe('LiveReplyMessageContent', () => {
         {
           reply: REPLY,
           sid: '1761858000123-0a1b2c3d',
-          seq: 0,
+          seq,
           snapshot: {
-            md: 'See https://exa',
+            md,
             reasoning: '',
             tools: [],
             status: 'streaming',
@@ -82,60 +134,109 @@ describe('LiveReplyMessageContent', () => {
         Date.now()
       )
     );
+  const wheel = () => scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }));
+  const scroll = () => {
+    scroller.scrollTop -= 10;
+    scroller.dispatchEvent(new Event('scroll'));
+  };
+  const advance = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
 
-    expect(renderedUrlPreview(durable('streaming'))).toBe(false);
+  it('holds URL previews while live frames show over the reply', () => {
+    ingest(0, 'See https://exa');
+    render(durable('streaming'));
+    expect(shown().urlPreview).toBe(false);
   });
 
   it('shows URL previews of the final edit', () => {
-    expect(renderedUrlPreview(durable('completed'))).toBe(true);
+    render(durable('completed'));
+    expect(shown().urlPreview).toBe(true);
   });
 
   it('passes msgType="m.text" when a live frame overlays an m.file long-text checkpoint', () => {
-    act(() =>
-      getLiveReplyStore(mx).ingest(
-        ROOM,
-        AGENT,
-        {
-          reply: REPLY,
-          sid: '1761858000123-0a1b2c3d',
-          seq: 1,
-          snapshot: {
-            md: 'Live reply text',
-            reasoning: '',
-            tools: [],
-            status: 'streaming',
-            activity: '',
-            segments: [],
-          },
-        },
-        Date.now()
-      )
-    );
-    const sidecarCheckpoint: IContent = {
-      msgtype: 'm.file',
-      body: 'Preview',
-      url: 'mxc://example/sidecar',
-      'io.mindroom.stream_status': 'streaming',
-      'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
-    };
-    act(() => {
-      renderer = create(
-        <MatrixClientProvider value={mx}>
-          <LiveReplyMessageContent
-            mEvent={reply}
-            displayName="Agent"
-            msgType="m.file"
-            ts={1}
-            getContent={(() => sidecarCheckpoint) as never}
-            urlPreview
-            htmlReactParserOptions={{}}
-            linkifyOpts={{}}
-          />
-        </MatrixClientProvider>
-      );
-    });
-    const renderedProps = renderer!.root.findByType('render-message-content' as never).props;
-    expect(renderedProps.msgType).toBe('m.text');
-    expect(renderedProps.getContent().msgtype).toBe('m.text');
+    ingest(1, 'Live reply text');
+    render(sidecarCheckpoint);
+    expect(shown().msgType).toBe('m.text');
+    expect(shown().getContent().msgtype).toBe('m.text');
   });
+
+  it('coalesces durable-only edits arriving mid-wheel-scroll, then shows the latest at rest', async () => {
+    render(durable('streaming', 'First line'), true);
+    wheel();
+    scroll();
+    render(durable('streaming', 'Second line'), true);
+    expect(shown().getContent().body).toBe('First line');
+    await advance(100);
+    scroll();
+    render(durable('streaming', 'Third line'), true);
+    await advance(100);
+    expect(shown().getContent().body).toBe('First line');
+    scroller.dispatchEvent(new Event('scrollend'));
+    await advance(SCROLL_QUIESCENCE_IDLE_MS);
+    expect(shown().getContent().body).toBe('Third line');
+  });
+
+  it('holds the body, type and preview policy of an ephemeral reply through a drag and momentum', async () => {
+    render(sidecarCheckpoint, true);
+    scroller.dispatchEvent(new Event('touchstart', { bubbles: true }));
+    scroller.dispatchEvent(new Event('touchmove', { bubbles: true }));
+    scroll();
+    ingest(1, 'First frame');
+    await advance(2 * SCROLL_QUIESCENCE_IDLE_MS);
+    expect(shown().getContent().body).toBe('Preview');
+    expect(shown().msgType).toBe('m.file');
+    expect(shown().urlPreview).toBe(true);
+    scroller.dispatchEvent(new Event('touchend', { bubbles: true }));
+    scroll();
+    ingest(2, 'Latest frame');
+    await advance(100);
+    expect(shown().getContent().body).toBe('Preview');
+    scroller.dispatchEvent(new Event('scrollend'));
+    await advance(SCROLL_QUIESCENCE_IDLE_MS);
+    expect(shown().getContent().body).toBe('Latest frame');
+    expect(shown().msgType).toBe('m.text');
+    expect(shown().urlPreview).toBe(false);
+  });
+
+  it.each([
+    'completed',
+    'approval_pending',
+    'redaction',
+    'different room',
+    'different reply',
+    'trust loss',
+  ])('immediately bypasses a hold on %s', (reason) => {
+    render(durable('streaming', 'First line'), true);
+    wheel();
+    scroll();
+    render(durable('streaming', 'Pending line'), true);
+    expect(shown().getContent().body).toBe('First line');
+    if (reason === 'trust loss') {
+      act(() => setKnownMindroomAgents(VIEWER, new Set()));
+      expect(shown().getContent().body).toBe('Pending line');
+      return;
+    }
+    const event = reply(
+      reason === 'different room' ? '!other:example' : ROOM,
+      reason === 'redaction',
+      reason === 'different reply' ? '$other' : REPLY
+    );
+    const status = reason === 'completed' || reason === 'approval_pending' ? reason : 'streaming';
+    const next = reason === 'redaction' ? event.getContent() : durable(status, 'New body');
+    render(next, true, event);
+    expect(shown().getContent().body).toBe(next.body);
+  });
+
+  it.each([true, false])(
+    'shows idle Classic and non-Classic updates immediately (Classic: %s)',
+    (classic) => {
+      render(durable('streaming', 'First line'), classic);
+      if (!classic) wheel();
+      scroll(); // A programmatic scroll alone must not start a hold in Classic.
+      render(durable('streaming', 'Second line'), classic);
+      expect(shown().getContent().body).toBe('Second line');
+    }
+  );
 });

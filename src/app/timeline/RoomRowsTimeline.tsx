@@ -57,6 +57,7 @@ import { getKnownThreadReplyCount, isThreadReplyEvent } from '../event-store/thr
 import { isIgnoredFilterActive } from '../event-store/threads/roomThreadOverviewModel';
 import { useViewScopedFlag, useViewScopedState } from './roomTimelineViewScope';
 import { useLatestPinAsked, useTimelineRowJumps } from './roomTimelineScroll';
+import { useReaderScrollWait } from './useReaderScrollWait';
 import {
   useRetryAfterPageWithoutRows,
   useRoomWindowPaginator,
@@ -165,6 +166,7 @@ export function RoomRowsTimeline({
     scrollToBottomRef: state.scrollToBottomRef,
   });
   const { scrollRef, scrollElement, getScrollElement, latestAtTopRef, bottomFollow } = scroll;
+  const getReaderScrollWait = useReaderScrollWait(showThreadRepliesInRoom ? scrollElement : null);
   const unreadMarkerShown = useShownInScrollArea(unreadMarker, scrollElement);
   const readerScrolledRef = useViewScopedFlag(viewKey);
 
@@ -174,6 +176,7 @@ export function RoomRowsTimeline({
     editor: props.editor,
     scrollRef,
     showThreadRepliesInRoom,
+    getReaderScrollWait,
     messageLayout: settings.messageLayout,
     messageSpacing: settings.messageSpacing,
     hideActivity: settings.hideActivity,
