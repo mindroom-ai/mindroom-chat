@@ -3947,6 +3947,52 @@ it('shows a new live match on return to a Space whose filter matched nothing', a
   expect(warm.result.current.displayKeys).toEqual([live.key]);
 });
 
+const stubResizeObserver = () =>
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+
+it('keeps a room filter loading until a warm Space restores its cached matches', async () => {
+  stubResizeObserver();
+  await save(GARDEN, 'Cached garden notes');
+  const { room, space, store, wrapper } = coldVisit([ORCHARD, GARDEN]);
+  const children = [room, room.client.getRoom(GARDEN)!];
+  for (const child of children) vi.mocked(child.fetchRoomThreads).mockResolvedValue(undefined);
+  const live = liveBench(room);
+  store.set(crossRoomThreadIndexAtom, {
+    ...store.get(crossRoomThreadIndexAtom),
+    entries: new Map([[live.key, live]]),
+    bootstrapped: true,
+  });
+  store.set(roomThreadFilterAtomFamily(ME, space.roomId), {
+    ...createDefaultThreadFilterState(),
+    scope: { include: [`room:${GARDEN}`] },
+  });
+  const page = <AllThreadsView scope={{ kind: 'space', space }} />;
+  const view = render(page, { wrapper });
+  await screen.findByText('Cached garden notes');
+  await waitFor(() => expect(children.every(roomThreadListIsListed)).toBe(true));
+  view.rerender(null);
+
+  const cached = await loadAllThreadsCheckpoint(SESSION, [ORCHARD, GARDEN], { global: false });
+  let release!: () => void;
+  const pending = new Promise<typeof cached>((resolve) => {
+    release = () => resolve(cached);
+  });
+  vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint').mockReturnValueOnce(pending);
+  view.rerender(page);
+  expect(view.container.querySelector('[data-thread-count]')?.textContent).toBe('0');
+  expect(view.container.querySelector('[data-space-threads-loading]')).not.toBeNull();
+  expect(screen.queryByText('No threads match current filters.')).toBeNull();
+  release();
+  await screen.findByText('Cached garden notes');
+});
+
 it.each(['columns', 'group'] as const)('keeps Space %s warm on return', async (layout) => {
   const stored = fact('$root', 'Stored orchard notes');
   stored.presentation.mentionsViewer = false;
@@ -3966,14 +4012,7 @@ it.each(['columns', 'group'] as const)('keeps Space %s warm on return', async (l
   if (layout === 'columns')
     store.set(getCompactRoomSectionsAtom(ME), { type: 'TOGGLE_FOLD', id: 'quiet' });
   vi.spyOn(compactColumnsAvailable, 'useCompactColumnsAvailable').mockReturnValue(true);
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-  );
+  stubResizeObserver();
   const live = liveBench(room);
   store.set(crossRoomThreadIndexAtom, {
     ...store.get(crossRoomThreadIndexAtom),

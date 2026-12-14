@@ -178,7 +178,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
               }}
               hasMindroomAgents={hasMindroomAgents}
               threadCount={displayKeys.length}
-              countPending={!checkpoint.ready}
+              countPending={!checkpoint.displayReady}
               totalThreadCount={result.scopedTotalCount}
               statusCounts={result.statusCounts}
               ignoredCount={result.ignoredCount}

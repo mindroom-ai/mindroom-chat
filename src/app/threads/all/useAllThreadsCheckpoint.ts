@@ -148,14 +148,14 @@ export function useAllThreadsCheckpoint({
   }, [global, mx, sessionId, visit]);
   const [revision, refresh] = useReducer((n: number) => n + 1, 0);
   const [windowVersion, refreshWindow] = useReducer((n: number) => n + 1, 0);
-  // Wait for local restore on a cold visit. A previously shown Space can use live entries now.
   const ready =
     paused ||
     !!visit.placement ||
     !visit.locationLease ||
     !isCacheStoreWriteLeaseCurrent(visit.locationLease) ||
-    (global === false && spaceShown && live.length > 0) ||
     [...roomById.values()].every((room) => visit.rooms.get(room.roomId)?.room === room);
+  // Warm Space cards and counts need not wait, but empty states still use ready.
+  const displayReady = ready || (global === false && spaceShown && live.length > 0);
   const userId = engine ? mx.getSafeUserId() : '';
   const subscribe = useCallback(
     (notify: () => void) =>
@@ -294,7 +294,7 @@ export function useAllThreadsCheckpoint({
   const merged = useMemo(() => {
     // Receipts can change read boundaries for an entire room, never a different one.
     void [memberVersion, windowVersion];
-    if (!ready || !sessionId) return { entries: ready ? live : [] };
+    if (!displayReady || !sessionId) return { entries: displayReady ? live : [] };
     const entries = new Map<string, CrossRoomThreadIndexEntry>();
     const catalogue: Candidate[] = [];
     type Input = CrossRoomThreadIndexEntry | 'listed' | undefined;
@@ -387,10 +387,10 @@ export function useAllThreadsCheckpoint({
     });
     return { entries: [...entries.values()], roots, catalogue, workflowDeadline };
   }, [
+    displayReady,
     global,
     live,
     memberVersion,
-    ready,
     projections,
     roomById,
     roomReads,
@@ -511,6 +511,7 @@ export function useAllThreadsCheckpoint({
     hasMore: !!visit.next,
     loadMore,
     ready,
+    displayReady,
     priority: visit.placement?.priority ?? NO_PRIORITY,
     coldPosition: visit.placement?.coldPosition ?? false,
     restored: !!visit.placement,
