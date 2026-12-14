@@ -25,7 +25,7 @@ vi.mock('../../rich-text/CustomHtml.css', () => ({
   Mention: () => 'Mention',
   MessageLinkPill: 'MessageLinkPill',
   ThreadMessageLinkPill: 'ThreadMessageLinkPill',
-  ThreadMessageLinkIcon: 'ThreadMessageLinkIcon',
+  ThreadMessageLinkLeading: 'ThreadMessageLinkLeading',
   ThreadMessageLinkLabel: 'ThreadMessageLinkLabel',
   ThreadMessageLinkRoom: 'ThreadMessageLinkRoom',
   Spoiler: () => 'Spoiler',
@@ -52,14 +52,20 @@ const ALIAS = '#harbor:example.org';
 const ROOT_ID = '$root';
 const REPLY_ID = '$reply';
 const PLAIN_ID = '$plain';
+const STARTER_ID = '@planner:example.org';
+const AVATAR_MXC = 'mxc://example.org/planner';
+const AVATAR_URL = 'https://example.org/_matrix/media/v3/thumbnail/example.org/planner';
 const LINK = (room: string, event: string) => `https://matrix.to/#/${room}/${event}`;
 const TITLE = 'Prepare the launch checklist';
 const TITLE_ID = '$notice';
 let sessionId: string | undefined;
 let thread: { events?: MatrixEvent[]; timeline?: MatrixEvent[] } | null = {};
 let rootEvent: MatrixEvent | undefined;
+let starterAvatar: string | undefined;
 let encryptedRoom = false;
 
+const startedThread = () =>
+  new MatrixEvent({ event_id: ROOT_ID, room_id: ROOM_ID, sender: STARTER_ID });
 const reply = new MatrixEvent({
   event_id: REPLY_ID,
   room_id: ROOM_ID,
@@ -99,6 +105,8 @@ const client = {
       ? {
           roomId,
           name: 'Harbor operations',
+          getMember: (id: string) =>
+            id === STARTER_ID ? { getMxcAvatarUrl: () => starterAvatar } : null,
           getThread,
           hasEncryptionStateEvent: () => encryptedRoom,
           findEventById: (eventId: string) => {
@@ -112,6 +120,8 @@ const client = {
       : null,
   getRooms: () => [client.getRoom(ROOM_ID)],
   getUserId: () => '@reader:example.org',
+  getHomeserverUrl: () => 'https://example.org',
+  mxcUrlToHttp: (mxc: string) => (mxc === AVATAR_MXC ? AVATAR_URL : null),
 } as unknown as MatrixClient;
 
 let renderer: ReactTestRenderer | undefined;
@@ -123,6 +133,7 @@ afterEach(() => {
   sessionId = undefined;
   thread = {};
   rootEvent = undefined;
+  starterAvatar = undefined;
   encryptedRoom = false;
 });
 
@@ -273,16 +284,33 @@ describe('links to messages', () => {
     [ROOM_ID, ALIAS, ROOT_ID, ''],
     [OTHER_ROOM_ID, ROOM_ID, REPLY_ID, '\u00a0·\u00a0#Harbor operations'],
   ])(
-    'labels an event in %s linking to %s/%s with its thread title',
+    'labels an event in %s linking to %s/%s with its thread title and starter avatar',
     (viewed, room, event, suffix) => {
       storeTitle();
+      rootEvent = startedThread();
+      starterAvatar = AVATAR_MXC;
+      if (event === REPLY_ID) thread = null; // The room has the events but no live SDK Thread.
       const href = LINK(room, event);
       const root = render(renderMatrixMention(client, viewed, href, makeMentionCustomProps()));
       expect(textOf(root)).toBe(`${TITLE}${suffix}`);
       expect(linkOf(root).props.title).toBe(`${TITLE}\n${href}`);
       expect(linkOf(root).props['data-mention-event-id']).toBe(event);
+      const image = linkOf(root).findByType('img');
+      expect(image.props).toMatchObject({ src: AVATAR_URL, alt: '' });
+      expect(linkOf(root).findAllByType(Icon)).toHaveLength(0);
     }
   );
+
+  it('uses the normal avatar fallback for the starter of an unsummarized thread', () => {
+    rootEvent = startedThread();
+    const root = render(mention(LINK(ROOM_ID, REPLY_ID)));
+    const link = linkOf(root);
+    const fallback = link.find(
+      (node) => node.type === 'span' && node.props['data-avatar-fallback-id'] === STARTER_ID
+    );
+    expect(fallback.findByType(Icon).props.src).toBe(Icons.User);
+    expect(textOf(root)).toBe('Thread in #Harbor operations');
+  });
 
   it('prefers a newer SDK timeline title over the shared summary', () => {
     storeTitle();
@@ -355,7 +383,9 @@ describe('links to messages', () => {
       type: 'm.room.message',
       unsigned: { 'm.relations': { 'm.thread': { 'io.mindroom.title': titleEvent().event } } },
     });
-    expect(textOf(render(mention(LINK(ROOM_ID, ROOT_ID))))).toBe(TITLE);
+    const root = render(mention(LINK(ROOM_ID, ROOT_ID)));
+    expect(textOf(root)).toBe(TITLE);
+    expect(linkOf(root).findByType(Icon).props.src).toBe(Icons.Thread);
   });
 
   it('updates a mounted link when a title arrives and drops it when the notice is redacted', () => {

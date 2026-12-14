@@ -333,6 +333,7 @@ const installMacBridge = (
     removeController: vi.fn(async () => ({ ok: true as const, value: snapshot })),
     revokeAccount: vi.fn(async () => ({ ok: true as const, value: snapshot })),
     revokeAll: vi.fn(async () => ({ ok: true as const, value: snapshot })),
+    checkDirectCapture: vi.fn(async () => ({ ok: true as const, value: undefined })),
     requestPermission: vi.fn(async () => ({ ok: true as const, value: snapshot })),
     relaunch: vi.fn(async () => ({ ok: true as const, value: undefined })),
     listInstalledApps: vi.fn(async () => ({ ok: true as const, value: [] })),

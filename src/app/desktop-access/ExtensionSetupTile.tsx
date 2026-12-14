@@ -8,14 +8,12 @@ import type {
 } from '../lib/desktopBridge';
 import { copyToClipboard } from '../lib/dom';
 import { errorMessage } from '../lib/errorMessage';
-import { externalOpenProps, isDesktopApp } from '../lib/nativeShell';
 import { SettingTile } from '../ui/SettingTile';
+import { KitButton } from '../ui/kit/Button';
 import { openBrowserExtensionDir } from './desktopAccessController';
 import { useDesktopT } from './desktopAccessHelpers';
+import { ExtensionStoreButton } from './ExtensionStoreButton';
 import * as css from './desktopAccess.css';
-
-export const CHROME_WEB_STORE_URL =
-  'https://chromewebstore.google.com/detail/mindroom-browser-control/fhemaejefdfpeohidegklmbpbnbbinij';
 
 const COPIED_RESET_MS = 2000;
 const BRAVE_EXTENSIONS_URL = 'brave://extensions';
@@ -31,6 +29,8 @@ type ExtensionSetupTileProps = {
   browserExtension: DesktopAccessBrowserExtensionInstall | null;
   extensionPeer?: DesktopAccessExtensionPeer | null;
   disabled?: boolean;
+  hideStoreInstall?: boolean;
+  onRetryInstall?: () => void;
 };
 
 const parseExtensionVersion = (version: string | null): bigint[] | null =>
@@ -168,6 +168,8 @@ export function ExtensionSetupTile({
   browserExtension,
   extensionPeer = null,
   disabled = false,
+  hideStoreInstall = false,
+  onRetryInstall,
 }: ExtensionSetupTileProps) {
   const { t } = useTranslation();
   const dt = useDesktopT();
@@ -235,7 +237,9 @@ export function ExtensionSetupTile({
   const description =
     !installed && !syncError
       ? t('featureUi.desktopAccess.browserControl.extensionUpdateHelperNote')
-      : t('featureUi.desktopAccess.browserControl.extensionDescription');
+      : installed && !hideStoreInstall
+        ? t('featureUi.desktopAccess.browserControl.extensionDescription')
+        : null;
 
   return (
     <SettingTile>
@@ -244,9 +248,11 @@ export function ExtensionSetupTile({
         extensionPeer={extensionPeer}
         title={title}
       />
-      <Text priority="300" size="T200">
-        {description}
-      </Text>
+      {description && (
+        <Text priority="300" size="T200">
+          {description}
+        </Text>
+      )}
       <Text priority="300" size="T200">
         {dt(
           'featureUi.desktopAccess.settings.extensionOnThisMacDescription',
@@ -254,32 +260,26 @@ export function ExtensionSetupTile({
         )}
       </Text>
       {!installed && syncError && (
-        <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
-          {syncError}
-        </Text>
+        <>
+          <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
+            {syncError}
+          </Text>
+          {onRetryInstall && (
+            <Box alignItems="Center">
+              <KitButton size="sm" disabled={disabled} onClick={onRetryInstall}>
+                {dt('featureUi.desktopAccess.actions.tryAgain', 'Try again')}
+              </KitButton>
+            </Box>
+          )}
+        </>
       )}
       {installed && (
         <div className={css.ExtensionPanelBody}>
-          <Box alignItems="Center" gap="200" wrap="Wrap">
-            <Button
-              type="button"
-              size="300"
-              radii="300"
-              variant="Primary"
-              fill="Soft"
-              disabled={disabled}
-              after={<Icon size="100" src={Icons.External} aria-hidden />}
-              {...externalOpenProps(CHROME_WEB_STORE_URL)}
-              onClick={() => {
-                if (!isDesktopApp())
-                  window.open(CHROME_WEB_STORE_URL, '_blank', 'noopener,noreferrer');
-              }}
-            >
-              <Text size="B300">
-                {t('featureUi.desktopAccess.browserControl.installFromChromeWebStore')}
-              </Text>
-            </Button>
-          </Box>
+          {!hideStoreInstall && (
+            <Box alignItems="Center" gap="200" wrap="Wrap">
+              <ExtensionStoreButton disabled={disabled} />
+            </Box>
+          )}
           {syncError && (
             <Text size="T200" priority="300" role="note">
               {syncError}

@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { pixelDifference, sampleScreenshot } from '../helpers/glassVisual';
 import { pressTab } from '../helpers/keyboard';
 import { standInVisualViewport } from '../helpers/keyboardViewport';
 
@@ -160,6 +161,13 @@ for (const phone of [false, true]) {
     test.beforeEach(async ({ page }) => {
       await page.goto(`${path}?theme=${phone ? 'midnight' : 'light'}`);
       await openInspector(page);
+    });
+
+    test('keeps the form actions on the same surface as its fields @webkit', async ({ page }) => {
+      const save = inspector(page).getByRole('button', { name: 'Save changes' });
+      const footer = save.locator('../..');
+      await expect(footer).toHaveCSS('border-top-width', '0px');
+      await expect(footer).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     });
 
     test('commits a title on Enter and reverts Escape without dismissing the sheet @webkit', async ({
@@ -519,6 +527,157 @@ test('gives bare chip labels size-specific typography that scales with chip heig
   }
 });
 
+test.describe('floating phone inspector', () => {
+  const width = 390;
+  const height = 844;
+  test.use({ viewport: { width, height }, hasTouch: true });
+
+  const openPhoneInspector = async (page: Page) => {
+    const sheet = await openInspector(page);
+    // The dialog role is on the focus wrapper. Folds animates the modal inside it.
+    const modal = sheet.locator(':scope > div').first();
+    await modal.evaluate((element) =>
+      Promise.all(element.getAnimations().map((animation) => animation.finished))
+    );
+    return { sheet, modal };
+  };
+
+  test('fits a short form in a rounded card with dismissable gutters @webkit', async ({ page }) => {
+    await page.goto(path);
+    const { sheet, modal } = await openPhoneInspector(page);
+    const card = await bounds(sheet);
+    expect(await bounds(modal)).toEqual(card);
+    expect(card.left).toBeGreaterThanOrEqual(10);
+    expect(card.right).toBeLessThanOrEqual(width - 10);
+    expect(card.bottom).toBeLessThanOrEqual(height - 10);
+    expect(Math.abs(card.left - (width - card.right))).toBeLessThanOrEqual(1);
+    expect(card.height).toBeLessThan(Math.min(700, height * 0.85));
+    await expect(modal).toHaveCSS('transform', 'none');
+    for (const corner of ['top-left', 'top-right', 'bottom-left', 'bottom-right']) {
+      await expect(modal).toHaveCSS(`border-${corner}-radius`, '20px');
+    }
+    const hint = await bounds(sheet.getByText('Shown on the trail card.', { exact: true }));
+    const save = await bounds(sheet.getByRole('button', { name: 'Save changes' }));
+    expect(save.top - hint.bottom).toBeGreaterThan(0);
+    expect(save.top - hint.bottom).toBeLessThan(50);
+
+    const y = card.top + card.height / 2;
+    const gutters = [
+      [5, y],
+      [width - 5, y],
+      [width / 2, height - 5],
+    ] as const;
+    for (const [index, [x, tapY]] of gutters.entries()) {
+      if (index !== 0) await openPhoneInspector(page);
+      await page.touchscreen.tap(x, tapY);
+      await expect(sheet, `Dismisses on a tap at (${x}, ${tapY})`).toBeHidden();
+    }
+  });
+
+  test('applies a date preset tapped above the card without dismissing the sheet @webkit', async ({
+    page,
+  }) => {
+    await page.goto(path);
+    const { sheet } = await openPhoneInspector(page);
+    const due = sheet.getByRole('button', { name: 'Due date', exact: true });
+    await due.tap();
+    const popup = sheet.getByRole('dialog', { name: 'Due date', exact: true });
+    const preset = popup.getByRole('button', { name: 'Tomorrow after the trail walk' });
+    await expect(preset).toBeVisible();
+    expect((await bounds(preset)).bottom).toBeLessThanOrEqual((await bounds(sheet)).top);
+    await preset.tap();
+    await expect(popup).toBeHidden();
+    await expect(sheet).toBeVisible();
+    await expect(due).toContainText('Jun 13, 2030');
+  });
+
+  test('caps a long form and scrolls its fields between pinned chrome @webkit', async ({
+    page,
+  }) => {
+    await page.goto(`${path}?longForm`);
+    const { sheet } = await openPhoneInspector(page);
+    const card = await bounds(sheet);
+    expect(card.height).toBeLessThanOrEqual(700);
+    expect(card.bottom).toBe(height - 10);
+
+    const header = sheet.locator('header');
+    const scroll = sheet.locator('[data-y-scrollbar-width]');
+    const notes = sheet.getByRole('textbox', { name: 'Notes' });
+    const save = sheet.getByRole('button', { name: 'Save changes' });
+    const actions = await bounds(save);
+    const viewport = await bounds(scroll);
+    expect(actions.top).toBeGreaterThan(viewport.bottom);
+    expect(card.bottom - actions.bottom).toBeLessThanOrEqual(18);
+    expect((await bounds(notes)).bottom).toBeGreaterThan(viewport.bottom);
+    await scroll.evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+    });
+    expect((await bounds(notes)).bottom).toBeLessThanOrEqual(viewport.bottom);
+    expect((await bounds(header)).top).toBe(viewport.top);
+    expect(await bounds(save)).toEqual(actions);
+  });
+
+  for (const theme of ['light', 'dark', 'midnight']) {
+    test(`paints a four-sided rim in ${theme} @webkit`, async ({ page, browserName }) => {
+      await page.goto(`${path}?theme=${theme}`);
+      const { modal } = await openPhoneInspector(page);
+      const { top, bottom, left, right } = await bounds(modal);
+      const x = (left + right) / 2;
+      // At mid-height we sample the side tint, not its transition from the top highlight.
+      const y = (top + bottom) / 2;
+      const expectPaintedEdges = async (inset: number) => {
+        const edges = [
+          [
+            { x, y: top + inset },
+            { x, y: top + 5 },
+          ],
+          [
+            { x: right - 1 - inset, y },
+            { x: right - 5, y },
+          ],
+          [
+            { x, y: bottom - 1 - inset },
+            { x, y: bottom - 5 },
+          ],
+          [
+            { x: left + inset, y },
+            { x: left + 5, y },
+          ],
+        ];
+        const pixels = await sampleScreenshot(page, edges.flat());
+        for (const [index, edge] of ['top', 'right', 'bottom', 'left'].entries()) {
+          expect(
+            pixelDifference(pixels[index * 2]!, pixels[index * 2 + 1]!),
+            `${edge} rim`
+          ).toBeGreaterThan(9);
+        }
+      };
+      // The specular rim is just inside the normal border; only the border paints in opaque mode.
+      expect(await modal.evaluate((element) => getComputedStyle(element, '::before').padding)).toBe(
+        '1px'
+      );
+      await expectPaintedEdges(1);
+      const expectOpaque = async () => {
+        await expect(modal).toHaveCSS('backdrop-filter', 'none');
+        expect(
+          await modal.evaluate((element) => getComputedStyle(element, '::before').display)
+        ).toBe('none');
+        await expectPaintedEdges(0);
+      };
+      await page.emulateMedia({ contrast: 'more' });
+      await expectOpaque();
+      if (browserName === 'chromium') {
+        await page.emulateMedia({ contrast: null });
+        const devtools = await page.context().newCDPSession(page);
+        await devtools.send('Emulation.setEmulatedMedia', {
+          features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }],
+        });
+        await expectOpaque();
+      }
+    });
+  }
+});
+
 const keyboardViewport = async (page: Page, height: number, top: number, eventName = 'resize') => {
   const root = page.locator('html');
   await page.evaluate(
@@ -532,58 +691,61 @@ const keyboardViewport = async (page: Page, height: number, top: number, eventNa
 test.describe('phone with a keyboard-panned visual viewport', () => {
   test.use({ viewport: { width: 390, height: 793 }, hasTouch: true });
 
-  test('keeps the header, focused notes and pinned footer above the keyboard @webkit', async ({
-    context,
-    page,
-  }) => {
-    await standInVisualViewport(context);
-    await page.goto(path);
-    // Use a nonzero top inset like a native status bar so even the top edge of the header clears it.
-    await page.addStyleTag({ content: ':root { --app-inset-top: 20px; }' });
-    const sheet = await openInspector(page);
-    const notes = sheet.getByRole('textbox', { name: 'Notes' });
-    const save = sheet.getByRole('button', { name: 'Save changes' });
-    const header = sheet.locator('header');
-    const scroller = sheet.locator('[data-y-scrollbar-width]').filter({
-      has: page.getByRole('textbox', { name: 'Notes' }),
+  for (const form of ['short', 'long']) {
+    test(`keeps the ${form} form header, focused notes and pinned footer above the keyboard @webkit`, async ({
+      context,
+      page,
+    }) => {
+      await standInVisualViewport(context);
+      await page.goto(form === 'long' ? `${path}?longForm` : path);
+      // A large top inset makes the available space, not the 85% cap, limit the long form.
+      const topInset = 64;
+      await page.addStyleTag({ content: `:root { --app-inset-top: ${topInset}px; }` });
+      const sheet = await openInspector(page);
+      const notes = sheet.getByRole('textbox', { name: 'Notes' });
+      const save = sheet.getByRole('button', { name: 'Save changes' });
+      const header = sheet.locator('header');
+      const scroller = sheet.locator('[data-y-scrollbar-width]').filter({
+        has: page.getByRole('textbox', { name: 'Notes' }),
+      });
+      await notes.focus();
+
+      for (const top of [0, 170, 336]) {
+        await keyboardViewport(page, 457, top, top === 0 ? 'resize' : 'scroll');
+        await expect(notes).toBeFocused();
+        await expect(async () => {
+          const [dialog, titleBar, field, footer, viewport] = await Promise.all([
+            bounds(sheet),
+            bounds(header),
+            bounds(notes),
+            bounds(save),
+            bounds(scroller),
+          ]);
+          expect(dialog.top).toBeGreaterThanOrEqual(top + topInset + 12);
+          expect(dialog.bottom).toBeLessThanOrEqual(top + 457 - 10);
+          for (const control of [titleBar, field, footer]) {
+            expect(control.top).toBeGreaterThan(top);
+            expect(control.bottom).toBeLessThan(top + 457);
+          }
+          expect(field.top).toBeGreaterThanOrEqual(titleBar.bottom);
+          expect(field.bottom).toBeLessThanOrEqual(viewport.bottom);
+          expect(field.bottom).toBeLessThan(footer.top);
+        }).toPass({ timeout: 5000 });
+      }
+
+      await notes.blur();
+      await page.evaluate(() => window.__setKeyboardViewport!(793, 0, 'resize'));
+      await expect.poll(async () => (await bounds(sheet)).bottom).toBe(783);
+      await expect(page.locator('html')).toHaveCSS('--app-height', '');
+      await expect(page.locator('html')).toHaveCSS('--app-viewport-offset-top', '');
+
+      await notes.focus();
+      await keyboardViewport(page, 457, 0);
+      await expect.poll(async () => (await bounds(save)).bottom).toBeLessThan(457);
+      await save.tap();
+      await expect(sheet).toBeHidden();
     });
-    await notes.focus();
-
-    for (const top of [0, 170, 336]) {
-      await keyboardViewport(page, 457, top, top === 0 ? 'resize' : 'scroll');
-      await expect(notes).toBeFocused();
-      await expect(async () => {
-        const [dialog, titleBar, field, footer, viewport] = await Promise.all([
-          bounds(sheet),
-          bounds(header),
-          bounds(notes),
-          bounds(save),
-          bounds(scroller),
-        ]);
-        expect(dialog.top).toBeGreaterThanOrEqual(top + 20);
-        expect(dialog.bottom).toBeLessThanOrEqual(top + 457);
-        for (const control of [titleBar, field, footer]) {
-          expect(control.top).toBeGreaterThan(top);
-          expect(control.bottom).toBeLessThan(top + 457);
-        }
-        expect(field.top).toBeGreaterThanOrEqual(titleBar.bottom);
-        expect(field.bottom).toBeLessThanOrEqual(viewport.bottom);
-        expect(field.bottom).toBeLessThan(footer.top);
-      }).toPass({ timeout: 5000 });
-    }
-
-    await notes.blur();
-    await page.evaluate(() => window.__setKeyboardViewport!(793, 0, 'resize'));
-    await expect.poll(async () => (await bounds(sheet)).bottom).toBe(793);
-    await expect(page.locator('html')).toHaveCSS('--app-height', '');
-    await expect(page.locator('html')).toHaveCSS('--app-viewport-offset-top', '');
-
-    await notes.focus();
-    await keyboardViewport(page, 457, 0);
-    await expect.poll(async () => (await bounds(save)).bottom).toBeLessThan(457);
-    await save.tap();
-    await expect(sheet).toBeHidden();
-  });
+  }
 });
 
 const longTitle =

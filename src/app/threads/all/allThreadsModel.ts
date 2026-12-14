@@ -150,7 +150,7 @@ export const filterAndSortMultiRoomThreads = ({
         threadRootIds: orderedKeys,
         recordMap: keyedRecordMap,
         entryOf: (key) => entryByKey.get(key),
-        signalsOf: (entry) => signalsOf?.(entry),
+        signalsOf: (entry) => (entry ? signalsOf?.(entry) : undefined),
         pinnedRootIds: pinnedKeys,
         now: snoozeNow,
         quietNow,

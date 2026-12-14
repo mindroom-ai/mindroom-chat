@@ -365,7 +365,7 @@ describe('matrix-js-sdk Room.findEventById (patched)', () => {
       expect(lookUp(room, '$held')).toEqual(missed);
     });
 
-    it('through a full reset, and a late page into a timeline the reset dropped', () => {
+    it('through a full reset that rejects a late page on the dropped timeline', () => {
       const room = makeRoom();
       const thread = room.createThread(
         '$thread',
@@ -379,9 +379,9 @@ describe('matrix-js-sdk Room.findEventById (patched)', () => {
       expect(lookUp(room, '$old')).toEqual(missed);
 
       const late = threadEvent('$thread', '$late');
-      thread.timelineSet.addEventsToTimeline([late], true, false, dropped);
+      expect(thread.timelineSet.addEventsToTimeline([late], true, false, dropped)).toBe(false);
       expect(thread.timelineSet.getTimelines()).not.toContain(dropped);
-      expect(room.findEventById('$late')).toBe(late);
+      expect(lookUp(room, '$late')).toEqual(missed);
     });
 
     it('from what a thread held before the room registered it', () => {

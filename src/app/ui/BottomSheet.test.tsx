@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useState } from 'react';
-import { Text } from 'folds';
+import { Text, toRem } from 'folds';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installOverlayFocus } from '../lib/overlayFocus';
@@ -18,7 +18,11 @@ function Content() {
       <PopOut
         anchor={menu ? { x: 0, y: 0, width: 10, height: 10 } : undefined}
         content={
-          <button type="button" onKeyDown={(event) => event.key === 'Escape' && setMenu(false)}>
+          <button
+            type="button"
+            onClick={() => setMenu(false)}
+            onKeyDown={(event) => event.key === 'Escape' && setMenu(false)}
+          >
             Power
           </button>
         }
@@ -44,6 +48,13 @@ const open = () => {
   return close;
 };
 
+const tapAt = (target: HTMLElement, clientX: number, clientY: number) => {
+  const touch = { clientX, clientY };
+  fireEvent.touchStart(target, { touches: [touch], changedTouches: [touch] });
+  fireEvent.touchEnd(target, { touches: [], changedTouches: [touch] });
+  fireEvent.click(target, { detail: 1 });
+};
+
 beforeEach(() => {
   vi.stubGlobal(
     'ResizeObserver',
@@ -59,6 +70,57 @@ afterEach(() => {
 });
 
 describe('BottomSheet', () => {
+  it('sizes the rounded surface to its wrapper and fits content only on request', () => {
+    const view = (fitContent?: boolean) => (
+      <BottomSheet title="Helper" closeLabel="Close" requestClose={vi.fn()} fitContent={fitContent}>
+        Body
+      </BottomSheet>
+    );
+    const { rerender } = render(view());
+    const modal = screen.getByRole('dialog').querySelector<HTMLElement>(':scope > div')!;
+    expect(modal.style).toMatchObject({
+      borderRadius: toRem(20),
+      width: '100%',
+      maxWidth: '100%',
+    });
+    const cap = modal.style.maxHeight;
+    expect(cap).toContain('var(--app-height');
+    expect(cap).toContain('env(safe-area-inset-bottom, 0px)');
+    expect(modal.style.height).toBe(cap);
+    rerender(view(true));
+    expect(modal.style.height).toBe('auto');
+    expect(modal.style.maxHeight).toBe(cap);
+  });
+
+  it.each([false, true])('handles a gutter tap retargeted to a button (busy: %s)', (busy) => {
+    const close = vi.fn();
+    const action = vi.fn();
+    render(
+      <BottomSheet title="Helper" closeLabel="Close" requestClose={close} busy={busy}>
+        <button type="button" onClick={action}>
+          Action
+        </button>
+      </BottomSheet>
+    );
+    const dialog = screen.getByRole('dialog');
+    vi.spyOn(dialog, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 10, 100, 100));
+    const button = screen.getByRole('button', { name: 'Action' });
+    tapAt(button, 5, 40);
+    expect(action).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledTimes(busy ? 0 : 1);
+  });
+
+  it('lets a nested menu option above the card receive a tap', () => {
+    const close = open();
+    const dialog = screen.getByRole('dialog');
+    vi.spyOn(dialog, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 10, 100, 100));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Moderator' }));
+    const option = within(dialog).getByRole('button', { name: 'Power' });
+    tapAt(option, 40, 5);
+    expect(option.isConnected).toBe(false);
+    expect(close).not.toHaveBeenCalled();
+  });
+
   it('truncates the default title without shortening the dialog name', () => {
     const title = 'long-unbroken-title-'.repeat(8);
     const { container } = render(

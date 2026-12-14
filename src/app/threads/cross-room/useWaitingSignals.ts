@@ -3,6 +3,7 @@ import { useAtomValue } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { hasForegroundWaitingSignal } from '../../event-store/threads/threadWorkflow';
 import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
+import { buildRoomThreadSignalsEntry } from './crossRoomThreadIndex';
 import { useWorkflowDeadline } from './useWorkflowDeadline';
 import { noEntriesAtom, roomEntriesAtom } from './roomThreadEntries';
 import { getThreadSignalsReader, subscribeRoomSignals } from './threadSignalsReader';
@@ -74,7 +75,7 @@ export const useWaitingThreadIds = (
     let expiry: number | undefined;
     const reader = getThreadSignalsReader(mx);
     for (const id of candidateRootIds) {
-      const entry = entries.get(id);
+      const entry = entries.get(id) ?? buildRoomThreadSignalsEntry(room, id, userId);
       if (!entry) continue;
       const signals = reader.read(room, entry, userId, now);
       if (!hasForegroundWaitingSignal(signals)) continue;

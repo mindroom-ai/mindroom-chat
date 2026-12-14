@@ -5,6 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { app, dialog, shell } from 'electron';
 import { tryDesktopAccountKey } from '../../src/app/lib/desktopAccountKey';
 import {
+  hasDesktopGuiPolicy,
   needsDesktopAccessRevoke,
   selectPendingShellApproval,
 } from '../../src/app/lib/desktopAccessStatus';
@@ -1658,6 +1659,34 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
         await devicePermissions.request(client, permission);
         return syncUi();
       }),
+
+    async checkDirectCapture(): Promise<DesktopResult<void>> {
+      if (!consumeGesture()) return { ok: false, code: 'NO_USER_GESTURE' };
+      // This optional check only talks to the running helper. It never connects or starts one.
+      const unavailable = { ok: false, code: 'DIRECT_CAPTURE_CHECK_UNAVAILABLE' } as const;
+      if (
+        stopped ||
+        stopPromise ||
+        setupWork ||
+        isRevoking() ||
+        !bridge?.isRunning() ||
+        !getHelperSlots().some(([, slot]) => hasDesktopGuiPolicy(slot.config))
+      )
+        return unavailable;
+      const { permissions, relaunchRequired } = devicePermissions.read();
+      if (
+        !permissions.gui_permissions_ready ||
+        relaunchRequired ||
+        !permissions.direct_capture_check_supported
+      )
+        return unavailable;
+      try {
+        await bridge.request('check_direct_capture', {});
+        return { ok: true, value: undefined };
+      } catch {
+        return { ok: false, code: 'DIRECT_CAPTURE_CHECK_FAILED' };
+      }
+    },
 
     async relaunch(): Promise<DesktopResult<void>> {
       if (!consumeGesture()) return { ok: false, code: 'NO_USER_GESTURE' };

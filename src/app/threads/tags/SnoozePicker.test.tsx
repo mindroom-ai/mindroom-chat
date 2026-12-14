@@ -162,11 +162,14 @@ describe('SnoozePicker', () => {
     expect(onPick).not.toHaveBeenCalled();
   });
 
-  it('shows the presets and the custom time together in a sheet on phones', () => {
+  it('shows the presets and the custom time together in a content-sized phone sheet', () => {
     const { onPick, onClose } = renderPicker(ScreenSize.Mobile);
 
     const sheet = document.querySelector('[role="dialog"]');
     expect(sheet?.getAttribute('aria-label')).toBe('Snooze until');
+    const modal = sheet?.querySelector<HTMLElement>(':scope > div');
+    expect(modal?.style.height).toBe('auto');
+    expect(modal?.style.maxHeight).toContain('var(--app-height');
     expect(document.querySelector('[role="menu"]')).toBeNull();
     expect(sheet?.querySelector('input[type="datetime-local"]')).not.toBeNull();
 

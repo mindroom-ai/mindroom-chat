@@ -41,3 +41,14 @@ export const Header = style({
   },
 });
 export const Content = style({ paddingBlock: toRem(16), paddingInline: toRem(18) });
+export const Footer = style({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'flex-end',
+  gap: toRem(8),
+  flexShrink: 0,
+  backgroundColor: 'transparent',
+  paddingInline: toRem(18),
+  paddingBlockStart: toRem(8),
+  paddingBlockEnd: toRem(16),
+});

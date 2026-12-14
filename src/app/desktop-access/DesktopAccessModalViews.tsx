@@ -1,10 +1,15 @@
 import type { ComponentProps, ReactNode } from 'react';
 import classNames from 'classnames';
 import { Box, Button, Icon, Icons, Spinner, Text, color } from 'folds';
-import { fullAccessControlState, type ScopedDesktopAccess } from '../lib/desktopAccessStatus';
+import {
+  fullAccessControlState,
+  hasDesktopGuiPolicy,
+  type ScopedDesktopAccess,
+} from '../lib/desktopAccessStatus';
 import type { DesktopPairingStep } from './desktopAccessController';
 import {
   findPairedController,
+  fullAccessDisclosure,
   isControllerFullAccess,
   useDesktopT,
   type DesktopT,
@@ -273,13 +278,7 @@ const FullAccessDisclosure = ({
             )}
           </Text>
         )}
-        <Text size="T300">
-          {dt(
-            'featureUi.desktopAccess.consent.fullDisclosure',
-            '{{agent}} can see your screen, control every app, and run shell commands as your macOS user without asking, including after restart. Stop anytime from the menu bar.',
-            { agent }
-          )}
-        </Text>
+        <Text size="T300">{fullAccessDisclosure(dt, agent)}</Text>
       </Box>
     </div>
   );
@@ -397,7 +396,10 @@ export function DesktopAccessManage({
             {onRetry && <TryAgain onClick={onRetry} />}
           </Box>
         ) : !pairingMissing ? (
-          <PermissionsRow snapshot={snapshot} />
+          <PermissionsRow
+            snapshot={snapshot}
+            offerDirectCapture={!busy && hasDesktopGuiPolicy(snapshot.status?.config)}
+          />
         ) : null}
         {canUpgrade && (
           <FullAccessDisclosure

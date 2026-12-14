@@ -81,6 +81,70 @@ describe('useCompactThreadSections', () => {
     expect(result.current).toBeUndefined();
   });
 
+  it('starts a read thread with replies in Quiet before the cross-room index has entries', () => {
+    const rootId = '$read';
+    const userId = '@me:example.org';
+    const sdkRoom = new Room(
+      ROOM_ID,
+      createClient({ baseUrl: 'https://example.org', userId }),
+      userId
+    );
+    sdkRoom.getUnfilteredTimelineSet().addLiveEvent(
+      new MatrixEvent({
+        event_id: rootId,
+        room_id: ROOM_ID,
+        sender: userId,
+        origin_server_ts: NOW,
+        type: 'm.room.message',
+        content: { msgtype: 'm.text', body: 'Notes' },
+      }),
+      { addToState: false }
+    );
+    const findEventById = vi.spyOn(sdkRoom, 'findEventById');
+    const store = createStore();
+    readSignals.mockReturnValue({ mentionedMe: false, newCount: 0 });
+    const input = {
+      room: sdkRoom,
+      now: NOW + QUIET_AFTER_MS,
+      threadRootIds: [rootId],
+      threadRecordMap: recordsOf(record(rootId, { lastActivityTs: NOW, replyCount: 2 })),
+      pinnedRootIds: [],
+    };
+    const renders: ReturnType<typeof useCompactThreadSections>[] = [];
+    renderHook(
+      () => {
+        const snapshot = useCompactThreadSections(input);
+        renders.push(snapshot);
+        return snapshot;
+      },
+      { wrapper: wrapperOf(store) }
+    );
+
+    expect(store.get(crossRoomThreadIndexAtom).entries.size).toBe(0);
+    expect(renders[0]?.sections).toEqual([EMPTY_NEEDS_YOU, { id: 'quiet', rootIds: [rootId] }]);
+    // The signal reader is mocked; this checks only fallback entry construction.
+    expect(findEventById).not.toHaveBeenCalled();
+  });
+
+  it('keeps an old thread with replies in Needs you if neither the room nor the index has it', () => {
+    const { room: missingRoom } = room();
+    const rootId = '$missing';
+    const { result } = renderHook(
+      () =>
+        useCompactThreadSections({
+          room: missingRoom,
+          now: NOW + QUIET_AFTER_MS,
+          threadRootIds: [rootId],
+          threadRecordMap: recordsOf(record(rootId, { lastActivityTs: NOW, replyCount: 2 })),
+          pinnedRootIds: [],
+        }),
+      { wrapper: wrapperOf(createStore()) }
+    );
+
+    expect(result.current?.sections).toEqual([{ id: 'needsYou', rootIds: [rootId] }]);
+    expect(readSignals).not.toHaveBeenCalled();
+  });
+
   it("follows the records' job flags, without reading the agents' jobs state", () => {
     const { room: jobsRoom, getStateEvents } = room();
     const running = recordsOf(

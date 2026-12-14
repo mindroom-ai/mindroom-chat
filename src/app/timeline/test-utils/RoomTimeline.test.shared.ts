@@ -1484,6 +1484,7 @@ const makeTimeline = (
 
   return {
     __paginationTokens: paginationTokens,
+    getBackwardPaginationTokenForCache: () => paginationTokens.backward,
     getEvents: () => events,
     getNeighbouringTimeline: () => null,
     getPaginationToken: (direction: Direction) =>
@@ -1526,6 +1527,7 @@ const makeRoom = ({
   const timelineSet = {
     findEventById: getEventFromTimelines,
     getLiveTimeline: () => roomLiveTimeline,
+    getTimelines: () => [roomLiveTimeline, ...timelinesByEventId.values()],
     getTimelineForEvent: (eventId: string) =>
       currentLiveEvents.some((event) => event.getId() === eventId)
         ? roomLiveTimeline
@@ -1625,6 +1627,8 @@ const makeRoom = ({
     },
     findEventById: findEventById ?? ((eventId: string) => getEventFromTimelines(eventId)),
     getEventReadUpTo: (): string | null | undefined => undefined,
+    getOldestThreadedReceiptTs: () => Infinity,
+    getThreadUnreadNotificationCount: () => 0,
     getLiveTimeline: () => roomLiveTimeline,
     getJoinedMembers: () => joinedMembers.map((userId) => ({ userId })),
     getMember: (userId: string) => ({ name: userId }),
@@ -1760,7 +1764,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  mountedRenderers.forEach((renderer) => renderer.unmount());
+  act(() => mountedRenderers.forEach((renderer) => renderer.unmount()));
   mountedRenderers.clear();
 });
 let useThreadAwareTimelineRefreshHook: typeof useThreadAwareTimelineRefresh | undefined;
