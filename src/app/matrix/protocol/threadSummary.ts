@@ -376,7 +376,13 @@ export const getNoticeTitle = (
   if (edit && (isUndecrypted(edit) || edit.isRedacted())) return undefined;
   const id = event.getId();
   const editId = edit?.getId() ?? event.replacingEventId();
-  if (!id || id === rootId || (editId && room.redactedBundledEdits?.has(editId))) return undefined;
+  if (
+    !id ||
+    id === rootId ||
+    room.redactedBundledEdits?.has(id) ||
+    (editId && room.redactedBundledEdits?.has(editId))
+  )
+    return undefined;
   // A detached copy may outlive a redaction applied to the SDK's timeline event.
   if (
     checkCanonical &&

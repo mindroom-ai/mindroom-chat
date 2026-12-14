@@ -6,6 +6,7 @@ import {
   RelationType,
   Room,
   RoomEvent,
+  THREAD_RELATION_TYPE,
   type IEvent,
 } from 'matrix-js-sdk';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -280,6 +281,100 @@ describe('SDK redactions by someone who may not redact the event', () => {
     });
   });
 });
+
+describe.each(['root bundle', 'server summary'] as const)(
+  'SDK redactions of notices detached in the %s',
+  (source) => {
+    const detachedTitle = async () => {
+      const root = message();
+      const { room, add } = await moderatedRoom(root, true);
+      const thread = room.createThread('$message', root, [], false);
+      const notice = event({
+        ...message('$title').event,
+        content: {
+          msgtype: 'm.notice',
+          body: 'Original title',
+          'm.relates_to': { rel_type: 'm.thread', event_id: '$message' },
+          'io.mindroom.thread_summary': { version: 1, summary: 'Original title' },
+        },
+      });
+      const edit = event({
+        ...message('$title-edit').event,
+        content: {
+          msgtype: 'm.notice',
+          body: '* Updated title',
+          'm.new_content': { msgtype: 'm.notice', body: 'Updated title' },
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$title' },
+        },
+      });
+      notice.setUnsigned({ 'm.relations': { [RelationType.Replace]: edit.event } });
+      const bundle = (title: MatrixEvent) => ({
+        'm.relations': {
+          [THREAD_RELATION_TYPE.name]: { count: 1, 'io.mindroom.title': title.event },
+        },
+      });
+      if (source === 'root bundle') root.setUnsigned(bundle(notice));
+      else {
+        // Redaction can reach one summary before the other. The already redacted root
+        // copy must not hide the still-usable copy in the server summary.
+        const removed = event(structuredClone(notice.event));
+        removed.makeRedacted(redaction('$title', AUTHOR), room, false);
+        root.setUnsigned(bundle(removed));
+        thread.setServerThreadSummary({ unsigned: bundle(notice) });
+      }
+      expect(room.findEventById('$title')).toBeUndefined();
+      expect(room.findEventById('$title-edit')).toBeUndefined();
+      const getEdit = () => notice.getServerAggregatedRelation(RelationType.Replace);
+      return { room, add, notice, getEdit };
+    };
+
+    it('accepts a title redaction before the moderator leaves in the same state_after batch', async () => {
+      const { room, add, notice } = await detachedTitle();
+      const accepted = redaction('$title', MODERATOR);
+
+      await add(
+        accepted,
+        state('m.room.member', MODERATOR, { membership: 'leave' }, { membership: 'join' })
+      );
+
+      expect(room.currentState.maySendRedactionForEvent(notice, MODERATOR)).toBe(false);
+      expect(accepted.getAssociatedId()).toBe('$title');
+      expect(room.redactedBundledEdits.has('$title')).toBe(true);
+    });
+
+    it('drops a title edit before the moderator loses power in the same state_after batch', async () => {
+      const { room, add, notice, getEdit } = await detachedTitle();
+      const accepted = redaction('$title-edit', MODERATOR);
+      expect(getEdit()).toMatchObject({ event_id: '$title-edit' });
+
+      await add(
+        accepted,
+        state('m.room.power_levels', '', { ...POWER_LEVELS, users: {} }, POWER_LEVELS)
+      );
+
+      expect(room.currentState.maySendRedactionForEvent(notice, MODERATOR)).toBe(false);
+      expect(accepted.getAssociatedId()).toBe('$title-edit');
+      expect(room.redactedBundledEdits.has('$title-edit')).toBe(true);
+      expect(getEdit()).toBeUndefined();
+    });
+
+    it.each(['$title', '$title-edit'])(
+      'rejects %s redacted before promotion in the same state_after batch',
+      async (id) => {
+        const { room, add, notice, getEdit } = await detachedTitle();
+        const rejected = redaction(id, OTHER);
+        const promoted = { ...POWER_LEVELS, users: { ...POWER_LEVELS.users, [OTHER]: 50 } };
+
+        await add(rejected, state('m.room.power_levels', '', promoted, POWER_LEVELS));
+
+        expect(room.currentState.maySendRedactionForEvent(notice, OTHER)).toBe(true);
+        expect(rejected.getAssociatedId()).toBeUndefined();
+        expect(room.redactedBundledEdits.has(id)).toBe(false);
+        expect(getEdit()).toMatchObject({ event_id: '$title-edit' });
+      }
+    );
+  }
+);
 
 describe.each([true, false])(
   'SDK redactions of known-only events (threads: %s)',

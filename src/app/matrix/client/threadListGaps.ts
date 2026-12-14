@@ -3,7 +3,6 @@ import {
   ClientEvent,
   Direction,
   FeatureSupport,
-  MatrixEvent,
   RoomEvent,
   SyncState,
   THREAD_RELATION_TYPE,
@@ -16,6 +15,7 @@ import {
   type IRoomTimelineData,
   type IThreadBundledRelationship,
   type MatrixClient,
+  type MatrixEvent,
   type Room,
   type SyncStateData,
 } from 'matrix-js-sdk';
@@ -79,40 +79,6 @@ const bundleKeys = [...replyKeys, titleKey] as const;
 
 const getRootBundle = (thread: Thread) =>
   thread.rootEvent?.getServerAggregatedRelation?.<ThreadBundle>(THREAD_RELATION_TYPE.name);
-
-const serverOf = (userId: string): string | undefined => {
-  const separator = userId.indexOf(':');
-  return separator < 0 ? undefined : userId.slice(separator + 1) || undefined;
-};
-
-/** The SDK cannot apply a redaction to a title that only exists in a detached summary. */
-const redactBundledTitles = (room: Room, event: MatrixEvent, seen: WeakSet<MatrixEvent>) => {
-  if (seen.has(event)) return;
-  const redactId = event.getAssociatedId();
-  const sender = event.getSender();
-  if (!redactId || !sender) return;
-  const server = serverOf(sender);
-  const affected = room.getThreads().filter((thread) => {
-    const listed: ThreadBundle | undefined = thread.serverThreadSummary;
-    return [listed, getRootBundle(thread)].some((bundle) => {
-      const raw = bundle?.[titleKey];
-      if (typeof raw?.event_id !== 'string' || typeof raw.sender !== 'string') return false;
-      if (raw.event_id !== redactId && getSameSenderBundledEdit(raw)?.event_id !== redactId)
-        return false;
-      return (
-        (server !== undefined && server === serverOf(raw.sender)) ||
-        room.currentState?.maySendRedactionForEvent?.(
-          new MatrixEvent({ ...raw, room_id: room.roomId }),
-          sender
-        ) === true
-      );
-    });
-  });
-  if (affected.length === 0) return;
-  seen.add(event);
-  room.redactedBundledEdits?.add(redactId);
-  affected.forEach((thread) => thread.emit(ThreadEvent.Update, thread));
-};
 
 const wireActivityTs = (root: Partial<IEvent>, bundle?: ThreadBundle): number =>
   [root, ...bundleKeys.map((key) => bundle?.[key])].reduce((latest, event) => {
@@ -324,17 +290,8 @@ const relistSince = async (
  * rooms whose list the app read or with loaded threads on a server that lists them;
  * call it before the client starts. Returns a function that stops it.
  */
-export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) => {
-  const seenRedactions = new WeakSet<MatrixEvent>();
-  // Sync also emits redactions the SDK cannot route to a timeline because the target is unknown.
-  const onEvent = (event: MatrixEvent) => {
-    if (event.status || !event.isRedaction() || seenRedactions.has(event)) return;
-    const roomId = event.getRoomId();
-    const room = roomId && mx.getRoom(roomId);
-    if (room) redactBundledTitles(room, event, seenRedactions);
-  };
-  mx.on(ClientEvent.Event, onEvent);
-  const stop = watchRoomThreads(mx, {
+export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
+  watchRoomThreads(mx, {
     onThread: () => undefined,
     onRoom: (room) => {
       const gaps = new WeakMap<Thread, GapState>();
@@ -426,7 +383,6 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) => {
         data: IRoomTimelineData
       ) => {
         if (removed || event.status) return;
-        if (event.isRedaction()) redactBundledTitles(room, event, seenRedactions);
         if (
           !toStart &&
           data?.liveEvent === true &&
@@ -446,8 +402,3 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) => {
       };
     },
   });
-  return () => {
-    mx.removeListener(ClientEvent.Event, onEvent);
-    stop();
-  };
-};

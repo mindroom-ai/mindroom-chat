@@ -24,6 +24,7 @@ import {
   type ThreadSource,
 } from './threadRevision';
 import { retainedThreadSummaries } from './threadSummarySelection';
+import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { isFoldedSecretRequestEvent } from '../../matrix/protocol/secretRequestPreview';
 import { getMemberDisplayName } from '../../matrix/room';
 import {
@@ -63,6 +64,7 @@ type ResolveThreadSummaryInfoOptions = {
   page?: ThreadRevisionPage;
   fallbackSummaryInfo?: ThreadSummaryInfo;
   preferredSummaryInfo?: ThreadSummaryInfo;
+  room?: Room;
   thread?: VisibleThreadEventCollectionLike | null;
 };
 
@@ -72,22 +74,33 @@ export const resolveThreadSummaryInfo = ({
   fallbackSummaryInfo,
   preferredSummaryInfo,
   thread,
+  room = thread?.room,
 }: ResolveThreadSummaryInfoOptions & { bundledTitle?: MatrixEvent }):
-  ThreadSummaryInfo | undefined =>
-  pickLatestThreadSummaryInfo(
-    ...retainedThreadSummaries(
-      page?.removed,
-      ...getThreadSummaryInfosFromEventSources(
-        thread?.replyToEvent && isVisibleThreadReplyEvent(thread.replyToEvent, thread.room)
-          ? [thread.replyToEvent]
-          : undefined
-      ),
-      bundledTitle ? getThreadSummaryEventInfo(bundledTitle) : undefined,
-      preferredSummaryInfo,
-      fallbackSummaryInfo,
-      ...getThreadSummaryInfosFromEventSources(thread?.events, thread?.timeline)
+  ThreadSummaryInfo | undefined => {
+  const latest = thread?.replyToEvent;
+  const latestId = latest?.getId();
+  const infos = retainedThreadSummaries(
+    page?.removed,
+    ...getThreadSummaryInfosFromEventSources(
+      latest &&
+        isVisibleThreadReplyEvent(latest, room) &&
+        !(room && latestId && isThreadEventRemoved(room, latestId, page))
+        ? [latest]
+        : undefined
+    ),
+    bundledTitle ? getThreadSummaryEventInfo(bundledTitle) : undefined,
+    preferredSummaryInfo,
+    fallbackSummaryInfo,
+    ...getThreadSummaryInfosFromEventSources(thread?.events, thread?.timeline)
+  );
+  return pickLatestThreadSummaryInfo(
+    ...infos.filter((info) =>
+      [info?.eventId, info?.replacingEventId].every(
+        (id) => !room || !id || !isKnownRedactedEventId(room, id)
+      )
     )
   );
+};
 
 type ResolveThreadRootPreviewTextOptions = {
   room: Room;

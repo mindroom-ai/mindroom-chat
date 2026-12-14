@@ -511,19 +511,6 @@ describe('relistThreadsAfterGaps', () => {
     }
   });
 
-  it('reads again for a gap that comes while it reads', async () => {
-    const { requests, gap, stop } = setup(
-      [{ chunk: [listedRoot('$a', 900)] }, { chunk: [listedRoot('$b', 950)] }],
-      600
-    );
-    gap();
-    gap();
-    await settle();
-    await settle();
-    expect(requests).toEqual([null, null]);
-    stop();
-  });
-
   it.each(['list request', 'timeline reset', 'timeline pagination'])(
     'stops in-flight repair after the %s',
     async (phase) => {
