@@ -6,11 +6,12 @@ import {
   createEncryptedAgentRoom,
   expect,
   expectCountedEncryptedReply,
+  homeRoomBadgeCount,
   mentionHelper,
   openNewSession,
   routerToken,
-  scrollHomeToRoom,
   serverUnreadCounts,
+  showHomeRoom,
   test,
   type AgentStack,
 } from '../helpers/agentStack';
@@ -38,28 +39,6 @@ type Counts = Awaited<ReturnType<typeof serverUnreadCounts>>;
 const total = (counts: Counts): number =>
   counts.room + Object.values(counts.threads).reduce((sum, count) => sum + count, 0);
 
-/** The number on the room's badge; 0 for a dot or no badge. */
-const badgeCount = async (page: Page, roomId: string): Promise<number> => {
-  const text = await page
-    .locator(`[data-room-id="${roomId}"]`)
-    .first()
-    .innerText()
-    .catch(() => '');
-  const match = /(\d+)\+?\s*$/.exec(text.trim());
-  return match ? Number(match[1]) : 0;
-};
-
-const goHome = async (page: Page, roomId: string): Promise<void> => {
-  await page.evaluate(() => {
-    window.history.pushState(null, '', '/home/');
-    window.dispatchEvent(new PopStateEvent('popstate'));
-  });
-  await scrollHomeToRoom(page, roomId);
-  await expect(page.locator(`[data-room-id="${roomId}"]`).first()).toBeVisible({
-    timeout: 60_000,
-  });
-};
-
 /** Waits until every device shows `expected(server)` for five polls in a row. */
 const expectDevices = async (
   devices: Array<[string, Page]>,
@@ -75,7 +54,7 @@ const expectDevices = async (
     .poll(
       async () => {
         const server = total(await serverUnreadCounts(stack, roomId));
-        const shown = await Promise.all(devices.map(([, page]) => badgeCount(page, roomId)));
+        const shown = await Promise.all(devices.map(([, page]) => homeRoomBadgeCount(page, roomId)));
         log.push(
           `${step}: ${devices.map(([who], i) => `${who} ${shown[i]}`).join(', ')}, server ${server}`
         );
@@ -180,8 +159,8 @@ test('after a sync gap every device shows the messages the server counts, also a
       `/rooms/${room}/receipt/m.read/${encodeURIComponent(await newestEventId(stack, roomId))}`,
       { method: 'POST', accessToken: stack.tester.accessToken, body: '{}' }
     );
-    await goHome(desk, roomId);
-    await goHome(phone, roomId);
+    await showHomeRoom(desk, roomId);
+    await showHomeRoom(phone, roomId);
     const devices: Array<[string, Page]> = [
       ['desk', desk],
       ['phone', phone],
@@ -206,8 +185,8 @@ test('after a sync gap every device shows the messages the server counts, also a
     await expectDevices(devices, stack, roomId, log, 'after-gap', (server) => server);
 
     await Promise.all(devices.map(([, page]) => page.reload()));
-    await goHome(desk, roomId);
-    await goHome(phone, roomId);
+    await showHomeRoom(desk, roomId);
+    await showHomeRoom(phone, roomId);
     await expectDevices(devices, stack, roomId, log, 'reload', (server) => server);
   } finally {
     writeFileSync(test.info().outputPath('counts.log'), `${log.join('\n')}\n`);
@@ -223,11 +202,11 @@ test('an unread fast agent reply stays counted after a reload', async ({ page: d
     await desk.goto(`/home/${encodeURIComponent(roomId)}`, { timeout: 180_000 });
     await expect(composer(desk)).toBeVisible({ timeout: 90_000 });
     await mentionHelper(desk, stack, 'a short question for the helper');
-    await goHome(desk, roomId);
+    await showHomeRoom(desk, roomId);
     await expectCountedEncryptedReply(stack, roomId);
     await expectDevices([['desk', desk]], stack, roomId, log, 'fast', () => 1, 1);
     await desk.reload();
-    await goHome(desk, roomId);
+    await showHomeRoom(desk, roomId);
     await expectDevices([['desk', desk]], stack, roomId, log, 'fast-reload', () => 1, 1);
   } finally {
     writeFileSync(test.info().outputPath('counts.log'), `${log.join('\n')}\n`);
@@ -282,7 +261,7 @@ test('a new session whose keys come late from the key backup shows an unread fin
     await desk.goto(`/home/${encodeURIComponent(roomId)}`, { timeout: 180_000 });
     await expect(composer(desk)).toBeVisible({ timeout: 90_000 });
     await mentionHelper(desk, stack, '#slow what changed in the release?');
-    await goHome(desk, roomId);
+    await showHomeRoom(desk, roomId);
     await expectCountedEncryptedReply(stack, roomId, 200_000);
     await expect
       .poll(() => sessionsNotBackedUp(stack, roomId), {
@@ -294,7 +273,7 @@ test('a new session whose keys come late from the key backup shows an unread fin
     await expectDevices([['desk', desk]], stack, roomId, log, 'desk', () => 1, 1);
     // A reload starts from the saved sync (P3-lane5-F002: 0 after a reload).
     await desk.reload();
-    await goHome(desk, roomId);
+    await showHomeRoom(desk, roomId);
     await expectDevices([['desk', desk]], stack, roomId, log, 'desk-reload', () => 1, 1);
 
     // Two new sessions, a phone (Chromium) and a desktop (WebKit), sign in without the keys.
@@ -313,18 +292,18 @@ test('a new session whose keys come late from the key backup shows an unread fin
       ],
     ];
     for (const [who, page] of sessions) {
-      await goHome(page, roomId);
+      await showHomeRoom(page, roomId);
       // Even before a session can decrypt the reply, it shows the room unread.
       await expect
         .poll(
           async () => {
-            const shown = await badgeCount(page, roomId);
+            const shown = await homeRoomBadgeCount(page, roomId);
             log.push(`keyless ${who}: ${shown}`);
-            return shown;
+            return shown !== null && shown > 0;
           },
           { timeout: 60_000, intervals: [1000], message: `${who} shows the room unread` }
         )
-        .toBeGreaterThan(0);
+        .toBe(true);
 
       // The recovery key unlocks secret storage; the backup brings the room's keys.
       await openSecurity(page);
@@ -339,13 +318,13 @@ test('a new session whose keys come late from the key backup shows an unread fin
       await restore.click();
       await expect(restore).toBeEnabled({ timeout: 60_000 });
       await page.keyboard.press('Escape');
-      await goHome(page, roomId);
+      await showHomeRoom(page, roomId);
     }
     const devices: Array<[string, Page]> = [['desk', desk], ...sessions];
     await expectDevices(devices, stack, roomId, log, 'keys', () => 1, 1);
 
     await Promise.all(sessions.map(([, page]) => page.reload()));
-    await Promise.all(sessions.map(([, page]) => goHome(page, roomId)));
+    await Promise.all(sessions.map(([, page]) => showHomeRoom(page, roomId)));
     await expectDevices(devices, stack, roomId, log, 'keys-reload', () => 1, 1);
   } finally {
     writeFileSync(test.info().outputPath('counts.log'), `${log.join('\n')}\n`);

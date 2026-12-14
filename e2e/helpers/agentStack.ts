@@ -477,6 +477,29 @@ export const showThread = async (page: Page, stack: AgentStack, rootId: string):
   await expectThreadShown(page, rootId);
 };
 
+const visibleHomeRoomRow = (page: Page, roomId: string): Locator =>
+  page
+    .getByTestId('room-nav-category')
+    .locator(`[data-room-id="${roomId}"]`)
+    .filter({ visible: true });
+
+/** A visible Home row's numeric badge, 0 for a dot or no badge, null for no visible row. */
+export const homeRoomBadgeCount = (page: Page, roomId: string): Promise<number | null> =>
+  visibleHomeRoomRow(page, roomId).evaluateAll((rows, id) => {
+    if (rows.length > 1) throw new Error(`Multiple visible Home rows for room ${id}`);
+    const row = rows[0];
+    if (!row) return null;
+    // Only unread links have a badge instead of an activity time. Skip the room name itself.
+    const labels = row.querySelectorAll<HTMLElement>(
+      '[data-highlight="true"] > a span:not([data-own-direction], [hidden], :has(*))'
+    );
+    for (const label of labels) {
+      const match = /^(\d+)\+?$/.exec(label.innerText.trim());
+      if (match) return Number(match[1]);
+    }
+    return 0;
+  }, roomId);
+
 /**
  * Scrolls Home's virtualized Rooms list until `[data-room-id="${roomId}"]` is mounted and centered
  * in view, even when earlier tests on a shared stack left enough unspaced rooms in Home to push
@@ -489,8 +512,8 @@ export const scrollHomeToRoom = async (
 ): Promise<void> => {
   await expect
     .poll(
-      async () =>
-        page.evaluate(async (id) => {
+      async () => {
+        const mounted = await page.evaluate(async (id) => {
           const category = document.querySelector<HTMLElement>('[data-testid="room-nav-category"]');
           if (!category) return false;
           const find = () =>
@@ -528,10 +551,22 @@ export const scrollHomeToRoom = async (
             if (top >= maxTop) break;
           }
           return false;
-        }, roomId),
+        }, roomId);
+        return mounted && (await visibleHomeRoomRow(page, roomId).isVisible());
+      },
       { timeout, intervals: [500, 1000], message: `room ${roomId} appears in Home's list` }
     )
     .toBe(true);
+};
+
+/** Moves the loaded client to Home and reveals the room in its list. */
+export const showHomeRoom = async (
+  page: Page,
+  roomId: string,
+  options?: { timeout?: number }
+): Promise<void> => {
+  await showPath(page, '/home/');
+  await scrollHomeToRoom(page, roomId, options);
 };
 
 export const composer = (page: Page): Locator => page.getByRole('textbox', { name: COMPOSER_NAME });
@@ -756,10 +791,11 @@ export const serverUnreadCounts = async (
     accessToken: stack.tester.accessToken,
   });
   const joined = sync.rooms?.join?.[roomId];
+  if (!joined) throw new Error(`Unread-count sync did not include joined room ${roomId}`);
   return {
-    room: joined?.unread_notifications?.notification_count ?? 0,
+    room: joined.unread_notifications?.notification_count ?? 0,
     threads: Object.fromEntries(
-      Object.entries(joined?.unread_thread_notifications ?? {}).map(([id, counts]) => [
+      Object.entries(joined.unread_thread_notifications ?? {}).map(([id, counts]) => [
         id,
         counts.notification_count ?? 0,
       ])

@@ -5,11 +5,13 @@ import {
   createAgentRoom,
   createEncryptedAgentRoom,
   expect,
+  homeRoomBadgeCount,
   mentionHelper,
   openNewSession,
   scrollHomeToRoom,
   sendFromComposer,
   serverUnreadCounts,
+  showHomeRoom,
   test,
   type AgentStack,
 } from '../helpers/agentStack';
@@ -36,17 +38,6 @@ type Counts = Awaited<ReturnType<typeof serverUnreadCounts>>;
 const total = (counts: Counts): number =>
   counts.room + Object.values(counts.threads).reduce((sum, count) => sum + count, 0);
 
-/** The number on the room's sidebar badge; 0 for a dot or no badge. */
-const badgeCount = async (page: Page, roomId: string): Promise<number> => {
-  const text = await page
-    .locator(`[data-room-id="${roomId}"]`)
-    .first()
-    .innerText()
-    .catch(() => '');
-  const match = /(\d+)\+?\s*$/.exec(text.trim());
-  return match ? Number(match[1]) : 0;
-};
-
 /**
  * Waits until the badge shows unread messages and `fits` the badge and the server's count, on
  * three polls in a row: the counts move while the session decrypts.
@@ -66,9 +57,9 @@ const expectBadgeShowsUnread = async (
     .poll(
       async () => {
         const server = await serverUnreadCounts(stack, roomId);
-        const shown = await badgeCount(page, roomId);
+        const shown = await homeRoomBadgeCount(page, roomId);
         log.push(`${who}: badge ${shown}, server ${JSON.stringify(server)}`);
-        held = shown > 0 && fits(shown, total(server)) ? held + 1 : 0;
+        held = shown !== null && shown > 0 && fits(shown, total(server)) ? held + 1 : 0;
         return held >= 3;
       },
       { timeout: 60_000, intervals: [1000], message: `${who}'s badge shows ${expected}` }
@@ -345,18 +336,6 @@ test('a reply that comes while the reader is away counts once, also after a relo
 // the edit decrypted again and counted again. An unencrypted room, where the client takes the
 // server's counts, never showed it.
 
-/** Moves the loaded client to Home, where the sidebar (or the phone's list) shows the room. */
-const goHome = async (page: Page, roomId: string): Promise<void> => {
-  await page.evaluate(() => {
-    window.history.pushState(null, '', '/home/');
-    window.dispatchEvent(new PopStateEvent('popstate'));
-  });
-  await scrollHomeToRoom(page, roomId);
-  await expect(page.locator(`[data-room-id="${roomId}"]`).first()).toBeVisible({
-    timeout: 30_000,
-  });
-};
-
 /** Waits until the room shows no badge and the server counts nothing, for five polls in a row. */
 const expectRoomRead = async (
   page: Page,
@@ -370,7 +349,7 @@ const expectRoomRead = async (
     .poll(
       async () => {
         const server = await serverUnreadCounts(stack, roomId);
-        const shown = await badgeCount(page, roomId);
+        const shown = await homeRoomBadgeCount(page, roomId);
         log.push(`${who}: badge ${shown}, server ${JSON.stringify(server)}`);
         held = shown === 0 && total(server) === 0 ? held + 1 : 0;
         return held >= 5;
@@ -429,7 +408,7 @@ const watchThenGoHome = async (
   }
   // The reader keeps watching a moment, as a person does.
   await page.waitForTimeout(6_000);
-  await goHome(page, roomId);
+  await showHomeRoom(page, roomId, { timeout: 30_000 });
   return roomId;
 };
 
@@ -446,7 +425,7 @@ const watchedLeavesRoomRead = async (
     const kind = `${encrypted ? 'encrypted' : 'plain'} ${ending}`;
     await expectRoomRead(page, stack, roomId, log, `${kind} live`);
     await page.reload();
-    await goHome(page, roomId);
+    await showHomeRoom(page, roomId, { timeout: 30_000 });
     await expectRoomRead(page, stack, roomId, log, `${kind} reload`);
   } finally {
     if (roomId) log.push(await describeRoom(stack, roomId));
