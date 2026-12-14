@@ -1,0 +1,13 @@
+# Thread reader handoff after the room/thread split
+
+Make it possible to trace a thread open, an interruption and a history read without following callbacks that no longer have a caller. Keep every visible scroll and cache behavior. The room and thread now mount separately. The old shared-mount interfaces still suggest that they share a pending open or both operate the virtualizer.
+
+## Decisions
+
+- **Opening:** `RoomSurface` prewarms into the existing seed cache. `ThreadTimeline` supplies only a no-op wait port today. Remove that protocol and the unreachable 400 ms fallback. At the same deferred start point, read a longer available seed or use the captured seed, once. A cold gap-free tail still uses the captured seed behind its own first-paint hold. Targeted opens, cancellation, view switches, the scheduler, cache leases and the real 600 ms cap stay independent. A late job cannot clear current in-flight work.
+- **Reader input:** `timelineLiveEnd.release` already disarms the shared follow owner and cancels the core scroll. Core 3.19.16 cancels its animation frame and clears the target without publishing work. Remove the second cancellation chain through `useGestureBottomPins`. The notification suppresses a pending thread opening every time and marks the first interaction once per view. A later explicit request is valid; passive growth cannot take the reader back. Preserve room behavior and native event deduplication.
+- **History:** only backward requests originate at the manual pager. Construct it with the actual viewport after the ledger, not with runtime and cancellation ports installed later. A separately accepted history read must still release follow even without a gesture. One request identity must fence duplicate calls, old completion, teardown and replacement. Retain the opening controller's suppression lifetime, quiescence and durable writes for accepted work. Forward gap detection and Jump to Latest belong to the session, not to an unused manual forward action.
+
+## Alternatives and checks
+
+A broad scroll coordinator would conflate immediate placement with later growth and introduce another owner. Leaving the no-op protocols would keep tests exercising an impossible combination. Instead delete those protocols and test the real handoffs. Do not change TanStack, measured sizes, width or fold anchoring, focus/footer timing, cache format or SDK behavior. Preserve the DOM-free session boundary. Verify old and new behavior on staged cache and network opens, user departure, older pages and late seed arrival; include intermediate paints in Chromium and WebKit. Stop if a second cancellation protects an intervening request or a live path waits on the old port.
