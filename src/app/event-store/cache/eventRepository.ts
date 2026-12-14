@@ -643,11 +643,10 @@ export const loadLatestRoomCacheHydrationSnapshot = async ({
     : -1;
   const loadedIds = new Set(loadedEvents.map((event) => event.getId()));
   const overlapTs = cachedPage.events[overlapIndex]?.origin_server_ts;
-  // If the cache has a prefix to prepend, include missing events of the overlap's millisecond.
-  // ID order cannot tell which were older on the server. Leave possible appends to the tail
-  // path. Without a prefix, the pager owns the tied events and the current backward cursor.
+  // ID order cannot tell which events of the overlap's millisecond were older on the server.
+  // Include missing peers here even without a cache-order prefix; leave possible appends to the tail.
   const rawPrependEvents =
-    overlapIndex > 0
+    overlapIndex >= 0
       ? cachedPage.events.filter(
           (event, index) =>
             !loadedIds.has(event.event_id) &&
@@ -682,7 +681,11 @@ export const loadLatestRoomCacheHydrationSnapshot = async ({
   );
 
   return {
-    cachedPage,
+    // Suffix-only peers do not move the cache-order anchor, so preserve the SDK cursor.
+    cachedPage:
+      overlapIndex === 0 && prependEvents.length > 0
+        ? { ...cachedPage, beforeToken: undefined }
+        : cachedPage,
     events,
     prependEvents,
     loadedRoomCount: loadedEvents.length,

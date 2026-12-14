@@ -138,7 +138,7 @@ describe('room cache hydration with a restored SDK tail', () => {
   );
 
   it.each([true, false])(
-    'keeps the overlap millisecond reachable (cache prefix: %s)',
+    'hydrates missing events of the overlap millisecond (cache prefix: %s)',
     async (hasPrefix) => {
       const mx = new MatrixClient({ baseUrl: 'http://127.0.0.1:1', userId: USER_ID });
       const room = new Room(ROOM_ID, mx, USER_ID, { timelineSupport: true });
@@ -161,12 +161,15 @@ describe('room cache hydration with a restored SDK tail', () => {
       );
       const timeline = room.getLiveTimeline();
       timeline.setPaginationToken('sdk-before', Direction.Backward);
+      expect(timeline.getPaginationToken(Direction.Backward)).toBe('sdk-before');
 
       const published = await openRoom(room, mx);
 
       const loadedIds = restored.map((raw) => raw.event_id);
-      const expected = hasPrefix ? ['$first', '$zzz', ...loadedIds, '$cached-tail'] : loadedIds;
-      expect(published).toEqual(hasPrefix ? [expected] : []);
+      const expected = hasPrefix
+        ? ['$first', '$zzz', ...loadedIds, '$cached-tail']
+        : ['$zzz', ...loadedIds];
+      expect(published).toEqual([expected]);
       expect(timeline.getEvents().map((event) => event.getId())).toEqual(expected);
       expect(timeline.getPaginationToken(Direction.Backward)).toBe(hasPrefix ? null : 'sdk-before');
     }
