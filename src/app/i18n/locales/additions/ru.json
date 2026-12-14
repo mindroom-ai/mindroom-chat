@@ -1777,7 +1777,7 @@
       },
       "milliseconds": "{{value, digits}} мс",
       "timeline": {
-        "everyCall": "Показывать каждый вызов",
+        "everyCall": "Показать исходные записи",
         "approvals": "Согласования",
         "writes": "Запись данных",
         "activeFilters": "Фильтры ({{count, digits}})",
@@ -1805,19 +1805,10 @@
         "sendEmail": "Передал письмо на отправку",
         "readEmail": "Проверил почту",
         "readCalendar": "Проверил календарь",
-        "changeCalendar": "Внёс изменение в календарь",
-        "readFiles": "Прочитал файлы",
+        "calendarCall": "Завершил вызов инструмента календаря",
         "searchWeb": "Выполнил поиск в интернете",
         "readWeb": "Прочитал материалы в интернете",
-        "failed": "Сбой при вызове инструмента: {{operation}}",
-        "commands_one": "Выполнил {{count, digits}} команду",
-        "calls_one": "{{operation}} ({{count, digits}} вызов)",
-        "commands_few": "Выполнил {{count, digits}} команды",
-        "calls_few": "{{operation}} ({{count, digits}} вызова)",
-        "commands_many": "Выполнил {{count, digits}} команд",
-        "calls_many": "{{operation}} ({{count, digits}} вызовов)",
-        "commands_other": "Выполнил {{count, digits}} команды",
-        "calls_other": "{{operation}} ({{count, digits}} вызова)"
+        "failed": "Сбой при вызове инструмента: {{operation}}"
       }
     }
   },

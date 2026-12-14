@@ -1693,7 +1693,7 @@
       },
       "milliseconds": "{{value, digits}} 毫秒",
       "timeline": {
-        "everyCall": "顯示每次呼叫",
+        "everyCall": "顯示原始記錄",
         "approvals": "核准",
         "writes": "寫入",
         "activeFilters": "篩選（{{count, digits}}）",
@@ -1721,13 +1721,10 @@
         "sendEmail": "提交了待傳送的郵件",
         "readEmail": "查看了郵件",
         "readCalendar": "查看了行事曆",
-        "changeCalendar": "變更了行事曆",
-        "readFiles": "讀取了檔案",
+        "calendarCall": "完成了一次行事曆工具呼叫",
         "searchWeb": "搜尋了網頁",
         "readWeb": "讀取了網頁內容",
-        "failed": "工具執行失敗：{{operation}}",
-        "commands_other": "執行了 {{count, digits}} 個指令",
-        "calls_other": "{{operation}}（呼叫 {{count, digits}} 次）"
+        "failed": "工具執行失敗：{{operation}}"
       }
     }
   },

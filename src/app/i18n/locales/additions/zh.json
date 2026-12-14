@@ -1693,7 +1693,7 @@
       },
       "milliseconds": "{{value, digits}} 毫秒",
       "timeline": {
-        "everyCall": "显示每次调用",
+        "everyCall": "显示原始记录",
         "approvals": "审批",
         "writes": "写入",
         "activeFilters": "筛选（{{count, digits}}）",
@@ -1721,13 +1721,10 @@
         "sendEmail": "提交了待发送的邮件",
         "readEmail": "查看了邮件",
         "readCalendar": "查看了日历",
-        "changeCalendar": "更改了日历",
-        "readFiles": "读取了文件",
+        "calendarCall": "完成了一次日历工具调用",
         "searchWeb": "搜索了网页",
         "readWeb": "读取了网页内容",
-        "failed": "工具运行失败：{{operation}}",
-        "commands_other": "运行了 {{count, digits}} 条命令",
-        "calls_other": "{{operation}}（调用 {{count, digits}} 次）"
+        "failed": "工具运行失败：{{operation}}"
       }
     }
   },

@@ -274,18 +274,21 @@ it('does not send applied or pending filters to a new origin after server discov
 
 it('uses only the display name bound to the selected server and otherwise shows the agent identifier', async () => {
   mocks.urls = [serverA, serverB, serverC];
-  mocks.send.mockImplementation(async () => page([{ ...action, agent_name: 'maker' }]));
+  mocks.send.mockImplementation(async (_path, origin) =>
+    page([{ ...action, agent_name: origin === serverB ? 'maker_west' : 'maker' }])
+  );
   const { mx } = renderAudit([]);
   const room = new Room(roomId, mx, userId);
   room.updateMyMembership('join');
-  mx.reEmitter.reEmit(room, [RoomStateEvent.Events]);
-  const member = (id: string, name: string) =>
+  mx.reEmitter.reEmit(room, [RoomStateEvent.Events, RoomStateEvent.Members]);
+  const member = (id: string, name: string, membership = 'join') =>
     new MatrixEvent({
+      event_id: `$${id}-${membership}`,
       type: 'm.room.member',
       room_id: roomId,
       sender: id,
       state_key: id,
-      content: { membership: 'join', displayname: name },
+      content: { membership, displayname: name },
     });
   const publish = (id: string, origin: string) =>
     new MatrixEvent({
@@ -296,8 +299,8 @@ it('uses only the display name bound to the selected server and otherwise shows 
       content: { api_origin: origin },
     });
   const mira = '@mindroom_maker:example.test';
-  const scout = '@mindroom_maker_other:example.test';
-  const piper = '@mindroom_maker_third:example.test';
+  const scout = '@mindroom_maker_west:example.test';
+  const piper = '@mindroom_maker_east:example.test';
   room.currentState.setStateEvents([
     member(userId, 'Reader'),
     member(mira, 'Mira'),
@@ -311,14 +314,20 @@ it('uses only the display name bound to the selected server and otherwise shows 
     mx.emit(ClientEvent.Room, room);
   });
   expect(await screen.findByRole('button', { name: /^Mira.*Read the checklist/ })).toBeTruthy();
+  act(() => room.currentState.setStateEvents([publish(piper, serverA)]));
+  expect(screen.getByRole('button', { name: /^Mira.*Read the checklist/ })).toBeTruthy();
   showFilters();
   chooseFilter('MindRoom server', serverB);
   expect(await screen.findByRole('button', { name: /^Scout.*Read the checklist/ })).toBeTruthy();
-  act(() => room.currentState.setStateEvents([publish(piper, serverB)]));
-  expect(screen.getByRole('button', { name: /^maker.*Read the checklist/ })).toBeTruthy();
+  // Even an exact name from a different origin cannot label this record.
   showFilters();
   chooseFilter('MindRoom server', serverC);
   expect(await screen.findByRole('button', { name: /^maker.*Read the checklist/ })).toBeTruthy();
+  showFilters();
+  chooseFilter('MindRoom server', serverA);
+  expect(await screen.findByRole('button', { name: /^Mira.*Read the checklist/ })).toBeTruthy();
+  act(() => room.currentState.setStateEvents([member(mira, 'Mira', 'leave')]));
+  expect(screen.getByRole('button', { name: /^maker.*Read the checklist/ })).toBeTruthy();
 });
 
 it('keeps the selected server visible while filters are closed, including on an empty feed', async () => {
@@ -335,7 +344,7 @@ it('keeps the selected server visible while filters are closed, including on an 
   expect(screen.queryByText(serverA, { exact: true })).toBeNull();
 });
 
-it('groups consecutive commands from one event across pages and lets each call be inspected', async () => {
+it('shows consecutive commands with the same reply target individually across pages', async () => {
   const command = {
     ...action,
     event_id: '$workshop',
@@ -349,19 +358,86 @@ it('groups consecutive commands from one event across pages and lets each call b
   renderAudit();
   await screen.findByRole('button', { name: /ran a command/i });
   fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
-  const group = await screen.findByRole('button', { name: /ran 2 commands/i });
-  expect(group.getAttribute('aria-expanded')).toBe('false');
-  expect(within(group).getByText('Completed').classList.contains('visually-hidden')).toBe(true);
-  const times = (rows: HTMLElement[]) => rows.map((row) => row.querySelector('time')?.textContent);
-  fireEvent.click(group);
-  const expandedTimes = times(screen.getAllByRole('button', { name: /ran a command/i }));
-  expect(new Set(expandedTimes).size).toBe(2);
-  fireEvent.click(screen.getByRole('switch', { name: 'Show every call' }));
+  await waitFor(() =>
+    expect(screen.getAllByRole('button', { name: /ran a command/i })).toHaveLength(2)
+  );
+  const rows = screen.getAllByRole('button', { name: /ran a command/i });
+  for (const row of rows) {
+    expect(row.getAttribute('aria-haspopup')).toBe('dialog');
+    expect(within(row).getByText('Completed').classList.contains('visually-hidden')).toBe(true);
+  }
+  const times = (buttons: HTMLElement[]) =>
+    buttons.map((row) => row.querySelector('time')?.dateTime);
+  fireEvent.click(screen.getByRole('switch', { name: 'Show raw records' }));
   const rawRows = screen.getAllByRole('button', { name: /Tool call completed.*run_shell_command/ });
-  expect(times(rawRows)).toEqual(expandedTimes);
+  expect(times(rawRows)).toEqual(times(rows));
   for (const row of rawRows)
     expect(within(row).getByText('Completed').classList.contains('visually-hidden')).toBe(false);
 });
+
+it.each(['$thread-root', '$audit-event'])(
+  'removes the local root preview and jump when %s is redacted with the audit open',
+  async (targetId) => {
+    const threadId = '$thread-root';
+    const eventId = '$audit-event';
+    const title = 'Local root without a saved summary';
+    mocks.send.mockImplementation(async () =>
+      page([{ ...action, thread_id: threadId, event_id: eventId }])
+    );
+    const { mx } = renderAudit([]);
+    const room = new Room(roomId, mx, userId);
+    room.updateMyMembership('join');
+    mx.reEmitter.reEmit(room, [RoomEvent.Redaction]);
+    await room.addLiveEvents(
+      [
+        new MatrixEvent({
+          event_id: threadId,
+          type: 'm.room.message',
+          room_id: roomId,
+          sender: userId,
+          origin_server_ts: 100,
+          content: { msgtype: 'm.text', body: title },
+        }),
+        new MatrixEvent({
+          event_id: eventId,
+          type: 'm.room.message',
+          room_id: roomId,
+          sender: userId,
+          origin_server_ts: 101,
+          content: { msgtype: 'm.text', body: 'Follow-up prompt' },
+        }),
+      ],
+      { addToState: false }
+    );
+    vi.mocked(mx.getRooms).mockReturnValue([room]);
+    act(() => {
+      mx.emit(ClientEvent.Room, room);
+    });
+    await screen.findByText(title);
+    expect(screen.getByRole('button', { name: 'Thread', exact: true })).toBeTruthy();
+    await act(() =>
+      room.addLiveEvents(
+        [
+          new MatrixEvent({
+            event_id: '$redaction',
+            type: 'm.room.redaction',
+            room_id: roomId,
+            sender: userId,
+            origin_server_ts: 102,
+            redacts: targetId,
+            content: { redacts: targetId },
+          }),
+        ],
+        { addToState: false }
+      )
+    );
+    expect(room.findEventById(targetId)?.isRedacted()).toBe(true);
+    expect(screen.queryByText(title)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Thread', exact: true })).toBeNull();
+    expect(screen.getByRole('button', { name: /Read the checklist/ })).toBeTruthy();
+    expect(mocks.send).toHaveBeenCalledOnce();
+  }
+);
 
 it('uses the cached thread title on later pages without reloading room summaries', async () => {
   const sessionId = 'audit-pagination';
@@ -389,7 +465,7 @@ it('uses the cached thread title on later pages without reloading room summaries
   expect(load).toHaveBeenCalledExactlyOnceWith(sessionId, roomId);
 });
 
-it('shows Pending for a pending approval even when showing every call', async () => {
+it('shows Pending for a pending approval in raw mode', async () => {
   mocks.send.mockResolvedValue(
     page([
       {
@@ -406,7 +482,7 @@ it('shows Pending for a pending approval even when showing every call', async ()
   renderAudit();
   await screen.findByRole('button', { name: /Asked for approval.*Pending/ });
   expect(screen.getByRole('button', { name: 'Review' })).toBeTruthy();
-  fireEvent.click(screen.getByRole('switch', { name: 'Show every call' }));
+  fireEvent.click(screen.getByRole('switch', { name: 'Show raw records' }));
   expect(
     screen.getByRole('button', { name: /Tool approval requested.*gmail_send.*Pending/ })
   ).toBeTruthy();

@@ -11,8 +11,12 @@ import { KitButton } from '../ui/kit/Button';
 import { Modal500 } from '../ui/Modal500';
 import { AgentActionStatusBadge } from './AgentActionStatusBadge';
 import { agentAuditErrorKey } from './agentAuditApi';
-import { actionHeadline, isRedactedAction } from './agentActionTimeline';
-import { useAgentActionJump } from './useAgentActionJump';
+import { actionHeadline, isRedactedAction } from './agentActionTimelineModel';
+import {
+  hasRedactedActionTarget,
+  useAgentActionJump,
+  useObserveAgentActionRedactions,
+} from './useAgentActionJump';
 import { useAgentActionDetail } from './useAgentAudit';
 import type { AgentAction } from './agentAuditTypes';
 import * as css from './agentAudit.css';
@@ -59,13 +63,14 @@ export function AgentActionDetailModal({
     isPaused,
   } = useAgentActionDetail(transport, userId, action.action_id);
   const record = detail ?? action;
+  useObserveAgentActionRedactions(record);
   const room = useJoinedRoom(
     mx,
     isRedactedAction(record) ? undefined : (record.room_id ?? undefined)
   );
   const identifier = (value: string | null) =>
     value == null ? null : <bdi>{revealDirectionControls(value)}</bdi>;
-  const headline = actionHeadline(record, 1, t);
+  const headline = actionHeadline(record, t);
   const fields: [string, ReactNode][] = [
     [t('featureUi.agentAudit.agent'), identifier(record.agent_name)],
     [t('featureUi.agentAudit.status'), <AgentActionStatusBadge key="status" action={record} />],
@@ -147,7 +152,7 @@ export function AgentActionDetailModal({
           )}
         </div>
       </SheetScrollArea>
-      {room && (
+      {room && !hasRedactedActionTarget(record, room) && (
         <div className={SheetFooter}>
           <KitButton className={css.WrapButton} onClick={() => jump(record, close)}>
             {t(record.thread_id ? 'threadActions.open' : 'featureUi.agentAudit.jump')}

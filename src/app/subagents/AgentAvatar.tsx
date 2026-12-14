@@ -1,6 +1,6 @@
 import type { Room } from 'matrix-js-sdk';
 import { Avatar, Text } from 'folds';
-import { agentMember } from '../matrix/protocol/agentMember';
+import { agentMember } from '../approvals/approvalPeople';
 import { UserAvatar } from '../avatars/UserAvatar';
 import { nameInitials } from '../lib/common';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';

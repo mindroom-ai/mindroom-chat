@@ -10,45 +10,14 @@ import type { AgentAction } from './agentAuditTypes';
 
 export const isRedactedAction = (action: AgentAction) => action.summary === '[redacted]';
 
-// Unknown tools and dispatchers can mutate state even when recorded as ordinary tool calls.
-const groupedTools = new Set<ToolNameKey>([
-  'readFile',
-  'searchFiles',
-  'browseFiles',
-  'searchWeb',
-  'runCommand',
-]);
-
-const canGroup = (action: AgentAction) => {
-  if (
-    action.category !== 'tool_call' ||
-    action.source_kind !== 'tool' ||
-    action.status !== 'completed' ||
-    !action.event_id ||
-    !action.tool_name ||
-    action.summary !== 'Tool call completed'
-  )
-    return false;
-  const key = toolNameKey(action.tool_name);
-  return key !== undefined && groupedTools.has(key);
-};
-
-const sameInvocation = (a: AgentAction, b: AgentAction) =>
-  a.event_id === b.event_id &&
-  a.agent_name === b.agent_name &&
-  a.room_id === b.room_id &&
-  a.thread_id === b.thread_id &&
-  a.requester_user_id === b.requester_user_id &&
-  a.tool_name === b.tool_name;
-
 export const localDay = (date: Date) =>
   new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
 
-type Calls = [AgentAction, ...AgentAction[]];
-type Day = { date: number; rows: Calls[] };
+type Day = { date: number; rows: AgentAction[] };
 
-// Work on the joined, de-duplicated pages in feed order, never across an intervening record.
-export const timelineDays = (items: AgentAction[], everyCall: boolean): Day[] => {
+// The feed has conversation targets, not invocation IDs. Do not fold calls
+// together: a regenerated reply can share the same target as the original.
+export const timelineDays = (items: AgentAction[]): Day[] => {
   const days: Day[] = [];
   for (const action of items) {
     const date = localDay(new Date(action.timestamp));
@@ -57,16 +26,7 @@ export const timelineDays = (items: AgentAction[], everyCall: boolean): Day[] =>
       day = { date, rows: [] };
       days.push(day);
     }
-    const previous = day.rows.at(-1);
-    if (
-      !everyCall &&
-      previous &&
-      canGroup(previous[0]) &&
-      canGroup(action) &&
-      sameInvocation(previous[0], action)
-    ) {
-      previous.push(action);
-    } else day.rows.push([action]);
+    day.rows.push(action);
   }
   return days;
 };
@@ -79,17 +39,17 @@ const completedTools: Partial<Record<ToolNameKey, string>> = {
   readEmail: 'readEmail',
   sendEmail: 'sendEmail',
   readCalendar: 'readCalendar',
-  changeCalendar: 'changeCalendar',
+  changeCalendar: 'calendarCall',
 };
 
 const completedToolIds = new Map([
   ['gmail_draft', 'gmailDraft'],
-  ['outlook_calendar_write', 'changeCalendar'],
+  ['outlook_calendar_write', 'calendarCall'],
   ['read_url', 'readWeb'],
   ['scrape_webpage', 'readWeb'],
 ]);
 
-export const actionHeadline = (action: AgentAction, count: number, t: TFunction): string => {
+export const actionHeadline = (action: AgentAction, t: TFunction): string => {
   const { summary, status, tool_name: tool } = action;
   const key = tool ? toolNameKey(tool) : undefined;
   const operation = tool
@@ -97,17 +57,6 @@ export const actionHeadline = (action: AgentAction, count: number, t: TFunction)
       ? plainToolName(tool, t)
       : readableToolIdentifier(tool)
     : t('featureUi.agentAudit.categories.tool_call');
-  if (count > 1) {
-    if (summary === 'Tool call completed' && key === 'runCommand')
-      return t('featureUi.agentAudit.timeline.commands', { count });
-    return t('featureUi.agentAudit.timeline.calls', {
-      count,
-      operation:
-        summary === 'Tool call completed' && key === 'readFile'
-          ? t('featureUi.agentAudit.timeline.readFiles')
-          : actionHeadline(action, 1, t),
-    });
-  }
 
   switch (summary) {
     case '[redacted]':

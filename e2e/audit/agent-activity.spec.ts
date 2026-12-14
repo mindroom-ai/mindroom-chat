@@ -306,7 +306,7 @@ test('hides the bell entry on a 404 but shows the fallback at the direct address
   expect(hits.detail).toHaveLength(0);
 });
 
-test('shows a grouped timeline with local context and opens the original approval card', async ({
+test('shows separate actions with local context and opens the original approval card', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 360, height: 800 });
@@ -424,17 +424,15 @@ test('shows a grouped timeline with local context and opens the original approva
   );
   await page.goto('/audit/');
   await expect(auditView.getByRole('heading', { name: 'Today' })).toBeVisible();
-  const group = auditView.getByRole('button', {
-    name: /Mira.*ran 2 commands.*Supplies for the workshop/i,
+  const commands = auditView.getByRole('button', {
+    name: /Mira.*ran a command.*Supplies for the workshop/i,
   });
-  await expect(group).toBeVisible();
-  await group.press('Enter');
-  await expect(group).toHaveAttribute('aria-expanded', 'true');
-  await expect(auditView.getByRole('button', { name: /Ran a command/ })).toHaveCount(2);
+  await expect(commands).toHaveCount(2);
+  await expect(commands.first()).toHaveAttribute('aria-haspopup', 'dialog');
   const redacted = auditView.getByRole('listitem').filter({ hasText: 'Action redacted' });
   await expect(redacted).not.toContainText(title);
   await expect(redacted.getByRole('button', { name: 'Thread' })).toHaveCount(0);
-  const toggle = auditView.getByRole('switch', { name: 'Show every call' });
+  const toggle = auditView.getByRole('switch', { name: 'Show raw records' });
   await toggle.press('Space');
   await expect(
     auditView.getByRole('button', { name: /Tool call completed.*run_shell_command/ })

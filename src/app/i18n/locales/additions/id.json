@@ -1693,7 +1693,7 @@
       },
       "milliseconds": "{{value, digits}} md",
       "timeline": {
-        "everyCall": "Tampilkan setiap panggilan",
+        "everyCall": "Tampilkan catatan asli",
         "approvals": "Persetujuan",
         "writes": "Operasi tulis",
         "activeFilters": "Filter ({{count, digits}})",
@@ -1721,13 +1721,10 @@
         "sendEmail": "Mengajukan email untuk dikirim",
         "readEmail": "Memeriksa email",
         "readCalendar": "Memeriksa kalender",
-        "changeCalendar": "Mengubah kalender",
-        "readFiles": "Membaca file",
+        "calendarCall": "Menyelesaikan panggilan alat kalender",
         "searchWeb": "Menelusuri web",
         "readWeb": "Membaca konten web",
-        "failed": "Alat gagal: {{operation}}",
-        "commands_other": "Menjalankan {{count, digits}} perintah",
-        "calls_other": "{{operation}} ({{count, digits}} panggilan)"
+        "failed": "Alat gagal: {{operation}}"
       }
     }
   },

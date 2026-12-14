@@ -1693,7 +1693,7 @@
       },
       "milliseconds": "{{value, digits}} ms",
       "timeline": {
-        "everyCall": "すべての呼び出しを表示",
+        "everyCall": "元の記録を表示",
         "approvals": "承認",
         "writes": "書き込み",
         "activeFilters": "フィルター（{{count, digits}}）",
@@ -1721,13 +1721,10 @@
         "sendEmail": "メールを送信処理に渡しました",
         "readEmail": "メールを確認しました",
         "readCalendar": "カレンダーを確認しました",
-        "changeCalendar": "カレンダーに変更を加えました",
-        "readFiles": "ファイルを読み取りました",
+        "calendarCall": "カレンダーツールの呼び出しを完了しました",
         "searchWeb": "ウェブで検索しました",
         "readWeb": "ウェブのコンテンツを読み取りました",
-        "failed": "ツールの実行に失敗：{{operation}}",
-        "commands_other": "コマンドを{{count, digits}}件実行",
-        "calls_other": "{{operation}}（呼び出し {{count, digits}} 回）"
+        "failed": "ツールの実行に失敗：{{operation}}"
       }
     }
   },

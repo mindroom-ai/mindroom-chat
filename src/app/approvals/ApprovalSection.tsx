@@ -1,4 +1,3 @@
-import { agentMember } from '../matrix/protocol/agentMember';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
 import { Avatar, Icon, Icons, IconSrc, Text } from 'folds';
@@ -9,7 +8,12 @@ import {
 } from '../matrix/protocol/toolApproval';
 import { formatApprovalTime, formatExpiryDistance } from './approvalScheduleText';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
-import { agentDisplayName, ApprovalMemberRoom, userDisplayName } from './approvalPeople';
+import {
+  agentDisplayName,
+  agentMember,
+  ApprovalMemberRoom,
+  userDisplayName,
+} from './approvalPeople';
 import { UserAvatar } from '../avatars/UserAvatar';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../matrix/hooks/useMediaAuthentication';

@@ -24,7 +24,7 @@ import type { ActivityRow } from './activityRows';
 import { needsYou } from './activityRows';
 import { answerQuestion } from '../messages/reactions/answerQuestion';
 import { answerApproval } from './activityActions';
-import { agentMember } from '../matrix/protocol/agentMember';
+import { agentMember } from '../approvals/approvalPeople';
 import { ApprovalArguments } from '../approvals/ApprovalArguments';
 import { contactApprovalHeading } from '../approvals/approvalLabels';
 import { ActivityApprovalButtons, ActivityRowView } from './ActivityListChrome';

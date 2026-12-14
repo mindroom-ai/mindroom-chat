@@ -1833,7 +1833,7 @@
       },
       "milliseconds": "\u2068{{value, digits}}\u2069 مللي ثانية",
       "timeline": {
-        "everyCall": "إظهار كل استدعاء",
+        "everyCall": "عرض السجلات الأصلية",
         "approvals": "الموافقات",
         "writes": "عمليات الكتابة",
         "activeFilters": "عوامل التصفية (⁨{{count, digits}}⁩)",
@@ -1861,23 +1861,10 @@
         "sendEmail": "قدّم بريدًا إلكترونيًا للإرسال",
         "readEmail": "راجع البريد الإلكتروني",
         "readCalendar": "راجع التقويم",
-        "changeCalendar": "أجرى تغييرًا في التقويم",
-        "readFiles": "قرأ ملفات",
+        "calendarCall": "أكمل استدعاء أداة التقويم",
         "searchWeb": "بحث في الويب",
         "readWeb": "قرأ محتوى من الويب",
-        "failed": "فشل تشغيل الأداة: ⁨{{operation}}⁩",
-        "commands_zero": "لم يشغّل أي أمر (⁨{{count, digits}}⁩)",
-        "calls_zero": "⁨{{operation}}⁩ (⁨{{count, digits}}⁩ استدعاء)",
-        "commands_one": "شغّل أمرًا واحدًا (⁨{{count, digits}}⁩)",
-        "calls_one": "⁨{{operation}}⁩ (استدعاء واحد)",
-        "commands_two": "شغّل أمرين (⁨{{count, digits}}⁩)",
-        "calls_two": "⁨{{operation}}⁩ (استدعاءان)",
-        "commands_few": "شغّل ⁨{{count, digits}}⁩ أوامر",
-        "calls_few": "⁨{{operation}}⁩ (⁨{{count, digits}}⁩ استدعاءات)",
-        "commands_many": "شغّل ⁨{{count, digits}}⁩ أمرًا",
-        "calls_many": "⁨{{operation}}⁩ (⁨{{count, digits}}⁩ استدعاءً)",
-        "commands_other": "شغّل ⁨{{count, digits}}⁩ أمر",
-        "calls_other": "⁨{{operation}}⁩ (⁨{{count, digits}}⁩ استدعاء)"
+        "failed": "فشل تشغيل الأداة: ⁨{{operation}}⁩"
       }
     }
   },

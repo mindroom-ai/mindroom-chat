@@ -1721,7 +1721,7 @@
       },
       "milliseconds": "{{value, digits}} मि.से.",
       "timeline": {
-        "everyCall": "हर कॉल दिखाएँ",
+        "everyCall": "मूल रिकॉर्ड दिखाएँ",
         "approvals": "मंज़ूरियाँ",
         "writes": "लिखने की क्रियाएँ",
         "activeFilters": "फ़िल्टर ({{count, digits}})",
@@ -1749,15 +1749,10 @@
         "sendEmail": "भेजने के लिए एक ईमेल सबमिट किया",
         "readEmail": "ईमेल देखा",
         "readCalendar": "कैलेंडर देखा",
-        "changeCalendar": "कैलेंडर में बदलाव किया",
-        "readFiles": "फ़ाइलें पढ़ीं",
+        "calendarCall": "कैलेंडर टूल का एक कॉल पूरा किया",
         "searchWeb": "वेब पर खोजा",
         "readWeb": "वेब की सामग्री पढ़ी",
-        "failed": "टूल विफल रहा: {{operation}}",
-        "commands_one": "{{count, digits}} कमांड चलाई",
-        "calls_one": "{{operation}} ({{count, digits}} कॉल)",
-        "commands_other": "{{count, digits}} कमांड चलाईं",
-        "calls_other": "{{operation}} ({{count, digits}} कॉल)"
+        "failed": "टूल विफल रहा: {{operation}}"
       }
     }
   },

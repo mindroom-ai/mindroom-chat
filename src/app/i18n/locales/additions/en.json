@@ -1721,7 +1721,7 @@
       },
       "milliseconds": "{{value, digits}} ms",
       "timeline": {
-        "everyCall": "Show every call",
+        "everyCall": "Show raw records",
         "approvals": "Approvals",
         "writes": "Writes",
         "activeFilters": "Filters ({{count, digits}})",
@@ -1749,15 +1749,10 @@
         "sendEmail": "Submitted an email for sending",
         "readEmail": "Checked email",
         "readCalendar": "Checked the calendar",
-        "changeCalendar": "Made a calendar change",
-        "readFiles": "Read files",
+        "calendarCall": "Completed a calendar tool call",
         "searchWeb": "Searched the web",
         "readWeb": "Read web content",
-        "failed": "Tool failed: {{operation}}",
-        "commands_one": "Ran {{count, digits}} command",
-        "calls_one": "{{operation}} ({{count, digits}} call)",
-        "commands_other": "Ran {{count, digits}} commands",
-        "calls_other": "{{operation}} ({{count, digits}} calls)"
+        "failed": "Tool failed: {{operation}}"
       }
     }
   },

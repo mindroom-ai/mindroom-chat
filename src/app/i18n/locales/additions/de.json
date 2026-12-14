@@ -1721,7 +1721,7 @@
       },
       "milliseconds": "{{value, digits}} ms",
       "timeline": {
-        "everyCall": "Jeden Aufruf anzeigen",
+        "everyCall": "Rohdaten anzeigen",
         "approvals": "Freigaben",
         "writes": "Schreibvorgänge",
         "activeFilters": "Filter ({{count, digits}})",
@@ -1749,15 +1749,10 @@
         "sendEmail": "Hat eine E-Mail zum Versand eingereicht",
         "readEmail": "Hat E-Mails geprüft",
         "readCalendar": "Hat den Kalender geprüft",
-        "changeCalendar": "Hat eine Kalenderänderung vorgenommen",
-        "readFiles": "Hat Dateien gelesen",
+        "calendarCall": "Hat einen Kalendertool-Aufruf abgeschlossen",
         "searchWeb": "Hat im Web gesucht",
         "readWeb": "Hat Webinhalte gelesen",
-        "failed": "Werkzeug fehlgeschlagen: {{operation}}",
-        "commands_one": "{{count, digits}} Befehl ausgeführt",
-        "calls_one": "{{operation}} ({{count, digits}} Aufruf)",
-        "commands_other": "{{count, digits}} Befehle ausgeführt",
-        "calls_other": "{{operation}} ({{count, digits}} Aufrufe)"
+        "failed": "Werkzeug fehlgeschlagen: {{operation}}"
       }
     }
   },

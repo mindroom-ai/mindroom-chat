@@ -1693,7 +1693,7 @@
       },
       "milliseconds": "{{value, digits}} ms",
       "timeline": {
-        "everyCall": "모든 호출 표시",
+        "everyCall": "원본 기록 표시",
         "approvals": "승인",
         "writes": "쓰기 작업",
         "activeFilters": "필터({{count, digits}})",
@@ -1721,13 +1721,10 @@
         "sendEmail": "이메일 발송을 요청함",
         "readEmail": "이메일을 확인함",
         "readCalendar": "캘린더를 확인함",
-        "changeCalendar": "캘린더를 변경함",
-        "readFiles": "파일을 읽음",
+        "calendarCall": "캘린더 도구 호출을 완료함",
         "searchWeb": "웹을 검색함",
         "readWeb": "웹 콘텐츠를 읽음",
-        "failed": "도구 실행 실패: {{operation}}",
-        "commands_other": "명령 {{count, digits}}개를 실행함",
-        "calls_other": "{{operation}} (호출 {{count, digits}}회)"
+        "failed": "도구 실행 실패: {{operation}}"
       }
     }
   },

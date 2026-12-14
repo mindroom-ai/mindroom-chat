@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { createClient, type Room } from 'matrix-js-sdk';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { createClient, MatrixEvent, RoomEvent, type Room } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { AgentActionDetailModal } from './AgentActionDetailModal';
@@ -28,7 +28,12 @@ const open = (
 ) => {
   const mx = createClient({ baseUrl: 'https://matrix.example.test', userId });
   const room = membership
-    ? ({ roomId, name: 'Workshop', getMyMembership: () => membership } as Room)
+    ? ({
+        roomId,
+        name: 'Workshop',
+        getMyMembership: () => membership,
+        findEventById: (): MatrixEvent | undefined => undefined,
+      } as Room)
     : null;
   vi.spyOn(mx, 'getRoom').mockReturnValue(room);
   const transport = { key: 'https://audit.example.test', send: vi.fn(() => response) };
@@ -47,7 +52,7 @@ const open = (
       </QueryClientProvider>
     </MatrixClientProvider>
   );
-  return { dialog: within(screen.getByRole('dialog', { name: 'Action detail' })), close };
+  return { dialog: within(screen.getByRole('dialog', { name: 'Action detail' })), close, mx, room };
 };
 
 afterEach(() => {
@@ -111,6 +116,25 @@ describe('audit detail', () => {
     await dialog.findByRole('heading', { name: 'Action redacted' });
     expect(dialog.queryByText('Workshop')).toBeNull();
     expect(dialog.queryByRole('button', { name: /Jump to room/ })).toBeNull();
+  });
+
+  it('removes the detail jump when its Matrix target is redacted', async () => {
+    const eventId = '$target';
+    const record = { ...detail, event_id: eventId };
+    const { dialog, mx, room } = open(record, Promise.resolve(Response.json(record)), 'join');
+    if (!room) throw new Error('Expected a joined room');
+    await dialog.findByText('Metadata');
+    expect(dialog.getByRole('button', { name: 'Jump to room / message' })).toBeTruthy();
+    const redaction = new MatrixEvent({ type: 'm.room.redaction', redacts: eventId });
+    const target = new MatrixEvent({
+      event_id: eventId,
+      unsigned: { redacted_because: redaction.event },
+    });
+    vi.spyOn(room, 'findEventById').mockReturnValue(target);
+    act(() => {
+      mx.emit(RoomEvent.Redaction, redaction, room);
+    });
+    expect(dialog.queryByRole('button', { name: 'Jump to room / message' })).toBeNull();
   });
 
   it('shows the expired status returned by the detail endpoint', async () => {

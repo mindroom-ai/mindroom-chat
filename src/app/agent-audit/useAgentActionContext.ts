@@ -11,13 +11,17 @@ import {
 } from '../event-store/threads/threadSummaryState';
 import { resolveRecentThreadSummaryText } from '../event-store/threads/recentThreadSummaryUtils';
 import { useForceUpdate } from '../lib/hooks/useForceUpdate';
+import { getMxIdLocalPart } from '../lib/matrixIds';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
-import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
-import { matchAgentMember } from '../matrix/protocol/agentMember';
+import {
+  AGENT_USERNAME_PREFIX,
+  isMindroomAgentUserIdForViewer,
+} from '../matrix/protocol/agentIdentity';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import { isJoinedRoom } from '../navigation/routeVisibility';
-import { isRedactedAction } from './agentActionTimeline';
+import { isRedactedAction } from './agentActionTimelineModel';
 import type { AgentAction } from './agentAuditTypes';
+import { hasRedactedActionTarget, useObserveAgentActionRedactions } from './useAgentActionJump';
 
 export const useAuditRooms = () => {
   const mx = useMatrixClient();
@@ -51,6 +55,7 @@ export const useAgentActionContext = (
   origin: string | undefined
 ) => {
   const mx = useMatrixClient();
+  useObserveAgentActionRedactions(items);
   const session = useActiveSession();
   const sessionId =
     session?.userId === mx.getUserId() && session?.baseUrl === mx.getHomeserverUrl()
@@ -110,16 +115,17 @@ export const useAgentActionContext = (
       });
       agentsByRoom.set(room.roomId, members);
     }
-    const match = matchAgentMember(agent);
-    const matches = members.filter((member) => match(member) !== undefined);
-    return matches.length === 1 ? matches[0]?.name : undefined;
+    // An apparent namespace suffix can be part of a different agent's name.
+    const localpart = `${AGENT_USERNAME_PREFIX}${agent.toLowerCase()}`;
+    return members.find((member) => getMxIdLocalPart(member.userId) === localpart)?.name;
   };
   return (action: AgentAction) => {
     const redacted = isRedactedAction(action);
     const room = !redacted && action.room_id ? rooms.get(action.room_id) : undefined;
+    const canJump = !!room && !hasRedactedActionTarget(action, room);
     const threadId = action.thread_id;
     const title =
-      room && threadId
+      canJump && threadId
         ? resolveRecentThreadSummaryText({
             room,
             threadRootId: threadId,
@@ -131,7 +137,7 @@ export const useAgentActionContext = (
       agent: (room && agentDisplayName(room, action.agent_name)) || action.agent_name,
       room: room?.name || (!redacted ? action.room_id : undefined),
       title,
-      canJump: !!room,
+      canJump,
     };
   };
 };

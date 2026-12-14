@@ -1721,7 +1721,7 @@
       },
       "milliseconds": "{{value, digits}} ms",
       "timeline": {
-        "everyCall": "Elke aanroep tonen",
+        "everyCall": "Oorspronkelijke records tonen",
         "approvals": "Goedkeuringen",
         "writes": "Schrijfacties",
         "activeFilters": "Filters ({{count, digits}})",
@@ -1749,15 +1749,10 @@
         "sendEmail": "Heeft een e-mail aangeboden voor verzending",
         "readEmail": "Heeft e-mail bekeken",
         "readCalendar": "Heeft de agenda bekeken",
-        "changeCalendar": "Heeft de agenda gewijzigd",
-        "readFiles": "Heeft bestanden gelezen",
+        "calendarCall": "Heeft een aanroep van de agendatool voltooid",
         "searchWeb": "Heeft op het web gezocht",
         "readWeb": "Heeft webinhoud gelezen",
-        "failed": "Tool mislukt: {{operation}}",
-        "commands_one": "Heeft {{count, digits}} opdracht uitgevoerd",
-        "calls_one": "{{operation}} ({{count, digits}} aanroep)",
-        "commands_other": "Heeft {{count, digits}} opdrachten uitgevoerd",
-        "calls_other": "{{operation}} ({{count, digits}} aanroepen)"
+        "failed": "Tool mislukt: {{operation}}"
       }
     }
   },
