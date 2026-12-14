@@ -1,10 +1,8 @@
 import { useTranslation } from 'react-i18next';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAtomValue } from 'jotai';
-import { Avatar, Box, Checkbox, Icon, Icons, Switch, Text } from 'folds';
+import { Box, Checkbox, Icon, Icons, Switch, Text } from 'folds';
 import { MatrixEventEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
-import { RoomAvatar, RoomIcon } from '../../avatars/RoomAvatar';
-import { UserAvatar } from '../../avatars/UserAvatar';
 import { useOptionalClientConfig } from '../../config/useClientConfig';
 import { loadRoomThreads } from '../../event-store/threads/roomThreadList';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
@@ -15,7 +13,6 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { useMediaConfig } from '../../matrix/hooks/useMediaConfig';
 import { useRoomMembers } from '../../matrix/hooks/useRoomMembers';
-import { getDirectPartnerId, getDirectRoomAvatarUrl, getRoomAvatarUrl } from '../../matrix/room';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { getCachedLongTextContent, getLongTextSource } from '../../matrix/protocol/longText';
 import { navigationRoomsAtom } from '../../matrix/state/archivedRooms';
@@ -40,107 +37,10 @@ import {
   getForwardTargets,
   getForwardThreads,
   hasActiveRoomAgentForForward,
-  type ForwardTarget,
 } from './forwardTargets';
+import { ForwardDestinationRow, forwardErrorKeys } from './ForwardDestinationRow';
 import { sendForward } from './sendForward';
 import * as css from './ForwardMessageDialog.css';
-
-const errorKeys = {
-  agentConfirmationRequired: 'featureUi.forwardMessage.agentConfirmationRequired',
-  encrypted_to_plaintext: 'featureUi.forwardMessage.encrypted_to_plaintext',
-  encryptedText: 'featureUi.forwardMessage.encryptedText',
-  longTextLoading: 'featureUi.forwardMessage.longTextLoading',
-  longTextUnavailable: 'featureUi.forwardMessage.longTextUnavailable',
-  tooLarge: 'featureUi.forwardMessage.tooLarge',
-  mediaTooLarge: 'featureUi.forwardMessage.mediaTooLarge',
-  invalidMedia: 'featureUi.forwardMessage.invalidMedia',
-  noShareableText: 'featureUi.forwardMessage.noShareableText',
-  unresolvedToolRows: 'featureUi.forwardMessage.unresolvedToolRows',
-  invalidSource: 'featureUi.forwardMessage.invalidSource',
-  invalidTarget: 'featureUi.forwardMessage.invalidTarget',
-  inactive: 'featureUi.forwardMessage.inactive',
-  busy: 'featureUi.forwardMessage.busy',
-  failed: 'featureUi.forwardMessage.failed',
-} as const satisfies Record<ForwardErrorCode, string>;
-
-function TargetAvatar({ target, useAuth }: { target: ForwardTarget; useAuth: boolean }) {
-  const mx = useMatrixClient();
-  const { room, dm } = target;
-  const fallback = () => <RoomIcon joinRule={room.getJoinRule()} />;
-  return (
-    <Avatar size="300" radii={dm ? 'Pill' : '300'}>
-      {dm ? (
-        <UserAvatar
-          userId={getDirectPartnerId(room) ?? room.roomId}
-          src={getDirectRoomAvatarUrl(mx, room, 64, useAuth)}
-          alt=""
-          renderFallback={fallback}
-        />
-      ) : (
-        <RoomAvatar
-          roomId={room.roomId}
-          src={getRoomAvatarUrl(mx, room, 64, useAuth)}
-          alt=""
-          renderFallback={fallback}
-        />
-      )}
-    </Avatar>
-  );
-}
-
-function DestinationRow({
-  target,
-  useAuth,
-  chosen,
-  sending,
-  onSelect,
-}: {
-  target: ForwardTarget;
-  useAuth: boolean;
-  chosen: boolean;
-  sending: boolean;
-  onSelect: () => void;
-}) {
-  const { t } = useTranslation();
-  const id = useId();
-  const name = revealDirectionControls(target.name);
-  const warningId = target.blockedReason && `${id}-warning`;
-  const lockId = target.encrypted ? `${id}-lock` : undefined;
-  return (
-    <KitButton
-      className={css.Row}
-      fill="None"
-      aria-label={name}
-      aria-pressed={chosen}
-      aria-describedby={[warningId, lockId].filter(Boolean).join(' ') || undefined}
-      data-blocked={target.blockedReason || undefined}
-      disabled={sending || !!target.blockedReason}
-      onClick={onSelect}
-    >
-      <TargetAvatar target={target} useAuth={useAuth} />
-      <Box as="span" direction="Column" className={css.TargetText}>
-        <Text as="span" size="T300" truncate {...ownDirectionLine}>
-          {name}
-        </Text>
-        {target.blockedReason && (
-          <Text as="span" size="T200" className={css.Warning} id={warningId}>
-            {t(errorKeys[target.blockedReason])}
-          </Text>
-        )}
-      </Box>
-      {target.encrypted && (
-        <Icon
-          size="100"
-          src={Icons.Lock}
-          id={lockId}
-          role="img"
-          aria-label={t('featureUi.forwardMessage.encrypted')}
-        />
-      )}
-      {chosen && <Icon size="100" src={Icons.Check} className={css.SelectedCheck} aria-hidden />}
-    </KitButton>
-  );
-}
 
 export function ForwardMessageDialog({
   room,
@@ -356,7 +256,7 @@ export function ForwardMessageDialog({
         <div className={css.Fields}>
           {feedback && (
             <Text size="T200" role={warning ? 'status' : 'alert'} className={css.Warning}>
-              {t(errorKeys[feedback])}
+              {t(forwardErrorKeys[feedback])}
             </Text>
           )}
           <SheetActions>
@@ -408,7 +308,7 @@ export function ForwardMessageDialog({
                 <SectionLabel>{label}</SectionLabel>
                 <div className={css.GroupRows}>
                   {group.map((target) => (
-                    <DestinationRow
+                    <ForwardDestinationRow
                       key={target.room.roomId}
                       target={target}
                       useAuth={useAuth}
@@ -436,7 +336,7 @@ export function ForwardMessageDialog({
             options={[
               { value: '', label: t('featureUi.forwardMessage.timeline') },
               ...(unavailableThread
-                ? [{ value: threadId, label: t(errorKeys.invalidTarget), disabled: true }]
+                ? [{ value: threadId, label: t(forwardErrorKeys.invalidTarget), disabled: true }]
                 : []),
               ...(threads ?? []).map(({ id, title }) => ({
                 value: id,

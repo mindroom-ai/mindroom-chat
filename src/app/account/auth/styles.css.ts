@@ -39,7 +39,7 @@ export const AuthLayout = style({
       zIndex: 0,
       pointerEvents: 'none',
       // Soften light-theme particles most around the card, leaving more texture at the edges.
-      background: `radial-gradient(ellipse at center, ${mist(46)}, transparent 80%), linear-gradient(${mist(58)}, ${mist(66)})`,
+      background: `radial-gradient(ellipse at center, ${mist(52)}, transparent 80%), linear-gradient(${mist(66)}, ${mist(74)})`,
     },
     [`${DARK_THEMES} &::after`]: { display: 'none' },
   },

@@ -183,8 +183,9 @@ it('previews the key filled-in arguments and reveals all in the same order', asy
   expect(mocks.download).not.toHaveBeenCalled();
 });
 
-it('shows a command as code and preserves its exact spacing in the preview and full view', async () => {
-  const command = 'printf "%s\\n" "sample  release"\nprintf "%s\\n" "ready"';
+it('strips only leading blank lines from a command preview', async () => {
+  const body = '  printf "%s\\n" "sample  release"\n\n  printf "%s\\n" "ready"';
+  const command = `\n \t\r\n${body}`;
   act(() => {
     renderer = create(
       <ApprovalArguments
@@ -199,7 +200,7 @@ it('shows a command as code and preserves its exact spacing in the preview and f
     );
   });
   const code = () => renderer.root.findByType('pre');
-  expect(code().children).toEqual([command]);
+  expect(code().children).toEqual([body]);
   expect(code().props.className).toBe('Code Clamped');
   expect(code().props['data-own-direction']).toBeUndefined();
   await toggle(true);

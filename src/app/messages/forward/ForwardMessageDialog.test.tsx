@@ -140,6 +140,13 @@ function changeMembership(
   });
 }
 
+it('shows an initial instead of a room icon for a direct message without an avatar', () => {
+  setup();
+  const avatar = roomButton('Secure chat').querySelector('[data-avatar-fallback-id]');
+  expect(avatar?.textContent).toBe('S');
+  expect(avatar?.querySelector('svg')).toBeNull();
+});
+
 it('shows a clean, unquoted preview and lets ordinary destinations send without confirmation', async () => {
   const event = makeUiEvent(
     {},

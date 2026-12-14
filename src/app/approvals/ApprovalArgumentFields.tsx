@@ -29,6 +29,7 @@ function FieldRows({
 }) {
   const whitespace = literal && css.Literal;
   const shown = (text: string) => (clamp ? oneLine(text) : text);
+  const shownCommand = (text: string) => (clamp ? text.replace(/^(?:[ \t]*\r?\n)+/, '') : text);
   return (
     <dl className={css.Fields} data-wide-code={wideCode || undefined}>
       {fields.map(({ key, value }) => (
@@ -41,7 +42,7 @@ function FieldRows({
               <FieldRows fields={value.fields} clamp={clamp} wideCode={wideCode} />
             ) : value.kind === 'json' || (wideCode && key.toLowerCase() === 'command') ? (
               <pre className={classNames(css.Code, clamp && css.Clamped)}>
-                {value.kind === 'json' ? shown(value.text) : value.text}
+                {value.kind === 'json' ? shown(value.text) : shownCommand(value.text)}
               </pre>
             ) : (
               <span

@@ -10,6 +10,7 @@ import {
 } from '../lib/desktopBridge';
 import { setOverlayOpener } from '../lib/overlayFocus';
 import { KitButton, type KitButtonProps } from '../ui/kit/Button';
+import { ErrorText } from '../ui/kit/Fields.css';
 import * as sheetCss from '../ui/kit/FormSheet.css';
 import { SheetActions } from '../ui/kit/PropertyList';
 import { TextField } from '../ui/kit/TextField';
@@ -272,16 +273,16 @@ export default function ProfilesDialog({
                 <Text size="T300">{t(`${PREFIX}.confirmDelete`, { name: removed.name })}</Text>
               </div>
             )}
-            {error && (
-              <Text role="alert" size="T300">
-                {t(
-                  `${PREFIX}.${error === 'PROFILE_RUNNING' ? 'running' : error === 'INVALID_IMAGE' ? 'invalidImage' : 'error'}`
-                )}
-              </Text>
-            )}
           </div>
         </SheetScrollArea>
-        <div className={SheetFooter}>
+        <Box className={SheetFooter} direction="Column" gap="200">
+          {error && (
+            <Text role="alert" size="T300" className={ErrorText}>
+              {t(
+                `${PREFIX}.${error === 'PROFILE_RUNNING' ? 'running' : error === 'INVALID_IMAGE' ? 'invalidImage' : 'error'}`
+              )}
+            </Text>
+          )}
           <SheetActions>
             {draft && list ? (
               <>
@@ -335,7 +336,7 @@ export default function ProfilesDialog({
               </ProfileButton>
             )}
           </SheetActions>
-        </div>
+        </Box>
       </Dialog>
     </ModalLayer>
   );
