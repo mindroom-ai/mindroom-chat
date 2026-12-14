@@ -158,7 +158,7 @@ test('restores all 400 downloaded threads behind a long room history while offli
   await expect(reopened.getByText('Showing 400 threads', { exact: true })).toHaveCount(1, {
     timeout: 5_000,
   });
-  const view = reopened.locator(COMPACT_VIEW);
+  const view = reopened.locator(`${COMPACT_VIEW}:not([inert], [inert] *)`);
   await expectCompactCardCount(view, 400, { timeout: 5_000 });
   const first = `button[data-thread-root-id="${roots[0]}"]:not([inert] *)`;
   const second = `button[data-thread-root-id="${roots[1]}"]:not([inert] *)`;
@@ -191,6 +191,8 @@ test('restores all 400 downloaded threads behind a long room history while offli
   }
   await expect(reopened.locator(`[data-message-id="${newReply}"]`)).toBeVisible();
   await reopened.goBack();
+  await expect(view).toBeVisible();
+  await expectCompactCardCount(view, 400, { timeout: 5_000 });
   await walkCompactCards(view, first);
   await expect(view.locator(first)).toContainText('Arrived during offline startup');
 });

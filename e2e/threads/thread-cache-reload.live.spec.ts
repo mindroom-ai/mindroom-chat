@@ -27,11 +27,10 @@ import {
 // replies and their titles with the threads' events); 10 finish while the page is away, behind a
 // gap deeper than one /sync answer. After each reload, with the server's thread list and events
 // slow:
-// - the room's thread list pages to its end, every page of it (a busy room's list used to stop,
-//   keeping old summaries for good),
+// - sampled live replies show their saved previews and titles before repair,
+// - the room's thread list pages to its end and a title from behind the gap is displayed,
 // - no finished reply's card streams, not even for a moment,
-// - the page asks the server about none of those replies one by one (it asked once per thread):
-//   the cache answers for the 30, the thread list for the 10.
+// - the page asks the server about none of those replies one by one.
 // Against the disposable homeserver of a slot, desktop 1280 by 800, Chromium and (with
 // PLAYWRIGHT_WEBKIT_EXECUTABLE) WebKit. Set THREAD_CACHE_SHOTS=<directory> to save screenshots.
 const PASSWORD = 'thread-cache-reload-spec-password';
@@ -462,11 +461,13 @@ const check = async (page: Page, world: World, engine: string) => {
         const selector = cardSelector(stream.rootId);
         await walkCompactCards(view, selector);
         const card = view.locator(selector);
+        const preview = card.locator('[data-compact-card-preview]');
         await expect
-          .soft(card, `${engine} ${pass}: finished reply preview ${stream.index}`)
-          .toContainText(`Item ${stream.index} is ready: the notes list the export fix`, {
-            timeout: 10_000,
-          });
+          .soft(preview, `${engine} ${pass}: finished reply preview ${stream.index}`)
+          .toContainText(
+            `Item ${stream.index} is ready: the notes list the export fix and the keyboard shortcuts`,
+            { timeout: 10_000 }
+          );
         await expect.soft(card.getByText(titleText(stream.index), { exact: true })).toBeVisible();
         await expect.soft(card).not.toContainText(PLACEHOLDER);
         await shot(
@@ -482,7 +483,8 @@ const check = async (page: Page, world: World, engine: string) => {
     await expectWholeList(listEnds, before.ends, `${engine} ${pass} reload`);
     await expectNoneStreaming(page, streams, `${engine} ${pass} reload`);
     await page.waitForTimeout(3_000);
-    const lateTitle = away[0]!; // The first away reply received a title behind the sync gap.
+    // The first away reply's title was behind the sync gap; either recovery path is valid.
+    const lateTitle = away[0]!;
     const lateCard = cardSelector(lateTitle.rootId);
     await walkCompactCards(view, lateCard);
     await expect
