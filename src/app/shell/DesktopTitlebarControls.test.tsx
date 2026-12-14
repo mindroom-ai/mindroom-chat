@@ -13,7 +13,7 @@ import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { putSession } from '../matrix/session/sessions';
 import type { DesktopBridge } from '../lib/desktopBridge';
 import { getOutsideNeedsYouPath } from '../routes/pathSearchParam';
-import { getSpaceLobbyPath, getSpaceThreadsPath } from '../routes/pathUtils';
+import { getSpaceLobbyPath, getSpacePath, getSpaceThreadsPath } from '../routes/pathUtils';
 import { DesktopPageNavContext, type DesktopPageNav } from '../sidebar/desktopPageNavState';
 import { InRoomEventRouteContext } from '../timeline/inRoomEventRoute';
 import { ClientLayout } from './ClientLayout';
@@ -119,6 +119,7 @@ const frame = (pageNav: Partial<DesktopPageNav> = {}, next = '/next', store = cr
             </Link>
             <Link to={getSpaceThreadsPath(SPACE)}>Space threads</Link>
             <Link to={getSpaceLobbyPath(SPACE)}>Space overview</Link>
+            <Link to={getSpacePath(SPACE)}>Open Space</Link>
             <Link to={getOutsideNeedsYouPath(SPACE)}>Needs you elsewhere</Link>
             <Link to="/threads/">Global threads</Link>
             <Link to={roomMessage}>Room message</Link>
@@ -284,6 +285,10 @@ describe('DesktopTitlebarControls', () => {
     const fromOverview = openRecents();
     expect(fromOverview.queryByRole('menuitem', overview)).toBeNull();
     expect(fromOverview.getAllByRole('menuitem', { name: /^All threads/ })).toHaveLength(2);
+
+    go('Open Space');
+    expect(window.location.pathname).toBe(getSpacePath(SPACE));
+    expect(openRecents().queryByRole('menuitem', overview)).toBeNull();
   });
 
   it('records All threads only when the active account actually opens it', () => {

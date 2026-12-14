@@ -12,7 +12,7 @@ import { ROUTE_PARAM_SEGMENT, routeSegment } from '../navigation/useRoomRoutePar
 import { isAllThreadsPage, isReturnToRoom, isSpaceThreadsPage } from '../routes/historyStack';
 import { getSpaceThreadsSearchParams } from '../routes/pathSearchParam';
 import { isRoomIdOrAliasSegment, matchesIndexPath } from '../routes/pathUtils';
-import { SPACE_LOBBY_PATH } from '../routes/paths';
+import { SPACE_LOBBY_PATH, SPACE_PATH } from '../routes/paths';
 import { getSameRoomForkAt, parseCrossRoomForkParams } from '../event-store/threads/threadFork';
 import type { InRoomEventRoute } from '../timeline/inRoomEventRoute';
 
@@ -42,7 +42,10 @@ function titlebarPlace(
   const space = isRoomIdOrAliasSegment(section)
     ? joinedRoom(mx, resolveKnownRoomId(mx, section))
     : undefined;
-  if (space?.isSpaceRoom() && matchesIndexPath(pathname, SPACE_LOBBY_PATH)) {
+  if (
+    space?.isSpaceRoom() &&
+    (matchesIndexPath(pathname, SPACE_PATH) || matchesIndexPath(pathname, SPACE_LOBBY_PATH))
+  ) {
     return { kind: 'spaceOverview', roomId: space.roomId };
   }
   if (space?.isSpaceRoom() && isSpaceThreadsPage(location)) {
