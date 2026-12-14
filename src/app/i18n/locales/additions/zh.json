@@ -1544,8 +1544,6 @@
       "search": "搜索房间和私聊",
       "rooms": "房间",
       "directs": "私信",
-      "room": "房间",
-      "dm": "私聊",
       "encrypted": "已加密",
       "empty": "没有匹配的目标。",
       "thread": "发送至",
