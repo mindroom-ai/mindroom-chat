@@ -6,7 +6,7 @@ import {
   expectNoUnexpectedBrowserDiagnostics,
 } from '../helpers/browserDiagnostics';
 import {
-  createHiddenOverviewFilterState,
+  createDefaultThreadFilterState,
   createPrivateRoom,
   loginToMatrix,
   seedRoomOverviewState,
@@ -26,7 +26,7 @@ import { startRideSampling, stopRideSampling } from '../helpers/rideRecorder';
  */
 
 const hasCredentials = !!process.env.E2E_USERNAME;
-const MESSAGE_COUNT = 250;
+const MESSAGE_COUNT = Number(process.env.PERF_REPLY_COUNT ?? 250);
 const WHEEL_DELTA_PX = -1_000;
 const MIN_RIDE_TRAVEL_PX = 5_000;
 
@@ -73,7 +73,7 @@ test.describe('PERF: timeline scroll stability under expand-all', () => {
       roomId,
       userId: session.userId,
       viewMode: 'threaded',
-      filterState: { ...createHiddenOverviewFilterState(), sortDirection: 'asc' },
+      filterState: { ...createDefaultThreadFilterState(), sortDirection: 'asc' },
     });
     await page.goto(`/home/${encodeURIComponent(roomId)}`);
     const inner = page.getByTestId('room-virtual-inner');
@@ -110,10 +110,12 @@ test.describe('PERF: timeline scroll stability under expand-all', () => {
       await page.mouse.wheel(0, WHEEL_DELTA_PX);
       await page.waitForTimeout(35);
     };
-    // The toggle belongs to the leading virtual tile. Reach it as a reader would.
+    // The toggle belongs to the leading virtual tile. Bound navigation independently of
+    // the profiling row-count override, allowing real wheel input time across page loads.
     const expandAll = inner.getByRole('button', { name: 'Expand all long messages', exact: true });
     await aimWheel();
-    for (let i = 0; i < 120; i += 1) {
+    const setupDeadline = Date.now() + 15_000;
+    while (Date.now() < setupDeadline) {
       // eslint-disable-next-line no-await-in-loop
       if (await expandAll.isVisible()) break;
       // eslint-disable-next-line no-await-in-loop
@@ -124,9 +126,9 @@ test.describe('PERF: timeline scroll stability under expand-all', () => {
     await expect(
       inner.getByRole('button', { name: 'Collapse all long messages', exact: true })
     ).toBeVisible();
-    await page
-      .getByRole('button', { name: 'Jump to Latest', exact: true })
-      .click({ timeout: 5_000 });
+    const jump = page.getByRole('button', { name: 'Jump to Latest', exact: true });
+    await jump.click({ timeout: 5_000 });
+    await expect(jump).toBeHidden();
     await expect(latest).toBeInViewport();
     await expect(showLess).toBeVisible();
     await expect.poll(() => clippedPixels(true)).toBeLessThanOrEqual(1);
@@ -154,9 +156,9 @@ test.describe('PERF: timeline scroll stability under expand-all', () => {
       // visualDeltaPx compares the same row, visible at the start of the interval.
       if (frame.visualDeltaPx === undefined) return;
       report.anchoredFrames += 1;
-      report.signedVisualTravelPx += frame.visualDeltaPx;
       const scrollDelta = frame.scrollTop - frames[index]!.scrollTop;
       if (Math.abs(scrollDelta) > 2_000) return;
+      if (Math.abs(scrollDelta) > 1) report.signedVisualTravelPx += frame.visualDeltaPx;
       if (scrollDelta < -1) report.movingComparisons += 1;
       const residual = Math.abs(frame.visualDeltaPx + scrollDelta);
       if (residual > 40) {
