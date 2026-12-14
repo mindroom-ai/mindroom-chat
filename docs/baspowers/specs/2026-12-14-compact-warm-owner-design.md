@@ -1,7 +1,0 @@
-# One displayed snapshot for Compact Back
-
-During an uncommitted Back gesture `useThreadIndex` validates a whole result against room, session, generations, trust and filters. Its only list hook also keeps a module-global snapshot of raw threads, unread marks and sorted threads. That inner snapshot is eligible only when the outer one wins, so its projection is never displayed.
-
-Remove the inner snapshot, its reuse permission and retry bookkeeping. Let the caller signal when it is supplying the result. Skip unused list projection in that case, including unread work and sorting. Do not trade a cache for a new full-list read on the gesture path. Keep the listener's reconnect comparison meaningful and force a fresh SDK view when the gesture commits. Preserve the existing incremental unread baseline; it is not the displayed result.
-
-Do not skip the hook or suspend its lifecycle: explicit Retry, readiness, paused updates, Activity reconnect and root checks still belong to the list. Cold, focused and invalidated peeks do not inherit another room's result. Leave the SDK list, list loading policy, persisted records, scroll restoration and other surfaces unchanged. Check identity and bounded work during a warm peek, updates and retry while paused, and fresh membership and unread order on commit. A universal cache would give unrelated views the same validity rules; simply deleting memoization would make Back more expensive.
