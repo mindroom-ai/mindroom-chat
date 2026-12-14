@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useSetAtom } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { AuthenticationCancelled } from '../account/uia/useAuthenticatedAction';
@@ -67,6 +67,7 @@ export function DesktopAccessModalContent({
   onLimitsOpenChange,
 }: DesktopAccessModalContentProps) {
   const dt = useDesktopT();
+  const titleId = useId();
   const setSettingsModal = useSetAtom(settingsModalAtom);
   const desktopAvailable = isDesktopAccessAvailable();
   const accountKey = activeDesktopAccountKey(mx);
@@ -322,23 +323,52 @@ export function DesktopAccessModalContent({
     !relayTarget &&
     !limitsOpen &&
     (agents.length === 0 || (activeAgent && !ownedAgent && !pairedController));
+  const manage = Boolean(
+    activeAgent &&
+    desktopAvailable &&
+    pairedController &&
+    snapshot &&
+    !limitsOpen &&
+    !showBlockedAgent
+  );
+  const scrollTitle = manage && !showApprovalSummary;
   const title = limitsOpen
     ? pairedController
       ? dt('featureUi.desktopAccess.title.editLimits', 'Edit limits')
       : dt('featureUi.desktopAccess.title.chooseLimits', 'Choose limits')
     : dt('featureUi.desktopAccess.title.default', 'Mac Computer Access');
-  const intro = activeAgent && (
-    <MacAccessIdentity
-      agent={activeAgent.displayName}
-      agentUserId={showApprovalSummary ? undefined : activeAgent.userId}
-      agentDeviceId={pairedController?.device_id}
-      installName={ownedAgent?.installName}
-      shared={shared}
+  const identity = activeAgent && {
+    agent: activeAgent.displayName,
+    agentUserId: showApprovalSummary ? undefined : activeAgent.userId,
+    agentDeviceId: pairedController?.device_id,
+    installName: ownedAgent?.installName,
+    shared,
+  };
+  const intro = identity && <MacAccessIdentity {...identity} />;
+  const header = (
+    <DesktopAccessModalHeader
+      title={title}
+      titleId={titleId}
+      identity={
+        activeAgent && {
+          agentName: activeAgent.displayName,
+          agentUserId: activeAgent.userId,
+          shared,
+        }
+      }
+      manage={manage}
+      showApprovalSummary={showApprovalSummary}
+      onClose={handleClose}
     />
   );
 
   const rosterView = roster && (
-    <PairedComputersSection key={activeAgent?.userId} {...roster} showEmpty={!!pairedController} />
+    <PairedComputersSection
+      key={activeAgent?.userId}
+      {...roster}
+      showEmpty={!!pairedController}
+      manage={manage}
+    />
   );
 
   const renderContent = () => {
@@ -467,11 +497,11 @@ export function DesktopAccessModalContent({
       );
     }
 
-    if (pairedController && snapshot) {
+    if (pairedController && snapshot && identity) {
       return (
         <DesktopAccessManage
-          intro={intro}
-          agent={activeAgent.displayName}
+          header={scrollTitle ? header : undefined}
+          identity={identity}
           controllerKey={pairedController.controller_key}
           snapshot={snapshot}
           restriction={restriction}
@@ -514,18 +544,7 @@ export function DesktopAccessModalContent({
 
   return (
     <>
-      <DesktopAccessModalHeader
-        title={title}
-        identity={
-          activeAgent && {
-            agentName: activeAgent.displayName,
-            agentUserId: activeAgent.userId,
-            shared,
-          }
-        }
-        showApprovalSummary={showApprovalSummary}
-        onClose={handleClose}
-      />
+      {!scrollTitle && header}
       {renderContent()}
     </>
   );

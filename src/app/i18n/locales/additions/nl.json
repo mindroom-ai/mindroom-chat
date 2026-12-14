@@ -1463,7 +1463,8 @@
       "title": {
         "chooseLimits": "Grenzen kiezen",
         "default": "Mac-computertoegang",
-        "editLimits": "Grenzen bewerken"
+        "editLimits": "Grenzen bewerken",
+        "manageAgent": "{{agent}} op deze Mac"
       },
       "unavailable": {
         "description": "Mac-computertoegang is niet beschikbaar op dit apparaat."

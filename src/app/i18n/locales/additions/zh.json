@@ -1439,7 +1439,8 @@
       "title": {
         "chooseLimits": "选择限制",
         "default": "Mac 电脑访问",
-        "editLimits": "编辑限制"
+        "editLimits": "编辑限制",
+        "manageAgent": "此 Mac 上的 {{agent}}"
       },
       "unavailable": {
         "description": "此设备不支持 Mac 电脑访问。"

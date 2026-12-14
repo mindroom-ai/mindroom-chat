@@ -1487,7 +1487,8 @@
       "title": {
         "chooseLimits": "Scegli limiti",
         "default": "Accesso al Mac",
-        "editLimits": "Modifica limiti"
+        "editLimits": "Modifica limiti",
+        "manageAgent": "{{agent}} su questo Mac"
       },
       "unavailable": {
         "description": "L'accesso al Mac non è disponibile su questo dispositivo."

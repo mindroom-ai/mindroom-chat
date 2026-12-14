@@ -1439,7 +1439,8 @@
       "title": {
         "chooseLimits": "制限を選択",
         "default": "Mac コンピューターアクセス",
-        "editLimits": "制限を編集"
+        "editLimits": "制限を編集",
+        "manageAgent": "この Mac の {{agent}}"
       },
       "unavailable": {
         "description": "このデバイスでは Mac コンピューターアクセスを利用できません。"

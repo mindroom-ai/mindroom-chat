@@ -1463,7 +1463,8 @@
       "title": {
         "chooseLimits": "सीमाएँ चुनें",
         "default": "Mac कंप्यूटर एक्सेस",
-        "editLimits": "सीमाएँ संपादित करें"
+        "editLimits": "सीमाएँ संपादित करें",
+        "manageAgent": "इस Mac पर {{agent}}"
       },
       "unavailable": {
         "description": "इस डिवाइस पर Mac कंप्यूटर एक्सेस उपलब्ध नहीं है।"

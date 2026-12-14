@@ -1487,7 +1487,8 @@
       "title": {
         "chooseLimits": "Choisir des limites",
         "default": "Accès à l'ordinateur Mac",
-        "editLimits": "Modifier les limites"
+        "editLimits": "Modifier les limites",
+        "manageAgent": "{{agent}} sur ce Mac"
       },
       "unavailable": {
         "description": "L'accès à l'ordinateur Mac n'est pas disponible sur cet appareil."

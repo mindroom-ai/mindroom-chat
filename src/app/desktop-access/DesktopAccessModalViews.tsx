@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react';
+import classNames from 'classnames';
+import type { ComponentProps, ReactNode } from 'react';
 import { Box, Icon, Icons, Text } from 'folds';
 import {
   fullAccessControlState,
@@ -6,6 +7,7 @@ import {
   type ScopedDesktopAccess,
 } from '../lib/desktopAccessStatus';
 import { SectionLabel } from '../ui/kit/PropertyList';
+import { MacAccessIdentity } from './DesktopAccessModalHeader';
 import type { DesktopPairingStep } from './desktopAccessController';
 import {
   findPairedController,
@@ -223,8 +225,8 @@ export type DesktopAccessBusyAction =
   'pair' | 'reconnect' | 'pair-again' | 'update' | 'disconnect' | 'roster';
 
 export function DesktopAccessManage({
-  intro,
-  agent,
+  header,
+  identity,
   controllerKey,
   snapshot,
   restriction,
@@ -242,8 +244,8 @@ export function DesktopAccessManage({
   onUpgrade,
   onClose,
 }: {
-  intro: ReactNode;
-  agent: string;
+  header: ReactNode;
+  identity: ComponentProps<typeof MacAccessIdentity>;
   controllerKey: string;
   snapshot: ScopedDesktopAccess;
   restriction?: string;
@@ -265,22 +267,37 @@ export function DesktopAccessManage({
   const isFullAccess = isControllerFullAccess(snapshot, controllerKey);
   const control = fullAccessControlState(snapshot, controllerKey);
   const guiReady = snapshot.permissions.gui_permissions_ready;
-  const showActive = guiReady && (!isFullAccess || control === 'active');
+  const showStatus = !pairingMissing && snapshot.availability === 'available';
+  const showActive = showStatus && guiReady && (!isFullAccess || control === 'active');
   // The helper can publish a new pairing ID before the Full Access handshake finishes.
   const showReconnectForFull = needsReconnectForFull || busyAction === 'reconnect';
   const busy = busyAction !== null;
+  const inlineActions = !canUpgrade && !pairingMissing;
   const done = (
     <MacAccessButton
-      tone={pairingMissing ? 'neutral' : 'primary'}
-      fill={pairingMissing ? 'None' : 'Solid'}
+      tone={inlineActions || pairingMissing ? 'neutral' : 'primary'}
+      fill={pairingMissing ? 'None' : inlineActions ? 'Soft' : 'Solid'}
       disabled={busy}
       onClick={onClose}
     >
       {dt('featureUi.desktopAccess.actions.done', 'Done')}
     </MacAccessButton>
   );
+  const disconnect = onDisconnect && (
+    <MacAccessButton
+      tone="critical"
+      fill="None"
+      disabled={busy}
+      pending={busyAction === 'disconnect'}
+      onClick={onDisconnect}
+    >
+      {dt('featureUi.desktopAccess.actions.disconnect', 'Disconnect')}
+    </MacAccessButton>
+  );
   return (
     <MacAccessPanel
+      header={header}
+      inlineActions={inlineActions}
       feedback={
         <>
           <MacAccessProgress>{progressText}</MacAccessProgress>
@@ -289,10 +306,11 @@ export function DesktopAccessManage({
       }
       footer={
         <>
-          {!pairingMissing && done}
+          {inlineActions ? disconnect : !pairingMissing && done}
           {canEdit && (
             <MacAccessButton
               tone={pairingMissing ? 'primary' : 'neutral'}
+              fill={inlineActions ? 'None' : undefined}
               disabled={busy}
               pending={busyAction === 'pair-again'}
               onClick={onEdit}
@@ -316,22 +334,31 @@ export function DesktopAccessManage({
                 : dt('featureUi.desktopAccess.actions.switchToFull', 'Switch to Full Access')}
             </MacAccessButton>
           )}
-          {onDisconnect && (
-            <MacAccessButton
-              tone="critical"
-              fill="None"
-              disabled={busy}
-              pending={busyAction === 'disconnect'}
-              onClick={onDisconnect}
-            >
-              {dt('featureUi.desktopAccess.actions.disconnect', 'Disconnect')}
-            </MacAccessButton>
-          )}
-          {pairingMissing && done}
+          {!inlineActions && disconnect}
+          {(inlineActions || pairingMissing) && done}
         </>
       }
     >
-      {intro}
+      <MacAccessIdentity
+        {...identity}
+        compact
+        status={
+          showActive && (
+            <Text
+              as="span"
+              size="T200"
+              className={classNames(css.StatusPill, css.StatusPillTone.active, css.ManageStatus)}
+            >
+              {isFullAccess
+                ? fullControlLabel(dt, control)
+                : dt(
+                    'featureUi.desktopAccess.banner.restrictedActive',
+                    'Restricted access active on this Mac.'
+                  )}
+            </Text>
+          )
+        }
+      />
       {pairingMissing ? (
         <MacAccessNotice>
           {(snapshot.status?.config.controllers.length ?? 0) <= 1
@@ -345,22 +372,18 @@ export function DesktopAccessManage({
               )}
         </MacAccessNotice>
       ) : (
-        snapshot.availability === 'available' && (
+        showStatus &&
+        !showActive && (
           <Box direction="Column" gap="100">
             {!isFullAccess && !guiReady && (
               <SectionLabel>
                 {dt('featureUi.desktopAccess.status.restricted', 'Restricted')}
               </SectionLabel>
             )}
-            <MacAccessNotice tone={showActive ? 'success' : 'warning'} alert={false}>
+            <MacAccessNotice alert={false}>
               {!guiReady
                 ? waitingForPermissions(dt, Boolean(snapshot.status?.shell.ready))
-                : isFullAccess
-                  ? fullControlLabel(dt, control)
-                  : dt(
-                      'featureUi.desktopAccess.banner.restrictedActive',
-                      'Restricted access active on this Mac.'
-                    )}
+                : fullControlLabel(dt, control)}
             </MacAccessNotice>
           </Box>
         )
@@ -371,16 +394,18 @@ export function DesktopAccessManage({
           {onRetry && <TryAgain onClick={onRetry} />}
         </Box>
       ) : (
-        !pairingMissing && (
+        !pairingMissing &&
+        Boolean(snapshot.status?.config.allowed_app_ids.length) && (
           <PermissionsRow
             snapshot={snapshot}
+            compact
             offerDirectCapture={!busy && hasDesktopGuiPolicy(snapshot.status?.config)}
           />
         )
       )}
       {canUpgrade && (
         <FullAccessDisclosure
-          agent={agent}
+          agent={identity.agent}
           upgrade={showReconnectForFull ? 'reconnect' : 'switch'}
         />
       )}

@@ -2,7 +2,7 @@ import { useId, useRef, useState } from 'react';
 import classNames from 'classnames';
 import { Box, Text, color } from 'folds';
 import { isComposingKey } from '../lib/keyboard';
-import { SheetRow } from '../ui/DialogChrome.css';
+import { SheetRow, SheetRowActionIdle } from '../ui/DialogChrome.css';
 import { SectionLabel, SheetActions } from '../ui/kit/PropertyList';
 import { TextField } from '../ui/kit/TextField';
 import { MacAccessButton } from './MacAccessPanel';
@@ -19,6 +19,7 @@ const revealEditor = (editor: HTMLDivElement | null) =>
 export type PairedComputersSectionProps = {
   computers: DesktopPairedComputer[] | null;
   showEmpty?: boolean;
+  manage?: boolean;
   retry?: { onRetry: () => void; pending: boolean; error: boolean };
   localPairingRef?: string;
   disabled: boolean;
@@ -31,6 +32,7 @@ export type PairedComputersSectionProps = {
 export function PairedComputersSection({
   computers,
   showEmpty = true,
+  manage = false,
   retry,
   localPairingRef,
   disabled,
@@ -54,7 +56,13 @@ export function PairedComputersSection({
   const rows = computers ?? [];
   if (rows.length === 0 && !retry && (!showEmpty || !computers)) return null;
   return (
-    <Box as="section" direction="Column" gap="200" aria-label={heading}>
+    <Box
+      as="section"
+      direction="Column"
+      gap={manage ? '100' : '200'}
+      className={manage ? css.ManageRoster : undefined}
+      aria-label={heading}
+    >
       <SectionLabel>{heading}</SectionLabel>
       {retry && (
         <Box alignItems="Center" gap="200" wrap="Wrap">
@@ -119,7 +127,10 @@ export function PairedComputersSection({
               </MacAccessButton>
             );
             return (
-              <li key={ref} className={classNames(css.Row, SheetRow)}>
+              <li
+                key={ref}
+                className={classNames(css.Row, SheetRow, manage && css.ManageComputerRow)}
+              >
                 <Box direction="Column" gap="100" className={css.RowText}>
                   <Box alignItems="Center" gap="200" wrap="Wrap">
                     <Text size="T300" id={nameId} dir="auto">
@@ -138,7 +149,13 @@ export function PairedComputersSection({
                   {details.length > 0 && (
                     <Box gap="200" wrap="Wrap">
                       {details.map((value) => (
-                        <Text as="bdi" key={value} size="T200" priority="300">
+                        <Text
+                          as="bdi"
+                          key={value}
+                          size="T200"
+                          priority="300"
+                          className={manage && value === deviceId ? css.MonospaceText : undefined}
+                        >
                           {value}
                         </Text>
                       ))}
@@ -203,7 +220,7 @@ export function PairedComputersSection({
                           button.focus();
                         }
                       }}
-                      className={css.ComputerRename}
+                      className={classNames(css.ComputerRename, manage && SheetRowActionIdle)}
                       // A successful save restores focus here even while its roster read is pending.
                       aria-disabled={rosterActionsDisabled || undefined}
                       tabIndex={rosterActionsDisabled ? -1 : undefined}

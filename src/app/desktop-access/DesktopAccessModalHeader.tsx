@@ -1,5 +1,6 @@
 import classNames from 'classnames';
 import { Box, Icon, Icons, Text } from 'folds';
+import type { ReactNode } from 'react';
 import { DialogCloseButton } from '../ui/DialogChrome';
 import { SheetTitleBar } from '../ui/DialogChrome.css';
 import { Header } from '../ui/glass/GlassPrimitives';
@@ -10,14 +11,18 @@ import * as css from './desktopAccess.css';
 
 export function DesktopAccessModalHeader({
   title,
+  titleId,
   identity,
+  manage,
   showApprovalSummary,
   verificationCode,
   closeDisabled,
   onClose,
 }: {
   title: string;
+  titleId?: string;
   identity?: { agentName: string; agentUserId: string; shared?: boolean; requester?: string };
+  manage?: boolean;
   showApprovalSummary?: boolean;
   verificationCode?: string;
   closeDisabled?: boolean;
@@ -25,23 +30,41 @@ export function DesktopAccessModalHeader({
 }) {
   const dt = useDesktopT();
   const summary = showApprovalSummary && identity;
+  const [before, after] = manage
+    ? dt('featureUi.desktopAccess.title.manageAgent', '{{agent}} on this Mac', {
+        agent: '{{agent}}',
+      }).split('{{agent}}')
+    : [title];
   return (
     <Header size="500" className={classNames(SheetTitleBar, summary && css.ApprovalTitleBar)}>
       <Box grow="Yes">
-        <Text as="h2" size="H4" data-dialog-title="" className={css.WrapText}>
-          {title}
-          {identity?.agentName && (
-            <span className="visually-hidden">
-              {': '}
-              <bdi>{identity.agentName}</bdi>
-              {identity.requester && ', '}
-              {identity.requester && <bdi>{identity.requester}</bdi>}
-            </span>
+        <Text
+          as="h2"
+          id={titleId}
+          size="H4"
+          data-dialog-title=""
+          className={classNames(css.WrapText, manage && summary && css.ApprovalManageTitle)}
+          tabIndex={manage && summary ? 0 : undefined}
+        >
+          {before}
+          {manage ? (
+            <bdi>{identity?.agentName}</bdi>
+          ) : (
+            identity?.agentName && (
+              <span className="visually-hidden">
+                {': '}
+                <bdi>{identity.agentName}</bdi>
+                {identity.requester && ', '}
+                {identity.requester && <bdi>{identity.requester}</bdi>}
+              </span>
+            )
           )}
+          {after}
         </Text>
       </Box>
       <DialogCloseButton
         label={dt('featureUi.desktopAccess.actions.close', 'Close')}
+        style={manage ? { alignSelf: 'start' } : undefined}
         disabled={closeDisabled}
         onClick={onClose}
       />
@@ -106,6 +129,8 @@ export function MacAccessIdentity({
   requesterDeviceId,
   installName,
   shared,
+  compact,
+  status,
 }: {
   agent: string;
   agentUserId?: string;
@@ -114,36 +139,56 @@ export function MacAccessIdentity({
   requesterDeviceId?: string;
   installName?: string;
   shared?: boolean;
+  compact?: boolean;
+  status?: ReactNode;
 }) {
   const dt = useDesktopT();
+  const id = agentUserId && <AgentId id={agentUserId} />;
+  const details = (
+    <>
+      {agentDeviceId && <DeviceIdentity id={agentDeviceId} />}
+      {installName && (
+        <Text size="T200" priority="300">
+          {dt('featureUi.desktopAccess.ownership.installation', 'Local MindRoom: {{name}}', {
+            name: installName,
+          })}
+        </Text>
+      )}
+    </>
+  );
   return (
     <>
-      <PropertyList>
-        <PropertyRow label={dt('featureUi.desktopAccess.shellApproval.agentLabel', 'Agent')}>
-          <Text size="T300">
-            <bdi>{agent}</bdi>
-          </Text>
-          {agentUserId && <AgentId id={agentUserId} />}
-          {agentDeviceId && <DeviceIdentity id={agentDeviceId} />}
-          {installName && (
-            <Text size="T200" priority="300">
-              {dt('featureUi.desktopAccess.ownership.installation', 'Local MindRoom: {{name}}', {
-                name: installName,
-              })}
-            </Text>
+      {compact ? (
+        <Box direction="Column" gap="100">
+          {(id || status) && (
+            <Box alignItems="Center" gap="200" wrap="Wrap">
+              {id}
+              {status}
+            </Box>
           )}
-        </PropertyRow>
-        {requester && (
-          <PropertyRow
-            label={dt('featureUi.desktopAccess.shellApproval.requesterLabel', 'Requester')}
-          >
+          {details}
+        </Box>
+      ) : (
+        <PropertyList>
+          <PropertyRow label={dt('featureUi.desktopAccess.shellApproval.agentLabel', 'Agent')}>
             <Text size="T300">
-              <bdi>{requester}</bdi>
+              <bdi>{agent}</bdi>
             </Text>
-            {requesterDeviceId && <DeviceIdentity id={requesterDeviceId} />}
+            {id}
+            {details}
           </PropertyRow>
-        )}
-      </PropertyList>
+          {requester && (
+            <PropertyRow
+              label={dt('featureUi.desktopAccess.shellApproval.requesterLabel', 'Requester')}
+            >
+              <Text size="T300">
+                <bdi>{requester}</bdi>
+              </Text>
+              {requesterDeviceId && <DeviceIdentity id={requesterDeviceId} />}
+            </PropertyRow>
+          )}
+        </PropertyList>
+      )}
       {shared && (
         <MacAccessNotice alert={false}>
           {dt(

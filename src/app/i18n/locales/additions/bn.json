@@ -1463,7 +1463,8 @@
       "title": {
         "chooseLimits": "সীমা নির্ধারণ করুন",
         "default": "Mac কম্পিউটার অ্যাক্সেস",
-        "editLimits": "সীমা সম্পাদনা করুন"
+        "editLimits": "সীমা সম্পাদনা করুন",
+        "manageAgent": "এই Mac-এ {{agent}}"
       },
       "unavailable": {
         "description": "এই ডিভাইসে Mac কম্পিউটার অ্যাক্সেস উপলব্ধ নয়।"

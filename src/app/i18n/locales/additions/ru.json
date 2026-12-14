@@ -1511,7 +1511,8 @@
       "title": {
         "chooseLimits": "Выбрать ограничения",
         "default": "Доступ к компьютеру Mac",
-        "editLimits": "Изменить ограничения"
+        "editLimits": "Изменить ограничения",
+        "manageAgent": "{{agent}} на этом Mac"
       },
       "unavailable": {
         "description": "Доступ к компьютеру Mac недоступен на этом устройстве."

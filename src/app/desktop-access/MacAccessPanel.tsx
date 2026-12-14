@@ -14,22 +14,28 @@ export function MacAccessPanel({
   children,
   footer,
   feedback,
+  header,
+  inlineActions = false,
 }: {
   children: ReactNode;
   footer: ReactNode;
   feedback?: ReactNode;
+  header?: ReactNode;
+  inlineActions?: boolean;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   useRevealFocusedEditorOnResize(scrollRef);
   return (
     <SheetScrollArea scrollRef={scrollRef}>
-      <div className={css.PanelContent}>{children}</div>
-      <footer className={SheetFooter}>
-        <SheetActions layout="stacked">
-          {feedback}
+      {header}
+      <div className={classNames(css.PanelContent, header && css.ManageContent)}>{children}</div>
+      <Box as="footer" className={SheetFooter} direction="Column" gap="200">
+        {inlineActions && feedback}
+        <SheetActions layout={inlineActions ? 'inline' : 'stacked'}>
+          {!inlineActions && feedback}
           {footer}
         </SheetActions>
-      </footer>
+      </Box>
     </SheetScrollArea>
   );
 }

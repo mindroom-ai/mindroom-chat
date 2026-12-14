@@ -1559,7 +1559,8 @@
       "title": {
         "chooseLimits": "اختيار الحدود",
         "default": "الوصول إلى جهاز Mac",
-        "editLimits": "تعديل الحدود"
+        "editLimits": "تعديل الحدود",
+        "manageAgent": "⁨{{agent}}⁩ على جهاز Mac هذا"
       },
       "unavailable": {
         "description": "الوصول إلى جهاز Mac غير متاح على هذا الجهاز."

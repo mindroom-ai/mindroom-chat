@@ -30,6 +30,7 @@ export const ApprovalTitleBar = style({
   },
 });
 export const ApprovalSummary = style({ gridColumn: '1 / -1', minInlineSize: 0 });
+export const ApprovalManageTitle = style({ maxBlockSize: 'min(3lh, 24dvb)', overflowY: 'auto' });
 export const ApprovalCode = style({
   fontSize: toRem(16),
   fontWeight: 600,
@@ -41,6 +42,9 @@ export const PanelContent = style([
   WrapText,
   { display: 'flex', flexDirection: 'column', gap: config.space.S400, padding: config.space.S400 },
 ]);
+export const ManageContent = style({
+  selectors: { '&&': { paddingBlockStart: config.space.S100 } },
+});
 
 export const WrapAction = style([
   WrapText,
@@ -76,6 +80,15 @@ export const Allowed = style({
   display: 'inline-flex',
   alignItems: 'center',
   gap: config.space.S100,
+});
+
+export const PermissionGroup = style({
+  borderRadius: config.radii.R400,
+  backgroundColor: `color-mix(in srgb, ${color.Background.Container} 56%, transparent)`,
+  border: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
+});
+globalStyle(`${PermissionGroup} > * + *`, {
+  borderBlockStart: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
 });
 
 export const RowText = style([WrapText, { flex: '1 1 min(100%, 14rem)' }]);
@@ -143,6 +156,7 @@ export const StatusPill = style({
   whiteSpace: 'nowrap',
   flexShrink: 0,
 });
+export const ManageStatus = style({ selectors: { '&&': { whiteSpace: 'normal', flexShrink: 1 } } });
 
 export const StatusPillTone = styleVariants({
   active: {
@@ -198,6 +212,11 @@ globalStyle(`${StatusBanner} svg`, {
 });
 
 export const PairedComputersList = style({ listStyle: 'none', margin: 0, padding: 0 });
+export const ManageRoster = style({
+  borderBlockStart: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
+  paddingBlockStart: config.space.S300,
+});
+export const ManageComputerRow = style({ selectors: { '&&': { paddingInline: 0 } } });
 
 export const EditComputer = style([WrapText, { flex: '1 1 100%' }]);
 

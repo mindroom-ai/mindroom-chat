@@ -1463,7 +1463,8 @@
       "title": {
         "chooseLimits": "Choose limits",
         "default": "Mac Computer Access",
-        "editLimits": "Edit limits"
+        "editLimits": "Edit limits",
+        "manageAgent": "{{agent}} on this Mac"
       },
       "unavailable": {
         "description": "Mac Computer Access is not available on this device."

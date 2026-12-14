@@ -636,12 +636,23 @@ describe('DesktopAccessModal', () => {
     expect(screen.queryByText('Full Access active')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /@mindroom_code:example.org/ }));
     expect(await screen.findByText('Control paused')).toBeTruthy();
-    expect(screen.getByRole('dialog', { name: /^Mac Computer Access\s*:\s*Code$/ })).toBeTruthy();
+    const dialog = screen.getByRole('dialog', { name: 'Code on this Mac' });
+    const heading = within(dialog).getByRole('heading', { level: 2, name: 'Code on this Mac' });
+    expect(heading.querySelector('bdi')?.textContent).toBe('Code');
+    expect(within(dialog).getAllByText('@mindroom_code:example.org')).toHaveLength(1);
+    expect(within(dialog).getByText('Device: Code')).toBeTruthy();
+    expect(within(dialog).queryByText('Agent', { exact: true })).toBeNull();
     expect(approvalSummary()).toBeNull();
     expect(screen.queryByText('Full Access active')).toBeNull();
 
+    const edit = within(dialog).getByRole('button', { name: 'Edit limits...' });
+    const actions = within(edit.closest('footer')!).getAllByRole('button');
+    expect(actions.slice(-2).map((button) => button.textContent)).toEqual([
+      'Edit limits...',
+      'Done',
+    ]);
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Edit limits...' }));
+      fireEvent.click(edit);
     });
     expect(screen.getByRole('dialog', { name: /^Edit limits\s*:\s*Code$/ })).toBeTruthy();
     expect(approvalField('agent-id')?.textContent).toBe('@mindroom_code:example.org');
@@ -801,7 +812,9 @@ describe('DesktopAccessModal', () => {
       expect(access.requestPermission).toHaveBeenCalledWith('accessibility');
     });
     pushSnapshot(pairedWithAx);
-    expect(screen.queryByText('Keyboard and mouse control allowed.')).toBeNull();
+    expect(screen.getByText('Accessibility')).toBeTruthy();
+    expect(screen.getAllByText('Allowed')).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Allow Accessibility' })).toBeNull();
 
     const relaunchBtn = screen.getByRole('button', {
       name: 'Relaunch to activate screen control',
@@ -1223,6 +1236,8 @@ describe('DesktopAccessModal', () => {
         ).toBeTruthy();
       } else {
         expect(await screen.findByText('Reconnect required for Full Access')).toBeTruthy();
+        expect(screen.getByRole('dialog', { name: 'code on this Mac' })).toBeTruthy();
+        expect(approvalSummary()?.closest('[data-y-scrollbar-width]')).toBeNull();
         expect(
           screen.getByText(/Reconnect code once to re-enable persistent Full Access/)
         ).toBeTruthy();
@@ -1708,8 +1723,8 @@ describe('DesktopAccessModal', () => {
       );
     });
 
-    // Post-pair view with gui_permissions_ready renders a single Full Access active banner (no duplicate pill).
     expect(await screen.findByRole('button', { name: 'Done' })).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: 'Helper on this Mac' })).toBeTruthy();
     expect(screen.getAllByText('Full Access active')).toHaveLength(1);
     expect(screen.getByText(/This helper can’t run the check/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
@@ -3103,7 +3118,7 @@ describe('paired computers in the Desktop Access modal', () => {
     }
   );
 
-  it('hides the direct screen check when managing a shell-only account alongside a GUI account', async () => {
+  it('does not show macOS permission controls for a shell-only account alongside a GUI account', async () => {
     const localShell = makeSnapshot({
       accessibility: 'granted',
       screenRecording: 'granted',
@@ -3119,6 +3134,16 @@ describe('paired computers in the Desktop Access modal', () => {
 
     expect(await screen.findByRole('button', { name: 'Edit limits...' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
+    expect(screen.queryByText('Accessibility')).toBeNull();
+    expect(screen.queryByText('Screen Recording')).toBeNull();
+    pushSnapshot(
+      withOtherGuiAccount(
+        makeSnapshot({ controllers: [controller], allowedAppIds: [] }),
+        controller
+      )
+    );
+    expect(screen.queryByRole('button', { name: 'Allow Accessibility' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Allow Screen Recording' })).toBeNull();
   });
 
   it('shows pairing progress and defers the direct screen check while enabled policy is still finishing', async () => {
@@ -3165,9 +3190,16 @@ describe('paired computers in the Desktop Access modal', () => {
       finishPair(paired);
     });
     expect(screen.queryByText('Contacting code...')).toBeNull();
-    const check = screen.getByRole('button', { name: 'Check now' });
-    expect(screen.queryByText('Accessibility')).toBeNull();
-    expect(screen.queryByText('Screen Recording')).toBeNull();
+    const check = screen.getByRole('button', {
+      name: 'Check now',
+      description:
+        'Only checks the window list on this Mac. Nothing is saved or shared. macOS may ask now, on the first screenshot, or later.',
+    });
+    expect(screen.getByText('Accessibility')).toBeTruthy();
+    expect(screen.getByText('Screen Recording')).toBeTruthy();
+    expect(screen.getAllByText('Allowed')).toHaveLength(2);
+    expect(screen.queryByText('Keyboard and mouse control allowed.')).toBeNull();
+    expect(screen.queryByText('Enabled in macOS.')).toBeNull();
     expect(access.checkDirectCapture).not.toHaveBeenCalled();
     vi.mocked(access.checkDirectCapture).mockResolvedValueOnce({
       ok: false,

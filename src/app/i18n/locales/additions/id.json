@@ -1439,7 +1439,8 @@
       "title": {
         "chooseLimits": "Pilih batasan",
         "default": "Akses Komputer Mac",
-        "editLimits": "Ubah batasan"
+        "editLimits": "Ubah batasan",
+        "manageAgent": "{{agent}} di Mac ini"
       },
       "unavailable": {
         "description": "Akses Komputer Mac tidak tersedia di perangkat ini."

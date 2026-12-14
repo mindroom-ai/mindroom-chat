@@ -1463,7 +1463,8 @@
       "title": {
         "chooseLimits": "Sınırları seç",
         "default": "Mac Bilgisayar Erişimi",
-        "editLimits": "Sınırları düzenle"
+        "editLimits": "Sınırları düzenle",
+        "manageAgent": "Bu Mac'te {{agent}}"
       },
       "unavailable": {
         "description": "Mac Bilgisayar Erişimi bu cihazda kullanılamıyor."

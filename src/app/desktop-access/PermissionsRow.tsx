@@ -4,6 +4,7 @@ import { Box, Icon, Icons, Text, color } from 'folds';
 import type { DesktopAccessSnapshot } from '../lib/desktopBridge';
 import { errorMessage } from '../lib/errorMessage';
 import { SheetRow, SheetRowActionIdle } from '../ui/DialogChrome.css';
+import { SectionLabel } from '../ui/kit/PropertyList';
 import { requireDesktopAccess, unwrapDesktopResult } from './desktopAccessController';
 import { useDesktopT } from './desktopAccessHelpers';
 import { MacAccessButton } from './MacAccessPanel';
@@ -13,8 +14,10 @@ type PermissionsRowProps = {
   snapshot: Pick<DesktopAccessSnapshot, 'helperRunning' | 'permissions' | 'relaunchRequired'>;
   /** The caller scopes the GUI policy and knows whether setup has finished. */
   offerDirectCapture: boolean;
-  /** Settings shows every live permission; management only shows work left to do. */
+  /** Settings shows every live permission with its explanation. */
   showGranted?: boolean;
+  /** Manage shows both macOS permissions as a compact group. */
+  compact?: boolean;
 };
 
 function PermissionItem({
@@ -44,6 +47,7 @@ export function PermissionsRow({
   snapshot,
   offerDirectCapture,
   showGranted = false,
+  compact = false,
 }: PermissionsRowProps) {
   const dt = useDesktopT();
   const [busyAction, setBusyAction] = useState<'accessibility' | 'screen_recording' | 'relaunch'>();
@@ -54,7 +58,8 @@ export function PermissionsRow({
     snapshot.permissions.screen_recording === 'granted' && !snapshot.relaunchRequired;
   const allGranted = accessibilityGranted && screenRecordingGranted;
   const showDirectCapture = allGranted && snapshot.helperRunning && offerDirectCapture;
-  if (!showGranted && allGranted && !showDirectCapture) return null;
+  const showAll = showGranted || compact;
+  if (!showAll && allGranted && !showDirectCapture) return null;
 
   const requestPermission = async (permission: 'accessibility' | 'screen_recording') => {
     setBusyAction(permission);
@@ -79,15 +84,16 @@ export function PermissionsRow({
     }
   };
 
+  const allowedLabel = dt('featureUi.desktopAccess.permissions.allowed', 'Allowed');
   const allowed = (
     <Text size="T200" className={css.Allowed}>
-      <Icon size="50" src={Icons.Check} aria-hidden />
-      {dt('featureUi.desktopAccess.permissions.allowed', 'Allowed')}
+      <Icon size={compact ? '100' : '50'} src={Icons.Check} aria-hidden />
+      {compact ? <span className="visually-hidden">{allowedLabel}</span> : allowedLabel}
     </Text>
   );
-  return (
-    <Box direction="Column" gap="100">
-      {(showGranted || !accessibilityGranted) && (
+  const permissions = (
+    <>
+      {(showAll || !accessibilityGranted) && (
         <PermissionItem
           title={dt('featureUi.desktopAccess.permissions.accessibility', 'Accessibility')}
           action={
@@ -109,20 +115,22 @@ export function PermissionsRow({
             )
           }
         >
-          <Text size="T200" priority="300">
-            {accessibilityGranted
-              ? dt(
-                  'featureUi.desktopAccess.permissions.accessibilityGrantedHint',
-                  'Keyboard and mouse control allowed.'
-                )
-              : dt(
-                  'featureUi.desktopAccess.permissions.accessibilityMissingHint',
-                  'Allows keyboard and mouse control. Updates automatically once enabled.'
-                )}
-          </Text>
+          {(!compact || !accessibilityGranted) && (
+            <Text size="T200" priority="300">
+              {accessibilityGranted
+                ? dt(
+                    'featureUi.desktopAccess.permissions.accessibilityGrantedHint',
+                    'Keyboard and mouse control allowed.'
+                  )
+                : dt(
+                    'featureUi.desktopAccess.permissions.accessibilityMissingHint',
+                    'Allows keyboard and mouse control. Updates automatically once enabled.'
+                  )}
+            </Text>
+          )}
         </PermissionItem>
       )}
-      {(showGranted || !screenRecordingGranted) && (
+      {(showAll || !screenRecordingGranted) && (
         <PermissionItem
           title={dt('featureUi.desktopAccess.permissions.screenRecording', 'Screen Recording')}
           action={
@@ -158,23 +166,39 @@ export function PermissionsRow({
             )
           }
         >
-          <Text size="T200" priority="300">
-            {screenRecordingGranted
-              ? dt(
-                  'featureUi.desktopAccess.permissions.screenRecordingGrantedHint',
-                  'Enabled in macOS.'
-                )
-              : snapshot.relaunchRequired
+          {(!compact || !screenRecordingGranted) && (
+            <Text size="T200" priority="300">
+              {screenRecordingGranted
                 ? dt(
-                    'featureUi.desktopAccess.permissions.screenRecordingRelaunchHint',
-                    'Relaunch MindRoom Chat once so macOS activates Screen Recording.'
+                    'featureUi.desktopAccess.permissions.screenRecordingGrantedHint',
+                    'Enabled in macOS.'
                   )
-                : dt(
-                    'featureUi.desktopAccess.permissions.screenRecordingMissingHint',
-                    'Allows paired agents to see your screen.'
-                  )}
-          </Text>
+                : snapshot.relaunchRequired
+                  ? dt(
+                      'featureUi.desktopAccess.permissions.screenRecordingRelaunchHint',
+                      'Relaunch MindRoom Chat once so macOS activates Screen Recording.'
+                    )
+                  : dt(
+                      'featureUi.desktopAccess.permissions.screenRecordingMissingHint',
+                      'Allows paired agents to see your screen.'
+                    )}
+            </Text>
+          )}
         </PermissionItem>
+      )}
+    </>
+  );
+  return (
+    <Box direction="Column" gap="100">
+      {compact ? (
+        <>
+          <SectionLabel>
+            {dt('featureUi.desktopAccess.settings.permissionsTitle', 'macOS Permissions')}
+          </SectionLabel>
+          <div className={css.PermissionGroup}>{permissions}</div>
+        </>
+      ) : (
+        permissions
       )}
       {showDirectCapture && (
         <DirectCaptureCheck
