@@ -8,9 +8,11 @@ import {
   Room,
 } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { getThreadReadState, getThreadUnread } from '../event-store/threads/roomThreadList';
+import { keepUnopenedThreadEditsShown } from '../matrix/client/unopenedThreadEdits';
 import * as roomUnread from '../matrix/state/roomToUnread';
+import { deferred } from '../threads/open/test-utils/deferred';
 import { markMainTimelineAsRead, markRoomAndThreadsAsRead, markThreadAsRead } from './readReceipts';
 
 const ROOM_ID = '!receipts:example.org';
@@ -192,15 +194,15 @@ describe('thread receipt unread state with SDK models', () => {
     }
   );
 
-  it.each([false, true])(
-    'keeps the receipt on the finish without clearing newer counts (mention arrives: %s)',
-    async (arrives) => {
+  it.each(['none', 'reply', 'finish'])(
+    'keeps the receipt on the finish without clearing newer counts (arrival: %s)',
+    async (arrival) => {
       const { mx, room, thread, requests } = await setupRoom();
       thread.replyToEvent!.makeReplaced(
         replyEdit('$finish', 4000, '$reply', { 'io.mindroom.stream_status': 'completed' })
       );
       const sendOwnReceipt = vi.spyOn(roomUnread, 'sendOwnReceipt');
-      const mainReceipt = Promise.withResolvers<object>();
+      const mainReceipt = deferred<object>();
       requests.mockClear().mockReturnValueOnce(mainReceipt.promise);
 
       const marking = markThreadAsRead(mx, ROOM_ID, '$root', false);
@@ -212,12 +214,24 @@ describe('thread receipt unread state with SDK models', () => {
           { thread_id: 'main' }
         )
       );
-      if (arrives) {
+      if (arrival === 'reply') {
         const mention = message('$mention', 4001, '$root');
         mention.getContent()['m.mentions'] = { user_ids: [USER_ID] };
         thread.addEvent(mention, false, false);
-        room.setThreadUnreadNotificationCount('$root', NotificationCountType.Highlight, 1);
         await vi.waitFor(() => expect(thread.events.at(-1)).toBe(mention));
+      } else if (arrival === 'finish') {
+        onTestFinished(keepUnopenedThreadEditsShown(mx));
+        const newFinish = replyEdit('$new-finish', 4001, '$reply', {
+          body: 'Finished retry',
+          'io.mindroom.stream_status': 'completed',
+          'm.mentions': { user_ids: [USER_ID] },
+        });
+        thread.addEvents([newFinish], false);
+        await vi.waitFor(() => expect(thread.replyToEvent?.replacingEvent()).toBe(newFinish));
+        expect(thread.findEventById('$new-finish')).toBeUndefined();
+      }
+      if (arrival !== 'none') {
+        room.setThreadUnreadNotificationCount('$root', NotificationCountType.Highlight, 1);
       }
       mainReceipt.resolve({});
       await marking;
@@ -229,8 +243,8 @@ describe('thread receipt unread state with SDK models', () => {
         undefined,
         { thread_id: '$root' }
       );
-      // Only the main receipt may optimistically lower counts when a mention arrived meanwhile.
-      expect(sendOwnReceipt).toHaveBeenCalledTimes(arrives ? 1 : 2);
+      // Only the main receipt may optimistically lower counts after newer thread activity.
+      expect(sendOwnReceipt).toHaveBeenCalledTimes(arrival === 'none' ? 2 : 1);
     }
   );
 
