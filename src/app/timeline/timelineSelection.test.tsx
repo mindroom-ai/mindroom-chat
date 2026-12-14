@@ -492,7 +492,7 @@ it.for(['expanded banner', 'collapsed banner', 'composer'] as const)(
     scroll.style.scrollPaddingBottom = '80px';
     scroll.getBoundingClientRect = () => new DOMRect(0, 0, 600, 400);
     list().getBoundingClientRect = () => new DOMRect(0, -500, 600, 16000);
-    const [boundary, direction] = top ? [68, -1] : [320, 1];
+    const [boundary, direction] = top ? [68, -1] : [352, 1];
     const overlay = top ? banner() : composer();
     Object.assign(document, {
       elementFromPoint: (x: number, y: number) =>
@@ -525,15 +525,17 @@ it.for(['expanded banner', 'collapsed banner', 'composer'] as const)(
     };
     moveTo(90, boundary - direction); // A sideways drag on the 1 px visible sliver.
     expect(scroll.scrollTop).toBe(500);
-    moveTo(30, boundary + 4 * direction); // Still over text alongside the overlay.
+    moveTo(30, top ? boundary + 4 * direction : 324); // Still over text alongside the overlay.
     expect(scroll.scrollTop).toBe(500);
-    moveTo(90, boundary + 4 * direction);
-    expect(scroll.scrollTop).toBe(500 + 3 * direction);
+    const penetration = top ? 4 : 1; // Enter the composer by just one pixel.
+    const firstStep = penetration * direction * 0.75;
+    moveTo(90, boundary + penetration * direction);
+    expect(scroll.scrollTop).toBe(500 + firstStep);
     moveTo(90, boundary - direction);
     act(() => {
       vi.advanceTimersToNextFrame();
     });
-    expect(scroll.scrollTop).toBe(500 + 3 * direction);
+    expect(scroll.scrollTop).toBe(500 + firstStep);
   }
 );
 

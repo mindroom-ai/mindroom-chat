@@ -1,4 +1,4 @@
-import { readScrollPadding, readVisibleTopInset } from '../ui/styles/threadHeaderInset';
+import { readVisibleTopInset } from '../ui/styles/threadHeaderInset';
 import type { SelectionRowKey } from './timelineSelectionEndpoints';
 
 type EdgeDrag = {
@@ -59,7 +59,9 @@ export const selectionEdgeScroll = (
     const rect = scroll.getBoundingClientRect();
     if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return stop();
     const top = rect.top + readVisibleTopInset(scroll);
-    const bottom = rect.bottom - readScrollPadding(scroll).bottom;
+    // Match native selection's composer edge, not the full footer used for reveal and paging.
+    const bottom =
+      rect.bottom - (Number.parseFloat(win.getComputedStyle(scroll).scrollPaddingBottom) || 0);
     if (bottom - top < 2) return stop();
     const offset = y < top ? y - top : Math.max(0, y - bottom);
     const delta = Math.max(-edge, Math.min(edge, offset)) * 0.75;
