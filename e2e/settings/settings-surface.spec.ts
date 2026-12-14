@@ -227,7 +227,7 @@ const surfaceOf = (dialog: Locator) =>
 
 /**
  * The dialog's surface over the menu column: how much the room behind shows through, and the
- * lowest contrast a quiet menu name (at its 0.7 opacity) has against it.
+ * lowest contrast an inactive menu name has against it.
  */
 const menuBackdrop = (dialog: Locator, account: Locator) =>
   surfaceShowThrough(
