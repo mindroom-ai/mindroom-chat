@@ -2,24 +2,20 @@ import { pendingThreadReplyCount } from '../../matrix/client/threadReplyCounts';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
-import {
-  pickLatestThreadSummaryInfo,
-  type ThreadSummaryInfo,
-} from '../../matrix/protocol/threadSummary';
+import { type ThreadSummaryInfo } from '../../matrix/protocol/threadSummary';
 import { getThreadStreamingState } from './useThreadStreamingState';
 import { withRoomActiveRunsSnapshot } from '../../matrix/protocol/activeRunsContract';
 import type { getBundledThreadPreviews } from './threadBundledPreviews';
 import { getThreadLastActivityTs } from './useThreadLastActivityTs';
 import { truncateRecentThreadSummaryText } from './recentThreadSummaryUtils';
 import { isZeroReplyStandaloneThreadRootEvent } from './compactThreadRootData';
-import { getThreadUnread, roomThreadListIsListed } from './roomThreadList';
+import { getThreadListRoot, getThreadUnread, roomThreadListIsListed } from './roomThreadList';
 import { getMainTimelineReadTs, isMainTimelineMessageUnread } from '../../matrix/mainTimelineRead';
 import { getEffectiveThreadRootActivityTs } from './threadRouteUtils';
 import {
   getThreadPrimarySummaryText,
   resolveThreadPresentationSnapshot,
   type ThreadPreviewEvidence,
-  type CachedThreadReply,
 } from './threadPresentation';
 import {
   buildVisibleThreadParticipantMap,
@@ -54,13 +50,23 @@ import {
 } from '../timeline/attachmentSendPresentation';
 import { getThreadTimelineEvents } from '../timeline/linkedTimelines';
 import { getRoomPinnedEventIds } from './threadPinning';
-import { resolveThreadRevision } from './threadRevision';
+import { resolveThreadRevision, type ThreadSource } from './threadRevision';
 
 const THREAD_PARTICIPANT_LIMIT = 3;
 
 type ThreadResolutionLike = {
   isResolved?: boolean;
   tags?: Record<string, unknown> | null;
+};
+
+/** Value-only observations of a history page. Coverage belongs to that page, not a card. */
+export type ThreadHistory = {
+  removed?: readonly string[];
+  root?: ThreadSource;
+  reply?: ThreadSource;
+  activity?: number;
+  messageCount?: number;
+  coverage?: ThreadCacheCoverage;
 };
 
 type BuildThreadRecordOptions = {
@@ -76,13 +82,7 @@ type BuildThreadRecordOptions = {
   fallbackSummaryInfo?: ThreadSummaryInfo;
   ignoreReplyFallback?: boolean;
   fallbackReplyCount?: number;
-  rootPreviewText?: string;
-  fallbackReply?: CachedThreadReply;
-  fallbackLatestReplyPreviewText?: string;
-  fallbackLatestReplyTs?: number;
-  fallbackLastSenderId?: string;
-  fallbackMessageCount?: number;
-  fallbackLastActivityTs?: number;
+  history?: ThreadHistory;
   fallbackParticipantIds?: string[];
   threadResolution?: ThreadResolutionLike;
   currentUserId?: string;
@@ -124,15 +124,11 @@ type BuildThreadRecordMapOptions = {
   fallbackSummaryMap?: ReadonlyMap<string, ThreadSummaryInfo>;
   ignoreReplyFallback?: ((id: string) => boolean) | undefined;
   fallbackReplyCountMap?: ReadonlyMap<string, number>;
-  rootPreviewTextMap?: ReadonlyMap<string, string>;
-  fallbackReplyMap?: ReadonlyMap<string, CachedThreadReply>;
-  fallbackMessageCountMap?: ReadonlyMap<string, number>;
-  fallbackLastActivityTsMap?: ReadonlyMap<string, number>;
+  historyMap?: ReadonlyMap<string, ThreadHistory>;
   fallbackParticipantMap?: ReadonlyMap<string, string[]>;
   threadResolutionMap?: ReadonlyMap<string, ThreadResolutionLike>;
   currentUserId?: string;
   scheduledStatusMap?: ReadonlyMap<string, ThreadScheduledStatus>;
-  cacheCoverageMap?: ReadonlyMap<string, ThreadCacheCoverage>;
   absoluteIndexMap?: ReadonlyMap<string, number>;
   receiptLookup?: ThreadRecordLookup;
   /** The records of the last build and what changed in the room since: see `ThreadRecordReuse`. */
@@ -293,14 +289,8 @@ const sameOptions = (left: BuildThreadRecordOptions, right: BuildThreadRecordOpt
   left.threadRootEvent === right.threadRootEvent &&
   left.currentUserId === right.currentUserId &&
   left.ignoreReplyFallback === right.ignoreReplyFallback &&
-  left.rootPreviewText === right.rootPreviewText &&
-  left.fallbackReply === right.fallbackReply &&
-  left.fallbackLatestReplyPreviewText === right.fallbackLatestReplyPreviewText &&
-  left.fallbackLastSenderId === right.fallbackLastSenderId &&
+  left.history === right.history &&
   Object.is(left.fallbackReplyCount, right.fallbackReplyCount) &&
-  Object.is(left.fallbackLatestReplyTs, right.fallbackLatestReplyTs) &&
-  Object.is(left.fallbackMessageCount, right.fallbackMessageCount) &&
-  Object.is(left.fallbackLastActivityTs, right.fallbackLastActivityTs) &&
   left.isStreaming === right.isStreaming &&
   left.bundledPreviews === right.bundledPreviews &&
   sameOption(left.relatedAttachments?.keys, right.relatedAttachments?.keys) &&
@@ -454,6 +444,23 @@ const buildDefaultThreadCacheCoverage = (
   };
 };
 
+/** Real root copies only. A saved revision can supply text but never an SDK event. */
+export const resolveThreadRootRevision = (
+  room: Room,
+  id: string,
+  root?: MatrixEvent,
+  saved?: ThreadSource,
+  history?: ThreadHistory
+) =>
+  resolveThreadRevision(
+    room,
+    id,
+    [room.getThread(id)?.rootEvent, room.findEventById?.(id), getThreadListRoot(room, id), root],
+    saved,
+    room.getUnfilteredTimelineSet?.(),
+    history
+  );
+
 export const buildThreadRecord = ({
   relatedAttachments,
   retainedAttachmentReplies,
@@ -465,13 +472,7 @@ export const buildThreadRecord = ({
   fallbackSummaryInfo,
   fallbackReplyCount,
   ignoreReplyFallback,
-  rootPreviewText,
-  fallbackReply,
-  fallbackLatestReplyPreviewText,
-  fallbackLatestReplyTs,
-  fallbackLastSenderId,
-  fallbackMessageCount,
-  fallbackLastActivityTs,
+  history,
   fallbackParticipantIds,
   threadResolution,
   currentUserId,
@@ -481,19 +482,33 @@ export const buildThreadRecord = ({
   cacheCoverage,
   absoluteIndex,
 }: BuildThreadRecordOptions): ThreadRecord => {
-  if (ignoreReplyFallback) {
-    fallbackReply = fallbackReplyCount = fallbackMessageCount = undefined;
-    fallbackLatestReplyPreviewText = fallbackLatestReplyTs = undefined;
-    fallbackLastSenderId = fallbackLastActivityTs = fallbackParticipantIds = undefined;
-  }
+  if (ignoreReplyFallback) fallbackReplyCount = fallbackParticipantIds = undefined;
+  const fallbackMessageCount = ignoreReplyFallback ? undefined : history?.messageCount;
+  const historyReply = ignoreReplyFallback ? undefined : history?.reply;
   const thread = room.getThread(threadRootId);
   // Share this snapshot only within this synchronous build; SDK events can
   // change in place between updates through edits, decryption and redaction.
-  const visibleReplyEvents = getPreferredVisibleThreadReplyEvents(thread);
+  const loaded = getPreferredVisibleThreadReplyEvents(thread);
+  const removed = history?.removed;
+  const visibleReplyEvents = removed
+    ? loaded.filter((event) => !removed.includes(event.getId()!))
+    : loaded;
   const resolvedThreadRootEvent =
-    threadRootEvent === null
+    threadRootEvent === null || removed?.includes(threadRootId)
       ? undefined
       : (threadRootEvent ?? thread?.rootEvent ?? room.findEventById(threadRootId));
+  const selected = evidence?.preview?.root;
+  const rootRevision =
+    selected ??
+    (threadRootEvent === null
+      ? undefined
+      : resolveThreadRootRevision(
+          room,
+          threadRootId,
+          resolvedThreadRootEvent,
+          history?.root,
+          history
+        ));
   const zeroReplyThreadRoot = resolvedThreadRootEvent
     ? shouldRenderZeroReplyThreadBadge(room, resolvedThreadRootEvent)
     : false;
@@ -547,7 +562,6 @@ export const buildThreadRecord = ({
     (typeof recordReplyCount === 'number' && (recordReplyCount > 0 || zeroReplyThreadRoot)) ||
     typeof fallbackReplyCount === 'number' ||
     typeof fallbackMessageCount === 'number';
-  const preferredSummaryInfo = pickLatestThreadSummaryInfo(summaryInfo, fallbackSummaryInfo);
   const replyParticipantIds = getThreadReplyParticipantIds(
     room,
     resolvedThreadRootEvent,
@@ -565,23 +579,33 @@ export const buildThreadRecord = ({
         )
       : [];
   // A complete SDK history supersedes older retained Classic copies.
-  const retainedPeers =
-    keys?.length && !hasLoadedEveryThreadReply(thread) ? retainedAttachmentReplies : undefined;
+  const peers =
+    keys?.length && retainedAttachmentReplies && !hasLoadedEveryThreadReply(thread)
+      ? linkedPeers.concat(retainedAttachmentReplies)
+      : linkedPeers;
   const { sends, originalTextByFile } = projectAttachmentSends(
     room,
     [
       ...(resolvedThreadRootEvent ? [resolvedThreadRootEvent] : []),
       ...visibleReplyEvents,
-      ...linkedPeers,
-      ...(retainedPeers ?? []),
+      ...peers,
     ],
     relatedAttachments,
     thread?.timelineSet,
     (event, set) => {
       const id = event.getId()!;
-      const selected = id === threadRootId ? evidence?.preview?.root : evidence?.preview?.reply;
-      if (selected?.source.eventId === id) return selected.content ?? {};
-      return resolveThreadRevision(room, id, [event], undefined, set)?.content ?? {};
+      // Saved text can revise an owner or caption, but cannot validate a loaded media slot.
+      const root = id === threadRootId;
+      return (
+        resolveThreadRevision(
+          room,
+          id,
+          [event, root ? selected?.event : evidence?.preview?.reply?.event],
+          undefined,
+          root ? room.getUnfilteredTimelineSet?.() : set,
+          history
+        )?.content ?? {}
+      );
     }
   );
   const foldedReplyIds = new Set(originalTextByFile.keys());
@@ -607,16 +631,13 @@ export const buildThreadRecord = ({
     thread,
     rootEvent: resolvedThreadRootEvent,
     bundledPreviews,
-    preferredSummaryInfo,
-    preferredRootPreviewText: rootPreviewText,
+    preferredSummaryInfo: summaryInfo,
+    fallbackSummaryInfo,
     rootCaptionId,
     rootMemberIds,
-    originalTextByFile,
-    fallbackReply,
-    fallbackLatestReplyPreviewText,
-    fallbackLatestReplyTs,
-    fallbackLastActivityTs,
-    fallbackLastSenderId,
+    historyReply,
+    page: history,
+    relatedReplies: originalTextByFile.size ? { originalTextByFile, peers } : undefined,
     fallbackMessageCount: serverCounted
       ? recordReplyCount
       : Math.max(fallbackMessageCount ?? 0, recordReplyCount ?? 0),
@@ -625,7 +646,7 @@ export const buildThreadRecord = ({
     minimumMessageCount: evidence?.replyCount,
     visibleReplyEvents,
     memberDisplayNameCache: context?.memberDisplayNames,
-    evidence: evidence?.preview,
+    evidence: { ...evidence?.preview, root: rootRevision },
   });
   if (stats) stats.presentation_ms += performance.now() - presentationStartedAt;
   // The newest reply's sender (the server's bundled reply counts), the loaded repliers, the
@@ -653,7 +674,7 @@ export const buildThreadRecord = ({
   const lastActivityTs =
     Math.max(
       liveLastActivityTs,
-      fallbackLastActivityTs ?? 0,
+      ignoreReplyFallback ? 0 : (history?.activity ?? 0),
       evidence?.activity ?? 0,
       getEffectiveThreadRootActivityTs(resolvedThreadRootEvent)
     ) || undefined;
@@ -703,7 +724,6 @@ export const buildThreadRecord = ({
       recentThreadSummaryText:
         presentation.summaryText ??
         presentation.captionSource?.text ??
-        rootPreviewText ??
         (presentation.rootPreviewText &&
           truncateRecentThreadSummaryText(presentation.rootPreviewText)),
       participantIds,
@@ -729,7 +749,10 @@ export const buildThreadRecord = ({
       cronDescription: resolvedCronDescription,
       lastActivityTs,
     },
-    cache: cacheCoverage ?? buildDefaultThreadCacheCoverage(thread, recordReplyCount),
+    cache:
+      cacheCoverage ??
+      history?.coverage ??
+      buildDefaultThreadCacheCoverage(thread, recordReplyCount),
     absoluteIndex: absoluteIndex ?? 0,
   };
 };
@@ -744,15 +767,11 @@ export const buildThreadRecordMap = ({
   fallbackSummaryMap,
   fallbackReplyCountMap,
   ignoreReplyFallback,
-  rootPreviewTextMap,
-  fallbackReplyMap,
-  fallbackMessageCountMap,
-  fallbackLastActivityTsMap,
+  historyMap,
   fallbackParticipantMap,
   threadResolutionMap,
   currentUserId,
   scheduledStatusMap,
-  cacheCoverageMap,
   absoluteIndexMap,
   receiptLookup = { room, targets: new Map() },
   reuse,
@@ -822,15 +841,11 @@ export const buildThreadRecordMap = ({
           fallbackSummaryInfo: fallbackSummaryMap?.get(threadRootId),
           ignoreReplyFallback: ignoreReplyFallback?.(threadRootId),
           fallbackReplyCount: fallbackReplyCountMap?.get(threadRootId),
-          rootPreviewText: rootPreviewTextMap?.get(threadRootId),
-          fallbackReply: fallbackReplyMap?.get(threadRootId),
-          fallbackMessageCount: fallbackMessageCountMap?.get(threadRootId),
-          fallbackLastActivityTs: fallbackLastActivityTsMap?.get(threadRootId),
+          history: historyMap?.get(threadRootId),
           fallbackParticipantIds: fallbackParticipantMap?.get(threadRootId),
           threadResolution: threadResolutionMap?.get(threadRootId),
           currentUserId,
           scheduledStatus: scheduledStatusMap?.get(threadRootId),
-          cacheCoverage: cacheCoverageMap?.get(threadRootId),
           absoluteIndex: absoluteIndexMap?.get(threadRootId),
         };
         const seenOnDevice =

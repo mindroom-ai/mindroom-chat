@@ -79,8 +79,8 @@ export const saved: AllThreadsFact = {
   replyEdit: { eventId: '$edit', ts: 301 },
   presentation: {
     latestSender: WRITER,
-    involved: true,
-    forUser: true,
+    mentionsViewer: true,
+    originalSenderIsViewer: true,
     root: 'Plant the lavender',
     preview: 'Use the wooden planter',
     senderName: 'Garden Writer',

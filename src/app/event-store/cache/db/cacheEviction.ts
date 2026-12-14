@@ -100,18 +100,7 @@ const clearRoom = (
       const roomKeyRange = IDBKeyRange.bound(`${roomId}|`, `${roomId}|￿`);
       eventsStore.delete(roomKeyRange);
 
-      // Meta: the primary key is `${roomId}|${scope}`, so a bounded key
-      // range confines the cursor to this room's rows instead of walking
-      // the whole meta store.
-      // ISSUE-207 P2 review: was `openCursor()` (full-store walk).
-      const metaCursor = metaStore.openCursor(roomKeyRange);
-      metaCursor.onsuccess = () => {
-        const cursor = metaCursor.result;
-        if (!cursor) return;
-        cursor.delete();
-        cursor.continue();
-      };
-      metaCursor.onerror = () => reject(metaCursor.error);
+      metaStore.delete(roomKeyRange);
 
       // Thread summaries: has by_room index.
       const summariesIndex = summariesStore.index(THREAD_SUMMARIES_BY_ROOM_INDEX);

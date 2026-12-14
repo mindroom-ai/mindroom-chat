@@ -83,14 +83,18 @@ export {
   ALL_THREADS_LOCATION_ROOM,
   THREAD_CATALOGUE_LIMIT,
   scrubAllThreadsFact,
+  type AllThreadsFact,
+  type AllThreadsLocation,
+} from './db/cacheStoreThreadFacts';
+export {
   captureAllThreadsWriteLease,
   getAllThreadsRevision,
   subscribeAllThreadsInvalidation,
   loadAllThreadsCheckpoint,
   saveAllThreadsFacts,
   saveAllThreadsLocation,
-  type AllThreadsFact,
-  type AllThreadsLocation,
+  type ThreadFactChange,
+  type ThreadFactCursor,
 } from './db/cacheStoreAllThreads';
 
 export {

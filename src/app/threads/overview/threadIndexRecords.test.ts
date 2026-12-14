@@ -8,7 +8,6 @@ import {
   buildThreadIndexRecordMaps,
   type BuildThreadIndexRecordMapsOptions,
 } from './threadIndexRecords';
-import { createEmptyThreadOverviewCachedMetadata } from './threadOverviewCacheMetadata';
 
 const makeEvent = ({
   eventId,
@@ -54,13 +53,13 @@ const makeRoom = (rootEvent?: MatrixEvent): Room =>
 const visibleRootData = {
   ids: ['$root'],
   indexMap: new Map([['$root', 42]]),
-  bodyMap: new Map([['$root', 'visible root preview']]),
+  eventMap: new Map(),
 };
 
 const compactRootData = {
   ids: ['$root'],
   indexMap: new Map([['$root', 7]]),
-  bodyMap: new Map([['$root', 'compact live preview']]),
+  eventMap: new Map(),
 };
 
 /** Options that give no thread anything but its place and preview. */
@@ -70,13 +69,10 @@ const emptyOptions = (room: Room): BuildThreadIndexRecordMapsOptions => ({
   room,
   visibleThreadRootData: visibleRootData,
   compactThreadRootData: compactRootData,
-  visibleThreadRootEventMap: new Map(),
-  compactThreadRootEventMap: new Map(),
-  compactThreadRootBodyMap: new Map(),
   summaryMap: new Map(),
   fallbackSummaryMap: new Map(),
   fallbackReplyCountMap: new Map(),
-  cachedMetadata: createEmptyThreadOverviewCachedMetadata(),
+  cachedMetadata: { rows: new Map() },
   fallbackParticipantMap: new Map(),
   threadResolutionMap: new Map(),
   currentUserId: undefined,
@@ -91,11 +87,8 @@ describe('buildThreadIndexRecordMaps', () => {
       threadId: undefined,
       compactViewRequested: true,
       room: makeRoom(rootEvent),
-      visibleThreadRootData: visibleRootData,
-      compactThreadRootData: compactRootData,
-      visibleThreadRootEventMap: new Map([['$root', rootEvent]]),
-      compactThreadRootEventMap: new Map([['$root', rootEvent]]),
-      compactThreadRootBodyMap: new Map([['$root', 'cached compact preview']]),
+      visibleThreadRootData: { ...visibleRootData, eventMap: new Map([['$root', rootEvent]]) },
+      compactThreadRootData: { ...compactRootData, eventMap: new Map([['$root', rootEvent]]) },
       summaryMap: new Map([
         [
           '$root',
@@ -109,16 +102,24 @@ describe('buildThreadIndexRecordMaps', () => {
       fallbackSummaryMap: new Map(),
       fallbackReplyCountMap: new Map([['$root', 2]]),
       cachedMetadata: {
-        replyMap: new Map([['$root', { text: 'cached latest reply', senderId: '@agent:server' }]]),
-        messageCountMap: new Map([['$root', 3]]),
-        lastActivityTsMap: new Map([['$root', 2000]]),
-        coverageMap: new Map([
+        rows: new Map([
           [
             '$root',
             {
-              eventCount: 3,
-              relationSnapshotComplete: true,
-              tailLoaded: true,
+              root: {
+                eventId: '$root',
+                text: 'cached compact preview',
+                edit: { eventId: '$edit', ts: 1000 },
+              },
+              reply: {
+                eventId: '$reply',
+                text: 'cached latest reply',
+                senderId: '@agent:server',
+                ts: 2000,
+              },
+              messageCount: 3,
+              activity: 2000,
+              coverage: { eventCount: 3, relationSnapshotComplete: true, tailLoaded: true },
             },
           ],
         ]),
@@ -150,7 +151,7 @@ describe('buildThreadIndexRecordMaps', () => {
       absoluteIndex: 42,
       presentation: {
         summaryText: 'AI summary',
-        rootPreviewText: 'visible root preview',
+        rootPreviewText: 'cached compact preview',
         latestReplyPreviewText: 'cached latest reply',
       },
       status: {
@@ -197,8 +198,8 @@ describe('buildThreadIndexRecordMaps', () => {
     const rootEvent = makeEvent({ eventId: '$root' });
     const options = {
       ...emptyOptions(makeRoom(rootEvent)),
-      visibleThreadRootEventMap: new Map([['$root', rootEvent]]),
-      compactThreadRootEventMap: new Map([['$root', rootEvent]]),
+      visibleThreadRootData: { ...visibleRootData, eventMap: new Map([['$root', rootEvent]]) },
+      compactThreadRootData: { ...compactRootData, eventMap: new Map([['$root', rootEvent]]) },
       currentUserId: '@me:server',
     };
     const first = buildThreadIndexRecordMaps(options);
@@ -222,9 +223,10 @@ describe('buildThreadIndexRecordMaps', () => {
 // each map holds what a build of that map alone gives.
 describe('the Compact records of a build that also builds the normal ones', () => {
   const events = new Map(
-    ['$a', '$b', '$c', '$d'].map((id) => [id, makeEvent({ eventId: id })] as const)
+    ['$a', '$b', '$c', '$d'].map(
+      (id) => [id, makeEvent({ eventId: id, body: `preview of ${id}` })] as const
+    )
   );
-  const bodies = new Map(['$a', '$b', '$c', '$d'].map((id) => [id, `preview of ${id}`]));
   /** The normal map lists A, B, C; the Compact one C, A, B and D, each at another place. */
   const bothLists = (): BuildThreadIndexRecordMapsOptions => ({
     ...emptyOptions(makeRoom()),
@@ -235,7 +237,7 @@ describe('the Compact records of a build that also builds the normal ones', () =
         ['$b', 11],
         ['$c', 12],
       ]),
-      bodyMap: bodies,
+      eventMap: events,
     },
     compactThreadRootData: {
       ids: ['$c', '$a', '$b', '$d'],
@@ -245,11 +247,8 @@ describe('the Compact records of a build that also builds the normal ones', () =
         ['$b', 2],
         ['$d', 0],
       ]),
-      bodyMap: bodies,
+      eventMap: events,
     },
-    visibleThreadRootEventMap: events,
-    compactThreadRootEventMap: events,
-    compactThreadRootBodyMap: bodies,
     fallbackReplyCountMap: new Map([
       ['$a', 2],
       ['$b', 5],
@@ -325,8 +324,14 @@ describe('the Compact records of a build that also builds the normal ones', () =
     const built = expectAsBuiltAlone({
       ...options,
       // A's preview differs, B's root is another event, and D is not in the normal map.
-      compactThreadRootBodyMap: new Map([...bodies, ['$a', 'cached preview of $a']]),
-      compactThreadRootEventMap: new Map([...events, ['$b', makeEvent({ eventId: '$b' })]]),
+      compactThreadRootData: {
+        ...options.compactThreadRootData,
+        eventMap: new Map([
+          ...events,
+          ['$a', makeEvent({ eventId: '$a', body: 'cached preview of $a' })],
+          ['$b', makeEvent({ eventId: '$b' })],
+        ]),
+      },
     });
 
     expect(['$a', '$b', '$c', '$d'].map((id) => taken(built, id))).toEqual([
@@ -359,12 +364,17 @@ describe('the Compact records of a build that also builds the normal ones', () =
     const rootOfA = makeMutableRoot('$a', () => redactedA);
     const rootOfB = makeMutableRoot('$b', () => redactedB);
     const withRoots = new Map([...events, ['$a', rootOfA], ['$b', rootOfB]]);
+    const lists = bothLists();
     const options = {
-      ...bothLists(),
-      visibleThreadRootEventMap: withRoots,
-      compactThreadRootEventMap: withRoots,
-      // Compact shows a cached preview of B: its record of B is its own.
-      compactThreadRootBodyMap: new Map([...bodies, ['$b', 'cached preview of $b']]),
+      ...lists,
+      visibleThreadRootData: { ...lists.visibleThreadRootData, eventMap: withRoots },
+      compactThreadRootData: {
+        ...lists.compactThreadRootData,
+        eventMap: new Map([
+          ...withRoots,
+          ['$b', makeEvent({ eventId: '$b', body: 'cached preview of $b' })],
+        ]),
+      },
     };
     const first = expectAsBuiltAlone(options);
     expect(['$a', '$b', '$c'].map((id) => taken(first, id))).toEqual([true, false, true]);
@@ -387,7 +397,10 @@ describe('the Compact records of a build that also builds the normal ones', () =
     // normal map keeps its record of B from `first`; the Compact map must not take that older
     // record and instead builds B fresh from the room as it is now.
     redactedB = true;
-    const later = { ...options, compactThreadRootBodyMap: bodies };
+    const later = {
+      ...options,
+      compactThreadRootData: { ...lists.compactThreadRootData, eventMap: withRoots },
+    };
     const third = buildThreadIndexRecordMaps({ ...later, previous: second });
     const keptB = third.normalThreadRecordMap.get('$b');
     expect(keptB).toBe(first.normalThreadRecordMap.get('$b'));
@@ -404,7 +417,13 @@ describe('the Compact records of a build that also builds the normal ones', () =
     redactedA = true;
     const compactOnlyA = {
       ...later,
-      compactThreadRootBodyMap: new Map([...bodies, ['$a', 'cached preview of $a']]),
+      compactThreadRootData: {
+        ...lists.compactThreadRootData,
+        eventMap: new Map([
+          ...withRoots,
+          ['$a', makeEvent({ eventId: '$a', body: 'cached preview of $a' })],
+        ]),
+      },
     };
     const fourth = buildThreadIndexRecordMaps({ ...compactOnlyA, previous: third });
     const fifth = buildThreadIndexRecordMaps({ ...later, previous: fourth });

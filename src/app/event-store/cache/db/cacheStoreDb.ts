@@ -20,6 +20,7 @@ import {
   EVENTS_BY_ROOM_EVENT_INDEX,
   EVENTS_STORE,
   META_BY_ROOM_OPENED_INDEX,
+  META_THREAD_INDEX,
   META_STORE,
   MINDROOM_CACHE_DB_BASE_NAME,
   PRE_V7_ROWS_KEY,
@@ -34,6 +35,8 @@ import {
   writeAttachmentBytesStamp,
   type CachedByteBreakdown,
 } from './cacheStoreAttachmentBytes';
+import { readRoomTextBytesInDb } from './cacheStoreLedger';
+import { migrateThreadFacts } from './cacheStoreThreadFacts';
 import { performLegacyDbWipe } from './cacheStoreLegacyWipe';
 import {
   traceCacheStoreClose,
@@ -86,7 +89,12 @@ const deleteIndexedDb = async (dbName: string): Promise<void> => {
   });
 };
 
-const applyUpgrade = (db: IDBDatabase, transaction: IDBTransaction, oldVersion: number): void => {
+const applyUpgrade = (
+  db: IDBDatabase,
+  transaction: IDBTransaction,
+  oldVersion: number,
+  sessionId: string
+): void => {
   if (!db.objectStoreNames.contains(EMBEDDED_EVENTS_STORE)) {
     // Creating it reads no row. Rows an earlier version wrote are listed room by room, by the
     // first redaction each room saves (`runScrubRedactedRelationsTxn`); listing them here, or an
@@ -151,6 +159,10 @@ const applyUpgrade = (db: IDBDatabase, transaction: IDBTransaction, oldVersion: 
     // Over fields the rows already have, so the browser fills it from them.
     summaries.createIndex(THREAD_SUMMARIES_BY_ROOM_EVENT_INDEX, ['roomId', 'eventId']);
   }
+  if (!meta.indexNames.contains(META_THREAD_INDEX)) {
+    meta.createIndex(META_THREAD_INDEX, 'threadPaths', { multiEntry: true });
+    if (oldVersion) migrateThreadFacts(meta, sessionId);
+  }
 };
 
 // D8 legacy-wipe step: after a unified-cache open we delete the three legacy
@@ -180,7 +192,7 @@ export const openCacheStore = (
     let blocked = false;
 
     request.onupgradeneeded = (event) => {
-      applyUpgrade(request.result, request.transaction!, event.oldVersion);
+      applyUpgrade(request.result, request.transaction!, event.oldVersion, sessionId);
     };
 
     request.onsuccess = () => {
@@ -262,6 +274,11 @@ export const readSessionCachedByteBreakdown = async (
 ): Promise<CachedByteBreakdown | null> => {
   const db = await openCacheStore(sessionId);
   return db ? readCachedByteBreakdown(db) : null;
+};
+
+export const readRoomTextBytes = async (sessionId: string, roomId: string) => {
+  const db = await openCacheStore(sessionId);
+  return db ? readRoomTextBytesInDb(db, roomId) : 0;
 };
 
 export const readSessionTotalCachedBytes = async (sessionId: string): Promise<number> => {

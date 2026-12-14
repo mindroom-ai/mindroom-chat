@@ -440,17 +440,34 @@ it('drops a standalone mention when a readable root edit removes it', () => {
   });
 });
 
+it('keeps a trusted relay ahead of a later untrusted claim on cold reopen', async () => {
+  const room = setup();
+  const local = reply('$local', 200, 'Garden plan', { [ORIGINAL_SENDER_KEY]: ME });
+  local.event.sender = '@mindroom_code:example.org';
+  const remote = reply('$remote', 300, 'New plan', { [ORIGINAL_SENDER_KEY]: ME });
+  remote.event.sender = '@mindroom_helper:example.net';
+  await room.addLiveEvents([root(), local, remote], { addToState: false });
+  const live = liveEntry(room);
+  expect(live.isForUser).toBe(true);
+  const fact = captureLive(room, live);
+  expect(fact.presentation?.replyParticipation?.eventId).toBe('$local');
+  expect(createCheckpointRoomReader(setup(), ME)(fact).entry?.isForUser).toBe(true);
+});
+
 it('drops a cached relay attribution when its sender is no longer trusted', () => {
   const room = setup();
   const event = root();
   event.event.content![ORIGINAL_SENDER_KEY] = ME;
   room.getUnfilteredTimelineSet().addLiveEvent(event, { addToState: false });
+  const untrusted = captureLive(room, liveEntry(room, event));
   setKnownMindroomAgents(ME, new Set([WRITER]));
   try {
     const warm = liveEntry(room, event);
     expect(warm.isForUser).toBe(true);
     const fact = captureLive(room, warm);
     const cold = setup();
+    expect(untrusted.presentation?.originalSenderIsViewer).toBe(true);
+    expect(createCheckpointRoomReader(cold, ME)(untrusted).entry?.isForUser).toBe(true);
     expect(createCheckpointRoomReader(cold, ME)(fact, undefined, undefined).entry?.isForUser).toBe(
       true
     );

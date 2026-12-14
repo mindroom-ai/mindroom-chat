@@ -5,8 +5,6 @@ import { MatrixClient, Room } from 'matrix-js-sdk';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import {
   applyThreadOverviewCachedMetadataUpdates,
-  createEmptyThreadOverviewCachedMetadata,
-  mergeCompactThreadRootBodyMaps,
   useThreadOverviewCachedMetadata,
   type ThreadOverviewCachedMetadataController,
 } from './threadOverviewCacheMetadata';
@@ -19,7 +17,7 @@ describe('useThreadOverviewCachedMetadata', () => {
     const firstRoom = makeRoom('!first:server');
     const snapshots: ThreadOverviewCachedMetadataController[] = [];
     const Harness = ({ room }: { room: Room }) => {
-      snapshots.push(useThreadOverviewCachedMetadata(room));
+      snapshots.push(useThreadOverviewCachedMetadata(room, 'overview'));
       return null;
     };
     let renderer!: ReturnType<typeof create>;
@@ -27,9 +25,11 @@ describe('useThreadOverviewCachedMetadata', () => {
       renderer = create(React.createElement(Harness, { room: firstRoom }));
     });
     const first = snapshots.at(-1)!;
-    expect(new Set(snapshots.map((snapshot) => snapshot.coverageMap)).size).toBe(1);
+    expect(new Set(snapshots.map((snapshot) => snapshot.rows)).size).toBe(1);
     await act(async () => {
-      first.applyUpdate({ rootId: '$root', nextPreview: 'cached first room', nextActivityTs: 42 });
+      first.applyUpdates([
+        { rootId: '$root', root: { eventId: '$root', text: 'cached first room' }, activity: 42 },
+      ]);
       first.compactRootPreviewAttemptCountsRef.current.set('$root', 1);
     });
     const populated = snapshots.at(-1)!;
@@ -37,14 +37,13 @@ describe('useThreadOverviewCachedMetadata', () => {
       renderer.update(React.createElement(Harness, { room: firstRoom }));
     });
     expect(snapshots.at(-1)).toBe(populated);
-    expect(populated.compactRootBodyMap.get('$root')).toBe('cached first room');
+    expect(populated.rows.get('$root')?.root?.text).toBe('cached first room');
     expect(populated.compactRootPreviewAttemptCountsRef.current.get('$root')).toBe(1);
     await act(async () => {
       renderer.update(React.createElement(Harness, { room: makeRoom('!second:server') }));
     });
     const next = snapshots.at(-1)!;
-    expect(next.compactRootBodyMap.size).toBe(0);
-    expect(next.lastActivityTsMap.size).toBe(0);
+    expect(next.rows.size).toBe(0);
     expect(next.compactRootPreviewAttemptCountsRef.current.size).toBe(0);
     await act(async () => renderer.unmount());
   });
@@ -53,7 +52,7 @@ describe('useThreadOverviewCachedMetadata', () => {
     const room = makeRoom('!trust:server');
     let current!: ThreadOverviewCachedMetadataController;
     const Harness = () => {
-      current = useThreadOverviewCachedMetadata(room);
+      current = useThreadOverviewCachedMetadata(room, 'overview');
       return null;
     };
     let renderer!: ReturnType<typeof create>;
@@ -70,11 +69,11 @@ describe('useThreadOverviewCachedMetadata', () => {
       expect(current.compactRootPreviewAttemptCountsRef.current.size).toBe(0);
       expect(current.inheritedRootIdsRef.current.size).toBe(0);
       await act(async () => {
-        untrusted.applyUpdates([{ rootId: '$root', nextReply: { text: 'old preview' } }], {
-          includeCompactRootBody: true,
-        });
+        untrusted.applyUpdates([
+          { rootId: '$root', reply: { eventId: '$reply', text: 'old preview' } },
+        ]);
       });
-      expect(current.replyMap.size).toBe(0);
+      expect(current.rows.size).toBe(0);
     } finally {
       await act(async () => renderer.unmount());
       setKnownMindroomAgents(room.myUserId, new Set());
@@ -88,7 +87,7 @@ describe('useThreadOverviewCachedMetadata', () => {
     const room = makeRoom('!back:server');
     let shown: ThreadOverviewCachedMetadataController | undefined;
     const Harness = () => {
-      shown = useThreadOverviewCachedMetadata(room);
+      shown = useThreadOverviewCachedMetadata(room, 'overview');
       return null;
     };
     let renderer!: ReturnType<typeof create>;
@@ -96,32 +95,34 @@ describe('useThreadOverviewCachedMetadata', () => {
       renderer = create(React.createElement(Harness));
     });
     await act(async () => {
-      shown?.applyUpdate({ rootId: '$root', nextActivityTs: 42, nextReply: { text: 'reply' } });
+      shown?.applyUpdates([
+        { rootId: '$root', activity: 42, reply: { eventId: '$reply', text: 'reply' } },
+      ]);
     });
     await act(async () => renderer.unmount());
 
     let first: ThreadOverviewCachedMetadataController | undefined;
     const Again = () => {
-      const metadata = useThreadOverviewCachedMetadata(room);
+      const metadata = useThreadOverviewCachedMetadata(room, 'overview');
       first ??= metadata;
       return null;
     };
     await act(async () => {
       renderer = create(React.createElement(Again));
     });
-    expect(first?.lastActivityTsMap.get('$root')).toBe(42);
-    expect(first?.replyMap.get('$root')?.text).toBe('reply');
+    expect(first?.rows.get('$root')?.activity).toBe(42);
+    expect(first?.rows.get('$root')?.reply?.text).toBe('reply');
     // A room the list never showed starts empty.
     const otherRoom = makeRoom('!other:server');
     let other: ThreadOverviewCachedMetadataController | undefined;
     const Other = () => {
-      other = useThreadOverviewCachedMetadata(otherRoom);
+      other = useThreadOverviewCachedMetadata(otherRoom, 'overview');
       return null;
     };
     await act(async () => {
       renderer.update(React.createElement(Other));
     });
-    expect(other?.lastActivityTsMap.size).toBe(0);
+    expect(other?.rows.size).toBe(0);
     await act(async () => renderer.unmount());
   });
 
@@ -129,7 +130,7 @@ describe('useThreadOverviewCachedMetadata', () => {
     const room = makeRoom('!trust-remount:server');
     const snapshots: ThreadOverviewCachedMetadataController[] = [];
     const Harness = () => {
-      snapshots.push(useThreadOverviewCachedMetadata(room));
+      snapshots.push(useThreadOverviewCachedMetadata(room, 'overview'));
       return null;
     };
     let renderer!: ReturnType<typeof create>;
@@ -137,7 +138,9 @@ describe('useThreadOverviewCachedMetadata', () => {
       renderer = create(React.createElement(Harness));
     });
     await act(async () => {
-      snapshots.at(-1)?.applyUpdate({ rootId: '$root', nextReply: { text: 'old preview' } });
+      snapshots
+        .at(-1)
+        ?.applyUpdates([{ rootId: '$root', reply: { eventId: '$reply', text: 'old preview' } }]);
     });
     await act(async () => renderer.unmount());
     snapshots.length = 0;
@@ -147,7 +150,7 @@ describe('useThreadOverviewCachedMetadata', () => {
       await act(async () => {
         renderer = create(React.createElement(Harness));
       });
-      expect(snapshots[0]?.replyMap.size).toBe(0);
+      expect(snapshots[0]?.rows.size).toBe(0);
     } finally {
       await act(async () => renderer.unmount());
       setKnownMindroomAgents(room.myUserId, new Set());
@@ -156,126 +159,50 @@ describe('useThreadOverviewCachedMetadata', () => {
 });
 
 describe('applyThreadOverviewCachedMetadataUpdates', () => {
-  it('updates cached overview maps from one canonical metadata update', () => {
-    const previous = createEmptyThreadOverviewCachedMetadata();
-    const coverage = {
-      eventCount: 3,
-      relationSnapshotComplete: true,
-      tailLoaded: true,
-    };
+  const room = makeRoom('!history:server');
+  const apply = applyThreadOverviewCachedMetadataUpdates;
+  const rootId = '$root';
+  const root = { eventId: rootId, text: 'Draft' };
+  const reply = { eventId: '$reply', text: 'Answer', ts: 15, senderId: '@writer:server' };
+  const coverage = { eventCount: 3, relationSnapshotComplete: true, tailLoaded: true };
 
-    const next = applyThreadOverviewCachedMetadataUpdates(
-      previous,
-      [
-        {
-          rootId: '$thread',
-          nextActivityTs: 123,
-          nextPreview: 'root preview',
-          nextPreviewSourceTs: 122,
-          nextReply: { text: 'latest reply', senderId: '@alice:example.org' },
-          nextMessageCount: 3,
-          nextCacheCoverage: coverage,
-        },
-      ],
-      { includeCompactRootBody: true }
+  it('keeps coverage and untouched observations, reusing equal rows and snapshots', () => {
+    const rows = apply(room, new Map(), [
+      { rootId, root, reply, activity: 15, messageCount: 3, coverage },
+    ]);
+    expect(apply(room, rows, [{ rootId, reply: { ...reply }, coverage: { ...coverage } }])).toBe(
+      rows
     );
-
-    expect(next.compactRootBodyMap.get('$thread')).toBe('root preview');
-    expect(next.compactRootSourceTsMap.get('$thread')).toBe(122);
-    expect(next.lastActivityTsMap.get('$thread')).toBe(123);
-    expect(next.replyMap.get('$thread')?.text).toBe('latest reply');
-    expect(next.replyMap.get('$thread')?.senderId).toBe('@alice:example.org');
-    expect(next.messageCountMap.get('$thread')).toBe(3);
-    expect(next.coverageMap.get('$thread')).toBe(coverage);
+    const other = apply(room, rows, [{ rootId: '$other', activity: 20 }]);
+    expect(other.get(rootId)).toBe(rows.get(rootId));
+    const next = apply(room, rows, [
+      { rootId, activity: 10, messageCount: 1 },
+      { rootId, activity: 30 },
+    ]);
+    expect(next.get(rootId)).toEqual({ root, reply, activity: 30, messageCount: 3, coverage });
   });
 
-  it('can skip compact root body updates for non-compact metadata refreshes', () => {
-    const previous = createEmptyThreadOverviewCachedMetadata();
-
-    const next = applyThreadOverviewCachedMetadataUpdates(
-      previous,
-      [{ rootId: '$thread', nextPreview: 'compact-only preview', nextActivityTs: 123 }],
-      { includeCompactRootBody: false }
+  it.each([true, false])('uses event IDs to break edit ties (clear first: %s)', (first) => {
+    const clear = { ...reply, edit: { eventId: '$clear', ts: 40 }, text: undefined };
+    const old = { ...reply, edit: { eventId: '$before', ts: 40 } };
+    const edits = first ? [clear, old] : [old, clear];
+    const rows = apply(
+      room,
+      new Map(),
+      edits.map((reply) => ({ rootId, reply }))
     );
-
-    expect(next.compactRootBodyMap.has('$thread')).toBe(false);
-    expect(next.lastActivityTsMap.get('$thread')).toBe(123);
+    expect(rows.get(rootId)?.reply).toEqual(clear);
+    // A different reply is ordered by activity, not by edit time.
+    const newer = { ...reply, eventId: '$later', ts: 20, text: 'Thinking…' };
+    expect(apply(room, rows, [{ rootId, reply: newer }]).get(rootId)?.reply).toEqual(newer);
   });
 
-  it('keeps snapshot identity when an update does not change any map', () => {
-    const previous = createEmptyThreadOverviewCachedMetadata();
-
-    expect(
-      applyThreadOverviewCachedMetadataUpdates(previous, [{ rootId: '$thread' }], {
-        includeCompactRootBody: true,
-      })
-    ).toBe(previous);
-  });
-});
-
-describe('mergeCompactThreadRootBodyMaps', () => {
-  it('lets cached previews fill gaps without replacing newer live text', () => {
-    expect(
-      mergeCompactThreadRootBodyMaps(
-        new Map([
-          ['$a', 'live a'],
-          ['$b', 'live b'],
-        ]),
-        new Map([
-          ['$b', 'cached b'],
-          ['$c', 'cached c'],
-        ])
-      )
-    ).toEqual(
-      new Map([
-        ['$a', 'live a'],
-        ['$b', 'live b'],
-        ['$c', 'cached c'],
-      ])
-    );
-  });
-
-  it('uses source revisions to select a newer cached edit over healthy stale live text', () => {
-    expect(
-      mergeCompactThreadRootBodyMaps(
-        new Map([['$thread', 'live v1']]),
-        new Map([['$thread', 'cached v2']]),
-        new Map([['$thread', 100]]),
-        new Map([['$thread', 200]])
-      ).get('$thread')
-    ).toBe('cached v2');
-  });
-
-  it('upgrades back to live when a later SDK edit arrives', () => {
-    expect(
-      mergeCompactThreadRootBodyMaps(
-        new Map([['$thread', 'live v3']]),
-        new Map([['$thread', 'cached v2']]),
-        new Map([['$thread', 300]]),
-        new Map([['$thread', 200]])
-      ).get('$thread')
-    ).toBe('live v3');
-  });
-
-  it('lets a complete cached body heal a newer truncated live placeholder', () => {
-    expect(
-      mergeCompactThreadRootBodyMaps(
-        new Map([['$thread', 'Thinking...  ⋯']]),
-        new Map([['$thread', 'cached complete']]),
-        new Map([['$thread', 300]]),
-        new Map([['$thread', 200]])
-      ).get('$thread')
-    ).toBe('cached complete');
-  });
-
-  it('does not replace complete live text with a newer cached placeholder', () => {
-    expect(
-      mergeCompactThreadRootBodyMaps(
-        new Map([['$thread', 'live complete']]),
-        new Map([['$thread', 'Thinking...  ⋯']]),
-        new Map([['$thread', 200]]),
-        new Map([['$thread', 300]])
-      ).get('$thread')
-    ).toBe('live complete');
+  it('rejects an edit by another sender and stops using a removed observation', () => {
+    const edited = { ...reply, edit: { eventId: '$removed', ts: 20 } };
+    const rows = apply(room, new Map(), [{ rootId, reply: edited }]);
+    const foreign = { ...reply, senderId: '@other:server', edit: { eventId: '$bad', ts: 30 } };
+    expect(apply(room, rows, [{ rootId, reply: foreign }])).toBe(rows);
+    room.redactedBundledEdits.add('$removed');
+    expect(apply(room, rows, [{ rootId, reply }]).get(rootId)?.reply).toEqual(reply);
   });
 });

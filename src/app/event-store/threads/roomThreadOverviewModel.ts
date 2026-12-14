@@ -76,12 +76,6 @@ export {
   type SerializedThreadFilterState,
 } from './threadFilterSerialization';
 
-export type VisibleThreadRootData = {
-  ids: string[];
-  indexMap: Map<string, number>;
-  bodyMap: Map<string, string>;
-};
-
 // ─── Tri-state helpers ───────────────────────────────────────────────────────
 
 export const matchesTriState = (value: boolean, state: TriState): boolean => {
@@ -104,6 +98,14 @@ export const matchesTagFilters = (
   }
   return true;
 };
+
+// Encrypted previews and reply participation can change even a currently excluded card.
+export const needsEncryptedThreadEvidence = (state: ThreadFilterState): boolean =>
+  !!state.freeText.trim() ||
+  !!state.fromTerms?.length ||
+  !!state.people?.length ||
+  !!state.forMe ||
+  isRestrictedTriState(state.agent);
 
 export const hasSearchOnlyThreadFilters = (state: ThreadFilterState): boolean =>
   (state.freeText ?? '').length > 0 ||

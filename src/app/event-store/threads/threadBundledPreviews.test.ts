@@ -8,7 +8,8 @@ import {
 } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildThreadRecord } from './threadRecord';
-import { resolveThreadPresentationSnapshot, type CachedThreadReply } from './threadPresentation';
+import { resolveThreadPresentationSnapshot } from './threadPresentation';
+import type { ThreadSource } from './threadRevision';
 import { MINDROOM_SECRET_REQUEST_KEY } from '../../matrix/protocol/secretRequest';
 import {
   secretRequestEditContent,
@@ -183,9 +184,15 @@ describe('fresh-device bundled thread presentation', () => {
       threadRootId: rootId,
       threadRootEvent: root,
       summaryInfo: { summaryText: 'Cached checklist', eventTs: 9000 },
-      fallbackLatestReplyPreviewText: 'Cached answer',
-      fallbackLastSenderId: '@writer:example.org',
-      fallbackLastActivityTs: 8000,
+      history: {
+        activity: 8000,
+        reply: {
+          eventId: '$cached',
+          ts: 8000,
+          text: 'Cached answer',
+          senderId: '@writer:example.org',
+        },
+      },
     });
     expect(record.presentation.summaryText).toBe('Cached checklist');
     expect(record.presentation.latestReplyPreviewText).toBe('Cached answer');
@@ -205,10 +212,15 @@ describe('fresh-device bundled thread presentation', () => {
       room,
       threadRootId: rootId,
       threadRootEvent: root,
-      fallbackLatestReplyPreviewText: 'Old cached answer',
-      fallbackLastSenderId: '@old:example.org',
-      fallbackLastActivityTs: 9000,
-      fallbackLatestReplyTs: 1500,
+      history: {
+        activity: 9000,
+        reply: {
+          eventId: '$cached',
+          ts: 1500,
+          text: 'Old cached answer',
+          senderId: '@old:example.org',
+        },
+      },
     });
     expect(record.presentation.latestReplyPreviewText).toBe('Final answer with dates');
     expect(record.presentation.lastSenderId).toBe(author);
@@ -226,12 +238,14 @@ describe('fresh-device bundled thread presentation', () => {
       room,
       threadRootId: rootId,
       threadRootEvent: root,
-      fallbackReply: {
-        eventId: '$cached',
-        ts: cachedTs,
-        edit:
-          cachedEditTs === undefined ? undefined : { eventId: '$cached-edit', ts: cachedEditTs },
-        text: 'Cached answer',
+      history: {
+        reply: {
+          eventId: '$cached',
+          ts: cachedTs,
+          edit:
+            cachedEditTs === undefined ? undefined : { eventId: '$cached-edit', ts: cachedEditTs },
+          text: 'Cached answer',
+        },
       },
     });
     expect(record.presentation.latestReplyPreviewText).toBe(expected);
@@ -425,13 +439,14 @@ describe('dated cached previews with related files', () => {
       [key]: 'pair',
     });
     const cache = {
-      fallbackLatestReplyPreviewText: 'Newer ordinary reply',
-      fallbackLatestReplyTs: 3000,
-      fallbackLastSenderId: '@writer:example.org',
+      eventId: '$newer',
+      text: 'Newer ordinary reply',
+      ts: 3000,
+      senderId: '@writer:example.org',
     };
     const newer = {
-      ...reply('$newer', cache.fallbackLatestReplyPreviewText, cache.fallbackLatestReplyTs),
-      sender: cache.fallbackLastSenderId,
+      ...reply(cache.eventId, cache.text, cache.ts),
+      sender: cache.senderId,
     };
     // The server bundle and loaded page predate the reply held in the overview cache.
     const { room, root, mx } = fixture({
@@ -464,12 +479,11 @@ describe('dated cached previews with related files', () => {
         redacts: newer.event_id,
         content: { redacts: newer.event_id },
       });
-    const record = (useRelated = true, cached = cache, fallbackReply?: CachedThreadReply) =>
+    const record = (useRelated = true, cached: ThreadSource = cache) =>
       buildThreadRecord({
         room,
         threadRootId: rootId,
-        ...cached,
-        fallbackReply,
+        history: { reply: cached },
         relatedAttachments: useRelated ? { keys: [key] } : undefined,
       });
     return { room, mx, thread, newer, cache, ingest, redactNewer, record };
@@ -482,20 +496,19 @@ describe('dated cached previews with related files', () => {
   ])(
     'keeps the newer dated cache over a folded summary file (extended: $extended, encrypted: $encrypted)',
     async ({ extended, encrypted }) => {
-      const { room, thread, record, cache, newer } = await setup(extended);
+      const { room, thread, record, cache } = await setup(extended);
       if (encrypted) vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
-      const identified = encrypted
-        ? { eventId: newer.event_id, ts: newer.origin_server_ts }
-        : undefined;
+      const identified = { ...cache, encrypted };
       expect(thread.replyToEvent?.getId()).toBe('$file');
       expect(hasLoadedEveryThreadReply(thread)).toBe(false);
       const expected = {
+        replySource: identified,
         latestReplyPreviewText: 'Newer ordinary reply',
         latestReplyTs: 3000,
         lastSenderId: '@writer:example.org',
       };
-      expect(record(false, cache, identified).presentation).toMatchObject(expected);
-      expect(record(true, cache, identified)).toMatchObject({
+      expect(record(false, identified).presentation).toMatchObject(expected);
+      expect(record(true, identified)).toMatchObject({
         foldedAttachmentReplies: 1,
         presentation: expected,
       });
@@ -503,7 +516,7 @@ describe('dated cached previews with related files', () => {
   );
 
   it('orders cached replies against a loaded attachment owner independently of edits', async () => {
-    const { thread, cache, ingest, record } = await setup();
+    const { thread, ingest, record } = await setup();
     const edit = (body: string, ts: number) =>
       ingest({
         ...reply(`$edit-${ts}`, `* ${body}`, ts),
@@ -519,16 +532,18 @@ describe('dated cached previews with related files', () => {
     expect(hasLoadedEveryThreadReply(thread)).toBe(false);
     expect(
       record(true, {
-        ...cache,
-        fallbackLatestReplyPreviewText: 'First edit',
-        fallbackLastSenderId: author,
+        eventId: '$description',
+        ts: 2000,
+        edit: { eventId: '$edit-3000', ts: 3000 },
+        text: 'First edit',
+        senderId: author,
       })
     ).toMatchObject({
       foldedAttachmentReplies: 1,
       presentation: { latestReplyPreviewText: 'Second edit', latestReplyTs: 4000 },
     });
 
-    const preview = (fallback: CachedThreadReply) => record(true, cache, fallback).presentation;
+    const preview = (source: ThreadSource) => record(true, source).presentation;
     expect(
       preview({ eventId: '$newer', ts: 3000, text: 'Separate reply', senderId: author })
     ).toMatchObject({ latestReplyPreviewText: 'Separate reply', latestReplyTs: 3000 });

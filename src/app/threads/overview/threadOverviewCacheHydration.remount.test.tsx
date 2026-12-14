@@ -27,24 +27,19 @@ it('a list mounted again shows what its room had read, then reads its threads ag
       },
     ]);
   const roots = [rootId];
-  const noThreads: [] = [];
-  const noBodies = new Map<string, string>();
   const noRecords = new Map();
   const storeSummary = () => {};
   const shown: (string | undefined)[] = [];
   function Harness() {
-    const cachedMetadata = useThreadOverviewCachedMetadata(room);
-    shown.push(cachedMetadata.replyMap.get(rootId)?.text);
+    const cachedMetadata = useThreadOverviewCachedMetadata(room, sessionId);
+    shown.push(cachedMetadata.rows.get(rootId)?.reply?.text);
     useThreadOverviewCacheHydration({
       overviewThreadRootIds: roots,
       overviewThreadMetadataCacheLimit: 10,
       room,
-      roomThreadListThreads: noThreads,
       sessionId,
       mx,
       showCompactRoomView: false,
-      compactThreadRootBodyMap: noBodies,
-      compactThreadRecordMap: noRecords,
       threadRecordMap: noRecords,
       cachedMetadata,
       onStoreThreadSummary: storeSummary,

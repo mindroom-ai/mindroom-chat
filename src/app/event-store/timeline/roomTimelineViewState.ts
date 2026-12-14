@@ -22,6 +22,8 @@ export const DIRECT_ROOM_TIMELINE_FILTER_STATE: ThreadFilterState = {
 };
 
 export const THREAD_OVERVIEW_METADATA_CACHE_LIMIT = 64;
+// Keep several windows of lightweight cards ahead of history hydration.
+export const THREAD_OVERVIEW_PAGE_SIZE = 8 * THREAD_OVERVIEW_METADATA_CACHE_LIMIT;
 
 /**
  * Later and Done give snoozed and resolved threads a home in sections. Lift the flat-list

@@ -39,7 +39,7 @@ export const useCompactHistoryAtEnd = ({
     const host = hostRef.current;
     if (!enabled || !host) return undefined;
     const currentView = (): HTMLElement | null =>
-      host.querySelector<HTMLElement>('[data-compact-room-view]');
+      host.querySelector<HTMLElement>('[data-compact-room-view], [data-space-threads-list]');
     const initialView = currentView();
     const listenTarget = typeof host.addEventListener === 'function' ? host : initialView;
     if (!listenTarget || typeof listenTarget.addEventListener !== 'function') return undefined;

@@ -4,8 +4,7 @@ import { canSubmitApprovalDecision } from '../../approvals/approvalActions';
 import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapSdk';
 import { getThreadReadState, isReplyUnread } from '../../event-store/threads/roomThreadList';
 import {
-  getThreadMessagePreviewText,
-  getThreadPreviewLocalization,
+  resolveThreadPreview,
   type ThreadPreviewLocalization,
 } from '../../event-store/threads/threadMessagePreview';
 import {
@@ -52,9 +51,11 @@ import {
   parseToolApprovalExpiryTimestamp,
 } from '../../matrix/protocol/toolApproval';
 import {
+  mentionsViewer,
   resolveThreadRevision,
   type ThreadRevision,
 } from '../../event-store/threads/threadRevision';
+import { resolveThreadRootRevision } from '../../event-store/threads/threadRecord';
 import type { PluginEvent } from '../../plugins/messageRenderers';
 import type { CrossRoomThreadIndexEntry } from './crossRoomThreadIndex';
 
@@ -63,6 +64,7 @@ export type ThreadPreview =
   | { kind: 'voice' | 'image' | 'video' | 'file' };
 export type ThreadReply = {
   eventId: string;
+  editId?: string;
   senderId: string;
   ts: number;
   preview: ThreadPreview;
@@ -117,9 +119,6 @@ const PREVIEW_LENGTH = 240;
 export const QUESTION_WAITS_MS = 7 * 24 * 60 * 60 * 1000;
 const STOPPED_STATUSES = new Set(['cancelled', 'error', 'interrupted', 'failed', 'stopped']);
 const FINISHED_STATUSES = new Set(['completed', 'complete', 'done', 'cached']);
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  !!value && typeof value === 'object' && !Array.isArray(value);
 
 /** An event of the thread itself: not an edit, a reaction or a redaction of another event. */
 const isFirstOrder = (event: MatrixEvent): boolean => {
@@ -186,6 +185,7 @@ const threadMessagePluginEvent = (
 export type LocalThreadSignalEvents = {
   root?: Pick<ThreadRevision, 'source' | 'event' | 'content'>;
   reply?: MatrixEvent;
+  replySource?: ThreadRevision['source'];
   waiting?: MatrixEvent[];
   threadBundle?: ThreadBundleEvidence;
 };
@@ -195,14 +195,7 @@ export const threadRootForDisplay = (
   id: string,
   selected?: LocalThreadSignalEvents['root']
 ) => {
-  if (!selected)
-    return resolveThreadRevision(
-      room,
-      id,
-      [getThreadRootCandidate(room, id)],
-      undefined,
-      room.getUnfilteredTimelineSet?.()
-    );
+  if (!selected) return resolveThreadRootRevision(room, id);
   const { event, source } = selected;
   if (
     !event ||
@@ -225,11 +218,12 @@ export const threadRootPluginEvent = (
   root?: LocalThreadSignalEvents['root'] | null
 ): PluginEvent | undefined => {
   // The index's `summaryText` falls back to the root's text; the AI title is the presentation's.
-  if (!room || entry.threadRecord.presentation.summaryText !== undefined) {
+  const { summaryText, rootSource, captionSource } = entry.threadRecord.presentation;
+  if (!room || summaryText !== undefined || captionSource?.text) {
     return undefined;
   }
   const selected = root === undefined ? threadRootForDisplay(room, entry.threadRootId) : root;
-  return selected?.event
+  return selected?.event && selected.source.edit?.eventId === rootSource?.edit?.eventId
     ? threadMessagePluginEvent(room.roomId, selected.event, selected.content ?? {})
     : undefined;
 };
@@ -265,8 +259,7 @@ const previewOf = (content: Record<string, unknown>): ThreadPreview => {
       break;
   }
   // As the rest of the app previews it: tool calls counted, Markdown and reply quotes dropped.
-  const text = getThreadMessagePreviewText(content) ?? '';
-  const localization = getThreadPreviewLocalization(content, text);
+  const { text = '', localization } = resolveThreadPreview(content);
   return {
     kind: 'text',
     text: text.slice(0, PREVIEW_LENGTH),
@@ -274,10 +267,11 @@ const previewOf = (content: Record<string, unknown>): ThreadPreview => {
   };
 };
 
-const toReply = (roomId: string, { event, content }: Shown): ThreadReply => {
+const toReply = (roomId: string, { event, content, edit }: Shown): ThreadReply => {
   const pluginEvent = threadMessagePluginEvent(roomId, event, content);
   return {
     eventId: pluginEvent.eventId ?? '',
+    editId: edit?.getId(),
     senderId: pluginEvent.sender,
     ts: event.getTs(),
     preview: previewOf(content),
@@ -291,6 +285,7 @@ const toReply = (roomId: string, { event, content }: Shown): ThreadReply => {
 /** The loaded thread events (including edits) and its own replies, including the server's summary. */
 const threadEvents = (room: Room, rootId: string, local?: LocalThreadSignalEvents) => {
   const thread = room.getThread(rootId);
+  const selected = local?.threadBundle;
   const loaded = thread?.events ?? [];
   const all = [...loaded];
   const permitted = (event?: MatrixEvent) =>
@@ -304,7 +299,6 @@ const threadEvents = (room: Room, rootId: string, local?: LocalThreadSignalEvent
     (liveRoot && isUnreadableYet(liveRoot) && !isKnownRedactedEventId(room, rootId)
       ? liveRoot.getSender()
       : undefined);
-  const selected = local?.threadBundle;
   const bundled = getBundledThreadPreviews(room, root, selected).reply;
   let detached: MatrixEvent | undefined;
   const summary = selected ? selected.sdkReply : thread?.replyToEvent;
@@ -368,13 +362,6 @@ const readOutcome = ({ event, content, editTs, finish }: Shown): ThreadOutcome |
     return { kind: 'finished', ...base };
   }
   return undefined;
-};
-
-const namesUser = (content: Record<string, unknown>, userId: string): boolean => {
-  const mentions = content['m.mentions'];
-  return (
-    isRecord(mentions) && Array.isArray(mentions.user_ids) && mentions.user_ids.includes(userId)
-  );
 };
 
 /**
@@ -519,9 +506,14 @@ export const readThreadSignals = (
   // A root that names the user, unread, mentions them too. The root is a main-timeline message:
   // the main timeline's receipts read it, as the room's unread state reads it.
   const mention =
-    unread.findLast(({ content }) => namesUser(content, userId))?.event ??
+    unread.findLast(({ event, content }) => {
+      const source = local?.replySource;
+      return source && source.eventId === event.getId()
+        ? source.mentionsViewer
+        : mentionsViewer(content, userId);
+    })?.event ??
     (root &&
-    namesUser(rootRevision?.content ?? {}, userId) &&
+    mentionsViewer(rootRevision?.content, userId) &&
     isMainTimelineMessageUnread(room, root, userId)
       ? root
       : undefined);

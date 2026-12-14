@@ -5,6 +5,7 @@ import {
   secretRequestEditContent,
   secretRequestPayload,
 } from '../../matrix/protocol/secretRequest.test.shared';
+import { resolveFetchedRelationOverviewUpdate } from '../../threads/overview/threadOverviewCacheHydration';
 import { resolveThreadPresentationSnapshot } from './threadPresentation';
 
 const ROOM = '!room:example.org';
@@ -77,6 +78,34 @@ const present = (events: MatrixEvent[]) =>
   });
 
 describe('folded secret-request notices as thread reply previews', () => {
+  it('folds a separately fetched terminal edit without changing the held pending notice', () => {
+    const pending = secretNotice({ status: 'pending', body: 'Water the basil?' });
+    const edit = new MatrixEvent({
+      ...pending.event,
+      event_id: '$done',
+      origin_server_ts: 4,
+      content: secretRequestEditContent('$secret', {}, 'Watered'),
+    });
+    const observe = (replacement: MatrixEvent) =>
+      resolveFetchedRelationOverviewUpdate({
+        room,
+        rootId: ROOT,
+        events: [replyEvent, pending, replacement],
+      });
+    const foreign = new MatrixEvent({ ...edit.event, event_id: '$foreign', sender: VIEWER });
+    expect(observe(foreign).reply?.eventId).toBe('$secret');
+    expect.soft(observe(edit).reply?.eventId).toBe('$reply');
+    expect(pending.replacingEvent()).toBeFalsy();
+    const alone = resolveThreadPresentationSnapshot({
+      room,
+      threadRootId: ROOT,
+      thread: { room, events: [pending] },
+      page: { edits: new Map([['$secret', new Set([edit])]]) },
+    });
+    expect.soft(alone.latestReplyPreviewText).toBeUndefined();
+    expect.soft(alone.lastSenderId).toBeUndefined();
+  });
+
   it.each(['saved', 'declined', 'expired'] as const)(
     'skips a newer anchored %s secret request and previews the agent reply before it',
     (status) => {
@@ -132,9 +161,7 @@ describe('folded secret-request notices as thread reply previews', () => {
         threadRootId: ROOT,
         rootEvent: root,
         thread: unopenedThread,
-        fallbackLatestReplyPreviewText: 'API token needed',
-        fallbackLatestReplyTs: 3,
-        fallbackLastSenderId: AGENT,
+        historyReply: { eventId: '$secret', ts: 3, text: 'API token needed', senderId: AGENT },
         ...overrides,
       });
 
@@ -157,8 +184,7 @@ describe('folded secret-request notices as thread reply previews', () => {
     // Cached answer predating the request (t=2 < 3) is NOT the stale prompt and is kept.
     expect(
       presentCached({
-        fallbackLatestReplyPreviewText: 'The release is ready.',
-        fallbackLatestReplyTs: 2,
+        historyReply: { eventId: '$reply', ts: 2, text: 'The release is ready.', senderId: AGENT },
       })
     ).toMatchObject({
       latestReplyPreviewText: 'The release is ready.',
@@ -169,9 +195,7 @@ describe('folded secret-request notices as thread reply previews', () => {
     // Cached reply from a different sender at t=4 (between request t=3 and fold t=5) is preserved.
     expect(
       presentCached({
-        fallbackLatestReplyPreviewText: 'Hold on, checking logs',
-        fallbackLatestReplyTs: 4,
-        fallbackLastSenderId: VIEWER,
+        historyReply: { eventId: '$log', ts: 4, text: 'Hold on, checking logs', senderId: VIEWER },
       })
     ).toMatchObject({
       latestReplyPreviewText: 'Hold on, checking logs',
@@ -184,9 +208,12 @@ describe('folded secret-request notices as thread reply previews', () => {
       presentCached({
         thread: loadedThread,
         bundledPreviews,
-        fallbackLatestReplyPreviewText: 'Follow-up after deploy',
-        fallbackLatestReplyTs: 10,
-        fallbackLastSenderId: VIEWER,
+        historyReply: {
+          eventId: '$follow',
+          ts: 10,
+          text: 'Follow-up after deploy',
+          senderId: VIEWER,
+        },
       })
     ).toMatchObject({
       latestReplyPreviewText: 'Follow-up after deploy',

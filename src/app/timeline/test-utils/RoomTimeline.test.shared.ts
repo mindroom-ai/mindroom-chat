@@ -1632,6 +1632,7 @@ const makeRoom = ({
     getThreadUnreadNotificationCount: () => 0,
     getLiveTimeline: () => roomLiveTimeline,
     getJoinedMembers: () => joinedMembers.map((userId) => ({ userId })),
+    getMyMembership: () => 'join',
     getMember: (userId: string) => ({ name: userId }),
     membersLoaded: () => true,
     getThread: (threadId: string) => threads.find((thread) => thread.id === threadId) ?? null,

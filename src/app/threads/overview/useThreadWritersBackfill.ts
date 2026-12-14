@@ -22,7 +22,6 @@ import {
   type ThreadWriters,
 } from '../../event-store/threads/threadWriters';
 import type { ThreadRecord } from '../../event-store/threads/types';
-import type { ThreadSummaryWriter } from '../../event-store/threads/threadSummaryState';
 import { fetchAndPersistThreadContent } from '../open/threadContentPrefetch';
 import {
   mapCachedPagesForOverview,
@@ -64,7 +63,6 @@ export type UseThreadWritersBackfillOptions = {
   fetchMissing: boolean;
   /** Takes every fetched page; the caller notes its writers. */
   onApplyThreadRelations: (options: FetchedRelationOverviewUpdateOptions) => void;
-  onStoreThreadSummary: ThreadSummaryWriter;
   beginThreadCacheWrite: () => PersistThreadEventCache;
 };
 
@@ -131,7 +129,6 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
         shouldApply: proceed,
         beginThreadCacheWrite: () => latestRef.current.beginThreadCacheWrite(),
         onApplyThreadRelations: (page) => latestRef.current.onApplyThreadRelations(page),
-        onStoreThreadSummary: (...args) => latestRef.current.onStoreThreadSummary(...args),
       }).then(
         (result) => {
           signal.removeEventListener('abort', onAbort);

@@ -1,3 +1,4 @@
+import { useCompactHistoryAtEnd } from '../overview/useCompactHistoryAtEnd';
 import { useThreadListFind } from '../overview/useThreadListFind';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -90,6 +91,13 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     checkpoint,
   } = useAllThreadsController(scope, needsYouOutside);
   const pageRef = useRef<HTMLDivElement>(null);
+  useCompactHistoryAtEnd({
+    enabled: scope.kind === 'space' && !paused && !outsideView,
+    roomId: scopeKey,
+    hostRef: pageRef,
+    canPaginateBack: checkpoint.hasMore,
+    paginateBack: checkpoint.loadMore,
+  });
   const [barHeight, setBarHeight] = useState<number>();
   const showOverview = !outsideView && (rooms.length > 0 || scopeActive);
   const find = useThreadListFind({

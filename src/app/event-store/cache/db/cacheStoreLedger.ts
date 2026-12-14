@@ -9,7 +9,6 @@ import {
   type CachedEventRecord,
   type CachedRoomLedgerRecord,
 } from './cacheStoreSchema';
-import { openCacheStore } from './cacheStoreDb';
 import { noteEvictionBytesFreed } from './cacheEvictionProof';
 
 // ISSUE-207 P2.2 commit 1: room byte/activity ledger.
@@ -51,17 +50,19 @@ export type LedgerStoreLike = {
 
 type LedgerBaseline = Pick<
   CachedRoomLedgerRecord,
-  'approxBytes' | 'eventCount' | 'lastActivityTs' | 'pinned'
+  'approxBytes' | 'eventCount' | 'lastActivityTs' | 'pinned' | 'threadBytes'
 >;
 
 type LedgerAccumulator = {
   bytesDelta: number;
+  threadDelta: number;
   countDelta: number;
   latestActivityTsSeen: number;
 };
 
 const createAccumulator = (): LedgerAccumulator => ({
   bytesDelta: 0,
+  threadDelta: 0,
   countDelta: 0,
   latestActivityTsSeen: 0,
 });
@@ -75,7 +76,8 @@ const readOrBootstrapBaseline = (
   const readRequest = ledgerStore.get(roomId);
   readRequest.onsuccess = () => {
     const currentLedger = readRequest.result;
-    if (currentLedger) {
+    // A summary may arrive before the first event write seeds an older room's ledger.
+    if (currentLedger && (!currentLedger.threadBytes || currentLedger.eventCount)) {
       onReady(currentLedger);
       return;
     }
@@ -85,7 +87,7 @@ const readOrBootstrapBaseline = (
       [roomId, '', 0, ''],
       [roomId, MAX_EVENT_ID, MAX_EVENT_TS, MAX_EVENT_ID]
     );
-    let approxBytes = 0;
+    let approxBytes = currentLedger?.threadBytes ?? 0;
     let eventCount = 0;
     let lastActivityTs = 0;
 
@@ -93,7 +95,7 @@ const readOrBootstrapBaseline = (
     cursorRequest.onsuccess = () => {
       const cursor = cursorRequest.result;
       if (!cursor) {
-        onReady({ approxBytes, eventCount, lastActivityTs });
+        onReady({ ...currentLedger, approxBytes, eventCount, lastActivityTs });
         return;
       }
       const record = cursor.value as CachedEventRecord;
@@ -113,7 +115,9 @@ const writeUpdatedLedger = (
   baseline: LedgerBaseline,
   acc: LedgerAccumulator
 ): void => {
-  const nextBytes = Math.max(0, baseline.approxBytes + acc.bytesDelta);
+  const previous = baseline.threadBytes ?? 0;
+  const threadBytes = Math.max(0, previous + acc.threadDelta);
+  const nextBytes = Math.max(0, baseline.approxBytes - previous + acc.bytesDelta) + threadBytes;
   const nextCount = Math.max(0, baseline.eventCount + acc.countDelta);
   const nextLastActivityTs = Math.max(baseline.lastActivityTs, acc.latestActivityTsSeen);
   const freedBytes = baseline.approxBytes - nextBytes;
@@ -133,6 +137,7 @@ const writeUpdatedLedger = (
   const nextLedger: CachedRoomLedgerRecord = {
     roomId,
     approxBytes: nextBytes,
+    ...(threadBytes && { threadBytes }),
     eventCount: nextCount,
     lastActivityTs: nextLastActivityTs,
     ...(baseline.pinned !== undefined ? { pinned: baseline.pinned } : {}),
@@ -140,7 +145,19 @@ const writeUpdatedLedger = (
   ledgerStore.put(nextLedger);
 };
 
-// ---------- Public API ----------
+/** Fact-only mutations share the ledger but never bootstrap it by scanning raw history. */
+export const adjustThreadBytes = (txn: IDBTransaction, roomId: string, delta: number | 'clear') => {
+  if (!delta) return;
+  const ledger = txn.objectStore(ROOM_LEDGER_STORE);
+  const request = ledger.get(roomId);
+  request.onsuccess = () => {
+    const previous = request.result as CachedRoomLedgerRecord | undefined;
+    const baseline = previous ?? { approxBytes: 0, eventCount: 0, lastActivityTs: 0 };
+    const threadDelta = delta === 'clear' ? -(previous?.threadBytes ?? 0) : delta;
+    if (threadDelta)
+      writeUpdatedLedger(ledger, roomId, baseline, { ...createAccumulator(), threadDelta });
+  };
+};
 
 /**
  * Tracker instance per readwrite transaction. Records deltas as event
@@ -168,6 +185,7 @@ export type LedgerTracker = {
     eventsStore: EventsStoreLike,
     onReady: () => void
   ) => void;
+  noteFacts: (delta: number) => void;
   notePut: (newRecord: CachedEventRecord, previous: CachedEventRecord | undefined) => void;
   noteDelete: (previous: CachedEventRecord | undefined) => void;
   /**
@@ -187,6 +205,9 @@ export const createLedgerTracker = (roomId: string): LedgerTracker => {
         baseline = result;
         onReady();
       });
+    },
+    noteFacts: (delta) => {
+      acc.threadDelta += delta;
     },
     notePut: (newRecord, previous) => {
       const previousBytes =
@@ -231,9 +252,7 @@ export const readLedgerSnapshot = async (db: IDBDatabase): Promise<CachedRoomLed
 };
 
 /** The text cap includes essential sidecars but not optional media. */
-export const readRoomTextBytes = async (sessionId: string, roomId: string): Promise<number> => {
-  const db = await openCacheStore(sessionId);
-  if (!db) return 0;
+export const readRoomTextBytesInDb = (db: IDBDatabase, roomId: string): Promise<number> => {
   return new Promise((resolve, reject) => {
     const txn = db.transaction([ROOM_LEDGER_STORE, ATTACHMENT_REFERENCES_STORE], 'readonly');
     const ledger = txn.objectStore(ROOM_LEDGER_STORE).get(roomId);

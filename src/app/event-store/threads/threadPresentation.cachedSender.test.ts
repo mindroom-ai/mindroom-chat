@@ -51,8 +51,12 @@ describe("a thread card's cached reply preview", () => {
       room,
       threadRootId: '$root',
       visibleReplyEvents: [newest],
-      fallbackLatestReplyPreviewText: '#slow follow up in thread',
-      fallbackLastSenderId: TESTER,
+      historyReply: {
+        eventId: '$follow-up',
+        ts: 1,
+        text: '#slow follow up in thread',
+        senderId: TESTER,
+      },
     });
     expect(snapshot.latestReplyPreviewText).toBe('#slow follow up in thread');
     expect(snapshot.lastSenderId).toBe(TESTER);
@@ -63,8 +67,12 @@ describe("a thread card's cached reply preview", () => {
       room,
       threadRootId: '$root',
       visibleReplyEvents: [inThread('$answer', HELPER, { msgtype: 'm.text', body: 'word1 word2' })],
-      fallbackLatestReplyPreviewText: '#slow follow up in thread',
-      fallbackLastSenderId: TESTER,
+      historyReply: {
+        eventId: '$follow-up',
+        ts: 1,
+        text: '#slow follow up in thread',
+        senderId: TESTER,
+      },
     });
     expect(snapshot.latestReplyPreviewText).toBe('word1 word2');
     expect(snapshot.lastSenderId).toBe(HELPER);

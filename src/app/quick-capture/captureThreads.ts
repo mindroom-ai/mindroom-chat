@@ -1,9 +1,7 @@
 import type { TFunction } from 'i18next';
 import { MsgType, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
-import {
-  getCompactThreadRootPreviewInfo,
-  isZeroReplyStandaloneThreadRootEvent,
-} from '../event-store/threads/compactThreadRootData';
+import { resolveThreadRootPreviewText } from '../event-store/threads/threadPresentation';
+import { isZeroReplyStandaloneThreadRootEvent } from '../event-store/threads/compactThreadRootData';
 import {
   localizeThreadPreview,
   resolveThreadBodyPreview,
@@ -177,7 +175,8 @@ const unansweredRoots = (
         return [];
       }
       known.add(eventId);
-      const body = getCompactThreadRootPreviewInfo(event, { eventId, room })?.previewText ?? '';
+      const body =
+        resolveThreadRootPreviewText({ room, threadRootId: eventId, rootEvent: event }) ?? '';
       const pinned = isThreadPinned(room, eventId);
       const tag = tags.get(eventId);
       const resolved = !!tag && isThreadResolved(tag.content, pinned);
