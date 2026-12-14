@@ -3,12 +3,15 @@ import type { Locator, Page } from '@playwright/test';
 import { SCHEDULED_TASK_EVENT_TYPES } from '../../src/app/matrix/protocol/scheduledTaskContract';
 import {
   expect,
+  messageRow,
   openLobby,
   routerToken,
   showPath,
+  showThread,
   startThread,
   test,
   uniqueWord,
+  waitForAgentReply,
   waitForThreadEvent,
   type AgentStack,
 } from '../helpers/agentStack';
@@ -26,7 +29,7 @@ import { roomMoreOptions } from '../helpers/roomMenu';
 // reload: a reply that streams puts its thread in Working until it ends (Open), and so does a
 // background job; the board's own card actions resolve a thread (Done), reopen it (Open) and
 // snooze it (Later, saying until when); a snooze whose time passes wakes its thread (Open); a
-// schedule puts its thread in Later with its next run, until it runs or is cancelled; choosing a
+// schedule puts its read thread in Later with its next run, until it runs or is cancelled; choosing a
 // card opens its thread filling the room's page, and the board stays live beside it; and in the
 // room's Threads and Classic views the board shows the same threads and moves them too. The
 // plugin is told of each thread the board opens, by a click, Enter or the card menu's Open thread,
@@ -70,6 +73,13 @@ const helperReply = (stack: AgentStack, rootId: string) =>
     (event) => event.sender === stack.agents.helper && event.type === 'm.room.message',
     { timeout: 90_000, description: "the helper's reply" }
   );
+
+/** Display the completed reply so the client reads it. */
+const readScheduleReply = async (page: Page, stack: AgentStack, rootId: string) => {
+  const reply = await waitForAgentReply(stack, rootId, () => true);
+  await showThread(page, stack, rootId);
+  await expect(messageRow(page, reply.event_id)).toBeVisible();
+};
 
 const tag = (stack: AgentStack, rootId: string, name: string, data?: Record<string, unknown>) =>
   sendStateEvent(
@@ -131,6 +141,7 @@ test("a plugin's board keeps each thread in the column of its state, without a r
   stack,
 }) => {
   const word = uniqueWord('board');
+  const lobbyPath = `/home/${encodeURIComponent(stack.rooms.lobby)}`;
   const openRoot = await startThread(stack, `${word} open`);
   const doneRoot = await startThread(stack, `${word} done`);
   const wakeRoot = await startThread(stack, `${word} wakes`);
@@ -151,18 +162,22 @@ test("a plugin's board keeps each thread in the column of its state, without a r
   }
   await expect(cardIn(panel, 'open', openRoot)).toBeVisible({ timeout: 60_000 });
   await expect(cardIn(panel, 'done', doneRoot)).toBeVisible({ timeout: 60_000 });
-  // A schedule puts its thread in Later, its card saying when it runs.
+  // A schedule puts a read thread in Later, its card saying when it runs.
+  await readScheduleReply(page, stack, cancelRoot);
   const scheduled = cardIn(panel, 'later', cancelRoot);
   await expect(scheduled).toBeVisible({ timeout: 90_000 });
   await expect(scheduled.getByRole('img', { name: /^1 pending scheduled task, / })).toBeVisible();
+  await showPath(page, lobbyPath);
 
   // A reply that streams, a background job and a schedule about to run, all at once.
   const streamRoot = await startThread(stack, `${word} #work words=300 wps=10`);
   const jobRoot = await startThread(stack, `${word} #job`);
-  const soonRoot = await startThread(stack, `${word} #schedulesoon`);
   await expect(cardIn(panel, 'working', streamRoot)).toBeVisible({ timeout: 60_000 });
   await expect(cardIn(panel, 'working', jobRoot)).toBeVisible({ timeout: 60_000 });
+  const soonRoot = await startThread(stack, `${word} #schedulesoon`);
+  await readScheduleReply(page, stack, soonRoot);
   await expect(cardIn(panel, 'later', soonRoot)).toBeVisible({ timeout: 90_000 });
+  await showPath(page, lobbyPath);
   await shot(page, 'working');
 
   // The card's Resolve puts the thread in Done, its menu's Reopen back in Open.
@@ -215,6 +230,7 @@ test("a plugin's board keeps each thread in the column of its state, without a r
   );
   await expect(cardIn(panel, 'later', soonRoot)).toHaveCount(0, { timeout: 60_000 });
   await expect(cardIn(panel, 'open', soonRoot)).toBeVisible({ timeout: 120_000 });
+  await expect(scheduled).toBeVisible();
   await cancelSchedules(stack, cancelRoot);
   await expect(cardIn(panel, 'open', cancelRoot)).toBeVisible({ timeout: 30_000 });
 
@@ -229,7 +245,7 @@ test("a plugin's board keeps each thread in the column of its state, without a r
   await shot(page, 'opened');
 
   // In the room's Threads view and in its Classic view the board shows its threads and moves them.
-  await showPath(page, `/home/${encodeURIComponent(stack.rooms.lobby)}`);
+  await showPath(page, lobbyPath);
   for (const [viewMode, rootId] of [
     ['threaded', wakeRoot],
     ['classic', jobRoot],
