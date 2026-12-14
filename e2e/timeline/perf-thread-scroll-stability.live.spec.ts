@@ -22,10 +22,11 @@ import { startRideSampling, stopRideSampling } from '../helpers/rideRecorder';
  */
 
 const hasCredentials = !!process.env.E2E_USERNAME;
-const MESSAGE_COUNT = Number(process.env.PERF_REPLY_COUNT ?? 250);
+const DEFAULT_MESSAGE_COUNT = 250;
+const MESSAGE_COUNT = Number(process.env.PERF_REPLY_COUNT ?? DEFAULT_MESSAGE_COUNT);
 const WHEEL_DELTA_PX = -1_000;
 const MIN_RIDE_TRAVEL_PX = 5_000;
-const LATEST_ALIGNMENT_PX = 2;
+const EDGE_ALIGNMENT_PX = 2;
 const MIN_OLDER_DEPTH = Math.min(40, MESSAGE_COUNT - 1); // Target twice the 20-event startup tail.
 
 test.describe('PERF: timeline scroll stability under expand-all', () => {
@@ -163,7 +164,7 @@ test.describe('PERF: timeline scroll stability under expand-all', () => {
       .poll(async () => Math.abs((await readWheelTarget()).bottomGapPx), {
         message: 'Jump to Latest reaches the latest end of the room scroller',
       })
-      .toBeLessThanOrEqual(LATEST_ALIGNMENT_PX);
+      .toBeLessThanOrEqual(EDGE_ALIGNMENT_PX);
 
     const { x, y } = await readWheelTarget();
     await page.mouse.move(x, y);
@@ -220,10 +221,22 @@ test.describe('PERF: timeline scroll stability under expand-all', () => {
     expect(
       Math.abs(report.startBottomGapPx ?? Infinity),
       'First ride sample is at the latest end'
-    ).toBeLessThanOrEqual(LATEST_ALIGNMENT_PX);
+    ).toBeLessThanOrEqual(EDGE_ALIGNMENT_PX);
     expect(report.anchoredFrames).toBeGreaterThan(20);
-    expect(report.signedVisualTravelPx).toBeGreaterThan(MIN_RIDE_TRAVEL_PX);
-    expect(report.movingComparisons).toBeGreaterThanOrEqual(MIN_RIDE_TRAVEL_PX / -WHEEL_DELTA_PX);
+    const availableTravel = frames[0]!.scrollTop;
+    if (MESSAGE_COUNT < DEFAULT_MESSAGE_COUNT && availableTravel <= MIN_RIDE_TRAVEL_PX) {
+      // A shorter profiling fixture must cover its full scroll range, not pass on idle samples.
+      const minTravel = availableTravel - EDGE_ALIGNMENT_PX;
+      expect(report.signedVisualTravelPx).toBeGreaterThan(0);
+      expect(report.signedVisualTravelPx).toBeGreaterThanOrEqual(minTravel);
+      expect(report.movingComparisons).toBeGreaterThanOrEqual(
+        Math.max(1, Math.ceil(minTravel / -WHEEL_DELTA_PX))
+      );
+      expect(Math.abs(frames.at(-1)!.scrollTop)).toBeLessThanOrEqual(EDGE_ALIGNMENT_PX);
+    } else {
+      expect(report.signedVisualTravelPx).toBeGreaterThan(MIN_RIDE_TRAVEL_PX);
+      expect(report.movingComparisons).toBeGreaterThanOrEqual(MIN_RIDE_TRAVEL_PX / -WHEEL_DELTA_PX);
+    }
     expect(
       report.settledExpandedDepth ?? -1,
       'The real wheel ride settles on unclipped seeded content older than the startup tail'
