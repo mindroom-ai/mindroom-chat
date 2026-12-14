@@ -266,7 +266,6 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
           }
           isSettled={isSettled}
           countPending={countPending}
-          restorePending={!checkpoint.ready}
           filterScopeKey={sortControlSignature}
           ignoredFilter={effectiveFilterState.ignored}
           onToggleSectionFold={(id) => updateCompactSections({ type: 'TOGGLE_FOLD', id })}
