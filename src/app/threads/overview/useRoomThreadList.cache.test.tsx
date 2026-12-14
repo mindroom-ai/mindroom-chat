@@ -399,8 +399,9 @@ it.each(Object.keys(changesBeforeLaterPage) as (keyof typeof changesBeforeLaterP
       expect(cached.tailLoaded).toBe(false);
       expect(cached.snapshotComplete).toBe(false);
       expect(list.current?.loading).toBe(false);
+      // The final root scan can still be queued when the list finishes loading.
+      expect(saves).toEqual(changesBeforeLaterPage[change]);
     });
-    expect(saves).toEqual(changesBeforeLaterPage[change]);
     // The decrypted edit is one the root shows.
     if (change === 'edit decryption') expect(root.getContent().body).toBe('Newer title');
   }
