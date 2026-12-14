@@ -1990,7 +1990,7 @@
         "hide_other": "Скрыть {{count}} сообщения"
       },
       "silentRun": {
-        "checks_few": "{{count, number}} тихие запуски",
+        "checks_few": "{{count, number}} тихих запуска",
         "errors_few": "{{count, number}} ошибки инструментов",
         "checks_many": "{{count, number}} тихих запусков",
         "errors_many": "{{count, number}} ошибок инструментов",
