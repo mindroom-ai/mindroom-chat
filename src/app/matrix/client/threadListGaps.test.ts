@@ -121,7 +121,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const wireBundle = (root?: Partial<IEvent>) => root?.unsigned?.['m.relations']?.['m.thread'];
 
 const fixtureThread = (
-  held = new MatrixEvent({ event_id: '$loaded-reply', origin_server_ts: 500 })
+  held = new MatrixEvent({ event_id: '$loaded-prior', origin_server_ts: 500 })
 ) => {
   const target = { getEvents: () => [held], getPaginationToken: () => 'older' };
   return {
@@ -131,7 +131,9 @@ const fixtureThread = (
     replyToEvent: held,
     findEventById: (id: string) => (id === held.getId() ? held : undefined),
     getUnfilteredTimelineSet: () => ({ getLiveTimeline: () => target }),
-    serverThreadSummary: wireBundle(listedRoot('$loaded', 500)),
+    serverThreadSummary: wireBundle(
+      listedRoot('$loaded', held.getTs(), { latest_event: held.event })
+    ),
     resetLiveTimeline: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
     emit: vi.fn(),
   };
@@ -526,7 +528,9 @@ describe('relistThreadsAfterGaps', () => {
       [{ chunk: [latest] }, { chunk: [latest] }],
       600
     );
-    const thread = fixtureThread();
+    const thread = fixtureThread(
+      new MatrixEvent({ event_id: '$loaded-reply', origin_server_ts: 500 })
+    );
     thread.pendingTimelineReset = true;
     thread.resetLiveTimeline.mockImplementation(async () => {
       thread.pendingTimelineReset = false;
