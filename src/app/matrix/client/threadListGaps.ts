@@ -64,6 +64,8 @@ const fallbackConfirmedThreadsTs = (threads: Thread[]): number =>
     return event && !event.status ? Math.max(latest, eventRevisionTs(event)) : latest;
   }, 0);
 
+const isThreadLoaded = (thread: Thread) => thread.initialEventsFetched === true;
+
 /** The SDK patch keeps a loaded thread's gap here until an event or an open view moves past it. */
 const hasPendingReset = (thread: Thread) =>
   !!(thread as unknown as { pendingTimelineReset?: unknown }).pendingTimelineReset;
@@ -231,14 +233,14 @@ const relistSince = async (
       const previousBundle = previous ?? getRootBundle(thread);
       const state = gaps.get(thread);
       const missing =
-        thread.initialEventsFetched === true &&
+        isThreadLoaded(thread) &&
         (state?.unfinished === true ||
           replyKeys.some((key) => missesWireReply(room, thread, bundle?.[key])) ||
           hasUnbridgedPostGapTimeline(thread, state?.preGap));
       const count = bundle?.count;
       const catchUp =
         missing ||
-        (thread.initialEventsFetched &&
+        (isThreadLoaded(thread) &&
           hasPendingReset(thread) &&
           typeof count === 'number' &&
           count > thread.length - pendingThreadReplyCount(thread));
@@ -351,14 +353,13 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
         if (timelineSet !== room.getUnfilteredTimelineSet()) return;
         const threads = room.getThreads();
         const hasLoadedThreads =
-          Thread.hasServerSideListSupport !== FeatureSupport.None &&
-          threads.some((thread) => thread.initialEventsFetched);
+          Thread.hasServerSideListSupport !== FeatureSupport.None && threads.some(isThreadLoaded);
         if (room.threadsTimelineSets.length === 0 && !hasLoadedThreads) return;
         // The reset comes before the events after the gap, so the threads still show what the
         // room knew before it.
         gapSeq += 1;
         for (const thread of threads) {
-          if (!thread.initialEventsFetched) continue;
+          if (!isThreadLoaded(thread)) continue;
           markGap(gaps, thread, gapSeq, gaps.get(thread)?.unfinished ?? false);
         }
         const knownTs = lastSyncTs > 0 ? lastSyncTs : fallbackConfirmedThreadsTs(threads);

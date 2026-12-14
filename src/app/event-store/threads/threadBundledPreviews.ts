@@ -89,7 +89,8 @@ export const getBundledThreadPreviews = (
     // title, every other thread event a reply. A marker added only by an edit makes no title.
     if (isThreadSummaryContent(raw.content) !== title) return undefined;
     const known = room.getThread?.(rootId)?.findEventById(raw.event_id);
-    if (known?.isRedacted() || isKnownRedactedEventId(room, raw.event_id)) return undefined;
+    if (known?.isRedacted() || ((evidence || title) && isKnownRedactedEventId(room, raw.event_id)))
+      return undefined;
     const rawUnsigned = object(raw.unsigned) ? raw.unsigned : undefined;
     const rawRelations =
       rawUnsigned && object(rawUnsigned['m.relations']) ? rawUnsigned['m.relations'] : undefined;
