@@ -165,7 +165,7 @@ for (const viewport of [
         await page.screenshot({ path: testInfo.outputPath('thread.png') });
 
         const bannerBox = (await banner.boundingBox())!;
-        const composerBox = (await page.locator('[data-room-footer]').boundingBox())!;
+        const composerBox = (await page.locator('[data-footer-of="thread"]').boundingBox())!;
         const visibleMessages = composerBox.y - (bannerBox.y + bannerBox.height);
         await testInfo.attach('geometry', {
           body: JSON.stringify({ bannerBox, composerBox, visibleMessages }, null, 2),

@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, test } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
+import { COMPACT_VIEW, expectCompactCardCount, walkCompactCards } from '../helpers/compactCards';
 import {
   createDefaultThreadFilterState,
   loginToMatrix,
@@ -35,7 +36,8 @@ type PerfWindow = Window & {
   };
 };
 const manifestPath = process.env.PERF_STRESS_MANIFEST;
-const cardSelector = '[data-compact-room-view] [data-thread-root-id]';
+const cardSelector = 'button[data-thread-root-id]';
+const previewSelector = '[data-compact-card-preview]';
 const streamCount = 20;
 const steps = 20;
 const batchPauseMs = 50;
@@ -122,20 +124,15 @@ test.describe('PERF: seeded large room with concurrent streaming edits', () => {
     });
 
     const roomUrl = `/home/${encodeURIComponent(fixture.roomId)}`;
+    const view = page.locator(COMPACT_VIEW);
+    const restoreTop = () => view.evaluate((scroller) => scroller.scrollTo(0, 0));
     const openStart = performance.now();
     await page.goto(roomUrl);
-    await expect
-      .poll(
-        () =>
-          page
-            .locator(cardSelector)
-            .evaluateAll((cards) =>
-              cards.map((card) => card.getAttribute('data-thread-root-id')).sort()
-            ),
-        { timeout: 180_000 }
-      )
-      .toEqual(fixture.threads.map(({ rootId }) => rootId).sort());
+    await expectCompactCardCount(view, fixture.config.threads);
     const openMs = performance.now() - openStart;
+    const roots = [...expectedRoots];
+    expect((await walkCompactCards(view, roots)).sort()).toEqual([...roots].sort());
+    await restoreTop();
     const targets = fixture.threads.slice(0, streamCount);
 
     const runId = randomUUID();
@@ -192,9 +189,10 @@ test.describe('PERF: seeded large room with concurrent streaming edits', () => {
       targets.map(({ rootId }) => rootId),
       600_000
     );
+    // The fresh replies sort to the top. Read catch-up there without scrolling during profiling.
     const waitForPreviews = (step: number) =>
       page.waitForFunction(
-        ({ selector, roots, markers, terminal }) => {
+        ({ selector, preview, roots, markers, terminal }) => {
           const cards = new Map(
             Array.from(document.querySelectorAll(selector), (card) => [
               card.getAttribute('data-thread-root-id'),
@@ -207,20 +205,45 @@ test.describe('PERF: seeded large room with concurrent streaming edits', () => {
             const state = card?.getAttribute('data-attention-state');
             return (
               label?.includes(markers[index]!) &&
+              card?.querySelector(preview)?.textContent?.includes(markers[index]!) &&
               state &&
               (terminal ? state !== 'streaming' : state === 'streaming')
             );
           });
         },
         {
-          selector: cardSelector,
+          selector: `${COMPACT_VIEW}:not([inert]) ${cardSelector}`,
+          preview: previewSelector,
           roots: targets.map(({ rootId }) => rootId),
           markers: targets.map((_, index) => marker(index, step)),
           terminal: step === steps,
         },
         { timeout: 120_000, polling: 250 }
       );
+    // Some mounted cards are below the fold. Check each one's painted preview outside the profile.
+    const checkPreviewsOnscreen = async (step: number) => {
+      for (const { index, rootId } of targets) {
+        const card = `${cardSelector}[data-thread-root-id="${rootId}"]`;
+        const selector = `${card} ${previewSelector}`;
+        const preview = view.locator(selector);
+        // eslint-disable-next-line no-await-in-loop
+        await walkCompactCards(view, selector);
+        // eslint-disable-next-line no-await-in-loop
+        await expect(preview).toBeInViewport();
+        // eslint-disable-next-line no-await-in-loop
+        await expect(preview).toBeVisible();
+        // eslint-disable-next-line no-await-in-loop
+        await expect(preview).toContainText(marker(index, step));
+        // eslint-disable-next-line no-await-in-loop
+        await expect(view.locator(card)).toHaveAttribute(
+          'data-attention-state',
+          step === steps ? /^(?!streaming$).+$/ : 'streaming'
+        );
+      }
+      await restoreTop();
+    };
     await waitForPreviews(0);
+    await checkPreviewsOnscreen(0);
 
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Performance.enable');
@@ -335,6 +358,8 @@ test.describe('PERF: seeded large room with concurrent streaming edits', () => {
       });
       await cdp.detach();
     }
+    expect(sentEdits).toBe(streamCount * steps);
     expect(caughtUp).toBe(true);
+    await checkPreviewsOnscreen(steps);
   });
 });

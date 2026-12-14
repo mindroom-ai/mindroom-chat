@@ -189,6 +189,13 @@ test('approval and job counts follow the server during an approval storm @webkit
   await expect(jobsBar).toBeVisible();
   await expect(jobsBar.getByRole('button', { name: 'Stop all' })).toHaveCount(0);
   await jobsBar.getByRole('button', { name: `${JOBS} background jobs` }).click();
-  await expect(jobsBar.getByText('Stopping…')).toHaveCount(JOBS);
+  const rows = jobsBar.getByRole('listitem');
+  // The visible badge is aria-hidden; the spinner has a separate screen-reader label.
+  const stopping = page
+    .getByText('Stopping…', { exact: true })
+    .and(page.locator('[aria-hidden="true"]'))
+    .filter({ visible: true });
+  await expect(rows).toHaveCount(JOBS);
+  await expect(rows.filter({ has: stopping })).toHaveCount(JOBS);
   await savePicture(page, `approval-storm-${browserName}`);
 });

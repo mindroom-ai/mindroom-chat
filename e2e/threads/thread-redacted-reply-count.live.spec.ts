@@ -111,9 +111,9 @@ const check = async (page: Page, engine: string) => {
 
   // Opening the thread and coming back agrees.
   await cardCount(page, root).click();
-  await expect(page.getByText('Step 12: checked the row counts', { exact: false })).toBeVisible({
-    timeout: 30_000,
-  });
+  await expect(
+    page.getByTestId('thread-column').getByText('Step 12: checked the row counts', { exact: false })
+  ).toBeVisible({ timeout: 30_000 });
   await page.goBack();
   await expect(cardCount(page, root)).toHaveText(String(REPLIES - 1), { timeout: 30_000 });
 };

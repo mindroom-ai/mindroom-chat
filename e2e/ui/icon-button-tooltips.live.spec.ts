@@ -68,9 +68,16 @@ test('icon buttons in the composer and the message toolbar show their names', as
       // eslint-disable-next-line no-await-in-loop
       await expect(tooltip).toHaveCount(0);
     }
-    const microphone = footer.getByRole('button', { name: 'Record voice message' });
+    const voiceLabel = 'Record voice message';
+    const microphone = footer.getByRole('button', { name: voiceLabel, exact: true });
+    await expect(microphone).toHaveAccessibleName(voiceLabel);
+    await expect(microphone).toHaveAttribute('aria-keyshortcuts', 'Control+Shift+Space');
     await pointAt(page, microphone);
-    await expect(tooltip).toHaveText('Record voice message');
+    await expect(tooltip.getByText(voiceLabel, { exact: true })).toBeVisible();
+    const apple = await page.evaluate(() => /Mac|iPod|iPhone|iPad/.test(navigator.platform));
+    await expect(tooltip.locator('[data-shortcut-keys]')).toHaveText(
+      apple ? '⌃⇧Space' : 'Ctrl+Shift+Space'
+    );
     await page.mouse.move(0, 0);
 
     // The toolbar shows while the pointer rests on the message. The room header
