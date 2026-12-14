@@ -2,7 +2,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { EventEmitter } from 'events';
-import { EventType, MatrixEvent, ReceiptType, type Room } from 'matrix-js-sdk';
+import { EventType, MatrixEvent, ReceiptType, type Room, RoomEvent } from 'matrix-js-sdk';
 import { synthesizeReceipt } from 'matrix-js-sdk/lib/models/read-receipt';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AVERY, ME, message, readerRoom } from '../messages/test-utils/readerRoom';
@@ -157,13 +157,20 @@ it('opens the readers of the last surviving message after a deletion', async () 
   expect(view.querySelector('[data-readers-of="$latest"]')?.textContent).toBe(AVERY);
 });
 
-it('shows nothing when only a deleted message remains in the timeline', async () => {
+it('hides followers when the only message is redacted in place', async () => {
   const { room } = readerRoom();
-  const deleted = message('$deleted', 1);
-  deleted.makeRedacted(deletionOf(deleted), room);
+  const deleted = message('$deleted', 1, undefined, ME);
   await room.addLiveEvents([deleted], { addToState: false });
   room.addReceipt(synthesizeReceipt(AVERY, deleted, ReceiptType.Read));
-  expect(strip(render(room))).toBeNull();
+  const view = render(room);
+  expect(names(view)).toBe('Avery is following the conversation.');
+
+  const deletion = deletionOf(deleted);
+  await emitting(() => {
+    deleted.makeRedacted(deletion, room);
+    room.emit(RoomEvent.Redaction, deletion, room);
+  });
+  expect(strip(view)).toBeNull();
 });
 
 it('follows the newest event, so a new message hides the names again', async () => {

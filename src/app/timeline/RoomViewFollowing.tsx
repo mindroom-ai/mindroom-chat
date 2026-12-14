@@ -116,6 +116,8 @@ const useFollowers = (room: Room, threadId: string | undefined, myUserId: string
     refresh();
     room.on(RoomEvent.Receipt, refreshForReceipt);
     room.on(RoomEvent.Timeline, refreshForTimeline);
+    // A pending redaction can be confirmed in place without a timeline event.
+    room.on(RoomEvent.Redaction, refreshSoon);
     room.on(ThreadEvent.Update, refreshForThread);
     // Members load lazily, so a follower may only be known once the member list arrives.
     room.on(RoomStateEvent.NewMember, refreshSoon);
@@ -124,6 +126,7 @@ const useFollowers = (room: Room, threadId: string | undefined, myUserId: string
       subscribed = false;
       room.removeListener(RoomEvent.Receipt, refreshForReceipt);
       room.removeListener(RoomEvent.Timeline, refreshForTimeline);
+      room.removeListener(RoomEvent.Redaction, refreshSoon);
       room.removeListener(ThreadEvent.Update, refreshForThread);
       room.removeListener(RoomStateEvent.NewMember, refreshSoon);
       room.removeListener(RoomStateEvent.Members, refreshSoon);
