@@ -1,13 +1,31 @@
-import type { NavigateOptions, Path } from 'react-router-dom';
+import type { Location, NavigateOptions, Path } from 'react-router-dom';
+import type { MatrixClient } from 'matrix-js-sdk';
+import { isRecord } from '../lib/isRecord';
+import { onNextFrame } from '../lib/nextPaint';
 import { getActiveSession } from '../matrix/session/sessions';
+import { isInSpace } from '../matrix/state/spaceAncestors';
+import type { RoomToParents } from '../matrix/types/room';
 import { isNativeIOS } from '../native/nativeSso';
 import {
+  getLocationRoomThreadExitTarget,
+  getRoomThreadExitTargetFromHistoryState,
+  getRoutedPendingThreadOrigin,
   setRoomThreadExitTargetForHistoryState,
+  withoutPendingThreadOriginState,
+  type RoomThreadExitTarget,
   withRoomThreadExitTargetState,
 } from '../routes/roomNavigateState';
-import { joinPathComponent } from '../routes/pathUtils';
-import { returnToRoomState } from '../routes/historyStack';
-import { onNextFrame } from '../lib/nextPaint';
+import { decodeRouteParam, joinPathComponent } from '../routes/pathUtils';
+import {
+  historyPageOf,
+  isAllThreadsPage,
+  isReturnToRoom,
+  isSpaceThreadsPage,
+  returnToRoomState,
+} from '../routes/historyStack';
+import { getSpaceThreadsSearchParams } from '../routes/pathSearchParam';
+import { isJoinedRoom } from './routeVisibility';
+import { resolveKnownRoomId } from './useResolvedRoomIdOrAlias';
 
 export type NavigateRoomThreadDirect = (
   roomId: string,
@@ -18,6 +36,93 @@ export type NavigateRoomThreadDirect = (
 
 export type NavigateRoomThreadOptions = NavigateOptions & {
   returnToOrigin?: boolean;
+  preserveOverviewOrigin?: boolean;
+};
+
+type OverviewRoute = {
+  mx: MatrixClient;
+  roomToParents: RoomToParents;
+  directRooms: ReadonlySet<string>;
+  location: Location;
+};
+
+export const isRoomInThreadOverview = (
+  mx: MatrixClient,
+  roomToParents: RoomToParents,
+  directRooms: ReadonlySet<string>,
+  targetRoomId: string,
+  exitPath: string
+): boolean => {
+  const room = mx.getRoom(targetRoomId);
+  if (!room || !isJoinedRoom(room) || room.isSpaceRoom()) return false;
+  const page = historyPageOf(exitPath);
+  if (isAllThreadsPage(page)) return true;
+  if (
+    !isSpaceThreadsPage(page) ||
+    getSpaceThreadsSearchParams(new URLSearchParams(page.search)).needsYouOutside ||
+    directRooms.has(targetRoomId)
+  ) {
+    return false;
+  }
+  const spaceId = resolveKnownRoomId(mx, decodeRouteParam(page.pathname.split('/')[1] ?? ''));
+  return !!spaceId && isInSpace(roomToParents, targetRoomId, spaceId);
+};
+
+export const resolveInheritableOverviewOrigin = (
+  { mx, roomToParents, directRooms, location }: OverviewRoute,
+  targetRoomId: string,
+  sessionId: string | undefined
+): (RoomThreadExitTarget & { exitPath: string }) | undefined => {
+  const target = getLocationRoomThreadExitTarget(location);
+  if (
+    target?.returnToOrigin !== true ||
+    !target.exitPath ||
+    (target.sessionId !== undefined && target.sessionId !== sessionId) ||
+    new URLSearchParams(location.search).get('threadId') !== target.threadId ||
+    resolveKnownRoomId(mx, decodeRouteParam(location.pathname.split('/')[2] ?? '')) !==
+      target.roomId ||
+    !isRoomInThreadOverview(mx, roomToParents, directRooms, targetRoomId, target.exitPath)
+  ) {
+    return undefined;
+  }
+  return { ...target, exitPath: target.exitPath };
+};
+
+export const getResolvingOverviewOrigin = (
+  mx: MatrixClient,
+  location: Location,
+  sessionId: string | undefined
+) => {
+  const pending = getRoutedPendingThreadOrigin(location);
+  if (!pending || (pending.sessionId !== undefined && pending.sessionId !== sessionId))
+    return undefined;
+  const search = new URLSearchParams(location.search);
+  if (
+    search.get('threadId') ||
+    search.get('focusEvent') === '1' ||
+    isReturnToRoom(location.state)
+  ) {
+    return undefined;
+  }
+  const roomSegment = decodeRouteParam(location.pathname.split('/')[2] ?? '');
+  return resolveKnownRoomId(mx, roomSegment) === pending.roomId ? pending : undefined;
+};
+
+const resolveReplacementOverviewOrigin = (
+  route: OverviewRoute,
+  roomId: string,
+  sessionId: string | undefined
+) => {
+  const { location, mx, roomToParents, directRooms } = route;
+  const pending = getResolvingOverviewOrigin(mx, location, sessionId);
+  if (
+    pending?.roomId === roomId &&
+    isRoomInThreadOverview(mx, roomToParents, directRooms, roomId, pending.exitPath)
+  ) {
+    const { exitPath, useHistoryBack } = pending;
+    return { exitPath, useHistoryBack, sessionId: pending.sessionId, returnToOrigin: true };
+  }
+  return resolveInheritableOverviewOrigin(route, roomId, sessionId);
 };
 
 export type RoomThreadNavigationOptions = {
@@ -27,6 +132,7 @@ export type RoomThreadNavigationOptions = {
   opts?: NavigateRoomThreadOptions;
   navigateRoomThreadDirect: NavigateRoomThreadDirect;
   location?: Path;
+  overviewRoute?: OverviewRoute;
   getHistoryState?: () => unknown;
   replaceHistoryState?: (state: unknown) => void;
   schedule?: (callback: () => void) => void;
@@ -42,35 +148,50 @@ export const navigateToRoomThread = ({
   opts,
   navigateRoomThreadDirect,
   location,
+  overviewRoute,
   getHistoryState = () => window.history.state,
   replaceHistoryState = (state) => window.history.replaceState(state, ''),
   schedule = onNextFrame,
   isNativeIOSDevice = isNativeIOS,
   getSessionId = () => getActiveSession()?.sessionId,
 }: RoomThreadNavigationOptions): void => {
-  const { returnToOrigin, ...navigateOpts } = opts ?? {};
+  const { returnToOrigin, preserveOverviewOrigin, ...navigateOpts } = opts ?? {};
   const routerOpts: NavigateOptions | undefined = opts ? navigateOpts : undefined;
-  const seededExitTarget = !routerOpts?.replace;
-  const exitTarget = seededExitTarget
-    ? {
-        exitPath: location && joinPathComponent(location),
-        roomId,
-        threadId,
-        useHistoryBack: !isNativeIOSDevice(),
-        sessionId: getSessionId(),
-        ...(returnToOrigin ? { returnToOrigin: true } : {}),
-      }
-    : undefined;
+  const inherited =
+    preserveOverviewOrigin && overviewRoute
+      ? (routerOpts?.replace ? resolveReplacementOverviewOrigin : resolveInheritableOverviewOrigin)(
+          overviewRoute,
+          roomId,
+          getSessionId()
+        )
+      : undefined;
+  const push = !inherited && !routerOpts?.replace;
+  const exitTarget = inherited
+    ? { ...inherited, roomId, threadId }
+    : push
+      ? {
+          exitPath: location && joinPathComponent(location),
+          roomId,
+          threadId,
+          useHistoryBack: !isNativeIOSDevice(),
+          sessionId: getSessionId(),
+          ...(returnToOrigin ? { returnToOrigin: true } : {}),
+        }
+      : undefined;
   const nextOpts = exitTarget
     ? {
         ...routerOpts,
-        state: withRoomThreadExitTargetState(routerOpts?.state, exitTarget),
+        ...(inherited ? { replace: true } : {}),
+        state: withRoomThreadExitTargetState(
+          inherited ? withoutPendingThreadOriginState(routerOpts?.state) : routerOpts?.state,
+          exitTarget
+        ),
       }
     : routerOpts;
 
   // A step back (the browser's Back) to the room at an event, when that is the page left here,
   // stays the room: the event may be in this thread, and would open it again.
-  const marked = exitTarget && location && returnToRoomState(location, roomId, getHistoryState());
+  const marked = push && location && returnToRoomState(location, roomId, getHistoryState());
   try {
     if (marked) replaceHistoryState(marked);
   } catch {
@@ -78,8 +199,17 @@ export const navigateToRoomThread = ({
   }
   navigateRoomThreadDirect(roomId, threadId, eventId, nextOpts);
 
-  if (!exitTarget) return;
+  // Canonicalization can also carry an explicit target in state. Cache only the target the
+  // router actually committed: a later navigation may have already replaced this entry.
+  const target = getRoomThreadExitTargetFromHistoryState({ usr: nextOpts?.state });
+  if (target?.roomId !== roomId || target.threadId !== threadId) return;
   schedule(() => {
-    setRoomThreadExitTargetForHistoryState(getHistoryState(), exitTarget);
+    const historyState = getHistoryState();
+    const committed = isRecord(historyState)
+      ? getRoomThreadExitTargetFromHistoryState({ usr: historyState.usr })
+      : undefined;
+    if (committed && JSON.stringify(committed) === JSON.stringify(target)) {
+      setRoomThreadExitTargetForHistoryState(historyState, committed);
+    }
   });
 };

@@ -11,6 +11,7 @@ import {
   makeTimeline,
   messageContentMock,
   navigatePathMock,
+  navigateRoomThreadMock,
   roomTimelineVirtualizerState,
   threadRenderStateMock,
 } from '../test-utils/RoomTimeline.test.shared';
@@ -382,6 +383,13 @@ describe('a fork draft', () => {
       messages.forEach(({ props }) => {
         expect(props.onReplyClick).toBeUndefined();
         expect(props.onOpenInOriginalThread).toBeDefined();
+      });
+      act(() => {
+        const open = messages.at(-1)?.props.onOpenInOriginalThread as (() => void) | undefined;
+        open?.();
+      });
+      expect(navigateRoomThreadMock).toHaveBeenCalledWith(room.roomId, '$parent', '$b', {
+        preserveOverviewOrigin: true,
       });
     } finally {
       act(() => renderer?.unmount());

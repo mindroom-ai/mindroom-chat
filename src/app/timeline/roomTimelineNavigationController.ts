@@ -7,6 +7,7 @@ import {
   type SetStateAction,
 } from 'react';
 import type { Room } from 'matrix-js-sdk';
+import type { NavigateRoomThreadOptions } from '../navigation/threadNavigation';
 import type { NavigateOptions } from 'react-router-dom';
 import { getInitialTimeline, type Timeline } from '../event-store/timeline/timelinePagination';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
@@ -30,7 +31,7 @@ export type RoomTimelineNavigationControllerOptions = {
     roomId: string,
     threadId: string,
     eventId?: string,
-    opts?: NavigateOptions
+    opts?: NavigateRoomThreadOptions
   ) => void;
   room: Room;
   prefetchDepth?: number;
@@ -69,7 +70,10 @@ export const useRoomTimelineNavigationController = (o: RoomTimelineNavigationCon
         )
       );
     } else if (leavePermalink) {
-      cur.navigateRoomThread(cur.room.roomId, cur.threadId, undefined, { replace: true });
+      cur.navigateRoomThread(cur.room.roomId, cur.threadId, undefined, {
+        replace: true,
+        preserveOverviewOrigin: true,
+      });
     }
     // An instant jump: the newest rows replace the window, so there is nothing to animate.
     requestBottomPin(scrollToBottomRef);

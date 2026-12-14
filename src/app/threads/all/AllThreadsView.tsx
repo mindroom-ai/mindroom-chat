@@ -5,7 +5,10 @@ import { Text, config } from 'folds';
 import { useLocation } from 'react-router-dom';
 import { historyPageOf, isSpaceThreadsPage } from '../../routes/historyStack';
 import { getSpaceThreadsSearchParams } from '../../routes/pathSearchParam';
-import { getRoomThreadExitTargetFromHistoryState } from '../../routes/roomNavigateState';
+import {
+  getPendingThreadOriginFromHistoryState,
+  getRoomThreadExitTargetFromHistoryState,
+} from '../../routes/roomNavigateState';
 import { addTagFilter, removeTagFilter } from '../../event-store/threads/roomThreadOverviewModel';
 import type { ScopeRuleId } from '../../event-store/threads/threadFilterScope';
 import { toggleThreadPerson } from '../../event-store/threads/threadPeopleFilter';
@@ -35,7 +38,8 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
   // The phone keeps this same list behind a thread opened from it. While parked, use its
   // recorded origin rather than reading the open thread's search parameters.
   const exitPath = passive
-    ? getRoomThreadExitTargetFromHistoryState({ usr: location.state })?.exitPath
+    ? (getRoomThreadExitTargetFromHistoryState({ usr: location.state })?.exitPath ??
+      getPendingThreadOriginFromHistoryState({ usr: location.state })?.exitPath)
     : undefined;
   const threadsLocation = exitPath ? historyPageOf(exitPath) : location;
   const needsYouOutside =

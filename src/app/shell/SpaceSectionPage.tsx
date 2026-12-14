@@ -1,4 +1,5 @@
 import { Activity, useMemo, useState } from 'react';
+import { useAtomValue } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { Outlet, useLocation, useMatch, type Location } from 'react-router-dom';
 import { PassivePeekContext } from '../lib/hooks/usePaneCollapsed';
@@ -6,13 +7,18 @@ import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useSpace } from '../matrix/hooks/useSpace';
 import { getCanonicalAliasOrRoomId } from '../matrix/matrix';
+import { useActiveSession } from '../matrix/session/useSessionStore';
+import { mDirectAtom } from '../matrix/state/mDirectList';
+import { roomToParentsAtom } from '../matrix/state/roomToParents';
+import type { RoomToParents } from '../matrix/types/room';
+import { getResolvingOverviewOrigin, isRoomInThreadOverview } from '../navigation/threadNavigation';
 import { canPlayLiveSlide } from '../navigation/phonePageSlide';
 import { useLiveUnderLayerStage } from '../navigation/useLiveUnderLayerStage';
 import * as css from '../navigation/liveUnderLayerStage.css';
 import { historyPageOf, isSpaceThreadsPage } from '../routes/historyStack';
 import { SPACE_ROOM_PATH, SPACE_THREADS_PATH } from '../routes/paths';
 import { decodeRouteParam } from '../routes/pathUtils';
-import { getRoomThreadExitTargetFromHistoryState } from '../routes/roomNavigateState';
+import { getLocationRoomThreadExitTarget } from '../routes/roomNavigateState';
 import { SpacePageRoot } from '../sidebar/Navigation';
 import { CollapsiblePageNav } from '../sidebar/ResizablePageNav';
 import { Space } from '../sidebar/space/Space';
@@ -34,33 +40,31 @@ const isThisSpaceThreadsPath = (
 const isThreadReturningToSpaceThreads = (
   location: Location,
   space: Room,
-  mx: MatrixClient
+  mx: MatrixClient,
+  roomToParents: RoomToParents,
+  directRooms: ReadonlySet<string>,
+  sessionId: string | undefined
 ): boolean => {
-  if (!new URLSearchParams(location.search).get('threadId')) return false;
-  const [routeSpaceSegment = ''] = location.pathname
-    .split('/')
-    .filter(Boolean)
-    .map(decodeRouteParam);
+  const search = new URLSearchParams(location.search);
+  const routeSpaceSegment = decodeRouteParam(location.pathname.split('/')[1] ?? '');
   const spaceAddresses = [
     space.roomId,
     getCanonicalAliasOrRoomId(mx, space.roomId),
     ...(routeSpaceSegment ? [routeSpaceSegment] : []),
     ...(space.getAltAliases?.() ?? []),
   ];
-  const browserHistoryState: unknown =
-    typeof window !== 'undefined' ? (window as Partial<Window>).history?.state : undefined;
-  const matchingBrowserState =
-    browserHistoryState &&
-    typeof browserHistoryState === 'object' &&
-    (browserHistoryState as { key?: unknown }).key === location.key
-      ? browserHistoryState
-      : undefined;
-  const exitTarget =
-    getRoomThreadExitTargetFromHistoryState({ key: location.key, usr: location.state }) ??
-    getRoomThreadExitTargetFromHistoryState(matchingBrowserState);
+  if (search.get('threadId')) {
+    const exitTarget = getLocationRoomThreadExitTarget(location);
+    return (
+      exitTarget?.returnToOrigin === true &&
+      isThisSpaceThreadsPath(exitTarget.exitPath, spaceAddresses)
+    );
+  }
+  const pending = getResolvingOverviewOrigin(mx, location, sessionId);
   return (
-    exitTarget?.returnToOrigin === true &&
-    isThisSpaceThreadsPath(exitTarget.exitPath, spaceAddresses)
+    !!pending &&
+    isThisSpaceThreadsPath(pending.exitPath, spaceAddresses) &&
+    isRoomInThreadOverview(mx, roomToParents, directRooms, pending.roomId, pending.exitPath)
   );
 };
 
@@ -75,12 +79,17 @@ export function SpaceSectionPage() {
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const space = useSpace();
   const mx = useMatrixClient();
+  const roomToParents = useAtomValue(roomToParentsAtom);
+  const directRooms = useAtomValue(mDirectAtom);
+  const sessionId = useActiveSession()?.sessionId;
   const location = useLocation();
   const isOnSpaceThreads = useMatch(SPACE_THREADS_PATH) !== null;
   const isOnSpaceRoom = useMatch(SPACE_ROOM_PATH) !== null;
   const isThreadReturningToThisSpace = useMemo(
-    () => isOnSpaceRoom && isThreadReturningToSpaceThreads(location, space, mx),
-    [isOnSpaceRoom, location, mx, space]
+    () =>
+      isOnSpaceRoom &&
+      isThreadReturningToSpaceThreads(location, space, mx, roomToParents, directRooms, sessionId),
+    [directRooms, isOnSpaceRoom, location, mx, roomToParents, sessionId, space]
   );
 
   // Never eagerly mount SpaceThreadsPage on a cold reload directly inside a thread.

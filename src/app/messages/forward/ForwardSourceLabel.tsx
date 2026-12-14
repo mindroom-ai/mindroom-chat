@@ -67,7 +67,11 @@ export function ForwardSourceLabel({ source }: { source: ForwardSourceRef }) {
             event.stopPropagation();
             if (!isJoinedRoom(room) || room.findEventById(eventId)?.isRedacted()) return;
             const open = (opts?: NavigateOptions) => {
-              if (threadId) navigateRoomThread(room.roomId, threadId, eventId, opts);
+              if (threadId)
+                navigateRoomThread(room.roomId, threadId, eventId, {
+                  ...opts,
+                  preserveOverviewOrigin: true,
+                });
               else navigateRoomFocusEvent(room.roomId, eventId, opts);
             };
             const params =
@@ -85,7 +89,11 @@ export function ForwardSourceLabel({ source }: { source: ForwardSourceRef }) {
             // or changing where Back returns, then restore the permalink on the next frame.
             const state: unknown = location.state;
             const replace = { replace: true, state };
-            if (threadId) navigateRoomThread(room.roomId, threadId, undefined, replace);
+            if (threadId)
+              navigateRoomThread(room.roomId, threadId, undefined, {
+                ...replace,
+                preserveOverviewOrigin: true,
+              });
             else navigateRoom(room.roomId, undefined, replace);
             requestAnimationFrame(() => open(replace));
           }}

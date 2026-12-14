@@ -41,6 +41,7 @@ import { bumpRecentThread } from '../event-store/threads/recentThreads';
 import { resolveRecentThreadSummaryText } from '../event-store/threads/recentThreadSummaryUtils';
 import { lastExitedThreadAtom } from '../threads/lastExitedThread';
 import {
+  getLocationRoomThreadExitTarget,
   getRoomThreadExitTargetFromHistoryState,
   withRoomThreadExitTargetState,
 } from '../routes/roomNavigateState';
@@ -163,13 +164,8 @@ export const useRoomViewThreadState = ({
   const mx = useMatrixClient();
   const userId = mx.getSafeUserId();
   const sessionId = useMemo(() => createSessionId(mx.getHomeserverUrl(), userId), [mx, userId]);
-  const {
-    navigatePath,
-    navigateRoom,
-    navigateRoomFocusEvent,
-    navigateRoomThread,
-    navigateRoomThreadDirect,
-  } = useRoomNavigate();
+  const { navigatePath, navigateRoom, navigateRoomFocusEvent, navigateRoomThread } =
+    useRoomNavigate();
 
   const { viewMode: effectiveViewMode } = useRoomViewMode(roomId, hasMindroomAgents);
   const threadFilterAtom = useMemo(
@@ -437,7 +433,10 @@ export const useRoomViewThreadState = ({
     (failedThreadId: string) => {
       const threadRoom = findThreadRoom(mx.getRooms(), failedThreadId);
       if (threadRoom) {
-        navigateRoomThreadDirect(threadRoom.roomId, failedThreadId, eventId, { replace: true });
+        navigateRoomThread(threadRoom.roomId, failedThreadId, eventId, {
+          replace: true,
+          preserveOverviewOrigin: true,
+        });
         return;
       }
       loadLatestCachedThreadEvents(sessionId, roomId, failedThreadId, 1)
@@ -446,7 +445,7 @@ export const useRoomViewThreadState = ({
         })
         .catch(() => setMissingThreadId(failedThreadId));
     },
-    [eventId, mx, navigateRoomThreadDirect, roomId, sessionId, setMissingThreadId]
+    [eventId, mx, navigateRoomThread, roomId, sessionId, setMissingThreadId]
   );
 
   const handleOpenThread = useCallback(
@@ -670,12 +669,9 @@ export const useRoomViewThreadState = ({
     if (!threadId || !effectiveThreadId || threadId === effectiveThreadId) return;
 
     const historyState: unknown = window.history.state;
-    const locationExitTarget = getRoomThreadExitTargetFromHistoryState({
-      key: locationKey,
-      usr: locationState,
-    });
-    const historyExitTarget =
-      locationExitTarget ?? getRoomThreadExitTargetFromHistoryState(historyState);
+    const historyExitTarget = location
+      ? getLocationRoomThreadExitTarget(location)
+      : getRoomThreadExitTargetFromHistoryState(historyState);
     let replacementState: Record<string, unknown> | undefined;
     if (historyExitTarget?.roomId === roomId && historyExitTarget.threadId === threadId) {
       const historyUserState =
@@ -692,15 +688,7 @@ export const useRoomViewThreadState = ({
       replace: true,
       ...(replacementState !== undefined ? { state: replacementState } : {}),
     });
-  }, [
-    effectiveThreadId,
-    eventId,
-    locationKey,
-    locationState,
-    navigateRoomThread,
-    roomId,
-    threadId,
-  ]);
+  }, [effectiveThreadId, eventId, location, locationState, navigateRoomThread, roomId, threadId]);
 
   useEffect(() => {
     if (effectiveViewMode === 'classic' || !isConfirmedMatrixEventId(effectiveThreadId)) return;
