@@ -7,8 +7,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
-import { computerOwnsKeyboardEvent } from '../computer/computerFocus';
-import { editableActiveElement } from '../lib/dom';
+import { focusOwnsTyping, startsMessage } from '../composer/typeToCompose';
 import { useShortcut } from '../shortcuts/useShortcut';
 import { ThreadContextBanner } from '../threads/ThreadContextBanner';
 import { usePanelPresence } from '../ui/panels/panelPresence';
@@ -20,7 +19,6 @@ import {
 import { ThreadView } from './ThreadView';
 import { SECOND_THREAD_DEFAULT_WIDTH } from './threadLayout';
 import { noteThreadViewKey } from './useRoomEscapeReadReceipts';
-import { focusOwnsTyping, isPasteKey, isTypingKey } from './typeToCompose';
 
 const COLUMN_STYLE: CSSProperties = {
   display: 'flex',
@@ -78,24 +76,22 @@ export function SecondThreadPanel({
   const ownsFocus = useRef(false);
   const closing = usePanelPresence()?.phase === 'exit';
 
-  useShortcut('focusComposer', () => {
-    if (closing || !ownsFocus.current || focusOwnsTyping() || !focusComposer.current) return false;
-    focusComposer.current();
-    return true;
-  });
+  // The room's shortcut may register again after this panel replaces one that filled the room.
+  useShortcut(
+    'focusComposer',
+    () => {
+      if (closing || !ownsFocus.current || focusOwnsTyping() || !focusComposer.current)
+        return false;
+      focusComposer.current();
+      return true;
+    },
+    true,
+    { priority: 1 }
+  );
 
   const handleKeyDown = (evt: KeyboardEvent<HTMLDivElement>) => {
     noteThreadViewKey(evt, threadId);
-    if (evt.defaultPrevented || !(isTypingKey(evt.nativeEvent) || isPasteKey(evt.nativeEvent))) {
-      return;
-    }
-    if (
-      computerOwnsKeyboardEvent(evt.nativeEvent) ||
-      editableActiveElement() ||
-      focusOwnsTyping()
-    ) {
-      return;
-    }
+    if (evt.defaultPrevented || !startsMessage(evt.nativeEvent)) return;
     focusComposer.current?.();
   };
 

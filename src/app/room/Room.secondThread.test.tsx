@@ -2,10 +2,11 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { type MutableRefObject, useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { getDefaultStore } from 'jotai';
+import { getDefaultStore, useAtomValue } from 'jotai';
 import { ThreadEvent } from 'matrix-js-sdk';
 import { callPanelRoomAtom } from '../calls/callStore';
 import { clearCallWindowStore, getCallWindowSettingsAtom } from '../calls/window/callWindowState';
+import { useTypeToCompose } from '../composer/typeToCompose';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import {
@@ -116,6 +117,13 @@ function CompactCard({
 vi.mock('./RoomView', () => ({
   RoomView: (props: RoomViewProps) => {
     state.view = props;
+    const composer = useRef<HTMLDivElement>(null);
+    const behindPanel = useAtomValue(conversationBehindPanelAtom);
+    useTypeToCompose(() => {
+      if (!composer.current) return false;
+      composer.current.focus();
+      return true;
+    }, !behindPanel);
     return (
       <div data-testid="room-view" data-route-thread={props.threadId}>
         <SecondThreadConsumer />
@@ -126,6 +134,7 @@ vi.mock('./RoomView', () => ({
           <div contentEditable role="textbox" tabIndex={0} data-editable-name="MessageEditor" />
           <div data-room-footer="true" data-footer-of="thread">
             <div
+              ref={composer}
               contentEditable
               role="textbox"
               tabIndex={0}
@@ -150,10 +159,13 @@ vi.mock('./ThreadView', () => ({
     focusRef: MutableRefObject<(() => void) | undefined>;
     autoFocus?: boolean;
   }) => {
-    focusRef.current = state.focusComposer;
     // As ThreadView, it reads autoFocus as it mounts.
     const [focusOnMount] = useState(!!autoFocus);
     const composer = useRef<HTMLDivElement>(null);
+    focusRef.current = () => {
+      state.focusComposer();
+      composer.current?.focus();
+    };
     useEffect(() => {
       if (focusOnMount) composer.current?.focus();
     }, [focusOnMount]);
@@ -429,17 +441,27 @@ describe('the second thread beside the open one', () => {
       expect(panel()?.querySelector('[data-thread-view="$c"]')).toBeTruthy();
     });
 
-    it.each([false, true])('opens a side panel card (covers conversation: %s)', async (filled) => {
-      await renderRoom('$a');
-      await toggleBoard();
-      if (filled) fireEvent.click(screen.getByRole('button', { name: 'Fill the room with Board' }));
-      expect(getDefaultStore().get(conversationHiddenAtom)).toBe(filled);
-      const card = focusCard('Board thread');
-      expect(card.closest('[data-side-panel-host]')).not.toBeNull();
-      expect(card.closest('[data-conversation-behind-panel]')).toBeNull();
-      expect(pressModEnter(card)).toBe(true);
-      expect(panel()?.querySelector('[data-thread-view="$c"]')).toBeTruthy();
-    });
+    it.each([false, true])(
+      'opens a side panel card and gives its composer Escape priority (fills room: %s)',
+      async (filled) => {
+        await renderRoom('$a');
+        await toggleBoard();
+        if (filled)
+          fireEvent.click(screen.getByRole('button', { name: 'Fill the room with Board' }));
+        expect(getDefaultStore().get(conversationHiddenAtom)).toBe(filled);
+        const card = focusCard('Board thread');
+        expect(card.closest('[data-side-panel-host]')).not.toBeNull();
+        expect(card.closest('[data-conversation-behind-panel]')).toBeNull();
+        expect(pressModEnter(card)).toBe(true);
+        expect(panel()?.querySelector('[data-thread-view="$c"]')).toBeTruthy();
+        expect(getDefaultStore().get(conversationBehindPanelAtom)).toBe(false);
+
+        const timeline = screen.getByTestId('b-timeline');
+        timeline.focus();
+        fireEvent.keyDown(timeline, { key: 'Escape' });
+        expect(document.activeElement).toBe(screen.getByTestId('b-composer'));
+      }
+    );
 
     it('does not open a side panel card from another room', async () => {
       await renderRoom('$a');
@@ -581,8 +603,9 @@ describe('the second thread beside the open one', () => {
     );
     screen.getByRole('button', { name: 'Elsewhere' }).focus();
     expect(runShortcut('focusComposer', new KeyboardEvent('keydown', { key: 'Escape' }))).toBe(
-      false
+      true
     );
+    expect(document.activeElement).toBe(screen.getByTestId('a-composer'));
     expect(state.focusComposer).toHaveBeenCalledTimes(1);
   });
 
