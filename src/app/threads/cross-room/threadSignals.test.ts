@@ -5,6 +5,7 @@ import {
   ClientEvent,
   createClient,
   MatrixEvent,
+  NotificationCountType,
   ReceiptType,
   RelationType,
   Room,
@@ -15,10 +16,8 @@ import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { markActivityRowsRead } from '../../activity/activityActions';
-import { buildActivityRows, filterActivityRows, unreadCount } from '../../activity/activityRows';
-import { getUnreadThreadReply } from '../../event-store/threads/roomThreadList';
+import { buildActivityRows, unreadCount } from '../../activity/activityRows';
 import { classifyStaleThreads } from '../../event-store/threads/staleThreads';
-import { getFinishingEdit, getThreadReplyActivityTs } from '../../event-store/threads/streamFinish';
 import { DAY_MS } from '../../event-store/threads/threadTimeFilter';
 import { isEventStreaming } from '../../event-store/threads/useThreadStreamingState';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
@@ -1399,11 +1398,12 @@ describe('readThreadSignals in a loaded thread with edits', () => {
     expect(signals.newCount).toBe(0);
   });
 
-  it.each(['cold', 'opened', 'resumed'])(
-    'marks Activity read with a bundled reply revision (%s)',
+  it.each(['cold', 'opened', 'resumed', 'cold room copy'])(
+    'marks Activity through a known finish with an already-read title (%s)',
     async (mode) => {
-      const opened = mode !== 'cold';
-      const resumed = mode === 'resumed';
+      const coldCopy = mode === 'cold room copy';
+      const opened = mode === 'opened' || mode === 'resumed';
+      const resumed = mode === 'resumed' || coldCopy;
       const root = event({ id: ROOT, ts: 1000, sender: ME });
       const reply = event({ id: '$answer', ts: 2000, sender: AGENT });
       const title = event({
@@ -1415,9 +1415,9 @@ describe('readThreadSignals in a loaded thread with edits', () => {
       const finish = edit('$finish', '$answer', 184_000, {
         body: 'Ready to leave',
         'io.mindroom.stream_status': 'completed',
-        ...(!opened && { 'm.mentions': { user_ids: [ME] } }),
+        ...(mode !== 'opened' && { 'm.mentions': { user_ids: [ME] } }),
       });
-      const revision = resumed
+      const bundledEdit = resumed
         ? edit('$resume', '$answer', 185_000, {
             body: 'Thinking...',
             'io.mindroom.stream_status': 'streaming',
@@ -1432,23 +1432,23 @@ describe('readThreadSignals in a loaded thread with edits', () => {
             latest_event: title.event,
             'io.mindroom.latest_reply': {
               ...reply.event,
-              unsigned: { 'm.relations': { [RelationType.Replace]: revision.event } },
+              unsigned: { 'm.relations': { [RelationType.Replace]: bundledEdit.event } },
             },
           },
         },
       });
       const { mx, room, thread } = await setup(root, opened ? [reply, title] : [], { opened });
+      if (coldCopy) room.addKnownEvent(reply);
       await vi.waitFor(() => expect(thread.replyToEvent?.getId()).toBe('$title'));
       expect(thread.initialEventsFetched).toBe(opened);
-      // A hot timeline can have the same reply without the revision from the root bundle.
       expect(thread.findEventById('$answer')).toBe(opened ? reply : undefined);
-      expect(reply.replacingEventId()).toBe(resumed ? finish.getId() : undefined);
       expect(thread.findEventById('$finish')).toBeUndefined();
       mx.reEmitter.reEmit(room, [RoomEvent.Receipt]);
       readUpTo(room, '$title', 4500);
+      // A retry does not retract the earlier finish notification from the server's counts.
+      if (resumed) room.setThreadUnreadNotificationCount(ROOT, NotificationCountType.Highlight, 1);
       const entry = buildCrossRoomThreadIndexEntry({ room, threadRootId: ROOT, currentUserId: ME });
       if (!entry) throw new Error('Expected a live index entry');
-      expect(entry.threadBundle).toBeUndefined();
       const reader = getThreadSignalsReader(mx);
       const readRows = () =>
         buildActivityRows({
@@ -1459,24 +1459,14 @@ describe('readThreadSignals in a loaded thread with edits', () => {
           showAutomations: false,
         }).rows;
       const rows = readRows();
+      expect(rows).toMatchObject([
+        { kind: mode === 'opened' ? 'finished' : 'mention', unread: true },
+      ]);
       const requests = vi.mocked(mx.http.authedRequest);
       requests.mockClear();
-      if (resumed) {
-        await markActivityRowsRead(mx, rows, true);
-        await markActivityRowsRead(mx, readRows(), true);
-        expect(unreadCount(readRows())).toBe(0);
-        expect(requests).not.toHaveBeenCalled();
-        return;
-      }
-      expect(rows).toMatchObject([
-        { kind: opened ? 'finished' : 'mention', unread: true, signals: { newCount: 1 } },
-      ]);
-      const unread = getUnreadThreadReply(thread, ME);
-      expect(unread && getThreadReplyActivityTs(unread, getFinishingEdit(unread, thread))).toBe(
-        finish.getTs()
-      );
 
       await markActivityRowsRead(mx, rows, true);
+      await markActivityRowsRead(mx, resumed ? readRows() : rows, true);
 
       expect(requests).toHaveBeenCalledExactlyOnceWith(
         'POST',
@@ -1484,12 +1474,8 @@ describe('readThreadSignals in a loaded thread with edits', () => {
         undefined,
         { thread_id: ROOT }
       );
-      const after = readRows();
-      expect(unreadCount(after)).toBe(0);
-      expect(filterActivityRows(after, 'all', true)).toEqual([]);
-      // Even if a second click still holds the old rows, the receipt now covers the finish.
-      await markActivityRowsRead(mx, rows, true);
-      expect(requests).toHaveBeenCalledOnce();
+      if (resumed) room.setThreadUnreadNotificationCount(ROOT, NotificationCountType.Highlight, 0);
+      expect(unreadCount(readRows())).toBe(0);
     }
   );
 

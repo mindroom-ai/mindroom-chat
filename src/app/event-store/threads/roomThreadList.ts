@@ -13,7 +13,6 @@ import { isVisibleThreadReplyEvent } from './threadUtils';
 import { getBundledThreadPreviews } from './threadBundledPreviews';
 import { getThreadEventReadUpTo } from './threadEventReadUpTo';
 import {
-  getBundledReplyCopies,
   getFinishingEdit,
   getThreadReplyActivityTs,
   threadReceiptNamesEvent,
@@ -47,11 +46,10 @@ export const getLatestVisibleReply = (thread: Thread): MatrixEvent | undefined =
 const isUnreadWorthyReply = (event: MatrixEvent, room: Thread['room']): boolean =>
   isVisibleThreadReplyEvent(event, room) && !isThreadSummaryEvent(event);
 
-const extraReplies = (thread: Thread) =>
-  [
-    thread.replyToEvent,
-    thread.room && getBundledThreadPreviews(thread.room, thread.rootEvent).reply,
-  ] as const;
+const extraReplies = (thread: Thread) => [
+  thread.replyToEvent,
+  thread.room && getBundledThreadPreviews(thread.room, thread.rootEvent).reply,
+];
 
 const findThreadReceiptEvent = (thread: Thread, eventId: string, readUpToId: string | null) => {
   const matches = (event: MatrixEvent | null | undefined) => event?.getId?.() === eventId;
@@ -136,11 +134,10 @@ export const isReplyUnread = (
   reply: MatrixEvent,
   readState?: { readEventIds: Set<string>; readUpToTs: number | undefined },
   lookup?: RoomReceiptLookup,
-  detached?: MatrixEvent,
-  finishOf = getFinishingEdit
+  detached?: MatrixEvent
 ): boolean => {
   if (reply.getSender() === userId) return false;
-  const finish = finishOf(reply, thread);
+  const finish = getFinishingEdit(reply, thread);
   const resolvedReadState =
     readState ?? getThreadReadState(thread, userId, lookup, undefined, detached);
   if (finish && isThreadFinishRead(thread, userId, finish, resolvedReadState)) return false;
@@ -160,27 +157,17 @@ export const getUnreadThreadReply = (
   lookup?: RoomReceiptLookup,
   detached?: MatrixEvent
 ): MatrixEvent | undefined => {
-  const [summary, bundled] = extraReplies(thread);
-  // A resumed run vetoes finishes across copies, but only the copy carrying a finish can rank by it.
-  const vetoedId =
-    bundled && !getFinishingEdit(bundled, thread, getBundledReplyCopies(thread, bundled))
-      ? bundled.getId()
-      : undefined;
-  const finishOf = (reply: MatrixEvent) =>
-    vetoedId && reply.getId() === vetoedId ? undefined : getFinishingEdit(reply, thread);
   let latest = getLatestReply(thread, isUnreadWorthyReply);
-  let ts = latest ? getThreadReplyActivityTs(latest, finishOf(latest)) : -Infinity;
-  for (const reply of [...(thread.events ?? []), summary, bundled]) {
+  let ts = latest ? getThreadReplyActivityTs(latest, getFinishingEdit(latest, thread)) : -Infinity;
+  for (const reply of [...(thread.events ?? []), ...extraReplies(thread)]) {
     if (!reply || reply === latest || !isUnreadWorthyReply(reply, thread.room)) continue;
-    const finish = finishOf(reply);
+    const finish = getFinishingEdit(reply, thread);
     if (!finish || finish.getTs() <= ts) continue;
     latest = reply;
     ts = getThreadReplyActivityTs(reply, finish);
   }
   if (!latest) return undefined;
-  return isReplyUnread(thread, userId, latest, undefined, lookup, detached, finishOf)
-    ? latest
-    : undefined;
+  return isReplyUnread(thread, userId, latest, undefined, lookup, detached) ? latest : undefined;
 };
 
 export const getThreadUnread = (

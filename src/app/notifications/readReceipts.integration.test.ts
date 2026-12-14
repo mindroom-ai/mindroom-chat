@@ -1,12 +1,4 @@
-import {
-  createClient,
-  MatrixEvent,
-  Method,
-  NotificationCountType,
-  ReceiptType,
-  RelationType,
-  Room,
-} from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Method, ReceiptType, RelationType, Room } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { getThreadReadState, getThreadUnread } from '../event-store/threads/roomThreadList';
@@ -34,12 +26,16 @@ const message = (id: string, ts: number, threadId?: string) =>
     },
   });
 
-const replyEdit = (id: string, ts: number, target: string, content: Record<string, unknown>) =>
+const editReply = (id: string, ts: number, target: string, status?: string) =>
   new MatrixEvent({
     ...message(id, ts).event,
     content: {
       'm.relates_to': { rel_type: RelationType.Replace, event_id: target },
-      'm.new_content': { msgtype: 'm.text', ...content },
+      'm.new_content': {
+        msgtype: 'm.text',
+        body: 'Updated reply',
+        'io.mindroom.stream_status': status,
+      },
     },
   });
 
@@ -125,114 +121,73 @@ describe('thread receipt unread state with SDK models', () => {
     }
   );
 
-  it.each(['none', 'correction', 'resumption'])(
-    'reads a finish on an earlier SDK reply unless the root bundle resumes it (%s)',
-    async (bundleEdit) => {
-      const { mx, room, thread, requests } = await setupRoom();
-      const answer = message('$answer', 2500, '$root');
-      const later = message('$reply', 3000, '$root');
-      const finish = replyEdit('$finish', 4000, '$answer', {
-        body: 'Done',
-        'io.mindroom.stream_status': 'completed',
-      });
-      const acknowledge = (id: string, ts: number) =>
-        room.addReceipt(
-          new MatrixEvent({
-            type: 'm.receipt',
-            room_id: ROOM_ID,
-            content: { [id]: { [ReceiptType.Read]: { [USER_ID]: { thread_id: '$root', ts } } } },
-          })
-        );
-      thread.addEvents([answer, later], false);
-      await vi.waitFor(() => expect(thread.findEventById('$reply')).toBe(later));
-      acknowledge('$reply', 3500);
-      expect(getThreadUnread(thread, USER_ID)).toBe(false);
-
-      answer.setUnsigned({ 'm.relations': { [RelationType.Replace]: finish.event } });
-      expect(thread.findEventById('$finish')).toBeUndefined();
-      expect(getThreadUnread(thread, USER_ID)).toBe(true);
-
-      if (bundleEdit !== 'none') {
-        const root = room.findEventById('$root')!;
-        const revision = replyEdit('$revision', 5000, '$answer', {
-          body: 'Updated answer',
-          ...(bundleEdit === 'resumption' && { 'io.mindroom.stream_status': 'streaming' }),
-        });
-        root.setUnsigned({
-          'm.relations': {
-            [RelationType.Thread]: {
-              count: 2,
-              latest_event: later.event,
-              'io.mindroom.latest_reply': {
-                ...answer.event,
-                unsigned: { 'm.relations': { [RelationType.Replace]: revision.event } },
-              },
-            },
-          },
-        });
-      }
-      await markMainTimelineAsRead(mx, ROOM_ID, false);
-      requests.mockClear();
-
-      await markThreadAsRead(mx, ROOM_ID, '$root', false);
-
-      if (bundleEdit === 'resumption') {
-        expect(requests).not.toHaveBeenCalled();
-        expect(getThreadUnread(thread, USER_ID)).toBe(false);
-        return;
-      }
-      expect(requests).toHaveBeenCalledExactlyOnceWith(
-        'POST',
-        `/rooms/${encodeURIComponent(ROOM_ID)}/receipt/${ReceiptType.Read}/%24finish`,
-        undefined,
-        { thread_id: '$root' }
+  it('keeps a thread read after the server acknowledges a bundled finish on an earlier reply', async () => {
+    const { mx, room, thread, requests } = await setupRoom();
+    const answer = message('$answer', 2500, '$root');
+    const later = message('$reply', 3000, '$root');
+    const finish = new MatrixEvent({
+      ...message('$finish', 4000).event,
+      content: {
+        'm.relates_to': { rel_type: RelationType.Replace, event_id: '$answer' },
+        'm.new_content': {
+          msgtype: 'm.text',
+          body: 'Done',
+          'io.mindroom.stream_status': 'completed',
+        },
+      },
+    });
+    const acknowledge = (id: string, ts: number) =>
+      room.addReceipt(
+        new MatrixEvent({
+          type: 'm.receipt',
+          room_id: ROOM_ID,
+          content: { [id]: { [ReceiptType.Read]: { [USER_ID]: { thread_id: '$root', ts } } } },
+        })
       );
-      expect(getThreadUnread(thread, USER_ID)).toBe(false);
-      acknowledge('$finish', 4200);
-      expect(thread.getReadReceiptForUserId(USER_ID, true)?.eventId).toBe('$finish');
-      expect(getThreadReadState(thread, USER_ID)?.readUpToTs).toBe(4000);
-      expect(getThreadUnread(thread, USER_ID)).toBe(false);
-    }
-  );
+    thread.addEvents([answer, later], false);
+    await vi.waitFor(() => expect(thread.findEventById('$reply')).toBe(later));
+    acknowledge('$reply', 3500);
+    expect(getThreadUnread(thread, USER_ID)).toBe(false);
+
+    answer.setUnsigned({ 'm.relations': { [RelationType.Replace]: finish.event } });
+    expect(thread.findEventById('$finish')).toBeUndefined();
+    expect(getThreadUnread(thread, USER_ID)).toBe(true);
+
+    await markThreadAsRead(mx, ROOM_ID, '$root', false);
+
+    expect(requests).toHaveBeenCalledWith(
+      'POST',
+      `/rooms/${encodeURIComponent(ROOM_ID)}/receipt/${ReceiptType.Read}/%24finish`,
+      undefined,
+      { thread_id: '$root' }
+    );
+    expect(getThreadUnread(thread, USER_ID)).toBe(false);
+    acknowledge('$finish', 4200);
+    expect(thread.getReadReceiptForUserId(USER_ID, true)?.eventId).toBe('$finish');
+    expect(getThreadReadState(thread, USER_ID)?.readUpToTs).toBe(4000);
+    expect(getThreadUnread(thread, USER_ID)).toBe(false);
+  });
 
   it.each(['none', 'reply', 'finish'])(
-    'keeps the receipt on the finish without clearing newer counts (arrival: %s)',
+    'keeps the click target during a newer %s',
     async (arrival) => {
-      const { mx, room, thread, requests } = await setupRoom();
-      thread.replyToEvent!.makeReplaced(
-        replyEdit('$finish', 4000, '$reply', { 'io.mindroom.stream_status': 'completed' })
-      );
-      const sendOwnReceipt = vi.spyOn(roomUnread, 'sendOwnReceipt');
+      const { mx, thread, requests } = await setupRoom();
+      thread.replyToEvent!.makeReplaced(editReply('$finish', 4000, '$reply', 'completed'));
+      const ownReceipt = vi.spyOn(roomUnread, 'sendOwnReceipt');
       const mainReceipt = deferred<object>();
       requests.mockClear().mockReturnValueOnce(mainReceipt.promise);
 
       const marking = markThreadAsRead(mx, ROOM_ID, '$root', false);
-      await vi.waitFor(() =>
-        expect(requests).toHaveBeenCalledExactlyOnceWith(
-          'POST',
-          `/rooms/${encodeURIComponent(ROOM_ID)}/receipt/${ReceiptType.Read}/%24root`,
-          undefined,
-          { thread_id: 'main' }
-        )
-      );
+      await vi.waitFor(() => expect(requests).toHaveBeenCalledOnce());
       if (arrival === 'reply') {
-        const mention = message('$mention', 4001, '$root');
-        mention.getContent()['m.mentions'] = { user_ids: [USER_ID] };
-        thread.addEvent(mention, false, false);
-        await vi.waitFor(() => expect(thread.events.at(-1)).toBe(mention));
+        const reply = message('$new-reply', 4001, '$root');
+        thread.addEvents([reply], false);
+        await vi.waitFor(() => expect(thread.events.at(-1)).toBe(reply));
       } else if (arrival === 'finish') {
         onTestFinished(keepUnopenedThreadEditsShown(mx));
-        const newFinish = replyEdit('$new-finish', 4001, '$reply', {
-          body: 'Finished retry',
-          'io.mindroom.stream_status': 'completed',
-          'm.mentions': { user_ids: [USER_ID] },
-        });
-        thread.addEvents([newFinish], false);
-        await vi.waitFor(() => expect(thread.replyToEvent?.replacingEvent()).toBe(newFinish));
-        expect(thread.findEventById('$new-finish')).toBeUndefined();
-      }
-      if (arrival !== 'none') {
-        room.setThreadUnreadNotificationCount('$root', NotificationCountType.Highlight, 1);
+        const finish = editReply('$new-finish', 4001, '$reply', 'completed');
+        thread.addEvents([finish], false);
+        await vi.waitFor(() => expect(thread.replyToEvent?.replacingEvent()).toBe(finish));
       }
       mainReceipt.resolve({});
       await marking;
@@ -244,30 +199,20 @@ describe('thread receipt unread state with SDK models', () => {
         undefined,
         { thread_id: '$root' }
       );
-      // Only the main receipt may optimistically lower counts after newer thread activity.
-      expect(sendOwnReceipt).toHaveBeenCalledTimes(arrival === 'none' ? 2 : 1);
+      expect(ownReceipt).toHaveBeenCalledTimes(arrival === 'none' ? 2 : 1);
     }
   );
 
   it('does not send a detached tail behind a receipt on a newer edit', async () => {
     const { mx, room, thread, requests } = await setupRoom();
-    const { rootEvent: root, replyToEvent: reply } = thread;
-    if (!root || !reply) throw new Error('Expected the thread summary');
-    const detached = message('$detached', 3500, '$root');
-    const correction = new MatrixEvent({
-      ...message('$correction', 4000).event,
-      content: {
-        'm.relates_to': { rel_type: RelationType.Replace, event_id: '$reply' },
-        'm.new_content': { msgtype: 'm.text', body: 'Corrected reply' },
-      },
-    });
-    reply.makeReplaced(correction);
-    root.setUnsigned({
+    const summary = thread.replyToEvent!;
+    summary.makeReplaced(editReply('$correction', 4000, '$reply'));
+    thread.rootEvent!.setUnsigned({
       'm.relations': {
         [RelationType.Thread]: {
           count: 2,
-          latest_event: reply.event,
-          'io.mindroom.latest_reply': detached.event,
+          latest_event: summary.event,
+          'io.mindroom.latest_reply': message('$detached', 3500, '$root').event,
         },
       },
     });

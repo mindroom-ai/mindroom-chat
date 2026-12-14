@@ -1,4 +1,4 @@
-import { MatrixEvent, RelationType } from 'matrix-js-sdk';
+import { MatrixEvent } from 'matrix-js-sdk';
 import { ReceiptType } from 'matrix-js-sdk/lib/@types/read_receipts';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { hasOwnTerminalStreamMetadata, readOwnReplyPhase } from '../../matrix/protocol/aiRun';
@@ -8,37 +8,15 @@ import {
 } from '../../matrix/client/syncedEdits';
 import { collectMessageEdits, getLatestEdit, isReadableEdit } from '../../matrix/room';
 
-/** Gather the SDK copies of the bundled reply once, not once per finish lookup. */
-export const getBundledReplyCopies = (thread: Thread, bundled?: MatrixEvent) => {
-  const id = bundled?.getId();
-  if (!id) return [];
-  const summary = thread.replyToEvent;
-  return [
-    bundled,
-    thread.events?.find((event) => event.getId() === id),
-    summary?.getId() === id ? summary : undefined,
-  ];
-};
-
 /** The latest actual finish by the reply's sender, unless a newer revision resumed the run. */
 export const getFinishingEdit = (
   reply: MatrixEvent,
-  thread?: Partial<Pick<Thread, 'timelineSet'>>,
-  otherCopies?: readonly (MatrixEvent | undefined)[]
+  thread?: Partial<Pick<Thread, 'timelineSet'>>
 ): MatrixEvent | undefined => {
   if (!(reply instanceof MatrixEvent)) return undefined;
   const replyId = reply.getId();
   if (!replyId) return undefined;
   const edits = collectMessageEdits(replyId, reply, thread?.timelineSet, getSyncedEdit(replyId));
-  // A same-ID copy can carry a later correction without carrying the actual finish, or
-  // carry a newer resumption that cancels it. Compare lifecycle edits across the copies.
-  for (const copy of otherCopies ?? []) {
-    if (!copy || copy === reply || copy.getId() !== replyId) continue;
-    for (const edit of collectMessageEdits(replyId, copy, undefined)) {
-      if (edit.isRelation(RelationType.Replace) && edit.relationEventId === replyId)
-        edits.push(edit);
-    }
-  }
   const syncedFinish = getSyncedFinish(reply);
   if (syncedFinish && !syncedFinish.isRedacted() && !edits.includes(syncedFinish)) {
     edits.push(syncedFinish);

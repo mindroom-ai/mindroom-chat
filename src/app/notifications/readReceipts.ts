@@ -13,9 +13,10 @@ import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { inMainTimelineForReceipt } from 'matrix-js-sdk/lib/client';
 import { hasLoadedFirstThreadPage } from '../event-store/sdk/threadBootstrapSdk';
 import { getThreadReadState, isThreadFinishRead } from '../event-store/threads/roomThreadList';
-import { getBundledReplyCopies, getFinishingEdit } from '../event-store/threads/streamFinish';
+import { getFinishingEdit } from '../event-store/threads/streamFinish';
 import { getBundledThreadPreviews } from '../event-store/threads/threadBundledPreviews';
 import { resolveThreadRootRevision } from '../event-store/threads/threadRecord';
+import { threadEditRevision } from '../event-store/threads/threadRevision';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { isVisibleThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { getMainTimelineReadTs } from '../matrix/mainTimelineRead';
@@ -60,53 +61,65 @@ const isConfirmedFinishingEdit = (event: MatrixEvent): boolean =>
   hasOwnTerminalStreamMetadata(event.getContent());
 
 /** The confirmed edit that finished `reply` (`getFinishingEdit`). */
-const finishingEditOf = (
-  reply: MatrixEvent,
-  thread: Thread,
-  otherCopies?: readonly (MatrixEvent | undefined)[]
-): MatrixEvent | undefined => {
-  const edit = getFinishingEdit(reply, thread, otherCopies);
+const finishingEditOf = (reply: MatrixEvent, thread: Thread): MatrixEvent | undefined => {
+  const edit = getFinishingEdit(reply, thread);
   return isConfirmed(edit) ? edit : undefined;
 };
 
 /** The latest known activity for an explicit whole-thread read, including bundled finishes. */
-const latestThreadReply = (thread: Thread, bundled?: MatrixEvent): MatrixEvent | undefined => {
+const latestThreadReply = (thread: Thread): MatrixEvent | undefined => {
   const { room } = thread;
   const events = thread.events ?? [];
-  const summary = thread.replyToEvent ?? undefined;
-  const copies = getBundledReplyCopies(
-    thread,
-    bundled && isConfirmedReply(bundled, room) ? bundled : undefined
-  );
-  const [bundle, loadedCopy, summaryCopy] = copies;
-  // A bundle can augment a known reply, but cannot add missing history once the page has loaded.
-  const detached =
-    bundle && !loadedCopy && !summaryCopy && !hasLoadedFirstThreadPage(thread) ? bundle : undefined;
-  const detachedId = detached?.getId();
-  if (detachedId) copies.push(room.findEventById(detachedId));
-  const finishOf = (reply: MatrixEvent) => finishingEditOf(reply, thread, copies);
   const loaded = events.findLast(
     (event) => isConfirmedReply(event, room) || isConfirmedFinishingEdit(event)
   );
-  // Do not move back to a summary already in the loaded stream, even with skewed timestamps.
-  const sdkTail =
+  const summary = thread.replyToEvent ?? undefined;
+  // Don't move back to a summary already in the loaded stream, even if its timestamp is skewed.
+  const hasSummary =
     summary &&
     isConfirmedReply(summary, room) &&
-    !events.some((event) => event.getId() === summary.getId())
-      ? newer(loaded, summary)
-      : loaded;
-  // An unmatched bundle must advance the known tail, not displace a tied SDK event.
-  const tail = newer(detached, sdkTail);
-  let latest = tail && isConfirmedReply(tail, room) ? newer(tail, finishOf(tail)) : tail;
-  for (const event of [...events, summary, detached]) {
-    if (!event || event === tail) continue;
+    !events.some((event) => event.getId() === summary.getId());
+  const tail = hasSummary ? newer(loaded, summary) : loaded;
+  let latest =
+    tail && isConfirmedReply(tail, room) ? newer(tail, finishingEditOf(tail, thread)) : tail;
+  for (const event of summary ? [...events, summary] : events) {
+    if (event === tail) continue;
     const finish = isConfirmedReply(event, room)
-      ? finishOf(event)
+      ? finishingEditOf(event, thread)
       : isConfirmedFinishingEdit(event)
         ? event
         : undefined;
     // An earlier reply's finish only wins if newer than the tail (not merely tied).
     latest = newer(finish, latest);
+  }
+  return latest;
+};
+
+/** Add receipt candidates without changing how any SDK copy contributes its own finish. */
+const wholeThreadTail = (room: Room, thread: Thread, sdkTail = latestThreadReply(thread)) => {
+  const { id: rootId, replyToEvent: summary } = thread;
+  const root = resolveThreadRootRevision(room, rootId)?.event;
+  const bundled = getBundledThreadPreviews(room, root).reply;
+  const id = bundled?.getId();
+  if (!id || !bundled || !isConfirmedReply(bundled, room)) return sdkTail;
+  const sdkCopy =
+    thread.events?.find((event) => event.getId() === id) ??
+    (summary?.getId() === id ? summary : undefined);
+  if (sdkCopy ? sdkCopy.getSender() !== bundled.getSender() : hasLoadedFirstThreadPage(thread))
+    return sdkTail;
+
+  let latest = sdkTail;
+  const coldCopy = sdkCopy ? undefined : room.findEventById(id);
+  for (const reply of [bundled, coldCopy]) {
+    if (!reply || reply.threadRootId !== rootId || reply.getSender() !== bundled.getSender())
+      continue;
+    if (!isConfirmedReply(reply, room)) continue;
+    if (!sdkCopy) latest = newer(reply, latest);
+    const finish = finishingEditOf(reply, thread);
+    if (!finish || !threadEditRevision(room, id, reply.getSender(), finish, reply.getType()))
+      continue;
+    // Keep SDK ties except that a finish advances its own reply, even at the same timestamp.
+    latest = latest?.getId() === id ? newer(latest, finish) : newer(finish, latest);
   }
   return latest;
 };
@@ -246,22 +259,23 @@ const forThreadReceipt = (event: MatrixEvent, roomId: string, rootId: string): M
  * `target`, an event after it in the thread, or the edit that finished it. A receipt never moves
  * back, so none is sent then, though timestamps may tie.
  */
-const threadReceiptReads = (thread: Thread, userId: string | undefined, target: MatrixEvent) => {
+const threadReceiptReads = (
+  thread: Thread,
+  userId: string | undefined,
+  target: MatrixEvent,
+  detached?: MatrixEvent
+) => {
   const targetId = target.getId();
   if (!targetId) return true;
-  const readState = getThreadReadState(thread, userId, undefined, undefined, target);
+  const readState = getThreadReadState(thread, userId, undefined, undefined, detached);
   if (readState?.readEventIds.has(targetId)) return true;
   if (!userId) return false;
   const events = thread.events ?? [];
   const position = (eventId: string | undefined) =>
     events.findIndex((event) => event.getId() === eventId);
   const targetPosition = position(targetId);
-  // A detached target has no SDK position. Do not send it behind a known receipt boundary.
-  if (
-    targetPosition < 0 &&
-    readState?.readUpToTs !== undefined &&
-    target.getTs() < readState.readUpToTs
-  )
+  // A detached target without an SDK position must not go behind a known receipt boundary.
+  if (detached && targetPosition < 0 && target.getTs() < (readState?.readUpToTs ?? -Infinity))
     return true;
   const finishId = getFinishingEdit(target, thread)?.getId();
   return [ReceiptType.Read, ReceiptType.ReadPrivate].some((type) => {
@@ -378,14 +392,9 @@ export const markThreadAsRead = async (
   if (!room) return;
   // What the reader has seen is taken now: an edit that arrives while the root is read was not.
   const thread = room.getThread(rootId);
-  const latest = (model: Thread) => {
-    const root = resolveThreadRootRevision(room, rootId)?.event;
-    return latestThreadReply(model, getBundledThreadPreviews(room, root).reply);
-  };
-  const known = newer(
-    thread && !shown ? latest(thread) : undefined,
-    isConfirmed(seen) ? seen : undefined
-  );
+  const sdkTail = thread && !shown ? latestThreadReply(thread) : undefined;
+  const tail = thread && !shown ? wholeThreadTail(room, thread, sdkTail) : undefined;
+  const known = newer(tail, isConfirmed(seen) ? seen : undefined);
   // The root first, so views that update on the thread receipt find the root read too.
   await markThreadRootAsRead(mx, room, rootId, hideActivity);
   const target = shown
@@ -399,13 +408,14 @@ export const markThreadAsRead = async (
   const targetId = target?.getId();
   if (!target || !targetId || !isConfirmed(target)) return;
   const current = shown ? thread : room.getThread(rootId);
-  if (current && threadReceiptReads(current, mx.getUserId() ?? undefined, target)) return;
+  const detached = target === tail && target !== sdkTail ? target : undefined;
+  if (current && threadReceiptReads(current, mx.getUserId() ?? undefined, target, detached)) return;
   const sendThreadReceipt = () =>
     mx.sendReceipt(forThreadReceipt(target, roomId, rootId), receiptTypeFor(hideActivity), {
       thread_id: rootId,
     });
-  // Keep the original target, but count a strictly newer reply or finish that arrived meanwhile.
-  const liveTail = !shown && current ? latest(current) : undefined;
+  // Keep the click target, but avoid clearing counts for activity that arrived while it sent.
+  const liveTail = !shown && current ? wholeThreadTail(room, current) : undefined;
   const reachesTail = shown
     ? !current || receiptReachesKnownTail(current, target, shown)
     : !liveTail || liveTail.getTs() <= target.getTs();
