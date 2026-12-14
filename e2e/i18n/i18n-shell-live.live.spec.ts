@@ -1,8 +1,8 @@
 import { expect, test } from '@playwright/test';
-import { getHomeserver, getPrimaryCredentials } from '../env';
+import { getHomeserver } from '../env';
 import { loginWithPassword } from '../helpers/auth';
-import { DISPOSABLE_HOMESERVER } from '../helpers/disposableAccounts';
-import { createPrivateRoom, loginToMatrix, setAccountData } from '../helpers/matrix';
+import { DISPOSABLE_HOMESERVER, registerDisposableUser } from '../helpers/disposableAccounts';
+import { createPrivateRoom, setAccountData } from '../helpers/matrix';
 import { pressPaletteShortcut } from '../helpers/paletteShortcut';
 import { roomHeader } from '../helpers/roomMenu';
 
@@ -18,13 +18,15 @@ test.describe('live shell i18n', () => {
 
     const homeserver = getHomeserver();
     expect(homeserver, 'Live i18n requires the disposable homeserver').toBe(DISPOSABLE_HOMESERVER);
-    const { username, password } = getPrimaryCredentials();
-    const session = await loginToMatrix(homeserver, username, password);
-    const roomId = await createPrivateRoom(homeserver, session.accessToken, {
+    const { accessToken, userId, username, password } = await registerDisposableUser(
+      `i18n_shell_${Date.now().toString(36)}`,
+      'i18n-shell-spec-password'
+    );
+    const roomId = await createPrivateRoom(homeserver, accessToken, {
       name: 'Localized room search',
     });
     // Turn on the rail's Threads and command palette buttons to check their labels too.
-    await setAccountData(homeserver, session.accessToken, session.userId, 'io.mindroom.settings', {
+    await setAccountData(homeserver, accessToken, userId, 'io.mindroom.settings', {
       showThreadsInSidebar: true,
       showSearchInSidebar: true,
     });
