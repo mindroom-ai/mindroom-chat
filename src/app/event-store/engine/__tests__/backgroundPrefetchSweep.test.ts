@@ -28,6 +28,7 @@ import {
   type CachedAttachmentReferenceRecord,
 } from '../../cache/db';
 import * as attachmentStore from '../../cache/db/cacheStoreAttachments';
+import * as cacheMeta from '../../cache/db/cacheStoreMeta';
 import { readRoomOfflineProgress, updateRoomOfflineProgress } from '../../cache/db/cacheStoreMeta';
 import { persistRoomChunkWithPreferLive } from '../../cache/eventRepository';
 import { ROOM_AUTO_PREFETCH_MAX_TEXT_BYTES } from '../backgroundPrefetchPolicy';
@@ -267,6 +268,43 @@ it('resets the background phase immediately when stopped during a page', async (
   } finally {
     finish();
   }
+});
+
+it.each([
+  { scan: 'first-page', stopOnRead: 1, checkpoint: { exhausted: true } },
+  { scan: 'deeper', stopOnRead: 2, checkpoint: { nextToken: 'older' } },
+])('stops scanning on cancellation during a $scan read', async ({ checkpoint, stopOnRead }) => {
+  const f = fixture();
+  const { roomId } = f.add('before-stop');
+  const { sessionId } = f.engine;
+  await updateRoomOfflineProgress(sessionId, roomId, checkpoint);
+  const textBytes = vi.spyOn(cacheDb, 'readRoomTextBytes');
+  let observeNext!: (roomId: string) => void;
+  const nextRead = new Promise<string>((resolve) => {
+    observeNext = resolve;
+  });
+  const read = cacheMeta.readRoomOfflineProgress;
+  const progress = vi.spyOn(cacheMeta, 'readRoomOfflineProgress');
+  if (stopOnRead === 2) progress.mockImplementationOnce(read);
+  progress
+    .mockImplementationOnce(async (...args) => {
+      const saved = await read(...args);
+      f.engine.stop();
+      // The restarted sweep sees this room first. The stopped sweep still has its old list.
+      f.add('after-restart', JoinRule.Invite, 2, 1);
+      f.engine.start();
+      return saved;
+    })
+    .mockImplementationOnce(async (id, nextRoomId) => {
+      const saved = await read(id, nextRoomId);
+      observeNext(nextRoomId);
+      return saved;
+    });
+
+  f.engine.start();
+  expect(await nextRead).toBe('!after-restart');
+  expect(progress).toHaveBeenNthCalledWith(stopOnRead, sessionId, roomId);
+  expect(textBytes).not.toHaveBeenCalled();
 });
 
 it('honors scope and membership changes, and isolates failed rooms until recheck', async () => {
