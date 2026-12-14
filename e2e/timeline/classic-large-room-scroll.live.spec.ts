@@ -12,6 +12,7 @@ import {
   sendRoomMessage,
   setAccountData,
 } from '../helpers/matrix';
+import { deferred } from '../helpers/threadHistory';
 
 const hasCredentials = !!process.env.E2E_USERNAME;
 const MESSAGE_COUNT = 700;
@@ -49,14 +50,6 @@ type BackPage = {
   status?: number;
   hasOlder?: boolean;
   error?: string;
-};
-
-const gate = () => {
-  let release = () => undefined as void;
-  const wait = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return { wait, release };
 };
 
 const sendLargeRoomMessages = async (
@@ -274,8 +267,8 @@ test.describe('ISSUE-077: classic large room loading scroll stability', () => {
       stamp
     );
     const origin = new URL(homeserver).origin;
-    const interactive = gate();
-    const offline = gate();
+    const interactive = deferred<void>();
+    const offline = deferred<void>();
     const pages: BackPage[] = [];
     let openingToken: string | undefined;
     let openedAt = 0;
@@ -296,7 +289,7 @@ test.describe('ISSUE-077: classic large room loading scroll stability', () => {
           // Hold independent offline history so only the viewport page can supply older rows.
           await Promise.all([
             delay(BACK_PAGE_LATENCY_MS),
-            kind === 'foreground' ? interactive.wait : offline.wait,
+            kind === 'foreground' ? interactive.promise : offline.promise,
           ]);
           const response = await route.fetch({ timeout: 8_000 });
           entry.status = response.status();
@@ -351,7 +344,7 @@ test.describe('ISSUE-077: classic large room loading scroll stability', () => {
     let initialRows: string[] = [];
     let failure: unknown;
     const foregroundPage = () => pages.find((entry) => entry.kind === 'foreground');
-    const offlinePages = () => pages.filter((entry) => entry.kind === 'offline');
+    const offlinePage = () => pages.find((entry) => entry.kind === 'offline');
     try {
       const [startup] = await Promise.all([
         page.waitForResponse(
@@ -408,7 +401,7 @@ test.describe('ISSUE-077: classic large room loading scroll stability', () => {
         .toBe('held and painted');
       const first = painted[firstRowPaint(painted)]!;
       expect(tracksAnchors(first) && !first.olderPainted, 'Incomplete first row paint').toBe(true);
-      interactive.release();
+      interactive.resolve();
       const backPage = foregroundPage()!;
       await expect
         .poll(() => Boolean(backPage.deliveredAt || backPage.error), {
@@ -439,30 +432,26 @@ test.describe('ISSUE-077: classic large room loading scroll stability', () => {
         .poll(olderWasPainted, { timeout: 8_000, message: 'Older row never committed and painted' })
         .toBe(true);
 
-      const offlineReleasedAt = Date.now();
-      offline.release();
-      const visitSettled = async () => {
-        const [entry] = offlinePages();
-        if (entry && !offlineCommittedAt) {
-          if (entry.error || (entry.status !== undefined && entry.status !== 200))
-            throw new Error('Offline history request failed');
-          if (!entry.deliveredAt || !offlineCursor) return false;
-          offlineCommittedAt = await readOfflineCommit(page, activeSessionId, roomId, offlineCursor);
-          if (!offlineCommittedAt) return false;
-        }
-        // Keep the original full observation after the real commit so the controller
-        // can make another paging decision with routing and paint still armed.
-        return Date.now() - Math.max(offlineReleasedAt, offlineCommittedAt) >= OPENING_OBSERVATION_MS;
+      offline.resolve();
+      const readCommittedAt = async () => {
+        const entry = offlinePage();
+        if (entry?.error || (entry?.status !== undefined && entry.status !== 200))
+          throw new Error('Offline history request failed');
+        if (!entry?.deliveredAt || !offlineCursor) return 0;
+        offlineCommittedAt = await readOfflineCommit(page, activeSessionId, roomId, offlineCursor);
+        return offlineCommittedAt;
       };
       await expect
-        .poll(visitSettled, { timeout: 36_000, message: 'Offline history did not settle in this visit' })
-        .toBe(true);
+        .poll(readCommittedAt, { timeout: 24_000, message: 'Offline history never committed' })
+        .toBeGreaterThan(0);
+      // Keep observing both paint and requests through the controller's next paging decision.
+      await delay(OPENING_OBSERVATION_MS);
     } catch (error) {
       failure = error;
     } finally {
       // On failure, unblock both routes before waiting for route teardown.
-      offline.release();
-      interactive.release();
+      offline.resolve();
+      interactive.resolve();
       await session.send('Page.stopScreencast').catch(() => undefined);
       await Promise.all(acknowledgements);
       await session.detach().catch(() => undefined);
@@ -525,18 +514,17 @@ test.describe('ISSUE-077: classic large room loading scroll stability', () => {
     expect(captureErrors, 'Compositor capture failed').toEqual([]);
     expect(trackedFrames.length, 'Insufficient compositor coverage').toBeGreaterThanOrEqual(3);
     expect(taskSamples.length, 'Missing post-rAF samples').toBeGreaterThan(100);
-    const foreground = pages.filter((entry) => entry.kind === 'foreground');
-    expect(foreground, 'Visible timeline must fill with one backward page').toHaveLength(1);
     expect(
-      pages.filter((entry) => entry.kind === 'unexpected-token'),
-      'Unexpected history cursor'
-    ).toEqual([]);
+      pages.map((entry) => entry.kind).sort(),
+      'Expected one foreground and one offline page'
+    ).toEqual(['foreground', 'offline']);
     expect(
       pages.filter((entry) => entry.error || entry.status !== 200 || !entry.deliveredAt),
       'History route failed or remained pending'
     ).toEqual([]);
-    const release = foreground[0]!.releasedAt!;
-    expect(release - foreground[0]!.requestedAt).toBeGreaterThanOrEqual(BACK_PAGE_LATENCY_MS);
+    const foreground = foregroundPage()!;
+    const release = foreground.releasedAt!;
+    expect(release - foreground.requestedAt).toBeGreaterThanOrEqual(BACK_PAGE_LATENCY_MS);
     const firstPaintAt = baseline!.timestamp * 1000;
     expect(firstPaintAt, 'First row paint must follow room opening').toBeGreaterThanOrEqual(openedAt);
     expect(firstPaintAt, 'First row paint must precede interactive release').toBeLessThan(release);
@@ -548,8 +536,9 @@ test.describe('ISSUE-077: classic large room loading scroll stability', () => {
       Math.max(...paintDrifts, ...totalPaintDrifts, ...anchorPaintDrifts),
       'Painted latest-event displacement, corrected for viewport and own row resize'
     ).toBeLessThanOrEqual(MAX_DRIFT_PX);
-    expect(offlinePages(), 'Save-Data allows at most one offline page').toHaveLength(
-      offlineCommittedAt ? 1 : 0
-    );
+    expect(
+      trackedFrames.at(-1)!.timestamp * 1000,
+      'Missing compositor coverage after the offline page was released and committed'
+    ).toBeGreaterThan(Math.max(offlinePage()!.releasedAt!, offlineCommittedAt));
   });
 });
