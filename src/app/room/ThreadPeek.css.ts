@@ -10,6 +10,10 @@ export const Surface = style({
   pointerEvents: 'auto',
   inlineSize: `min(${widthRem}rem, calc(100vw - 1.5rem))`,
   color: color.Surface.OnContainer,
+  // Keep the reply reachable even when the title and footer alone fill the placed height.
+  overflow: 'auto',
+  overscrollBehavior: 'contain',
+  scrollbarWidth: 'thin',
 });
 
 export const Header = style({
@@ -64,12 +68,9 @@ export const Title = style({
 });
 
 export const Body = style({
-  minBlockSize: 0,
+  flexShrink: 0,
   paddingInline: '0.875rem',
   paddingBlock: '0.125rem 0.75rem',
-  overflow: 'auto',
-  overscrollBehavior: 'contain',
-  scrollbarWidth: 'thin',
   selectors: { '&:focus-visible': { outlineOffset: '-2px' } },
 });
 export const Byline = style({

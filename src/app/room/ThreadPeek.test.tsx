@@ -365,7 +365,7 @@ describe('Thread Peek on message links', () => {
     expect(f.first.getContent().body).toBe('Checking.');
     void act(() => edit(f.first, { body: 'A later edit to the forecast.' }, 120));
     expect(card.getByText('A later edit to the forecast.')).toBeTruthy();
-    const next = event('$next', 'A newly arrived reply.', { root: ROOT, ts: 90 });
+    const next = event('$next', 'A newly arrived reply.', { root: ROOT, ts: 130 });
     void act(() => {
       f.summary.mockReturnValue(next);
       f.thread.emit(ThreadEvent.NewReply, f.thread, next);

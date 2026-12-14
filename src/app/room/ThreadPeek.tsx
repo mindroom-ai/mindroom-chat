@@ -10,6 +10,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { useHref } from 'react-router-dom';
 import { getAvatarFallbackStyle } from '../avatars/UserAvatar';
+import { getFinishingEdit, getThreadReplyActivityTs } from '../event-store/threads/streamFinish';
 import { getBundledThreadPreviews } from '../event-store/threads/threadBundledPreviews';
 import { getThreadMessagePreviewText } from '../event-store/threads/threadMessagePreview';
 import { resolveThreadRevision } from '../event-store/threads/threadRevision';
@@ -28,6 +29,7 @@ import {
   getThreadSummaryReplyThrough,
 } from '../matrix/client/unopenedThreadEdits';
 import { isKnownRedactedEventId } from '../matrix/eventRevision';
+import { useIgnoredUsers } from '../matrix/hooks/useIgnoredUsers';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { getCanonicalAliasRoomId } from '../matrix/matrix';
 import { parseMatrixToRoomEvent } from '../matrix/matrix-to';
@@ -87,6 +89,8 @@ export function ThreadPeek({
   const language = useAppLanguageCode();
   const [hour24Clock] = useHour24Clock();
   const mx = useMatrixClient();
+  const ignoredUsers = useIgnoredUsers();
+  const ignoredSenders = useMemo(() => new Set(ignoredUsers), [ignoredUsers]);
   const sessionId = useActiveSession()?.sessionId;
   const roomId = room.roomId;
   const threadId = thread.id;
@@ -107,21 +111,28 @@ export function ThreadPeek({
   const { reply: bundled } = getBundledThreadPreviews(room, root);
   const sdkReply = thread.replyToEvent;
   const summary = getThreadSummaryReplyThrough(thread);
+  const fromIgnoredSender = (event: MatrixEvent) => ignoredSenders.has(event.getSender() ?? '');
   const belongs = (event: MatrixEvent) =>
     event.getRoomId() === roomId &&
     event.threadRootId === threadId &&
+    !fromIgnoredSender(event) &&
     isVisibleThreadReplyEvent(event, room) &&
     !isThreadSummaryEvent(event) &&
     !isKnownRedactedEventId(room, event.getId()!) &&
     !isFoldedSecretRequestEvent(event, mx.getUserId() ?? undefined, room);
-  const latestLoaded = thread.events.findLast(belongs);
-  const candidates = [latestLoaded, summary, bundled];
-  const newest = candidates.reduce<MatrixEvent | undefined>(
-    (latest, event) =>
-      event && belongs(event) && (!latest || event.getTs() > latest.getTs()) ? event : latest,
-    undefined
-  );
-  // Send time chooses the reply ID. A retained copy must not compete with a different SDK
+  let newest: MatrixEvent | undefined;
+  let newestActivity = -Infinity;
+  // Prefer the later timeline position on a tie, but a finish can bring an earlier reply forward.
+  const candidates = [bundled, summary, ...thread.events];
+  for (let i = candidates.length - 1; i >= 0; i -= 1) {
+    const event = candidates[i];
+    if (!event || !belongs(event)) continue;
+    const activity = getThreadReplyActivityTs(event, getFinishingEdit(event, thread));
+    if (activity <= newestActivity) continue;
+    newest = event;
+    newestActivity = activity;
+  }
+  // Activity chooses the reply ID. A retained copy must not compete with a different SDK
   // summary, but it can still contribute a newer edit of the chosen reply.
   const replyId = newest?.getId();
   const loaded = replyId ? thread.findEventById(replyId) : undefined;
@@ -148,7 +159,9 @@ export function ThreadPeek({
 
   const title =
     getMessageLinkThreadTitle(room, threadId, thread, root, summaries.get(threadId)) ??
-    (root && getThreadMessagePreviewText(getLatestReplyContent(room, root))) ??
+    (root && !fromIgnoredSender(root)
+      ? getThreadMessagePreviewText(getLatestReplyContent(room, root))
+      : undefined) ??
     t('thread.chip');
   const sender = reply?.getSender();
   const name = sender
