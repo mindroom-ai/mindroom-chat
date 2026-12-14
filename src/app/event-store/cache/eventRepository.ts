@@ -47,10 +47,7 @@ import { getSerializedRelationEvent, isSameSenderEditEvent } from '../../matrix/
 import { findPlacedEvent, getLatestEdit } from '../../matrix/room';
 import { isThreadOnlyRoomActivity } from '../threads/threadRenderUtils';
 import { buildThreadReplyCountMap, getKnownThreadReplyCount } from '../threads/threadUtils';
-import {
-  getRoomDerivedThreadSnapshotState,
-  mergeThreadBackfillEvents,
-} from './threadCacheSnapshot';
+import { mergeThreadBackfillEvents } from './threadCacheSnapshot';
 import { getThreadOpenSeedSnapshot, saveThreadOpenSeedSnapshot } from './threadOpenSeedCache';
 import {
   forgetRedactedThreadSummaries,
@@ -1099,20 +1096,7 @@ export const persistThreadEventCacheSnapshotCommitted = (
 
 type ThreadCacheFromRoomEventsOptions = {
   threadScope?: { threadId: string; events: MatrixEvent[] };
-  beforeTokenForEarliest?: string | null;
-  roomStartKnown?: boolean;
   roomTailLoaded?: boolean;
-  snapshotComplete?: boolean;
-  tailLoaded?: boolean;
-};
-
-export type ThreadCacheFromRoomEventsWrite = {
-  threadId: string;
-  threadEvents: MatrixEvent[];
-  rootEvent?: MatrixEvent;
-  nextSeedEvents: MatrixEvent[];
-  roomDerivedSnapshot?: ReturnType<typeof getRoomDerivedThreadSnapshotState>;
-  cacheSnapshot: ThreadEventCacheSnapshotWrite;
 };
 
 export const persistThreadCacheFromRoomEventsSnapshot = ({
@@ -1120,7 +1104,6 @@ export const persistThreadCacheFromRoomEventsSnapshot = ({
   room,
   events,
   opts,
-  getSeedSnapshot = getThreadOpenSeedSnapshot,
   saveSeedSnapshot = saveThreadOpenSeedSnapshot,
   saveThreadSnapshot = saveThreadEventsToCacheCommitted,
   onThreadSummaries,
@@ -1129,12 +1112,10 @@ export const persistThreadCacheFromRoomEventsSnapshot = ({
   room: Room;
   events: MatrixEvent[];
   opts?: ThreadCacheFromRoomEventsOptions;
-  getSeedSnapshot?: typeof getThreadOpenSeedSnapshot;
   saveSeedSnapshot?: typeof saveThreadOpenSeedSnapshot;
   saveThreadSnapshot?: SaveThreadEventsToCache;
   onThreadSummaries?: CollectThreadSummaries;
-}): ThreadCacheFromRoomEventsWrite[] => {
-  const writes: ThreadCacheFromRoomEventsWrite[] = [];
+}): void => {
   const groupedThreadEvents = groupThreadCacheEvents(
     room,
     events.filter((event) => !opts?.threadScope?.events.includes(event))
@@ -1146,7 +1127,7 @@ export const persistThreadCacheFromRoomEventsSnapshot = ({
 
   groupedThreadEvents.forEach((threadEvents, threadId) => {
     const rootEvent = room.getThread(threadId)?.rootEvent ?? room.findEventById(threadId);
-    const existingThreadSeedEvents = getSeedSnapshot(room, threadId);
+    const existingThreadSeedEvents = getThreadOpenSeedSnapshot(room, threadId);
     const roomDerivedThreadSeedEvents = rootEvent
       ? mergeThreadBackfillEvents([rootEvent], threadEvents)
       : threadEvents;
@@ -1154,54 +1135,19 @@ export const persistThreadCacheFromRoomEventsSnapshot = ({
       existingThreadSeedEvents,
       roomDerivedThreadSeedEvents
     );
-    let beforeTokenForEarliest = opts?.beforeTokenForEarliest;
-    let expectedReplyCount: number | undefined;
-    let snapshotComplete = opts?.snapshotComplete;
-    let tailLoaded = opts?.tailLoaded;
-    let roomDerivedSnapshot: ReturnType<typeof getRoomDerivedThreadSnapshotState> | undefined;
-
-    if (opts?.roomStartKnown !== undefined || opts?.roomTailLoaded !== undefined) {
-      roomDerivedSnapshot = getRoomDerivedThreadSnapshotState({
-        room,
-        threadId,
-        rootEvent,
-        threadEvents,
-        roomStartKnown: opts?.roomStartKnown === true,
-        roomTailLoaded: opts?.roomTailLoaded === true,
-      });
-      beforeTokenForEarliest = roomDerivedSnapshot.beforeTokenForEarliest;
-      expectedReplyCount = roomDerivedSnapshot.expectedReplyCount;
-      snapshotComplete = roomDerivedSnapshot.snapshotComplete;
-      tailLoaded = roomDerivedSnapshot.tailLoaded;
-    }
-
     saveSeedSnapshot(room, threadId, nextSeedEvents);
 
-    const cacheSnapshot = persistThreadEventCacheSnapshot({
+    persistThreadEventCacheSnapshot({
       sessionId,
       room,
       threadId,
       events: threadEvents,
       rootEvent,
-      beforeTokenForEarliest,
-      tailLoaded,
-      snapshotComplete,
-      expectedReplyCount,
+      tailLoaded: opts?.roomTailLoaded ? true : undefined,
       save: saveThreadSnapshot,
       onThreadSummaries,
     });
-
-    writes.push({
-      threadId,
-      threadEvents,
-      rootEvent,
-      nextSeedEvents,
-      roomDerivedSnapshot,
-      cacheSnapshot,
-    });
   });
-
-  return writes;
 };
 
 export type RoomEventCacheSnapshotWrite = {
@@ -1344,9 +1290,8 @@ export const canPersistDecryptedEvent = (event: MatrixEvent, sessionId: string):
  *     are covered by (live write-through ∪ this sweep). The claim is
  *     what lets read-time completeness math (reply-count coverage in
  *     `isCompleteCachedThreadSnapshot`) prove a swept thread complete.
- *     No `roomStartKnown`/`snapshotComplete` claim is made per chunk —
- *     a single chunk under-counts a thread's replies, and an explicit
- *     false would downgrade a previously proven flag.
+ *     A room page cannot prove a thread's start or completeness, and an
+ *     explicit false would downgrade a previously proven flag.
  *   - Seed snapshots are NOT written: a 10k-event sweep would pin its
  *     whole mapped batch in the in-memory seed store. Durable IDB is
  *     the product here; seeds stay owned by the prewarm/open paths.

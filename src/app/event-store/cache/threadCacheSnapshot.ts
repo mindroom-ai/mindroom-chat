@@ -2,36 +2,6 @@ import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { confirmedSdkThreadReplyCount } from '../../matrix/client/threadReplyCounts';
 import { buildThreadReplyCountMap, getKnownThreadReplyCount } from '../threads/threadUtils';
 
-export const getRoomDerivedThreadSnapshotState = ({
-  threadId,
-  rootEvent,
-  threadEvents,
-  roomStartKnown,
-  roomTailLoaded,
-}: {
-  room: Room;
-  threadId: string;
-  rootEvent: MatrixEvent | undefined;
-  threadEvents: MatrixEvent[];
-  roomStartKnown: boolean;
-  roomTailLoaded: boolean;
-}) => {
-  const loadedReplyCount = buildThreadReplyCountMap(threadEvents).get(threadId) ?? 0;
-  const expectedReplyCount = rootEvent ? getKnownThreadReplyCount(rootEvent) : undefined;
-  const snapshotComplete =
-    roomStartKnown && roomTailLoaded && typeof expectedReplyCount === 'number'
-      ? loadedReplyCount >= expectedReplyCount
-      : undefined;
-
-  return {
-    beforeTokenForEarliest: snapshotComplete === true ? null : undefined,
-    expectedReplyCount,
-    loadedReplyCount,
-    snapshotComplete,
-    tailLoaded: roomTailLoaded ? true : undefined,
-  };
-};
-
 export const isCompleteCachedThreadSnapshot = ({
   room,
   threadId,
