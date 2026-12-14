@@ -27,6 +27,7 @@ import type {
 import { readOnlyEventMapper } from '../../event-store/sdk/readOnlyEventMapper';
 import { subscribeThreadCacheChanges } from '../../event-store/cache/threadCacheChanges';
 import { hydrateCachedEvents } from '../../event-store/cache/eventCacheEditUtils';
+import { threadEditRevision } from '../../event-store/threads/threadRevision';
 import { mapCachedPagesForOverview, watchCachedOverviewKeys } from './threadOverviewCachedReplay';
 
 const OVERVIEW_CACHE_PUBLICATION_INTERVAL_MS = 250;
@@ -212,8 +213,28 @@ export const resolveCachedOverviewUpdate = ({
     return edit?.isEncrypted() ? [edit] : [];
   });
   hydrateCachedEvents({ room, events: accepted });
+  // A standalone edit in the cache tail may target a reply held outside that tail.
+  // Use the held reply only as evidence; never install the cached edit on it.
+  const projected = [...events];
+  const pageIds = new Set(all.map((event) => event.getId()));
+  for (const edit of events) {
+    if (!(edit instanceof MatrixEvent) || !edit.isEncrypted() || edit.isDecryptionFailure())
+      continue;
+    const relation = edit.getRelation();
+    const id = relation?.event_id;
+    if (relation?.rel_type !== 'm.replace' || !id || pageIds.has(id)) continue;
+    const target = room.findEventById(id);
+    if (
+      target?.threadRootId !== rootId ||
+      target.status != null ||
+      !threadEditRevision(room, id, target.getSender(), edit, target.getType())
+    )
+      continue;
+    projected.push(target);
+    pageIds.add(id);
+  }
   return overviewUpdate(
-    { room, rootId, events, rootEvent },
+    { room, rootId, events: projected, rootEvent },
     all,
     buildCachedOverviewCoverage(cachedPage),
     removals,
@@ -363,26 +384,26 @@ export const useThreadOverviewCacheHydration = ({
         }
         if (isObsolete()) return;
         if (!cachedPages) break;
-        const pages = cachedPages;
+        const pages = new Map(
+          cachedPages.flatMap((page, index) => (page ? [[batchIds[index]!, page] as const] : []))
+        );
         const mapper = await mapCachedPagesForOverview(
           mx,
           room,
-          pages.flatMap((page) => page ?? []),
+          pages,
           signal,
           waitingForKeysRef.current?.retain
         );
         if (isObsolete()) return;
         attemptedRootIds.push(...batchIds);
-        batchIds.forEach((rootId, index) => {
-          const cachedPage = pages[index];
-          if (!cachedPage) return;
+        for (const [rootId, cachedPage] of pages) {
           try {
             const update = resolveCachedOverviewUpdate({ rootId, room, mapper, cachedPage });
             if (update) nextUpdates.push(update);
           } catch {
             // A single unreadable cached page must not block the others.
           }
-        });
+        }
         hasBufferedUpdates = nextUpdates.length > 0;
         // Publish the first useful batch promptly, then amortize full-room
         // derivation while keeping progress visible during slower cache reads.

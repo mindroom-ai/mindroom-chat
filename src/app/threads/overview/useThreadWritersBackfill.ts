@@ -166,8 +166,10 @@ export const useThreadWritersBackfill = (options: UseThreadWritersBackfillOption
         if (signal.aborted) return;
         const encrypted = room.hasEncryptionStateEvent();
         const encryptedPages =
-          encrypted && pages ? [...pages.values()].filter((page) => page.events.length > 0) : [];
-        const mapEvent = encryptedPages.length
+          encrypted && pages
+            ? new Map([...pages].filter(([, page]) => page.events.length > 0))
+            : undefined;
+        const mapEvent = encryptedPages?.size
           ? await mapCachedPagesForOverview(
               latestRef.current.mx,
               room,

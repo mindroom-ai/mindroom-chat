@@ -740,7 +740,7 @@ describe('thread titles a device did not see arrive', () => {
     const mapper = await mapCachedPagesForOverview(
       f.mx,
       room,
-      [cachedPage],
+      new Map([[rootId, cachedPage]]),
       new AbortController().signal
     );
     const detached = mapper(wire);

@@ -94,7 +94,12 @@ describe("an encrypted room's cached thread pages", () => {
     // Read as they are mapped, the copies are still ciphertext.
     expect(readPreview(mx.getEventMapper())?.reply?.text).toBeUndefined();
 
-    const mapper = await mapCachedPagesForOverview(mx, room, [page], new AbortController().signal);
+    const mapper = await mapCachedPagesForOverview(
+      mx,
+      room,
+      new Map([[ROOT, page]]),
+      new AbortController().signal
+    );
     const update = readPreview(mapper);
     expect(update?.reply?.text).toBe('word1 word2');
     expect(update?.reply?.senderId).toBe(HELPER);
@@ -153,7 +158,7 @@ describe("an encrypted room's cached thread pages", () => {
       const mapper = await mapCachedPagesForOverview(
         mx,
         room,
-        [cachedPage],
+        new Map([[ROOT, cachedPage]]),
         new AbortController().signal
       );
       const update = resolveCachedOverviewUpdate({ rootId: ROOT, room, mapper, cachedPage })!;
@@ -204,7 +209,7 @@ describe("an encrypted room's cached thread pages", () => {
     const mapper = await mapCachedPagesForOverview(
       mx,
       empty,
-      [cachedPage],
+      new Map([[ROOT, cachedPage]]),
       new AbortController().signal
     );
     const update = resolveCachedOverviewUpdate({ room: empty, rootId: ROOT, mapper, cachedPage })!;
@@ -260,7 +265,7 @@ describe("an encrypted room's cached thread pages", () => {
     const mapper = await mapCachedPagesForOverview(
       mx,
       unencrypted,
-      [page],
+      new Map([[ROOT, page]]),
       new AbortController().signal
     );
     expect(mapper(encrypted('$reply', 2)).getType()).toBe('m.room.encrypted');

@@ -309,7 +309,7 @@ const readOverview = async (
   const mapper = await mapCachedPagesForOverview(
     room.client,
     room,
-    [cachedPage],
+    new Map([[rootId, cachedPage]]),
     new AbortController().signal
   );
   return resolveCachedOverviewUpdate({ room, rootId, cachedPage, mapper })!;

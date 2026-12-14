@@ -6,7 +6,7 @@ import {
   Room,
   type IEvent,
   type MatrixClient,
-  type MatrixEvent,
+  MatrixEvent,
 } from 'matrix-js-sdk';
 import { DecryptionError, type CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
@@ -289,131 +289,135 @@ describe('overview cache publication', () => {
     expect(getReplyPreviews().get('$root-11')).toBe('Final cached reply');
   });
 
-  it.each([false, true])(
-    'waits for the cached-only title key after coverage (unmounted: %s)',
-    async (unmount) => {
-      vi.useFakeTimers();
-      loadBatch.mockImplementation(async (_session, roomId, ids) => {
-        const result = encryptedPages(roomId, ids);
-        for (const [id, page] of result) {
-          page.rootEvent = {
-            event_id: id,
-            room_id: roomId,
+  it.each([
+    { kind: 'title', unmount: false },
+    { kind: 'bundled edit', unmount: false },
+    { kind: 'standalone edit', unmount: false },
+    { kind: 'bundled edit', unmount: true },
+    { kind: 'bundled edit', unmount: 'in flight' },
+  ])('waits for a cached $kind key (unmount: $unmount)', async ({ kind, unmount }) => {
+    vi.useFakeTimers();
+    loadBatch.mockImplementation(async (_session, roomId, ids) => {
+      const result = encryptedPages(roomId, ids);
+      for (const [id, page] of result) {
+        if (kind === 'standalone edit') {
+          const reply = page.events.shift()!;
+          const edit = reply.unsigned?.['m.relations']?.['m.replace'] as IEvent;
+          page.events.push({ ...edit, room_id: roomId });
+        }
+        page.rootEvent = {
+          event_id: id,
+          room_id: roomId,
+          origin_server_ts: 1,
+          sender: '@self:example.org',
+          type: 'm.room.message',
+          content: { msgtype: 'm.text', body: 'Question' },
+        };
+      }
+      return result;
+    });
+    const pending = new Set<MatrixEvent>();
+    const eventDecryptor = {
+      getEventsPendingRoomKey: () => [...pending],
+      removeEventFromPendingList: (event: MatrixEvent) => pending.delete(event),
+    };
+    const waitingId = kind === 'title' ? '$root-0-title' : '$root-0-final';
+    let hasKey = false;
+    let finishAttempt!: () => void;
+    const firstAttempt = new Promise<void>((resolve) => {
+      finishAttempt = resolve;
+    });
+    const decryptEvent: CryptoBackend['decryptEvent'] = async (event) => {
+      if (!hasKey && event.getId() === waitingId) {
+        pending.add(event);
+        if (unmount === 'in flight') await firstAttempt;
+        throw new DecryptionError(
+          DecryptionFailureCode.HISTORICAL_MESSAGE_NO_KEY_BACKUP,
+          'Unavailable'
+        );
+      }
+      pending.delete(event);
+      return clearCachedEvent(event);
+    };
+    const decrypted = vi.fn();
+    let liveReply: MatrixEvent | undefined;
+    const { publishedSizes, storeSummary, getReplyPreviews } = await mount({
+      rootCount: 1,
+      configureRoom: (mx, room) => {
+        vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
+        mx.on(MatrixEventEvent.Decrypted, decrypted);
+        supplyCrypto(mx, decryptEvent, eventDecryptor);
+        if (kind === 'standalone edit') {
+          liveReply = new MatrixEvent({
+            room_id: room.roomId,
+            event_id: '$root-0-reply',
             origin_server_ts: 1,
-            sender: '@self:example.org',
+            sender: '@agent:example.org',
             type: 'm.room.message',
-            content: { msgtype: 'm.text', body: 'Question' },
-          };
+            content: {
+              msgtype: 'm.text',
+              body: 'Original reply',
+              'm.relates_to': { rel_type: 'm.thread', event_id: '$root-0' },
+            },
+          });
+          room.getUnfilteredTimelineSet().addLiveEvent(liveReply, { addToState: false });
         }
-        return result;
-      });
-      const pending = new Set<MatrixEvent>();
-      const eventDecryptor = {
-        getEventsPendingRoomKey: () => [...pending],
-        removeEventFromPendingList: (event: MatrixEvent) => pending.delete(event),
-      };
-      let hasTitleKey = false;
-      const decryptEvent: CryptoBackend['decryptEvent'] = async (event) => {
-        if (!hasTitleKey && event.getId()?.endsWith('-title')) {
-          pending.add(event);
-          throw new DecryptionError(
-            DecryptionFailureCode.HISTORICAL_MESSAGE_NO_KEY_BACKUP,
-            'Unavailable'
-          );
-        }
-        pending.delete(event);
-        return clearCachedEvent(event);
-      };
-      const decrypted = vi.fn();
-      const { publishedSizes, storeSummary, getReplyPreviews } = await mount({
-        rootCount: 1,
-        configureRoom: (mx, room) => {
-          vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
-          mx.on(MatrixEventEvent.Decrypted, decrypted);
-          supplyCrypto(mx, decryptEvent, eventDecryptor);
-        },
-      });
-      expect(publishedSizes).toEqual([0, 1]);
+      },
+    });
+    if (unmount === 'in flight') {
+      expect([...pending].map((event) => event.getId())).toEqual([waitingId]);
+      await act(async () => renderer?.unmount());
+      await act(async () => finishAttempt());
+      expect(pending.size).toBe(0);
+      return;
+    }
+    expect(publishedSizes).toEqual([0, 1]);
+    if (kind === 'title') {
       expect(getReplyPreviews().get('$root-0')).toBe('Final cached reply');
       expect(storeSummary).not.toHaveBeenCalled();
-
       // Cache writes can revisit the title before the key arrives. Do not accumulate copies.
       await act(async () => {
         notifyThreadCacheChanged('batching', '!room:example.org', '$root-0');
         await vi.advanceTimersByTimeAsync(250);
       });
-      expect(loadBatch).toHaveBeenCalledTimes(2);
-      expect.soft([...pending].map((event) => event.getId())).toEqual(['$root-0-title']);
+    } else {
+      expect(getReplyPreviews().get('$root-0')).not.toBe('Final cached reply');
+    }
+    const readsBeforeKey = kind === 'title' ? 2 : 1;
+    expect(loadBatch).toHaveBeenCalledTimes(readsBeforeKey);
+    expect.soft([...pending].map((event) => event.getId())).toEqual([waitingId]);
 
-      if (unmount) {
-        const copies = [...pending];
-        await act(async () => renderer?.unmount());
-        expect(pending.size).toBe(0);
-        expect(copies.map((event) => event.listenerCount(MatrixEventEvent.Decrypted))).toEqual([0]);
-        return;
+    if (unmount) {
+      const copies = [...pending];
+      await act(async () => renderer?.unmount());
+      expect(pending.size).toBe(0);
+      expect(copies.map((event) => event.listenerCount(MatrixEventEvent.Decrypted))).toEqual([0]);
+      return;
+    }
+
+    hasKey = true;
+    await act(async () => {
+      // As Rust crypto does on a room-key update, retry only its pending event objects.
+      for (const event of [...pending]) {
+        void event.attemptDecryption({ decryptEvent } as CryptoBackend);
       }
-
-      hasTitleKey = true;
-      await act(async () => {
-        // As Rust crypto does on a room-key update, retry only its pending event objects.
-        for (const event of [...pending]) {
-          void event.attemptDecryption({ decryptEvent } as CryptoBackend);
-        }
-      });
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(250);
-      });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    if (kind === 'title') {
       expect(storeSummary).toHaveBeenCalledWith(
         '$root-0',
         expect.objectContaining({ summaryText: 'Cached title' })
       );
-      expect(decrypted).not.toHaveBeenCalled();
-      expect(loadBatch).toHaveBeenCalledTimes(3);
-      expect(pending.size).toBe(0);
+    } else {
+      expect(getReplyPreviews().get('$root-0')).toBe('Final cached reply');
     }
-  );
-
-  it.each([false, true])(
-    'releases a bundled edit waiting for keys (unmounted in flight: %s)',
-    async (unmount) => {
-      vi.useFakeTimers();
-      loadBatch.mockImplementation(async (_session, roomId, ids) => encryptedPages(roomId, ids));
-      const pending = new Set<MatrixEvent>();
-      const eventDecryptor = {
-        getEventsPendingRoomKey: () => [...pending],
-        removeEventFromPendingList: (event: MatrixEvent) => pending.delete(event),
-      };
-      let giveUp!: () => void;
-      const missingKey = new Promise<void>((resolve) => {
-        giveUp = resolve;
-      });
-      await mount({
-        rootCount: 1,
-        configureRoom: (mx, room) => {
-          vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
-          supplyCrypto(
-            mx,
-            async (event) => {
-              if (event.getId()?.endsWith('-final')) {
-                pending.add(event);
-                await missingKey;
-                throw new DecryptionError(
-                  DecryptionFailureCode.HISTORICAL_MESSAGE_NO_KEY_BACKUP,
-                  'Unavailable'
-                );
-              }
-              return clearCachedEvent(event);
-            },
-            eventDecryptor
-          );
-        },
-      });
-      expect([...pending].map((event) => event.getId())).toEqual(['$root-0-final']);
-      if (unmount) await act(async () => renderer?.unmount());
-      await act(async () => giveUp());
-      expect(pending.size).toBe(0);
-    }
-  );
+    if (liveReply) expect(liveReply.getContent().body).toBe('Original reply');
+    expect(decrypted).not.toHaveBeenCalled();
+    expect(loadBatch).toHaveBeenCalledTimes(readsBeforeKey + 1);
+    expect(pending.size).toBe(0);
+  });
 
   it('publishes progress during slower cache reads', async () => {
     let now = 0;
