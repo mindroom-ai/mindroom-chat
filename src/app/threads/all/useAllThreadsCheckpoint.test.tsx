@@ -105,6 +105,7 @@ import { createAllThreadsRoomSnapshot } from './allThreadsRoomSnapshot';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
 import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 
+vi.mock('../../composer/RoomInput', () => ({ RoomInput: () => null }));
 vi.mock('../../event-store/cache/db/cacheStoreLegacyWipe', () => ({
   performLegacyDbWipe: vi.fn(async () => undefined),
 }));
@@ -3880,10 +3881,6 @@ it('restores older scoped facts without paging and never drops live roots', asyn
   expect(space.result.current.checkpoint.hasMore).toBe(false);
   expect(read).not.toHaveBeenCalled();
   act(() => visit.store.set(filter, null));
-  space.result.current.scrollMemory.set(visit.space.roomId, {
-    scrollTop: 0,
-    anchors: [{ key: live.key, offset: 0 }],
-  });
   space.unmount();
   const warm = visit.multi('space');
   expect(warm.result.current.displayKeys).toEqual([live.key]);
@@ -3920,8 +3917,10 @@ it('restores a bounded Space catalogue across rooms before applying the room fil
   expect(count()).toBe(THREAD_CATALOGUE_LIMIT + 513);
 }, 15000);
 
-it('shows live Space Columns cards and count immediately on a warm return', async () => {
-  await save(ORCHARD, 'Stored orchard notes');
+it.each(['columns', 'group'] as const)('keeps Space %s warm on return', async (layout) => {
+  const stored = fact('$root', 'Stored orchard notes');
+  stored.presentation.mentionsViewer = false;
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [stored]);
   const { room, space, store, wrapper } = coldVisit();
   const agent = '@mindroom_gardener:example.org';
   room.currentState.setStateEvents([
@@ -3933,8 +3932,9 @@ it('shows live Space Columns cards and count immediately on a warm return', asyn
       content: { membership: KnownMembership.Join },
     }),
   ]);
-  store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout: 'columns' });
-  store.set(getCompactRoomSectionsAtom(ME), { type: 'TOGGLE_FOLD', id: 'quiet' });
+  store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout });
+  if (layout === 'columns')
+    store.set(getCompactRoomSectionsAtom(ME), { type: 'TOGGLE_FOLD', id: 'quiet' });
   vi.spyOn(compactColumnsAvailable, 'useCompactColumnsAvailable').mockReturnValue(true);
   vi.stubGlobal(
     'ResizeObserver',
@@ -3953,23 +3953,39 @@ it('shows live Space Columns cards and count immediately on a warm return', asyn
   const page = <AllThreadsView scope={{ kind: 'space', space }} />;
   const view = render(page, { wrapper });
   const count = () => view.container.querySelector('[data-thread-count]')?.textContent;
-  const board = () => view.container.querySelector('[data-compact-columns-board]');
+  const expectOverview = () => {
+    if (layout === 'columns') {
+      expect(view.container.querySelector('[data-compact-columns-board]')).not.toBeNull();
+      expect(screen.getByText('Orchard bench')).toBeTruthy();
+    } else {
+      const quiet = view.container.querySelector('[data-compact-section="quiet"] button');
+      expect(quiet?.getAttribute('aria-expanded')).toBe('false');
+      expect(view.container.querySelector('[data-thread-root-id]')).toBeNull();
+    }
+  };
   expect(count()).toBe('…');
   expect(screen.queryByText('Orchard bench')).toBeNull();
-  await screen.findByText('Stored orchard notes');
-  expect(board()).not.toBeNull();
-  expect(screen.getByText('Orchard bench')).toBeTruthy();
-  expect(count()).toBe('2');
+  await waitFor(() => expect(count()).toBe('2'));
+  expectOverview();
 
   view.rerender(null);
+  const load = eventRepository.loadAllThreadsCheckpoint;
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   const read = vi
     .spyOn(eventRepository, 'loadAllThreadsCheckpoint')
-    .mockReturnValueOnce(new Promise(() => {}));
+    .mockImplementationOnce(async (...args) => {
+      await pending;
+      return load(...args);
+    });
   view.rerender(page);
   expect(read).toHaveBeenCalledOnce();
   expect(count()).toBe('1');
-  expect(board()).not.toBeNull();
-  expect(screen.getByText('Orchard bench')).toBeTruthy();
+  expectOverview();
+  release();
+  await waitFor(() => expect(count()).toBe('2'));
 });
 
 it.each(['available', 'unavailable'])(

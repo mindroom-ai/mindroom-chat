@@ -40,10 +40,7 @@ import {
 } from '../cross-room/crossRoomThreadIndex';
 import type { LocalThreadSignalEvents } from '../cross-room/threadSignals';
 import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
-import {
-  hasRenderedCompactColumns,
-  seedCompactColumnsPosition,
-} from '../overview/useCompactColumnsBoard';
+import { seedCompactColumnsPosition } from '../overview/useCompactColumnsBoard';
 import {
   createCheckpointRoomReader,
   createThreadDiscoveryReader,
@@ -110,6 +107,7 @@ export function useAllThreadsCheckpoint({
   live,
   paused,
   global,
+  spaceShown = false,
   scrollMemory,
   scopeKey,
   roomsVersion: { metadata, roomReads },
@@ -122,6 +120,7 @@ export function useAllThreadsCheckpoint({
   live: readonly CrossRoomThreadIndexEntry[];
   paused: boolean;
   global?: boolean;
+  spaceShown?: boolean;
   scrollMemory: ScrollAnchorMemory;
   scopeKey: string;
   roomsVersion: { metadata: number; roomReads?: ReadonlyMap<string, number> };
@@ -149,16 +148,13 @@ export function useAllThreadsCheckpoint({
   }, [global, mx, sessionId, visit]);
   const [revision, refresh] = useReducer((n: number) => n + 1, 0);
   const [windowVersion, refreshWindow] = useReducer((n: number) => n + 1, 0);
-  // Restore before showing an active cold list. A Space that already showed a list or
-  // Columns board can keep using live entries on return.
+  // Wait for local restore on a cold visit. A previously shown Space can use live entries now.
   const ready =
     paused ||
     !!visit.placement ||
     !visit.locationLease ||
     !isCacheStoreWriteLeaseCurrent(visit.locationLease) ||
-    (global === false &&
-      live.length > 0 &&
-      (scrollMemory.has(scopeKey) || hasRenderedCompactColumns(scrollMemory, scopeKey))) ||
+    (global === false && spaceShown && live.length > 0) ||
     [...roomById.values()].every((room) => visit.rooms.get(room.roomId)?.room === room);
   const userId = engine ? mx.getSafeUserId() : '';
   const subscribe = useCallback(
