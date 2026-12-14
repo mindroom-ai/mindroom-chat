@@ -361,6 +361,49 @@ describe('Thread Peek on message links', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('keeps the peek when crossing another link in its row, but switches after dwell', () => {
+    render(
+      f.view(
+        <table>
+          <tbody>
+            <tr>
+              <td>{renderMatrixMention(f.mx, SOURCE, href(), props, 'Read update')}</td>
+              <td>
+                <CheckedMessageLink href="https://plugin.example.org/1">Plugin</CheckedMessageLink>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      )
+    );
+    const row = screen.getByRole('row');
+    vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(40, 100, 210, 24));
+    vi.spyOn(named(), 'getBoundingClientRect').mockReturnValue(new DOMRect(48, 102, 80, 20));
+    openPeek();
+    const original = peek();
+    vi.spyOn(original, 'getBoundingClientRect').mockReturnValue(new DOMRect(260, 102, 420, 220));
+    const plugin = screen.getByRole('link', { name: 'Plugin' });
+    const overPlugin = () => {
+      const move = new MouseEvent('pointermove', { bubbles: true, clientX: 170, clientY: 110 });
+      fireEvent(plugin, Object.assign(move, { pointerType: 'mouse' }));
+    };
+
+    overPlugin();
+    expect(peek()).toBe(original);
+    wait(50);
+    pointer(original);
+    wait();
+    expect(peek()).toBe(original);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+
+    overPlugin();
+    wait(HOVER_CARD_DELAY_MS - 1);
+    expect(peek()).toBe(original);
+    wait(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('tooltip').textContent).toBe('Plugin hover');
+  });
+
   it('allows keyboard entry, then Escape returns focus without opening the peek again', () => {
     render(f.view());
     void act(() => named().focus());

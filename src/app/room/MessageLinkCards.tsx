@@ -157,9 +157,9 @@ export function MessageLinkCards({
       clearTimeout(closeTimer);
       closeTimer = undefined;
     };
-    const leave = () => {
+    const leave = (next: () => void = hide) => {
       if (!closeTimer && !inCard(document.activeElement))
-        closeTimer = setTimeout(hide, HOVER_CARD_DELAY_MS);
+        closeTimer = setTimeout(next, HOVER_CARD_DELAY_MS);
     };
     const cardOf = (target: EventTarget | null | undefined): HoverSource | undefined => {
       const found = target instanceof Element ? target.closest('a[data-message-link]') : null;
@@ -241,7 +241,7 @@ export function MessageLinkCards({
       setHovered(undefined);
     };
     const onResize = () => hide();
-    const arm = (found: HoverSource, still: () => boolean) => {
+    const arm = (found: HoverSource, still: () => boolean, delay = HOVER_CARD_DELAY_MS) => {
       const { link } = found;
       if (link !== source?.link) {
         hideActive?.();
@@ -257,7 +257,7 @@ export function MessageLinkCards({
         window.addEventListener('scroll', onScroll, { capture: true, passive: true });
       } else if (!timer) return;
       clearTimeout(timer);
-      timer = setTimeout(() => {
+      const display = () => {
         timer = undefined;
         const now = cardOf(source?.link);
         if (!now || now.href !== source?.href || !still() || latest.current.shown) return hide();
@@ -268,7 +268,9 @@ export function MessageLinkCards({
         window.addEventListener('resize', onResize);
         window.visualViewport?.addEventListener('resize', onResize);
         return setHovered({ ...now, target, roomId: from });
-      }, HOVER_CARD_DELAY_MS);
+      };
+      if (delay) timer = setTimeout(display, delay);
+      else display();
     };
     const underPointer = (target: Element) =>
       typeof document.elementFromPoint !== 'function' ||
@@ -285,7 +287,10 @@ export function MessageLinkCards({
       if (!found && inTableTransit(event)) return cancelClose();
       if (!found) return interactiveSurface.current ? leave() : hide();
       cancelClose();
-      return arm(found, () => byMouse() && underPointer(found.link));
+      const still = () => byMouse() && underPointer(found.link);
+      if (found.link !== source?.link && inTableTransit(event))
+        return leave(() => (still() ? arm(found, still, 0) : hide()));
+      return arm(found, still);
     };
     // The pointer left the link or card, possibly for another window (an iframe too).
     const onOut = (event: PointerEvent) => {
@@ -294,7 +299,10 @@ export function MessageLinkCards({
       const to = event.relatedTarget;
       if (interactiveSurface.current) {
         if (inPreview(to) || (to instanceof Node && inTableTransit(event))) cancelClose();
-        else if (!to || inPreview(event.target)) leave();
+        else if (closeTimer && !source?.card && !inPreview(event.target) && cardOf(event.target)) {
+          cancelClose();
+          leave();
+        } else if (!to || inPreview(event.target)) leave();
         return;
       }
       const left = source?.link ?? dismissed;
