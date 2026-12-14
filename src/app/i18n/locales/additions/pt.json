@@ -2941,6 +2941,7 @@
     }
   },
   "thread": {
+    "peekUnavailable": "Não há prévia da resposta disponível.",
     "triggers": {
       "count_many": "{{count}} gatilhos",
       "count_one": "{{count}} gatilho",

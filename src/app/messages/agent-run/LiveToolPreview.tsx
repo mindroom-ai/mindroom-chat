@@ -129,6 +129,7 @@ function SubagentPreviewCard({
 }) {
   const { t } = useTranslation();
   const jotaiStore = useStore();
+  const passive = useContext(ToolCallMessageContext)?.passive;
   const steps = recentSubagentSteps(run);
   const title = revealDirectionControls(run.meta.title || run.meta.agent);
   const callCount = run.meta.usage?.toolCalls ?? run.docs.tools.length;
@@ -155,16 +156,18 @@ function SubagentPreviewCard({
             <span aria-hidden>·</span> {t('mindroomUi.subagents.calls', { count: callCount })}
           </span>
         )}
-        <button
-          type="button"
-          className={css.OpenButton}
-          aria-label={t('mindroomUi.subagents.showFor', { name: title })}
-          onClick={() => openSubagentsPanel(jotaiStore, run.roomId, run.meta.threadId, run.run)}
-          data-live-subagent-open=""
-        >
-          <span>{t('mindroomUi.subagents.title')}</span>
-          <Icon size="50" src={Icons.External} aria-hidden />
-        </button>
+        {!passive && (
+          <button
+            type="button"
+            className={css.OpenButton}
+            aria-label={t('mindroomUi.subagents.showFor', { name: title })}
+            onClick={() => openSubagentsPanel(jotaiStore, run.roomId, run.meta.threadId, run.run)}
+            data-live-subagent-open=""
+          >
+            <span>{t('mindroomUi.subagents.title')}</span>
+            <Icon size="50" src={Icons.External} aria-hidden />
+          </button>
+        )}
       </div>
       {steps.length > 0 && (
         <div className={css.Steps}>

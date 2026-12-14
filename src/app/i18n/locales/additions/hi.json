@@ -2848,6 +2848,7 @@
     }
   },
   "thread": {
+    "peekUnavailable": "जवाब का पूर्वावलोकन उपलब्ध नहीं है।",
     "triggers": {
       "count_one": "{{count}} ट्रिगर",
       "count_other": "{{count}} ट्रिगर",

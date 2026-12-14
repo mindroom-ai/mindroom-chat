@@ -2848,6 +2848,7 @@
     }
   },
   "thread": {
+    "peekUnavailable": "Yanıt önizlemesi kullanılamıyor.",
     "triggers": {
       "count_one": "{{count}} tetikleyici",
       "count_other": "{{count}} tetikleyici",

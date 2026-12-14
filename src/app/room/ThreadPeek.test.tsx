@@ -1,0 +1,461 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import {
+  createClient,
+  MatrixEvent,
+  MatrixEventEvent,
+  Room,
+  ThreadEvent,
+  type IContent,
+} from 'matrix-js-sdk';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { translateFromEn } from '../../test/utils/i18n';
+import { ClientConfigProvider } from '../config/useClientConfig';
+import { keepUnopenedThreadEditsShown } from '../matrix/client/unopenedThreadEdits';
+import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { getMatrixToRoomEvent } from '../matrix/matrix-to';
+import { registerTrustClient } from '../matrix/protocol/agentTrustStore';
+import {
+  makeMentionCustomProps,
+  renderMatrixMention,
+} from '../messages/html/react-custom-html-parser';
+import { getLiveReplyStore } from '../messages/live/liveReplyStore';
+import type { RegisteredPlugin } from '../plugins/registry';
+import { CheckedMessageLink } from '../rich-text/CheckedMessageLink';
+import { HOVER_CARD_DELAY_MS, MessageLinkCards } from './MessageLinkCards';
+
+const mocks = vi.hoisted(() => ({
+  open: vi.fn(),
+  renderPlugin: vi.fn(() => 'Active plugin control'),
+}));
+vi.mock('react-i18next', async (original) => ({
+  ...(await original<object>()),
+  useTranslation: () => ({ t: translateFromEn, i18n: { language: 'en' } }),
+}));
+vi.mock('../navigation/useRoomNavigate', () => ({
+  useRoomNavigate: () => ({
+    navigateRoom: mocks.open,
+    navigateRoomThread: mocks.open,
+    roomPath: (room: string, event?: string) => `/rooms/${room}/${event ?? ''}`,
+  }),
+}));
+vi.mock('../plugins/registry', async (original) => ({
+  ...(await original<object>()),
+  registeredPlugins: [
+    {
+      id: 'example',
+      tag: 'example@1',
+      defaultEnabled: true,
+      messageLinks: [],
+      messageBodyFormatters: [],
+      messageRenderers: [
+        {
+          match: (event: { content: IContent }) => event.content['test.plugin'],
+          Component: mocks.renderPlugin,
+        },
+      ],
+    },
+  ],
+}));
+
+const SOURCE = '!source:example.org';
+const TARGET = '!target:example.org';
+const ME = '@reader:example.org';
+const AGENT = '@mindroom_scout:example.org';
+const ROOT = '$root';
+const SECOND = '$second';
+const href = (root = ROOT, room = TARGET) => getMatrixToRoomEvent(room, root);
+const event = (
+  id: string,
+  body: string,
+  options: { root?: string; room?: string; ts?: number; type?: string; content?: IContent } = {}
+) =>
+  new MatrixEvent({
+    event_id: id,
+    room_id: options.room ?? TARGET,
+    sender: AGENT,
+    type: options.type ?? 'm.room.message',
+    origin_server_ts: options.ts ?? 10,
+    content: {
+      msgtype: 'm.text',
+      body,
+      ...(options.root && { 'm.relates_to': { rel_type: 'm.thread', event_id: options.root } }),
+      ...options.content,
+    },
+  });
+const title = (body: string) =>
+  event('$title', body, {
+    root: ROOT,
+    ts: 50,
+    content: {
+      msgtype: 'm.notice',
+      'io.mindroom.thread_summary': { version: 1, summary: body },
+    },
+  });
+const edit = (original: MatrixEvent, content: IContent, ts = 100) =>
+  original.makeReplaced(
+    event(`$edit-${ts}`, '* edit', {
+      ts,
+      content: {
+        'm.relates_to': { rel_type: 'm.replace', event_id: original.getId() },
+        'm.new_content': { msgtype: 'm.text', ...content },
+      },
+    })
+  );
+
+const plugin = {
+  id: 'links',
+  tag: 'links@1',
+  defaultEnabled: true,
+  messageLinks: [
+    {
+      match: (url: URL) => url.hostname === 'plugin.example.org',
+      Component: () => 'Plugin click',
+      hoverCard: () => 'Plugin hover',
+    },
+  ],
+} as unknown as RegisteredPlugin;
+const PLUGINS = [plugin];
+const props = makeMentionCustomProps((event) => {
+  if (event.metaKey || event.ctrlKey) return;
+  event.preventDefault();
+  mocks.open(event.currentTarget.getAttribute('href'));
+});
+
+function fixture() {
+  const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
+  const request = vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [] });
+  const source = new Room(SOURCE, mx, ME);
+  const room = new Room(TARGET, mx, ME);
+  source.name = 'Source room';
+  room.name = 'Harbor operations';
+  for (const known of [source, room]) {
+    known.updateMyMembership('join');
+    mx.store.storeRoom(known);
+  }
+  const makeThread = (id: string, label: string, destination = room) => {
+    const root = event(id, label, { room: destination.roomId });
+    destination.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
+    return destination.createThread(id, root, [], false);
+  };
+  const thread = makeThread(ROOT, 'Berth plans');
+  thread.initialEventsFetched = false;
+  makeThread(ROOT, 'Wrong room', source);
+  const second = makeThread(SECOND, 'Cargo plans');
+  const stopTrust = registerTrustClient(mx);
+  const stopEdits = keepUnopenedThreadEditsShown(mx);
+  const store = getLiveReplyStore(mx);
+  const first = event('$reply', 'The latest forecast.', { root: ROOT, ts: 20 });
+  const summary = vi.spyOn(thread, 'replyToEvent', 'get').mockReturnValue(first);
+  room.emit(ThreadEvent.Update, thread);
+  const view = (
+    links: React.ReactNode = (
+      <>
+        {renderMatrixMention(mx, SOURCE, href(), props, 'Read update')}
+        {renderMatrixMention(mx, SOURCE, href(SECOND), props)}
+        <CheckedMessageLink href="https://plugin.example.org/1">Plugin</CheckedMessageLink>
+        <span>Outside</span>
+      </>
+    )
+  ) => (
+    <MatrixClientProvider value={mx}>
+      <ClientConfigProvider value={{}}>
+        <MessageLinkCards roomId={SOURCE} plugins={PLUGINS}>
+          {links}
+        </MessageLinkCards>
+      </ClientConfigProvider>
+    </MatrixClientProvider>
+  );
+  return {
+    mx,
+    room,
+    thread,
+    second,
+    first,
+    summary,
+    store,
+    request,
+    view,
+    stop: () => {
+      stopEdits();
+      stopTrust();
+      store.clear();
+      mx.stopClient();
+    },
+  };
+}
+
+const wait = (ms = HOVER_CARD_DELAY_MS) => act(() => vi.advanceTimersByTime(ms));
+const pointer = (
+  element: Element,
+  type = 'pointermove',
+  pointerType = 'mouse',
+  relatedTarget?: Element
+) => {
+  const event = new MouseEvent(type, { bubbles: true, relatedTarget });
+  Object.assign(event, { pointerType });
+  fireEvent(element, event);
+};
+const named = () => screen.getByRole('link', { name: 'Read update' });
+const automatic = () => screen.getByRole('link', { name: /Thread in #Harbor operations/ });
+const peek = () => screen.getByRole('dialog');
+const openPeek = () => {
+  pointer(named());
+  wait();
+  return within(peek());
+};
+
+let f: ReturnType<typeof fixture>;
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal('matchMedia', () => ({
+    matches: true,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  mocks.open.mockClear();
+  mocks.renderPlugin.mockClear();
+  f = fixture();
+});
+afterEach(() => {
+  cleanup();
+  f.stop();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe('Thread Peek on message links', () => {
+  it('defers thread work until a named link stays still, then reads the linked room without history', () => {
+    const find = vi.spyOn(f.room, 'getThread');
+    render(f.view(renderMatrixMention(f.mx, SOURCE, href(), props, 'Read update')));
+    pointer(named());
+    wait(HOVER_CARD_DELAY_MS - 1);
+    expect(find).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    wait(1);
+    const card = within(peek());
+    expect(card.getByText('Harbor operations')).toBeTruthy();
+    expect(card.getByRole('heading', { name: 'Berth plans' })).toBeTruthy();
+    expect(card.getByText('The latest forecast.')).toBeTruthy();
+    expect(f.request).not.toHaveBeenCalled();
+    const link = card.getByRole('link', { name: 'Open thread' });
+    fireEvent.click(link);
+    expect(mocks.open).toHaveBeenCalledWith(TARGET, ROOT);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('changes targets without stacking cards and tolerates crossing to the automatic pill’s card', () => {
+    render(f.view());
+    pointer(named());
+    pointer(automatic());
+    wait();
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(within(peek()).getByRole('heading', { name: 'Cargo plans' })).toBeTruthy();
+    pointer(automatic(), 'pointerout', 'mouse', screen.getByText('Outside'));
+    wait(50);
+    pointer(peek());
+    wait();
+    expect(peek()).toBeTruthy();
+    pointer(screen.getByText('Outside'));
+    wait();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('allows keyboard entry, then Escape returns focus without opening the peek again', () => {
+    render(f.view());
+    act(() => named().focus());
+    wait();
+    const body = within(peek()).getByRole('region', { name: 'Berth plans' });
+    // The host excludes controls with no layout rects, which jsdom does not provide.
+    vi.spyOn(body, 'getClientRects').mockReturnValue([new DOMRect()] as unknown as DOMRectList);
+    fireEvent.keyDown(named(), { key: 'Tab' });
+    expect(document.activeElement).toBe(body);
+    fireEvent.keyDown(body, { key: 'Escape' });
+    expect(document.activeElement).toBe(named());
+    wait();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('does not intercept source clicks or touch, and leaves plugin hover cards alone', () => {
+    render(f.view());
+    pointer(named(), 'pointermove', 'touch');
+    wait();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    openPeek();
+    fireEvent.click(named());
+    expect(mocks.open).toHaveBeenCalledWith(href());
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // The capture listener records whether the source's own handler allowed browser navigation.
+    window.addEventListener(
+      'click',
+      (e) => {
+        expect(e.defaultPrevented).toBe(false);
+        e.preventDefault();
+      },
+      { once: true }
+    );
+    fireEvent.click(named(), { ctrlKey: true });
+    expect(mocks.open).toHaveBeenCalledTimes(1);
+    pointer(screen.getByRole('link', { name: 'Plugin' }));
+    wait();
+    expect(screen.getByRole('tooltip').textContent).toBe('Plugin hover');
+  });
+
+  it('does not expose a known but unjoined destination or look up the same event in the source room', () => {
+    f.room.updateMyMembership('invite');
+    render(f.view());
+    pointer(named());
+    wait();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('updates titles and durable replacements without mistaking a title notice for a reply', () => {
+    render(f.view());
+    const card = openPeek();
+    act(() => {
+      f.thread.initialEventsFetched = false;
+      f.room.emit(ThreadEvent.Update, f.thread);
+      edit(f.first, { body: 'Latest edit for the berth.' });
+      f.summary.mockReturnValue(title('Revised berth plan'));
+      f.thread.emit(ThreadEvent.Update, f.thread);
+    });
+    expect(card.getByRole('heading', { name: 'Revised berth plan' })).toBeTruthy();
+    expect(card.getByText('Latest edit for the berth.')).toBeTruthy();
+    const next = event('$next', 'A newly arrived reply.', { root: ROOT, ts: 90 });
+    act(() => {
+      f.summary.mockReturnValue(next);
+      f.thread.emit(ThreadEvent.NewReply, f.thread, next);
+    });
+    expect(card.getByText('A newly arrived reply.')).toBeTruthy();
+    expect(card.queryByText('Latest edit for the berth.')).toBeNull();
+  });
+
+  it('refreshes after decryption and removes the selected reply’s listeners when the source disappears', async () => {
+    const clear = event('$encrypted', 'Now readable', { root: ROOT });
+    const encrypted = event('$encrypted', '', {
+      root: ROOT,
+      type: 'm.room.encrypted',
+      content: { msgtype: undefined, body: undefined },
+    });
+    const on = vi.spyOn(encrypted, 'on');
+    const remove = vi.spyOn(encrypted, 'removeListener');
+    f.summary.mockReturnValue(encrypted);
+    const view = render(f.view());
+    const card = openPeek();
+    expect(card.queryByText('Now readable')).toBeNull();
+    await act(async () => {
+      await encrypted.attemptDecryption({
+        decryptEvent: async () => ({ clearEvent: clear.event }),
+      } as never);
+    });
+    expect(card.getByText('Now readable')).toBeTruthy();
+    await act(async () => {
+      view.rerender(f.view(<span>Source removed</span>));
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const tracked = on.mock.calls.find(([type]) => type === MatrixEventEvent.Decrypted);
+    expect(tracked).toBeDefined();
+    expect(remove.mock.calls).toContainEqual(tracked);
+  });
+
+  it('cannot drop another reader’s live frames when its SDK copy is stale', () => {
+    edit(f.first, { body: 'A stale final edit.', 'io.mindroom.stream_status': 'completed' });
+    f.store.ingest(
+      TARGET,
+      AGENT,
+      {
+        reply: f.first.getId()!,
+        sid: '1761858000123-0a1b2c3d',
+        seq: 1,
+        snapshot: {
+          md: 'Newer live session',
+          reasoning: '',
+          tools: [],
+          status: 'streaming',
+          activity: '',
+          segments: [],
+        },
+      },
+      Date.now()
+    );
+    render(f.view());
+    expect(openPeek().getByText('A stale final edit.')).toBeTruthy();
+    expect(f.store.get(TARGET, f.first.getId()!)?.docs.md).toBe('Newer live session');
+  });
+
+  it('shows trusted live frames, folds completed work, and keeps disclosures usable', () => {
+    edit(f.first, { body: 'Checking.', 'io.mindroom.stream_status': 'streaming' });
+    render(f.view());
+    const card = openPeek();
+    act(() =>
+      f.store.ingest(
+        TARGET,
+        AGENT,
+        {
+          reply: f.first.getId()!,
+          sid: '1761858000123-0a1b2c3d',
+          seq: 1,
+          snapshot: {
+            md: 'Live forecast',
+            reasoning: '',
+            tools: [],
+            status: 'streaming',
+            activity: '',
+            segments: [],
+          },
+        },
+        Date.now()
+      )
+    );
+    expect(card.getByText('Live forecast')).toBeTruthy();
+    act(() =>
+      edit(
+        f.first,
+        {
+          body: 'Earlier work.\n\n🔧 `read_file` [1]\n\nThe final forecast.',
+          format: 'org.matrix.custom.html',
+          formatted_body:
+            '<p>Earlier work.</p><p>🔧 <code>read_file</code> [1]</p><p>The final forecast.</p>',
+          'io.mindroom.ai_run': { version: 1, status: 'completed' },
+          'io.mindroom.tool_trace': {
+            version: 2,
+            events: [
+              { type: 'tool_call_completed', tool_name: 'read_file', tool_call_id: 'call_1' },
+            ],
+          },
+        },
+        110
+      )
+    );
+    expect(card.getByText('The final forecast.')).toBeTruthy();
+    expect(card.queryByText('Live forecast')).toBeNull();
+    const fold = card.getByRole('button', { name: /worked/i });
+    expect(fold.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(fold);
+    expect(card.getByText('Earlier work.')).toBeTruthy();
+  });
+
+  it('renders a question passively without plugin controls, URL previews, attachment loads or nested peeks', () => {
+    edit(f.first, {
+      body: 'Which route?',
+      format: 'org.matrix.custom.html',
+      formatted_body: `<p>Which route?</p><a href="${href(SECOND)}">Other thread</a><img src="mxc://example.org/image" alt="Diagram"/><p>https://example.org/data</p>`,
+      'test.plugin': true,
+      'io.mindroom.interactive': {
+        question_text: 'Which route?',
+        options: { '1': 'North', '⬆️': 'North' },
+      },
+    });
+    render(f.view());
+    const card = openPeek();
+    expect(card.getAllByText('Which route?').length).toBeGreaterThan(0);
+    expect(card.queryByRole('button', { name: /North/ })).toBeNull();
+    expect(card.queryByRole('img', { name: 'Diagram' })).toBeNull();
+    expect(f.request).not.toHaveBeenCalled();
+    expect(mocks.renderPlugin).not.toHaveBeenCalled();
+    pointer(card.getByRole('link', { name: 'Other thread' }));
+    wait();
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(card.getByRole('heading', { name: 'Berth plans' })).toBeTruthy();
+  });
+});

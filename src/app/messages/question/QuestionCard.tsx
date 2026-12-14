@@ -28,6 +28,8 @@ type QuestionCardProps = {
   threadId: string | undefined;
   /** Shown in another thread's view (a fork's prefix): it answers nothing there. */
   readOnly?: boolean;
+  /** A peek shows the options as text rather than response controls. */
+  passive?: boolean;
   /** Off when the reply's own text still shows the question, where the card adds only buttons. */
   showText: boolean;
 };
@@ -179,6 +181,7 @@ export function QuestionCard({
   roomId,
   threadId,
   readOnly = false,
+  passive = false,
   showText,
 }: QuestionCardProps) {
   const { t } = useTranslation();
@@ -216,6 +219,7 @@ export function QuestionCard({
 
   const canAnswer =
     !readOnly &&
+    !passive &&
     !!room &&
     isConfirmedMatrixEventId(eventId) &&
     !isTrustedMindroomAgent(viewerId, viewerId, room);
@@ -279,6 +283,29 @@ export function QuestionCard({
       <div className={css.Options} data-find-ignore="true">
         {options.map((option) => {
           const chosen = answer?.key === option.key;
+          const face = (
+            <span className={css.OptionSlot}>
+              <span className={css.OptionFace}>
+                <span className={css.Emoji} aria-hidden>
+                  {option.key}
+                </span>
+                <Text as="span" size="T400" className={css.Label} {...ownDirectionLine}>
+                  {option.label}
+                </Text>
+                {chosen && (
+                  <span className={css.Chosen}>
+                    <Icon size="50" src={Icons.Check} />
+                    <span className={css.ChosenText}>
+                      {answererName
+                        ? t('mindroomUi.messages.questionCard.nameChose', { name: answererName })
+                        : t('mindroomUi.messages.questionCard.youChose')}
+                    </span>
+                  </span>
+                )}
+              </span>
+            </span>
+          );
+          if (passive) return <div key={option.key}>{face}</div>;
           return (
             <button
               key={option.key}
@@ -294,26 +321,7 @@ export function QuestionCard({
               disabled={answer ? !chosen : !canAnswer || pending}
               onClick={() => (answer ? setPeek((shown) => !shown) : choose(option.key))}
             >
-              <span className={css.OptionSlot}>
-                <span className={css.OptionFace}>
-                  <span className={css.Emoji} aria-hidden>
-                    {option.key}
-                  </span>
-                  <Text as="span" size="T400" className={css.Label} {...ownDirectionLine}>
-                    {option.label}
-                  </Text>
-                  {chosen && (
-                    <span className={css.Chosen}>
-                      <Icon size="50" src={Icons.Check} />
-                      <span className={css.ChosenText}>
-                        {answererName
-                          ? t('mindroomUi.messages.questionCard.nameChose', { name: answererName })
-                          : t('mindroomUi.messages.questionCard.youChose')}
-                      </span>
-                    </span>
-                  )}
-                </span>
-              </span>
+              {face}
             </button>
           );
         })}

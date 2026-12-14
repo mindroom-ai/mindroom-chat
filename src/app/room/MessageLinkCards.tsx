@@ -15,6 +15,7 @@ import { FocusTrap } from 'focus-trap-react';
 import { config, toRem } from 'folds';
 import { ErrorBoundary } from 'react-error-boundary';
 import { reportBoundaryError } from '../bug-reports/error-reporting/errorReporting';
+import { useOptionalMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { OWNS_FOCUS_ATTRIBUTE, tabbablesOf, tabFromCardToOpener } from '../lib/overlayFocus';
@@ -25,9 +26,11 @@ import { registeredPlugins, type RegisteredPlugin } from '../plugins/registry';
 import { PluginPanelControlsContext } from '../plugins/sidePanels';
 import { linkTextMisleads } from '../rich-text/linkDestination';
 import { MessageLinkCardContext, MessageLinkHostContext } from '../rich-text/messageLinkCards';
-import { PopOut } from '../ui/directional';
+import { documentIsRightToLeft, PopOut } from '../ui/directional';
 import { Menu } from '../ui/glass/GlassPrimitives';
 import { floatingCardSurface } from '../ui/glass/Surface.css';
+import { resolveThreadPeek, ThreadPeek, type ThreadPeekTarget } from './ThreadPeek';
+import * as peekCss from './ThreadPeek.css';
 
 /** How long a mouse rests on a link, or the keyboard's focus, before its hover card shows. */
 export const HOVER_CARD_DELAY_MS = 150;
@@ -35,7 +38,41 @@ export const HOVER_CARD_DELAY_MS = 150;
 const FINE_POINTER = '(hover: hover) and (pointer: fine)';
 const HOVER_CARD_STYLE = { maxWidth: toRem(320), padding: config.space.S300 };
 
-type Shown = { link: HTMLAnchorElement; href: string; card: MessageLinkCard };
+type Source = { link: HTMLAnchorElement; href: string };
+type Shown = Source & { card: MessageLinkCard };
+type Hovered = (Shown | (Source & { target: ThreadPeekTarget })) & { roomId: string };
+
+const threadPlacement = (rect: DOMRect) => {
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  const rtl = documentIsRightToLeft();
+  const { innerWidth, innerHeight } = window;
+  const gap = 8;
+  const minSide = peekCss.widthRem * rem + gap + rem;
+  const above = rect.top;
+  const below = innerHeight - rect.bottom;
+  const right = innerWidth - rect.right;
+  const left = rect.left;
+  const side = Math.max(right, left) >= minSide;
+  const openRight = rtl ? left < minSide : right >= minSide;
+  const cap = peekCss.maxHeightRem * rem;
+  const maxBlockSize = Math.min(cap, (side ? innerHeight : Math.max(above, below)) - gap - rem);
+  // Reserve space in the placement calculation, not in the card. Incoming frames cannot shift
+  // its top on the side of a link, even at the foot of the viewport.
+  const anchor = side
+    ? new DOMRect(
+        rect.x,
+        Math.min(rect.y, innerHeight - maxBlockSize - rem),
+        rect.width,
+        rect.height
+      )
+    : rect;
+  return {
+    anchor,
+    gap,
+    maxBlockSize,
+    position: side ? (openRight !== rtl ? 'Right' : 'Left') : above > below ? 'Top' : 'Bottom',
+  } as const;
+};
 
 // One preview at a time over every host of the page, such as a thread's inside the room's.
 let hideActive: (() => void) | undefined;
@@ -96,20 +133,24 @@ export function MessageLinkCards({
   children: ReactNode;
   plugins?: readonly RegisteredPlugin[];
 }) {
+  const mx = useOptionalMatrixClient();
   const clientConfig = usePluginClientConfig();
   const match = useMessageLinkMatcher(plugins, clientConfig);
   const [shown, setShown] = useState<Shown>();
   const focusOnClose = useRef<HTMLAnchorElement>(undefined);
-  const [hovered, setHovered] = useState<Shown & { roomId: string }>();
+  const [hovered, setHovered] = useState<Hovered>();
   const hideHover = useRef<(dismiss?: boolean) => void>(undefined);
   const interactiveSurface = useRef<HTMLDivElement | null>(null);
   const closeHover = useCallback(() => hideHover.current?.(true), []);
   const hoverId = useId();
   const [, relayout] = useReducer((count: number) => count + 1, 0);
-  const hoverCards = plugins.some(
-    (plugin) =>
-      isPluginEnabled(clientConfig, plugin.id) && plugin.messageLinks.some((link) => link.hoverCard)
-  );
+  const hoverCards =
+    !!mx ||
+    plugins.some(
+      (plugin) =>
+        isPluginEnabled(clientConfig, plugin.id) &&
+        plugin.messageLinks.some((link) => link.hoverCard)
+    );
   const panelControls = useContext(PluginPanelControlsContext);
   // Read in the click, so `show` keeps its identity as the room's panels change.
   const panels = useLatestRef({
@@ -155,6 +196,7 @@ export function MessageLinkCards({
       // A link of a nested host's messages is that host's.
       if (found.getAttribute('data-message-link') !== hoverId) return undefined;
       if (linkTextMisleads(found.textContent ?? '', at)) return undefined;
+      if (mx && found.hasAttribute('data-mention-event-id')) return { link: found, href: at };
       const card = match(at);
       return card?.hoverCard ? { link: found, href: at, card } : undefined;
     };
@@ -206,12 +248,15 @@ export function MessageLinkCards({
       document.removeEventListener('click', press, true);
       document.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', onResize);
+      window.visualViewport?.removeEventListener('resize', onResize);
       if (title !== null && !link.hasAttribute('title')) link.setAttribute('title', title);
       restoreHoverFocus(link, interactiveSurface.current);
       link = undefined;
       if (hideActive === hide) hideActive = undefined;
       setHovered(undefined);
     };
+    const onResize = () => hide();
     const arm = (found: NonNullable<ReturnType<typeof cardOf>>, still: () => boolean) => {
       if (found.link !== link) {
         hideActive?.();
@@ -220,7 +265,7 @@ export function MessageLinkCards({
         title = link.getAttribute('title');
         link.removeAttribute('title');
         changes.observe(document.body, { subtree: true, childList: true, characterData: true });
-        changes.observe(link, { attributes: true, attributeFilter: ['href'] });
+        changes.observe(link, { attributes: true, attributeFilter: ['href', 'data-message-link'] });
         // A press or click outside an interactive card hides it, also Enter on a link.
         document.addEventListener('pointerdown', press, true);
         document.addEventListener('click', press, true);
@@ -232,7 +277,13 @@ export function MessageLinkCards({
         timer = undefined;
         const now = cardOf(link);
         if (!now || now.href !== href || !still() || latest.current.shown) return hide();
-        return setHovered({ ...now, roomId: latest.current.roomId });
+        const from = latest.current.roomId;
+        if (now.card) return setHovered({ ...now, card: now.card, roomId: from });
+        const target = mx && resolveThreadPeek(mx, now.href);
+        if (!target) return hide();
+        window.addEventListener('resize', onResize);
+        window.visualViewport?.addEventListener('resize', onResize);
+        return setHovered({ ...now, target, roomId: from });
       }, HOVER_CARD_DELAY_MS);
     };
     const underPointer = (target: Element) =>
@@ -296,7 +347,7 @@ export function MessageLinkCards({
       hideHover.current = undefined;
       for (const [type, listener] of listeners) document.removeEventListener(type, listener);
     };
-  }, [hoverCards, match, latest, hoverId]);
+  }, [hoverCards, match, latest, hoverId, mx]);
 
   const show = useCallback(
     (link: HTMLAnchorElement, href: string) => {
@@ -370,10 +421,15 @@ export function MessageLinkCards({
 
   // A preview belongs to the room it was hovered in: it never renders with another room's ID.
   const visible = hovered?.roomId === roomId ? hovered : undefined;
-  const interactive = visible?.card.hoverCardInteractive;
+  const thread = visible && 'target' in visible ? visible.target : undefined;
+  const plugin = visible && 'card' in visible ? visible.card : undefined;
+  const interactive = !!thread || plugin?.hoverCardInteractive;
+  const hoverAnchor = visible?.link.getBoundingClientRect();
+  const placement = hoverAnchor && thread ? threadPlacement(hoverAnchor) : undefined;
+  const maxBlockSize = placement?.maxBlockSize;
   const hoverContent = useMemo(() => {
-    const HoverCard = visible?.card.hoverCard;
-    if (!visible || !HoverCard) return undefined;
+    const HoverCard = plugin?.hoverCard;
+    if (!visible || (!thread && !HoverCard)) return undefined;
     let resize: ResizeObserver | undefined;
     // Once the card loads, wire up its surface and reposition as its data grows it.
     const surface = (element: HTMLDivElement | null) => {
@@ -382,6 +438,16 @@ export function MessageLinkCards({
         if (!element) restoreHoverFocus(visible.link, interactiveSurface.current);
         interactiveSurface.current = element;
       } else describe(visible.link, hoverId, !!element);
+      if (thread) {
+        if (element) {
+          visible.link.setAttribute('aria-controls', hoverId);
+          visible.link.setAttribute('aria-expanded', 'true');
+        } else {
+          visible.link.removeAttribute('aria-controls');
+          visible.link.removeAttribute('aria-expanded');
+        }
+        return;
+      }
       resize?.disconnect();
       if (!element || typeof ResizeObserver === 'undefined') return;
       resize = new ResizeObserver(() => relayout());
@@ -392,7 +458,8 @@ export function MessageLinkCards({
         key={visible.href}
         fallback={null}
         onError={(thrown: unknown, info) => {
-          reportFailure(visible.card.tag, thrown, info.componentStack);
+          if (plugin) reportFailure(plugin.tag, thrown, info.componentStack);
+          else reportBoundaryError(thrown, info.componentStack);
           hideHover.current?.();
         }}
       >
@@ -400,21 +467,39 @@ export function MessageLinkCards({
           <Menu
             ref={surface}
             id={hoverId}
-            className={floatingCardSurface}
+            className={thread ? `${floatingCardSurface} ${peekCss.Surface}` : floatingCardSurface}
             role={interactive ? 'dialog' : 'tooltip'}
-            aria-label={interactive ? visible.link.textContent?.trim() || visible.href : undefined}
+            aria-labelledby={thread ? `${hoverId}-title` : undefined}
+            aria-label={
+              interactive && !thread ? visible.link.textContent?.trim() || visible.href : undefined
+            }
             tabIndex={interactive ? -1 : undefined}
-            style={interactive ? { ...HOVER_CARD_STYLE, pointerEvents: 'auto' } : HOVER_CARD_STYLE}
+            style={
+              thread
+                ? { maxBlockSize }
+                : interactive
+                  ? { ...HOVER_CARD_STYLE, pointerEvents: 'auto' }
+                  : HOVER_CARD_STYLE
+            }
           >
-            <HoverCard href={visible.href} roomId={visible.roomId} close={closeHover} />
+            {thread ? (
+              <MessageLinkCardContext value={undefined}>
+                <MessageLinkHostContext value={undefined}>
+                  <ThreadPeek {...thread} titleId={`${hoverId}-title`} close={closeHover} />
+                </MessageLinkHostContext>
+              </MessageLinkCardContext>
+            ) : (
+              HoverCard && (
+                <HoverCard href={visible.href} roomId={visible.roomId} close={closeHover} />
+              )
+            )}
           </Menu>
         </Suspense>
       </ErrorBoundary>
     );
-  }, [visible, hoverId, interactive, closeHover]);
+  }, [visible, hoverId, interactive, closeHover, maxBlockSize, plugin, thread]);
 
   const anchor = shown?.link.getBoundingClientRect();
-  const hoverAnchor = hoverContent && visible?.link.getBoundingClientRect();
   return (
     <MessageLinkCardContext value={show}>
       <MessageLinkHostContext value={hoverCards ? hoverId : undefined}>
@@ -428,12 +513,14 @@ export function MessageLinkCards({
           offset={4}
           content={content}
         />
-        {hoverAnchor && (
+        {hoverContent && hoverAnchor && (
           <PopOut
-            anchor={hoverAnchor}
-            position={hoverAnchor.top > window.innerHeight / 2 ? 'Top' : 'Bottom'}
+            anchor={placement?.anchor ?? hoverAnchor}
+            position={
+              placement?.position ?? (hoverAnchor.top > window.innerHeight / 2 ? 'Top' : 'Bottom')
+            }
             align="Start"
-            offset={4}
+            offset={placement?.gap ?? 4}
             style={{ pointerEvents: 'none' }}
             {...(interactive && { [OWNS_FOCUS_ATTRIBUTE]: '' })}
             content={hoverContent}

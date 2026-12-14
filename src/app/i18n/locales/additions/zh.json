@@ -2755,6 +2755,7 @@
     }
   },
   "thread": {
+    "peekUnavailable": "没有可用的回复预览。",
     "triggers": {
       "count_other": "{{count}} 个触发器",
       "activeCount_other": "{{count}} 个活跃触发器",

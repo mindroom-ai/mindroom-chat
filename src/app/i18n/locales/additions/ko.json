@@ -2755,6 +2755,7 @@
     }
   },
   "thread": {
+    "peekUnavailable": "답글 미리보기를 사용할 수 없습니다.",
     "triggers": {
       "count_other": "트리거 {{count}}개",
       "activeCount_other": "활성 트리거 {{count}}개",

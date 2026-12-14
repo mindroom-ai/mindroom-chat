@@ -109,6 +109,8 @@ type RenderMessageContentProps = BodyOptions & {
   outlineAttachment?: boolean;
   /** Shown in another thread's view (a fork's prefix): its cards offer no decisions there. */
   readOnly?: boolean;
+  /** Glance only: no plugin controls, outbound actions, URL previews or media hydration. */
+  passive?: boolean;
   /** Disable RunErrorCard, fallback error stripping, and restart seams (e.g. search previews). */
   disableRunErrorUi?: boolean;
 };
@@ -160,6 +162,7 @@ function CoreMessageContent({
   failedSend,
   hydrateLongText,
   readOnly,
+  passive,
   disableRunErrorUi,
   pluginEvent,
 }: Omit<RenderMessageContentProps, 'getContent'> & {
@@ -200,8 +203,9 @@ function CoreMessageContent({
       roomId: toolRoomId,
       threadId: toolThreadId,
       sender: toolSender,
+      passive,
     }),
-    [toolEventId, toolRoomId, toolThreadId, toolSender]
+    [toolEventId, toolRoomId, toolThreadId, toolSender, passive]
   );
 
   if (mEvent && isPollStartEventType(eventType ?? mEvent.getType())) {
@@ -222,7 +226,7 @@ function CoreMessageContent({
 
   // A call between people starts with MindRoom's row, shown as its latest edit has it: who is
   // in the call, Join and Transcript while live; how long it lasted once over.
-  const callRow = fromMindroomAgent ? readCallRow(content) : undefined;
+  const callRow = !passive && fromMindroomAgent ? readCallRow(content) : undefined;
   if (callRow && mEvent) {
     return (
       <>
@@ -260,6 +264,7 @@ function CoreMessageContent({
     wrapTextBody,
     hydrateLongText,
     readOnly,
+    passive,
     disableRunErrorUi,
   });
   // An agent reply's tool rows find the approval cards MindRoom posted for its calls by its ID.
@@ -305,6 +310,11 @@ function CoreMessageContent({
       />
     );
   };
+
+  if (passive && (eventType === MessageEvent.Sticker || matchesPassiveMedia(type))) {
+    const label = typeof content.body === 'string' ? revealDirectionControls(content.body) : '';
+    return renderCaption() ?? <Text size="T300">{label}</Text>;
+  }
 
   const renderFile = (auto = false) => (
     <MFile
@@ -463,6 +473,15 @@ function CoreMessageContent({
   }
 }
 
+const PASSIVE_MEDIA_TYPES: readonly (MsgType | undefined)[] = [
+  MsgType.Image,
+  MsgType.Video,
+  MsgType.Audio,
+  MsgType.File,
+  MsgType.Location,
+];
+const matchesPassiveMedia = (type: MsgType | undefined) => PASSIVE_MEDIA_TYPES.includes(type);
+
 /**
  * The body of one timeline event: a client plugin's rendering when one of its message renderers
  * takes the event (src/app/plugins/messageRenderers.ts), else the app's own.
@@ -474,35 +493,39 @@ export function RenderMessageContent(props: RenderMessageContentProps) {
   useAgentTrustVersion(roomId ?? mEvent?.getRoomId());
   const content = getContent<Content>();
   const sender = mEvent?.getSender();
-  const event: PluginEvent | undefined = sender
-    ? {
-        eventId: eventId ?? mEvent?.getId(),
-        roomId: roomId ?? mEvent?.getRoomId(),
-        type: eventType ?? mEvent?.getType(),
-        sender,
-        content,
-      }
-    : undefined;
+  const event: PluginEvent | undefined =
+    sender && !props.passive
+      ? {
+          eventId: eventId ?? mEvent?.getId(),
+          roomId: roomId ?? mEvent?.getRoomId(),
+          type: eventType ?? mEvent?.getType(),
+          sender,
+          content,
+        }
+      : undefined;
   const plugin = useMessageRenderer(event, viewerId);
   const owner =
     mEvent && (groupedAttachment || attachmentEdit)
       ? getEventAttachmentOwnerForEdit(mEvent, attachmentEdit)
       : getEventAttachmentOwner(mEvent);
   // A replacement body hides the native media controls, and folded members have no own menu.
-  const source = groupedAttachment ? readMediaSource(content) : undefined;
-  const fallbackActions = groupedAttachment && (source || hasAttachmentLink(owner)) && (
-    <Box alignItems="Center" gap="100" data-file-actions="">
-      <AttachmentActions
-        {...source}
-        filename={readFileName(content) ?? ''}
-        mimeType={FALLBACK_MIMETYPE}
-        owner={owner}
-      />
-    </Box>
-  );
+  const source = groupedAttachment && !props.passive ? readMediaSource(content) : undefined;
+  const fallbackActions = !props.passive &&
+    groupedAttachment &&
+    (source || hasAttachmentLink(owner)) && (
+      <Box alignItems="Center" gap="100" data-file-actions="">
+        <AttachmentActions
+          {...source}
+          filename={readFileName(content) ?? ''}
+          mimeType={FALLBACK_MIMETYPE}
+          owner={owner}
+        />
+      </Box>
+    );
   const core = (
     <CoreMessageContent
       {...props}
+      {...(props.passive && { readOnly: true, urlPreview: false, hydrateLongText: false })}
       content={content}
       pluginEvent={event}
       owner={owner}

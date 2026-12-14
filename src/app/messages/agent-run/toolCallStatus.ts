@@ -20,6 +20,7 @@ export type ToolCallMessage = {
   roomId?: string;
   threadId?: string;
   sender?: string;
+  passive?: boolean;
 };
 export const ToolCallMessageContext = createContext<ToolCallMessage | undefined>(undefined);
 

@@ -6,6 +6,7 @@ import React, {
   ReactNode,
   SyntheticEvent,
   useState,
+  useContext,
   type JSX,
 } from 'react';
 import classNames from 'classnames';
@@ -35,6 +36,7 @@ import { FootnoteItem, FootnoteLink } from '../../rich-text/Footnote';
 import { isFootnoteHref, isFootnoteId } from '../../rich-text/sanitize';
 import { LinkFaviconContext } from '../../rich-text/MessageLink';
 import { CheckedMessageLink } from '../../rich-text/CheckedMessageLink';
+import { MessageLinkHostContext } from '../../rich-text/messageLinkCards';
 import { Callout } from '../../rich-text/Callout';
 import { extractCallout } from '../../rich-text/extractCallout';
 import { TaskListItem, extractTaskListItem, hasTaskListMarker } from '../../rich-text/TaskList';
@@ -199,13 +201,14 @@ const unredactedSummary = (room: Room | null, info: ThreadSummaryInfo | undefine
   return info;
 };
 
-const getSdkNoticeTitle = (
+export const getMessageLinkThreadTitle = (
   room: Room,
   rootId: string,
   thread: Thread | null | undefined,
-  rootEvent: MatrixEvent | undefined
+  rootEvent: MatrixEvent | undefined,
+  shared?: ThreadSummaryInfo
 ) => {
-  const infos: ThreadSummaryInfo[] = [];
+  const infos = [unredactedSummary(room, shared)];
   const collect = (event: MatrixEvent) => {
     const info = getNoticeTitle(room, rootId, event, true);
     if (info) infos.push(info);
@@ -216,8 +219,15 @@ const getSdkNoticeTitle = (
   timeline?.forEach(collect);
   const bundledTitle = rootEvent && getBundledThreadPreviews(room, rootEvent).title;
   if (bundledTitle) collect(bundledTitle);
-  return pickLatestThreadSummaryInfo(...infos);
+  if (thread?.replyToEvent) collect(thread.replyToEvent);
+  return pickLatestThreadSummaryInfo(...infos)?.summaryText?.trim();
 };
+
+/** Both labeled permalinks and auto pills belong to the nearest message link host. */
+function MessageEventLink(props: ComponentPropsWithoutRef<'a'>) {
+  const host = useContext(MessageLinkHostContext);
+  return <a {...props} data-message-link={host} />;
+}
 
 /** An auto-labeled link names the thread if known, or the message's destination otherwise. */
 function MessageLinkPill({
@@ -252,10 +262,8 @@ function MessageLinkPill({
   const liveThread = rootThread ?? (threadRootId ? room?.getThread(threadRootId) : undefined);
   const rootEvent =
     liveThread?.rootEvent ?? (rootId === eventId ? indexedEvent : room?.findEventById(rootId));
-  const title = pickLatestThreadSummaryInfo(
-    unredactedSummary(room, sharedSummary),
-    room ? getSdkNoticeTitle(room, rootId, liveThread, rootEvent) : undefined
-  )?.summaryText;
+  const title =
+    room && getMessageLinkThreadTitle(room, rootId, liveThread, rootEvent, sharedSummary);
   const summaryText = title ? revealDirectionControls(title.trim()) : undefined;
   const place = room?.name
     ? `#${revealDirectionControls(room.name)}`
@@ -266,7 +274,7 @@ function MessageLinkPill({
     summaryText ??
     (threadRootId && place ? t('sharedUi.messageLink.threadIn', { room: place }) : undefined);
   return (
-    <a
+    <MessageEventLink
       href={href}
       {...anchorProps}
       className={classNames(
@@ -295,7 +303,7 @@ function MessageLinkPill({
       ) : (
         t('sharedUi.messageLink.messageElsewhere')
       )}
-    </a>
+    </MessageEventLink>
   );
 }
 
@@ -355,9 +363,9 @@ export const renderMatrixMention = (
         anchorProps={anchorProps}
       />
     ) : (
-      <a href={href} {...anchorProps}>
+      <MessageEventLink href={href} {...anchorProps}>
         {content}
-      </a>
+      </MessageEventLink>
     );
   }
 

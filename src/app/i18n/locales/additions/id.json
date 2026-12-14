@@ -2755,6 +2755,7 @@
     }
   },
   "thread": {
+    "peekUnavailable": "Pratinjau balasan tidak tersedia.",
     "triggers": {
       "count_other": "{{count}} pemicu",
       "activeCount_other": "{{count}} pemicu aktif",

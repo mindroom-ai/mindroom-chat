@@ -2755,6 +2755,7 @@
     }
   },
   "thread": {
+    "peekUnavailable": "返信のプレビューはありません。",
     "triggers": {
       "count_other": "{{count}}件のトリガー",
       "activeCount_other": "{{count}}件の有効なトリガー",

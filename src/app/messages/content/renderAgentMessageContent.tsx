@@ -124,6 +124,7 @@ export type RenderAgentMessageContentOptions = {
   hydrateLongText?: boolean;
   /** Shown in another thread's view (a fork's prefix): its cards offer no decisions there. */
   readOnly?: boolean;
+  passive?: boolean;
   /** Disable RunErrorCard, fallback error stripping, and restart seams (e.g. search previews). */
   disableRunErrorUi?: boolean;
 };
@@ -260,7 +261,8 @@ function AgentReplyBody({
       ? renderableContent.formatted_body
       : undefined);
 
-  const waiting = useSecretRequestWaiting(useContext(ToolCallMessageContext)?.eventId);
+  const toolMessage = useContext(ToolCallMessageContext);
+  const waiting = useSecretRequestWaiting(options.passive ? undefined : toolMessage?.eventId);
   const sanitizeOptions = useBodySanitizeOptions();
   const { htmlparser2 } = htmlReactParserOptions;
 
@@ -307,11 +309,12 @@ function AgentReplyBody({
               roomId={options.roomId ?? mEvent.getRoomId()}
               threadId={options.threadId}
               readOnly={options.readOnly}
+              passive={options.passive}
               showText={showText}
             />
           )
         : undefined,
-    [question, mEvent, options.roomId, options.threadId, options.readOnly]
+    [question, mEvent, options.roomId, options.threadId, options.readOnly, options.passive]
   );
 
   // Layer 2: DOM-native structural transforms on the cached canonical DOM.
@@ -435,11 +438,12 @@ function AgentTextMessage({
   const isThinkingPlaceholder =
     kind !== 'emote' && isStreaming && isThinkingPlaceholderBody(resolved.content);
   const callTranscript = useMemo(
-    () => (fromMindroomAgent ? readCallTranscript(resolved.content) : undefined),
-    [fromMindroomAgent, resolved.content]
+    () =>
+      !options.passive && fromMindroomAgent ? readCallTranscript(resolved.content) : undefined,
+    [options.passive, fromMindroomAgent, resolved.content]
   );
 
-  if (longTextSource && isFileMessage && outerContent[CANVAS_RESPONSE_KEY]) {
+  if (!options.passive && longTextSource && isFileMessage && outerContent[CANVAS_RESPONSE_KEY]) {
     const receipt = readCanvasSidecarResponse(
       resolved.rawHydratedContent,
       outerContent['m.relates_to']
@@ -455,7 +459,7 @@ function AgentTextMessage({
     }
   }
 
-  if (!options.highlightRegex && fromMindroomAgent && kind !== 'emote') {
+  if (!options.passive && !options.highlightRegex && fromMindroomAgent && kind !== 'emote') {
     const roomId = options.roomId ?? mEvent?.getRoomId();
     const triggerHealth = readTriggerHealth(resolved.content);
     if (triggerHealth) return <TriggerHealthNotice health={triggerHealth} roomId={roomId} />;
@@ -567,12 +571,13 @@ function AgentTextMessage({
 export const renderAgentMessageContent = (
   options: RenderAgentMessageContentOptions
 ): ReactNode | undefined => {
-  const { mEvent, fromMindroomAgent = false, content, msgType } = options;
+  const { mEvent, fromMindroomAgent = false, content, msgType, passive } = options;
+  const richActions = !passive && fromMindroomAgent;
   const getMessageStateSuffix = () => getMessageStateSuffixRenderer(options);
 
   const isTextMessage = matchesEnum(msgType, MsgType.Text);
   const isFileMessage = matchesEnum(msgType, MsgType.File);
-  const canvasReceipt = isTextMessage ? readCanvasResponse(content) : undefined;
+  const canvasReceipt = !passive && isTextMessage ? readCanvasResponse(content) : undefined;
   if (canvasReceipt) {
     return (
       <CanvasResponseReceipt
@@ -603,7 +608,7 @@ export const renderAgentMessageContent = (
   }
 
   const notice =
-    fromMindroomAgent && !options.highlightRegex
+    richActions && !options.highlightRegex
       ? readAgentNoticeMarker(
           content,
           options.ts ?? mEvent?.getTs(),
@@ -616,7 +621,7 @@ export const renderAgentMessageContent = (
 
   const roomId = options.roomId ?? mEvent?.getRoomId();
 
-  if (fromMindroomAgent && roomId) {
+  if (richActions && roomId) {
     const common = {
       roomId,
       threadId: options.threadId ?? mEvent?.threadRootId ?? null,
@@ -641,7 +646,7 @@ export const renderAgentMessageContent = (
     if (workflowQuestion) return <WorkflowQuestionCard question={workflowQuestion} {...common} />;
   }
 
-  const secretRequest = fromMindroomAgent ? parseSecretRequestContent(content) : null;
+  const secretRequest = richActions ? parseSecretRequestContent(content) : null;
   const secretRequestSender = mEvent?.getSender();
   if (secretRequest && roomId && secretRequestSender) {
     return (
@@ -655,7 +660,7 @@ export const renderAgentMessageContent = (
     );
   }
 
-  if (options.eventType === MINDROOM_TOOL_APPROVAL_EVENT) {
+  if (!passive && options.eventType === MINDROOM_TOOL_APPROVAL_EVENT) {
     const approval = fromMindroomAgent
       ? parseToolApprovalContent(options.eventType, content)
       : null;
@@ -687,7 +692,7 @@ export const renderAgentMessageContent = (
   } else if (matchesEnum(msgType, MsgType.Emote)) {
     textKind = 'emote';
   } else if (matchesEnum(msgType, MsgType.Notice)) {
-    const uiAction = fromMindroomAgent ? content[CHAT_UI_ACTION_KEY] : undefined;
+    const uiAction = richActions ? content[CHAT_UI_ACTION_KEY] : undefined;
     const editableUiAction =
       !!uiAction &&
       typeof uiAction === 'object' &&
@@ -736,6 +741,7 @@ export const renderAgentMessageContent = (
 
   const longTextSource = getRenderableLongTextSource(content, fromMindroomAgent, mEvent);
   if (!longTextSource && isFileMessage) {
+    if (passive) return undefined;
     const pasteAttachment = getPasteAttachmentFile(content);
     return pasteAttachment ? (
       <PasteAttachmentContent owner={options.attachmentOwner} attachment={pasteAttachment} />

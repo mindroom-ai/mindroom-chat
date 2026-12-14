@@ -2848,6 +2848,7 @@
     }
   },
   "thread": {
+    "peekUnavailable": "Geen voorbeeld van het antwoord beschikbaar.",
     "triggers": {
       "count_one": "{{count}} trigger",
       "count_other": "{{count}} triggers",
