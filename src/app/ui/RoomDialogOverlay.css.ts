@@ -1,4 +1,4 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { glassDenseOverBackdrop } from './styles/Glass.css';
 import { touchTarget } from './styles/touchTarget';
@@ -58,6 +58,19 @@ export const Toolbar = style({
   paddingInline: config.space.S400,
   paddingBlockEnd: config.space.S300,
   borderBlockEnd: headerDivider,
+});
+
+// Keep the full results area reachable when a toolbar takes up much of a short viewport.
+const shortViewport = '(max-height: 440px)';
+export const ToolbarScroll = style({});
+export const ToolbarViewport = style({
+  '@media': { [shortViewport]: { selectors: { '&&': { scrollPaddingTop: 0 } } } },
+});
+export const ToolbarScrollbar = style({
+  '@media': { [shortViewport]: { selectors: { '&&': { top: toRem(4) } } } },
+});
+globalStyle(`${ToolbarScroll} > .${ToolbarViewport} > [data-page-scroll-header]`, {
+  '@media': { [shortViewport]: { position: 'static' } },
 });
 
 export const HeaderCount = style({

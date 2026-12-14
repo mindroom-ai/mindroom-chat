@@ -184,6 +184,9 @@ export function RoomDialogFrame({
       aria-labelledby={titleId}
     >
       <PageScroll
+        className={toolbar ? css.ToolbarScroll : undefined}
+        viewportClassName={toolbar ? css.ToolbarViewport : undefined}
+        scrollbarClassName={toolbar ? css.ToolbarScrollbar : undefined}
         header={
           <Header size="500" className={toolbar ? css.HeaderWithToolbar : css.Header}>
             {toolbar ? (

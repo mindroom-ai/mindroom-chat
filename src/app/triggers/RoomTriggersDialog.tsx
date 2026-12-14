@@ -7,6 +7,7 @@ import { RoomDialogEmpty, RoomDialogFrame } from '../ui/RoomDialogOverlay';
 import { revealDirectionControls } from '../ui/directional';
 import { KitButton } from '../ui/kit/Button';
 import { TextField } from '../ui/kit/TextField';
+import { syncScrollHeaderInset } from '../ui/page/scrollHeaderInset';
 import { useOwnerMention } from '../messages/useOwnerMention';
 import * as s from '../schedules/roomSchedules.css';
 import {
@@ -165,7 +166,7 @@ export function RoomTriggersDialog({
       setFilter(effectiveFilter);
     const modal = modalRef.current;
     if (appliedHighlightId.current !== highlightTriggerId) appliedHighlightId.current = undefined;
-    if (target && appliedHighlightId.current !== target.triggerId) {
+    if (modal && target && appliedHighlightId.current !== target.triggerId) {
       const inSearch = allMatches.includes(target);
       const status = statusOf(target);
       const needsStatus = effectiveFilter !== 'all' && status !== effectiveFilter;
@@ -175,12 +176,13 @@ export function RoomTriggersDialog({
         setExpandedId(target.triggerId);
         return;
       }
-      const disclosure = modal?.querySelector<HTMLButtonElement>(
+      const disclosure = modal.querySelector<HTMLButtonElement>(
         `[data-highlighted="true"] ${DISCLOSURE}`
       );
       if (disclosure) {
         appliedHighlightId.current = target.triggerId;
-        disclosure.closest('article')?.scrollIntoView?.({ block: 'nearest' });
+        syncScrollHeaderInset(modal.querySelector<HTMLElement>('[data-page-scroll-header]'));
+        disclosure.scrollIntoView?.({ block: 'nearest' });
         disclosure.focus({ preventScroll: true });
         return;
       }
@@ -232,7 +234,7 @@ export function RoomTriggersDialog({
           trigger={trigger}
           open={open}
           grouped={grouped}
-          showOffBadge={canFilter && effectiveFilter === 'all'}
+          showOffBadge={effectiveFilter === 'all'}
           highlighted={trigger === target}
           now={now}
           formatter={formatter}

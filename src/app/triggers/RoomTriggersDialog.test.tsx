@@ -11,6 +11,7 @@ import {
 } from './RoomTriggersDialog.test.shared';
 import type { RoomTrigger } from './roomTriggersApi';
 import * as s from '../schedules/roomSchedules.css';
+import { SCROLL_HEADER_HEIGHT_PROPERTY } from '../ui/page/scrollHeaderInset';
 import * as css from './roomTriggers.css';
 
 const mocks = vi.hoisted(() => ({
@@ -36,6 +37,18 @@ afterEach(() => {
   vi.useRealTimers();
   mocks.copy.mockClear();
 });
+
+const stubScrollIntoView = (scrollIntoView: Element['scrollIntoView']) => {
+  const prev = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+  Object.defineProperty(Element.prototype, 'scrollIntoView', {
+    value: scrollIntoView,
+    configurable: true,
+  });
+  return () => {
+    if (prev) Object.defineProperty(Element.prototype, 'scrollIntoView', prev);
+    else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+  };
+};
 
 describe('RoomTriggersDialog', () => {
   it('starts active-first with quiet, collapsed rows and falls back to Off when the last active trigger is disabled', async () => {
@@ -82,6 +95,12 @@ describe('RoomTriggersDialog', () => {
     expect(screen.getAllByRole('article')).toHaveLength(2);
     expect(disclosure('Design triage').getAttribute('aria-expanded')).toBe('true');
     expect(button('Enable')).toBeTruthy();
+  });
+
+  it('shows Off without a disabled reason when all triggers are off and filters are hidden', () => {
+    renderDialog({ triggers: [makeTrigger({ enabled: false, disabledReason: null })] });
+    expect(screen.queryByRole('group', { name: 'Filter triggers by status' })).toBeNull();
+    expect(within(disclosure('Design triage')).getByText('Off', { exact: true })).toBeTruthy();
   });
 
   it.each([undefined, 'tr_watch'])(
@@ -375,13 +394,37 @@ describe('RoomTriggersDialog', () => {
     expect(screen.getByRole('heading', { level: 3, name: /^Implicit room/ })).toBeTruthy();
   });
 
+  it('syncs the taller header inset before scrolling and focusing a late-loaded disclosure', () => {
+    const { rerenderDialog } = renderDialog({
+      triggers: [],
+      loading: true,
+      highlightTriggerId: 'tr_watch',
+    });
+    const header = screen
+      .getByRole('dialog')
+      .querySelector<HTMLElement>('[data-page-scroll-header]')!;
+    const frame = header.parentElement!.parentElement!;
+    frame.style.setProperty(SCROLL_HEADER_HEIGHT_PROPERTY, '48px');
+    const height = vi.spyOn(header, 'offsetHeight', 'get').mockReturnValue(112);
+    const scrollIntoView = vi.fn(() => {
+      expect(frame.style.getPropertyValue(SCROLL_HEADER_HEIGHT_PROPERTY)).toBe('112px');
+    });
+    const restoreScrollIntoView = stubScrollIntoView(scrollIntoView);
+    try {
+      rerenderDialog({ triggers: [makeTrigger()], loading: false });
+      const toggle = disclosure('Design triage');
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+      expect(scrollIntoView.mock.contexts).toEqual([toggle]);
+      expect(document.activeElement).toBe(toggle);
+    } finally {
+      restoreScrollIntoView();
+      height.mockRestore();
+    }
+  });
+
   it('reveals a requested row once, preserves search focus on refetch, and hides stale rows on load error', () => {
     const scrollIntoView = vi.fn();
-    const prev = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
-    Object.defineProperty(Element.prototype, 'scrollIntoView', {
-      value: scrollIntoView,
-      configurable: true,
-    });
+    const restoreScrollIntoView = stubScrollIntoView(scrollIntoView);
     try {
       const first = makeTrigger({ description: 'First' });
       const target = makeTrigger({ triggerId: 'tr_target', description: 'Target', enabled: false });
@@ -424,8 +467,7 @@ describe('RoomTriggersDialog', () => {
       expect(screen.getByText('Trigger tr_gone is no longer in this room.')).toBeTruthy();
       expect(screen.getByText('No triggers in this room.')).toBeTruthy();
     } finally {
-      if (prev) Object.defineProperty(Element.prototype, 'scrollIntoView', prev);
-      else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+      restoreScrollIntoView();
     }
   });
 });
