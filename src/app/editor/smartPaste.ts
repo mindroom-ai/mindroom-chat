@@ -84,20 +84,25 @@ const hasEscapingBackslash = (source: string, at: number): boolean => {
   return (at - start) % 2 === 1;
 };
 
+// A blank indented line has no code token yet. Probe it without shifting line numbers.
+const probeIndentedLine = (source: string, at: number): string => {
+  if (source[at - 1] !== ' ' && source[at - 1] !== '\t') return source;
+  const start = source.lastIndexOf('\n', at - 1) + 1;
+  const end = source.indexOf('\n', at);
+  return /[^ \t]/.test(source.slice(start, end === -1 ? undefined : end))
+    ? source
+    : `${source.slice(0, at)}x${source.slice(at)}`;
+};
+
 const touchesMarkdownCode = (source: string, from: number, to: number, block: boolean): boolean => {
   // Terminate the last composer line so an empty paragraph counts inside an open fence.
-  const codeBlocks = block ? composerCodeBlockRanges(`${source}\n`) : [];
+  const codeBlocks = block ? composerCodeBlockRanges(`${probeIndentedLine(source, from)}\n`) : [];
   const touches = (start: number, end: number) => from <= end && to >= start;
   let offset = 0;
   let ticks = 0;
   let blockIndex = 0;
   for (const [index, line] of source.split('\n').entries()) {
     const end = offset + line.length;
-    // Empty indentation has no code token yet. Any tab reaches at least column four.
-    if (block && offset <= from && from <= end) {
-      const prefix = line.slice(0, from - offset);
-      if ((prefix.length >= 4 || prefix.includes('\t')) && !/[^ \t]/.test(prefix)) return true;
-    }
     const codeBlock = codeBlocks[blockIndex];
     if (codeBlock && index >= codeBlock[0]) {
       if (touches(offset, end)) return true;

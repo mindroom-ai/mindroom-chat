@@ -57,6 +57,14 @@ describe('smart paste', () => {
     expect(toPlainText(editor.children)).toBe('Run    `git status`');
   });
 
+  it('smart-pastes on an indented Markdown list continuation', () => {
+    const editor = editorWith([paragraph('1. Steps'), paragraph('    ')]);
+    expect(insertSmartPaste(editor, 'git status', 'code', clipboard(), true)).toBe('inserted');
+    const html = toMatrixCustomHTML(editor.children, { markdown: true });
+    expect(html).toContain('<ol>');
+    expect(html).toContain('<code>git status</code>');
+  });
+
   it('inserts rich inline code with one-step replacement and does not carry the mark forward', () => {
     const editor = editorWith([paragraph('run this now')]);
     Transforms.select(editor, {
