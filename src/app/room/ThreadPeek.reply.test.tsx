@@ -1,12 +1,19 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { ClientEvent, createClient, MatrixEvent, Room, ThreadEvent } from 'matrix-js-sdk';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { translateFromEn } from '../../test/utils/i18n';
+import { showToolCalls } from '../../test/utils/showToolCalls';
+import * as attachmentRepository from '../event-store/cache/attachmentRepository';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { registerTrustClient } from '../matrix/protocol/agentTrustStore';
+import {
+  getLongTextSource,
+  hydrateLongTextSource,
+  withLongTextSidecarMetadata,
+} from '../matrix/protocol/longText';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../matrix/protocol/toolApproval';
 import { ThreadPeek } from './ThreadPeek';
 
@@ -166,5 +173,93 @@ it('brings a finishing reply forward without promoting later ordinary edits', ()
     expect(screen.queryByText('Review complete!')).toBeNull();
   } finally {
     stop();
+  }
+});
+
+const toolBody = (body: string) => ({
+  body,
+  format: 'org.matrix.custom.html',
+  formatted_body: `<p>${body}</p><p>🔧 <code>shell</code> [1]</p>`,
+});
+const toolTrace = {
+  'io.mindroom.tool_trace': {
+    version: 2,
+    events: [{ type: 'tool_call_completed', tool_name: 'shell', tool_call_id: 'call_1' }],
+  },
+};
+
+it('uses cached approvals in the target thread, not a matching call in another thread', () => {
+  showToolCalls();
+  const root = message(ROOT, ME, 1, 'Plan');
+  const reply = message('$tools', AGENT, 10, 'Agent reply');
+  Object.assign(reply.getOriginalContent(), toolBody('Agent reply'), toolTrace);
+  const approval = (threadId: string) =>
+    new MatrixEvent({
+      ...reply.event,
+      event_id: `$approval-${threadId}`,
+      type: MINDROOM_TOOL_APPROVAL_EVENT,
+      content: {
+        approval_id: 'approval-1',
+        tool_name: 'shell',
+        tool_call_id: 'call_1',
+        agent_name: 'scout',
+        arguments: {},
+        status: 'denied',
+        requested_at: '2026-12-13T00:00:00Z',
+        expires_at: '2999-01-01T00:00:00Z',
+        thread_id: threadId,
+        response_event_id: reply.getId(),
+      },
+    });
+  const events = [reply, approval('$other-root')];
+  const f = fixture(root, events, reply);
+  const stop = registerTrustClient(f.mx);
+  try {
+    f.show();
+    expect(screen.getByText('Ran 1 tool call')).toBeTruthy();
+    void act(() => {
+      events.push(approval(ROOT));
+      f.thread.emit(ThreadEvent.Update, f.thread);
+    });
+    expect(screen.getByText('Denied 1 tool call')).toBeTruthy();
+  } finally {
+    void act(stop);
+  }
+});
+
+it('uses a warm sidecar in the peek without requesting hydration, even on a cold miss', async () => {
+  showToolCalls();
+  const root = message(ROOT, ME, 1, 'Plan');
+  const reply = message('$long', AGENT, 10, 'Short preview');
+  Object.assign(
+    reply.getOriginalContent(),
+    withLongTextSidecarMetadata(
+      { ...toolBody('Short preview'), msgtype: 'm.file', url: 'mxc://example.org/long' },
+      42_000
+    )
+  );
+  const f = fixture(root, [reply], reply);
+  const stop = registerTrustClient(f.mx);
+  const hydrate = vi.spyOn(attachmentRepository, 'hydrateCachedLongText');
+  try {
+    f.show();
+    expect(screen.getByText('Short preview')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Used 1 tool/ }));
+    expect(screen.getByText('Tool details unavailable.')).toBeTruthy();
+    expect(screen.queryByText('Still loading…')).toBeNull();
+    await hydrateLongTextSource(
+      getLongTextSource(reply.getContent())!,
+      async () => JSON.stringify({ ...toolBody('Full reply'), ...toolTrace, msgtype: 'm.text' }),
+      f.mx
+    );
+    void act(() => {
+      f.thread.emit(ThreadEvent.Update, f.thread);
+    });
+    expect(screen.getByText('Full reply')).toBeTruthy();
+    expect(screen.getByText('Ran 1 tool call')).toBeTruthy();
+    expect(hydrate).not.toHaveBeenCalled();
+  } finally {
+    hydrate.mockRestore();
+    void act(stop);
   }
 });

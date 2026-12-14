@@ -434,6 +434,7 @@ function AgentTextMessage({
     fromMindroomAgent,
     namedAsAgent: mEvent ? isMindroomAgentUserId(mEvent.getSender()) : fromMindroomAgent,
     hydrate: options.hydrateLongText ?? true,
+    readCachedOnly: options.passive,
   });
   const isThinkingPlaceholder =
     kind !== 'emote' && isStreaming && isThinkingPlaceholderBody(resolved.content);
