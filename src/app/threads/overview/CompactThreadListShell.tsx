@@ -88,6 +88,7 @@ type CompactThreadListShellProps = {
   emptyContent?: ReactNode;
   centerEmptyContent?: boolean;
   notice?: ReactNode;
+  noticeWhenAllFolded?: ReactNode;
   pinError: boolean;
   singleRoom?: CompactBodyCards['singleRoom'];
   records: ReadonlyMap<string, unknown>;
@@ -266,6 +267,14 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   const columnsShown = Boolean(
     props.columnsMode && heldSections && !props.suppressColumns && itemIds.length > 0
   );
+  // Only show the folded notice when no cards are displayed, including while the order is held.
+  const notice =
+    props.notice ??
+    (props.noticeWhenAllFolded &&
+    heldSections?.length &&
+    heldSections.every(({ id, rootIds }) => !rootIds.length || folded.includes(id))
+      ? props.noticeWhenAllFolded
+      : undefined);
   const loading = Boolean(props.indexPending && !props.unreachable);
   const emptyCopyReady = (props.countsSettled ?? !loading) && !loading;
   const emptyNeedsYouLabel = emptyCopyReady
@@ -348,7 +357,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           memory={props.memory}
           focusRequest={props.focusRequest}
           pinError={props.pinError}
-          notice={props.notice}
+          notice={notice}
           sections={heldSections}
           sectionOrder={sectionOrder}
           folded={folded}
@@ -390,7 +399,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           menuProtectedId={menuKey}
           emptyContent={props.emptyContent}
           centerEmptyContent={props.centerEmptyContent}
-          notice={props.notice}
+          notice={notice}
           listProps={sharedInteractionProps}
           scrollbarClassName={props.scrollbarClassName}
           quietStaleAction={quietStaleAction}

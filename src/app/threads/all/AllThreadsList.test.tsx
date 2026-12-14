@@ -456,6 +456,33 @@ describe('AllThreadsList', () => {
   );
 
   it.each([false, true])(
+    'shows the restore notice only once the displayed cards are folded (columns: %s)',
+    (columns) => {
+      const entry = makeEntry(ROOM_A, '$held', 'Held thread', NOW);
+      const sections: CompactThreadSection[] = [{ id: 'done', rootIds: [entry.key] }];
+      const { rerenderProps } = renderList([entry], {
+        columns,
+        sections: [{ id: 'needsYou', rootIds: [entry.key] }],
+        foldedSections: ['done'],
+        countPending: true,
+        isSettled: false,
+      });
+      const pointer = { pointerType: 'mouse' };
+      fireEvent.pointerMove(screen.getByText('Held thread'), pointer);
+      rerenderProps({ sections });
+      expect(screen.getByText('Held thread')).toBeTruthy();
+      expect(screen.queryByText('Loading threads...')).toBeNull();
+
+      fireEvent.pointerLeave(screen.getByText('Held thread'), pointer);
+      expect(screen.queryByText('Held thread')).toBeNull();
+      expect(screen.getByText('Loading threads...')).toBeTruthy();
+
+      rerenderProps({ sections, countPending: false, isSettled: true });
+      expect(screen.queryByText('Loading threads...')).toBeNull();
+    }
+  );
+
+  it.each([false, true])(
     'forces Done open without a toggle button when expandDone is true (columns: %s)',
     (columns) => {
       const done = makeEntry(ROOM_A, '$done', 'Done thread', NOW, { isResolved: true });

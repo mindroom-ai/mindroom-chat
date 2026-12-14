@@ -155,6 +155,7 @@ function ColumnSignalDot({
 function CompactOpenColumnBody({
   section,
   count,
+  countPending,
   emptyNeedsYouLabel,
   limit,
   bandBeforeId,
@@ -166,6 +167,7 @@ function CompactOpenColumnBody({
 }: {
   section: CompactThreadSection;
   count: number;
+  countPending?: boolean | undefined;
   emptyNeedsYouLabel?: string;
   limit: number;
   bandBeforeId?: ReadonlyMap<string, CompactTimeBandId>;
@@ -255,7 +257,11 @@ function CompactOpenColumnBody({
           data-compact-column-show-more={section.id}
           onClick={() => onShowMore(section.id)}
         >
-          <Text size="T200">{t('threadNav.showMoreInColumn', { count: remaining })}</Text>
+          <Text size="T200">
+            {countPending
+              ? t('threadsPage.showMore')
+              : t('threadNav.showMoreInColumn', { count: remaining })}
+          </Text>
         </button>
       )}
     </div>
@@ -382,6 +388,7 @@ function SortableCompactColumn({
         <CompactOpenColumnBody
           section={section}
           count={count}
+          countPending={countPending}
           emptyNeedsYouLabel={emptyNeedsYouLabel}
           limit={limit}
           bandBeforeId={bandBeforeId}
