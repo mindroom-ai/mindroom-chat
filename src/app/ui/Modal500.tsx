@@ -17,6 +17,8 @@ interface Modal500Props {
   /** For a lazy dialog, let overlay focus restore the actual trigger, not the prior focus. */
   opener?: HTMLElement;
   closeDisabled?: boolean;
+  /** Start on the dialog itself, not a consequential control. */
+  focusDialog?: boolean;
   /**
    * On phones, fill the screen instead of floating inside a margin. Personal settings keep the
    * margin; the other large dialogs (room and space settings, the account switcher, creating a
@@ -73,6 +75,7 @@ export function Modal500({
   requestClose,
   opener,
   closeDisabled = false,
+  focusDialog = false,
   fillPhoneScreen = false,
   fitContent = false,
   narrow = false,
@@ -93,7 +96,7 @@ export function Modal500({
     return true;
   };
   const trapOptions: TrapOptions = {
-    initialFocus: false,
+    initialFocus: focusDialog ? () => modalRef.current ?? false : false,
     returnFocusOnDeactivate: !opener,
     clickOutsideDeactivates: canDismiss,
     escapeDeactivates: (event) => stopPropagation(event) && canDismiss(),
@@ -111,6 +114,7 @@ export function Modal500({
             ref={modalRef}
             role="dialog"
             aria-modal="true"
+            tabIndex={focusDialog ? -1 : undefined}
             variant="Background"
             size="500"
             flexHeight={fitContent}

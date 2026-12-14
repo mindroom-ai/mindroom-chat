@@ -1344,9 +1344,9 @@
       "incoming": {
         "controllerDevice": "Dispositivo: {{device}}",
         "decline": "Recusar",
-        "failedTitle": "Não foi possível emparelhar {{agent}}",
+        "failedTitle": "Não foi possível emparelhar",
         "sasHint": "Certifique-se de que este código de 6 dígitos corresponde a {{requester}} antes de aprovar.",
-        "title": "Emparelhar {{agent}} de {{requester}}?"
+        "title": "Pedido de emparelhamento"
       },
       "limits": {
         "addFolder": "Adicionar pasta...",
@@ -1366,7 +1366,7 @@
         "needCapability": "Ative ecrã inteiro, pelo menos uma app, uma pasta ou comandos shell.",
         "noAppsFound": "Nenhuma app Mac instalada encontrada.",
         "noFolders": "Nenhuma pasta só de leitura adicionada.",
-        "perAgentHeading": "Controlo e aprovação de shell para {{agent}} (por agente)",
+        "perAgentHeading": "Limites por agente",
         "removeFolder": "Remover",
         "save": "Permitir com limites",
         "saveChanges": "Guardar limites",
@@ -1486,9 +1486,9 @@
       "title": {
         "allowFull": "Permitir a {{agent}} acesso total a este Mac?",
         "browserPair": "Dar acesso do seu Mac a {{agent}}",
-        "chooseLimits": "Escolher limites para {{agent}}",
+        "chooseLimits": "Escolher limites",
         "default": "Acesso ao computador Mac",
-        "editLimits": "Editar limites para {{agent}}",
+        "editLimits": "Editar limites",
         "manageAgent": "{{agent}} neste Mac",
         "pickAgent": "Dar a um agente acesso a este Mac"
       },

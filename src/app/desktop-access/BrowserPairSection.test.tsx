@@ -111,7 +111,7 @@ it('shows a roster mutation error even after a relay failed', async () => {
   });
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Save' })));
   rerender(<BrowserPairSection {...props} rosterError="Rename failed" />);
-  expect(screen.getByText('Rename failed').getAttribute('role')).toBe('alert');
+  expect(screen.getByText('Rename failed').closest('[role]')?.getAttribute('role')).toBe('alert');
 });
 
 it('requires shared eligibility for each relay and preselects the next unused Chat session', async () => {

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import classNames from 'classnames';
-import { Button, Icon, Icons, Spinner, Text, color } from 'folds';
+import { Text } from 'folds';
 import {
   AuthenticationCancelled,
   useAuthenticatedAction,
@@ -13,19 +13,28 @@ import { Modal500 } from '../ui/Modal500';
 import { ChooseLimitsForm, type ChooseLimitsResult } from './ChooseLimitsForm';
 import { useDesktopAccessSnapshot, type DesktopAccessLimits } from './desktopAccessController';
 import { fullAccessDisclosure, useDesktopT } from './desktopAccessHelpers';
-import { DesktopAccessModalHeader } from './DesktopAccessModalHeader';
+import { DesktopAccessModalHeader, MacAccessIdentity } from './DesktopAccessModalHeader';
 import {
   approveIncomingPairInvite,
   declineIncomingPairInvite,
   type IncomingPairInvite,
 } from './macPairInvite';
+import {
+  MacAccessButton,
+  MacAccessNotice,
+  MacAccessPanel,
+  VerificationCode,
+  waitingForPermissions,
+} from './MacAccessPanel';
 import { PermissionsRow } from './PermissionsRow';
 import * as css from './desktopAccess.css';
 
-const inviteIdentity = ({ invite, installName, shared }: IncomingPairInvite) => ({
+const inviteIdentity = ({ invite, senderDeviceId, installName, shared }: IncomingPairInvite) => ({
   agentName: invite.agent_name,
   agentUserId: invite.agent_user_id,
-  controllerDeviceId: invite.controller.device_id,
+  requester: invite.requester_label,
+  requesterDeviceId: senderDeviceId,
+  agentDeviceId: invite.controller.device_id,
   installName,
   shared,
 });
@@ -114,213 +123,138 @@ export function IncomingPairInviteModalDialog({
     void handleDecline();
   };
 
-  const renderContent = () => {
-    if (outcome?.kind === 'error') {
-      return (
-        <>
-          <div className={css.ModalBody}>
-            <Text size="T300" role="alert" style={{ color: color.Critical.Main }}>
-              {outcome.message}
-            </Text>
-          </div>
-          <div className={css.ModalFooter}>
-            <Button
-              type="button"
-              size="400"
-              radii="300"
-              variant="Primary"
-              fill="Solid"
-              onClick={handleClose}
-            >
-              <Text size="B400">{dt('featureUi.desktopAccess.actions.close', 'Close')}</Text>
-            </Button>
-          </div>
-        </>
-      );
-    }
-
-    if (outcome?.kind === 'paired' && deviceSnapshot) {
-      const guiReady = deviceSnapshot.permissions.gui_permissions_ready;
-      const shellReady = Boolean(snapshot?.status?.shell.ready);
-      return (
-        <>
-          <div className={css.ModalBody}>
-            <div
-              className={classNames(
-                css.StatusBanner,
-                guiReady ? css.StatusBannerTone.active : css.StatusBannerTone.waiting
-              )}
-            >
-              <Icon size="100" src={guiReady ? Icons.Check : Icons.Warning} />
-              <Text size="T300">
-                {!guiReady
-                  ? shellReady
-                    ? dt(
-                        'featureUi.desktopAccess.banner.shellReadyWaitingPermissions',
-                        'Shell ready - Waiting for macOS screen & input permissions'
-                      )
-                    : dt(
-                        'featureUi.desktopAccess.banner.waitingPermissions',
-                        'Waiting for macOS screen & input permissions'
-                      )
-                  : outcome.mode === 'full'
-                    ? dt('featureUi.desktopAccess.status.fullAccessActive', 'Full Access active')
-                    : dt(
-                        'featureUi.desktopAccess.banner.restrictedActive',
-                        'Restricted access active on this Mac.'
-                      )}
-              </Text>
-            </div>
-            <PermissionsRow
-              snapshot={deviceSnapshot}
-              offerDirectCapture={hasDesktopGuiPolicy(snapshot?.status?.config)}
-            />
-          </div>
-          <div className={css.ModalFooter}>
-            <Button
-              type="button"
-              size="400"
-              radii="300"
-              variant="Primary"
-              fill="Solid"
-              onClick={handleClose}
-            >
-              <Text size="B400">{dt('featureUi.desktopAccess.actions.done', 'Done')}</Text>
-            </Button>
-          </div>
-        </>
-      );
-    }
-
-    if (!incoming) return null;
-    const {
-      agent_name: agentName,
-      requester_label: requesterLabel,
-      sas_code: sasCode,
-    } = incoming.invite;
-    return (
-      <>
-        {showLimits ? (
-          <ChooseLimitsForm
-            agentName={agentName}
-            agentUserId={incoming.invite.agent_user_id}
-            snapshot={snapshot}
-            busy={busy}
-            error={error}
-            onSave={(result: ChooseLimitsResult) => void handleApprove(result.mode, result.limits)}
-            onCancel={() => {
-              setShowLimits(false);
-              setError(null);
-            }}
-          />
-        ) : (
-          <>
-            <div className={css.ModalBody}>
-              <div className={css.SasCodeBox}>
-                <Text size="T200" priority="300">
-                  {dt('featureUi.desktopAccess.sas.label', 'Verification code')}
-                </Text>
-                <Text as="span" className={css.SasCodeDigits} data-testid="incoming-sas-code">
-                  {sasCode}
-                </Text>
-              </div>
-              <Text size="T200" priority="300">
-                {dt(
-                  'featureUi.desktopAccess.incoming.sasHint',
-                  'Make sure this 6-digit code matches {{requester}} before approving.',
-                  { requester: requesterLabel }
-                )}
-              </Text>
-              <div className={css.DisclosureBox}>
-                <Text size="T300">{fullAccessDisclosure(dt, agentName)}</Text>
-              </div>
-              {error && (
-                <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
-                  {error}
-                </Text>
-              )}
-            </div>
-            <div className={css.ModalFooter}>
-              <Button
-                type="button"
-                size="400"
-                radii="300"
-                variant="Secondary"
-                fill="None"
-                disabled={busy}
-                onClick={() => void handleDecline()}
-              >
-                <Text size="B400">{dt('featureUi.desktopAccess.incoming.decline', 'Decline')}</Text>
-              </Button>
-              <Button
-                type="button"
-                size="400"
-                radii="300"
-                variant="Secondary"
-                fill="Soft"
-                disabled={busy}
-                onClick={() => {
-                  setShowLimits(true);
-                  setError(null);
-                }}
-              >
-                <Text size="B400">
-                  {dt('featureUi.desktopAccess.actions.chooseLimits', 'Choose limits...')}
-                </Text>
-              </Button>
-              <Button
-                type="button"
-                size="400"
-                radii="300"
-                variant="Primary"
-                fill="Solid"
-                disabled={busy}
-                before={busyAction === 'approve' ? <Spinner size="100" /> : undefined}
-                onClick={() => void handleApprove('full')}
-              >
-                <Text size="B400">
-                  {dt('featureUi.desktopAccess.actions.allowFullAccess', 'Allow Full Access')}
-                </Text>
-              </Button>
-            </div>
-          </>
-        )}
-      </>
-    );
-  };
-
   const identity = outcome ?? (incoming && inviteIdentity(incoming));
-  const agent = identity?.agentName ?? '';
+  const intro = identity && (
+    <MacAccessIdentity
+      agent={identity.agentName}
+      agentUserId={identity.agentUserId}
+      agentDeviceId={identity.agentDeviceId}
+      requester={identity.requester}
+      requesterDeviceId={identity.requesterDeviceId}
+      installName={identity.installName}
+      shared={identity.shared}
+    />
+  );
   const title =
     outcome?.kind === 'error'
-      ? dt('featureUi.desktopAccess.incoming.failedTitle', 'Could not pair {{agent}}', { agent })
+      ? dt('featureUi.desktopAccess.incoming.failedTitle', 'Could not pair')
       : outcome?.kind === 'paired'
-        ? dt('featureUi.desktopAccess.title.manageAgent', '{{agent}} on this Mac', { agent })
+        ? dt('featureUi.desktopAccess.title.default', 'Mac Computer Access')
         : showLimits
-          ? dt('featureUi.desktopAccess.title.chooseLimits', 'Choose limits for {{agent}}', {
-              agent,
-            })
-          : dt('featureUi.desktopAccess.incoming.title', 'Pair {{agent}} from {{requester}}?', {
-              agent,
-              requester: incoming?.invite.requester_label ?? '',
-            });
+          ? dt('featureUi.desktopAccess.title.chooseLimits', 'Choose limits')
+          : dt('featureUi.desktopAccess.incoming.title', 'Pairing request');
+
+  const renderContent = () => {
+    if (outcome) {
+      const guiReady = deviceSnapshot?.permissions.gui_permissions_ready;
+      return (
+        <MacAccessPanel
+          footer={
+            <MacAccessButton tone="primary" onClick={handleClose}>
+              {outcome.kind === 'error'
+                ? dt('featureUi.desktopAccess.actions.close', 'Close')
+                : dt('featureUi.desktopAccess.actions.done', 'Done')}
+            </MacAccessButton>
+          }
+        >
+          {intro}
+          {outcome.kind === 'error' ? (
+            <MacAccessNotice tone="critical">{outcome.message}</MacAccessNotice>
+          ) : (
+            deviceSnapshot && (
+              <>
+                <MacAccessNotice tone={guiReady ? 'success' : 'warning'} alert={false}>
+                  {!guiReady
+                    ? waitingForPermissions(dt, Boolean(snapshot?.status?.shell.ready))
+                    : outcome.mode === 'full'
+                      ? dt('featureUi.desktopAccess.status.fullAccessActive', 'Full Access active')
+                      : dt(
+                          'featureUi.desktopAccess.banner.restrictedActive',
+                          'Restricted access active on this Mac.'
+                        )}
+                </MacAccessNotice>
+                <PermissionsRow
+                  snapshot={deviceSnapshot}
+                  offerDirectCapture={hasDesktopGuiPolicy(snapshot?.status?.config)}
+                />
+              </>
+            )
+          )}
+        </MacAccessPanel>
+      );
+    }
+    if (!incoming) return null;
+    const { agent_name: agentName, requester_label: requester, sas_code: code } = incoming.invite;
+    const verification = (
+      <>
+        {intro}
+        <VerificationCode code={code} testId="incoming-sas-code" />
+        <Text size="T300">
+          {dt(
+            'featureUi.desktopAccess.incoming.sasHint',
+            'Make sure this 6-digit code matches {{requester}} before approving.',
+            { requester: requester }
+          )}
+        </Text>
+      </>
+    );
+    return showLimits ? (
+      <ChooseLimitsForm
+        agentName={agentName}
+        intro={verification}
+        snapshot={snapshot}
+        busy={busy}
+        error={error}
+        onSave={(result: ChooseLimitsResult) => void handleApprove(result.mode, result.limits)}
+        onCancel={() => {
+          setShowLimits(false);
+          setError(null);
+        }}
+      />
+    ) : (
+      <MacAccessPanel
+        feedback={error && <MacAccessNotice tone="critical">{error}</MacAccessNotice>}
+        footer={
+          <>
+            <MacAccessButton
+              tone="primary"
+              disabled={busy}
+              pending={busyAction === 'approve'}
+              onClick={() => void handleApprove('full')}
+            >
+              {dt('featureUi.desktopAccess.actions.allowFullAccess', 'Allow Full Access')}
+            </MacAccessButton>
+            <MacAccessButton
+              disabled={busy}
+              onClick={() => {
+                setShowLimits(true);
+                setError(null);
+              }}
+            >
+              {dt('featureUi.desktopAccess.actions.chooseLimits', 'Choose limits...')}
+            </MacAccessButton>
+            <MacAccessButton fill="None" disabled={busy} onClick={() => void handleDecline()}>
+              {dt('featureUi.desktopAccess.incoming.decline', 'Decline')}
+            </MacAccessButton>
+          </>
+        }
+      >
+        {verification}
+        <Text size="T300">{fullAccessDisclosure(dt, agentName)}</Text>
+      </MacAccessPanel>
+    );
+  };
 
   return (
     <>
       <Modal500
         requestClose={handleClose}
         fitContent
+        focusDialog
         narrow={!showLimits}
         className={classNames(css.ModalDialog, showLimits && css.ModalDialogLimits)}
       >
-        <DesktopAccessModalHeader
-          title={title}
-          agentUserId={identity?.agentUserId}
-          deviceId={identity?.controllerDeviceId}
-          installName={identity?.installName}
-          shared={identity?.shared}
-          onClose={handleClose}
-        />
+        <DesktopAccessModalHeader title={title} onClose={handleClose} />
         {renderContent()}
       </Modal500>
       {uiaPrompt}

@@ -17,56 +17,98 @@ export const ModalDialogLimits = style({
   },
 });
 
-export const ModalHeader = style({
+const shortWindow = '(max-height: 32rem)';
+
+export const Panel = style({
+  display: 'flex',
+  flexDirection: 'column',
+  minBlockSize: 0,
+  inlineSize: '100%',
+  // Let very tall translated footers scroll rather than squeezing the body out of the dialog.
+  overflowY: 'auto',
+});
+
+export const PanelScroll = style({
+  selectors: { '&&': { minBlockSize: 'min(5rem, 25dvb)' } },
+  '@media': { [shortWindow]: { flex: '0 0 auto', overflow: 'visible' } },
+});
+
+export const PanelViewport = style({
+  '@media': { [shortWindow]: { selectors: { '&&': { overflow: 'visible' } } } },
+});
+
+export const WrapText = style({ minInlineSize: 0, overflowWrap: 'anywhere' });
+
+export const PanelContent = style([
+  WrapText,
+  { display: 'flex', flexDirection: 'column', gap: config.space.S400, padding: config.space.S400 },
+]);
+
+export const WrapAction = style([
+  WrapText,
+  {
+    maxInlineSize: '100%',
+    selectors: {
+      '&&': { whiteSpace: 'normal', lineHeight: 1.25, paddingBlock: config.space.S200 },
+    },
+  },
+]);
+
+export const DownloadAction = style([WrapAction, { textDecoration: 'none' }]);
+
+export const Row = style({
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'space-between',
-  gap: config.space.S300,
-  width: '100%',
-  paddingBlock: config.space.S300,
-  paddingInline: config.space.S400,
-  borderBlockEnd: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
-  flexShrink: 0,
-});
-
-export const ModalBody = style({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: config.space.S400,
-  width: '100%',
-  padding: config.space.S400,
-  overflowY: 'auto',
-  flex: '1 1 auto',
-  minHeight: 0,
-});
-
-globalStyle(`${ModalBody} > *`, {
-  flexShrink: 0,
-});
-
-export const ModalStatusBar = style({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: config.space.S100,
-  width: '100%',
-  paddingBlock: config.space.S200,
-  paddingInline: config.space.S400,
-  borderBlockStart: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
-  flexShrink: 0,
-});
-
-export const ModalFooter = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'flex-end',
   flexWrap: 'wrap',
   gap: config.space.S200,
-  width: '100%',
-  paddingBlock: config.space.S300,
-  paddingInline: config.space.S400,
-  borderBlockStart: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
-  flexShrink: 0,
+  padding: config.space.S200,
 });
+
+export const Allowed = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: config.space.S100,
+});
+
+export const RowText = style([WrapText, { flex: '1 1 min(100%, 14rem)' }]);
+
+const notice = style([WrapText, { display: 'flex', alignItems: 'start', gap: config.space.S200 }]);
+globalStyle(`${notice} > svg`, { flexShrink: 0, marginBlockStart: toRem(2) });
+
+export const Notice = styleVariants({
+  warning: [notice, { color: color.Warning.Main, fontWeight: 600 }],
+  critical: [notice, { color: color.Critical.Main }],
+  success: [notice, { color: color.Success.Main, fontWeight: 600 }],
+});
+
+export const VerificationDigits = style({
+  fontSize: toRem(28),
+  fontWeight: 600,
+  letterSpacing: '0.18em',
+  fontVariantNumeric: 'tabular-nums',
+  userSelect: 'all',
+});
+
+export const OptionGrid = style({
+  display: 'grid',
+  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+  gap: config.space.S100,
+  '@media': { '(max-width: 26rem)': { gridTemplateColumns: 'minmax(0, 1fr)' } },
+});
+
+export const Choice = style({
+  selectors: { '&&': { justifyContent: 'start', textAlign: 'start' } },
+});
+
+export const Block = style({ display: 'block' });
+
+export const PickerDetail = style([Block, WrapText, { fontFamily: 'monospace' }]);
+
+export const PickerRow = style([
+  WrapAction,
+  { width: '100%', selectors: { '&&': { justifyContent: 'start', textAlign: 'start' } } },
+]);
 
 export const StatusPill = style({
   display: 'inline-flex',
@@ -148,287 +190,40 @@ export const StatusBannerTone = styleVariants({
   },
 });
 
-export const DisclosureBox = style({
-  padding: config.space.S300,
-  borderRadius: config.radii.R400,
-  backgroundColor: color.SurfaceVariant.Container,
-  border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
-});
+export const PairedComputersList = style({ listStyle: 'none', margin: 0, padding: 0 });
 
-export const PermissionList = style({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: config.space.S200,
-});
-
-export const PermissionItem = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: config.space.S300,
-  paddingBlock: config.space.S200,
-  paddingInline: config.space.S300,
-  borderRadius: config.radii.R400,
-  backgroundColor: color.SurfaceVariant.Container,
-  border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
-  flexWrap: 'wrap',
-});
-
-export const PairedComputersList = style([
-  PermissionList,
-  { listStyle: 'none', margin: 0, padding: 0 },
-]);
+export const EditComputer = style([WrapText, { flex: '1 1 100%' }]);
 
 export const ComputerRename = style({
-  selectors: {
-    '&[aria-disabled="true"]': { opacity: 0.5, cursor: 'default', pointerEvents: 'none' },
-  },
-});
-
-export const PairedComputerText = style({
-  flex: '1 1 auto',
-  minInlineSize: 0,
-  maxInlineSize: '100%',
-  overflowWrap: 'anywhere',
-});
-
-export const SasCodeBox = style({
-  display: 'flex',
-  flexDirection: 'column',
-  alignItems: 'center',
-  gap: config.space.S100,
-  paddingBlock: config.space.S400,
-  paddingInline: config.space.S300,
-  borderRadius: config.radii.R400,
-  backgroundColor: color.Background.Container,
-  border: `${config.borderWidth.B300} solid ${color.Primary.ContainerLine}`,
-});
-
-export const SasCodeDigits = style({
-  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-  fontSize: toRem(28),
-  fontWeight: 700,
-  letterSpacing: toRem(6),
-  fontVariantNumeric: 'tabular-nums',
-  userSelect: 'all',
-});
-
-export const AgentPickerButton = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: config.space.S300,
-  width: '100%',
-  paddingBlock: config.space.S300,
-  paddingInline: config.space.S300,
-  textAlign: 'start',
-  font: 'inherit',
-  color: 'inherit',
-  cursor: 'pointer',
-  borderRadius: config.radii.R400,
-  border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
-  backgroundColor: color.SurfaceVariant.Container,
-  selectors: {
-    '&:hover': {
-      backgroundColor: color.SurfaceVariant.ContainerHover,
-    },
-    '&:focus-visible': {
-      outline: `2px solid ${color.Primary.Main}`,
-      outlineOffset: toRem(2),
-    },
-  },
+  selectors: { '&[aria-disabled="true"]': { opacity: 0.5, cursor: 'default' } },
 });
 
 export const LimitsSection = style({
   display: 'flex',
   flexDirection: 'column',
-  gap: config.space.S400,
-  padding: config.space.S400,
-  borderRadius: config.radii.R400,
-  backgroundColor: color.SurfaceVariant.Container,
-  border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
-  flexShrink: 0,
+  gap: config.space.S300,
+  borderBlockStart: `1px solid ${color.Surface.ContainerLine}`,
+  paddingBlockStart: config.space.S300,
 });
 
-export const LimitsSubsection = style({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: config.space.S200,
-});
-
-export const LimitsSubsectionTitle = style({
-  fontWeight: 600,
-});
-
-export const LimitsChoiceGrid = style({
-  display: 'grid',
-  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-  gap: config.space.S200,
-  '@media': {
-    '(max-width: 520px)': {
-      gridTemplateColumns: '1fr',
-    },
-  },
-});
-
-export const LimitsToggleGroup = style({
-  display: 'flex',
-  flexDirection: 'column',
-  borderRadius: config.radii.R300,
-  backgroundColor: color.Surface.Container,
-  border: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
-  overflow: 'hidden',
-});
-
-export const LimitsToggleRow = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: config.space.S200,
-  paddingBlock: config.space.S200,
-  paddingInline: config.space.S300,
-  selectors: {
-    '& + &': {
-      borderBlockStart: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
-    },
-  },
-});
-
-export const LimitsOptionButton = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: config.space.S200,
-  width: '100%',
-  minHeight: toRem(40),
-  paddingBlock: config.space.S200,
-  paddingInline: config.space.S300,
-  textAlign: 'start',
-  font: 'inherit',
-  color: 'inherit',
-  cursor: 'pointer',
-  borderRadius: config.radii.R300,
-  border: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
-  backgroundColor: color.Surface.Container,
-  selectors: {
-    '&:hover:not(:disabled)': {
-      backgroundColor: color.Surface.ContainerHover,
-    },
-    '&:focus-visible': {
-      outline: `2px solid ${color.Primary.Main}`,
-      outlineOffset: toRem(2),
-    },
-    '&:disabled': {
-      opacity: 0.6,
-      cursor: 'default',
-    },
-  },
-});
-
-globalStyle(`${LimitsOptionButton} svg`, {
-  flexShrink: 0,
-});
-
-export const LimitsOptionSelected = style({
-  borderColor: color.Primary.Main,
-  backgroundColor: color.Primary.Container,
-  color: color.Primary.OnContainer,
-  selectors: {
-    '&:hover:not(:disabled)': {
-      backgroundColor: color.Primary.ContainerHover,
-    },
-  },
-});
-
-export const ChecklistBox = style({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: toRem(2),
-  maxHeight: toRem(220),
-  overflowY: 'auto',
-  padding: config.space.S100,
-  borderRadius: config.radii.R300,
-  backgroundColor: color.Surface.Container,
-  border: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
-});
+export const AppList = style({ maxBlockSize: 'min(13.5rem, 55dvb)', padding: toRem(2) });
 
 export const ChecklistRow = style({
   display: 'flex',
   alignItems: 'center',
   gap: config.space.S200,
-  flexShrink: 0,
-  paddingBlock: config.space.S200,
-  paddingInline: config.space.S200,
-  borderRadius: config.radii.R300,
+  padding: config.space.S200,
   cursor: 'pointer',
   selectors: {
-    '&:hover:not([data-disabled="true"])': {
-      backgroundColor: color.Surface.ContainerHover,
-    },
-    '&[data-disabled="true"]': {
-      cursor: 'default',
-    },
-    '&:has(input:focus-visible)': {
-      outline: `2px solid ${color.Primary.Main}`,
-      outlineOffset: toRem(-2),
-    },
+    '&[data-disabled="true"]': { cursor: 'default', opacity: 0.6 },
+    '&:has(input:focus-visible)': { outline: `2px solid ${color.Primary.Main}`, outlineOffset: -2 },
   },
 });
 
-export const ChecklistRowText = style({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: toRem(2),
-  flex: '1 1 auto',
-  minWidth: 0,
-});
-
-globalStyle(`${ChecklistRow}[data-disabled="true"] ${ChecklistRowText}`, {
-  opacity: 0.6,
-});
-
-globalStyle(`${ChecklistRow} input:focus-visible`, {
-  outline: 'none',
-});
-
-export const FolderRow = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: config.space.S200,
-  paddingBlock: config.space.S100,
-  paddingInline: config.space.S200,
-  borderRadius: config.radii.R300,
-  backgroundColor: color.Surface.Container,
-  border: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
-});
-
-export const FolderPath = style({
-  flex: '1 1 auto',
-  minWidth: 0,
-});
-
-globalStyle(`${FolderRow} button`, {
-  flexShrink: 0,
-});
-
-export const CodeCopyBox = style({
-  display: 'flex',
-  alignItems: 'center',
-  gap: config.space.S200,
-  maxWidth: '100%',
-  paddingBlock: config.space.S100,
-  paddingInlineStart: config.space.S300,
-  paddingInlineEnd: config.space.S100,
-  borderRadius: config.radii.R300,
-  backgroundColor: color.Background.Container,
-  border: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
-});
-
-export const MonospaceText = style({
-  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-  overflowWrap: 'anywhere',
-});
+export const MonospaceText = style([
+  WrapText,
+  { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace' },
+]);
 
 export const ShellApprovalRoot = style({
   display: 'flex',

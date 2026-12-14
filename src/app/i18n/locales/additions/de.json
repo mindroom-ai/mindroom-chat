@@ -1322,9 +1322,9 @@
       "incoming": {
         "controllerDevice": "Gerät: {{device}}",
         "decline": "Ablehnen",
-        "failedTitle": "{{agent}} konnte nicht gekoppelt werden",
+        "failedTitle": "Kopplung fehlgeschlagen",
         "sasHint": "Stelle vor dem Bestätigen sicher, dass dieser 6-stellige Code mit {{requester}} übereinstimmt.",
-        "title": "{{agent}} von {{requester}} koppeln?"
+        "title": "Kopplungsanfrage"
       },
       "limits": {
         "addFolder": "Ordner hinzufügen...",
@@ -1344,7 +1344,7 @@
         "needCapability": "Aktiviere Vollbild, mindestens eine App, einen Ordner oder Shell-Befehle.",
         "noAppsFound": "Keine installierten Mac-Apps gefunden.",
         "noFolders": "Keine schreibgeschützten Ordner hinzugefügt.",
-        "perAgentHeading": "Steuerung und Shell-Freigabe für {{agent}} (pro Agent)",
+        "perAgentHeading": "Grenzen pro Agent",
         "removeFolder": "Entfernen",
         "save": "Mit Grenzen erlauben",
         "saveChanges": "Grenzen speichern",
@@ -1462,9 +1462,9 @@
       "title": {
         "allowFull": "{{agent}} Vollzugriff auf diesen Mac erlauben?",
         "browserPair": "{{agent}} Zugriff auf deinen Mac geben",
-        "chooseLimits": "Grenzen für {{agent}} festlegen",
+        "chooseLimits": "Grenzen festlegen",
         "default": "Mac-Computerzugriff",
-        "editLimits": "Grenzen für {{agent}} bearbeiten",
+        "editLimits": "Grenzen bearbeiten",
         "manageAgent": "{{agent}} auf diesem Mac",
         "pickAgent": "Einem Agenten Zugriff auf diesen Mac geben"
       },

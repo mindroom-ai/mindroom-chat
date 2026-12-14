@@ -31,7 +31,7 @@ import {
   type RoomAgentMember,
   type RoomMindroomAgent,
 } from './desktopAccessHelpers';
-import { DesktopAccessModalHeader } from './DesktopAccessModalHeader';
+import { DesktopAccessModalHeader, MacAccessIdentity } from './DesktopAccessModalHeader';
 import {
   desktopAccessProgressText,
   DesktopAccessAgentPicker,
@@ -300,31 +300,20 @@ export function DesktopAccessModalContent({
     !relayTarget &&
     !limitsOpen &&
     (agents.length === 0 || (activeAgent && !ownedAgent && !pairedController));
-  const title = showBlockedAgent
-    ? dt('featureUi.desktopAccess.title.default', 'Mac Computer Access')
-    : !activeAgent
-      ? dt('featureUi.desktopAccess.title.pickAgent', 'Give an agent access to this Mac')
-      : !desktopAvailable
-        ? dt('featureUi.desktopAccess.title.browserPair', 'Give {{agent}} access to your Mac', {
-            agent: activeAgent.displayName,
-          })
-        : limitsOpen
-          ? pairedController
-            ? dt('featureUi.desktopAccess.title.editLimits', 'Edit limits for {{agent}}', {
-                agent: activeAgent.displayName,
-              })
-            : dt('featureUi.desktopAccess.title.chooseLimits', 'Choose limits for {{agent}}', {
-                agent: activeAgent.displayName,
-              })
-          : pairedController || resumeKey
-            ? dt('featureUi.desktopAccess.title.manageAgent', '{{agent}} on this Mac', {
-                agent: activeAgent.displayName,
-              })
-            : dt(
-                'featureUi.desktopAccess.title.allowFull',
-                'Allow {{agent}} full access to this Mac?',
-                { agent: activeAgent.displayName }
-              );
+  const title = limitsOpen
+    ? pairedController
+      ? dt('featureUi.desktopAccess.title.editLimits', 'Edit limits')
+      : dt('featureUi.desktopAccess.title.chooseLimits', 'Choose limits')
+    : dt('featureUi.desktopAccess.title.default', 'Mac Computer Access');
+  const intro = activeAgent && (
+    <MacAccessIdentity
+      agent={activeAgent.displayName}
+      agentUserId={activeAgent.userId}
+      agentDeviceId={pairedController?.device_id}
+      installName={ownedAgent?.installName}
+      shared={shared}
+    />
+  );
 
   const rosterView = roster && (
     <PairedComputersSection key={activeAgent?.userId} {...roster} showEmpty={!!pairedController} />
@@ -334,6 +323,7 @@ export function DesktopAccessModalContent({
     if (resumeKey && !pairedController) {
       return (
         <DesktopAccessBlocked
+          intro={intro}
           message={
             !loading
               ? dt(
@@ -365,6 +355,7 @@ export function DesktopAccessModalContent({
                 );
       return (
         <DesktopAccessBlocked
+          intro={intro}
           message={message}
           loading={loading}
           warning={failed}
@@ -397,6 +388,7 @@ export function DesktopAccessModalContent({
       return (
         <BrowserPairSection
           key={activeAgent.userId}
+          intro={intro}
           mx={mx}
           agent={activeAgent}
           requireShared={shared || undefined}
@@ -417,7 +409,9 @@ export function DesktopAccessModalContent({
     }
 
     if (unavailable && !pairedController) {
-      return <DesktopAccessBlocked message={unavailable} warning onClose={handleClose} />;
+      return (
+        <DesktopAccessBlocked intro={intro} message={unavailable} warning onClose={handleClose} />
+      );
     }
 
     const progressText = step ? desktopAccessProgressText(dt, step, activeAgent.displayName) : null;
@@ -426,7 +420,7 @@ export function DesktopAccessModalContent({
         <ChooseLimitsForm
           key={activeAgent.userId}
           agentName={activeAgent.displayName}
-          agentUserId={activeAgent.userId}
+          intro={intro}
           snapshot={snapshot}
           controllerKey={pairedController?.controller_key}
           reviewingResume={limitsMode === 'resume'}
@@ -463,6 +457,7 @@ export function DesktopAccessModalContent({
               : unownedAgent);
       return (
         <DesktopAccessManage
+          intro={intro}
           agent={activeAgent.displayName}
           controllerKey={pairedController.controller_key}
           snapshot={snapshot}
@@ -488,6 +483,7 @@ export function DesktopAccessModalContent({
 
     return (
       <DesktopAccessConsent
+        intro={intro}
         agent={activeAgent.displayName}
         busy={busy}
         pairing={busyAction === 'pair'}
@@ -504,13 +500,7 @@ export function DesktopAccessModalContent({
 
   return (
     <>
-      <DesktopAccessModalHeader
-        title={title}
-        agentUserId={activeAgent?.userId}
-        installName={ownedAgent ? ownedAgent.installName : undefined}
-        shared={shared}
-        onClose={handleClose}
-      />
+      <DesktopAccessModalHeader title={title} onClose={handleClose} />
       {renderContent()}
     </>
   );

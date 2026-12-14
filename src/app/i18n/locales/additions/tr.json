@@ -1322,9 +1322,9 @@
       "incoming": {
         "controllerDevice": "Cihaz: {{device}}",
         "decline": "Reddet",
-        "failedTitle": "{{agent}} eşleştirilemedi",
+        "failedTitle": "Eşleştirme başarısız",
         "sasHint": "Onaylamadan önce bu 6 haneli kodun {{requester}} ile eşleştiğinden emin olun.",
-        "title": "{{requester}} üzerinden {{agent}} eşleştirilsin mi?"
+        "title": "Eşleştirme isteği"
       },
       "limits": {
         "addFolder": "Klasör ekle...",
@@ -1344,7 +1344,7 @@
         "needCapability": "Tam ekranı, en az bir uygulamayı, bir klasörü veya kabuk komutlarını etkinleştirin.",
         "noAppsFound": "Yüklü Mac uygulaması bulunamadı.",
         "noFolders": "Salt okunur klasör eklenmedi.",
-        "perAgentHeading": "{{agent}} için kontrol ve kabuk onayı (ajan başına)",
+        "perAgentHeading": "Ajana özel sınırlar",
         "removeFolder": "Kaldır",
         "save": "Sınırlarla izin ver",
         "saveChanges": "Sınırları kaydet",
@@ -1462,9 +1462,9 @@
       "title": {
         "allowFull": "{{agent}} ajanına bu Mac için tam erişim verilsin mi?",
         "browserPair": "{{agent}} ajanına Mac'inize erişim verin",
-        "chooseLimits": "{{agent}} için sınırları seçin",
+        "chooseLimits": "Sınırları seç",
         "default": "Mac Bilgisayar Erişimi",
-        "editLimits": "{{agent}} için sınırları düzenleyin",
+        "editLimits": "Sınırları düzenle",
         "manageAgent": "Bu Mac'te {{agent}}",
         "pickAgent": "Bir ajana bu Mac için erişim verin"
       },

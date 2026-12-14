@@ -65,6 +65,7 @@ export function DesktopAccessModalDialog() {
       <Modal500
         requestClose={close}
         fitContent
+        focusDialog
         narrow={!limitsOpen}
         className={classNames(css.ModalDialog, limitsOpen && css.ModalDialogLimits)}
       >

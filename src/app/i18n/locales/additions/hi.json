@@ -1322,9 +1322,9 @@
       "incoming": {
         "controllerDevice": "डिवाइस: {{device}}",
         "decline": "अस्वीकार करें",
-        "failedTitle": "{{agent}} को पेयर नहीं किया जा सका",
+        "failedTitle": "पेयर नहीं किया जा सका",
         "sasHint": "स्वीकृत करने से पहले सुनिश्चित करें कि यह 6-अंकीय कोड {{requester}} से मेल खाता है।",
-        "title": "{{requester}} से {{agent}} को पेयर करें?"
+        "title": "पेयरिंग का अनुरोध"
       },
       "limits": {
         "addFolder": "फ़ोल्डर जोड़ें...",
@@ -1344,7 +1344,7 @@
         "needCapability": "फ़ुल स्क्रीन, कम से कम एक ऐप, एक फ़ोल्डर या शेल कमांड सक्षम करें।",
         "noAppsFound": "कोई इंस्टॉल किया गया Mac ऐप नहीं मिला।",
         "noFolders": "कोई केवल-पढ़ने योग्य फ़ोल्डर नहीं जोड़ा गया।",
-        "perAgentHeading": "{{agent}} के लिए नियंत्रण और शेल स्वीकृति (प्रति एजेंट)",
+        "perAgentHeading": "प्रति एजेंट की सीमाएँ",
         "removeFolder": "हटाएँ",
         "save": "सीमाओं के साथ अनुमति दें",
         "saveChanges": "सीमाएँ सहेजें",
@@ -1462,9 +1462,9 @@
       "title": {
         "allowFull": "क्या {{agent}} को इस Mac का पूर्ण एक्सेस दें?",
         "browserPair": "{{agent}} को अपने Mac का एक्सेस दें",
-        "chooseLimits": "{{agent}} के लिए सीमाएँ चुनें",
+        "chooseLimits": "सीमाएँ चुनें",
         "default": "Mac कंप्यूटर एक्सेस",
-        "editLimits": "{{agent}} की सीमाएँ संपादित करें",
+        "editLimits": "सीमाएँ संपादित करें",
         "manageAgent": "इस Mac पर {{agent}}",
         "pickAgent": "किसी एजेंट को इस Mac का एक्सेस दें"
       },

@@ -1410,9 +1410,9 @@
       "incoming": {
         "controllerDevice": "الجهاز: ⁨{{device}}⁩",
         "decline": "رفض",
-        "failedTitle": "تعذّر إقران ⁨{{agent}}⁩",
+        "failedTitle": "تعذّر الإقران",
         "sasHint": "تأكّد من تطابق هذا الرمز المكوّن من 6 أرقام مع ⁨{{requester}}⁩ قبل الموافقة.",
-        "title": "إقران ⁨{{agent}}⁩ من ⁨{{requester}}⁩؟"
+        "title": "طلب إقران"
       },
       "limits": {
         "addFolder": "إضافة مجلد...",
@@ -1432,7 +1432,7 @@
         "needCapability": "فعّل ملء الشاشة أو تطبيقاً واحداً على الأقل أو مجلداً أو أوامر الصدفة.",
         "noAppsFound": "لم يتم العثور على تطبيقات Mac مثبّتة.",
         "noFolders": "لم تتم إضافة مجلدات للقراءة فقط.",
-        "perAgentHeading": "التحكم والموافقة على الصدفة لـ ⁨{{agent}}⁩ (لكل وكيل)",
+        "perAgentHeading": "حدود كل وكيل",
         "removeFolder": "إزالة",
         "save": "السماح بحدود",
         "saveChanges": "حفظ الحدود",
@@ -1558,9 +1558,9 @@
       "title": {
         "allowFull": "هل تسمح لـ ⁨{{agent}}⁩ بالوصول الكامل إلى جهاز Mac هذا؟",
         "browserPair": "منح ⁨{{agent}}⁩ حق الوصول إلى جهاز Mac",
-        "chooseLimits": "اختيار الحدود لـ ⁨{{agent}}⁩",
+        "chooseLimits": "اختيار الحدود",
         "default": "الوصول إلى جهاز Mac",
-        "editLimits": "تعديل الحدود لـ ⁨{{agent}}⁩",
+        "editLimits": "تعديل الحدود",
         "manageAgent": "⁨{{agent}}⁩ على جهاز Mac هذا",
         "pickAgent": "منح وكيل حق الوصول إلى جهاز Mac هذا"
       },

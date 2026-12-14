@@ -1300,9 +1300,9 @@
       "incoming": {
         "controllerDevice": "设备：{{device}}",
         "decline": "拒绝",
-        "failedTitle": "无法配对 {{agent}}",
+        "failedTitle": "无法配对",
         "sasHint": "批准前请确保此 6 位验证码与 {{requester}} 一致。",
-        "title": "是否接受来自 {{requester}} 的 {{agent}} 配对请求？"
+        "title": "配对请求"
       },
       "limits": {
         "addFolder": "添加文件夹...",
@@ -1322,7 +1322,7 @@
         "needCapability": "请至少启用全屏、一个应用、一个文件夹或 Shell 命令。",
         "noAppsFound": "未找到已安装的 Mac 应用。",
         "noFolders": "尚未添加只读文件夹。",
-        "perAgentHeading": "{{agent}} 的控制与 Shell 审批（按智能体）",
+        "perAgentHeading": "各智能体的限制",
         "removeFolder": "移除",
         "save": "按限制允许",
         "saveChanges": "保存限制",
@@ -1438,9 +1438,9 @@
       "title": {
         "allowFull": "允许 {{agent}} 完全访问此 Mac？",
         "browserPair": "授予 {{agent}} 访问你的 Mac 的权限",
-        "chooseLimits": "为 {{agent}} 选择限制",
+        "chooseLimits": "选择限制",
         "default": "Mac 电脑访问",
-        "editLimits": "编辑 {{agent}} 的限制",
+        "editLimits": "编辑限制",
         "manageAgent": "此 Mac 上的 {{agent}}",
         "pickAgent": "授予智能体访问此 Mac 的权限"
       },

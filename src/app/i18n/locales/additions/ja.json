@@ -1300,9 +1300,9 @@
       "incoming": {
         "controllerDevice": "デバイス：{{device}}",
         "decline": "拒否",
-        "failedTitle": "{{agent}} をペアリングできませんでした",
+        "failedTitle": "ペアリングできませんでした",
         "sasHint": "承認する前に、この 6 桁のコードが {{requester}} と一致していることを確認してください。",
-        "title": "{{requester}} から {{agent}} をペアリングしますか？"
+        "title": "ペアリングのリクエスト"
       },
       "limits": {
         "addFolder": "フォルダを追加...",
@@ -1322,7 +1322,7 @@
         "needCapability": "フルスクリーン、1 つ以上のアプリ、フォルダ、またはシェルコマンドを有効にしてください。",
         "noAppsFound": "インストール済みの Mac アプリが見つかりません。",
         "noFolders": "読み取り専用フォルダは追加されていません。",
-        "perAgentHeading": "{{agent}} の操作とシェル承認 (エージェント別)",
+        "perAgentHeading": "エージェント別の制限",
         "removeFolder": "削除",
         "save": "制限付きで許可",
         "saveChanges": "制限を保存",
@@ -1438,9 +1438,9 @@
       "title": {
         "allowFull": "{{agent}} にこの Mac へのフルアクセスを許可しますか？",
         "browserPair": "{{agent}} に Mac へのアクセスを許可",
-        "chooseLimits": "{{agent}} の制限を選択",
+        "chooseLimits": "制限を選択",
         "default": "Mac コンピューターアクセス",
-        "editLimits": "{{agent}} の制限を編集",
+        "editLimits": "制限を編集",
         "manageAgent": "この Mac の {{agent}}",
         "pickAgent": "エージェントにこの Mac へのアクセスを許可"
       },

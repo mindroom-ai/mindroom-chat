@@ -449,7 +449,7 @@ function ThisMacSettings({
             >
               <PermissionsRow
                 snapshot={deviceSnapshot}
-                showWhenAllGranted
+                showGranted
                 offerDirectCapture={
                   busyKey === null &&
                   accounts.some(({ status }) => hasDesktopGuiPolicy(status.config))

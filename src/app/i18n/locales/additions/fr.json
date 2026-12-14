@@ -1344,9 +1344,9 @@
       "incoming": {
         "controllerDevice": "Appareil : {{device}}",
         "decline": "Refuser",
-        "failedTitle": "Impossible d'associer {{agent}}",
+        "failedTitle": "Association impossible",
         "sasHint": "Vérifiez que ce code à 6 chiffres correspond à {{requester}} avant d'approuver.",
-        "title": "Associer {{agent}} depuis {{requester}} ?"
+        "title": "Demande d’association"
       },
       "limits": {
         "addFolder": "Ajouter un dossier...",
@@ -1366,7 +1366,7 @@
         "needCapability": "Activez le plein écran, au moins une application, un dossier ou les commandes shell.",
         "noAppsFound": "Aucune application Mac installée trouvée.",
         "noFolders": "Aucun dossier en lecture seule ajouté.",
-        "perAgentHeading": "Contrôle et approbation du shell pour {{agent}} (par agent)",
+        "perAgentHeading": "Limites par agent",
         "removeFolder": "Retirer",
         "save": "Autoriser avec limites",
         "saveChanges": "Enregistrer les limites",
@@ -1486,9 +1486,9 @@
       "title": {
         "allowFull": "Autoriser {{agent}} à accéder totalement à ce Mac ?",
         "browserPair": "Donner à {{agent}} l'accès à votre Mac",
-        "chooseLimits": "Choisir des limites pour {{agent}}",
+        "chooseLimits": "Choisir des limites",
         "default": "Accès à l'ordinateur Mac",
-        "editLimits": "Modifier les limites pour {{agent}}",
+        "editLimits": "Modifier les limites",
         "manageAgent": "{{agent}} sur ce Mac",
         "pickAgent": "Donner à un agent l'accès à ce Mac"
       },

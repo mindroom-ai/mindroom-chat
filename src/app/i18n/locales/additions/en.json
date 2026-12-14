@@ -1322,9 +1322,9 @@
       "incoming": {
         "controllerDevice": "Device: {{device}}",
         "decline": "Decline",
-        "failedTitle": "Could not pair {{agent}}",
+        "failedTitle": "Could not pair",
         "sasHint": "Make sure this 6-digit code matches {{requester}} before approving.",
-        "title": "Pair {{agent}} from {{requester}}?"
+        "title": "Pairing request"
       },
       "limits": {
         "addFolder": "Add folder...",
@@ -1344,7 +1344,7 @@
         "needCapability": "Enable full screen, at least one app, a folder, or shell commands.",
         "noAppsFound": "No installed Mac apps found.",
         "noFolders": "No read-only folders added.",
-        "perAgentHeading": "Control & shell approval for {{agent}} (per-agent)",
+        "perAgentHeading": "Per-agent limits",
         "removeFolder": "Remove",
         "save": "Allow with limits",
         "saveChanges": "Save limits",
@@ -1462,9 +1462,9 @@
       "title": {
         "allowFull": "Allow {{agent}} full access to this Mac?",
         "browserPair": "Give {{agent}} access to your Mac",
-        "chooseLimits": "Choose limits for {{agent}}",
+        "chooseLimits": "Choose limits",
         "default": "Mac Computer Access",
-        "editLimits": "Edit limits for {{agent}}",
+        "editLimits": "Edit limits",
         "manageAgent": "{{agent}} on this Mac",
         "pickAgent": "Give an agent access to this Mac"
       },

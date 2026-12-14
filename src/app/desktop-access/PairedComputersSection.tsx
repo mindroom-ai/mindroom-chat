@@ -1,7 +1,11 @@
-import { useId, useRef, useState, type ComponentProps } from 'react';
+import { useId, useRef, useState } from 'react';
 import classNames from 'classnames';
-import { Box, Button, Input, Text, color } from 'folds';
-import { InsetField } from '../ui/DialogChrome.css';
+import { Box, Text, color } from 'folds';
+import { isComposingKey } from '../lib/keyboard';
+import { SheetRow } from '../ui/DialogChrome.css';
+import { SectionLabel, SheetActions } from '../ui/kit/PropertyList';
+import { TextField } from '../ui/kit/TextField';
+import { MacAccessButton } from './MacAccessPanel';
 import { useDesktopT } from './desktopAccessHelpers';
 import {
   normalizeDesktopComputerLabel,
@@ -10,10 +14,6 @@ import {
 import * as css from './desktopAccess.css';
 
 const focusName = (input: HTMLInputElement | null) => input?.focus();
-const ComputerAction = (props: ComponentProps<typeof Button>) => (
-  <Button type="button" size="300" variant="Secondary" fill="Soft" {...props} />
-);
-
 export type PairedComputersSectionProps = {
   computers: DesktopPairedComputer[] | null;
   showEmpty?: boolean;
@@ -39,9 +39,8 @@ export function PairedComputersSection({
 }: PairedComputersSectionProps) {
   const dt = useDesktopT();
   const id = useId();
-  const heading = `${id}-heading`;
+  const heading = dt('featureUi.desktopAccess.computers.title', 'Paired computers');
   const hint = `${id}-hint`;
-  const validationId = `${id}-validation`;
   const [edit, setEdit] = useState<{ ref: string; value: string }>();
   const restoreFocusTo = useRef<string | undefined>(undefined);
   const closeEditor = (ref: string) => {
@@ -53,10 +52,8 @@ export function PairedComputersSection({
   const rows = computers ?? [];
   if (rows.length === 0 && !retry && (!showEmpty || !computers)) return null;
   return (
-    <Box as="section" direction="Column" gap="200" aria-labelledby={heading}>
-      <Text as="h3" size="H5" id={heading}>
-        {dt('featureUi.desktopAccess.computers.title', 'Paired computers')}
-      </Text>
+    <Box as="section" direction="Column" gap="200" aria-label={heading}>
+      <SectionLabel>{heading}</SectionLabel>
       {retry && (
         <Box alignItems="Center" gap="200" wrap="Wrap">
           <Text
@@ -75,9 +72,9 @@ export function PairedComputersSection({
                   'No response from the agent about paired computers.'
                 )}
           </Text>
-          <ComputerAction disabled={disabled || retry.pending} onClick={retry.onRetry}>
+          <MacAccessButton disabled={disabled || retry.pending} onClick={retry.onRetry}>
             {dt('featureUi.desktopAccess.actions.tryAgain', 'Try again')}
-          </ComputerAction>
+          </MacAccessButton>
         </Box>
       )}
       {rows.length === 0 ? (
@@ -99,9 +96,16 @@ export function PairedComputersSection({
             const nameId = `${id}-name-${index}`;
             const isLocal = ref === localPairingRef;
             const removeAction = removeActionFor(computer);
+            const save = () => {
+              if (rosterActionsDisabled || editedLabel === undefined) return;
+              void onRename(computer, editedLabel).then((ok) => {
+                if (ok) closeEditor(ref);
+              });
+            };
             const removeButton = removeAction && (
-              <ComputerAction
-                variant="Critical"
+              <MacAccessButton
+                size="sm"
+                tone="critical"
                 fill="None"
                 disabled={removeAction === 'disconnect' ? disabled : rosterActionsDisabled}
                 aria-describedby={removeAction === 'disconnect' ? nameId : `${nameId} ${hint}`}
@@ -110,11 +114,11 @@ export function PairedComputersSection({
                 {removeAction === 'disconnect'
                   ? dt('featureUi.desktopAccess.actions.disconnect', 'Disconnect')
                   : dt('featureUi.desktopAccess.computers.forget', 'Forget')}
-              </ComputerAction>
+              </MacAccessButton>
             );
             return (
-              <li key={ref} className={css.PermissionItem}>
-                <Box direction="Column" gap="100" className={css.PairedComputerText}>
+              <li key={ref} className={classNames(css.Row, SheetRow)}>
+                <Box direction="Column" gap="100" className={css.RowText}>
                   <Box alignItems="Center" gap="200" wrap="Wrap">
                     <Text size="T300" id={nameId} dir="auto">
                       {name}
@@ -140,73 +144,57 @@ export function PairedComputersSection({
                   )}
                 </Box>
                 {edit?.ref === ref ? (
-                  <Box
-                    as="form"
-                    direction="Column"
-                    gap="200"
-                    className={css.PairedComputerText}
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      if (rosterActionsDisabled || editedLabel === undefined) return;
-                      void onRename(computer, editedLabel).then((ok) => {
-                        if (ok) closeEditor(ref);
-                      });
-                    }}
-                  >
-                    <Input
+                  <Box direction="Column" gap="200" className={css.EditComputer}>
+                    <TextField
                       ref={focusName}
-                      className={InsetField}
                       dir="auto"
-                      size="300"
                       value={edit.value}
                       disabled={rosterActionsDisabled}
-                      aria-label={dt('featureUi.desktopAccess.computers.name', 'Computer name')}
-                      aria-invalid={editedLabel === undefined}
-                      aria-describedby={
-                        editedLabel === undefined ? `${nameId} ${validationId}` : nameId
+                      label={dt('featureUi.desktopAccess.computers.name', 'Computer name')}
+                      aria-describedby={nameId}
+                      error={
+                        editedLabel === undefined &&
+                        dt(
+                          'featureUi.desktopAccess.computers.invalidName',
+                          'Use printable characters only (up to 128 characters). Names cannot start with "pair:".'
+                        )
                       }
                       onKeyDown={(event) => {
-                        if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
-                        event.preventDefault();
-                        event.stopPropagation();
-                        closeEditor(ref);
+                        if (event.defaultPrevented || isComposingKey(event)) return;
+                        if (event.key === 'Enter') {
+                          event.preventDefault();
+                          save();
+                        } else if (event.key === 'Escape') {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          closeEditor(ref);
+                        }
                       }}
                       onChange={(event) => setEdit({ ref, value: event.target.value })}
                     />
-                    {editedLabel === undefined && (
-                      <Text
-                        id={validationId}
-                        size="T200"
-                        role="alert"
-                        style={{ color: color.Critical.Main }}
-                      >
-                        {dt(
-                          'featureUi.desktopAccess.computers.invalidName',
-                          'Use printable characters only (up to 128 characters). Names cannot start with "pair:".'
-                        )}
-                      </Text>
-                    )}
-                    <Box gap="100" wrap="Wrap">
-                      <ComputerAction
-                        type="submit"
-                        variant="Primary"
+                    <SheetActions>
+                      <MacAccessButton
+                        size="sm"
+                        tone="primary"
                         disabled={rosterActionsDisabled || editedLabel === undefined}
+                        onClick={save}
                       >
                         {dt('featureUi.desktopAccess.browserControl.save', 'Save')}
-                      </ComputerAction>
-                      <ComputerAction
+                      </MacAccessButton>
+                      <MacAccessButton
+                        size="sm"
                         fill="None"
                         disabled={disabled}
                         onClick={() => closeEditor(ref)}
                       >
                         {dt('featureUi.desktopAccess.actions.cancel', 'Cancel')}
-                      </ComputerAction>
-                      {removeAction === 'disconnect' && removeButton}
-                    </Box>
+                      </MacAccessButton>
+                    </SheetActions>
                   </Box>
                 ) : (
-                  <Box gap="100" wrap="Wrap">
-                    <ComputerAction
+                  <SheetActions>
+                    <MacAccessButton
+                      size="sm"
                       ref={(button: HTMLButtonElement | null) => {
                         if (button && restoreFocusTo.current === ref) {
                           restoreFocusTo.current = undefined;
@@ -223,10 +211,11 @@ export function PairedComputersSection({
                       }}
                     >
                       {dt('featureUi.desktopAccess.computers.rename', 'Rename')}
-                    </ComputerAction>
+                    </MacAccessButton>
                     {removeButton}
-                  </Box>
+                  </SheetActions>
                 )}
+                {edit?.ref === ref && removeAction === 'disconnect' && removeButton}
               </li>
             );
           })}

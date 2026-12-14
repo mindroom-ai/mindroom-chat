@@ -1,69 +1,109 @@
 import { Box, Text } from 'folds';
 import { DialogCloseButton } from '../ui/DialogChrome';
+import { SheetTitleBar } from '../ui/DialogChrome.css';
+import { Header } from '../ui/glass/GlassPrimitives';
+import { PropertyList, PropertyRow } from '../ui/kit/PropertyList';
+import { MacAccessNotice } from './MacAccessPanel';
 import { useDesktopT } from './desktopAccessHelpers';
 import * as css from './desktopAccess.css';
 
 export function DesktopAccessModalHeader({
   title,
-  agentUserId,
-  deviceId,
-  installName,
-  shared,
   onClose,
 }: {
   title: string;
-  agentUserId?: string;
-  deviceId?: string;
-  installName?: string;
-  shared?: boolean;
   onClose: () => void;
 }) {
   const dt = useDesktopT();
   return (
-    <div className={css.ModalHeader}>
-      <Box direction="Column" gap="100" style={{ minWidth: 0 }}>
-        <Text as="h2" size="H4" data-dialog-title="">
+    <Header size="500" className={SheetTitleBar}>
+      <Box grow="Yes">
+        <Text as="h2" size="H4" data-dialog-title="" className={css.WrapText}>
           {title}
         </Text>
-        {agentUserId && (
-          <Text
-            size="T200"
-            priority="300"
-            className={css.MonospaceText}
-            dir="ltr"
-            data-testid="desktop-access-agent-id"
-          >
-            {agentUserId}
-          </Text>
-        )}
-        {deviceId && (
-          <Text size="T200" priority="300" className={css.MonospaceText}>
-            {dt('featureUi.desktopAccess.incoming.controllerDevice', 'Device: {{device}}', {
-              device: deviceId,
-            })}
-          </Text>
-        )}
-        {installName && (
-          <Text size="T200" priority="300">
-            {dt('featureUi.desktopAccess.ownership.installation', 'Local MindRoom: {{name}}', {
-              name: installName,
-            })}
-          </Text>
-        )}
-        {shared && (
-          <Text size="T300">
-            {dt(
-              'featureUi.desktopAccess.consent.sharedDisclosure',
-              'An external operator runs this shared agent. Allow access only if you trust the operator.'
-            )}
-          </Text>
-        )}
       </Box>
       <DialogCloseButton
         label={dt('featureUi.desktopAccess.actions.close', 'Close')}
-        iconSize="100"
         onClick={onClose}
       />
-    </div>
+    </Header>
+  );
+}
+
+/** Keep complete identities in the scrollable content, not in the dialog's fixed title bar. */
+export function MacAccessIdentity({
+  agent,
+  agentUserId,
+  requester,
+  agentDeviceId,
+  requesterDeviceId,
+  installName,
+  shared,
+}: {
+  agent: string;
+  agentUserId: string;
+  requester?: string;
+  agentDeviceId?: string;
+  requesterDeviceId?: string;
+  installName?: string;
+  shared?: boolean;
+}) {
+  const dt = useDesktopT();
+  return (
+    <>
+      <PropertyList>
+        <PropertyRow label={dt('featureUi.desktopAccess.shellApproval.agentLabel', 'Agent')}>
+          <Text size="T300">
+            <bdi>{agent}</bdi>
+          </Text>
+          <Text
+            as="div"
+            size="T200"
+            priority="300"
+            className={css.MonospaceText}
+            data-testid="desktop-access-agent-id"
+          >
+            <bdi dir="ltr">{agentUserId}</bdi>
+          </Text>
+          {agentDeviceId && <DeviceIdentity id={agentDeviceId} />}
+          {installName && (
+            <Text size="T200" priority="300">
+              {dt('featureUi.desktopAccess.ownership.installation', 'Local MindRoom: {{name}}', {
+                name: installName,
+              })}
+            </Text>
+          )}
+        </PropertyRow>
+        {requester && (
+          <PropertyRow
+            label={dt('featureUi.desktopAccess.shellApproval.requesterLabel', 'Requester')}
+          >
+            <Text size="T300">
+              <bdi>{requester}</bdi>
+            </Text>
+            {requesterDeviceId && <DeviceIdentity id={requesterDeviceId} />}
+          </PropertyRow>
+        )}
+      </PropertyList>
+      {shared && (
+        <MacAccessNotice alert={false}>
+          {dt(
+            'featureUi.desktopAccess.consent.sharedDisclosure',
+            'An external operator runs this shared agent. Allow access only if you trust the operator.'
+          )}
+        </MacAccessNotice>
+      )}
+    </>
+  );
+}
+
+export function DeviceIdentity({ id }: { id: string }) {
+  const dt = useDesktopT();
+  return (
+    <Text size="T200" priority="300" className={css.WrapText}>
+      {dt('featureUi.desktopAccess.incoming.controllerDevice', 'Device: {{device}}', {
+        device: id,
+      })}
+    </Text>
   );
 }

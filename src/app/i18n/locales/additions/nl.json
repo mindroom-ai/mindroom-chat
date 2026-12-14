@@ -1322,9 +1322,9 @@
       "incoming": {
         "controllerDevice": "Apparaat: {{device}}",
         "decline": "Weigeren",
-        "failedTitle": "Kan {{agent}} niet koppelen",
+        "failedTitle": "Koppelen mislukt",
         "sasHint": "Controleer voor goedkeuring of deze 6-cijferige code overeenkomt met {{requester}}.",
-        "title": "{{agent}} koppelen vanaf {{requester}}?"
+        "title": "Koppelverzoek"
       },
       "limits": {
         "addFolder": "Map toevoegen...",
@@ -1344,7 +1344,7 @@
         "needCapability": "Schakel volledig scherm, minstens één app, een map of shell-opdrachten in.",
         "noAppsFound": "Geen geïnstalleerde Mac-apps gevonden.",
         "noFolders": "Geen alleen-lezen mappen toegevoegd.",
-        "perAgentHeading": "Bediening en shell-goedkeuring voor {{agent}} (per agent)",
+        "perAgentHeading": "Grenzen per agent",
         "removeFolder": "Verwijderen",
         "save": "Toestaan met grenzen",
         "saveChanges": "Grenzen opslaan",
@@ -1462,9 +1462,9 @@
       "title": {
         "allowFull": "{{agent}} volledige toegang tot deze Mac geven?",
         "browserPair": "Geef {{agent}} toegang tot je Mac",
-        "chooseLimits": "Grenzen kiezen voor {{agent}}",
+        "chooseLimits": "Grenzen kiezen",
         "default": "Mac-computertoegang",
-        "editLimits": "Grenzen bewerken voor {{agent}}",
+        "editLimits": "Grenzen bewerken",
         "manageAgent": "{{agent}} op deze Mac",
         "pickAgent": "Een agent toegang geven tot deze Mac"
       },

@@ -1344,9 +1344,9 @@
       "incoming": {
         "controllerDevice": "Dispositivo: {{device}}",
         "decline": "Rifiuta",
-        "failedTitle": "Impossibile associare {{agent}}",
+        "failedTitle": "Impossibile effettuare l’associazione",
         "sasHint": "Assicurati che questo codice a 6 cifre corrisponda a {{requester}} prima di approvare.",
-        "title": "Associare {{agent}} da {{requester}}?"
+        "title": "Richiesta di associazione"
       },
       "limits": {
         "addFolder": "Aggiungi cartella...",
@@ -1366,7 +1366,7 @@
         "needCapability": "Abilita schermo intero, almeno un'app, una cartella o i comandi shell.",
         "noAppsFound": "Nessuna app Mac installata trovata.",
         "noFolders": "Nessuna cartella in sola lettura aggiunta.",
-        "perAgentHeading": "Controllo e approvazione shell per {{agent}} (per agente)",
+        "perAgentHeading": "Limiti per agente",
         "removeFolder": "Rimuovi",
         "save": "Consenti con limiti",
         "saveChanges": "Salva limiti",
@@ -1486,9 +1486,9 @@
       "title": {
         "allowFull": "Consentire a {{agent}} l'accesso completo a questo Mac?",
         "browserPair": "Dai a {{agent}} accesso al tuo Mac",
-        "chooseLimits": "Scegli limiti per {{agent}}",
+        "chooseLimits": "Scegli limiti",
         "default": "Accesso al Mac",
-        "editLimits": "Modifica limiti per {{agent}}",
+        "editLimits": "Modifica limiti",
         "manageAgent": "{{agent}} su questo Mac",
         "pickAgent": "Dai accesso a un agente a questo Mac"
       },
