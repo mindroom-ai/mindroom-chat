@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { act as actInDom, StrictMode, useState, type JSX } from 'react';
 import { createRoot } from 'react-dom/client';
+import { Virtualizer } from '@tanstack/react-virtual';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MatrixEvent } from 'matrix-js-sdk';
 import { createRoomAutomaticFill } from './roomAutomaticFill';
 import {
@@ -11,9 +12,21 @@ import {
   type RoomFocusScrollControllerOptions,
   type RoomTimelineFocusItem,
 } from './roomFocusScrollController';
-import { useTimelineRowJumps } from './roomTimelineScroll';
+import { LiveReplyStore } from '../messages/live/liveReplyStore';
+import { useGestureBottomPins, useTimelineRowJumps } from './roomTimelineScroll';
+import { useViewScopedFlag } from './roomTimelineViewScope';
+import { useThreadBackPaginationController } from './threadBackPaginationController';
+import {
+  contentResizeEntries,
+  ingestLiveFrame,
+  stubResizeObserver,
+  stubScrollGeometry,
+} from './test-utils/liveEndFixture';
 import { useVirtualPaginator } from './useVirtualPaginator';
 import type { PendingThreadTarget, ThreadTargetCommands } from '../threads/open/threadSessionTypes';
+import { createBottomFollowOwner, requestBottomPin } from './bottomFollowOwner';
+import { useTimelineLiveEnd } from './timelineLiveEnd';
+import { applyVirtualizerScrollAdjustment, readVirtualizerHoldOffset } from './virtualizerPort';
 
 type Options = RoomFocusScrollControllerOptions;
 
@@ -64,7 +77,6 @@ const setup = (scrollArea: HTMLDivElement | null, overrides: Partial<Options> = 
     scrollToItem: vi.fn<Options['scrollToItem']>(() => true),
     setAtBottom: vi.fn<Options['setAtBottom']>(),
     setFocusItem: vi.fn<Options['setFocusItem']>(),
-    cancelThreadOpenBottomPin: vi.fn<Options['cancelThreadOpenBottomPin']>(),
   };
   const rows = overrides.threadFilteredEvents ?? [];
   const options: Options = {
@@ -79,7 +91,6 @@ const setup = (scrollArea: HTMLDivElement | null, overrides: Partial<Options> = 
     suppressFocusPaginationRef: { current: false },
     isThreadOpenBottomPinSuppressed: () => false,
     requestThreadOpenBottomPin: () => false,
-    shouldApplyThreadBottomPin: () => true,
     threadEventIndexMapRef: { current: new Map<string, number>() },
     threadEventsLength: 0,
     threadFilteredEvents: rows,
@@ -138,26 +149,6 @@ const flushMutations = async () => {
   await Promise.resolve();
 };
 
-/** A ResizeObserver whose size changes the test makes. */
-const stubResizeObserver = () => {
-  const callbacks: ResizeObserverCallback[] = [];
-  class FakeResizeObserver {
-    constructor(callback: ResizeObserverCallback) {
-      callbacks.push(callback);
-    }
-
-    observe = vi.fn();
-
-    unobserve = vi.fn();
-
-    disconnect = vi.fn();
-  }
-  vi.stubGlobal('ResizeObserver', FakeResizeObserver);
-  return {
-    resize: () => callbacks.forEach((callback) => callback([], {} as ResizeObserver)),
-  };
-};
-
 const stubAnimationFrames = () => {
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
     callback(0);
@@ -167,8 +158,6 @@ const stubAnimationFrames = () => {
 };
 
 const fakeTimeouts = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-
-const firstCall = (mock: Mock) => mock.mock.invocationCallOrder[0] ?? Number.NaN;
 
 const jumpTo = (eventId: string, index: number): RoomTimelineFocusItem => ({
   eventId,
@@ -261,6 +250,36 @@ describe('unread marker opening', () => {
     act(() => renderer.update(<Opening input={other} />));
     expect(mocks.scrollToItem).toHaveBeenCalledTimes(2);
     expect(mocks.scrollToItem).toHaveBeenLastCalledWith(4, atTop);
+  });
+
+  it('ends unread-marker opening and cancels active row jumps on non-footer bottom pins only', () => {
+    const area = makeScrollArea();
+    area.scrollTo = vi.fn();
+    const cancelRowJump = vi.fn();
+    const { options, mocks } = setup(area, {
+      unreadInfo: marker,
+      unreadScrollAnchorIndex: 7,
+      cancelRowJump,
+    });
+    const renderer = render(<Harness options={options} />);
+    expect(mocks.scrollToItem).toHaveBeenCalledTimes(1);
+    expect(mocks.scrollToItem).toHaveBeenLastCalledWith(7, atTop);
+
+    // Footer geometry corrections keep unread-marker opening intact.
+    options.scrollToBottomRef.current = { count: 1, smooth: false, footerPinDeferred: false };
+    act(() => renderer.update(<Harness options={{ ...options, unreadScrollAnchorIndex: 12 }} />));
+    expect(cancelRowJump).not.toHaveBeenCalled();
+    expect(mocks.scrollToItem).toHaveBeenCalledTimes(2);
+    expect(mocks.scrollToItem).toHaveBeenLastCalledWith(12, atTop);
+
+    // A live or explicit bottom pin hands ownership to the live end and cancels any row jump.
+    options.scrollToBottomRef.current = { count: 2, smooth: false, followGrowth: true };
+    act(() => renderer.update(<Harness options={{ ...options, unreadScrollAnchorIndex: 12 }} />));
+    expect(cancelRowJump).toHaveBeenCalledTimes(1);
+
+    // Later anchor changes must not pull the reader back to the stale unread marker.
+    act(() => renderer.update(<Harness options={{ ...options, unreadScrollAnchorIndex: 27 }} />));
+    expect(mocks.scrollToItem).toHaveBeenCalledTimes(2);
   });
 
   it('keeps a fitting tail at the bottom through reveal when its anchor starts unmounted', () => {
@@ -394,13 +413,19 @@ describe('settling a short unread opening', () => {
       fits: false,
     },
     { scenario: 'already at the bottom', gap: 1, dividerTop: 200, fits: false },
-    { scenario: 'detached divider', gap: 43, dividerTop: 200, fits: false },
-    { scenario: 'divider in a different scroller', gap: 43, dividerTop: 200, fits: false },
-  ])('$scenario', ({ scenario, gap, dividerTop, fits }) => {
+    { scenario: 'detached divider', gap: 43, dividerTop: 200, fits: false, attachment: 'none' },
+    {
+      scenario: 'divider in a different scroller',
+      gap: 43,
+      dividerTop: 200,
+      fits: false,
+      attachment: 'body',
+    },
+  ])('$scenario', ({ gap, dividerTop, fits, attachment }) => {
     const area = makeScrollArea();
     const divider = document.createElement('div');
-    if (scenario === 'divider in a different scroller') document.body.append(divider);
-    else if (scenario !== 'detached divider') area.append(divider);
+    if (attachment === 'body') document.body.append(divider);
+    else if (attachment !== 'none') area.append(divider);
     area.style.scrollPaddingTop = '50px';
     const scrollTo = vi.fn();
     Object.defineProperties(area, {
@@ -427,14 +452,41 @@ describe('reader gestures', () => {
   it('end the opening pin of an open thread once each, until the thread closes or unmounts', () => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     const area = makeScrollArea();
-    const { options, mocks } = setup(area, { threadId: '$thread' });
+    const { options } = setup(area, { threadId: '$thread' });
+    const onThreadTakeover = vi.fn();
+    const bottomFollow = createBottomFollowOwner(() => options.scrollToBottomRef.current.count);
+    function GestureHarness({ current }: { current: Options }) {
+      const backController = useThreadBackPaginationController();
+      const readerScrolledRef = useViewScopedFlag(`${ROOM}|${current.threadId ?? ''}`);
+      const gestures = useGestureBottomPins({
+        backController,
+        readerScrolledRef,
+        onThreadTakeover,
+        bottomFollow,
+        onFirstGesture: () => undefined,
+      });
+      useRoomFocusScrollController({
+        ...current,
+        bottomFollow,
+        isThreadOpenBottomPinSuppressed: backController.isOpenBottomPinSuppressed,
+        requestThreadOpenBottomPin: () =>
+          backController.requestOpenBottomPin(current.scrollToBottomRef),
+      });
+      useTimelineLiveEnd({
+        scrollElement: area,
+        bottomFollow,
+        scrollToBottomRef: current.scrollToBottomRef,
+        onReaderGesture: current.threadId ? gestures.onThreadGesture : gestures.onRoomGesture,
+      });
+      return null;
+    }
     // A react-dom root: StrictMode mounts the effects, unmounts them and mounts them again.
     const root = createRoot(document.createElement('div'));
     const show = (current: Options) =>
       actInDom(() =>
         root.render(
           <StrictMode>
-            <Harness options={current} />
+            <GestureHarness current={current} />
           </StrictMode>
         )
       );
@@ -446,19 +498,132 @@ describe('reader gestures', () => {
     show(options);
     gesture('touchmove');
     gesture('scroll');
-    expect(mocks.cancelThreadOpenBottomPin).toHaveBeenCalledTimes(1);
+    expect(onThreadTakeover).toHaveBeenCalledTimes(1);
 
     show({ ...options, threadId: undefined });
     gesture('wheel');
-    expect(mocks.cancelThreadOpenBottomPin).toHaveBeenCalledTimes(1);
+    expect(onThreadTakeover).toHaveBeenCalledTimes(1);
 
     show(options);
     gesture('pointerdown');
-    expect(mocks.cancelThreadOpenBottomPin).toHaveBeenCalledTimes(2);
+    expect(onThreadTakeover).toHaveBeenCalledTimes(2);
 
     actInDom(() => root.unmount());
     gesture('keydown');
-    expect(mocks.cancelThreadOpenBottomPin).toHaveBeenCalledTimes(2);
+    expect(onThreadTakeover).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps streaming follow after a no-op wheel or touchmove at the thread bottom when mounted with useTimelineLiveEnd', () => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    const ro = stubResizeObserver();
+
+    const area = makeScrollArea('$reply');
+    const content = document.createElement('div');
+    area.appendChild(content);
+    const sizes = { scrollHeight: 1000, clientHeight: 400 };
+    stubScrollGeometry(area, sizes, 600);
+    area.scrollTo = vi.fn((arg?: ScrollToOptions | number, y?: number) => {
+      area.scrollTop = typeof arg === 'number' ? (y ?? 0) : (arg?.top ?? 0);
+      area.dispatchEvent(new Event('scroll'));
+    });
+
+    const liveReplies = new LiveReplyStore();
+    const scrollRef = { current: area };
+    const contentRef = { current: content };
+    const atLiveEndRef = { current: true };
+    const pins = { current: { count: 0, smooth: false } };
+    const bottomFollow = createBottomFollowOwner(() => pins.current.count);
+    const onThreadTakeover = vi.fn();
+    const { options: baseFocusOptions } = setup(area, {
+      threadId: '$thread',
+      bottomFollow,
+      scrollToBottomRef: pins,
+    });
+    baseFocusOptions.scrollRef = scrollRef;
+    let backControllerRef: ReturnType<typeof useThreadBackPaginationController> | undefined;
+
+    function ThreadBothHooks() {
+      const backController = useThreadBackPaginationController();
+      backControllerRef = backController;
+      const readerScrolledRef = useViewScopedFlag(`${ROOM}|$thread`);
+      const [, setTick] = useState(0);
+      const gesturePins = useGestureBottomPins({
+        backController,
+        readerScrolledRef,
+        onFirstGesture: () => setTick((n) => n + 1),
+        onThreadTakeover,
+        bottomFollow,
+      });
+      useRoomFocusScrollController({
+        ...baseFocusOptions,
+        isThreadOpenBottomPinSuppressed: backController.isOpenBottomPinSuppressed,
+        requestThreadOpenBottomPin: () => backController.requestOpenBottomPin(pins),
+      });
+      useTimelineLiveEnd({
+        surface: readerScrolledRef.current.value ? 'thread' : undefined,
+        itemCount: 1,
+        virtualizer: { scrollToIndex: vi.fn(), cancelScroll: vi.fn() },
+        opensAtLatest: true,
+        roomId: ROOM,
+        scrollElement: area,
+        contentRef,
+        atLiveEndRef,
+        scrollToBottomRef: pins,
+        committedView: `${ROOM}|$thread|threaded`,
+        bottomFollow,
+        onReaderGesture: gesturePins.onThreadGesture,
+        liveReplies,
+        matchesReply: (id) => id === '$reply',
+      });
+      return null;
+    }
+
+    const root = createRoot(document.createElement('div'));
+    try {
+      actInDom(() => root.render(<ThreadBothHooks />));
+      actInDom(() => ro.resize(contentResizeEntries(content, sizes.scrollHeight)));
+      bottomFollow.arm();
+      backControllerRef?.requestOpenBottomPin(pins);
+
+      // No-op downward wheel clamped at the bottom (emits no scroll event).
+      const row = firstRow(area);
+      actInDom(() => {
+        row.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 120 }));
+      });
+      expect(bottomFollow.isArmed()).toBe(false);
+      expect(backControllerRef?.isOpenBottomPinSuppressed()).toBe(true);
+      expect(onThreadTakeover).toHaveBeenCalledTimes(1);
+
+      // Next streaming frame grows content by 120 px: must follow with 0 px gap.
+      ingestLiveFrame(liveReplies, ROOM, 0, '$reply');
+      sizes.scrollHeight = 1120;
+      actInDom(() => ro.resize(contentResizeEntries(content, sizes.scrollHeight)));
+      expect(area.scrollTop).toBe(720);
+
+      // No-op touchmove clamped at the bottom: cancels pins via the single owner and keeps following.
+      actInDom(() => {
+        row.dispatchEvent(new Event('touchmove', { bubbles: true }));
+      });
+      expect(onThreadTakeover).toHaveBeenCalledTimes(2);
+      ingestLiveFrame(liveReplies, ROOM, 1, '$reply');
+      sizes.scrollHeight = 1200;
+      actInDom(() => ro.resize(contentResizeEntries(content, sizes.scrollHeight)));
+      expect(area.scrollTop).toBe(800);
+
+      // Scrolling up away from the bottom still hands ownership to the reader.
+      actInDom(() => {
+        row.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -120 }));
+        area.scrollTop = 500;
+        area.dispatchEvent(new Event('scroll'));
+      });
+      ingestLiveFrame(liveReplies, ROOM, 2, '$reply');
+      sizes.scrollHeight = 1300;
+      actInDom(() => ro.resize(contentResizeEntries(content, sizes.scrollHeight)));
+      expect(area.scrollTop).toBe(500);
+    } finally {
+      actInDom(() => root.unmount());
+      liveReplies.clear();
+    }
   });
 });
 
@@ -479,10 +644,10 @@ describe('room focus jump', () => {
     expect(options.suppressFocusPaginationRef.current).toBe(true);
     expect(mocks.scrollToItem).toHaveBeenCalledWith(10, { ...centred, stopInView: false });
     expect(mocks.scrollToElement).toHaveBeenCalledWith(row, centred);
-    expect(firstCall(mocks.scrollToItem)).toBeLessThan(firstCall(mocks.scrollToElement));
+    expect(mocks.scrollToItem).toHaveBeenCalledBefore(mocks.scrollToElement);
 
     // A row near the target measures: it is aimed at again, and the settle waits for rest.
-    act(() => sizes.resize());
+    act(() => sizes.resizeAll());
     expect(mocks.scrollToElement).toHaveBeenCalledTimes(2);
     act(() => {
       vi.advanceTimersByTime(199);
@@ -697,8 +862,8 @@ describe('jump target in an open thread', () => {
     const centredUnlessShown = { align: 'center', behavior: 'instant', stopInView: true };
     expect(mocks.scrollToElement).toHaveBeenCalledWith(firstRow(area), centredUnlessShown);
     expect(threadTargets.complete).toHaveBeenCalledWith(5, true);
-    expect(firstCall(cancelThreadBottomSettle)).toBeLessThan(firstCall(mocks.scrollToElement));
-    expect(firstCall(mocks.scrollToElement)).toBeLessThan(firstCall(threadTargets.complete));
+    expect(cancelThreadBottomSettle).toHaveBeenCalledBefore(mocks.scrollToElement);
+    expect(mocks.scrollToElement).toHaveBeenCalledBefore(threadTargets.complete);
     expect(threadTargets.advanceAttempt).not.toHaveBeenCalled();
   });
 
@@ -780,7 +945,7 @@ describe('unmount', () => {
 
     act(() => renderer.unmount());
     act(() => {
-      sizes.resize();
+      sizes.resizeAll();
       vi.advanceTimersByTime(5000);
     });
     expect(mocks.retryPagination).not.toHaveBeenCalled();
@@ -828,7 +993,7 @@ describe('bottom-pin requests', () => {
       },
     });
     const renderer = render(<Harness options={options} />);
-    return { options, pins, renderer, scrollTo };
+    return { area, options, pins, renderer, scrollTo };
   };
 
   it('takes an opening pin in the commit that asked for it, never in a later one', () => {
@@ -845,9 +1010,7 @@ describe('bottom-pin requests', () => {
   });
 
   it('pins a thread opened at its newest row again when its rows grow below the view', () => {
-    const { options, renderer, scrollTo } = openThread();
-    const area = options.scrollRef.current;
-    if (!area) throw new Error('Expected the scroll area');
+    const { area, options, renderer, scrollTo } = openThread();
     const settled = { ...options, threadLatestOpenPending: false, threadOpenedAtLatest: true };
     act(() => renderer.update(<Harness options={settled} />));
     scrollTo.mockClear();
@@ -893,9 +1056,7 @@ describe('bottom-pin requests', () => {
   ])(
     'keeps opening ownership after measurement corrections, extra scroll $extraScroll',
     ({ extraScroll, shouldPin }) => {
-      const { options, renderer, scrollTo } = openThread();
-      const area = options.scrollRef.current;
-      if (!area) throw new Error('Expected the scroll area');
+      const { area, options, renderer, scrollTo } = openThread();
       let correction = 0;
       const settled = {
         ...options,
@@ -927,6 +1088,158 @@ describe('bottom-pin requests', () => {
     }
   );
 
+  it.each([
+    'follow',
+    'room opening',
+    'reader cancels',
+    'first commit is release',
+    'hold re-engages',
+    'new count',
+    'held list end',
+  ] as const)(
+    'applies a held footer pin after the real core release write (%s)',
+    async (result) => {
+      const roomOpening = result === 'room opening';
+      const area = makeScrollArea();
+      let height = 1000;
+      Object.defineProperties(area, {
+        scrollHeight: { get: () => height },
+        clientHeight: { value: 400 },
+      });
+      const scrollTo = vi.fn((options?: ScrollToOptions | number, y?: number) => {
+        const top = typeof options === 'number' ? y : options?.top;
+        area.scrollTop = top ?? area.scrollTop;
+      });
+      area.scrollTo = scrollTo;
+      const coreWrite = vi.fn((top: number) => {
+        area.scrollTop = top;
+      });
+      let reportOffset!: (offset: number, isScrolling: boolean) => void;
+      const viewport = new Virtualizer<HTMLDivElement, HTMLElement>({
+        count: 10,
+        estimateSize: () => 100,
+        getScrollElement: () => area,
+        initialOffset: 600,
+        observeElementRect: () => undefined,
+        observeElementOffset: (_instance, cb) => {
+          reportOffset = cb;
+          return undefined;
+        },
+        scrollToFn: coreWrite,
+      });
+      const stop = viewport._didMount();
+      viewport._willUpdate();
+      coreWrite.mockClear();
+      const scrollToIndex = vi.spyOn(viewport, 'scrollToIndex');
+      // Bank and release through the patched core's real overscroll hold path.
+      const bankHold = (delta: number) => {
+        reportOffset(-1, false);
+        expect(applyVirtualizerScrollAdjustment(viewport, delta)).toBe(true);
+        expect(readVirtualizerHoldOffset(viewport)).toBe(delta);
+      };
+      const releaseHold = () => reportOffset(area.scrollTop, false);
+      bankHold(30);
+      const ownsHeldOffset = () => readVirtualizerHoldOffset(viewport) !== 0;
+      const widthReflowRef = { current: { ownsHeldOffset } };
+      const { options } = setup(area, { ownsHeldOffset });
+      const bottomFollow = createBottomFollowOwner(() => options.scrollToBottomRef.current.count);
+      options.bottomFollow = bottomFollow;
+      function FooterHarness() {
+        useRoomFocusScrollController(options);
+        useTimelineLiveEnd({
+          surface: roomOpening ? 'room' : 'thread',
+          opensAtLatest: roomOpening,
+          itemCount: 10,
+          scrollElement: area,
+          virtualizer: viewport,
+          bottomFollow,
+          widthReflowRef,
+          scrollToBottomRef: options.scrollToBottomRef,
+        });
+        return null;
+      }
+      const renderer = render(<FooterHarness />);
+      try {
+        height += 70;
+        requestBottomPin(options.scrollToBottomRef, false, {
+          footerPinDeferred: result === 'first commit is release',
+        });
+        if (result !== 'first commit is release') act(() => renderer.update(<FooterHarness />));
+        expect(scrollToIndex).not.toHaveBeenCalled();
+        expect(scrollTo).not.toHaveBeenCalled();
+        expect(area.scrollTop).toBe(600);
+
+        const notify = vi.fn((_instance: typeof viewport, sync: boolean) => {
+          expect(sync).toBe(true);
+          expect(ownsHeldOffset()).toBe(false);
+          expect(coreWrite).not.toHaveBeenCalled();
+          act(() => renderer.update(<FooterHarness />));
+        });
+        viewport.setOptions({ ...viewport.options, onChange: notify });
+        releaseHold();
+        expect(notify).toHaveBeenCalledOnce();
+        if (roomOpening) {
+          expect(scrollToIndex).toHaveBeenCalledExactlyOnceWith(9, { align: 'end' });
+          // The opening index command runs in the release commit, before the banked offset write.
+          expect(coreWrite.mock.calls.map(([top]) => top)).toEqual([670, 630]);
+        } else {
+          expect(coreWrite).toHaveBeenCalledOnce();
+        }
+        expect(area.scrollTop).toBe(630);
+        expect(scrollTo).not.toHaveBeenCalled();
+
+        if (result === 'reader cancels') {
+          act(() => {
+            area.dispatchEvent(new WheelEvent('wheel'));
+          });
+          area.scrollTop = 570;
+        } else if (result === 'new count') {
+          // Change only the generation to exercise its guard independently of object identity.
+          options.scrollToBottomRef.current.count++;
+        } else if (result === 'hold re-engages') {
+          bankHold(10);
+        } else if (result === 'held list end') {
+          options.listHeightHeld = true;
+          options.pendingListShrinkPx = () => 40;
+          act(() => renderer.update(<FooterHarness />));
+        }
+        await Promise.resolve();
+        if (result === 'hold re-engages') {
+          expect(area.scrollTop).toBe(630);
+          expect(scrollTo).not.toHaveBeenCalled();
+          coreWrite.mockClear();
+          releaseHold();
+          expect(area.scrollTop).toBe(640);
+          await Promise.resolve();
+        }
+        const followed = [
+          'follow',
+          'room opening',
+          'hold re-engages',
+          'first commit is release',
+        ].includes(result);
+        expect(area.scrollTop).toBe(followed ? 670 : result === 'reader cancels' ? 570 : 630);
+        if (result !== 'new count') act(() => renderer.update(<FooterHarness />));
+        expect(scrollTo).toHaveBeenCalledTimes(followed ? 1 : 0);
+      } finally {
+        stop();
+      }
+    }
+  );
+
+  it('takes an unheld footer request synchronously and only once', () => {
+    const area = makeScrollArea();
+    area.scrollTo = vi.fn();
+    Object.defineProperties(area, { scrollHeight: { value: 1040 }, clientHeight: { value: 400 } });
+    const { options } = setup(area, { ownsHeldOffset: () => false });
+    const renderer = render(<Harness options={options} />);
+    requestBottomPin(options.scrollToBottomRef, false, { footerPinDeferred: false });
+    act(() => renderer.update(<Harness options={options} />));
+    expect(area.scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 640, behavior: 'instant' });
+    act(() => renderer.update(<Harness options={options} />));
+    expect(area.scrollTo).toHaveBeenCalledOnce();
+  });
+
   it('applies a later request once, smoothly when it asks so', () => {
     const { options, pins, renderer, scrollTo } = openThread();
     const settled = { ...options, threadLatestOpenPending: false };
@@ -942,15 +1255,7 @@ describe('bottom-pin requests', () => {
 
   /** A scroll area whose geometry the test sets, with frames it runs one at a time. */
   const geometry = (area: HTMLElement, sizes: { scrollHeight: number; clientHeight: number }) => {
-    Object.defineProperty(area, 'scrollHeight', {
-      configurable: true,
-      get: () => sizes.scrollHeight,
-    });
-    Object.defineProperty(area, 'clientHeight', {
-      configurable: true,
-      get: () => sizes.clientHeight,
-    });
-    Object.defineProperty(area, 'scrollTop', { configurable: true, writable: true, value: 0 });
+    stubScrollGeometry(area, sizes);
     const frames: FrameRequestCallback[] = [];
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
       frames.push(callback)
@@ -961,16 +1266,17 @@ describe('bottom-pin requests', () => {
 
   const smoothPin = () => {
     const opened = openThread();
-    const area = opened.options.scrollRef.current as HTMLDivElement;
+    const { area } = opened;
     const sizes = { scrollHeight: 2000, clientHeight: 500 };
     const { nextFrame } = geometry(area, sizes);
     area.scrollTop = 1400;
-    const settled = { ...opened.options, threadLatestOpenPending: false };
+    const bottomFollow = createBottomFollowOwner(() => opened.pins.current.count);
+    const settled = { ...opened.options, bottomFollow, threadLatestOpenPending: false };
     act(() => opened.renderer.update(<Harness options={settled} />));
     opened.scrollTo.mockClear();
     opened.pins.current = { count: opened.pins.current.count + 1, smooth: true };
     act(() => opened.renderer.update(<Harness options={{ ...settled }} />));
-    return { ...opened, area, nextFrame, settled, sizes };
+    return { ...opened, nextFrame, settled, sizes, bottomFollow };
   };
 
   it('finishes a smooth pin at once when it stops short of the end', () => {
@@ -997,12 +1303,7 @@ describe('bottom-pin requests', () => {
 
     const gesture = smoothPin();
     gesture.area.scrollTop = 1424;
-    const count = gesture.pins.current.count;
-    act(() =>
-      gesture.renderer.update(
-        <Harness options={{ ...gesture.settled, shouldApplyThreadBottomPin: (c) => c !== count }} />
-      )
-    );
+    gesture.bottomFollow.disarm();
     [1, 2, 3, 4].forEach(gesture.nextFrame);
     expect(gesture.scrollTo).toHaveBeenCalledTimes(1);
     act(() => gesture.renderer.unmount());
@@ -1017,19 +1318,16 @@ describe('bottom-pin requests', () => {
     expect(jumped.scrollTo).toHaveBeenCalledTimes(1);
   });
 
-  it('skips a request the guard refuses', () => {
+  it('skips a request the shared bottom-follow owner canceled', () => {
     const { options, pins, renderer, scrollTo } = openThread();
     const settled = { ...options, threadLatestOpenPending: false };
     act(() => renderer.update(<Harness options={settled} />));
     scrollTo.mockClear();
 
     pins.current = { count: pins.current.count + 1, smooth: false };
-    const refused = pins.current.count;
-    const guarded = {
-      ...settled,
-      shouldApplyThreadBottomPin: (count: number) => count !== refused,
-    };
-    act(() => renderer.update(<Harness options={guarded} />));
+    const bottomFollow = createBottomFollowOwner(() => pins.current.count);
+    bottomFollow.disarm();
+    act(() => renderer.update(<Harness options={{ ...settled, bottomFollow }} />));
     expect(scrollTo).not.toHaveBeenCalled();
   });
 });

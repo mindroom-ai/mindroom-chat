@@ -1193,6 +1193,8 @@ vi.mock('../../matrix/protocol/threadSummary', async (importOriginal) => {
 vi.mock('../useThreadRenderState', () => ({
   useThreadRenderState: () => ({
     ...threadRenderStateMock,
+    getThreadRenderEvents: () =>
+      threadRenderStateMock.ownThreadEvents ?? threadRenderStateMock.threadEvents,
     ownThreadEvents: threadRenderStateMock.ownThreadEvents ?? threadRenderStateMock.threadEvents,
     ownThreadRows: threadRenderStateMock.ownThreadEvents ?? threadRenderStateMock.threadEvents,
     ownThreadEventIndexMapRef: threadRenderStateMock.ownThreadEvents
@@ -1251,7 +1253,6 @@ vi.mock('../../event-store/cache/db', async (importOriginal) => {
 
 vi.mock('../../event-store/timeline/threadPaginationUtils', () => ({
   findEarliestLoadedThreadReplyByCacheOrder: () => undefined,
-  reconcileThreadBackwardPagination: vi.fn(),
 }));
 
 vi.mock('../../event-store/cache/eventCacheEditUtils', async (importOriginal) => ({

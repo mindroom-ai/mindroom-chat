@@ -1,9 +1,5 @@
-import { Direction } from 'matrix-js-sdk';
-import { describe, expect, it, vi } from 'vitest';
-import {
-  findEarliestLoadedThreadReplyByCacheOrder,
-  reconcileThreadBackwardPagination,
-} from './threadPaginationUtils';
+import { describe, expect, it } from 'vitest';
+import { findEarliestLoadedThreadReplyByCacheOrder } from './threadPaginationUtils';
 
 // Minimal MatrixEvent-like stub for testing
 const makeEvent = (eventId: string, threadRootId: string | undefined, ts: number) => ({
@@ -77,85 +73,5 @@ describe('findEarliestLoadedThreadReplyByCacheOrder', () => {
     ];
     const result = findEarliestLoadedThreadReplyByCacheOrder(events as any, threadId);
     expect(result?.getId()).toBe('$reply');
-  });
-});
-
-describe('reconcileThreadBackwardPagination', () => {
-  const makeTimeline = () => ({
-    setPaginationToken: vi.fn(),
-  });
-
-  it('clears token and hides button when cachedToken is null (no more pages)', () => {
-    const timeline = makeTimeline();
-    const setHasMore = vi.fn();
-
-    reconcileThreadBackwardPagination(timeline as any, null, setHasMore);
-
-    expect(timeline.setPaginationToken).toHaveBeenCalledWith(null, Direction.Backward);
-    expect(setHasMore).toHaveBeenCalledWith(false);
-  });
-
-  it('sets token and shows button when cachedToken is a string (more pages)', () => {
-    const timeline = makeTimeline();
-    const setHasMore = vi.fn();
-
-    reconcileThreadBackwardPagination(timeline as any, 'some-token', setHasMore);
-
-    expect(timeline.setPaginationToken).toHaveBeenCalledWith('some-token', Direction.Backward);
-    expect(setHasMore).toHaveBeenCalledWith(true);
-  });
-
-  it('preserves SDK token when cachedToken is undefined (no cache data)', () => {
-    const timeline = makeTimeline();
-    const setHasMore = vi.fn();
-
-    reconcileThreadBackwardPagination(timeline as any, undefined, setHasMore);
-
-    expect(timeline.setPaginationToken).not.toHaveBeenCalled();
-    expect(setHasMore).not.toHaveBeenCalled();
-  });
-
-  it('reconciles stale string→null: overwrites previous string token with null', () => {
-    // Simulates reopening a thread where the cache previously had a string token
-    // but server now reports no more pages (null).
-    const timeline = makeTimeline();
-    const setHasMore = vi.fn();
-
-    // First: string token was set (long thread)
-    reconcileThreadBackwardPagination(timeline as any, 'stale-token', setHasMore);
-    expect(setHasMore).toHaveBeenCalledWith(true);
-    expect(timeline.setPaginationToken).toHaveBeenCalledWith('stale-token', Direction.Backward);
-
-    // Second: server now says no more pages (short thread after cleanup)
-    reconcileThreadBackwardPagination(timeline as any, null, setHasMore);
-    expect(timeline.setPaginationToken).toHaveBeenCalledWith(null, Direction.Backward);
-    expect(setHasMore).toHaveBeenLastCalledWith(false);
-  });
-
-  it('handles undefined timeline gracefully', () => {
-    const setHasMore = vi.fn();
-
-    // Should not throw when timeline is undefined
-    expect(() => reconcileThreadBackwardPagination(undefined, null, setHasMore)).not.toThrow();
-    expect(setHasMore).toHaveBeenCalledWith(false);
-
-    expect(() => reconcileThreadBackwardPagination(undefined, 'token', setHasMore)).not.toThrow();
-    expect(setHasMore).toHaveBeenCalledWith(true);
-  });
-
-  it('clears stale cached state when no Thread model exists (no-Thread fallback)', () => {
-    // Simulates the scenario where room.getThread() returns null but cache
-    // hydration eagerly set threadHasMoreCachedBack=true from a stale
-    // beforeToken. The fallback path should reconcile with server's null
-    // next_batch to clear the bogus button.
-    const setHasMore = vi.fn();
-
-    // Stale state: cache had a token, so setHasMore was called with true
-    setHasMore(true);
-    setHasMore.mockClear();
-
-    // Server says short thread (no next_batch → null token), no Thread model
-    reconcileThreadBackwardPagination(undefined, null, setHasMore);
-    expect(setHasMore).toHaveBeenCalledWith(false);
   });
 });

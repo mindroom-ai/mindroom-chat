@@ -12,14 +12,18 @@ import {
 } from './editorExtensions';
 import { BlockType, HeadingLevel, VOID_BLOCK_TYPES } from './types';
 import type {
-  CodeLineElement,
   FormattedText,
   InlineContent,
   ListItemElement,
   ParagraphElement,
   QuoteLineElement,
 } from './slate';
-import { createEmoticonElement, createLinkElement, createMentionElement } from './utils';
+import {
+  createEmoticonElement,
+  createLinkElement,
+  createMentionElement,
+  createParagraphElement,
+} from './utils';
 
 type Marks = Omit<FormattedText, 'text'>;
 
@@ -137,7 +141,7 @@ const hasClass = (node: DomElement, name: string): boolean =>
 const isFootnoteBackref = (node: ChildNode): boolean =>
   isTag(node) && node.name === 'a' && hasClass(node, 'footnote-backref');
 
-const inlineCode = (text: string, marker?: string): string => {
+export const inlineCode = (text: string, marker?: string): string => {
   if (text === '') return '<code></code>';
   const lengths = new Set(Array.from(text.matchAll(/`+/g), (run) => run[0].length));
   let length = 1;
@@ -148,7 +152,7 @@ const inlineCode = (text: string, marker?: string): string => {
   return `${delimiter}${padded ? ` ${text} ` : text}${delimiter}`;
 };
 
-const codeFence = (text: string, marker: string | undefined, language: string): string => {
+export const codeFence = (text: string, marker: string | undefined, language: string): string => {
   const preferred = /^(?:`{3,}|~{3,})$/.exec(marker ?? '')?.[0] ?? '```';
   const tilde = preferred.startsWith('~') || language.includes('`');
   let length = preferred.length;
@@ -156,6 +160,26 @@ const codeFence = (text: string, marker: string | undefined, language: string): 
     length = Math.max(length, run.length + 1);
   }
   return (tilde ? '~' : '`').repeat(length);
+};
+
+export const codeBlockInput = (
+  text: string,
+  markdown: boolean,
+  language = '',
+  marker?: string
+): Descendant[] => {
+  const lines = text.split('\n');
+  if (markdown) {
+    const fence = codeFence(text, marker, language);
+    return [`${fence}${language}`, ...lines, fence].map(createParagraphElement);
+  }
+  return [
+    {
+      type: BlockType.CodeBlock,
+      ...(language && { language }),
+      children: lines.map((line) => ({ type: BlockType.CodeLine, children: [{ text: line }] })),
+    },
+  ];
 };
 
 function parseInline(
@@ -527,26 +551,10 @@ function parseBlock(node: DomElement, markdown: boolean): Descendant[] {
     case 'pre': {
       const codeNode = node.children.find((child) => isTag(child) && child.name === 'code');
       const className = codeNode && isTag(codeNode) ? (codeNode.attribs.class ?? '') : '';
-      const language = className.match(/language-(\S+)/)?.[1] ?? '';
+      const language = className.match(/(?:^|\s)language-(\S+)/)?.[1] ?? '';
+      // Matrix code HTML includes the structural newline before the closing fence.
       const text = getText(node).replace(/\n$/, '');
-      const lines = text.split('\n');
-      if (markdown) {
-        const fence = codeFence(text, md, language);
-        return [
-          paragraph([{ text: `${fence}${language}` }]),
-          ...lines.map((line) => paragraph([{ text: line }])),
-          paragraph([{ text: fence }]),
-        ];
-      }
-      return [
-        {
-          type: BlockType.CodeBlock,
-          children: lines.map<CodeLineElement>((line) => ({
-            type: BlockType.CodeLine,
-            children: [{ text: line }],
-          })),
-        },
-      ];
+      return codeBlockInput(text, markdown, language, md);
     }
     case 'blockquote': {
       const lines = dropTrailingEmptyLine(parseBlocks(node.children, markdown));

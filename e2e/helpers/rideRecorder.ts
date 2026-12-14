@@ -210,8 +210,25 @@ export const positionThreadForPrepend = async (page: Page) => {
   await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
   const readPosition = () =>
     page.locator('[data-e2e-scroller="1"]').evaluate((scroller) => {
-      const rows = Array.from(scroller.querySelectorAll<HTMLElement>('[data-index]')).filter(
-        (row) => row.querySelector('[data-message-id]') !== null
+      const scrollerTop = scroller.getBoundingClientRect().top;
+      const allTiles = Array.from(scroller.querySelectorAll<HTMLElement>('[data-index]'));
+      const tileIndexes = allTiles
+        .map((tile) => Number(tile.dataset.index))
+        .filter((index) => Number.isFinite(index))
+        .sort((a, b) => a - b);
+      // `pinThreadLeadingItem` keeps index 0 (root + inline Load Older) mounted offscreen at
+      // the top while the contiguous overscan window starts further down.
+      const secondIndex = tileIndexes[1];
+      const hasPinnedOffscreenRoot =
+        tileIndexes[0] === 0 &&
+        secondIndex !== undefined &&
+        secondIndex > 1 &&
+        (allTiles.find((tile) => Number(tile.dataset.index) === 0)?.getBoundingClientRect()
+          .bottom ?? Number.POSITIVE_INFINITY) <= scrollerTop;
+      const rows = allTiles.filter(
+        (row) =>
+          row.querySelector('[data-message-id]') !== null &&
+          !(hasPinnedOffscreenRoot && Number(row.dataset.index) === 0)
       );
       return {
         top: scroller.scrollTop,

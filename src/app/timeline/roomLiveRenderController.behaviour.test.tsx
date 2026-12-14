@@ -12,7 +12,10 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultThreadFilterState } from '../event-store/threads/roomThreadOverviewModel';
 import type { RoomUnreadInfo, Timeline } from '../event-store/timeline/timelinePagination';
-import { markMainTimelineAsRead } from '../notifications/readReceipts';
+import {
+  markMainTimelineAsRead,
+  markShownThreadRepliesAsRead,
+} from '../notifications/readReceipts';
 import { phoneNavDrawerOpenAtom } from '../navigation/phoneNavDrawer';
 import { PaneCollapsedContext, PassivePeekContext } from '../lib/hooks/usePaneCollapsed';
 import { conversationCoveredAtom } from '../navigation/conversationCover';
@@ -21,6 +24,7 @@ import { useRoomLiveRenderController } from './roomLiveRenderController';
 vi.mock('../notifications/readReceipts', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../notifications/readReceipts')>()),
   markMainTimelineAsRead: vi.fn(() => Promise.resolve()),
+  markShownThreadRepliesAsRead: vi.fn(() => Promise.resolve()),
 }));
 
 const ROOM_ID = '!live:example.org';
@@ -100,8 +104,10 @@ type Scenario = {
   unreadInfo?: RoomUnreadInfo;
   /** Row IDs of the open thread. */
   threadRows?: string[];
+  newestRenderedThreadTs?: number;
   /** Events of the thread `THREAD_ID` as the room knows it. */
   knownThreadEvents?: MatrixEvent[];
+  classicRows?: () => MatrixEvent[];
 };
 
 type Listener = (...args: unknown[]) => void;
@@ -117,6 +123,7 @@ afterEach(() => {
   });
   vi.unstubAllGlobals();
   vi.mocked(markMainTimelineAsRead).mockClear();
+  vi.mocked(markShownThreadRepliesAsRead).mockClear();
 });
 
 const renderController = (scenario: Scenario = {}) => {
@@ -145,7 +152,11 @@ const renderController = (scenario: Scenario = {}) => {
       listeners.get(name)?.delete(listener);
     },
   } as unknown as Room;
-  const mx = { getUserId: () => ME } as unknown as MatrixClient;
+  const mx = {
+    getUserId: () => ME,
+    on: vi.fn(),
+    removeListener: vi.fn(),
+  } as unknown as MatrixClient;
   const emit = (name: string, ...args: unknown[]) => {
     act(() => {
       listeners.get(name)?.forEach((listener) => listener(...args));
@@ -194,8 +205,10 @@ const renderController = (scenario: Scenario = {}) => {
         current: new Map((scenario.threadRows ?? []).map((rowId, index) => [rowId, index])),
       },
       threadId: scenario.threadId,
+      newestRenderedThreadTs: scenario.newestRenderedThreadTs,
       threadResolutionMap: new Map(),
       timelineAtLiveEnd: scenario.atLiveEnd ?? true,
+      classicRows: scenario.classicRows,
       unreadInfo: scenario.unreadInfo,
     });
     return null;
@@ -219,9 +232,17 @@ const renderController = (scenario: Scenario = {}) => {
       emit(RoomEvent.Timeline, event, room, !liveEvent, false, { liveEvent });
     },
     /** Sync appends `event` live to the room's own timeline or to a thread's timeline. */
-    arriveOn: (event: MatrixEvent, on: 'room' | 'thread') => {
+    arriveOn: (
+      event: MatrixEvent,
+      on: 'room' | 'thread',
+      timelineReplay?: Map<unknown, MatrixEvent[]>,
+      threadTimelineEvents: MatrixEvent[] = []
+    ) => {
       if (on === 'room') liveEvents.push(event);
-      const timeline = { getTimelineSet: () => (on === 'room' ? unfilteredSet : {}) };
+      const timeline = {
+        getEvents: () => (on === 'room' ? liveEvents : threadTimelineEvents),
+        getTimelineSet: () => (on === 'room' ? unfilteredSet : { thread: { timelineReplay } }),
+      };
       emit(RoomEvent.Timeline, event, room, false, false, { liveEvent: true, timeline });
     },
     echoAdded: (event: MatrixEvent) => emit(RoomEvent.LocalEchoUpdated, event, room),
@@ -252,7 +273,7 @@ describe('useRoomLiveRenderController, room view', () => {
     expect(markMainTimelineAsRead).toHaveBeenCalledWith(view.mx, ROOM_ID, true);
     expect(view.setUnreadInfo).not.toHaveBeenCalled();
     expect(view.ranges()).toEqual([{ start: 0, end: 11 }]);
-    expect(view.pin()).toEqual({ count: 1, smooth: true });
+    expect(view.pin()).toEqual({ count: 1, smooth: true, followGrowth: true });
   });
 
   it.each([
@@ -286,7 +307,7 @@ describe('useRoomLiveRenderController, room view', () => {
     });
     // The reader still follows the live end, so the row comes in and the view follows it.
     expect(view.ranges()).toEqual([{ start: 0, end: 11 }]);
-    expect(view.pin()).toEqual({ count: 1, smooth: true });
+    expect(view.pin()).toEqual({ count: 1, smooth: true, followGrowth: true });
   });
 
   it('counts a missing document as no focus', () => {
@@ -382,10 +403,59 @@ describe('useRoomLiveRenderController, room view', () => {
 
     view.arrive(threadReply('$thread-reply-2'), true);
 
-    expect(view.pin()).toEqual({ count: 1, smooth: true });
+    expect(view.pin()).toEqual({ count: 1, smooth: true, followGrowth: true });
     expect(view.ranges()).toEqual([UNCHANGED]);
     expect(markMainTimelineAsRead).not.toHaveBeenCalled();
     expect(view.setUnreadInfo).not.toHaveBeenCalled();
+  });
+
+  it.each([30, 60, 85, 140])(
+    'does not follow either type of room arrival at gap %d with stale at-bottom state',
+    (fromBottom) => {
+      const c = renderController({ fromBottom });
+      c.arrive(threadReply('$neighbor'), true);
+      c.arrive(makeEvent('$main'), true);
+      expect(c.ranges()).toEqual([UNCHANGED, { start: 0, end: 11 }]);
+      expect(c.pin()).toEqual(NO_PIN);
+    }
+  );
+
+  it('does not mark live room messages or classic thread replies read when scrolled 60 px above the bottom in a focused window', () => {
+    vi.stubGlobal('document', { hasFocus: () => true });
+    const view = renderController({ fromBottom: 60, atBottom: true, classicRows: () => [] });
+
+    view.arrive(threadReply('$classic-reply'), true);
+    expect(markShownThreadRepliesAsRead).not.toHaveBeenCalled();
+    expect(view.pin()).toEqual(NO_PIN);
+
+    view.arrive(makeEvent('$main'), true);
+    expect(markMainTimelineAsRead).not.toHaveBeenCalled();
+    expect(view.setUnreadInfo).toHaveBeenCalledExactlyOnceWith({
+      readUptoEventId: READ_UP_TO,
+      inLiveTimeline: true,
+      scrollTo: false,
+    });
+    expect(view.pin()).toEqual(NO_PIN);
+  });
+
+  it('marks live room messages and classic thread replies read at the exact bottom edge in a focused window', () => {
+    vi.stubGlobal('document', { hasFocus: () => true });
+    const view = renderController({ fromBottom: 0, atBottom: true, classicRows: () => [] });
+
+    view.arrive(makeEvent('$main'), true);
+    expect(markMainTimelineAsRead).toHaveBeenCalledExactlyOnceWith(view.mx, ROOM_ID, false);
+    expect(view.setUnreadInfo).not.toHaveBeenCalled();
+    expect(view.pin()).toEqual({ count: 1, smooth: true, followGrowth: true });
+
+    const reply = threadReply('$classic-reply');
+    view.arrive(reply, true);
+    expect(markShownThreadRepliesAsRead).toHaveBeenCalledExactlyOnceWith(
+      view.mx,
+      ROOM_ID,
+      [reply],
+      false
+    );
+    expect(view.pin()).toEqual({ count: 2, smooth: true, followGrowth: true });
   });
 
   it('does not pin for thread activity while the "at bottom" state is off', () => {
@@ -412,7 +482,7 @@ describe('useRoomLiveRenderController, room view', () => {
     view.arrive(makeEvent('$news'), true);
 
     expect(view.ranges()).toEqual([UNCHANGED]);
-    expect(view.pin()).toEqual({ count: 1, smooth: true });
+    expect(view.pin()).toEqual({ count: 1, smooth: true, followGrowth: true });
   });
 
   it('grows the window once for a thread root that the thread timeline takes too', () => {
@@ -481,6 +551,52 @@ describe('useRoomLiveRenderController, room view', () => {
     expect(view.setUnreadInfo).not.toHaveBeenCalled();
   });
 
+  it('pins without animation for a live top-level edit while the reader is at the exact bottom edge', () => {
+    const view = renderController({ fromBottom: 0 });
+
+    view.arrive(makeEvent('$short'), true);
+    expect(view.pin()).toEqual({ count: 1, smooth: true, followGrowth: true });
+
+    view.arrive(editOf('$edit-long', '$short'), true);
+    expect(view.ranges()).toEqual([{ start: 0, end: 11 }, UNCHANGED]);
+    expect(view.pin()).toEqual({ count: 2, smooth: false, followGrowth: true });
+  });
+
+  it('does not pin for a live top-level edit when the reader is 10 px above the bottom', () => {
+    const view = renderController({ fromBottom: 10 });
+
+    view.arrive(editOf('$edit-long', READ_UP_TO), true);
+
+    expect(view.ranges()).toEqual([UNCHANGED]);
+    expect(view.pin()).toEqual(NO_PIN);
+  });
+
+  it('does not pin for a local-echo m.replace edit even when reported as live', () => {
+    const view = renderController({ fromBottom: 0 });
+    const topLevelLocalEdit = pending(editOf('~edit-top', READ_UP_TO));
+    const groupedCaptionLocalEdit = pending(
+      makeEvent('~edit-caption', {
+        sender: ME,
+        content: {
+          msgtype: 'm.text',
+          body: '* Updated meeting packet',
+          'm.new_content': { msgtype: 'm.text', body: 'Updated meeting packet' },
+          'm.relates_to': { rel_type: 'm.replace', event_id: THREAD_ROW },
+        },
+      })
+    );
+    // Mark the caption edit as thread-only room activity (like a grouped attachment caption).
+    Object.defineProperty(groupedCaptionLocalEdit, 'threadRootId', {
+      value: THREAD_ID,
+      configurable: true,
+    });
+
+    view.arrive(topLevelLocalEdit, true);
+    view.arrive(groupedCaptionLocalEdit, true);
+
+    expect(view.pin()).toEqual(NO_PIN);
+  });
+
   it('repaints for a local echo and its status changes, and never pins', () => {
     const view = renderController();
     const echo = pending(threadReply('~txn-1'));
@@ -533,6 +649,24 @@ describe('useRoomLiveRenderController, room view', () => {
 });
 
 describe('useRoomLiveRenderController, thread open', () => {
+  it('does not pin for a local-echo m.replace edit in an open thread', () => {
+    const view = renderController({
+      threadId: THREAD_ID,
+      threadRows: [THREAD_ID, THREAD_ROW],
+      fromBottom: 0,
+    });
+    const localEdit = pending(editOf('~thread-edit', THREAD_ROW));
+    Object.defineProperty(localEdit, 'threadRootId', {
+      value: THREAD_ID,
+      configurable: true,
+    });
+
+    view.arrive(localEdit, true);
+
+    expect(view.notifyThreadEventsChanged).toHaveBeenCalledTimes(1);
+    expect(view.pin()).toEqual(NO_PIN);
+  });
+
   it('only notifies the thread of a live redaction', () => {
     const view = renderController({ threadId: THREAD_ID, threadRows: [THREAD_ID, THREAD_ROW] });
 
@@ -569,20 +703,49 @@ describe('useRoomLiveRenderController, thread open', () => {
 
     expect(view.setSupplementalThreadEvents).not.toHaveBeenCalled();
     expect(view.notifyThreadEventsChanged).toHaveBeenCalledTimes(1);
-    expect(view.pin()).toEqual({ count: 1, smooth: false });
+    expect(view.pin()).toEqual({ count: 1, smooth: false, followGrowth: true });
   });
 
-  it('does not pin a reader 100 px above the bottom for an edit', () => {
-    const view = renderController({
+  it.each([30, 60, 85, 140])(
+    'does not pin a reader %d px above the bottom for an edit or new reply',
+    (fromBottom) => {
+      const view = renderController({
+        threadId: THREAD_ID,
+        threadRows: [THREAD_ID, THREAD_ROW],
+        fromBottom,
+      });
+
+      view.arrive(editOf('$edit-1', THREAD_ROW), true);
+
+      expect(view.pin()).toEqual(NO_PIN);
+      view.arriveOn(threadReply('$new-reply'), 'thread');
+      expect(view.notifyThreadEventsChanged).toHaveBeenCalledTimes(2);
+      expect(view.pin()).toEqual(NO_PIN);
+    }
+  );
+
+  it('paints replay, duplicate and historical replies without pinning even at the edge', () => {
+    const c = renderController({
       threadId: THREAD_ID,
-      threadRows: [THREAD_ID, THREAD_ROW],
-      fromBottom: 100,
+      threadRows: ['$known'],
+      newestRenderedThreadTs: 2_001,
     });
-
-    view.arrive(editOf('$edit-1', THREAD_ROW), true);
-
-    expect(view.notifyThreadEventsChanged).toHaveBeenCalledTimes(1);
-    expect(view.pin()).toEqual(NO_PIN);
+    const historical = threadReply('$old');
+    const duplicate = threadReply('$known');
+    duplicate.event.origin_server_ts = 2_001;
+    const replayed = threadReply('$replayed');
+    replayed.event.origin_server_ts = 2_002;
+    const replay = new Map<unknown, MatrixEvent[]>();
+    c.arriveOn(replayed, 'thread', replay);
+    c.arriveOn(duplicate, 'thread');
+    c.arriveOn(historical, 'thread');
+    expect([...replay.values()].flat()).toEqual([replayed]);
+    expect(c.setSupplementalThreadEvents).toHaveBeenCalledWith(THREAD_ID, [historical]);
+    expect(c.pin()).toEqual(NO_PIN);
+    const live = threadReply('$new');
+    live.event.origin_server_ts = 2_000;
+    c.arriveOn(live, 'thread', undefined, [historical, duplicate, live]);
+    expect(c.pin().count).toBe(1);
   });
 
   it('observes the live tail for a reply in the thread, not for a reaction to one of its rows', () => {
@@ -594,7 +757,7 @@ describe('useRoomLiveRenderController, thread open', () => {
     expect(view.setSupplementalThreadEvents).toHaveBeenLastCalledWith(THREAD_ID, [reply]);
     expect(view.observeLiveTail).toHaveBeenCalledTimes(1);
     expect(view.observeLiveTail).toHaveBeenCalledWith(THREAD_ID);
-    expect(view.pin()).toEqual({ count: 1, smooth: true });
+    expect(view.pin()).toEqual({ count: 1, smooth: true, followGrowth: true });
 
     const reaction = reactionTo('$reaction', THREAD_ROW);
     view.arrive(reaction, true);
@@ -603,7 +766,7 @@ describe('useRoomLiveRenderController, thread open', () => {
     expect(view.observeLiveTail).toHaveBeenCalledTimes(1);
     expect(view.notifyThreadEventsChanged).toHaveBeenCalledTimes(2);
     // Not a reply: the reader stays at the bottom without an animation.
-    expect(view.pin()).toEqual({ count: 2, smooth: false });
+    expect(view.pin()).toEqual({ count: 2, smooth: false, followGrowth: true });
   });
 
   it('does not observe the live tail while the window stops short of it', () => {
@@ -682,7 +845,11 @@ describe('useRoomLiveRenderController, a paused timeline', () => {
         listeners.get(name)?.delete(listener);
       },
     } as unknown as Room;
-    const mx = { getUserId: () => ME } as unknown as MatrixClient;
+    const mx = {
+      getUserId: () => ME,
+      on: vi.fn(),
+      removeListener: vi.fn(),
+    } as unknown as MatrixClient;
     let state = { linkedTimelines: [], range: { start: 0, end: 5 } } as unknown as Timeline;
     const setTimeline = vi.fn<(update: SetStateAction<Timeline>) => void>((update) => {
       state = typeof update === 'function' ? update(state) : update;

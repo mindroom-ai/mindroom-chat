@@ -7,6 +7,7 @@ import {
   buildThreadReplyCountMap,
   buildVisibleThreadParticipantMap,
   buildVisibleThreadReplyCountMap,
+  countLoadedThreadReplies,
   eventBelongsToThread,
   findThreadRootEvent,
   getThreadReplyEventsForRoot,
@@ -110,6 +111,43 @@ describe('buildThreadReplyCountMap', () => {
     const counts = buildThreadReplyCountMap([duplicateReply, duplicateReply]);
 
     expect(counts.get('$root')).toBe(1);
+  });
+});
+
+describe('countLoadedThreadReplies', () => {
+  const makeMatrixReply = (eventId: string, status?: EventStatus) => {
+    const event = new MatrixEvent({
+      event_id: eventId,
+      room_id: '!room:example.org',
+      sender: '@alice:example.org',
+      origin_server_ts: 100,
+      type: 'm.room.message',
+      content: {
+        msgtype: 'm.text',
+        body: eventId,
+        'm.relates_to': { rel_type: RelationType.Thread, event_id: '$root' },
+      },
+    });
+    event.setThreadId('$root');
+    if (status) event.setStatus(status);
+    return event;
+  };
+
+  it('deduplicates confirmed replies across seed and sdk while excluding unconfirmed local echoes', () => {
+    const seed = [
+      makeMatrixReply('$r2'),
+      makeMatrixReply('$r3'),
+      makeMatrixReply('~local:queued', EventStatus.QUEUED),
+      makeMatrixReply('$r4', EventStatus.SENT),
+    ];
+    const sdk = [
+      makeMatrixReply('$r3'),
+      makeMatrixReply('$r4'),
+      makeMatrixReply('~local:sending', EventStatus.SENDING),
+      makeMatrixReply('~local:failed', EventStatus.NOT_SENT),
+    ];
+
+    expect(countLoadedThreadReplies('$root', seed, sdk)).toBe(3);
   });
 });
 

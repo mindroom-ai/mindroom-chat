@@ -186,6 +186,9 @@ const rendererFor = (linkSchemes?: readonly string[]) => {
   return renderer;
 };
 
+/** Source lines of indented and fenced code blocks, including unclosed fences. */
+export const composerCodeBlockRanges = (source: string) => rendererFor().codeBlockRanges(source);
+
 export type MarkdownAtoms = {
   prefix: string;
   values: { plain: string; html: string; link: boolean }[];

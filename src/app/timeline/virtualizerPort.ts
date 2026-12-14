@@ -17,6 +17,8 @@ type VirtualizerInternals = {
   _externalScrollHold?: boolean;
   _canWriteScroll?: () => boolean;
   _liveClassificationOffset?: () => number | null;
+  _unseenLiveOffset?: () => number | null;
+  _measureElement?: (row: Element, index: number) => void;
   applyScrollAdjustment?: (delta: number) => boolean;
   pendingScrollAnchor?: unknown;
   scrollState?: { phase?: string; toEnd?: boolean } | null;
@@ -56,6 +58,16 @@ export const isProgrammaticTargetScroll = (virtualizer: unknown): boolean => {
 export const hasPendingVirtualizerAnchor = (virtualizer: unknown): boolean =>
   Boolean(readInternals(virtualizer)?.pendingScrollAnchor);
 
+export const setPendingVirtualizerAnchor = (
+  virtualizer: unknown,
+  anchor: { kind: 'anchor'; delta: number }
+): void => {
+  const internal = readInternals(virtualizer);
+  if (!internal) return;
+  internal._clampedAdjustment = null;
+  internal.pendingScrollAnchor = anchor;
+};
+
 export const clearPendingVirtualizerAnchor = (virtualizer: unknown): void => {
   const internal = readInternals(virtualizer);
   if (internal) internal.pendingScrollAnchor = null;
@@ -81,6 +93,17 @@ export const clearVirtualizerHoldOffset = (virtualizer: {
 
 export const readLiveClassificationOffset = (virtualizer: unknown): number | null | undefined =>
   readInternals(virtualizer)?._liveClassificationOffset?.();
+
+export const readUnseenLiveOffset = (virtualizer: unknown): number | null | undefined =>
+  readInternals(virtualizer)?._unseenLiveOffset?.();
+
+export const measureVirtualizerElement = (
+  virtualizer: unknown,
+  row: Element,
+  index: number
+): void => {
+  readInternals(virtualizer)?._measureElement?.(row, index);
+};
 
 /**
  * Applies a scroll delta through patched virtual-core, writing immediately when allowed or banking

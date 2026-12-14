@@ -19,6 +19,8 @@ import {
   makeClosedNavCategoriesAtom,
 } from '../../ui/nav/closedNavCategories';
 import * as searchFieldCss from '../../ui/SearchField.css';
+import { LoneTouchTarget, PairedTouchTarget } from '../../ui/styles/TouchTarget.css';
+import { ListHeaderAction } from '../ListNavigation.css';
 import * as homeSectionsCss from './HomeSections.css';
 import { seedSidebarFolds } from '../../../test/utils/sidebarFolds';
 import { Home } from './Home';
@@ -1252,6 +1254,20 @@ describe('Home', () => {
       act(() => renderer.unmount());
     }
   );
+
+  it('gives Home Options a lone touch target', () => {
+    const { renderer } = renderHome(['!room:example.org']);
+    onTestFinished(() => {
+      act(() => renderer.unmount());
+    });
+    const trigger = renderer.root.find(
+      (node) => node.type === 'button' && node.props['aria-label'] === 'Home Options'
+    );
+    expect(trigger.props.className).toBe(ListHeaderAction);
+    const classes = ListHeaderAction.split(' ');
+    expect(classes).toContain(LoneTouchTarget);
+    expect(classes).not.toContain(PairedTouchTarget);
+  });
 
   it('passes both unspaced and spaced visible rooms to HomeHeader Mark as Read', () => {
     const { renderer } = renderHome(

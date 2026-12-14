@@ -73,11 +73,9 @@ const olderRowsKeepReader = async (page: Page) => {
     await expect(timeline.getByText('Note 9:', { exact: false })).toBeVisible({ timeout: 60_000 });
     await page.waitForTimeout(5_000);
 
-    // Following a new message near the bottom asks for the bottom again.
+    // Following a new message at the bottom edge asks for the bottom again.
     const box = (await timeline.boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, 400);
-    await page.mouse.wheel(0, -60);
-    await page.waitForTimeout(1_000);
     await sendRoomMessage(homeserver, other.accessToken, roomId, {
       msgtype: 'm.text',
       body: 'A new message',

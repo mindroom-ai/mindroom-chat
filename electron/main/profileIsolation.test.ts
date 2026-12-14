@@ -61,7 +61,11 @@ vi.mock('./security', () => ({
   setBlockedUrlRecorder: vi.fn(),
 }));
 vi.mock('./trackpadSwipe', () => ({ setTrackpadSwipeRecorder: vi.fn() }));
-vi.mock('./ipc', () => ({ handle: spies.ipc, registerDebugModeHandler: vi.fn() }));
+vi.mock('./ipc', () => ({
+  handle: spies.ipc,
+  handleSync: vi.fn(),
+  registerDebugModeHandler: vi.fn(),
+}));
 vi.mock('./mainWindow', () => ({
   configureMainWindow: spies.configure,
   showMainWindow: spies.show,
@@ -110,6 +114,7 @@ function fixture(primary: boolean) {
   });
   const showMessageBox = vi.fn(async () => undefined);
   const buildFromTemplate = vi.fn();
+  const sendActionToFirstResponder = vi.fn();
   vi.stubEnv('MINDROOM_DESKTOP_TEST', '1');
   vi.stubEnv('MINDROOM_DESKTOP_USER_DATA', root);
   process.argv = primary ? argv : [...argv, '--profile=work'];
@@ -119,7 +124,8 @@ function fixture(primary: boolean) {
     autoUpdater: { on: spies.nativeUpdateEvent },
     powerMonitor: { on: spies.power },
     globalShortcut: { register: spies.shortcut, unregisterAll: vi.fn() },
-    Menu: { buildFromTemplate, setApplicationMenu: vi.fn() },
+    Menu: { buildFromTemplate, sendActionToFirstResponder, setApplicationMenu: vi.fn() },
+    webContents: { getFocusedWebContents: () => null },
     session: { defaultSession: { enableNetworkEmulation: vi.fn() } },
   }));
   const close = () => {
@@ -132,8 +138,35 @@ function fixture(primary: boolean) {
       fs.rmSync(root, { recursive: true, force: true });
     }
   };
-  return { registry, profileDir, app, lock, showMessageBox, buildFromTemplate, close };
+  return {
+    registry,
+    profileDir,
+    app,
+    lock,
+    showMessageBox,
+    buildFromTemplate,
+    sendActionToFirstResponder,
+    close,
+  };
 }
+
+it.runIf(process.platform === 'darwin')(
+  'uses the native responder for Edit menu paste when no webContents has focus',
+  async () => {
+    const { buildFromTemplate, sendActionToFirstResponder, close } = fixture(true);
+    try {
+      await import('./index');
+      const menu = buildFromTemplate.mock.lastCall?.[0] as Electron.MenuItemConstructorOptions[];
+      const edit = menu.find((item) => item.label === 'Edit')
+        ?.submenu as Electron.MenuItemConstructorOptions[];
+      const paste = edit.find((item) => item.label === 'Paste and Match Style');
+      paste?.click?.({} as Electron.MenuItem, undefined, {});
+      expect(sendActionToFirstResponder).toHaveBeenCalledExactlyOnceWith('pasteAndMatchStyle:');
+    } finally {
+      close();
+    }
+  }
+);
 
 it.each([false, true])('isolates paths and machine-wide services (primary=%s)', async (primary) => {
   const { registry, app, lock, close } = fixture(primary);

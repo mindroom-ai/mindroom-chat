@@ -28,23 +28,27 @@ const capture = (options: Partial<Parameters<typeof captureWidthReflowSession>[0
   });
 
 it.each([
-  { latestAtTop: false, scrollTop: 930 },
+  { latestAtTop: false, scrollTop: 1000 },
   { latestAtTop: true, scrollTop: 1 },
 ])('detects the live end at either edge (%o)', (options) => {
   expect(capture(options)).toEqual({ kind: 'live-end', settled: false });
+});
+
+it.each([30, 60, 85, 140])('anchors a row, not live end, at a %dpx gap', (gap) => {
+  expect(capture({ scrollTop: 1000 - gap })).toMatchObject({ kind: 'row' });
 });
 
 it('prioritizes a connected in-view click over the live end, using the row key', () => {
   const element = { isConnected: true } as Element;
   expect(
     capture({
-      scrollTop: 930,
+      scrollTop: 1000,
       pendingClickAnchor: {
         element,
         rowKey: 'ferry-2',
         rowIndex: 3,
         viewportY: 100,
-        scrollTop: 930,
+        scrollTop: 1000,
         scrollHeight: 1500,
       },
     })
@@ -52,19 +56,19 @@ it('prioritizes a connected in-view click over the live end, using the row key',
     kind: 'row',
     key: 'ferry-2',
     index: 2,
-    offsetInRow: 900,
+    offsetInRow: 970,
     anchorY: 100,
     element,
   });
   expect(
     capture({
-      scrollTop: 930,
+      scrollTop: 1000,
       pendingClickAnchor: {
         element,
         rowKey: 'ferry-2',
         rowIndex: 3,
         viewportY: -1,
-        scrollTop: 930,
+        scrollTop: 1000,
         scrollHeight: 1500,
       },
     })

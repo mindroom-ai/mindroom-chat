@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import type { MatrixEvent } from 'matrix-js-sdk';
+import { MatrixEvent } from 'matrix-js-sdk';
 import type { Virtualizer } from '@tanstack/react-virtual';
 import { describe, expect, it, vi } from 'vitest';
 import { EMPTY_TURN_FOLD_VIEW, viewThreadTurnFolds, type ThreadTurnFold } from './threadTurnFolds';
 import { useTimelineRowMeasurementResets } from './timelineRowMeasurements';
+import { threadTimelineRowSizing } from './roomTimelineRows';
 
 // The row that draws a turn's break measured 600 px with its long reply; folded off screen, it
 // must take its estimate again rather than keep that height.
@@ -37,7 +38,7 @@ const setup = (mountedKeys: string[], detachedKeys: string[] = []) => {
     useTimelineRowMeasurementResets({
       virtualizer,
       events,
-      estimate,
+      estimate: (index) => (hiddenIds.has(events[index]?.getId() ?? '') ? 0 : estimate(index)),
       hiddenIds,
       turnBreaks: view.breaks,
     });
@@ -76,6 +77,31 @@ describe('useTimelineRowMeasurementResets', () => {
     const { resizeItem, render } = setup([], ['$a1']);
     render(false);
     expect(resizeItem.mock.calls).toEqual([[1, 42]]);
+  });
+
+  it('keeps the Load Older height when its inline thread root is hidden', () => {
+    const threadEvents = [new MatrixEvent({ event_id: '$root', type: 'm.room.message' })];
+    const hiddenIds = new Set(['$root']);
+    const options = { threadEvents, hiddenIds, coarsePointer: true, compactLayout: false };
+    const { estimateSize } = threadTimelineRowSizing({ ...options, threadLoadOlderAt: 0 });
+    const standalone = threadTimelineRowSizing({ ...options, threadLoadOlderAt: -1 });
+    const loadOlderHeight = standalone.estimateSize(0);
+    const resizeItem = vi.fn();
+    function Probe() {
+      useTimelineRowMeasurementResets({
+        virtualizer: { elementsCache: new Map(), resizeItem },
+        events: threadEvents,
+        estimate: estimateSize,
+        hiddenIds,
+      });
+      return null;
+    }
+    act(() => {
+      create(<Probe />);
+    });
+
+    expect(estimateSize(0)).toBe(loadOlderHeight);
+    expect(resizeItem).toHaveBeenCalledExactlyOnceWith(0, loadOlderHeight);
   });
 
   it('resizes hidden rows to 0 and restores their estimate when revealed', () => {

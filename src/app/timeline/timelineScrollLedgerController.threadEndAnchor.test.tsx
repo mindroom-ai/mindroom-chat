@@ -5,13 +5,11 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
 import { canWriteScroll, readVirtualizerHoldOffset } from './virtualizerPort';
-import {
-  useRoomFocusScrollController,
-  type ScrollToBottomState,
-} from './roomFocusScrollController';
+import { useRoomFocusScrollController } from './roomFocusScrollController';
 import { useThreadBackPaginationController } from './threadBackPaginationController';
 import { useViewScopedFlag } from './roomTimelineViewScope';
 import { useGestureBottomPins, useThreadOpenedAtLatest } from './roomTimelineScroll';
+import { createBottomFollowOwner, type ScrollToBottomState } from './bottomFollowOwner';
 import { useTimelineLiveEnd } from './timelineLiveEnd';
 import {
   appendMeasuredRow,
@@ -126,21 +124,13 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     };
 
     const pins: { current: ScrollToBottomState } = { current: { count: 0, smooth: false } };
+    const bottomFollow = createBottomFollowOwner(() => pins.current.count);
     const initialKeys = coldStub
       ? STUB_KEYS
       : Array.from({ length: opensAtLatest ? 192 : 50 }, (_, i) => `$m-${i}`);
     let firstRows: number[] | undefined;
 
-    function ThreadHarness({
-      keys,
-      openPending,
-      tick,
-    }: {
-      keys: string[];
-      openPending: boolean;
-      tick: number;
-    }) {
-      void tick;
+    function ThreadHarness({ keys, openPending }: { keys: string[]; openPending: boolean }) {
       const scrollRef = useRef<HTMLDivElement | null>(scrollElement);
       const alive = useCallback(() => true, []);
       const getScrollElement = useCallback(() => scrollElement, []);
@@ -167,8 +157,8 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       if (rows.length) firstRows ??= rows.map((row) => row.index);
 
       const gesturePins = useGestureBottomPins({
+        bottomFollow,
         backController,
-        scrollToBottomRef: pins,
         readerScrolledRef,
         onFirstGesture: forceRender,
         onThreadTakeover: () => controller.virtualizer.cancelScroll(),
@@ -199,8 +189,6 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         suppressFocusPaginationRef: { current: false },
         isThreadOpenBottomPinSuppressed: backController.isOpenBottomPinSuppressed,
         requestThreadOpenBottomPin: () => backController.requestOpenBottomPin(pins),
-        cancelThreadOpenBottomPin: gesturePins.onThreadGesture,
-        shouldApplyThreadBottomPin: gesturePins.shouldApplyBottomPin,
         threadEventIndexMapRef: { current: new Map(keys.map((id, i) => [id, i])) },
         threadEventsLength: keys.length,
         threadFilteredEvents: [],
@@ -217,6 +205,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       });
 
       useTimelineLiveEnd({
+        bottomFollow,
         surface: readerScrolledRef.current.value ? 'thread' : undefined,
         itemCount: keys.length,
         virtualizer: controller.virtualizer,
@@ -226,7 +215,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         scrollToBottomRef: pins,
         committedView: '!room:example.org|$thread-1|threaded',
         focusItem: undefined,
-        onReaderGesture: gesturePins.onRoomGesture,
+        onReaderGesture: gesturePins.onThreadGesture,
         registerLiveEndPin: controller.registerLiveEndPin,
       });
 
@@ -245,15 +234,11 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       );
     }
 
-    let tick = 0;
     let currentKeys = initialKeys;
     const render = (keys = currentKeys, openPending = false, onRefCommit?: () => void) => {
       currentKeys = keys;
       nextRefCommit = onRefCommit;
-      tick += 1;
-      flushSync(() =>
-        root.render(<ThreadHarness keys={keys} openPending={openPending} tick={tick} />)
-      );
+      flushSync(() => root.render(<ThreadHarness keys={keys} openPending={openPending} />));
     };
     render(initialKeys, true);
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -275,6 +260,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       scrollTo,
       writes,
       pins,
+      bottomFollow,
       initialKeys,
       firstRows,
       render,
@@ -358,11 +344,12 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
   });
 
   it('follows live-reply growth while latest-row pin holds, then unfolds in place after a click', async () => {
-    const { scrollElement, pins, getVirtualizer, render } = await mountThread();
+    const { scrollElement, pins, getVirtualizer, render, bottomFollow } = await mountThread();
     scrollElement.dispatchEvent(new Event('pointerdown'));
     render();
 
-    // A live reply / send activates the latest-row pin.
+    // A qualifying own send activates the latest-row pin.
+    bottomFollow.arm();
     pins.current = { count: pins.current.count + 1, smooth: false };
     render();
     expect(scrollElement.scrollTop).toBe(4640);
@@ -539,7 +526,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     vi.advanceTimersByTime(200);
     v.measureElement(appendMeasuredRow(scrollElement, 10, ROW_HEIGHT + 50));
     expect(scrollElement.scrollTop).toBe(maxAtBottom);
-    expect((v as unknown as { _clampedAdjustment: unknown })._clampedAdjustment).toEqual({
+    expect(scrollInternals(v)._clampedAdjustment).toEqual({
       target: maxAtBottom + 50,
       maxAtWrite: maxAtBottom,
     });
@@ -641,10 +628,9 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
   });
 
   it('makes zero scroll writes while positive iOS _holdOffset reaches scrollTop=0 mid-gesture and keeps anchor visual Y across rest flush', async () => {
-    const { scrollElement, getVirtualizer } = await mountIOSThread(1000);
+    const { scrollElement, getVirtualizer, scrollTo } = await mountIOSThread(1000);
     const v = getVirtualizer();
-    const scrollToSpy = scrollElement.scrollTo as ReturnType<typeof vi.fn>;
-    scrollToSpy.mockClear();
+    scrollTo.mockClear();
 
     let currentTop = scrollElement.scrollTop;
     let gestureDriven = false;
@@ -677,7 +663,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     expect(scrollElement.scrollTop).toBe(0);
     expect(readVirtualizerHoldOffset(v)).toBe(900);
     expect(programmaticScrollTopWrites).toBe(0);
-    expect(scrollToSpy).not.toHaveBeenCalled();
+    expect(scrollTo).not.toHaveBeenCalled();
 
     const anchorItem = v
       .getVirtualItems()
