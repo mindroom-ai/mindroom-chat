@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import i18next from 'i18next';
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -167,6 +168,23 @@ describe('RoomTriggersDialog', () => {
     expect(disclosure('Design triage')).toBeTruthy();
   });
 
+  it('matches ASCII trigger IDs in the Turkish locale', async () => {
+    const language = i18next.language;
+    i18next.addResource('tr', 'translation', 'roomTriggers.searchLabel', 'Tetikleyicileri ara');
+    try {
+      await i18next.changeLanguage('tr');
+      renderDialog({ triggers: [makeTrigger({ triggerId: 'tr_build' })] });
+      fireEvent.change(screen.getByRole('textbox', { name: 'Tetikleyicileri ara' }), {
+        target: { value: 'TR_BUILD' },
+      });
+      expect(disclosure('Design triage')).toBeTruthy();
+    } finally {
+      cleanup();
+      await i18next.changeLanguage(language);
+      i18next.removeResourceBundle('tr', 'translation');
+    }
+  });
+
   it('expands only one drawer, clamps and resets prompts, and provides details and clipboard fallback', async () => {
     const prompt = 'Read the release notes.\n'.repeat(12);
     const rich = makeTrigger({
@@ -328,6 +346,22 @@ describe('RoomTriggersDialog', () => {
       expect(screen.queryByText('Unexpected result')).toBeNull();
       expect(screen.queryByText(/^\d+ errors?$/)).toBeNull();
     }
+    rerenderDialog({
+      triggers: [
+        {
+          ...paused,
+          enabled: false,
+          disabledReason: 'manual',
+          scriptCheck: { ...scriptCheck, consecutiveErrors: 2 },
+        },
+      ],
+    });
+    const row = within(disclosure('Design triage').closest('article')!);
+    expect(row.queryByText(/^Paused/)).toBeNull();
+    expect(row.queryByText(/^2 errors/)).toBeNull();
+    expect(row.queryByText('Unexpected result')).toBeNull();
+    fireEvent.click(button('Details'));
+    expect(row.getByText('Consecutive errors').nextElementSibling?.textContent).toBe('2');
   });
 
   it('suppresses Enable for explicit expiry and for a manually disabled row as its expiry passes', () => {
@@ -454,6 +488,7 @@ describe('RoomTriggersDialog', () => {
       const target = makeTrigger({ triggerId: 'tr_target', description: 'Target', enabled: false });
       const oldOff = makeTrigger({ triggerId: 'tr_old', description: 'Old', enabled: false });
       const { rerenderDialog } = renderDialog({ triggers: [first, oldOff] });
+      expect(document.activeElement).toBe(button('Close'));
       const search = screen.getByRole<HTMLInputElement>('textbox', { name: 'Search triggers' });
       fireEvent.change(search, { target: { value: 'First' } });
       rerenderDialog({ triggers: [first, oldOff], highlightTriggerId: 'tr_target', loading: true });

@@ -13,6 +13,7 @@ import { Icon, Icons, Text } from 'folds';
 import { useRelativeTime } from '../i18n/useRelativeTime';
 import { copyToClipboard } from '../lib/dom';
 import { useAlive } from '../lib/hooks/useAlive';
+import { formatNumber } from '../lib/localDigits';
 import { revealDirectionControls } from '../ui/directional';
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import { KitButton } from '../ui/kit/Button';
@@ -77,7 +78,10 @@ export const isExpiredOff = ({ enabled, disabledReason, expiresAt }: RoomTrigger
   !enabled && (disabledReason === 'expired' || (expiresAt !== null && expiresAt <= now));
 
 export type TriggerMutationKind = 'toggle' | 'delete';
-export type TriggerMutation = { kind: TriggerMutationKind; phase: 'pending' | 'error' };
+export type TriggerMutation =
+  | { kind: TriggerMutationKind; phase: 'pending' }
+  | { kind: 'delete'; phase: 'error' }
+  | { kind: 'toggle'; phase: 'error'; fromEnabled: boolean };
 
 type Props = {
   trigger: RoomTrigger;
@@ -113,8 +117,10 @@ export function RoomTriggerRow(props: Props) {
       ? t('roomTriggers.neverFired')
       : timeEl(trigger.lastFiredAt, t('roomTriggers.lastFired', { time: relativeLastFired }));
   const errors = trigger.scriptCheck?.consecutiveErrors ?? 0;
-  const errorLabel = errors > 0 ? t('roomTriggers.errorCount', { count: errors }) : undefined;
-  const warning = trigger.pausedReason ? t('roomTriggers.statePaused') : errorLabel;
+  const paused = trigger.enabled && trigger.pausedReason;
+  const errorLabel =
+    trigger.enabled && errors > 0 ? t('roomTriggers.errorCount', { count: errors }) : undefined;
+  const warning = paused ? t('roomTriggers.statePaused') : errorLabel;
 
   return (
     <article
@@ -148,7 +154,7 @@ export function RoomTriggerRow(props: Props) {
                 {desc ? revealDirectionControls(desc) : isolated(trigger.triggerId)}
               </Text>
               {warning && <span className={s.StatusPill.warning}>{warning}</span>}
-              {!warning && trigger.enabled && showOnBadge && (
+              {trigger.enabled && showOnBadge && (
                 <span className={s.StatusPill.success}>{t('roomTriggers.stateOn')}</span>
               )}
               {showOffBadge && !trigger.enabled && (
@@ -259,7 +265,7 @@ function TriggerDrawer({
 
   return (
     <div id={`${id}-drawer`} className={s.Drawer}>
-      {trigger.pausedReason && (
+      {trigger.enabled && trigger.pausedReason && (
         <Text size="T200" className={classNames(s.NoticeBar, s.Wrap)}>
           {t('roomTriggers.pausedNotice', {
             reason: revealDirectionControls(trigger.pausedReason),
@@ -422,7 +428,6 @@ function TriggerDetails({ row, id, kindLabel, disabledLabel }: DetailsContext & 
     .join(' · ');
   const formatTime = (ts: number) => timeEl(ts, formatter.format(ts));
   const locale = formatter.resolvedOptions().locale;
-  const digits = (n: number) => n.toLocaleString(locale);
   const triggerId = <code className={s.TaskId}>{isolated(trigger.triggerId)}</code>;
   const kind = (
     <>
@@ -452,9 +457,12 @@ function TriggerDetails({ row, id, kindLabel, disabledLabel }: DetailsContext & 
     ['roomTriggers.lastChecked', script?.lastRunAt != null && formatTime(script.lastRunAt)],
     [
       'roomTriggers.consecutiveErrors',
-      script?.consecutiveErrors != null && digits(script.consecutiveErrors),
+      script?.consecutiveErrors != null && formatNumber(script.consecutiveErrors, locale),
     ],
-    ['roomTriggers.autoWakes', script?.autoWakeCount != null && digits(script.autoWakeCount)],
+    [
+      'roomTriggers.autoWakes',
+      script?.autoWakeCount != null && formatNumber(script.autoWakeCount, locale),
+    ],
   ] as const;
   return (
     <dl id={`${id}-details`} className={s.Metadata}>

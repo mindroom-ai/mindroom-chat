@@ -71,12 +71,15 @@ describe('RoomTriggersDialog mutations', () => {
     expect(screen.getByText('Trigger tr_watch is no longer in this room.')).toBeTruthy();
   });
 
-  it('keeps a just-disabled row expanded and focused on Active until a pill is clicked', async () => {
+  it('keeps toggled rows pinned on Active until a pill is clicked', async () => {
     const first = makeTrigger({ triggerId: 'tr_a', description: 'First active' });
     const second = makeTrigger({ triggerId: 'tr_b', description: 'Second active' });
+    const third = makeTrigger({ triggerId: 'tr_c', description: 'Third active' });
     const off = makeTrigger({ triggerId: 'tr_off', description: 'Already off', enabled: false });
-    const { onToggleTrigger, rerenderDialog } = renderDialog({ triggers: [first, second, off] });
-    expect(button('Active 2').getAttribute('aria-pressed')).toBe('true');
+    const { onToggleTrigger, rerenderDialog } = renderDialog({
+      triggers: [first, second, third, off],
+    });
+    expect(button('Active 3').getAttribute('aria-pressed')).toBe('true');
     const toggle = disclosure('First active');
     fireEvent.click(toggle);
     const disable = button('Disable');
@@ -86,24 +89,38 @@ describe('RoomTriggersDialog mutations', () => {
     });
     expect(onToggleTrigger).toHaveBeenCalledWith('tr_a', false);
 
-    rerenderDialog({
-      triggers: [{ ...first, enabled: false, disabledReason: 'manual' }, second, off],
-    });
-    expect(button('Active 1').getAttribute('aria-pressed')).toBe('true');
+    const firstOff = { ...first, enabled: false, disabledReason: 'manual' };
+    rerenderDialog({ triggers: [firstOff, second, third, off] });
+    expect(button('Active 2').getAttribute('aria-pressed')).toBe('true');
     expect(disclosure('First active')).toBe(toggle);
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
     const row = within(toggle.closest('article')!);
     expect(row.getByText('Off', { exact: true })).toBeTruthy();
     expect(document.activeElement).toBe(row.getByRole('button', { name: 'Enable' }));
 
+    const secondToggle = disclosure('Second active');
+    fireEvent.click(secondToggle);
+    await act(async () => {
+      fireEvent.click(button('Disable'));
+    });
+    expect(onToggleTrigger).toHaveBeenNthCalledWith(2, 'tr_b', false);
+    rerenderDialog({ triggers: [firstOff, { ...second, enabled: false }, third, off] });
+    expect(disclosure('First active')).toBe(toggle);
+    expect(within(toggle).getByText('Off', { exact: true })).toBeTruthy();
+    expect(within(secondToggle).getByText('Off', { exact: true })).toBeTruthy();
+
     fireEvent.click(button('Active 1'));
     expect(toggle.isConnected).toBe(false);
-    fireEvent.click(button('Off 2'));
-    expect(disclosure('First active')).toBeTruthy();
+    expect(secondToggle.isConnected).toBe(false);
   });
 
-  it('labels a just-enabled row On in the Off list until a filter pill is clicked', async () => {
-    const first = makeTrigger({ triggerId: 'tr_a', description: 'First off', enabled: false });
+  it('labels a pinned enabled row both On and Paused in the Off list', async () => {
+    const first = makeTrigger({
+      triggerId: 'tr_a',
+      description: 'First off',
+      enabled: false,
+      pausedReason: 'Waiting for access',
+    });
     const second = makeTrigger({ triggerId: 'tr_b', description: 'Second off', enabled: false });
     const active = makeTrigger({ triggerId: 'tr_on', description: 'Already active' });
     const { onToggleTrigger, rerenderDialog } = renderDialog({ triggers: [first, second, active] });
@@ -120,6 +137,7 @@ describe('RoomTriggersDialog mutations', () => {
     fireEvent.click(toggle);
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(within(toggle).getByText('On', { exact: true })).toBeTruthy();
+    expect(within(toggle).getByText('Paused', { exact: true })).toBeTruthy();
 
     fireEvent.click(button('Off 1'));
     expect(toggle.isConnected).toBe(false);
@@ -178,7 +196,7 @@ describe('RoomTriggersDialog mutations', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Keep' })).toBeNull());
   });
 
-  it('keeps Disable pending after reopening and reports its failure after a search hides the row', async () => {
+  it('preserves a pending toggle failure across collapse but dismisses the visible error on collapse', async () => {
     const request = deferred<void>();
     const onToggleTrigger = vi.fn(() => request.promise);
     renderDialog({ onToggleTrigger });
@@ -193,13 +211,30 @@ describe('RoomTriggersDialog mutations', () => {
     fireEvent.click(updating);
     expect(onToggleTrigger).toHaveBeenCalledTimes(1);
 
-    const search = screen.getByRole('textbox', { name: 'Search triggers' });
-    fireEvent.change(search, { target: { value: 'no match' } });
-    expect(screen.queryByRole('article')).toBeNull();
+    fireEvent.click(toggle);
     await act(async () => request.reject(new Error('offline')));
-    fireEvent.change(search, { target: { value: '' } });
+    fireEvent.click(toggle);
     expect(screen.getByRole('alert').textContent).toContain('Could not update');
     expect(button('Disable').getAttribute('aria-disabled')).toBeNull();
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('clears a failed toggle when a refetch confirms the new state', async () => {
+    const trigger = makeTrigger();
+    const { rerenderDialog } = renderDialog({
+      triggers: [trigger],
+      onToggleTrigger: vi.fn().mockRejectedValue(new Error('offline')),
+    });
+    fireEvent.click(disclosure('Design triage'));
+    fireEvent.click(button('Disable'));
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not update');
+    rerenderDialog({ triggers: [{ ...trigger, enabled: false }] });
+    expect(button('Enable')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    rerenderDialog({ triggers: [trigger] });
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('restores a pending delete confirmation on reopening and keeps the rejection available', async () => {

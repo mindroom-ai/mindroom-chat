@@ -94,7 +94,7 @@ export function RoomTriggersDialog({
   const [filter, setFilter] = useState<TriggerFilter>();
   const [query, setQuery] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [pinnedId, setPinnedId] = useState<string | null>(null);
+  const [pinnedIds, setPinnedIds] = useState<ReadonlySet<string>>(() => new Set());
   const now = useTriggerClock(triggers, loadFailed);
   const [mutations, setMutations] = useState<ReadonlyMap<string, TriggerMutation>>(() => new Map());
   const activeRequests = useRef(new Set<string>());
@@ -105,7 +105,7 @@ export function RoomTriggersDialog({
     // Lock synchronously, even before React commits the pending state to the buttons.
     if (!trigger.canManage || requests.has(triggerId)) return false;
     requests.add(triggerId);
-    if (kind === 'toggle') setPinnedId(triggerId);
+    if (kind === 'toggle') setPinnedIds((previous) => new Set(previous).add(triggerId));
     setMutations((previous) => new Map(previous).set(triggerId, { kind, phase: 'pending' }));
     let ok = false;
     try {
@@ -121,48 +121,72 @@ export function RoomTriggersDialog({
     setMutations((previous) => {
       const next = new Map(previous);
       if (ok) next.delete(triggerId);
-      else next.set(triggerId, { kind, phase: 'error' });
+      else
+        next.set(
+          triggerId,
+          kind === 'toggle'
+            ? { kind, phase: 'error', fromEnabled: trigger.enabled }
+            : { kind, phase: 'error' }
+        );
       return next;
     });
     return ok;
   };
 
-  const dismissDeleteError = (triggerId: string) =>
+  const dismissError = (triggerId: string, kind?: TriggerMutationKind) =>
     setMutations((previous) => {
       const state = previous.get(triggerId);
-      if (state?.kind !== 'delete' || state.phase !== 'error') return previous;
+      if (state?.phase !== 'error' || (kind && state.kind !== kind)) return previous;
       const next = new Map(previous);
       next.delete(triggerId);
       return next;
     });
+
+  useLayoutEffect(() => {
+    if (!mutations.size) return;
+    setMutations((previous) => {
+      let next: Map<string, TriggerMutation> | undefined;
+      for (const { triggerId, enabled } of triggers) {
+        const mutation = previous.get(triggerId);
+        if (
+          mutation?.kind === 'toggle' &&
+          mutation.phase === 'error' &&
+          mutation.fromEnabled !== enabled
+        ) {
+          (next ??= new Map(previous)).delete(triggerId);
+        }
+      }
+      return next ?? previous;
+    });
+  }, [mutations, triggers]);
 
   const activeCount = triggers.filter((trigger) => trigger.enabled).length;
   const offCount = triggers.length - activeCount;
   const canFilter = activeCount > 0 && offCount > 0;
   const effectiveFilter: TriggerFilter = canFilter ? (filter ?? 'active') : 'all';
 
-  const needle = query.trim().toLocaleLowerCase(locale);
-  const allMatches = useMemo(
-    () =>
-      needle
-        ? triggers.filter((row) =>
-            [
-              row.description,
-              row.triggerId,
-              t(triggerKindKey(row.kind)),
-              row.agent,
-              row.scriptCheck?.executingAgent,
-              row.ownerUserId,
-              row.sourceId,
-              row.prompt,
-            ].some((value) => value?.toLocaleLowerCase(locale).includes(needle))
-          )
-        : triggers,
-    [locale, needle, t, triggers]
-  );
+  const searchText = query.trim();
+  const allMatches = useMemo(() => {
+    if (!searchText) return triggers;
+    const needle = searchText.toLocaleLowerCase(locale);
+    const idNeedle = searchText.toLowerCase();
+    return triggers.filter(
+      (row) =>
+        [row.description, t(triggerKindKey(row.kind)), row.prompt].some((value) =>
+          value?.toLocaleLowerCase(locale).includes(needle)
+        ) ||
+        [
+          row.triggerId,
+          row.agent,
+          row.scriptCheck?.executingAgent,
+          row.ownerUserId,
+          row.sourceId,
+        ].some((value) => value?.toLowerCase().includes(idNeedle))
+    );
+  }, [locale, searchText, t, triggers]);
   const filtered = allMatches.filter(
     (row) =>
-      effectiveFilter === 'all' || statusOf(row) === effectiveFilter || row.triggerId === pinnedId
+      effectiveFilter === 'all' || statusOf(row) === effectiveFilter || pinnedIds.has(row.triggerId)
   );
   const target =
     !loadFailed && highlightTriggerId
@@ -203,11 +227,7 @@ export function RoomTriggersDialog({
     const expandedDisclosure = modal.querySelector<HTMLButtonElement>(EXPANDED_DISCLOSURE);
     if (revealExpanded && expandedDisclosure) scrollDisclosureIntoView(modal, expandedDisclosure);
     if (focusLost) {
-      const fallback =
-        expandedDisclosure ??
-        modal.querySelector<HTMLButtonElement>(DISCLOSURE) ??
-        closeBtnRef.current;
-      fallback?.focus();
+      (expandedDisclosure ?? closeBtnRef.current)?.focus();
     }
   }, [
     allMatches,
@@ -219,7 +239,7 @@ export function RoomTriggersDialog({
     mutations,
     now,
     openThreadId,
-    pinnedId,
+    pinnedIds,
     roomId,
     target,
     triggers.length,
@@ -251,13 +271,14 @@ export function RoomTriggersDialog({
           trigger={trigger}
           open={open}
           grouped={grouped}
-          showOffBadge={effectiveFilter === 'all' || triggerId === pinnedId}
-          showOnBadge={effectiveFilter === 'off' && triggerId === pinnedId}
+          showOffBadge={effectiveFilter === 'all' || pinnedIds.has(triggerId)}
+          showOnBadge={effectiveFilter === 'off' && pinnedIds.has(triggerId)}
           highlighted={trigger === target}
           now={now}
           formatter={formatter}
           renderOwner={renderOwner}
           onExpand={() => {
+            if (open) dismissError(triggerId);
             const next = open ? null : triggerId;
             pendingRevealId.current = next;
             setExpandedId(next);
@@ -269,7 +290,7 @@ export function RoomTriggersDialog({
           }
           mutation={mutations.get(triggerId)}
           onMutate={(kind) => runMutation(trigger, kind)}
-          onDismissDeleteError={() => dismissDeleteError(triggerId)}
+          onDismissDeleteError={() => dismissError(triggerId, 'delete')}
         />
       );
     }),
@@ -282,7 +303,7 @@ export function RoomTriggersDialog({
   const clearSearch = () => setQuery('');
   const selectFilter = (value: TriggerFilter) => {
     setFilter(value);
-    setPinnedId(null);
+    setPinnedIds(new Set());
   };
   const toolbar =
     !loadFailed && triggers.length > 0 ? (
