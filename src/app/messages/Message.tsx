@@ -1001,7 +1001,11 @@ export function Message({
   const [phoneTap, setPhoneTap] = useState<RectCords | number>();
   // Anchors of the context menu and of the emoji board while they are open.
   const [menuAnchor, setMenuAnchor] = useState<RectCords>();
-  const menuOpener = useRef<{ element: HTMLElement; fromTap: boolean }>(undefined);
+  const menuOpener = useRef<{
+    element: HTMLElement;
+    fromTap: boolean;
+    retainForReaction?: boolean;
+  }>(undefined);
   const openMenu = useCallback((at: RectCords, element: HTMLElement, fromTap = false) => {
     menuOpener.current = { element, fromTap };
     setMenuAnchor(at);
@@ -1257,6 +1261,20 @@ export function Message({
       if (target)
         (opener?.fromTap ? tapReturnTarget(target) : target).focus({ preventScroll: true });
     }, 0);
+  };
+  const selectReaction: ReactionHandler = (key, shortcode, recordUsage) => {
+    const focused = document.activeElement;
+    onReactionToggle?.(key, shortcode, recordUsage);
+    // Let the board's trap return focus once. Keep its toolbar opener mounted only for a
+    // keyboard pick: even a pointer press can leave visible focus on the search input.
+    if (
+      menuOpener.current?.retainForReaction &&
+      focused instanceof HTMLButtonElement &&
+      isKeyboardFocus(focused)
+    ) {
+      setFocusInside(true);
+    }
+    setEmojiAnchor(undefined);
   };
   const emojiSide = emojiAnchor ? popOutSide(emojiAnchor) : 'Bottom';
   // A right click opens the message's menu where the pointer is. A menu key has no press before
@@ -1535,18 +1553,9 @@ export function Message({
             requestClose={() => setEmojiAnchor(undefined)}
             returnFocusOnDeactivate
             recordUsage={false}
-            onEmojiSelect={(unicode, shortcode) => {
-              onReactionToggle(unicode, shortcode);
-              setEmojiAnchor(undefined);
-            }}
-            onCustomEmojiSelect={(mxc, shortcode) => {
-              onReactionToggle(mxc, shortcode);
-              setEmojiAnchor(undefined);
-            }}
-            onTextReaction={(text) => {
-              onReactionToggle(text, undefined, false);
-              setEmojiAnchor(undefined);
-            }}
+            onEmojiSelect={selectReaction}
+            onCustomEmojiSelect={selectReaction}
+            onTextReaction={(text) => selectReaction(text, undefined, false)}
           />
         }
       />
@@ -1608,7 +1617,12 @@ export function Message({
                 icon={Icons.SmilePlus}
                 pressed={!!emojiAnchor}
                 onClick={(evt: MouseEvent<HTMLButtonElement>) => {
-                  menuOpener.current = { element: evt.currentTarget, fromTap: readingToolbar };
+                  menuOpener.current = {
+                    element: evt.currentTarget,
+                    fromTap: readingToolbar,
+                    retainForReaction:
+                      !readingToolbar && evt.currentTarget === document.activeElement,
+                  };
                   setEmojiAnchor(getAnchor(evt));
                 }}
               />

@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
+import { say, seedSettings } from '../helpers/designChoices';
 import { sendRoomMessage } from '../helpers/matrix';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import {
@@ -178,6 +179,42 @@ test(`${TITLE} (Chromium)`, async ({ page }) => {
 test(`${TITLE} (Chromium, phone with the keyboard out)`, async ({ page }) => {
   test.setTimeout(180_000);
   await menusOpenAbove(page, 'p', { width: 393, height: 546 }, 59);
+});
+
+test('returns keyboard focus to Add Reaction after confirming a reaction', async ({ page }) => {
+  const reader = await registerDisposableUser(`mmp_keyboard_${RUN}`, PASSWORD);
+  const roomId = await createRoom(HOMESERVER, reader.accessToken, { name: 'Library checklist' });
+  const author = { ...reader, token: reader.accessToken };
+  const rootId = await say(author, roomId, 'Prepare the reading room');
+  await say(author, roomId, 'Set out the chairs.', rootId);
+  const eventId = await say(author, roomId, 'Put the books on the front table.', rootId);
+  await say(author, roomId, 'Print the schedule.', rootId);
+
+  await seedSettings(page, { messageLayout: 0 }); // Modern
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+  await page.goto(`/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(rootId)}`);
+  const row = page.locator(`[data-message-id="${eventId}"]`);
+  await expect(row).toBeVisible();
+  const opener = row.getByRole('button', { name: 'Add Reaction', exact: true });
+  for (let i = 0; i < 80; i += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    if (await opener.and(page.locator(':focus')).count()) break;
+    // eslint-disable-next-line no-await-in-loop
+    await page.keyboard.press('Tab');
+  }
+  await expect(opener).toBeFocused();
+  await page.keyboard.press('Enter');
+  const search = page.getByRole('textbox', { name: 'Search or Text Reaction' });
+  await expect(search).toBeFocused();
+  await page.keyboard.type('reviewed');
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'React', exact: true })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(search).toBeHidden();
+  await expect(row.locator('[data-reaction-chip]').filter({ hasText: 'reviewed' })).toBeVisible();
+  await expect(opener).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(row.getByRole('button', { name: 'Copy Text', exact: true })).toBeFocused();
 });
 
 test(`${TITLE} (WebKit)`, async ({ baseURL }) => {
