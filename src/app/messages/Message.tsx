@@ -616,6 +616,7 @@ type MessageMenuProps = Pick<
   onRemind: (route: MindroomTransport) => void;
   onAddReaction: () => void;
   onEdit: () => void;
+  onEscape: () => void;
   onClose: () => void;
 };
 
@@ -848,7 +849,10 @@ function MessageMenu(props: MessageMenuProps) {
                 onClose();
                 return true;
               },
-              escapeDeactivates: () => {
+              escapeDeactivates: (event) => {
+                if (event.target instanceof Element && event.target.closest('[role="menu"]')) {
+                  props.onEscape();
+                }
                 onClose();
                 return true;
               },
@@ -1519,6 +1523,13 @@ export function Message({
         onOpenInOriginalThread={onOpenInOriginalThread}
         onForkClick={onForkClick}
         onForkToRoomClick={onForkToRoomClick}
+        onEscape={() => {
+          const opener = menuOpener.current;
+          // Keep More Options mounted until the overlay restores focus to it.
+          if (opener && !opener.fromTap && toolbarRef.current?.contains(opener.element)) {
+            setFocusInside(true);
+          }
+        }}
         onClose={dismissMenu}
       />
     );

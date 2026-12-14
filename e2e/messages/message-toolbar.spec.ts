@@ -7,7 +7,14 @@ import {
 } from '../env';
 import { activeAccountButton } from '../helpers/auth';
 import { pixelDifference, sampleScreenshot } from '../helpers/glassVisual';
-import { createPrivateRoom, joinRoom, loginToMatrix, sendRoomMessage } from '../helpers/matrix';
+import {
+  createPrivateRoom,
+  createThreadFixture,
+  joinRoom,
+  loginToMatrix,
+  sendRoomMessage,
+  threadRelation,
+} from '../helpers/matrix';
 
 // The hover toolbar of a message is a compact bordered glass pill of quiet icon buttons: every
 // button 26 px square and transparent until hovered, with 2 px gaps between buttons and dividers,
@@ -398,6 +405,49 @@ test.describe('message hover toolbar', () => {
         clip: cropAround(geometry, 36),
       });
     }
+  });
+
+  test('Escape returns focus to More Options before Tab continues', async ({ page }) => {
+    test.setTimeout(300_000);
+    const homeserver = getHomeserver();
+    const { username, password } = getPrimaryCredentials();
+    const { accessToken } = await loginToMatrix(homeserver, username, password);
+    const { roomId, rootId, replyId } = await createThreadFixture(homeserver, accessToken, {
+      name: 'Keyboard menu',
+      rootBody: ROOT,
+      replyBody: FIRST_REPLY,
+    });
+    const url = 'https://example.org/handbook';
+    const linkedId = await sendRoomMessage(homeserver, accessToken, roomId, {
+      msgtype: 'm.text',
+      body: `Read ${url} before replying.`,
+      ...threadRelation(rootId),
+    });
+    await signIn(page, homeserver, username, password);
+    await page.goto(`/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(rootId)}`);
+    const row = page.locator(`[data-message-id="${linkedId}"]`);
+    const link = row.getByRole('link', { name: url });
+    const more = row.getByRole('button', { name: 'More Options', exact: true });
+    await expect(link).toBeVisible({ timeout: 60_000 });
+    await expect(more).toHaveCount(0); // No hover or focus holds the toolbar open.
+    await page.locator(`[data-message-id="${replyId}"]`).focus();
+    const focusedMore = more.and(page.locator(':focus'));
+    // eslint-disable-next-line no-await-in-loop
+    for (let presses = 0; presses < 30 && !(await focusedMore.count()); presses += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await page.keyboard.press('Tab');
+    }
+    await expect(more).toBeFocused();
+    await page.keyboard.press('Enter');
+    const items = page.getByRole('menuitem');
+    await expect(items.first()).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(items.nth(1)).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(items).toHaveCount(0);
+    await expect(more).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(link).toBeFocused();
   });
 
   // A long message folds behind a Show full message button at the end of its bottom edge, and
