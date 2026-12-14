@@ -3474,6 +3474,50 @@ it('keeps a newer bundled download in Compact without revising the shared listin
   expect(await savedRow()).toMatchObject({ replyId: '$old', replyCount: 1, activity: 200 });
 });
 
+it.each(['unread', 'read', 'newer local reply'])(
+  'shares only the listed encrypted unread reply from Compact (%s)',
+  async (state) => {
+    const source = coldVisit();
+    const { room } = source;
+    enableEncryption(room);
+    const event = decrypted(root());
+    const answer = decrypted(reply('$answer', 200, 'Use compost'));
+    const events = [event, answer];
+    if (state === 'newer local reply') events.push(decrypted(reply('$newer', 300, 'Grow mint')));
+    await room.addLiveEvents(events, { addToState: false });
+    const read = (id: string, threadId: string) =>
+      room.addReceipt(
+        new MatrixEvent({
+          type: 'm.receipt',
+          content: { [id]: { 'm.read': { [ME]: { thread_id: threadId, ts: 400 } } } },
+        })
+      );
+    read('$root', 'main');
+    if (state !== 'unread') read('$answer', '$root');
+    event.setUnsigned({ 'm.relations': { 'm.thread': { count: 1, latest_event: answer.event } } });
+    room.processListedThreadRoots([event], true, [event.event]);
+    const compact = source.compact();
+    await waitFor(async () => expect(await savedRow()).toBeDefined());
+    expect(compact.result.current.compactThreadRecordMap.get('$root')?.status.isUnread).toBe(
+      state !== 'read'
+    );
+    compact.unmount();
+    const row = await savedRow();
+    expect(row).toMatchObject({ unread: false, replyId: '$answer' });
+    expect(row?.presentation).toBeUndefined();
+    expect(row?.unreadReply).toEqual(
+      state === 'unread' ? { eventId: '$answer', ts: 200 } : undefined
+    );
+    const cold = coldVisit();
+    enableEncryption(cold.room);
+    const view = cold.multi('all');
+    await waitFor(() => expect(view.result.current.displayKeys).toHaveLength(1));
+    expect(cold.room.getThreads()).toEqual([]);
+    expect(view.result.current.checkpoint.entries[0]?.isUnread).toBe(state === 'unread');
+    view.unmount();
+  }
+);
+
 it('shares a Compact listing and standalone, not the cached tail or its writer', async () => {
   const cached = reply('$cached', 300, 'Which tray?');
   cached.event.sender = ME;

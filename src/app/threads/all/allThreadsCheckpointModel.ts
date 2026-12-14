@@ -165,6 +165,11 @@ const threadBundleForCheckpoint = (
   };
 };
 
+const unreadPoint = (eventId: string, event: MatrixEvent, thread: Thread | null) => ({
+  eventId,
+  ts: getThreadReplyActivityTs(event, getFinishingEdit(event, thread ?? undefined)),
+});
+
 const ownEncryptedReplyId = (room: Room, rootId: string, event?: MatrixEvent) => {
   const id = event?.getId();
   if (
@@ -308,10 +313,25 @@ export const createThreadDiscoveryReader = (room: Room) => {
       root?.encrypted ||
       reply?.encrypted
     ) {
-      if (latest?.eventId && !reply) {
-        fact.replyId = latest.eventId;
-        fact.replyTs = latest.ts;
-      }
+      if (!latest?.eventId || reply) return fact;
+      fact.replyId = latest.eventId;
+      fact.replyTs = latest.ts;
+      const raw = wire?.latest_event;
+      const relation = raw?.content?.['m.relates_to'];
+      const unread = thread && getUnreadThreadReply(thread, userId, receipts);
+      if (
+        unread &&
+        !unread.status &&
+        unread.getId() === latest.eventId &&
+        unread.getTs() === latest.ts &&
+        raw?.sender &&
+        raw.sender === unread.getSender() &&
+        raw.type === unread.getWireType() &&
+        (raw.room_id === undefined || raw.room_id === room.roomId) &&
+        relation?.rel_type === RelationType.Thread &&
+        relation.event_id === id
+      )
+        fact.unreadReply = unreadPoint(latest.eventId, unread, thread);
       return fact;
     }
     const detached = bundledPreviews.reply;
@@ -496,12 +516,7 @@ export const createCheckpointRoomReader = (
         : undefined;
     const eventId = latest?.getId();
     let unreadReply =
-      latest && eventId && !gone(eventId)
-        ? {
-            eventId,
-            ts: getThreadReplyActivityTs(latest, getFinishingEdit(latest, thread ?? undefined)),
-          }
-        : undefined;
+      latest && eventId && !gone(eventId) ? unreadPoint(eventId, latest, thread) : undefined;
     const previousUnread = fact?.unreadReply;
     if (
       previousUnread &&
