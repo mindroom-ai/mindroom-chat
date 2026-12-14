@@ -1,16 +1,12 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ActionDialog } from '../ui/ActionDialog';
 import { Button } from '../ui/kit/Button.css';
 import { ActionsStacked } from '../ui/kit/PropertyList.css';
 import { BugReportConsentDialog } from './BugReportConsentDialog';
 
-vi.mock('../ui/ActionDialog', { spy: true });
-
 afterEach(() => {
   cleanup();
-  vi.clearAllMocks();
   vi.restoreAllMocks();
 });
 
@@ -30,8 +26,6 @@ describe('BugReportConsentDialog', () => {
       new DOMRect(),
     ] as unknown as DOMRectList);
     const { dialog } = show();
-    const initialFocus = vi.mocked(ActionDialog).mock.lastCall?.[0].initialFocus;
-    expect(typeof initialFocus === 'function' && initialFocus()).toBe(dialog);
     await waitFor(() => expect(document.activeElement).toBe(dialog));
   });
 

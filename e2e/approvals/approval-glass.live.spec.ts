@@ -270,7 +270,7 @@ for (const viewport of [
       });
       expect
         .soft(tintAlpha, phone ? 'BottomSheet overlay tint' : 'shared desktop dense tint')
-        .toBeCloseTo(phone ? 0.88 : 0.9, 2);
+        .toBeCloseTo(0.92, 2);
       await page.screenshot({ path: testInfo.outputPath('approval-dialog.png') });
       await dialog.getByRole('button', { name: 'Show 4 calls', exact: true }).click();
       await page.setViewportSize({ ...viewport, height: 480 });

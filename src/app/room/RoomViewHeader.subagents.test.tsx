@@ -1079,13 +1079,14 @@ describe("the Sub-agents panel's toggle in the room header", () => {
           opener.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
           opener.click();
         });
-        const member = slot.querySelector<HTMLButtonElement>('button')!;
-        await vi.waitFor(() => expect(document.activeElement).toBe(member));
+        const dialog = slot.querySelector<HTMLElement>('[role="dialog"][aria-label="Members"]')!;
+        const member = dialog.querySelector<HTMLButtonElement>('button')!;
+        await vi.waitFor(() => expect(document.activeElement).toBe(dialog));
         actInDom(() => run('running'));
         expect(opener.isConnected).toBe(false);
         const outside = document.createElement('button');
         header.host.append(outside);
-        if (dismiss === 'Escape') pressEscape(member);
+        if (dismiss === 'Escape') pressEscape(dialog);
         else if (dismiss === 'scrim click') {
           outside.focus();
           const scrim = slot.querySelector<HTMLElement>('[aria-hidden="true"]')!;
