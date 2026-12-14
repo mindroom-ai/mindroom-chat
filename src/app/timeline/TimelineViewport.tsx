@@ -581,6 +581,7 @@ export type TimelineViewportProps = {
 export function TimelineViewport(p: TimelineViewportProps) {
   const { t } = useTranslation();
   const mx = useMatrixClient();
+  const mousePoint = useRef<{ x: number; y: number } | null>(null);
   useLayoutEffect(() => {
     notifyTimelineRowsChanged();
   }, []);
@@ -673,6 +674,15 @@ export function TimelineViewport(p: TimelineViewportProps) {
       {p.unreadActions}
       <Scroll
         ref={scroll.attachScroll}
+        onPointerMoveCapture={({ pointerType, clientX: x, clientY: y }) => {
+          mousePoint.current = pointerType === 'mouse' ? { x, y } : null;
+        }}
+        onWheelCapture={({ clientX: x, clientY: y }) => {
+          mousePoint.current = { x, y };
+        }}
+        onPointerLeave={() => {
+          mousePoint.current = null;
+        }}
         tabIndex={p.tiles.threadId || find ? -1 : undefined}
         className={overlay.Scroll}
         style={hasStickyTop ? { display: 'flex', flexDirection: 'column' } : undefined}
@@ -773,6 +783,8 @@ export function TimelineViewport(p: TimelineViewportProps) {
           up={latestAtTop}
           showLatest={!p.atBottom}
           replyAbove={p.replyAbove}
+          mousePoint={mousePoint}
+          scrollRef={scroll.scrollRef}
         />
       )}
       {feature.forkToRoomDialog}
