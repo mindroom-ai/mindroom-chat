@@ -253,7 +253,7 @@ describe('RoomTriggersDialog', () => {
         makeTrigger({
           kind: 'future_trigger',
           prompt: null,
-          ownerUserId: null,
+          ownerUserId: undefined,
           canManage: false,
         }),
       ],
@@ -387,14 +387,15 @@ describe('RoomTriggersDialog', () => {
     try {
       const first = makeTrigger({ description: 'First' });
       const target = makeTrigger({ triggerId: 'tr_target', description: 'Target', enabled: false });
-      const { rerenderDialog } = renderDialog({ triggers: [first] });
+      const oldOff = makeTrigger({ triggerId: 'tr_old', description: 'Old', enabled: false });
+      const { rerenderDialog } = renderDialog({ triggers: [first, oldOff] });
       const search = screen.getByRole<HTMLInputElement>('textbox', { name: 'Search triggers' });
       fireEvent.change(search, { target: { value: 'First' } });
-      rerenderDialog({ triggers: [first], highlightTriggerId: 'tr_target', loading: true });
+      rerenderDialog({ triggers: [first, oldOff], highlightTriggerId: 'tr_target', loading: true });
       expect(document.querySelector('[data-trigger-missing]')).toBeNull();
-      rerenderDialog({ triggers: [first, target], highlightTriggerId: 'tr_target' });
+      rerenderDialog({ triggers: [first, oldOff, target], highlightTriggerId: 'tr_target' });
       const targetToggle = disclosure('Target');
-      expect(tab('Off 1').getAttribute('aria-pressed')).toBe('true');
+      expect(tab('Off 2').getAttribute('aria-pressed')).toBe('true');
       expect(targetToggle.closest('article')?.dataset.highlighted).toBe('true');
       expect(targetToggle.getAttribute('aria-expanded')).toBe('true');
       expect(document.activeElement).toBe(targetToggle);
@@ -404,13 +405,16 @@ describe('RoomTriggersDialog', () => {
       fireEvent.click(targetToggle);
       search.focus();
       fireEvent.change(search, { target: { value: 'Target' } });
-      rerenderDialog({ triggers: [{ ...first }, { ...target }], highlightTriggerId: 'tr_target' });
+      rerenderDialog({
+        triggers: [{ ...first }, { ...oldOff }, { ...target }],
+        highlightTriggerId: 'tr_target',
+      });
       expect(targetToggle.getAttribute('aria-expanded')).toBe('false');
       expect(document.activeElement).toBe(search);
       expect(scrollIntoView).toHaveBeenCalledTimes(1);
 
       rerenderDialog({
-        triggers: [first, target],
+        triggers: [first, oldOff, target],
         loadFailed: true,
         highlightTriggerId: 'tr_gone',
       });
