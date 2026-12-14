@@ -39,11 +39,11 @@ const pressAndReadResolved = async (banner: Locator, resolve: Locator, touch: bo
     const read = () => {
       const resolved = card.querySelector<HTMLButtonElement>('button[aria-label="Resolved"]');
       if (!resolved) return null;
-      const more = card.querySelector('button[aria-label="Thread options"]')!;
+      const more = card.querySelector<HTMLButtonElement>('button[aria-label="Thread options"]')!;
       const a = box(more);
       const b = box(resolved);
       const direction = getComputedStyle(more.parentElement!).flexDirection;
-      const hit = (own: Element, peer: Element, x: number, y: number) => {
+      const hit = (own: HTMLButtonElement, peer: HTMLButtonElement, x: number, y: number) => {
         // The top hit can be correct even when the other button's ::after also reaches here.
         const hits = document.elementsFromPoint(x, y).map((element) => element.closest('button'));
         return { x, y, own: hits[0] === own, peer: hits.includes(peer) };
