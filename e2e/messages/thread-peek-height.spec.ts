@@ -73,7 +73,8 @@ test('a short zoomed viewport can scroll the reply and footer into view', async 
 
   const reply = peek.getByText(REPLY);
   await expect(reply).not.toBeInViewport({ ratio: 0.9 });
-  await peek.hover();
+  // Keep the wheel above Chromium's lower-viewport dead zone at 600×300.
+  await peek.hover({ position: { x: 12, y: 12 } });
   await page.mouse.wheel(0, 300);
   await expect(reply).toBeInViewport({ ratio: 0.9 });
   await expect(peek.getByRole('link', { name: 'Open thread' })).toBeInViewport({ ratio: 0.9 });

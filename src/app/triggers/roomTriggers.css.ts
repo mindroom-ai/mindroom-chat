@@ -1,29 +1,28 @@
-import { style } from '@vanilla-extract/css';
-import { color, config, toRem } from 'folds';
-
-const cardPad = { display: 'flex', minWidth: 0, paddingInline: config.space.S300 } as const;
+import { globalStyle, style } from '@vanilla-extract/css';
+import { color, toRem } from 'folds';
+import * as s from '../schedules/roomSchedules.css';
 
 export const TriggerCard = style({
   selectors: {
-    '&[data-highlighted="true"]': {
+    '&&[data-highlighted="true"]': {
       borderColor: color.Primary.Main,
       backgroundColor: `color-mix(in srgb, ${color.Primary.Container} 45%, transparent)`,
     },
-    '&:focus-visible': { outline: `2px solid ${color.Primary.Main}`, outlineOffset: toRem(2) },
   },
 });
 
-export const CardHeader = style({
-  ...cardPad,
-  alignItems: 'flex-start',
-  gap: config.space.S300,
-  paddingBlock: `${config.space.S300} ${config.space.S200}`,
-  color: color.Surface.OnContainer,
+export const TitleClamped = style({
+  display: '-webkit-box',
+  WebkitLineClamp: 2,
+  WebkitBoxOrient: 'vertical',
+  overflow: 'hidden',
 });
 
-export const CardBody = style({
-  ...cardPad,
-  flexDirection: 'column',
-  gap: config.space.S200,
-  paddingBlockEnd: config.space.S300,
+export const Subtitle = style({ minWidth: 0 });
+globalStyle(`${Subtitle} .${s.RowSubtitle}`, {
+  display: 'block',
+  whiteSpace: 'nowrap',
+  textOverflow: 'ellipsis',
+  overflow: 'hidden',
 });
+globalStyle(`${Subtitle} .${s.SubtitleDot}`, { marginInline: toRem(6) });

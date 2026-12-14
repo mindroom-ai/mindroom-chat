@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef } from 'react';
+import { MindroomServerError } from '../lib/mindroomRequestError';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Room } from 'matrix-js-sdk';
 import type { MindroomTransport } from '../computer/mindroomTransport';
@@ -82,17 +83,40 @@ export function useRoomTriggers(room: Room) {
   // The row and its owner come from the same cached result, even during a failed refetch.
   const targetKey = roomResult ? roomResult.targetKey : direct?.directOrigin;
 
-  const mutate = async (fn: (route: MindroomTransport) => Promise<void>) => {
+  const mutate = async (
+    fn: (route: MindroomTransport) => Promise<void>,
+    refreshOnError = false
+  ) => {
     if (!enabled || !transport) throw new Error('No MindRoom server available for this room.');
-    await fn(transport);
-    await invalidateTriggerQueries(queryClient, mx, {
-      keys: direct ? [transport.key, direct.key] : [transport.key],
-      dialogQueryKey: useFallback ? roomQueryKey : clientOptions.queryKey,
-    });
+    const refresh = () =>
+      invalidateTriggerQueries(queryClient, mx, {
+        keys: direct ? [transport.key, direct.key] : [transport.key],
+        dialogQueryKey: useFallback ? roomQueryKey : clientOptions.queryKey,
+      });
+    try {
+      await fn(transport);
+    } catch (error) {
+      // A definite rejection can mean the trigger or its permissions changed.
+      if (
+        refreshOnError &&
+        error instanceof MindroomServerError &&
+        error.status >= 400 &&
+        error.status < 500 &&
+        error.status !== 408 &&
+        error.status !== 429
+      ) {
+        void refresh().catch(() => undefined);
+      }
+      throw error;
+    }
+    await refresh();
   };
 
   const toggleTrigger = (triggerId: string, nextEnabled: boolean) =>
-    mutate((route) => setRoomTriggerEnabled(route, room.roomId, triggerId, nextEnabled, targetKey));
+    mutate(
+      (route) => setRoomTriggerEnabled(route, room.roomId, triggerId, nextEnabled, targetKey),
+      true
+    );
 
   const deleteTrigger = (triggerId: string) =>
     mutate((route) => deleteRoomTrigger(route, room.roomId, triggerId, targetKey));

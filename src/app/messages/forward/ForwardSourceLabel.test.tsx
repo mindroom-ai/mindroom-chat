@@ -159,7 +159,7 @@ it('renders the Arabic room name in a bdi without hidden controls in copied text
   }
 });
 
-it('replaces a thread opened from All Threads, keeping its exit target on the source thread', () => {
+it('pushes the distinct source thread while preserving the All Threads exit target', () => {
   const origin = { roomId, threadId: '$current', exitPath: '/threads/', returnToOrigin: true };
   const { router } = renderLabel(ref, KnownMembership.Join, [
     {
@@ -169,7 +169,7 @@ it('replaces a thread opened from All Threads, keeping its exit target on the so
     },
   ]);
   fireEvent.click(screen.getByRole('button', { name: /^Forwarded from/ }));
-  expect(router.state.historyAction).toBe('REPLACE');
+  expect(router.state.historyAction).toBe('PUSH');
   expect(router.state.location.state).toEqual(
     withRoomThreadExitTargetState(null, {
       ...origin,

@@ -1,6 +1,5 @@
 import {
   type CSSProperties,
-  type MouseEvent,
   type ReactNode,
   type Ref,
   type RefObject,
@@ -88,6 +87,8 @@ export function RoomHeaderCountButton({
   open: boolean;
   onOpen: (opener: HTMLButtonElement) => void;
 }) {
+  const { i18n } = useTranslation();
+  const locale = i18n?.resolvedLanguage ?? i18n?.language ?? 'en';
   return (
     <TooltipProvider
       position="Bottom"
@@ -107,12 +108,12 @@ export function RoomHeaderCountButton({
           aria-label={label}
           aria-haspopup="dialog"
           aria-expanded={open}
-          onClick={(event: MouseEvent<HTMLButtonElement>) => onOpen(event.currentTarget)}
+          onClick={(event) => onOpen(event.currentTarget)}
         >
           <Icon size="400" src={icon} />
           {total > 0 && (
             <span className={css.Count} aria-hidden="true">
-              {total}
+              {localDigits(String(total), locale)}
             </span>
           )}
         </IconButton>
@@ -131,6 +132,7 @@ export function RoomDialogFrame({
   modalRef,
   closeButtonRef,
   ref,
+  toolbar,
   children,
 }: {
   icon: IconSrc;
@@ -141,6 +143,7 @@ export function RoomDialogFrame({
   modalRef?: RefObject<HTMLDivElement | null>;
   closeButtonRef?: Ref<HTMLButtonElement>;
   ref?: Ref<HTMLDivElement>;
+  toolbar?: ReactNode;
   children: ReactNode;
 }) {
   const { i18n } = useTranslation();
@@ -155,6 +158,21 @@ export function RoomDialogFrame({
     [modalRef, ref]
   );
 
+  const titleRow = (
+    <>
+      <Box grow="Yes" alignItems="Center" gap="200">
+        <Icon size="200" src={icon} />
+        <Text as="h2" id={titleId} size="H4">
+          {title}
+        </Text>
+        {count !== undefined && (
+          <span className={css.HeaderCount}>{localDigits(String(count), locale)}</span>
+        )}
+      </Box>
+      <DialogCloseButton ref={closeButtonRef} label={closeLabel} onClick={onClose} />
+    </>
+  );
+
   return (
     <Modal
       ref={setModalRef}
@@ -166,18 +184,21 @@ export function RoomDialogFrame({
       aria-labelledby={titleId}
     >
       <PageScroll
+        className={toolbar ? css.ToolbarScroll : undefined}
+        viewportClassName={toolbar ? css.ToolbarViewport : undefined}
+        scrollbarClassName={toolbar ? css.ToolbarScrollbar : undefined}
         header={
-          <Header size="500" className={css.Header}>
-            <Box grow="Yes" alignItems="Center" gap="200">
-              <Icon size="200" src={icon} />
-              <Text as="h2" id={titleId} size="H4">
-                {title}
-              </Text>
-              {count !== undefined && (
-                <span className={css.HeaderCount}>{localDigits(String(count), locale)}</span>
-              )}
-            </Box>
-            <DialogCloseButton ref={closeButtonRef} label={closeLabel} onClick={onClose} />
+          <Header size="500" className={toolbar ? css.HeaderWithToolbar : css.Header}>
+            {toolbar ? (
+              <>
+                <Box className={css.TitleBar} alignItems="Center">
+                  {titleRow}
+                </Box>
+                <div className={css.Toolbar}>{toolbar}</div>
+              </>
+            ) : (
+              titleRow
+            )}
           </Header>
         }
       >
@@ -193,7 +214,6 @@ export function RoomDialogFrame({
 export function RoomDialogEmpty({
   title,
   hint,
-  role,
   children,
   ...props
 }: {
@@ -204,7 +224,7 @@ export function RoomDialogEmpty({
   children?: ReactNode;
 }) {
   return (
-    <Box direction="Column" gap="200" className={css.Empty} role={role} {...props}>
+    <Box direction="Column" gap="200" className={css.Empty} {...props}>
       {title && <Text size="T400">{title}</Text>}
       {hint && (
         <Text size="T300" priority="300">

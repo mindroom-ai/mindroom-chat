@@ -1,4 +1,4 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { glassDenseOverBackdrop } from './styles/Glass.css';
 import { touchTarget } from './styles/touchTarget';
@@ -40,10 +40,37 @@ export const Dialog = style([
   },
 ]);
 
-export const Header = style({
-  gap: config.space.S200,
+const headerDivider = `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`;
+const titleRow = { gap: config.space.S200, paddingInline: config.space.S400 };
+export const Header = style({ ...titleRow, borderBlockEnd: headerDivider });
+
+// Let title and toolbar share one sticky glass surface, including the scrolled tint.
+export const HeaderWithToolbar = style({
+  selectors: { '&&': { height: 'auto', flexDirection: 'column', alignItems: 'stretch' } },
+});
+
+export const TitleBar = style({ ...titleRow, minHeight: toRem(48) }); // Folds Header size 500.
+
+export const Toolbar = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: config.space.S300,
   paddingInline: config.space.S400,
-  borderBlockEnd: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
+  paddingBlockEnd: config.space.S300,
+  borderBlockEnd: headerDivider,
+});
+
+// Keep the full results area reachable when a toolbar takes up much of a short viewport.
+const shortViewport = '(max-height: 440px)';
+export const ToolbarScroll = style({});
+export const ToolbarViewport = style({
+  '@media': { [shortViewport]: { selectors: { '&&': { scrollPaddingTop: 0 } } } },
+});
+export const ToolbarScrollbar = style({
+  '@media': { [shortViewport]: { selectors: { '&&': { top: toRem(4) } } } },
+});
+globalStyle(`${ToolbarScroll} > .${ToolbarViewport} > [data-page-scroll-header]`, {
+  '@media': { [shortViewport]: { position: 'static' } },
 });
 
 export const HeaderCount = style({

@@ -43,6 +43,8 @@ import { lastExitedThreadAtom } from '../threads/lastExitedThread';
 import {
   getLocationRoomThreadExitTarget,
   getRoomThreadExitTargetFromHistoryState,
+  getRouterHistoryIndex,
+  type RoomThreadExitTarget,
   withRoomThreadExitTargetState,
 } from '../routes/roomNavigateState';
 import {
@@ -54,6 +56,7 @@ import {
   RETURN_TO_ROOM_STATE,
   roomFocusEventOf,
   showsRoom,
+  type HistoryPage,
 } from '../routes/historyStack';
 import { getCanonicalAliasOrRoomId } from '../matrix/matrix';
 import {
@@ -254,47 +257,46 @@ export const useRoomViewThreadState = ({
       (locationKey !== undefined || locationState !== undefined
         ? getRoomThreadExitTargetFromHistoryState({ key: locationKey, usr: locationState })
         : undefined) ?? getRoomThreadExitTargetFromHistoryState(browserHistoryState);
-    // Another account's way back, reached by a browser back step after a switch, leads to its
-    // own pages.
-    const recordedBy = historyExitTarget?.sessionId;
-    const activeSessionId = getActiveSession()?.sessionId ?? sessionId;
-    const exitTarget =
-      historyExitTarget?.roomId === roomId &&
-      (historyExitTarget.threadId === effectiveThreadId ||
-        historyExitTarget.threadId === threadId) &&
-      (recordedBy === undefined || recordedBy === activeSessionId)
-        ? historyExitTarget
-        : undefined;
     const addresses = [roomId, getCanonicalAliasOrRoomId(mx, roomId)];
     const threadIds = [threadId, effectiveThreadId].filter((id): id is string => !!id);
-    // The page the thread was opened from, when the app has shown it; a redirect to the thread
-    // may have replaced the entry that recorded it. Before the history recorder's passive effect
-    // records a newly mounted thread, fall back to the exit target recorded on the location.
-    const currentEntry = currentHistoryLocation();
-    const origin =
-      currentEntry && showsRoom(currentEntry, addresses, threadIds)
-        ? previousHistoryOrigin((page) => !showsRoom(page, addresses, threadIds))
+    const activeSessionId = getActiveSession()?.sessionId ?? sessionId;
+    const validateTarget = (target?: RoomThreadExitTarget) =>
+      target?.roomId === roomId &&
+      threadIds.includes(target.threadId) &&
+      (target.sessionId === undefined || target.sessionId === activeSessionId)
+        ? target
         : undefined;
-    const originPath = origin?.path ?? exitTarget?.exitPath;
-    if (!originPath) {
-      return {
-        exitTarget,
-        origin,
-        returnsToRoom: false,
-        returnsToOverview: false,
-        returnsToSpaceThreads: false,
-      };
-    }
-    const originPage = historyPageOf(originPath);
-    const returnsToRoom = showsRoom(originPage, addresses, ['']);
+    const currentTarget = validateTarget(historyExitTarget);
+    const isCurrentThread = (page: HistoryPage) => showsRoom(page, addresses, threadIds);
+    const currentEntry = currentHistoryLocation();
+    const canLookBack = currentEntry && isCurrentThread(currentEntry);
+    const threadOrigin = canLookBack
+      ? previousHistoryOrigin((page) => !isCurrentThread(page))
+      : undefined;
+
+    // A reply permalink can lack its own overview marker. Recover it only from the entry that
+    // opened this run of the same thread, never from a different thread further back.
+    const openingTarget = validateTarget(threadOrigin?.threadExitTarget);
+    const overviewTarget = currentTarget?.returnToOrigin ? currentTarget : openingTarget;
+    const overviewPath = overviewTarget?.exitPath;
+    const recordedPage = overviewPath ? historyPageOf(overviewPath) : undefined;
+    const overview = recordedPage && isThreadOverviewPage(recordedPage) ? recordedPage : undefined;
+    const origin =
+      overview && canLookBack
+        ? previousHistoryOrigin(
+            (page) => page.pathname === overview.pathname && page.search === overview.search
+          )
+        : threadOrigin;
+    const originPath = overview ? overviewPath : (origin?.path ?? currentTarget?.exitPath);
+    const originPage = overview ?? (originPath ? historyPageOf(originPath) : undefined);
+    const returnsToRoom = !!originPage && showsRoom(originPage, addresses, ['']);
     const originFocusEventId = returnsToRoom ? roomFocusEventOf(originPage) : undefined;
-    const openedForOrigin = origin
-      ? origin.returnToOrigin === true
-      : exitTarget?.returnToOrigin === true;
-    const returnsToOverview = openedForOrigin && isThreadOverviewPage(originPage);
+    const openedForOrigin =
+      !!overview || (origin ? openingTarget?.returnToOrigin : currentTarget?.returnToOrigin);
+    const returnsToOverview = !!openedForOrigin && !!originPage && isThreadOverviewPage(originPage);
     const returnsToSpaceThreads = returnsToOverview && isSpaceThreadsPage(originPage);
     return {
-      exitTarget,
+      exitTarget: returnsToOverview ? overviewTarget : currentTarget,
       origin,
       originFocusEventId,
       originPath,
@@ -315,13 +317,23 @@ export const useRoomViewThreadState = ({
       }
       const historyBack =
         (exitTarget?.useHistoryBack ?? !isNativeIOS()) && !isIOSStandaloneWebApp();
-      if (!historyBack) {
+      // Legacy overview entries replaced thread hops, so without an index one Back is enough.
+      let steps: number | undefined = origin?.steps ?? 1;
+      const overviewIndex = returnsToOverview ? exitTarget?.overviewHistoryIndex : undefined;
+      if (historyBack && !origin && overviewIndex !== undefined) {
+        const currentIndex = getRouterHistoryIndex(window.history.state);
+        steps =
+          currentIndex !== undefined && currentIndex > overviewIndex
+            ? currentIndex - overviewIndex
+            : undefined;
+      }
+      if (!historyBack || steps === undefined) {
         navigatePath(originPath, {
           replace: true,
           ...(returnsToRoom ? { state: RETURN_TO_ROOM_STATE } : {}),
         });
-      } else if (!origin || origin.steps === 1) window.history.back();
-      else window.history.go(-origin.steps);
+      } else if (steps === 1) window.history.back();
+      else window.history.go(-steps);
     },
     [navigatePath, resolveThreadExit]
   );

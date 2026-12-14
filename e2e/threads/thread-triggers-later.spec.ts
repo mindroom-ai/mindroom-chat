@@ -204,7 +204,8 @@ for (const theme of ['light', 'dark']) {
     await expect(row).toBeVisible();
     if (!before) {
       await expect(row).toHaveAttribute('data-highlighted', 'true');
-      await expect(row).toBeFocused();
+      await expect(row).toHaveAttribute('data-expanded', 'true');
+      await expect(row.locator('button[data-trigger-toggle]')).toBeFocused();
     }
     await page.screenshot({ path: info.outputPath(`${phase}-trigger-dialog-${theme}.png`) });
     if (before) return;

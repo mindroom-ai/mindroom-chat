@@ -82,15 +82,9 @@ export const Byline = style({
   fontVariantNumeric: 'tabular-nums',
   marginBlockEnd: config.space.S100,
 });
-export const Initial = style({
-  display: 'grid',
-  placeItems: 'center',
-  flexShrink: 0,
-  inlineSize: toRem(23),
-  blockSize: toRem(23),
-  borderRadius: config.radii.R300,
-  fontSize: toRem(11.5),
+export const BylineAvatar = style({
   fontWeight: config.fontWeight.W600,
+  selectors: { '&&': { inlineSize: toRem(23), blockSize: toRem(23) } },
 });
 export const Author = style([
   Ellipsis,

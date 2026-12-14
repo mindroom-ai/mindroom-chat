@@ -1488,16 +1488,19 @@ describe('RoomView', { timeout: 30_000 }, () => {
     });
   });
 
-  it('returns to Space All threads via exitTarget after a reload', async () => {
+  it('steps back two entries to the indexed Space All threads overview after reload', async () => {
     const room = makeRoom(nextRoomId('room-a'));
+    const exitPath = '/%21space%3Aexample.org/threads/?filter=open';
     historyStub.state = {
+      idx: 4,
       usr: {
         [ROOM_THREAD_EXIT_TARGET_STATE_KEY]: {
-          exitPath: '/%21space%3Aexample.org/threads/',
+          exitPath,
           roomId: room.roomId,
           threadId: '$thread',
           useHistoryBack: true,
           returnToOrigin: true,
+          overviewHistoryIndex: 2,
         },
       },
     };
@@ -1509,7 +1512,8 @@ describe('RoomView', { timeout: 30_000 }, () => {
       threadContextBannerState.props?.onExitThread?.();
     });
 
-    expect(historyBackMock).toHaveBeenCalledOnce();
+    expect(historyBackMock).not.toHaveBeenCalled();
+    expect(historyGoMock).toHaveBeenCalledExactlyOnceWith(-2);
     expect(navigatePathMock).not.toHaveBeenCalled();
     expect(navigateRoomFocusEventMock).not.toHaveBeenCalled();
   });
@@ -1694,59 +1698,81 @@ describe('RoomView', { timeout: 30_000 }, () => {
       recorder?.unmount();
     });
 
-    it.each(['/threads/', '/%21space%3Aexample.org/threads/'])(
-      'steps back once to %s after replacing a thread',
-      async (exitPath) => {
-        const room = makeRoom(nextRoomId('room-b'));
-        const origin = { exitPath, roomId: room.roomId, threadId: '$thread', returnToOrigin: true };
-        const recorder = await showPages([
-          exitPath,
-          {
-            path: '/home/!a:example.org/?threadId=%24a',
-            state: withRoomThreadExitTargetState(null, {
-              ...origin,
-              roomId: '!a:example.org',
-              threadId: '$a',
-            }),
-          },
-          {
-            path: `/home/${encodeURIComponent(room.roomId)}/?threadId=%24thread`,
-            replace: true,
-            state: withRoomThreadExitTargetState(null, origin),
-          },
-        ]);
-        await exitThread(room);
+    it.each([
+      ['/threads/', true],
+      ['/%21space%3Aexample.org/threads/', true],
+      ['/threads/?filter=open', false],
+      ['/%21space%3Aexample.org/threads/?filter=open', false],
+    ])('exits to %s after a thread hop (replace=%s)', async (exitPath, replace) => {
+      const room = makeRoom(nextRoomId('room-b'));
+      const origin = { exitPath, roomId: room.roomId, threadId: '$thread', returnToOrigin: true };
+      const state = withRoomThreadExitTargetState(null, origin);
+      const recorder = await showPages([
+        exitPath,
+        {
+          path: '/home/!a:example.org/?threadId=%24a',
+          state: withRoomThreadExitTargetState(null, {
+            ...origin,
+            roomId: '!a:example.org',
+            threadId: '$a',
+          }),
+        },
+        { path: `/home/${encodeURIComponent(room.roomId)}/?threadId=%24thread`, replace, state },
+      ]);
+      historyStub.state = { usr: state };
+      await exitThread(room);
+      if (replace) {
         expect(historyBackMock).toHaveBeenCalledOnce();
         expect(historyGoMock).not.toHaveBeenCalled();
-        expect(navigateRoomFocusEventMock).not.toHaveBeenCalled();
-        recorder?.unmount();
+      } else {
+        expect(historyBackMock).not.toHaveBeenCalled();
+        expect(historyGoMock).toHaveBeenCalledExactlyOnceWith(-2);
       }
-    );
+      expect(navigatePathMock).not.toHaveBeenCalled();
+      expect(navigateRoomFocusEventMock).not.toHaveBeenCalled();
+      recorder?.unmount();
+    });
 
-    it('steps back past thread reply entries to Space All threads', async () => {
+    it.each([
+      ['directly from the overview', false, true, -2],
+      ['through a linked thread', true, true, -3],
+      ['through an unrelated thread open', true, false, undefined],
+    ] as const)('exits an unmarked reply opened %s', async (_label, hop, marked, steps) => {
       const room = makeRoom(nextRoomId('room-a'));
-      const spaceThreadsPath = '/%21space%3Aexample.org/threads/';
+      const spaceThreadsPath = '/%21space%3Aexample.org/threads/?filter=open';
       const roomPath = `/%21space%3Aexample.org/${encodeURIComponent(room.roomId)}/`;
+      const stateForThread = (threadId: string) =>
+        withRoomThreadExitTargetState(undefined, {
+          exitPath: spaceThreadsPath,
+          roomId: room.roomId,
+          threadId,
+          useHistoryBack: true,
+          returnToOrigin: true,
+        });
       const recorder = await showPages([
         spaceThreadsPath,
+        ...(hop
+          ? [{ path: `${roomPath}?threadId=%24other`, state: stateForThread('$other') }]
+          : []),
         {
           path: `${roomPath}?threadId=%24thread`,
-          state: withRoomThreadExitTargetState(undefined, {
-            exitPath: spaceThreadsPath,
-            roomId: room.roomId,
-            threadId: '$thread',
-            useHistoryBack: true,
-            returnToOrigin: true,
-          }),
+          state: marked ? stateForThread('$thread') : undefined,
         },
         `${roomPath}%24reply?threadId=%24thread`,
       ]);
 
       await exitThread(room);
 
-      expect(historyGoMock).toHaveBeenCalledWith(-2);
       expect(historyBackMock).not.toHaveBeenCalled();
-      expect(navigateRoomFocusEventMock).not.toHaveBeenCalled();
+      if (steps === undefined) {
+        expect(historyGoMock).not.toHaveBeenCalled();
+        expect(navigateRoomFocusEventMock).toHaveBeenCalledExactlyOnceWith(room.roomId, '$thread', {
+          replace: true,
+        });
+      } else {
+        expect(historyGoMock).toHaveBeenCalledExactlyOnceWith(steps);
+        expect(navigateRoomFocusEventMock).not.toHaveBeenCalled();
+      }
       recorder?.unmount();
     });
 
