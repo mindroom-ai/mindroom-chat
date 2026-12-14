@@ -432,6 +432,33 @@ describe('relistThreadsAfterGaps', () => {
     expect(paginate).toHaveBeenCalledOnce();
   });
 
+  it('catches up an unchanged listed thread at the sync floor without stopping pagination', async () => {
+    const held = new MatrixEvent(sdkReply('$loaded', '$held', 500));
+    const root = listedRoot('$loaded', held.getTs(), { latest_event: held.event, count: 2 });
+    const { room, gap, requests, paginate, stop } = setup(
+      [{ chunk: [root], end: 'p2' }, { chunk: [listedRoot('$older', 400)] }],
+      held.getTs()
+    );
+    const thread = {
+      ...fixtureThread(held),
+      pendingTimelineReset: true,
+      rootEvent: mapped(structuredClone(root)),
+      serverThreadSummary: undefined,
+    };
+    room.getThreads.mockReturnValue([thread]);
+    room.getThread.mockImplementation((id) => (id === '$loaded' ? thread : undefined));
+    paginate.mockResolvedValue(false);
+    try {
+      gap();
+      await settle();
+      expect(requests).toEqual([null, 'p2']);
+      expect(thread.resetLiveTimeline).toHaveBeenCalledOnce();
+      expect(paginate).toHaveBeenCalledOnce();
+    } finally {
+      stop();
+    }
+  });
+
   it.each([
     { back: null, forward: null, reply: false, paginates: true },
     { back: 'back', forward: 'forward', reply: true, paginates: true },

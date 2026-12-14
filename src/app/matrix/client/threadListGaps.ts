@@ -68,13 +68,10 @@ const fallbackConfirmedThreadsTs = (threads: Thread[]): number =>
 const hasPendingReset = (thread: Thread) =>
   !!(thread as unknown as { pendingTimelineReset?: unknown }).pendingTimelineReset;
 
-type ThreadBundle = IThreadBundledRelationship & {
-  'io.mindroom.latest_reply'?: IEvent;
-  'io.mindroom.title'?: IEvent;
-};
 const replyKeys = ['latest_event', 'io.mindroom.latest_reply'] as const;
-const titleKey = 'io.mindroom.title';
-const bundleKeys = [...replyKeys, titleKey] as const;
+const bundleKeys = [...replyKeys, 'io.mindroom.title'] as const;
+type ThreadBundle = IThreadBundledRelationship &
+  Partial<Record<(typeof bundleKeys)[number], IEvent>>;
 
 const getRootBundle = (thread: Thread) =>
   thread.rootEvent?.getServerAggregatedRelation?.<ThreadBundle>(THREAD_RELATION_TYPE.name);
@@ -127,6 +124,18 @@ const missesWireReply = (room: Room, thread: Thread, raw?: IEvent): boolean => {
 
 type GapState = { preGap: EventTimeline; gap: number; unfinished: boolean };
 
+const markGap = (
+  gaps: WeakMap<Thread, GapState>,
+  thread: Thread,
+  gap: number,
+  unfinished: boolean
+) =>
+  gaps.set(thread, {
+    preGap: gaps.get(thread)?.preGap ?? thread.getUnfilteredTimelineSet().getLiveTimeline(),
+    gap,
+    unfinished,
+  });
+
 const hasUnbridgedPostGapTimeline = (thread: Thread, preGap: EventTimeline | undefined) => {
   if (!preGap) return false;
   const target = thread.getUnfilteredTimelineSet().getLiveTimeline();
@@ -159,15 +168,10 @@ const catchUpLoadedThread = async (
   isStopped: () => boolean
 ): Promise<void> => {
   const reset = hasPendingReset(thread);
-  const before = gaps.get(thread);
-  const startedGap = before?.gap ?? gapSeq;
+  const startedGap = gaps.get(thread)?.gap ?? gapSeq;
   if (reset) {
     // The reset consumes the SDK's gap marker even if pagination fails afterward.
-    gaps.set(thread, {
-      preGap: before?.preGap ?? thread.getUnfilteredTimelineSet().getLiveTimeline(),
-      gap: startedGap,
-      unfinished: true,
-    });
+    markGap(gaps, thread, startedGap, true);
     await thread.resetLiveTimeline();
   } else {
     await thread.flushPendingTimelineReset?.();
@@ -232,13 +236,13 @@ const relistSince = async (
           replyKeys.some((key) => missesWireReply(room, thread, bundle?.[key])) ||
           hasUnbridgedPostGapTimeline(thread, state?.preGap));
       const count = bundle?.count;
-      const stale = missing || summaryChanged(previousBundle, bundle);
       const catchUp =
         missing ||
         (thread.initialEventsFetched &&
           hasPendingReset(thread) &&
           typeof count === 'number' &&
           count > thread.length - pendingThreadReplyCount(thread));
+      const stale = catchUp || summaryChanged(previousBundle, bundle);
       return { raw, ts, stale, existing: { thread, previous, catchUp } };
     });
     if (from === null) page1MaxWireTs = Math.max(0, ...entries.map(({ ts }) => ts));
@@ -355,12 +359,7 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
         gapSeq += 1;
         for (const thread of threads) {
           if (!thread.initialEventsFetched) continue;
-          const existing = gaps.get(thread);
-          gaps.set(thread, {
-            preGap: existing?.preGap ?? thread.getUnfilteredTimelineSet().getLiveTimeline(),
-            gap: gapSeq,
-            unfinished: existing?.unfinished ?? false,
-          });
+          markGap(gaps, thread, gapSeq, gaps.get(thread)?.unfinished ?? false);
         }
         const knownTs = lastSyncTs > 0 ? lastSyncTs : fallbackConfirmedThreadsTs(threads);
         pendingTs = Math.min(pendingTs ?? knownTs, knownTs);

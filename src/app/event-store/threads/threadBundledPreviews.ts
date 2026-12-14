@@ -5,6 +5,7 @@ import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { isFoldedSecretRequestEvent } from '../../matrix/protocol/secretRequestPreview';
 import {
   getNoticeTitle,
+  isThreadSummaryContent,
   isThreadSummaryEvent,
   pickLatestThreadSummaryInfo,
 } from '../../matrix/protocol/threadSummary';
@@ -48,6 +49,8 @@ export const getBundledThreadPreviews = (
   evidence?: ThreadBundleEvidence
 ): {
   title?: MatrixEvent;
+  /** Another valid title whose notice or edit has a distinct redaction identity. */
+  fallbackTitle?: MatrixEvent;
   reply?: MatrixEvent;
   source?: ThreadBundleEvidence;
   /** The bundle's own latest thread event and its revision time: when the server sorted it. */
@@ -60,7 +63,11 @@ export const getBundledThreadPreviews = (
   const bundle = evidence ? evidence.bundle : getRootThreadBundle(root);
   if (!rootId) return source;
 
-  const read = (from: unknown, key: string, title: boolean): MatrixEvent | undefined => {
+  const read = (
+    from: unknown,
+    key: 'io.mindroom.title' | 'io.mindroom.latest_reply' | 'latest_event'
+  ): MatrixEvent | undefined => {
+    const title = key === 'io.mindroom.title';
     const raw = object(from) ? from[key] : undefined;
     if (
       !object(raw) ||
@@ -80,9 +87,7 @@ export const getBundledThreadPreviews = (
       return undefined;
     // As the server sorts them: any sender's m.notice whose own content has a truthy marker is a
     // title, every other thread event a reply. A marker added only by an edit makes no title.
-    const marked =
-      raw.content.msgtype === 'm.notice' && !!raw.content['io.mindroom.thread_summary'];
-    if (marked !== title) return undefined;
+    if (isThreadSummaryContent(raw.content) !== title) return undefined;
     const known = room.getThread?.(rootId)?.findEventById(raw.event_id);
     if (known?.isRedacted() || isKnownRedactedEventId(room, raw.event_id)) return undefined;
     const rawUnsigned = object(raw.unsigned) ? raw.unsigned : undefined;
@@ -96,7 +101,6 @@ export const getBundledThreadPreviews = (
       isKnownRedactedEventId(room, replacement.event_id);
     const redactedBecause = rawUnsigned?.redacted_because;
     const cached = bundledEventCache.get(raw);
-    let event: MatrixEvent | undefined;
     if (
       cached &&
       cached.roomId === room.roomId &&
@@ -108,51 +112,61 @@ export const getBundledThreadPreviews = (
       cached.replacement === replacement &&
       cached.replacementContent === replacementContent &&
       cached.redactedEdit === redactedEdit
-    ) {
-      event = cached.event;
-    } else {
-      const built = new MatrixEvent({ ...raw, room_id: room.roomId });
-      if (!built.isRedacted()) {
-        if (redactedEdit) {
-          // The SDK's revision accessors read the bundled edit even if it was never applied.
-          const relations = { ...rawRelations };
-          delete relations['m.replace'];
-          built.setUnsigned({ ...built.getUnsigned(), 'm.relations': relations });
-        } else if (object(replacement) && object(replacementContent)) {
-          const edit = new MatrixEvent({ room_id: room.roomId, ...replacement });
-          if (threadEditRevision(room, raw.event_id, raw.sender, edit, raw.type))
-            built.makeReplaced(edit);
-        }
-        // The client's own title rule reads the edited content, as it does for loaded events.
-        if (isThreadSummaryEvent(built) === title) {
-          event = built;
-        }
+    )
+      return cached.event;
+
+    let event: MatrixEvent | undefined;
+    const built = new MatrixEvent({ ...raw, room_id: room.roomId });
+    if (!built.isRedacted()) {
+      if (redactedEdit) {
+        // The SDK's revision accessors read the bundled edit even if it was never applied.
+        const relations = { ...rawRelations };
+        delete relations['m.replace'];
+        built.setUnsigned({ ...built.getUnsigned(), 'm.relations': relations });
+      } else if (object(replacement) && object(replacementContent)) {
+        const edit = new MatrixEvent({ room_id: room.roomId, ...replacement });
+        if (threadEditRevision(room, raw.event_id, raw.sender, edit, raw.type))
+          built.makeReplaced(edit);
       }
-      bundledEventCache.set(raw, {
-        roomId: room.roomId,
-        rootId,
-        title,
-        content: raw.content,
-        unsigned: raw.unsigned,
-        redactedBecause,
-        replacement,
-        replacementContent,
-        redactedEdit,
-        event,
-      });
+      // The client's own title rule reads the edited content, as it does for loaded events.
+      if (isThreadSummaryEvent(built) === title) {
+        event = built;
+      }
     }
+    bundledEventCache.set(raw, {
+      roomId: room.roomId,
+      rootId,
+      title,
+      content: raw.content,
+      unsigned: raw.unsigned,
+      redactedBecause,
+      replacement,
+      replacementContent,
+      redactedEdit,
+      event,
+    });
     return event;
   };
-  let title = read(bundle, 'io.mindroom.title', true);
+  let title = read(bundle, 'io.mindroom.title');
+  let fallbackTitle: MatrixEvent | undefined;
   if (!evidence) {
     const server = room.getThread?.(rootId)?.serverThreadSummary;
-    const listed = server === bundle ? undefined : read(server, 'io.mindroom.title', true);
+    const listed = server === bundle ? undefined : read(server, 'io.mindroom.title');
     if (!title) title = listed;
     else if (listed && listed !== title) {
       const rootInfo = getNoticeTitle(room, rootId, title, true);
       const listedInfo = getNoticeTitle(room, rootId, listed, true);
-      if (listedInfo && pickLatestThreadSummaryInfo(rootInfo, listedInfo) === listedInfo)
+      const distinct =
+        rootInfo &&
+        listedInfo &&
+        (rootInfo.eventId !== listedInfo.eventId ||
+          rootInfo.replacingEventId !== listedInfo.replacingEventId);
+      if (listedInfo && pickLatestThreadSummaryInfo(rootInfo, listedInfo) === listedInfo) {
+        if (distinct) fallbackTitle = title;
         title = listed;
+      } else if (distinct) {
+        fallbackTitle = listed;
+      }
     }
   }
   const latest = object(bundle) ? bundle.latest_event : undefined;
@@ -161,16 +175,17 @@ export const getBundledThreadPreviews = (
     object(latest) && typeof latest.origin_server_ts === 'number'
       ? Math.max(latest.origin_server_ts, typeof editTs === 'number' ? editTs : -Infinity)
       : undefined;
-  const extended = read(bundle, 'io.mindroom.latest_reply', false);
+  const extended = read(bundle, 'io.mindroom.latest_reply');
   const id = extended?.getId();
   // The extension chooses the conversational reply. Either slot can carry its newest edit.
   const reply =
     id && object(latest) && latest.event_id === id
-      ? resolveThreadRevision(room, id, [extended, read(bundle, 'latest_event', false)])?.event
-      : (extended ?? (evidence && read(bundle, 'latest_event', false)));
+      ? resolveThreadRevision(room, id, [extended, read(bundle, 'latest_event')])?.event
+      : (extended ?? (evidence && read(bundle, 'latest_event')));
   return {
     ...source,
     title,
+    ...(fallbackTitle && { fallbackTitle }),
     reply: isFoldedSecretRequestEvent(reply, room.myUserId, room) ? undefined : reply,
     ...(object(latest) && typeof latest.event_id === 'string' && latestTs !== undefined
       ? { latest: { id: latest.event_id, ts: latestTs } }

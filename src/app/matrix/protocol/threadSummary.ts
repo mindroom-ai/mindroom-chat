@@ -83,29 +83,12 @@ export const pickLatestThreadSummaryInfo = (
 
     // Match backend pin decisions using server chronology. Old cache records
     // lack this field, so retain metadata ordering until live data enriches them.
-    const eventComparison = compareDefinedNumbers(candidate.eventTs, preferred.eventTs);
-    if (eventComparison === 1) {
-      preferred = candidate;
-      return;
-    }
-    if (eventComparison === -1) return;
-
-    const tsComparison = compareDefinedNumbers(candidate.generatedTs, preferred.generatedTs);
-    if (tsComparison === 1) {
-      preferred = candidate;
-      return;
-    }
-    if (tsComparison === -1) return;
-
-    const messageCountComparison = compareDefinedNumbers(
-      candidate.messageCount,
-      preferred.messageCount
-    );
-    if (messageCountComparison === 1) {
-      preferred = candidate;
-      return;
-    }
-    if (messageCountComparison === -1) {
+    const comparison =
+      compareDefinedNumbers(candidate.eventTs, preferred.eventTs) ||
+      compareDefinedNumbers(candidate.generatedTs, preferred.generatedTs) ||
+      compareDefinedNumbers(candidate.messageCount, preferred.messageCount);
+    if (comparison) {
+      if (comparison === 1) preferred = candidate;
       return;
     }
 
@@ -387,19 +370,11 @@ export const getNoticeTitle = (
   if (edit && (isUndecrypted(edit) || edit.isRedacted())) return undefined;
   const id = event.getId();
   const editId = edit?.getId() ?? event.replacingEventId();
-  if (
-    !id ||
-    id === rootId ||
-    room.redactedBundledEdits?.has(id) ||
-    (editId && room.redactedBundledEdits?.has(editId))
-  )
-    return undefined;
   // A detached copy may outlive a redaction applied to the SDK's timeline event.
-  if (
-    checkCanonical &&
-    (room.findEventById(id)?.isRedacted() || (editId && room.findEventById(editId)?.isRedacted()))
-  )
-    return undefined;
+  const redacted = (eventId: string) =>
+    !!room.redactedBundledEdits?.has(eventId) ||
+    (checkCanonical && !!room.findEventById(eventId)?.isRedacted());
+  if (!id || id === rootId || redacted(id) || (editId && redacted(editId))) return undefined;
   const info = getThreadSummaryEventInfo(event);
   return info?.summaryText && info.eventTs !== undefined ? info : undefined;
 };

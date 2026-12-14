@@ -228,6 +228,22 @@ describe('fresh-device bundled thread presentation', () => {
     });
   });
 
+  it('recovers the root title when only the detached page removes the newer listed title', () => {
+    const { room, root } = fixture();
+    const thread = room.createThread(rootId, root, [], false);
+    thread.initialEventsFetched = true;
+    thread.serverThreadSummary = {
+      ...summaryShape(),
+      ...{ 'io.mindroom.title': reply('$listed-title', 'Updated checklist', 4000, true) },
+    };
+    const options = { room, rootEvent: root, threadRootId: rootId };
+    expect(resolveThreadPresentationSnapshot(options).summaryInfo?.eventId).toBe('$listed-title');
+    expect(
+      resolveThreadPresentationSnapshot({ ...options, page: { removed: ['$listed-title'] } })
+        .summaryInfo
+    ).toMatchObject({ eventId: '$title', summaryText: 'Launch checklist' });
+  });
+
   it('does not use a listed title after redaction or in an encrypted room', () => {
     const { room, root } = fixture({});
     const thread = room.createThread(rootId, root, [], false);
