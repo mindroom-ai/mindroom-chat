@@ -8,6 +8,7 @@ import {
   MatrixEvent,
   Room,
   RoomEvent,
+  RoomState,
   RoomStateEvent,
 } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -49,7 +50,7 @@ const makeRoom = (id: string, name: string, membership = 'join', space = false) 
     name,
     getMyMembership: () => membership,
     isSpaceRoom: () => space,
-    currentState: { getStateEvents: () => [] },
+    currentState: new RoomState(id),
   }) as Room;
 const clients: ReturnType<typeof createClient>[] = [];
 const renderAudit = (
