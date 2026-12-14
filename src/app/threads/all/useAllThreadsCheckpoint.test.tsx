@@ -45,7 +45,10 @@ import {
 } from '../overview/compactRoomSections';
 import * as compactColumnsAvailable from '../overview/useCompactColumnsAvailable';
 import { displayThreadReplyCount } from '../threadBadgeViewModel';
-import { roomThreadFilterAtomFamily } from '../overview/roomThreadFilterState';
+import {
+  clearRoomThreadFiltersStore,
+  roomThreadFilterAtomFamily,
+} from '../overview/roomThreadFilterState';
 import {
   decrypted,
   enableEncryption,
@@ -320,6 +323,7 @@ afterEach(() => {
   cleanup();
   clearThreadSummarySharedState(SESSION);
   clearCompactRoomSectionsStore(ME);
+  clearRoomThreadFiltersStore(ME);
   resetCacheStoreForTesting();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -3916,6 +3920,32 @@ it('restores a bounded Space catalogue across rooms before applying the room fil
   act(() => space.result.current.resetFilters());
   expect(count()).toBe(THREAD_CATALOGUE_LIMIT + 513);
 }, 15000);
+
+it('shows a new live match on return to a Space whose filter matched nothing', async () => {
+  await save(ORCHARD, 'Stored orchard notes');
+  const { room, space, store, multi } = coldVisit();
+  store.set(roomThreadFilterAtomFamily(ME, space.roomId), {
+    ...createDefaultThreadFilterState(),
+    freeText: 'Orchard bench',
+  });
+  const first = multi('space');
+  await waitFor(() => expect(first.result.current.checkpoint.restored).toBe(true));
+  expect(first.result.current.result.scopedTotalCount).toBe(1);
+  expect(first.result.current.displayKeys).toEqual([]);
+  first.unmount();
+
+  const live = liveBench(room);
+  store.set(crossRoomThreadIndexAtom, {
+    ...store.get(crossRoomThreadIndexAtom),
+    entries: new Map([[live.key, live]]),
+  });
+  const read = vi
+    .spyOn(eventRepository, 'loadAllThreadsCheckpoint')
+    .mockReturnValueOnce(new Promise(() => {}));
+  const warm = multi('space');
+  expect(read).toHaveBeenCalledOnce();
+  expect(warm.result.current.displayKeys).toEqual([live.key]);
+});
 
 it.each(['columns', 'group'] as const)('keeps Space %s warm on return', async (layout) => {
   const stored = fact('$root', 'Stored orchard notes');

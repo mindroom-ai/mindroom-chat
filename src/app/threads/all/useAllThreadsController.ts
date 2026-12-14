@@ -58,8 +58,8 @@ import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
 import { useLiveThreadWorkflow } from '../page/useLiveThreadWorkflow';
 
 const EMPTY_PINNED_KEYS: readonly string[] = [];
-// The SDK Space belongs to this session. Remember that it showed threads, not the list itself.
-const displayedSpaces = new WeakSet<Room>();
+// Remember visits for the life of the SDK Space, without retaining thread lists.
+const visitedSpaces = new WeakSet<Room>();
 const spaceThreadsScrollMemories = new WeakMap<MatrixClient, ScrollAnchorMemory>();
 const getSpaceThreadsScrollMemory = (mx: MatrixClient): ScrollAnchorMemory => {
   let memory = spaceThreadsScrollMemories.get(mx);
@@ -195,7 +195,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     live: liveEntries,
     paused,
     global: outsideView ? undefined : global,
-    spaceShown: space !== undefined && displayedSpaces.has(space),
+    spaceShown: space !== undefined && visitedSpaces.has(space),
     scrollMemory,
     scopeKey,
     roomsVersion: checkpointVersion,
@@ -358,10 +358,11 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
         : result.orderedKeys,
     [effectiveSortFreezeState, result.orderedKeys, sortControlSignature]
   );
-  const hasDisplayedThreads = displayKeys.length > 0;
+  // A completed restore counts even when none of its threads match the current filter.
+  const overviewShown = checkpoint.restored || displayKeys.length > 0;
   useLayoutEffect(() => {
-    if (space && !paused && hasDisplayedThreads) displayedSpaces.add(space);
-  }, [hasDisplayedThreads, paused, space]);
+    if (space && !paused && overviewShown) visitedSpaces.add(space);
+  }, [overviewShown, paused, space]);
 
   const { entryByKey } = result;
   const agentFilter = result.effectiveFilterState.agent;
