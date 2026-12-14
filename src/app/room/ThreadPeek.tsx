@@ -21,6 +21,7 @@ import { resolveThreadRevision } from '../event-store/threads/threadRevision';
 import { useThreadSummaryStateMap } from '../event-store/threads/threadSummaryState';
 import {
   getKnownThreadReplyCount,
+  getVisibleThreadMessageCount,
   isVisibleThreadReplyEvent,
 } from '../event-store/threads/threadUtils';
 import { useThreadEventRefresh } from '../event-store/threads/useThreadEventRefresh';
@@ -226,7 +227,8 @@ export function ThreadPeek({
   const name = sender ? getSenderName(room, sender) : '';
   const working = useThreadStreamingState(room, threadId);
   const count = Math.max(
-    Math.max(thread.length, (root && getKnownThreadReplyCount(root)) ?? 0) - foldedReplyIds.size,
+    getVisibleThreadMessageCount(thread, (root && getKnownThreadReplyCount(root)) ?? 0) -
+      foldedReplyIds.size,
     Number(!!reply)
   );
   // Durable target-room changes refresh the approval snapshot, not live reply frames.

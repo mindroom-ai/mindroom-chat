@@ -90,6 +90,28 @@ function captionedFile(id: string) {
   return { file, caption };
 }
 
+it('drops the stale root count after redacting a reply in a fully loaded thread', () => {
+  const root = message(ROOT, ME, 1, 'Plan');
+  const older = message('$older', ME, 10, 'Older reply');
+  const latest = message('$latest', ME, 20, 'Latest reply');
+  root.setUnsigned({ 'm.relations': { 'm.thread': { count: 2, latest_event: latest.event } } });
+  const { thread, show } = fixture(root, [root, older, latest], latest);
+  thread.initialEventsFetched = true;
+  const length = vi.spyOn(thread, 'length', 'get').mockReturnValue(2);
+  show();
+  expect(screen.getByText('2 replies')).toBeTruthy();
+
+  void act(() => {
+    const redaction = new MatrixEvent({ type: 'm.room.redaction', redacts: '$older' });
+    older.makeRedacted(redaction, thread.room);
+    length.mockReturnValue(1);
+    thread.emit(ThreadEvent.Update, thread);
+  });
+
+  expect(screen.getByText('1 reply')).toBeTruthy();
+  expect(screen.getByText('Latest reply')).toBeTruthy();
+});
+
 it('folds a threaded upload caption into the root instead of counting it as a reply', () => {
   const { file: root, caption } = captionedFile(ROOT);
   const count = (n: number) =>
