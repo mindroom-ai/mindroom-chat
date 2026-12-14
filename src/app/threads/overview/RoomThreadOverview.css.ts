@@ -1,7 +1,6 @@
 import { createContainer, createVar, fallbackVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { menuSurface } from '../../ui/glass/Surface.css';
-import { textFieldInset } from '../../ui/kit/Fields.css';
 import { motion } from '../../ui/styles/Motion.css';
 import { transition } from '../../ui/styles/transition';
 import {
@@ -62,7 +61,7 @@ export const ToolbarHeader = style({
   columnGap: toolbarGap,
   rowGap: config.space.S100,
   '@media': {
-    [PHONE_BAR]: { vars: { [toolbarGap]: toRem(2) } },
+    [PHONE_BAR]: { vars: { [toolbarGap]: config.space.S100 } },
     '(pointer: coarse)': { rowGap: config.space.S300 },
   },
   // Keep the labeled controls together beside the members drawer without reducing touch reach.
@@ -71,8 +70,19 @@ export const ToolbarHeader = style({
 
 // The container query applies to the toolbar's children, not the toolbar itself.
 globalStyle(`${ToolbarHeader} > *`, {
-  '@container': { [TIGHT_BAR]: { vars: { [toolbarControlSize]: toRem(28) } } },
+  '@media': {
+    '(width > 26rem)': {
+      '@container': { [TIGHT_BAR]: { vars: { [toolbarControlSize]: toRem(28) } } },
+    },
+  },
 });
+
+globalStyle(
+  `${ToolbarHeader} > :is([data-sort-by], :has(> [data-time-filter-button]), [data-search-bar]:not([data-expanded="true"]))`,
+  {
+    '@container': { '(width > 36rem)': { marginInlineStart: config.space.S100 } },
+  }
+);
 
 export const ToolbarWithCleanup = style({});
 export const BarToggleLabel = style({
@@ -142,10 +152,9 @@ export const ToggleButton = style([
     padding: 0,
     boxSizing: 'border-box',
     borderRadius: config.radii.R400,
-    border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`, // a light rim, as on every bar control
-    backgroundColor: color.SurfaceVariant.Container,
+    border: `${config.borderWidth.B300} solid transparent`,
+    backgroundColor: 'transparent',
     color: color.SurfaceVariant.OnContainer,
-    opacity: '0.72',
     cursor: 'pointer',
     font: 'inherit',
     transition: transition(['background-color', 'border-color', 'opacity'], motion.duration.Normal),
@@ -177,8 +186,8 @@ export const SortButton = style([
     paddingInline: config.space.S200,
     boxSizing: 'border-box',
     borderRadius: config.radii.R400,
-    border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`, // matches the toggles
-    backgroundColor: color.SurfaceVariant.Container,
+    border: `${config.borderWidth.B300} solid transparent`,
+    backgroundColor: 'transparent',
     color: color.SurfaceVariant.OnContainer,
     cursor: 'pointer',
     whiteSpace: 'nowrap',
@@ -253,8 +262,8 @@ export const FilterButtonBase = style({
   paddingInline: config.space.S200,
   boxSizing: 'border-box',
   borderRadius: config.radii.R400,
-  border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`, // matches the toggles
-  backgroundColor: color.SurfaceVariant.Container,
+  border: `${config.borderWidth.B300} solid transparent`,
+  backgroundColor: 'transparent',
   color: color.SurfaceVariant.OnContainer,
   cursor: 'pointer',
   whiteSpace: 'nowrap',
@@ -339,10 +348,11 @@ export const FilterDropdown = style([
   },
 ]);
 
+export const FILTER_SPACE_BELOW = '--thread-filter-space-below';
 export const BoundedPopover = style({
   minWidth: 0,
   maxInlineSize: '100cqi',
-  maxBlockSize: '60dvb',
+  maxBlockSize: `min(60dvb, var(${FILTER_SPACE_BELOW}, 100dvb))`,
   overflowY: 'auto',
   boxSizing: 'border-box',
 });
@@ -357,9 +367,9 @@ export const InfoButton = style([
     width: TOOLBAR_CONTROL_SIZE,
     height: TOOLBAR_CONTROL_SIZE,
     minWidth: TOOLBAR_CONTROL_SIZE,
-    border: 'none',
+    border: `${config.borderWidth.B300} solid transparent`,
     borderRadius: config.radii.R400,
-    background: 'none',
+    backgroundColor: 'transparent',
     color: color.SurfaceVariant.OnContainer,
     cursor: 'pointer',
     padding: 0,
@@ -394,6 +404,7 @@ export const InfoButton = style([
 
 // After InfoButton, whose background and color it overrides.
 export const SearchButtonFiltering = style({
+  borderColor: color.Primary.ContainerLine,
   backgroundColor: color.Primary.Container,
   color: color.Primary.OnContainer,
 
@@ -455,9 +466,13 @@ export const SearchContainer = style({
   alignItems: 'center',
   gap: config.space.S100,
   maxInlineSize: '100%',
+  minInlineSize: 0,
+  selectors: { '&[data-expanded="true"]': { flex: '1 1 14rem' } },
+  '@container': {
+    [TIGHT_BAR]: { selectors: { '&[data-expanded="true"]': { flex: '1 0 100%' } } },
+  },
 });
 export const SearchInput = style({
-  selectors: { '&&': { vars: { [textFieldInset]: toRem(4) } } },
   '@media': {
     'not all and (pointer: coarse)': {
       selectors: { '&&': { minBlockSize: TOOLBAR_CONTROL_SIZE } },
@@ -466,8 +481,7 @@ export const SearchInput = style({
 });
 // Size the FieldChrome wrapper, not the input inside it.
 globalStyle(`${SearchContainer} > :has(> ${SearchInput})`, {
-  flex: `1 1 ${toRem(140)}`,
-  inlineSize: toRem(140),
+  flex: '1 1 0%',
 });
 
 // ─── Empty state ────────────────────────────────────────────────────────────

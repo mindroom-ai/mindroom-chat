@@ -1,4 +1,4 @@
-import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useRef, useState } from 'react';
 import { Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
@@ -6,6 +6,7 @@ import { isComposingKey } from '../../lib/keyboard';
 import { MenuItem } from '../glass/GlassPrimitives';
 import { moveMenuFocus } from '../glass/menuBehaviour';
 import { ScrollableMenuRows } from '../ScrollableMenu.css';
+import { useVerticalScrollFade } from '../useVerticalScrollFade';
 import { Description } from './Fields.css';
 import { TextField } from './TextField';
 import * as css from './Picker.css';
@@ -66,26 +67,7 @@ export function PickerOptions({
   );
   const rowsRef = useRef<HTMLDivElement>(null);
   const rowCount = Math.max(1, matches.length) + Number(!!onClear);
-  useLayoutEffect(() => {
-    const rows = rowsRef.current;
-    if (!rows) return undefined;
-    const mark = () => {
-      const { scrollTop, scrollHeight, clientHeight } = rows;
-      // Allow for fractional layout and elastic scrolling at either edge.
-      const max = scrollHeight - clientHeight;
-      rows.toggleAttribute('data-more-start', max > 1 && scrollTop > 1);
-      rows.toggleAttribute('data-more-end', max > 1 && max - scrollTop > 1);
-    };
-    mark();
-    rows.addEventListener('scroll', mark, { passive: true });
-    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(mark);
-    observer?.observe(rows);
-    Array.from(rows.children).forEach((row) => observer?.observe(row));
-    return () => {
-      rows.removeEventListener('scroll', mark);
-      observer?.disconnect();
-    };
-  }, [rowCount, needle]);
+  useVerticalScrollFade(rowsRef, rowCount, needle);
   return (
     <>
       {searchable && (

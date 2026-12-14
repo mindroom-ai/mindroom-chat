@@ -94,7 +94,8 @@ function Inspector({ placement, onClose }: { placement: 'modal' | 'side'; onClos
   const [title, setTitle] = useState('Map the orchard trail');
   const [stage, setStage] = useState('active');
   const [owner, setOwner] = useState('rae');
-  const [due, setDue] = useState('2030-06-12');
+  const dueMode = params.has('dueTime') ? 'datetime' : 'date';
+  const [due, setDue] = useState(dueMode === 'datetime' ? '2030-06-12T10:30' : '2030-06-12');
   const [tags, setTags] = useState(['research']);
   return (
     <FormSheet
@@ -135,21 +136,25 @@ function Inspector({ placement, onClose }: { placement: 'modal' | 'side'; onClos
           <PropertyRow label="Due">
             <DateField
               ariaLabel="Due date"
-              mode="date"
+              mode={dueMode}
               variant="popover"
               value={due}
               onChange={setDue}
               clearable
-              presets={[
-                { label: 'Tomorrow after the trail walk', value: '2030-06-13' },
-                { label: 'End of this work week', value: '2030-06-14' },
-                { label: 'After the Saturday survey', value: '2030-06-15' },
-                { label: 'Monday planning session', value: '2030-06-17' },
-                { label: 'Next equipment check', value: '2030-06-19' },
-                { label: 'End of next work week', value: '2030-06-21' },
-                { label: 'Next volunteer meeting', value: '2030-06-26' },
-                { label: 'End of the current month', value: '2030-06-30' },
-              ]}
+              presets={
+                dueMode === 'datetime'
+                  ? undefined
+                  : [
+                      { label: 'Tomorrow after the trail walk', value: '2030-06-13' },
+                      { label: 'End of this work week', value: '2030-06-14' },
+                      { label: 'After the Saturday survey', value: '2030-06-15' },
+                      { label: 'Monday planning session', value: '2030-06-17' },
+                      { label: 'Next equipment check', value: '2030-06-19' },
+                      { label: 'End of next work week', value: '2030-06-21' },
+                      { label: 'Next volunteer meeting', value: '2030-06-26' },
+                      { label: 'End of the current month', value: '2030-06-30' },
+                    ]
+              }
             />
           </PropertyRow>
           <PropertyRow label="Tags">

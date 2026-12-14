@@ -20,6 +20,7 @@ import { IconButton } from '../../ui/glass/GlassPrimitives';
 import { iconSizeStyle } from '../../ui/iconSize';
 import { KitButton } from '../../ui/kit/Button';
 import { TextField } from '../../ui/kit/TextField';
+import { useVerticalScrollFade } from '../../ui/useVerticalScrollFade';
 import * as shared from './ThreadFilterDropdown.css';
 import type { SavedViewsFacet } from './useSavedViewsFacet';
 import * as css from './UnifiedFiltersPopover.css';
@@ -70,6 +71,8 @@ export function SavedViewsPanel({
   const saveInput = useRef<HTMLInputElement>(null);
   const saveHintId = useId();
   const firstPreset = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  useVerticalScrollFade(list, views.length, editingId);
   const clearError = () => setError(undefined);
   const editView = (id?: string) => {
     setEditingId(id);
@@ -238,7 +241,9 @@ export function SavedViewsPanel({
           <Text as="div" size="L400" className={shared.SectionLabel}>
             {t('allThreads.views.savedViews')}
           </Text>
-          <div className={shared.List}>{views.map(savedRow)}</div>
+          <div ref={list} className={shared.List}>
+            {views.map(savedRow)}
+          </div>
         </>
       )}
       <Text as="div" size="L400" className={shared.SectionLabel}>

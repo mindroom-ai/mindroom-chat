@@ -1,7 +1,9 @@
-import { createVar, style } from '@vanilla-extract/css';
+import { createVar, fallbackVar, style } from '@vanilla-extract/css';
 
 /** How far the fade at a scrolling edge reaches. */
 export const inlineScrollFadeLength = '1.5rem';
+export const inlineScrollFadeReach = createVar();
+const reach = fallbackVar(inlineScrollFadeReach, inlineScrollFadeLength);
 const fadeStart = createVar();
 const fadeEnd = createVar();
 
@@ -26,8 +28,8 @@ const scrolls = '&:is([data-more-start], [data-more-end])';
 export const InlineScrollFade = style({
   vars: { [fadeStart]: '0px', [fadeEnd]: '0px' },
   selectors: {
-    '&[data-more-start]': { vars: { [fadeStart]: inlineScrollFadeLength } },
-    '&[data-more-end]': { vars: { [fadeEnd]: inlineScrollFadeLength } },
+    '&[data-more-start]': { vars: { [fadeStart]: reach } },
+    '&[data-more-end]': { vars: { [fadeEnd]: reach } },
     [scrolls]: masked('right'),
     [`${scrolls}:dir(rtl)`]: masked('left'),
   },

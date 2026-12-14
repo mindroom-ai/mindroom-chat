@@ -1,8 +1,17 @@
-import { use, useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import {
+  use,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { FocusTrap } from 'focus-trap-react';
 import type { Room } from 'matrix-js-sdk';
-import { Box, Button, Icons, Text, config, toRem, type RectCords } from 'folds';
+import { Box, Button, Icon, Icons, Text, config, toRem, type RectCords } from 'folds';
 import { Line } from '../ui/glass/GlassPrimitives';
 import { PopOut } from '../ui/directional';
 import {
@@ -16,7 +25,8 @@ import type { ThreadRecord } from '../event-store/threads/types';
 import { useRoomIgnoredThreads } from '../preferences/roamingIgnoredThreads';
 import { useToggleThreadIgnore } from './ignore/useThreadIgnoreActions';
 import { getResolvableThreadRootEvent } from '../event-store/threads/threadResolvableRoot';
-import { ThreadTagPicker } from './tags/ThreadTagPicker';
+import { ThreadTagOptions } from './tags/ThreadTagPicker';
+import { AddTag } from './tags/ThreadTagPicker.css';
 import { ThreadTagPill } from './tags/ThreadTagPill';
 import { useThreadPinning } from '../event-store/threads/useThreadPinning';
 import { useMutateThreadTags } from './tags/useMutateThreadTags';
@@ -29,6 +39,7 @@ import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
 import { getViaServers } from '../matrix/via-servers';
 import { getMatrixToRoomEvent } from '../matrix/matrix-to';
 import { copyToClipboard } from '../lib/dom';
+import { stopPropagation } from '../lib/keyboard';
 import { useRoomMembers } from '../matrix/hooks/useRoomMembers';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useRoomThreadMode } from '../matrix/hooks/useRoomThreadMode';
@@ -172,7 +183,26 @@ export function ThreadActionsMenu({
     : tags.displayTags.length > 0;
   const tagsEditable = tags.canEdit && rootLoaded;
   const tagsUpdating = !!mutations.updating;
-  const tagsInMenu = tagsAtTop && showTags;
+  const [editingMenuTags, setEditingMenuTags] = useState(false);
+  const tagsInMenu = editingMenuTags || (tagsAtTop && showTags);
+  const editingMenuTagsRef = useRef(false);
+  editingMenuTagsRef.current = editingMenuTags;
+  const restoreTagFocus = useRef(false);
+  const addTagRef = useRef<HTMLButtonElement>(null);
+  const tagInputRef = useRef<HTMLInputElement>(null);
+  const tagSectionRef = useRef<HTMLDivElement>(null);
+  const leaveTags = () => {
+    restoreTagFocus.current = true;
+    setEditingMenuTags(false);
+  };
+  useLayoutEffect(() => {
+    if (editingMenuTags) tagInputRef.current?.focus({ preventScroll: true });
+    else if (restoreTagFocus.current) {
+      restoreTagFocus.current = false;
+      const button = addTagRef.current;
+      (button && !button.disabled ? button : tagSectionRef.current)?.focus({ preventScroll: true });
+    }
+  }, [editingMenuTags]);
   // A tag added or removed at the menu's top is saved whether the menu stays or not.
   const [tagWrite, setTagWrite] = useState(false);
   // Resolve, Unsnooze and pin keep the menu open on their new label; it closes once their save is
@@ -259,9 +289,8 @@ export function ThreadActionsMenu({
       mutations.observe(detailsSurface, { childList: true, subtree: true, characterData: true });
     }
     return () => mutations.disconnect();
-  }, [dialog, details]);
+  }, [dialog, details, editingMenuTags]);
 
-  const tagSectionRef = useRef<HTMLDivElement>(null);
   const writeTag = (write: () => Promise<void>) => {
     setTagWrite(true);
     void write().finally(() => setTagWrite(false));
@@ -277,7 +306,7 @@ export function ThreadActionsMenu({
   // The thread's tags, removable and with the tag picker for an editor; a save shows its failure
   // here. At the menu's top, the tags wrap onto rows set apart for their ✕es' touch areas, and a
   // ✕ waiting for a save stays where it is.
-  const tagEditor = (inMenu: boolean) => (
+  const tagEditor = (inMenu: boolean, showOptions: boolean) => (
     <>
       <Box
         wrap="Wrap"
@@ -300,18 +329,39 @@ export function ThreadActionsMenu({
             />
           );
         })}
-        {tagsEditable && (
-          <ThreadTagPicker
-            availableTags={tags.availableTags}
-            onAddTag={(tagName) =>
-              inMenu
-                ? writeTag(() => mutations.addTag(rootId, tagName))
-                : void mutations.addTag(rootId, tagName)
-            }
+        {tagsEditable && !showOptions && (
+          <button
+            ref={addTagRef}
+            className={AddTag}
+            type="button"
+            aria-label={t('mindroomUi.threads.threadTagPicker.addTag')}
+            data-add-thread-tag=""
             disabled={tagsUpdating}
-          />
+            onClick={() => setEditingMenuTags(true)}
+          >
+            {t('mindroomUi.threads.threadTagPicker.tag')}
+          </button>
         )}
       </Box>
+      {tagsEditable && showOptions && (
+        <ThreadTagOptions
+          availableTags={tags.availableTags}
+          inputRef={tagInputRef}
+          onAddTag={(tagName) => {
+            if (inMenu) {
+              writeTag(() => mutations.addTag(rootId, tagName));
+              leaveTags();
+            } else {
+              // The input and suggestions are disabled during the write; the dialog holds focus.
+              tagInputRef.current
+                ?.closest<HTMLElement>('[role="dialog"]')
+                ?.focus({ preventScroll: true });
+              void mutations.addTag(rootId, tagName);
+            }
+          }}
+          disabled={tagsUpdating}
+        />
+      )}
       {mutations.error && (
         <Text role="alert" size="T200">
           {t('threadActions.failed')}
@@ -343,7 +393,7 @@ export function ThreadActionsMenu({
     const label = tagsEditable ? t('threadActions.tags') : t('thread.stats.tags');
     return (
       <ActionDialog label={label} onClose={closeDialog} busy={false}>
-        {tagEditor(false)}
+        {tagEditor(false, true)}
         <Box justifyContent="End">
           <Button
             type="button"
@@ -624,15 +674,23 @@ export function ThreadActionsMenu({
             initialFocus: false,
             returnFocusOnDeactivate: false,
             clickOutsideDeactivates: closeMenu,
-            escapeDeactivates: closeMenu,
+            escapeDeactivates: (event) => {
+              if (!editingMenuTagsRef.current) return closeMenu();
+              if (stopPropagation(event)) {
+                event.preventDefault();
+                leaveTags();
+              }
+              return false;
+            },
           }}
         >
           <ThreadActionsMenuContent
             ref={surfaceRef}
             label={t('threadActions.more')}
-            groups={groups}
+            groups={editingMenuTags ? [] : groups}
+            className={editingMenuTags ? css.TagsView : undefined}
             saving={saving}
-            ariaDescribedBy={described ? detailsId : undefined}
+            ariaDescribedBy={described && !editingMenuTags ? detailsId : undefined}
             before={
               <>
                 {/* The tag buttons are reached with Tab; arrow keys move across the menu items in details and rows. */}
@@ -650,12 +708,25 @@ export function ThreadActionsMenu({
                       gap="200"
                       style={{ maxWidth: toRem(320), padding: config.space.S300 }}
                     >
-                      {tagEditor(true)}
+                      {editingMenuTags && (
+                        <Box alignItems="Center" gap="200">
+                          <KitButton
+                            size="sm"
+                            fill="None"
+                            aria-label={t('thread.back')}
+                            onClick={leaveTags}
+                          >
+                            <Icon src={Icons.ChevronLeft} size="100" data-directional aria-hidden />
+                          </KitButton>
+                          <Text size="L400">{t('thread.stats.tags')}</Text>
+                        </Box>
+                      )}
+                      {tagEditor(true, editingMenuTags)}
                     </Box>
-                    <Line variant="Surface" size="300" />
+                    {!editingMenuTags && <Line variant="Surface" size="300" />}
                   </div>
                 )}
-                {details.length > 0 && (
+                {!editingMenuTags && details.length > 0 && (
                   <div className={css.ThreadMenuDetails}>
                     <div
                       id={detailsId}

@@ -1,6 +1,7 @@
-import { createVar, style } from '@vanilla-extract/css';
+import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { touchTarget } from '../styles/touchTarget';
+import { VerticalScrollFade } from '../verticalScrollFade.css';
 import { ControlFocus, TouchControl } from './Fields.css';
 
 export const Trigger = style([
@@ -48,23 +49,7 @@ export const DialogPanel = style({
   maxInlineSize: 'min(26rem, calc(100vi - 2rem))',
   padding: 0,
 });
-const fadeStart = createVar();
-const fadeEnd = createVar();
-const rowMask = `linear-gradient(to bottom, transparent, #000 ${fadeStart}, #000 calc(100% - ${fadeEnd}), transparent)`;
-export const Rows = style({
-  display: 'grid',
-  gap: toRem(2),
-  vars: { [fadeStart]: '0px', [fadeEnd]: '0px' },
-  selectors: {
-    '&[data-more-start]': { vars: { [fadeStart]: '0.625rem' } },
-    '&[data-more-end]': { vars: { [fadeEnd]: '0.625rem' } },
-    '&:is([data-more-start], [data-more-end])': {
-      maskImage: rowMask,
-      WebkitMaskImage: rowMask,
-      scrollPaddingBlock: '0.625rem',
-    },
-  },
-});
+export const Rows = style([VerticalScrollFade, { display: 'grid', gap: toRem(2) }]);
 export const Option = style([
   TouchControl,
   {

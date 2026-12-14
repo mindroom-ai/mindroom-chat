@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { useImperativeHandle, useRef } from 'react';
+import { useImperativeHandle, useRef, useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { runFindTarget } from '../../shortcuts/findTarget';
 import { ThreadSearchBar } from './ThreadSearchBar';
@@ -169,4 +169,28 @@ it('focuses a revealed search once when the toolbar mounts after loading', () =>
   expect(document.activeElement).toBe(screen.getByRole('textbox'));
   rerender(<Toolbar {...props} />);
   expect(onOpenAndFocus).toHaveBeenCalledOnce();
+});
+
+it('clears the filter without collapsing search or leaving focus on the clear button', () => {
+  function Search() {
+    const [query, setQuery] = useState('draft');
+    return (
+      <ThreadSearchBar
+        crossRoomDsl={false}
+        filtering={!!query}
+        searchQuery={query}
+        onSearchQueryChange={setQuery}
+      />
+    );
+  }
+  render(<Search />);
+  fireEvent.click(screen.getByRole('button', { expanded: false }));
+  const input = screen.getByRole<HTMLInputElement>('textbox');
+  const clear = screen.getByRole('button', { name: 'Clear search' });
+  clear.focus();
+  fireEvent.click(clear);
+  expect(input.value).toBe('');
+  expect(document.activeElement).toBe(input);
+  expect(clear.isConnected).toBe(false);
+  expect(screen.getByRole('button', { expanded: true })).toBeTruthy();
 });

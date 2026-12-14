@@ -323,6 +323,42 @@ test('sizes the modal inspector like the side dock and fits it after resize @web
   });
 });
 
+for (const { theme, dir, mode, isoValue } of [
+  { theme: 'light', dir: 'ltr', mode: 'date', isoValue: '2030-06-12' },
+  { theme: 'dark', dir: 'rtl', mode: 'datetime-local', isoValue: '2030-06-12T10:30' },
+]) {
+  test(`switches between the formatted ${mode} and native editing in ${dir} @webkit`, async ({
+    page,
+  }) => {
+    await page.goto(`${path}?theme=${theme}&dir=${dir}${mode === 'date' ? '' : '&dueTime'}`);
+    await openInspector(page);
+    const trigger = inspector(page).getByRole('button', { name: 'Due date' });
+    const formatted = await trigger.innerText();
+    await trigger.click();
+    const popup = inspector(page).getByRole('dialog', { name: 'Due date' });
+    const value = popup.getByText(formatted, { exact: true });
+    const native = popup.getByLabel('Due date');
+    await expect(value).toBeVisible();
+    await expect(value).toHaveAttribute('aria-hidden', 'true');
+    await expect(value).toHaveCSS('pointer-events', 'none');
+    await expect(native).toHaveAttribute('type', mode);
+    await expect(native).toHaveValue(isoValue);
+    await expect(native).toHaveCSS('color', 'rgba(0, 0, 0, 0)');
+
+    await native.focus();
+    await expect(native).toBeFocused();
+    await expect(native).not.toHaveCSS('color', 'rgba(0, 0, 0, 0)');
+    await expect(value).toBeHidden();
+    await popup.getByRole('button', { name: 'Apply' }).focus();
+    await expect(value).toBeVisible();
+    await popup.getByRole('button', { name: 'Clear' }).click();
+    await expect(trigger).toContainText('Choose a date');
+    await trigger.click();
+    await expect(native).toHaveValue('');
+    await expect(value).toHaveCount(0);
+  });
+}
+
 test('scrolls to the date input and actions past wrapped presets in a short viewport @webkit', async ({
   page,
 }) => {
@@ -360,6 +396,12 @@ test('stacks date presets above usable calendar days with enlarged text @webkit'
   const lastPreset = popup.getByRole('button', { name: 'End of the current month' });
   const days = calendar.locator('button[aria-pressed]');
   await expect(days).toHaveCount(42);
+
+  const presetRail = lastPreset.locator('..');
+  await expect(presetRail).toHaveAttribute('data-more-end', '');
+  await lastPreset.scrollIntoViewIfNeeded();
+  await expect(presetRail).toHaveAttribute('data-more-start', '');
+  await expect(presetRail).not.toHaveAttribute('data-more-end', '');
 
   const [popupBox, calendarBox, presetBox] = await Promise.all([
     popup.boundingBox(),

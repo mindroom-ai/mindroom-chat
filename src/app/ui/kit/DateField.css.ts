@@ -1,12 +1,13 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { ScrollableMenuRows } from '../ScrollableMenu.css';
+import { VerticalScrollFade } from '../verticalScrollFade.css';
 import { touchInlineReach } from './Button.css';
 import { ControlFocus, textFieldInset } from './Fields.css';
 
 const divider = `1px solid color-mix(in srgb, ${color.Surface.ContainerLine} 48%, transparent)`;
 // Leave room for the preset rail and seven day cells, even at larger text sizes.
-const stacked = '(inline-size < 25rem)';
+const stacked = '(inline-size < 26rem)';
 const weekColumns = 'repeat(7, minmax(0, 1fr))';
 
 export const Trigger = style({
@@ -41,7 +42,9 @@ globalStyle(`${Input}:dir(rtl)::-webkit-calendar-picker-indicator`, {
 // WebKit centers its native date value by default, independently of the input's alignment.
 globalStyle(`${Input}::-webkit-date-and-time-value`, { textAlign: 'inherit' });
 export const Popover = style({ selectors: { '&&': { inlineSize: toRem(248) } } });
-export const WidePopover = style({ selectors: { '&&': { inlineSize: '26rem' } } });
+export const WidePopover = style({
+  selectors: { '&&': { inlineSize: 'min(29rem, calc(100vi - 2rem))' } },
+});
 export const Panel = style([
   ScrollableMenuRows,
   { containerType: 'inline-size', borderRadius: 'inherit' },
@@ -51,30 +54,41 @@ export const Body = style({
   gridTemplateColumns: 'minmax(0, 1fr)',
 });
 export const BodyWithPresets = style({
-  gridTemplateColumns: 'minmax(9.5rem, 11rem) auto',
+  gridTemplateColumns: 'minmax(11.5rem, 13.5rem) auto',
   '@container': { [stacked]: { gridTemplateColumns: 'minmax(0, 1fr)' } },
 });
-export const Presets = style({
-  display: 'grid',
-  alignContent: 'start',
-  gap: toRem(2),
-  padding: toRem(8),
+export const PresetRail = style({
   borderInlineEnd: divider,
   '@container': {
     [stacked]: { borderInlineEnd: 0, borderBlockEnd: divider },
   },
 });
+export const Presets = style([
+  ScrollableMenuRows,
+  VerticalScrollFade,
+  {
+    display: 'grid',
+    alignContent: 'start',
+    gap: toRem(2),
+    padding: toRem(8),
+    maxBlockSize: 'min(16rem, 45dvb)',
+    '@container': { [stacked]: { maxBlockSize: 'min(10rem, 30dvb)' } },
+    // A short popup scrolls as a whole rather than trapping the wheel in the rail.
+    '@media': { '(max-height: 24rem)': { maxBlockSize: 'none', overflowY: 'visible' } },
+  },
+]);
 export const PresetRow = style([
   ControlFocus,
   {
     minBlockSize: toRem(28),
-    padding: '5px 8px',
+    padding: '6px 10px',
     border: 0,
     borderRadius: toRem(8),
     fontFamily: 'inherit',
     fontSize: toRem(12),
     textAlign: 'start',
-    overflowWrap: 'anywhere',
+    overflowWrap: 'break-word',
+    lineHeight: 1.35,
     backgroundColor: 'transparent',
     color: color.Surface.OnContainer,
     cursor: 'pointer',
@@ -171,3 +185,33 @@ export const Footer = style({
   borderBlockStart: divider,
   backgroundColor: `color-mix(in srgb, ${color.Background.Container} 45%, transparent)`,
 });
+
+// The native input remains the focus target and form control; only its idle text is replaced.
+export const FooterInput = style({ position: 'relative' });
+export const Readout = style({
+  position: 'absolute',
+  insetInline: toRem(10),
+  insetBlockStart: '50%',
+  transform: 'translateY(-50%)',
+  fontSize: toRem(13),
+  whiteSpace: 'nowrap',
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  pointerEvents: 'none',
+});
+const readoutVisible = `${FooterInput}:has(> ${Readout}):not(:focus-within) input`;
+globalStyle(readoutVisible, { '@media': { '(forced-colors: none)': { color: 'transparent' } } });
+// Register separately so a browser that only implements one pseudo-element still hides it.
+for (const nativeText of ['::-webkit-datetime-edit', '::-webkit-date-and-time-value']) {
+  globalStyle(`${readoutVisible}${nativeText}`, {
+    '@media': { '(forced-colors: none)': { opacity: 0 } },
+  });
+}
+globalStyle(Readout, { '@media': { '(forced-colors: active)': { display: 'none' } } });
+globalStyle(`${FooterInput}:focus-within > ${Readout}`, { visibility: 'hidden' });
+globalStyle(`${FooterInput}:has(input[type="datetime-local"]) > ${Readout}`, {
+  insetInlineEnd: toRem(32),
+});
+export const NoNativePicker = style({});
+globalStyle(`${Input}${NoNativePicker}::-webkit-calendar-picker-indicator`, { display: 'none' });
+globalStyle(`${Input}${NoNativePicker}:dir(rtl)::-webkit-datetime-edit`, { marginInline: 0 });

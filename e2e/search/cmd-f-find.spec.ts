@@ -293,6 +293,36 @@ test('Classic room Find searches and navigates the flat room timeline', async ({
   await expectNoHighlights(page);
 });
 
+test.describe('390 px Find', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('keeps the counter and actions on the main row above the active match', async ({ page }) => {
+    const alice = await person('Alice');
+    const roomId = await privateRoom(alice, 'Mobile find rehearsal');
+    const first = await say(alice, roomId, 'Deploy checklist is ready to review.');
+    await say(alice, roomId, 'Deploy checklist now includes a rollback step.');
+    await openRoom(page, alice, roomId, 'classic');
+    await expect(row(page, first)).toBeVisible();
+    const bar = await openTimelineFind(page, page);
+    const box = findBox(bar);
+    const expectOneRow = async (status: Locator) => {
+      const controls = [box, status, bar.getByRole('button', { name: 'Close find' })];
+      const [field, counter, close] = await Promise.all(controls.map((item) => item.boundingBox()));
+      if (!field || !counter || !close) throw new Error('Missing Find controls');
+      const center = ({ y, height }: { y: number; height: number }) => y + height / 2;
+      expect(center(counter)).toBeCloseTo(center(field), 0);
+      expect(center(close)).toBeCloseTo(center(field), 0);
+      expect(close.x + close.width).toBeLessThanOrEqual(390);
+      expect(await bar.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+    };
+    await box.fill('missing phrase');
+    await expectOneRow(bar.getByText('No matches', { exact: true }));
+    await box.fill('Deploy checklist');
+    await expectActiveRange(bar, first, 'Deploy checklist');
+    await expectOneRow(bar.getByText('1 of 2', { exact: true }));
+  });
+});
+
 test('Find scrolls a clipped line into view without expanding a collapsed code block', async ({
   page,
 }) => {

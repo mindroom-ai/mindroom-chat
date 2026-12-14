@@ -1,6 +1,5 @@
 import { globalStyle, keyframes, style, type CSSProperties } from '@vanilla-extract/css';
 import { config, color, toRem } from 'folds';
-import { textFieldInset } from '../ui/kit/Fields.css';
 import { glassDenseOverBackdrop, glassFloating, glassSurface } from '../ui/styles/Glass.css';
 import { shortViewport } from '../ui/styles/shortViewport';
 import { roomArea } from '../ui/styles/roomArea.css';
@@ -307,16 +306,15 @@ export const TitleEditor = style({ flex: '1 1 0px', minInlineSize: 'min(8rem, 10
 export const TitleInput = style({
   selectors: {
     '&&&': {
-      vars: { [textFieldInset]: toRem(2) },
       fontSize: config.fontSize.T300,
       lineHeight: config.lineHeight.T300,
       fontWeight: config.fontWeight.W500,
     },
   },
-  // Keep the sticky banner at its resting height while the title is being edited.
+  // Align the inset with the banner's controls without reducing the coarse input target.
   '@media': {
     'not all and (pointer: coarse)': {
-      selectors: { '&&&': { minBlockSize: config.lineHeight.T300 } },
+      selectors: { '&&&': { minBlockSize: toRem(28) } },
     },
   },
 });

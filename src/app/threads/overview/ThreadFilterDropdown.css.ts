@@ -1,6 +1,7 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { menuItemRadius } from '../../ui/glass/Surface.css';
+import { VerticalScrollFade } from '../../ui/verticalScrollFade.css';
 
 // Doubled so it wins over the shared dropdown trigger style it is combined with.
 export const TriggerActive = style({
@@ -26,12 +27,14 @@ export const Panel = style({
 const markerTone = { surface: color.Secondary.Container, text: color.Secondary.OnContainer };
 const excludedTone = { surface: color.Critical.Container, text: color.Critical.OnContainer };
 
-export const List = style({
-  maxHeight: toRem(280),
-  overflowY: 'auto',
-  display: 'flex',
-  flexDirection: 'column',
-});
+export const List = style([
+  VerticalScrollFade,
+  {
+    maxHeight: toRem(280),
+    overflowY: 'auto',
+    display: 'grid',
+  },
+]);
 
 export const Option = style({
   display: 'flex',

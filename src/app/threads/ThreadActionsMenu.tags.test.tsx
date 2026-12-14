@@ -144,6 +144,41 @@ describe('ThreadActionsMenu tags at its top', () => {
     vi.clearAllMocks();
   });
 
+  it('opens Tags inside the same menu, and Back or Escape restores the Add tag button', async () => {
+    renderMenu();
+    const menu = host.querySelector('[role="menu"]');
+    const add = () => host.querySelector<HTMLButtonElement>('[data-add-thread-tag]')!;
+    const escape = () =>
+      act(() => {
+        document.activeElement!.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+        );
+      });
+
+    for (const leave of [
+      () => act(() => host.querySelector<HTMLButtonElement>('[aria-label="Back"]')!.click()),
+      escape,
+    ]) {
+      act(() => add().click());
+      const input = host.querySelector('input[aria-label="Filter or create tag"]');
+      expect(input).not.toBeNull();
+      expect(document.activeElement).toBe(input);
+      expect([...host.querySelectorAll('[role="menu"]')]).toEqual([menu]);
+      expect(removeButton('uploads')).not.toBeNull();
+      expect(menu?.querySelector('[data-thread-action="copy"]')).toBeNull();
+
+      leave();
+      expect(input?.isConnected).toBe(false);
+      expect(document.activeElement).toBe(add());
+      expect(host.querySelector('[role="menu"]')).toBe(menu);
+      expect(onClose).not.toHaveBeenCalled();
+    }
+
+    escape();
+    await act(async () => undefined);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it('closes on Escape while a tag removal is still being saved', async () => {
     removeFocused('uploads');
     expect(state.updating).toBe(true);

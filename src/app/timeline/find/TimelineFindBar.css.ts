@@ -15,6 +15,8 @@ globalStyle('[data-find-active-row="true"]', {
   backgroundColor: `color-mix(in srgb, ${color.Warning.Container} 35%, transparent)`,
 });
 
+const narrow = '(max-width: 34rem)';
+
 export const Bar = style({
   position: 'absolute',
   insetBlockStart: `calc(${controlsTopInset} + ${config.space.S300})`,
@@ -30,12 +32,34 @@ export const Bar = style({
   alignItems: 'center',
   justifyContent: 'flex-end',
   gap: config.space.S200,
+  '@media': {
+    [narrow]: {
+      insetInline: config.space.S200,
+      inlineSize: 'auto',
+      maxInlineSize: 'none',
+      flexDirection: 'column',
+      alignItems: 'stretch',
+      gap: config.space.S100,
+      padding: toRem(6),
+    },
+  },
 });
 
-export const Field = style({
+export const PrimaryRow = style({
+  display: 'flex',
+  alignItems: 'center',
   flex: '1 1 auto',
-  inlineSize: toRem(168),
   minInlineSize: 0,
+  gap: config.space.S200,
+  '@media': { [narrow]: { gap: config.space.S100 } },
+});
+
+export const LoadOlder = style({ '@media': { [narrow]: { alignSelf: 'end' } } });
+
+export const Field = style({
+  flex: '1 1 11rem',
+  minInlineSize: toRem(88),
+  '@media': { [narrow]: { flexBasis: '0%' } },
 });
 
 export const Input = style({
@@ -49,12 +73,19 @@ export const Status = style({
   alignItems: 'center',
   gap: config.space.S100,
   fontVariantNumeric: 'tabular-nums',
+  whiteSpace: 'nowrap',
+  flexShrink: 0,
+  maxInlineSize: '34%',
 });
 
+export const Counter = style({ overflow: 'hidden', textOverflow: 'ellipsis' });
+
 export const Actions = style({
+  flexShrink: 0,
   display: 'flex',
   alignItems: 'center',
   gap: config.space.S100,
   borderInlineStart: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
   paddingInlineStart: config.space.S200,
+  '@media': { [narrow]: { gap: toRem(2), paddingInlineStart: config.space.S100 } },
 });
