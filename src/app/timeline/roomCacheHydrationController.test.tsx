@@ -213,12 +213,8 @@ describe('room cache hydration with a restored SDK tail', () => {
       // $zzz was before $loaded on the server, but sorts after it in IndexedDB.
       const prefix = hasPrefix ? [message('$first', 100)] : [];
       const suffix = hasPrefix ? [message('$cached-tail', 400)] : [];
-      await saveRoomEventsToCache(
-        SESSION_ID,
-        ROOM_ID,
-        [...prefix, message('$zzz', 200), ...restored, ...suffix],
-        null
-      );
+      const serverOrder = [...prefix, message('$zzz', 200), ...restored, ...suffix];
+      await saveRoomEventsToCache(SESSION_ID, ROOM_ID, serverOrder, null);
       await room.addLiveEvents(
         restored.map((raw) => new MatrixEvent(raw)),
         {
@@ -228,14 +224,10 @@ describe('room cache hydration with a restored SDK tail', () => {
       );
       const timeline = room.getLiveTimeline();
       timeline.setPaginationToken('sdk-before', Direction.Backward);
-      expect(timeline.getPaginationToken(Direction.Backward)).toBe('sdk-before');
 
       const published = await openRoom(room, mx);
 
-      const loadedIds = restored.map((raw) => raw.event_id);
-      const expected = hasPrefix
-        ? ['$first', '$zzz', ...loadedIds, '$cached-tail']
-        : ['$zzz', ...loadedIds];
+      const expected = serverOrder.map((raw) => raw.event_id);
       expect(published).toEqual([expected]);
       expect(timeline.getEvents().map((event) => event.getId())).toEqual(expected);
       expect(timeline.getPaginationToken(Direction.Backward)).toBe(hasPrefix ? null : 'sdk-before');

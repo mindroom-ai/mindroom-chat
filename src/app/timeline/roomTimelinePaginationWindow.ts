@@ -43,10 +43,12 @@ import { useLatestRef } from '../lib/hooks/useLatestRef';
 
 type SetTimeline = Dispatch<SetStateAction<Timeline>>;
 
+const roomPageEdge = (edge: EventTimeline | undefined, direction: Direction) =>
+  edge?.getPaginationToken(direction) ?? edge?.getNeighbouringTimeline(direction);
+
 /** A displayed edge can have already-linked SDK rows beyond it, even without a token. */
 export const canPageRoom = (edge: EventTimeline | undefined, direction: Direction): boolean =>
-  typeof edge?.getPaginationToken(direction) === 'string' ||
-  Boolean(edge?.getNeighbouringTimeline(direction));
+  roomPageEdge(edge, direction) != null;
 
 /**
  * A window that reached the newest row keeps reaching it when rows join without a live event,
@@ -312,8 +314,7 @@ export const useRoomWindowPaginator = (o: {
   // A page of newer events that adds no row to the room's rows leaves the window as it was, too:
   // one that only moved the room's forward token, or one whose events all went into the closed
   // fold the rows end with, which stays one row. Its sentinel is checked once more as well.
-  // A page that neither moved its token nor loaded an event (it failed, or the room has no more)
-  // is not asked for again by itself, in either direction.
+  // A page without progress or a change of chain is not retried by itself.
   const [settledRoomPage, setSettledRoomPage] = useState<{
     rowsBefore: number;
     chainReplaced: boolean;
@@ -329,12 +330,9 @@ export const useRoomWindowPaginator = (o: {
       const direction = back ? Direction.Backward : Direction.Forward;
       const tokenBefore = edge?.getPaginationToken(direction);
       const edgeEventBefore = edge && loadedEdgeEventId(edge, back);
-      // A retained live reset can change only the forward edge of a back page's window.
+      // A live reset can change the forward edge while leaving a back page's edge untouched.
       const tail = back ? lastRoomTimelineRef.current : undefined;
-      const forwardEdge = () =>
-        tail?.getPaginationToken(Direction.Forward) ??
-        tail?.getNeighbouringTimeline(Direction.Forward);
-      const forwardEdgeBefore = forwardEdge();
+      const forwardEdgeBefore = roomPageEdge(tail, Direction.Forward);
       const rowsBefore = roomRowsRef.current.length;
       const page = paginateRoom(back);
       if (back && backPageRef.current?.page === page) {
@@ -348,7 +346,7 @@ export const useRoomWindowPaginator = (o: {
         const progressed =
           edge.getPaginationToken(direction) !== tokenBefore ||
           loadedEdgeEventId(edge, back) !== edgeEventBefore ||
-          forwardEdge() !== forwardEdgeBefore;
+          roomPageEdge(tail, Direction.Forward) !== forwardEdgeBefore;
         if (!back) {
           if (progressed) setSettledRoomPage({ rowsBefore, chainReplaced: false });
           return;
