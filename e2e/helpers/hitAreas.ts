@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 /** What a finger can tap: the controls the scan measures, and the ones that end another's area. */
 const CONTROLS = [
@@ -52,11 +52,14 @@ export type HitAreaMiss = {
  * the same way. Each side must also cover the control's own box, so no neighbour's area takes a
  * point the control shows. Controls of 44 by 44 px or more, disabled controls, links inside text
  * (WCAG's inline exception) and the opener of a card that opens on a tap anywhere on it are left
- * out.
+ * out. Pass `subjects` to measure only those controls, without hiding their neighbours.
  */
-export const measureHitAreas = (page: Page): Promise<{ checked: number; misses: HitAreaMiss[] }> =>
-  page.evaluate(
-    ({ controls, target }) => {
+export const measureHitAreas = (
+  page: Page,
+  subjects?: Locator
+): Promise<{ checked: number; misses: HitAreaMiss[] }> =>
+  (subjects ?? page.locator(CONTROLS)).evaluateAll(
+    (elements, { controls, target }) => {
       type Stop = { kind: 'self' | 'other' | 'edge' | 'none'; what: string };
       type Scroller = { node: Element; x: boolean; y: boolean; rect: DOMRect };
       const inner = target / 2 - 1;
@@ -116,7 +119,7 @@ export const measureHitAreas = (page: Page): Promise<{ checked: number; misses: 
 
       const misses: HitAreaMiss[] = [];
       let checked = 0;
-      document.querySelectorAll(controls).forEach((control) => {
+      elements.forEach((control) => {
         if (control.closest('[aria-hidden="true"], [inert]')) return;
         if (control.matches(':disabled, [aria-disabled="true"]')) return;
         // A card that opens on a tap anywhere is its opener's target (the lobby on a phone).

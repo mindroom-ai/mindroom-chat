@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { touchBlockReach } from '../../ui/kit/Button.css';
 
 export const List = style({
   display: 'grid',
@@ -10,6 +11,7 @@ export const List = style({
 });
 
 export const RoomRow = style({
+  vars: { [touchBlockReach]: toRem(2) },
   flexDirection: 'column',
   minInlineSize: 0,
   paddingBlock: config.space.S200,

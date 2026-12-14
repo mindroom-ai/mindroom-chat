@@ -1,5 +1,6 @@
 import { keyframes, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { touchBlockReach, touchInlineReach } from '../../ui/kit/Button.css';
 import { glassFloating, glassOutline, glassSurface } from '../../ui/styles/Glass.css';
 import { touchTarget } from '../../ui/styles/touchTarget';
 
@@ -65,7 +66,7 @@ export const ActionButton = style({
 });
 export const FloatingPillButton = style([
   ActionButton,
-  touchTarget(toRem(1), '', { blockReach: toRem(8) }),
+  { vars: { [touchInlineReach]: toRem(1), [touchBlockReach]: toRem(8) } },
 ]);
 export const PresetChip = style([
   ActionButton,
@@ -87,6 +88,8 @@ export const Command = style({
 });
 export const InputWrap = style({ flex: '1 1 10rem', minInlineSize: 'min(100%, 10rem)' });
 export const CommandActions = style({
+  // Keep the command's hit layers clear of the presets 8px below.
+  vars: { [touchBlockReach]: toRem(4) },
   display: 'inline-flex',
   alignItems: 'center',
   gap: toRem(6),
@@ -94,10 +97,16 @@ export const CommandActions = style({
   marginInlineStart: 'auto',
 });
 export const IconAction = style([
-  touchTarget(toRem(2), '', { blockReach: toRem(8) }),
+  touchTarget(toRem(2), '', { blockReach: toRem(6) }),
   { selectors: { '&&': { inlineSize: toRem(28), blockSize: toRem(28) } } },
 ]);
-export const Presets = style({ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 });
+export const Presets = style({
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  gap: 6,
+  vars: { [touchInlineReach]: toRem(3), [touchBlockReach]: toRem(3) },
+});
 export const Scope = style({
   marginInlineStart: 'auto',
   fontSize: '0.75rem',
@@ -119,6 +128,7 @@ export const Actions = style({
   maxInlineSize: '100%',
   gap: 4,
   marginInlineStart: 'auto',
+  vars: { [touchInlineReach]: toRem(2), [touchBlockReach]: toRem(2) },
 });
 export const Status = style({
   display: 'inline-flex',

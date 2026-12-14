@@ -6,6 +6,7 @@ import {
   type GlobalStyleRule,
 } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { touchBlockReach, touchInlineReach } from '../ui/kit/Button.css';
 
 /**
  * The widget's own colors: the label, fill and separator colors of a Mac panel in the light and
@@ -248,7 +249,12 @@ export const EntryField = style({
   '@media': { '(pointer: coarse)': { selectors: { '&&&&': { minBlockSize: toRem(44) } } } },
 });
 
-export const EntryTools = style({ ...strip, minBlockSize: toRem(34), columnGap: toRem(4) });
+export const EntryTools = style({
+  ...strip,
+  minBlockSize: toRem(34),
+  columnGap: toRem(4),
+  vars: { [touchInlineReach]: toRem(2) },
+});
 
 const EntryButton = style({
   selectors: { '&&': { inlineSize: toRem(26), minBlockSize: toRem(26), paddingInline: 0 } },
@@ -503,7 +509,12 @@ export const Sender = style({
   lineHeight: toRem(16),
 });
 
-export const PeekActions = style({ ...strip, gap: toRem(6), flexWrap: 'wrap' });
+export const PeekActions = style({
+  ...strip,
+  gap: toRem(6),
+  flexWrap: 'wrap',
+  vars: { [touchInlineReach]: toRem(3), [touchBlockReach]: toRem(3) },
+});
 
 /** A small push button, as AppKit draws one, for the notice. */
 export const SmallButton = style({

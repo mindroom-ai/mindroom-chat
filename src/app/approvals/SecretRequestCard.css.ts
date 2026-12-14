@@ -1,5 +1,6 @@
 import { globalStyle, style, type GlobalStyleRule } from '@vanilla-extract/css';
-import { color, config } from 'folds';
+import { color, config, toRem } from 'folds';
+import { touchBlockReach } from '../ui/kit/Button.css';
 import { SectionHeader, SectionTitle } from './ThreadApprovals.css';
 
 /** "GitHub key": a long service name ends in an ellipsis before it pushes the chip out. */
@@ -72,6 +73,7 @@ export const Keep = style({
 });
 
 export const KeepOption = style({
+  vars: { [touchBlockReach]: toRem(2) },
   minInlineSize: 0,
   selectors: {
     '&&': {

@@ -1,5 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { PAGE_ZOOM_MIN } from '../../src/app/preferences/settings';
 import { pixelDifference, sampleScreenshot } from '../helpers/glassVisual';
+import { measureHitAreas } from '../helpers/hitAreas';
 import { pressTab } from '../helpers/keyboard';
 import { standInVisualViewport } from '../helpers/keyboardViewport';
 
@@ -415,6 +417,117 @@ const bounds = (target: Locator) =>
     return { top, bottom, left, right, height, width };
   });
 
+// Hit stacks catch layers hidden by a neighbour on the same surface.
+const expectNoCompetingHits = async (buttons: Locator) => {
+  const overlaps = await buttons.evaluateAll((nodes) =>
+    nodes.flatMap((button) => {
+      const dialog = button.closest('[role="dialog"]');
+      const { x, y, width, height } = button.getBoundingClientRect();
+      const cx = x + width / 2;
+      const cy = y + height / 2;
+      const competing = (px: number, py: number) => {
+        const hits = document.elementsFromPoint(px, py);
+        return hits.includes(button)
+          ? hits.filter(
+              (node) =>
+                node !== button &&
+                node.closest('[role="dialog"]') === dialog &&
+                node.matches('button, input, select, textarea, [role="switch"]')
+            )
+          : [];
+      };
+      const conflicts = [];
+      for (let d = -21.5; d < 21.5; d += 1) {
+        // A shared subpixel edge can return both neighbours. Look for a full pixel of overlap.
+        for (const [px, py, dx, dy] of [
+          [cx + d, cy, 1, 0],
+          [cx, cy + d, 0, 1],
+        ] as const) {
+          const next = competing(px + dx, py + dy);
+          const other = competing(px, py).find((node) => next.includes(node));
+          if (other)
+            conflicts.push([
+              button.textContent,
+              other.getAttribute('aria-label') ?? other.textContent,
+            ]);
+        }
+      }
+      return conflicts;
+    })
+  );
+  expect(overlaps).toEqual([]);
+};
+
+const openDueDate = async (page: Page) => {
+  await inspector(page).getByRole('button', { name: 'Due date' }).click();
+  const popup = inspector(page).getByRole('dialog', { name: 'Due date' });
+  await expect(popup).toBeVisible();
+  return popup;
+};
+
+for (const phone of [false, true]) {
+  test.describe(phone ? 'phone buttons' : 'desktop buttons', () => {
+    test.use({
+      viewport: phone ? { width: 390, height: 844 } : { width: 1200, height: 820 },
+      hasTouch: phone,
+      reducedMotion: 'reduce',
+    });
+
+    test('keeps KitButton proportions and gives phone actions full-size hit targets @webkit', async ({
+      page,
+    }) => {
+      await page.goto(path);
+      expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(phone);
+      const small = page.getByRole('button', { name: 'Preview trail' });
+      await expect(small).toHaveCSS('height', phone ? '32px' : '28px');
+      await expect(small).toHaveCSS('padding-inline-start', phone ? '12px' : '10px');
+      if (phone) {
+        await small.scrollIntoViewIfNeeded();
+        expect(await measureHitAreas(page, small)).toEqual({ checked: 1, misses: [] });
+      }
+
+      const sheet = await openInspector(page);
+      const inline = sheet.getByRole('button', { name: /^(Cancel|Save changes)$/ });
+      await expect(inline.first()).toHaveCSS('height', phone ? '36px' : '32px');
+      await expect(inline.first()).toHaveCSS('padding-inline-start', phone ? '16px' : '13px');
+      if (phone) {
+        expect(await measureHitAreas(page, inline)).toEqual({ checked: 2, misses: [] });
+        await expectNoCompetingHits(inline);
+      }
+
+      if (phone) {
+        const date = await openDueDate(page);
+        const months = date.getByRole('button', { name: /^(Previous|Next) month$/ });
+        await months.first().scrollIntoViewIfNeeded();
+        expect(await measureHitAreas(page, months)).toEqual({ checked: 2, misses: [] });
+        await expectNoCompetingHits(months);
+      }
+    });
+
+    if (phone) {
+      test('bounds KitButton reach next to actions and fields at minimum Page Zoom @webkit', async ({
+        page,
+      }) => {
+        await page.goto(path);
+        await page.locator('html').evaluate((root, zoom) => {
+          root.style.fontSize = `${zoom}%`;
+        }, PAGE_ZOOM_MIN);
+        const sheet = await openInspector(page);
+        const inline = sheet.getByRole('button', { name: /^(Cancel|Save changes)$/ });
+        await expect(inline.first()).toHaveCSS('height', '18px');
+        await expectNoCompetingHits(inline);
+
+        const date = await openDueDate(page);
+        const actions = date.getByRole('button', { name: /^(Apply|Clear)$/ });
+        await actions.first().scrollIntoViewIfNeeded();
+        await expect(actions.first()).toHaveCSS('height', '16px');
+        await expect(date.getByLabel('Due date')).toBeInViewport();
+        await expectNoCompetingHits(actions);
+      });
+    }
+  });
+}
+
 for (const phone of [false, true]) {
   test.describe(phone ? 'phone confirmation' : 'desktop confirmation', () => {
     test.use({
@@ -438,7 +551,11 @@ for (const phone of [false, true]) {
       expect(bottom.top - top.bottom).toBeCloseTo(8);
       expect(top.left).toBeCloseTo(bottom.left, 0);
       expect(top.width).toBeCloseTo(bottom.width, 0);
-      if (!phone) {
+      if (phone) {
+        expect(top.height).toBe(36);
+        const actions = dialog.getByRole('button');
+        expect(await measureHitAreas(page, actions)).toEqual({ checked: 2, misses: [] });
+      } else {
         expect(top.height).toBeGreaterThanOrEqual(36);
         expect(bottom.height).toBeGreaterThanOrEqual(36);
       }
@@ -453,6 +570,7 @@ for (const phone of [false, true]) {
         await page.evaluate((size) => {
           document.documentElement.style.fontSize = size;
         }, fontSize);
+        if (phone) await expectNoCompetingHits(dialog.getByRole('button'));
         await expect(cancel).toHaveCSS('box-shadow', /0px 0px 0px 4px/);
         const [button, clip] = await Promise.all([bounds(cancel), bounds(body)]);
         const clearance = {

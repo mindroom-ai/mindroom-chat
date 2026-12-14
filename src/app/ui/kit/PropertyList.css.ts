@@ -1,5 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { touchBlockReach } from './Button.css';
 
 export const List = style({
   display: 'grid',
@@ -32,17 +33,19 @@ export const SectionLabel = style({
   textTransform: 'uppercase',
   color: `color-mix(in srgb, ${color.Surface.OnContainer} 56%, transparent)`,
 });
+// Inline actions can wrap, so both layouts bound reach to half the row gap.
+const actionSpacing = { gap: toRem(8), vars: { [touchBlockReach]: toRem(4) } };
 export const Actions = style({
   display: 'flex',
   justifyContent: 'end',
   flexWrap: 'wrap',
-  gap: toRem(8),
+  ...actionSpacing,
 });
 export const ActionsStacked = style({
   display: 'flex',
   flexDirection: 'column',
   alignItems: 'stretch',
-  gap: toRem(8),
+  ...actionSpacing,
 });
 globalStyle(`${ActionsStacked} > button`, {
   '@media': { '(pointer: fine)': { minBlockSize: toRem(36) } },

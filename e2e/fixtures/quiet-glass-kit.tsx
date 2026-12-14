@@ -339,6 +339,9 @@ function Gallery() {
               </Box>
             </Box>
           </Surface>
+          <KitButton size="sm" style={{ alignSelf: 'start' }}>
+            Preview trail
+          </KitButton>
         </Box>
       </main>
       {placement && <Inspector placement={placement} onClose={() => setPlacement(undefined)} />}

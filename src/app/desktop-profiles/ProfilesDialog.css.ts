@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { touchBlockReach, touchInlineReach } from '../ui/kit/Button.css';
 
 const rim = `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`;
 
@@ -65,6 +66,7 @@ export const Icon = style({
   blockSize: toRem(36),
 });
 export const RowActions = style({
+  vars: { [touchInlineReach]: '0px', [touchBlockReach]: '0px' },
   display: 'flex',
   flexWrap: 'wrap',
   justifyContent: 'flex-end',

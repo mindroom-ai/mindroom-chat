@@ -1,8 +1,14 @@
-import { createVar } from '@vanilla-extract/css';
+import { createVar, fallbackVar } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import { color, config, toRem } from 'folds';
 import { DARK_THEMES } from '../../preferences/themeNames';
-import { ControlFocus, TouchControl } from './Fields.css';
+import { touchTarget } from '../styles/touchTarget';
+import { ControlFocus } from './Fields.css';
+
+// Maximum touch reach beyond the visible border box, normally half the gap to another control.
+export const touchInlineReach = createVar();
+export const touchBlockReach = createVar();
+const defaultTouchBlockReach = createVar();
 
 const neutralShadow = createVar();
 const hover = '&:not(:disabled):hover';
@@ -12,8 +18,11 @@ const mix = (token: string, opacity: number) =>
 
 export const Button = recipe({
   base: [
-    TouchControl,
     ControlFocus,
+    // The absolute hit layer starts at the padding box, one pixel inside each border.
+    touchTarget(`calc(${fallbackVar(touchInlineReach, toRem(4))} + 1px)`, '', {
+      blockReach: `calc(${fallbackVar(touchBlockReach, defaultTouchBlockReach, toRem(4))} + 1px)`,
+    }),
     {
       display: 'inline-flex',
       alignItems: 'center',
@@ -35,14 +44,24 @@ export const Button = recipe({
   variants: {
     size: {
       sm: {
-        minBlockSize: toRem(28),
-        paddingInline: toRem(10),
+        vars: { [defaultTouchBlockReach]: toRem(6) },
+        selectors: { ':where(&)': { minBlockSize: toRem(28), paddingInline: toRem(10) } },
+        '@media': {
+          '(pointer: coarse)': {
+            selectors: { ':where(&)': { minBlockSize: toRem(32), paddingInline: toRem(12) } },
+          },
+        },
         borderRadius: toRem(8),
         fontSize: toRem(12),
       },
       md: {
-        minBlockSize: toRem(32),
-        paddingInline: toRem(13),
+        vars: { [defaultTouchBlockReach]: toRem(4) },
+        selectors: { ':where(&)': { minBlockSize: toRem(32), paddingInline: toRem(13) } },
+        '@media': {
+          '(pointer: coarse)': {
+            selectors: { ':where(&)': { minBlockSize: toRem(36), paddingInline: toRem(16) } },
+          },
+        },
         borderRadius: toRem(9),
         fontSize: toRem(13),
       },

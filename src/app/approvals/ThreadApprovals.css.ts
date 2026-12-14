@@ -1,5 +1,6 @@
 import { style, globalStyle, keyframes } from '@vanilla-extract/css';
 import { color, config } from 'folds';
+import { Button as kitButton } from '../ui/kit/Button.css';
 import { glassFloating, glassSurface } from '../ui/styles/Glass.css';
 import * as disclosure from '../ui/styles/MessageDisclosure.css';
 import { globalTouchTarget } from '../ui/styles/touchTarget';
@@ -148,7 +149,9 @@ export const Group = style([
 export const Actions = style({ display: 'flex', flexWrap: 'wrap', gap: 8 });
 // To a finger each button is 44 px wide where the row allows, and reaches 5 px up and down,
 // halfway to the controls above and below it.
-globalTouchTarget(`${Actions} > button`, '4px', { blockReach: '5px' });
+globalTouchTarget(`${Actions} > button:not(.${kitButton.classNames.base})`, '4px', {
+  blockReach: '5px',
+});
 
 export const Call = style({
   display: 'flex',
