@@ -492,7 +492,7 @@ test('shows a grouped timeline with local context and opens the original approva
   expect(hits.detail).toHaveLength(0);
 });
 
-test('Review opens a standalone approval from a populated Compact room', async ({ page }) => {
+const expectStandaloneReviewTogglesCompact = async (page: Page, startsCompact: boolean) => {
   let approvalId = '';
   let rootId = '';
   const { auditView, roomId } = await signInForActivity(
@@ -528,9 +528,9 @@ test('Review opens a standalone approval from a populated Compact room', async (
 
   const roomPath = `/home/${encodeURIComponent(roomId)}`;
   await page.goto(roomPath);
-  await setRoomCompact(page, true);
+  await setRoomCompact(page, startsCompact);
   const compactCard = page.locator(`[data-thread-root-id="${rootId}"]`);
-  await expect(compactCard).toBeVisible();
+  if (startsCompact) await expect(compactCard).toBeVisible();
   await page.goto('/audit/');
   await auditView.getByRole('button', { name: 'Review', exact: true }).click();
   const originalCard = page.locator(`[data-message-id="${approvalId}"]`);
@@ -544,4 +544,14 @@ test('Review opens a standalone approval from a populated Compact room', async (
   await page.goto(roomPath);
   await expectRoomCompact(page, true);
   await expect(compactCard).toBeVisible();
+};
+
+test('Review opens a standalone approval from a populated Compact room', async ({ page }) => {
+  await expectStandaloneReviewTogglesCompact(page, true);
+});
+
+test('Review opens a standalone approval from Threads and one click enables Compact', async ({
+  page,
+}) => {
+  await expectStandaloneReviewTogglesCompact(page, false);
 });
