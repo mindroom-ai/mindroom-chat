@@ -7,6 +7,7 @@ import {
   create,
   createControlledRoomTimelineHarness,
   flushAsyncWork,
+  getRenderedEventIds,
   makeEvent,
   makeRoom,
   makeTimeline,
@@ -102,7 +103,7 @@ const mountRoom = async (
       await flushAsyncWork();
     });
   };
-  return { room, show };
+  return { room, show, renderedEventIds: () => (renderer ? getRenderedEventIds(renderer) : []) };
 };
 
 /** A promise the test settles. */
@@ -184,6 +185,34 @@ describe('RoomTimeline at the address the app’s Back returned to', () => {
 
     expect(navigateRoomThreadMock).toHaveBeenCalledWith(...toThread(REPLY));
   });
+
+  it.each(['success', 'failure'])(
+    'keeps the live Classic rows after backing out of a permalink before a late %s',
+    async (result) => {
+      const context = held<void>();
+      matrixClientMock.getEventTimeline.mockReturnValueOnce(
+        context.promise.then(() => {
+          if (result === 'failure') throw new Error('Event context unavailable');
+          return makeTimeline([makeEvent(REPLY)]);
+        })
+      );
+      const live = makeEvent('$live');
+      const { room, show, renderedEventIds } = await mountRoom([live], 'classic');
+      await show(undefined);
+      const liveEventIds = renderedEventIds();
+      expect(liveEventIds).toContain(live.getId());
+
+      await show(REPLY);
+      expect(matrixClientMock.getEventTimeline).toHaveBeenCalledExactlyOnceWith(
+        room.getUnfilteredTimelineSet(),
+        REPLY
+      );
+      await show(undefined);
+      await settled(() => context.settle());
+
+      expect(renderedEventIds()).toEqual(liveEventIds);
+    }
+  );
 });
 
 describe('RoomTimeline at the address of an edit of a thread reply', () => {

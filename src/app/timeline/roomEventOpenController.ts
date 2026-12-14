@@ -414,7 +414,8 @@ export const useRoomEventOpenController = (opts: {
         optsRef.current.notifyThreadEventsChanged?.();
         return;
       }
-      setTimeline(getEmptyTimeline());
+      // A route lookup can be abandoned. Keep the current rows until it commits a result.
+      if (!context?.fromRoute) setTimeline(getEmptyTimeline());
       await loadEventTimeline(evtId, context);
     },
     [loadEventTimeline, optsRef]
