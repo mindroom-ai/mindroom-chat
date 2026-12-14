@@ -13,7 +13,6 @@ import {
   joinRoom,
   loginToMatrix,
   sendRoomMessage,
-  threadRelation,
 } from '../helpers/matrix';
 
 // The hover toolbar of a message is a compact bordered glass pill of quiet icon buttons: every
@@ -412,31 +411,22 @@ test.describe('message hover toolbar', () => {
     const homeserver = getHomeserver();
     const { username, password } = getPrimaryCredentials();
     const { accessToken } = await loginToMatrix(homeserver, username, password);
+    const url = 'https://example.org/handbook';
     const { roomId, rootId, replyId } = await createThreadFixture(homeserver, accessToken, {
       name: 'Keyboard menu',
       rootBody: ROOT,
-      replyBody: FIRST_REPLY,
-    });
-    const url = 'https://example.org/handbook';
-    const linkedId = await sendRoomMessage(homeserver, accessToken, roomId, {
-      msgtype: 'm.text',
-      body: `Read ${url} before replying.`,
-      ...threadRelation(rootId),
+      replyBody: `Read ${url} before replying.`,
     });
     await signIn(page, homeserver, username, password);
     await page.goto(`/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(rootId)}`);
-    const row = page.locator(`[data-message-id="${linkedId}"]`);
+    const row = page.locator(`[data-message-id="${replyId}"]`);
     const link = row.getByRole('link', { name: url });
     const more = row.getByRole('button', { name: 'More Options', exact: true });
     await expect(link).toBeVisible({ timeout: 60_000 });
-    await expect(more).toHaveCount(0); // No hover or focus holds the toolbar open.
-    await page.locator(`[data-message-id="${replyId}"]`).focus();
-    const focusedMore = more.and(page.locator(':focus'));
-    // eslint-disable-next-line no-await-in-loop
-    for (let presses = 0; presses < 30 && !(await focusedMore.count()); presses += 1) {
-      // eslint-disable-next-line no-await-in-loop
-      await page.keyboard.press('Tab');
-    }
+    await expect(more).toHaveCount(0);
+    // Focusing the link reveals the toolbar without hover. More Options is the preceding tab stop.
+    await link.focus();
+    await page.keyboard.press('Shift+Tab');
     await expect(more).toBeFocused();
     await page.keyboard.press('Enter');
     const items = page.getByRole('menuitem');
