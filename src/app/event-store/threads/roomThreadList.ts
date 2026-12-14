@@ -13,6 +13,7 @@ import { isVisibleThreadReplyEvent } from './threadUtils';
 import { getBundledThreadPreviews } from './threadBundledPreviews';
 import { getThreadEventReadUpTo } from './threadEventReadUpTo';
 import {
+  getBundledReplyCopies,
   getFinishingEdit,
   getThreadReplyActivityTs,
   threadReceiptNamesEvent,
@@ -46,10 +47,11 @@ export const getLatestVisibleReply = (thread: Thread): MatrixEvent | undefined =
 const isUnreadWorthyReply = (event: MatrixEvent, room: Thread['room']): boolean =>
   isVisibleThreadReplyEvent(event, room) && !isThreadSummaryEvent(event);
 
-const extraReplies = (thread: Thread) => [
-  thread.replyToEvent,
-  thread.room && getBundledThreadPreviews(thread.room, thread.rootEvent).reply,
-];
+const extraReplies = (thread: Thread) =>
+  [
+    thread.replyToEvent,
+    thread.room && getBundledThreadPreviews(thread.room, thread.rootEvent).reply,
+  ] as const;
 
 const findThreadReceiptEvent = (thread: Thread, eventId: string, readUpToId: string | null) => {
   const matches = (event: MatrixEvent | null | undefined) => event?.getId?.() === eventId;
@@ -134,10 +136,11 @@ export const isReplyUnread = (
   reply: MatrixEvent,
   readState?: { readEventIds: Set<string>; readUpToTs: number | undefined },
   lookup?: RoomReceiptLookup,
-  detached?: MatrixEvent
+  detached?: MatrixEvent,
+  copies?: readonly (MatrixEvent | undefined)[]
 ): boolean => {
   if (reply.getSender() === userId) return false;
-  const finish = getFinishingEdit(reply, thread);
+  const finish = getFinishingEdit(reply, thread, copies);
   const resolvedReadState =
     readState ?? getThreadReadState(thread, userId, lookup, undefined, detached);
   if (finish && isThreadFinishRead(thread, userId, finish, resolvedReadState)) return false;
@@ -157,17 +160,22 @@ export const getUnreadThreadReply = (
   lookup?: RoomReceiptLookup,
   detached?: MatrixEvent
 ): MatrixEvent | undefined => {
+  const [summary, bundled] = extraReplies(thread);
+  const copies = getBundledReplyCopies(thread, bundled);
+  const finishOf = (reply: MatrixEvent) => getFinishingEdit(reply, thread, copies);
   let latest = getLatestReply(thread, isUnreadWorthyReply);
-  let ts = latest ? getThreadReplyActivityTs(latest, getFinishingEdit(latest, thread)) : -Infinity;
-  for (const reply of [...(thread.events ?? []), ...extraReplies(thread)]) {
+  let ts = latest ? getThreadReplyActivityTs(latest, finishOf(latest)) : -Infinity;
+  for (const reply of [...(thread.events ?? []), summary, bundled]) {
     if (!reply || reply === latest || !isUnreadWorthyReply(reply, thread.room)) continue;
-    const finish = getFinishingEdit(reply, thread);
+    const finish = finishOf(reply);
     if (!finish || finish.getTs() <= ts) continue;
     latest = reply;
     ts = getThreadReplyActivityTs(reply, finish);
   }
   if (!latest) return undefined;
-  return isReplyUnread(thread, userId, latest, undefined, lookup, detached) ? latest : undefined;
+  return isReplyUnread(thread, userId, latest, undefined, lookup, detached, copies)
+    ? latest
+    : undefined;
 };
 
 export const getThreadUnread = (

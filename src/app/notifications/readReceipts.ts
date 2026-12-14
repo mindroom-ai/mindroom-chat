@@ -13,7 +13,7 @@ import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { inMainTimelineForReceipt } from 'matrix-js-sdk/lib/client';
 import { hasLoadedFirstThreadPage } from '../event-store/sdk/threadBootstrapSdk';
 import { getThreadReadState, isThreadFinishRead } from '../event-store/threads/roomThreadList';
-import { getFinishingEdit } from '../event-store/threads/streamFinish';
+import { getBundledReplyCopies, getFinishingEdit } from '../event-store/threads/streamFinish';
 import { getBundledThreadPreviews } from '../event-store/threads/threadBundledPreviews';
 import { resolveThreadRootRevision } from '../event-store/threads/threadRecord';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
@@ -74,23 +74,17 @@ const latestThreadReply = (thread: Thread, bundled?: MatrixEvent): MatrixEvent |
   const { room } = thread;
   const events = thread.events ?? [];
   const summary = thread.replyToEvent ?? undefined;
-  const bundledId = bundled && isConfirmedReply(bundled, room) ? bundled.getId() : undefined;
-  const loadedCopy = bundledId ? events.find((event) => event.getId() === bundledId) : undefined;
-  const summaryCopy = summary?.getId() === bundledId ? summary : undefined;
+  const copies = getBundledReplyCopies(
+    thread,
+    bundled && isConfirmedReply(bundled, room) ? bundled : undefined
+  );
+  const [bundle, loadedCopy, summaryCopy] = copies;
   // A bundle can augment a known reply, but cannot add missing history once the page has loaded.
   const detached =
-    bundledId && !loadedCopy && !summaryCopy && !hasLoadedFirstThreadPage(thread)
-      ? bundled
-      : undefined;
-  const roomCopy = detached && bundledId ? room.findEventById(bundledId) : undefined;
-  const finishOf = (reply: MatrixEvent) =>
-    finishingEditOf(
-      reply,
-      thread,
-      bundledId && reply.getId() === bundledId
-        ? [bundled, loadedCopy, summaryCopy, roomCopy]
-        : undefined
-    );
+    bundle && !loadedCopy && !summaryCopy && !hasLoadedFirstThreadPage(thread) ? bundle : undefined;
+  const detachedId = detached?.getId();
+  if (detachedId) copies.push(room.findEventById(detachedId));
+  const finishOf = (reply: MatrixEvent) => finishingEditOf(reply, thread, copies);
   const loaded = events.findLast(
     (event) => isConfirmedReply(event, room) || isConfirmedFinishingEdit(event)
   );

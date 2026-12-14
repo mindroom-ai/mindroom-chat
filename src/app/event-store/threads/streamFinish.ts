@@ -8,6 +8,18 @@ import {
 } from '../../matrix/client/syncedEdits';
 import { collectMessageEdits, getLatestEdit, isReadableEdit } from '../../matrix/room';
 
+/** Gather the SDK copies of the bundled reply once, not once per finish lookup. */
+export const getBundledReplyCopies = (thread: Thread, bundled?: MatrixEvent) => {
+  const id = bundled?.getId();
+  if (!id) return [];
+  const summary = thread.replyToEvent;
+  return [
+    bundled,
+    thread.events?.find((event) => event.getId() === id),
+    summary?.getId() === id ? summary : undefined,
+  ];
+};
+
 /** The latest actual finish by the reply's sender, unless a newer revision resumed the run. */
 export const getFinishingEdit = (
   reply: MatrixEvent,

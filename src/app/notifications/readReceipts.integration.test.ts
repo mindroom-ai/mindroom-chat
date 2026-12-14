@@ -178,6 +178,7 @@ describe('thread receipt unread state with SDK models', () => {
 
       if (bundleEdit === 'resumption') {
         expect(requests).not.toHaveBeenCalled();
+        expect(getThreadUnread(thread, USER_ID)).toBe(false);
         return;
       }
       expect(requests).toHaveBeenCalledExactlyOnceWith(
