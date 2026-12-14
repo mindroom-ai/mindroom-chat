@@ -24,7 +24,8 @@ const isParagraph = (node: Descendant | undefined): node is ParagraphElement =>
 
 /** Reads the command word and its length (including whitespace) in the first plain-text run. */
 export const readLeadingCommandWord = (
-  document: Descendant[]
+  document: Descendant[],
+  { allowSplitText = false } = {}
 ): { name: string; length: number } | undefined => {
   const [firstBlock] = document;
   if (!isParagraph(firstBlock)) return undefined;
@@ -34,11 +35,13 @@ export const readLeadingCommandWord = (
   const name = match?.[1];
   if (!match || !name) return undefined;
   if (match[2] === '') {
-    // A mark can split a word into multiple leaves without adding a separator.
-    const next = firstBlock.children
-      .slice(1)
-      .find((child) => !Text.isText(child) || child.text !== '');
-    if (Text.isText(next) && !/^\s/.test(next.text)) return undefined;
+    // A warning can name the first run of a split word, but not if any of the word is code.
+    for (const child of firstBlock.children.slice(1)) {
+      if (!Text.isText(child) || /^\s/.test(child.text)) break;
+      if (!child.text) continue;
+      if (!allowSplitText || child.code) return undefined;
+      if (/\s/.test(child.text)) break;
+    }
   }
   return { name, length: match[0].length };
 };

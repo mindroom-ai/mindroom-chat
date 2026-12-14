@@ -24,6 +24,13 @@ const editorWith = (children: Descendant[] = [paragraph()]) => {
 const clipboard = (metadata = '') => ({ getData: vi.fn(() => metadata) });
 
 describe('smart paste', () => {
+  it('leaves indented code in a footnote alone even when another code block follows it', () => {
+    const lines = ['note[^n]', '', '[^n]: text', '', '        code', '', '```', 'outer', '```'];
+    const editor = editorWith(lines.map(paragraph));
+    Transforms.select(editor, Editor.end(editor, [4]));
+    expect(insertSmartPaste(editor, 'git status', 'code', clipboard(), true)).toBeUndefined();
+  });
+
   it('uses a CommonMark-safe inline delimiter, without trimming spaces', () => {
     const editor = editorWith();
     expect(insertSmartPaste(editor, ' `cmd` ', 'code', clipboard(), true)).toBe('inserted');

@@ -121,7 +121,7 @@ export const readUnknownCommand = (
   commands: Record<string, SlashCommand>,
   mindroomCommands: readonly AgentCommandItem[]
 ): string | undefined => {
-  const name = readLeadingCommandWord(document)?.name;
+  const name = readLeadingCommandWord(document, { allowSplitText: true })?.name;
   if (name === undefined || Object.hasOwn(commands, name)) return undefined;
   // Only the static pre-discovery list needs its old punctuation leniency. The runtime
   // catalog lists accepted aliases explicitly; different punctuation may be conversation.

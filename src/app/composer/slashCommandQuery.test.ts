@@ -42,6 +42,11 @@ describe('readUnknownCommand', () => {
     expect(unknown([line({ text: '/fo' }, { text: '', bold: true }, code)])).toBeUndefined();
     expect(unknown([line({ text: '/fo ' }, code)])).toBe('fo');
     expect(unknown([line({ text: '/fo' }, { text: ' obar', code: true })])).toBe('fo');
+    expect(unknown([line({ text: '/fo' }, { text: 'o', bold: true }, code)])).toBeUndefined();
+  });
+
+  it('still warns about the first run of an unknown word split by non-code marks', () => {
+    expect(unknown([line({ text: '/fo' }, { text: 'obar', bold: true })])).toBe('fo');
   });
 
   it("knows MindRoom's commands in any case, as MindRoom reads them", () => {
