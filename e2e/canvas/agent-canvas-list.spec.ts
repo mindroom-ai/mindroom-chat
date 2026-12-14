@@ -96,7 +96,7 @@ test('the Canvases page lists canvases, keeps pins in account data, and opens on
   await page.getByRole('button', { name: 'Canvases', exact: true }).click();
   await expect(page).toHaveURL(/\/canvases\/$/);
   const list = page.getByTestId('canvases-view');
-  const titles = list.locator('tbody tr td:nth-child(2) button');
+  const titles = list.locator('tbody tr td:nth-child(2) button:not([aria-expanded]):visible');
   await expect(titles).toHaveText(['Morning briefing', 'Trip checklist']);
   await expect(list.locator('tbody tr').first()).toContainText('Canvas list');
 

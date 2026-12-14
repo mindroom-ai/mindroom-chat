@@ -67,7 +67,7 @@ export function SettingTile(props: SettingTileProps) {
   const titleId = title ? `${id}-title` : undefined;
   const descriptionId = description ? `${id}-description` : undefined;
   const afterRef = useNamedToggle(titleId, descriptionId);
-  // The scope follows the description on its line, or stands there alone.
+  // The scope follows the description when there is room, sharing its text treatment.
   const descriptionLine =
     description || focusId ? (
       <Text priority="300" size="T200" className={ScopeLine}>

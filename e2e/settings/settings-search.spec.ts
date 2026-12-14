@@ -74,7 +74,13 @@ test('Settings opens on Appearance with its pages under group headings', async (
   // General is gone; Appearance opens first and says where its settings apply.
   await expect(menuButton(dialog, 'General')).toHaveCount(0);
   await expect(menuButton(dialog, 'Appearance')).toHaveAttribute('aria-pressed', 'true');
-  await expect(setting(dialog, 'systemTheme')).toContainText('This device');
+  const scope = setting(dialog, 'systemTheme').locator('[data-setting-scope="device"]');
+  await expect(scope).toHaveText('This device');
+  const inline = await scope.evaluate((label) => {
+    const description = [...label.previousElementSibling!.getClientRects()].at(-1)!;
+    return label.getBoundingClientRect().top < description.bottom;
+  });
+  expect(inline).toBe(true);
 
   await menuButton(dialog, 'Sidebar').click();
   await expect(setting(dialog, 'sidebarThreads')).toContainText('Your account (all devices)');
@@ -198,6 +204,56 @@ test('on a phone the menu comes first, a page covers it, and Back returns to it'
   await dialog.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(searchField(dialog)).toHaveValue('24-hour');
   await expect(dialog.getByRole('option').first()).toContainText('24-Hour Time Format');
+});
+
+test.describe('notification scope on a touch phone', () => {
+  test.use({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test('All Messages scope labels stay clear of the loudness pickers', async ({ page }) => {
+    await signIn(page, 'settings_scope');
+    await openSettings(page);
+    const dialog = page.getByRole('dialog');
+    await menuButton(dialog, 'Notifications').click();
+    await expect(dialog.getByText('All Messages', { exact: true })).toBeVisible();
+    const tiles = ['notifyDirect', 'notifyRooms'].map((id) => setting(dialog, id));
+    await Promise.all(tiles.map((tile) => expect(tile.getByRole('button')).toBeVisible()));
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+    for (const width of [390, 375, 360]) {
+      // eslint-disable-next-line no-await-in-loop -- the layout is measured at each width.
+      await page.setViewportSize({ width, height: 844 });
+      // eslint-disable-next-line no-await-in-loop -- measure before changing widths again.
+      await Promise.all(
+        tiles.map(async (tile) => {
+          const scope = tile.locator('[data-setting-scope="account"]');
+          await expect(scope).toHaveText('Your account (all devices)');
+          const { spill, overlapsPicker } = await scope.evaluate((label) => {
+            const range = document.createRange();
+            range.selectNodeContents(label);
+            const column = label.parentElement!.getBoundingClientRect();
+            const picker = label.closest('[data-setting-id]')!.querySelector('button')!;
+            const control = picker.getBoundingClientRect();
+            const lines = [...range.getClientRects()];
+            return {
+              spill: Math.max(
+                ...lines.map((rect) => Math.max(column.left - rect.left, rect.right - column.right))
+              ),
+              overlapsPicker: lines.some(
+                (rect) =>
+                  rect.right > control.left &&
+                  rect.left < control.right &&
+                  rect.bottom > control.top &&
+                  rect.top < control.bottom
+              ),
+            };
+          });
+          expect(Number.isFinite(spill)).toBe(true);
+          expect(spill, `scope spills out of its column at ${width}px`).toBeLessThanOrEqual(1);
+          expect(overlapsPicker, `scope covers the loudness picker at ${width}px`).toBe(false);
+        })
+      );
+    }
+  });
 });
 
 test('screenshots of the regrouped Settings', async ({ page }) => {

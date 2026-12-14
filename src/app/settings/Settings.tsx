@@ -161,7 +161,7 @@ function SettingsMenuList({ items, activePage, onSelect }: SettingsMenuListProps
               id={`settings-group-${group.id}`}
               as="span"
               size="T200"
-              priority="300"
+              priority="400"
               className={SettingsMenuGroupLabel}
               truncate
             >
