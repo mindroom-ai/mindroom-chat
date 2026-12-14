@@ -97,6 +97,17 @@ export const useJoinedRoomThreadLists = (
     };
 
     const visit = new AbortController();
+    // A warmed resume can report readiness without a page arriving.
+    const onResumePage = (room: Room) => {
+      if (!onPage) return undefined;
+      let revision = roomThreadListRevision(room);
+      return () => {
+        const next = roomThreadListRevision(room);
+        if (next === revision) return;
+        revision = next;
+        onPage();
+      };
+    };
     const listNext = async (): Promise<void> => {
       if (background && shouldPauseBackgroundListing()) {
         await waitForInteractionIdle(visit.signal, shouldPauseBackgroundListing);
@@ -118,7 +129,7 @@ export const useJoinedRoomThreadLists = (
       try {
         await loadRoomThreads(
           room,
-          allPages ? onPage : leave,
+          allPages ? (breadthFirst ? onResumePage(room) : onPage) : leave,
           page.signal,
           breadthFirst ? { resume: true } : undefined
         );
