@@ -11,8 +11,8 @@ import {
 } from 'matrix-js-sdk';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { translateFromEn } from '../../test/utils/i18n';
 import { ClientConfigProvider } from '../config/useClientConfig';
+import { closeClient } from '../matrix/client/closeClient';
 import {
   getRetainedThreadSummaryReply,
   keepUnopenedThreadEditsShown,
@@ -71,6 +71,11 @@ const ME = '@reader:example.org';
 const AGENT = '@mindroom_scout:example.org';
 const ROOT = '$root';
 const SECOND = '$second';
+const liveFrame = {
+  sid: '1761858000123-0a1b2c3d',
+  seq: 1,
+  snapshot: { reasoning: '', tools: [], status: 'streaming' as const, activity: '', segments: [] },
+};
 const href = (root = ROOT, room = TARGET) => getMatrixToRoomEvent(room, root);
 const event = (
   id: string,
@@ -201,7 +206,7 @@ function fixture() {
       stopEdits();
       stopTrust();
       store.clear();
-      mx.stopClient();
+      closeClient(mx);
     },
   };
 }
@@ -506,17 +511,9 @@ describe('Thread Peek on message links', () => {
       TARGET,
       AGENT,
       {
+        ...liveFrame,
         reply: f.first.getId()!,
-        sid: '1761858000123-0a1b2c3d',
-        seq: 1,
-        snapshot: {
-          md: 'Newer live session',
-          reasoning: '',
-          tools: [],
-          status: 'streaming',
-          activity: '',
-          segments: [],
-        },
+        snapshot: { ...liveFrame.snapshot, md: 'Newer live session' },
       },
       Date.now()
     );
@@ -534,17 +531,9 @@ describe('Thread Peek on message links', () => {
         TARGET,
         AGENT,
         {
+          ...liveFrame,
           reply: f.first.getId()!,
-          sid: '1761858000123-0a1b2c3d',
-          seq: 1,
-          snapshot: {
-            md: 'Live forecast',
-            reasoning: '',
-            tools: [],
-            status: 'streaming',
-            activity: '',
-            segments: [],
-          },
+          snapshot: { ...liveFrame.snapshot, md: 'Live forecast' },
         },
         Date.now()
       )

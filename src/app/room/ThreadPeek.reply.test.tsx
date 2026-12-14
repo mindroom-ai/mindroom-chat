@@ -2,11 +2,11 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { ClientEvent, createClient, MatrixEvent, Room, ThreadEvent } from 'matrix-js-sdk';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, expect, it, vi } from 'vitest';
-import { translateFromEn } from '../../test/utils/i18n';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { showToolCalls } from '../../test/utils/showToolCalls';
 import * as attachmentRepository from '../event-store/cache/attachmentRepository';
 import { ClientConfigProvider } from '../config/useClientConfig';
+import { closeClient } from '../matrix/client/closeClient';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { registerTrustClient } from '../matrix/protocol/agentTrustStore';
 import {
@@ -21,11 +21,6 @@ import {
 } from '../matrix/protocol/secretRequest.test.shared';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../matrix/protocol/toolApproval';
 import { ThreadPeek } from './ThreadPeek';
-
-vi.mock('react-i18next', async (original) => ({
-  ...(await original<object>()),
-  useTranslation: () => ({ t: translateFromEn, i18n: { language: 'en' } }),
-}));
 
 const ROOM = '!room:example.org';
 const ROOT = '$root';
@@ -49,6 +44,7 @@ const message = (id: string, sender: string, ts: number, body: string) =>
 
 function fixture(root: MatrixEvent, events: MatrixEvent[], summary?: MatrixEvent) {
   const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
+  onTestFinished(() => closeClient(mx));
   mx.threadSupportPending = new Promise(() => {});
   const room = new Room(ROOM, mx, ME);
   room.updateMyMembership('join');

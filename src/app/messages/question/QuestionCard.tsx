@@ -305,7 +305,12 @@ export function QuestionCard({
               </span>
             </span>
           );
-          if (passive) return <div key={option.key}>{face}</div>;
+          if (passive)
+            return (
+              <div key={option.key} className={chosen ? css.OptionChosen : undefined}>
+                {face}
+              </div>
+            );
           return (
             <button
               key={option.key}

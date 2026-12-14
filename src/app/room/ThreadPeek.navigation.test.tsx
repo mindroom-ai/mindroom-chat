@@ -8,8 +8,8 @@ import {
   useLocation,
 } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
-import { translateFromEn } from '../../test/utils/i18n';
 import { ClientConfigProvider } from '../config/useClientConfig';
+import { closeClient } from '../matrix/client/closeClient';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { getMatrixToRoomEvent } from '../matrix/matrix-to';
 import { renderMatrixMention } from '../messages/html/react-custom-html-parser';
@@ -17,11 +17,6 @@ import { useHistoryStackRecorder } from '../routes/historyStack';
 import { getHomeRoomPath, withSearchParam } from '../routes/pathUtils';
 import { getRoomThreadExitTargetFromHistoryState } from '../routes/roomNavigateState';
 import { MessageLinkCards } from './MessageLinkCards';
-
-vi.mock('react-i18next', async (original) => ({
-  ...(await original<object>()),
-  useTranslation: () => ({ t: translateFromEn, i18n: { language: 'en' } }),
-}));
 
 const ME = '@reader:example.org';
 const ROOM = '!room:example.org';
@@ -113,7 +108,7 @@ it.each([
     } finally {
       cleanup();
       router.dispose();
-      mx.stopClient();
+      closeClient(mx);
     }
   }
 );
