@@ -5399,6 +5399,41 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     ]);
   });
 
+  it('retries a rejected Connect install on getStatus, not on a status push', async () => {
+    const request = vi.fn<(action: string) => Promise<unknown>>(async (action) =>
+      action === 'inspect_browser_extension' ? availableBundle : { installation }
+    );
+    const { access, fake } = makeHarness(request, { saved: true, initial: extensionModeStatus() });
+    await access.start();
+    expect(request).toHaveBeenCalledWith('install_browser_extension', {});
+
+    const detected = (state: 'missing' | 'ready') => ({
+      installation: { ...installation, browsers: [browserManifest('Chrome', state)] },
+    });
+    request.mockClear();
+    request.mockResolvedValueOnce(detected('missing'));
+    request.mockRejectedValueOnce(new DesktopHelperError('busy', 'Could not install.'));
+    access.noteGesture();
+    await expect(access.browserConnect(testAccountKey)).resolves.toMatchObject({
+      ok: true,
+      value: { browserExtension: { installed: false, syncError: 'Could not install.' } },
+    });
+
+    request.mockClear();
+    fake.pushStatus({});
+    expect(request).not.toHaveBeenCalled();
+    request.mockResolvedValueOnce(detected('missing')).mockResolvedValueOnce(detected('ready'));
+    const recovered = { installed: true, syncError: null, installedManifestBrowsers: ['Chrome'] };
+    await expect(access.getStatus()).resolves.toMatchObject({
+      ok: true,
+      value: { browserExtension: recovered },
+    });
+    expect(request.mock.calls).toEqual([
+      ['inspect_browser_extension', {}],
+      ['install_browser_extension', {}],
+    ]);
+  });
+
   it('keeps bundle metadata after an install failure and opens only after a folder retry succeeds', async () => {
     let busy = true;
     const request = vi.fn(async (action: string) => {

@@ -495,9 +495,9 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       if (!isCurrent()) return null;
       browserExtensionStatus = status;
       if (write) {
-        // A failed Connect repair must not re-enable setup installs on passive status refresh.
+        // Only a confirmed staged copy can suppress a retry after a failed repair.
         browserExtensionSynced =
-          (status.installed && !status.syncError) || (repair && browserExtensionSynced);
+          status.installed && (!status.syncError || (repair && browserExtensionSynced));
       }
       syncUi();
       return status;
