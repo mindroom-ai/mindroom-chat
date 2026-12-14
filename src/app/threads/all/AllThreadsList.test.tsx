@@ -167,7 +167,12 @@ describe('AllThreadsList', () => {
     const entries = [...live, ...cached];
     const scrollMemory: AllThreadsListProps['scrollMemory'] = new Map();
     const props = { scrollMemory, scrollMemoryKey: '!space:example.org' };
-    const restored = { checkpointRestored: true, countPending: false, isSettled: true };
+    const restored = {
+      checkpointRestored: true,
+      firstReadPending: false,
+      countPending: false,
+      isSettled: true,
+    };
     const first = renderList(entries, { ...props, ...restored, onViewport: vi.fn() });
     const savedTop = liveCount * 100 + 50;
     tickFrames(8);
@@ -178,7 +183,12 @@ describe('AllThreadsList', () => {
     );
 
     layout.scrollTop = 0;
-    const back = renderList(live, { ...props, countPending: true, isSettled: false });
+    const back = renderList(live, {
+      ...props,
+      firstReadPending: true,
+      countPending: true,
+      isSettled: false,
+    });
     const pressed = back.shellOf(ROOM_A, '$live2');
     const card = pressed.querySelector('[data-thread-root-id]')!;
     const pointer = { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0 };
@@ -221,6 +231,7 @@ describe('AllThreadsList', () => {
       scrollMemory,
       scrollMemoryKey,
       onOpenThread,
+      firstReadPending: true,
       countPending: true,
       isSettled: false,
     });
@@ -334,6 +345,7 @@ describe('AllThreadsList', () => {
     const { container, onOpenThread, rerenderProps } = renderList([shown, removed], {
       columns: layout === 'Columns',
       ...sectionProps([{ id: 'working', rootIds: [shown.key, removed.key] }]),
+      firstReadPending: true,
       countPending: true,
       isSettled: false,
     });
@@ -353,6 +365,7 @@ describe('AllThreadsList', () => {
         { id: 'needsYou', rootIds: [earlierBucket.key] },
         { id: 'working', rootIds: [cached.key, shown.key] },
       ]),
+      firstReadPending: false,
       countPending: false,
       isSettled: true,
     });
@@ -371,6 +384,7 @@ describe('AllThreadsList', () => {
         { id: 'needsYou', rootIds: [] },
         { id: 'working', rootIds: [working.key] },
       ],
+      firstReadPending: true,
       countPending: true,
       isSettled: false,
     });
@@ -379,7 +393,7 @@ describe('AllThreadsList', () => {
     expect(screen.queryByText('Nothing needs you')).toBeNull();
     fireEvent.pointerDown(card, pointer);
     expect(container.querySelector('[data-order-held="true"]')).not.toBeNull();
-    rerenderProps({ countPending: false, isSettled: true });
+    rerenderProps({ firstReadPending: false, countPending: false, isSettled: true });
     expect(container.querySelector('[data-workflow-count="working"]')?.textContent).toBe('1');
     expect(screen.queryByText('Nothing needs you')).toBeNull();
     fireEvent.pointerUp(card, pointer);
@@ -614,6 +628,7 @@ describe('AllThreadsList', () => {
         columns,
         sections: [{ id: 'needsYou', rootIds: [entry.key] }],
         foldedSections: ['done'],
+        firstReadPending: true,
         countPending: true,
         isSettled: false,
       });
@@ -627,7 +642,7 @@ describe('AllThreadsList', () => {
       expect(screen.queryByText('Held thread')).toBeNull();
       expect(screen.getByText('Loading threads...')).toBeTruthy();
 
-      rerenderProps({ sections, countPending: false, isSettled: true });
+      rerenderProps({ sections, firstReadPending: false, countPending: false, isSettled: true });
       expect(screen.queryByText('Loading threads...')).toBeNull();
     }
   );

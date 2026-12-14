@@ -94,6 +94,7 @@ export type AllThreadsListProps = {
   countPending?: boolean;
   cachedRoots?: ReadonlyMap<string, LocalThreadSignalEvents>;
   checkpointRestored?: boolean;
+  firstReadPending?: boolean;
   onViewport?: ReportScrollViewport;
   filterScopeKey?: string;
   ignoredFilter?: ThreadFilterState['ignored'];
@@ -131,6 +132,7 @@ export function AllThreadsList({
   countPending = false,
   cachedRoots,
   checkpointRestored,
+  firstReadPending,
   onViewport,
   filterScopeKey = '',
   ignoredFilter,
@@ -262,7 +264,7 @@ export function AllThreadsList({
       suppressColumns={showLoading || !!emptyKey}
       countsSettled={isSettled}
       countPending={countPending}
-      restorePending={!appWide && countPending && !checkpointRestored}
+      restorePending={!appWide && firstReadPending}
       filterScopeKey={filterScopeKey}
       ignoredFilter={ignoredFilter}
       timeBands={timeBands}

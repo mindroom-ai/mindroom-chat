@@ -5,6 +5,7 @@ import {
   useMemo,
   useReducer,
   useRef,
+  useState,
   useSyncExternalStore,
 } from 'react';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
@@ -94,15 +95,18 @@ export function useAllThreadsCheckpoint({
   const engine = global !== undefined && providedEngine?.isStarted?.() ? providedEngine : undefined;
   const sessionId = engine?.sessionId;
   const current = useLatestRef({ paused, roomById, searchRoomIds });
-  const visit = useMemo(() => {
+  const opened = useMemo(() => {
     void scopeKey; // Changing scope starts a new mounted visit.
     const { roomById, searchRoomIds } = current.current;
-    return openCheckpointVisit(mx, engine, global, space, roomById, searchRoomIds);
+    return { visit: openCheckpointVisit(mx, engine, global, space, roomById, searchRoomIds) };
   }, [current, engine, global, mx, scopeKey, space]);
+  const { visit } = opened;
   useLayoutEffect(() => {
     if (sessionId && global) retainGlobalVisit(mx, visit);
   }, [global, mx, sessionId, visit]);
   const [windowVersion, refreshWindow] = useReducer((n: number) => n + 1, 0);
+  // The first read belongs to this opening, not to the retained catalogue.
+  const [firstRead, finishFirstRead] = useState<typeof opened>();
   const ready =
     !!visit.placement ||
     !visit.locationLease ||
@@ -241,6 +245,7 @@ export function useAllThreadsCheckpoint({
     const load = (after?: ThreadFactCursor): Promise<void> => {
       more.current = undefined;
       return restore(after).finally(() => {
+        if (!after && space && !work.signal.aborted) finishFirstRead(opened);
         const { next } = visit;
         if (next && current()) more.current = () => load(next);
       });
@@ -251,7 +256,7 @@ export function useAllThreadsCheckpoint({
       onSearch.current = undefined;
       more.current = undefined;
     };
-  }, [mx, paused, roomById, scopeKey, scrollMemory, sessionId, visit, global, space]);
+  }, [mx, opened, paused, roomById, scopeKey, scrollMemory, sessionId, visit, global, space]);
 
   const invalidateRoom = useCallback(
     (room: Room) => {
@@ -468,6 +473,8 @@ export function useAllThreadsCheckpoint({
     priority: visit.placement?.priority ?? NO_PRIORITY,
     coldPosition: visit.placement?.coldPosition ?? false,
     restored: !!visit.placement,
+    firstReadPending:
+      !!(space && visit.locationLease && roomById.size) && !paused && firstRead !== opened,
     roots: merged.roots,
     onListed: sessionId ? invalidateRoom : undefined,
     onPage: sessionId ? refreshWindow : undefined,

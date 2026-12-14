@@ -17,7 +17,7 @@ import {
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { Activity, useLayoutEffect, type PropsWithChildren } from 'react';
 import { createStore, Provider } from 'jotai';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
@@ -4693,7 +4693,7 @@ it.each(['group', 'columns'] as const)(
   }
 );
 
-it('shows cached-only room matches while a warm Space reads new discoveries', async () => {
+it('holds a pressed cached Space card while warm counts include a new discovery', async () => {
   stubResizeObserver();
   await save(GARDEN, 'Cached garden notes');
   const { room, space, store, wrapper } = coldVisit([ORCHARD, GARDEN]);
@@ -4709,14 +4709,23 @@ it('shows cached-only room matches while a warm Space reads new discoveries', as
     ...createDefaultThreadFilterState(),
     scope: { include: [`room:${GARDEN}`] },
   });
-  const page = <AllThreadsView scope={{ kind: 'space', space }} />;
+  const OpenedThread = () => (
+    <output>{new URLSearchParams(useLocation().search).get('threadId')}</output>
+  );
+  store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout: 'list' });
+  const page = (
+    <>
+      <AllThreadsView scope={{ kind: 'space', space }} />
+      <OpenedThread />
+    </>
+  );
   const view = render(page, { wrapper });
   await screen.findByText('Cached garden notes');
   await waitFor(() => expect(children.every(roomThreadListIsListed)).toBe(true));
   view.rerender(null);
 
   await seedFacts(captureAllThreadsWriteLease(SESSION, GARDEN), [
-    fact('$gate', 'New garden notes'),
+    { ...fact('$gate', 'New garden notes'), activity: 100 },
   ]);
   const cached = await loadAllThreadsCheckpoint(SESSION, [ORCHARD, GARDEN], { global: false });
   let release!: () => void;
@@ -4728,11 +4737,23 @@ it('shows cached-only room matches while a warm Space reads new discoveries', as
   const count = () => view.container.querySelector('[data-thread-count]')?.textContent;
   expect.soft(count()).toBe('1');
   expect.soft(view.container.querySelector('[data-space-threads-loading]')).toBeNull();
-  expect(screen.queryByText('Cached garden notes')).not.toBeNull();
-  expect(screen.queryByText('New garden notes')).toBeNull();
+  const card = screen.getByRole('button', { name: /Cached garden notes/ });
+  const roots = () =>
+    Array.from(view.container.querySelectorAll<HTMLElement>('[data-thread-root-id]'), (node) =>
+      node.getAttribute('data-thread-root-id')
+    );
+  const pointer = { pointerType: 'mouse', pointerId: 1, isPrimary: true };
+  expect(roots()).toEqual(['$root']);
+  fireEvent.pointerDown(card, pointer);
   release();
-  await screen.findByText('New garden notes');
-  expect(count()).toBe('2');
+  await waitFor(() => expect(count()).toBe('2'));
+  expect(roots()).toEqual(['$root']);
+  expect(screen.getByRole('button', { name: /Cached garden notes/ })).toBe(card);
+  fireEvent.pointerUp(card, pointer);
+  fireEvent.click(card);
+  expect(screen.getByRole('status').textContent).toBe('$root');
+  fireEvent.pointerLeave(card, pointer);
+  expect(roots()).toEqual(['$gate', '$root']);
 });
 
 it.each(['columns', 'group'] as const)('keeps Space %s warm on return', async (layout) => {
