@@ -888,8 +888,9 @@ const ADDED_TAG = 'needs-review';
  */
 const expectTagTargets = async (section: Locator) => {
   const found = await section.evaluate((element) => {
+    const addTag = '[data-add-thread-tag]';
     const controls = Array.from(
-      element.querySelectorAll<HTMLElement>('.thread-tag-pill-remove, button[aria-haspopup="menu"]')
+      element.querySelectorAll<HTMLElement>(`.thread-tag-pill-remove, ${addTag}`)
     );
     const boxes = controls.map((control) => control.getBoundingClientRect());
     const owner = (x: number, y: number) =>
@@ -947,9 +948,15 @@ const expectTagTargets = async (section: Locator) => {
         }
       });
     });
-    return { count: controls.length, missed, overlaps };
+    return {
+      count: controls.length,
+      hasAddTag: controls.some((control) => control.matches(addTag)),
+      missed,
+      overlaps,
+    };
   });
   expect(found.count).toBeGreaterThan(1);
+  expect(found.hasAddTag).toBe(true);
   expect(found.missed).toEqual([]);
   expect(found.overlaps).toEqual([]);
 };

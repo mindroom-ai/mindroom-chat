@@ -183,7 +183,9 @@ export function ThreadActionsMenu({
     : tags.displayTags.length > 0;
   const tagsEditable = tags.canEdit && rootLoaded;
   const tagsUpdating = !!mutations.updating;
-  const [editingMenuTags, setEditingMenuTags] = useState(false);
+  const [menuTagEditingRequested, setEditingMenuTags] = useState(false);
+  const editingMenuTags = menuTagEditingRequested && tagsEditable;
+  if (menuTagEditingRequested && !tagsEditable) setEditingMenuTags(false);
   const tagsInMenu = editingMenuTags || (tagsAtTop && showTags);
   const editingMenuTagsRef = useRef(false);
   editingMenuTagsRef.current = editingMenuTags;
@@ -397,7 +399,7 @@ export function ThreadActionsMenu({
         onClose={closeDialog}
         busy={false}
         initialFocus={
-          tagsEditable && !tagsUpdating ? () => tagInputRef.current ?? false : undefined
+          tagsEditable && !tagsUpdating ? () => tagInputRef.current ?? undefined : undefined
         }
       >
         {tagEditor(false, true)}

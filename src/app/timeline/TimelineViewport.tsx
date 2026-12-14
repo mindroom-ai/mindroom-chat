@@ -621,27 +621,36 @@ export function TimelineViewport(p: TimelineViewportProps) {
   const hasStickyTop = Boolean(p.stickyTop);
   const findBarRef = useRef<HTMLDivElement>(null);
   const findOpen = find?.open ?? false;
-  const { contentRef } = scroll;
+  const { contentRef, scrollRef } = scroll;
   useLayoutEffect(() => {
     const bar = findBarRef.current;
     const content = contentRef.current;
     if (!findOpen || !bar || !content) return undefined;
+    const scroller = scrollRef.current;
+    const applyClearance = (clearance: string) => {
+      if (content.style.getPropertyValue(FIND_CLEARANCE) === clearance) return;
+      const top = scroller?.scrollTop ?? 0;
+      const previous = top > 0 ? parseFloat(getComputedStyle(content).paddingTop) : 0;
+      if (clearance) content.style.setProperty(FIND_CLEARANCE, clearance);
+      else content.style.removeProperty(FIND_CLEARANCE);
+      // Native scroll anchoring is off. Keep the same rows in place, unless already at the top.
+      if (scroller && top > 0) {
+        const delta = parseFloat(getComputedStyle(content).paddingTop) - previous;
+        if (delta !== 0) scroller.scrollTop = Math.max(0, top + delta);
+      }
+    };
     // Scrolling alone cannot clear the floating bar when the first match is at scrollTop 0.
     // Reserve its height plus a gap on either side, also when Load older adds a row.
-    const measure = () => {
-      const clearance = `calc(${bar.offsetHeight}px + 2 * ${config.space.S300})`;
-      if (content.style.getPropertyValue(FIND_CLEARANCE) !== clearance)
-        content.style.setProperty(FIND_CLEARANCE, clearance);
-    };
+    const measure = () => applyClearance(`calc(${bar.offsetHeight}px + 2 * ${config.space.S300})`);
     measure();
     const observer =
       typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
     observer?.observe(bar, { box: 'border-box' });
     return () => {
       observer?.disconnect();
-      content.style.removeProperty(FIND_CLEARANCE);
+      applyClearance('');
     };
-  }, [contentRef, findOpen]);
+  }, [contentRef, findOpen, scrollRef]);
   const consumedReveal = useRef<Partial<Record<FindRevealConsumer, number>>>({});
   const request = find?.revealRequest;
   const reveal = useMemo(

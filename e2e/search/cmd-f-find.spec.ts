@@ -293,6 +293,56 @@ test('Classic room Find searches and navigates the flat room timeline', async ({
   await expectNoHighlights(page);
 });
 
+test('keeps Classic room history anchored when Find opens, resizes and closes', async ({ page }) => {
+  const alice = await person('Alice');
+  const roomId = await privateRoom(alice, 'Find scroll anchoring');
+  const messages: string[] = [];
+  for (let i = 0; i < 48; i += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    messages.push(await say(alice, roomId, `Sample reading ${i + 1}`));
+  }
+  await openRoom(page, alice, roomId, 'classic');
+  const timeline = page.getByTestId('room-virtual-inner');
+  const scroller = timeline.locator('xpath=../..');
+  const anchor = row(timeline, messages.at(-7)!);
+  const bottomGap = () =>
+    scroller.evaluate((view) => Math.abs(view.scrollHeight - view.clientHeight - view.scrollTop));
+  const paddingTop = () =>
+    timeline.evaluate((inner) => parseFloat(getComputedStyle(inner.parentElement!).paddingTop));
+  const top = () => anchor.evaluate((message) => message.getBoundingClientRect().top);
+
+  await expect(anchor).toBeInViewport();
+  await expect.poll(bottomGap).toBeLessThan(2);
+  expect(await scroller.evaluate((view) => view.scrollTop)).toBeGreaterThan(0);
+  for (const atBottom of [true, false]) {
+    if (!atBottom) {
+      await scroller.evaluate((view) => view.scrollBy(0, -100));
+      await expect.poll(bottomGap).toBeGreaterThan(90);
+      await expect(anchor).toBeInViewport();
+    }
+    const before = await top();
+    const expectStationary = async () => {
+      await expect.poll(async () => Math.abs((await top()) - before)).toBeLessThan(1);
+      if (atBottom) await expect.poll(bottomGap).toBeLessThan(2);
+    };
+
+    const bar = await openTimelineFind(page, page);
+    await expectStationary();
+    const paddingBefore = await paddingTop();
+    const growth = await bar.evaluate((element) => {
+      const height = element.offsetHeight;
+      element.style.paddingBlockEnd = '60px';
+      return element.offsetHeight - height;
+    });
+    expect(growth).toBeGreaterThan(0);
+    await expect.poll(paddingTop).toBeCloseTo(paddingBefore + growth, 0);
+    await expectStationary();
+    await page.keyboard.press('Escape');
+    await expect(bar).toHaveCount(0);
+    await expectStationary();
+  }
+});
+
 test.describe('390 px Find', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
@@ -336,6 +386,10 @@ test.describe('390 px Find', () => {
 
     await composer(pane).focus();
     const bar = await openTimelineFind(page, pane);
+    await expect(scroller).toHaveJSProperty('scrollTop', 0);
+    await expect
+      .poll(async () => (await row(pane, root).boundingBox())!.y)
+      .toBeGreaterThan(await bar.evaluate((element) => element.getBoundingClientRect().bottom));
     await findBox(bar).fill(QUERY);
     await expectActiveRange(bar, root, QUERY);
     await expect(scroller).toHaveJSProperty('scrollTop', 0);

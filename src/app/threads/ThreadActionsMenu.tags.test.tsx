@@ -17,6 +17,7 @@ vi.mock('../ui/styles/Motion.css', () => ({
 
 const state = vi.hoisted(() => ({
   displayTags: ['flaky', 'uploads', 'networking'],
+  canEdit: true,
   updating: false,
   finish: (): void => undefined,
   removeTag: vi.fn(),
@@ -25,7 +26,7 @@ vi.mock('./tags/useThreadTags', () => ({
   useThreadTags: () => ({
     displayTags: state.displayTags,
     availableTags: ['urgent', 'review'],
-    canEdit: true,
+    canEdit: state.canEdit,
     isResolved: false,
   }),
 }));
@@ -126,6 +127,7 @@ describe('ThreadActionsMenu tags at its top', () => {
   beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     state.displayTags = ['flaky', 'uploads', 'networking'];
+    state.canEdit = true;
     state.updating = false;
     state.removeTag.mockImplementation(() => {
       state.updating = true;
@@ -206,6 +208,31 @@ describe('ThreadActionsMenu tags at its top', () => {
     act(() => input.focus());
     press('ArrowUp');
     expect(document.activeElement).toBe(suggestion('review'));
+  });
+
+  it('returns to the main menu when editing becomes unavailable and stays there when it returns', () => {
+    state.displayTags = [];
+    renderMenu();
+    const add = () => host.querySelector<HTMLButtonElement>('[data-add-thread-tag]');
+    const editor = () => host.querySelector('input[aria-label="Filter or create tag"]');
+    const copy = () => host.querySelector('[data-thread-action="copy"]');
+
+    act(() => add()!.click());
+    expect(editor()).not.toBeNull();
+    expect(copy()).toBeNull();
+
+    state.canEdit = false;
+    renderMenu();
+    expect(editor()).toBeNull();
+    expect(add()).toBeNull();
+    expect(copy()).not.toBeNull();
+
+    state.canEdit = true;
+    renderMenu();
+    expect(editor()).toBeNull();
+    expect(add()).not.toBeNull();
+    expect(copy()).not.toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it('closes on Escape while a tag removal is still being saved', async () => {
