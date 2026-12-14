@@ -56,6 +56,14 @@ export const WrapAction = style([
 
 export const DownloadAction = style([WrapAction, { textDecoration: 'none' }]);
 
+export const BrewCommandRow = style({
+  display: 'grid',
+  gridTemplateColumns: 'minmax(0, 1fr) auto',
+  alignItems: 'center',
+  columnGap: config.space.S200,
+  maxInlineSize: '100%',
+});
+
 export const Row = style({
   display: 'flex',
   alignItems: 'center',
@@ -113,8 +121,9 @@ export const PickerDetail = style([Block, WrapText, { fontFamily: 'monospace' }]
 
 export const PickerRow = style([
   WrapAction,
-  { width: '100%', selectors: { '&&': { justifyContent: 'start', textAlign: 'start' } } },
+  { width: '100%', selectors: { '&&': { justifyContent: 'space-between', textAlign: 'start' } } },
 ]);
+globalStyle(`${Choice} > svg, ${PickerRow} > svg`, { flexShrink: 0 });
 
 export const StatusPill = style({
   display: 'inline-flex',

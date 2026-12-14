@@ -120,7 +120,7 @@ export function BoardActions({ onArchive, close }: { onArchive: () => void; clos
 - **Custom floating surface:** Use `Surface` for cards, notices, or custom panels. If a button toggles a trapped popover, have `FocusTrap`'s `clickOutsideDeactivates` return false for the opener and `allowOutsideClick` return true for it, so the button handles the toggle once. Scroll an inner container, not the surface itself, to keep the specular `::before` glass rim in place. `kit/PickerPopover.tsx` is an internal in-app pattern for anchoring a dialog on a `Surface`, not an SDK import.
 - **Modals and sheets:** Use `ActionDialog` for a quick form or confirmation, `FormSheet` for a responsive inspector or sheet, and `ModalLayer` for a custom modal.
 
-New app dialog interiors use `KitButton`, `TextField` / `TextAreaField`, and `SheetActions` for grouped actions. The dialog-interior architecture test checks JSX inside approved shells, including named content and view components split into other files. It does not ban buttons elsewhere on the page. Use the shared recipes rather than adding to the legacy counts, and remove an allowance when migrating it.
+New app dialog interiors use `KitButton`, `TextField` / `TextAreaField`, and `SheetActions` for grouped actions. The dialog-interior architecture test checks JSX inside known shells and frames, including `CreateDialogFrame`, `SecurityDialog`, and `RoomDialogFrame`. It follows two named JSX component hops (shell → content → view), then only same-file helpers. It does not follow shared UI implementations or ban buttons elsewhere on the page. Use the shared recipes rather than adding to the legacy counts, and remove an allowance when migrating it.
 
 ### Compact confirmation and alert dialogs
 

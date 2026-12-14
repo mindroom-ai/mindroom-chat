@@ -1,4 +1,4 @@
-import { Icon, Icons } from 'folds';
+import { IconCheck, IconCircle } from '@tabler/icons-react';
 import { documentIsRightToLeft } from '../ui/directional';
 import { MacAccessButton } from './MacAccessPanel';
 import * as css from './desktopAccess.css';
@@ -21,6 +21,7 @@ export function MacAccessChoices<V extends string>({
     <div className={css.OptionGrid} role="radiogroup" aria-label={label}>
       {options.map((option, index) => {
         const selected = option.value === value;
+        const Marker = selected ? IconCheck : IconCircle;
         return (
           <MacAccessButton
             key={option.value}
@@ -30,7 +31,7 @@ export function MacAccessChoices<V extends string>({
             fill={selected ? 'Soft' : 'None'}
             tone={selected ? 'primary' : 'neutral'}
             className={css.Choice}
-            before={selected ? <Icon size="100" src={Icons.Check} aria-hidden /> : undefined}
+            before={<Marker size={14} aria-hidden />}
             disabled={disabled}
             onClick={() => onChange(option.value)}
             onKeyDown={(event) => {

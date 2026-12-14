@@ -194,8 +194,8 @@ export function BrowserPairSection({
           <Text size="T200" priority="300">
             {dt('featureUi.desktopAccess.browser.brewHint', 'Or install with Homebrew:')}
           </Text>
-          <Box alignItems="Center" gap="200" wrap="Wrap">
-            <code className={InlineCode} dir="ltr">
+          <div className={css.BrewCommandRow}>
+            <code className={InlineCode} dir="ltr" style={{ whiteSpace: 'normal' }}>
               {MAC_APP_BREW_COMMAND}
             </code>
             <IconButton
@@ -210,7 +210,7 @@ export function BrowserPairSection({
             >
               {copied ? <Icon size="100" src={Icons.Check} /> : <CopyIcon />}
             </IconButton>
-          </Box>
+          </div>
           <Text as="span" size="T200" aria-live="polite">
             {copied === undefined
               ? ''
@@ -226,6 +226,7 @@ export function BrowserPairSection({
   }
 
   const mac = selectedMac.label;
+  const chooseMacLabel = dt('featureUi.desktopAccess.browser.selectMac', 'Choose a Mac');
   return (
     <MacAccessPanel
       footer={
@@ -261,12 +262,15 @@ export function BrowserPairSection({
       {intro}
       <Box direction="Column" gap="100">
         {relayState === null && macDevices.length > 1 ? (
-          <MacAccessChoices
-            label={dt('featureUi.desktopAccess.browser.selectMac', 'Choose a Mac')}
-            value={selectedMac.device_id}
-            options={macDevices.map((device) => ({ value: device.device_id, label: device.label }))}
-            onChange={setSelectedDeviceId}
-          />
+          <>
+            <Text size="T300">{chooseMacLabel}</Text>
+            <MacAccessChoices
+              label={chooseMacLabel}
+              value={selectedMac.device_id}
+              options={macDevices.map(({ device_id: value, label }) => ({ value, label }))}
+              onChange={setSelectedDeviceId}
+            />
+          </>
         ) : null}
         <DeviceIdentity id={selectedMac.device_id} />
       </Box>

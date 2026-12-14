@@ -13,7 +13,9 @@ import {
 } from './desktopPairingProtocol';
 import * as css from './desktopAccess.css';
 
-const focusName = (input: HTMLInputElement | null) => input?.focus();
+const focusName = (input: HTMLInputElement | null) => input?.focus({ preventScroll: true });
+const revealEditor = (editor: HTMLDivElement | null) =>
+  editor?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
 export type PairedComputersSectionProps = {
   computers: DesktopPairedComputer[] | null;
   showEmpty?: boolean;
@@ -144,7 +146,7 @@ export function PairedComputersSection({
                   )}
                 </Box>
                 {edit?.ref === ref ? (
-                  <Box direction="Column" gap="200" className={css.EditComputer}>
+                  <Box ref={revealEditor} direction="Column" gap="200" className={css.EditComputer}>
                     <TextField
                       ref={focusName}
                       dir="auto"

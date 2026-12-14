@@ -9,15 +9,20 @@ import {
   walkProductionSources,
 } from './architecture';
 
-const shells = new Set([
-  'Modal500.Modal500',
-  'ModalLayer.ModalLayer',
-  'ActionDialog.ActionDialog',
-  'BottomSheet.BottomSheet',
-  'kit/FormSheet.FormSheet',
-  'glass/GlassPrimitives.Dialog',
-  'glass/GlassPrimitives.Modal',
-]);
+const shells = new Set(
+  [
+    'ui/Modal500.Modal500',
+    'ui/ModalLayer.ModalLayer',
+    'ui/ActionDialog.ActionDialog',
+    'ui/BottomSheet.BottomSheet',
+    'ui/kit/FormSheet.FormSheet',
+    'ui/glass/GlassPrimitives.Dialog',
+    'ui/glass/GlassPrimitives.Modal',
+    'ui/CreateDialogFrame.CreateDialogFrame',
+    'account/verification/SecurityDialog.SecurityDialog',
+    'ui/RoomDialogOverlay.RoomDialogFrame',
+  ].map(appFile)
+);
 const rawControls = new Set<string>(['Button', 'Input', 'TextArea']);
 const modulePath = (file: string) => file.replace(/\.tsx$/, '');
 type Finding = 'Button' | 'Input' | 'TextArea' | 'ActionBar';
@@ -78,15 +83,16 @@ function dialogFindings(sources: ts.SourceFile[]) {
   const findings = new Map<ts.Node, Finding>();
   const visited = new WeakMap<ts.Node, number>();
   const ui = appFile('ui');
-  const scan = (file: ReturnType<typeof indexSource>, node: ts.Node, depth: number) => {
-    if ((visited.get(node) ?? -2) >= depth) return;
-    visited.set(node, depth);
+  const scan = (file: ReturnType<typeof indexSource>, node: ts.Node, hopsLeft: number) => {
+    const previousHops = visited.get(node);
+    if (previousHops !== undefined && previousHops >= hopsLeft) return;
+    visited.set(node, hopsLeft);
     const tag = tagOf(node);
     if (tag) {
       const { module, name } = file.bindingOf(tag);
-      if (module.startsWith(`${ui}/`) && shells.has(`${module.slice(ui.length + 1)}.${name}`))
-        depth = 2;
-      if (depth >= 0) {
+      const shell = shells.has(`${module}.${name}`);
+      if (shell) hopsLeft = 2;
+      if (hopsLeft >= 0) {
         if (module === 'folds' && rawControls.has(name)) findings.set(tag, name as Finding);
         const actionBar =
           tag.tagName.getText() === 'footer' ||
@@ -118,17 +124,21 @@ function dialogFindings(sources: ts.SourceFile[]) {
             findings.set(tag, 'ActionBar');
           }
         }
-        // Only JSX-rendered, named components, and at most two hops (shell > content > view).
-        // Shared chrome and kit primitives are a boundary, not dialog-specific interiors.
+        // After shell > content > view, follow only same-file JSX helpers, not more imports.
+        // Shells and shared UI stay opaque.
+        const sameFile = module === modulePath(file.source.fileName);
         const target =
-          depth > 0 && /^[A-Z]/.test(name) && !module.startsWith(`${ui}/`)
+          (hopsLeft > 0 || sameFile) &&
+          !shell &&
+          /^[A-Z]/.test(name) &&
+          !module.startsWith(`${ui}/`)
             ? modules.get(module)
             : undefined;
         const component = target?.components.get(name);
-        if (target && component) scan(target, component, depth - 1);
+        if (target && component) scan(target, component, Math.max(0, hopsLeft - 1));
       }
     }
-    ts.forEachChild(node, (child) => scan(file, child, depth));
+    ts.forEachChild(node, (child) => scan(file, child, hopsLeft));
   };
   for (const file of modules.values()) scan(file, file.source, -1);
   const counts: Record<string, Partial<Record<Finding, number>>> = {};
@@ -157,7 +167,8 @@ it('checks dialog interiors without ratcheting unrelated buttons on mixed pages'
       import {Box as Layout, Button as OldButton} from 'folds';
       import {KitButton} from '../ui/kit/Button';
       import {SheetActions} from '../ui/kit/PropertyList';
-      import {Content as Interior, PageAction} from './Content';
+      import {Content as Interior} from './Content';
+      import {PageAction} from './PageAction';
       export function Mixed() {
         return <><Layout justifyContent="End"><OldButton/><OldButton/></Layout><PageAction/>
           <Shell><Interior/><Layout justifyContent="End"><KitButton/>{show && <KitButton/>}</Layout>
@@ -171,8 +182,6 @@ it('checks dialog interiors without ratcheting unrelated buttons on mixed pages'
         'Content',
         `
       import {Views} from './Views';
-      import {Button as OldButton} from 'folds';
-      export const PageAction = () => <OldButton/>;
       export const Content = () => <Views/>;
     `
       ),
@@ -181,7 +190,16 @@ it('checks dialog interiors without ratcheting unrelated buttons on mixed pages'
         `
       import * as Folds from 'folds';
       import {TextArea as LegacyArea} from 'folds';
-      export const Views = () => <><Folds.Button/><Folds.Input/><LegacyArea/></>;
+      import {PageAction} from './PageAction';
+      const Action = () => <Folds.Button/>;
+      export const Views = () => <><Action/><Folds.Input/><LegacyArea/><PageAction/></>;
+    `
+      ),
+      probe(
+        'PageAction',
+        `
+      import {Button as OldButton} from 'folds';
+      export const PageAction = () => <OldButton/>;
     `
       ),
     ])
@@ -194,16 +212,27 @@ it('checks dialog interiors without ratcheting unrelated buttons on mixed pages'
 // Existing dialog interiors, counted per control so removing one also removes its allowance.
 const legacy = {
   'account/encryption/NewRecoveryPasswordFields.tsx': { Input: 1 },
+  'account/encryption/RecoveryDialogRenderer.tsx': { Button: 1 },
   'account/encryption/RecoverySavedStep.tsx': { Button: 2 },
+  'account/encryption/RecoveryUnlock.tsx': { Button: 3 },
+  'account/encryption/RecoveryUnlockDialog.tsx': { Button: 3 },
   'account/switcher/AccountSwitcher.tsx': { Button: 5, ActionBar: 1 },
   'account/uia/useAuthenticatedAction.tsx': { Button: 1 },
   'account/verification/DeviceVerificationSetup.tsx': { Button: 2 },
+  'account/verification/ResetVerificationDialog.tsx': { Button: 1 },
+  'account/verification/VerificationRequestDialog.tsx': { Button: 7 },
   'activity/ActivityList.tsx': { Button: 4 },
   'agent-audit/AgentActionDetailModal.tsx': { Button: 1 },
   'composer/voice/VoiceRecorderDialog.tsx': { Button: 2, ActionBar: 1 },
   'messages/Message.tsx': { Button: 2, ActionBar: 1 },
   'messages/reminders/RemindMeDialog.tsx': { Button: 1, Input: 1, TextArea: 1 },
   'messages/viewers/ImageViewer.tsx': { Button: 3 },
+  'rooms/create/CreateRoom.tsx': { Button: 1, Input: 1, TextArea: 1 },
+  'rooms/create/CreateRoomAliasInput.tsx': { Input: 1 },
+  'rooms/create/CreateSubRoomDialog.tsx': { Button: 1, Input: 1 },
+  'rooms/create/RoomVersionSelector.tsx': { Button: 1 },
+  'schedules/ConfirmBar.tsx': { Button: 2 },
+  'schedules/RoomSchedulesDialog.tsx': { Button: 3 },
   'server-admin/CopyInvitation.tsx': { Button: 1 },
   'server-admin/InviteDialog.tsx': { Button: 3, TextArea: 1, ActionBar: 1 },
   'settings/SettingsSearch.tsx': { Input: 1 },
@@ -211,10 +240,12 @@ const legacy = {
   'shell/ClientRoot.tsx': { Button: 5 },
   'shell/ConfigConfig.tsx': { Button: 1 },
   'shell/SpecVersions.tsx': { Button: 3 },
+  'spaces/AddExistingModal.tsx': { Input: 1 },
   'threads/ThreadActionsMenu.tsx': { Button: 1 },
   'threads/overview/ResolveOldThreadsDialog.tsx': { Button: 4, ActionBar: 1 },
   'timeline/jump-to-time/JumpToTime.tsx': { Button: 1 },
   'tour/TourDialog.tsx': { Button: 4 },
+  'triggers/RoomTriggerRow.tsx': { Button: 2 },
 };
 
 it('ratchets legacy Quiet Glass dialog controls and action bars', () => {

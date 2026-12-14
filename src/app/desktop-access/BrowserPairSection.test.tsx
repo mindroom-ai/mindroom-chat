@@ -127,6 +127,8 @@ it('requires shared eligibility for each relay and preselects the next unused Ch
   };
   const { rerender } = render(<BrowserPairSection {...props} />);
 
+  expect(screen.getByText('Choose a Mac')).toBeTruthy();
+  expect(screen.getByRole('radiogroup', { name: 'Choose a Mac' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Send to Studio Mac' }));
   const first = await screen.findByRole('button', { name: 'Pair another Mac' });
   rerender(<BrowserPairSection {...props} roster={makeRoster(computer('HELPER_STUDIO'))} />);

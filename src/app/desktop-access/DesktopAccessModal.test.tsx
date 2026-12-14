@@ -462,14 +462,17 @@ describe('DesktopAccessModal', () => {
     expect(screen.getByText(SHARED_DISCLOSURE)).toBeTruthy();
     expect(screen.getByTestId('desktop-access-agent-id').textContent).toBe(sharedId);
     expect(mocks.pairAgentOnThisMac).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('radio', { name: 'Full Access until revoked' }));
+    expect(screen.queryByRole('button', { name: 'Allow with limits' })).toBeNull();
     mocks.pairAgentOnThisMac.mockResolvedValueOnce(makeSnapshot({ userId: SHARED_VIEWER }));
-    fireEvent.click(screen.getByRole('button', { name: 'Allow with limits' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Allow Full Access' }));
     await waitFor(() =>
       expect(mocks.pairAgentOnThisMac).toHaveBeenCalledExactlyOnceWith(
         mocks.mx,
         expect.objectContaining({
           agentUserId: sharedId,
           agentName: 'lark',
+          mode: 'full',
           sharedDisclosed: true,
         }),
         expect.any(Function),
@@ -2469,6 +2472,8 @@ describe('IncomingPairInviteModal', () => {
     const footer = dialog.querySelector('footer')!;
     expect(within(footer).getByRole('button', { name: 'Cancel' })).toBeTruthy();
     expect(within(footer).getByRole('button', { name: 'Allow with limits' })).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'Full Access until revoked' }));
+    expect(within(footer).getByRole('button', { name: 'Allow Full Access' })).toBeTruthy();
   });
 });
 

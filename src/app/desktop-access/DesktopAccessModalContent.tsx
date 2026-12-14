@@ -434,7 +434,7 @@ export function DesktopAccessModalContent({
           submitLabel={
             pairedController
               ? dt('featureUi.desktopAccess.limits.saveChanges', 'Save limits')
-              : dt('featureUi.desktopAccess.limits.save', 'Allow with limits')
+              : undefined
           }
           onSave={handleSaveLimits}
           onCancel={() => {

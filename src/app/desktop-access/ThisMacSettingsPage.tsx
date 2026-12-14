@@ -13,6 +13,7 @@ import {
 } from '../lib/desktopAccessStatus';
 import type { DesktopAccessControllerConfig, DesktopBrowserMode } from '../lib/desktopBridge';
 import { errorMessage } from '../lib/errorMessage';
+import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { isDesktopAccessAvailable } from '../lib/nativeShell';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
@@ -37,6 +38,7 @@ import {
   useDesktopT,
 } from './desktopAccessHelpers';
 import { BrowserControlSection } from './BrowserControlSection';
+import { MacAccessButton } from './MacAccessPanel';
 import { ExtensionSetupTile } from './ExtensionSetupTile';
 import { PermissionsRow } from './PermissionsRow';
 import { OtherAccountsSection } from './OtherAccountsSection';
@@ -61,6 +63,7 @@ function ThisMacSettings({
   accountKey,
 }: SettingsPageProps & { mx: MatrixClient; accountKey: string | null }) {
   const dt = useDesktopT();
+  const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const setModalRequest = useSetAtom(desktopAccessModalAtom);
   const desktopAvailable = isDesktopAccessAvailable();
   const {
@@ -194,6 +197,21 @@ function ThisMacSettings({
   const lastError = deviceSnapshot?.helperError ?? snapshot?.status?.bridge.last_error ?? null;
   const pairing = snapshot?.status?.pairing;
   const displayError = actionError ?? loadError ?? (available ? deviceSnapshot?.helperError : null);
+  const revokeAll = (
+    <MacAccessButton
+      tone="critical"
+      fill="Soft"
+      disabled={!hasAnythingToRevoke || busyKey !== null}
+      pending={busyKey === 'revokeAll'}
+      onClick={() =>
+        void runAction('revokeAll', async () =>
+          unwrapDesktopResult(await requireDesktopAccess().revokeAll())
+        )
+      }
+    >
+      {revokeAllLabel}
+    </MacAccessButton>
+  );
 
   return (
     <SettingsPageFrame
@@ -240,25 +258,10 @@ function ThisMacSettings({
               'featureUi.desktopAccess.settings.revokeAllAccountsDescription',
               'Disconnect all paired agents on every account and immediately stop computer access on this Mac.'
             )}
-            after={
-              <Button
-                type="button"
-                size="300"
-                radii="300"
-                variant="Critical"
-                fill="Soft"
-                disabled={!hasAnythingToRevoke || busyKey !== null}
-                before={busyKey === 'revokeAll' ? <Spinner size="100" /> : undefined}
-                onClick={() =>
-                  void runAction('revokeAll', async () =>
-                    unwrapDesktopResult(await requireDesktopAccess().revokeAll())
-                  )
-                }
-              >
-                <Text size="B300">{revokeAllLabel}</Text>
-              </Button>
-            }
-          />
+            after={phone ? undefined : revokeAll}
+          >
+            {phone && <Box>{revokeAll}</Box>}
+          </SettingTile>
         )}
       </SettingsSection>
 

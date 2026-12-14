@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Box, Text } from 'folds';
+import { Box, Icon, Icons, Text } from 'folds';
 import {
   fullAccessControlState,
   hasDesktopGuiPolicy,
@@ -163,9 +163,10 @@ export function DesktopAccessAgentPicker({
               key={agent.userId}
               fill="None"
               className={css.PickerRow}
+              after={<Icon size="100" src={Icons.ChevronRight} data-directional aria-hidden />}
               onClick={() => onChoose(agent)}
             >
-              <span>
+              <span className={css.WrapText}>
                 <Text as="span" size="T300">
                   <bdi>{agent.displayName}</bdi>
                 </Text>

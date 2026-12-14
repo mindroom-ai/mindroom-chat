@@ -306,7 +306,13 @@ export function ChooseLimitsForm({
     selectedAppIds.length > 0 ||
     fileRoots.length > 0 ||
     shellEnabled;
-  const reconnectForFull = guiChoice === 'full' && needsReconnectForFull;
+  const reconnectForFull = fullAccess && needsReconnectForFull;
+  const saveLabel = reconnectForFull
+    ? dt('featureUi.desktopAccess.actions.reconnectForFull', 'Reconnect for Full Access')
+    : (submitLabel ??
+      (fullAccess
+        ? dt('featureUi.desktopAccess.actions.allowFullAccess', 'Allow Full Access')
+        : dt('featureUi.desktopAccess.limits.save', 'Allow with limits')));
   const guiLabel = dt('featureUi.desktopAccess.limits.guiLabel', 'Screen & input control');
   const shellLabel = dt('featureUi.desktopAccess.limits.shellApprovalLabel', 'Shell approval');
 
@@ -343,9 +349,7 @@ export function ChooseLimitsForm({
               )
             }
           >
-            {reconnectForFull
-              ? dt('featureUi.desktopAccess.actions.reconnectForFull', 'Reconnect for Full Access')
-              : (submitLabel ?? dt('featureUi.desktopAccess.limits.save', 'Allow with limits'))}
+            {saveLabel}
           </MacAccessButton>
           {onRetry && (
             <MacAccessButton disabled={busy} onClick={onRetry}>
