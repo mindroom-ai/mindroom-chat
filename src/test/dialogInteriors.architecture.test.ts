@@ -275,7 +275,6 @@ const legacy = {
   'threads/overview/ResolveOldThreadsDialog.tsx': { Button: 4, ActionBar: 1, NativeButton: 1 },
   'timeline/jump-to-time/JumpToTime.tsx': { Button: 1 },
   'tour/TourDialog.tsx': { Button: 4 },
-  'triggers/RoomTriggerRow.tsx': { Button: 2 },
 };
 
 it('ratchets legacy Quiet Glass dialog controls and action bars', () => {
