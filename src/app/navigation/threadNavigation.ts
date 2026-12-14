@@ -95,6 +95,13 @@ export const resolveInheritableOverviewOrigin = (
   ) {
     return undefined;
   }
+  if (target.overviewHistoryIndex === undefined && typeof window !== 'undefined') {
+    // Old builds replaced thread hops, leaving the overview one entry back.
+    const index = getRouterHistoryIndex(window.history.state);
+    if (index !== undefined && index > 0) {
+      return { ...target, exitPath: target.exitPath, overviewHistoryIndex: index - 1 };
+    }
+  }
   return { ...target, exitPath: target.exitPath };
 };
 

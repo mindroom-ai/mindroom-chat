@@ -271,6 +271,7 @@ describe('useRoomNavigate', () => {
     ] as const)(
       'on %s (same Space=%s, DM=%s, membership=%s) inherits=%s',
       (path, inSpace, dm, membership, eligible) => {
+        mocks.historyState.idx = 4;
         mocks.aliases.set(alias, space);
         mocks.memberships.set(roomB, membership);
         if (inSpace) mocks.roomToParents.set(roomB, new Set([space]));
@@ -307,6 +308,36 @@ describe('useRoomNavigate', () => {
         renderer.unmount();
       }
     );
+
+    it.each([
+      ['thread', 4, 3],
+      ['event', 4, 3],
+      ['thread', 0, undefined],
+    ] as const)('inherits the legacy overview on %s navigation at index %i', (link, idx, index) => {
+      mocks.historyState.idx = idx;
+      mocks.memberships.set(roomB, 'join');
+      mocks.location.search = '?threadId=%24a';
+      mocks.location.state = withRoomThreadExitTargetState(null, {
+        roomId: roomA,
+        threadId: '$a',
+        exitPath: '/threads/',
+        returnToOrigin: true,
+      });
+      const { getSnapshot, renderer } = renderHookHarness();
+      const { navigateRoom, navigateRoomThread } = getSnapshot();
+      if (link === 'thread') navigateRoomThread(roomB, '$b', undefined, optIn);
+      else navigateRoom(roomB, '$event', optIn);
+
+      const readOrigin =
+        link === 'thread'
+          ? getRoomThreadExitTargetFromHistoryState
+          : getPendingThreadOriginFromHistoryState;
+      const origin = readOrigin({ usr: lastOptions()?.state });
+      expect(lastOptions()?.replace).not.toBe(true);
+      expect(origin?.exitPath).toBe('/threads/');
+      expect(origin?.overviewHistoryIndex).toBe(index);
+      act(() => renderer.unmount());
+    });
 
     it('replaces navigations within the same thread without losing the overview', () => {
       mocks.memberships.set(roomA, 'join');

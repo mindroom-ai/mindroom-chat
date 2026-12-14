@@ -1488,10 +1488,11 @@ describe('RoomView', { timeout: 30_000 }, () => {
     });
   });
 
-  it('reopens the stored Space All threads overview when its history is unknown after reload', async () => {
+  it('steps back two entries to the indexed Space All threads overview after reload', async () => {
     const room = makeRoom(nextRoomId('room-a'));
     const exitPath = '/%21space%3Aexample.org/threads/?filter=open';
     historyStub.state = {
+      idx: 4,
       usr: {
         [ROOM_THREAD_EXIT_TARGET_STATE_KEY]: {
           exitPath,
@@ -1499,6 +1500,7 @@ describe('RoomView', { timeout: 30_000 }, () => {
           threadId: '$thread',
           useHistoryBack: true,
           returnToOrigin: true,
+          overviewHistoryIndex: 2,
         },
       },
     };
@@ -1511,7 +1513,8 @@ describe('RoomView', { timeout: 30_000 }, () => {
     });
 
     expect(historyBackMock).not.toHaveBeenCalled();
-    expect(navigatePathMock).toHaveBeenCalledWith(exitPath, { replace: true });
+    expect(historyGoMock).toHaveBeenCalledExactlyOnceWith(-2);
+    expect(navigatePathMock).not.toHaveBeenCalled();
     expect(navigateRoomFocusEventMock).not.toHaveBeenCalled();
   });
 
