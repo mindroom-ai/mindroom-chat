@@ -22,7 +22,7 @@ import {
   saveThreadEventsToCache,
 } from '..';
 import { CacheStoreBlockedError, getCacheStoreDbName, openCacheStore } from '../cacheStoreDb';
-import { requestResult } from '../cacheStorePages';
+import { requestResult, transactionComplete } from '../cacheStorePages';
 import {
   CACHE_STORE_DB_VERSION,
   EMBEDDED_EVENTS_STORE,
@@ -32,6 +32,7 @@ import {
   THREAD_SUMMARIES_STORE,
   buildEmbeddedEventKey,
   buildSummaryCacheKey,
+  type CachedThreadSummaryRecord,
 } from '../cacheStoreSchema';
 import { putLegacyRows } from './legacyRows';
 
@@ -137,6 +138,12 @@ const embeddedKeys = async (): Promise<IDBValidKey[]> => {
 
 const summaryEditKeys = async () =>
   (await embeddedKeys()).filter((key) => (key as IDBValidKey[])[2] === EMBED_OWNER_SUMMARY);
+
+const summaryKeys = async () => {
+  const db = (await openCacheStore(SESSION_ID))!;
+  const titles = db.transaction(THREAD_SUMMARIES_STORE).objectStore(THREAD_SUMMARIES_STORE);
+  return requestResult(titles.getAllKeys());
+};
 
 const rootCopyOf = async (threadId: string): Promise<Raw | undefined> =>
   (await loadLatestCachedThreadEvents(SESSION_ID, ROOM_ID, threadId, 10)).rootEvent;
@@ -257,10 +264,10 @@ describe('cache work of a redaction', () => {
 
     expect(await redact('$n-a')).toBeLessThanOrEqual(FEW);
 
-    const summaries = await loadCachedThreadSummaries(SESSION_ID, ROOM_ID);
-    expect([...summaries.keys()]).toEqual(['$b']);
+    const survivors = [buildSummaryCacheKey(ROOM_ID, '$b')];
+    expect(await summaryKeys()).toEqual(survivors);
     await saveCachedThreadSummary(SESSION_ID, ROOM_ID, '$a', withdrawn);
-    expect(await loadCachedThreadSummaries(SESSION_ID, ROOM_ID)).toEqual(summaries);
+    expect(await summaryKeys()).toEqual(survivors);
   });
 
   it('scrubs edited titles by key and keeps titles whose edit has since been superseded', async () => {
@@ -288,6 +295,8 @@ describe('cache work of a redaction', () => {
     expect(await redact('$edit1')).toBeLessThanOrEqual(FEW);
     const survivors = new Map([['$other', newer]]);
     expect(await loadCachedThreadSummaries(SESSION_ID, ROOM_ID)).toEqual(survivors);
+    const survivingKeys = [buildSummaryCacheKey(ROOM_ID, '$other')];
+    expect(await summaryKeys()).toEqual(survivingKeys);
     const edit2Key = buildEmbeddedEventKey(
       ROOM_ID,
       '$edit2',
@@ -296,7 +305,7 @@ describe('cache work of a redaction', () => {
     );
     expect(await summaryEditKeys()).toEqual([edit2Key]);
     await saveCachedThreadSummary(SESSION_ID, ROOM_ID, '$root', edited);
-    expect(await loadCachedThreadSummaries(SESSION_ID, ROOM_ID)).toEqual(survivors);
+    expect(await summaryKeys()).toEqual(survivingKeys);
     expect(await summaryEditKeys()).toEqual([edit2Key]);
     await clearRoomCachedContent(SESSION_ID, ROOM_ID);
     expect(await summaryEditKeys()).toEqual([]);
@@ -336,9 +345,7 @@ describe('cache work of a redaction', () => {
         ])
       );
 
-      const db = (await openCacheStore(SESSION_ID))!;
-      const titles = db.transaction(THREAD_SUMMARIES_STORE).objectStore(THREAD_SUMMARIES_STORE);
-      expect(await requestResult(titles.getAllKeys())).toEqual(
+      expect(await summaryKeys()).toEqual(
         ['$edited', '$legacy', '$plain'].map((root) => buildSummaryCacheKey(ROOM_ID, root))
       );
       expect(await summaryEditKeys()).toEqual([
@@ -374,6 +381,49 @@ describe('cache work of a redaction', () => {
       expect(await summaryEditKeys()).toEqual([]);
     }
   );
+
+  it('hides pre-fix summary rows on reopen even when replay skips the scrub', async () => {
+    const redactions = ['$notice', '$edit', '$edit-only'].map(redaction);
+    // Let the real scrub persist the markers before inserting rows an older writer could restore.
+    await saveRoomEventsToCache(SESSION_ID, ROOM_ID, redactions);
+    const plain = { summaryText: 'Kept title', eventId: '$kept' };
+    const legacy = { summaryText: 'Legacy title' };
+    const rows = [
+      { threadRootId: '$notice-root', summaryText: 'Withdrawn notice', eventId: '$notice' },
+      {
+        threadRootId: '$edit-root',
+        summaryText: 'Withdrawn edit',
+        eventId: '$original',
+        replacingEventId: '$edit',
+      },
+      { threadRootId: '$edit-only-root', summaryText: 'Edit only', replacingEventId: '$edit-only' },
+      { threadRootId: '$plain', ...plain },
+      { threadRootId: '$legacy', ...legacy },
+    ];
+    const db = (await openCacheStore(SESSION_ID))!;
+    const transaction = db.transaction(THREAD_SUMMARIES_STORE, 'readwrite');
+    const titles = transaction.objectStore(THREAD_SUMMARIES_STORE);
+    for (const row of rows) {
+      titles.put({
+        ...row,
+        cacheKey: buildSummaryCacheKey(ROOM_ID, row.threadRootId),
+        roomId: ROOM_ID,
+        updatedAt: 1,
+      } satisfies CachedThreadSummaryRecord);
+    }
+    await transactionComplete(transaction);
+    db.close();
+    resetCacheStoreForTesting();
+
+    const survivors = new Map<string, ThreadSummaryInfo>([
+      ['$plain', plain],
+      ['$legacy', legacy],
+    ]);
+    expect(await loadCachedThreadSummaries(SESSION_ID, ROOM_ID)).toEqual(survivors);
+    await saveRoomEventsToCache(SESSION_ID, ROOM_ID, redactions);
+    expect(await loadCachedThreadSummaries(SESSION_ID, ROOM_ID)).toEqual(survivors);
+    expect(await summaryKeys()).toHaveLength(rows.length);
+  });
 
   it('lists a row under the events it embeds now, not those it embedded', async () => {
     await saveRoomEventsToCache(SESSION_ID, ROOM_ID, [edited('$target', 3000, '$edit-1')]);

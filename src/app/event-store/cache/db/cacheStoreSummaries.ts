@@ -5,6 +5,7 @@ import {
   captureCacheStoreWriteLease,
   isCacheStoreWriteLeaseCurrent,
 } from './cacheStoreDb';
+import { transactionComplete } from './cacheStorePages';
 import { loadBatchRedactions } from './cacheStoreRedactions';
 import {
   EMBEDDED_EVENTS_STORE,
@@ -18,6 +19,22 @@ import {
 } from './cacheStoreSchema';
 
 const NO_REDACTIONS: ReadonlySet<string> = new Set();
+
+const collectRevisionIds = (records: readonly CachedThreadSummaryRecord[]): Set<string> => {
+  const ids = new Set<string>();
+  for (const { eventId, replacingEventId } of records) {
+    if (eventId) ids.add(eventId);
+    if (replacingEventId) ids.add(replacingEventId);
+  }
+  return ids;
+};
+
+const isRedactedRecord = (
+  { eventId, replacingEventId }: CachedThreadSummaryRecord,
+  removed: ReadonlySet<string>
+): boolean =>
+  removed.size > 0 &&
+  ((!!eventId && removed.has(eventId)) || (!!replacingEventId && removed.has(replacingEventId)));
 
 // Plain-room titles are backwards compatible with records that lack revision IDs.
 const toSummaryFields = (info: ThreadSummaryInfo & { summaryText: string }) => ({
@@ -61,31 +78,19 @@ export const saveCachedThreadSummaries = async (
     });
     if (!records.length) return;
 
-    const candidates = new Set<string>();
+    const candidates = collectRevisionIds(records);
     const stores = [THREAD_SUMMARIES_STORE];
-    let listEdits = false;
-    for (const { eventId, replacingEventId } of records) {
-      if (eventId) candidates.add(eventId);
-      if (replacingEventId) {
-        candidates.add(replacingEventId);
-        listEdits = true;
-      }
-    }
-    if (listEdits) stores.push(EMBEDDED_EVENTS_STORE);
+    if (records.some(({ replacingEventId }) => replacingEventId))
+      stores.push(EMBEDDED_EVENTS_STORE);
     if (candidates.size) stores.push(META_STORE);
 
     await new Promise<void>((resolve, reject) => {
       const transaction = db.transaction(stores, 'readwrite');
       const store = transaction.objectStore(THREAD_SUMMARIES_STORE);
-      const write = (removed?: ReadonlySet<string>) => {
+      const write = (removed = NO_REDACTIONS) => {
         if (!isCacheStoreWriteLeaseCurrent(lease)) return;
         for (const record of records) {
-          if (
-            removed?.size &&
-            ((record.eventId && removed.has(record.eventId)) ||
-              (record.replacingEventId && removed.has(record.replacingEventId)))
-          )
-            continue;
+          if (isRedactedRecord(record, removed)) continue;
           store.put(record);
           if (record.replacingEventId) {
             transaction
@@ -135,19 +140,31 @@ export const loadCachedThreadSummaries = async (
   const db = await openCacheStore(sessionId);
   if (!db) return result;
 
-  const transaction = db.transaction(THREAD_SUMMARIES_STORE, 'readonly');
+  const transaction = db.transaction([THREAD_SUMMARIES_STORE, META_STORE], 'readonly');
   const request = transaction
     .objectStore(THREAD_SUMMARIES_STORE)
     .index(THREAD_SUMMARIES_BY_ROOM_INDEX)
     .getAll(roomId);
-  await new Promise<void>((resolve, reject) => {
-    request.onerror = () => reject(request.error);
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error);
-    transaction.onabort = () => reject(transaction.error);
-  });
-  (request.result as CachedThreadSummaryRecord[]).forEach((record) => {
-    result.set(record.threadRootId, toSummaryFields(record));
-  });
+  request.onsuccess = () => {
+    const records = request.result as CachedThreadSummaryRecord[];
+    const candidates = collectRevisionIds(records);
+    const read = (removed: ReadonlySet<string>) => {
+      for (const record of records) {
+        if (!isRedactedRecord(record, removed))
+          result.set(record.threadRootId, toSummaryFields(record));
+      }
+    };
+    // A pre-fix writer may have restored a title after its durable redaction marker was written.
+    if (candidates.size) {
+      loadBatchRedactions(
+        transaction.objectStore(META_STORE),
+        roomId,
+        candidates,
+        NO_REDACTIONS,
+        read
+      );
+    } else read(NO_REDACTIONS);
+  };
+  await transactionComplete(transaction);
   return result;
 };
