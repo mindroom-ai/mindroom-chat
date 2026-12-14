@@ -80,8 +80,8 @@ export const Prompt = style({
   display: 'grid',
   gridTemplateColumns: 'minmax(0, 1fr)',
   gap: toRem(8),
-  // The 28px icons sit 2px inside the 32px command button's row.
-  '@media': { '(pointer: coarse)': { rowGap: touchRowGap } },
+  // Leave room for the full 8px icon reach and 6px preset reach, even if the icon fills its row.
+  '@media': { '(pointer: coarse)': { rowGap: toRem(14) } },
   padding: '10px 14px 9px',
 });
 export const Command = style({
