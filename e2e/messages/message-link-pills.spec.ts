@@ -211,6 +211,7 @@ const measure = (link: Locator) =>
     const first = label[0];
     const leading = anchor.querySelector(':scope > [aria-hidden="true"]');
     const leadingBox = leading?.getBoundingClientRect();
+    const leadingStyle = leading && getComputedStyle(leading);
     const title = anchor.querySelector('bdi');
     const titleStyle = title && getComputedStyle(title);
     const suffix = title?.nextElementSibling;
@@ -235,7 +236,11 @@ const measure = (link: Locator) =>
       rowText: row.innerText,
       leadingFirst: !!first && !!leadingBox && leadingBox.right <= first.left + 1,
       leadingSize: leadingBox && [leadingBox.width, leadingBox.height],
-      leadingRadius: leading ? parseFloat(getComputedStyle(leading).borderStartStartRadius) : 0,
+      leadingRadius: leadingStyle ? parseFloat(leadingStyle.borderStartStartRadius) : 0,
+      leadingMargins: leadingStyle && [
+        parseFloat(leadingStyle.marginInlineStart),
+        parseFloat(leadingStyle.marginInlineEnd),
+      ],
       rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
       labelHeight: label.length
         ? Math.max(...label.map((rect) => rect.bottom)) - Math.min(...label.map((rect) => rect.top))
@@ -329,6 +334,7 @@ const checkPill = async (
     ]);
     expect(box.leadingRadius).toBeGreaterThan(0);
     expect(box.leadingRadius).toBeLessThan(box.rem / 2);
+    expect(box.leadingMargins).toEqual([box.rem / 16, (box.rem * 3) / 16]);
     if (post.reads === SHORT_TITLE) expect(box.offsets, where).not.toHaveLength(0);
     expect(Math.max(0, ...box.offsets), `the pill aligns with text: ${where}`).toBeLessThanOrEqual(
       1

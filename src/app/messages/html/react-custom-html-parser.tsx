@@ -20,7 +20,7 @@ import { isTag, isText } from 'domhandler';
 import type { ChildNode, Element } from 'domhandler';
 import type { MatrixClient, MatrixEvent, Room, Thread } from 'matrix-js-sdk';
 import type { IntermediateRepresentation, Opts as LinkifyOpts } from 'linkifyjs';
-import { Avatar, Icon, Icons, Text, config } from 'folds';
+import { Avatar, Icon, Icons, Text, config, toRem } from 'folds';
 import { UserAvatar } from '../../avatars/UserAvatar';
 import * as css from '../../rich-text/CustomHtml.css';
 import * as footnoteCss from '../../rich-text/Footnote.css';
@@ -240,7 +240,10 @@ function ThreadStarterAvatar({
     <Avatar
       aria-hidden
       className={css.ThreadMessageLinkLeading}
-      style={{ borderRadius: `calc(${config.radii.R300} / 2)` }}
+      style={{
+        borderRadius: `calc(${config.radii.R300} / 2)`,
+        marginInline: `${toRem(1)} calc(${config.space.S100} - ${toRem(1)})`,
+      }}
     >
       <UserAvatar
         userId={userId}
