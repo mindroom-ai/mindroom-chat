@@ -70,9 +70,9 @@ const lightAccents = {
   },
   Critical: {
     Main: '#B12D36',
-    MainHover: '#AE3234',
-    MainActive: '#A32F31',
-    MainLine: '#982C2D',
+    MainHover: '#9E252D',
+    MainActive: '#8C1F27',
+    MainLine: '#7E1B22',
     OnMain: '#FFFFFF',
     Container: '#FBE9E9',
     ContainerHover: '#F7DDDD',

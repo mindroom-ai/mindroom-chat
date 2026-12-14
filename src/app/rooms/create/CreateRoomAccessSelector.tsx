@@ -65,7 +65,7 @@ export function CreateRoomAccessSelector(props: CreateRoomAccessSelectorProps) {
             tabIndex={selected ? 0 : -1}
             disabled={disabled}
             tone={selected ? 'primary' : 'neutral'}
-            fill={selected ? 'Soft' : 'None'}
+            fill="Soft"
             className={css.Option}
             before={<Marker size={14} aria-hidden />}
             onClick={() => onSelect(option.access)}

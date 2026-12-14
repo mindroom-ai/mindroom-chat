@@ -16,7 +16,11 @@ function renderSlot(slot: ReactNode) {
   if (slot == null || slot === '' || typeof slot === 'boolean') return undefined;
   // Fragments and components can render bare punctuation too. Isolate the whole slot, while
   // allowing explicit direction on any element it contains.
-  return <span dir="auto">{slot}</span>;
+  return (
+    <span dir="auto" className={css.Slot}>
+      {slot}
+    </span>
+  );
 }
 
 export function TextField({

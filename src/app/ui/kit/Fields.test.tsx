@@ -5,7 +5,7 @@ import { expect, it, vi } from 'vitest';
 import '../__tests__/kitSetup';
 import { KitButton } from './Button';
 import { Button } from './Button.css';
-import { Inset, Quiet } from './Fields.css';
+import { Count, Inset, Quiet } from './Fields.css';
 import { TextField } from './TextField';
 import { TextAreaField } from './TextAreaField';
 import { NativeSelect } from './NativeSelect';
@@ -161,6 +161,24 @@ it('keeps the full textarea draft and describes rich errors and caller-owned cou
     screen.getByText('12 / 10').id,
   ]);
   expect(screen.getByRole('alert').querySelector('strong')?.textContent).toBe('Limit: 10');
+});
+
+it('inherits RTL direction on the counter flex item while isolating the described count', () => {
+  render(
+    <form dir="rtl">
+      <TextAreaField id="draft" ariaLabel="Draft" count={{ text: '2 / 10' }} />
+    </form>
+  );
+  const count = screen.getByText('2 / 10');
+  const item = count.closest(`.${Count}`);
+  expect(item?.getAttribute('dir')).toBeNull();
+  expect(item).toBe(count.parentElement);
+  expect(count.tagName).toBe('BDI');
+  expect(count.dir).toBe('ltr');
+  expect(count.id).toBe('draft-count');
+  expect(screen.getByRole('textbox', { name: 'Draft' }).getAttribute('aria-describedby')).toBe(
+    count.id
+  );
 });
 
 it('leaves native selection and form submission semantics intact', () => {

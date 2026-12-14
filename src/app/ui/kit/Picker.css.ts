@@ -39,7 +39,7 @@ export const Medium = style({ minBlockSize: toRem(32) });
 export const Label = style({ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' });
 export const PICKER_TRIGGER_WIDTH = '--picker-trigger-width';
 export const Menu = style({
-  inlineSize: `min(max(12rem, var(${PICKER_TRIGGER_WIDTH}, 0px)), calc(100vi - 2rem))`,
+  inlineSize: `min(max(14rem, var(${PICKER_TRIGGER_WIDTH}, 0px)), calc(100vi - 2rem))`,
   padding: config.space.S100,
   selectors: { '&:focus': { outline: 'none' } },
 });
