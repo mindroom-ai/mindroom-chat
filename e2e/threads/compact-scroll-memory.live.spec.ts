@@ -125,7 +125,7 @@ const setUpCompactRoom = async (page: Page) => {
   return { homeserver, session, runTag, roomId, roots };
 };
 
-const checkBackRestore = async (page: Page, form: 'all' | 'desktop' | 'mobile' = 'all') => {
+const checkBackRestore = async (page: Page) => {
   const { homeserver, session, runTag, roomId, roots } = await setUpCompactRoom(page);
 
   const promoted = new Set<string>();
@@ -178,21 +178,18 @@ const checkBackRestore = async (page: Page, form: 'all' | 'desktop' | 'mobile' =
   await page.goto(`/home/${encodeURIComponent(roomId)}`);
   await expect(page.locator(`${COMPACT_VIEW} button[data-thread-root-id]`).first()).toBeVisible();
 
-  if (form !== 'mobile') {
-    await test.step('desktop browser Back', async () => {
-      await visitThreadAndReturn(900, () => page.goBack());
-    });
+  await test.step('desktop browser Back', async () => {
+    await visitThreadAndReturn(900, () => page.goBack());
+  });
 
-    await test.step('desktop thread exit button', async () => {
-      await visitThreadAndReturn(1500, () => clickThreadExitButton(page));
-    });
-  }
-  if (form !== 'desktop') {
-    await test.step('mobile browser Back', async () => {
-      await page.setViewportSize({ width: 390, height: 844 });
-      await visitThreadAndReturn(1200, () => page.goBack());
-    });
-  }
+  await test.step('desktop thread exit button', async () => {
+    await visitThreadAndReturn(1500, () => clickThreadExitButton(page));
+  });
+
+  await test.step('mobile browser Back', async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await visitThreadAndReturn(1200, () => page.goBack());
+  });
 };
 
 for (const reducedWebKit of [false, true]) {
@@ -204,27 +201,10 @@ for (const reducedWebKit of [false, true]) {
     test.skip(!hasPrimaryCredentials(), 'Local Matrix credentials required');
     test.skip(reducedWebKit && !WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE');
     test.slow();
-    if (reducedWebKit)
-      await onWebKitPage({ baseURL, reducedMotion: 'reduce' }, (webkitPage) =>
-        checkBackRestore(webkitPage, 'desktop')
-      );
+    if (reducedWebKit) await onWebKitPage({ baseURL, reducedMotion: 'reduce' }, checkBackRestore);
     else await checkBackRestore(page);
   });
 }
-
-test.fixme(
-  'the compact overview keeps its cards in place on mobile Back (WebKit, reduced motion)',
-  {
-    annotation: {
-      type: 'known failure',
-      description:
-        'Pre-existing WebKit reduced-motion mobile Back shifts card 1 from 210 to 300 px on main (aabc4e009, M2 control a1202cdb4).',
-    },
-  },
-  async ({ baseURL }) => {
-    await onWebKitPage({ baseURL, reducedMotion: 'reduce' }, (page) => checkBackRestore(page));
-  }
-);
 
 test('the compact overview a focus address opened stays where the reader left it', async ({
   page,
