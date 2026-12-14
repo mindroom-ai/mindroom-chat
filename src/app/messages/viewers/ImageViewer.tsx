@@ -27,6 +27,7 @@ import {
   type InteractiveSwipeBegin,
 } from '../../navigation/interactiveSwipe';
 import { EDGE_START_MAX_X, useEdgeSwipe } from '../../navigation/useEdgeSwipe';
+import { getImageDownloadName } from './imageDownloadName';
 import * as css from './ImageViewer.css';
 
 const ZOOM_STEP = 0.2;
@@ -38,11 +39,16 @@ const SWIPE_MIN_PX = 72;
 type DownloadState = 'idle' | 'saving' | 'failed';
 
 /**
- * Downloads `src` once and saves it as `fileName`. A failed save keeps the downloaded blob, so
+ * Downloads `src` once and saves it using `fileName`. A failed save keeps the downloaded blob, so
  * Retry only saves again. The state belongs to the picture it was for: another picture starts
  * at a plain Download.
  */
-const useSaveMedia = (src: string | undefined, fileName: string, downloadBlob?: Blob) => {
+const useSaveMedia = (
+  src: string | undefined,
+  fileName: string,
+  inferDownloadExtension: boolean,
+  downloadBlob?: Blob
+) => {
   const mediaKey: string | Blob | undefined = downloadBlob ?? src;
   const [saved, setSaved] = useState<{ key: string | Blob; state: DownloadState }>();
   const blobRef = useRef<{ key: string | Blob; blob: Blob }>(undefined);
@@ -58,7 +64,9 @@ const useSaveMedia = (src: string | undefined, fileName: string, downloadBlob?: 
       if (blobRef.current?.key !== mediaKey) {
         blobRef.current = { key: mediaKey, blob: downloadBlob ?? (await downloadMedia(src ?? '')) };
       }
-      await saveFile(new Blob([blobRef.current.blob], { type: DOWNLOAD_MIME_TYPE }), fileName);
+      const { blob } = blobRef.current;
+      const name = inferDownloadExtension ? getImageDownloadName(fileName, blob.type) : fileName;
+      await saveFile(new Blob([blob], { type: DOWNLOAD_MIME_TYPE }), name);
       finish('idle');
     } catch {
       finish('failed');
@@ -76,6 +84,8 @@ type ImageViewerProps = {
   src?: string;
   /** Original attachment bytes to save, even if no display image is available. */
   downloadBlob?: Blob;
+  /** Suggest a missing image suffix when alt text is used instead of an attachment filename. */
+  inferDownloadExtension?: boolean;
   allowDownload?: boolean;
   headerActions?: ReactNode;
   maxZoom?: number;
@@ -184,6 +194,7 @@ export const ImageViewer = as<'div', ImageViewerProps>(
       alt,
       src,
       downloadBlob,
+      inferDownloadExtension = false,
       allowDownload = true,
       headerActions,
       maxZoom,
@@ -199,8 +210,8 @@ export const ImageViewer = as<'div', ImageViewerProps>(
     ref
   ) => {
     const { t } = useTranslation();
-    const [downloadState, download] = useSaveMedia(src, alt, downloadBlob);
-    // The name shows its direction controls; the download keeps it as it is.
+    const [downloadState, download] = useSaveMedia(src, alt, inferDownloadExtension, downloadBlob);
+    // The shown name reveals direction controls; they are not changed for the download.
     const shownAlt = revealDirectionControls(alt);
     const imageRef = useRef<HTMLImageElement>(null);
     const hintId = useId();
