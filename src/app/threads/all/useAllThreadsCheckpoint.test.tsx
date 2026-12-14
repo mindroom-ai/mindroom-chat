@@ -4071,11 +4071,13 @@ it.each(['root', 'saved reply', 'listed reply'] as const)(
       content: {},
       unsigned: {
         redacted_because: {
-          ...raw,
           event_id: '$redact',
           type: 'm.room.redaction',
+          room_id: room.roomId,
+          sender: pinned.getSender()!,
           redacts: id,
           content: {},
+          unsigned: {},
           origin_server_ts: 300,
         },
       },
