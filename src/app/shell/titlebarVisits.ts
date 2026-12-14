@@ -1,0 +1,91 @@
+import { useAtomValue } from 'jotai';
+import type { MatrixClient } from 'matrix-js-sdk';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { useLocation, type Location } from 'react-router-dom';
+import { MAX_RECENT_THREADS } from '../event-store/threads/recentThreads';
+import { getResolvedRecentThreadRootId } from '../event-store/threads/recentThreadSummaryUtils';
+import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { allRoomsAtom } from '../matrix/state/roomList';
+import { isJoinedRoom } from '../navigation/routeVisibility';
+import { resolveKnownRoomId } from '../navigation/useResolvedRoomIdOrAlias';
+import { routeSegment } from '../navigation/useRoomRouteParams';
+import { isAllThreadsPage, isReturnToRoom, isSpaceThreadsPage } from '../routes/historyStack';
+import { isRoomIdOrAliasSegment } from '../routes/pathUtils';
+
+type Place =
+  | { kind: 'overview'; roomId?: string }
+  | { kind: 'room'; roomId: string }
+  | { kind: 'thread'; roomId: string; threadId: string };
+export type TitlebarVisit = Place & { openedAt: number; summaryText?: string };
+export const titlebarPlaceKey = (place: Place) =>
+  JSON.stringify([place.kind, place.roomId, place.kind === 'thread' ? place.threadId : null]);
+
+const joinedRoom = (mx: MatrixClient, id: string | undefined) => {
+  const room = id ? mx.getRoom(id) : null;
+  return room && isJoinedRoom(room) ? room : undefined;
+};
+
+function titlebarPlace(mx: MatrixClient, location: Location): Place | undefined {
+  if (isAllThreadsPage(location)) return { kind: 'overview' };
+  const section = routeSegment(location.pathname, 1) ?? '';
+  const roomSegment = routeSegment(location.pathname, 2) ?? '';
+  const space = isRoomIdOrAliasSegment(section)
+    ? joinedRoom(mx, resolveKnownRoomId(mx, section))
+    : undefined;
+  if (space?.isSpaceRoom() && isSpaceThreadsPage(location)) {
+    return { kind: 'overview', roomId: space.roomId };
+  }
+  if (
+    !isRoomIdOrAliasSegment(roomSegment) ||
+    !(
+      space?.isSpaceRoom() ||
+      ['home', 'direct', 'threads', 'activity'].includes(section.toLowerCase())
+    )
+  ) {
+    return undefined;
+  }
+  const room = joinedRoom(mx, resolveKnownRoomId(mx, roomSegment));
+  if (!room || room.isSpaceRoom()) return undefined;
+  const search = new URLSearchParams(location.search);
+  const threadId = search.get('threadId');
+  if (threadId) {
+    return {
+      kind: 'thread',
+      roomId: room.roomId,
+      threadId: getResolvedRecentThreadRootId(room, threadId),
+    };
+  }
+  // A bare event permalink can be about to replace itself with a thread. Only a room address
+  // or an in-room focus/return is evidence that the person visited the room itself.
+  if (
+    routeSegment(location.pathname, 3) &&
+    search.get('focusEvent') !== '1' &&
+    !isReturnToRoom(location.state)
+  ) {
+    return undefined;
+  }
+  return { kind: 'room', roomId: room.roomId };
+}
+
+/** Room and overview visits supplement the account's existing thread recents. No second disk store. */
+export function useTitlebarVisits() {
+  const mx = useMatrixClient();
+  const location = useLocation();
+  // Recheck the route when a room joins or leaves, without polling or fetching aliases.
+  useAtomValue(allRoomsAtom);
+  const place = titlebarPlace(mx, location);
+  const key = place && titlebarPlaceKey(place);
+  const previous = useRef<string>(undefined);
+  const [visits, setVisits] = useState<TitlebarVisit[]>([]);
+  useLayoutEffect(() => {
+    if (key === previous.current) return;
+    previous.current = key;
+    if (!place || place.kind === 'thread') return;
+    const visit = { ...place, openedAt: Date.now() };
+    setVisits((current) => {
+      const preceding = current.filter((entry) => titlebarPlaceKey(entry) !== key);
+      return [visit, ...preceding].slice(0, MAX_RECENT_THREADS);
+    });
+  }, [key, place]);
+  return { visits, currentKey: key };
+}

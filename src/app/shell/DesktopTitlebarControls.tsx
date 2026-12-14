@@ -9,6 +9,7 @@ import { IconArrowLeft, IconArrowRight, IconLayoutSidebar } from '@tabler/icons-
 import { Tooltip } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router-dom';
+import { CommandPaletteSearchField } from '../command-palette/CommandPaletteSearchField';
 import { hasCustomTitlebar } from '../lib/nativeShell';
 import type { NavWindow } from '../navigation/desktopHistorySwipe';
 import { usePluginPage } from '../plugins/PluginPageRoute';
@@ -16,6 +17,7 @@ import { ShortcutLabel, shortcutAttributes } from '../shortcuts/ShortcutKeys';
 import type { ShortcutId } from '../shortcuts/shortcuts';
 import { useDesktopPageNav } from '../sidebar/desktopPageNavState';
 import { TooltipProvider } from '../ui/directional';
+import { TitlebarRecentlyOpened } from './TitlebarRecentlyOpened';
 import * as css from './DesktopTitlebarControls.css';
 
 const readHistoryAvailability = () => {
@@ -98,6 +100,7 @@ function MacTitlebarControls() {
               ? t('sharedUi.mindroomNavigation.expandNavigationPanel')
               : t('sharedUi.mindroomNavigation.collapseNavigationPanel')
           }
+          data-titlebar-sidebar=""
           aria-expanded={!collapsed}
           shortcut="roomList"
           onClick={() => setCollapsed(!collapsed)}
@@ -105,20 +108,26 @@ function MacTitlebarControls() {
           <IconLayoutSidebar size={17} stroke={1.75} aria-hidden="true" data-directional="" />
         </TitlebarButton>
       )}
-      <TitlebarButton
-        label={t('mindroomUi.titlebar.back')}
-        disabled={!canGoBack}
-        onClick={() => window.history.back()}
-      >
-        <IconArrowLeft size={17} stroke={1.85} aria-hidden="true" data-directional="" />
-      </TitlebarButton>
-      <TitlebarButton
-        label={t('mindroomUi.titlebar.forward')}
-        disabled={!canGoForward}
-        onClick={() => window.history.forward()}
-      >
-        <IconArrowRight size={17} stroke={1.85} aria-hidden="true" data-directional="" />
-      </TitlebarButton>
+      <div className={css.Center}>
+        <div className={css.Steps}>
+          <TitlebarButton
+            label={t('mindroomUi.titlebar.back')}
+            disabled={!canGoBack}
+            onClick={() => window.history.back()}
+          >
+            <IconArrowLeft size={17} stroke={1.85} aria-hidden="true" data-directional="" />
+          </TitlebarButton>
+          <TitlebarButton
+            label={t('mindroomUi.titlebar.forward')}
+            disabled={!canGoForward}
+            onClick={() => window.history.forward()}
+          >
+            <IconArrowRight size={17} stroke={1.85} aria-hidden="true" data-directional="" />
+          </TitlebarButton>
+          <TitlebarRecentlyOpened />
+        </div>
+        <CommandPaletteSearchField className={css.Launcher} />
+      </div>
     </div>
   );
 }

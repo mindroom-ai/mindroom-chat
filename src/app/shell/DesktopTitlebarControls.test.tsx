@@ -1,12 +1,18 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { Provider, createStore } from 'jotai';
+import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { BrowserRouter, Link } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { commandPaletteOpenAtom } from '../command-palette/commandPaletteState';
+import { makeRecentThreadsAtom } from '../event-store/threads/recentThreads';
+import { allRoomsAtom } from '../matrix/state/roomList';
+import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import type { DesktopBridge } from '../lib/desktopBridge';
 import { DesktopPageNavContext, type DesktopPageNav } from '../sidebar/desktopPageNavState';
 import { DesktopTitlebarControls } from './DesktopTitlebarControls';
 
-vi.mock('./DesktopTitlebarControls.css', () => ({ Controls: 'controls', Button: 'button' }));
+vi.unmock('../ui/glass/GlassPrimitives');
 vi.mock('../plugins/registry', () => ({
   registeredPlugins: [
     {
@@ -16,6 +22,53 @@ vi.mock('../plugins/registry', () => ({
   ],
 }));
 
+vi.mock('../matrix/hooks/useStateEvent', () => ({ useStateEvent: () => undefined }));
+vi.mock('../matrix/hooks/useRoomMeta', () => ({ useRoomName: (room: Room) => room.name }));
+vi.mock('../ui/useAnchoredCard', () => ({
+  useLiveAnchor: (opener: unknown) => (opener ? new DOMRect(178, 5, 26, 26) : undefined),
+}));
+vi.mock('../event-store/threads/recentThreadViewModel', () => ({
+  useRecentThreadViewModel: (
+    room: Room,
+    threadId: string,
+    _openedAt: number,
+    summary?: string
+  ) => ({
+    summaryText: summary ?? 'Encrypted thread',
+    roomName: room.name,
+    id: { threadRootId: threadId },
+  }),
+}));
+
+const USER = '@titlebar:example.org';
+const ROOM = '!room:example.org';
+const PEOPLE = '!people:example.org';
+const SPACE = '!space:example.org';
+const rooms = new Map(
+  [
+    [ROOM, 'Sample room'],
+    [PEOPLE, 'Sample people'],
+    [SPACE, 'Sample space'],
+  ].map(([roomId, name]) => [
+    roomId,
+    {
+      roomId,
+      name,
+      getMyMembership: () => 'join',
+      isSpaceRoom: () => roomId === SPACE,
+      hasEncryptionStateEvent: () => false,
+      getCanonicalAlias: () => null,
+      getThread: () => undefined,
+      findEventById: () => undefined,
+    },
+  ])
+);
+const mx = {
+  getSafeUserId: () => USER,
+  getHomeserverUrl: () => 'https://example.org',
+  getRoom: (id: string) => rooms.get(id) ?? null,
+} as unknown as MatrixClient;
+
 const COLLAPSE = 'Collapse navigation panel';
 const EXPAND = 'Expand navigation panel';
 const CONTROLS = '[data-titlebar-controls]';
@@ -23,22 +76,30 @@ const CONTROLS = '[data-titlebar-controls]';
 const setCustomTitlebar = (customTitlebar: boolean) =>
   vi.stubGlobal('mindroomDesktop', { customTitlebar } satisfies Partial<DesktopBridge>);
 
-const frame = (pageNav: Partial<DesktopPageNav> = {}, next = '/next') => (
-  <BrowserRouter>
-    <DesktopPageNavContext
-      value={{
-        canCollapse: true,
-        collapsed: false,
-        setCollapsed: () => undefined,
-        opening: false,
-        opened: () => undefined,
-        ...pageNav,
-      }}
-    >
-      <DesktopTitlebarControls />
-      <Link to={next}>Next page</Link>
-    </DesktopPageNavContext>
-  </BrowserRouter>
+const frame = (pageNav: Partial<DesktopPageNav> = {}, next = '/next', store = createStore()) => (
+  <Provider store={store}>
+    <MatrixClientProvider value={mx}>
+      <BrowserRouter>
+        <DesktopPageNavContext
+          value={{
+            canCollapse: true,
+            collapsed: false,
+            setCollapsed: () => undefined,
+            opening: false,
+            opened: () => undefined,
+            ...pageNav,
+          }}
+        >
+          <DesktopTitlebarControls />
+          <Link to={next}>Next page</Link>
+          <Link to={`/home/${ROOM}`}>Room</Link>
+          <Link to={`/direct/${PEOPLE}?threadId=$sample`}>Thread</Link>
+          <Link to={`/${SPACE}/threads/`}>Space threads</Link>
+          <Link to="/threads/">Global threads</Link>
+        </DesktopPageNavContext>
+      </BrowserRouter>
+    </MatrixClientProvider>
+  </Provider>
 );
 
 describe('DesktopTitlebarControls', () => {
@@ -63,7 +124,7 @@ describe('DesktopTitlebarControls', () => {
 
   it('marks the mounted strip for the fullscreen inset and renders three directional icons', () => {
     const { container, unmount } = render(frame());
-    expect(container.querySelector(CONTROLS)?.querySelectorAll('button')).toHaveLength(3);
+    expect(container.querySelector(CONTROLS)?.querySelectorAll('button')).toHaveLength(5);
     for (const name of [COLLAPSE, 'Back', 'Forward']) {
       const icon = screen.getByRole('button', { name }).querySelector('svg[data-directional]');
       expect(icon).not.toBeNull();
@@ -89,10 +150,10 @@ describe('DesktopTitlebarControls', () => {
 
     rerender(frame({ canCollapse: false }));
     expect(screen.queryByRole('button', { name: /navigation panel/i })).toBeNull();
-    expect(screen.getAllByRole('button')).toHaveLength(2);
+    expect(screen.getAllByRole('button')).toHaveLength(4);
   });
 
-  it('keeps only Back and Forward on full-window plugin pages', () => {
+  it('keeps the centered actions on full-window plugin pages but not the sidebar toggle', () => {
     render(frame({}, '/p/example/window'));
     expect(screen.getByRole('button', { name: COLLAPSE })).toBeTruthy();
 
@@ -100,6 +161,55 @@ describe('DesktopTitlebarControls', () => {
     expect(screen.queryByRole('button', { name: /navigation panel/i })).toBeNull();
     expect(screen.getByRole('button', { name: 'Back' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Forward' })).toBeTruthy();
+  });
+
+  it('opens the real palette from the titlebar launcher', () => {
+    const store = createStore();
+    render(frame({}, '/next', store));
+    const launcher = screen.getByRole('button', { name: 'Find anything' });
+    expect(launcher.closest(CONTROLS)).not.toBeNull();
+    fireEvent.click(launcher);
+    expect(store.get(commandPaletteOpenAtom)).toBe('all');
+    expect(launcher.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('mixes actual overviews and recent threads, and selecting a row adds one entry', async () => {
+    const store = createStore();
+    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [ROOM, PEOPLE, SPACE] });
+    render(frame({}, '/next', store));
+    const go = (name: string) => fireEvent.click(screen.getByRole('link', { name }));
+    const history = () => screen.getByRole('button', { name: 'Recently opened' });
+    go('Room');
+    go('Thread');
+    go('Space threads');
+    go('Global threads');
+    act(() =>
+      store.set(makeRecentThreadsAtom(USER), {
+        type: 'BUMP',
+        roomId: PEOPLE,
+        threadId: '$sample',
+        openedAt: 1,
+        summaryText: 'Sample topic',
+      })
+    );
+    fireEvent.click(history());
+    const menu = within(screen.getByRole('menu', { name: 'Recently opened' }));
+    const rows = menu.getAllByRole('menuitem');
+    expect(rows).toHaveLength(3);
+    expect(rows.map((row) => row.textContent)).toEqual([
+      expect.stringContaining('Sample space'),
+      expect.stringContaining('Sample room'),
+      expect.stringContaining('Sample topic'),
+    ]);
+    const thread = menu.getByRole('menuitem', { name: /Sample topic/ });
+    expect(thread.textContent).toContain('Sample people');
+    const index: unknown = window.history.state?.idx;
+    fireEvent.click(thread);
+    expect(new URLSearchParams(window.location.search).get('threadId')).toBe('$sample');
+    expect(window.history.state?.idx).toBe(Number(index) + 1);
+    expect(screen.queryByRole('menu')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    await waitFor(() => expect(window.location.pathname).toBe('/threads/'));
   });
 
   it('tracks Navigation API entry changes and calls history only for enabled buttons', () => {

@@ -19,6 +19,7 @@ import { getCanonicalAliasOrRoomId } from '../../matrix/matrix';
 import { LiveThreadsDock } from '../threads/LiveThreadsDock';
 import { ListInset, ListNavigation } from '../ListNavigation.css';
 import { CommandPaletteSearchField } from '../../command-palette/CommandPaletteSearchField';
+import { hasCustomTitlebar } from '../../lib/nativeShell';
 import * as searchFieldCss from '../../ui/SearchField.css';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { getHomeRoomPath } from '../../routes/pathUtils';
@@ -169,7 +170,9 @@ function HomeNavigation({ userId }: { userId: string }) {
               activityTimes={tab === 'rooms' && !isEmptyHome ? rooms.roomOrder : undefined}
             />
             <NavCategory className={homeSectionsCss.TopNavCategory}>
-              {!phone && <CommandPaletteSearchField className={searchFieldCss.NavSearchField} />}
+              {!phone && !hasCustomTitlebar() && (
+                <CommandPaletteSearchField className={searchFieldCss.NavSearchField} />
+              )}
               <NavItem radii="400" variant="Background">
                 <NavLink className={homeSectionsCss.AllThreadsLink} to={THREADS_PATH}>
                   <HomeActionRowContent

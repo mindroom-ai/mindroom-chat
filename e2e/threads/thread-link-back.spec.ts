@@ -431,6 +431,34 @@ test.describe('desktop All Threads browser history', () => {
       }
       await back(page).click();
       await expectOverview(page, overview, sourceCard);
+
+      if (electron) {
+        await page.setViewportSize({ width: 400, height: 800 });
+        await page.evaluate(() => {
+          document.documentElement.dir = 'rtl';
+          document.documentElement.style.fontSize = '150%';
+        });
+        const search = titlebar.getByRole('button', { name: 'Find anything' });
+        await expect(page.getByRole('button', { name: 'Find anything', exact: true })).toHaveCount(
+          1
+        );
+        await expect(search).toBeInViewport({ ratio: 1 });
+        const recent = titlebar.getByRole('button', { name: 'Recently opened' });
+        await recent.click();
+        const menu = page.getByRole('menu', { name: 'Recently opened' });
+        await expect(menu).toBeInViewport({ ratio: 1 });
+        // The only previous destinations are the two actual threads, not their room.
+        await expect(menu.getByRole('menuitem')).toHaveCount(2);
+        await menu.getByRole('menuitem', { name: /Cut the sample strips/ }).click();
+        await expectThread(
+          page,
+          sameRoom.rootId,
+          sameRoom.replyId,
+          'Recents opens the linked thread'
+        );
+        await goBack();
+        await expectOverview(page, overview, sourceCard);
+      }
     });
   }
 

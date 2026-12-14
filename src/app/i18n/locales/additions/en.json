@@ -1724,7 +1724,10 @@
   "mindroomUi": {
     "titlebar": {
       "back": "Back",
-      "forward": "Forward"
+      "forward": "Forward",
+      "recentlyOpened": "Recently opened",
+      "recentlyOpenedEmpty": "Places you open will appear here.",
+      "roomOverview": "Room overview"
     },
     "messages": {
       "messageModerationActions": {
