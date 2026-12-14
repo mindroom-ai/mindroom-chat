@@ -11,7 +11,7 @@ import {
 } from '../../ui/styles/Glass.css';
 import { touchTarget } from '../../ui/styles/touchTarget';
 
-const PHONE_BAR = '(max-width: 26rem)';
+export const PHONE_BAR = '(max-width: 26rem)';
 const overviewWidth = createContainer();
 
 export const Overview = style([

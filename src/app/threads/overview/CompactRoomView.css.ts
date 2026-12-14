@@ -17,6 +17,7 @@ import {
 } from '../../ui/styles/RoomOverlay.css';
 import { motion } from '../../ui/styles/Motion.css';
 import { transition } from '../../ui/styles/transition';
+import { PHONE_BAR } from './RoomThreadOverview.css';
 import { COMPACT_COLUMN_MIN_WIDTH_PX } from './compactColumnsLayout';
 
 const touchActions = '(max-width: 480px), (hover: none)';
@@ -39,6 +40,7 @@ const ViewBase = style({
   minWidth: 0,
   width: '100%',
   paddingInline: config.space.S300,
+  '@media': { [PHONE_BAR]: { paddingInline: config.space.S100 } },
   // Cards hold positioned elements. Without a stacking context on this composited scroller, WebKit
   // gives each card its own layer plus clip and scroll proxies (about 6,000 layers for 731 cards).
   isolation: 'isolate',

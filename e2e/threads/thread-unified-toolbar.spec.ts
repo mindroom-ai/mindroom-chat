@@ -903,6 +903,10 @@ test.describe('375 px', () => {
     await seedSettings(page, { useSystemTheme: false, themeId: 'light-theme' });
     const { overview, toolbar, compact } = await openRoom(page, true);
     await expect(page.locator('body')).toHaveClass(/\blight-theme\b/);
+    const cardBox = (await compact.locator(CARD).first().boundingBox())!;
+    const barBox = (await overview.boundingBox())!;
+    expect(Math.abs(cardBox.x - barBox.x), 'card left edge').toBeLessThanOrEqual(1);
+    expect(Math.abs(cardBox.width - barBox.width), 'card width').toBeLessThanOrEqual(1);
     const expectPhoneGeometry = async () => {
       await expectInsideViewport(toolbar);
       const dimensions = await toolbar.evaluate((bar) => ({
