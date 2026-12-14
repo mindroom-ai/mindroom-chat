@@ -1829,6 +1829,9 @@ describe('ThisMacSettingsPage', () => {
     ).toBe('Extension unavailable');
     expect(screen.getByText('EACCES: cannot write browser-extension directory')).toBeTruthy();
     expect(
+      screen.queryByText(/Install MindRoom Browser Control from the Chrome Web Store/)
+    ).toBeNull();
+    expect(
       screen.getByText('Check the extension setup below before trying Connect again.')
     ).toBeTruthy();
     expect(screen.queryByText('Update MindRoom to get the browser extension.')).toBeNull();

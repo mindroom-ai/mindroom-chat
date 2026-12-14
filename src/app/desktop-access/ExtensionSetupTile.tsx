@@ -237,7 +237,9 @@ export function ExtensionSetupTile({
   const description =
     !installed && !syncError
       ? t('featureUi.desktopAccess.browserControl.extensionUpdateHelperNote')
-      : t('featureUi.desktopAccess.browserControl.extensionDescription');
+      : installed && !hideStoreInstall
+        ? t('featureUi.desktopAccess.browserControl.extensionDescription')
+        : null;
 
   return (
     <SettingTile>
@@ -246,7 +248,7 @@ export function ExtensionSetupTile({
         extensionPeer={extensionPeer}
         title={title}
       />
-      {(!installed || !hideStoreInstall) && (
+      {description && (
         <Text priority="300" size="T200">
           {description}
         </Text>
