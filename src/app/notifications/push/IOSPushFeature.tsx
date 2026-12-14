@@ -1,5 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { KnownMembership, RoomMemberEvent, RoomStateEvent } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  KnownMembership,
+  RoomMemberEvent,
+  RoomStateEvent,
+  SyncState,
+  type ClientEventHandlerMap,
+} from 'matrix-js-sdk';
 import { App as NativeApp } from '@capacitor/app';
 import { PushNotifications } from '@capacitor/push-notifications';
 import { useNavigate } from 'react-router-dom';
@@ -31,6 +38,7 @@ import {
   getOrCreateIOSPushProfileTag,
   getStoredIOSPushProfileTag,
   IOS_PUSH_ACCOUNT_KEY,
+  isNativeIOSPlatform,
   isNativePushPlatform,
   reconcileIOSPushNativeState,
   registerIOSPush,
@@ -410,7 +418,7 @@ const readPushTarget = (data: unknown): PushTarget | undefined => {
 };
 
 /** The push that made another account active, until that account's pages mount and take it. */
-let switchedPush: { sessionId: string; target: PushTarget } | undefined;
+let switchedPush: { sessionId: string; target: PushTarget; waitForSync: boolean } | undefined;
 
 /** Makes the stored account a push is for active when it is not; returns it once it is. */
 const switchToPushAccount = (
@@ -427,7 +435,8 @@ const switchToPushAccount = (
 };
 
 /**
- * On the iOS app, opens the message of a tapped push notification once the first sync is done.
+ * Opens a tapped push once the first sync is done. On iOS resume, wait for fresh rooms if the
+ * message is not already in the live timeline.
  * A push of another signed-in account makes that account active and opens there. A push for a
  * room this account is not in (an account signed out, a room left) is ignored.
  */
@@ -438,8 +447,42 @@ export function NativeIOSPushOpenFeature() {
   const { navigateRoom } = useRoomNavigate();
   const { hasCompletedInitialSync } = useClientStartupContext();
   const [target, setTarget] = useState<PushTarget>();
+  const waitForSync = useRef(false);
+  const [syncTick, setSyncTick] = useState(0);
   const latest = useLatestRef({ navigate, sessionId });
   const native = isNativePushPlatform();
+  const ios = isNativeIOSPlatform();
+
+  useEffect(() => {
+    const isServerSync = (state: SyncState | null, fromCache?: boolean) =>
+      (state === SyncState.Prepared || state === SyncState.Syncing) && !fromCache;
+    if (sessionId && switchedPush?.sessionId === sessionId) {
+      // The destination starts a new client; its first server sync may already have landed.
+      waitForSync.current =
+        switchedPush.waitForSync &&
+        !isServerSync(mx.getSyncState(), mx.getSyncStateData()?.fromCache);
+      setTarget(switchedPush.target);
+      switchedPush = undefined;
+    }
+    if (!ios) return undefined;
+
+    let active = true;
+    const handle = NativeApp.addListener('appStateChange', ({ isActive }) => {
+      active = isActive;
+      // A tap can arrive before the next foreground callback.
+      if (!isActive) waitForSync.current = true;
+    });
+    const onSync: ClientEventHandlerMap[ClientEvent.Sync] = (state, _previous, data) => {
+      if (!active || !waitForSync.current || !isServerSync(state, data?.fromCache)) return;
+      waitForSync.current = false;
+      setSyncTick((tick) => tick + 1);
+    };
+    mx.on(ClientEvent.Sync, onSync);
+    return () => {
+      mx.removeListener(ClientEvent.Sync, onSync);
+      handle.then((listener) => listener.remove()).catch(() => undefined);
+    };
+  }, [ios, mx, sessionId]);
 
   useEffect(() => {
     if (!native) return undefined;
@@ -452,7 +495,7 @@ export function NativeIOSPushOpenFeature() {
         return;
       }
       // The switch mounts the account's pages anew, which open the push after its first sync.
-      switchedPush = { sessionId: owner.sessionId, target: next };
+      switchedPush = { sessionId: owner.sessionId, target: next, waitForSync: waitForSync.current };
       void latest.current.navigate(resolveSessionRestorePath(owner.lastKnownPath));
     });
     return () => {
@@ -461,18 +504,20 @@ export function NativeIOSPushOpenFeature() {
   }, [latest, native]);
 
   useEffect(() => {
-    if (!sessionId || switchedPush?.sessionId !== sessionId) return;
-    setTarget(switchedPush.target);
-    switchedPush = undefined;
-  }, [sessionId]);
-
-  useEffect(() => {
     if (!target || !hasCompletedInitialSync) return;
+    const room = mx.getRoom(target.roomId);
+    if (
+      target.eventId &&
+      waitForSync.current &&
+      (!room || room.getTimelineForEvent(target.eventId) !== room.getLiveTimeline())
+    ) {
+      return;
+    }
     setTarget(undefined);
-    if (mx.getRoom(target.roomId)?.getMyMembership() !== KnownMembership.Join) return;
+    if (room?.getMyMembership() !== KnownMembership.Join) return;
     // A thread's back button leads to the thread's room, not to where the app was left.
     navigateRoom(target.roomId, target.eventId, { state: OPENED_FROM_OUTSIDE_STATE });
-  }, [hasCompletedInitialSync, mx, navigateRoom, target]);
+  }, [hasCompletedInitialSync, mx, navigateRoom, syncTick, target]);
 
   return null;
 }
