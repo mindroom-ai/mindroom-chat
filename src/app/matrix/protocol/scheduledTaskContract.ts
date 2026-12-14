@@ -143,20 +143,13 @@ const parseWorkflow = (workflow: unknown, slotRoomId?: string): ParsedWorkflow |
     return null;
   }
 
-  const {
-    thread_id: threadIdValue,
-    new_thread: newThreadValue,
-    execute_at: executeAtValue,
-    scheduled_at: scheduledAtValue,
-  } = parsedWorkflow;
-
   return {
     ...parseDetails(parsedWorkflow),
-    threadId: parseNullableString(threadIdValue),
-    newThread: parseNewThread(newThreadValue),
+    threadId: parseNullableString(parsedWorkflow.thread_id),
+    newThread: parseNewThread(parsedWorkflow.new_thread),
     executeAt:
-      parseNullableString(executeAtValue) ??
-      (slotRoomId === undefined ? parseNullableString(scheduledAtValue) : undefined) ??
+      parseNullableString(parsedWorkflow.execute_at) ??
+      (slotRoomId === undefined ? parseNullableString(parsedWorkflow.scheduled_at) : undefined) ??
       null,
   };
 };

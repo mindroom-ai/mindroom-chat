@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { MatrixEvent } from 'matrix-js-sdk/lib/models/event';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import slot from '../matrix/protocol/__fixtures__/schedule-slot.json';
@@ -169,6 +169,8 @@ describe('useThreadScheduledTasks', () => {
   });
 
   it('counts trusted tasks from both event types, never trusting the owner in place of the sender', () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(slot.origin_server_ts);
+    onTestFinished(() => clock.mockRestore());
     const room = { roomId: slot.room_id, myUserId: '@alice:example.org' } as Room;
     const root = '$example-thread';
     let occupant = new MatrixEvent(slot);
