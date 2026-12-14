@@ -3,7 +3,11 @@ import { useTranslation } from 'react-i18next';
 import { Icon, IconButton, Icons } from 'folds';
 import { AttachmentViewer } from '../messages/viewers/AttachmentViewer';
 import type { AttachmentMode } from '../messages/viewers/attachmentDock';
-import { documentIsRightToLeft, revealDirectionControls } from '../ui/directional';
+import {
+  documentIsRightToLeft,
+  ownDirectionLine,
+  revealDirectionControls,
+} from '../ui/directional';
 import { IconTooltip } from '../ui/IconTooltip';
 import { PanelHeaderControls } from '../ui/panels/PanelFrame';
 import { usePanelPresence } from '../ui/panels/panelPresence';
@@ -38,7 +42,12 @@ export function AttachmentSidePanel({
   const buttons = useRef(new Map<number, HTMLButtonElement>());
   const closing = usePanelPresence()?.phase === 'exit';
   const popOutLabel = t('sharedUi.attachmentViewer.popOut');
-  const closeLabel = t('sharedUi.attachmentViewer.closeAll');
+  const single = tabs.length === 1;
+  const closeLabel = single
+    ? t('sharedUi.attachmentViewer.closeTab', {
+        name: revealDirectionControls(activeTab.descriptor.name),
+      })
+    : t('sharedUi.attachmentViewer.closeAll');
   const activeId = activeTab.id;
 
   useLayoutEffect(() => {
@@ -100,7 +109,20 @@ export function AttachmentSidePanel({
             const selected = tab.id === activeId;
             const name = revealDirectionControls(tab.descriptor.name);
             return (
-              <div className={css.TabGroup} role="presentation" key={tab.id}>
+              <div
+                className={single ? css.SingleTabGroup : css.TabGroup}
+                role="presentation"
+                key={tab.id}
+                onMouseDown={(event) => {
+                  // Suppress browser autoscroll without changing left or right clicks.
+                  if (event.button === 1) event.preventDefault();
+                }}
+                onAuxClick={(event) => {
+                  if (event.button !== 1) return;
+                  event.preventDefault();
+                  close(tab, index);
+                }}
+              >
                 <button
                   type="button"
                   className={css.Tab}
@@ -116,24 +138,29 @@ export function AttachmentSidePanel({
                   onClick={() => onSelect(tab.descriptor.key)}
                   onKeyDown={(event) => onKeyDown(event, tab, index)}
                   title={name}
-                  dir="auto"
+                  {...ownDirectionLine}
                 >
                   {name}
                 </button>
-                <button
-                  type="button"
-                  className={css.CloseTab}
-                  tabIndex={selected ? 0 : -1}
-                  aria-label={t('sharedUi.attachmentViewer.closeTab', { name })}
-                  onClick={() => close(tab, index)}
-                >
-                  <Icon src={Icons.Cross} size="50" />
-                </button>
+                {!single && (
+                  <button
+                    type="button"
+                    className={css.CloseTab}
+                    tabIndex={selected ? 0 : -1}
+                    aria-label={t('sharedUi.attachmentViewer.closeTab', { name })}
+                    onClick={() => close(tab, index)}
+                  >
+                    <Icon src={Icons.Cross} size="100" />
+                  </button>
+                )}
               </div>
             );
           })}
         </div>
-        <PanelHeaderControls onClose={onCloseAll} closeLabel={closeLabel}>
+        <PanelHeaderControls
+          onClose={single ? () => close(activeTab, 0) : onCloseAll}
+          closeLabel={closeLabel}
+        >
           <IconTooltip label={popOutLabel} position="Bottom">
             {(ref) => (
               <IconButton

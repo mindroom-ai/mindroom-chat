@@ -101,6 +101,45 @@ it('keeps opaque IDs and roves focus with logical arrows, Home, End and adjacent
   expect(screen.queryByRole('tablist', { name: 'Attachments' })).toBeNull();
 });
 
+it('middle-click closes active, background and last tabs without activating the background tab', () => {
+  render(<Panel folded />);
+  dock(text.name);
+  dock(html.name);
+  dock(pdf.name);
+  const auxClick = (target: HTMLElement, button: number) =>
+    fireEvent(target, new MouseEvent('auxclick', { bubbles: true, cancelable: true, button }));
+
+  fireEvent.keyDown(tab(pdf.name), { key: 'Home' });
+  for (const button of [0, 2]) {
+    expect(fireEvent.mouseDown(tab(pdf.name), { button })).toBe(true);
+    expect(auxClick(tab(pdf.name), button)).toBe(true);
+  }
+  expect(fireEvent.mouseDown(tab(text.name), { button: 1 })).toBe(false);
+  selected(text.name);
+  expect(auxClick(tab(text.name), 1)).toBe(false);
+  selected(html.name);
+
+  const survivor = tab(html.name);
+  expect(auxClick(screen.getByRole('button', { name: `Close ${pdf.name}` }), 1)).toBe(false);
+  expect(screen.getAllByRole('tab')).toEqual([survivor]);
+  selected(html.name);
+  expect(auxClick(survivor, 1)).toBe(false);
+  expect(screen.queryByRole('tablist')).toBeNull();
+});
+
+it('offers only the frame close for one tab and also offers individual closes for several', () => {
+  render(<Panel folded />);
+  dock(text.name);
+  const closeButtons = () => screen.getAllByRole('button', { name: /^Close / });
+  const frameClose = screen.getByRole('button', { name: `Close ${text.name}` });
+  expect(closeButtons()).toEqual([frameClose]);
+  dock(html.name);
+  expect(closeButtons()).toHaveLength(3);
+  expect(screen.getByRole('button', { name: 'Close all attachments' })).toBe(frameClose);
+  fireEvent.click(frameClose);
+  expect(screen.queryByRole('tablist')).toBeNull();
+});
+
 it('releases active PDF URLs on tab switches and fold and does not close on Escape in HTML', async () => {
   const pdfUrl = 'blob:https://example.org/fixture';
   const create = vi.fn(() => pdfUrl);
