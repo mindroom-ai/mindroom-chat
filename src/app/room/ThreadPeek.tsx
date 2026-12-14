@@ -12,7 +12,7 @@ import { useHref } from 'react-router-dom';
 import { getAvatarFallbackStyle } from '../avatars/UserAvatar';
 import { getFinishingEdit, getThreadReplyActivityTs } from '../event-store/threads/streamFinish';
 import { getBundledThreadPreviews } from '../event-store/threads/threadBundledPreviews';
-import { getThreadMessagePreviewText } from '../event-store/threads/threadMessagePreview';
+import { getLocalizedThreadMessagePreviewText } from '../event-store/threads/threadMessagePreview';
 import { resolveThreadRevision } from '../event-store/threads/threadRevision';
 import { useThreadSummaryStateMap } from '../event-store/threads/threadSummaryState';
 import {
@@ -108,7 +108,7 @@ export function ThreadPeek({
 
   const summaries = useThreadSummaryStateMap({ roomId, sessionId });
   const root = thread.rootEvent;
-  const { reply: bundled } = getBundledThreadPreviews(room, root);
+  const { reply: bundled, title: bundledTitle } = getBundledThreadPreviews(room, root);
   const sdkReply = thread.replyToEvent;
   const summary = getThreadSummaryReplyThrough(thread);
   const fromIgnoredSender = (event: MatrixEvent) => ignoredSenders.has(event.getSender() ?? '');
@@ -152,16 +152,16 @@ export function ThreadPeek({
   const reply = revision?.event ?? newest;
   const content = revision?.content ?? reply?.getContent();
   const tracked = useMemo(
-    () => [root, loaded, sdkReply, retainedCopy],
-    [root, loaded, sdkReply, retainedCopy]
+    () => [root, loaded, sdkReply, retainedCopy, bundled, bundledTitle],
+    [root, loaded, sdkReply, retainedCopy, bundled, bundledTitle]
   );
   useThreadEventRefresh(thread, tracked, refresh, undefined, true, true);
 
   const title =
-    getMessageLinkThreadTitle(room, threadId, thread, root, summaries.get(threadId)) ??
+    getMessageLinkThreadTitle(room, threadId, thread, root, summaries.get(threadId)) ||
     (root && !fromIgnoredSender(root)
-      ? getThreadMessagePreviewText(getLatestReplyContent(room, root))
-      : undefined) ??
+      ? getLocalizedThreadMessagePreviewText(getLatestReplyContent(room, root), t)?.trim()
+      : undefined) ||
     t('thread.chip');
   const sender = reply?.getSender();
   const name = sender

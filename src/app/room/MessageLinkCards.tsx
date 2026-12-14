@@ -26,11 +26,12 @@ import { registeredPlugins, type RegisteredPlugin } from '../plugins/registry';
 import { PluginPanelControlsContext } from '../plugins/sidePanels';
 import { linkTextMisleads } from '../rich-text/linkDestination';
 import { MessageLinkCardContext, MessageLinkHostContext } from '../rich-text/messageLinkCards';
-import { documentIsRightToLeft, PopOut } from '../ui/directional';
+import { PopOut } from '../ui/directional';
 import { Menu } from '../ui/glass/GlassPrimitives';
 import { floatingCardSurface } from '../ui/glass/Surface.css';
 import { resolveThreadPeek, ThreadPeek, type ThreadPeekTarget } from './ThreadPeek';
 import * as peekCss from './ThreadPeek.css';
+import { isThreadPeekTableTransit, measureThreadPeekPlacement } from './threadPeekGeometry';
 
 /** How long a mouse rests on a link, or the keyboard's focus, before its hover card shows. */
 export const HOVER_CARD_DELAY_MS = 150;
@@ -42,41 +43,6 @@ type Source = { link: HTMLAnchorElement; href: string };
 type Shown = Source & { card: MessageLinkCard };
 type HoverSource = Source & { card?: MessageLinkCard };
 type Hovered = (Shown | (Source & { target: ThreadPeekTarget })) & { roomId: string };
-
-const threadPlacement = (link: HTMLAnchorElement, rect: DOMRect) => {
-  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-  const rtl = documentIsRightToLeft();
-  const { innerWidth, innerHeight } = window;
-  const gap = 8;
-  const minSide = peekCss.widthRem * rem + gap + rem;
-  const above = rect.top;
-  const below = innerHeight - rect.bottom;
-  const table = link.closest('table')?.getBoundingClientRect();
-  const horizontal =
-    table && Math.max(innerWidth - table.right, table.left) >= minSide ? table : rect;
-  const right = innerWidth - horizontal.right;
-  const left = horizontal.left;
-  const side = Math.max(right, left) >= minSide;
-  const openRight = rtl ? left < minSide : right >= minSide;
-  const cap = peekCss.maxHeightRem * rem;
-  const maxBlockSize = Math.min(cap, (side ? innerHeight : Math.max(above, below)) - gap - rem);
-  // Reserve space in the placement calculation, not in the card. Incoming frames cannot shift
-  // its top on the side of a link, even at the foot of the viewport.
-  const anchor = side
-    ? new DOMRect(
-        horizontal.x,
-        Math.min(rect.y, innerHeight - maxBlockSize - rem),
-        horizontal.width,
-        rect.height
-      )
-    : rect;
-  return {
-    anchor,
-    gap,
-    maxBlockSize,
-    position: side ? (openRight !== rtl ? 'Right' : 'Left') : above > below ? 'Top' : 'Bottom',
-  } as const;
-};
 
 // One preview at a time over every host of the page, such as a thread's inside the room's.
 let hideActive: (() => void) | undefined;
@@ -183,20 +149,8 @@ export function MessageLinkCards({
       target instanceof Node && interactiveSurface.current?.contains(target);
     const inPreview = (target: EventTarget | null) =>
       target instanceof Node && (source?.link.contains(target) || inCard(target));
-    // The part of this row between the opener and a card beside the table, including the gap.
-    const inTableTransit = ({ clientX: x, clientY: y }: PointerEvent) => {
-      const link = source?.link;
-      const surface = interactiveSurface.current;
-      if (!link || !surface || source?.card) return false;
-      const row = link.closest('tr')?.getBoundingClientRect();
-      if (!row || y < row.top || y >= row.bottom) return false;
-      const card = surface.getBoundingClientRect();
-      const opener = link.getBoundingClientRect();
-      return (
-        (card.left >= row.right && x >= opener.right && x <= card.left) ||
-        (card.right <= row.left && x <= opener.left && x >= card.right)
-      );
-    };
+    const inTableTransit = (event: PointerEvent) =>
+      !source?.card && isThreadPeekTableTransit(source?.link, interactiveSurface.current, event);
     const cancelClose = () => {
       clearTimeout(closeTimer);
       closeTimer = undefined;
@@ -448,7 +402,9 @@ export function MessageLinkCards({
   const interactive = !!thread || plugin?.hoverCardInteractive;
   const hoverAnchor = visible?.link.getBoundingClientRect();
   const placement =
-    visible && hoverAnchor && thread ? threadPlacement(visible.link, hoverAnchor) : undefined;
+    visible && hoverAnchor && thread
+      ? measureThreadPeekPlacement(visible.link, hoverAnchor)
+      : undefined;
   const maxBlockSize = placement?.maxBlockSize;
   const hoverContent = useMemo(() => {
     const HoverCard = plugin?.hoverCard;
