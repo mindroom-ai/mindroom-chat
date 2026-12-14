@@ -281,6 +281,29 @@ describe('AllThreadsList', () => {
     expect(roots()).toEqual(['$earlier', '$cached', '$shown']);
   });
 
+  it('defers the empty Needs you hint through a Space Group press', () => {
+    const working = makeEntry(ROOM_A, '$working', 'Working thread', NOW, { isStreaming: true });
+    const { container, rerenderProps } = renderList([working], {
+      sections: [
+        { id: 'needsYou', rootIds: [] },
+        { id: 'working', rootIds: [working.key] },
+      ],
+      countPending: true,
+      isSettled: false,
+    });
+    const card = screen.getByRole('button', { name: /Working thread/ });
+    const pointer = { pointerId: 1, pointerType: 'touch', isPrimary: true };
+    expect(screen.queryByText('Nothing needs you')).toBeNull();
+    fireEvent.pointerDown(card, pointer);
+    expect(container.querySelector('[data-order-held="true"]')).not.toBeNull();
+    rerenderProps({ countPending: false, isSettled: true });
+    expect(container.querySelector('[data-workflow-count="working"]')?.textContent).toBe('1');
+    expect(screen.queryByText('Nothing needs you')).toBeNull();
+    fireEvent.pointerUp(card, pointer);
+    fireEvent.click(card);
+    expect(screen.getByText('Nothing needs you')).toBeTruthy();
+  });
+
   it('keeps a room-qualified tag bypass until the coalesced section move commits', () => {
     const a = makeEntry(ROOM_A, '$shared', 'First card', NOW);
     const b = makeEntry(ROOM_B, '$shared', 'Second card', NOW - 1000);

@@ -290,7 +290,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
       ? props.noticeWhenAllFolded
       : undefined);
   const loading = Boolean(props.indexPending && !props.unreachable);
-  const emptyCopyReady = (props.countsSettled ?? !loading) && !loading;
+  const emptyCopyReady = (props.countsSettled ?? !loading) && !loading && !deferArrivals;
   const emptyNeedsYouLabel = emptyCopyReady
     ? t(props.emptyNeedsYouFiltered ? 'threadNav.emptyNeedsYouFiltered' : 'threadNav.emptyNeedsYou')
     : undefined;
