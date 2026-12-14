@@ -38,6 +38,8 @@ export const HOVER_CARD_DELAY_MS = 150;
 
 const FINE_POINTER = '(hover: hover) and (pointer: fine)';
 const HOVER_CARD_STYLE = { maxWidth: toRem(320), padding: config.space.S300 };
+// The HTML renderer's spoiler button remains pressed until its contents are revealed.
+const UNREVEALED_SPOILER = 'span[data-mx-spoiler][aria-pressed="true"]';
 
 type Source = { link: HTMLAnchorElement; href: string };
 type Shown = Source & { card: MessageLinkCard };
@@ -166,7 +168,11 @@ export function MessageLinkCards({
       // A link of a nested host's messages is that host's.
       if (found.getAttribute('data-message-link') !== hoverId) return undefined;
       if (linkTextMisleads(found.textContent ?? '', at)) return undefined;
-      if (mx && found.hasAttribute('data-mention-event-id')) return { link: found, href: at };
+      if (mx && found.hasAttribute('data-mention-event-id')) {
+        if (found.closest(UNREVEALED_SPOILER) || found.querySelector(UNREVEALED_SPOILER))
+          return undefined;
+        return { link: found, href: at };
+      }
       const card = match(at);
       return card?.hoverCard ? { link: found, href: at, card } : undefined;
     };
