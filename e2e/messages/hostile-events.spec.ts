@@ -51,11 +51,12 @@ const DESKTOP: BrowserContextOptions = { viewport: { width: 1280, height: 800 } 
 const NOTE = 'Field note: the north gate sensor reads four degrees low after the rain.';
 const QUESTION = 'Which sensors of grid 1x2 need recalibration before the survey on Monday?';
 const MEMBER_REPLY = 'The north gate and the river station both drift after a heavy rain.';
-const AGENT_REPLY = 'Recalibrate the north gate first; the river station can wait a day.';
+// Give the direct Reply details button room on phones for the agent and all negative controls.
+const AGENT_REPLY = 'North first.';
 const IMITATIONS = {
-  run: 'Member message with run details copied from a reply.',
-  streaming: 'Member message that claims to be streaming.',
-  all: 'Member message with every agent key, marked completed.',
+  run: 'Run copy.',
+  streaming: 'Stream copy.',
+  all: 'All keys.',
 };
 const OBJECT_RELATION = 'Member message whose thread relation names an object.';
 

@@ -72,7 +72,11 @@ const menusOpenAbove = async (
     // eslint-disable-next-line no-await-in-loop
     newest = await sendRoomMessage(HOMESERVER, reader.accessToken, roomId, {
       msgtype: 'm.text',
-      body: `Dock ${index}: the crane crew starts at seven and the tug is booked for noon.`,
+      // Leave room for a direct Add Reaction button on the phone.
+      body:
+        index === 25
+          ? 'Dock ready.'
+          : `Dock ${index}: the crane crew starts at seven and the tug is booked for noon.`,
     });
   }
   await page.setViewportSize(viewport);
