@@ -444,7 +444,9 @@ describe('room chunk batching', () => {
   it('commits room, thread and progress metadata with one write and one ledger baseline', async () => {
     const trace = await traceWrites();
     const gets = vi.spyOn(IDBObjectStore.prototype, 'get');
-    const notified = vi.fn(() => expect(trace.order).toEqual(['write:open', 'write:complete']));
+    const notified = vi.fn<(threadId: string) => void>(() => {
+      expect(trace.order).toEqual(['write:open', 'write:complete']);
+    });
     const stop = subscribeThreadCacheChanges(SESSION_ID, ROOM_ID, notified);
     try {
       expect(await saveChunk()).toBe(true);

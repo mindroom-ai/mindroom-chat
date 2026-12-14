@@ -377,8 +377,12 @@ it.each(modes)('refreshes warm cache-only cards after writes while %s', async (m
   // Control the debounce while letting the mounted hook's IndexedDB reads run normally.
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const flushOverview = async () => {
-    await act(async () => vi.runOnlyPendingTimersAsync());
-    await act(async () => Promise.all(reread.mock.results.map(({ value }) => value)));
+    await act(async () => {
+      await vi.runOnlyPendingTimersAsync();
+    });
+    await act(async () => {
+      await Promise.all(reread.mock.results.map(({ value }) => value));
+    });
   };
   try {
     // Warm both coverage and the root preview so the usual hydration predicates are false.
