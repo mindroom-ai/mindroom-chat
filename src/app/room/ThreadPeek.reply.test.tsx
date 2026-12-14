@@ -16,6 +16,11 @@ import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { showToolCalls } from '../../test/utils/showToolCalls';
 import * as attachmentRepository from '../event-store/cache/attachmentRepository';
 import { getBundledThreadPreviews } from '../event-store/threads/threadBundledPreviews';
+import {
+  buildPerTagStateKey,
+  MINDROOM_THREAD_TAGS_EVENT,
+  RESOLVED_TAG,
+} from '../event-store/threads/threadTags';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import { closeClient } from '../matrix/client/closeClient';
 import { keepUnopenedThreadEditsShown } from '../matrix/client/unopenedThreadEdits';
@@ -84,6 +89,31 @@ function fixture(root: MatrixEvent, events: MatrixEvent[], summary?: MatrixEvent
 }
 
 afterEach(cleanup);
+
+it('shows when the linked thread is resolved and removes the label when it reopens', () => {
+  const { thread, show } = fixture(message(ROOT, ME, 1, 'Plan'), []);
+  const setResolved = (resolved: boolean) => {
+    void act(() => {
+      thread.room.currentState.setStateEvents([
+        new MatrixEvent({
+          event_id: resolved ? '$resolve' : '$reopen',
+          room_id: ROOM,
+          type: MINDROOM_THREAD_TAGS_EVENT,
+          state_key: buildPerTagStateKey(ROOT, RESOLVED_TAG),
+          sender: ME,
+          content: resolved ? { set_by: ME, set_at: '2026-11-30T00:00:00.000Z' } : {},
+        }),
+      ]);
+    });
+  };
+
+  show();
+  expect(screen.queryByText('Resolved')).toBeNull();
+  setResolved(true);
+  expect(screen.getByText('Resolved')).toBeTruthy();
+  setResolved(false);
+  expect(screen.queryByText('Resolved')).toBeNull();
+});
 
 function captionedFile(id: string) {
   const file = message(id, ME, 10, 'notes.txt');

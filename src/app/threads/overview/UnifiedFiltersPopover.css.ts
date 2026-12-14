@@ -100,7 +100,6 @@ export const Tab = style([
   {
     display: 'inline-flex',
     alignItems: 'center',
-    justifyContent: 'space-between',
     gap: config.space.S100,
     minBlockSize: toRem(32),
     color: color.SurfaceVariant.OnContainer,
@@ -114,6 +113,12 @@ export const Tab = style([
     },
   },
 ]);
+export const TabIcon = style({
+  flexShrink: 0,
+  marginInlineEnd: config.space.S100,
+  opacity: config.opacity.P400,
+});
+export const TabLabel = style({ flexGrow: 1, minInlineSize: 0 });
 export const Badge = style({
   flexShrink: 0,
   paddingInline: config.space.S100,

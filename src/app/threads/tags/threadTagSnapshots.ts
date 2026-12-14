@@ -87,19 +87,21 @@ const slotMatches = (slot: RoomTagSnapshotSlot, events: MatrixEvent[]): boolean 
       slot.events[index] === event && slot.contents[index] === getTagEventContentKey(event)
   );
 
-/** Shared across calls while the room's tag state is unchanged; callers must not mutate it. */
-export const getRoomThreadTagSnapshotMap = (room: Room): ReadonlyMap<string, ThreadTagSnapshot> => {
-  const roomState = room.getLiveTimeline().getState(EventTimeline.FORWARDS);
-  const stateEvents = roomState?.getStateEvents(MINDROOM_THREAD_TAGS_EVENT);
+/** Reuse the room's snapshots when the caller already has its tag events. */
+export const getThreadTagSnapshotMapForState = (
+  roomState: RoomState | undefined,
+  stateEvents: MatrixEvent[] | undefined,
+  trustVersion: number
+): ReadonlyMap<string, ThreadTagSnapshot> => {
   if (!roomState || !Array.isArray(stateEvents) || stateEvents.length === 0) {
     return EMPTY_TAG_SNAPSHOTS;
   }
 
-  const trustVersion = getAgentTrustVersion(room.roomId);
   const slot = roomTagSnapshotSlots.get(roomState);
   if (slot?.trustVersion === trustVersion && slotMatches(slot, stateEvents)) return slot.snapshots;
 
-  const snapshots = buildThreadTagSnapshotMap(stateEvents);
+  // Bypass the aggregation's array cache when an event has changed in place.
+  const snapshots = buildThreadTagSnapshotMap([...stateEvents]);
   roomTagSnapshotSlots.set(roomState, {
     events: stateEvents,
     contents: stateEvents.map(getTagEventContentKey),
@@ -107,4 +109,14 @@ export const getRoomThreadTagSnapshotMap = (room: Room): ReadonlyMap<string, Thr
     snapshots,
   });
   return snapshots;
+};
+
+/** Shared across calls while the room's tag state is unchanged; callers must not mutate it. */
+export const getRoomThreadTagSnapshotMap = (room: Room): ReadonlyMap<string, ThreadTagSnapshot> => {
+  const roomState = room.getLiveTimeline().getState(EventTimeline.FORWARDS);
+  return getThreadTagSnapshotMapForState(
+    roomState,
+    roomState?.getStateEvents(MINDROOM_THREAD_TAGS_EVENT),
+    getAgentTrustVersion(room.roomId)
+  );
 };
