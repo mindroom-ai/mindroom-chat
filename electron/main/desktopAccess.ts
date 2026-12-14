@@ -74,6 +74,7 @@ import {
   confirmsNoShellGrants,
   hasControllerConfig,
   normalizeBrowserExtensionInstall,
+  parseBrowserExtensionInstall,
 } from './desktopBridgeStatus';
 import { createShellApprovalWindow } from './shellApprovalWindow';
 
@@ -418,7 +419,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
   const isRevoking = (): boolean => [...revocations.values()].some(({ active }) => active);
 
   const syncBrowserExtension = async (
-    mode: 'inspect' | 'install' | 'force' = 'inspect'
+    mode: 'inspect' | 'install' | 'force' | 'repair' = 'inspect'
   ): Promise<DesktopAccessBrowserExtensionInstall> => {
     if (
       !bridge ||
@@ -439,27 +440,30 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
       epoch === revocationEpoch;
     // Passive status updates must not launch a writer while an account is starting.
     const shouldInstall = () => mode === 'force' || (mode === 'install' && !browserExtensionSynced);
+    const repair = mode === 'repair';
 
-    // Coalesce concurrent installs, and let install callers wait out a read-only inspection.
+    // Connect waits for earlier staging work but always needs a fresh inspection.
     while (pendingExtension) {
       const pending = pendingExtension;
       const status = await pending.result;
       if (!isCurrent()) return unavailableExtension;
-      if (status && (pending.install || !shouldInstall())) return status;
+      if (!repair && status && (pending.install || !shouldInstall())) return status;
     }
     if (browserExtensionUnsupported) return unavailableExtension;
     const install = shouldInstall();
-    if (!install && browserExtensionStatus?.extensionDir) return browserExtensionStatus;
+    if (!repair && !install && browserExtensionStatus?.extensionDir) return browserExtensionStatus;
     const result = (async () => {
-      let status = unavailableExtension;
+      let status: DesktopAccessBrowserExtensionInstall | null = null;
+      let write = install;
       try {
         const inspected = await bridge.request<unknown>('inspect_browser_extension', {});
         if (!isCurrent()) return null;
-        status =
-          normalizeBrowserExtensionInstall(inspected, 'inspect_browser_extension') ??
-          unavailableExtension;
+        const inspection = parseBrowserExtensionInstall(inspected, 'inspect_browser_extension');
+        if (repair && !inspection) return null;
+        status = inspection?.status ?? unavailableExtension;
+        if (repair && inspection?.canRepairRegistrations) write = true;
         const { extensionDir } = status;
-        if (install && extensionDir) {
+        if (write && extensionDir) {
           // Released helpers replace the destination wholesale. Keep the old installer's guard
           // until the RPC enforces it, using the helper's current path rather than a cached one.
           const target = fs.lstatSync(extensionDir, { throwIfNoEntry: false });
@@ -477,19 +481,24 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
             unavailableExtension;
         }
       } catch (error) {
-        if (!isCurrent()) return null;
+        // An inconclusive Connect probe does not invalidate the staged copy.
+        if (!isCurrent() || (repair && !status)) return null;
         browserExtensionUnsupported = isUnsupportedExtensionAction(error);
         status = browserExtensionUnsupported
           ? unavailableExtension
           : {
-              ...status,
-              installed: false,
+              ...(status ?? unavailableExtension),
+              installed: repair && browserExtensionSynced && status?.installed === true,
               syncError: error instanceof Error ? error.message : String(error),
             };
       }
       if (!isCurrent()) return null;
       browserExtensionStatus = status;
-      if (install) browserExtensionSynced = status.installed && !status.syncError;
+      if (write) {
+        // A failed repair can keep the prior staging latch, but cannot set it.
+        browserExtensionSynced =
+          status.installed && (!status.syncError || (repair && browserExtensionSynced));
+      }
       syncUi();
       return status;
     })().finally(() => {
@@ -1764,6 +1773,7 @@ export const createDesktopAccess = (options: DesktopAccessOptions): DesktopAcces
 
     browserConnect: (accountKey) =>
       runAccountBridge(consumeGesture, accountKey, async (scoped) => {
+        if (usesBrowserExtension(latestSlot(accountKey))) await syncBrowserExtension('repair');
         await scoped.request('browser_connect');
         return syncUi();
       }),
