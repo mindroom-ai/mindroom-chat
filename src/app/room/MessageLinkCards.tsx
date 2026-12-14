@@ -47,7 +47,7 @@ type HoverSource = Source & { card?: MessageLinkCard };
 type Hovered = (Shown | (Source & { target: ThreadPeekTarget })) & { roomId: string };
 
 // One preview at a time over every host of the page, such as a thread's inside the room's.
-let hideActive: (() => void) | undefined;
+let activePreview: { hide: () => void; hasPeekFocus: () => boolean } | undefined;
 
 /** Adds or removes `id` among the ids that describe `link`, keeping the others. */
 const describe = (link: Element, id: string, on: boolean) => {
@@ -237,15 +237,16 @@ export function MessageLinkCards({
       if (title !== null && !link.hasAttribute('title')) link.setAttribute('title', title);
       restoreHoverFocus(link, interactiveSurface.current);
       source = undefined;
-      if (hideActive === hide) hideActive = undefined;
+      if (activePreview === preview) activePreview = undefined;
       setHovered(undefined);
     };
+    const preview = { hide, hasPeekFocus: () => !source?.card && !!inCard(document.activeElement) };
     const onResize = () => hide();
     const arm = (found: HoverSource, still: () => boolean, delay = HOVER_CARD_DELAY_MS) => {
       const { link } = found;
       if (link !== source?.link) {
-        hideActive?.();
-        hideActive = hide;
+        activePreview?.hide();
+        activePreview = preview;
         source = { ...found, title: link.getAttribute('title') };
         link.removeAttribute('title');
         changes.observe(document.body, { subtree: true, childList: true, characterData: true });
@@ -280,7 +281,7 @@ export function MessageLinkCards({
       if (event.pointerType !== 'mouse') return;
       point = { x: event.clientX, y: event.clientY };
       if (inCard(event.target)) return cancelClose();
-      if (inCard(document.activeElement)) return;
+      if (inCard(document.activeElement) || activePreview?.hasPeekFocus()) return;
       const found = byMouse() ? cardOf(event.target) : undefined;
       if (found && found.link === dismissed) return;
       dismissed = undefined;
@@ -346,7 +347,7 @@ export function MessageLinkCards({
     (link: HTMLAnchorElement, href: string) => {
       const card = match(href);
       if (!card) return false;
-      hideActive?.();
+      activePreview?.hide();
       const { controls, phone } = panels.current;
       const panel = card.sidePanel;
       // On a phone the panel would cover the room, so the card shows there.

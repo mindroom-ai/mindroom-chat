@@ -1,8 +1,15 @@
 // @vitest-environment jsdom
 import { useState, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { ClientConfigProvider } from '../config/useClientConfig';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
+import { closeClient } from '../matrix/client/closeClient';
+import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { getMatrixToRoomEvent } from '../matrix/matrix-to';
+import { renderMatrixMention } from '../messages/html/react-custom-html-parser';
 import type { MessageLinkCardProps, MessageLinkHoverCardProps } from '../plugins/messageLinks';
 import type { RegisteredPlugin } from '../plugins/registry';
 import { PluginPanelControlsContext, type PluginPanelControls } from '../plugins/sidePanels';
@@ -27,10 +34,6 @@ vi.mock('focus-trap-react', () => ({
     return children;
   },
 }));
-vi.mock('react-i18next', async (importOriginal) => {
-  const { translateFromEn } = await import('../../test/utils/i18n');
-  return { ...(await importOriginal<object>()), useTranslation: () => ({ t: translateFromEn }) };
-});
 
 const mocks = vi.hoisted(() => ({
   reportBoundaryError: vi.fn(),
@@ -573,6 +576,54 @@ describe('MessageLinkCards hover cards', () => {
     fireEvent.click(link('Inner plain'));
     expect(card()).toBeNull();
     expect(screen.getByText('card https://github.com/o/r/pull/7 in !a:x')).toBeTruthy();
+  });
+
+  it('keeps focus inside a thread peek when the mouse moves over another host’s link', () => {
+    const roomId = '!room:example.org';
+    const me = '@reader:example.org';
+    const mx = createClient({ baseUrl: 'https://example.org', userId: me });
+    onTestFinished(() => closeClient(mx));
+    mx.threadSupportPending = new Promise(() => {});
+    const room = new Room(roomId, mx, me);
+    room.updateMyMembership('join');
+    mx.store.storeRoom(room);
+    const root = new MatrixEvent({
+      room_id: roomId,
+      event_id: '$root',
+      sender: me,
+      type: 'm.room.message',
+      content: { msgtype: 'm.text', body: 'Target root' },
+    });
+    room.createThread('$root', root, [], false);
+    const href = getMatrixToRoomEvent(roomId, '$root');
+    render(
+      <MemoryRouter>
+        <MatrixClientProvider value={mx}>
+          <ClientConfigProvider value={{}}>
+            <MessageLinkCards roomId={roomId} plugins={HOVER_PLUGINS}>
+              {renderMatrixMention(mx, roomId, href, {}, 'Read update')}
+            </MessageLinkCards>
+            <MessageLinkCards roomId={roomId} plugins={HOVER_PLUGINS}>
+              <CheckedMessageLink href="https://hover.example/7">Other host</CheckedMessageLink>
+            </MessageLinkCards>
+          </ClientConfigProvider>
+        </MatrixClientProvider>
+      </MemoryRouter>
+    );
+    act(() => link('Read update').focus());
+    wait();
+    const open = link('Open thread');
+    act(() => open.focus());
+    expect(document.activeElement).toBe(open);
+
+    const other = rest('Other host');
+    wait();
+    expect(document.activeElement).toBe(open);
+    expect(card()).toBeNull();
+
+    act(() => other.focus());
+    wait();
+    expect(card()?.textContent).toBe('hover https://hover.example/7 in !room:example.org');
   });
 
   it('keeps the title off while the card shows, also when the link renders again', () => {
