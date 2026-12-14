@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import { join, PASSWORD, register, say } from '../helpers/designChoices';
@@ -14,6 +14,50 @@ test.use({ reducedMotion: 'reduce' });
 const label = 'caption proof thread';
 const intro = "Review the print team's notes in the ";
 const href = 'https://print-studio.test/proof';
+
+const openProof = async (page: Page, width: number, height: number, threeLines = false) => {
+  test.skip(!(await disposableHomeserverIsUp()), 'Test homeserver is not running.');
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width, height });
+  const id = randomUUID().slice(0, 8);
+  const reader = await register(`link_reader_${id}`, 'Alex');
+  const writer = await register(`link_writer_${id}`, 'Sam');
+  const room = await createRoom(HOMESERVER, writer.token, {
+    name: 'Print studio',
+    invite: [reader.userId],
+  });
+  await join(reader, room);
+  const thread = await say(writer, room, 'Print proof handoff');
+  await say(writer, room, 'The proofs are ready.', thread);
+  const lead = await say(writer, room, 'A short checklist for the print team.', thread);
+  const plain = `${intro}${label}.`;
+  const linked = `${intro}<a href="${href}">${label}</a>.`;
+  const lines = (text: string) =>
+    threeLines ? ['The editor finished the notes.', text, 'Print one copy for the desk.'] : [text];
+  const event = await say(writer, room, lines(plain).join('\n'), thread, {
+    format: 'org.matrix.custom.html',
+    formatted_body: `<p>${lines(linked).join('<br>')}</p>`,
+  });
+  await say(writer, room, 'Leave final wording in the linked conversation.', thread);
+  await say(writer, room, 'Keep one copy of the final proof at the desk.', thread);
+  await say(writer, room, 'We will check the translated labels in the morning.', thread);
+
+  await loginWithPassword(page, {
+    homeserver: HOMESERVER,
+    username: reader.username,
+    password: PASSWORD,
+  });
+  await seedRoomOverviewState({ page, roomId: room, userId: reader.userId, viewMode: 'compact' });
+  await page.goto(`/home/${encodeURIComponent(room)}/?threadId=${encodeURIComponent(thread)}`);
+  const row = page.locator(`[data-message-id="${event}"]`);
+  const link = row.getByRole('link', { name: label, exact: true });
+  await expect(link).toBeVisible();
+  await page.mouse.move(2, 2);
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+  });
+  return { row, link, lead: page.locator(`[data-message-id="${lead}"]`) };
+};
 
 const readGeometry = (link: Locator) =>
   link.evaluate(async (anchor) => {
@@ -34,12 +78,37 @@ const readGeometry = (link: Locator) =>
       body: box(body),
       row: box(row),
       scrollTop: scroller.scrollTop,
+      visibleBottom:
+        scroller.getBoundingClientRect().bottom -
+        (Number.parseFloat(getComputedStyle(scroller).scrollPaddingBottom) || 0),
       point,
       hits: [point.y, line.top + 0.25].map((y) =>
         anchor.contains(document.elementFromPoint(point.x, y))
       ),
     };
   });
+
+const openLink = async (page: Page, { x, y }: { x: number; y: number }) => {
+  await page.context().route(href, (route) => route.fulfill({ body: 'Print proof' }));
+  const [opened] = await Promise.all([
+    page.context().waitForEvent('page'),
+    page.mouse.click(x, y),
+  ]);
+  await expect(opened).toHaveURL(href);
+  await opened.close();
+};
+
+const reactWithFullPill = async (toolbar: Locator) => {
+  const quick = toolbar.getByRole('button');
+  const reaction = quick.filter({ hasText: '👍' });
+  await expect(quick.filter({ hasText: '❤️' })).toBeVisible();
+  await expect(quick.filter({ hasText: '😂' })).toBeVisible();
+  await reaction.click();
+  await expect(reaction).toHaveAttribute('aria-pressed', 'true');
+  await expect(toolbar.getByRole('button', { name: 'Add Reaction' })).toBeVisible();
+  await expect(toolbar.getByRole('button', { name: 'Reply', exact: true })).toBeVisible();
+  await expect(toolbar.getByRole('button', { name: 'More Options' })).toBeVisible();
+};
 
 for (const [width, height] of [
   [600, 300],
@@ -48,41 +117,9 @@ for (const [width, height] of [
   test(`hover keeps the Modern link still and the full pill usable at ${width}×${height}`, async ({
     page,
   }) => {
-    test.skip(!(await disposableHomeserverIsUp()), 'Test homeserver is not running.');
-    test.setTimeout(120_000);
-    await page.setViewportSize({ width, height });
-    const id = randomUUID().slice(0, 8);
-    const reader = await register(`link_reader_${id}`, 'Alex');
-    const writer = await register(`link_writer_${id}`, 'Sam');
-    const room = await createRoom(HOMESERVER, writer.token, {
-      name: 'Print studio',
-      invite: [reader.userId],
-    });
-    await join(reader, room);
-    const thread = await say(writer, room, 'Print proof handoff');
-    await say(writer, room, 'A short checklist for the print team.', thread);
-    const event = await say(writer, room, `${intro}${label}.`, thread, {
-      format: 'org.matrix.custom.html',
-      formatted_body: `<p>${intro}<a href="${href}">${label}</a>.</p>`,
-    });
-    await say(writer, room, 'Leave final wording in the linked conversation.', thread);
-    await say(writer, room, 'Keep one copy of the final proof at the desk.', thread);
-    await say(writer, room, 'We will check the translated labels in the morning.', thread);
-
-    await loginWithPassword(page, {
-      homeserver: HOMESERVER,
-      username: reader.username,
-      password: PASSWORD,
-    });
-    await seedRoomOverviewState({ page, roomId: room, userId: reader.userId, viewMode: 'compact' });
-    await page.goto(`/home/${encodeURIComponent(room)}/?threadId=${encodeURIComponent(thread)}`);
-    const row = page.locator(`[data-message-id="${event}"]`);
+    const { row, link } = await openProof(page, width, height);
     const toolbar = row.locator('[data-message-toolbar]');
-    const link = row.getByRole('link', { name: label, exact: true });
-    await expect(link).toBeVisible();
-    await page.mouse.move(2, 2);
-    await link.evaluate(async (anchor) => {
-      await document.fonts.ready;
+    await link.evaluate((anchor) => {
       anchor.scrollIntoView({ block: 'center', behavior: 'instant' });
     });
     await expect(row.locator('[data-message-sender-line]')).toHaveCount(0);
@@ -107,23 +144,68 @@ for (const [width, height] of [
     await stayed.dispose();
     expect((await toolbar.boundingBox())!.y).toBeLessThan(before.row.y);
 
-    await page.context().route(href, (route) => route.fulfill({ body: 'Print proof' }));
-    const [opened] = await Promise.all([
-      page.context().waitForEvent('page'),
-      page.mouse.click(before.point.x, before.point.y),
-    ]);
-    await expect(opened).toHaveURL(href);
-    await opened.close();
+    await openLink(page, before.point);
     await page.mouse.move(before.point.x, before.point.y);
 
-    const quick = toolbar.getByRole('button');
-    const reaction = quick.filter({ hasText: '👍' });
-    await expect(quick.filter({ hasText: '❤️' })).toBeVisible();
-    await expect(quick.filter({ hasText: '😂' })).toBeVisible();
-    await reaction.click();
-    await expect(reaction).toHaveAttribute('aria-pressed', 'true');
-    await expect(toolbar.getByRole('button', { name: 'Add Reaction' })).toBeVisible();
-    await expect(toolbar.getByRole('button', { name: 'Reply', exact: true })).toBeVisible();
-    await expect(toolbar.getByRole('button', { name: 'More Options' })).toBeVisible();
+    await reactWithFullPill(toolbar);
   });
 }
+
+const placeByBanner = async (row: Locator, gap: number) => {
+  await expect(row.locator('[data-message-sender-line]')).toHaveCount(0);
+  await expect
+    .poll(() =>
+      row.evaluate(async (element, offset) => {
+        const scroller = element.closest('[data-thread-header-scroller]')!;
+        const banner = scroller.querySelector('[data-thread-header-banner]')!;
+        scroller.scrollBy({
+          top: element.getBoundingClientRect().top - banner.getBoundingClientRect().bottom - offset,
+          behavior: 'instant',
+        });
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+        );
+        return Math.round(
+          element.getBoundingClientRect().top - banner.getBoundingClientRect().bottom
+        );
+      }, gap)
+    )
+    .toBe(gap);
+};
+
+test('moving down from an obstructed row still reaches the next reply’s link', async ({ page }) => {
+  const { lead, link } = await openProof(page, 600, 300);
+  await placeByBanner(lead, 10);
+  const before = await readGeometry(link);
+  const previous = (await lead.boundingBox())!;
+  await page.mouse.move(before.point.x, previous.y + previous.height / 2);
+  const toolbar = lead.locator('[data-message-toolbar]');
+  await expect(toolbar).toBeVisible();
+  const pill = (await toolbar.boundingBox())!;
+  // The pill would cover this hit point if placed immediately under the preceding row.
+  expect(before.point.x).toBeGreaterThan(pill.x);
+  const belowRow = previous.y + previous.height;
+  expect(before.point.y).toBeGreaterThan(belowRow);
+  expect(before.point.y).toBeLessThan(belowRow + pill.height);
+  expect(belowRow + pill.height).toBeLessThanOrEqual(before.visibleBottom);
+  expect(before.hits).toEqual([true, true]);
+  expect(await readGeometry(link)).toEqual(before);
+  await page.mouse.move(before.point.x, before.point.y);
+  await openLink(page, before.point);
+});
+
+test('the full pill stays clickable between the banner, link and composer', async ({ page }) => {
+  const { row, link } = await openProof(page, 600, 300, true);
+  await placeByBanner(row, -16);
+  const before = await readGeometry(link);
+  await page.mouse.move(before.point.x, before.point.y);
+  const toolbar = row.locator('[data-message-toolbar]');
+  await expect(toolbar).toBeVisible();
+  expect(before.hits).toEqual([true, true]);
+  expect(await readGeometry(link)).toEqual(before);
+  const pill = (await toolbar.boundingBox())!;
+  expect(before.row.y + before.row.height + pill.height).toBeGreaterThan(before.visibleBottom);
+  expect(pill.y).toBeGreaterThanOrEqual(before.link.y + before.link.height);
+  expect(pill.y + pill.height).toBeLessThanOrEqual(before.visibleBottom);
+  await reactWithFullPill(toolbar);
+});

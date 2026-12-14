@@ -66,6 +66,9 @@ const CONTENT_ACTIONS = `[data-code-block-actions], [data-file-actions], [${STIC
  * clear of it.
  */
 const SENDER_LINE = '[data-message-sender-line]';
+// When the pill leaves the space above a reading body, protect hit targets, not ordinary text.
+const READING_HIT_TARGETS = `a[href], button, [role="button"], summary, input, textarea, select,
+  [contenteditable="true"], audio[controls], video[controls], ${CONTENT_ACTIONS}, [${INLINE_CANVAS_ATTRIBUTE}]`;
 // Space kept between the toolbar and such controls, so a control does not read as part of it.
 const CONTROL_GAP_PX = 8;
 // Breathing room below the sticky room header or thread banner while a tall row's toolbar travels.
@@ -322,7 +325,7 @@ export const useToolbarClearance = (
         : Infinity;
       // Stop at the body, not the row edge: the row's own padding joins the pill to the hover area.
       const resting = Math.min(usual, bodyTop - bar.height);
-      const placeAt = (actions: Span[]) =>
+      let top =
         toolbarOffset(
           resting,
           covered,
@@ -330,33 +333,43 @@ export const useToolbarClearance = (
           bar.height,
           [...folds, ...canvases],
           senderLine,
-          actions,
+          contentActions,
           previous?.offset
         ) ?? resting;
-      let top = placeAt(contentActions);
       if (readingBody && (top + bar.height > bodyTop || top < covered - 0.5)) {
-        const bottom = Math.min(
+        const visibleBottom = Math.min(
           window.innerHeight,
           scroller.getBoundingClientRect().bottom - readScrollPadding(scroller).bottom
         );
-        const below = rowRect.height;
-        const overlaps = (at: number, span: Span) => at < span.bottom && at + bar.height > span.top;
-        if (
-          below >= covered &&
-          rowRect.bottom + bar.height <= bottom &&
-          !folds.some((fold) => overlaps(below, fold))
-        ) {
-          top = below;
-        } else if (top + bar.height > bodyTop) {
-          // A long row may have neither edge in view. Let the traveling pill clear its links
-          // like other controls, preferring the resting position to covering a link outright.
-          const links = Array.from(readingBody.querySelectorAll('a[href]')).flatMap((link) =>
-            Array.from(link.getClientRects()).flatMap(underBar)
-          );
-          if (links.some((link) => overlaps(top, link))) {
-            top = placeAt([...contentActions, ...links]);
-            if (links.some((link) => overlaps(top, link))) top = resting;
+        const lastTop = Math.min(rowRect.height, visibleBottom - rowRect.top - bar.height);
+        const rowsInReach = Array.from(scroller.querySelectorAll('[data-message-id]')).filter(
+          (message) => {
+            if (message === row) return false;
+            const rect = message.getBoundingClientRect();
+            return (
+              rect.top < rowRect.top + lastTop + bar.height && rect.bottom > rowRect.top + covered
+            );
           }
+        );
+        const targets = [row, ...rowsInReach].flatMap((message) =>
+          Array.from(message.querySelectorAll(READING_HIT_TARGETS))
+            .filter((target) => !toolbar.contains(target))
+            .flatMap((target) => Array.from(target.getClientRects()).flatMap(underBar))
+        );
+        const blockers = [...folds, ...canvases, ...targets, ...(senderLine ? [senderLine] : [])];
+        const overlaps = (at: number, span: Span) => at < span.bottom && at + bar.height > span.top;
+        const fits = (at: number) =>
+          at >= covered && at <= lastTop && !blockers.some((span) => overlaps(at, span));
+        if (fits(rowRect.height)) {
+          top = rowRect.height;
+        } else if (!fits(top)) {
+          // Neither the edge nor the usual travel position fits. Start below the banner and
+          // clear hit targets in order. The pill can straddle the row end without a hover gap.
+          const clearTop = blockers
+            .sort((a, b) => a.top - b.top)
+            .reduce((at, span) => (overlaps(at, span) ? span.bottom : at), covered);
+          // With no full slot, stay above the body rather than cover a control.
+          top = fits(clearTop) ? clearTop : resting;
         }
       }
       const offset = top === usual ? undefined : top;
