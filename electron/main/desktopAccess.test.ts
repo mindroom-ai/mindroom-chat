@@ -4821,7 +4821,13 @@ describe('desktop access browser extension RPCs', () => {
 
   it('repairs late browser registrations only on explicit extension Connect', async () => {
     const initial = makeBaseStatus();
-    initial.browser = { ...initial.browser!, configured: true, mode: 'extension' };
+    initial.bridge.state = 'observe_only';
+    initial.browser = {
+      ...initial.browser!,
+      configured: true,
+      mode: 'extension',
+      extension: 'disconnected',
+    };
     let staged = false;
     let registration: 'missing' | 'ready' | undefined;
     const extensionRequest = async (action: string) => {
@@ -4850,12 +4856,25 @@ describe('desktop access browser extension RPCs', () => {
     const original = request.getMockImplementation()!;
     const connectCall = ['browser_connect', { account_key: testAccountKey }, undefined];
     const inspectCall = ['inspect_browser_extension', {}];
+    // Registering the host does not mean the extension has already retried its connection.
+    let registrationReadyOnConnect = false;
+    request.mockImplementation(async (action, params) => {
+      if (action === 'browser_connect') {
+        registrationReadyOnConnect = registration === 'ready';
+        throw new DesktopHelperError('browser_unavailable', 'Waiting for extension.');
+      }
+      return original(action, params);
+    });
     await access.start();
     expect(request).toHaveBeenCalledWith('install_browser_extension', {});
     request.mockClear();
     access.noteGesture();
-    await expect(access.browserConnect(testAccountKey)).resolves.toMatchObject({ ok: true });
-    expect(request).not.toHaveBeenCalledWith('install_browser_extension', {});
+    await expect(access.browserConnect(testAccountKey)).resolves.toMatchObject({
+      ok: false,
+      code: 'browser_unavailable',
+    });
+    expect(fake.currentStatus().browser?.extension).toBe('disconnected');
+    expect(request.mock.calls).toEqual([inspectCall, connectCall]);
 
     registration = 'missing';
     request.mockClear();
@@ -4870,15 +4889,6 @@ describe('desktop access browser extension RPCs', () => {
     });
     expect(request).not.toHaveBeenCalled();
 
-    // Registering the host does not mean the extension has already retried its connection.
-    let registrationReadyOnConnect = false;
-    request.mockImplementation(async (action, params) => {
-      if (action === 'browser_connect') {
-        registrationReadyOnConnect = registration === 'ready';
-        throw new DesktopHelperError('browser_unavailable', 'Waiting for extension.');
-      }
-      return original(action, params);
-    });
     access.noteGesture();
     await expect(access.browserConnect(testAccountKey)).resolves.toMatchObject({
       ok: false,
@@ -4909,7 +4919,13 @@ describe('desktop access browser extension RPCs', () => {
 
   it('does not retry a failed Connect repair on status refresh after staging', async () => {
     const initial = makeBaseStatus();
-    initial.browser = { ...initial.browser!, configured: true, mode: 'extension' };
+    initial.bridge.state = 'observe_only';
+    initial.browser = {
+      ...initial.browser!,
+      configured: true,
+      mode: 'extension',
+      extension: 'disconnected',
+    };
     let browserDetected = false;
     const request = vi.fn(async (action: string) => {
       const inspecting = action === 'inspect_browser_extension';
