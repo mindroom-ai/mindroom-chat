@@ -277,7 +277,8 @@ export const useReadingToolbarFit = (
 export const useToolbarClearance = (
   rowRef: RefObject<HTMLElement | null>,
   toolbarRef: RefObject<HTMLElement | null>,
-  shown: boolean
+  shown: boolean,
+  focused = false
 ) => {
   const [clearance, setClearance] = useState<{
     offset?: number;
@@ -318,7 +319,7 @@ export const useToolbarClearance = (
         : Infinity;
       // Stop at the body, not the row edge: the row's padding joins the pill to the hover area.
       const resting = Math.min(usual, bodyTop - bar.height);
-      const placementAt = (inlineStart: boolean) => {
+      const placementAt = (inlineStart: boolean, detached: boolean) => {
         // Both edges use the same inset. Mirror the measured footprint for the other edge,
         // regardless of the writing direction or which edge is currently rendered.
         const currentEdge = inlineStart === (previous?.placement === 'start');
@@ -366,9 +367,10 @@ export const useToolbarClearance = (
           window.innerHeight,
           scroller.getBoundingClientRect().bottom - readScrollPadding(scroller).bottom
         );
-        // The pointer must be able to reach the pill without leaving the hovered row first.
-        const firstTop = Math.max(covered, -bar.height);
-        const lastTop = Math.min(rowRect.height, visibleBottom - rowRect.top - bar.height);
+        // Only focus can keep the pill open beyond pointer reach of the row.
+        const firstTop = Math.max(covered, detached ? -rowRect.top : -bar.height);
+        const visibleEnd = visibleBottom - rowRect.top - bar.height;
+        const lastTop = detached ? visibleEnd : Math.min(rowRect.height, visibleEnd);
         if (firstTop > lastTop) return undefined;
         const firstY = rowRect.top + firstTop;
         const lastY = rowRect.top + lastTop + bar.height;
@@ -408,20 +410,29 @@ export const useToolbarClearance = (
         if (senderLine) blockers.push(senderLine);
         if (fits(rowRect.height)) return rowRect.height;
         if (fits(top)) return top;
+        if (detached) {
+          let above = Math.min(resting, lastTop);
+          for (const span of blockers.sort((a, b) => b.bottom - a.bottom)) {
+            if (overlaps(above, span)) above = span.top - bar.height;
+          }
+          if (fits(above)) return above;
+        }
         const clearTop = blockers
           .sort((a, b) => a.top - b.top)
           .reduce((at, span) => (overlaps(at, span) ? span.bottom : at), firstTop);
         return fits(clearTop) ? clearTop : undefined;
       };
 
-      // Only try the other edge if the usual edge has no clear, reachable spot.
-      const endTop = placementAt(false);
-      const startTop = endTop === undefined ? placementAt(true) : undefined;
-      const top = endTop ?? startTop;
+      const fit = (detached: boolean) => {
+        const end = placementAt(false, detached);
+        if (end !== undefined) return { top: end };
+        const start = placementAt(true, detached);
+        return start === undefined ? undefined : { top: start, placement: 'start' as const };
+      };
+      const position = fit(false) ?? (focused ? fit(true) : undefined);
+      const top = position?.top;
       const offset = top === usual ? undefined : top;
-      // If neither edge fits, leave the pill mounted for measurement without stealing a hit.
-      const placement =
-        startTop !== undefined ? 'start' : top === undefined ? 'obstructed' : undefined;
+      const placement = position ? position.placement : 'obstructed';
       if (offset !== previous?.offset || placement !== previous?.placement) {
         setClearance({ offset, placement });
       }
@@ -444,7 +455,7 @@ export const useToolbarClearance = (
       resize?.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [rowRef, toolbarRef, shown]);
+  }, [rowRef, toolbarRef, shown, focused]);
 
   return clearance;
 };

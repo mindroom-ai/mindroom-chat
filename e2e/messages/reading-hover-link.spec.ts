@@ -315,6 +315,12 @@ test('Tab reaches the full pill when neither edge can clear the links', async ({
   const firstAction = toolbar.getByRole('button').first();
   await expect(firstAction).toBeFocused();
   await expect(toolbar.getByRole('button').filter({ hasText: '👍' })).toBeVisible();
+  expect(
+    await firstAction.evaluate((button) => {
+      const { x, y, width, height } = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    })
+  ).toBe(true);
   await page.mouse.move(newest.point.x, newest.point.y);
   expect(await readGeometry(link)).toEqual(previous);
   expect(await readGeometry(newestLink)).toEqual(newest);

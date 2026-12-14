@@ -218,9 +218,10 @@ export const MessageOptionsBaseAbove = style({
   },
 });
 
-// When neither edge fits, the keyboard pill must not cover any pointer targets.
-export const ObstructedMessageOptions = style({ pointerEvents: 'none' });
-globalStyle(`${ObstructedMessageOptions} *`, { pointerEvents: 'none' });
+// With no clear slot, allow Tab in without putting an unfocused pill over a link.
+export const ObstructedMessageOptions = style({
+  selectors: { '&:not(:focus-within)': { clipPath: 'inset(50%)' } },
+});
 
 const readingToolbarFade = keyframes({ from: { opacity: 0 } });
 export const ReadingToolbar = style({
