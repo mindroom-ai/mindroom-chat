@@ -183,13 +183,7 @@ export const collectEmbeddedRelationEventIds = (
   return eventIds;
 };
 
-/**
- * Whether `room` took a redaction of the event `eventId`: it holds the event redacted, or the SDK
- * patch dropped it as an edit bundled with a message (`Room.redactedBundledEdits`) once someone
- * who may redact it did, as the redaction arrived. The copies of a message that show a bundled
- * edit ask this, or drop the edits in that record from a raw copy with
- * `stripRedactedRelationsFromRawEvent`, so none shows an edit after its redaction.
- */
+/** Whether the SDK redacted this event in place or accepted its redaction from a bundle alone. */
 export const isKnownRedactedEventId = (room: Room, eventId: string): boolean =>
   // Optional: room stand-ins in tests have no record.
   !!room.redactedBundledEdits?.has(eventId) || room.findEventById?.(eventId)?.isRedacted() === true;

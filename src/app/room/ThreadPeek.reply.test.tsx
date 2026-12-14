@@ -1,10 +1,20 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { ClientEvent, createClient, MatrixEvent, Room, ThreadEvent } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  createClient,
+  MatrixEvent,
+  Room,
+  RoomEvent,
+  ThreadEvent,
+  type MatrixClient,
+  type Thread,
+} from 'matrix-js-sdk';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { showToolCalls } from '../../test/utils/showToolCalls';
 import * as attachmentRepository from '../event-store/cache/attachmentRepository';
+import { getBundledThreadPreviews } from '../event-store/threads/threadBundledPreviews';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import { closeClient } from '../matrix/client/closeClient';
 import { keepUnopenedThreadEditsShown } from '../matrix/client/unopenedThreadEdits';
@@ -43,6 +53,17 @@ const message = (id: string, sender: string, ts: number, body: string) =>
     },
   });
 
+const showPeek = (mx: MatrixClient, room: Room, thread: Thread) =>
+  render(
+    <MemoryRouter>
+      <MatrixClientProvider value={mx}>
+        <ClientConfigProvider value={{}}>
+          <ThreadPeek room={room} thread={thread} titleId="peek-title" close={vi.fn()} />
+        </ClientConfigProvider>
+      </MatrixClientProvider>
+    </MemoryRouter>
+  );
+
 function fixture(root: MatrixEvent, events: MatrixEvent[], summary?: MatrixEvent) {
   const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
   onTestFinished(() => closeClient(mx));
@@ -57,16 +78,7 @@ function fixture(root: MatrixEvent, events: MatrixEvent[], summary?: MatrixEvent
     mx,
     thread,
     summaryReply,
-    show: () =>
-      render(
-        <MemoryRouter>
-          <MatrixClientProvider value={mx}>
-            <ClientConfigProvider value={{}}>
-              <ThreadPeek room={room} thread={thread} titleId="peek-title" close={vi.fn()} />
-            </ClientConfigProvider>
-          </MatrixClientProvider>
-        </MemoryRouter>
-      ),
+    show: () => showPeek(mx, room, thread),
   };
 }
 
@@ -89,6 +101,67 @@ function captionedFile(id: string) {
   };
   return { file, caption };
 }
+
+it('hides a reply known only from the cached root after a valid sync redaction', async () => {
+  const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
+  onTestFinished(() => closeClient(mx));
+  mx.threadSupportPending = new Promise(() => {});
+  const room = new Room(ROOM, mx, ME);
+  mx.store.storeRoom(room);
+  mx.reEmitter.reEmit(room, [RoomEvent.Redaction, RoomEvent.Timeline]);
+  const sync = (events: MatrixEvent[], fromCache = false) =>
+    room.addLiveEvents(
+      events.map(({ event }) => mx.getEventMapper()(event)),
+      {
+        addToState: false,
+        fromCache,
+      }
+    );
+  const root = message(ROOT, ME, 1, 'Plan');
+  const reply = message('$detached', AGENT, 10, 'A detached reply');
+  const title = message('$title', AGENT, 20, 'Thread title');
+  Object.assign(title.getOriginalContent(), {
+    msgtype: 'm.notice',
+    'io.mindroom.thread_summary': { summary: 'Thread title' },
+  });
+  root.setUnsigned({
+    'm.relations': {
+      'm.thread': { count: 2, latest_event: title.event, 'io.mindroom.latest_reply': reply.event },
+    },
+  });
+  const staleRoot = new MatrixEvent(structuredClone(root.event));
+  await sync([root], true);
+  const thread = room.createThread(ROOT, room.findEventById(ROOT), [], false, true);
+  expect(thread.replyToEvent?.getId()).toBe('$title');
+  expect(room.findEventById('$detached')).toBeUndefined();
+  const peek = showPeek(mx, room, thread);
+  expect(screen.getByText('A detached reply')).toBeTruthy();
+
+  const removeBy = async (id: string, sender: string) => {
+    const redaction = new MatrixEvent({
+      event_id: id,
+      room_id: ROOM,
+      type: 'm.room.redaction',
+      sender,
+      redacts: '$detached',
+      content: { redacts: '$detached' },
+    });
+    await act(async () => sync([redaction]));
+    return redaction;
+  };
+  const invalid = await removeBy('$invalid', '@stranger:other.org');
+  expect(screen.getByText('A detached reply')).toBeTruthy();
+  await removeBy('$valid', AGENT);
+  expect(screen.queryByText('A detached reply')).toBeNull();
+  expect(reply.getContent().body).toBeUndefined();
+
+  peek.unmount();
+  showPeek(mx, room, thread);
+  expect(screen.queryByText('A detached reply')).toBeNull();
+  expect(getBundledThreadPreviews(room, staleRoot).reply).toBeUndefined();
+  expect(invalid.getAssociatedId()).toBeUndefined();
+  expect(invalid.getContent().redacts).toBeUndefined();
+});
 
 it('drops the stale root count after redacting a reply in a fully loaded thread', () => {
   const root = message(ROOT, ME, 1, 'Plan');

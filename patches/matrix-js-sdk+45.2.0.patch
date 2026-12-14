@@ -2554,7 +2554,7 @@ index 463ff11..0953238 100644
      }
      const member = this.getOrCreateMember(userId, stateEvent);
 diff --git a/node_modules/matrix-js-sdk/lib/models/room.d.ts b/node_modules/matrix-js-sdk/lib/models/room.d.ts
-index 34ffb71..bfee91b 100644
+index 34ffb71..af869bb 100644
 --- a/node_modules/matrix-js-sdk/lib/models/room.d.ts
 +++ b/node_modules/matrix-js-sdk/lib/models/room.d.ts
 @@ -58,6 +58,7 @@ export declare enum RoomEvent {
@@ -2595,7 +2595,7 @@ index 34ffb71..bfee91b 100644
 +     * room has it registered (createThread to onThreadDelete); its timeline set reports each change.
 +     */
 +    private threadEventIdCounts;
-+    /** MindRoom: the edits a redaction dropped from a message's bundle (dropRedactedBundledEdit), by ID. */
++    /** MindRoom: redactions taken for events known only through bundles (edits or thread previews), by ID. */
 +    readonly redactedBundledEdits: Set<string>;
 +    /** MindRoom: the room's unread counts as the server sent them last (sync.ts), also in an encrypted room. */
 +    serverUnreadNotifications?: {
@@ -2673,19 +2673,16 @@ index 34ffb71..bfee91b 100644
      /**
       * Applies an event as a redaction of another event, regardless of whether the redacting
       * event is actually a redaction.
-@@ -919,7 +969,22 @@ export declare class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandle
+@@ -919,7 +969,19 @@ export declare class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandle
       * @private
       */
      private applyEventAsRedaction;
 -    readonly tryApplyRedaction: (event: MatrixEvent) => void;
 +    /**
-+     * MindRoom: a message's newest edit can reach the client only bundled with the message, which shows it although
-+     * the room holds no event for the edit's redaction to apply to. A redaction by someone who may redact the edit
-+     * drops it from the bundle of each copy of the message the room holds, and records it in redactedBundledEdits. A
-+     * copy that showed it shows its original content at once; the message's relations then put back the newest other
-+     * edit of its sender they hold.
++     * MindRoom: handle a redaction when the target is only in a bundle, not indexed by the room.
++     * For an edit, drop it from the copies of its message and restore the next readable edit.
 +     */
-+    private dropRedactedBundledEdit;
++    private dropRedactedBundledEvent;
 +    /**
 +     * MindRoom: whether `redaction` may remove `target`: its sender is on the server of the target's sender or may
 +     * redact it where the redaction is in `batch`, whose later state is undone (state_after).
@@ -2697,7 +2694,7 @@ index 34ffb71..bfee91b 100644
      private processLiveEvent;
      /**
       * Add an event to the end of this room's live timelines. Will fire
-@@ -1011,6 +1076,8 @@ export declare class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandle
+@@ -1011,6 +1073,8 @@ export declare class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandle
      updatePendingEvent(event: MatrixEvent, newStatus: EventStatus, newEventId?: string): void;
      private revertRedactionLocalEcho;
      private assertTimelineSetsAreLive;
@@ -2707,7 +2704,7 @@ index 34ffb71..bfee91b 100644
       * Add some events to this room. This can include state events, message
       * events and typing notifications. These events are treated as "live" so
 diff --git a/node_modules/matrix-js-sdk/lib/models/room.js b/node_modules/matrix-js-sdk/lib/models/room.js
-index 4dd18d1..c06e3a3 100644
+index 4dd18d1..061320e 100644
 --- a/node_modules/matrix-js-sdk/lib/models/room.js
 +++ b/node_modules/matrix-js-sdk/lib/models/room.js
 @@ -36,7 +36,7 @@ import { BeaconEvent } from "./beacon.js";
@@ -2748,7 +2745,7 @@ index 4dd18d1..c06e3a3 100644
 +     * room has it registered (createThread to onThreadDelete); its timeline set reports each change.
 +     */
 +    _defineProperty(this, "threadEventIdCounts", new Map());
-+    /** MindRoom: the edits a redaction dropped from a message's bundle (dropRedactedBundledEdit), by ID. */
++    /** MindRoom: redactions taken for events known only through bundles (edits or thread previews), by ID. */
 +    _defineProperty(this, "redactedBundledEdits", new Set());
 +    /** MindRoom: the room's unread counts as the server sent them last (sync.ts), also in an encrypted room. */
 +    _defineProperty(this, "serverUnreadNotifications", void 0);
@@ -2811,7 +2808,7 @@ index 4dd18d1..c06e3a3 100644
 +          for (const thread of this.threads.values()) removeElement(thread.replayEvents ?? [], e => e === redactedEvent);
 +          this.applyEventAsRedaction(event, redactedEvent, emitRedaction);
 +        } else if (redactId) {
-+          this.dropRedactedBundledEdit(event, redactId, batch);
++          this.dropRedactedBundledEvent(event, redactId, batch, emitRedaction);
          }
        } else if (event.getType() === EventType.RoomMember) {
          const membership = event.getContent()["membership"];
@@ -3139,7 +3136,7 @@ index 4dd18d1..c06e3a3 100644
  
      // TODO: we stash user displaynames (among other things) in
      // RoomMember objects which are then attached to other events
-@@ -2181,8 +2331,76 @@ export class Room extends ReadReceipt {
+@@ -2181,8 +2331,89 @@ export class Room extends ReadReceipt {
        this.redactVisibilityChangeEvent(redactionEvent);
      }
    }
@@ -3147,30 +3144,43 @@ index 4dd18d1..c06e3a3 100644
 -    this.tryApplyRedaction(event);
 +
 +  /**
-+   * MindRoom: a message's newest edit can reach the client only bundled with the message, which shows it although
-+   * the room holds no event for the edit's redaction to apply to. A redaction by someone who may redact the edit
-+   * drops it from the bundle of each copy of the message the room holds, and records it in redactedBundledEdits. A
-+   * copy that showed it shows its original content at once; the message's relations then put back the newest other
-+   * edit of its sender they hold.
++   * MindRoom: handle a redaction when the target is only in a bundle, not indexed by the room.
++   * For an edit, drop it from the copies of its message and restore the next readable edit.
 +   */
-+  dropRedactedBundledEdit(redaction, editId, batch) {
++  dropRedactedBundledEvent(redaction, eventId, batch, emitRedaction) {
 +    const threads = this.getThreads();
++    const summarized = threads.flatMap(thread => Object.values(thread.rootEvent?.getServerAggregatedRelation(THREAD_RELATION_TYPE.name) ?? {}).map(raw => ({ raw, threadId: thread.id })));
++    // A title can be the latest_event while the withdrawn reply appears only in a preview slot.
++    const previews = summarized.filter(({ raw, threadId }) => {
++      const relation = raw?.content?.["m.relates_to"];
++      return raw?.event_id === eventId && typeof raw.sender === "string" && raw.state_key === undefined &&
++        (raw.room_id === undefined || raw.room_id === this.roomId) &&
++        relation?.rel_type === THREAD_RELATION_TYPE.name && relation.event_id === threadId;
++    });
++    const preview = previews[0];
++    if (preview) {
++      const target = new MatrixEvent(preview.raw);
++      if (!this.mayRedact(redaction, target, batch)) return batch.length ? this.rejectRedaction(redaction) : undefined;
++      // Keep detached copies that are no longer on the root (or have a stale bundle) from coming back.
++      this.redactedBundledEdits.add(eventId);
++      for (const { raw } of previews) new MatrixEvent(raw).makeRedacted(redaction, this, false);
++      if (emitRedaction) this.emit(RoomEvent.Redaction, redaction, this, preview.threadId);
++      return;
++    }
 +    const timelines = [this.getUnfilteredTimelineSet(), ...threads.map(thread => thread.timelineSet)].flatMap(timelineSet => timelineSet.getTimelines());
 +    const events = [...timelines.flatMap(timeline => timeline.getEvents()), ...threads.flatMap(thread => [thread.rootEvent, thread.replyToEvent]), ...this.knownEvents.values()];
-+    // A thread's summary bundles its latest event, and MindRoom's previews of its latest reply and title, each
-+    // with its edit, and may hold the only copy of a reply. Each copy wraps the summary's own event, so dropping
-+    // the edit from the copy drops it from the summary too.
-+    const summarized = threads.flatMap(thread => Object.values(thread.rootEvent?.getServerAggregatedRelation(THREAD_RELATION_TYPE.name) ?? {}).filter(raw => raw?.unsigned?.["m.relations"]?.[RelationType.Replace]?.event_id === editId).map(raw => new MatrixEvent(raw)));
-+    for (const event of new Set([...events, ...summarized])) {
++    // Wrapping the raw preview in place also drops its edit from the root's bundle.
++    const bundledReplies = summarized.filter(({ raw }) => raw?.unsigned?.["m.relations"]?.[RelationType.Replace]?.event_id === eventId).map(({ raw }) => new MatrixEvent(raw));
++    for (const event of new Set([...events, ...bundledReplies])) {
 +      if (!event) continue;
 +      const bundled = event.getServerAggregatedRelation(RelationType.Replace);
-+      if (bundled?.event_id !== editId && event.replacingEvent()?.getId() !== editId) continue;
++      if (bundled?.event_id !== eventId && event.replacingEvent()?.getId() !== eventId) continue;
 +      if (event.isRedacted()) continue;
 +      // Only the message's sender's edit may replace it, so the message stands in for the edit.
 +      if (!this.mayRedact(redaction, event, batch)) return batch.length ? this.rejectRedaction(redaction) : undefined;
-+      this.redactedBundledEdits.add(editId);
++      this.redactedBundledEdits.add(eventId);
 +      const shownEditId = event.replacingEvent()?.getId();
-+      if (bundled?.event_id === editId) {
++      if (bundled?.event_id === eventId) {
 +        const relations = _objectSpread({}, event.getUnsigned()["m.relations"]);
 +        delete relations[RelationType.Replace];
 +        event.setUnsigned(_objectSpread(_objectSpread({}, event.getUnsigned()), {}, {
@@ -3179,11 +3189,11 @@ index 4dd18d1..c06e3a3 100644
 +      }
 +      // The message's relations may hold the edit where no timeline does, as one fetched with them.
 +      const edits = this.relations.getChildEventsForEvent(event.getId(), RelationType.Replace, event.getType());
-+      const held = edits?.getRelations().find(edit => edit.getId() === editId);
++      const held = edits?.getRelations().find(edit => edit.getId() === eventId);
 +      if (held) void edits?.removeEvent(held);
 +      // A copy that shows another edit keeps it. One that showed this edit stops at once; the sender's
 +      // previous edit may still have to decrypt.
-+      if ((shownEditId ?? event.replacingEventId()) !== editId) continue;
++      if ((shownEditId ?? event.replacingEventId()) !== eventId) continue;
 +      event.makeReplaced();
 +      void edits?.updateTargetEventReplacement();
 +    }
@@ -3218,7 +3228,7 @@ index 4dd18d1..c06e3a3 100644
  
      // Implement MSC3531: hiding messages.
      if (event.isVisibilityEvent()) {
-@@ -2247,7 +2465,8 @@ export class Room extends ReadReceipt {
+@@ -2247,7 +2478,8 @@ export class Room extends ReadReceipt {
      // Done after adding the event because otherwise the app would get a read receipt
      // pointing to an event that wasn't yet in the timeline
      // Don't synthesize RR for m.room.redaction as this causes the RR to go missing.
@@ -3228,7 +3238,7 @@ index 4dd18d1..c06e3a3 100644
        this.addReceipt(synthesizeReceipt(event.sender.userId, event, ReceiptType.Read), true);
  
        // Any live events from a user could be taken as implicit
-@@ -2415,11 +2634,16 @@ export class Room extends ReadReceipt {
+@@ -2415,11 +2647,16 @@ export class Room extends ReadReceipt {
      localEvent.handleRemoteEcho(remoteEvent.event);
      const {
        shouldLiveInRoom,
@@ -3247,7 +3257,7 @@ index 4dd18d1..c06e3a3 100644
      if (shouldLiveInRoom) {
        for (const timelineSet of this.timelineSets) {
          // if it's already in the timeline, update the timeline map. If it's not, add it.
-@@ -2521,7 +2745,7 @@ export class Room extends ReadReceipt {
+@@ -2521,7 +2758,7 @@ export class Room extends ReadReceipt {
      if (!redactId) {
        return;
      }
@@ -3256,7 +3266,7 @@ index 4dd18d1..c06e3a3 100644
      if (redactedEvent) {
        redactedEvent.unmarkLocallyRedacted();
        // re-render after undoing redaction
-@@ -2544,6 +2768,11 @@ export class Room extends ReadReceipt {
+@@ -2544,6 +2781,11 @@ export class Room extends ReadReceipt {
      }
    }
  
@@ -3268,7 +3278,7 @@ index 4dd18d1..c06e3a3 100644
    /**
     * Add some events to this room. This can include state events, message
     * events and typing notifications. These events are treated as "live" so
-@@ -2580,57 +2809,73 @@ export class Room extends ReadReceipt {
+@@ -2580,57 +2822,73 @@ export class Room extends ReadReceipt {
  
      // List of extra events to check for being parents of any relations encountered
      const neighbouringEvents = [...events];
@@ -8651,7 +8661,7 @@ index e3dc0b8..4a64135 100644
          }
  
 diff --git a/node_modules/matrix-js-sdk/src/models/room.ts b/node_modules/matrix-js-sdk/src/models/room.ts
-index f01b44c..77c59c1 100644
+index f01b44c..67a629a 100644
 --- a/node_modules/matrix-js-sdk/src/models/room.ts
 +++ b/node_modules/matrix-js-sdk/src/models/room.ts
 @@ -27,6 +27,7 @@ import { getHttpUriForMxc } from "../content-repo.ts";
@@ -8709,7 +8719,7 @@ index f01b44c..77c59c1 100644
 +     * room has it registered (createThread to onThreadDelete); its timeline set reports each change.
 +     */
 +    private threadEventIdCounts = new Map<string, number>();
-+    /** MindRoom: the edits a redaction dropped from a message's bundle (dropRedactedBundledEdit), by ID. */
++    /** MindRoom: redactions taken for events known only through bundles (edits or thread previews), by ID. */
 +    public readonly redactedBundledEdits = new Set<string>();
 +    /** MindRoom: the room's unread counts as the server sent them last (sync.ts), also in an encrypted room. */
 +    public serverUnreadNotifications?: { notification_count?: number; highlight_count?: number };
@@ -9069,20 +9079,50 @@ index f01b44c..77c59c1 100644
  
          // TODO: we stash user displaynames (among other things) in
          // RoomMember objects which are then attached to other events
-@@ -2644,7 +2800,89 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2644,7 +2800,112 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          }
      }
  
 -    public readonly tryApplyRedaction = (event: MatrixEvent): void => {
 +    /**
-+     * MindRoom: a message's newest edit can reach the client only bundled with the message, which shows it although
-+     * the room holds no event for the edit's redaction to apply to. A redaction by someone who may redact the edit
-+     * drops it from the bundle of each copy of the message the room holds, and records it in redactedBundledEdits. A
-+     * copy that showed it shows its original content at once; the message's relations then put back the newest other
-+     * edit of its sender they hold.
++     * MindRoom: handle a redaction when the target is only in a bundle, not indexed by the room.
++     * For an edit, drop it from the copies of its message and restore the next readable edit.
 +     */
-+    private dropRedactedBundledEdit(redaction: MatrixEvent, editId: string, batch: MatrixEvent[]): void {
++    private dropRedactedBundledEvent(
++        redaction: MatrixEvent,
++        eventId: string,
++        batch: MatrixEvent[],
++        emitRedaction: boolean,
++    ): void {
 +        const threads = this.getThreads();
++        const summarized = threads.flatMap((thread) =>
++            Object.values(
++                thread.rootEvent?.getServerAggregatedRelation<Record<string, Partial<IEvent>>>(THREAD_RELATION_TYPE.name) ??
++                    {},
++            ).map((raw) => ({ raw, threadId: thread.id })),
++        );
++        // A title can be the latest_event while the withdrawn reply appears only in a preview slot.
++        const previews = summarized.filter(({ raw, threadId }) => {
++            const relation = raw?.content?.["m.relates_to"];
++            return (
++                raw?.event_id === eventId &&
++                typeof raw.sender === "string" &&
++                raw.state_key === undefined &&
++                (raw.room_id === undefined || raw.room_id === this.roomId) &&
++                relation?.rel_type === THREAD_RELATION_TYPE.name &&
++                relation.event_id === threadId
++            );
++        });
++        const preview = previews[0];
++        if (preview) {
++            const target = new MatrixEvent(preview.raw);
++            if (!this.mayRedact(redaction, target, batch)) return batch.length ? this.rejectRedaction(redaction) : undefined;
++            // Keep detached copies that are no longer on the root (or have a stale bundle) from coming back.
++            this.redactedBundledEdits.add(eventId);
++            for (const { raw } of previews) new MatrixEvent(raw).makeRedacted(redaction, this, false);
++            if (emitRedaction) this.emit(RoomEvent.Redaction, redaction, this, preview.threadId);
++            return;
++        }
 +        const timelines = [this.getUnfilteredTimelineSet(), ...threads.map((thread) => thread.timelineSet)].flatMap(
 +            (timelineSet) => timelineSet.getTimelines(),
 +        );
@@ -9091,38 +9131,31 @@ index f01b44c..77c59c1 100644
 +            ...threads.flatMap((thread) => [thread.rootEvent, thread.replyToEvent]),
 +            ...this.knownEvents.values(),
 +        ];
-+        // A thread's summary bundles its latest event, and MindRoom's previews of its latest reply and title, each
-+        // with its edit, and may hold the only copy of a reply. Each copy wraps the summary's own event, so dropping
-+        // the edit from the copy drops it from the summary too.
-+        const summarized = threads.flatMap((thread) =>
-+            Object.values(
-+                thread.rootEvent?.getServerAggregatedRelation<Record<string, Partial<IEvent>>>(THREAD_RELATION_TYPE.name) ??
-+                    {},
-+            )
-+                .filter((raw) => raw?.unsigned?.["m.relations"]?.[RelationType.Replace]?.event_id === editId)
-+                .map((raw) => new MatrixEvent(raw)),
-+        );
-+        for (const event of new Set([...events, ...summarized])) {
++        // Wrapping the raw preview in place also drops its edit from the root's bundle.
++        const bundledReplies = summarized
++            .filter(({ raw }) => raw?.unsigned?.["m.relations"]?.[RelationType.Replace]?.event_id === eventId)
++            .map(({ raw }) => new MatrixEvent(raw));
++        for (const event of new Set([...events, ...bundledReplies])) {
 +            if (!event) continue;
 +            const bundled = event.getServerAggregatedRelation<IAggregatedRelation>(RelationType.Replace);
-+            if (bundled?.event_id !== editId && event.replacingEvent()?.getId() !== editId) continue;
++            if (bundled?.event_id !== eventId && event.replacingEvent()?.getId() !== eventId) continue;
 +            if (event.isRedacted()) continue;
 +            // Only the message's sender's edit may replace it, so the message stands in for the edit.
 +            if (!this.mayRedact(redaction, event, batch)) return batch.length ? this.rejectRedaction(redaction) : undefined;
-+            this.redactedBundledEdits.add(editId);
++            this.redactedBundledEdits.add(eventId);
 +            const shownEditId = event.replacingEvent()?.getId();
-+            if (bundled?.event_id === editId) {
++            if (bundled?.event_id === eventId) {
 +                const relations = { ...event.getUnsigned()["m.relations"] };
 +                delete relations[RelationType.Replace];
 +                event.setUnsigned({ ...event.getUnsigned(), "m.relations": relations });
 +            }
 +            // The message's relations may hold the edit where no timeline does, as one fetched with them.
 +            const edits = this.relations.getChildEventsForEvent(event.getId()!, RelationType.Replace, event.getType());
-+            const held = edits?.getRelations().find((edit) => edit.getId() === editId);
++            const held = edits?.getRelations().find((edit) => edit.getId() === eventId);
 +            if (held) void edits?.removeEvent(held);
 +            // A copy that shows another edit keeps it. One that showed this edit stops at once; the sender's
 +            // previous edit may still have to decrypt.
-+            if ((shownEditId ?? event.replacingEventId()) !== editId) continue;
++            if ((shownEditId ?? event.replacingEventId()) !== eventId) continue;
 +            event.makeReplaced();
 +            void edits?.updateTargetEventReplacement();
 +        }
@@ -9160,7 +9193,7 @@ index f01b44c..77c59c1 100644
          // FIXME: apply redactions to notification list
  
          // NB: We continue to add the redaction event to the timeline at the
-@@ -2655,7 +2893,13 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2655,7 +2916,13 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
              const redactId = event.event.redacts;
  
              // if we know about this event, redact its contents now.
@@ -9175,7 +9208,7 @@ index f01b44c..77c59c1 100644
              if (redactId) {
                  try {
                      this.stickyEvents.handleRedaction(redactedEvent || redactId);
-@@ -2665,7 +2909,10 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2665,7 +2932,10 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
                  }
              }
              if (redactedEvent) {
@@ -9183,11 +9216,11 @@ index f01b44c..77c59c1 100644
 +                for (const thread of this.threads.values()) removeElement(thread.replayEvents ?? [], (e) => e === redactedEvent);
 +                this.applyEventAsRedaction(event, redactedEvent, emitRedaction);
 +            } else if (redactId) {
-+                this.dropRedactedBundledEdit(event, redactId, batch);
++                this.dropRedactedBundledEvent(event, redactId, batch, emitRedaction);
              }
          } else if (event.getType() === EventType.RoomMember) {
              const membership = event.getContent()["membership"];
-@@ -2701,13 +2948,18 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2701,13 +2971,18 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
                      return c;
                  }, []);
              for (const toRedact of events) {
@@ -9209,7 +9242,7 @@ index f01b44c..77c59c1 100644
  
          // Implement MSC3531: hiding messages.
          if (event.isVisibilityEvent()) {
-@@ -2767,7 +3019,8 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2767,7 +3042,8 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          // Done after adding the event because otherwise the app would get a read receipt
          // pointing to an event that wasn't yet in the timeline
          // Don't synthesize RR for m.room.redaction as this causes the RR to go missing.
@@ -9219,7 +9252,7 @@ index f01b44c..77c59c1 100644
              this.addReceipt(synthesizeReceipt(event.sender.userId, event, ReceiptType.Read), true);
  
              // Any live events from a user could be taken as implicit
-@@ -2944,10 +3197,14 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2944,10 +3220,14 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          // any, which is good, because we don't want to try decoding it again).
          localEvent.handleRemoteEcho(remoteEvent.event);
  
@@ -9237,7 +9270,7 @@ index f01b44c..77c59c1 100644
  
          if (shouldLiveInRoom) {
              for (const timelineSet of this.timelineSets) {
-@@ -3060,7 +3317,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -3060,7 +3340,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          if (!redactId) {
              return;
          }
@@ -9246,7 +9279,7 @@ index f01b44c..77c59c1 100644
          if (redactedEvent) {
              redactedEvent.unmarkLocallyRedacted();
              // re-render after undoing redaction
-@@ -3091,6 +3348,11 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -3091,6 +3371,11 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          }
      }
  
@@ -9258,7 +9291,7 @@ index f01b44c..77c59c1 100644
      /**
       * Add some events to this room. This can include state events, message
       * events and typing notifications. These events are treated as "live" so
-@@ -3125,65 +3387,81 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -3125,65 +3410,81 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          // List of extra events to check for being parents of any relations encountered
          const neighbouringEvents = [...events];
  
