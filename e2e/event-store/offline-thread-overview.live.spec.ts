@@ -2,7 +2,7 @@ import { devices, expect, test } from '@playwright/test';
 import { getHomeserver, getPrimaryCredentials } from '../env';
 import { readSessionStore } from '../helpers/accounts';
 import { loginWithPassword } from '../helpers/auth';
-import { COMPACT_VIEW, walkCompactCards } from '../helpers/compactCards';
+import { COMPACT_VIEW, expectCompactCardCount, walkCompactCards } from '../helpers/compactCards';
 import {
   createPrivateRoom,
   loginToMatrix,
@@ -159,8 +159,9 @@ test('restores all 400 downloaded threads behind a long room history while offli
     timeout: 5_000,
   });
   const view = reopened.locator(COMPACT_VIEW);
-  const first = `[data-thread-root-id="${roots[0]}"]`;
-  const second = `[data-thread-root-id="${roots[1]}"]`;
+  await expectCompactCardCount(view, 400, { timeout: 5_000 });
+  const first = `button[data-thread-root-id="${roots[0]}"]:not([inert] *)`;
+  const second = `button[data-thread-root-id="${roots[1]}"]:not([inert] *)`;
   await walkCompactCards(view, first);
   await expect(view.locator(first)).toContainText('Saved overview summary', { timeout: 5_000 });
   await walkCompactCards(view, second);
