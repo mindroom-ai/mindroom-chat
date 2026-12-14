@@ -2,24 +2,15 @@ import {
   type ComponentProps,
   type DragEvent,
   type MouseEvent,
-  type SyntheticEvent,
   useContext,
   useRef,
   useState,
 } from 'react';
-import { useTranslation } from 'react-i18next';
-import { Text } from 'folds';
-import { externalOpenProps, isDesktopApp } from '../lib/nativeShell';
-import { ActionDialog } from '../ui/ActionDialog';
-import { KitButton } from '../ui/kit/Button';
-import { SheetActions } from '../ui/kit/PropertyList';
+import { isDesktopApp } from '../lib/nativeShell';
+import { ExternalLinkDialog } from './ExternalLinkDialog';
 import { MessageLink } from './MessageLink';
-import { displayAddress, linkTextMisleads } from './linkDestination';
+import { linkTextMisleads } from './linkDestination';
 import { MessageLinkCardContext, MessageLinkHostContext } from './messageLinkCards';
-
-// The dialog renders in a portal, but React passes its events up through the link's ancestors,
-// such as a thread card that opens its thread on a click; they stop at the dialog.
-const stop = (evt: SyntheticEvent) => evt.stopPropagation();
 
 /**
  * A message link that names its real address on hover (its title, whatever the message's HTML
@@ -33,7 +24,6 @@ export function CheckedMessageLink({
   passive,
   ...props
 }: ComponentProps<typeof MessageLink> & { passive?: boolean }) {
-  const { t } = useTranslation();
   const { href } = props;
   const [asking, setAsking] = useState(false);
   const anchor = useRef<HTMLAnchorElement | null>(null);
@@ -107,31 +97,7 @@ export function CheckedMessageLink({
         onDragStart={handleDragStart}
       />
       {asking && href && (
-        <span onClick={stop} onKeyDown={stop} role="presentation">
-          <ActionDialog
-            label={t('mindroomUi.messages.linkCheck.title')}
-            onClose={() => setAsking(false)}
-            busy={false}
-          >
-            <Text size="T300">{t('mindroomUi.messages.linkCheck.description')}</Text>
-            <Text
-              as="p"
-              size="T300"
-              dir="ltr"
-              style={{ overflowWrap: 'anywhere', fontFamily: 'monospace', marginBlock: 0 }}
-            >
-              {displayAddress(href)}
-            </Text>
-            <SheetActions layout="stacked">
-              <KitButton tone="primary" {...externalOpenProps(href)} onClick={open}>
-                {t('mindroomUi.messages.linkCheck.open')}
-              </KitButton>
-              <KitButton tone="neutral" onClick={() => setAsking(false)}>
-                {t('threadActions.cancel')}
-              </KitButton>
-            </SheetActions>
-          </ActionDialog>
-        </span>
+        <ExternalLinkDialog href={href} mismatch onOpen={open} onClose={() => setAsking(false)} />
       )}
     </>
   );

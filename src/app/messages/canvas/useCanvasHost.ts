@@ -1,11 +1,21 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  type MouseEvent,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { EventStatus, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { useTranslation } from 'react-i18next';
 import {
   canvasDocumentKey,
   CANVAS_ESCAPE_MESSAGE,
+  CANVAS_LINK_MESSAGE,
   CANVAS_SUBMIT_MESSAGE,
   canvasFrameWindow,
+  readCanvasLinkRequest,
   type CanvasColorScheme,
   type CanvasSaved,
 } from './canvasDocument';
@@ -22,6 +32,7 @@ import {
 import type { CanvasTheme } from './canvasTheme';
 import { useLocalEchoStatus } from '../useLocalEchoStatus';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
+import { isDesktopApp } from '../../lib/nativeShell';
 import { uploadLongTextSidecar } from '../../matrix/send/longTextSidecarUpload';
 
 /** A new snapshot cannot be sent by a click that was already on its way. */
@@ -145,6 +156,7 @@ export function useCanvasHost({
   const docKey = useMemo(() => canvasDocumentKey(doc), [doc]);
   const frameKey = `${displayed.revisionEventId}:${docKey}:${buildKey}`;
   const [escapedFrame, setEscapedFrame] = useState<string>();
+  const [linkRequest, setLinkRequest] = useState<{ href: string; wrapper: Window; key: string }>();
   const [staged, setStaged] = useState<Staged>();
   // Once sent, an answer belongs to the SDK and the timeline; the host only shows its status.
   const [lastAnswer, setLastAnswer] = useState<SentAnswer>();
@@ -235,6 +247,7 @@ export function useCanvasHost({
     pageErrorsNow.current = NO_PAGE_ERRORS;
     seenErrors.current = new Set();
     setPageErrors(NO_PAGE_ERRORS);
+    setLinkRequest(undefined);
   }, [frameKey]);
 
   // An update loads at once unless it would discard work the user has not sent.
@@ -325,6 +338,17 @@ export function useCanvasHost({
         if (event.data?.type === CANVAS_ESCAPE_MESSAGE) {
           // The wrapper reports that the canvas frame tried to load something else.
           setEscapedFrame(currentFrameKey.current);
+          return;
+        }
+        if (event.data?.type === CANVAS_LINK_MESSAGE) {
+          const href = readCanvasLinkRequest(event.data);
+          if (href !== undefined) {
+            const key = currentFrameKey.current;
+            // A page cannot replace the address while the user is reviewing it.
+            setLinkRequest((current) =>
+              current?.key === key && current.wrapper === wrapper ? current : { href, wrapper, key }
+            );
+          }
           return;
         }
         stageSubmission(event, wrapper, true);
@@ -536,6 +560,27 @@ export function useCanvasHost({
     if (loads.current.count > 1) setEscapedFrame(frameKey);
   }, [frameKey]);
 
+  const escaped = escapedFrame === frameKey;
+  const linkDialog =
+    !escaped && !displayed.status && linkRequest?.key === frameKey
+      ? {
+          href: linkRequest.href,
+          onClose: () => setLinkRequest(undefined),
+          onOpen: (event: MouseEvent<HTMLButtonElement>) => {
+            if (
+              !event.nativeEvent.isTrusted ||
+              linkRequest.wrapper !== frameRef.current?.contentWindow
+            ) {
+              event.preventDefault();
+              return;
+            }
+            setLinkRequest(undefined);
+            // Electron's existing trusted-click handler takes the button's data-open-external.
+            if (!isDesktopApp()) window.open(linkRequest.href, '_blank', 'noopener,noreferrer');
+          },
+        }
+      : undefined;
+
   return {
     frameRef,
     displayed,
@@ -556,7 +601,8 @@ export function useCanvasHost({
     report: handleReport,
     updateAvailable,
     loadUpdate: () => setDisplayed({ ...canvas, colorScheme, theme }),
-    escaped: escapedFrame === frameKey,
+    escaped,
+    linkDialog,
     handleLoad,
     // An answer waiting or sending belongs to the version shown, so the version stays until it resolves.
     locked: !!staged || busy,

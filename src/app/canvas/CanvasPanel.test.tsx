@@ -127,6 +127,8 @@ vi.mock('react-i18next', async () => {
   return { useTranslation: () => ({ t: translateFromEn }) };
 });
 
+vi.mock('../rich-text/ExternalLinkDialog', () => ({ ExternalLinkDialog: () => null }));
+
 vi.mock('../ui/panels/PanelFrame.css', () => ({
   STRIP_WIDTH: 40,
   Strip: 'Strip',

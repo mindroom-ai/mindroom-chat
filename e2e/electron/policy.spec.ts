@@ -8,6 +8,8 @@ import { startMockMatrixServer } from '../helpers/mockMatrixServer';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const REMOTE_ASSET_URL = 'https://assets.example.test/pixel.png';
+const FIELD_NOTES_URL = 'https://example.org/field-notes';
+const MAP_URL = 'https://example.org/trail-map#overview';
 const PIXEL_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
   'base64'
@@ -64,6 +66,13 @@ const buildInteractiveCanvasHtml = (label: string, probeUrl: string): string => 
   <button id="inc" type="button">Increment</button>
   <button id="save" type="button">Save State</button>
   <button id="escape-inner" type="button">Escape Inner</button>
+  <div>
+    <a id="notes" href="${FIELD_NOTES_URL}"><span>Read the field notes</span></a>
+    <a id="map" href="${MAP_URL}" target="_blank">View trail map</a>
+    <a id="handled" href="${FIELD_NOTES_URL}">Handled by canvas</a>
+    <a id="unsafe" href="https://example.org/private?access_token=example" target="_blank">Private link</a>
+    <button id="scripted" type="button">Scripted link</button>
+  </div>
   <div id="bars"></div>
   <pre id="meta">pending</pre>
 </div>
@@ -90,6 +99,13 @@ const buildInteractiveCanvasHtml = (label: string, probeUrl: string): string => 
   });
   document.getElementById('escape-inner').addEventListener('click', () => {
     window.location.assign('about:blank');
+  });
+  window.addEventListener('click', (event) => {
+    if (event.target.id === 'handled') event.preventDefault();
+  });
+  document.getElementById('scripted').addEventListener('click', () => {
+    document.getElementById('map').click();
+    window.open(${JSON.stringify(MAP_URL)});
   });
   let d3Ok = false;
   try {
@@ -467,7 +483,7 @@ test.describe('Electron script policy and canvas frame', () => {
     const session = await launchDesktop();
     let remoteAssetHits = 0;
     try {
-      const { page } = session;
+      const { app, page } = session;
       await page.context().route(REMOTE_ASSET_URL, (route) => {
         remoteAssetHits += 1;
         return route.fulfill({ status: 200, contentType: 'image/png', body: PIXEL_PNG });
@@ -638,6 +654,16 @@ test.describe('Electron script policy and canvas frame', () => {
         return inner;
       };
 
+      const externalOpens = () =>
+        app.evaluate(
+          () =>
+            (globalThis as { __mindroomTestTelemetry?: { externalOpens: string[] } })
+              .__mindroomTestTelemetry?.externalOpens ?? []
+        );
+      const linkDialog = page.getByRole('dialog', { name: 'Open this link?' });
+      const openLink = linkDialog.getByRole('button', { name: 'Open link' });
+      const cancelLink = linkDialog.getByRole('button', { name: 'Cancel' });
+
       // 1. Inline canvas works with script, button, pinned d3, opaque origin, no bridge, fetch refused.
       const inlineInner = await assertCanvasWorks('iframe[title="Policy Canvas"]', 'v1-inline');
       expect(mock.probeHits()).toBe(0);
@@ -645,6 +671,32 @@ test.describe('Electron script policy and canvas frame', () => {
       await expect(inlineInner.locator('#remote')).toHaveText('off');
       expect(remoteAssetHits).toBe(0);
       await expect(inlineInner.locator('#saved')).toHaveText('none');
+
+      // Real clicks on a scripted opener, an opted-out anchor and a policy-denied URL do nothing.
+      for (const id of ['scripted', 'handled', 'unsafe']) {
+        await inlineInner.locator(`#${id}`).click();
+        await expect(linkDialog).not.toBeVisible();
+      }
+      const notes = inlineInner.locator('#notes');
+      await notes.click();
+      await expect(linkDialog.getByText(FIELD_NOTES_URL, { exact: true })).toBeVisible();
+      await cancelLink.click();
+      await expect(linkDialog).not.toBeVisible();
+      expect(await externalOpens()).toEqual([]);
+
+      await notes.press('Enter');
+      await expect(linkDialog.getByText(FIELD_NOTES_URL, { exact: true })).toBeVisible();
+      // A second intent cannot swap the URL; clicking the host button from script cannot open it.
+      await notes.evaluate((_, href) => {
+        window.parent.postMessage({ type: 'mindroom.canvas.link', version: 1, href }, '*');
+      }, MAP_URL);
+      await openLink.evaluate((button: HTMLButtonElement) => button.click());
+      await expect(linkDialog.getByText(FIELD_NOTES_URL, { exact: true })).toBeVisible();
+      expect(await externalOpens()).toEqual([]);
+      await openLink.click();
+      await expect(linkDialog).not.toBeVisible();
+      await expect.poll(externalOpens).toEqual([FIELD_NOTES_URL]);
+      await expect(inlineInner.locator('#count')).toHaveText('1');
 
       // 2a. Navigating the wrapper frame itself restarts the inline canvas with the same document and runs again.
       await markBeforeRemount('iframe[title="Policy Canvas"]');
@@ -744,6 +796,7 @@ test.describe('Electron script policy and canvas frame', () => {
               canvas: {
                 title: 'Policy Canvas',
                 html: buildInteractiveCanvasHtml('v3-panel', probeUrl),
+                raw: true,
                 libraries: ['d3'],
               },
             },
@@ -754,7 +807,26 @@ test.describe('Electron script policy and canvas frame', () => {
       await expect(loadPanelUpdate).toBeVisible({ timeout: 15_000 });
       await markBeforeRemount('aside iframe[title="Policy Canvas"]');
       await loadPanelUpdate.click();
-      await assertCanvasWorks('aside iframe[title="Policy Canvas"]', 'v3-panel', true);
+      const panelInner = await assertCanvasWorks(
+        'aside iframe[title="Policy Canvas"]',
+        'v3-panel',
+        true
+      );
+
+      // The raw panel's _blank anchor also asks, including on middle click.
+      const map = panelInner.locator('#map');
+      await map.click({ button: 'middle' });
+      await expect(linkDialog.getByText(MAP_URL, { exact: true })).toBeVisible();
+      await cancelLink.click();
+      await expect(linkDialog).not.toBeVisible();
+      expect(await externalOpens()).toEqual([FIELD_NOTES_URL]);
+      await map.click();
+      await expect(linkDialog.getByText(MAP_URL, { exact: true })).toBeVisible();
+      await openLink.click();
+      await expect(linkDialog).not.toBeVisible();
+      await expect.poll(externalOpens).toEqual([FIELD_NOTES_URL, MAP_URL]);
+      expect(app.windows()).toHaveLength(1);
+      await expect(panelInner.locator('#count')).toHaveText('1');
 
       // Escape the wrapper frame in the panel after the document change -> shown as escaped.
       await page
