@@ -130,7 +130,10 @@ for (const viewport of [
 
         await loginWithPassword(page, { homeserver, ...credentials });
         await openRoute(page, `/home/${encodeURIComponent(roomId)}`);
-        const roomHeader = page.locator('header').filter({ hasText: ROOM_NAME });
+        const header = '[data-room-header] > header';
+        const roomHeader = page
+          .locator(`${header}:not([data-testid="thread-column"] *)`)
+          .filter({ hasText: ROOM_NAME });
         await expect(roomHeader).toBeVisible();
         const topic = roomHeader.getByRole('button', { name: ROOM_TOPIC, includeHidden: true });
         // Phone widths (up to 750 px) leave the topic out of the room header.
@@ -149,12 +152,17 @@ for (const viewport of [
           page,
           `/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(rootId)}`
         );
-        const banner = page.locator('[data-thread-context-banner]');
+        // A filling thread has its own copy of the room header, above its banner.
+        const column = page.getByTestId('thread-column');
+        const threadHeader = column.locator(header).filter({ hasText: ROOM_NAME });
+        const banner = column.locator('[data-thread-context-banner]');
+        const footer = column.locator('[data-footer-of="thread"]');
+        const following = '[data-room-following]';
         await expect(banner.locator('[data-thread-context-summary]')).toHaveText(SUMMARY);
-        await expect(page.getByText('Step 8:', { exact: false })).toBeInViewport();
+        await expect(column.getByText('Step 8:', { exact: false })).toBeInViewport();
         const more = banner.getByRole('button', { name: 'Thread options' });
         await expect(more).toBeVisible();
-        const scroll = page.locator('[data-thread-count]').locator('xpath=../..');
+        const scroll = column.locator('[data-thread-count]').locator('xpath=../..');
         await expect
           .poll(() =>
             scroll.evaluate(
@@ -165,7 +173,7 @@ for (const viewport of [
         await page.screenshot({ path: testInfo.outputPath('thread.png') });
 
         const bannerBox = (await banner.boundingBox())!;
-        const composerBox = (await page.locator('[data-footer-of="thread"]').boundingBox())!;
+        const composerBox = (await footer.boundingBox())!;
         const visibleMessages = composerBox.y - (bannerBox.y + bannerBox.height);
         await testInfo.attach('geometry', {
           body: JSON.stringify({ bannerBox, composerBox, visibleMessages }, null, 2),
@@ -173,8 +181,8 @@ for (const viewport of [
         });
 
         if (viewport.shortChrome) {
-          await expect(roomHeader).toBeAttached();
-          await expect(roomHeader, 'the thread banner replaces the room header').toBeHidden();
+          await expect(threadHeader).toBeAttached();
+          await expect(threadHeader, 'the thread banner replaces the room header').toBeHidden();
           // Right below the app's top bar where a phone has one (667 wide), else at the top.
           expect(bannerBox.y - (await chromeTop(page))).toBeLessThan(12);
           expect(bannerBox.height, 'the thread banner is a single row').toBeLessThanOrEqual(48);
@@ -187,7 +195,7 @@ for (const viewport of [
             banner.getByText('fea', { exact: true }).filter({ visible: true })
           ).toHaveCount(0);
           // Who has read the latest message gives its line to the messages too.
-          await expect(page.locator('[data-room-following]')).toBeHidden();
+          await expect(column.locator(following)).toBeHidden();
           expect(visibleMessages / viewport.height).toBeGreaterThan(0.55);
 
           // Tags, pinning and resolving stay reachable from the actions menu. The banner is
@@ -215,24 +223,25 @@ for (const viewport of [
 
           // Rotating re-measures the header inset the sticky banner sits under.
           await page.setViewportSize({ width: viewport.height, height: viewport.width });
-          await expect(roomHeader).toBeVisible();
+          await expect(threadHeader).toBeVisible();
           await expect
             .poll(async () => {
-              const header = (await roomHeader.boundingBox())!;
-              return (await banner.boundingBox())!.y - (header.y + header.height);
+              const headerBox = (await threadHeader.boundingBox())!;
+              return (await banner.boundingBox())!.y - (headerBox.y + headerBox.height);
             })
             .toBeGreaterThanOrEqual(0);
           await page.setViewportSize({ width: viewport.width, height: viewport.height });
-          await expect(roomHeader).toBeHidden();
+          await expect(threadHeader).toBeAttached();
+          await expect(threadHeader).toBeHidden();
           await expect
             .poll(async () => (await banner.boundingBox())!.y - (await chromeTop(page)))
             .toBeLessThan(12);
 
           // Leaving the thread brings the room header back.
-          await banner.locator('button').first().click();
+          await banner.getByRole('button', { name: 'Back', exact: true }).click();
           await expect(roomHeader).toBeVisible();
         } else {
-          await expect(roomHeader).toBeVisible();
+          await expect(threadHeader).toBeVisible();
           await expect(banner.getByText('Thread View', { exact: true })).toHaveCount(0);
           await expect(banner.getByRole('button', { name: 'Resolve' })).toBeVisible();
           // A compact banner leaves the tags to its menu.
@@ -240,7 +249,7 @@ for (const viewport of [
             banner.getByText('fea', { exact: true }).filter({ visible: true })
           ).toHaveCount(viewport.compactBanner ? 0 : 1);
           // No strip under the composer keeps room for the names any more.
-          await expect(page.locator('[data-room-footer] [data-room-following]')).toHaveCount(0);
+          await expect(footer.locator(following)).toHaveCount(0);
         }
       } finally {
         await matrixFetch(homeserver, `/rooms/${encodeURIComponent(roomId)}/leave`, {

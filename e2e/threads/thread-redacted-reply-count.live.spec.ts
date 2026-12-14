@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { getHomeserver } from '../env';
 import { loginWithPassword } from '../helpers/auth';
+import { COMPACT_VIEW, expectCompactCardCount, walkCompactCards } from '../helpers/compactCards';
 import { createRoom } from '../helpers/createRoom';
 import {
   createHiddenOverviewFilterState,
@@ -25,6 +26,7 @@ import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 const PASSWORD = 'thread-redacted-reply-count-password';
 const RUN = Date.now().toString(36);
 const REPLIES = 12;
+const LATER_NOTES = 30;
 
 type Account = MatrixSession & { username: string };
 
@@ -42,8 +44,9 @@ const register = async (homeserver: string, name: string): Promise<Account> => {
   return { ...(await loginToMatrix(homeserver, username, PASSWORD)), username };
 };
 
-const cardCount = (page: Page, rootId: string) =>
-  page.locator(`[data-thread-root-id="${rootId}"] [data-compact-card-reply-count="true"]`);
+const cardCountSelector = (rootId: string) =>
+  `[data-thread-root-id="${rootId}"] [data-compact-card-reply-count="true"]`;
+const cardCount = (page: Page, rootId: string) => page.locator(cardCountSelector(rootId));
 
 const check = async (page: Page, engine: string) => {
   const homeserver = getHomeserver();
@@ -78,7 +81,7 @@ const check = async (page: Page, engine: string) => {
     replies.push(reply);
   }
   // Later room messages push the thread's replies out of the synced window.
-  for (let index = 0; index < 30; index += 1) {
+  for (let index = 0; index < LATER_NOTES; index += 1) {
     // eslint-disable-next-line no-await-in-loop
     await send(writer, { msgtype: 'm.text', body: `Status note ${index + 1}: no blockers today.` });
   }
@@ -92,6 +95,10 @@ const check = async (page: Page, engine: string) => {
     filterState: createHiddenOverviewFilterState(),
   });
   await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+  const view = page.locator(COMPACT_VIEW);
+  // The later notes can leave the target outside the initial mounted window.
+  await expectCompactCardCount(view, LATER_NOTES + 1, { timeout: 30_000 });
+  await walkCompactCards(view, cardCountSelector(root));
   await expect(cardCount(page, root)).toHaveText(String(REPLIES), { timeout: 30_000 });
 
   // Edits and a reaction leave the count; a redacted older reply leaves it too.
