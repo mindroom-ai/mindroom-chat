@@ -91,6 +91,7 @@ export type AllThreadsListProps = {
   scrollMemory: ScrollAnchorMemory;
   scrollMemoryKey: string;
   isSettled: boolean;
+  countPending?: boolean;
   cachedRoots?: ReadonlyMap<string, LocalThreadSignalEvents>;
   checkpointRestored?: boolean;
   onViewport?: ReportScrollViewport;
@@ -127,6 +128,7 @@ export function AllThreadsList({
   scrollMemory,
   scrollMemoryKey,
   isSettled,
+  countPending = false,
   cachedRoots,
   checkpointRestored,
   onViewport,
@@ -258,6 +260,7 @@ export function AllThreadsList({
       columnsMode={columns}
       suppressColumns={showLoading || !!emptyKey}
       countsSettled={isSettled}
+      countPending={countPending}
       filterScopeKey={filterScopeKey}
       ignoredFilter={ignoredFilter}
       timeBands={timeBands}

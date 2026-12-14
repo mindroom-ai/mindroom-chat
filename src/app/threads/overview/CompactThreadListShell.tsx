@@ -66,6 +66,7 @@ type CompactThreadListShellProps = {
   columnsMode?: boolean;
   suppressColumns?: boolean;
   countsSettled?: boolean;
+  countPending?: boolean | undefined;
   emptyNeedsYouFiltered?: boolean;
   filterScopeKey?: string;
   ignoredFilter?: ThreadFilterState['ignored'];
@@ -351,6 +352,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           sectionOrder={sectionOrder}
           folded={folded}
           sectionCounts={sectionCounts}
+          countPending={props.countPending}
           emptyNeedsYouLabel={emptyNeedsYouLabel}
           bucketMotion={bucketMotion}
           bandBeforeId={bandBeforeId}
@@ -378,6 +380,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           groupDescriptors={groupDescriptors}
           folded={folded}
           sectionCounts={sectionCounts}
+          countPending={props.countPending}
           emptyNeedsYouLabel={emptyNeedsYouLabel}
           bucketMotion={bucketMotion}
           shownRows={shownRows}

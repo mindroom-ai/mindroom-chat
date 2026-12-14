@@ -434,7 +434,7 @@ export function RoomThreadOverview({
           onChange={(time) => onUpdateFilters((prev) => ({ ...prev, time }))}
         />
         <UnifiedFiltersPopover
-          ignoredCount={ignoredCount}
+          ignoredCount={countPending ? 0 : ignoredCount}
           hasMindroomAgents={hasMindroomAgents}
           hasAgentsOnlyToggle={Boolean(agentsOnlySwitch)}
           state={state}
@@ -446,7 +446,7 @@ export function RoomThreadOverview({
           savedViewsFacet={savedFacet}
           tagsFacet={{
             tags: availableTags,
-            counts: tagCounts,
+            counts: countPending ? undefined : tagCounts,
             selected: state.tags,
             onAdd: onAddTag,
             onRemove: onRemoveTag,

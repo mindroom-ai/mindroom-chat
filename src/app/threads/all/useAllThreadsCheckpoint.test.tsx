@@ -58,7 +58,15 @@ import {
   reply,
   root,
 } from './test-utils/checkpointFixtures';
-import { act, cleanup, render, renderHook, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { discardAllThreadsRoom } from '../../event-store/cache/db/cacheStoreAllThreads';
 import { clearRoomCachedContent } from '../../event-store/cache/db/cacheEviction';
@@ -3875,7 +3883,7 @@ it('restores older scoped facts without paging and never drops live roots', asyn
   });
   const space = visit.multi('space');
   expect(space.result.current.checkpoint.ready).toBe(false);
-  expect(space.result.current.displayKeys).toEqual([]);
+  expect(space.result.current.displayKeys).toEqual([live.key]);
   await waitFor(() => expect(space.result.current.displayKeys).toHaveLength(621));
   expect(space.result.current.result.entryByKey.get(live.key)).toBe(live);
   const read = vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint');
@@ -3957,6 +3965,88 @@ const stubResizeObserver = () =>
     }
   );
 
+it.each(['list', 'group', 'columns'] as const)(
+  'offers live Space %s cards on cold entry and immediate Back without partial counts',
+  async (layout) => {
+    stubResizeObserver();
+    await save(ORCHARD, 'Cached orchard notes');
+    const { room, space, store, wrapper } = coldVisit([ORCHARD, GARDEN]);
+    const live = liveBench(room);
+    const other = liveBench(room.client.getRoom(GARDEN)!, '$garden', 'Garden gate');
+    room.currentState.setStateEvents([
+      new MatrixEvent({
+        ...root().event,
+        type: MINDROOM_THREAD_TAGS_EVENT,
+        event_id: '$done-tag',
+        sender: ME,
+        state_key: JSON.stringify(['$done', RESOLVED_TAG]),
+        content: { set_by: ME, set_at: new Date().toISOString() },
+      }),
+      new MatrixEvent({
+        type: StateEvent.RoomMember,
+        room_id: ORCHARD,
+        sender: '@mindroom_gardener:example.org',
+        state_key: '@mindroom_gardener:example.org',
+        content: { membership: KnownMembership.Join },
+      }),
+    ]);
+    const done = liveBench(room, '$done', 'Done orchard notes');
+    vi.spyOn(compactColumnsAvailable, 'useCompactColumnsAvailable').mockReturnValue(true);
+    store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout });
+    store.set(getCompactRoomSectionsAtom(ME), { type: 'TOGGLE_FOLD', id: 'quiet' });
+    store.set(crossRoomThreadIndexAtom, {
+      ...store.get(crossRoomThreadIndexAtom),
+      entries: new Map([
+        [live.key, live],
+        [done.key, done],
+        [other.key, other],
+      ]),
+    });
+    store.set(roomThreadFilterAtomFamily(ME, space.roomId), {
+      ...createDefaultThreadFilterState(),
+      scope: { include: [`room:${ORCHARD}`] },
+    });
+    const cached = await loadAllThreadsCheckpoint(SESSION, [ORCHARD, GARDEN], { global: false });
+    let release!: () => void;
+    const pending = new Promise<typeof cached>((resolve) => {
+      release = () => resolve(cached);
+    });
+    vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint').mockReturnValue(pending);
+    const page = <AllThreadsView scope={{ kind: 'space', space }} />;
+    const view = render(page, { wrapper });
+    const count = () => view.container.querySelector('[data-thread-count]')?.textContent;
+    const expectEarly = () => {
+      expect.soft(screen.queryByText('Orchard bench')).not.toBeNull();
+      expect(screen.queryByText('Garden gate')).toBeNull();
+      expect(screen.queryByText('Cached orchard notes')).toBeNull();
+      expect.soft(view.container.querySelector('[data-space-threads-loading]')).toBeNull();
+      expect(count()).toBe('…');
+      const buckets = [...view.container.querySelectorAll('[data-workflow-count]')];
+      if (layout !== 'list') {
+        expect.soft(view.container.querySelector('[data-workflow-count="done"]')).not.toBeNull();
+        expect(screen.queryByText('Done orchard notes')).toBeNull();
+      }
+      for (const bucket of buckets) expect.soft(bucket.textContent).toBe('…');
+    };
+    expectEarly();
+    view.rerender(null); // Leave before the first local restore finishes, then go Back.
+    view.rerender(page);
+    expectEarly();
+    const before = screen.queryByText('Orchard bench');
+    // The room picker remains usable, but has no partial per-room totals.
+    fireEvent.click(view.container.querySelector('[data-filters-button]')!);
+    fireEvent.click(screen.getByRole('tab', { name: /^Rooms/ }));
+    const pickedRoom = () => document.querySelector(`[data-room-option="${ORCHARD}"]`);
+    const roomName = room.name || room.roomId;
+    expect(pickedRoom()?.textContent).toBe(roomName);
+    release();
+    await screen.findByText('Cached orchard notes');
+    expect(screen.getByText('Orchard bench')).toBe(before);
+    expect(count()).toBe('3');
+    expect(pickedRoom()?.textContent).toBe(`${roomName}3`);
+  }
+);
+
 it('keeps a room filter loading until a warm Space restores its cached matches', async () => {
   stubResizeObserver();
   await save(GARDEN, 'Cached garden notes');
@@ -3986,7 +4076,7 @@ it('keeps a room filter loading until a warm Space restores its cached matches',
   });
   vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint').mockReturnValueOnce(pending);
   view.rerender(page);
-  expect(view.container.querySelector('[data-thread-count]')?.textContent).toBe('0');
+  expect(view.container.querySelector('[data-thread-count]')?.textContent).toBe('…');
   expect(view.container.querySelector('[data-space-threads-loading]')).not.toBeNull();
   expect(screen.queryByText('No threads match current filters.')).toBeNull();
   release();
@@ -4033,7 +4123,7 @@ it.each(['columns', 'group'] as const)('keeps Space %s warm on return', async (l
     }
   };
   expect(count()).toBe('…');
-  expect(screen.queryByText('Orchard bench')).toBeNull();
+  expectOverview();
   await waitFor(() => expect(count()).toBe('2'));
   expectOverview();
 
@@ -4051,7 +4141,7 @@ it.each(['columns', 'group'] as const)('keeps Space %s warm on return', async (l
     });
   view.rerender(page);
   expect(read).toHaveBeenCalledOnce();
-  expect(count()).toBe('1');
+  expect(count()).toBe('…');
   expectOverview();
   release();
   await waitFor(() => expect(count()).toBe('2'));

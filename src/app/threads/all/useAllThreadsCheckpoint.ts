@@ -107,7 +107,7 @@ export function useAllThreadsCheckpoint({
   live,
   paused,
   global,
-  spaceShown = false,
+  showLiveWhileRestoring = false,
   scrollMemory,
   scopeKey,
   roomsVersion: { metadata, roomReads },
@@ -120,7 +120,7 @@ export function useAllThreadsCheckpoint({
   live: readonly CrossRoomThreadIndexEntry[];
   paused: boolean;
   global?: boolean;
-  spaceShown?: boolean;
+  showLiveWhileRestoring?: boolean;
   scrollMemory: ScrollAnchorMemory;
   scopeKey: string;
   roomsVersion: { metadata: number; roomReads?: ReadonlyMap<string, number> };
@@ -149,13 +149,10 @@ export function useAllThreadsCheckpoint({
   const [revision, refresh] = useReducer((n: number) => n + 1, 0);
   const [windowVersion, refreshWindow] = useReducer((n: number) => n + 1, 0);
   const ready =
-    paused ||
     !!visit.placement ||
     !visit.locationLease ||
     !isCacheStoreWriteLeaseCurrent(visit.locationLease) ||
     [...roomById.values()].every((room) => visit.rooms.get(room.roomId)?.room === room);
-  // Warm Space cards and counts need not wait, but empty states still use ready.
-  const displayReady = ready || (global === false && spaceShown && live.length > 0);
   const userId = engine ? mx.getSafeUserId() : '';
   const subscribe = useCallback(
     (notify: () => void) =>
@@ -294,7 +291,8 @@ export function useAllThreadsCheckpoint({
   const merged = useMemo(() => {
     // Receipts can change read boundaries for an entire room, never a different one.
     void [memberVersion, windowVersion];
-    if (!displayReady || !sessionId) return { entries: displayReady ? live : [] };
+    if (!ready || !sessionId)
+      return { entries: ready || paused || showLiveWhileRestoring ? live : [] };
     const entries = new Map<string, CrossRoomThreadIndexEntry>();
     const catalogue: Candidate[] = [];
     type Input = CrossRoomThreadIndexEntry | 'listed' | undefined;
@@ -387,7 +385,9 @@ export function useAllThreadsCheckpoint({
     });
     return { entries: [...entries.values()], roots, catalogue, workflowDeadline };
   }, [
-    displayReady,
+    ready,
+    paused,
+    showLiveWhileRestoring,
     global,
     live,
     memberVersion,
@@ -511,7 +511,6 @@ export function useAllThreadsCheckpoint({
     hasMore: !!visit.next,
     loadMore,
     ready,
-    displayReady,
     priority: visit.placement?.priority ?? NO_PRIORITY,
     coldPosition: visit.placement?.coldPosition ?? false,
     restored: !!visit.placement,

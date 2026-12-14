@@ -86,9 +86,14 @@ export function WorkflowBucketIcon({ id, motion }: BucketChromeProps) {
   );
 }
 
-export function WorkflowBucketCount({ id, value, motion }: BucketChromeProps & { value: number }) {
+export function WorkflowBucketCount({
+  id,
+  value,
+  motion,
+  pending,
+}: BucketChromeProps & { value: number; pending?: boolean | undefined }) {
   const { i18n } = useTranslation();
-  const bucket = motion?.get(id);
+  const bucket = pending ? undefined : motion?.get(id);
   const from = bucket?.prevCount;
   const turn = bucket?.turn ?? 0;
   const digits = (count: number) => localDigits(String(count), i18n?.language);
@@ -105,7 +110,7 @@ export function WorkflowBucketCount({ id, value, motion }: BucketChromeProps & {
           </span>
         )}
         <span key={`in-${turn}`} className={from === undefined ? undefined : css.RollIn}>
-          {digits(value)}
+          {pending ? '…' : digits(value)}
         </span>
       </span>
       {id === 'needsYou' && isGrowing(bucket) && (
