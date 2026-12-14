@@ -389,8 +389,11 @@ export const useToolbarClearance = (
             : [];
         });
         const blockers = [
-          ...folds,
-          ...canvases,
+          // Keep toolbarOffset's control gap when using a fallback placement too.
+          ...[...folds, ...canvases].map(({ top, bottom }) => ({
+            top: top - CONTROL_GAP_PX,
+            bottom: bottom + CONTROL_GAP_PX,
+          })),
           ...floats.flatMap(controlSpan),
           ...neighboringTargets,
         ];
