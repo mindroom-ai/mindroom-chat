@@ -10,6 +10,7 @@ import classNames from 'classnames';
 import { FocusTrap } from 'focus-trap-react';
 import { matchesHotkey } from '../shortcuts/shortcuts';
 import { Box, Icon, Icons, toRem, type IconSrc, type RectCords } from 'folds';
+import { BottomSheet } from '../ui/BottomSheet';
 import { PopOut } from '../ui/directional';
 import { IconButton, Menu } from '../ui/glass/GlassPrimitives';
 import { IconTooltip } from '../ui/IconTooltip';
@@ -33,6 +34,8 @@ type ComposerMenuButtonProps = {
    * label stays its tooltip and the menu's name.
    */
   face?: { content: ReactNode; label: string; className?: string };
+  /** Opt into a bottom sheet instead of an anchored menu on a phone. */
+  phoneSheetCloseLabel?: string;
   /** Ref to the trigger button, for callers that restore focus across a subtree swap. */
   triggerButtonRef?: MutableRefObject<HTMLButtonElement | null>;
   /** The menu's entries, `MenuEntry` rows that close the menu through the controls. */
@@ -51,37 +54,40 @@ export function ComposerMenuButton({
   label,
   icon,
   face,
+  phoneSheetCloseLabel,
   triggerButtonRef,
   children,
 }: ComposerMenuButtonProps) {
-  const [anchor, setAnchor] = useState<RectCords>();
+  const [open, setOpen] = useState<RectCords | { closeLabel: string }>();
+  const anchor = open && !('closeLabel' in open) ? open : undefined;
+  const sheet = open && 'closeLabel' in open ? open : undefined;
   // The menu closes as the conversation hides, under a plugin's cover or behind a side panel.
   const conversationHidden = useConversationHidden();
-  if (conversationHidden && anchor) setAnchor(undefined);
+  if (conversationHidden && open) setOpen(undefined);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const refocusRef = useRef(false);
 
   // Focus goes back once the menu and its focus trap are gone, which a still active trap would undo.
   useEffect(() => {
-    if (anchor || !refocusRef.current) return;
+    if (open || !refocusRef.current) return;
     refocusRef.current = false;
     buttonRef.current?.focus();
-  }, [anchor]);
+  }, [open]);
 
   const close = () => {
-    setAnchor(undefined);
+    setOpen(undefined);
     return true;
   };
   const controls: ComposerMenuControls = {
     choose: (action) => () => {
       // A picker's choice brings focus back to its button, as Escape does.
-      refocusRef.current = !!face;
-      setAnchor(undefined);
+      refocusRef.current = !!face && !sheet;
+      setOpen(undefined);
       action();
     },
     chooseAt: (action) => () => {
       const at = buttonRef.current?.getBoundingClientRect() ?? anchor;
-      setAnchor(undefined);
+      setOpen(undefined);
       if (at) action(at);
     },
   };
@@ -136,12 +142,17 @@ export function ComposerMenuButton({
               if (triggerButtonRef) triggerButtonRef.current = element;
               triggerRef(element);
             }}
-            onClick={(event: MouseEvent<HTMLButtonElement>) =>
-              setAnchor(anchor ? undefined : event.currentTarget.getBoundingClientRect())
-            }
+            onClick={(event: MouseEvent<HTMLButtonElement>) => {
+              if (open) setOpen(undefined);
+              else if (phoneSheetCloseLabel) {
+                // Safari doesn't focus a button on tap. Give the sheet's FocusScope its opener.
+                event.currentTarget.focus();
+                setOpen({ closeLabel: phoneSheetCloseLabel });
+              } else setOpen(event.currentTarget.getBoundingClientRect());
+            }}
             aria-label={face?.label ?? label}
-            aria-haspopup="menu"
-            aria-expanded={anchor !== undefined}
+            aria-haspopup={sheet || (!open && phoneSheetCloseLabel) ? 'dialog' : 'menu'}
+            aria-expanded={open !== undefined}
             variant="SurfaceVariant"
             radii="300"
             size="300"
@@ -154,6 +165,13 @@ export function ComposerMenuButton({
           </IconButton>
         )}
       </IconTooltip>
+      {sheet && (
+        <BottomSheet title={label} closeLabel={sheet.closeLabel} requestClose={close} fitContent>
+          <Menu aria-label={label} appearance="inherit">
+            <MenuGroup>{children(controls)}</MenuGroup>
+          </Menu>
+        </BottomSheet>
+      )}
     </PopOut>
   );
 }

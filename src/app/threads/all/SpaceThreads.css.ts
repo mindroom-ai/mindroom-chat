@@ -244,6 +244,7 @@ export const ComposerRoomOptions = style({
   flexDirection: 'column',
   gap: config.space.S100,
   inlineSize: 'min(18rem, calc(100vw - 2rem))',
+  selectors: { '[role="dialog"] &': { inlineSize: '100%' } },
 });
 export const ComposerRoomSearch = style({ padding: config.space.S100 });
 export const ComposerSearchClear = style([

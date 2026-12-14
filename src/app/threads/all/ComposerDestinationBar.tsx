@@ -6,7 +6,10 @@ import {
   ComposerRadioMenuEntry,
   type ComposerMenuControls,
 } from '../../composer/ComposerMenuButton';
+import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
+import { isComposingKey } from '../../lib/keyboard';
 import { ownDirectionLine } from '../../ui/directional';
+import { moveMenuFocus } from '../../ui/glass/menuBehaviour';
 import { KitButton } from '../../ui/kit/Button';
 import { TextField } from '../../ui/kit/TextField';
 import { normalizeThreadSearchText } from '../cross-room/crossRoomThreadIndex';
@@ -44,6 +47,16 @@ function DestinationOptions({
           type="search"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (isComposingKey(event) || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp'))
+              return;
+            const menu = event.currentTarget.closest<HTMLElement>('[role="menu"]');
+            if (menu)
+              moveMenuFocus(
+                { ...event, target: menu, preventDefault: () => event.preventDefault() },
+                menu
+              );
+          }}
           placeholder={t('allThreads.composer.searchRooms')}
           ariaLabel={t('allThreads.composer.searchRooms')}
           before={<Icon size="100" src={Icons.Search} aria-hidden />}
@@ -103,6 +116,7 @@ export function ComposerDestinationBar({
   onSelect?: (roomId: string) => void;
 }) {
   const { t } = useTranslation();
+  const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const triggerRef = useRef<HTMLButtonElement>(null);
   const targetId = target?.room.roomId;
   const postTo = (room: string) => t('allThreads.composer.postToRoom', { room });
@@ -145,6 +159,7 @@ export function ComposerDestinationBar({
               <ComposerMenuButton
                 label={label}
                 icon={Icons.ChevronBottom}
+                phoneSheetCloseLabel={phone ? t('sharedUi.textViewer.close') : undefined}
                 face={{
                   content: face,
                   label: target ? postTo(target.badgeLabel) : label,

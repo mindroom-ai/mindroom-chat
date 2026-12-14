@@ -427,7 +427,35 @@ test.describe('on phones', () => {
       .getByRole('button')
       .first()
       .tap({ trial: true });
-    await composer.locator('[data-space-composer-picker] button').tap({ trial: true });
+    const picker = composer.locator('[data-space-composer-picker] button');
+    await picker.tap();
+    const sheet = page.getByRole('dialog', { name: 'Choose room to post to' });
+    const search = sheet.getByRole('searchbox', { name: 'Search destinations' });
+    await search.fill(CUTTING_ROOM);
+    await page.evaluate(() => window.__setKeyboardViewport?.(508, 0, 'resize'));
+    await expect(page.locator('html')).toHaveCSS('--app-height', '508px');
+    const result = sheet.getByRole('menuitemradio', { name: CUTTING_ROOM, exact: true });
+    await expect(sheet.getByRole('menuitemradio')).toHaveCount(1);
+    expect(
+      await result.evaluate((el) => {
+        const { x, y, width, height } = el.getBoundingClientRect();
+        return (
+          y + height <= 508 && el.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+        );
+      })
+    ).toBe(true);
+    await result.tap();
+    await expect(picker).toHaveAccessibleName(`Post to ${CUTTING_ROOM}`);
+    await expect(picker).toBeFocused();
+    await expect(editor).toContainText('Fold the paper.');
+
+    await picker.press('Enter');
+    await search.fill(CUTTING_ROOM);
+    await search.press('ArrowDown');
+    await expect(result).toBeFocused();
+    await result.press('Escape');
+    await expect(sheet).toBeHidden();
+    await expect(picker).toBeFocused();
   });
 
   test('All threads opens from the drawer and Back works at /threads without a trailing slash', async ({
