@@ -39,6 +39,9 @@ type BrowserPairSectionProps = {
 type BrowserPairState =
   RelayPairState | { phase: 'paired'; deviceId: string; multiComputer: boolean };
 
+const revealRelayProgress = (node: HTMLDivElement | null) =>
+  node?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+
 /** Browser-to-Mac pairing relay (with 6-digit SAS verification) or Mac app download prompt. */
 export function BrowserPairSection({
   intro,
@@ -287,14 +290,16 @@ export function BrowserPairSection({
         </Text>
       )}
       {relayState?.phase === 'requesting_offer' && (
-        <MacAccessProgress>
-          {dt('featureUi.desktopAccess.steps.requestingOffer', 'Contacting {{agent}}...', {
-            agent: agent.displayName,
-          })}
-        </MacAccessProgress>
+        <div ref={revealRelayProgress}>
+          <MacAccessProgress>
+            {dt('featureUi.desktopAccess.steps.requestingOffer', 'Contacting {{agent}}...', {
+              agent: agent.displayName,
+            })}
+          </MacAccessProgress>
+        </div>
       )}
       {relayState?.phase === 'awaiting_mac' && (
-        <>
+        <Box ref={revealRelayProgress} direction="Column" gap="200">
           <VerificationCode code={relayState.sasCode} testId="desktop-sas-code" />
           <Text size="T300">
             {dt(
@@ -310,7 +315,7 @@ export function BrowserPairSection({
               { mac }
             )}
           </MacAccessProgress>
-        </>
+        </Box>
       )}
       {relayState?.phase === 'confirming' && (
         <MacAccessProgress>
