@@ -5,7 +5,9 @@ import { Editor, EditorGrid } from '../../editor/Editor.css';
 import { touchInlineReach } from '../../ui/kit/Button.css';
 import { ClearButton } from '../../ui/kit/Fields.css';
 import { Label as MenuEntryLabel } from '../../ui/MenuEntry.css';
+import { roomArea, shortRoomArea } from '../../ui/styles/roomArea.css';
 import { overviewInset, overviewZIndex } from '../../ui/styles/RoomOverlay.css';
+import { shortViewport } from '../../ui/styles/shortViewport';
 
 const PillBase = style({
   display: 'inline-flex',
@@ -92,7 +94,13 @@ const ThreadRegion = style({
   minInlineSize: 0,
   overflow: 'hidden',
 });
-export const ThreadPage = style([ThreadRegion, { minBlockSize: 0 }]);
+export const ThreadPage = style([
+  ThreadRegion,
+  {
+    minBlockSize: 0,
+    '@media': { [shortViewport]: { containerName: roomArea, containerType: 'size' } },
+  },
+]);
 // If the list has to collapse, keep the in-flow composer below the floating filters.
 export const ThreadListHost = style([ThreadRegion, { minBlockSize: overviewInset }]);
 
@@ -214,6 +222,8 @@ export const RecentDestinations = style({
       paddingInlineStart: 0,
       flexWrap: 'wrap',
     },
+    // Give the editor controls the space before the optional shortcuts on short layouts.
+    [shortRoomArea]: { display: 'none' },
   },
 });
 export const RecentDestination = style({

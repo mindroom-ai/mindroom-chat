@@ -363,17 +363,34 @@ test.describe('on phones', () => {
     reducedMotion: 'reduce',
   });
 
-  test('the destination picker clears the expanded filters on a short screen', async ({ page }) => {
+  test('Send and the destination picker stay reachable on a short screen', async ({ page }) => {
     await page.goto('/threads/');
     await expectThreads(page, TITLES);
 
     const composer = page.locator('[data-space-composer]');
     const editor = composer.locator('[contenteditable="true"]');
     await editor.fill('Fold the paper.');
-    for (let line = 0; line < 6; line += 1) {
+    for (let line = 0; line < 9; line += 1) {
       await editor.press('Shift+Enter');
       await page.keyboard.insertText('Press the crease.');
     }
+    const recent = composer.getByRole('group', { name: 'Recent' });
+    await expect(recent).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 270 });
+    const send = composer.getByRole('button', { name: 'Send message', exact: true });
+    await expect
+      .poll(() =>
+        send.evaluate((button) => {
+          const { left, width, top, bottom } = button.getBoundingClientRect();
+          return [top + 1, (top + bottom) / 2, bottom - 1].every((y) =>
+            button.contains(document.elementFromPoint(left + width / 2, y))
+          );
+        })
+      )
+      .toBe(true);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(recent).toBeVisible();
+
     const bar = overview(page);
     await bar.getByRole('button', { name: 'Search threads', exact: true }).tap();
     await expect(bar.getByRole('textbox', { name: 'Search threads', exact: true })).toBeVisible();
