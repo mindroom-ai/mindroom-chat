@@ -133,6 +133,7 @@ export function CompactRoomVerticalBody({
     records,
     getRowId,
     indexPending,
+    deferRestore,
     peekTarget: focusRequest?.preview ? focusRequest.eventId : undefined,
   });
   const { hasRenderedCards, renderRow } = useCompactBodyCards({
@@ -159,7 +160,7 @@ export function CompactRoomVerticalBody({
   // slide before Activity hides the overview.
   const placeList = useScrollAnchorMemory({
     ...blocks.scrollAnchorProps,
-    ready: hasRenderedCards && blocks.placeReady && !deferRestore,
+    ready: hasRenderedCards && blocks.placeReady,
     passive: variant === 'room' || onViewport ? passivePeek : undefined,
     onViewport: passive ? undefined : onViewport,
     viewportRevision: onViewport ? records : undefined,

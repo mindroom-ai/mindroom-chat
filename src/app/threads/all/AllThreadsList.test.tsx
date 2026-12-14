@@ -155,10 +155,10 @@ describe('AllThreadsList', () => {
     expect(layout.scrollTop).toBe(6000);
   });
 
-  it('defers warm Space Back placement until the provisional card press ends', () => {
+  it.each([8, 60])('defers warm Space Back during a press (%i provisional cards)', (liveCount) => {
     vi.useFakeTimers();
     const layout = stubCompactLayout({ viewAttr: 'data-space-threads-list', clampScrollTop: true });
-    const live = Array.from({ length: 8 }, (_, i) =>
+    const live = Array.from({ length: liveCount }, (_, i) =>
       makeEntry(ROOM_A, `$live${i}`, `Live thread ${i}`, NOW - i)
     );
     const cached = Array.from({ length: 4 }, (_, i) =>
@@ -169,7 +169,9 @@ describe('AllThreadsList', () => {
     const props = { scrollMemory, scrollMemoryKey: '!space:example.org' };
     const restored = { checkpointRestored: true, countPending: false, isSettled: true };
     const first = renderList(entries, { ...props, ...restored, onViewport: vi.fn() });
-    layout.scroll(first.container.querySelector('[data-space-threads-list]')!, 850);
+    const savedTop = liveCount * 100 + 50;
+    tickFrames(8);
+    layout.scroll(first.container.querySelector('[data-space-threads-list]')!, savedTop);
     first.unmount();
     expect(scrollMemory.get(props.scrollMemoryKey)?.anchors.map(({ key }) => key)).toEqual(
       cached.map(({ key }) => key)
@@ -178,9 +180,11 @@ describe('AllThreadsList', () => {
     layout.scrollTop = 0;
     const back = renderList(live, { ...props, countPending: true, isSettled: false });
     const pressed = back.shellOf(ROOM_A, '$live2');
-    const card = screen.getByRole('button', { name: /Live thread 2/ });
+    const card = pressed.querySelector('[data-thread-root-id]')!;
     const pointer = { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0 };
     const before = pressed.getBoundingClientRect().top;
+    const neighbor = back.shellOf(ROOM_A, '$live0');
+    expect(neighbor).not.toBeNull();
     fireEvent.pointerDown(card, pointer);
     back.rerenderProps({
       ...restored,
@@ -189,6 +193,10 @@ describe('AllThreadsList', () => {
       onViewport: vi.fn(),
     });
     expect(back.shellOf(ROOM_A, '$live2')).toBe(pressed);
+    expect(back.shellOf(ROOM_A, '$live0')).toBe(neighbor);
+    expect(back.container.querySelector('[data-space-threads-list]')!.hasAttribute('inert')).toBe(
+      false
+    );
     expect(pressed.getBoundingClientRect().top).toBe(before);
     expect(layout.scrollTop).toBe(0);
 
@@ -196,8 +204,38 @@ describe('AllThreadsList', () => {
     fireEvent.click(card);
     expect(back.onOpenThread).toHaveBeenCalledExactlyOnceWith(ROOM_A, '$live2');
     fireEvent.pointerLeave(card, pointer);
-    expect(layout.scrollTop).toBe(850);
+    expect(layout.scrollTop).toBe(savedTop);
     expect(back.shellOf(ROOM_A, '$cached0').getBoundingClientRect().top).toBe(-50);
+  });
+
+  it('saves a provisional Space scroll position when opening a card before restore', () => {
+    vi.useFakeTimers();
+    const layout = stubCompactLayout({ viewAttr: 'data-space-threads-list', clampScrollTop: true });
+    const entries = Array.from({ length: 6 }, (_, i) =>
+      makeEntry(ROOM_A, `$live${i}`, `Live thread ${i}`, NOW - i)
+    );
+    const scrollMemory: AllThreadsListProps['scrollMemory'] = new Map();
+    const scrollMemoryKey = '!space:example.org';
+    const onOpenThread = vi.fn();
+    const first = renderList(entries, {
+      scrollMemory,
+      scrollMemoryKey,
+      onOpenThread,
+      countPending: true,
+      isSettled: false,
+    });
+    onOpenThread.mockImplementation(() => first.unmount());
+    layout.scroll(first.container.querySelector('[data-space-threads-list]')!, 150);
+    const card = screen.getByRole('button', { name: /Live thread 2/ });
+    const pointer = { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0 };
+    fireEvent.pointerDown(card, pointer);
+    fireEvent.pointerUp(card, pointer);
+    fireEvent.click(card);
+    expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(ROOM_A, '$live2');
+    expect(scrollMemory.get(scrollMemoryKey)).toMatchObject({ scrollTop: 150 });
+    expect(scrollMemory.get(scrollMemoryKey)?.anchors.map(({ key }) => key)).toEqual(
+      entries.slice(1, 5).map(({ key }) => key)
+    );
   });
 
   it('ignores in a read-only room, focuses the next card, and lets Show restore the thread', () => {
