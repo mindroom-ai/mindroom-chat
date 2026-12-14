@@ -539,23 +539,21 @@ describe('eventRepository cache persistence snapshots', () => {
       existingReply,
       replyEvent,
     ]);
-    expect(saveThreadSnapshot).toHaveBeenCalledOnce();
-    const args = saveThreadSnapshot.mock.calls[0]!;
-    const [, , , , , beforeTokenForEarliest, , snapshotComplete] = args;
-    expect(beforeTokenForEarliest).toBeUndefined();
-    expect(snapshotComplete).toBeUndefined();
-    expect(args).toMatchObject([
+    expect(saveThreadSnapshot).toHaveBeenCalledExactlyOnceWith(
       'session',
       room.roomId,
       '$root',
-      [{ event_id: '$root' }, { event_id: '$reply' }],
-      { event_id: '$root' },
+      [
+        expect.objectContaining({ event_id: '$root' }),
+        expect.objectContaining({ event_id: '$reply' }),
+      ],
+      expect.objectContaining({ event_id: '$root' }),
       undefined,
       undefined,
       undefined,
       3,
-      undefined,
-    ]);
+      undefined
+    );
   });
 });
 

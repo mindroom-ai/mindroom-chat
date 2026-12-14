@@ -46,7 +46,11 @@ import {
 import { getSerializedRelationEvent, isSameSenderEditEvent } from '../../matrix/editEvent';
 import { findPlacedEvent, getLatestEdit } from '../../matrix/room';
 import { isThreadOnlyRoomActivity } from '../threads/threadRenderUtils';
-import { buildThreadReplyCountMap, getKnownThreadReplyCount } from '../threads/threadUtils';
+import {
+  buildThreadReplyCountMap,
+  getKnownThreadReplyCount,
+  getThreadRootCandidate,
+} from '../threads/threadUtils';
 import { mergeThreadBackfillEvents } from './threadCacheSnapshot';
 import { getThreadOpenSeedSnapshot, saveThreadOpenSeedSnapshot } from './threadOpenSeedCache';
 import {
@@ -502,11 +506,8 @@ const groupThreadCacheEvents = (
     const threadCacheTargetId = getThreadCacheTargetId(room, mEvent);
     if (!threadCacheTargetId) return;
     const cachedThreadEvents = grouped.get(threadCacheTargetId);
-    if (cachedThreadEvents) {
-      cachedThreadEvents.push(mEvent);
-      return;
-    }
-    grouped.set(threadCacheTargetId, [mEvent]);
+    if (cachedThreadEvents) cachedThreadEvents.push(mEvent);
+    else grouped.set(threadCacheTargetId, [mEvent]);
   });
 
   // Explicit scope can carry detached mutations whose target isn't available to infer it.
@@ -516,9 +517,6 @@ const groupThreadCacheEvents = (
   }
   return grouped;
 };
-
-const getRoomThreadRootEvent = (room: Room, threadId: string) =>
-  room.getThread(threadId)?.rootEvent ?? room.findEventById(threadId);
 
 export const getMainTimelineCacheEvents = (
   room: Room,
@@ -1142,7 +1140,7 @@ export const persistThreadCacheFromRoomEventsSnapshot = ({
   saveThreadSnapshot?: SaveThreadEventsToCache;
 }): void => {
   groupThreadCacheEvents(room, events).forEach((threadEvents, threadId) => {
-    const rootEvent = getRoomThreadRootEvent(room, threadId);
+    const rootEvent = getThreadRootCandidate(room, threadId);
     const existingThreadSeedEvents = getThreadOpenSeedSnapshot(room, threadId);
     const roomDerivedThreadSeedEvents = rootEvent
       ? mergeThreadBackfillEvents([rootEvent], threadEvents)
@@ -1286,38 +1284,10 @@ export const canPersistDecryptedEvent = (event: MatrixEvent, sessionId: string):
 };
 
 /**
- * ISSUE-207 P7.2 audit finding #3: gap-fill and deep-history paths
- * fetch raw `/messages` chunks and persist them to the room cache. Per
- * `engine/reconciler.ts`'s header, Tuwunel (and any homeserver) can
- * serve un-pruned copies of redacted events for ~10s after a
- * redaction; feeding those raw copies directly to `saveRoomEventsToCache`
- * overwrites a cached tombstone with pre-redaction plaintext at rest,
- * violating invariant I2.
- *
- * Funnel each chunk event through `createPreferLiveEventMapper` (the
- * same mapper the reconciler uses) which either returns the SDK's live
- * instance (if it already knows the event) or applies
- * `unsigned.redacted_because` before persisting. Prepare cache payloads with
- * the same serializers as the immediate writers.
- *
- * `beforeTokenForEarliest` is forwarded so the gap-fill executor's
- * paging semantics (see `runSaveRoomAndThreadBatchTxn`) are preserved for the
- * earliest event's ledger.
- *
- * Eager thread cache (2026-07-06): the chunk ALSO teaches the thread
- * caches. `/messages` returns thread replies (they are room DAG
- * events), but `serializeRoomCacheEvents` deliberately filters them
- * out of the room scope — before this fix the deep-history sweep and
- * gap-fill catchup downloaded every thread's content and then threw
- * it away, so a cold-cache thread open re-downloaded what the sweep
- * had already fetched (the pre-P4.3 `useRoomEagerPreload` loop fed
- * these events through the SDK-timeline persist paths, which grouped
- * them; the engine jobs dropped that leg). Group the mapped chunk by
- * thread attribution and persist each group into its thread scope:
- *   - A positive room-tail observation can prove a thread's tail. A room
- *     page cannot prove the thread's start, and a negative observation
- *     must not clear a previously proven tail.
- *   - Durable writes do not touch the in-memory open seeds.
+ * Prefer live revisions when mapping raw events so stale copies cannot revive
+ * tombstones. Commit room rows, thread rows, and offline progress atomically.
+ * Only events from the downloaded page may anchor its cursor. Record positive
+ * thread-tail evidence only, never a thread start. Leave open seeds untouched.
  */
 export const persistRoomChunkWithPreferLive = async ({
   mx,
@@ -1480,7 +1450,7 @@ export const persistRoomChunkWithPreferLive = async ({
         room: lookupRoom,
         threadId: id,
         events,
-        rootEvent: getRoomThreadRootEvent(lookupRoom, id),
+        rootEvent: getThreadRootCandidate(lookupRoom, id),
         tailLoaded: roomTailLoaded ? true : undefined,
       });
       const summaries = getThreadCacheSummaries(events);
