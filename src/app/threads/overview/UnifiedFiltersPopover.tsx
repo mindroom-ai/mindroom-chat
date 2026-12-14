@@ -384,7 +384,11 @@ export function UnifiedFiltersPopover({
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => selectTab(facet.id)}
                 >
-                  {FACET_ICONS[facet.id === 'saved' && matchedSavedView ? 'matchedSaved' : facet.id]}
+                  {
+                    FACET_ICONS[
+                      facet.id === 'saved' && matchedSavedView ? 'matchedSaved' : facet.id
+                    ]
+                  }
                   <span className={css.TabLabel}>{facet.label}</span>
                   {facet.count > 0 && (
                     <>
