@@ -65,6 +65,30 @@ describe('smart paste', () => {
     expect(html).toContain('<code>git status</code>');
   });
 
+  it.each([
+    ['[Docs](', ')', '<a href="https://example.org/docs">Docs</a>'],
+    ['See ', '', '<code>https://example.org/docs</code>'],
+  ])('preserves the paste context after %j', (prefix, suffix, html) => {
+    const editor = editorWith([paragraph(prefix)]);
+    const url = 'https://example.org/docs';
+    if (!insertSmartPaste(editor, url, 'code', clipboard(), true)) editor.insertText(url);
+    if (suffix) editor.insertText(suffix);
+    expect(toMatrixCustomHTML(editor.children, { markdown: true })).toContain(html);
+  });
+
+  it.each([false, true])('types after a Markdown inline paste (redo: %s)', (redo) => {
+    const initial = [paragraph('Run this: ')];
+    const editor = editorWith(initial);
+    expect(insertSmartPaste(editor, 'git status', 'code', clipboard(), true)).toBe('inserted');
+    if (redo) {
+      editor.undo();
+      expect(editor.children).toEqual(initial);
+      editor.redo();
+    }
+    editor.insertText(' next');
+    expect(toPlainText(editor.children)).toBe('Run this: `git status` next');
+  });
+
   it('inserts rich inline code with one-step replacement and does not carry the mark forward', () => {
     const editor = editorWith([paragraph('run this now')]);
     Transforms.select(editor, {

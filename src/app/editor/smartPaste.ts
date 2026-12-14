@@ -5,6 +5,7 @@ import {
   Path,
   Point,
   Range,
+  Text,
   Transforms,
   type Descendant,
   type NodeEntry,
@@ -174,8 +175,11 @@ const markdownSelectionBypassesPaste = (
       return text;
     });
     const source = lines.join('\n');
+    // Let ordinary paste fill an explicit Markdown link opener before the user closes it.
+    const link = /\[[^[\]\n]*\]\([ \t]*$/.exec(source.slice(0, from));
     // An odd backslash run before the replacement would escape the opening backtick.
     return (
+      (link !== null && !hasEscapingBackslash(source, link.index)) ||
       (inline && hasEscapingBackslash(source, from)) ||
       touchesMarkdownCode(source, from, to, run[0]![0].type === BlockType.Paragraph)
     );
@@ -272,7 +276,16 @@ export const insertSmartPaste = (
   HistoryEditor.withNewBatch(editor, () => {
     if (inline) {
       if (Range.isExpanded(selection)) Transforms.delete(editor);
-      Transforms.insertNodes(editor, inline, { select: true });
+      const at = editor.selection?.anchor;
+      // An insert_text operation moves the caret on redo; a separate selection does not replay.
+      if (
+        markdown &&
+        at &&
+        !editor.marks &&
+        Text.equals(Node.leaf(editor, at.path), inline, { loose: true })
+      ) {
+        Transforms.insertText(editor, inline.text);
+      } else Transforms.insertNodes(editor, inline, { select: true });
       if (!markdown) Editor.removeMark(editor, 'code');
     } else Editor.withoutNormalizing(editor, () => insertCodeBlocks(editor, selection, payload));
   });
