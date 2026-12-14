@@ -1922,12 +1922,12 @@
         "hide_other": "{{count}}টি বার্তা লুকান"
       },
       "silentRun": {
-        "checks_one": "{{count, number}}টি নীরব পরীক্ষা",
+        "checks_one": "{{count, number}}টি নীরব রান",
         "errors_one": "{{count, number}}টি টুল ত্রুটি",
-        "checks_other": "{{count, number}}টি নীরব পরীক্ষা",
+        "checks_other": "{{count, number}}টি নীরব রান",
         "errors_other": "{{count, number}}টি টুল ত্রুটি",
         "showAll": "সব {{count, number}}টি রান দেখান",
-        "noReport": "কোনো প্রতিবেদন নেই",
+        "noReport": "কোনো উত্তর নেই",
         "suppressed": "হুক দিয়ে লুকানো",
         "truncated": "কিছু বিবরণ ছাঁটাই করা হয়েছে।"
       },
@@ -2856,6 +2856,7 @@
     }
   },
   "thread": {
+    "peekUnavailable": "উত্তরের প্রিভিউ পাওয়া যাচ্ছে না।",
     "triggers": {
       "count_one": "{{count}}টি ট্রিগার",
       "count_other": "{{count}}টি ট্রিগার",

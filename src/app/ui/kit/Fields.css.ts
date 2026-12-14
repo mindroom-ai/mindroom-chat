@@ -20,7 +20,12 @@ export const FooterRow = style({
   alignItems: 'baseline',
   gap: config.space.S200,
 });
-export const Feedback = style({ flex: 1, minInlineSize: 0, overflowWrap: 'anywhere' });
+export const Feedback = style({
+  flex: 1,
+  minInlineSize: 0,
+  overflowWrap: 'anywhere',
+  textAlign: 'start',
+});
 export const Description = style({ color: mutedText });
 export const ErrorText = style({ color: color.Critical.Main });
 export const Count = style({
@@ -208,6 +213,7 @@ export const Area = style({
   inlineSize: '100%',
   paddingBlock: toRem(8),
   resize: 'vertical',
+  '@media': { '(pointer: coarse), (max-width: 750px)': { resize: 'none' } },
   selectors: { '&&': { lineHeight: 1.45 }, '&&&': { minBlockSize: toRem(80) } },
 });
 export const NativeScheme = style({

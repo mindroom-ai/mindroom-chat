@@ -36,6 +36,14 @@ read it again for a later answer;
 and `useMediaAuthentication()`, whether the app asks the homeserver's authenticated media endpoints (Matrix 1.11), which it does once the homeserver has them and a service worker that adds the access token controls the page, or in the native app, rendered again when a service worker takes control, for `mxcUrlToHttp(client, mxcUrl, useAuthentication, width?, height?, method?)`, the HTTP URL of an `mxc://` URI as the app's own media use it, a thumbnail when a size is given (`method` `crop` or `scale`), or null;
 the URL never carries the account's access token. Render images from `mxcUrlToHttp` with `<AuthenticatedImage src={url} alt="…" />`, not a plain `<img>`: when no service worker controls the page, including in Electron and Capacitor, it fetches homeserver media with the account's Bearer token in the request header. It takes standard image attributes and an optional `fallback`.
 
+#### Already-loaded silent runs (version 86)
+
+`getLoadedThreadSilentRuns(room, threadId): LoadedThreadSilentRuns` reads a synchronous snapshot, `{ readonly events: readonly MatrixEvent[]; readonly complete: boolean }`. Pass the root event ID, even if the room has no Matrix `Thread` for it. The result includes confirmed, readable, non-redacted silent scheduled runs that point unambiguously to that root. It combines the room's linked live timelines with the history loaded by any open Chat thread views, without duplicates and in thread render order. Apply your own sender trust and ignored-user filters; this API does not promise that a sender is a trusted agent.
+
+`subscribeLoadedThreadSilentRuns(room, threadId, listener)` calls `listener()` when the snapshot changes, including coverage-only changes. Read again in the listener and call the returned unsubscribe function when done. An unchanged snapshot has the same object identity while observed. Both functions are passive: they do not open a thread, request history, or ask Matrix to decrypt events. For blank or local-echo IDs and closed Matrix clients, the read returns a shared frozen empty, incomplete snapshot and the subscription attaches no listeners.
+
+`complete` covers **silent-run reference history**, not native `m.thread` replies or all possible runs on the server. It is true only when at least one Chat thread view is open and every active loader for the root has exhausted reference pagination without failure or unresolved encrypted candidates. Even after reference pagination is exhausted, coverage can remain incomplete if linked room backfill contains an unresolved encrypted reference to the root with no loaded readable copy. Room resets and repeated cursors can also leave coverage incomplete. When the last view closes, its history contribution is released; only runs still on the room's linked live timelines remain, with `complete: false`.
+
 ### `room`
 
 `room` takes the user to rooms and threads, names the thread a room's page shows, creates sub-rooms and names the rooms a room is a sub-room of, shows a person's profile card, names the floating one that is open and closes it, and shows a thread, or a room's threads as a board by state, on a plugin's own surface: `useRoomNavigate()` gives `navigateRoom(roomId, options?)`, which opens a room where the app opens it (in its space, in Direct, or in Home), and `navigateRoomThread(roomId, threadId, options?)`, which opens a thread whose back button leads to its room (a step back when the thread was opened from the room, else the room in the thread's place, so the browser's Back returns to the page it was opened from), where the app's own thread links open it: in the room page's thread column, beside the room's messages once the person chose that on this device and the page has room for both, else filling the page.
@@ -242,7 +250,7 @@ one that uses `useMindroomServer`, `useMindroomServerStatus` or `useRoomComputer
 
 ## SDK versions
 
-`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 85), naming the plugin.
+`apiVersion` is the SDK version the plugin needs: the build refuses a plugin that needs a newer one than it provides (`CLIENT_PLUGIN_API_VERSION` in `scripts/client-plugins.mjs`, now 86), naming the plugin.
 The SDK only grows: nothing a plugin uses is changed or removed, and each addition raises that version, a new export as well as a new kind of contribution in `ClientPlugin` or a new field of the declaration, so a plugin built for an older SDK still builds and one that uses a newer addition never builds into a client that would ignore it.
 
 ### What each version added
@@ -331,6 +339,7 @@ The SDK only grows: nothing a plugin uses is changed or removed, and each additi
 - version 83 `ui`'s Quiet Glass forms, pickers, sheet and dialog primitives
 - version 84 `ClientPlugin.relatedAttachmentKeys`
 - version 85 `ui`'s `SheetActions` adds `layout="stacked"` for full-width confirmation buttons
+- version 86 `matrix`'s `getLoadedThreadSilentRuns`, `subscribeLoadedThreadSilentRuns` and `LoadedThreadSilentRuns`
 
 ## Page zoom
 

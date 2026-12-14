@@ -10,7 +10,7 @@ type ActionDialogProps = {
   onClose: () => void;
   /** While a request runs, Escape and outside clicks do nothing. */
   busy: boolean;
-  /** Where focus starts; by default the first control. */
+  /** Where focus starts; by default the dialog itself. */
   initialFocus?: ModalLayerFocus['initialFocus'];
   children: ReactNode;
 };
@@ -25,7 +25,9 @@ export function ActionDialog({ label, onClose, busy, initialFocus, children }: A
     <ModalLayer aria-label={label} onClose={onClose} busy={busy} focus={{ initialFocus }}>
       <Dialog className={css.DialogShell}>
         <Box className={css.Body} direction="Column" gap="300">
-          <Text size="H4">{label}</Text>
+          <Text as="h2" size="H4">
+            {label}
+          </Text>
           {children}
         </Box>
       </Dialog>

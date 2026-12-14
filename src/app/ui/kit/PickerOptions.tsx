@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import classNames from 'classnames';
@@ -64,6 +64,28 @@ export function PickerOptions({
   const matches = options.filter(({ label, detail }) =>
     `${label} ${detail ?? ''}`.toLocaleLowerCase(i18n.language).includes(needle)
   );
+  const rowsRef = useRef<HTMLDivElement>(null);
+  const rowCount = Math.max(1, matches.length) + Number(!!onClear);
+  useLayoutEffect(() => {
+    const rows = rowsRef.current;
+    if (!rows) return undefined;
+    const mark = () => {
+      const { scrollTop, scrollHeight, clientHeight } = rows;
+      // Allow for fractional layout and elastic scrolling at either edge.
+      const max = scrollHeight - clientHeight;
+      rows.toggleAttribute('data-more-start', max > 1 && scrollTop > 1);
+      rows.toggleAttribute('data-more-end', max > 1 && max - scrollTop > 1);
+    };
+    mark();
+    rows.addEventListener('scroll', mark, { passive: true });
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(mark);
+    observer?.observe(rows);
+    Array.from(rows.children).forEach((row) => observer?.observe(row));
+    return () => {
+      rows.removeEventListener('scroll', mark);
+      observer?.disconnect();
+    };
+  }, [rowCount, needle]);
   return (
     <>
       {searchable && (
@@ -90,7 +112,7 @@ export function PickerOptions({
           />
         </div>
       )}
-      <div className={classNames(ScrollableMenuRows, css.Rows)}>
+      <div ref={rowsRef} className={classNames(ScrollableMenuRows, css.Rows)}>
         {matches.map(({ value, label, icon, detail, badge, critical, disabled }) => {
           const checked = selected(value);
           return (

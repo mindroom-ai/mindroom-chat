@@ -52,18 +52,19 @@ describe('CheckedMessageLink with a link card', () => {
     expect(show).toHaveBeenCalledOnce();
   });
 
-  it('asks first for a misleading link, focuses Cancel and opens without a card on confirmation', async () => {
+  it('asks first for a misleading link, focuses the dialog and opens without a card on confirmation', async () => {
     vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([
       new DOMRect(),
     ] as unknown as DOMRectList);
     const show = vi.fn(() => true);
     const link = renderLink(show, 'https://good.example', 'https://evil.example/');
     expect(fireEvent.click(link)).toBe(false);
-    const dialog = within(screen.getByRole('dialog'));
+    const prompt = screen.getByRole('dialog');
+    const dialog = within(prompt);
     const cancel = dialog.getByRole('button', { name: 'Cancel' });
     const open = dialog.getByRole('button', { name: 'Open link' });
     expect(dialog.getAllByRole('button')).toEqual([open, cancel]);
-    await waitFor(() => expect(document.activeElement).toBe(cancel));
+    await waitFor(() => expect(document.activeElement).toBe(prompt));
     expect(show).not.toHaveBeenCalled();
     const clicks: boolean[] = [];
     link.addEventListener('click', (evt) => clicks.push(evt.defaultPrevented));

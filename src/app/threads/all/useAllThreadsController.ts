@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { useAtom, useAtomValue } from 'jotai';
-import type { MatrixClient } from 'matrix-js-sdk';
+import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { getSpaceThreadsDraftKey, spaceThreadsHasDraftAtom } from '../../composer/roomInputDrafts';
 import { measureDeepTracePhase } from '../../diagnostics/deepTrace';
 import {
@@ -58,6 +58,8 @@ import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
 import { useLiveThreadWorkflow } from '../page/useLiveThreadWorkflow';
 
 const EMPTY_PINNED_KEYS: readonly string[] = [];
+// Remember visits for the life of the SDK Space, without retaining thread lists.
+const visitedSpaces = new WeakSet<Room>();
 const spaceThreadsScrollMemories = new WeakMap<MatrixClient, ScrollAnchorMemory>();
 const getSpaceThreadsScrollMemory = (mx: MatrixClient): ScrollAnchorMemory => {
   let memory = spaceThreadsScrollMemories.get(mx);
@@ -69,7 +71,8 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
   const outsideView = needsYouOutside !== undefined;
   const scopeKey = getAllThreadsScopeKey(scope);
   const global = !outsideView && scope.kind === 'all';
-  const spaceId = !outsideView && scope.kind === 'space' ? scope.space.roomId : undefined;
+  const space = !outsideView && scope.kind === 'space' ? scope.space : undefined;
+  const spaceId = space?.roomId;
   const mx = useMatrixClient();
   const myUserId = mx.getSafeUserId();
   const scrollMemory = getSpaceThreadsScrollMemory(mx);
@@ -192,6 +195,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     live: liveEntries,
     paused,
     global: outsideView ? undefined : global,
+    spaceShown: space !== undefined && visitedSpaces.has(space),
     scrollMemory,
     scopeKey,
     roomsVersion: checkpointVersion,
@@ -354,6 +358,11 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
         : result.orderedKeys,
     [effectiveSortFreezeState, result.orderedKeys, sortControlSignature]
   );
+  // A completed restore counts even when none of its threads match the current filter.
+  const overviewShown = checkpoint.restored || displayKeys.length > 0;
+  useLayoutEffect(() => {
+    if (space && !paused && overviewShown) visitedSpaces.add(space);
+  }, [overviewShown, paused, space]);
 
   const { entryByKey } = result;
   const agentFilter = result.effectiveFilterState.agent;

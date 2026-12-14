@@ -1,7 +1,8 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { ScrollableMenuRows } from '../ScrollableMenu.css';
-import { ControlFocus } from './Fields.css';
+import { touchInlineReach } from './Button.css';
+import { ControlFocus, textFieldInset } from './Fields.css';
 
 const divider = `1px solid color-mix(in srgb, ${color.Surface.ContainerLine} 48%, transparent)`;
 // Leave room for the preset rail and seven day cells, even at larger text sizes.
@@ -11,7 +12,34 @@ const weekColumns = 'repeat(7, minmax(0, 1fr))';
 export const Trigger = style({
   selectors: { '&[aria-invalid="true"]': { borderColor: color.Critical.Main } },
 });
-export const Input = style({ inlineSize: '100%', maxInlineSize: '100%' });
+export const Input = style({
+  inlineSize: '100%',
+  maxInlineSize: '100%',
+  textAlign: 'start',
+  selectors: {
+    '&:dir(rtl)': {
+      position: 'relative',
+      // Blink sets the native input's direction from its locale, not the form's dir.
+      // eslint-disable-next-line no-restricted-syntax -- This rule is already the RTL mirror.
+      textAlign: 'right',
+    },
+  },
+});
+// Keep the native segment order and picker; mirror their placement even with an LTR locale.
+globalStyle(`${Input}:dir(rtl)::-webkit-datetime-edit`, {
+  textAlign: 'inherit',
+  // eslint-disable-next-line no-restricted-syntax -- Reserve space on the mirrored icon side.
+  marginLeft: '1.25rem',
+});
+globalStyle(`${Input}:dir(rtl)::-webkit-calendar-picker-indicator`, {
+  direction: 'rtl',
+  position: 'absolute',
+  insetInlineEnd: textFieldInset,
+  insetBlockStart: '50%',
+  transform: 'translateY(-50%)',
+});
+// WebKit centers its native date value by default, independently of the input's alignment.
+globalStyle(`${Input}::-webkit-date-and-time-value`, { textAlign: 'inherit' });
 export const Popover = style({ selectors: { '&&': { inlineSize: toRem(248) } } });
 export const WidePopover = style({ selectors: { '&&': { inlineSize: '26rem' } } });
 export const Panel = style([
@@ -72,7 +100,8 @@ export const CalendarHeader = style({
 export const MonthButton = style({
   inlineSize: toRem(28),
   flexShrink: 0,
-  selectors: { '&&': { paddingInline: 0 } },
+  paddingInline: 0,
+  vars: { [touchInlineReach]: toRem(8) },
 });
 export const Weekdays = style({
   display: 'grid',

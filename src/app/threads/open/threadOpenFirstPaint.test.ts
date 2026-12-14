@@ -123,11 +123,11 @@ describe('threadSeedHasGap', () => {
 });
 
 describe('getTailLongTextSources', () => {
-  it('reads the long texts of the last ten rows only', () => {
-    const rows = Array.from({ length: 14 }, (_, index) =>
-      reply(index, index === 1 || index === 12)
-    );
+  it('reads the long texts of the last ten visible rows in order', () => {
+    const rows = Array.from({ length: 14 }, (_, index) => reply(index, [3, 4, 12].includes(index)));
+    rows.push(new MatrixEvent({ ...reply(14).event, type: 'm.room.redaction' }));
     expect(getTailLongTextSources(rows, undefined).map((tail) => tail.mxcUri)).toEqual([
+      'mxc://example.org/long-4',
       'mxc://example.org/long-12',
     ]);
   });
@@ -169,7 +169,7 @@ describe('createThreadFirstPaintGate', () => {
     createThreadFirstPaintGate({
       held: true,
       mx: {} as MatrixClient,
-      readTail: () => [source('broken')],
+      readTail: () => [source('broken'), source('broken')],
       onRelease,
     }).ready();
     await vi.waitFor(() => expect(onRelease).toHaveBeenCalledTimes(1));

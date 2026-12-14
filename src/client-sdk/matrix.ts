@@ -25,6 +25,13 @@ import {
 
 export { hasActiveRoomMindroomAgent, useAgentTrustVersion, useRoomMembers };
 
+/** Passive silent-run snapshots (SDK v86), without opening a thread or loading history. */
+export {
+  getLoadedThreadSilentRuns,
+  subscribeLoadedThreadSilentRuns,
+  type LoadedThreadSilentRuns,
+} from '../app/event-store/threads/loadedThreadSilentRuns';
+
 /** Whether this room's viewing account can trust agent-authored metadata from `userId`. */
 export const isRoomMindroomAgent = (room: Room, userId: unknown): boolean =>
   isTrustedMindroomAgent(userId, room.myUserId, room);

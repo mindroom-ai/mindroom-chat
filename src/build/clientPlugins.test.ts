@@ -133,6 +133,10 @@ describe('readClientPlugins', () => {
     expect(readClientPlugins(' , ')).toEqual([]);
   });
 
+  it('accepts a plugin that requires SDK v86 for loaded silent checks', () => {
+    expect(readClientPlugins(pluginDir(declaring({ apiVersion: 86 })))).toHaveLength(1);
+  });
+
   it('reads the id, version, optional metadata, entry and build module of each listed directory, in order', () => {
     // The example needs a later client SDK; the other was written for 1, which this client still
     // builds.

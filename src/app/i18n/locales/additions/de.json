@@ -1922,12 +1922,12 @@
         "hide_other": "{{count}} Nachrichten ausblenden"
       },
       "silentRun": {
-        "checks_one": "{{count, number}} stille Prüfung",
+        "checks_one": "{{count, number}} stiller Lauf",
         "errors_one": "{{count, number}} Toolfehler",
-        "checks_other": "{{count, number}} stille Prüfungen",
+        "checks_other": "{{count, number}} stille Läufe",
         "errors_other": "{{count, number}} Toolfehler",
         "showAll": "Alle {{count, number}} Läufe anzeigen",
-        "noReport": "Kein Bericht",
+        "noReport": "Keine Antwort",
         "suppressed": "Durch Hook ausgeblendet",
         "truncated": "Einige Details wurden gekürzt."
       },
@@ -2856,6 +2856,7 @@
     }
   },
   "thread": {
+    "peekUnavailable": "Keine Vorschau der Antwort verfügbar.",
     "triggers": {
       "count_one": "{{count}} Trigger",
       "count_other": "{{count}} Trigger",

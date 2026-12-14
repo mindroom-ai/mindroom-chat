@@ -30,6 +30,7 @@ import * as engineContext from '../../event-store/engine/engineContext';
 import { createSyncEngine, stopSyncEngineForClient } from '../../event-store/engine/syncEngine';
 import { useAllThreadsRooms } from './useAllThreadsRooms';
 import { ALL_THREADS_SCOPE, getAllThreadsScopeKey } from './roomCatalog';
+import { AllThreadsView } from './AllThreadsView';
 import { useAllThreadsController } from './useAllThreadsController';
 import { useThreadIndex, type UseThreadIndexOptions } from '../overview/useThreadIndex';
 import { useRoomThreadResolutionMap } from '../tags/useRoomThreadTags';
@@ -38,8 +39,16 @@ import { useRoomThreadSummaryState } from '../../event-store/threads/useRoomThre
 import { clearThreadSummarySharedState } from '../../event-store/threads/threadSummaryState';
 import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { displayThreadMessageCount } from '../overview/compactThreadCardViewModel';
+import {
+  clearCompactRoomSectionsStore,
+  getCompactRoomSectionsAtom,
+} from '../overview/compactRoomSections';
+import * as compactColumnsAvailable from '../overview/useCompactColumnsAvailable';
 import { displayThreadReplyCount } from '../threadBadgeViewModel';
-import { roomThreadFilterAtomFamily } from '../overview/roomThreadFilterState';
+import {
+  clearRoomThreadFiltersStore,
+  roomThreadFilterAtomFamily,
+} from '../overview/roomThreadFilterState';
 import {
   decrypted,
   enableEncryption,
@@ -60,6 +69,7 @@ import {
 } from '../../event-store/cache/db/cacheStoreDb';
 import {
   ALL_THREADS_LOCATION_ROOM,
+  THREAD_CATALOGUE_LIMIT,
   captureAllThreadsWriteLease,
   captureCacheStoreWriteLease,
   loadAllThreadsCheckpoint,
@@ -98,6 +108,7 @@ import { createAllThreadsRoomSnapshot } from './allThreadsRoomSnapshot';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
 import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 
+vi.mock('../../composer/RoomInput', () => ({ RoomInput: () => null }));
 vi.mock('../../event-store/cache/db/cacheStoreLegacyWipe', () => ({
   performLegacyDbWipe: vi.fn(async () => undefined),
 }));
@@ -311,6 +322,8 @@ beforeEach(() => vi.stubGlobal('indexedDB', new IDBFactory()));
 afterEach(() => {
   cleanup();
   clearThreadSummarySharedState(SESSION);
+  clearCompactRoomSectionsStore(ME);
+  clearRoomThreadFiltersStore(ME);
   resetCacheStoreForTesting();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -3374,7 +3387,7 @@ it.each([
 
 // Mount the actual list consumers, without any card or viewport. A fresh client has
 // no saved SDK sync. Leave both the room listing and /messages outstanding.
-const coldVisit = () => {
+const coldVisit = (children = [ORCHARD]) => {
   const client = setup();
   const { store, roomById, mx } = client;
   vi.mocked(mx.http.authedRequest).mockReturnValue(new Promise(() => {}));
@@ -3383,7 +3396,7 @@ const coldVisit = () => {
   store.set(roomToParentsAtom, {
     type: 'PUT',
     parent: space.roomId,
-    children: [ORCHARD],
+    children,
     chatRoom: false,
   });
   for (const r of roomById.values())
@@ -3844,7 +3857,7 @@ it('picks up another visit on a warm All return without sharing position with Sp
   expect((await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).location).toEqual(position);
 });
 
-it('reads older scoped facts only on demand and never drops live roots', async () => {
+it('restores older scoped facts without paging and never drops live roots', async () => {
   const rows = Array.from({ length: 620 }, (_, i) => ({
     ...fact(`$row${i}`, `Row ${i}`),
     activity: 1000 + i,
@@ -3855,10 +3868,16 @@ it('reads older scoped facts only on demand and never drops live roots', async (
   expect(compact.result.current.totalThreadCount).toBe(1);
   compact.unmount();
   const visit = coldVisit();
+  const live = liveBench(visit.room, '$root');
+  visit.store.set(crossRoomThreadIndexAtom, {
+    ...visit.store.get(crossRoomThreadIndexAtom),
+    entries: new Map([[live.key, live]]),
+  });
   const space = visit.multi('space');
-  await waitFor(() => expect(space.result.current.displayKeys).toHaveLength(512));
-  await act(() => space.result.current.checkpoint.loadMore());
+  expect(space.result.current.checkpoint.ready).toBe(false);
+  expect(space.result.current.displayKeys).toEqual([]);
   await waitFor(() => expect(space.result.current.displayKeys).toHaveLength(621));
+  expect(space.result.current.result.entryByKey.get(live.key)).toBe(live);
   const read = vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint');
   const filter = roomThreadFilterAtomFamily(ME, visit.space.roomId);
   act(() => visit.store.set(filter, { ...createDefaultThreadFilterState(), freeText: 'Row 0' }));
@@ -3866,6 +3885,176 @@ it('reads older scoped facts only on demand and never drops live roots', async (
   expect(space.result.current.checkpoint.hasMore).toBe(false);
   expect(read).not.toHaveBeenCalled();
   act(() => visit.store.set(filter, null));
+  space.unmount();
+  const warm = visit.multi('space');
+  expect(warm.result.current.displayKeys).toEqual([live.key]);
+  await waitFor(() => expect(warm.result.current.displayKeys).toHaveLength(621));
+});
+
+it('restores a bounded Space catalogue across rooms before applying the room filter', async () => {
+  const rows = (length: number, activity: number) =>
+    Array.from({ length }, (_, i) => ({ ...fact(`$row${i}`, `Row ${i}`), activity }));
+  await seedFacts(
+    captureAllThreadsWriteLease(SESSION, ORCHARD),
+    rows(THREAD_CATALOGUE_LIMIT - 1, 20)
+  );
+  await seedFacts(captureAllThreadsWriteLease(SESSION, GARDEN), rows(514, 10));
+  const visit = coldVisit([ORCHARD, GARDEN]);
+  const filter = roomThreadFilterAtomFamily(ME, visit.space.roomId);
+  visit.store.set(filter, {
+    ...createDefaultThreadFilterState(),
+    scope: { include: [`room:${GARDEN}`] },
+  });
+  const space = visit.multi('space');
+  const count = () => space.result.current.displayKeys.length;
+  const checkpoint = () => space.result.current.checkpoint;
+  await waitFor(() => expect(count()).toBe(1), { timeout: 5000 });
+  expect(space.result.current.result.roomCounts.get(ORCHARD)).toBe(THREAD_CATALOGUE_LIMIT - 1);
+  expect(checkpoint().hasMore).toBe(true);
+  await act(() => checkpoint().loadMore());
+  expect(count()).toBe(513);
+  expect(checkpoint().hasMore).toBe(true);
+  await act(() => checkpoint().loadMore());
+  expect(count()).toBe(514);
+  expect(checkpoint().hasMore).toBe(false);
+  act(() => space.result.current.resetFilters());
+  expect(count()).toBe(THREAD_CATALOGUE_LIMIT + 513);
+}, 15000);
+
+it('shows a new live match on return to a Space whose filter matched nothing', async () => {
+  await save(ORCHARD, 'Stored orchard notes');
+  const { room, space, store, multi } = coldVisit();
+  store.set(roomThreadFilterAtomFamily(ME, space.roomId), {
+    ...createDefaultThreadFilterState(),
+    freeText: 'Orchard bench',
+  });
+  const first = multi('space');
+  await waitFor(() => expect(first.result.current.checkpoint.restored).toBe(true));
+  expect(first.result.current.result.scopedTotalCount).toBe(1);
+  expect(first.result.current.displayKeys).toEqual([]);
+  first.unmount();
+
+  const live = liveBench(room);
+  store.set(crossRoomThreadIndexAtom, {
+    ...store.get(crossRoomThreadIndexAtom),
+    entries: new Map([[live.key, live]]),
+  });
+  const read = vi
+    .spyOn(eventRepository, 'loadAllThreadsCheckpoint')
+    .mockReturnValueOnce(new Promise(() => {}));
+  const warm = multi('space');
+  expect(read).toHaveBeenCalledOnce();
+  expect(warm.result.current.displayKeys).toEqual([live.key]);
+});
+
+const stubResizeObserver = () =>
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+
+it('keeps a room filter loading until a warm Space restores its cached matches', async () => {
+  stubResizeObserver();
+  await save(GARDEN, 'Cached garden notes');
+  const { room, space, store, wrapper } = coldVisit([ORCHARD, GARDEN]);
+  const children = [room, room.client.getRoom(GARDEN)!];
+  for (const child of children) vi.mocked(child.fetchRoomThreads).mockResolvedValue(undefined);
+  const live = liveBench(room);
+  store.set(crossRoomThreadIndexAtom, {
+    ...store.get(crossRoomThreadIndexAtom),
+    entries: new Map([[live.key, live]]),
+    bootstrapped: true,
+  });
+  store.set(roomThreadFilterAtomFamily(ME, space.roomId), {
+    ...createDefaultThreadFilterState(),
+    scope: { include: [`room:${GARDEN}`] },
+  });
+  const page = <AllThreadsView scope={{ kind: 'space', space }} />;
+  const view = render(page, { wrapper });
+  await screen.findByText('Cached garden notes');
+  await waitFor(() => expect(children.every(roomThreadListIsListed)).toBe(true));
+  view.rerender(null);
+
+  const cached = await loadAllThreadsCheckpoint(SESSION, [ORCHARD, GARDEN], { global: false });
+  let release!: () => void;
+  const pending = new Promise<typeof cached>((resolve) => {
+    release = () => resolve(cached);
+  });
+  vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint').mockReturnValueOnce(pending);
+  view.rerender(page);
+  expect(view.container.querySelector('[data-thread-count]')?.textContent).toBe('0');
+  expect(view.container.querySelector('[data-space-threads-loading]')).not.toBeNull();
+  expect(screen.queryByText('No threads match current filters.')).toBeNull();
+  release();
+  await screen.findByText('Cached garden notes');
+});
+
+it.each(['columns', 'group'] as const)('keeps Space %s warm on return', async (layout) => {
+  const stored = fact('$root', 'Stored orchard notes');
+  stored.presentation.mentionsViewer = false;
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [stored]);
+  const { room, space, store, wrapper } = coldVisit();
+  const agent = '@mindroom_gardener:example.org';
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      type: StateEvent.RoomMember,
+      room_id: ORCHARD,
+      sender: agent,
+      state_key: agent,
+      content: { membership: KnownMembership.Join },
+    }),
+  ]);
+  store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout });
+  if (layout === 'columns')
+    store.set(getCompactRoomSectionsAtom(ME), { type: 'TOGGLE_FOLD', id: 'quiet' });
+  vi.spyOn(compactColumnsAvailable, 'useCompactColumnsAvailable').mockReturnValue(true);
+  stubResizeObserver();
+  const live = liveBench(room);
+  store.set(crossRoomThreadIndexAtom, {
+    ...store.get(crossRoomThreadIndexAtom),
+    entries: new Map([[live.key, live]]),
+  });
+
+  const page = <AllThreadsView scope={{ kind: 'space', space }} />;
+  const view = render(page, { wrapper });
+  const count = () => view.container.querySelector('[data-thread-count]')?.textContent;
+  const expectOverview = () => {
+    if (layout === 'columns') {
+      expect(view.container.querySelector('[data-compact-columns-board]')).not.toBeNull();
+      expect(screen.getByText('Orchard bench')).toBeTruthy();
+    } else {
+      const quiet = view.container.querySelector('[data-compact-section="quiet"] button');
+      expect(quiet?.getAttribute('aria-expanded')).toBe('false');
+      expect(view.container.querySelector('[data-thread-root-id]')).toBeNull();
+    }
+  };
+  expect(count()).toBe('…');
+  expect(screen.queryByText('Orchard bench')).toBeNull();
+  await waitFor(() => expect(count()).toBe('2'));
+  expectOverview();
+
+  view.rerender(null);
+  const load = eventRepository.loadAllThreadsCheckpoint;
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const read = vi
+    .spyOn(eventRepository, 'loadAllThreadsCheckpoint')
+    .mockImplementationOnce(async (...args) => {
+      await pending;
+      return load(...args);
+    });
+  view.rerender(page);
+  expect(read).toHaveBeenCalledOnce();
+  expect(count()).toBe('1');
+  expectOverview();
+  release();
+  await waitFor(() => expect(count()).toBe('2'));
 });
 
 it.each(['available', 'unavailable'])(
@@ -3882,6 +4071,7 @@ it.each(['available', 'unavailable'])(
     await waitFor(() => expect(roomThreadListIsListed(source.room)).toBe(true));
     expect(source.store.get(crossRoomThreadIndexAtom).entries.size).toBe(0);
     await waitFor(() => expect(space.result.current.displayKeys).toEqual([entry.key]));
+    expect(space.result.current.checkpoint.ready).toBe(true);
     space.unmount();
     if (cache === 'unavailable') expect(await savedRow()).toBeUndefined();
     else expect((await savedRow())?.presentation?.preview).toBe('From the listing');

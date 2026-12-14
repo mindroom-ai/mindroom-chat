@@ -1,8 +1,14 @@
-import { createVar } from '@vanilla-extract/css';
+import { createVar, fallbackVar, style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import { color, config, toRem } from 'folds';
 import { DARK_THEMES } from '../../preferences/themeNames';
-import { ControlFocus, TouchControl } from './Fields.css';
+import { touchTarget } from '../styles/touchTarget';
+import { ControlFocus } from './Fields.css';
+
+// Maximum touch reach beyond the visible border box, normally half the gap to another control.
+export const touchInlineReach = createVar();
+export const touchBlockReach = createVar();
+const defaultTouchBlockReach = createVar();
 
 const neutralShadow = createVar();
 const hover = '&:not(:disabled):hover';
@@ -10,10 +16,21 @@ const active = '&:not(:disabled):active';
 const mix = (token: string, opacity: number) =>
   `color-mix(in srgb, ${token} ${opacity}%, transparent)`;
 
+// Folds paints the two spinner paths from the selected variant's Main/OnMain tokens.
+export const CriticalSpinner = style({
+  vars: {
+    [color.Critical.Main]: mix('currentColor', 26),
+    [color.Critical.OnMain]: 'currentColor',
+  },
+});
+
 export const Button = recipe({
   base: [
-    TouchControl,
     ControlFocus,
+    // The absolute hit layer starts at the padding box, one pixel inside each border.
+    touchTarget(`calc(${fallbackVar(touchInlineReach, toRem(4))} + 1px)`, '', {
+      blockReach: `calc(${fallbackVar(touchBlockReach, defaultTouchBlockReach, toRem(4))} + 1px)`,
+    }),
     {
       display: 'inline-flex',
       alignItems: 'center',
@@ -35,14 +52,24 @@ export const Button = recipe({
   variants: {
     size: {
       sm: {
-        minBlockSize: toRem(28),
-        paddingInline: toRem(10),
+        vars: { [defaultTouchBlockReach]: toRem(6) },
+        selectors: { ':where(&)': { minBlockSize: toRem(28), paddingInline: toRem(10) } },
+        '@media': {
+          '(pointer: coarse)': {
+            selectors: { ':where(&)': { minBlockSize: toRem(32), paddingInline: toRem(12) } },
+          },
+        },
         borderRadius: toRem(8),
         fontSize: toRem(12),
       },
       md: {
-        minBlockSize: toRem(32),
-        paddingInline: toRem(13),
+        vars: { [defaultTouchBlockReach]: toRem(4) },
+        selectors: { ':where(&)': { minBlockSize: toRem(32), paddingInline: toRem(13) } },
+        '@media': {
+          '(pointer: coarse)': {
+            selectors: { ':where(&)': { minBlockSize: toRem(36), paddingInline: toRem(16) } },
+          },
+        },
         borderRadius: toRem(9),
         fontSize: toRem(13),
       },
@@ -98,6 +125,8 @@ export const Button = recipe({
         color: color.Primary.OnMain,
         boxShadow: 'inset 0 1px 0 rgb(255 255 255 / 22%), 0 1px 3px rgb(0 0 0 / 16%)',
         selectors: {
+          // Keep the palette's hue with a consistent, near-black foreground.
+          [`${DARK_THEMES} &`]: { color: '#101018' },
           [hover]: { backgroundColor: color.Primary.MainHover },
           [active]: { backgroundColor: color.Primary.MainActive },
         },
@@ -129,7 +158,13 @@ export const Button = recipe({
       style: {
         backgroundColor: color.Critical.Main,
         color: color.Critical.OnMain,
-        selectors: { [hover]: { backgroundColor: color.Critical.MainHover } },
+        selectors: {
+          [hover]: { backgroundColor: color.Critical.MainHover },
+          [active]: { backgroundColor: color.Critical.MainActive },
+          [`${DARK_THEMES} &`]: { backgroundColor: '#A0273F', color: '#FFFFFF' },
+          [`${DARK_THEMES} ${hover}`]: { backgroundColor: '#B12E49' },
+          [`${DARK_THEMES} ${active}`]: { backgroundColor: '#871B33' },
+        },
       },
     },
   ],

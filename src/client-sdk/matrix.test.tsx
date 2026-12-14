@@ -1,6 +1,15 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, renderHook, screen } from '@testing-library/react';
-import { createClient, MatrixEvent, Room, RoomMemberEvent, RoomStateEvent } from 'matrix-js-sdk';
+import {
+  createClient,
+  MatrixEvent,
+  MatrixEventEvent,
+  Room,
+  RoomEvent,
+  RoomMemberEvent,
+  RoomStateEvent,
+} from 'matrix-js-sdk';
+import { useSyncExternalStore } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   getAgentTrustVersion,
@@ -9,16 +18,19 @@ import {
 } from '../app/matrix/protocol/agentTrustStore';
 import {
   AuthenticatedImage,
+  getLoadedThreadSilentRuns,
   getMemberDisplayName,
   getRoomPermissions,
   hasActiveRoomMindroomAgent,
   isMindroomAgentUserId,
   isRoomMindroomAgent,
   mxcUrlToHttp,
+  subscribeLoadedThreadSilentRuns,
   useAgentTrustVersion,
   useHasActiveRoomMindroomAgent,
   useRoomMindroomAgent,
   useRoomPermissions,
+  type LoadedThreadSilentRuns,
 } from './matrix';
 
 const CREATOR = '@creator:example.org';
@@ -53,6 +65,74 @@ const levels = {
   events: { 'm.room.message': 10, 'm.room.power_levels': 100 },
   state_default: 50,
 };
+
+const silentRun = (room: Room, root: string) =>
+  new MatrixEvent({
+    room_id: room.roomId,
+    event_id: '$audit',
+    sender: MEMBER,
+    type: 'io.mindroom.scheduled.run',
+    content: {
+      'io.mindroom.scheduled_run': {
+        version: 1,
+        thread_id: root,
+        task_id: 'sample',
+        agent_name: 'sample',
+        trigger_event_id: '$trigger',
+        outcome: 'no_report',
+        started_at_ms: 10,
+        ended_at_ms: 20,
+      },
+    },
+  });
+
+it('exposes SDK v86 passive silent-run reads and subscriptions', async () => {
+  const room = roomWith('11', levels);
+  const root = '$sample';
+  const before: LoadedThreadSilentRuns = getLoadedThreadSilentRuns(room, root);
+  expect(before).toEqual({ events: [], complete: false });
+  const listener = vi.fn();
+  const stop = subscribeLoadedThreadSilentRuns(room, root, listener);
+  const event = silentRun(room, root);
+  await room.addLiveEvents([event], { addToState: false });
+  expect(listener).toHaveBeenCalledOnce();
+  expect(getLoadedThreadSilentRuns(room, root)).toEqual({ events: [event], complete: false });
+  stop();
+});
+
+it('keeps an unchanged silent-run snapshot when useSyncExternalStore resubscribes', async () => {
+  const room = roomWith('11', levels);
+  const root = '$sample';
+  const event = silentRun(room, root);
+  await room.addLiveEvents([event], { addToState: false });
+  const listenerCounts = () => [
+    room.listenerCount(RoomEvent.Timeline),
+    room.client.listenerCount(MatrixEventEvent.Decrypted),
+    event.listenerCount(MatrixEventEvent.BeforeRedaction),
+  ];
+  const baseline = listenerCounts();
+  let renderCount = 0;
+  const { result, rerender, unmount } = renderHook(() => {
+    const snapshot = useSyncExternalStore(
+      (listener) => subscribeLoadedThreadSilentRuns(room, root, listener),
+      () => getLoadedThreadSilentRuns(room, root)
+    );
+    // Bound the failure if an unstable snapshot causes a passive-effect render loop.
+    if (++renderCount > 2) throw new Error('Unchanged silent runs caused an extra render');
+    return snapshot;
+  });
+  const initial = result.current;
+  expect(initial).toEqual({ events: [event], complete: false });
+
+  rerender();
+  await Promise.resolve();
+
+  expect(result.current).toBe(initial);
+  expect(getLoadedThreadSilentRuns(room, root)).toBe(initial);
+  expect(listenerCounts()).toEqual(baseline.map((count) => count + 1));
+  unmount();
+  expect(listenerCounts()).toEqual(baseline);
+});
 
 describe('useRoomPermissions', () => {
   it("answers for a user below and above the room's event and state levels", () => {

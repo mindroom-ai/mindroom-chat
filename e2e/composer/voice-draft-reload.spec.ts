@@ -317,8 +317,8 @@ for (const confirm of [false, true]) {
       if (confirm) {
         const cancel = prompt.getByRole('button', { name: 'Cancel', exact: true });
         const discard = prompt.getByRole('button', { name: 'Discard', exact: true });
-        await expect(cancel).toBeFocused();
-        await page.keyboard.press('Shift+Tab');
+        await expect(prompt).toBeFocused();
+        await page.keyboard.press('Tab');
         await expect(discard).toBeFocused();
         await page.keyboard.press('Tab');
         await expect(cancel).toBeFocused();

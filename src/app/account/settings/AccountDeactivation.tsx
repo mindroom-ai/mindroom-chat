@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { Box, Button, Spinner, Switch, Text, color, config } from 'folds';
 import { useTranslation } from 'react-i18next';
-import { DialogCloseButton } from '../../ui/DialogChrome';
 import { Dialog, Header } from '../../ui/glass/GlassPrimitives';
 import { KitButton } from '../../ui/kit/Button';
+import { CriticalSpinner } from '../../ui/kit/Button.css';
 import { SheetActions } from '../../ui/kit/PropertyList';
 import { SettingTile } from '../../ui/SettingTile';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -14,7 +14,7 @@ import { getActiveSession } from '../../matrix/session/sessions';
 import { removeCurrentClientSessionAndReload } from '../lifecycle/sessionLifecycle';
 import { SettingsCard } from '../../ui/settings/SettingsCard';
 import { AuthenticationCancelled, useAuthenticatedAction } from '../uia/useAuthenticatedAction';
-import { SettingsOverlay } from '../../ui/settings/SettingsOverlay';
+import { ModalLayer } from '../../ui/ModalLayer';
 import { describeKnownError } from '../../lib/describeError';
 import { ErrorDetail } from '../../ui/ErrorDetail';
 
@@ -40,55 +40,62 @@ function ConfirmDeactivation({ busy, error, onCancel, onConfirm }: ConfirmProps)
   const eraseLabel = t(`${KEY}.eraseAccountDataIfSupported`);
 
   return (
-    <Dialog variant="Surface" role="dialog" aria-modal="true" aria-labelledby="deactivate-title">
-      <Header
-        size="500"
-        style={{ paddingBlock: 0, paddingInline: `${config.space.S400} ${config.space.S200}` }}
-      >
-        <Box grow="Yes">
-          <Text id="deactivate-title" size="H4">
-            {t(`${KEY}.deleteDeactivateAccount`)}
-          </Text>
-        </Box>
-        <DialogCloseButton label={t(`${KEY}.cancel`)} onClick={onCancel} />
-      </Header>
-      <Box direction="Column" gap="400" style={{ padding: config.space.S400 }}>
-        <Text size="T300">{t(`${KEY}.thisWillRequestAccountDeactivationOnYour`)}</Text>
-        <SettingTile
-          title={eraseLabel}
-          description={t(`${KEY}.ifEnabledTheHomeserverMayPermanentlyErase`)}
-          after={
-            <Switch
-              variant="Critical"
-              aria-label={eraseLabel}
-              value={erase}
-              onChange={setErase}
+    <ModalLayer aria-labelledby="deactivate-title" onClose={onCancel} busy={busy}>
+      <Dialog variant="Surface">
+        <Header
+          size="500"
+          style={{ paddingBlock: 0, paddingInline: `${config.space.S400} ${config.space.S200}` }}
+        >
+          <Box grow="Yes">
+            <Text id="deactivate-title" size="H4">
+              {t(`${KEY}.deleteDeactivateAccount`)}
+            </Text>
+          </Box>
+        </Header>
+        <Box direction="Column" gap="400" style={{ padding: config.space.S400 }}>
+          <Text size="T300">{t(`${KEY}.thisWillRequestAccountDeactivationOnYour`)}</Text>
+          <SettingTile
+            title={eraseLabel}
+            description={t(`${KEY}.ifEnabledTheHomeserverMayPermanentlyErase`)}
+            after={
+              <Switch
+                variant="Critical"
+                aria-label={eraseLabel}
+                value={erase}
+                onChange={setErase}
+                disabled={busy}
+              />
+            }
+          />
+          {error && (
+            <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
+              {t(`${KEY}.deactivationFailed`, {
+                error: describeKnownError(t, error.failure) ?? '',
+              })}
+              <ErrorDetail error={error.failure} />
+            </Text>
+          )}
+          <SheetActions layout="stacked">
+            <KitButton
+              tone="critical"
+              fill="Solid"
               disabled={busy}
-            />
-          }
-        />
-        {error && (
-          <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
-            {t(`${KEY}.deactivationFailed`, { error: describeKnownError(t, error.failure) ?? '' })}
-            <ErrorDetail error={error.failure} />
-          </Text>
-        )}
-        <SheetActions layout="stacked">
-          <KitButton
-            tone="critical"
-            fill="Solid"
-            disabled={busy}
-            before={busy ? <Spinner size="100" variant="Critical" fill="Solid" /> : undefined}
-            onClick={() => onConfirm(erase)}
-          >
-            {t(`${KEY}.deleteDeactivate`)}
-          </KitButton>
-          <KitButton tone="neutral" disabled={busy} onClick={onCancel}>
-            {t(`${KEY}.cancel`)}
-          </KitButton>
-        </SheetActions>
-      </Box>
-    </Dialog>
+              before={
+                busy ? (
+                  <Spinner size="100" variant="Critical" fill="Solid" className={CriticalSpinner} />
+                ) : undefined
+              }
+              onClick={() => onConfirm(erase)}
+            >
+              {t(`${KEY}.deleteDeactivate`)}
+            </KitButton>
+            <KitButton tone="neutral" disabled={busy} onClick={onCancel}>
+              {t(`${KEY}.cancel`)}
+            </KitButton>
+          </SheetActions>
+        </Box>
+      </Dialog>
+    </ModalLayer>
   );
 }
 
@@ -167,9 +174,7 @@ export function AccountDeactivation() {
         />
       </SettingsCard>
       {confirming && (
-        <SettingsOverlay onDismiss={close}>
-          <ConfirmDeactivation busy={busy} error={error} onCancel={close} onConfirm={deactivate} />
-        </SettingsOverlay>
+        <ConfirmDeactivation busy={busy} error={error} onCancel={close} onConfirm={deactivate} />
       )}
       {prompt}
     </Box>

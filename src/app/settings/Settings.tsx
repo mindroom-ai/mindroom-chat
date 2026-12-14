@@ -214,12 +214,7 @@ function LogoutButton() {
           {t('settings.logout')}
         </Text>
       </MenuItem>
-      <ModalLayer
-        open={confirming}
-        onClose={dismiss}
-        aria-labelledby={LOGOUT_DIALOG_TITLE_ID}
-        focus={{ initialFocus: false }}
-      >
+      <ModalLayer open={confirming} onClose={dismiss} aria-labelledby={LOGOUT_DIALOG_TITLE_ID}>
         <LogoutDialog inModalLayer handleClose={dismiss} />
       </ModalLayer>
     </div>

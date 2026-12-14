@@ -156,9 +156,9 @@ describe('overlay focus', () => {
     press(trigger, 'Enter');
     document.body.append(layer);
     await flush();
-    expect(document.activeElement).toBe(first);
+    expect(document.activeElement).toBe(layer);
 
-    markOverlayDismissed(first);
+    markOverlayDismissed(layer);
     trigger.remove();
     layer.remove();
     await flush();
@@ -424,7 +424,7 @@ describe('overlay focus', () => {
     host.append(layer);
     await flush();
     expect(layerOf(document, close)).toBe(layer);
-    expect(document.activeElement).toBe(close);
+    expect(document.activeElement).toBe(dialog);
 
     layer.remove();
     await flush();
@@ -482,12 +482,12 @@ describe('overlay focus', () => {
       target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     };
 
-    it('takes focus on its first control when a click opened it, and gives it back on close', async () => {
+    it('takes focus on the dialog when a click opened it, and gives it back on close', async () => {
       click(trigger);
-      const { layer, close } = dialogLayer('dialog');
+      const { layer, dialog, close } = dialogLayer('dialog');
       document.body.append(layer);
       await flush();
-      expect(document.activeElement).toBe(close);
+      expect(document.activeElement).toBe(dialog);
 
       // Closed with the pointer: its Close button is gone, focus fell to <body>.
       click(close);
@@ -516,7 +516,7 @@ describe('overlay focus', () => {
         document.body.append(layer);
         setOverlayOpener(dialog, trigger);
         await flush();
-        expect(document.activeElement).toBe(close);
+        expect(document.activeElement).toBe(dialog);
 
         if (input === 'pointer') {
           // Resolving removes the trigger. Only an explicit close can use its fallback.
@@ -541,13 +541,12 @@ describe('overlay focus', () => {
       expect(dialog.tabIndex).toBe(-1);
     });
 
-    it('focuses the dialog itself when its first control is a text field', async () => {
-      click(trigger);
-      const { layer, dialog, close } = dialogLayer('dialog');
-      close.remove();
+    it('keeps explicit focus on a text field inside a programmatically opened dialog', async () => {
+      const { layer, field } = dialogLayer('dialog');
       document.body.append(layer);
+      field.focus();
       await flush();
-      expect(document.activeElement).toBe(dialog);
+      expect(document.activeElement).toBe(field);
     });
 
     it('leaves focus alone for a dialog nobody opened, unless it is modal', async () => {
@@ -562,7 +561,7 @@ describe('overlay focus', () => {
       const modal = dialogLayer('dialog');
       document.body.append(modal.layer);
       await flush();
-      expect(document.activeElement).toBe(modal.close);
+      expect(document.activeElement).toBe(modal.dialog);
     });
 
     it('gives focus to the menu button after a dialog that a menu item opened as its menu closed', async () => {
@@ -574,10 +573,10 @@ describe('overlay focus', () => {
       // The item opens the dialog and closes the menu in one render.
       click(menu.first);
       menu.layer.remove();
-      const { layer, close } = dialogLayer('dialog');
+      const { layer, dialog, close } = dialogLayer('dialog');
       document.body.append(layer);
       await flush();
-      expect(document.activeElement).toBe(close);
+      expect(document.activeElement).toBe(dialog);
 
       press(close, 'Escape');
       layer.remove();

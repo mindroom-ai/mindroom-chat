@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
+import { settlePaint } from '../helpers/threadHistory';
 import {
   CHROMIUM_WITH_SCROLLBARS,
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -26,7 +27,6 @@ import {
 // machine, it paints what it has, and the checks of the one paint do not apply.
 // THREAD_FIRST_OPEN_SHOTS names a directory for the screencast frames of the open.
 const PASSWORD = 'thread-first-open-password';
-const RUN = Date.now().toString(36);
 const SHOTS = process.env.THREAD_FIRST_OPEN_SHOTS;
 const SAMPLE_MS = 4_000;
 const FIRST_PAINT_CAP_MS = 600;
@@ -220,14 +220,13 @@ const recordScreencast = async (page: Page, dir: string) => {
   };
 };
 
-test('a thread opened for the first time paints its replies once, its long reply whole', async ({
-  page,
-}) => {
+const checkFirstOpen = async (page: Page, afterSpeculation: boolean) => {
   test.setTimeout(300_000);
-  const reader = await registerDisposableUser(`tfo_reader_${RUN}`, PASSWORD);
-  const colleague = await registerDisposableUser(`tfo_colleague_${RUN}`, PASSWORD);
+  const run = Date.now().toString(36);
+  const reader = await registerDisposableUser(`tfo_reader_${run}`, PASSWORD);
+  const colleague = await registerDisposableUser(`tfo_colleague_${run}`, PASSWORD);
   const agent = await registerAgentAccount(HOMESERVER, 'helper');
-  const roomName = `Release room ${RUN}`;
+  const roomName = `Release room ${run}`;
   const roomId = await createRoom(HOMESERVER, reader.accessToken, {
     name: roomName,
     invite: [colleague.userId, agent.userId],
@@ -274,18 +273,42 @@ test('a thread opened for the first time paints its replies once, its long reply
     viewMode: 'compact',
     filterState: createDefaultThreadFilterState(),
   });
-  await page.getByRole('link', { name: roomName }).first().click();
-  // Backfill loads Room note 1..15 and can push this older thread into the trailing compact block
-  // ("N more threads"). Wait for backfill to land (Room note 2), then scroll the compact list to
-  // the bottom so the trailing block mounts and stays attached before clicking.
-  await expect(page.getByText('Room note 2', { exact: true })).toBeVisible({ timeout: 60_000 });
-  await page.locator('[data-compact-room-view]').evaluate((view) => {
-    view.scrollTop = view.scrollHeight;
-  });
   const card = page.locator(`[data-thread-root-id="${rootId}"]`);
-  await expect(card).toBeVisible({ timeout: 60_000 });
+  const showCard = async () => {
+    await page.getByRole('link', { name: roomName }).first().click();
+    // Backfill can move this older thread into the trailing compact block. Scroll there once
+    // backfill has landed so the card mounts and stays attached before clicking.
+    await expect(page.getByText('Room note 2', { exact: true })).toBeVisible({ timeout: 60_000 });
+    await page.locator('[data-compact-room-view]').evaluate((view) => {
+      view.scrollTop = view.scrollHeight;
+    });
+    await expect(card).toBeVisible({ timeout: 60_000 });
+  };
+  const [speculativePage] = await Promise.all([
+    afterSpeculation
+      ? page.waitForResponse(
+          (response) => {
+            const url = new URL(response.url());
+            // The SDK's initial page omits the limit used by the background backfill.
+            return (
+              response.ok() &&
+              !url.searchParams.has('limit') &&
+              decodeURIComponent(url.pathname).endsWith(`/rooms/${roomId}/relations/${rootId}`)
+            );
+          },
+          { timeout: 60_000 }
+        )
+      : undefined,
+    showCard(),
+  ]);
+  if (speculativePage) {
+    const { chunk } = (await speculativePage.json()) as { chunk: unknown[] };
+    expect(chunk).toHaveLength(REPLIES + 2);
+    await settlePaint(page);
+  }
 
-  const stopScreencast = SHOTS ? await recordScreencast(page, `${SHOTS}/first-open`) : undefined;
+  const label = afterSpeculation ? 'speculative-open' : 'first-open';
+  const stopScreencast = SHOTS ? await recordScreencast(page, `${SHOTS}/${label}`) : undefined;
   await page.evaluate(() =>
     (window as unknown as { startFirstOpenFrames: () => void }).startFirstOpenFrames()
   );
@@ -353,4 +376,16 @@ test('a thread opened for the first time paints its replies once, its long reply
     ),
     'frames whose rows in view moved from where the first paint had them'
   ).toEqual([]);
+};
+
+test('a thread opened for the first time paints its replies once, its long reply whole', async ({
+  page,
+}) => {
+  await checkFirstOpen(page, false);
+});
+
+test('a thread opened after its card loads also paints once, its long reply whole', async ({
+  page,
+}) => {
+  await checkFirstOpen(page, true);
 });

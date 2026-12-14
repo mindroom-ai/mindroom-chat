@@ -58,6 +58,7 @@ it.each([ScreenSize.Mobile, ScreenSize.Desktop])(
     const { rerender } = render(view(true));
     const dialog = screen.getByRole('dialog', { name: 'Inspector' });
     expect(dialog.contains(screen.getByText('Custom heading'))).toBe(true);
+    await waitFor(() => expect(document.activeElement).toBe(dialog));
     if (size === ScreenSize.Mobile) {
       expect((dialog.firstElementChild as HTMLElement).style.height).toBe('auto');
     }
@@ -169,9 +170,8 @@ it('dismisses a portaled confirmation before its side inspector without losing t
   fireEvent.click(within(inspector).getByRole('button', { name: 'Delete' }));
   const confirmation = screen.getByRole('dialog', { name: 'Delete notes?' });
   expect(inspector.contains(confirmation)).toBe(false);
-  const cancel = within(confirmation).getByRole('button', { name: 'Cancel' });
-  await waitFor(() => expect(document.activeElement).toBe(cancel));
-  fireEvent.keyDown(cancel, { key: 'Escape' });
+  await waitFor(() => expect(document.activeElement).toBe(confirmation));
+  fireEvent.keyDown(confirmation, { key: 'Escape' });
   expect(screen.queryByRole('dialog', { name: 'Delete notes?' })).toBeNull();
   expect(screen.getByRole('dialog', { name: 'Inspector' })).toBe(inspector);
   expect(notes.value).toBe('Unsaved draft');

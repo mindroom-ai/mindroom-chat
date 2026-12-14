@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Box, Text, config } from 'folds';
 import { Dialog } from '../../ui/glass/GlassPrimitives';
@@ -17,7 +17,7 @@ type DiscardCaptureDialogProps = {
 
 /**
  * Asks before a longer voice recording or dictation is discarded, live or parked. Focus starts
- * on Cancel and stays inside; Escape or a press outside cancels. It stays busy until the disk
+ * on the dialog and stays inside; Escape or a press outside cancels. It stays busy until the disk
  * delete settles; the discard itself tracks reload protection whether confirmed or immediate.
  * It offers no notice place, or the capture it asks about would move into it
  * (`LiveCaptureIndicator.tsx`).
@@ -38,7 +38,6 @@ export function DiscardCaptureDialog({
       ? t('mindroomUi.voice.voiceRecorderDialog.thisRecordingHasNotBeenSentDiscardItPermanently')
       : t('composer.dictation.discardConfirmBody');
   const [busy, setBusy] = useState(false);
-  const cancelRef = useRef<HTMLButtonElement>(null);
   // The buttons stay enabled, so the focus kept inside always has a place.
   const discard = () => {
     if (busy) return;
@@ -46,13 +45,7 @@ export function DiscardCaptureDialog({
     void onDiscard().finally(() => setBusy(false));
   };
   return (
-    <ModalLayer
-      aria-label={title}
-      open={open || busy}
-      busy={busy}
-      onClose={onCancel}
-      focus={{ initialFocus: () => cancelRef.current ?? false }}
-    >
+    <ModalLayer aria-label={title} open={open || busy} busy={busy} onClose={onCancel}>
       <Dialog variant="Surface" noticeSlot={false}>
         <Box direction="Column" gap="300" style={{ padding: config.space.S400, maxWidth: 360 }}>
           <Text size="H5">{title}</Text>
@@ -61,7 +54,7 @@ export function DiscardCaptureDialog({
             <KitButton tone="critical" fill="Solid" onClick={discard}>
               {t('mindroomUi.voice.voiceRecorderDialog.discard')}
             </KitButton>
-            <KitButton ref={cancelRef} tone="neutral" onClick={busy ? undefined : onCancel}>
+            <KitButton tone="neutral" onClick={busy ? undefined : onCancel}>
               {t('mindroomUi.voice.voiceRecorderDialog.cancel')}
             </KitButton>
           </SheetActions>

@@ -1922,12 +1922,12 @@
         "hide_other": "Hide {{count}} messages"
       },
       "silentRun": {
-        "checks_one": "{{count, number}} silent check",
+        "checks_one": "{{count, number}} silent run",
         "errors_one": "{{count, number}} tool error",
-        "checks_other": "{{count, number}} silent checks",
+        "checks_other": "{{count, number}} silent runs",
         "errors_other": "{{count, number}} tool errors",
         "showAll": "Show all {{count, number}} runs",
-        "noReport": "No report",
+        "noReport": "No reply",
         "suppressed": "Hidden by hook",
         "truncated": "Some details were truncated."
       },
@@ -2856,6 +2856,7 @@
     }
   },
   "thread": {
+    "peekUnavailable": "No reply preview available.",
     "triggers": {
       "count_one": "{{count}} trigger",
       "count_other": "{{count}} triggers",

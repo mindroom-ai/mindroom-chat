@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { isolateInSentence } from '../ui/directional';
 import { expect, it, vi } from 'vitest';
@@ -164,8 +164,8 @@ it.each(['review', 'permissions'] as const)(
       )!;
       trigger.focus();
       await act(async () => trigger.click());
-      const close = document.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!;
-      await vi.waitFor(() => expect(document.activeElement).toBe(close));
+      const dialog = screen.getByRole('dialog');
+      await vi.waitFor(() => expect(document.activeElement).toBe(dialog));
       current = {
         ...current,
         pendingEventIds: new Set(),
@@ -176,8 +176,8 @@ it.each(['review', 'permissions'] as const)(
         })),
       };
       await act(async () => root.render(<Controls />));
-      if (mode === 'review') fireEvent.keyDown(close, { key: 'Escape' });
-      else fireEvent.click(close);
+      if (mode === 'review') fireEvent.keyDown(dialog, { key: 'Escape' });
+      else fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
       await vi.waitFor(() => expect(document.activeElement).toBe(composer));
       expect(trigger.isConnected).toBe(false);
     } finally {
