@@ -91,6 +91,16 @@ export const useRoomPaginationCommandController = ({
         matchesPageChain(linkedTimelinesRef.current) &&
         stillRegistered();
 
+      // A forward page can link history behind the displayed edge after a jump to live.
+      // Let the pager adopt the already-loaded rows without reading or updating the cache.
+      if (
+        firstTimeline.getNeighbouringTimeline(Direction.Backward) &&
+        !firstTimeline.getPaginationToken(Direction.Backward)
+      ) {
+        if (stillViewingChain()) await handleTimelinePagination(true);
+        return;
+      }
+
       const rFilterOpts = recalibrateFilterOptsRef.current;
       const earliestLoadedEvent = getEarliestLoadedRoomEvent(room, currentLinkedTimelines);
       const earliestAnchor = getRoomCursorAnchor(earliestLoadedEvent?.event);
