@@ -117,7 +117,8 @@ export function AgentActivityFilters({
         <div className={css.Search}>
           <TextField
             ariaLabel={t('featureUi.agentAudit.search')}
-            placeholder={t('featureUi.agentAudit.search')}
+            placeholder={t('featureUi.agentAudit.searchScope')}
+            title={t('featureUi.agentAudit.searchScope')}
             type="search"
             before={<Icon src={Icons.Search} size="100" aria-hidden />}
             clear={

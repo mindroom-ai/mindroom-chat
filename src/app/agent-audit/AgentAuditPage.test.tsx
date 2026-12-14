@@ -12,9 +12,11 @@ import {
   RoomStateEvent,
 } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import * as cacheDb from '../event-store/cache/db';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
 import { closeClient } from '../matrix/client/closeClient';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import * as sessionStore from '../matrix/session/useSessionStore';
 import { AgentAuditPage } from './AgentAuditPage';
 import '../ui/__tests__/kitSetup';
 import { action, page, roomId, userId } from './agentAudit.test.shared';
@@ -50,6 +52,7 @@ const makeRoom = (id: string, name: string, membership = 'join', space = false) 
     name,
     getMyMembership: () => membership,
     isSpaceRoom: () => space,
+    findEventById: () => undefined,
     currentState: new RoomState(id),
   }) as Room;
 const clients: ReturnType<typeof createClient>[] = [];
@@ -91,6 +94,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   clients.splice(0).forEach(closeClient);
+  vi.restoreAllMocks();
 });
 
 const filterTrigger = (name: string) => screen.getByRole('button', { name, expanded: false });
@@ -338,7 +342,7 @@ it('groups consecutive commands from one event across pages and lets each call b
     summary: 'Tool call completed',
     tool_name: 'run_shell_command',
   };
-  const second = { ...command, action_id: 'tool:fixture:2' };
+  const second = { ...command, action_id: 'tool:fixture:2', timestamp: '2026-12-01T12:00:19Z' };
   mocks.send.mockImplementation(async (path) =>
     new URL(path, serverA).searchParams.has('cursor') ? page([second]) : page([command], 'next')
   );
@@ -347,12 +351,66 @@ it('groups consecutive commands from one event across pages and lets each call b
   fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
   const group = await screen.findByRole('button', { name: /ran 2 commands/i });
   expect(group.getAttribute('aria-expanded')).toBe('false');
+  expect(within(group).getByText('Completed').classList.contains('visually-hidden')).toBe(true);
+  const times = (rows: HTMLElement[]) => rows.map((row) => row.querySelector('time')?.textContent);
   fireEvent.click(group);
-  expect(screen.getAllByRole('button', { name: /ran a command/i })).toHaveLength(2);
+  const expandedTimes = times(screen.getAllByRole('button', { name: /ran a command/i }));
+  expect(new Set(expandedTimes).size).toBe(2);
+  fireEvent.click(screen.getByRole('switch', { name: 'Show every call' }));
+  const rawRows = screen.getAllByRole('button', { name: /Tool call completed.*run_shell_command/ });
+  expect(times(rawRows)).toEqual(expandedTimes);
+  for (const row of rawRows)
+    expect(within(row).getByText('Completed').classList.contains('visually-hidden')).toBe(false);
+});
+
+it('uses the cached thread title on later pages without reloading room summaries', async () => {
+  const sessionId = 'audit-pagination';
+  const threadId = '$checklist';
+  vi.spyOn(sessionStore, 'useActiveSession').mockReturnValue({
+    sessionId,
+    baseUrl: 'https://matrix.example.test',
+    userId,
+    deviceId: 'TEST',
+    accessToken: '',
+    lastUsedAt: 0,
+  });
+  const load = vi
+    .spyOn(cacheDb, 'loadCachedThreadSummaries')
+    .mockResolvedValue(new Map([[threadId, { summaryText: 'Supply notes' }]]));
+  const first = { ...action, thread_id: threadId };
+  const second = { ...first, action_id: 'tool:fixture:2', summary: 'Checked the supplies' };
+  mocks.send.mockImplementation(async (path) =>
+    new URL(path, serverA).searchParams.has('cursor') ? page([second]) : page([first], 'next')
+  );
+  renderAudit();
+  await screen.findByRole('button', { name: /Read the checklist.*Supply notes/ });
+  fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+  await screen.findByRole('button', { name: /Checked the supplies.*Supply notes/ });
+  expect(load).toHaveBeenCalledExactlyOnceWith(sessionId, roomId);
+});
+
+it('shows Pending for a pending approval even when showing every call', async () => {
+  mocks.send.mockResolvedValue(
+    page([
+      {
+        ...action,
+        category: 'approval',
+        source_kind: 'approval',
+        status: 'running',
+        tool_name: 'gmail_send',
+        summary: 'Tool approval requested',
+        event_id: '$approval',
+      },
+    ])
+  );
+  renderAudit();
+  await screen.findByRole('button', { name: /Asked for approval.*Pending/ });
+  expect(screen.getByRole('button', { name: 'Review' })).toBeTruthy();
   fireEvent.click(screen.getByRole('switch', { name: 'Show every call' }));
   expect(
-    screen.getAllByRole('button', { name: /Tool call completed.*run_shell_command/ })
-  ).toHaveLength(2);
+    screen.getByRole('button', { name: /Tool approval requested.*gmail_send.*Pending/ })
+  ).toBeTruthy();
+  expect(screen.queryByText('Running')).toBeNull();
 });
 
 it('uses API presets and lets people see and clear filters while the panel is closed', async () => {

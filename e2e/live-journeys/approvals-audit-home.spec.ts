@@ -143,7 +143,7 @@ test('approves a Helper action and finds its receipt in Agent Activity Audit', a
     await filterApproval();
     await openDetail();
   });
-  await detail.getByRole('button', { name: 'Jump to room / message', exact: true }).click();
+  await detail.getByRole('button', { name: 'Open thread', exact: true }).click();
   await expect.poll(() => new URL(page.url()).searchParams.get('threadId')).toBe(rootId);
   await expect(receipt).toBeVisible();
   assertNoJourneyErrors();

@@ -451,6 +451,18 @@ test('shows a grouped timeline with local context and opens the original approva
   const review = auditView.getByRole('button', { name: 'Review', exact: true });
   await expect(review).toBeInViewport();
   expect(await review.evaluate((el) => el.getBoundingClientRect().right)).toBeLessThanOrEqual(360);
+  const reviewLines = await review.getByText('Review', { exact: true }).evaluate((label) => {
+    const range = document.createRange();
+    range.selectNodeContents(label);
+    return new Set(Array.from(range.getClientRects(), (rect) => rect.top)).size;
+  });
+  expect(reviewLines, 'Review fits on one line at 360px').toBe(1);
+  const approvalRow = auditView.getByRole('listitem').filter({
+    has: page.getByRole('button', { name: 'Review', exact: true }),
+  });
+  expect(
+    await approvalRow.evaluate((row) => row.scrollWidth - row.clientWidth)
+  ).toBeLessThanOrEqual(1);
   await review.click();
   await expect.poll(() => new URL(page.url()).searchParams.get('threadId')).toBe(threadId);
   const originalCard = page.locator(`[data-message-id="${approvalId}"]`);

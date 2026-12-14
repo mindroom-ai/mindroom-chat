@@ -1635,9 +1635,11 @@
       "allRooms": "すべてのルーム",
       "agent": "エージェント名",
       "search": "アクティビティを検索",
+      "searchScope": "エージェント、ツール、ログのテキスト",
       "category": "カテゴリ",
       "allCategories": "すべてのカテゴリ",
       "status": "状態",
+      "recordedStatus": "記録上のステータス",
       "allStatuses": "すべての状態",
       "since": "開始日時",
       "until": "終了日時",
@@ -1697,6 +1699,7 @@
         "activeFilters": "フィルター（{{count, digits}}）",
         "review": "確認",
         "actionId": "アクションID",
+        "roomId": "ルームID",
         "threadId": "スレッドID",
         "eventId": "イベントID",
         "redacted": "伏せられたアクション",
@@ -1714,9 +1717,17 @@
         "denied": "承認が拒否された：{{operation}}",
         "expired": "承認依頼の期限切れ：{{operation}}",
         "completed": "ツールを実行した：{{operation}}",
+        "gmailDraft": "Gmail の下書きを保存しました",
+        "sendEmail": "メールを送信処理に渡しました",
+        "readEmail": "メールを確認しました",
+        "readCalendar": "カレンダーを確認しました",
+        "changeCalendar": "カレンダーに変更を加えました",
+        "readFiles": "ファイルを読み取りました",
+        "searchWeb": "ウェブで検索しました",
+        "readWeb": "ウェブのコンテンツを読み取りました",
         "failed": "ツールの実行に失敗：{{operation}}",
         "commands_other": "コマンドを{{count, digits}}件実行",
-        "calls_other": "{{count, digits}}回呼び出した：{{operation}}"
+        "calls_other": "{{operation}}（呼び出し {{count, digits}} 回）"
       }
     }
   },

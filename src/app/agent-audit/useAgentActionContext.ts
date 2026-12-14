@@ -6,6 +6,7 @@ import { roomAgentServers } from '../computer/useAgentServers';
 import {
   ensureThreadSummaryStateLoaded,
   getThreadSummaryStateSnapshot,
+  isThreadSummaryStateLoaded,
   subscribeToThreadSummaryState,
 } from '../event-store/threads/threadSummaryState';
 import { resolveRecentThreadSummaryText } from '../event-store/threads/recentThreadSummaryUtils';
@@ -91,7 +92,8 @@ export const useAgentActionContext = (
     // One local summary subscription and cache read per room, independent of the number of calls.
     const stops = Array.from(threadRooms, (roomId) => {
       const stop = subscribeToThreadSummaryState(sessionId, roomId, update);
-      void ensureThreadSummaryStateLoaded(sessionId, roomId);
+      if (!isThreadSummaryStateLoaded(sessionId, roomId))
+        void ensureThreadSummaryStateLoaded(sessionId, roomId);
       return stop;
     });
     return () => stops.forEach((stop) => stop());

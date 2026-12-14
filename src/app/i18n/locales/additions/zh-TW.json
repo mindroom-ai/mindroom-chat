@@ -1635,9 +1635,11 @@
       "allRooms": "所有房間",
       "agent": "代理程式名稱",
       "search": "搜索活動",
+      "searchScope": "代理、工具或記錄文字",
       "category": "類別",
       "allCategories": "所有類別",
       "status": "狀態",
+      "recordedStatus": "記錄狀態",
       "allStatuses": "所有狀態",
       "since": "起始時間",
       "until": "結束時間",
@@ -1697,6 +1699,7 @@
         "activeFilters": "篩選（{{count, digits}}）",
         "review": "審查",
         "actionId": "動作 ID",
+        "roomId": "房間 ID",
         "threadId": "討論串 ID",
         "eventId": "事件 ID",
         "redacted": "動作詳細資料已隱藏",
@@ -1714,9 +1717,17 @@
         "denied": "已拒絕：{{operation}}",
         "expired": "核准請求已過期：{{operation}}",
         "completed": "執行了工具：{{operation}}",
+        "gmailDraft": "儲存了 Gmail 草稿",
+        "sendEmail": "提交了待傳送的郵件",
+        "readEmail": "查看了郵件",
+        "readCalendar": "查看了行事曆",
+        "changeCalendar": "變更了行事曆",
+        "readFiles": "讀取了檔案",
+        "searchWeb": "搜尋了網頁",
+        "readWeb": "讀取了網頁內容",
         "failed": "工具執行失敗：{{operation}}",
         "commands_other": "執行了 {{count, digits}} 個指令",
-        "calls_other": "呼叫了 {{count, digits}} 次：{{operation}}"
+        "calls_other": "{{operation}}（呼叫 {{count, digits}} 次）"
       }
     }
   },

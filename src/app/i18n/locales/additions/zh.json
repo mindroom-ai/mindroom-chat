@@ -1635,9 +1635,11 @@
       "allRooms": "所有房间",
       "agent": "智能体名称",
       "search": "搜索活动",
+      "searchScope": "代理、工具或日志文本",
       "category": "类别",
       "allCategories": "所有类别",
       "status": "状态",
+      "recordedStatus": "记录状态",
       "allStatuses": "所有状态",
       "since": "起始时间",
       "until": "结束时间",
@@ -1697,6 +1699,7 @@
         "activeFilters": "筛选（{{count, digits}}）",
         "review": "审核",
         "actionId": "操作 ID",
+        "roomId": "房间 ID",
         "threadId": "话题 ID",
         "eventId": "事件 ID",
         "redacted": "操作详情已隐去",
@@ -1714,9 +1717,17 @@
         "denied": "未批准：{{operation}}",
         "expired": "审批请求已过期：{{operation}}",
         "completed": "运行了工具：{{operation}}",
+        "gmailDraft": "保存了 Gmail 草稿",
+        "sendEmail": "提交了待发送的邮件",
+        "readEmail": "查看了邮件",
+        "readCalendar": "查看了日历",
+        "changeCalendar": "更改了日历",
+        "readFiles": "读取了文件",
+        "searchWeb": "搜索了网页",
+        "readWeb": "读取了网页内容",
         "failed": "工具运行失败：{{operation}}",
         "commands_other": "运行了 {{count, digits}} 条命令",
-        "calls_other": "调用了 {{count, digits}} 次：{{operation}}"
+        "calls_other": "{{operation}}（调用 {{count, digits}} 次）"
       }
     }
   },

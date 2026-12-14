@@ -1635,9 +1635,11 @@
       "allRooms": "모든 방",
       "agent": "에이전트 이름",
       "search": "활동 검색",
+      "searchScope": "에이전트, 도구 또는 로그 텍스트",
       "category": "카테고리",
       "allCategories": "모든 카테고리",
       "status": "상태",
+      "recordedStatus": "기록된 상태",
       "allStatuses": "모든 상태",
       "since": "시작",
       "until": "종료",
@@ -1697,6 +1699,7 @@
         "activeFilters": "필터({{count, digits}})",
         "review": "검토",
         "actionId": "작업 ID",
+        "roomId": "채팅방 ID",
         "threadId": "스레드 ID",
         "eventId": "이벤트 ID",
         "redacted": "가려진 작업",
@@ -1714,9 +1717,17 @@
         "denied": "승인이 거부됨: {{operation}}",
         "expired": "승인 요청이 만료됨: {{operation}}",
         "completed": "도구를 실행함: {{operation}}",
+        "gmailDraft": "Gmail 임시보관함에 저장함",
+        "sendEmail": "이메일 발송을 요청함",
+        "readEmail": "이메일을 확인함",
+        "readCalendar": "캘린더를 확인함",
+        "changeCalendar": "캘린더를 변경함",
+        "readFiles": "파일을 읽음",
+        "searchWeb": "웹을 검색함",
+        "readWeb": "웹 콘텐츠를 읽음",
         "failed": "도구 실행 실패: {{operation}}",
         "commands_other": "명령 {{count, digits}}개를 실행함",
-        "calls_other": "{{count, digits}}번 호출함: {{operation}}"
+        "calls_other": "{{operation}} (호출 {{count, digits}}회)"
       }
     }
   },

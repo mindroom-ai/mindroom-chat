@@ -69,14 +69,48 @@ describe('audit detail', () => {
     await dialog.findByText('12 ms');
     const dialogNode = screen.getByRole('dialog');
     expect([...dialogNode.querySelectorAll('pre > code')].map((node) => node.textContent)).toEqual([
+      detail.redacted_error_preview,
       detail.redacted_args_preview,
       detail.redacted_result_preview,
-      detail.redacted_error_preview,
       JSON.stringify(detail.metadata, null, 2),
     ]);
     expect(dialogNode.querySelector('pre img, pre script, pre strong, pre iframe')).toBeNull();
     fireEvent.click(dialog.getByRole('button', { name: 'Close action detail' }));
     expect(close).toHaveBeenCalledOnce();
+  });
+
+  it('leads with readable context and the error, keeping the original record below it', async () => {
+    const failed = {
+      ...action,
+      summary: 'Tool call failed',
+      tool_name: 'google_calendar_write',
+      status: 'failed',
+    } as const;
+    const { dialog } = open(
+      failed,
+      Promise.resolve(Response.json({ ...detail, ...failed, metadata: {} })),
+      'join'
+    );
+    expect(dialog.getByRole('heading', { name: 'Google Calendar change failed' })).toBeTruthy();
+    expect(dialog.getByText('Workshop')).toBeTruthy();
+    const error = await dialog.findByText(/fixture error/);
+    const id = dialog.getByText(action.action_id);
+    expect(error.compareDocumentPosition(id) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(dialog.getByText(failed.summary)).toBeTruthy();
+    expect(dialog.getByText(failed.tool_name)).toBeTruthy();
+    expect(dialog.getByText('failed', { exact: true })).toBeTruthy();
+    expect(dialog.queryByText('Metadata')).toBeNull();
+  });
+
+  it('does not show joined room context for a detail redacted since the list loaded', async () => {
+    const { dialog } = open(
+      action,
+      Promise.resolve(Response.json({ ...detail, summary: '[redacted]' })),
+      'join'
+    );
+    await dialog.findByRole('heading', { name: 'Action redacted' });
+    expect(dialog.queryByText('Workshop')).toBeNull();
+    expect(dialog.queryByRole('button', { name: /Jump to room/ })).toBeNull();
   });
 
   it('shows the expired status returned by the detail endpoint', async () => {
@@ -130,7 +164,9 @@ describe('audit detail', () => {
         'join'
       );
       await dialog.findByText('Metadata');
-      fireEvent.click(dialog.getByRole('button', { name: 'Jump to room / message' }));
+      fireEvent.click(
+        dialog.getByRole('button', { name: threadId ? 'Open thread' : 'Jump to room / message' })
+      );
       expect(navigation[method]).toHaveBeenCalledExactlyOnceWith(...args);
       expect(close).toHaveBeenCalledBefore(navigation[method]);
       expect(Object.values(navigation).filter((fn) => fn.mock.calls.length)).toHaveLength(1);

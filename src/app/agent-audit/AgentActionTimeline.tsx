@@ -1,10 +1,10 @@
 import { useId, useState } from 'react';
 import type { Room } from 'matrix-js-sdk';
-import { Badge, Text } from 'folds';
 import {
   IconArrowUpRight,
   IconCalendar,
   IconChevronDown,
+  IconChevronRight,
   IconCircleX,
   IconEyeOff,
   IconFileSearch,
@@ -40,6 +40,7 @@ type RowProps = {
   everyCall: boolean;
   context?: ReturnType<ReturnType<typeof useAgentActionContext>>;
   time: Intl.DateTimeFormat;
+  callTime?: Intl.DateTimeFormat;
   openDetail: TimelineProps['openDetail'];
   jump?: ReturnType<typeof useAgentActionJump>;
   calls?: AgentAction[];
@@ -72,7 +73,16 @@ function actionIcon(action: AgentAction) {
   }
 }
 
-function ActionRow({ action, everyCall, context, time, openDetail, jump, calls }: RowProps) {
+function ActionRow({
+  action,
+  everyCall,
+  context,
+  time,
+  callTime = time,
+  openDetail,
+  jump,
+  calls,
+}: RowProps) {
   const { t } = useTranslation();
   const callsId = useId();
   const headlineId = useId();
@@ -83,6 +93,8 @@ function ActionRow({ action, everyCall, context, time, openDetail, jump, calls }
     ? revealDirectionControls(action.summary)
     : actionHeadline(action, calls?.length ?? 1, t);
   const agent = everyCall ? action.agent_name : context?.agent;
+  const jumpLabel = actionJumpLabel(action);
+  const review = jumpLabel === 'featureUi.agentAudit.timeline.review';
   return (
     <li className={css.TimelineItem}>
       <div className={css.ActionRow}>
@@ -101,18 +113,20 @@ function ActionRow({ action, everyCall, context, time, openDetail, jump, calls }
           </span>
           <span className={css.ActionText}>
             <span id={headlineId} className={css.Headline}>
-              {agent && (
-                <>
-                  <strong>
-                    <bdi>{revealDirectionControls(agent)}</bdi>
-                  </strong>
-                  <span className={css.Dot} aria-hidden>
-                    {' '}
-                    ·{' '}
-                  </span>
-                </>
-              )}
-              <bdi>{headline}</bdi>
+              <span>
+                {agent && (
+                  <>
+                    <strong>
+                      <bdi>{revealDirectionControls(agent)}</bdi>
+                    </strong>
+                    <span className={css.Dot} aria-hidden>
+                      {' '}
+                      ·{' '}
+                    </span>
+                  </>
+                )}
+                <bdi>{headline}</bdi>
+              </span>
               {calls && <IconChevronDown className={css.ExpandMark} size={14} aria-hidden />}
             </span>
             {(context?.room || (everyCall && action.tool_name)) && (
@@ -120,8 +134,9 @@ function ActionRow({ action, everyCall, context, time, openDetail, jump, calls }
                 {context?.room && <bdi>{revealDirectionControls(context.room)}</bdi>}
                 {context?.title && (
                   <>
-                    <span aria-hidden> · </span>
-                    <bdi>{revealDirectionControls(context.title)}</bdi>
+                    {' '}
+                    <IconChevronRight size={12} className={css.ContextChevron} aria-hidden />{' '}
+                    <bdi className={css.ThreadTitle}>{revealDirectionControls(context.title)}</bdi>
                   </>
                 )}
                 {everyCall && action.tool_name && (
@@ -134,31 +149,28 @@ function ActionRow({ action, everyCall, context, time, openDetail, jump, calls }
             )}
           </span>
           <span className={css.ActionMeta}>
-            {action.status === 'completed' && !everyCall ? (
-              <span>{t('featureUi.agentAudit.statuses.completed')}</span>
-            ) : action.category === 'approval' && action.status === 'running' && !everyCall ? (
-              <Badge variant="Warning" fill="Soft" radii="300">
-                <Text size="L400">{t('featureUi.reminders.statuses.pending')}</Text>
-              </Badge>
-            ) : (
-              <AgentActionStatusBadge status={action.status} />
-            )}
-            {(everyCall || action.category === 'external_write') && (
-              <span>{t(`featureUi.agentAudit.categories.${action.category}`)}</span>
-            )}
-            <time dateTime={action.timestamp}>{when}</time>
+            <span className={css.ActionTags}>
+              <AgentActionStatusBadge action={action} quietCompleted={!everyCall} />
+              {(everyCall || action.category === 'external_write') && (
+                <span>{t(`featureUi.agentAudit.categories.${action.category}`)}</span>
+              )}
+            </span>
+            <time className={css.ActionTime} dateTime={action.timestamp}>
+              {when}
+            </time>
           </span>
         </button>
         {jump && context?.canJump && (
           <KitButton
             size="sm"
-            fill="None"
+            tone={review ? 'primary' : 'neutral'}
+            fill={review ? 'Soft' : 'None'}
             className={css.Jump}
             aria-describedby={headlineId}
             onClick={() => jump(action)}
             after={<IconArrowUpRight size={14} aria-hidden className={css.JumpArrow} />}
           >
-            {t(actionJumpLabel(action))}
+            <span>{t(jumpLabel)}</span>
           </KitButton>
         )}
       </div>
@@ -170,7 +182,7 @@ function ActionRow({ action, everyCall, context, time, openDetail, jump, calls }
               key={call.action_id}
               action={call}
               everyCall={false}
-              time={time}
+              time={callTime}
               openDetail={openDetail}
             />
           ))}
@@ -191,7 +203,8 @@ export function AgentActionTimeline({
   const language = useAppLanguageCode();
   const context = useAgentActionContext(items, rooms, origin);
   const jump = useAgentActionJump();
-  const time = new Intl.DateTimeFormat(language, { timeStyle: 'short' });
+  const callTime = new Intl.DateTimeFormat(language, { timeStyle: 'medium' });
+  const time = everyCall ? callTime : new Intl.DateTimeFormat(language, { timeStyle: 'short' });
   const dateLabel = new Intl.DateTimeFormat(language, { dateStyle: 'long' });
   const today = new Date();
   const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
@@ -216,6 +229,7 @@ export function AgentActionTimeline({
                 everyCall={everyCall}
                 context={context(action)}
                 time={time}
+                callTime={callTime}
                 openDetail={openDetail}
                 jump={jump}
                 calls={rest.length ? [action, ...rest] : undefined}

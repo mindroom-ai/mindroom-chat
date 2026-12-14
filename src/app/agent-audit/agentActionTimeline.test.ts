@@ -1,6 +1,7 @@
+import i18n from 'i18next';
 import { expect, it } from 'vitest';
 import { action } from './agentAudit.test.shared';
-import { timelineDays } from './agentActionTimeline';
+import { actionHeadline, timelineDays } from './agentActionTimeline';
 import type { AgentAction } from './agentAuditTypes';
 
 const command = {
@@ -22,11 +23,13 @@ it.each<Partial<AgentAction>>([
   { tool_name: 'read_file' },
   { timestamp: new Date(2026, 10, 4, 0, 0).toISOString() },
   { status: 'failed' },
+  { source_kind: 'approval' },
   { category: 'approval' },
   { category: 'external_write' },
   { category: 'schedule' },
   { category: 'delegation' },
   { summary: '[redacted]' },
+  { summary: 'Opened the supply checklist' },
 ])('does not group across a changed or non-routine record (%j)', (changes) => {
   const middle = { ...command, ...changes, action_id: 'tool:middle' };
   const last = { ...command, action_id: 'tool:last' };
@@ -37,20 +40,48 @@ it.each<Partial<AgentAction>>([
   ]);
 });
 
-it('groups matching calls on the same local day regardless of time between calls', () => {
-  const earlier = {
-    ...command,
-    timestamp: new Date(2026, 10, 3, 1).toISOString(),
-    action_id: 'tool:earlier',
-  };
-  expect(timelineDays([command, earlier], false)[0]?.rows).toEqual([[command, earlier]]);
-});
-
-it.each(['write_file', 'delete_file', 'schedule_tool_call', 'run_subagent', 'triggers_write'])(
-  'keeps %s separate even when recorded as a tool call',
+it.each(['run_shell_command', 'read_file', 'grep', 'list_files', 'search_web'])(
+  'groups matching %s calls on the same local day regardless of time between calls',
   (tool_name) => {
     const first = { ...command, tool_name };
-    const second = { ...first, action_id: 'tool:second' };
-    expect(timelineDays([first, second], false)[0]?.rows).toEqual([[first], [second]]);
+    const earlier = {
+      ...first,
+      timestamp: new Date(2026, 10, 3, 1).toISOString(),
+      action_id: 'tool:earlier',
+    };
+    expect(timelineDays([first, earlier], false)[0]?.rows).toEqual([[first, earlier]]);
   }
 );
+
+it.each<Partial<AgentAction>>([
+  { tool_name: 'write_file' },
+  { tool_name: 'delete_file' },
+  { tool_name: 'schedule_tool_call' },
+  { tool_name: 'run_subagent' },
+  { tool_name: 'triggers_write' },
+  { tool_name: 'matrix_message' },
+  { tool_name: 'browser_control' },
+  { tool_name: 'publish_report' },
+  { summary: 'Checked the supply list' },
+])('keeps non-routine or custom rows separate (%j)', (changes) => {
+  const first = { ...command, ...changes };
+  const second = { ...first, action_id: 'tool:second' };
+  expect(timelineDays([first, second], false)[0]?.rows).toEqual([[first], [second]]);
+});
+
+it.each([
+  ['gmail_draft', 1, 'Saved a Gmail draft'],
+  ['gmail_send', 1, 'Submitted an email for sending'],
+  ['google_calendar_write', 1, 'Made a calendar change'],
+  ['outlook_calendar_read', 1, 'Checked the calendar'],
+  ['read_file', 2, 'Read files (2 calls)'],
+  ['grep', 2, 'Searched files (2 calls)'],
+  ['read_url', 1, 'Read web content'],
+  ['read', 1, 'Ran a tool: read'],
+  ['write_file', 1, 'Ran a tool: write file'],
+  ['matrix_message', 1, 'Ran a tool: matrix message'],
+  ['thread_tags', 1, 'Ran a tool: thread tags'],
+  ['publish_report', 1, 'Ran a tool: publish report'],
+])('describes %s without interpreting arguments or results', (tool_name, count, headline) => {
+  expect(actionHeadline({ ...command, tool_name }, count, i18n.getFixedT('en'))).toBe(headline);
+});

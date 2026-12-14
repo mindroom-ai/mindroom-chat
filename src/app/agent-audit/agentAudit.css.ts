@@ -33,7 +33,7 @@ export const Inline = style({
 });
 
 export const Toolbar = style([Inline, { justifyContent: 'space-between' }]);
-export const Search = style({ flex: '1 1 13rem', maxInlineSize: '28rem', minInlineSize: 0 });
+export const Search = style({ flex: '1 1 8rem', maxInlineSize: '28rem', minInlineSize: 0 });
 export const WrapButton = style({
   whiteSpace: 'normal',
   lineHeight: 1.2,
@@ -108,17 +108,20 @@ globalStyle(`${List} > ${TimelineItem}:not(:last-child)::before`, {
 
 export const ActionRow = style({
   display: 'grid',
-  gridTemplateColumns: 'minmax(0, 1fr) auto',
+  gridTemplateColumns: 'minmax(0, 1fr) 6rem',
+  columnGap: '0.25rem',
   alignItems: 'center',
   borderRadius: config.radii.R400,
   selectors: { '&:hover, &:focus-within': { backgroundColor: color.Surface.ContainerHover } },
-  '@container': { '(max-width: 29rem)': { gridTemplateColumns: 'minmax(0, 1fr)' } },
+  '@container': {
+    '(max-width: 13rem)': { gridTemplateColumns: 'minmax(0, 1fr)' },
+  },
 });
 
 export const ActionButton = style({
   position: 'relative',
   display: 'grid',
-  gridTemplateColumns: '2rem minmax(0, 1fr) minmax(min-content, 8rem)',
+  gridTemplateColumns: '2rem minmax(0, 1fr) fit-content(13rem)',
   alignItems: 'start',
   gap: '0.625rem',
   inlineSize: '100%',
@@ -136,7 +139,8 @@ export const ActionButton = style({
     '(max-width: 36rem)': {
       gridTemplateColumns: '2rem minmax(0, 1fr)',
       columnGap: '0.5rem',
-      rowGap: '0.25rem',
+      rowGap: '0.125rem',
+      selectors: { '&:only-child': { gridColumn: '1 / -1' } },
     },
   },
 });
@@ -164,46 +168,61 @@ export const Marker = style({
   },
 });
 export const ActionText = style({ display: 'grid', alignSelf: 'center', gap: '0.125rem', ...wrap });
-export const Headline = style({ lineHeight: 1.4, fontSize: config.fontSize.T400 });
+export const Headline = style({
+  display: 'flex',
+  alignItems: 'start',
+  gap: '0.375rem',
+  lineHeight: 1.4,
+  fontSize: config.fontSize.T400,
+});
 export const Dot = style({ color: color.SurfaceVariant.OnContainer });
 export const Context = style({
   color: color.SurfaceVariant.OnContainer,
   fontSize: config.fontSize.T300,
 });
+export const ThreadTitle = style({ fontWeight: config.fontWeight.W500 });
+const directionalArrow = style({
+  flex: 'none',
+  selectors: { '&:dir(rtl)': { transform: 'scaleX(-1)' } },
+});
+export const JumpArrow = style([
+  directionalArrow,
+  { '@container': { '(max-width: 24rem)': { display: 'none' } } },
+]);
+export const ContextChevron = style([directionalArrow, { verticalAlign: 'middle' }]);
 export const ToolName = style({ fontFamily: 'monospace' });
-export const ExpandMark = style({ verticalAlign: 'middle', marginInlineStart: '0.375rem' });
+export const ExpandMark = style({ flex: 'none', marginBlockStart: '0.25rem' });
 globalStyle(`${ActionButton}[aria-expanded="true"] ${ExpandMark}`, { transform: 'rotate(180deg)' });
 export const ActionMeta = style({
-  display: 'flex',
-  flexWrap: 'wrap',
-  alignSelf: 'center',
-  justifyContent: 'end',
-  alignItems: 'center',
+  display: 'grid',
+  gridTemplateColumns: 'minmax(0, 1fr) max-content',
+  alignItems: 'start',
   gap: '0.25rem 0.5rem',
+  paddingBlockStart: '0.125rem',
   color: color.SurfaceVariant.OnContainer,
   fontSize: config.fontSize.T200,
   ...wrap,
-  '@container': { '(max-width: 36rem)': { gridColumn: 2, justifyContent: 'start' } },
+  '@container': { '(max-width: 36rem)': { gridColumn: 2, display: 'flex', flexWrap: 'wrap' } },
+});
+export const ActionTags = style([
+  Inline,
+  { gap: '0.25rem 0.5rem', justifyContent: 'end', ...wrap },
+]);
+export const ActionTime = style({
+  fontVariantNumeric: 'tabular-nums',
+  '@container': { '(max-width: 36rem)': { order: -1 } },
 });
 export const Jump = style([
   WrapButton,
   {
-    color: color.Primary.Main,
-    marginInline: '0.375rem',
-    maxInlineSize: '9rem',
+    justifySelf: 'end',
+    marginInlineEnd: '0.375rem',
     '@container': {
-      '(max-width: 29rem)': {
-        justifySelf: 'start',
-        marginInlineStart: '2.875rem',
-        marginBlockEnd: '0.375rem',
-      },
+      '(max-width: 36rem)': { alignSelf: 'end', marginBlockEnd: '0.375rem' },
     },
   },
 ]);
-export const JumpArrow = style({
-  flex: 'none',
-  selectors: { '&:dir(rtl)': { transform: 'scaleX(-1)' } },
-});
+globalStyle(`${Jump} > span`, wrap);
 export const Calls = style([
   List,
   {

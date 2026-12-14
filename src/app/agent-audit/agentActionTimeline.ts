@@ -10,21 +10,13 @@ import type { AgentAction } from './agentAuditTypes';
 
 export const isRedactedAction = (action: AgentAction) => action.summary === '[redacted]';
 
-// Some mutations and task tools arrive as tool calls rather than separate audit categories.
-const ungroupedToolIds = new Set(['delete_file', 'triggers_write']);
-const ungroupedTools = new Set<ToolNameKey>([
-  'writeFile',
-  'editFile',
-  'updateMemory',
-  'deleteMemory',
-  'schedule',
-  'checkSchedule',
-  'updateSchedule',
-  'cancelSchedule',
-  'useScheduler',
-  'delegate',
-  'sendEmail',
-  'changeCalendar',
+// Unknown tools and dispatchers can mutate state even when recorded as ordinary tool calls.
+const groupedTools = new Set<ToolNameKey>([
+  'readFile',
+  'searchFiles',
+  'browseFiles',
+  'searchWeb',
+  'runCommand',
 ]);
 
 const canGroup = (action: AgentAction) => {
@@ -34,12 +26,11 @@ const canGroup = (action: AgentAction) => {
     action.status !== 'completed' ||
     !action.event_id ||
     !action.tool_name ||
-    ungroupedToolIds.has(action.tool_name) ||
-    isRedactedAction(action)
+    action.summary !== 'Tool call completed'
   )
     return false;
   const key = toolNameKey(action.tool_name);
-  return !key || !ungroupedTools.has(key);
+  return key !== undefined && groupedTools.has(key);
 };
 
 const sameInvocation = (a: AgentAction, b: AgentAction) =>
@@ -80,6 +71,24 @@ export const timelineDays = (items: AgentAction[], everyCall: boolean): Day[] =>
   return days;
 };
 
+const completedTools: Partial<Record<ToolNameKey, string>> = {
+  runCommand: 'command',
+  readFile: 'readFile',
+  searchFiles: 'searchFiles',
+  searchWeb: 'searchWeb',
+  readEmail: 'readEmail',
+  sendEmail: 'sendEmail',
+  readCalendar: 'readCalendar',
+  changeCalendar: 'changeCalendar',
+};
+
+const completedToolIds = new Map([
+  ['gmail_draft', 'gmailDraft'],
+  ['outlook_calendar_write', 'changeCalendar'],
+  ['read_url', 'readWeb'],
+  ['scrape_webpage', 'readWeb'],
+]);
+
 export const actionHeadline = (action: AgentAction, count: number, t: TFunction): string => {
   const { summary, status, tool_name: tool } = action;
   const key = tool ? toolNameKey(tool) : undefined;
@@ -88,10 +97,17 @@ export const actionHeadline = (action: AgentAction, count: number, t: TFunction)
       ? plainToolName(tool, t)
       : readableToolIdentifier(tool)
     : t('featureUi.agentAudit.categories.tool_call');
-  if (count > 1)
-    return key === 'runCommand'
-      ? t('featureUi.agentAudit.timeline.commands', { count })
-      : t('featureUi.agentAudit.timeline.calls', { count, operation });
+  if (count > 1) {
+    if (summary === 'Tool call completed' && key === 'runCommand')
+      return t('featureUi.agentAudit.timeline.commands', { count });
+    return t('featureUi.agentAudit.timeline.calls', {
+      count,
+      operation:
+        summary === 'Tool call completed' && key === 'readFile'
+          ? t('featureUi.agentAudit.timeline.readFiles')
+          : actionHeadline(action, 1, t),
+    });
+  }
 
   switch (summary) {
     case '[redacted]':
@@ -113,11 +129,13 @@ export const actionHeadline = (action: AgentAction, count: number, t: TFunction)
       return t('featureUi.agentAudit.timeline.automation');
     case 'Delegated agent run':
       return t('featureUi.agentAudit.timeline.delegated');
-    case 'Tool call completed':
-      if (key === 'runCommand') return t('featureUi.agentAudit.timeline.command');
-      if (key === 'readFile' || key === 'searchFiles')
-        return t(`featureUi.agentAudit.timeline.${key}`);
-      return t('featureUi.agentAudit.timeline.completed', { operation });
+    case 'Tool call completed': {
+      if (!tool || status !== 'completed') return revealDirectionControls(summary);
+      const verb = completedToolIds.get(tool) ?? (key && completedTools[key]);
+      return verb
+        ? t(`featureUi.agentAudit.timeline.${verb}`)
+        : t('featureUi.agentAudit.timeline.completed', { operation: readableToolIdentifier(tool) });
+    }
     case 'Tool call failed':
       return key === 'changeCalendar'
         ? t('featureUi.agentAudit.timeline.calendarFailed')

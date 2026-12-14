@@ -53,7 +53,7 @@ function AgentActivityFeed({ origin }: { origin: ReturnType<typeof useAgentAudit
   const [everyCall, setEveryCall] = useState(false);
   const language = useAppLanguageCode();
   const dateTime = useMemo(
-    () => new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }),
+    () => new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'medium' }),
     [language]
   );
   const formatTime = (timestamp: string) => dateTime.format(new Date(timestamp));
