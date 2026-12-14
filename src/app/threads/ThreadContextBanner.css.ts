@@ -3,12 +3,29 @@ import { config, color, toRem } from 'folds';
 import { glassDenseOverBackdrop, glassFloating, glassSurface } from '../ui/styles/Glass.css';
 import { shortViewport } from '../ui/styles/shortViewport';
 import { roomArea } from '../ui/styles/roomArea.css';
+import { headerInset } from '../ui/styles/RoomOverlay.css';
+import {
+  HEADER_OUT_OF_PADDING,
+  THREAD_HEADER_ATTRIBUTE,
+  THREAD_HEADER_SCROLLER_ATTRIBUTE,
+  TIMELINE_SELECTION_DRAG_ATTRIBUTE,
+} from '../ui/styles/threadHeaderInset';
 import { THREAD_BANNER_BOTTOM_MARGIN } from '../ui/styles/threadHeaderSpacing';
 import { toolbarButtonRestFill } from '../messages/styles.css';
 
 // Collapsed, the banner shrinks to a pill with back and Show details at the
 // start of the row, so the messages show beside it.
 export const Collapsed = style({});
+
+// Native selection treats scroll padding as a full-width band. When the banner is a pill,
+// leave that band out of native padding and let the app's hit test handle drags into the pill.
+globalStyle(
+  `[${THREAD_HEADER_SCROLLER_ATTRIBUTE}][${TIMELINE_SELECTION_DRAG_ATTRIBUTE}]:has(> [${THREAD_HEADER_ATTRIBUTE}] .${Collapsed})`,
+  {
+    scrollPaddingTop: `${headerInset} !important`,
+    vars: { [HEADER_OUT_OF_PADDING]: '1' },
+  }
+);
 
 // Short screens keep one row: back, title and the actions menu, which already
 // offers tags, pinning and resolving. Doubled to beat single-class rules

@@ -11,9 +11,9 @@ export const THREAD_HEADER_ATTRIBUTE = 'data-thread-header';
 /** Marks the painted banner inside the sticky header. */
 export const THREAD_HEADER_BANNER_ATTRIBUTE = 'data-thread-header-banner';
 /**
- * Set on the scroller by the rule that takes the thread header out of its scroll padding while a
- * control or caret has focus inside the header (`:focus-within` in ThreadTimelineHeader.css.ts).
- * A browser without `:has()` leaves the padding whole and the flag unset.
+ * Set when native scroll padding omits the thread header: while focus is inside the header or
+ * during a mouse selection around the collapsed banner. App inset readers still count the header.
+ * These rules use `:has()`; without it the flag stays unset.
  */
 export const HEADER_OUT_OF_PADDING = '--thread-header-out-of-padding';
 

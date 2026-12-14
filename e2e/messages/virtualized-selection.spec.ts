@@ -334,12 +334,29 @@ test.describe('native selection across virtualized thread rows', { tag: '@webkit
     });
   }
 
-  for (const besideDock of [false, true]) {
-    const gap = besideDock ? 'beside the read receipt pill' : 'below the banner';
+  for (const gap of [
+    'below the banner',
+    'beside the collapsed banner',
+    'beside the read receipt pill',
+  ]) {
+    const besideDock = gap === 'beside the read receipt pill';
+    const besideBanner = gap === 'beside the collapsed banner';
     test(`holding a horizontal drag in the visible gap ${gap} does not scroll`, async ({
       page,
     }) => {
       const { rows, scroller } = await open(page, fixture);
+      if (besideBanner) {
+        const banner = scroller.locator('[data-thread-header-banner]');
+        await banner.getByRole('button', { name: 'Thread options' }).click();
+        await page
+          .getByRole('menu', { name: 'Thread options' })
+          .locator('[data-thread-action="hideDetails"]')
+          .click();
+        const showDetails = banner.getByRole('button', { name: 'Show thread details' });
+        await expect(showDetails).toBeFocused();
+        // The focus rule already removes the banner from native padding. Test the unfocused pill.
+        await showDetails.blur();
+      }
       if (besideDock) {
         const { follower, roomId, rootId, latestReplyId } = fixture;
         await joinRoom(HOMESERVER, follower.accessToken, roomId);
@@ -354,7 +371,8 @@ test.describe('native selection across virtualized thread rows', { tag: '@webkit
         );
         await expect(page.locator('[data-room-following]')).toBeVisible();
       }
-      const marker = label(REPLIES / 2);
+      // The last words on the longer line sit clear of the collapsed banner's buttons.
+      const marker = besideBanner ? 'the virtual window' : label(REPLIES / 2);
       const row = target(rows, REPLIES / 2);
       await scroller.evaluate((el) => {
         el.scrollTo({ top: (el.scrollHeight - el.clientHeight) / 2, behavior: 'instant' });
@@ -362,13 +380,17 @@ test.describe('native selection across virtualized thread rows', { tag: '@webkit
       await row.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
       const line = (align: boolean) =>
         row.evaluate(
-          (el, { align, besideDock, marker }) => {
+          (el, { align, besideBanner, besideDock, marker }) => {
             const scroll = el.closest('[data-thread-header-scroller]')!;
             const overlay = besideDock
               ? scroll.closest('[data-page-panel-sibling]')!.querySelector('[data-room-following]')!
               : scroll.querySelector('[data-thread-header-banner]')!;
             const edge = overlay.getBoundingClientRect();
-            const targetY = besideDock ? edge.top + 12 : edge.bottom + 11;
+            const targetY = besideDock
+              ? edge.top + 12
+              : besideBanner
+                ? edge.bottom - 12
+                : edge.bottom + 11;
             const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
             for (let node = walker.nextNode(); node; node = walker.nextNode()) {
               const offset = node.textContent?.indexOf(marker) ?? -1;
@@ -380,7 +402,9 @@ test.describe('native selection across virtualized thread rows', { tag: '@webkit
               const y = Math.round(rect.top + rect.height / 2);
               const x1 = Math.ceil(rect.left);
               const x2 = Math.floor(rect.right);
-              const onRow = [x1, x2].every((x) => el.contains(document.elementFromPoint(x, y)));
+              const onRow =
+                (!besideBanner || x1 > edge.right) &&
+                [x1, x2].every((x) => el.contains(document.elementFromPoint(x, y)));
               const port = scroll.getBoundingClientRect();
               const style = getComputedStyle(scroll);
               const inPadding = besideDock
@@ -392,7 +416,7 @@ test.describe('native selection across virtualized thread rows', { tag: '@webkit
             }
             throw new Error(`Cannot measure ${marker}`);
           },
-          { align, besideDock, marker }
+          { align, besideBanner, besideDock, marker }
         );
       await expect
         .poll(async () => {

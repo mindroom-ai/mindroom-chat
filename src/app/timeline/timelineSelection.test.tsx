@@ -3,6 +3,7 @@ import { useCallback, useRef } from 'react';
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi, type TestContext } from 'vitest';
 import {
+  HEADER_OUT_OF_PADDING,
   THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE,
   TIMELINE_SELECTION_DRAG_ATTRIBUTE,
 } from '../ui/styles/threadHeaderInset';
@@ -476,15 +477,15 @@ it.each([true, false])(
   }
 );
 
-it.for(['top', 'bottom'] as const)(
-  'only assists a held selection past the visible %s edge',
+it.for(['expanded banner', 'collapsed banner', 'composer'] as const)(
+  'only assists a held selection over the %s',
   (edge, { onTestFinished }) => {
     vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
     onTestFinished(() => {
       vi.useRealTimers();
       Reflect.deleteProperty(document, 'elementFromPoint');
     });
-    const top = edge === 'top';
+    const top = edge !== 'composer';
     const { scroll, list, text, scrollTo, banner, composer } = mount(top);
     scroll.style.scrollPaddingTop = '100px';
     scroll.setAttribute(THREAD_HEADER_BOTTOM_GAP_ATTRIBUTE, '32');
@@ -500,8 +501,16 @@ it.for(['top', 'bottom'] as const)(
     act(() => {
       scrollTo(5);
       pointerdown(text('row-5'));
-      // JSDOM does not apply the drag CSS. The app assist still uses the full dock inset.
-      if (top) scroll.style.scrollPaddingTop = '68px';
+      // Simulate the computed padding during a drag; the assist still uses the overlay geometry.
+      if (edge === 'collapsed banner') {
+        const parent = scroll.parentElement!;
+        parent.style.setProperty('--room-thread-header-height', '100px');
+        onTestFinished(() => {
+          parent.style.removeProperty('--room-thread-header-height');
+        });
+        scroll.style.scrollPaddingTop = '0px';
+        scroll.style.setProperty(HEADER_OUT_OF_PADDING, '1');
+      } else if (top) scroll.style.scrollPaddingTop = '68px';
       else {
         scroll.style.setProperty('--room-footer-height', '80px');
         scroll.style.scrollPaddingBottom = '48px';
