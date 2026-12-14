@@ -406,7 +406,7 @@ it.each(['$thread-root', '$audit-event'])(
       mx.emit(ClientEvent.Room, room);
     });
     await screen.findByText(title);
-    expect(screen.getByRole('button', { name: 'Thread', exact: true })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Thread' })).toBeTruthy();
     await act(() =>
       room.addLiveEvents(
         [
@@ -425,7 +425,7 @@ it.each(['$thread-root', '$audit-event'])(
     );
     expect(room.findEventById(targetId)?.isRedacted()).toBe(true);
     expect(screen.queryByText(title)).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Thread', exact: true })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Thread' })).toBeNull();
     expect(screen.getByRole('button', { name: /Read the checklist/ })).toBeTruthy();
     expect(mocks.send).toHaveBeenCalledOnce();
   }

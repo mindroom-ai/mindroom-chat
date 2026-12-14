@@ -123,10 +123,20 @@ describe('audit detail', () => {
     if (!room) throw new Error('Expected a joined room');
     await dialog.findByText('Metadata');
     const jump = dialog.getByRole('button', { name: 'Jump to room / message' });
-    const redaction = new MatrixEvent({ type: 'm.room.redaction', redacts: eventId });
+    const redactionEvent = {
+      event_id: '$redaction',
+      type: 'm.room.redaction',
+      room_id: roomId,
+      sender: userId,
+      origin_server_ts: 102,
+      redacts: eventId,
+      content: { redacts: eventId },
+      unsigned: {},
+    };
+    const redaction = new MatrixEvent(redactionEvent);
     const target = new MatrixEvent({
       event_id: eventId,
-      unsigned: { redacted_because: redaction.event },
+      unsigned: { redacted_because: redactionEvent },
     });
     vi.spyOn(room, 'findEventById').mockReturnValue(target);
     fireEvent.click(jump);
