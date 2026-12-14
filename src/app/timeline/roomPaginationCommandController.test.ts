@@ -17,6 +17,7 @@ import {
 } from '../event-store/cache/db';
 import { useRoomPaginationCommandController } from './roomPaginationCommandController';
 import { useTimelinePagination } from './timelinePaginationController';
+import { getLinkedTimelines } from '../event-store/timeline/linkedTimelines';
 import type { Timeline } from '../event-store/timeline/timelinePagination';
 
 const { loadRoomCachedPaginationSnapshotMock, hydrateCachedEventsMock, reconcileMock } = vi.hoisted(
@@ -71,83 +72,170 @@ const makeTimeline = (events: unknown[]) =>
   }) as never;
 
 describe('useRoomPaginationCommandController', () => {
-  it.each(['room change', 'retired timeline'])(
-    'does not insert a cached page after a %s during the read',
-    async (retiredBy) => {
-      const timeline = makeTimeline([makeRoomEvent('$loaded')]);
-      let finishSnapshot!: (snapshot: unknown) => void;
-      loadRoomCachedPaginationSnapshotMock.mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            finishSnapshot = resolve;
-          })
-      );
-      const roomIdRef = { current: '!room:example.org' };
-      let registered = true;
-      const roomPaginatingBackRef = { current: false };
-      const room = {
-        roomId: '!room:example.org',
-        getUnfilteredTimelineSet: () => ({
-          getTimelines: () => (registered ? [timeline] : []),
-          findEventById: () => undefined,
-        }),
-        eventShouldLiveIn: () => ({ shouldLiveInRoom: true }),
-        addEventsToTimeline: vi.fn(),
-        partitionThreadedEvents: vi.fn((events) => [events, [], []]),
-        processThreadRoots: vi.fn(),
-        hasEncryptionStateEvent: () => false,
-        relations: {},
-      };
-      const setTimeline = vi.fn();
-      const setRoomHasMoreCachedBack = vi.fn();
-      let callback!: (backwards: boolean) => Promise<void>;
-      let renderer!: ReactTestRenderer;
-      function Harness() {
-        callback = useRoomPaginationCommandController({
-          alive: () => true,
-          handleTimelinePagination: vi.fn(),
-          mx: { getEventMapper: () => (event: unknown) => event } as never,
-          beginRoomCacheWrite: () => vi.fn(),
-          recalibrateFilterOptsRef: { current: undefined },
-          room: room as never,
-          roomIdRef,
-          roomPaginatingBackRef,
-          prefetchDepthRef: { current: 50 },
-          sessionId: 'session',
-          setRoomHasMoreCachedBack,
-          setTimeline,
-          threadId: undefined,
-          threadIdRef: { current: undefined },
-          timeline: { linkedTimelines: [timeline], range: { start: 0, end: 1 } },
-        });
-        return null;
-      }
-      await act(async () => {
-        renderer = create(React.createElement(Harness));
+  it.each([
+    'room change',
+    'retired timeline',
+    'retained live reset',
+    'focus jump',
+    'limited sync relink',
+    'SDK relink before render',
+    'earliest event change',
+    'live tail append',
+    'unrelated live reset in detached context',
+  ])('revalidates the cached decision after %s during the read', async (changedBy) => {
+    const userId = '@alice:example.org';
+    const mx = createClient({ baseUrl: 'http://127.0.0.1:1', userId, timelineSupport: true });
+    const room = new Room('!room:example.org', mx, userId, { timelineSupport: true });
+    const message = (n: number) =>
+      new MatrixEvent({
+        event_id: `$${n}`,
+        room_id: room.roomId,
+        sender: userId,
+        type: 'm.room.message',
+        origin_server_ts: n,
+        content: { msgtype: 'm.text', body: `${n}` },
       });
-      try {
-        const work = callback(true);
-        if (retiredBy === 'room change') roomIdRef.current = '!other:example.org';
-        else registered = false;
-        finishSnapshot({
+    const loaded = message(3);
+    const overlap = message(2);
+    const oldest = message(1);
+    const timelineSet = room.getUnfilteredTimelineSet();
+    const detached = changedBy === 'unrelated live reset in detached context';
+    const beforeRender = changedBy === 'SDK relink before render';
+    const first = detached ? timelineSet.addTimeline() : room.getLiveTimeline();
+    timelineSet.addEventsToTimeline([loaded], true, false, first, 'before');
+    const initialTimeline = { linkedTimelines: [first], range: { start: 0, end: 1 } };
+    let finishSnapshot!: (snapshot: unknown) => void;
+    loadRoomCachedPaginationSnapshotMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishSnapshot = resolve;
+        })
+    );
+    const roomIdRef = { current: room.roomId };
+    const roomPaginatingBackRef = { current: false };
+    const setRoomHasMoreCachedBack = vi.fn();
+    const handleTimelinePagination = vi.fn(async () => undefined);
+    let callback!: (backwards: boolean) => Promise<void>;
+    let renderer!: ReactTestRenderer;
+    let shown!: Timeline;
+    let show!: (next: Timeline) => void;
+    function Harness() {
+      const [timeline, setTimeline] = React.useState(initialTimeline);
+      shown = timeline;
+      show = setTimeline;
+      callback = useRoomPaginationCommandController({
+        alive: () => true,
+        handleTimelinePagination,
+        mx,
+        beginRoomCacheWrite: () => vi.fn(),
+        recalibrateFilterOptsRef: { current: undefined },
+        room,
+        roomIdRef,
+        roomPaginatingBackRef,
+        prefetchDepthRef: { current: 50 },
+        sessionId: 'session',
+        setRoomHasMoreCachedBack,
+        setTimeline,
+        timeline,
+      });
+      return null;
+    }
+    await act(async () => {
+      renderer = create(React.createElement(Harness));
+    });
+    try {
+      // The old rows can remain on screen while the new live timeline backfills.
+      if (beforeRender) room.resetLiveTimeline('new-live', 'old-forward');
+      const work = callback(true);
+      const readAnchor = (earliestLoadedEvent: MatrixEvent) =>
+        expect(loadRoomCachedPaginationSnapshotMock).toHaveBeenLastCalledWith(
+          expect.objectContaining({ earliestLoadedEvent })
+        );
+      readAnchor(loaded);
+      const relink = changedBy === 'limited sync relink' || beforeRender;
+      if (changedBy === 'room change') roomIdRef.current = '!other:example.org';
+      if (changedBy === 'retired timeline') room.resetLiveTimeline('new-live');
+      if (changedBy === 'retained live reset' || detached) {
+        room.resetLiveTimeline('new-live', 'old-forward');
+        expect(timelineSet.getTimelines()).toContain(first);
+      }
+      if (changedBy === 'focus jump') {
+        const context = timelineSet.addTimeline();
+        timelineSet.addEventsToTimeline([message(6)], true, false, context, 'before-focus');
+        act(() => show({ linkedTimelines: [context], range: { start: 0, end: 1 } }));
+      }
+      const liveTailAppend = changedBy === 'live tail append';
+      if (liveTailAppend) {
+        await room.addLiveEvents([message(4)], { addToState: false });
+        act(() => show({ linkedTimelines: [first], range: { start: 0, end: 2 } }));
+      }
+      if (changedBy === 'earliest event change') {
+        timelineSet.addEventsToTimeline([overlap], true, false, first, 'advanced');
+      }
+      if (relink) {
+        if (!beforeRender) room.resetLiveTimeline('new-live', 'old-forward');
+        await room.addLiveEvents([message(5)], { addToState: false });
+        // Cover both a pure SDK relink and one that also advances the registered edge.
+        timelineSet.addEventsToTimeline(
+          [message(4), loaded, ...(beforeRender ? [] : [overlap])],
+          true,
+          false,
+          room.getLiveTimeline(),
+          'advanced'
+        );
+        expect(getLinkedTimelines(first)).toEqual([first, room.getLiveTimeline()]);
+        expect(timelineSet.getTimelines()).toContain(first);
+      }
+      const relinked = {
+        linkedTimelines: getLinkedTimelines(first),
+        range: { start: 0, end: beforeRender ? 3 : 4 },
+      };
+      if (changedBy === 'limited sync relink') act(() => show(relinked));
+      const shownBefore = shown;
+      const tokenBefore = first.getPaginationToken(Direction.Backward);
+      finishSnapshot({
+        status: changedBy === 'earliest event change' ? 'start-known' : 'cache-hit',
+        events: [overlap, oldest],
+        beforeToken: null,
+        hasMoreCachedBack: false,
+      });
+      await act(() => work);
+
+      const shownIds = () =>
+        shown.linkedTimelines.flatMap((tl) => tl.getEvents().map((e) => e.getId()));
+      if (detached || liveTailAppend) {
+        expect(shownIds()).toEqual(['$1', '$2', '$3', ...(liveTailAppend ? ['$4'] : [])]);
+        expect(shown.range).toEqual({ start: 2, end: liveTailAppend ? 4 : 3 });
+        expect(setRoomHasMoreCachedBack).toHaveBeenCalledExactlyOnceWith(false);
+        return;
+      }
+
+      expect(room.findEventById('$1')).toBeUndefined();
+      expect(first.getPaginationToken(Direction.Backward)).toBe(tokenBefore);
+      expect(shown).toBe(shownBefore);
+      expect(setRoomHasMoreCachedBack).not.toHaveBeenCalled();
+      expect(handleTimelinePagination).not.toHaveBeenCalled();
+      expect(roomPaginatingBackRef.current).toBe(false);
+
+      if (relink) {
+        if (beforeRender) act(() => show(relinked));
+        loadRoomCachedPaginationSnapshotMock.mockResolvedValueOnce({
           status: 'cache-hit',
-          events: [makeRoomEvent('$cached')],
+          events: beforeRender ? [overlap, oldest] : [oldest],
           beforeToken: null,
           hasMoreCachedBack: false,
         });
-        await act(async () => {
-          await work;
-        });
-
-        expect(room.addEventsToTimeline).not.toHaveBeenCalled();
-        expect(setTimeline).not.toHaveBeenCalled();
-        expect(setRoomHasMoreCachedBack).not.toHaveBeenCalled();
-        expect(roomPaginatingBackRef.current).toBe(false);
-      } finally {
-        renderer.unmount();
+        await act(() => callback(true));
+        readAnchor(beforeRender ? loaded : overlap);
+        expect(shownIds()).toEqual(['$1', '$2', '$3', '$4', '$5']);
+        expect(shown.range).toEqual({ start: beforeRender ? 2 : 1, end: 5 });
+        expect(first.getPaginationToken(Direction.Backward)).toBeNull();
+        expect(setRoomHasMoreCachedBack).toHaveBeenCalledExactlyOnceWith(false);
       }
+    } finally {
+      act(() => renderer.unmount());
     }
-  );
+  });
 
   it('joins and clears an active backward pagination', async () => {
     const timeline = makeTimeline([makeRoomEvent('$loaded')]);
@@ -168,7 +256,10 @@ describe('useRoomPaginationCommandController', () => {
 
     const room = {
       roomId: '!room:server',
-      getUnfilteredTimelineSet: () => ({ getTimelines: () => [timeline] }),
+      getUnfilteredTimelineSet: () => ({
+        getTimelines: () => [timeline],
+        getLiveTimeline: () => timeline,
+      }),
       partitionThreadedEvents: vi.fn((events) => [events, [], []]),
       addEventsToTimeline: vi.fn(),
       processThreadRoots: vi.fn(),
@@ -254,7 +345,10 @@ describe('useRoomPaginationCommandController', () => {
 
     const room = {
       roomId: '!room:server',
-      getUnfilteredTimelineSet: () => ({ getTimelines: () => [timeline] }),
+      getUnfilteredTimelineSet: () => ({
+        getTimelines: () => [timeline],
+        getLiveTimeline: () => timeline,
+      }),
       partitionThreadedEvents: vi.fn((events) => [events, [], []]),
       addEventsToTimeline: vi.fn(),
       processThreadRoots: vi.fn(),
@@ -339,6 +433,7 @@ describe('useRoomPaginationCommandController', () => {
       findEventById: (id: string) => (id === '$older' ? older : undefined),
       getUnfilteredTimelineSet: () => ({
         getTimelines: () => [timeline],
+        getLiveTimeline: () => timeline,
         findEventById: () => undefined,
       }),
       partitionThreadedEvents: vi.fn((events) => [events, [], []]),
@@ -430,6 +525,7 @@ describe('useRoomPaginationCommandController', () => {
       findEventById: () => undefined,
       getUnfilteredTimelineSet: () => ({
         getTimelines: () => [timeline],
+        getLiveTimeline: () => timeline,
         findEventById: () => undefined,
       }),
       partitionThreadedEvents: vi.fn(() => [[olderRoot], [], [olderReply]]),
@@ -661,7 +757,10 @@ describe('network back-pagination persist point (ISSUE-207 P3.3)', () => {
 
     const room = {
       roomId: '!room:server',
-      getUnfilteredTimelineSet: () => ({ getTimelines: () => [timelineObj] }),
+      getUnfilteredTimelineSet: () => ({
+        getTimelines: () => [timelineObj],
+        getLiveTimeline: () => timelineObj,
+      }),
       partitionThreadedEvents: vi.fn((events) => [events, [], []]),
       addEventsToTimeline: vi.fn(),
       processThreadRoots: vi.fn(),
