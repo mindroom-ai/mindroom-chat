@@ -15,7 +15,7 @@ import {
 import type { ThreadCacheCoverage } from '../../event-store/threads/types';
 import { getThreadTimelineEvents } from '../../event-store/timeline/linkedTimelines';
 import {
-  getEventAttachmentOwner,
+  getEventAttachmentOwnerForEdit,
   getEventAttachmentOwnerForRevision,
 } from '../../matrix/protocol/eventAttachments';
 import { readCanvasNoticeRevision } from '../../matrix/protocol/chatUiProtocol';
@@ -71,17 +71,31 @@ export const threadSeedHasGap = (
 
 /** The long texts of the last rows the thread shows, read from their shown versions. */
 export const getTailLongTextSources = (
-  rows: MatrixEvent[],
+  rows: readonly MatrixEvent[],
   timelineSet: Pick<EventTimelineSet, 'relations'> | undefined
-): LongTextSource[] =>
-  rows
-    .filter((mEvent) => !reactionOrEditEvent(mEvent) && !mEvent.isRedaction())
-    .slice(-FIRST_PAINT_LONG_TEXT_ROWS)
-    .flatMap((mEvent) => {
-      const edited = getEditedEvent(mEvent.getId()!, mEvent, timelineSet);
-      const source = getLongTextSource(getLatestMessageContent(mEvent, edited));
-      return source ? [{ ...source, owner: getEventAttachmentOwner(mEvent) }] : [];
-    });
+): LongTextSource[] => {
+  const sources: LongTextSource[] = [];
+  let scannedRows = 0;
+  for (
+    let index = rows.length - 1;
+    index >= 0 && scannedRows < FIRST_PAINT_LONG_TEXT_ROWS;
+    index -= 1
+  ) {
+    const row = rows[index]!;
+    if (reactionOrEditEvent(row) || row.isRedaction()) continue;
+    scannedRows += 1;
+    const edit = getEditedEvent(row.getId() ?? '', row, timelineSet);
+    const source = getLongTextSource(getLatestMessageContent(row, edit));
+    if (source) sources.push({ ...source, owner: getEventAttachmentOwnerForEdit(row, edit) });
+  }
+  return sources.reverse();
+};
+
+const isColdLongTextSource = (source: LongTextSource, mx: MatrixClient) =>
+  !getCachedLongTextContent(source, mx);
+
+export const hasColdLongTextSource = (sources: readonly LongTextSource[], mx: MatrixClient) =>
+  sources.some((source) => isColdLongTextSource(source, mx));
 
 /** Warm the rows outside the paint gate, favoring those nearest the tail. */
 export const warmThreadContentCache = async (
@@ -106,7 +120,7 @@ export const warmThreadContentCache = async (
         const key = getLongTextSourceIdentity(source);
         if (!longTexts.has(key)) {
           longTexts.add(key);
-          if (!getCachedLongTextContent(source, mx)) {
+          if (isColdLongTextSource(source, mx)) {
             yield () => hydrateCachedLongText(mx, { ...source, owner: readOwner() }, signal);
           }
         }
@@ -193,13 +207,14 @@ export const createThreadFirstPaintGate = ({
   };
   const timer = held ? setTimeout(release, THREAD_FIRST_PAINT_CAP_MS) : undefined;
   const loadTail = async () => {
-    for (;;) {
-      const cold = readTail().filter(
-        (source) =>
-          !getCachedLongTextContent(source, mx) && !tried.has(getLongTextSourceIdentity(source))
-      );
-      if (open || cold.length === 0) return;
-      cold.forEach((source) => tried.add(getLongTextSourceIdentity(source)));
+    while (!open) {
+      const cold = readTail().filter((source) => {
+        const key = getLongTextSourceIdentity(source);
+        if (tried.has(key) || !isColdLongTextSource(source, mx)) return false;
+        tried.add(key);
+        return true;
+      });
+      if (cold.length === 0) return;
       // eslint-disable-next-line no-await-in-loop
       await Promise.all(cold.map((source) => hydrateCachedLongText(mx, source)));
     }

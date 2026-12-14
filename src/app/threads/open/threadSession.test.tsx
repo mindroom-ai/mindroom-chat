@@ -1085,7 +1085,8 @@ describe('thread session opening', () => {
     vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(fixture.cache());
     const view = renderOpen(fixture.runtime);
     try {
-      await vi.waitFor(() => expect(hydrate).toHaveBeenCalledOnce());
+      await act(async () => undefined);
+      expect(hydrate).toHaveBeenCalledOnce();
       expect(view.session.snapshot.open.firstPaintHeld).toBe(false);
       expect(hydrate.mock.calls[0]?.[1].mxcUri).toBe('mxc://example.org/cached-reply');
       const { onRepaired } = vi.mocked(fixture.runtime.reconcile).mock.calls[0]![0];

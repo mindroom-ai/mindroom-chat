@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useLayoutEffect, useMemo } from 'react';
 import {
   createClient,
   Direction,
@@ -17,8 +17,11 @@ import { showThreadLoadOlderMessages } from '../../timeline/roomTimelineWindowCo
 import { useRoomLiveRenderController } from '../../timeline/roomLiveRenderController';
 import type { ThreadOpenRuntime } from './threadSessionTypes';
 import { loadThreadCachedSnapshot } from '../../event-store/cache/eventRepository';
+import { saveThreadOpenSeedSnapshot } from '../../event-store/cache/threadOpenSeedCache';
 import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../../matrix/protocol/silentScheduleRun';
+import { getLongTextSource, hydrateLongTextSource } from '../../matrix/protocol/longText';
 import { hydrateCachedLongText } from '../../event-store/cache/attachmentRepository';
+import { THREAD_FIRST_PAINT_CAP_MS } from './threadOpenFirstPaint';
 import { deferred } from './test-utils/deferred';
 import { createRendererCleanup, threadMessage } from './test-utils/threadOpenFixtures';
 
@@ -37,10 +40,17 @@ afterEach(() => {
   rendererCleanup.unmountAll();
   vi.resetAllMocks();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 const beginUntrackedCacheWrite = () => vi.fn();
 const ignoreLatestPin = () => undefined;
+const noQueuedPrewarm = () => undefined;
+type OpenWorkOptions = {
+  deferWork?: boolean;
+  waitForPrewarm?: ThreadOpenRuntime['seed']['waitForExistingOrQueued'];
+};
 
 const useRenderedThreadSession = ({
   mx,
@@ -50,13 +60,16 @@ const useRenderedThreadSession = ({
   beginCacheWrite = beginUntrackedCacheWrite,
   requestLatestPin = ignoreLatestPin,
   publishSyncGapRecovery = false,
-}: Pick<ThreadOpenRuntime, 'mx' | 'room'> & {
-  threadId: string;
-  eventId?: string;
-  beginCacheWrite?: ThreadOpenRuntime['beginCacheWrite'];
-  requestLatestPin?: () => void;
-  publishSyncGapRecovery?: boolean;
-}) => {
+  deferWork,
+  waitForPrewarm = noQueuedPrewarm,
+}: Pick<ThreadOpenRuntime, 'mx' | 'room'> &
+  OpenWorkOptions & {
+    threadId: string;
+    eventId?: string;
+    beginCacheWrite?: ThreadOpenRuntime['beginCacheWrite'];
+    requestLatestPin?: () => void;
+    publishSyncGapRecovery?: boolean;
+  }) => {
   const route = { roomId: room.roomId, threadId, eventId };
   const session = useThreadSession(route);
   const timeline = useThreadTimelineState({
@@ -83,7 +96,7 @@ const useRenderedThreadSession = ({
         iterations: 0,
         aborted: false,
       })),
-      seed: { waitForExistingOrQueued: () => undefined },
+      seed: { waitForExistingOrQueued: waitForPrewarm },
       render: {
         reset: timeline.resetThreadRenderState,
         append: timeline.setSupplementalThreadEvents,
@@ -100,14 +113,15 @@ const useRenderedThreadSession = ({
       room,
       beginCacheWrite,
       requestLatestPin,
+      waitForPrewarm,
       timeline.resetThreadRenderState,
       timeline.setSupplementalThreadEvents,
       timeline.getThreadRenderEvents,
     ]
   );
-  useEffect(
-    () => session.commands.startOpen(runtime),
-    [session.commands, runtime, threadId, eventId]
+  useLayoutEffect(
+    () => session.commands.startOpen(runtime, deferWork),
+    [session.commands, runtime, threadId, eventId, deferWork]
   );
   return { route, session, timeline, runtime };
 };
@@ -121,11 +135,12 @@ const mountThreadSession = async ({
   mx,
   room,
   eventId,
+  ...workOptions
 }: {
   mx: ReturnType<typeof createClient>;
   room: Room;
   eventId?: string;
-}) => {
+} & OpenWorkOptions) => {
   let renderer!: ReactTestRenderer;
   let paginateBack!: () => Promise<void>;
   const requestLatestPin = vi.fn();
@@ -137,6 +152,7 @@ const mountThreadSession = async ({
       eventId,
       requestLatestPin,
       publishSyncGapRecovery: true,
+      ...workOptions,
     });
     const { pagination, bindRuntime } = useThreadPagination(session.commands, route);
     const { history } = session.snapshot;
@@ -185,6 +201,7 @@ const mountThreadSession = async ({
     return (
       <div
         data-sdk-ready={session.snapshot.open.sdkReady}
+        data-first-paint-held={session.snapshot.open.firstPaintHeld}
         data-tail-loaded={session.snapshot.history.tailLoaded}
         data-backward-boundary-confirmed={session.snapshot.history.backwardBoundaryConfirmed}
         data-backward-token={timeline.threadBackwardPaginationToken}
@@ -205,6 +222,7 @@ const mountThreadSession = async ({
   });
   return {
     bodies: () => readBodies(renderer),
+    firstPaintHeld: () => renderer.root.findByType('div').props['data-first-paint-held'] === true,
     sdkReady: () => renderer.root.findByType('div').props['data-sdk-ready'] === true,
     history: () => renderer.root.findByType('div').props['data-history'] as string,
     highlight: () => renderer.root.findByType('div').props['data-highlight'] as string | undefined,
@@ -905,12 +923,18 @@ it.each(['reply', 'root', 'first-page-reply', 'pending-bootstrap'] as const)(
   }
 );
 
-describe('a first open without a thread model', () => {
+describe('the first paint of a thread', () => {
+  const tick = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+
   // Roots the client knows only from their cards: two replies each on the server, none here. As
   // notices they are no standalone roots, so the SDK bootstrap renders the relations fallback.
-  const setup = () => {
+  const setup = (mode: 'gap' | 'sdk' | 'seed' = 'gap') => {
     const mx = createClient({ baseUrl: 'https://example.org', userId: '@alice:example.org' });
     const room = new Room('!room:example.org', mx, '@alice:example.org', { timelineSupport: true });
+    mx.store.storeRoom(room);
     const makeRoot = (id: string) =>
       threadMessage(room.roomId, id, 1, {
         sender: '@alice:example.org',
@@ -921,44 +945,91 @@ describe('a first open without a thread model', () => {
     const roots = new Map(['$root', '$other'].map((id) => [id, makeRoot(id)]));
     vi.spyOn(room, 'findEventById').mockImplementation((id) => roots.get(id));
     vi.spyOn(mx, 'getEventTimeline').mockResolvedValue(room.getLiveTimeline());
-    vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(undefined);
-    const page = deferred<object>();
-    const answer = () =>
-      page.resolve({
-        chunk: [3, 2].map((ts) => ({
-          event_id: `$reply-${ts}`,
-          room_id: room.roomId,
-          sender: '@mindroom_dev:example.org',
-          type: 'm.room.message',
-          origin_server_ts: ts,
-          content: {
-            body: `Reply ${ts}`,
-            msgtype: 'm.text',
-            'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
-            ...(ts === 2
-              ? {
-                  url: 'mxc://example.org/long',
-                  info: { mimetype: 'application/json' },
-                  'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
-                }
-              : {}),
-          },
-        })),
-      });
-    vi.spyOn(mx, 'fetchRelations').mockImplementation(((
-      _roomId: string,
-      eventId: string,
-      rel: RelationType | null
-    ) =>
-      rel === RelationType.Reference
-        ? Promise.resolve({ chunk: [] })
-        : eventId === '$root'
-          ? page.promise
-          : new Promise(() => {})) as never);
+    const replies = [3, 2].map((ts) => ({
+      event_id: `$reply-${ts}`,
+      room_id: room.roomId,
+      sender: '@mindroom_dev:example.org',
+      type: 'm.room.message',
+      origin_server_ts: ts,
+      unsigned: {},
+      content: {
+        body: `Reply ${ts}`,
+        msgtype: 'm.text',
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+        ...(ts === 2
+          ? {
+              url: 'mxc://example.org/long',
+              info: { mimetype: 'application/json' },
+              'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+            }
+          : {}),
+      },
+    }));
+    const page = deferred<Awaited<ReturnType<typeof mx.fetchRelations>>>();
+    const answer = () => page.resolve({ chunk: replies });
+    const relations = vi
+      .spyOn(mx, 'fetchRelations')
+      .mockImplementation((_roomId, eventId, rel) =>
+        rel === RelationType.Reference
+          ? Promise.resolve({ chunk: [] })
+          : eventId === '$root'
+            ? page.promise
+            : new Promise(() => {})
+      );
+    if (mode === 'gap') vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(undefined);
+    else {
+      const root = roots.get('$root')!;
+      const newest = new MatrixEvent(replies[0]);
+      const long = replies[1]!;
+      if (mode === 'sdk') {
+        vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+        const thread = room.createThread('$root', root, [], false, true);
+        thread.initialEventsFetched = true;
+        const plain = threadMessage(room.roomId, long.event_id, 2, {
+          threadId: '$root',
+          sender: long.sender,
+          body: 'Reply 2',
+        });
+        thread.timelineSet.addEventsToTimeline(
+          [newest, plain, root],
+          true,
+          false,
+          thread.liveTimeline,
+          null
+        );
+        thread.liveTimeline.setPaginationToken('older', Direction.Backward);
+        const roomSet = room.getUnfilteredTimelineSet();
+        roomSet.relations.aggregateChildEvent(
+          new MatrixEvent({
+            ...long,
+            event_id: '$edit',
+            origin_server_ts: 4,
+            content: {
+              'm.new_content': long.content,
+              'm.relates_to': { rel_type: 'm.replace', event_id: plain.getId() },
+            },
+          }),
+          roomSet
+        );
+      } else {
+        room
+          .getUnfilteredTimelineSet()
+          .addEventsToTimeline([newest, root], true, false, room.getLiveTimeline(), null);
+        saveThreadOpenSeedSnapshot(room, '$root', [new MatrixEvent(long)]);
+      }
+    }
     const sidecar = deferred<Record<string, unknown>>();
     const finishSidecar = () => sidecar.resolve({});
     vi.mocked(hydrateCachedLongText).mockReturnValue(sidecar.promise);
-    return { mx, room, answer, finishSidecar };
+    return {
+      mx,
+      room,
+      answer,
+      finishSidecar,
+      sidecar,
+      relations,
+      source: getLongTextSource(replies[1]!.content)!,
+    };
   };
 
   it('holds the paint until the relations page is in and its long reply has loaded', async () => {
@@ -973,6 +1044,84 @@ describe('a first open without a thread model', () => {
     await act(async () => finishSidecar());
     expect(view.bodies()).toEqual(['Root $root', 'Reply 2', 'Reply 3']);
   });
+
+  it.each([
+    ['sdk', false],
+    ['seed', false],
+    ['seed', true],
+  ] as const)(
+    'holds a gap-free %s paint for its cold tail (deferred: %s)',
+    async (mode, deferWork) => {
+      const { mx, room, finishSidecar, relations } = setup(mode);
+      vi.useFakeTimers();
+      if (deferWork) {
+        vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) =>
+          setTimeout(() => frame(16), 16)
+        );
+        vi.stubGlobal('cancelAnimationFrame', clearTimeout);
+      }
+      const view = await mountThreadSession({
+        mx,
+        room,
+        deferWork,
+        ...(deferWork && {
+          waitForPrewarm: () => new Promise(() => {}),
+        }),
+      });
+      expect(view.firstPaintHeld()).toBe(true);
+      expect(view.bodies()).toEqual([]);
+      if (deferWork) {
+        await tick(16);
+        expect(hydrateCachedLongText).not.toHaveBeenCalled();
+        expect(view.bodies()).toEqual([]);
+        await tick(1);
+      }
+      expect(loadThreadCachedSnapshot).toHaveBeenCalled();
+      expect(
+        relations.mock.calls.some(([, id, rel]) => id === '$root' && rel !== RelationType.Reference)
+      ).toBe(true);
+      expect(hydrateCachedLongText).toHaveBeenCalledExactlyOnceWith(
+        mx,
+        expect.objectContaining({
+          mxcUri: 'mxc://example.org/long',
+          owner: expect.objectContaining({ revisionId: mode === 'sdk' ? '$edit' : '' }),
+        })
+      );
+      expect(view.bodies()).toEqual([]);
+      await act(async () => finishSidecar());
+      expect(view.firstPaintHeld()).toBe(false);
+      expect(view.bodies()).toEqual(['Root $root', 'Reply 2', 'Reply 3']);
+    }
+  );
+
+  it('paints a gap-free seed immediately when the parsed tail is warm', async () => {
+    const { mx, room, source } = setup('seed');
+    await hydrateLongTextSource(
+      source,
+      async () => JSON.stringify({ msgtype: 'm.text', body: 'Full reply' }),
+      mx
+    );
+    const view = await mountThreadSession({ mx, room });
+    expect(view.firstPaintHeld()).toBe(false);
+    expect(view.bodies()).toEqual(['Root $root', 'Reply 2', 'Reply 3']);
+    expect(hydrateCachedLongText).not.toHaveBeenCalled();
+  });
+
+  it.each(['fails', 'hangs'] as const)(
+    'paints a gap-free seed if the sidecar %s',
+    async (failure) => {
+      vi.useFakeTimers();
+      const { mx, room, sidecar } = setup('seed');
+      const view = await mountThreadSession({ mx, room });
+      await tick(THREAD_FIRST_PAINT_CAP_MS - 1);
+      expect(view.bodies()).toEqual([]);
+      if (failure === 'fails')
+        await act(async () => sidecar.reject(new Error('Sidecar unavailable')));
+      else await tick(1);
+      expect(view.bodies()).toEqual(['Root $root', 'Reply 2', 'Reply 3']);
+      expect(hydrateCachedLongText).toHaveBeenCalledTimes(1);
+    }
+  );
 
   it('warms loaded rows without holding a targeted paint and aborts when leaving', async () => {
     const { mx, room, answer, finishSidecar } = setup();
@@ -991,30 +1140,30 @@ describe('a first open without a thread model', () => {
     }
   });
 
-  it('does not let the thread it left release the hold of the thread it switched to', async () => {
-    const { mx, room, answer, finishSidecar } = setup();
+  it('does not let the gap-free thread it left release the hold of the thread it switched to', async () => {
+    vi.useFakeTimers();
+    const { mx, room, finishSidecar } = setup('seed');
     const view = await mountThreadSession({ mx, room });
-    await act(async () => answer());
     expect(vi.mocked(hydrateCachedLongText)).toHaveBeenCalledTimes(1);
     expect(view.bodies()).toEqual([]);
     await view.switchTo('$other');
     await act(async () => finishSidecar());
     expect(view.bodies()).toEqual([]);
     // Its own cap lets it paint what it has.
-    await act(() => new Promise((resolve) => setTimeout(resolve, 650)));
+    await tick(THREAD_FIRST_PAINT_CAP_MS);
     expect(view.bodies()).toEqual(['Root $other']);
   });
 
-  it('publishes nothing when the view unmounts while the long reply loads', async () => {
-    const { mx, room, answer, finishSidecar } = setup();
+  it('publishes nothing when a gap-free view unmounts while the long reply loads', async () => {
+    vi.useFakeTimers();
+    const { mx, room, finishSidecar } = setup('seed');
     const errors = vi.spyOn(console, 'error');
     const view = await mountThreadSession({ mx, room });
-    await act(async () => answer());
     expect(vi.mocked(hydrateCachedLongText)).toHaveBeenCalledTimes(1);
     expect(view.bodies()).toEqual([]);
     await view.unmount();
     await act(async () => finishSidecar());
-    await act(() => new Promise((resolve) => setTimeout(resolve, 650)));
+    await tick(THREAD_FIRST_PAINT_CAP_MS);
     expect(errors).not.toHaveBeenCalled();
   });
 });
