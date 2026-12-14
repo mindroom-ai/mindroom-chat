@@ -16,7 +16,6 @@ import { getThreadReadState, isThreadFinishRead } from '../event-store/threads/r
 import { getFinishingEdit } from '../event-store/threads/streamFinish';
 import { getBundledThreadPreviews } from '../event-store/threads/threadBundledPreviews';
 import { resolveThreadRootRevision } from '../event-store/threads/threadRecord';
-import { resolveThreadRevision } from '../event-store/threads/threadRevision';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { isVisibleThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { getMainTimelineReadTs } from '../matrix/mainTimelineRead';
@@ -61,31 +60,37 @@ const isConfirmedFinishingEdit = (event: MatrixEvent): boolean =>
   hasOwnTerminalStreamMetadata(event.getContent());
 
 /** The confirmed edit that finished `reply` (`getFinishingEdit`). */
-const finishingEditOf = (reply: MatrixEvent, thread: Thread): MatrixEvent | undefined => {
-  const edit = getFinishingEdit(reply, thread);
+const finishingEditOf = (
+  reply: MatrixEvent,
+  thread: Thread,
+  otherCopies?: readonly (MatrixEvent | undefined)[]
+): MatrixEvent | undefined => {
+  const edit = getFinishingEdit(reply, thread, otherCopies);
   return isConfirmed(edit) ? edit : undefined;
 };
 
 /** The latest known activity for an explicit whole-thread read, including bundled finishes. */
-const latestThreadReply = (thread: Thread, bundled?: MatrixEvent): MatrixEvent | undefined => {
+const getThreadReceiptTail = (thread: Thread, bundled?: MatrixEvent) => {
   const { room } = thread;
-  const sdkEvents = thread.events ?? [];
-  const sdkSummary = thread.replyToEvent ?? undefined;
-  const bundledId = bundled?.getId();
-  const loadedCopy = bundledId ? sdkEvents.find((event) => event.getId() === bundledId) : undefined;
-  const sdkCopy = loadedCopy ?? (sdkSummary?.getId() === bundledId ? sdkSummary : undefined);
-  // Like live signals: the root bundle can upgrade a loaded reply, but cannot add missing
-  // history once the first page has loaded. A same-id SDK copy may lack the finishing edit.
-  const revision =
-    bundledId && (sdkCopy || !hasLoadedFirstThreadPage(thread))
-      ? resolveThreadRevision(room, bundledId, [sdkCopy ?? room.findEventById(bundledId), bundled])
-          ?.event
+  const events = thread.events ?? [];
+  const summary = thread.replyToEvent ?? undefined;
+  const bundledId = bundled && isConfirmedReply(bundled, room) ? bundled.getId() : undefined;
+  const loadedCopy = bundledId ? events.find((event) => event.getId() === bundledId) : undefined;
+  const summaryCopy = summary?.getId() === bundledId ? summary : undefined;
+  // A bundle can augment a known reply, but cannot add missing history once the page has loaded.
+  const detached =
+    bundledId && !loadedCopy && !summaryCopy && !hasLoadedFirstThreadPage(thread)
+      ? bundled
       : undefined;
-  const preferred = (event: MatrixEvent) =>
-    revision && event.getId() === bundledId ? revision : event;
-  const events = revision && loadedCopy ? sdkEvents.map(preferred) : sdkEvents;
-  const summary = sdkSummary && preferred(sdkSummary);
-  const detached = !sdkCopy && revision && isConfirmedReply(revision, room) ? revision : undefined;
+  const roomCopy = detached && bundledId ? room.findEventById(bundledId) : undefined;
+  const finishOf = (reply: MatrixEvent) =>
+    finishingEditOf(
+      reply,
+      thread,
+      bundledId && reply.getId() === bundledId
+        ? [bundled, loadedCopy, summaryCopy, roomCopy]
+        : undefined
+    );
   const loaded = events.findLast(
     (event) => isConfirmedReply(event, room) || isConfirmedFinishingEdit(event)
   );
@@ -97,19 +102,18 @@ const latestThreadReply = (thread: Thread, bundled?: MatrixEvent): MatrixEvent |
   const sdkTail = hasSummary ? newer(loaded, summary) : loaded;
   // An unmatched bundle must advance the known tail, not displace a tied SDK event.
   const tail = newer(detached, sdkTail);
-  let latest =
-    tail && isConfirmedReply(tail, room) ? newer(tail, finishingEditOf(tail, thread)) : tail;
+  let latest = tail && isConfirmedReply(tail, room) ? newer(tail, finishOf(tail)) : tail;
   for (const event of [...events, summary, detached]) {
     if (!event || event === tail) continue;
     const finish = isConfirmedReply(event, room)
-      ? finishingEditOf(event, thread)
+      ? finishOf(event)
       : isConfirmedFinishingEdit(event)
         ? event
         : undefined;
     // An earlier reply's finish only wins if newer than the tail (not merely tied).
     latest = newer(finish, latest);
   }
-  return latest;
+  return { target: latest, loadedId: loaded?.getId(), summaryId: summary?.getId() };
 };
 
 const send = (promise: Promise<unknown> | undefined): Promise<void> =>
@@ -359,7 +363,7 @@ const reachedReply = (
 
 /**
  * Reads one thread: its root (`markThreadRootAsRead`), then a receipt scoped to the thread on its
- * newest reply or the edit that finished one (`latestThreadReply`), or on `seen`, an event of the
+ * newest reply or the edit that finished one (`getThreadReceiptTail`), or on `seen`, an event of the
  * thread the reader saw arrive, when that is newer. When the SDK's thread model knows neither, the
  * server's latest reply is fetched. A reply the user already read gets no new receipt. With
  * `shown`, the thread's events the reader's view renders, the receipt reads up to the newest
@@ -379,14 +383,13 @@ export const markThreadAsRead = async (
   if (!room) return;
   // What the reader has seen is taken now: an edit that arrives while the root is read was not.
   const thread = room.getThread(rootId);
-  const bundled =
-    thread && !shown
-      ? getBundledThreadPreviews(room, resolveThreadRootRevision(room, rootId)?.event).reply
-      : undefined;
-  const known = newer(
-    thread && !shown ? latestThreadReply(thread, bundled) : undefined,
-    isConfirmed(seen) ? seen : undefined
-  );
+  const snapshot = (current: Thread | null) => {
+    if (!current) return undefined;
+    const root = resolveThreadRootRevision(room, rootId)?.event;
+    return getThreadReceiptTail(current, getBundledThreadPreviews(room, root).reply);
+  };
+  const before = shown ? undefined : snapshot(thread);
+  const known = newer(before?.target, isConfirmed(seen) ? seen : undefined);
   // The root first, so views that update on the thread receipt find the root read too.
   await markThreadRootAsRead(mx, room, rootId, hideActivity);
   const target = shown
@@ -399,12 +402,22 @@ export const markThreadAsRead = async (
         .findLast((event) => isConfirmedReply(event, room) && event.threadRootId === rootId));
   const targetId = target?.getId();
   if (!target || !targetId || !isConfirmed(target)) return;
-  if (thread && threadReceiptReads(thread, mx.getUserId() ?? undefined, target)) return;
+  const current = room.getThread(rootId);
+  if (current && threadReceiptReads(current, mx.getUserId() ?? undefined, target)) return;
   const sendThreadReceipt = () =>
     mx.sendReceipt(forThreadReceipt(target, roomId, rootId), receiptTypeFor(hideActivity), {
       thread_id: rootId,
     });
-  const reachesTail = !shown || !thread || receiptReachesKnownTail(thread, target, shown);
+  // Keep the original receipt target, but do not clear counts for activity that appeared
+  // while reading the root. Compare SDK tail IDs too: an arrival can tie or be timestamped
+  // before a finish, leaving the selected target unchanged.
+  const after = !shown && current === thread ? snapshot(current) : undefined;
+  const reachesTail = shown
+    ? !current || receiptReachesKnownTail(current, target, shown)
+    : current === thread &&
+      before?.loadedId === after?.loadedId &&
+      before?.summaryId === after?.summaryId &&
+      before?.target?.getId() === after?.target?.getId();
   await send(reachesTail ? sendOwnReceipt(sendThreadReceipt) : sendThreadReceipt());
 };
 
@@ -483,7 +496,7 @@ const latestRoomEvent = (room: Room): MatrixEvent | undefined => {
   let latest: MatrixEvent | undefined = room.getLiveTimeline().getEvents().findLast(isConfirmed);
   room.getThreads().forEach((thread) => {
     // A thread's tail wins a tie with a main event: it is what the room still shows as unread.
-    latest = newer(latest, latestThreadReply(thread));
+    latest = newer(latest, getThreadReceiptTail(thread).target);
   });
   return latest;
 };
