@@ -149,9 +149,9 @@ const toolbarShown = (): boolean =>
 const mockPointerFocus = (element: HTMLElement) => {
   // jsdom does not distinguish a tap's focus from the keyboard's.
   const matches = element.matches.bind(element);
-  vi.spyOn(element, 'matches').mockImplementation(
-    (selector) => selector !== ':focus-visible' && matches(selector)
-  );
+  return vi
+    .spyOn(element, 'matches')
+    .mockImplementation((selector) => selector !== ':focus-visible' && matches(selector));
 };
 
 const mountWithControl = async () => {
@@ -205,6 +205,24 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const renderReplyWithDetails = async (messageLayout = MessageLayout.Modern) =>
+  (
+    await mountMessage(
+      false,
+      undefined,
+      undefined,
+      { messageLayout },
+      {
+        sender: agentId,
+        content: {
+          msgtype: 'm.text',
+          body: 'plain reply',
+          'io.mindroom.ai_run': { version: 1, status: 'completed', tools: { count: 3 } },
+        },
+      }
+    )
+  ).text;
+
 const allowMenuFocus = () => {
   // The focus trap needs visible menu items; jsdom gives them no layout.
   const rects = [new DOMRect()] as unknown as DOMRectList;
@@ -250,6 +268,102 @@ describe('Message toolbar on a phone', () => {
     expect(screen.getByRole('menuitem', { name: 'Reply' })).toBeTruthy();
   });
 
+  it('does not show actions or pad the reading body when an overlay returns touch focus', async () => {
+    vi.spyOn(readingLayout, 'usePhoneReadingLayout').mockReturnValue(true);
+    await mountMessage(
+      false,
+      undefined,
+      <details>
+        <summary>Field notes</summary>
+        <p>Check the pond first.</p>
+      </details>
+    );
+    const summary = screen.getByText('Field notes');
+    const pointerFocus = mockPointerFocus(summary);
+    await press(summary, 'touch', summary);
+    await press(summary, 'touch'); // The second tap leaves focus where it was.
+    expect(toolbarShown()).toBe(false);
+
+    // Simulate focus leaving the row for an unrelated overlay and returning on close.
+    act(() => summary.blur());
+    act(() => summary.focus());
+    expect(toolbarShown()).toBe(false);
+    const body = row().querySelector<HTMLElement>('[data-reading-body]')!;
+    expect(body.style.paddingBlockStart).toBe('');
+
+    act(() => summary.blur());
+    pointerFocus.mockRestore();
+    act(() => summary.focus());
+    expect(toolbarShown()).toBe(true);
+  });
+
+  it.each(['long press', 'touch context menu'])(
+    'does not show a floating toolbar during or after Forward opened by %s',
+    async (gesture) => {
+      vi.spyOn(readingLayout, 'usePhoneReadingLayout').mockReturnValue(true);
+      allowMenuFocus();
+      const { text } = await mountMessage();
+      if (gesture === 'long press') {
+        vi.spyOn(dom, 'selectableTextNear').mockReturnValue(false);
+        vi.useFakeTimers();
+        try {
+          fireEvent.touchStart(text, { touches: [{ clientX: 80, clientY: 8 }] });
+          await act(async () => vi.advanceTimersByTime(LONG_PRESS_MS));
+          fireEvent.touchEnd(text);
+        } finally {
+          vi.useRealTimers();
+        }
+      } else {
+        // A hybrid device can hover. Use the contextmenu event's own pointer type.
+        vi.stubGlobal('matchMedia', undefined);
+        const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+        Object.defineProperty(event, 'pointerType', { value: 'touch' });
+        fireEvent(text, event);
+      }
+      expect(screen.getByRole('menu')).toBeTruthy();
+      expect(toolbarShown()).toBe(false);
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Forward' }));
+      const dialog = screen.getByRole('dialog', { name: 'Forward message' });
+      expect(toolbarShown()).toBe(false);
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+      await waitFor(() => expect(document.activeElement).toBe(row()));
+      expect(toolbarShown()).toBe(false);
+    }
+  );
+
+  it('does not leave a floating toolbar after focus returns to the reading toolbar', async () => {
+    vi.spyOn(readingLayout, 'usePhoneReadingLayout').mockReturnValue(true);
+    allowMenuFocus();
+    const text = await renderMessage();
+    const scroller = row().parentElement!;
+    scroller.style.overflowY = 'auto';
+    vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 390, 800));
+    const header = row().querySelector<HTMLElement>('[data-message-sender-line]')!;
+    const headerRect = vi
+      .spyOn(header, 'getBoundingClientRect')
+      .mockReturnValue(new DOMRect(0, 40, 390, 44));
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      return this.querySelector(':scope > [data-message-toolbar]')
+        ? new DOMRect(230, 46, 160, 32)
+        : new DOMRect();
+    });
+    await press(text, 'touch');
+    const opener = within(header).getByRole('button', { name: 'More Options' });
+    await press(opener, 'touch');
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    // An overlay can return focus to its opener without another pointer event on the opener.
+    mockPointerFocus(opener);
+    act(() => opener.focus());
+    expect(document.activeElement).toBe(opener);
+
+    headerRect.mockReturnValue(new DOMRect(0, -20, 390, 44));
+    fireEvent.scroll(scroller);
+    expect(toolbarShown()).toBe(false);
+  });
+
   it('leaves a headerless failed file send intact when its phone menu has no actions', async () => {
     vi.spyOn(readingLayout, 'usePhoneReadingLayout').mockReturnValue(true);
     allowMenuFocus();
@@ -271,20 +385,13 @@ describe('Message toolbar on a phone', () => {
   it('returns focus from phone Reply details without opening the floating toolbar', async () => {
     vi.spyOn(readingLayout, 'usePhoneReadingLayout').mockReturnValue(true);
     allowMenuFocus();
-    const { text } = await mountMessage(false, undefined, undefined, undefined, {
-      sender: agentId,
-      content: {
-        msgtype: 'm.text',
-        body: 'plain reply',
-        'io.mindroom.ai_run': { version: 1, status: 'completed', tools: { count: 3 } },
-      },
-    });
+    const text = await renderReplyWithDetails();
     await press(text, 'touch');
     await press(screen.getByRole('menuitem', { name: 'Reply details' }), 'touch');
     const dialog = screen.getByRole('dialog', { name: 'Reply details' });
     const close = within(dialog).getByRole('button', { name: 'Close' });
     await waitFor(() => expect(document.activeElement).toBe(close));
-    // The trap restores focus on a timer. Flush the resulting React update before asserting.
+    // Flush focus restoration and the resulting React update before asserting.
     vi.useFakeTimers();
     try {
       fireEvent.keyDown(close, { key: 'Escape' });
@@ -294,6 +401,38 @@ describe('Message toolbar on a phone', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('keeps Compact actions toggleable after closing Reply details by touch', async () => {
+    allowMenuFocus();
+    const text = await renderReplyWithDetails(MessageLayout.Compact);
+    const message = row();
+    mockPointerFocus(message);
+    await press(text, 'touch', message);
+    expect(toolbarShown()).toBe(true);
+
+    const more = screen.getByRole('button', { name: 'More Options' });
+    await press(more, 'touch', more);
+    await press(screen.getByRole('menuitem', { name: 'Reply details' }), 'touch');
+    const dialog = screen.getByRole('dialog', { name: 'Reply details' });
+    const close = within(dialog).getByRole('button', { name: 'Close' });
+    await waitFor(() => expect(document.activeElement).toBe(close));
+    // DOM focus returns before React commits the toolbar update. Flush both together.
+    vi.useFakeTimers();
+    try {
+      await press(close, 'touch');
+      await act(async () => vi.advanceTimersByTime(0));
+      expect(document.activeElement).toBe(message);
+      expect(toolbarShown()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    await press(text, 'touch'); // The already focused row receives no new focus event.
+    expect(toolbarShown()).toBe(false);
+    expect(document.activeElement).not.toBe(message);
+    await press(text, 'touch', message);
+    expect(toolbarShown()).toBe(true);
   });
 
   it('offers Save or Remove from Saved through the phone toolbar menu', async () => {

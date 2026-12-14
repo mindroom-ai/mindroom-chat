@@ -19,7 +19,11 @@ type TrapOptions = NonNullable<ComponentProps<typeof FocusTrap>['focusTrapOption
 /** Where focus goes as the layer opens and closes. Initial and fallback focus default to the dialog. */
 export type ModalLayerFocus = Pick<
   TrapOptions,
-  'initialFocus' | 'fallbackFocus' | 'returnFocusOnDeactivate' | 'setReturnFocus'
+  | 'initialFocus'
+  | 'fallbackFocus'
+  | 'returnFocusOnDeactivate'
+  | 'setReturnFocus'
+  | 'checkCanReturnFocus'
 >;
 
 type ModalLayerName =

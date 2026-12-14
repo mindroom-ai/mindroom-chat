@@ -100,7 +100,7 @@ const renderRow = (
     const rowRef = useRef<HTMLDivElement>(null);
     const toolbarRef = useRef<HTMLDivElement>(null);
     const clearance = useToolbarClearance(rowRef, toolbarRef, true);
-    seen.push(clearance?.offset);
+    seen.push(clearance);
     const canvas = card && <div {...{ [INLINE_CANVAS_ATTRIBUTE]: '' }} data-testid="canvas" />;
     return (
       <div data-testid="scroller" style={{ overflowY: 'auto', scrollPaddingTop: '100px' }}>
@@ -110,7 +110,7 @@ const renderRow = (
           <div
             ref={toolbarRef}
             data-testid="toolbar"
-            style={{ insetBlockStart: `${clearance?.offset ?? offset}px` }}
+            style={{ insetBlockStart: `${clearance ?? offset}px` }}
           >
             {reactionHeight !== undefined && (
               <button
@@ -124,9 +124,11 @@ const renderRow = (
             )}
           </div>
           {senderRight !== undefined && <div data-message-sender-line="" data-testid="sender" />}
-          {codeActionsAt !== undefined && (
-            <div {...{ [actionsAttribute]: '' }} data-testid="code" />
-          )}
+          <div data-reading-body="" data-testid="body">
+            {codeActionsAt !== undefined && (
+              <div {...{ [actionsAttribute]: '' }} data-testid="code" />
+            )}
+          </div>
         </div>
         {cardBelow && canvas}
       </div>
@@ -138,6 +140,7 @@ const renderRow = (
     overlay: { top: 110, bottom: 130, left: overlayLeft, right: overlayLeft + 50 },
     row: rowRect,
     sender: { top: rowTop + 4, bottom: rowTop + 26, left: 60, right: senderRight ?? 0 },
+    body: { top: rowTop + 30, bottom: rowRect.bottom, left: 0, right: 1000 },
     code: { top: codeTop, bottom: codeTop + 24, left: 900, right: 980 },
     ...(card && { canvas: card }),
   };
@@ -182,7 +185,8 @@ describe('useToolbarClearance', () => {
   });
 
   it('moves the toolbar of the row under the [+all] toggle below its sender line too', () => {
-    // The sender line ends at 166, plus an 8 px gap; the row starts at 140.
+    // The sender line ends at 166, plus an 8 px gap; the row starts at 140. Even though the
+    // toolbar extends into the reading body here, clearance is only a toolbar offset.
     expect(renderRow(140, 900, 1000)).toBe(34);
     // A sender line that ends before the toolbar's span starts, as in Compact, is no reason.
     expect(renderRow(140, 900, 800)).toBe(-2);
