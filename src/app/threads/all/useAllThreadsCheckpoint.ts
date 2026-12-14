@@ -146,12 +146,14 @@ export function useAllThreadsCheckpoint({
   }, [global, mx, sessionId, visit]);
   const [revision, refresh] = useReducer((n: number) => n + 1, 0);
   const [windowVersion, refreshWindow] = useReducer((n: number) => n + 1, 0);
-  // A cold active visit restores position first; a passive pane can always show current data.
+  // Restore before showing an active cold list. A Space with a session-local scroll
+  // snapshot has already shown cards and can keep using live entries on return.
   const ready =
     paused ||
     !!visit.placement ||
     !visit.locationLease ||
     !isCacheStoreWriteLeaseCurrent(visit.locationLease) ||
+    (global === false && live.length > 0 && scrollMemory.has(scopeKey)) ||
     [...roomById.values()].every((room) => visit.rooms.get(room.roomId)?.room === room);
   const userId = engine ? mx.getSafeUserId() : '';
   const subscribe = useCallback(
@@ -206,7 +208,7 @@ export function useAllThreadsCheckpoint({
       const page = await loadAllThreadsCheckpoint(sessionId, [...roomById.keys()], {
         global,
         after,
-        limit: global ? undefined : THREAD_OVERVIEW_PAGE_SIZE,
+        limit: after ? THREAD_OVERVIEW_PAGE_SIZE : undefined,
         anchors: after ? undefined : memory?.anchors,
       }).catch((error: unknown) => {
         if (after) throw error;
@@ -291,7 +293,7 @@ export function useAllThreadsCheckpoint({
   const merged = useMemo(() => {
     // Receipts can change read boundaries for an entire room, never a different one.
     void [memberVersion, windowVersion];
-    if (!ready || !sessionId) return { entries: global && !ready ? [] : live };
+    if (!ready || !sessionId) return { entries: ready ? live : [] };
     const entries = new Map<string, CrossRoomThreadIndexEntry>();
     const catalogue: Candidate[] = [];
     type Input = CrossRoomThreadIndexEntry | 'listed' | undefined;

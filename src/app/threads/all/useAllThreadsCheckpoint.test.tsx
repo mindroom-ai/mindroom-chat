@@ -60,6 +60,7 @@ import {
 } from '../../event-store/cache/db/cacheStoreDb';
 import {
   ALL_THREADS_LOCATION_ROOM,
+  THREAD_CATALOGUE_LIMIT,
   captureAllThreadsWriteLease,
   captureCacheStoreWriteLease,
   loadAllThreadsCheckpoint,
@@ -3374,7 +3375,7 @@ it.each([
 
 // Mount the actual list consumers, without any card or viewport. A fresh client has
 // no saved SDK sync. Leave both the room listing and /messages outstanding.
-const coldVisit = () => {
+const coldVisit = (children = [ORCHARD]) => {
   const client = setup();
   const { store, roomById, mx } = client;
   vi.mocked(mx.http.authedRequest).mockReturnValue(new Promise(() => {}));
@@ -3383,7 +3384,7 @@ const coldVisit = () => {
   store.set(roomToParentsAtom, {
     type: 'PUT',
     parent: space.roomId,
-    children: [ORCHARD],
+    children,
     chatRoom: false,
   });
   for (const r of roomById.values())
@@ -3844,7 +3845,7 @@ it('picks up another visit on a warm All return without sharing position with Sp
   expect((await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).location).toEqual(position);
 });
 
-it('reads older scoped facts only on demand and never drops live roots', async () => {
+it('restores older scoped facts without paging and never drops live roots', async () => {
   const rows = Array.from({ length: 620 }, (_, i) => ({
     ...fact(`$row${i}`, `Row ${i}`),
     activity: 1000 + i,
@@ -3855,10 +3856,16 @@ it('reads older scoped facts only on demand and never drops live roots', async (
   expect(compact.result.current.totalThreadCount).toBe(1);
   compact.unmount();
   const visit = coldVisit();
+  const live = liveBench(visit.room, '$root');
+  visit.store.set(crossRoomThreadIndexAtom, {
+    ...visit.store.get(crossRoomThreadIndexAtom),
+    entries: new Map([[live.key, live]]),
+  });
   const space = visit.multi('space');
-  await waitFor(() => expect(space.result.current.displayKeys).toHaveLength(512));
-  await act(() => space.result.current.checkpoint.loadMore());
+  expect(space.result.current.checkpoint.ready).toBe(false);
+  expect(space.result.current.displayKeys).toEqual([]);
   await waitFor(() => expect(space.result.current.displayKeys).toHaveLength(621));
+  expect(space.result.current.result.entryByKey.get(live.key)).toBe(live);
   const read = vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint');
   const filter = roomThreadFilterAtomFamily(ME, visit.space.roomId);
   act(() => visit.store.set(filter, { ...createDefaultThreadFilterState(), freeText: 'Row 0' }));
@@ -3866,7 +3873,45 @@ it('reads older scoped facts only on demand and never drops live roots', async (
   expect(space.result.current.checkpoint.hasMore).toBe(false);
   expect(read).not.toHaveBeenCalled();
   act(() => visit.store.set(filter, null));
+  space.result.current.scrollMemory.set(visit.space.roomId, {
+    scrollTop: 0,
+    anchors: [{ key: live.key, offset: 0 }],
+  });
+  space.unmount();
+  const warm = visit.multi('space');
+  expect(warm.result.current.displayKeys).toEqual([live.key]);
+  await waitFor(() => expect(warm.result.current.displayKeys).toHaveLength(621));
 });
+
+it('restores a bounded Space catalogue across rooms before applying the room filter', async () => {
+  const rows = (length: number, activity: number) =>
+    Array.from({ length }, (_, i) => ({ ...fact(`$row${i}`, `Row ${i}`), activity }));
+  await seedFacts(
+    captureAllThreadsWriteLease(SESSION, ORCHARD),
+    rows(THREAD_CATALOGUE_LIMIT - 1, 20)
+  );
+  await seedFacts(captureAllThreadsWriteLease(SESSION, GARDEN), rows(514, 10));
+  const visit = coldVisit([ORCHARD, GARDEN]);
+  const filter = roomThreadFilterAtomFamily(ME, visit.space.roomId);
+  visit.store.set(filter, {
+    ...createDefaultThreadFilterState(),
+    scope: { include: [`room:${GARDEN}`] },
+  });
+  const space = visit.multi('space');
+  const count = () => space.result.current.displayKeys.length;
+  const checkpoint = () => space.result.current.checkpoint;
+  await waitFor(() => expect(count()).toBe(1), { timeout: 5000 });
+  expect(space.result.current.result.roomCounts.get(ORCHARD)).toBe(THREAD_CATALOGUE_LIMIT - 1);
+  expect(checkpoint().hasMore).toBe(true);
+  await act(() => checkpoint().loadMore());
+  expect(count()).toBe(513);
+  expect(checkpoint().hasMore).toBe(true);
+  await act(() => checkpoint().loadMore());
+  expect(count()).toBe(514);
+  expect(checkpoint().hasMore).toBe(false);
+  act(() => space.result.current.resetFilters());
+  expect(count()).toBe(THREAD_CATALOGUE_LIMIT + 513);
+}, 15000);
 
 it.each(['available', 'unavailable'])(
   'includes SDK listing discoveries outside the sidebar with cache %s',
@@ -3882,6 +3927,7 @@ it.each(['available', 'unavailable'])(
     await waitFor(() => expect(roomThreadListIsListed(source.room)).toBe(true));
     expect(source.store.get(crossRoomThreadIndexAtom).entries.size).toBe(0);
     await waitFor(() => expect(space.result.current.displayKeys).toEqual([entry.key]));
+    expect(space.result.current.checkpoint.ready).toBe(true);
     space.unmount();
     if (cache === 'unavailable') expect(await savedRow()).toBeUndefined();
     else expect((await savedRow())?.presentation?.preview).toBe('From the listing');
