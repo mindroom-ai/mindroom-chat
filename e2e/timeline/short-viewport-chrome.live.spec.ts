@@ -12,6 +12,8 @@ import {
 const ROOM_NAME = 'Study notes';
 const ROOM_TOPIC = 'Private room for questions and study notes';
 const SUMMARY = 'Explaining eigenvalue problems across modal analysis and numerical methods';
+const WRAPPED_SUMMARY =
+  'How to use eigenvalues and eigenvectors to find the modes of vibration and natural frequencies of a structure';
 
 /** Where the room's chrome starts: below a phone's top bar, or at the top without one. */
 const chromeTop = (page: Page) =>
@@ -38,6 +40,16 @@ for (const viewport of [
     touch: true,
     shortChrome: true,
     compactBanner: true,
+    summary: 'Eigenvalue problems',
+  },
+  {
+    name: 'landscape phone with a wrapped title',
+    width: 667,
+    height: 375,
+    touch: true,
+    shortChrome: true,
+    compactBanner: true,
+    summary: WRAPPED_SUMMARY,
   },
   {
     name: 'large landscape phone',
@@ -71,6 +83,7 @@ for (const viewport of [
       viewport.shortChrome ? 'compacts' : 'keeps'
     } the room chrome`, async ({ page }, testInfo) => {
       test.skip(!hasPrimaryCredentials(), 'Local Matrix credentials required');
+      const summary = viewport.summary ?? SUMMARY;
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
       // The local Matrix fixture has no provisioning service.
       await page.route('**/v1/local-mindroom/connections', (route) =>
@@ -102,10 +115,10 @@ for (const viewport of [
         };
         await sendRoomMessage(homeserver, session.accessToken, roomId, {
           msgtype: 'm.notice',
-          body: SUMMARY,
+          body: summary,
           'io.mindroom.thread_summary': {
             version: 1,
-            summary: SUMMARY,
+            summary,
             generated_at: Date.now(),
             message_count: 4,
           },
@@ -158,7 +171,8 @@ for (const viewport of [
         const banner = column.locator('[data-thread-context-banner]');
         const footer = column.locator('[data-footer-of="thread"]');
         const following = '[data-room-following]';
-        await expect(banner.locator('[data-thread-context-summary]')).toHaveText(SUMMARY);
+        const title = banner.locator('[data-thread-context-summary]');
+        await expect(title).toHaveText(summary);
         await expect(column.getByText('Step 8:', { exact: false })).toBeInViewport();
         const more = banner.getByRole('button', { name: 'Thread options' });
         await expect(more).toBeVisible();
@@ -185,7 +199,9 @@ for (const viewport of [
           await expect(threadHeader, 'the thread banner replaces the room header').toBeHidden();
           // Right below the app's top bar where a phone has one (667 wide), else at the top.
           expect(bannerBox.y - (await chromeTop(page))).toBeLessThan(12);
-          expect(bannerBox.height, 'the thread banner is a single row').toBeLessThanOrEqual(48);
+          if (summary !== WRAPPED_SUMMARY) {
+            expect(bannerBox.height, 'the thread banner is a single row').toBeLessThanOrEqual(48);
+          }
           // A titled thread has no eyebrow on any screen.
           await expect(banner.getByText('Thread View', { exact: true })).toHaveCount(0);
           const resolve = banner.getByRole('button', { name: 'Resolve', includeHidden: true });
@@ -207,7 +223,7 @@ for (const viewport of [
           await expect(menu.locator('[data-thread-action="resolve"]')).toBeVisible();
           await expect(menu.locator('[data-thread-action="pin"]')).toBeVisible();
           await menu.locator('[data-thread-action="resolve"]').click();
-          // A resolved thread keeps its status in the single row.
+          // A resolved thread keeps its status alongside the title, even when the title wraps.
           const resolved = banner.getByRole('button', { name: 'Resolved' });
           await expect(resolved).toBeVisible();
           // The row hides the byline, but the button still says who resolved it.
@@ -219,7 +235,42 @@ for (const viewport of [
           await expect(menu.locator('[data-thread-action="resolve"]')).toBeEnabled();
           await page.keyboard.press('Escape');
           await expect(menu).toBeHidden();
-          expect((await banner.boundingBox())!.height).toBeLessThanOrEqual(48);
+          const back = banner.getByRole('button', { name: 'Back', exact: true });
+          const resolvedBanner = (await banner.boundingBox())!;
+          if (summary === WRAPPED_SUMMARY) {
+            await expect(title).toHaveText(summary);
+            const { lineHeight, clipped } = await title.evaluate((element) => {
+              const style = getComputedStyle(element);
+              return {
+                lineHeight: parseFloat(style.lineHeight),
+                clipped:
+                  element.scrollHeight > element.clientHeight + 1 ||
+                  element.scrollWidth > element.clientWidth + 1 ||
+                  style.textOverflow === 'ellipsis',
+              };
+            });
+            const titleBox = (await title.boundingBox())!;
+            expect(titleBox.height / lineHeight).toBeCloseTo(2);
+            expect(clipped, 'the whole two-line title fits').toBe(false);
+            // One banner row: the whole title fits, with only vertical padding adding height.
+            const bannerBottom = resolvedBanner.y + resolvedBanner.height;
+            expect(titleBox.y).toBeGreaterThanOrEqual(resolvedBanner.y);
+            expect(titleBox.y + titleBox.height).toBeLessThanOrEqual(bannerBottom);
+            expect(resolvedBanner.height).toBeLessThanOrEqual(titleBox.height + 16);
+            const backBox = (await back.boundingBox())!;
+            const moreBox = (await more.boundingBox())!;
+            const resolvedBox = (await resolved.boundingBox())!;
+            expect(backBox.x + backBox.width).toBeLessThanOrEqual(titleBox.x);
+            expect(titleBox.x + titleBox.width).toBeLessThanOrEqual(moreBox.x);
+            expect(moreBox.x + moreBox.width).toBeLessThanOrEqual(resolvedBox.x);
+            for (const button of [backBox, moreBox, resolvedBox]) {
+              expect(button.y + button.height / 2).toBeCloseTo(titleBox.y + titleBox.height / 2, 0);
+            }
+            const messageHeight = (await footer.boundingBox())!.y - bannerBottom;
+            expect(messageHeight / viewport.height).toBeGreaterThan(0.55);
+          } else {
+            expect(resolvedBanner.height).toBeLessThanOrEqual(48);
+          }
 
           // Rotating re-measures the header inset the sticky banner sits under.
           await page.setViewportSize({ width: viewport.height, height: viewport.width });
@@ -238,7 +289,8 @@ for (const viewport of [
             .toBeLessThan(12);
 
           // Leaving the thread brings the room header back.
-          await banner.getByRole('button', { name: 'Back', exact: true }).click();
+          await back.click();
+          await expect(column).toBeHidden();
           await expect(roomHeader).toBeVisible();
         } else {
           await expect(threadHeader).toBeVisible();

@@ -5,7 +5,10 @@ import type { Room } from 'matrix-js-sdk';
 import { NavButton, NavItem, NavItemContent } from '../../ui/nav/NavItem';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { useRelativeTime } from '../../i18n/useRelativeTime';
-import { bumpRecentThread, rekeyRecentThread } from '../../event-store/threads/recentThreads';
+import {
+  rekeyRecentThread,
+  updateRecentThreadSummary,
+} from '../../event-store/threads/recentThreads';
 import { useRecentThreadViewModel } from '../../event-store/threads/recentThreadViewModel';
 import { useRoomViewMode } from '../../navigation/useRoomViewMode';
 import { useInitializeShownThread } from '../../threads/useInitializeShownThread';
@@ -44,19 +47,12 @@ export const RecentThreadEntry = memo(
       if (!viewModel.persistableSummaryText) return;
       if (viewModel.persistableSummaryText === summaryText) return;
 
-      bumpRecentThread(
+      updateRecentThreadSummary(
         room.roomId,
         viewModel.id.threadRootId,
-        openedAt,
         viewModel.persistableSummaryText
       );
-    }, [
-      openedAt,
-      room.roomId,
-      summaryText,
-      viewModel.id.threadRootId,
-      viewModel.persistableSummaryText,
-    ]);
+    }, [room.roomId, summaryText, viewModel.id.threadRootId, viewModel.persistableSummaryText]);
 
     return (
       <NavItem

@@ -18,8 +18,7 @@ import { useRoomsNotificationPreferencesContext } from '../../matrix/hooks/useRo
 import { getCanonicalAliasOrRoomId } from '../../matrix/matrix';
 import { LiveThreadsDock } from '../threads/LiveThreadsDock';
 import { ListInset, ListNavigation } from '../ListNavigation.css';
-import { CommandPaletteSearchField } from '../../command-palette/CommandPaletteSearchField';
-import * as searchFieldCss from '../../ui/SearchField.css';
+import { SidebarSearchLauncher } from '../SidebarSearchLauncher';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { getHomeRoomPath } from '../../routes/pathUtils';
 import { THREADS_PATH } from '../../routes/paths';
@@ -169,7 +168,7 @@ function HomeNavigation({ userId }: { userId: string }) {
               activityTimes={tab === 'rooms' && !isEmptyHome ? rooms.roomOrder : undefined}
             />
             <NavCategory className={homeSectionsCss.TopNavCategory}>
-              {!phone && <CommandPaletteSearchField className={searchFieldCss.NavSearchField} />}
+              <SidebarSearchLauncher phone={phone} />
               <NavItem radii="400" variant="Background">
                 <NavLink className={homeSectionsCss.AllThreadsLink} to={THREADS_PATH}>
                   <HomeActionRowContent

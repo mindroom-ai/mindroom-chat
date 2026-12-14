@@ -142,6 +142,16 @@ export type CrossRoomForkDraftParams = {
   forkAt: string;
 };
 
+export const getSameRoomForkAt = (search: URLSearchParams): string | undefined => {
+  const forkAt = search.get('forkAt');
+  return search.get('threadId') &&
+    !search.has('forkRoom') &&
+    !search.has('forkThread') &&
+    isEventId(forkAt)
+    ? forkAt
+    : undefined;
+};
+
 /**
  * Validates the `?forkRoom=&forkThread=&forkAt=` query-param tuple for a cross-room fork draft.
  * Requires `threadId` to be absent, `forkRoom` to be a valid Matrix room ID (distinct from

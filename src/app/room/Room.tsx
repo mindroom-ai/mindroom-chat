@@ -110,8 +110,7 @@ import {
   isConfirmedMatrixEventId,
   isThreadRouteReady,
 } from '../event-store/threads/threadRouteUtils';
-import { parseCrossRoomForkParams } from '../event-store/threads/threadFork';
-import { isEventId } from '../lib/matrixIds';
+import { getSameRoomForkAt, parseCrossRoomForkParams } from '../event-store/threads/threadFork';
 import { useShortcut } from '../shortcuts/useShortcut';
 import { useRoomEscapeReadReceipts } from './useRoomEscapeReadReceipts';
 import { focusedCompactCard } from '../threads/overview/compactCardKeys';
@@ -243,8 +242,7 @@ const useRoomRoute = () => {
     entryKey: location.key,
     entryPushed: useNavigationType() === NavigationType.Push,
     entryReturned: isReturnToRoom(location.state),
-    hasForkRoom: search.has('forkRoom'),
-    hasForkThread: search.has('forkThread'),
+    sameRoomForkAt: getSameRoomForkAt(search),
     forkRoom: search.get('forkRoom') ?? undefined,
     forkThread: search.get('forkThread') ?? undefined,
     forkAt: search.get('forkAt') ?? undefined,
@@ -274,8 +272,7 @@ function RoomContent() {
     entryKey,
     entryPushed,
     entryReturned,
-    hasForkRoom,
-    hasForkThread,
+    sameRoomForkAt,
     forkRoom,
     forkThread,
     forkAt,
@@ -325,8 +322,6 @@ function RoomContent() {
       forkAt: rawCrossRoomFork.forkAt,
     };
   }, [forkSourceRoom, rawCrossRoomFork, room]);
-  const sameRoomForkAt =
-    routedThreadId && !hasForkRoom && !hasForkThread && isEventId(forkAt) ? forkAt : undefined;
   const isForkDraft = !!sameRoomForkAt || !!crossRoomFork;
 
   // The Full view shows no thread routes, so a link to a thread brings the threads back, as an

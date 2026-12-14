@@ -1724,7 +1724,9 @@
   "mindroomUi": {
     "titlebar": {
       "back": "Zurück",
-      "forward": "Vorwärts"
+      "forward": "Vorwärts",
+      "recentlyOpenedEmpty": "Was du öffnest, erscheint hier.",
+      "roomOverview": "Raumübersicht"
     },
     "messages": {
       "messageModerationActions": {

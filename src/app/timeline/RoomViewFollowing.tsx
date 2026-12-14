@@ -17,7 +17,7 @@ import { Modal500 } from '../ui/Modal500';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useSetting } from '../preferences/useSetting';
 import { settingsAtom } from '../preferences/settings';
-import { getMemberDisplayName } from '../matrix/room';
+import { getMemberDisplayName, reactionOrEditEvent } from '../matrix/room';
 import { getMxIdLocalPart } from '../matrix/matrix';
 import * as css from './RoomViewFollowing.css';
 import { NamesSentence } from './typing/NamesSentence';
@@ -46,10 +46,16 @@ const hasShownTimelineReceipt = (receiptEvent: MatrixEvent | undefined, threadId
   );
 };
 
-/** The newest event the server knows, in the thread when one is open, else in the room. */
+/** The newest server-accepted event the followers row can use in the shown timeline. */
 const latestSyncedEvent = (room: Room, threadId?: string): MatrixEvent | undefined => {
   const events = shownTimeline(room, threadId)?.getEvents() ?? [];
-  return events.findLast((event) => event.getId()?.startsWith('$'));
+  // A redaction or its redacted target can still have a thread ID without a relation.
+  return events.findLast((event) => {
+    if (!event.getId()?.startsWith('$') || event.isRedaction() || event.isRedacted()) return false;
+    // An edit or reaction can stay in the timeline after its message is redacted.
+    const targetId = reactionOrEditEvent(event) ? event.relationEventId : undefined;
+    return !targetId || !room.findEventById(targetId)?.isRedacted();
+  });
 };
 
 type Following = { eventId: string; userIds: string[] };
@@ -113,6 +119,8 @@ const useFollowers = (room: Room, threadId: string | undefined, myUserId: string
     refresh();
     room.on(RoomEvent.Receipt, refreshForReceipt);
     room.on(RoomEvent.Timeline, refreshForTimeline);
+    // A pending redaction can be confirmed in place without a timeline event.
+    room.on(RoomEvent.Redaction, refreshSoon);
     room.on(ThreadEvent.Update, refreshForThread);
     // Members load lazily, so a follower may only be known once the member list arrives.
     room.on(RoomStateEvent.NewMember, refreshSoon);
@@ -121,6 +129,7 @@ const useFollowers = (room: Room, threadId: string | undefined, myUserId: string
       subscribed = false;
       room.removeListener(RoomEvent.Receipt, refreshForReceipt);
       room.removeListener(RoomEvent.Timeline, refreshForTimeline);
+      room.removeListener(RoomEvent.Redaction, refreshSoon);
       room.removeListener(ThreadEvent.Update, refreshForThread);
       room.removeListener(RoomStateEvent.NewMember, refreshSoon);
       room.removeListener(RoomStateEvent.Members, refreshSoon);

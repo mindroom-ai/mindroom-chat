@@ -1,6 +1,7 @@
 import {
   type ComponentPropsWithoutRef,
   type Dispatch,
+  type PropsWithChildren,
   type SetStateAction,
   useLayoutEffect,
   useState,
@@ -9,13 +10,16 @@ import { IconArrowLeft, IconArrowRight, IconLayoutSidebar } from '@tabler/icons-
 import { Tooltip } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router-dom';
+import { CommandPaletteSearchField } from '../command-palette/CommandPaletteSearchField';
 import { hasCustomTitlebar } from '../lib/nativeShell';
 import type { NavWindow } from '../navigation/desktopHistorySwipe';
 import { usePluginPage } from '../plugins/PluginPageRoute';
 import { ShortcutLabel, shortcutAttributes } from '../shortcuts/ShortcutKeys';
 import type { ShortcutId } from '../shortcuts/shortcuts';
 import { useDesktopPageNav } from '../sidebar/desktopPageNavState';
+import { InRoomEventRouteContext, type InRoomEventRoute } from '../timeline/inRoomEventRoute';
 import { TooltipProvider } from '../ui/directional';
+import { TitlebarRecentlyOpened } from './TitlebarRecentlyOpened';
 import * as css from './DesktopTitlebarControls.css';
 
 const readHistoryAvailability = () => {
@@ -83,47 +87,58 @@ function TitlebarButton({
   );
 }
 
-function MacTitlebarControls() {
+function MacTitlebarControls({ children }: PropsWithChildren) {
   const { t } = useTranslation();
   const { canCollapse, collapsed, setCollapsed } = useDesktopPageNav();
   const fillsWindow = Boolean(usePluginPage()?.page.fillsWindow);
   const { canGoBack, canGoForward } = useHistoryAvailability();
+  const [inRoomEventRoute, setInRoomEventRoute] = useState<InRoomEventRoute>();
 
   return (
-    <div className={css.Controls} data-titlebar-controls="">
-      {canCollapse && !fillsWindow && (
-        <TitlebarButton
-          label={
-            collapsed
-              ? t('sharedUi.mindroomNavigation.expandNavigationPanel')
-              : t('sharedUi.mindroomNavigation.collapseNavigationPanel')
-          }
-          aria-expanded={!collapsed}
-          shortcut="roomList"
-          onClick={() => setCollapsed(!collapsed)}
-        >
-          <IconLayoutSidebar size={17} stroke={1.75} aria-hidden="true" data-directional="" />
-        </TitlebarButton>
-      )}
-      <TitlebarButton
-        label={t('mindroomUi.titlebar.back')}
-        disabled={!canGoBack}
-        onClick={() => window.history.back()}
-      >
-        <IconArrowLeft size={17} stroke={1.85} aria-hidden="true" data-directional="" />
-      </TitlebarButton>
-      <TitlebarButton
-        label={t('mindroomUi.titlebar.forward')}
-        disabled={!canGoForward}
-        onClick={() => window.history.forward()}
-      >
-        <IconArrowRight size={17} stroke={1.85} aria-hidden="true" data-directional="" />
-      </TitlebarButton>
-    </div>
+    <>
+      <div className={css.Controls} data-titlebar-controls="">
+        {canCollapse && !fillsWindow && (
+          <TitlebarButton
+            label={
+              collapsed
+                ? t('sharedUi.mindroomNavigation.expandNavigationPanel')
+                : t('sharedUi.mindroomNavigation.collapseNavigationPanel')
+            }
+            data-titlebar-sidebar=""
+            aria-expanded={!collapsed}
+            shortcut="roomList"
+            onClick={() => setCollapsed(!collapsed)}
+          >
+            <IconLayoutSidebar size={17} stroke={1.75} aria-hidden="true" data-directional="" />
+          </TitlebarButton>
+        )}
+        <div className={css.Center}>
+          <div className={css.Steps}>
+            <TitlebarButton
+              label={t('mindroomUi.titlebar.back')}
+              disabled={!canGoBack}
+              onClick={() => window.history.back()}
+            >
+              <IconArrowLeft size={17} stroke={1.85} aria-hidden="true" data-directional="" />
+            </TitlebarButton>
+            <TitlebarButton
+              label={t('mindroomUi.titlebar.forward')}
+              disabled={!canGoForward}
+              onClick={() => window.history.forward()}
+            >
+              <IconArrowRight size={17} stroke={1.85} aria-hidden="true" data-directional="" />
+            </TitlebarButton>
+            <TitlebarRecentlyOpened inRoomEventRoute={inRoomEventRoute} />
+          </div>
+          <CommandPaletteSearchField className={css.Launcher} />
+        </div>
+      </div>
+      <InRoomEventRouteContext value={setInRoomEventRoute}>{children}</InRoomEventRouteContext>
+    </>
   );
 }
 
 /** The interactive part of the signed-in macOS Electron main window's title bar. */
-export function DesktopTitlebarControls() {
-  return hasCustomTitlebar() ? <MacTitlebarControls /> : null;
+export function DesktopTitlebarControls({ children }: PropsWithChildren) {
+  return hasCustomTitlebar() ? <MacTitlebarControls>{children}</MacTitlebarControls> : children;
 }

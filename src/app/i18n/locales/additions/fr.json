@@ -1752,7 +1752,9 @@
   "mindroomUi": {
     "titlebar": {
       "back": "Retour",
-      "forward": "Avancer"
+      "forward": "Avancer",
+      "recentlyOpenedEmpty": "Les pages que vous ouvrez s’afficheront ici.",
+      "roomOverview": "Vue d’ensemble du salon"
     },
     "messages": {
       "messageModerationActions": {

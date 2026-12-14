@@ -1,4 +1,5 @@
-import { ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { ComponentType, PropsWithChildren, ReactNode } from 'react';
 import { Box } from 'folds';
 import { useAtomValue, useSetAtom } from 'jotai';
 import { UNSAFE_DataRouterContext, useLocation, useNavigate } from 'react-router-dom';
@@ -21,7 +22,7 @@ import { PHONE_PAGE, PHONE_STAGE } from '../navigation/phonePageSlide';
 import { NoticeSlot } from '../ui/noticeSlots';
 import * as css from './ClientLayout.css';
 
-type ClientLayoutProps = {
+type ClientFrameProps = {
   nav: ReactNode;
   /** On phones, in place of `nav`: the bar above the page and the drawer the navigation is in. */
   phoneTopBar?: ReactNode;
@@ -30,6 +31,11 @@ type ClientLayoutProps = {
   className?: string;
   // Optional so `createElement(ClientLayout, { nav }, page)` can pass the page positionally.
   children?: ReactNode;
+};
+
+type ClientLayoutProps = ClientFrameProps & {
+  /** Route-scoped chrome outside the frame's phone and desktop wrappers. */
+  Chrome?: ComponentType<PropsWithChildren>;
   /** The wrapper stays mounted while an unresolved alias holds back the routed page. */
   renderPage?: (page: ReactNode, state: { waitingForAlias: boolean }) => ReactNode;
 };
@@ -37,9 +43,8 @@ type ClientLayoutProps = {
 /**
  * The account that was active when the current history entry was opened, by the entry's key.
  * When the active account changes without a navigation (the active one logged out or was removed,
- * another tab switched accounts), the next one shows a route it never opened; that route is not
- * its last one, and the tab opens the next account's last route instead, as a switch in this tab
- * does.
+ * another tab switched accounts), the tab restores the next account's last route before showing
+ * the signed-in frame for that account.
  */
 let routeOpener: { key: string; sessionId: string } | undefined;
 
@@ -47,19 +52,12 @@ let routeOpener: { key: string; sessionId: string } | undefined;
 const isRuntimeHandOffPath = (pathname: string): boolean =>
   RUNTIME_NAVIGATION_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`));
 
-/**
- * The signed-in layout: the sidebar navigation beside the routed page, or on phones a top bar
- * above it and a drawer that slides the navigation in over it. It remembers the route each session
- * last showed, and replaces room alias routes with room ID routes, holding the page back only until
- * an alias the client does not know is resolved.
- */
+/** Shows and remembers the active account's route, replacing room aliases with room IDs. */
 export function ClientLayout({
-  nav,
-  phoneTopBar,
-  phoneNavDrawer,
-  className,
   children,
   renderPage,
+  Chrome = Fragment,
+  ...frame
 }: ClientLayoutProps) {
   const mx = useMatrixClient();
   const activeSession = useActiveSession();
@@ -68,21 +66,15 @@ export function ClientLayout({
   // The router's own location, which leads the one rendered while an update waits.
   const router = useContext(UNSAFE_DataRouterContext)?.router;
   const sessionId = activeSession?.sessionId;
-  const phone = useScreenSizeContext() === ScreenSize.Mobile;
-  const layerOpen = useAtomValue(phoneLayerOpenAtom);
-  const pageRef = useRef<HTMLDivElement>(null);
-  const setPhonePageElement = useSetAtom(phonePageElementAtom);
-  useLayoutEffect(() => {
-    setPhonePageElement(phone ? pageRef.current : null);
-    return () => setPhonePageElement(null);
-  }, [phone, setPhonePageElement]);
-  useInert(pageRef, phone && layerOpen);
-  useLayoutEffect(() => {
-    const mark = clientStartupMarks.get(mx);
-    if (mark?.('shell.committed')) requestAnimationFrame(() => mark('shell.frame'));
-  }, [mx]);
 
-  const hasAlias = pathnameContainsAliasRoute(pathname);
+  const handOff = isRuntimeHandOffPath(pathname);
+  const restoringSession =
+    !!sessionId &&
+    !handOff &&
+    !!routeOpener &&
+    routeOpener.key === key &&
+    routeOpener.sessionId !== sessionId;
+  const hasAlias = !restoringSession && pathnameContainsAliasRoute(pathname);
   const [resolvedAliasPath, setResolvedAliasPath] = useState<string>();
   // The app's own links name rooms by their aliases, which the client knows: the page renders at
   // once and stays mounted while the room ID route replaces the address, so a thread a send opens
@@ -93,8 +85,8 @@ export function ClientLayout({
     pathnameContainsAliasRoute(canonicalizeSessionPathname(mx, pathname));
 
   useEffect(() => {
-    if (!sessionId || isRuntimeHandOffPath(pathname)) return;
-    if (routeOpener && routeOpener.key === key && routeOpener.sessionId !== sessionId) {
+    if (!sessionId || handOff) return;
+    if (restoringSession) {
       void navigate(resolveSessionRestorePath(getActiveSession()?.lastKnownPath), {
         replace: true,
       });
@@ -103,7 +95,7 @@ export function ClientLayout({
     routeOpener = { key, sessionId };
     const storedPathname = canonicalizeSessionPathname(mx, pathname);
     updateSessionLastPath(sessionId, `${storedPathname}${search}${hash}`);
-  }, [mx, sessionId, pathname, search, hash, key, navigate]);
+  }, [mx, sessionId, handOff, restoringSession, pathname, search, hash, key, navigate]);
 
   useEffect(() => {
     if (!sessionId || !hasAlias) return undefined;
@@ -133,7 +125,34 @@ export function ClientLayout({
     };
   }, [mx, sessionId, hasAlias, pathname, search, hash, key, state, navigate, router]);
 
+  // The outgoing route must not mount any of the next account's page or visit observers.
+  if (restoringSession) return null;
   const page = waitingForAlias && sessionId ? null : children;
+
+  return (
+    <Chrome>
+      <ClientFrame {...frame}>
+        {renderPage ? renderPage(page, { waitingForAlias }) : page}
+      </ClientFrame>
+    </Chrome>
+  );
+}
+
+function ClientFrame({ nav, phoneTopBar, phoneNavDrawer, className, children }: ClientFrameProps) {
+  const mx = useMatrixClient();
+  const phone = useScreenSizeContext() === ScreenSize.Mobile;
+  const layerOpen = useAtomValue(phoneLayerOpenAtom);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const setPhonePageElement = useSetAtom(phonePageElementAtom);
+  useLayoutEffect(() => {
+    setPhonePageElement(phone ? pageRef.current : null);
+    return () => setPhonePageElement(null);
+  }, [phone, setPhonePageElement]);
+  useInert(pageRef, phone && layerOpen);
+  useLayoutEffect(() => {
+    const mark = clientStartupMarks.get(mx);
+    if (mark?.('shell.committed')) requestAnimationFrame(() => mark('shell.frame'));
+  }, [mx]);
 
   // One tree on every screen size, so a phone turned sideways keeps the page mounted: the page's
   // wrapper draws no box beside the rail, and on phones holds the page below the top bar.
@@ -155,7 +174,7 @@ export function ClientLayout({
         className={phone ? css.PhonePage : css.PassThrough}
         {...(phone ? { [PHONE_PAGE]: '' } : {})}
       >
-        {renderPage ? renderPage(page, { waitingForAlias }) : page}
+        {children}
       </div>
       {phone && phoneNavDrawer}
     </Box>

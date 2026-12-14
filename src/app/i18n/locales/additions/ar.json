@@ -1836,7 +1836,9 @@
   "mindroomUi": {
     "titlebar": {
       "back": "رجوع",
-      "forward": "إلى الأمام"
+      "forward": "إلى الأمام",
+      "recentlyOpenedEmpty": "ستظهر هنا الأماكن التي تفتحها.",
+      "roomOverview": "نظرة عامة على الغرفة"
     },
     "messages": {
       "messageModerationActions": {

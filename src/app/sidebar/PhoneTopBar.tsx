@@ -14,6 +14,7 @@ import {
   type ActiveCall,
 } from '../calls/callStore';
 import { useActiveCallShortcut } from '../calls/useActiveCallShortcut';
+import { hasCustomTitlebar } from '../lib/nativeShell';
 import { CommandPaletteSearchField } from '../command-palette/CommandPaletteSearchField';
 import { allRoomsAtom } from '../matrix/state/roomList';
 import { roomToUnreadAtom } from '../matrix/state/roomToUnread';
@@ -158,7 +159,11 @@ export function PhoneTopBar() {
     <div className={css.PhoneChrome} data-phone-top-bar>
       <div className={css.PhoneTopBar}>
         <MenuButton />
-        <CommandPaletteSearchField className={classNames(css.SearchField, css.BarControl)} />
+        {hasCustomTitlebar() ? (
+          <div className={css.SearchField} aria-hidden />
+        ) : (
+          <CommandPaletteSearchField className={classNames(css.SearchField, css.BarControl)} />
+        )}
         <ActivityBell />
         {shown.help && <HelpTab inTopBar className={css.BarControl} />}
         <SettingsTab inTopBar className={css.BarControl} />

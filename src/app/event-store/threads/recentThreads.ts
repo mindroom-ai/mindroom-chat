@@ -36,6 +36,12 @@ type RecentThreadsAction =
       summaryText?: string;
     }
   | {
+      type: 'UPDATE_SUMMARY';
+      roomId: string;
+      threadId: string;
+      summaryText: string;
+    }
+  | {
       type: 'REMOVE';
       roomId: string;
       threadId: string;
@@ -170,15 +176,25 @@ const createRecentThreadsAtom = (userId: string): RecentThreadsAtom => {
 
       if (!action.roomId || !isConfirmedMatrixEventId(action.threadId)) return;
 
+      const existingEntry = current.find(
+        (entry) => entry.roomId === action.roomId && entry.threadId === action.threadId
+      );
+      if (action.type === 'UPDATE_SUMMARY') {
+        const summaryText = normalizeRecentThreadSummaryText(action.summaryText);
+        if (!existingEntry || !summaryText || summaryText === existingEntry.summaryText) return;
+        set(
+          baseRecentThreadsAtom,
+          current.map((entry) => (entry === existingEntry ? { ...entry, summaryText } : entry))
+        );
+        return;
+      }
+
       const openedAt =
         typeof action.openedAt === 'number' &&
         Number.isFinite(action.openedAt) &&
         action.openedAt > 0
           ? action.openedAt
           : Date.now();
-      const existingEntry = current.find(
-        (entry) => entry.roomId === action.roomId && entry.threadId === action.threadId
-      );
       const next = current.filter(
         (entry) => entry.roomId !== action.roomId || entry.threadId !== action.threadId
       );
@@ -219,6 +235,10 @@ export const bumpRecentThread = (
   openedAt?: number,
   summaryText?: string
 ) => dispatch({ type: 'BUMP', roomId, threadId, openedAt, summaryText });
+
+/** Refreshes a recorded visit's preview without reopening or recreating it. */
+export const updateRecentThreadSummary = (roomId: string, threadId: string, summaryText: string) =>
+  dispatch({ type: 'UPDATE_SUMMARY', roomId, threadId, summaryText });
 
 export const removeRecentThread = (roomId: string, threadId: string) =>
   dispatch({ type: 'REMOVE', roomId, threadId });
