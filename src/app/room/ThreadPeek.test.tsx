@@ -38,10 +38,6 @@ const mocks = vi.hoisted(() => ({
   markThreadAsRead: vi.fn(),
   renderPlugin: vi.fn(() => 'Active plugin control'),
 }));
-vi.mock('react-i18next', async (original) => ({
-  ...(await original<object>()),
-  useTranslation: () => ({ t: translateFromEn, i18n: { language: 'en' } }),
-}));
 vi.mock('../notifications/readReceipts', () => ({
   markMainTimelineAsRead: mocks.markMainTimelineAsRead,
   markThreadAsRead: mocks.markThreadAsRead,
