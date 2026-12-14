@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
+import { COMPACT_VIEW, expectCompactCardCount, walkCompactCards } from '../helpers/compactCards';
 import { createRoom } from '../helpers/createRoom';
 import {
   createHiddenOverviewFilterState,
@@ -12,6 +13,7 @@ import {
   sendRoomMessage,
   type MatrixSession,
 } from '../helpers/matrix';
+import { readThreadEventCacheRecords } from '../helpers/storage';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -176,8 +178,7 @@ const seed = async (engine: string): Promise<World> => {
   return world;
 };
 
-const threadCard = (page: Page, rootId: string) =>
-  page.locator(`[data-compact-room-view] [data-thread-root-id="${rootId}"]`).first();
+const cardSelector = (rootId: string) => `button[data-thread-root-id="${rootId}"]:not([inert] *)`;
 
 /** Records in the page every thread whose card says it streams, from the page's start on. */
 const recordStreamingCards = () => {
@@ -385,17 +386,25 @@ const check = async (page: Page, world: World, engine: string) => {
   // 30 replies finish while the reader watches, each with its title.
   const live = streams.slice(0, LIVE_FINISHES);
   const away = streams.slice(LIVE_FINISHES);
+  const previewStreams = live.slice(0, 4);
+  const view = page.locator(COMPACT_VIEW);
   for (const stream of live) {
     await streamEdit(world, stream, finishedText(stream.index), 'completed');
     await sendTitle(world, stream.agent, stream.rootId, titleText(stream.index));
   }
   await expectNoneStreaming(page, live, `${engine} watched`);
-  // The page saves what it received a moment later.
+  // Inspect the durable edits without scrolling to the cards, which could initialize the threads.
   await page.waitForTimeout(3_000);
-  for (const stream of live.slice(0, 4)) {
+  for (const stream of previewStreams) {
     await expect
-      .soft(threadCard(page, stream.rootId), `${engine}: off-screen terminal edit ${stream.index}`)
-      .toContainText(`Item ${stream.index} is ready: the notes list the export fix`);
+      .poll(
+        async () => {
+          const records = await readThreadEventCacheRecords(page, world.roomId, stream.rootId);
+          return records.find((record) => record.eventId === stream.replyId)?.bundledReplaceBody;
+        },
+        { message: `${engine}: off-screen terminal edit ${stream.index}`, timeout: 10_000 }
+      )
+      .toBe(finishedText(stream.index));
   }
 
   // The others finish while the page is away, and a busy thread pushes their last edits out of
@@ -424,32 +433,42 @@ const check = async (page: Page, world: World, engine: string) => {
     const releaseLists = watch.holdLists();
     try {
       await openRoom(page, world);
-      for (const stream of streams.slice(0, 8))
-        await expect(threadCard(page, stream.rootId)).toBeAttached({ timeout: 60_000 });
+      await expectCompactCardCount(view, THREADS, { timeout: 60_000 });
       await page.waitForTimeout(2_000);
       await shot(page, `${engine}-reload-${pass}`);
       // These older cards stayed outside the viewport while the replies finished. A title notice
       // is the thread's newest event, so only the card's cached reply preview can show the answer.
-      // Check the actual text on the first scroll into view, before opening any thread.
-      for (const stream of live.slice(0, 4)) {
-        const card = threadCard(page, stream.rootId);
+      // Read the cards in their own windows while list and relations repair are still blocked.
+      for (const stream of previewStreams) {
+        const selector = cardSelector(stream.rootId);
+        await walkCompactCards(view, selector);
+        const card = view.locator(selector);
         await expect
           .soft(card, `${engine} ${pass}: finished reply preview ${stream.index}`)
           .toContainText(`Item ${stream.index} is ready: the notes list the export fix`, {
             timeout: 10_000,
           });
-        await card.scrollIntoViewIfNeeded();
+        await expect.soft(card.getByText(titleText(stream.index), { exact: true })).toBeVisible();
+        await expect.soft(card).not.toContainText(PLACEHOLDER);
         await shot(
           page,
           `${engine}-${PHONE ? 'phone' : 'desktop'}-${THEME}-${pass}-${stream.index}`
         );
       }
+      const otherRoots = live.slice(4, 8).map(({ rootId }) => rootId);
+      expect(await walkCompactCards(view, otherRoots)).toEqual(expect.arrayContaining(otherRoots));
     } finally {
       releaseLists();
     }
     await expectWholeList(listEnds, before.ends, `${engine} ${pass} reload`);
     await expectNoneStreaming(page, streams, `${engine} ${pass} reload`);
     await page.waitForTimeout(3_000);
+    const lateTitle = away[0]!; // The first away reply received a title behind the sync gap.
+    const lateCard = cardSelector(lateTitle.rootId);
+    await walkCompactCards(view, lateCard);
+    await expect
+      .soft(view.locator(lateCard).getByText(titleText(lateTitle.index), { exact: true }))
+      .toBeVisible();
     const asked = watch.replyRequests.slice(before.replies);
     const lists = watch.listRequests.slice(before.lists);
     report(
@@ -462,10 +481,10 @@ const check = async (page: Page, world: World, engine: string) => {
     expect
       .soft(new Set(roomPages).size, `${engine} ${pass}: room list pages`)
       .toBe(Math.ceil(THREADS / 30));
+    expect
+      .soft(ofStreams(await streamingSince(page), streams), `${engine} ${pass}: ever streaming`)
+      .toEqual([]);
   }
-  expect
-    .soft(ofStreams(await streamingSince(page), streams), `${engine}: ever streaming`)
-    .toEqual([]);
 };
 
 const run = async (browser: Browser, baseURL: string | undefined, engine: string) => {
