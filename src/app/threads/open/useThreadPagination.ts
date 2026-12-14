@@ -119,7 +119,7 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
               lease.threadId,
               getThreadTimelineEvents(thread),
               thread.rootEvent,
-              first.getPaginationToken(Direction.Backward)
+              first.getBackwardPaginationTokenForCache()
             );
             if (!stillCurrent()) return false;
             const serverAnchor = getThreadCursorAnchor(
@@ -191,7 +191,7 @@ export const useThreadPagination = (session: ThreadSessionCommands, route: Threa
         let hasMoreCachedBack = current.threadHasMoreCachedBack;
         reconcileThreadBackwardPagination(
           first,
-          first.getPaginationToken(Direction.Backward),
+          first.getBackwardPaginationTokenForCache(),
           (value) => {
             hasMoreCachedBack = value;
           }

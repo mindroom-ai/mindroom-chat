@@ -43,7 +43,7 @@ const getPendingOwnThreadReply = (
 ): MatrixEvent | undefined => {
   if (!currentUserId) return undefined;
 
-  return (room.relations?.getAllChildEventsForEvent(threadRootId) ?? [])
+  return (room.relations?.getAllChildEventsForEvent?.(threadRootId) ?? [])
     .filter((event) => {
       const relation = event.getRelation?.();
       const isDirectThreadReply =

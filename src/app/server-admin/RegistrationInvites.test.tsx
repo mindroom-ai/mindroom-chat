@@ -25,7 +25,7 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('folds', () => {
+vi.mock('folds', async (original) => {
   const tag =
     (name: string) =>
     ({ children, ...props }: { children?: ReactNode } & Record<string, unknown>) => {
@@ -38,6 +38,7 @@ vi.mock('folds', () => {
       return React.createElement(name, kept, children);
     };
   return {
+    ...(await original<typeof import('folds')>()),
     Badge: tag('mark'),
     Box: tag('div'),
     Button: tag('button'),
@@ -51,7 +52,6 @@ vi.mock('folds', () => {
     Text: tag('span'),
     TextArea: ({ value, onChange }: { value: string; onChange: () => void }) =>
       React.createElement('textarea', { value, onChange }),
-    color: { Critical: { Main: 'red' }, Success: { Main: 'green' }, Warning: { Main: 'orange' } },
   };
 });
 vi.mock('./Invites.css', () => ({ Notice: 'Notice', Invitation: 'Invitation' }));

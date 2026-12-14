@@ -193,6 +193,7 @@ const bridge = {
           revokeAll: () => ipcRenderer.invoke('desktop:access-revoke-all'),
           requestPermission: (permission) =>
             ipcRenderer.invoke('desktop:access-request-permission', permission),
+          checkDirectCapture: () => ipcRenderer.invoke('desktop:access-check-direct-capture'),
           relaunch: () => ipcRenderer.invoke('desktop:access-relaunch'),
           listInstalledApps: () => ipcRenderer.invoke('desktop:access-list-apps'),
           pickFolder: () => ipcRenderer.invoke('desktop:access-pick-folder'),

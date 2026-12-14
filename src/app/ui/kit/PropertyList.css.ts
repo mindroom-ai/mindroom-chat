@@ -1,4 +1,4 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 
 export const List = style({
@@ -37,4 +37,13 @@ export const Actions = style({
   justifyContent: 'end',
   flexWrap: 'wrap',
   gap: toRem(8),
+});
+export const ActionsStacked = style({
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'stretch',
+  gap: toRem(8),
+});
+globalStyle(`${ActionsStacked} > button`, {
+  '@media': { '(pointer: fine)': { minBlockSize: toRem(36) } },
 });

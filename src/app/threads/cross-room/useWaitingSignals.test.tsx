@@ -1,12 +1,16 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, renderHook } from '@testing-library/react';
-import { Activity } from 'react';
-import type { MatrixClient } from 'matrix-js-sdk';
+import { createStore, Provider } from 'jotai';
+import { Activity, type ReactNode } from 'react';
+import { createClient, MatrixEvent, RelationType, Room, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
-import { useRoomSignalsVersion } from './useWaitingSignals';
+import { closeClient } from '../../matrix/client/closeClient';
+import { crossRoomThreadIndexAtom } from './crossRoomThreadIndex';
+import { useRoomSignalsVersion, useWaitingThreadIds } from './useWaitingSignals';
 
 const { listeners } = vi.hoisted(() => ({ listeners: new Map<string, () => void>() }));
-vi.mock('./threadSignalsReader', () => ({
+vi.mock(import('./threadSignalsReader'), async (importOriginal) => ({
+  getThreadSignalsReader: (await importOriginal()).getThreadSignalsReader,
   subscribeRoomSignals: (_mx: MatrixClient, roomId: string, notify: () => void) => {
     listeners.set(roomId, notify);
     return () => listeners.delete(roomId);
@@ -16,6 +20,57 @@ vi.mock('./threadSignalsReader', () => ({
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+});
+
+it('finds a waiting question in a resting Later thread before the index lists it', () => {
+  const roomId = '!plan:example.org';
+  const userId = '@me:example.org';
+  const mx = createClient({ baseUrl: 'https://example.org', userId });
+  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+  const room = new Room(roomId, mx, userId);
+  const rootId = '$plan';
+  const now = Date.now();
+  const root = new MatrixEvent({
+    event_id: rootId,
+    room_id: roomId,
+    sender: userId,
+    origin_server_ts: now - 1_000,
+    type: 'm.room.message',
+    content: { msgtype: 'm.text', body: 'Plan the garden' },
+  });
+  const question = new MatrixEvent({
+    event_id: '$question',
+    room_id: roomId,
+    sender: '@mindroom_garden:example.org',
+    origin_server_ts: now,
+    type: 'm.room.message',
+    content: {
+      msgtype: 'm.text',
+      body: 'Which herb should we plant?',
+      'm.relates_to': { rel_type: RelationType.Thread, event_id: rootId },
+      'io.mindroom.interactive': {
+        creator_agent: 'garden',
+        question_text: 'Which herb should we plant?',
+        options: { '🌿': 'basil' },
+        source_event_id: rootId,
+      },
+    },
+  });
+  room.createThread(rootId, root, [question], false);
+  const store = createStore();
+  const candidates = [rootId, '$missing'];
+  const { result, unmount } = renderHook(() => useWaitingThreadIds(room, mx, userId, candidates), {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <Provider store={store}>{children}</Provider>
+    ),
+  });
+  try {
+    expect(store.get(crossRoomThreadIndexAtom).entries.size).toBe(0);
+    expect(result.current).toEqual(new Set([rootId]));
+  } finally {
+    unmount();
+    closeClient(mx);
+  }
 });
 
 it('invalidates the waiting filter on signal-only changes and detaches when inactive', () => {

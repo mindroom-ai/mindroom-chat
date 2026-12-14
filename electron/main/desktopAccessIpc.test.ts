@@ -35,6 +35,7 @@ const setup = () => {
     revokeAccount: operation(),
     revokeAll: operation(),
     requestPermission: operation(),
+    checkDirectCapture: operation(),
     relaunch: operation(),
     listInstalledApps: operation(),
     pickFolder: operation(),
@@ -117,6 +118,17 @@ const cases: {
 ];
 
 afterEach(() => vi.clearAllMocks());
+
+it('routes the direct capture check only from the main frame with zero arguments', async () => {
+  const { access, main, approval, invoke } = setup();
+  await expect(invoke('check-direct-capture', approval)).resolves.toEqual(FORBIDDEN);
+  await expect(
+    invoke('check-direct-capture', { ...main, senderFrame: { ...main.senderFrame } })
+  ).resolves.toEqual(FORBIDDEN);
+  await expect(invoke('check-direct-capture', main, {})).resolves.toEqual(BAD_ARGUMENTS);
+  await expect(invoke('check-direct-capture', main)).resolves.toEqual(REFUSED);
+  expect(access.checkDirectCapture).toHaveBeenCalledExactlyOnceWith();
+});
 
 it('routes the device-wide open-extension-dir IPC only from main with zero arguments', async () => {
   const { access, main, approval, invoke } = setup();

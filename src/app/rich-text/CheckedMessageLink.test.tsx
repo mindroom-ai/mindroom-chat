@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CheckedMessageLink } from './CheckedMessageLink';
 import { MessageLinkCardContext } from './messageLinkCards';
@@ -9,7 +9,10 @@ vi.mock('react-i18next', async () => {
   return { useTranslation: () => ({ t: translateFromEn }) };
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 const renderLink = (
   show: ((link: HTMLAnchorElement, href: string) => boolean) | undefined,
@@ -49,15 +52,22 @@ describe('CheckedMessageLink with a link card', () => {
     expect(show).toHaveBeenCalledOnce();
   });
 
-  it('asks first for a misleading link and opens it without a card', () => {
+  it('asks first for a misleading link, focuses Cancel and opens without a card on confirmation', async () => {
+    vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([
+      new DOMRect(),
+    ] as unknown as DOMRectList);
     const show = vi.fn(() => true);
     const link = renderLink(show, 'https://good.example', 'https://evil.example/');
     expect(fireEvent.click(link)).toBe(false);
-    expect(screen.getByRole('dialog')).toBeTruthy();
+    const dialog = within(screen.getByRole('dialog'));
+    const cancel = dialog.getByRole('button', { name: 'Cancel' });
+    const open = dialog.getByRole('button', { name: 'Open link' });
+    expect(dialog.getAllByRole('button')).toEqual([open, cancel]);
+    await waitFor(() => expect(document.activeElement).toBe(cancel));
     expect(show).not.toHaveBeenCalled();
     const clicks: boolean[] = [];
     link.addEventListener('click', (evt) => clicks.push(evt.defaultPrevented));
-    fireEvent.click(screen.getByRole('button', { name: 'Open link' }));
+    fireEvent.click(open);
     expect(clicks).toEqual([false]);
     expect(show).not.toHaveBeenCalled();
   });

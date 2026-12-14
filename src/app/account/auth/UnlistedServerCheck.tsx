@@ -1,8 +1,10 @@
 import { type ReactNode, useMemo, useRef, useState } from 'react';
-import { Box, Button, Text, config, toRem } from 'folds';
+import { Box, Text, config, toRem } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { Dialog, Header } from '../../ui/glass/GlassPrimitives';
 import { ModalLayer } from '../../ui/ModalLayer';
+import { KitButton } from '../../ui/kit/Button';
+import { SheetActions } from '../../ui/kit/PropertyList';
 import { useClientConfig } from '../../config/useClientConfig';
 import {
   isDeploymentServer,
@@ -55,27 +57,16 @@ export function UnlistedServerPrompt({ host, onCancel, onContinue }: UnlistedSer
             {t('sharedUi.unlistedServer.onlyIfTrusted', { server: host })}
           </Text>
         </Box>
-        <Box
-          gap="200"
-          justifyContent="End"
-          wrap="Wrap"
-          style={{ padding: `0 ${config.space.S400} ${config.space.S400}` }}
-        >
-          <Button
-            ref={cancelRef}
-            variant="Secondary"
-            fill="Soft"
-            outlined
-            size="400"
-            radii="300"
-            onClick={onCancel}
-          >
-            <Text size="B400">{t('sharedUi.unlistedServer.cancel')}</Text>
-          </Button>
-          <Button variant="Critical" fill="Solid" size="400" radii="300" onClick={onContinue}>
-            <Text size="B400">{t('sharedUi.unlistedServer.continue')}</Text>
-          </Button>
-        </Box>
+        <div style={{ padding: `0 ${config.space.S400} ${config.space.S400}` }}>
+          <SheetActions layout="stacked">
+            <KitButton tone="critical" fill="Solid" onClick={onContinue}>
+              {t('sharedUi.unlistedServer.continue')}
+            </KitButton>
+            <KitButton ref={cancelRef} tone="neutral" onClick={onCancel}>
+              {t('sharedUi.unlistedServer.cancel')}
+            </KitButton>
+          </SheetActions>
+        </div>
       </Dialog>
     </ModalLayer>
   );

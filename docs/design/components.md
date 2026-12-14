@@ -120,6 +120,12 @@ export function BoardActions({ onArchive, close }: { onArchive: () => void; clos
 - **Custom floating surface:** Use `Surface` for cards, notices, or custom panels. If a button toggles a trapped popover, have `FocusTrap`'s `clickOutsideDeactivates` return false for the opener and `allowOutsideClick` return true for it, so the button handles the toggle once. Scroll an inner container, not the surface itself, to keep the specular `::before` glass rim in place. `kit/PickerPopover.tsx` is an internal in-app pattern for anchoring a dialog on a `Surface`, not an SDK import.
 - **Modals and sheets:** Use `ActionDialog` for a quick form or confirmation, `FormSheet` for a responsive inspector or sheet, and `ModalLayer` for a custom modal.
 
+### Compact confirmation and alert dialogs
+
+Use `<SheetActions layout="stacked">` for full-width actions. Put the affirmative action first in DOM order (`tone="critical" fill="Solid"` for destructive actions, `tone="primary"` otherwise), then `Cancel` (`tone="neutral"`). An alert with only an acknowledgement stacks that one button.
+
+Give destructive or consequential confirmations a safe `initialFocus`, such as a ref to Cancel, so opening the dialog never focuses the confirm button. Keep the default inline `SheetActions` for forms, pickers and sheets.
+
 ### Quick form in an ActionDialog
 
 ```tsx

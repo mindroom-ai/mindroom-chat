@@ -23,8 +23,8 @@ import {
 } from '../helpers/disposableAccounts';
 
 // A link to a message (a matrix.to permalink, or the app's own link) whose text is the link
-// itself reads as a pill. Thread pills show an icon and the summary (plus the room name across
-// rooms), or "Thread in #room" without a summary. Other pills name the room as before, and a link
+// itself reads as a pill. Thread pills show the starter's avatar and the summary (plus the room
+// name across rooms), or "Thread in #room" without a summary. Other pills name the room, and a link
 // with text of its own keeps it. The room name stays whole when the summary truncates, and the
 // pill opens its room at the linked message in the same tab. The cases cover plain and encrypted
 // source rooms (messages sent through the API and browser, respectively), desktop (1280 by 800),
@@ -47,6 +47,7 @@ const LONG_TITLE =
   'Crane repair plan for the next shift: inspect the hoist, replace the worn pulley, check the boom and brakes, schedule a load test and write up the results before reopening the berth';
 const ROOM_LABEL = `#${TARGET_ROOM}`;
 const ROOM_SUFFIX = `· ${ROOM_LABEL}`;
+const LEADING_VISUAL = ':scope > [aria-hidden="true"]';
 const SAME_ROOM_ROOT = 'Do we have the crane repair schedule?';
 const AFTER_LINK = 'for details.';
 const THREAD_ROOT = 'Crane maintenance plan for next week, details in this thread.';
@@ -208,7 +209,9 @@ const measure = (link: Locator) =>
       label.push(...textRects(node));
     }
     const first = label[0];
-    const icon = anchor.querySelector('svg')?.getBoundingClientRect();
+    const leading = anchor.querySelector(':scope > [aria-hidden="true"]');
+    const leadingBox = leading?.getBoundingClientRect();
+    const leadingStyle = leading && getComputedStyle(leading);
     const title = anchor.querySelector('bdi');
     const titleStyle = title && getComputedStyle(title);
     const suffix = title?.nextElementSibling;
@@ -231,7 +234,14 @@ const measure = (link: Locator) =>
       lineHeight,
       inside: box.left >= bodyBox.left - 1 && box.right <= bodyBox.right + 1,
       rowText: row.innerText,
-      iconFirst: !!first && !!icon && icon.right <= first.left + 1,
+      leadingFirst: !!first && !!leadingBox && leadingBox.right <= first.left + 1,
+      leadingSize: leadingBox && [leadingBox.width, leadingBox.height],
+      leadingRadius: leadingStyle ? parseFloat(leadingStyle.borderStartStartRadius) : 0,
+      leadingMargins: leadingStyle && [
+        parseFloat(leadingStyle.marginInlineStart),
+        parseFloat(leadingStyle.marginInlineEnd),
+      ],
+      rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
       labelHeight: label.length
         ? Math.max(...label.map((rect) => rect.bottom)) - Math.min(...label.map((rect) => rect.top))
         : 0,
@@ -287,12 +297,23 @@ const encryptedSourceThread = async (page: Page, form: 'desktop' | 'phone', sour
   return root;
 };
 
-const checkPill = async (page: Page, post: ReturnType<typeof postings>[number], where: string) => {
+const checkPill = async (
+  page: Page,
+  post: ReturnType<typeof postings>[number],
+  starter: string,
+  where: string
+) => {
   const row = messageRow(page, post.before);
   await expect(row, where).toBeVisible({ timeout: 60_000 });
   const link = row.locator('a[data-mention-event-id]');
   // Wait for the title and thread data to arrive through sync/cache, not for a fixed delay.
   await expect(link, where).toHaveText(post.reads, { timeout: 30_000, useInnerText: true });
+  await expect(link).toHaveAccessibleName(post.reads);
+  const leading = link.locator(LEADING_VISUAL);
+  if ('thread' in post) {
+    // The fixture's thread starter has no profile image and uses the normal colored fallback.
+    await expect(leading.locator(`[data-avatar-fallback-id="${starter}"]`), where).toBeVisible();
+  }
   const summary = 'summary' in post ? post.summary : undefined;
   await expect(link).toHaveAttribute('title', summary ? `${summary}\n${post.href}` : post.href);
   const box = await measure(link);
@@ -306,14 +327,20 @@ const checkPill = async (page: Page, post: ReturnType<typeof postings>[number], 
   );
   expect(box.inside, `the pill stays inside its message: ${where}`).toBe(true);
   if ('thread' in post) {
-    await expect(link.locator('[aria-hidden="true"] svg, svg[aria-hidden="true"]')).toBeVisible();
-    expect(box.iconFirst, `the thread icon leads: ${where}`).toBe(true);
+    expect(box.leadingFirst, `the starter avatar leads: ${where}`).toBe(true);
+    expect(box.leadingSize, `the avatar keeps the icon's footprint: ${where}`).toEqual([
+      box.rem,
+      box.rem,
+    ]);
+    expect(box.leadingRadius).toBeGreaterThan(0);
+    expect(box.leadingRadius).toBeLessThan(box.rem / 2);
+    expect(box.leadingMargins).toEqual([box.rem / 16, (box.rem * 3) / 16]);
     if (post.reads === SHORT_TITLE) expect(box.offsets, where).not.toHaveLength(0);
     expect(Math.max(0, ...box.offsets), `the pill aligns with text: ${where}`).toBeLessThanOrEqual(
       1
     );
   } else {
-    await expect(link.locator('svg')).toHaveCount(0);
+    await expect(leading).toHaveCount(0);
   }
   if (post.reads.endsWith(ROOM_LABEL)) {
     if (summary) await expect(link.getByText(ROOM_LABEL, { exact: true })).toBeVisible();
@@ -376,19 +403,20 @@ const check = async (
       exact: true,
     });
     await expect(authored).toHaveAttribute('href', own, { timeout: 60_000 });
-    await expect(authored.locator('svg')).toHaveCount(0);
+    await expect(authored.locator(LEADING_VISUAL)).toHaveCount(0);
     await expect(authored).not.toHaveAttribute('title', /.+/);
   }
 
   for (const post of posts) {
+    const where = `${post.before} (${engine}, ${form}, ${kind})`;
     // eslint-disable-next-line no-await-in-loop
-    await checkPill(page, post, `${post.before} (${engine}, ${form}, ${kind})`);
+    await checkPill(page, post, seeded.reader.userId, where);
   }
   await shoot(page, testInfo, `${engine}-${form}-${kind}`);
 
   // The thread link opens its room at the thread's first message, in the same tab.
   const threadLink = messageRow(page, posts[0].before).locator('a[data-mention-event-id]');
-  if (form === 'phone') await threadLink.tap();
+  if (form === 'phone') await threadLink.locator(LEADING_VISUAL).tap();
   else await threadLink.click();
   await expect(page).toHaveURL(
     (url) => {

@@ -101,10 +101,7 @@ function ClearContentDialog({ onCancel, onConfirm, clearing, failed }: ClearCont
               {t(`${OFFLINE_KEY}.clearFailed`)}
             </Text>
           )}
-          <SheetActions>
-            <KitButton tone="neutral" disabled={clearing} onClick={onCancel}>
-              {cancelLabel}
-            </KitButton>
+          <SheetActions layout="stacked">
             <KitButton
               tone="critical"
               fill="Solid"
@@ -113,6 +110,9 @@ function ClearContentDialog({ onCancel, onConfirm, clearing, failed }: ClearCont
               onClick={onConfirm}
             >
               {t(`${OFFLINE_KEY}.clearConfirm`)}
+            </KitButton>
+            <KitButton tone="neutral" disabled={clearing} onClick={onCancel}>
+              {cancelLabel}
             </KitButton>
           </SheetActions>
         </Box>

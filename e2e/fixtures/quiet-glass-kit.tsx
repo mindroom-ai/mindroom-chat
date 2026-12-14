@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Box, Icon, Icons, Text, color, toRem, type RectCords } from 'folds';
 import 'folds/dist/style.css';
@@ -164,6 +164,7 @@ function Gallery() {
   const size = useScreenSize();
   const [placement, setPlacement] = useState<'modal' | 'side'>();
   const [confirmation, setConfirmation] = useState(false);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const [order, setOrder] = useState(0);
   const [orderAnchor, setOrderAnchor] = useState<RectCords>();
   const [name, setName] = useState('Orchard trail');
@@ -346,12 +347,15 @@ function Gallery() {
           label="Archive this trail?"
           busy={false}
           onClose={() => setConfirmation(false)}
+          initialFocus={() => cancelRef.current ?? false}
         >
           <Text size="T300">The trail can be restored later.</Text>
-          <SheetActions>
-            <KitButton onClick={() => setConfirmation(false)}>Cancel</KitButton>
-            <KitButton tone="critical" onClick={() => setConfirmation(false)}>
+          <SheetActions layout="stacked">
+            <KitButton tone="critical" fill="Solid" onClick={() => setConfirmation(false)}>
               Archive
+            </KitButton>
+            <KitButton ref={cancelRef} tone="neutral" onClick={() => setConfirmation(false)}>
+              Cancel
             </KitButton>
           </SheetActions>
         </ActionDialog>

@@ -53,6 +53,7 @@ const useReminderQueryContext = (route?: MindroomTransport) => {
 };
 
 const lifetimes = new WeakMap<MatrixClient, WeakMap<QueryClient, AbortController>>();
+const confirmedBackends = new WeakMap<MatrixClient, string>();
 function clientLifetime(mx: MatrixClient, client: QueryClient) {
   const controllers = lifetimes.get(mx) ?? new WeakMap<QueryClient, AbortController>();
   let lifetime = controllers.get(client);
@@ -62,6 +63,7 @@ function clientLifetime(mx: MatrixClient, client: QueryClient) {
     lifetimes.set(mx, controllers);
     onClientClose(mx, () => {
       // Also clean up cached lists and probes whose last observer has unmounted.
+      confirmedBackends.delete(mx);
       const filters = { queryKey: clientKey(mx) };
       void client.cancelQueries(filters);
       controller.abort();
@@ -117,49 +119,98 @@ async function probeRemindersIsolated(
 type ReminderAvailability = Awaited<ReturnType<typeof probeReminders>>;
 const PROBE_STALE_TIME = 60_000;
 const probeKey = (mx: MatrixClient, key: string) => [...clientKey(mx), key, 'probe'];
+const backendGroup = (route: MindroomTransport) => route.directOrigin ?? '';
 
 export function useRemindersRoute(candidates: readonly MindroomTransport[]) {
+  return useRemindersRouteState(candidates, true);
+}
+
+function useRemindersRouteState(candidates: readonly MindroomTransport[], pinBackend: boolean) {
   const mx = useMatrixClient();
   const client = useContext(QueryClientContext) ?? fallbackClient;
-  const active = client !== fallbackClient && !isClientClosed(mx) ? candidates : [];
+  const eligible = client !== fallbackClient && !isClientClosed(mx) ? candidates : [];
+  const cachedProbe = (route: MindroomTransport) =>
+    client.getQueryState<ReminderAvailability>(probeKey(mx, route.key));
+  // Pin for the MatrixClient lifetime so reminders don't migrate on transient errors (e.g. 503)
+  // after probes expire. Fall through if the backend disappears or explicitly reports unsupported.
+  const confirmedGroup = pinBackend ? confirmedBackends.get(mx) : undefined;
+  const confirmedRoutes = eligible.filter((route) => backendGroup(route) === confirmedGroup);
+  const confirmedUnsupported = confirmedRoutes.some((route) => {
+    const state = cachedProbe(route);
+    return state?.status === 'success' && state.data === 'unsupported';
+  });
+  const active = confirmedRoutes.length && !confirmedUnsupported ? confirmedRoutes : eligible;
   const hasCandidates = active.length > 0;
   useEffect(() => {
     if (hasCandidates) clientLifetime(mx, client);
   }, [mx, client, hasCandidates]);
 
-  const states = active.map((route) =>
-    client.getQueryState<ReminderAvailability>(probeKey(mx, route.key))
-  );
-  const availableIndex = states.findIndex(
+  const states = active.map(cachedProbe);
+  const seededOrigins = new Set<string>();
+  const seeds = active.map(({ key, directOrigin }, index) => {
+    if (!directOrigin || key === directOrigin || states[index] || seededOrigins.has(directOrigin))
+      return undefined;
+    seededOrigins.add(directOrigin);
+    const directState = client.getQueryState<ReminderAvailability>(probeKey(mx, directOrigin));
+    // Preserve a fresh positive answer as rooms load. A direct sign-in refusal says nothing
+    // about the hybrid route, so that route must run its own probe instead.
+    if (
+      directState?.status === 'success' &&
+      directState.data === 'available' &&
+      Date.now() - directState.dataUpdatedAt < PROBE_STALE_TIME
+    )
+      return { initialData: directState.data, initialDataUpdatedAt: directState.dataUpdatedAt };
+    return undefined;
+  });
+  const effectiveStates = states.map((state, index) => {
+    const seed = seeds[index];
+    return seed ? { status: 'success' as const, data: seed.initialData } : state;
+  });
+  const availableIndex = effectiveStates.findIndex(
     (state) => state?.status === 'success' && state.data === 'available'
   );
-  const confirmedIndex =
+  const unsupportedGroupIndex = new Map<string, number>();
+  active.forEach((route, index) => {
+    const state = effectiveStates[index];
+    const group = backendGroup(route);
+    if (
+      state?.status === 'success' &&
+      state.data === 'unsupported' &&
+      !unsupportedGroupIndex.has(group)
+    )
+      unsupportedGroupIndex.set(group, index);
+  });
+  const retainedAvailableIndex =
     availableIndex === -1
-      ? states.findIndex((state) => state?.status === 'success' && state.data === 'unsupported')
-      : availableIndex;
-  let tryNext = confirmedIndex === -1;
+      ? active.findIndex(
+          (route, index) =>
+            effectiveStates[index]?.data === 'available' &&
+            !unsupportedGroupIndex.has(backendGroup(route))
+        )
+      : -1;
+  const retainedRoute = active[retainedAvailableIndex];
+  const retainedAvailableGroup = retainedRoute && backendGroup(retainedRoute);
+  let tryNext = availableIndex === -1;
   const results = useQueries(
     {
       queries: active.map((route, index) => {
-        const enabled = confirmedIndex === -1 ? tryNext : index === confirmedIndex;
-        // Only a failed probe can fall through, not an explicit response from this backend.
-        tryNext &&= states[index]?.status === 'error';
-        const { key, directOrigin } = route;
-        const directState =
-          index === 0 && directOrigin && key !== directOrigin
-            ? client.getQueryState<ReminderAvailability>(probeKey(mx, directOrigin))
-            : undefined;
-        // Preserve a fresh positive answer as rooms load. A direct sign-in refusal says nothing
-        // about the hybrid route, so that route must run its own probe instead.
-        const seed =
-          directState?.status === 'success' &&
-          directState.data === 'available' &&
-          Date.now() - directState.dataUpdatedAt < PROBE_STALE_TIME
-            ? { initialData: directState.data, initialDataUpdatedAt: directState.dataUpdatedAt }
-            : {};
+        const group = backendGroup(route);
+        let enabled: boolean;
+        if (availableIndex !== -1) {
+          enabled = index === availableIndex;
+        } else if (retainedAvailableGroup !== undefined && group !== retainedAvailableGroup) {
+          // A transient refetch error can try sibling carriers, not a different backend.
+          enabled = false;
+        } else if (unsupportedGroupIndex.has(group)) {
+          // A definitive negative skips this backend's siblings, not other backends.
+          enabled = tryNext && index === unsupportedGroupIndex.get(group);
+        } else {
+          enabled = tryNext;
+          tryNext &&= effectiveStates[index]?.status === 'error';
+        }
         return queryOptions({
-          ...seed,
-          queryKey: probeKey(mx, key),
+          ...seeds[index],
+          queryKey: probeKey(mx, route.key),
           queryFn: ({ signal }) =>
             duringClient(mx, client, (s) => probeRemindersIsolated(mx, route, s), signal),
           enabled: enabled && !isClientClosed(mx),
@@ -176,12 +227,25 @@ export function useRemindersRoute(candidates: readonly MindroomTransport[]) {
     },
     client
   );
-  // A failed refetch can retain data. Use it only until a healthy probe answers.
+  const resultUnsupportedGroups = new Set<string>();
+  active.forEach((route, index) => {
+    const result = results[index];
+    if (result?.status === 'success' && result.data === 'unsupported')
+      resultUnsupportedGroups.add(backendGroup(route));
+  });
+  // Retained availability or an unresolved backend outranks another backend's negative answer.
   const selected =
     [
       results.findIndex(({ status, data }) => status === 'success' && data === 'available'),
+      results.findIndex(
+        ({ data }, index) =>
+          data === 'available' && !resultUnsupportedGroups.has(backendGroup(active[index]!))
+      ),
+      results.findIndex(
+        ({ data }, index) =>
+          data === undefined && !resultUnsupportedGroups.has(backendGroup(active[index]!))
+      ),
       results.findIndex(({ status, data }) => status === 'success' && data === 'unsupported'),
-      results.findIndex(({ data }) => data === 'available'),
       results.findIndex(({ data }) => data === 'unsupported'),
     ].find((index) => index !== -1) ?? 0;
   const availability = results[selected]?.data;
@@ -189,11 +253,22 @@ export function useRemindersRoute(candidates: readonly MindroomTransport[]) {
     hasCandidates &&
     availability === undefined &&
     results.some(({ isEnabled, isPending, isFetching }) => isEnabled && (isPending || isFetching));
-  return { route: active[selected], availability, checking };
+  const route = active[selected];
+  const selectedGroup = route && backendGroup(route);
+  const rejectedConfirmation =
+    confirmedGroup !== undefined && resultUnsupportedGroups.has(confirmedGroup);
+  useEffect(() => {
+    if (!pinBackend || isClientClosed(mx)) return;
+    if (availability === 'available' && selectedGroup !== undefined)
+      confirmedBackends.set(mx, selectedGroup);
+    else if (rejectedConfirmation && confirmedBackends.get(mx) === confirmedGroup)
+      confirmedBackends.delete(mx);
+  }, [mx, pinBackend, availability, selectedGroup, rejectedConfirmation, confirmedGroup]);
+  return { route, availability, checking };
 }
 
 export function useRemindersAvailability(transport?: MindroomTransport) {
-  return useRemindersRoute(transport ? [transport] : []).availability;
+  return useRemindersRouteState(transport ? [transport] : [], false).availability;
 }
 
 const selectReminders = ({ pages }: { pages: ReminderListResponse[] }) => {

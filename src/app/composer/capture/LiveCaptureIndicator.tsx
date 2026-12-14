@@ -2,10 +2,12 @@ import { useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { useAtom, useAtomValue, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import { Box, Button, Icon, Icons, Text, config } from 'folds';
+import { Box, Icon, Icons, Text, config } from 'folds';
 import { Dialog, IconButton } from '../../ui/glass/GlassPrimitives';
 import { IconTooltip } from '../../ui/IconTooltip';
 import { ModalLayer } from '../../ui/ModalLayer';
+import { KitButton } from '../../ui/kit/Button';
+import { SheetActions } from '../../ui/kit/PropertyList';
 import { coverNoticeSlotAtom, pageNoticeSlotAtom } from '../../ui/noticeSlots';
 import { formatClockDurationMs } from '../../lib/time';
 import { localizeVoiceErrorMessage } from '../voice/voiceErrorMessage';
@@ -156,17 +158,11 @@ export function LiveCaptureIndicator() {
           <Box direction="Column" gap="300" style={{ padding: config.space.S400, maxWidth: 360 }}>
             <Text size="H5">{errorTitle}</Text>
             <Text size="T300">{localizeVoiceErrorMessage(t, error?.message)}</Text>
-            <Box justifyContent="End" gap="200">
-              <Button
-                variant="Primary"
-                onClick={() => setError(undefined)}
-                fill="Soft"
-                outlined
-                radii="300"
-              >
+            <SheetActions layout="stacked">
+              <KitButton tone="primary" onClick={() => setError(undefined)}>
                 {t('mindroomUi.voice.voiceRecorderDialog.ok')}
-              </Button>
-            </Box>
+              </KitButton>
+            </SheetActions>
           </Box>
         </Dialog>
       </ModalLayer>

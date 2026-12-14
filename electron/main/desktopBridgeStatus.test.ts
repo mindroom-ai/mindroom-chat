@@ -158,6 +158,18 @@ describe('normalizeHelperStatus', () => {
     }
   );
 
+  it('advertises the direct capture check only for literal true', () => {
+    for (const capability of [undefined, false, 1, 'true', true]) {
+      const status = normalizeHelperStatus({
+        device: { permissions: { direct_capture_check_supported: capability } },
+        accounts: {},
+      });
+      expect(status?.device.permissions.direct_capture_check_supported).toBe(
+        capability === true ? true : undefined
+      );
+    }
+  });
+
   it('ignores malformed or blank optional metadata without discarding the helper status', () => {
     const raw = {
       device: { computer_name: 4, hostname: '  studio.local  ', platform: ' ' },
