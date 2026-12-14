@@ -319,7 +319,7 @@ export function RoomInput({
   // The placeholder says where sent text goes: into the thread it joins, or, from the timeline, a
   // new thread only where every agent of the room answers in threads (mode `thread`); mixed or
   // unknown modes promise nothing. Files sent with text, or several files, start a thread of their
-  // own (`getRoomInputSendMode`); the placeholder speaks for text alone.
+  // own; the placeholder speaks for text alone.
   const roomThreadMode = useRoomThreadMode(roomId, true);
   const newThread =
     !ask &&
