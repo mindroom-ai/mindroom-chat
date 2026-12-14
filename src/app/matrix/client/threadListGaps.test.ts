@@ -279,6 +279,29 @@ describe('relistThreadsAfterGaps', () => {
     }
   });
 
+  it('discovers a thread older than a standalone live room message', async () => {
+    const { room, gap, listedIds, stop } = setup([{ chunk: [listedRoot('$missed', 900)] }], 500);
+    const standalone = new MatrixEvent({
+      event_id: '$standalone',
+      room_id: ROOM,
+      sender: READER,
+      type: 'm.room.message',
+      origin_server_ts: 1000,
+      content: { msgtype: 'm.text', body: 'A standalone message' },
+    });
+    try {
+      room.emit(RoomEvent.Timeline, standalone, room, false, false, {
+        liveEvent: true,
+        timeline: { getTimelineSet: room.getUnfilteredTimelineSet },
+      });
+      gap();
+      await settle();
+      expect(listedIds()).toEqual(['$missed']);
+    } finally {
+      stop();
+    }
+  });
+
   it('uses the confirmed live sync floor, but repairs stale known threads below it', async () => {
     const { room, requests, gap, listedIds } = setup(
       [
@@ -303,7 +326,7 @@ describe('relistThreadsAfterGaps', () => {
       set = room.getUnfilteredTimelineSet(),
       pending = false
     ) => {
-      const event = new MatrixEvent({ origin_server_ts: ts });
+      const event = new MatrixEvent(sdkReply('$loaded', `$live-${ts}`, ts));
       if (pending) event.setStatus(EventStatus.SENDING);
       room.emit(RoomEvent.Timeline, event, room, false, false, {
         liveEvent,

@@ -374,13 +374,24 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
         data: IRoomTimelineData
       ) => {
         if (removed || event.status) return;
+        if (toStart || data?.liveEvent !== true) return;
+        const timelineSet = data.timeline.getTimelineSet();
+        if (room.threadsTimelineSets.some((set) => set === timelineSet)) return;
+
+        // Standalone room events do not tell us how far the thread list has caught up.
+        const bundle = event.getServerAggregatedRelation?.<ThreadBundle>(THREAD_RELATION_TYPE.name);
         if (
-          !toStart &&
-          data?.liveEvent === true &&
-          !room.threadsTimelineSets.some((set) => set === data.timeline.getTimelineSet())
-        ) {
-          lastSyncTs = Math.max(lastSyncTs, eventRevisionTs(event));
-        }
+          timelineSet === room.getUnfilteredTimelineSet() &&
+          !bundle &&
+          !event.threadRootId &&
+          !event.isThreadRoot
+        )
+          return;
+        lastSyncTs = Math.max(
+          lastSyncTs,
+          eventRevisionTs(event),
+          bundle ? wireActivityTs(event.event, bundle) : 0
+        );
       };
       room.on(RoomEvent.TimelineReset, onReset);
       room.on(RoomEvent.Timeline, onTimeline);
