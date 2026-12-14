@@ -1450,7 +1450,7 @@ describe('DesktopAccessModal', () => {
     });
     expect(fullScreenSwitch.getAttribute('aria-checked')).toBe('false');
 
-    // Selecting Full Access turns Full screen on; turning Full screen back off with no apps drops GUI control to Observe only.
+    // Full Access previews Full screen. Turning it off drops GUI control to Observe only.
     fireEvent.click(
       within(perAgentSection).getByRole('radio', { name: 'Full Access until revoked' })
     );
@@ -1474,7 +1474,6 @@ describe('DesktopAccessModal', () => {
           allowedAppIds: [],
           fileRoots: [],
           shellEnabled: true,
-          shellAutoApproveUntilRevoked: true,
         },
         ACCOUNT_KEY
       );
@@ -1743,6 +1742,47 @@ describe('DesktopAccessModal', () => {
     expect(apps.queryByText(note)).toBeNull();
     expect(apps.getByRole('checkbox', { name: 'Safari' })).toHaveProperty('checked', true);
   });
+
+  it.each([false, true])(
+    'saves the same timed grant after navigating through Full Access (shell enabled: %s)',
+    (shellEnabled) => {
+      const allowedAppIds = ['com.apple.Safari'];
+      const snapshot = makeSnapshot({ allowedAppIds, shellEnabled });
+      const onSave = vi.fn();
+      const renderForm = () =>
+        renderWithStore(
+          <ChooseLimitsForm
+            agentName="Helper"
+            snapshot={snapshot}
+            onSave={onSave}
+            onCancel={vi.fn()}
+          />
+        );
+      const timed = () => screen.getByRole('radio', { name: 'Allow control for 1 hour' });
+      const save = () => fireEvent.click(screen.getByRole('button', { name: 'Allow with limits' }));
+
+      const direct = renderForm();
+      fireEvent.click(timed());
+      save();
+      direct.unmount();
+
+      renderForm();
+      const observe = screen.getByRole('radio', { name: 'Observe only' });
+      const full = screen.getByRole('radio', { name: 'Full Access until revoked' });
+      observe.focus();
+      fireEvent.keyDown(observe, { key: 'ArrowUp' });
+      expect(full.getAttribute('aria-checked')).toBe('true');
+      fireEvent.keyDown(full, { key: 'ArrowUp' });
+      expect(timed().getAttribute('aria-checked')).toBe('true');
+      save();
+
+      const grant = {
+        mode: 'restricted',
+        limits: { allowedAppIds, fileRoots: [], shellEnabled, controlDurationSeconds: 3600 },
+      };
+      expect(onSave.mock.calls).toEqual([[grant], [grant]]);
+    }
+  );
 
   it('lets app labels toggle their checkbox and keeps save errors beside the footer actions', async () => {
     const paired = makeSnapshot({

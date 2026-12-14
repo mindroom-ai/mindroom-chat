@@ -150,7 +150,7 @@ export function ChooseLimitsForm({
   const [guiChoice, setGuiChoice] = useState<GuiControlChoice>(() =>
     initialGuiChoice(snapshot, reviewingResume, controllerKey)
   );
-  const [shellApproval, setShellApproval] = useState<ShellApprovalChoice>(() =>
+  const [draftShellApproval, setShellApproval] = useState<ShellApprovalChoice>(() =>
     initialShellApproval(snapshot, controllerKey)
   );
   const [draftShellEnabled, setShellEnabled] = useState<boolean>(
@@ -162,6 +162,8 @@ export function ChooseLimitsForm({
       : config?.state !== 'ready' || !config.enabled
   );
   const fullAccess = guiChoice === 'full';
+  // Preview the required Full Access grants without changing the restricted draft.
+  const shellApproval = fullAccess ? 'until_revoked' : draftShellApproval;
   const enablesSharedCapabilities = fullAccess && !hasSharedFullAccessCapabilities(config);
   const {
     locked: sharedCapabilitiesLocked,
@@ -218,30 +220,21 @@ export function ChooseLimitsForm({
     return [...installedApps, ...extras];
   }, [installedApps, selectedAppIds]);
 
-  const handleGuiChange = (next: GuiControlChoice) => {
-    setGuiChoice(next);
-    if (next === 'full') {
-      setShellEnabled(true);
-      setShellApproval('until_revoked');
-      setFullScreen(true);
-    }
-  };
-
   const handleShellApprovalChange = (next: ShellApprovalChoice) => {
     setShellApproval(next);
-    if (guiChoice === 'full' && next !== 'until_revoked') setGuiChoice('1h');
+    if (fullAccess && next !== 'until_revoked') setGuiChoice('1h');
   };
 
   const handleShellEnabledChange = (next: boolean) => {
     setShellEnabled(next);
-    if (guiChoice === 'full' && !next) setGuiChoice('1h');
+    if (fullAccess && !next) setGuiChoice('1h');
   };
 
   const handleFullScreenChange = (next: boolean) => {
     setFullScreen(next);
     if (!next) {
       if (selectedAppIds.length === 0) setGuiChoice('observe');
-      else if (guiChoice === 'full') setGuiChoice('1h');
+      else if (fullAccess) setGuiChoice('1h');
     }
   };
 
@@ -301,11 +294,7 @@ export function ChooseLimitsForm({
   ];
 
   const hasCapability =
-    guiChoice === 'full' ||
-    fullScreen ||
-    selectedAppIds.length > 0 ||
-    fileRoots.length > 0 ||
-    shellEnabled;
+    fullScreen || selectedAppIds.length > 0 || fileRoots.length > 0 || shellEnabled;
   const reconnectForFull = fullAccess && needsReconnectForFull;
   const saveLabel = reconnectForFull
     ? dt('featureUi.desktopAccess.actions.reconnectForFull', 'Reconnect for Full Access')
@@ -374,7 +363,7 @@ export function ChooseLimitsForm({
             value={guiChoice}
             options={guiOptions}
             disabled={busy}
-            onChange={handleGuiChange}
+            onChange={setGuiChoice}
           />
           {fullAccess && (
             <>
