@@ -17,7 +17,10 @@ import { ThreadApprovalQueue } from '../approvals/ThreadApprovalControls';
 import { ThreadApprovalProvider } from '../approvals/ThreadApprovalProvider';
 import { BackgroundJobsBar } from '../background-jobs/BackgroundJobsBar';
 import { reportBoundaryError } from '../bug-reports/error-reporting/errorReporting';
-import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
+import {
+  isConfirmedMatrixEventId,
+  isLocalEchoEventId,
+} from '../event-store/threads/threadRouteUtils';
 import {
   PaneCollapsedContext,
   PassivePeekContext,
@@ -324,6 +327,7 @@ export function ConversationLayout({
       room={room}
       // A message not yet on the server has no approvals, and no relations to ask for.
       threadId={!readOnly && isConfirmedMatrixEventId(threadId) ? threadId : undefined}
+      pendingThreadId={!readOnly && isLocalEchoEventId(threadId) ? threadId : undefined}
       focusConversation={focusConversation}
       passive={passive}
     >

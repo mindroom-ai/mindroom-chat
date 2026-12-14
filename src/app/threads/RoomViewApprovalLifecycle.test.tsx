@@ -4,7 +4,13 @@ import { useSetAtom } from 'jotai';
 import { threadViewVoiceComposersAtom, voiceComposerKey } from '../composer/roomInputDrafts';
 import { useInConversationView } from '../navigation/conversationView';
 import { act, create } from 'react-test-renderer';
-import { createClient, Room, type IContent, type ISendEventResponse } from 'matrix-js-sdk';
+import {
+  createClient,
+  MatrixEvent,
+  Room,
+  type IContent,
+  type ISendEventResponse,
+} from 'matrix-js-sdk';
 import { createEditor } from 'slate';
 import { expect, it, vi, type MockInstance } from 'vitest';
 import { RoomView } from '../room/RoomView';
@@ -13,11 +19,13 @@ import type { TUploadItem } from '../matrix/state/upload';
 import { Upload, UploadStatus } from '../matrix/state/upload';
 import type { RoomInputAttachmentAccess } from '../composer/roomInputAttachmentAccess';
 import { useThreadApprovals } from '../approvals/ThreadApprovalProvider';
+import { resolveCanonicalThreadRootId } from '../event-store/threads/threadRouteUtils';
 
 const approvalHistory = vi.hoisted(() => ({
   load: vi.fn(async (..._args: unknown[]) => ({ events: [], repairedEventIds: [] })),
 }));
 let approvalState: ReturnType<typeof useThreadApprovals>;
+const timelineScopes: [threadId: string, approvalThreadId: string | undefined][] = [];
 
 const jobsBar = vi.hoisted(() => ({
   canCancel: true,
@@ -97,8 +105,26 @@ vi.mock('../timeline/RoomViewFollowing', () => ({
 }));
 vi.mock('../room/RoomTombstone', () => ({ RoomTombstone: () => null }));
 vi.mock('../room/RoomViewHeader', () => ({ RoomViewHeader: () => null }));
-vi.mock('./ThreadContextBanner', () => ({ ThreadContextBanner: () => null }));
-vi.mock('../timeline/RoomTimeline', () => ({ RoomTimeline: () => null }));
+vi.mock('./ThreadContextBanner', () => ({
+  ThreadContextBanner: () => (
+    <button type="button" data-thread-back="true">
+      Back
+    </button>
+  ),
+}));
+vi.mock('../timeline/RoomTimeline', () => ({
+  RoomTimeline: ({
+    threadId,
+    threadHeader,
+  }: {
+    threadId?: string;
+    threadHeader?: React.ReactNode;
+  }) => {
+    const approvals = useThreadApprovals();
+    if (threadId) timelineScopes.push([threadId, approvals?.threadId]);
+    return threadHeader;
+  },
+}));
 vi.mock('../approvals/ThreadApprovalControls', () => ({
   ThreadApprovalQueue: () => {
     approvalState = useThreadApprovals();
@@ -340,27 +366,63 @@ vi.mock('../event-store/engine/engineContext', () => ({
   }),
 }));
 
-it('loads approval history only after a local thread root gets its server ID', async () => {
+it('keeps Back mounted as its local root confirms, then resets on another thread', async () => {
   approvalHistory.load.mockClear();
+  scheduler.abort.mockClear();
+  timelineScopes.length = 0;
+  const pending = `~${room.roomId}:pending-root`;
+  const confirmed = '$confirmed-root';
+  const liveEvents = room.getLiveTimeline().getEvents();
+  const echo = new MatrixEvent({
+    event_id: confirmed,
+    room_id: room.roomId,
+    sender: '@alice:example.org',
+    type: 'm.room.message',
+    content: { msgtype: 'm.text', body: 'A new thread' },
+    unsigned: { transaction_id: 'pending-root' },
+  });
   let renderer!: ReturnType<typeof create>;
+  const back = () => renderer.root.findByProps({ 'data-thread-back': 'true' });
   try {
     await act(async () => {
-      renderer = create(<RoomView room={room} threadId="~!room:example.org:pending-root" />);
+      renderer = create(<RoomView room={room} threadId={pending} />);
     });
+    const pendingBack = back();
     expect(approvalHistory.load).not.toHaveBeenCalled();
     expect(approvalState).toBeUndefined();
+    liveEvents.push(echo);
+    expect(resolveCanonicalThreadRootId(room, pending)).toBe(confirmed);
     await act(async () => {
-      renderer.update(<RoomView room={room} threadId="$confirmed-root" />);
+      renderer.update(<RoomView room={room} threadId={confirmed} />);
     });
+    expect(back()).toBe(pendingBack);
+    expect(timelineScopes).toContainEqual([confirmed, confirmed]);
+    expect(timelineScopes).not.toContainEqual([confirmed, undefined]);
     expect(approvalHistory.load).toHaveBeenCalledTimes(1);
-    expect(approvalHistory.load.mock.calls[0]?.slice(2, 4)).toEqual([
-      '!room:example.org',
-      '$confirmed-root',
-    ]);
+    expect(approvalHistory.load.mock.calls[0]?.slice(2, 4)).toEqual([room.roomId, confirmed]);
     expect(approvalState?.loading).toBe(false);
     expect(approvalState?.error).toBeUndefined();
-    expect(approvalState?.threadId).toBe('$confirmed-root');
+    expect(approvalState?.threadId).toBe(confirmed);
+
+    // The load may change the SDK's retained events without changing which thread is open.
+    liveEvents.splice(liveEvents.indexOf(echo), 1);
+    expect(resolveCanonicalThreadRootId(room, pending)).toBe(pending);
+    await act(async () => {
+      renderer.update(<RoomView room={room} threadId={confirmed} />);
+    });
+    expect(back()).toBe(pendingBack);
+    expect(approvalHistory.load).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      renderer.update(<RoomView room={room} threadId="$other-root" />);
+    });
+    expect(back()).not.toBe(pendingBack);
+    expect(approvalHistory.load).toHaveBeenCalledTimes(2);
+    expect(scheduler.abort).toHaveBeenCalledWith(room.roomId, confirmed, 'thread-approvals');
+    expect(approvalState?.threadId).toBe('$other-root');
   } finally {
+    const index = liveEvents.indexOf(echo);
+    if (index >= 0) liveEvents.splice(index, 1);
     act(() => renderer?.unmount());
   }
 });
