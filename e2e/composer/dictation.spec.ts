@@ -435,7 +435,7 @@ test('cancels a hanging dictation send and sends the new composer draft instead'
     await send.click();
     await expect(composer).not.toContainText(placeholder);
     await expect(page.getByText(placeholder, { exact: true })).toBeVisible();
-    expect(sentMessages).toEqual([placeholder]);
+    await expect.poll(() => sentMessages).toEqual([placeholder]);
   } finally {
     await context.close();
   }
