@@ -28,6 +28,10 @@ import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { useLayoutEffect, useMemo, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  getLoadedThreadSilentRuns,
+  subscribeLoadedThreadSilentRuns,
+} from '../event-store/threads/loadedThreadSilentRuns';
 import { setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
 import * as eventRepository from '../event-store/cache/eventRepository';
 import { getRenderableEvents, isRenderableEvent } from '../event-store/timeline/roomTimelineEvents';
@@ -87,7 +91,7 @@ const RUN = 'io.mindroom.scheduled_run';
 const silent = { 'io.mindroom.silent_scheduled': true };
 const quiet = { 'io.mindroom.suppress_push': true };
 const now = Date.UTC(2026, 10, 1, 19);
-const ids = (events: MatrixEvent[]) => events.map((event) => event.getId());
+const ids = (events: readonly MatrixEvent[]) => events.map((event) => event.getId());
 const wire = (event: MatrixEvent) => event.event as IEvent;
 const event = (id: string, offset: number, type = 'm.room.message', content = {}) =>
   new MatrixEvent({
@@ -1033,36 +1037,145 @@ describe('silent scheduled audits', () => {
     expect(screen.getAllByText('@fixture')).toHaveLength(1);
   });
 
-  it('publishes multiple relations pages only when complete without delaying live audits', async () => {
+  it('publishes one SDK snapshot per encrypted page without delaying earlier keys or live audits', async () => {
     const { mx, room, live } = fixture();
     const last = deferPage();
-    const first = cipher('$first-page', 20, reference());
+    const lastKey = defer<void>();
     const decode = mockAuditDecrypt(mx);
+    const decrypt = decode.getMockImplementation()!;
+    decode.mockImplementation((item) => {
+      if (item.getId() === '$earlier-key') return Promise.resolve();
+      if (item.getId() === '$last-key') return lastKey.promise.then(() => decrypt(item));
+      return decrypt(item);
+    });
+    const encrypted = (id: string, ts: number) => wire(cipher(id, ts, reference()));
     live.push(run('$initial-live', 30, {}, reference()));
     const fetch = vi
       .spyOn(mx, 'fetchRelations')
       .mockResolvedValueOnce({
-        chunk: [wire(first)],
+        chunk: [encrypted('$first-page', 20), encrypted('$earlier-key', 25)],
         next_batch: 'older',
       })
       .mockReturnValueOnce(last.promise);
+    const changes = vi.fn();
+    const unsubscribe = subscribeLoadedThreadSilentRuns(room, ROOT, changes);
     const { result } = renderHook(() => useThreadSilentRuns(room, ROOT));
     expect(ids(result.current)).toEqual(['$initial-live']);
     const initial = result.current;
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
-    expect(decode).toHaveBeenCalledTimes(1);
+    expect(changes).toHaveBeenCalledOnce();
     expect(result.current).toBe(initial);
+    expect(getLoadedThreadSilentRuns(room, ROOT).complete).toBe(false);
+    expect(ids(getLoadedThreadSilentRuns(room, ROOT).events)).toEqual([
+      '$first-page',
+      '$initial-live',
+    ]);
+    await act(async () => {
+      last.resolve({ chunk: [encrypted('$last-page', 10), encrypted('$last-key', 15)] });
+    });
+    expect(changes).toHaveBeenCalledOnce();
+    await act(async () => decrypt(room.getKnownEvent('$earlier-key')!));
+    expect(changes).toHaveBeenCalledTimes(2);
+    expect(ids(getLoadedThreadSilentRuns(room, ROOT).events)).toEqual([
+      '$first-page',
+      '$earlier-key',
+      '$initial-live',
+    ]);
     act(() => {
       mx.emit(ClientEvent.Event, run('$new-live', 40, {}, reference()));
     });
+    expect(changes).toHaveBeenCalledTimes(3);
     expect(ids(result.current)).toEqual(['$initial-live', '$new-live']);
-    await act(async () => last.resolve({ chunk: [wire(run('$last-page', 10, {}, reference()))] }));
-    expect(ids(result.current).sort()).toEqual([
-      '$first-page',
-      '$initial-live',
+    await act(async () => lastKey.resolve());
+    expect(changes).toHaveBeenCalledTimes(4);
+    const loaded = getLoadedThreadSilentRuns(room, ROOT);
+    expect(loaded.complete).toBe(true);
+    expect(ids(loaded.events)).toEqual([
       '$last-page',
+      '$last-key',
+      '$first-page',
+      '$earlier-key',
+      '$initial-live',
       '$new-live',
     ]);
+    expect(ids(result.current).sort()).toEqual(ids(loaded.events).sort());
+    unsubscribe();
+  });
+
+  it('publishes empty exhaustion and follows unreadable live and detached candidates', async () => {
+    const { mx, room } = fixture();
+    const page = deferPage();
+    const pending = cipher('$pending', 20, reference());
+    const failed = cipher('$failed', 30, reference());
+    await failed.attemptDecryption({
+      decryptEvent: async () => {
+        throw new DecryptionError(
+          DecryptionFailureCode.MEGOLM_UNKNOWN_INBOUND_SESSION_ID,
+          'No key'
+        );
+      },
+    } as never);
+    expect(failed.isDecryptionFailure()).toBe(true);
+    const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockResolvedValue(undefined);
+    const fetch = vi.spyOn(mx, 'fetchRelations').mockReturnValue(page.promise);
+    const changes: boolean[] = [];
+    const unsubscribe = subscribeLoadedThreadSilentRuns(room, ROOT, () => {
+      changes.push(getLoadedThreadSilentRuns(room, ROOT).complete);
+    });
+    const hook = renderHook(() => useThreadSilentRuns(room, ROOT));
+    await act(async () => page.resolve({ chunk: [] }));
+    expect(changes).toEqual([true]);
+
+    await act(async () => room.addLiveEvents([pending, failed], { addToState: false }));
+    expect(decrypt.mock.calls.map(([item]) => item)).toEqual([pending]);
+    expect(changes).toEqual([true, false]);
+    await act(async () => {
+      await pending.attemptDecryption({
+        decryptEvent: async () => ({ clearEvent: event('$pending', 20).event }),
+      } as never);
+      mx.emit(MatrixEventEvent.Decrypted, pending);
+    });
+    expect(changes).toEqual([true, false]);
+
+    // Recovery can redact an unreadable candidate without emitting a Room redaction.
+    await act(async () => {
+      failed.makeRedacted(event('$removed', 40, 'm.room.redaction'), room);
+    });
+    expect(changes).toEqual([true, false, true]);
+
+    const detached = cipher('$detached-pending', 50, reference());
+    fetch.mockResolvedValue({ chunk: [wire(detached)] });
+    act(() => room.resetLiveTimeline('gap', null));
+    await waitFor(() => expect(room.getKnownEvent('$detached-pending')).toBeDefined());
+    const target = room.getKnownEvent('$detached-pending')!;
+    expect(changes).toEqual([true, false, true, false]);
+    await act(async () => {
+      await target.attemptDecryption({
+        decryptEvent: async () => ({ clearEvent: event('$detached-pending', 50).event }),
+      } as never);
+      mx.emit(MatrixEventEvent.Decrypted, target);
+    });
+    expect(changes).toEqual([true, false, true, false, true]);
+    hook.unmount();
+    expect(room.getKnownEvent('$detached-pending')).toBeUndefined();
+    expect(changes).toEqual([true, false, true, false, true, false]);
+    unsubscribe();
+  });
+
+  it('publishes loaded audits but not complete coverage when the server repeats its cursor', async () => {
+    const { mx, room } = fixture();
+    const audit = run('$partial', 10, {}, reference());
+    const fetch = vi
+      .spyOn(mx, 'fetchRelations')
+      .mockResolvedValueOnce({ chunk: [], next_batch: 'loop' })
+      .mockResolvedValue({ chunk: [wire(audit)], next_batch: 'loop' });
+    const { result } = renderHook(() => useThreadSilentRuns(room, ROOT));
+    await waitFor(() => expect(ids(result.current)).toEqual(['$partial']));
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(getLoadedThreadSilentRuns(room, ROOT)).toEqual({
+      events: result.current,
+      complete: false,
+    });
   });
 
   it('merges live events and paged Matrix references, filters after decryption, deduplicates and interleaves', async () => {
@@ -1292,13 +1405,18 @@ describe('silent scheduled audits', () => {
     expect(room.getKnownEvent('$detached')?.isRedacted()).toBe(true);
     await act(async () => late.resolve({ chunk: [old, other, removedBeforeArrival].map(wire) }));
     expect(ids(hook.result.current)).toEqual(['$retained']);
+    expect(getLoadedThreadSilentRuns(room, ROOT)).toEqual({
+      events: hook.result.current,
+      complete: true,
+    });
     expect(room.getKnownEvent('$removed-in-flight')?.isRedacted()).toBe(true);
     hook.unmount();
+    expect(getLoadedThreadSilentRuns(room, ROOT)).toEqual({ events: [], complete: false });
     expect(room.getKnownEvent('$detached')).toBeUndefined();
     expect(room.getKnownEvent('$retained')).toBeUndefined();
   });
 
-  it('removes an open detached audit card when recovery redacts its target without emitting a room redaction', async () => {
+  it('keeps detached recovery redaction working after the first thread view closes', async () => {
     const { mx, room } = fixture();
     const audit = run('$recovered', 10, { prompt_preview: 'Sample recovered prompt' }, reference());
     const visitor = '@visitor:elsewhere.org';
@@ -1316,6 +1434,8 @@ describe('silent scheduled audits', () => {
     vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [wire(audit)] });
     const onRoomRedaction = vi.fn();
     room.on(RoomEvent.Redaction, onRoomRedaction);
+    const first = renderHook(() => useThreadSilentRuns(room, ROOT));
+    await waitFor(() => expect(ids(first.result.current)).toEqual(['$recovered']));
     const view = render(<ThreadAuditHistory room={room} />);
     fireEvent.click(await screen.findByRole('button', { name: /1 silent run/ }));
     expect(screen.getByText('Sample recovered prompt')).toBeTruthy();
@@ -1335,15 +1455,23 @@ describe('silent scheduled audits', () => {
     expect(target?.isRedacted()).toBe(false);
     expect(screen.getByText('Sample recovered prompt')).toBeTruthy();
 
+    first.unmount();
+    expect(getLoadedThreadSilentRuns(room, ROOT)).toEqual({ events: [target], complete: true });
+    const readAfterChange = vi.fn(() => getLoadedThreadSilentRuns(room, ROOT));
+    const unsubscribe = subscribeLoadedThreadSilentRuns(room, ROOT, readAfterChange);
     await act(async () => {
       room.tryApplyRedaction(redaction('$recovery', audit.getSender()!), [], false);
     });
     expect(onRoomRedaction).not.toHaveBeenCalled();
     expect(target?.isRedacted()).toBe(true);
+    expect(readAfterChange).toHaveBeenCalledOnce();
+    expect(readAfterChange).toHaveReturnedWith({ events: [], complete: true });
     expect(screen.queryByText('Sample recovered prompt')).toBeNull();
     expect(screen.queryByRole('button', { name: /silent run/ })).toBeNull();
     view.unmount();
     expect(room.getKnownEvent('$recovered')).toBeUndefined();
+    expect(getLoadedThreadSilentRuns(room, ROOT)).toEqual({ events: [], complete: false });
+    unsubscribe();
   });
 
   it('filters ignored and invalid carriers even if the SDK put them in ordinary thread rows', async () => {
@@ -1386,9 +1514,11 @@ describe('silent scheduled audits', () => {
       expect(ids(result.current)).toEqual(['$stale-audit', '$redacted-during-reset'])
     );
     const previous = result.current;
+    expect(getLoadedThreadSilentRuns(room, ROOT).complete).toBe(true);
     act(() => room.resetLiveTimeline('first-gap', null));
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(result.current).toBe(previous);
+    expect(getLoadedThreadSilentRuns(room, ROOT)).toEqual({ events: previous, complete: false });
     await act(async () => {
       room.tryApplyRedaction(
         new MatrixEvent({
@@ -1433,6 +1563,7 @@ describe('silent scheduled audits', () => {
     act(() => room.resetLiveTimeline('gap', null));
     await act(async () => firstPage.reject(new Error('Offline')));
     expect(result.current).toBe(previous);
+    expect(getLoadedThreadSilentRuns(room, ROOT)).toEqual({ events: previous, complete: false });
 
     act(() => {
       mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Reconnecting);
