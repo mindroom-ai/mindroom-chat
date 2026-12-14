@@ -136,7 +136,7 @@ export type ScheduleReconcileArgs = {
 
 export type ReconcileResult = {
   readonly repaired: boolean;
-  /** Total mapped events fetched across all iterations. */
+  /** Total mapped events from relation pages and verified redactions. */
   readonly fetchedCount: number;
   /** Number of `/relations` pages actually issued (bounded above). */
   readonly iterations: number;
@@ -461,9 +461,7 @@ const runThreadReconcilePass = async ({
     return { repaired: false, fetchedCount, iterations, aborted: true };
   }
 
-  // Zero-fetch fast path — the D7 cheap no-op. When the server returned
-  // no events (or all fetches failed) there is nothing to reconcile and
-  // no tick to fire.
+  // No relation events or verified redactions to reconcile.
   if (allMapped.length === 0) {
     await scan.settleWithoutRepair();
     // ISSUE-207 AC2 STEP 1 (2026-07-04): treat "fetch failed with no

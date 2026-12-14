@@ -23,7 +23,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { IEvent, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room, type IEvent, type MatrixClient } from 'matrix-js-sdk';
 import { createBackfillScheduler } from '../backfillScheduler';
 import { scheduleReconcile } from '../reconciler';
 import { getCacheProbeSnapshot, resetCacheProbe } from '../../cache/cacheProbe';
@@ -616,6 +616,119 @@ describe('scheduleReconcile (ISSUE-207 P5.1)', () => {
 
     expect(result.repaired).toBe(true);
     expect(persistRepair).toHaveBeenCalledTimes(1);
+  });
+
+  describe('omitted retained replies', () => {
+    const roomId = '!room:example';
+    const threadId = '$thread';
+    const reply = (id: string): IEvent => ({
+      event_id: id,
+      room_id: roomId,
+      type: 'm.room.message',
+      sender: '@bob:example',
+      origin_server_ts: 1,
+      unsigned: {},
+      content: {
+        body: 'retained plaintext',
+        'm.relates_to': { rel_type: 'm.thread', event_id: threadId },
+      },
+    });
+    const run = (mx: MatrixClient, events: Partial<IEvent>[]) => {
+      const room = new Room(roomId, mx, '@alice:example');
+      const persistRepair = vi.fn<
+        NonNullable<Parameters<typeof scheduleReconcile>[0]['persistRepair']>
+      >(() => ({ rawEvents: [], loadedReplyCount: 0, write: Promise.resolve(true) }));
+      const onRepaired = vi.fn<(events: readonly MatrixEvent[]) => void>();
+      const result = scheduleReconcile({
+        mx,
+        sessionId: 'session',
+        scheduler: createBackfillScheduler({ mx }),
+        room,
+        roomId,
+        threadId,
+        persistRepair,
+        onRepaired,
+        cachedPage: {
+          ...makeCachedPage([]),
+          events,
+          hydratedEvents: events.map((raw) => new MatrixEvent(raw)),
+        },
+      });
+      return { result, persistRepair, onRepaired };
+    };
+
+    it.each([false, true])('repairs before no-op exits (empty scan: %s)', async (empty) => {
+      const mx = createClient({ baseUrl: 'http://127.0.0.1' });
+      const target = reply('$omitted');
+      const retained = [
+        target,
+        target,
+        reply(threadId),
+        reply('~local'),
+        { ...reply('$not-direct'), content: {} },
+      ];
+      const redacted = {
+        ...target,
+        content: {},
+        unsigned: { redacted_because: { type: 'm.room.redaction', redacts: '$omitted' } as IEvent },
+      };
+      retained.push({ ...reply('$already-redacted'), unsigned: redacted.unsigned });
+      const returned = reply('$overlap');
+      vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: empty ? [] : [returned] });
+      const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(redacted);
+      const { result, persistRepair, onRepaired } = run(mx, [
+        ...retained,
+        ...(empty ? [] : [returned]),
+      ]);
+
+      await expect(result).resolves.toMatchObject({ repaired: true, durable: true, iterations: 1 });
+      expect(fetch).toHaveBeenCalledExactlyOnceWith(
+        roomId,
+        '$omitted',
+        expect.objectContaining({ abortSignal: expect.any(AbortSignal) })
+      );
+      const persisted = persistRepair.mock.calls[0]?.[0].authoritativeRawEvents?.find(
+        (raw) => raw.event_id === '$omitted'
+      );
+      expect(persisted?.unsigned?.redacted_because?.redacts).toBe('$omitted');
+      const observed = onRepaired.mock.calls[0]?.[0].find((event) => event.getId() === '$omitted');
+      expect(observed?.isRedacted()).toBe(true);
+      expect(observed?.getContent()).not.toHaveProperty('body');
+    });
+
+    it('keeps regular repairs and never treats failed or unconfirmed probes as redactions', async () => {
+      const mx = createClient({ baseUrl: 'http://127.0.0.1' });
+      vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [reply('$new')] });
+      const evidence = { redacted_because: { type: 'm.room.redaction' } as IEvent };
+      const fetch = vi
+        .spyOn(mx, 'fetchRoomEvent')
+        .mockRejectedValueOnce(Object.assign(new Error('Not found'), { httpStatus: 404 }))
+        .mockResolvedValueOnce(reply('$live'))
+        .mockResolvedValueOnce({ ...reply('$wrong-id'), unsigned: evidence })
+        .mockResolvedValueOnce({
+          ...reply('$cross-room'),
+          room_id: '!other:example',
+          unsigned: evidence,
+        });
+      const retained = ['$unavailable', '$live', '$mismatch', '$cross-room'];
+      const { result, persistRepair, onRepaired } = run(mx, retained.map(reply));
+
+      await expect(result).resolves.toMatchObject({ repaired: true, durable: true });
+      expect(fetch.mock.calls.map(([, id]) => id)).toEqual(retained);
+      expect(persistRepair.mock.calls[0]?.[0].authoritativeRawEvents).toEqual([reply('$new')]);
+      expect(onRepaired.mock.calls[0]?.[0].filter((event) => event.isRedacted())).toEqual([]);
+    });
+
+    it('does not probe an omitted reply when the relations scan stops at overlap', async () => {
+      const mx = createClient({ baseUrl: 'http://127.0.0.1' });
+      const overlap = reply('$overlap');
+      vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [overlap], next_batch: 'older' });
+      const fetch = vi.spyOn(mx, 'fetchRoomEvent');
+      await expect(run(mx, [overlap, reply('$omitted')]).result).resolves.toMatchObject({
+        repaired: false,
+      });
+      expect(fetch).not.toHaveBeenCalled();
+    });
   });
 
   it('repairs when a fetched same-id target newly carries redaction state', async () => {
