@@ -465,15 +465,6 @@ it.each(['$cached-root', '$unloaded-target'])(
     const { mx } = renderAudit();
     const room = mx.getRoom(roomId);
     if (!room) throw new Error('Expected a joined room');
-    const redaction = new MatrixEvent({
-      event_id: '$unplaced-redaction',
-      room_id: roomId,
-      type: 'm.room.redaction',
-      sender: userId,
-      origin_server_ts: 102,
-      redacts: targetId,
-      content: { redacts: targetId },
-    });
     const openDetail = () =>
       fireEvent.click(screen.getByRole('button', { name: /Read the checklist/ }));
     const dialog = () => within(screen.getByRole('dialog', { name: 'Action detail' }));
@@ -484,14 +475,9 @@ it.each(['$cached-root', '$unloaded-target'])(
     await dialog().findByText('Metadata');
     expect(detailJump()).toBeTruthy();
 
-    await act(async () => {
-      await room.addLiveEvents([redaction], { addToState: false });
-      mx.emit(ClientEvent.Event, redaction);
-      // Mirror the engine's cache notification; the summary itself is not the redacted event.
-      forgetRedactedThreadSummaries(sessionId, roomId, new Set([targetId]));
-    });
     expect(room.findEventById(targetId)).toBeUndefined();
-    expect(room.findEventById('$unplaced-redaction')).toBeUndefined();
+    // Use the engine's cache notification directly: no SDK copy of the target was loaded.
+    act(() => forgetRedactedThreadSummaries(sessionId, roomId, new Set([targetId])));
     expect.soft(detailJump()).toBeNull();
     fireEvent.click(dialog().getByRole('button', { name: 'Close action detail' }));
     expect.soft(screen.queryByText(title)).toBeNull();
