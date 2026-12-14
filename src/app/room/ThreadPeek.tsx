@@ -36,7 +36,7 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { getCanonicalAliasRoomId } from '../matrix/matrix';
 import { parseMatrixToRoomEvent } from '../matrix/matrix-to';
 import { isFoldedSecretRequestEvent } from '../matrix/protocol/secretRequestPreview';
-import { isThreadSummaryEvent } from '../matrix/protocol/threadSummary';
+import { isThreadSummaryContent } from '../matrix/protocol/threadSummary';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../matrix/protocol/toolApproval';
 import { getSenderName } from '../matrix/room';
 import { useActiveSession } from '../matrix/session/useSessionStore';
@@ -138,50 +138,59 @@ export function ThreadPeek({
     reply: bundled,
     title: bundledTitle,
   } = cachedReplySources(room, thread);
-  const fromIgnoredSender = (event: MatrixEvent) => ignoredSenders.has(event.getSender() ?? '');
-  const belongs = (event: MatrixEvent) =>
-    event.getRoomId() === roomId &&
-    event.threadRootId === threadId &&
-    !fromIgnoredSender(event) &&
-    isVisibleThreadReplyEvent(event, room) &&
-    event.getType() !== MINDROOM_TOOL_APPROVAL_EVENT &&
-    !isThreadSummaryEvent(event) &&
-    !isKnownRedactedEventId(room, event.getId()!) &&
-    !isFoldedSecretRequestEvent(event, mx.getUserId() ?? undefined, room);
-  let newest: MatrixEvent | undefined;
+  const isTargetCopy = (event: MatrixEvent | null | undefined): event is MatrixEvent =>
+    event?.getRoomId() === roomId && event.threadRootId === threadId;
+  const resolveReply = (event: MatrixEvent) => {
+    const id = event.getId();
+    if (!id || !isTargetCopy(event) || isKnownRedactedEventId(room, id)) return undefined;
+    const loaded = thread.findEventById(id);
+    const copies = [loaded, event, sdkReply, retained, bundled].filter(
+      (copy) => isTargetCopy(copy) && copy.getId() === id
+    );
+    const revision = resolveThreadRevision(
+      room,
+      id,
+      copies,
+      undefined,
+      thread.getUnfilteredTimelineSet()
+    );
+    // Check the winning content, not each copy: a stale bundle may still carry an open prompt.
+    const reply = revision?.event ?? copies[0];
+    if (
+      !reply ||
+      ignoredSenders.has(reply.getSender() ?? '') ||
+      !isVisibleThreadReplyEvent(reply, room) ||
+      reply.getType() === MINDROOM_TOOL_APPROVAL_EVENT
+    )
+      return undefined;
+    const content = revision?.content ?? reply.getContent();
+    if (
+      isThreadSummaryContent(content) ||
+      isFoldedSecretRequestEvent(reply, mx.getUserId() ?? undefined, room, revision?.content)
+    )
+      return undefined;
+    return { reply, content, loaded, edited: !!revision?.shown };
+  };
+  let newest: ReturnType<typeof resolveReply>;
   let newestActivity = -Infinity;
-  // Prefer the later timeline position on a tie, but a finish can bring an earlier reply forward.
-  const summary = sdkReply && belongs(sdkReply) ? sdkReply : retained;
-  const candidates = [bundled, summary, ...thread.events];
+  // Retention can fill in for an ineligible SDK summary, or revise the same ID, not both.
+  const summary = sdkReply && resolveReply(sdkReply);
+  const candidates = [bundled, summary ? sdkReply : retained, ...thread.events];
+  // Prefer later timeline position on a tie; only a finishing edit adds activity.
   for (let i = candidates.length - 1; i >= 0; i -= 1) {
     const event = candidates[i];
-    if (!event || !belongs(event)) continue;
+    if (!isTargetCopy(event)) continue;
     const activity = getThreadReplyActivityTs(event, getFinishingEdit(event, thread));
     if (activity <= newestActivity) continue;
-    newest = event;
+    const selected = event === sdkReply ? summary : resolveReply(event);
+    if (!selected) continue;
+    newest = selected;
     newestActivity = activity;
   }
-  // Activity chooses the reply ID. A retained copy must not compete with a different SDK
-  // summary, but it can still contribute a newer edit of the chosen reply.
-  const replyId = newest?.getId();
-  const loaded = replyId ? thread.findEventById(replyId) : undefined;
-  const retainedCopy = retained?.getId() === replyId ? retained : undefined;
-  const revision = replyId
-    ? resolveThreadRevision(
-        room,
-        replyId,
-        [loaded, newest, sdkReply, retainedCopy, bundled].filter(
-          (event) => event && belongs(event)
-        ),
-        undefined,
-        thread.getUnfilteredTimelineSet()
-      )
-    : undefined;
-  const reply = revision?.event ?? newest;
-  const content = revision?.content ?? reply?.getContent();
+  const { reply, content, edited, loaded } = newest ?? {};
   const tracked = useMemo(
-    () => [root, loaded, sdkReply, retainedCopy, bundled, bundledTitle],
-    [root, loaded, sdkReply, retainedCopy, bundled, bundledTitle]
+    () => [root, loaded, sdkReply, retained, bundled, bundledTitle],
+    [root, loaded, sdkReply, retained, bundled, bundledTitle]
   );
   useThreadEventRefresh(thread, tracked, refresh, undefined, true, true);
 
@@ -255,7 +264,7 @@ export function ThreadPeek({
                     eventType={reply.getType()}
                     displayName={name}
                     ts={reply.getTs()}
-                    edited={!!revision?.shown}
+                    edited={edited}
                     msgType={typeof content.msgtype === 'string' ? content.msgtype : ''}
                     getContent={(() => content) as <T>() => T}
                     htmlReactParserOptions={htmlReactParserOptions}

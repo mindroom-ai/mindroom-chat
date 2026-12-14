@@ -14,6 +14,11 @@ import {
   hydrateLongTextSource,
   withLongTextSidecarMetadata,
 } from '../matrix/protocol/longText';
+import { MINDROOM_SECRET_REQUEST_KEY } from '../matrix/protocol/secretRequest';
+import {
+  secretRequestEditContent,
+  secretRequestPayload,
+} from '../matrix/protocol/secretRequest.test.shared';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../matrix/protocol/toolApproval';
 import { ThreadPeek } from './ThreadPeek';
 
@@ -133,6 +138,56 @@ it.each(['timeline', 'summary', 'bundle'])(
       f.thread.emit(ThreadEvent.Update, f.thread);
     });
     expect(screen.getByText('Looking into it')).toBeTruthy();
+  }
+);
+
+it.each(['timeline', 'summary'])(
+  'does not revive a bundled secret prompt after the %s copy folds',
+  (source) => {
+    const root = message(ROOT, ME, 1, 'Plan');
+    const earlier = message('$reply', AGENT, 10, 'Deploying the release');
+    const request = message('$request', AGENT, 20, 'A credential is needed');
+    Object.assign(request.getOriginalContent(), {
+      msgtype: 'm.notice',
+      [MINDROOM_SECRET_REQUEST_KEY]: secretRequestPayload(),
+    });
+    const bundled = { ...request.event, content: { ...request.getOriginalContent() } };
+    root.setUnsigned({
+      'm.relations': {
+        'm.thread': { count: 2, latest_event: bundled, 'io.mindroom.latest_reply': bundled },
+      },
+    });
+    const f =
+      source === 'timeline'
+        ? fixture(root, [earlier, request], new MatrixEvent(bundled))
+        : fixture(root, [earlier], request);
+    if (source === 'timeline') {
+      vi.spyOn(f.thread, 'findEventById').mockImplementation((id) =>
+        f.thread.events.find((event) => event.getId() === id)
+      );
+    }
+    const stop = registerTrustClient(f.mx);
+    try {
+      f.show();
+      expect(screen.getByText('A credential is needed')).toBeTruthy();
+
+      void act(() => {
+        request.makeReplaced(
+          new MatrixEvent({
+            ...request.event,
+            event_id: '$request-saved',
+            origin_server_ts: 30,
+            content: secretRequestEditContent(request.getId()!),
+          })
+        );
+        f.thread.emit(ThreadEvent.Update, f.thread);
+      });
+
+      expect(screen.getByText('Deploying the release')).toBeTruthy();
+      expect(screen.queryByText('A credential is needed')).toBeNull();
+    } finally {
+      void act(stop);
+    }
   }
 );
 
