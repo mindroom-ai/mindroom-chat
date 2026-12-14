@@ -37,6 +37,7 @@ import type { disconnectAgentFromThisMac } from './desktopComputerManagement';
 import type { IncomingPairInvite } from './macPairInvite';
 
 const mocks = vi.hoisted(() => ({
+  useRealTrap: false,
   trapOptions: undefined as React.ComponentProps<typeof FocusTrap>['focusTrapOptions'],
   bridge: undefined as DesktopBridge | undefined,
   shellListeners: new Set<(event: DesktopShellEvent) => void>(),
@@ -59,12 +60,26 @@ const mocks = vi.hoisted(() => ({
   copyToClipboard: vi.fn(async () => true),
 }));
 
-vi.mock('focus-trap-react', () => ({
-  FocusTrap: ({ children, focusTrapOptions }: React.ComponentProps<typeof FocusTrap>) => {
-    mocks.trapOptions = focusTrapOptions;
-    return children;
-  },
-}));
+vi.mock('focus-trap-react', async (importOriginal) => {
+  const { FocusTrap: RealFocusTrap } = await importOriginal<typeof import('focus-trap-react')>();
+  return {
+    FocusTrap: (props: React.ComponentProps<typeof FocusTrap>) => {
+      mocks.trapOptions = props.focusTrapOptions;
+      return mocks.useRealTrap ? (
+        <RealFocusTrap
+          {...props}
+          focusTrapOptions={{
+            ...props.focusTrapOptions,
+            delayInitialFocus: false,
+            tabbableOptions: { displayCheck: 'none' },
+          }}
+        />
+      ) : (
+        props.children
+      );
+    },
+  };
+});
 
 vi.mock('../lib/nativeShell', () => ({
   desktopBridge: () => mocks.bridge,
@@ -370,6 +385,7 @@ let listing: () => Response | Promise<Response>;
 
 beforeEach(() => {
   clearAgentOwnershipCache();
+  mocks.useRealTrap = false;
   listing = () => new Response(null, { status: 404 });
   provision
     .mockReset()
@@ -2022,43 +2038,47 @@ describe('DesktopAccessModal ownership', () => {
     return store;
   };
 
-  it('keeps Close focused when ownership verification adds the upgrade summary', async () => {
-    makeDesktopAccessMock(
-      makeSnapshot({
-        userId: viewerUserId,
-        controllers: [
-          {
-            controller_key: 'ctrl:code',
-            user_id: agentUserId,
-            device_id: 'DEV1',
-            ed25519: 'KEY1',
-            allowed_requester_ids: [viewerUserId],
-            allowed_agent_names: ['code'],
-          },
-        ],
-      })
-    );
-    let finishVerification!: (response: Response) => void;
-    const verification = new Promise<Response>((resolve) => {
-      finishVerification = resolve;
-    });
-    listing = () => verification;
-    open();
+  it.each(['Close', 'Disconnect'])(
+    'keeps %s focused when ownership verification adds the upgrade summary',
+    async (name) => {
+      mocks.useRealTrap = true;
+      makeDesktopAccessMock(
+        makeSnapshot({
+          userId: viewerUserId,
+          controllers: [
+            {
+              controller_key: 'ctrl:code',
+              user_id: agentUserId,
+              device_id: 'DEV1',
+              ed25519: 'KEY1',
+              allowed_requester_ids: [viewerUserId],
+              allowed_agent_names: ['code'],
+            },
+          ],
+        })
+      );
+      let finishVerification!: (response: Response) => void;
+      const verification = new Promise<Response>((resolve) => {
+        finishVerification = resolve;
+      });
+      listing = () => verification;
+      open();
 
-    await screen.findByRole('button', { name: 'Done' });
-    const dialog = screen.getByRole('dialog', { name: 'Code on this Mac' });
-    const close = () => within(dialog).getByRole('button', { name: 'Close' });
-    expect(approvalSummary()).toBeNull();
-    close().focus();
-    expect(document.activeElement).toBe(close());
+      await screen.findByRole('button', { name: 'Done' });
+      const dialog = screen.getByRole('dialog', { name: 'Code on this Mac' });
+      const action = () => within(dialog).getByRole('button', { name });
+      expect(approvalSummary()).toBeNull();
+      action().focus();
+      expect(document.activeElement).toBe(action());
 
-    await act(async () =>
-      finishVerification(Response.json({ connections: [{ namespace: 'ab12cd34' }] }))
-    );
-    expect(screen.getByRole('button', { name: 'Switch to Full Access' })).toBeTruthy();
-    expect(approvalField('agent-id')?.textContent).toBe(agentUserId);
-    expect(document.activeElement).toBe(close());
-  });
+      await act(async () =>
+        finishVerification(Response.json({ connections: [{ namespace: 'ab12cd34' }] }))
+      );
+      expect(screen.getByRole('button', { name: 'Switch to Full Access' })).toBeTruthy();
+      expect(approvalField('agent-id')?.textContent).toBe(agentUserId);
+      expect(document.activeElement).toBe(action());
+    }
+  );
 
   const hostedMembers = [
     { userId: '@studio.agent:example.org', name: 'Studio', membership: 'join' },
@@ -3156,12 +3176,12 @@ describe('paired computers in the Desktop Access modal', () => {
     }
   );
 
-  it('does not show macOS permission controls for a shell-only account alongside a GUI account', async () => {
+  it('shows ready and stopped shell-only status without macOS permissions alongside a GUI account', async () => {
+    const shellOnly = { controllers: [controller], allowedAppIds: [] };
     const localShell = makeSnapshot({
+      ...shellOnly,
       accessibility: 'granted',
       screenRecording: 'granted',
-      controllers: [controller],
-      allowedAppIds: [],
     });
     makeDesktopAccessMock({
       ...withOtherGuiAccount(localShell, controller),
@@ -3174,16 +3194,18 @@ describe('paired computers in the Desktop Access modal', () => {
     expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
     expect(screen.queryByText('Accessibility')).toBeNull();
     expect(screen.queryByText('Screen Recording')).toBeNull();
-    pushSnapshot(
-      withOtherGuiAccount(
-        makeSnapshot({ controllers: [controller], allowedAppIds: [] }),
-        controller
-      )
-    );
+    pushSnapshot(withOtherGuiAccount(makeSnapshot(shellOnly), controller));
     expect(screen.queryByRole('button', { name: 'Allow Accessibility' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Allow Screen Recording' })).toBeNull();
     expect(screen.queryByText(/Waiting for macOS screen & input permissions/)).toBeNull();
     expect(screen.getByText('Shell ready')).toBeTruthy();
+
+    const stopped = makeSnapshot({ ...shellOnly, bridgeState: 'stopped', shellReady: false });
+    pushSnapshot(withOtherGuiAccount(stopped, controller));
+    expect(screen.getByText('Stopped')).toBeTruthy();
+    expect(screen.queryByText('Shell ready')).toBeNull();
+    expect(screen.queryByText('macOS Permissions')).toBeNull();
+    expect(screen.queryByText(/Waiting for macOS screen & input permissions/)).toBeNull();
   });
 
   it('preserves Full Access status in Manage with screen access off', async () => {

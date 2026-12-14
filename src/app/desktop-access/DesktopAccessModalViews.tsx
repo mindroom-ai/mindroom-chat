@@ -292,7 +292,7 @@ export function DesktopAccessManage({
         'featureUi.desktopAccess.banner.restrictedActive',
         'Restricted access active on this Mac.'
       );
-    } else if (foldersConfigured) {
+    } else if (foldersConfigured || (config?.shell_enabled && !bridgeRunning)) {
       statusNotice = dt('featureUi.desktopAccess.settings.statusStopped', 'Stopped');
     }
   }
@@ -349,12 +349,8 @@ export function DesktopAccessManage({
       {dt('featureUi.desktopAccess.actions.disconnect', 'Disconnect')}
     </MacAccessButton>
   );
-  // Keep the same controls mounted when an ownership result adds or removes the upgrade action.
-  const actions = inlineActions
-    ? [disconnect, edit, done]
-    : pairingMissing
-      ? [edit, disconnect, done]
-      : [done, edit, upgrade, disconnect];
+  // Keep Disconnect in place as ownership adds the upgrade; moving it would drop focus.
+  const actions = pairingMissing ? [edit, disconnect, done] : [disconnect, edit, done, upgrade];
   return (
     <MacAccessPanel
       header={header}
