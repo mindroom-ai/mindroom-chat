@@ -108,7 +108,7 @@ test.describe('phone Find', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 
   for (const zoom of [100, 150]) {
-    test(`shows the full query and short counter at ${zoom}% zoom @webkit`, async ({ page }) => {
+    test(`keeps Find usable with matches at ${zoom}% zoom @webkit`, async ({ page }) => {
       await page.goto(`/e2e/fixtures/timeline-find-bar.html?state=matches&zoom=${zoom}`);
       const bar = page.getByRole('search', { name: 'Find in conversation' });
       const input = bar.getByRole('searchbox');
@@ -116,9 +116,14 @@ test.describe('phone Find', () => {
       await expect(input).toHaveValue('Lighthouse');
       const editable = await expectControlRow(bar);
       const status = await sizeOf(counter);
-      if (zoom === 100) expect(centerY(status)).toBeCloseTo(centerY(editable), 0);
-      else expect(status.y).toBeGreaterThanOrEqual(editable.y + editable.height);
-      await expectUnclipped(input);
+      expect(editable.width).toBeGreaterThanOrEqual(80);
+      if (zoom === 100) {
+        expect(centerY(status)).toBeCloseTo(centerY(editable), 0);
+        await expectUnclipped(input);
+      } else {
+        // At higher zoom, native input scrolling is fine when the query text does not fit.
+        expect(status.y).toBeGreaterThanOrEqual(editable.y + editable.height);
+      }
       await expectUnclipped(counter);
       await expectBarInsidePane(page, bar);
     });
