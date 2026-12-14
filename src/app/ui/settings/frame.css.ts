@@ -1,5 +1,6 @@
 import { globalStyle, keyframes, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { ScopeLine } from './scopeLabel.css';
 
 // The settings dialogs take the look of a compact desktop preferences window: a wide dialog, a
 // menu of 32 px rows under a search field, a thin title bar with the page's place in the dialog,
@@ -66,11 +67,11 @@ export const SettingsMenu = style({
   paddingInline: config.space.S100,
 });
 
-// The pages the menu does not show read quieter; the one under the pointer or the keyboard's
-// focus and the open one are in full color. At 0.7 the names keep 4.5:1 on the light glass.
-globalStyle(`${SettingsMenu} button:not(:hover, :focus-visible, [aria-pressed="true"]) > *`, {
-  opacity: 0.7,
-});
+// Inactive pages are still actions. Use the readable quiet role, not disabled contrast.
+globalStyle(
+  `${SettingsMenu} button:not(:hover, :focus-visible, :disabled, [aria-disabled="true"], [aria-pressed="true"]) > *`,
+  { opacity: config.opacity.P400 }
+);
 
 /**
  * A row of a settings menu (and of the search results and Logout): 32 px tall and 4 px from the
@@ -137,6 +138,28 @@ export const SettingsSearchHeader = style({
   },
 });
 
+const SEARCH_FOCUS = '&:has(> input:focus-visible)';
+
+/** An inset keyboard ring that contrasts with the field without changing its footprint. */
+export const SettingsSearchField = style({
+  flexGrow: 1,
+  selectors: {
+    [SEARCH_FOCUS]: {
+      boxShadow: `inset 0 0 0 ${config.borderWidth.B600} ${color.Primary.Main}`,
+    },
+  },
+  '@media': {
+    '(forced-colors: active)': {
+      selectors: {
+        [SEARCH_FOCUS]: {
+          outline: `${config.borderWidth.B600} solid Highlight`,
+          outlineOffset: `calc(-1 * ${config.borderWidth.B600})`,
+        },
+      },
+    },
+  },
+});
+
 /** The `/` key cap at the end of the empty search field. */
 export const SettingsSearchKey = style({
   direction: 'ltr',
@@ -180,6 +203,10 @@ globalStyle(`${SettingsMenuFooter} > button`, { color: color.Critical.Main });
 /** Set on the content of every settings page by SettingsPageFrame. */
 const SETTINGS_PAGE = '[data-settings-page]';
 const SETTINGS_CARD = `${SETTINGS_PAGE} [data-sequence-card]`;
+
+// Help and scope share a single quiet treatment on Settings glass. Tiles in other dialogs
+// keep Folds' usual description priority.
+globalStyle(`${SETTINGS_PAGE} ${ScopeLine}`, { opacity: config.opacity.P400 });
 
 // A section's settings are the rows of one card: the rows hold the padding, so space alone
 // (24 px between two rows) sets them apart, with no line between them.

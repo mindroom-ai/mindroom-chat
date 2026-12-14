@@ -74,7 +74,13 @@ test('Settings opens on Appearance with its pages under group headings', async (
   // General is gone; Appearance opens first and says where its settings apply.
   await expect(menuButton(dialog, 'General')).toHaveCount(0);
   await expect(menuButton(dialog, 'Appearance')).toHaveAttribute('aria-pressed', 'true');
-  await expect(setting(dialog, 'systemTheme')).toContainText('This device');
+  const scope = setting(dialog, 'systemTheme').locator('[data-setting-scope="device"]');
+  await expect(scope).toHaveText('This device');
+  const inline = await scope.evaluate((label) => {
+    const description = [...label.previousElementSibling!.getClientRects()].at(-1)!;
+    return label.getBoundingClientRect().top < description.bottom;
+  });
+  expect(inline).toBe(true);
 
   await menuButton(dialog, 'Sidebar').click();
   await expect(setting(dialog, 'sidebarThreads')).toContainText('Your account (all devices)');
@@ -221,18 +227,26 @@ test.describe('notification scope on a touch phone', () => {
         tiles.map(async (tile) => {
           const scope = tile.locator('[data-setting-scope="account"]');
           await expect(scope).toHaveText('Your account (all devices)');
-          const spill = await scope.evaluate((label) => {
+          const { spill, overlapsPicker } = await scope.evaluate((label) => {
             const range = document.createRange();
             range.selectNodeContents(label);
             const column = label.parentElement!.getBoundingClientRect();
-            return Math.max(
-              ...[...range.getClientRects()].map((rect) =>
-                Math.max(column.left - rect.left, rect.right - column.right)
-              )
-            );
+            const picker = label.closest('[data-setting-id]')!.querySelector('button')!;
+            const control = picker.getBoundingClientRect();
+            const lines = [...range.getClientRects()];
+            return {
+              spill: Math.max(
+                ...lines.map((rect) => Math.max(column.left - rect.left, rect.right - column.right))
+              ),
+              overlapsPicker: lines.some(
+                (rect) =>
+                  rect.right > control.left && rect.bottom > control.top && rect.top < control.bottom
+              ),
+            };
           });
           expect(Number.isFinite(spill)).toBe(true);
           expect(spill, `scope spills out of its column at ${width}px`).toBeLessThanOrEqual(1);
+          expect(overlapsPicker, `scope covers the loudness picker at ${width}px`).toBe(false);
         })
       );
     }
