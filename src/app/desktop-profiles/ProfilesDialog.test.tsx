@@ -12,6 +12,7 @@ import {
 import { appJotaiStore } from '../lib/state/jotaiStore';
 import { installOverlayFocus } from '../lib/overlayFocus';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
+import { SheetFooter } from '../ui/DialogChrome.css';
 import { Modal500 } from '../ui/Modal500';
 import { desktopProfilesModalAtom, openDesktopProfiles } from './desktopProfilesModal';
 import { Sheet } from './ProfilesDialog.css';
@@ -85,7 +86,11 @@ function setup(settings?: ReactNode) {
   };
   return { profiles, emit };
 }
-const button = (name: string) => screen.getByRole('button', { name });
+const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name });
+const footer = () =>
+  within(
+    screen.getByRole('dialog', { name: 'Profiles' }).querySelector<HTMLElement>(`.${SheetFooter}`)!
+  );
 const openProfiles = (opener?: HTMLElement) =>
   act(async () => {
     openDesktopProfiles(opener);
@@ -142,16 +147,33 @@ it('focuses the name when opening an editor and Cancel when confirming deletion'
   await screen.findByText('Work');
 
   const name = () => screen.getByRole('textbox', { name: 'Profile name' });
+  const actions = () =>
+    footer()
+      .getAllByRole('button')
+      .map((item) => item.textContent);
+  expect(actions()).toEqual(['New profile']);
   fireEvent.click(button('New profile'));
   expect(document.activeElement).toBe(name());
+  expect(actions()).toEqual(['Cancel', 'Save']);
+  expect(screen.queryByRole('button', { name: 'New profile' })).toBeNull();
+  // The external default submit button still belongs to the editor for native Enter submission.
+  const form = name().closest('form');
+  expect(form).not.toBeNull();
+  expect(button('Save').form).toBe(form);
 
   const edit = screen.getAllByRole('button', { name: 'Edit' })[1]!;
   edit.focus();
   fireEvent.click(edit);
   expect(document.activeElement).toBe(name());
+  expect(actions()).toEqual(['Delete', 'Cancel', 'Save']);
 
   fireEvent.click(button('Delete'));
   expect(document.activeElement).toBe(button('Cancel'));
+  expect(actions()).toEqual(['Cancel', 'Delete']);
+  expect(screen.queryByRole('button', { name: 'New profile' })).toBeNull();
+
+  fireEvent.click(button('Cancel'));
+  expect(actions()).toEqual(['New profile']);
 });
 
 it('selects and moves focus between presets with wrapping and RTL arrow keys', async () => {
@@ -252,6 +274,21 @@ it('returns focus to the explicit opener rather than the control focused on lazy
   }
 });
 
+it('keeps a save failure beside the pinned actions', async () => {
+  const { profiles } = setup();
+  profiles.save.mockResolvedValueOnce({ ok: false, code: 'INTERNAL_ERROR' });
+  await openProfiles();
+  await screen.findByText('Work');
+  fireEvent.click(button('New profile'));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Profile name' }), {
+    target: { value: 'Personal' },
+  });
+  await act(() => fireEvent.click(button('Save')));
+  expect(footer().getByRole('alert').textContent).toBe(
+    'Could not complete the profile action. Try again.'
+  );
+});
+
 it('confirms deletion inline and keeps a running-profile rejection through list refreshes', async () => {
   const { profiles, emit } = setup();
   await openProfiles();
@@ -270,7 +307,7 @@ it('confirms deletion inline and keeps a running-profile rejection through list 
     await act(async () => {
       emit({ type: 'profiles-changed' });
     });
-    expect(screen.getByRole('alert').textContent).toBe('Close this profile before deleting it.');
+    expect(footer().getByRole('alert').textContent).toBe('Close this profile before deleting it.');
   }
   await act(() => fireEvent.click(button('Close')));
 });

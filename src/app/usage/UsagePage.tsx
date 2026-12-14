@@ -175,18 +175,36 @@ export function UsagePage() {
       (snapshot?.top_agents_7d?.length ?? 0) > 0);
 
   const runtimeKey = usage.selectedRuntimeId ?? '__default__';
+  const refresh = usage.available && (
+    <button
+      type="button"
+      className={css.ActionButton}
+      aria-label={t('mindroomUi.usage.refresh')}
+      title={t('mindroomUi.usage.refresh')}
+      disabled={usage.refreshing}
+      onClick={() => usage.refresh(true)}
+    >
+      {usage.refreshing ? (
+        <Spinner size="100" variant="Secondary" />
+      ) : (
+        <IconRefresh size={15} stroke={1.9} aria-hidden="true" />
+      )}
+      <span>{t('mindroomUi.usage.refresh')}</span>
+    </button>
+  );
 
   return (
     <Page data-testid="usage-view">
       <PageHeader className={css.UsageHeader}>
-        <div className={css.HeaderInner}>
-          <div className={css.RowInline}>
+        <div className={css.HeaderInner} data-mobile={phone || undefined}>
+          <div className={css.HeaderTitle}>
             <IconGauge size={22} stroke={1.8} aria-hidden="true" />
             <Text as="h1" size="H3" truncate>
               {t('mindroomUi.usage.title')}
             </Text>
           </div>
-          <div className={css.RowWrap}>
+          {phone && refresh}
+          <div className={css.HeaderControls}>
             {usage.runtimes.length > 1 && (
               <div className={css.RuntimePicker}>
                 <Select
@@ -206,23 +224,7 @@ export function UsagePage() {
                 {t('mindroomUi.usage.updatedAgo', { time: relativeUpdated })}
               </span>
             )}
-            {usage.available && (
-              <button
-                type="button"
-                className={css.ActionButton}
-                aria-label={t('mindroomUi.usage.refresh')}
-                title={t('mindroomUi.usage.refresh')}
-                disabled={usage.refreshing}
-                onClick={() => usage.refresh(true)}
-              >
-                {usage.refreshing ? (
-                  <Spinner size="100" variant="Secondary" />
-                ) : (
-                  <IconRefresh size={15} stroke={1.9} aria-hidden="true" />
-                )}
-                <span>{t('mindroomUi.usage.refresh')}</span>
-              </button>
-            )}
+            {!phone && refresh}
           </div>
         </div>
       </PageHeader>

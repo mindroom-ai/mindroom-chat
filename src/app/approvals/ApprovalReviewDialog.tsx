@@ -200,6 +200,7 @@ export function ApprovalReviewGroup({
               <ApprovalArgumentFields
                 value={approvals.map(approvalPreviewArguments)}
                 limit={3}
+                wideCode
                 parse={mergeArgumentFields}
                 captions={approvalPreviewCaptions(approvals, t)}
               />
@@ -229,6 +230,11 @@ export function ApprovalReviewGroup({
         )}
         {bulk && !denyingAll && (
           <div className={css.Actions}>
+            <KitButton ref={denyTrigger} tone="critical" onClick={() => setDenyingAll(true)}>
+              {t('mindroomUi.messages.threadApprovalControls.denyAll', {
+                count: available.length,
+              })}
+            </KitButton>
             {approvable.length > 1 && (
               <KitButton
                 tone="primary"
@@ -243,11 +249,6 @@ export function ApprovalReviewGroup({
                 })}
               </KitButton>
             )}
-            <KitButton ref={denyTrigger} tone="critical" onClick={() => setDenyingAll(true)}>
-              {t('mindroomUi.messages.threadApprovalControls.denyAll', {
-                count: available.length,
-              })}
-            </KitButton>
           </div>
         )}
         {bulk && denyingAll && (
@@ -273,11 +274,6 @@ export function ApprovalReviewGroup({
               onChange={(event) => setReason(event.currentTarget.value)}
             />
             <div className={css.Actions}>
-              <KitButton type="submit" tone="critical">
-                {t('mindroomUi.messages.threadApprovalControls.confirmDenyAll', {
-                  count: available.length,
-                })}
-              </KitButton>
               <KitButton
                 onClick={() => {
                   restoreDenyFocus.current = true;
@@ -286,6 +282,11 @@ export function ApprovalReviewGroup({
                 }}
               >
                 {t('mindroomUi.messages.approvalDecisionControls.cancel')}
+              </KitButton>
+              <KitButton type="submit" tone="critical">
+                {t('mindroomUi.messages.threadApprovalControls.confirmDenyAll', {
+                  count: available.length,
+                })}
               </KitButton>
             </div>
           </form>

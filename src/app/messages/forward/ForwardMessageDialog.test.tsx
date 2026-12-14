@@ -140,6 +140,13 @@ function changeMembership(
   });
 }
 
+it('shows an initial instead of a room icon for a direct message without an avatar', () => {
+  setup();
+  const avatar = roomButton('Secure chat').querySelector('[data-avatar-fallback-id]');
+  expect(avatar?.textContent).toBe('S');
+  expect(avatar?.querySelector('svg')).toBeNull();
+});
+
 it('shows a clean, unquoted preview and lets ordinary destinations send without confirmation', async () => {
   const event = makeUiEvent(
     {},
@@ -319,6 +326,22 @@ it('explains why encrypted text cannot be sent even after selecting an encrypted
   expect(send.disabled).toBe(true);
   fireEvent.click(send);
   expect(sendForward).not.toHaveBeenCalled();
+});
+
+it('uses one selectable button for each destination and describes encrypted rooms', () => {
+  setup();
+  const plain = roomButton('Plain room');
+  const secure = roomButton('Secure chat');
+  expect(plain).toBe(screen.getByText('Plain room').closest('button'));
+  expect(secure).toBe(screen.getByText('Secure chat').closest('button'));
+  const lock = within(secure).getByRole('img', { name: 'Encrypted' });
+  expect(secure.getAttribute('aria-describedby')).toBe(lock.id);
+
+  fireEvent.click(plain);
+  expect(plain.getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(secure);
+  expect(secure.getAttribute('aria-pressed')).toBe('true');
+  expect(plain.getAttribute('aria-pressed')).toBe('false');
 });
 
 it('requires a new selection when search hides the selected room and thread', () => {
@@ -542,24 +565,37 @@ it('defaults source sharing per destination and resets explicit choices on room 
   expect(sourceLinkChecked()).toBe('false');
 });
 
-it('keeps the full cross-room disclosure with Send before and after opting in', () => {
-  setup();
-  const disclosure = () => screen.queryByText(/Including the link shares the source room/);
-  const send = screen.getByRole('button', { name: 'Send' });
-  expect(disclosure()).toBeNull();
-  chooseRoom('Plain room');
-  const warning = disclosure();
-  expect(warning?.textContent).toMatch(
-    /source room and message IDs.*even people who don't have access/
-  );
-  expect(sourceSwitch().getAttribute('aria-describedby')).toBe(warning?.id);
-  expect(warning?.parentElement).toBe(send.parentElement?.parentElement);
-  fireEvent.click(sourceSwitch());
-  expect(disclosure()).toBe(warning);
-  chooseRoom('Source room');
-  expect(disclosure()).toBeNull();
-  expect(sourceSwitch().hasAttribute('aria-describedby')).toBe(false);
-});
+it.each([ScreenSize.Desktop, ScreenSize.Mobile])(
+  'pins the cross-room disclosure only while sharing the source link on %s',
+  (size) => {
+    setup(false, undefined, undefined, { size });
+    const disclosureText =
+      /Including the link shares the source room and message IDs.*even people who don't have access/;
+    const send = screen.getByRole('button', { name: 'Send' });
+    const footer = send.parentElement?.parentElement;
+    expect(screen.queryByText(disclosureText)).toBeNull();
+    chooseRoom('Plain room');
+    const disclosureId = screen.getByText(disclosureText).id;
+    expect(disclosureId).not.toBe('');
+    const expectDisclosure = (sourceLinkOn: boolean) => {
+      const disclosure = screen.getByText(disclosureText);
+      const switchRow = sourceSwitch().parentElement;
+      expect(sourceLinkChecked()).toBe(String(sourceLinkOn));
+      expect(disclosure.id).toBe(disclosureId);
+      expect(sourceSwitch().getAttribute('aria-describedby')).toBe(disclosureId);
+      expect(switchRow?.nextElementSibling).toBe(sourceLinkOn ? null : disclosure);
+      expect(footer?.contains(disclosure)).toBe(sourceLinkOn);
+    };
+    expectDisclosure(false);
+    fireEvent.click(sourceSwitch());
+    expectDisclosure(true);
+    fireEvent.click(sourceSwitch());
+    expectDisclosure(false);
+    chooseRoom('Source room');
+    expect(screen.queryByText(disclosureText)).toBeNull();
+    expect(sourceSwitch().hasAttribute('aria-describedby')).toBe(false);
+  }
+);
 
 it('checks source-link bytes while preserving the preview of a valid message', () => {
   setup();

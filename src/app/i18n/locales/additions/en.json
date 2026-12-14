@@ -1569,8 +1569,6 @@
       "search": "Search rooms and direct messages",
       "rooms": "Rooms",
       "directs": "Direct messages",
-      "room": "Room",
-      "dm": "DM",
       "encrypted": "Encrypted",
       "empty": "No matching destinations.",
       "thread": "Send to",

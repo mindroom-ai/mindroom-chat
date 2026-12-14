@@ -48,7 +48,9 @@ vi.mock('./ThreadApprovalProvider', () => ({ useThreadApprovals: () => current }
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => ({ getUserId: () => '@alice:example.org' }),
 }));
-vi.mock('./ApprovalArguments', () => ({ ApprovalArguments: () => null }));
+vi.mock('./ApprovalArguments', () => ({
+  ApprovalArguments: ({ actions }: { actions?: React.ReactNode }) => <>{actions}</>,
+}));
 vi.mock('../ui/styles/Glass.css', () => ({
   glassDenseOverBackdrop: 'glass-dense-over-backdrop',
 }));
@@ -494,6 +496,8 @@ it('asks for a reason only after Deny all, then denies every call with it', asyn
       'textarea[aria-label="Reason for denying all (optional)"]'
     );
   try {
+    const deny = button('Deny all 2')!;
+    expect(buttonsIn(deny.parentElement!)).toEqual([deny, button('Approve all 2 once')]);
     const fiveMinutes = () =>
       buttonsIn(container).find(
         (candidate) => candidate.getAttribute('aria-label') === '5 min, Allow for 5 minutes'
@@ -503,6 +507,7 @@ it('asks for a reason only after Deny all, then denies every call with it', asyn
     expect(button('Deny all 2')).toBeUndefined();
     expect(fiveMinutes()).toBeUndefined();
     const cancel = button('Cancel')!;
+    expect(buttonsIn(cancel.parentElement!)).toEqual([cancel, button('Confirm deny all 2')]);
     cancel.focus();
     await act(async () => cancel.click());
     expect(reasonInput()).toBeNull();

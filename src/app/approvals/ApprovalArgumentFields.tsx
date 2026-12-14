@@ -17,18 +17,21 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 function FieldRows({
   fields,
   clamp,
+  wideCode,
   literal,
   captions,
 }: {
   fields: ArgumentField[];
   clamp: boolean;
+  wideCode: boolean;
   literal?: boolean;
   captions?: PreviewCaptions;
 }) {
   const whitespace = literal && css.Literal;
   const shown = (text: string) => (clamp ? oneLine(text) : text);
+  const shownCommand = (text: string) => (clamp ? text.replace(/^(?:[ \t]*\r?\n)+/, '') : text);
   return (
-    <dl className={css.Fields}>
+    <dl className={css.Fields} data-wide-code={wideCode || undefined}>
       {fields.map(({ key, value }) => (
         <React.Fragment key={key}>
           <dt className={classNames(css.Key, whitespace)}>
@@ -36,9 +39,11 @@ function FieldRows({
           </dt>
           <dd className={classNames(css.Value, whitespace)}>
             {value.kind === 'nested' ? (
-              <FieldRows fields={value.fields} clamp={clamp} />
-            ) : value.kind === 'json' ? (
-              <pre className={classNames(css.Code, clamp && css.Clamped)}>{shown(value.text)}</pre>
+              <FieldRows fields={value.fields} clamp={clamp} wideCode={wideCode} />
+            ) : value.kind === 'json' || (wideCode && key.toLowerCase() === 'command') ? (
+              <pre className={classNames(css.Code, clamp && css.Clamped)}>
+                {value.kind === 'json' ? shown(value.text) : shownCommand(value.text)}
+              </pre>
             ) : (
               <span
                 className={classNames(value.kind === 'scalar' && css.Scalar, clamp && css.Clamped)}
@@ -58,12 +63,14 @@ function FieldRows({
 export function ApprovalArgumentFields({
   value,
   limit,
+  wideCode = false,
   literal = false,
   captions,
   parse = toArgumentFields,
 }: {
   value: unknown;
   limit?: number;
+  wideCode?: boolean;
   literal?: boolean;
   captions?: PreviewCaptions;
   parse?: (value: unknown) => ArgumentFields;
@@ -84,6 +91,7 @@ export function ApprovalArgumentFields({
     <FieldRows
       fields={fields}
       clamp={limit !== undefined}
+      wideCode={wideCode}
       literal={literal}
       captions={limit === undefined ? undefined : captions}
     />

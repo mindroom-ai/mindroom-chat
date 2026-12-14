@@ -1596,8 +1596,6 @@
       "search": "Rechercher des salons et des messages directs",
       "rooms": "Salles",
       "directs": "Messages directs",
-      "room": "Salle",
-      "dm": "MP",
       "encrypted": "Chiffrée",
       "empty": "Aucune destination ne correspond.",
       "thread": "Envoyer à",

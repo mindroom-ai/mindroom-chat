@@ -146,7 +146,14 @@ export const Group = style([
     color: color.SurfaceVariant.OnContainer,
   },
 ]);
-export const Actions = style({ display: 'flex', flexWrap: 'wrap', gap: 8 });
+export const Actions = style({
+  display: 'flex',
+  flexWrap: 'wrap',
+  justifyContent: 'flex-end',
+  columnGap: 8,
+  rowGap: 10,
+  selectors: { '[data-approval-arguments] > &': { marginInlineStart: 'auto' } },
+});
 // To a finger each button is 44 px wide where the row allows, and reaches 5 px up and down,
 // halfway to the controls above and below it.
 globalTouchTarget(`${Actions} > button:not(.${kitButton.classNames.base})`, '4px', {
@@ -214,13 +221,14 @@ export const SectionTool = style({
   textOverflow: 'ellipsis',
   whiteSpace: 'nowrap',
 });
-// Details line up with the title, past the icon tile; phones use the full width.
+// Details line up past the icon tile in cards; the review sheet and phones use the full width.
 export const SectionBody = style({
   display: 'flex',
   flexDirection: 'column',
   gap: 10,
   minWidth: 0,
   paddingInlineStart: 38,
+  selectors: { [`${Section} > &`]: { paddingInlineStart: 0 } },
   '@media': { '(max-width: 599px)': { paddingInlineStart: 0 } },
 });
 export const SectionCount = style({ opacity: config.opacity.P400, whiteSpace: 'nowrap' });
@@ -302,5 +310,10 @@ export const DenyRow = style({
   alignItems: 'center',
   gap: 8,
 });
-// The reason field fills the row; the confirm and cancel buttons wrap below when narrow.
+globalStyle(`[data-approval-arguments] > :is(.${DenyRow}, .${Durations}, .${Stack})`, {
+  flex: '1 1 100%',
+  minWidth: 0,
+});
+// The reason field fills the row; the actions stay at the end even when they wrap below it.
 globalStyle(`${DenyRow} > :first-child`, { flex: '1 1 12rem', minWidth: 0 });
+globalStyle(`${DenyRow} > ${Actions}`, { marginInlineStart: 'auto', minInlineSize: 0 });

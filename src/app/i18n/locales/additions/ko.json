@@ -1542,8 +1542,6 @@
       "search": "방 및 다이렉트 메시지 검색",
       "rooms": "방",
       "directs": "다이렉트 메시지",
-      "room": "방",
-      "dm": "DM",
       "encrypted": "암호화됨",
       "empty": "일치하는 대상이 없어요.",
       "thread": "보낼 곳",

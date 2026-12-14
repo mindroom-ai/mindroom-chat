@@ -1,5 +1,9 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
+import { DARK_THEMES } from '../../preferences/themeNames';
+
+const mist = (strength: number) =>
+  `color-mix(in srgb, ${color.Background.Container} ${strength}%, transparent)`;
 
 /**
  * The page's scroller. A folds vertical `Scroll` always scrolls, which keeps a gutter at the end
@@ -23,10 +27,24 @@ export const AuthLayout = style({
   color: color.Background.OnContainer,
   backgroundColor: color.Background.Container,
   padding: `${toRem(48)} ${config.space.S300}`,
+  // Keep the tint in the same stacking context as the persistent canvas behind AuthScroll.
   position: 'relative',
-  isolation: 'isolate',
   // Empty space passes pointer input through to the particle canvas behind the layout.
   pointerEvents: 'none',
+  selectors: {
+    '&::after': {
+      content: '""',
+      position: 'absolute',
+      inset: 0,
+      zIndex: 0,
+      pointerEvents: 'none',
+      // Soften light-theme particles most around the card, leaving more texture at the edges.
+      background: `radial-gradient(ellipse at center, ${mist(52)}, transparent 80%), linear-gradient(${mist(66)}, ${mist(74)})`,
+      backdropFilter: 'blur(4px)',
+      WebkitBackdropFilter: 'blur(4px)',
+    },
+    [`${DARK_THEMES} &::after`]: { display: 'none' },
+  },
 });
 
 globalStyle(
