@@ -176,7 +176,7 @@ function SecretRequestAnswer({
             page: t('featureUi.settings.menu.pages.agentsServers'),
           })}
         </Text>
-        <div className={sectionCss.Actions}>
+        <div className={classNames(sectionCss.Actions, error && css.ErrorActions)}>
           <KitButton
             onClick={() =>
               openSettings({

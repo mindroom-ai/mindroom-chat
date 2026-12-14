@@ -1,7 +1,7 @@
 import { globalStyle, style, type GlobalStyleRule } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { touchBlockReach } from '../ui/kit/Button.css';
-import { SectionHeader, SectionTitle } from './ThreadApprovals.css';
+import { DenyRow, SectionHeader, SectionTitle } from './ThreadApprovals.css';
 
 export const Header = style([
   SectionHeader,
@@ -79,12 +79,14 @@ export const LinkText = style({ minInlineSize: 0, overflowWrap: 'anywhere' });
 /** The requester's choice, field and buttons, which lie in the card as if no element held them. */
 export const Answer = style({ display: 'contents' });
 
-// Keep the field and its eye toggle on their own full-width row, even in a narrow bubble.
-export const AnswerForm = style({
-  display: 'grid',
-  gridTemplateColumns: 'minmax(0, 1fr)',
-  gap: config.space.S200,
+// Give the field and its eye toggle a full row on phones; wider bubbles can fit inline actions.
+export const AnswerForm = style([DenyRow]);
+globalStyle(`${AnswerForm} > :first-child`, {
+  '@media': { '(max-width: 599px)': { flexBasis: '100%' } },
 });
+
+// An error extends the field wrapper downward, not the input that the actions align with.
+export const ErrorActions = style({ alignSelf: 'flex-start' });
 
 /** The choice of how long a temporary secret is kept: its options, one to a line. */
 export const Keep = style({

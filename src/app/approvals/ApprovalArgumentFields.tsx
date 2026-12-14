@@ -40,7 +40,7 @@ function FieldRows({
             {value.kind === 'nested' ? (
               <FieldRows fields={value.fields} clamp={clamp} wideCode={wideCode} />
             ) : value.kind === 'json' || (wideCode && key.toLowerCase() === 'command') ? (
-              <pre className={classNames(css.Code, clamp && css.Clamped)} {...ownDirectionLine}>
+              <pre className={classNames(css.Code, clamp && css.Clamped)}>
                 {value.kind === 'json' ? shown(value.text) : value.text}
               </pre>
             ) : (
