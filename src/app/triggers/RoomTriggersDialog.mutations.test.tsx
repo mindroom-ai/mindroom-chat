@@ -102,6 +102,31 @@ describe('RoomTriggersDialog mutations', () => {
     expect(disclosure('First active')).toBeTruthy();
   });
 
+  it('labels a just-enabled row On in the Off list until a filter pill is clicked', async () => {
+    const first = makeTrigger({ triggerId: 'tr_a', description: 'First off', enabled: false });
+    const second = makeTrigger({ triggerId: 'tr_b', description: 'Second off', enabled: false });
+    const active = makeTrigger({ triggerId: 'tr_on', description: 'Already active' });
+    const { onToggleTrigger, rerenderDialog } = renderDialog({ triggers: [first, second, active] });
+    fireEvent.click(button('Off 2'));
+    const toggle = disclosure('First off');
+    fireEvent.click(toggle);
+    await act(async () => {
+      fireEvent.click(button('Enable'));
+    });
+    expect(onToggleTrigger).toHaveBeenCalledWith('tr_a', true);
+
+    rerenderDialog({ triggers: [{ ...first, enabled: true }, second, active] });
+    expect(disclosure('First off')).toBe(toggle);
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(within(toggle).getByText('On', { exact: true })).toBeTruthy();
+
+    fireEvent.click(button('Off 1'));
+    expect(toggle.isConnected).toBe(false);
+    expect(disclosure('Second off')).toBeTruthy();
+    expect(screen.queryByText('On', { exact: true })).toBeNull();
+  });
+
   it('keeps focus on busy action buttons with aria-disabled and avoids stealing focus on row updates', async () => {
     const toggleRequest = deferred<void>();
     const deleteRequest = deferred<void>();

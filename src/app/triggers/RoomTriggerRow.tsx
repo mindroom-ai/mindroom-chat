@@ -85,6 +85,7 @@ type Props = {
   open: boolean;
   grouped: boolean;
   showOffBadge: boolean;
+  showOnBadge: boolean;
   now: number;
   formatter: Intl.DateTimeFormat;
   renderOwner: (userId: string) => ReactNode;
@@ -96,7 +97,7 @@ type Props = {
 };
 
 export function RoomTriggerRow(props: Props) {
-  const { trigger, highlighted, open, grouped, showOffBadge, onExpand } = props;
+  const { trigger, highlighted, open, grouped, showOffBadge, showOnBadge, onExpand } = props;
   const { t } = useTranslation();
   const id = useId();
   const toggleRef = useRef<HTMLButtonElement>(null);
@@ -147,6 +148,9 @@ export function RoomTriggerRow(props: Props) {
                 {desc ? revealDirectionControls(desc) : isolated(trigger.triggerId)}
               </Text>
               {warning && <span className={s.StatusPill.warning}>{warning}</span>}
+              {!warning && trigger.enabled && showOnBadge && (
+                <span className={s.StatusPill.success}>{t('roomTriggers.stateOn')}</span>
+              )}
               {showOffBadge && !trigger.enabled && (
                 <span className={s.StatusPill.neutral}>{t('roomTriggers.stateOff')}</span>
               )}

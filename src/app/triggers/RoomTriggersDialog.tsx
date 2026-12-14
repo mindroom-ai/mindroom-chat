@@ -252,6 +252,7 @@ export function RoomTriggersDialog({
           open={open}
           grouped={grouped}
           showOffBadge={effectiveFilter === 'all' || triggerId === pinnedId}
+          showOnBadge={effectiveFilter === 'off' && triggerId === pinnedId}
           highlighted={trigger === target}
           now={now}
           formatter={formatter}
