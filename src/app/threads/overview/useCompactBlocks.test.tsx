@@ -26,6 +26,11 @@ const getHeight = (row: HTMLElement) =>
     : height(row.dataset.scrollAnchor) * (row.hasAttribute('inert') ? 0.96 : 1);
 
 const cardGroup = (rootIds: string[]): CompactBlockGroup[] => [{ key: 'cards', rootIds }];
+const shortTailGroups = [
+  { key: 'working', rootIds: ids.slice(0, 94) },
+  { key: 'later', rootIds: ids.slice(94, 95) },
+  { key: 'done', rootIds: ids.slice(95) },
+];
 
 type Props = {
   memory?: ScrollAnchorMemory;
@@ -512,12 +517,7 @@ it('prepares the full last screen on End across short sections, releases on scro
   const onEnd = (prepare: () => void) => {
     prepareEnd = prepare;
   };
-  const shown = [
-    { key: 'working', rootIds: ids.slice(0, 94) },
-    { key: 'later', rootIds: ids.slice(94, 95) },
-    { key: 'done', rootIds: ids.slice(95) },
-  ];
-  const grouped = mount({ shown, onEnd });
+  const grouped = mount({ shown: shortTailGroups, onEnd });
   tick(14);
   layout.scroll(grouped.view, 20 * 199.25);
   width = 320;
@@ -833,17 +833,12 @@ it('shows no spacers when a cold Back peek from a directly opened thread clamps'
   // The stub's scroll extent excludes gaps, so use none in either the fixture or its rects.
   vi.restoreAllMocks();
   setupLayout({ gap: 0, clampScrollTop: true });
-  const shown = [
-    { key: 'working', rootIds: ids.slice(0, 94) },
-    { key: 'later', rootIds: ids.slice(94, 95) },
-    { key: 'done', rootIds: ids.slice(95) },
-  ];
   const memory: ScrollAnchorMemory = new Map();
   const target = '$row95';
   takeCompactFocusRequest(memory, '!room', { eventId: target, entryKey: undefined, preview: true });
   const { container } = render(
     <PassivePeekContext.Provider value>
-      <List memory={memory} shown={shown} peekTarget={target} restoreAnchors rowGap={0} />
+      <List memory={memory} shown={shortTailGroups} peekTarget={target} restoreAnchors rowGap={0} />
     </PassivePeekContext.Provider>
   );
   const view = container.querySelector<HTMLElement>('[data-view]')!;

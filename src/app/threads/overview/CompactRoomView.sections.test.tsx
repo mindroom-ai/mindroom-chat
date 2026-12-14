@@ -601,30 +601,35 @@ describe('the Compact room in sections', () => {
     expect(document.querySelector('[data-compact-section][data-scroll-anchor]')).toBeNull();
   });
 
-  it('keeps empty and folded headers in order without stopping keyboard navigation', () => {
+  it('refreshes folded Needs you when its last card leaves', () => {
     localStorage.setItem(
       `compactRoomSections:${ME}`,
-      JSON.stringify({ v: 3, on: true, folded: ['later'] })
+      JSON.stringify({ v: 3, on: true, folded: ['needsYou', 'later'] })
     );
     const sections: CompactThreadSection[] = [
-      { id: 'needsYou', rootIds: [] },
+      { id: 'needsYou', rootIds: ['$read'] },
       { id: 'working', rootIds: ['$job'] },
       { id: 'later', rootIds: ['$snoozed'] },
       { id: 'quiet', rootIds: ['$old'] },
     ];
     state.sections = sections;
-    const { container, rerender } = render(view(['$job', '$snoozed', '$old']));
-    expect(rows()).toEqual(['#needsYou 0', '#working 1', '$job', '#later 1', '#quiet 1', '$old']);
+    const { container, rerender } = render(view(['$read', '$job', '$snoozed', '$old']));
+    expect(rows()).toEqual(['#needsYou 1', '#working 1', '$job', '#later 1', '#quiet 1', '$old']);
+    expect(header('needsYou').getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByText('threadNav.emptyNeedsYou')).toBeNull();
     const job = container.querySelector<HTMLButtonElement>('[data-thread-root-id="$job"]')!;
     act(() => {
       focusCompactCard(job);
     });
 
     state.sections = sections.map((section) =>
-      section.id === 'later' ? { ...section, rootIds: ['$snoozed', '$another'] } : section
+      section.id === 'needsYou' ? { ...section, rootIds: [] } : section
     );
-    rerender(view(['$job', '$snoozed', '$another', '$old']));
-    expect(rows()).toEqual(['#needsYou 0', '#working 1', '$job', '#later 2', '#quiet 1', '$old']);
+    rerender(view(['$job', '$snoozed', '$old']));
+    expect(rows()).toEqual(['#needsYou 0', '#working 1', '$job', '#later 1', '#quiet 1', '$old']);
+    const needsYou = container.querySelector('[data-compact-section="needsYou"]')!;
+    expect(needsYou.querySelector('button')).toBeNull();
+    expect(needsYou.contains(screen.getByText('threadNav.emptyNeedsYou'))).toBe(true);
     expect(document.activeElement).toBe(job);
     fireEvent.keyDown(job, { key: 'ArrowDown' });
     expect(document.activeElement).toBe(container.querySelector('[data-thread-root-id="$old"]'));

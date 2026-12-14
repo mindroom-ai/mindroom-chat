@@ -122,7 +122,8 @@ export function CompactRoomVerticalBody({
   // folded section or outside the filter is not), else the card the keys go to.
   const address =
     !!pushed && groupDescriptors.some(({ rootIds }) => rootIds.includes(focusRequest.eventId));
-  const blocks = useVirtualCompactList(groupDescriptors, {
+  const blocks = useVirtualCompactList({
+    groups: groupDescriptors,
     scrollRef: viewRef,
     contentRef,
     memory,
@@ -248,8 +249,7 @@ export function CompactRoomVerticalBody({
             onToggle: onToggleFold,
             scrollRef: viewRef,
             renderCard: (id) => renderRow(id, viewRef),
-            getCount: (section) => sectionCounts.get(section.id) ?? 0,
-            motionKey: sectionRowKey,
+            sectionCounts,
           })}
       </CompactCardList>
       {scrollbarClassName && (
