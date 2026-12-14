@@ -1333,6 +1333,7 @@
         "statusRuntimeMissing": "Runtime ausente"
       },
       "consent": {
+        "externalOperator": "Operador externo",
         "sharedDisclosure": "Um operador externo gerencia este agente compartilhado. Permita o acesso somente se você confiar nesse operador.",
         "fullDisclosure": "{{agent}} pode ver o seu ecrã, controlar qualquer app e executar comandos shell como o seu utilizador macOS, mesmo após reiniciar. O MindRoom não pergunta de cada vez. O macOS ainda pode pedir acesso ao ecrã. Pode interromper o acesso a qualquer momento a partir da barra de menus.",
         "reconnectDescription": "Esta ligação foi configurada com uma versão anterior do MindRoom. Volte a ligar {{agent}} uma vez para reativar o acesso total persistente.",

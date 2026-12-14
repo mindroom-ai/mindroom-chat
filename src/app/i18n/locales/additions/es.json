@@ -1333,6 +1333,7 @@
         "statusRuntimeMissing": "Falta el entorno de ejecución"
       },
       "consent": {
+        "externalOperator": "Operador externo",
         "sharedDisclosure": "Un operador externo gestiona este agente compartido. Permite el acceso solo si confías en el operador.",
         "fullDisclosure": "{{agent}} podrá ver tu pantalla, controlar cualquier app y ejecutar comandos de shell como tu usuario de macOS, incluso tras reiniciar. MindRoom no te preguntará cada vez. macOS aún puede pedir acceso a la pantalla. Puedes detener el acceso en cualquier momento desde la barra de menús.",
         "reconnectDescription": "Esta conexión se configuró con una versión anterior de MindRoom. Vuelve a conectar con {{agent}} una vez para reactivar el acceso completo persistente.",

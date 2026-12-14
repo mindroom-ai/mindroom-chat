@@ -1289,6 +1289,7 @@
         "statusRuntimeMissing": "缺少运行时"
       },
       "consent": {
+        "externalOperator": "外部运营方",
         "sharedDisclosure": "此共享代理由外部运营方运行。只有在你信任该运营方时才允许访问。",
         "fullDisclosure": "{{agent}} 可以查看你的屏幕、控制所有应用，并以你的 macOS 用户身份运行 Shell 命令，重启后也可以。MindRoom 不会每次都询问，但 macOS 仍可能请求屏幕访问权限。你可以随时从菜单栏停止访问。",
         "reconnectDescription": "此连接是使用旧版 MindRoom 设置的。请重新连接 {{agent}} 一次，以恢复持续的完全访问。",

@@ -141,6 +141,9 @@ const ACCOUNT_KEY = desktopAccountKey('https://matrix.example.org', '@alice:exam
 const SHARED_VIEWER = '@alice:mindroom.chat';
 const SHARED_DISCLOSURE =
   'An external operator runs this shared agent. Allow access only if you trust the operator.';
+const approvalSummary = () => screen.getByRole('dialog').querySelector('[data-approval-summary]');
+const approvalField = (field: string) =>
+  approvalSummary()?.querySelector(`[data-approval-field="${field}"]`);
 
 type SnapshotOverrides = {
   userId?: string;
@@ -422,6 +425,12 @@ describe('DesktopAccessModal', () => {
     const heading = within(dialog).getByRole('heading', { level: 2, name });
     expect(heading).toBe(within(dialog).getByText('Mac Computer Access'));
     expect(heading.querySelector('bdi')?.textContent).toBe('Code');
+    expect(approvalSummary()?.closest('header')).toBe(heading.closest('header'));
+    expect(approvalField('agent-id')).toMatchObject({
+      dir: 'ltr',
+      textContent: '@mindroom_code:example.org',
+    });
+    expect(approvalField('shared-warning')).toBeNull();
     const id = screen.getByTestId('desktop-access-agent-id');
     expect(id.textContent).toBe('@mindroom_code:example.org');
     expect(id.querySelector('bdi')?.dir).toBe('ltr');
@@ -465,11 +474,15 @@ describe('DesktopAccessModal', () => {
     await screen.findByRole('button', { name: 'Allow Full Access' });
     expect(screen.getByText(SHARED_DISCLOSURE)).toBeTruthy();
     expect(screen.getByTestId('desktop-access-agent-id').textContent).toBe(sharedId);
+    expect(approvalField('agent-id')?.textContent).toBe(sharedId);
+    expect(approvalField('shared-warning')?.textContent).toBe('External operator');
     expect(screen.queryByText(/Other Lark/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Choose limits...' }));
     expect(await screen.findByRole('button', { name: 'Allow with limits' })).toBeTruthy();
     expect(screen.getByText(SHARED_DISCLOSURE)).toBeTruthy();
     expect(screen.getByTestId('desktop-access-agent-id').textContent).toBe(sharedId);
+    expect(approvalField('agent-id')?.textContent).toBe(sharedId);
+    expect(approvalField('shared-warning')?.textContent).toBe('External operator');
     expect(mocks.pairAgentOnThisMac).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('radio', { name: 'Full Access until revoked' }));
     expect(screen.queryByRole('button', { name: 'Allow with limits' })).toBeNull();
@@ -624,12 +637,14 @@ describe('DesktopAccessModal', () => {
     fireEvent.click(screen.getByRole('button', { name: /@mindroom_code:example.org/ }));
     expect(await screen.findByText('Control paused')).toBeTruthy();
     expect(screen.getByRole('dialog', { name: /^Mac Computer Access\s*:\s*Code$/ })).toBeTruthy();
+    expect(approvalSummary()).toBeNull();
     expect(screen.queryByText('Full Access active')).toBeNull();
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Edit limits...' }));
     });
     expect(screen.getByRole('dialog', { name: /^Edit limits\s*:\s*Code$/ })).toBeTruthy();
+    expect(approvalField('agent-id')?.textContent).toBe('@mindroom_code:example.org');
     const full = screen.getByRole('radio', { name: 'Full Access until revoked' });
     const shell = screen.getByRole('switch', { name: 'Allow shell commands on this Mac' });
     const screenSwitch = screen.getByRole('switch', { name: 'Full screen (primary-screen)' });
@@ -1217,6 +1232,7 @@ describe('DesktopAccessModal', () => {
         expect(screen.queryByRole('button', { name: 'Switch to Full Access' })).toBeNull();
       }
 
+      expect(approvalField('agent-id')?.textContent).toBe(controller.user_id);
       fireEvent.click(screen.getByRole('button', { name: 'Reconnect for Full Access' }));
       const progress = screen.getByText('Contacting code...');
       expect(progress.closest('footer')).not.toBeNull();
@@ -2459,6 +2475,9 @@ describe('IncomingPairInviteModal', () => {
 
     const allow = await screen.findByRole('button', { name: 'Allow Full Access' });
     expect(screen.getByText(SHARED_DISCLOSURE)).toBeTruthy();
+    expect(approvalField('agent-id')?.textContent).toBe(incoming.invite.agent_user_id);
+    expect(approvalField('shared-warning')?.textContent).toBe('External operator');
+    expect(approvalField('verification-code')?.textContent).toBe(incoming.invite.sas_code);
     expect(screen.getByTestId('desktop-access-agent-id').textContent).toBe(
       incoming.invite.agent_user_id
     );
@@ -2502,7 +2521,7 @@ describe('IncomingPairInviteModal', () => {
         name: /^Pairing request\s*:\s*code\s*,\s*Chrome on Mac$/,
       })
     ).toBeTruthy();
-    expect(screen.getByText('654321')).toBeTruthy();
+    expect(screen.getByTestId('incoming-sas-code').textContent).toBe('654321');
     expectIdentity();
     expect(
       screen.getByText(
@@ -2622,6 +2641,7 @@ describe('IncomingPairInviteModal', () => {
       })
     ).toBeTruthy();
     expect(close).toHaveProperty('disabled', false);
+    expect(approvalSummary()).toBeNull();
     expectIdentity();
   });
 
@@ -2637,7 +2657,11 @@ describe('IncomingPairInviteModal', () => {
     const sharedSection = screen.getByTestId('limits-shared-section');
     await within(sharedSection).findByRole('checkbox', { name: 'Safari' });
     expectIdentity();
-    expect(screen.getByText('654321')).toBeTruthy();
+    expect(screen.getByTestId('incoming-sas-code').textContent).toBe('654321');
+    expect(approvalField('agent-id')?.textContent).toBe(sampleIncoming.invite.agent_user_id);
+    expect(approvalField('verification-code')).toMatchObject({ dir: 'ltr', textContent: '654321' });
+    expect(approvalField('requester')?.matches('bdi')).toBe(true);
+    expect(approvalField('requester')?.textContent).toBe('Chrome on Mac');
     expect(
       screen.getByText('Make sure this 6-digit code matches Chrome on Mac before approving.')
     ).toBeTruthy();

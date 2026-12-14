@@ -1289,6 +1289,7 @@
         "statusRuntimeMissing": "缺少執行環境"
       },
       "consent": {
+        "externalOperator": "外部營運方",
         "sharedDisclosure": "此共享代理由外部營運方運作。只有在你信任該營運方時才允許存取。",
         "fullDisclosure": "{{agent}} 可以查看你的螢幕、控制所有應用程式，並以你的 macOS 使用者身分執行 Shell 指令，重新開機後也可以。MindRoom 不會每次都詢問，但 macOS 仍可能要求螢幕存取權限。你可以隨時從選單列停止存取。",
         "reconnectDescription": "這個連線是使用舊版 MindRoom 設定的。請重新連線至 {{agent}} 一次，以恢復持續完整存取。",

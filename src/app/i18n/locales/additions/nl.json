@@ -1311,6 +1311,7 @@
         "statusRuntimeMissing": "Runtime ontbreekt"
       },
       "consent": {
+        "externalOperator": "Externe beheerder",
         "sharedDisclosure": "Deze gedeelde agent wordt beheerd door een externe beheerder. Sta toegang alleen toe als je de beheerder vertrouwt.",
         "fullDisclosure": "{{agent}} kan je scherm zien, elke app bedienen en shell-opdrachten uitvoeren als jouw macOS-gebruiker, ook na een herstart. MindRoom vraagt niet elke keer om toestemming. macOS kan nog steeds om schermtoegang vragen. Je kunt de toegang op elk moment stoppen via de menubalk.",
         "reconnectDescription": "Deze verbinding is ingesteld met een oudere versie van MindRoom. Verbind {{agent}} één keer opnieuw om blijvende volledige toegang weer in te schakelen.",

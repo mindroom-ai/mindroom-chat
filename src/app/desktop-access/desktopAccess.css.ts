@@ -40,6 +40,23 @@ export const PanelViewport = style({
 
 export const WrapText = style({ minInlineSize: 0, overflowWrap: 'anywhere' });
 
+export const ApprovalTitleBar = style({
+  selectors: {
+    '&&': {
+      display: 'grid',
+      gridTemplateColumns: 'minmax(0, 1fr) auto',
+      rowGap: config.space.S100,
+    },
+  },
+});
+export const ApprovalSummary = style({ gridColumn: '1 / -1', minInlineSize: 0 });
+export const ApprovalCode = style({
+  flexShrink: 0,
+  fontWeight: 600,
+  fontVariantNumeric: 'tabular-nums',
+});
+export const ApprovalRequester = style({ flex: '1 1 0', minInlineSize: 0 });
+
 export const PanelContent = style([
   WrapText,
   { display: 'flex', flexDirection: 'column', gap: config.space.S400, padding: config.space.S400 },

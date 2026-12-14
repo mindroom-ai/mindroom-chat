@@ -1311,6 +1311,7 @@
         "statusRuntimeMissing": "Laufzeit fehlt"
       },
       "consent": {
+        "externalOperator": "Externer Betreiber",
         "sharedDisclosure": "Dieser freigegebene Agent wird von einem externen Betreiber betrieben. Erlaube den Zugriff nur, wenn du dem Betreiber vertraust.",
         "fullDisclosure": "{{agent}} kann deinen Bildschirm sehen, jede App steuern und Shell-Befehle als dein macOS-Benutzer ausführen, auch nach einem Neustart. MindRoom fragt nicht jedes Mal nach. macOS kann weiterhin nach Bildschirmzugriff fragen. Du kannst den Zugriff jederzeit über die Menüleiste stoppen.",
         "reconnectDescription": "Diese Verbindung wurde mit einer älteren Version von MindRoom eingerichtet. Verbinde {{agent}} einmal neu, um den dauerhaften Vollzugriff wieder zu aktivieren.",

@@ -1,4 +1,5 @@
-import { Box, Text } from 'folds';
+import classNames from 'classnames';
+import { Box, Icon, Icons, Text } from 'folds';
 import { DialogCloseButton } from '../ui/DialogChrome';
 import { SheetTitleBar } from '../ui/DialogChrome.css';
 import { Header } from '../ui/glass/GlassPrimitives';
@@ -10,17 +11,22 @@ import * as css from './desktopAccess.css';
 export function DesktopAccessModalHeader({
   title,
   identity,
+  showApprovalSummary,
+  verificationCode,
   closeDisabled,
   onClose,
 }: {
   title: string;
-  identity?: { agentName: string; requester?: string };
+  identity?: { agentName: string; agentUserId: string; shared?: boolean; requester?: string };
+  showApprovalSummary?: boolean;
+  verificationCode?: string;
   closeDisabled?: boolean;
   onClose: () => void;
 }) {
   const dt = useDesktopT();
+  const summary = showApprovalSummary && identity;
   return (
-    <Header size="500" className={SheetTitleBar}>
+    <Header size="500" className={classNames(SheetTitleBar, summary && css.ApprovalTitleBar)}>
       <Box grow="Yes">
         <Text as="h2" size="H4" data-dialog-title="" className={css.WrapText}>
           {title}
@@ -39,11 +45,54 @@ export function DesktopAccessModalHeader({
         disabled={closeDisabled}
         onClick={onClose}
       />
+      {summary && (
+        <div className={css.ApprovalSummary} data-approval-summary="">
+          <Text as="div" size="T200" className={css.MonospaceText} truncate>
+            <bdi dir="ltr" data-approval-field="agent-id">
+              {summary.agentUserId}
+            </bdi>
+          </Text>
+          {(summary.shared || verificationCode) && (
+            <Box alignItems="Center" gap="200">
+              {summary.shared && (
+                <Text as="span" size="T200" className={css.Notice.warning}>
+                  <Icon size="100" src={Icons.Warning} aria-hidden />
+                  <span data-approval-field="shared-warning">
+                    {dt('featureUi.desktopAccess.consent.externalOperator', 'External operator')}
+                  </span>
+                </Text>
+              )}
+              {verificationCode && (
+                <Text as="span" size="T200" className={css.ApprovalCode}>
+                  <span className="visually-hidden">
+                    {dt('featureUi.desktopAccess.sas.label', 'Verification code')}
+                    {': '}
+                  </span>
+                  <code dir="ltr" data-approval-field="verification-code">
+                    {verificationCode}
+                  </code>
+                </Text>
+              )}
+              {summary.requester && (
+                <Text
+                  as="span"
+                  size="T200"
+                  priority="300"
+                  truncate
+                  className={css.ApprovalRequester}
+                >
+                  <bdi data-approval-field="requester">{summary.requester}</bdi>
+                </Text>
+              )}
+            </Box>
+          )}
+        </div>
+      )}
     </Header>
   );
 }
 
-/** Keep complete identities in the scrollable content, not in the dialog's fixed title bar. */
+/** Keep the complete, wrapping identity and disclosure in the scrollable content. */
 export function MacAccessIdentity({
   agent,
   agentUserId,

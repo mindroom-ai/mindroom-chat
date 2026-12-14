@@ -159,6 +159,8 @@ export function IncomingPairInviteModalDialog({
         <DesktopAccessModalHeader
           title={title}
           identity={identity}
+          showApprovalSummary={!outcome && !!incoming}
+          verificationCode={incoming?.invite.sas_code}
           closeDisabled={busy}
           onClose={handleClose}
         />

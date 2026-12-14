@@ -1333,6 +1333,7 @@
         "statusRuntimeMissing": "Environnement manquant"
       },
       "consent": {
+        "externalOperator": "Opérateur externe",
         "sharedDisclosure": "Un opérateur externe gère cet agent partagé. N’autorisez l’accès que si vous faites confiance à cet opérateur.",
         "fullDisclosure": "{{agent}} peut voir votre écran, contrôler chaque app et exécuter des commandes shell en tant que votre utilisateur macOS, même après un redémarrage. MindRoom ne vous demandera pas à chaque fois. macOS peut encore demander l’accès à l’écran. Vous pouvez arrêter l’accès à tout moment depuis la barre des menus.",
         "reconnectDescription": "Cette connexion a été configurée avec une ancienne version de MindRoom. Reconnectez {{agent}} une fois pour réactiver l’accès complet persistant.",

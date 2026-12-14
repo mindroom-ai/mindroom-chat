@@ -232,7 +232,8 @@ export function DesktopAccessManage({
   needsReconnectForFull,
   progressText,
   onRetry,
-  justPaired,
+  canEdit,
+  canUpgrade,
   busyAction,
   error,
   roster,
@@ -250,7 +251,8 @@ export function DesktopAccessManage({
   needsReconnectForFull: boolean;
   progressText: string | null;
   onRetry?: () => void;
-  justPaired: boolean;
+  canEdit: boolean;
+  canUpgrade: boolean;
   busyAction: DesktopAccessBusyAction | null;
   error: string | null;
   roster?: ReactNode;
@@ -264,8 +266,6 @@ export function DesktopAccessManage({
   const control = fullAccessControlState(snapshot, controllerKey);
   const guiReady = snapshot.permissions.gui_permissions_ready;
   const showActive = guiReady && (!isFullAccess || control === 'active');
-  const canEdit = !restriction && (!justPaired || pairingMissing);
-  const canUpgrade = canEdit && !pairingMissing && !isFullAccess && busyAction !== 'pair';
   // The helper can publish a new pairing ID before the Full Access handshake finishes.
   const showReconnectForFull = needsReconnectForFull || busyAction === 'reconnect';
   const busy = busyAction !== null;

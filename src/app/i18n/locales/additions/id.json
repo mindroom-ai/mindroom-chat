@@ -1289,6 +1289,7 @@
         "statusRuntimeMissing": "Runtime tidak ditemukan"
       },
       "consent": {
+        "externalOperator": "Operator eksternal",
         "sharedDisclosure": "Agen bersama ini dijalankan oleh operator eksternal. Izinkan akses hanya jika Anda memercayai operator tersebut.",
         "fullDisclosure": "{{agent}} dapat melihat layar Anda, mengontrol setiap aplikasi, dan menjalankan perintah shell sebagai pengguna macOS Anda, termasuk setelah mulai ulang. MindRoom tidak akan meminta izin setiap kali. macOS masih dapat meminta akses layar. Hentikan akses kapan saja dari bilah menu.",
         "reconnectDescription": "Koneksi ini disiapkan dengan MindRoom versi lama. Sambungkan ulang {{agent}} sekali untuk mengaktifkan kembali Akses Penuh yang persisten.",

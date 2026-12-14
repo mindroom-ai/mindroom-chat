@@ -26,6 +26,7 @@ import {
 import {
   controllerNeedsReconnectForFullAccess,
   findPairedController,
+  isControllerFullAccess,
   resolveRoomAgents,
   useDesktopT,
   type RoomAgentMember,
@@ -277,6 +278,26 @@ export function DesktopAccessModalContent({
     'featureUi.desktopAccess.ownership.unowned',
     'This agent does not belong to your account or a linked Local MindRoom installation.'
   );
+  const restriction =
+    unavailable ??
+    (ownedAgent
+      ? undefined
+      : ownership.kind === 'error'
+        ? ownershipError
+        : ownership.kind === 'loading'
+          ? loadingLabel
+          : unownedAgent);
+  const canEdit = !restriction && (!justPaired || pairingMissing);
+  // Use the same gate for the Manage upgrade action and its approval summary.
+  const canUpgrade =
+    canEdit &&
+    !pairingMissing &&
+    pairedController !== undefined &&
+    !isControllerFullAccess(snapshot, pairedController.controller_key) &&
+    busyAction !== 'pair';
+  const showApprovalSummary =
+    desktopAvailable &&
+    (limitsOpen || (pairedController ? canUpgrade : !resumeKey && !unavailable && !!ownedAgent));
   const openLimits = () => {
     if (!activeAgent) return;
     setSelectedAgent(activeAgent);
@@ -447,15 +468,6 @@ export function DesktopAccessModalContent({
     }
 
     if (pairedController && snapshot) {
-      const restriction =
-        unavailable ??
-        (ownedAgent
-          ? undefined
-          : ownership.kind === 'error'
-            ? ownershipError
-            : ownership.kind === 'loading'
-              ? loadingLabel
-              : unownedAgent);
       return (
         <DesktopAccessManage
           intro={intro}
@@ -467,7 +479,8 @@ export function DesktopAccessModalContent({
           needsReconnectForFull={needsReconnectForFull}
           progressText={progressText}
           onRetry={!unavailable && ownership.kind === 'error' ? ownership.retry : undefined}
-          justPaired={justPaired}
+          canEdit={canEdit}
+          canUpgrade={canUpgrade}
           busyAction={busyAction}
           error={error}
           onClose={handleClose}
@@ -503,7 +516,14 @@ export function DesktopAccessModalContent({
     <>
       <DesktopAccessModalHeader
         title={title}
-        identity={activeAgent && { agentName: activeAgent.displayName }}
+        identity={
+          activeAgent && {
+            agentName: activeAgent.displayName,
+            agentUserId: activeAgent.userId,
+            shared,
+          }
+        }
+        showApprovalSummary={showApprovalSummary}
         onClose={handleClose}
       />
       {renderContent()}
