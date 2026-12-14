@@ -31,7 +31,7 @@ test('Compact saved views support room presets and strip cross-room filters', as
   test.setTimeout(120_000);
   test.skip(!(await disposableHomeserverIsUp()), 'Disposable Matrix homeserver is not running');
   const user = await registerDisposableUser(`sv_${randomUUID().slice(0, 8)}`, 'e2e-saved-views');
-  const agent = await registerAgentAccount(HOMESERVER, 'stencil');
+  const agent = await registerAgentAccount(HOMESERVER, 'gardener');
   const read = await createThreadFixture(HOMESERVER, user.accessToken, {
     name: 'Garden Club',
     invite: [agent.userId],
