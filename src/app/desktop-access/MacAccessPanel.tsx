@@ -28,7 +28,9 @@ export function MacAccessPanel({
   return (
     <SheetScrollArea scrollRef={scrollRef}>
       {header}
-      <div className={classNames(css.PanelContent, header && css.ManageContent)}>{children}</div>
+      <div className={classNames(css.PanelContent, header ? css.ManageContent : undefined)}>
+        {children}
+      </div>
       <Box as="footer" className={SheetFooter} direction="Column" gap="200">
         {inlineActions && feedback}
         <SheetActions layout={inlineActions ? 'inline' : 'stacked'}>

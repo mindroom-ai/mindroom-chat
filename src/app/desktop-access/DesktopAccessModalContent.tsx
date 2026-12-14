@@ -67,6 +67,7 @@ export function DesktopAccessModalContent({
   onLimitsOpenChange,
 }: DesktopAccessModalContentProps) {
   const dt = useDesktopT();
+  // The dialog keeps this label reference when its heading moves into the Manage scroll area.
   const titleId = useId();
   const setSettingsModal = useSetAtom(settingsModalAtom);
   const desktopAvailable = isDesktopAccessAvailable();
@@ -323,14 +324,7 @@ export function DesktopAccessModalContent({
     !relayTarget &&
     !limitsOpen &&
     (agents.length === 0 || (activeAgent && !ownedAgent && !pairedController));
-  const manage = Boolean(
-    activeAgent &&
-    desktopAvailable &&
-    pairedController &&
-    snapshot &&
-    !limitsOpen &&
-    !showBlockedAgent
-  );
+  const manage = Boolean(desktopAvailable && pairedController && !limitsOpen && !showBlockedAgent);
   const scrollTitle = manage && !showApprovalSummary;
   const title = limitsOpen
     ? pairedController

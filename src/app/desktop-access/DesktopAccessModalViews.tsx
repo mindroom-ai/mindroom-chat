@@ -275,16 +275,44 @@ export function DesktopAccessManage({
   const inlineActions = !canUpgrade && !pairingMissing;
   const done = (
     <MacAccessButton
+      key="done"
       tone={inlineActions || pairingMissing ? 'neutral' : 'primary'}
-      fill={pairingMissing ? 'None' : inlineActions ? 'Soft' : 'Solid'}
+      fill={pairingMissing ? 'None' : undefined}
       disabled={busy}
       onClick={onClose}
     >
       {dt('featureUi.desktopAccess.actions.done', 'Done')}
     </MacAccessButton>
   );
+  const edit = canEdit && (
+    <MacAccessButton
+      key="edit"
+      tone={pairingMissing ? 'primary' : 'neutral'}
+      fill={inlineActions ? 'None' : undefined}
+      disabled={busy}
+      pending={busyAction === 'pair-again'}
+      onClick={onEdit}
+    >
+      {pairingMissing
+        ? dt('featureUi.desktopAccess.computers.pairAgain', 'Pair this Mac again')
+        : dt('featureUi.desktopAccess.actions.editLimits', 'Edit limits...')}
+    </MacAccessButton>
+  );
+  const upgrade = canUpgrade && (
+    <MacAccessButton
+      key="upgrade"
+      disabled={busy}
+      pending={busyAction === (showReconnectForFull ? 'reconnect' : 'update')}
+      onClick={onUpgrade}
+    >
+      {showReconnectForFull
+        ? dt('featureUi.desktopAccess.actions.reconnectForFull', 'Reconnect for Full Access')
+        : dt('featureUi.desktopAccess.actions.switchToFull', 'Switch to Full Access')}
+    </MacAccessButton>
+  );
   const disconnect = onDisconnect && (
     <MacAccessButton
+      key="disconnect"
       tone="critical"
       fill="None"
       disabled={busy}
@@ -294,6 +322,12 @@ export function DesktopAccessManage({
       {dt('featureUi.desktopAccess.actions.disconnect', 'Disconnect')}
     </MacAccessButton>
   );
+  // Keep the same controls mounted when an ownership result adds or removes the upgrade action.
+  const actions = inlineActions
+    ? [disconnect, edit, done]
+    : pairingMissing
+      ? [edit, disconnect, done]
+      : [done, edit, upgrade, disconnect];
   return (
     <MacAccessPanel
       header={header}
@@ -304,40 +338,7 @@ export function DesktopAccessManage({
           {error && <MacAccessNotice tone="critical">{error}</MacAccessNotice>}
         </>
       }
-      footer={
-        <>
-          {inlineActions ? disconnect : !pairingMissing && done}
-          {canEdit && (
-            <MacAccessButton
-              tone={pairingMissing ? 'primary' : 'neutral'}
-              fill={inlineActions ? 'None' : undefined}
-              disabled={busy}
-              pending={busyAction === 'pair-again'}
-              onClick={onEdit}
-            >
-              {pairingMissing
-                ? dt('featureUi.desktopAccess.computers.pairAgain', 'Pair this Mac again')
-                : dt('featureUi.desktopAccess.actions.editLimits', 'Edit limits...')}
-            </MacAccessButton>
-          )}
-          {canUpgrade && (
-            <MacAccessButton
-              disabled={busy}
-              pending={busyAction === (showReconnectForFull ? 'reconnect' : 'update')}
-              onClick={onUpgrade}
-            >
-              {showReconnectForFull
-                ? dt(
-                    'featureUi.desktopAccess.actions.reconnectForFull',
-                    'Reconnect for Full Access'
-                  )
-                : dt('featureUi.desktopAccess.actions.switchToFull', 'Switch to Full Access')}
-            </MacAccessButton>
-          )}
-          {!inlineActions && disconnect}
-          {(inlineActions || pairingMissing) && done}
-        </>
-      }
+      footer={actions}
     >
       <MacAccessIdentity
         {...identity}
