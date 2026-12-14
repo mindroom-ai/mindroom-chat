@@ -1627,6 +1627,8 @@ const makeRoom = ({
     },
     findEventById: findEventById ?? ((eventId: string) => getEventFromTimelines(eventId)),
     getEventReadUpTo: (): string | null | undefined => undefined,
+    getOldestThreadedReceiptTs: () => Infinity,
+    getThreadUnreadNotificationCount: () => 0,
     getLiveTimeline: () => roomLiveTimeline,
     getJoinedMembers: () => joinedMembers.map((userId) => ({ userId })),
     getMember: (userId: string) => ({ name: userId }),
@@ -1762,7 +1764,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  mountedRenderers.forEach((renderer) => renderer.unmount());
+  act(() => mountedRenderers.forEach((renderer) => renderer.unmount()));
   mountedRenderers.clear();
 });
 let useThreadAwareTimelineRefreshHook: typeof useThreadAwareTimelineRefresh | undefined;
