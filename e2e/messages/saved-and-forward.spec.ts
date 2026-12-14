@@ -475,17 +475,16 @@ test.describe('Forward on a short touch viewport', () => {
         await expect(menu).toBeHidden();
       };
       const send = dialog.getByRole('button', { name: 'Send', exact: true });
-      const disclosure = dialog.getByText(
-        /shares the source room and message IDs.*even people who don't have access/
-      );
+      const sourceLink = dialog.getByRole('switch', { name: 'Include source link' });
+      const disclosureText =
+        /shares the source room and message IDs.*even people who don't have access/;
+      const disclosure = dialog.getByText(disclosureText);
       const warning = dialog.getByText('This message is too large to forward as one event.');
       const expectPinnedFooter = async (overflow = false) => {
-        await expect(disclosure).toBeInViewport({ ratio: 1 });
         await expect(send).toBeInViewport({ ratio: 1 });
         if (overflow) await expect(warning).toBeInViewport({ ratio: 1 });
         else await expect(warning).toBeHidden();
       };
-      const sourceLink = dialog.getByRole('switch', { name: 'Include source link' });
       const consentLabel = 'Allow agents in this destination to respond';
       const consent = dialog.getByRole('checkbox', { name: consentLabel });
       const consentText = dialog.getByText(consentLabel, { exact: true });
@@ -505,7 +504,11 @@ test.describe('Forward on a short touch viewport', () => {
       await selectDestination('Spare notebook');
       await selectDestination('Field notes');
       await selectTimeline();
-      await expect(sourceLink).toHaveAccessibleDescription(/source room and message IDs/);
+      // Leave room below the switch for its disclosure inside the scrolling body.
+      await sourceLink.evaluate((element) => element.scrollIntoView({ block: 'start' }));
+      await expect(sourceLink).toBeInViewport({ ratio: 1 });
+      await expect(disclosure).toBeInViewport({ ratio: 1 });
+      await expect(sourceLink).toHaveAccessibleDescription(disclosureText);
       await expect(consent).not.toBeChecked();
       await sourceLink.tap();
       await expect(sourceLink).toHaveAttribute('aria-checked', 'true');
@@ -520,7 +523,7 @@ test.describe('Forward on a short touch viewport', () => {
       await note.fill('x'.repeat(41_000));
       await expect(send).toBeDisabled();
       await expectPinnedFooter(true);
-      // Change destinations in both directions while the disclosure and warning are pinned.
+      // Change destinations in both directions while the size warning stays pinned.
       await selectDestination('Spare notebook');
       await expectPinnedFooter(true);
       await selectDestination('Field notes');

@@ -25,6 +25,7 @@ const face = createVar();
 const bezel = createVar();
 const accent = createVar();
 const roomHighlight = createVar();
+const roomGlyph = createVar();
 const alert = createVar();
 const caution = createVar();
 /** What sits on a solid accent, such as the send arrow or the resolved-thread check. */
@@ -64,6 +65,7 @@ const lightColors = {
   [bezel]: `0 0 0 ${toRem(1)} rgba(0, 0, 0, 0.07), 0 ${toRem(1)} ${toRem(2)} rgba(0, 0, 0, 0.14)`,
   [accent]: '#694CCD',
   [roomHighlight]: tint(accent, 15),
+  [roomGlyph]: accent,
   [alert]: '#D70015',
   [caution]: '#C93400',
 };
@@ -84,6 +86,8 @@ const darkColors = {
   )} rgba(0, 0, 0, 0.3)`,
   [accent]: '#7860E0',
   [roomHighlight]: tint(accent, 23),
+  // Keep the check and sigil legible over the lavender tint.
+  [roomGlyph]: '#B6A5FF',
   [alert]: '#FF6961',
   [caution]: '#FFB340',
 };
@@ -575,10 +579,10 @@ export const Option = style({
 export const Sigil = style({
   color: dim,
   fontWeight: 500,
-  selectors: { [`${Option}[aria-selected="true"] &`]: { color: accent } },
+  selectors: { [`${Option}[aria-selected="true"] &`]: { color: roomGlyph } },
 });
 
 export const OptionName = style({ ...oneLine, flexGrow: 1, minInlineSize: 0 });
 
 /** The check of the room entries go to now. */
-export const OptionCurrent = style({ flexShrink: 0, color: accent });
+export const OptionCurrent = style({ flexShrink: 0, color: roomGlyph });
