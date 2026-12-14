@@ -32,6 +32,7 @@ import { DEFAULT_RECENTLY_OPENED_THREAD_LIMIT } from '../sidebar/threads/Recentl
 import { ownDirectionLine, revealDirectionControls } from '../ui/directional';
 import { MenuItem } from '../ui/glass/GlassPrimitives';
 import { PickerPopover, usePicker } from '../ui/kit/PickerPopover';
+import type { InRoomEventRoute } from '../timeline/inRoomEventRoute';
 import { titlebarPlaceKey, useTitlebarVisits, type TitlebarVisit } from './titlebarVisits';
 import * as css from './DesktopTitlebarControls.css';
 
@@ -252,9 +253,13 @@ const focusFirstRow = (menu: HTMLDivElement) => {
   return first !== null;
 };
 
-export function TitlebarRecentlyOpened() {
+export function TitlebarRecentlyOpened({
+  inRoomEventRoute,
+}: {
+  inRoomEventRoute: InRoomEventRoute | undefined;
+}) {
   const { t } = useTranslation();
-  const { visits, currentKey } = useTitlebarVisits();
+  const { visits, currentKey } = useTitlebarVisits(inRoomEventRoute);
   const { key } = useLocation();
   const paletteOpen = useAtomValue(commandPaletteOpenAtom) !== undefined;
   const { triggerProps, popoverProps, toggle } = usePicker('menu', paletteOpen);

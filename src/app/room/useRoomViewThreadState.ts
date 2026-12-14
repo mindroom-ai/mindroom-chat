@@ -1,5 +1,4 @@
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
-import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import {
   type Dispatch,
@@ -37,8 +36,6 @@ import { useAllThreadsUnderLayer } from '../threads/all/allThreadsUnderLayerCont
 import { useEdgeSwipeBack } from '../navigation/useEdgeSwipeBack';
 import { useEdgeSwipeForward } from '../navigation/useEdgeSwipeForward';
 import { conversationBehindPanelAtom } from '../navigation/conversationCover';
-import { bumpRecentThread } from '../event-store/threads/recentThreads';
-import { resolveRecentThreadSummaryText } from '../event-store/threads/recentThreadSummaryUtils';
 import { lastExitedThreadAtom } from '../threads/lastExitedThread';
 import {
   getLocationRoomThreadExitTarget,
@@ -89,6 +86,7 @@ import {
 import { loadLatestCachedThreadEvents } from '../event-store/cache/eventRepository';
 import { useViewScopedState } from '../timeline/roomTimelineViewScope';
 import { useRoomViewMode } from '../navigation/useRoomViewMode';
+import { useRecordRecentThread } from './useRecordRecentThread';
 
 export type LiveRoomPeekFocus = {
   eventId: string;
@@ -163,7 +161,6 @@ export const useRoomViewThreadState = ({
   threadId,
 }: UseRoomViewThreadStateOptions): RoomViewThreadState => {
   const { roomId } = room;
-  const t = useTranslation().t;
   const mx = useMatrixClient();
   const userId = mx.getSafeUserId();
   const sessionId = useMemo(() => createSessionId(mx.getHomeserverUrl(), userId), [mx, userId]);
@@ -221,23 +218,6 @@ export const useRoomViewThreadState = ({
   });
   const threadRootId = useThreadRootEvent(room, threadId);
   const effectiveThreadId = threadRootId ?? threadId;
-  const resolvedThreadRootEvent = effectiveThreadId
-    ? (room.getThread(effectiveThreadId)?.rootEvent ?? room.findEventById(effectiveThreadId))
-    : undefined;
-  const threadSummaryInfo = effectiveThreadId ? summaryMap.get(effectiveThreadId) : undefined;
-  const recentThreadSummaryText = useMemo(
-    () =>
-      effectiveThreadId
-        ? resolveRecentThreadSummaryText({
-            room,
-            threadRootId: effectiveThreadId,
-            rootEvent: resolvedThreadRootEvent,
-            summaryInfo: threadSummaryInfo,
-            t,
-          })
-        : undefined,
-    [effectiveThreadId, resolvedThreadRootEvent, room, t, threadSummaryInfo]
-  );
 
   // Leaving a thread leads to its room, except when opened from an All Threads overview, where it
   // returns with the overview's selection intact. Opened from the room or an overview, it steps
@@ -702,14 +682,12 @@ export const useRoomViewThreadState = ({
     });
   }, [effectiveThreadId, eventId, location, locationState, navigateRoomThread, roomId, threadId]);
 
-  useEffect(() => {
-    if (effectiveViewMode === 'classic' || !isConfirmedMatrixEventId(effectiveThreadId)) return;
-    // An address that pairs the room with another room's thread leaves no entry.
-    const threadRoom = findThreadRoom(mx.getRooms(), effectiveThreadId);
-    if (threadRoom && threadRoom.roomId !== roomId) return;
-
-    bumpRecentThread(roomId, effectiveThreadId, undefined, recentThreadSummaryText);
-  }, [effectiveThreadId, effectiveViewMode, mx, recentThreadSummaryText, roomId]);
+  useRecordRecentThread(
+    room,
+    threadId,
+    effectiveViewMode === 'classic' ? undefined : effectiveThreadId,
+    effectiveThreadId ? summaryMap.get(effectiveThreadId) : undefined
+  );
 
   return {
     effectiveThreadId,

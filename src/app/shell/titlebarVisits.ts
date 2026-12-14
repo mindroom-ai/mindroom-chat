@@ -11,6 +11,8 @@ import { resolveKnownRoomId } from '../navigation/useResolvedRoomIdOrAlias';
 import { routeSegment } from '../navigation/useRoomRouteParams';
 import { isAllThreadsPage, isReturnToRoom, isSpaceThreadsPage } from '../routes/historyStack';
 import { isRoomIdOrAliasSegment } from '../routes/pathUtils';
+import { parseCrossRoomForkParams } from '../event-store/threads/threadFork';
+import type { InRoomEventRoute } from '../timeline/inRoomEventRoute';
 
 type Place =
   | { kind: 'overview'; roomId?: string }
@@ -25,7 +27,11 @@ const joinedRoom = (mx: MatrixClient, id: string | undefined) => {
   return room && isJoinedRoom(room) ? room : undefined;
 };
 
-function titlebarPlace(mx: MatrixClient, location: Location): Place | undefined {
+function titlebarPlace(
+  mx: MatrixClient,
+  location: Location,
+  inRoomEventRoute: InRoomEventRoute | undefined
+): Place | undefined {
   if (isAllThreadsPage(location)) return { kind: 'overview' };
   const section = routeSegment(location.pathname, 1) ?? '';
   const roomSegment = routeSegment(location.pathname, 2) ?? '';
@@ -55,12 +61,24 @@ function titlebarPlace(mx: MatrixClient, location: Location): Place | undefined 
       threadId: getResolvedRecentThreadRootId(room, threadId),
     };
   }
-  // A bare event permalink can be about to replace itself with a thread. Only a room address
-  // or an in-room focus/return is evidence that the person visited the room itself.
+  const forkDraft = parseCrossRoomForkParams(
+    {
+      threadId,
+      forkRoom: search.get('forkRoom'),
+      forkThread: search.get('forkThread'),
+      forkAt: search.get('forkAt'),
+    },
+    room.roomId
+  );
+  if (forkDraft) return undefined;
+
+  // Until the timeline has resolved a bare permalink it can still redirect into a thread.
+  const eventId = routeSegment(location.pathname, 3);
   if (
-    routeSegment(location.pathname, 3) &&
+    eventId &&
     search.get('focusEvent') !== '1' &&
-    !isReturnToRoom(location.state)
+    !isReturnToRoom(location.state) &&
+    !(inRoomEventRoute?.roomId === room.roomId && inRoomEventRoute.eventId === eventId)
   ) {
     return undefined;
   }
@@ -68,12 +86,12 @@ function titlebarPlace(mx: MatrixClient, location: Location): Place | undefined 
 }
 
 /** Room and overview visits supplement the account's existing thread recents. No second disk store. */
-export function useTitlebarVisits() {
+export function useTitlebarVisits(inRoomEventRoute: InRoomEventRoute | undefined) {
   const mx = useMatrixClient();
   const location = useLocation();
   // Recheck the route when a room joins or leaves, without polling or fetching aliases.
   useAtomValue(allRoomsAtom);
-  const place = titlebarPlace(mx, location);
+  const place = titlebarPlace(mx, location, inRoomEventRoute);
   const key = place && titlebarPlaceKey(place);
   const previous = useRef<string>(undefined);
   const [visits, setVisits] = useState<TitlebarVisit[]>([]);

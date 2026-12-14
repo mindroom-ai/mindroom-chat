@@ -2,7 +2,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Provider, createStore } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
-import { BrowserRouter, Link } from 'react-router-dom';
+import { useContext } from 'react';
+import { BrowserRouter, Link, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { commandPaletteOpenAtom } from '../command-palette/commandPaletteState';
 import { makeRecentThreadsAtom } from '../event-store/threads/recentThreads';
@@ -11,6 +12,7 @@ import { allRoomsAtom } from '../matrix/state/roomList';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import type { DesktopBridge } from '../lib/desktopBridge';
 import { DesktopPageNavContext, type DesktopPageNav } from '../sidebar/desktopPageNavState';
+import { InRoomEventRouteContext } from '../timeline/inRoomEventRoute';
 import { DesktopTitlebarControls } from './DesktopTitlebarControls';
 
 vi.unmock('../ui/glass/GlassPrimitives');
@@ -78,6 +80,17 @@ const CONTROLS = '[data-titlebar-controls]';
 const setCustomTitlebar = (customTitlebar: boolean) =>
   vi.stubGlobal('mindroomDesktop', { customTitlebar } satisfies Partial<DesktopBridge>);
 
+const roomMessage = `/home/${PEOPLE}/$message`;
+
+function SettleRoomMessage() {
+  const publish = useContext(InRoomEventRouteContext);
+  return useLocation().pathname === roomMessage ? (
+    <button type="button" onClick={() => publish?.({ roomId: PEOPLE, eventId: '$message' })}>
+      Resolve room message
+    </button>
+  ) : null;
+}
+
 const frame = (pageNav: Partial<DesktopPageNav> = {}, next = '/next', store = createStore()) => (
   <Provider store={store}>
     <MatrixClientProvider value={mx}>
@@ -92,12 +105,21 @@ const frame = (pageNav: Partial<DesktopPageNav> = {}, next = '/next', store = cr
             ...pageNav,
           }}
         >
-          <DesktopTitlebarControls />
-          <Link to={next}>Next page</Link>
-          <Link to={`/home/${ROOM}`}>Room</Link>
-          <Link to={`/direct/${PEOPLE}?threadId=$sample`}>Thread</Link>
-          <Link to={`/${SPACE}/threads/`}>Space threads</Link>
-          <Link to="/threads/">Global threads</Link>
+          <DesktopTitlebarControls>
+            <Link to={next}>Next page</Link>
+            <Link to={`/home/${ROOM}`}>Room</Link>
+            <Link to={`/direct/${PEOPLE}?threadId=$sample`}>Thread</Link>
+            <Link to={`/${SPACE}/threads/`}>Space threads</Link>
+            <Link to="/threads/">Global threads</Link>
+            <Link to={roomMessage}>Room message</Link>
+            <SettleRoomMessage />
+            <Link to={`/direct/${PEOPLE}?forkRoom=${ROOM}&forkThread=$sample&forkAt=$point`}>
+              Cross-room fork
+            </Link>
+            <Link to={`/home/${ROOM}`} replace>
+              Cancel fork
+            </Link>
+          </DesktopTitlebarControls>
         </DesktopPageNavContext>
       </BrowserRouter>
     </MatrixClientProvider>
@@ -232,6 +254,41 @@ describe('DesktopTitlebarControls', () => {
     expect(screen.queryByRole('menu')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     await waitFor(() => expect(window.location.pathname).toBe('/threads/'));
+  });
+
+  it('records a settled bare event permalink as a room visit and omits it while current', () => {
+    const store = createStore();
+    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [PEOPLE] });
+    render(frame({}, '/next', store));
+    const openRecents = () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Recently opened' }));
+      return within(screen.getByRole('menu', { name: 'Recently opened' }));
+    };
+
+    fireEvent.click(screen.getByRole('link', { name: 'Room message' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Resolve room message' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Global threads' }));
+    expect(openRecents().getByRole('menuitem', { name: /Sample people/ })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('link', { name: 'Room message' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Resolve room message' }));
+    const menu = openRecents();
+    expect(menu.getByRole('menuitem', { name: /All threads/ })).toBeTruthy();
+    expect(menu.queryByRole('menuitem', { name: /Sample people/ })).toBeNull();
+  });
+
+  it('does not record the destination room when a cross-room fork is opened and canceled', () => {
+    const store = createStore();
+    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [ROOM, PEOPLE] });
+    render(frame({ canCollapse: false }, '/next', store));
+    for (const name of ['Room', 'Cross-room fork', 'Cancel fork', 'Global threads']) {
+      fireEvent.click(screen.getByRole('link', { name, exact: true }));
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'Recently opened' }));
+    const menu = within(screen.getByRole('menu', { name: 'Recently opened' }));
+    expect(menu.getByRole('menuitem', { name: /Sample room/ })).toBeTruthy();
+    expect(menu.queryByRole('menuitem', { name: /Sample people/ })).toBeNull();
   });
 
   it('tracks Navigation API entry changes and calls history only for enabled buttons', () => {

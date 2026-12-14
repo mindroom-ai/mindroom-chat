@@ -82,30 +82,31 @@ export function SignedInChrome() {
     <ClientBindAtoms>
       <ClientShell>
         <NavigationProvider>
-          <DesktopTitlebarControls />
-          <FloatingCardsContext value={floating}>
-            <MembersOverlayFollowsNavigation />
-            <ClientLayout
-              nav={<RailBesidePage rail={nav} />}
-              phoneTopBar={<PhoneTopBar />}
-              phoneNavDrawer={<PhoneNavDrawer nav={nav} />}
-              className={floating ? FloatingShell : undefined}
-              renderPage={(page, { waitingForAlias }) => (
-                <AllThreadsStage
-                  page={page}
-                  threads={<AllThreadsPage />}
-                  waitingForAlias={waitingForAlias}
-                />
-              )}
-            >
-              {/* A page whose code is still loading leaves the rail and dialogs in place. */}
-              <Suspense fallback={null}>
-                <Outlet />
-              </Suspense>
-            </ClientLayout>
-            {/* A live voice recording or dictation belongs to the account, not to a page. */}
-            <LiveCaptureIndicator />
-          </FloatingCardsContext>
+          <DesktopTitlebarControls>
+            <FloatingCardsContext value={floating}>
+              <MembersOverlayFollowsNavigation />
+              <ClientLayout
+                nav={<RailBesidePage rail={nav} />}
+                phoneTopBar={<PhoneTopBar />}
+                phoneNavDrawer={<PhoneNavDrawer nav={nav} />}
+                className={floating ? FloatingShell : undefined}
+                renderPage={(page, { waitingForAlias }) => (
+                  <AllThreadsStage
+                    page={page}
+                    threads={<AllThreadsPage />}
+                    waitingForAlias={waitingForAlias}
+                  />
+                )}
+              >
+                {/* A page whose code is still loading leaves the rail and dialogs in place. */}
+                <Suspense fallback={null}>
+                  <Outlet />
+                </Suspense>
+              </ClientLayout>
+              {/* A live voice recording or dictation belongs to the account, not to a page. */}
+              <LiveCaptureIndicator />
+            </FloatingCardsContext>
+          </DesktopTitlebarControls>
         </NavigationProvider>
       </ClientShell>
     </ClientBindAtoms>
