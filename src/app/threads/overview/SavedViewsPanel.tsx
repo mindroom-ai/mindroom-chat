@@ -135,7 +135,7 @@ export function SavedViewsPanel({
     return (
       <form
         key={view.id}
-        className={shared.OptionRow}
+        className={editing ? css.SavedViewForm : shared.OptionRow}
         onSubmit={(event) => submitName(event, view.id)}
       >
         {editing ? (
@@ -202,11 +202,12 @@ export function SavedViewsPanel({
         if (target instanceof Element && target.closest('button')) event.preventDefault();
       }}
     >
-      <form className={shared.OptionRow} onSubmit={submitName}>
+      <form className={css.SavedViewForm} onSubmit={submitName}>
         <div className={css.SavedViewField}>
           <TextField
             {...nameInput}
             ref={saveInput}
+            className={css.SavedViewSaveInput}
             disabled={!canSave}
             ariaLabel={t('allThreads.views.name')}
             placeholder={canSave ? t('allThreads.views.saveCurrent') : undefined}

@@ -358,6 +358,7 @@ export const BoundedPopover = style({
   boxSizing: 'border-box',
 });
 
+const PHONE_SEARCH_SIZE = toRem(36);
 export const InfoButton = style([
   touchTarget('0px', '', { blockReach: toRem(8) }),
   touchTarget(toRem(6), '[aria-expanded="false"]', { blockReach: toRem(8) }),
@@ -365,9 +366,9 @@ export const InfoButton = style([
     display: 'inline-grid',
     placeItems: 'center',
     boxSizing: 'border-box',
-    width: TOOLBAR_CONTROL_SIZE,
-    height: TOOLBAR_CONTROL_SIZE,
-    minWidth: TOOLBAR_CONTROL_SIZE,
+    inlineSize: TOOLBAR_CONTROL_SIZE,
+    blockSize: TOOLBAR_CONTROL_SIZE,
+    minInlineSize: TOOLBAR_CONTROL_SIZE,
     border: `${config.borderWidth.B300} solid transparent`,
     borderRadius: config.radii.R400,
     backgroundColor: 'transparent',
@@ -390,6 +391,15 @@ export const InfoButton = style([
       },
     },
     '@media': {
+      '(pointer: coarse)': {
+        selectors: {
+          '&[aria-expanded="true"]': {
+            inlineSize: PHONE_SEARCH_SIZE,
+            blockSize: PHONE_SEARCH_SIZE,
+            borderRadius: toRem(10),
+          },
+        },
+      },
       '(hover: hover)': {
         selectors: { '&:hover': { backgroundColor: color.SurfaceVariant.ContainerHover } },
       },
@@ -475,6 +485,10 @@ export const SearchContainer = style({
 });
 export const SearchInput = style({
   '@media': {
+    '(pointer: coarse)': {
+      // Override the field kit's TouchControl minimum.
+      selectors: { '&&&': { minBlockSize: PHONE_SEARCH_SIZE } },
+    },
     'not all and (pointer: coarse)': {
       selectors: { '&&': { minBlockSize: TOOLBAR_CONTROL_SIZE } },
     },

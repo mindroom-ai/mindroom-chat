@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { COMPACT_VIEW, expectCompactCardCount } from '../helpers/compactCards';
 import {
@@ -27,8 +27,7 @@ const MIXED = 'Stencil review';
 const SAVED = 'Garden follow-up';
 const RENAMED = 'Weekly Triage';
 
-test('Compact saved views support room presets and strip cross-room filters', async ({ page }) => {
-  test.setTimeout(120_000);
+const openSavedViewsRoom = async (page: Page) => {
   test.skip(!(await disposableHomeserverIsUp()), 'Disposable Matrix homeserver is not running');
   const user = await registerDisposableUser(`sv_${randomUUID().slice(0, 8)}`, 'e2e-saved-views');
   const agent = await registerAgentAccount(HOMESERVER, 'gardener');
@@ -73,9 +72,51 @@ test('Compact saved views support room presets and strip cross-room filters', as
   await page.goto(`/home/${encodeURIComponent(read.roomId)}/`);
   const compact = page.locator(COMPACT_VIEW);
   await expectCompactCardCount(compact, 2, { timeout: 60_000 });
+  return { compact, read, unread, overview: threadOverview(page) };
+};
+
+const expectFormHeights = (input: Locator, ...heights: number[]) =>
+  expect
+    .poll(() =>
+      input.evaluate((el) => {
+        const buttons = el.closest('form')!.querySelectorAll('button');
+        return [el.parentElement!, ...buttons].map(
+          (control) => control.getBoundingClientRect().height
+        );
+      })
+    )
+    .toEqual(heights);
+
+const expectIsolatedTouchTarget = async (button: Locator) => {
+  await button.scrollIntoViewIfNeeded();
+  await expect
+    .poll(() =>
+      button.evaluate((el) => {
+        const { x, y, width, height } = el.getBoundingClientRect();
+        // Probe 1px inside a 44px target so rounding at a shared row edge does not count as overlap.
+        const offsets = [
+          [-21, 0],
+          [21, 0],
+          [0, -21],
+          [0, 21],
+        ] as const;
+        return offsets.map(([dx, dy]) => {
+          const hits = document.elementsFromPoint(x + width / 2 + dx, y + height / 2 + dy);
+          return (
+            el.contains(hits[0] ?? null) &&
+            hits.filter((hit) => hit.matches('form button')).length === 1
+          );
+        });
+      })
+    )
+    .toEqual([true, true, true, true]);
+};
+
+test('Compact saved views support room presets and strip cross-room filters', async ({ page }) => {
+  test.setTimeout(120_000);
+  const { compact, read, unread, overview } = await openSavedViewsRoom(page);
   const readCard = compact.locator(`[data-thread-root-id="${read.rootId}"]`);
   const unreadCard = compact.locator(`[data-thread-root-id="${unread.rootId}"]`);
-  const overview = threadOverview(page);
   const saved = await openFilterFacet(overview, 'Saved');
   const chips = saved.locator('[data-active-filter-chips]');
   const trigger = overview.locator('[data-filters-button]');
@@ -91,10 +132,12 @@ test('Compact saved views support room presets and strip cross-room filters', as
   await closeFilterPopover(overview);
 
   await saveCurrentThreadFilter(overview, SAVED);
+  await expectFormHeights(saved.getByRole('textbox', { name: 'View name', exact: true }), 34, 34);
   await expect(chip(SAVED)).toBeVisible();
   await expect(trigger).toHaveAccessibleName(`Filters ${SAVED}`);
   await button(`Rename ${SAVED}`).click();
   const name = saved.getByRole('textbox', { name: `Rename ${SAVED}`, exact: true });
+  await expectFormHeights(name, 34, 34, 34);
   await name.fill(RENAMED);
   await name.press('Enter');
   await expect(trigger).toHaveAccessibleName(`Filters ${RENAMED}`);
@@ -126,4 +169,36 @@ test('Compact saved views support room presets and strip cross-room filters', as
   await expect(removals).toHaveAccessibleName('Remove filter: Search: stencil');
   await expect(trigger).toHaveAccessibleName('Filters');
   await expect(overview.locator('[data-filters-clear]')).toHaveCount(0);
+});
+
+test.describe('phone Saved views', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('Save and rename forms keep their controls aligned and touchable', async ({ page }) => {
+    test.setTimeout(120_000);
+    const { overview } = await openSavedViewsRoom(page);
+    const saved = await openFilterFacet(overview, 'Saved');
+    const panel = saved.getByRole('tabpanel');
+    const button = (name: string) => panel.getByRole('button', { name, exact: true });
+    await button('Unread').tap();
+    await openFilterFacet(overview, 'Saved');
+
+    const viewName = panel.getByRole('textbox', { name: 'View name', exact: true });
+    const save = button('Save');
+    await viewName.fill(SAVED);
+    await expectFormHeights(viewName, 36, 36);
+    await expectIsolatedTouchTarget(save);
+    const { x, y, width, height } = (await save.boundingBox())!;
+    await page.touchscreen.tap(x + width / 2, y + height + 3);
+    await expect(button(SAVED)).toBeVisible();
+
+    const renameButton = button(`Rename ${MIXED}`);
+    await expectIsolatedTouchTarget(renameButton);
+    await expectIsolatedTouchTarget(button(`Delete ${MIXED}`));
+    await renameButton.tap();
+    const rename = panel.getByRole('textbox', { name: `Rename ${MIXED}`, exact: true });
+    await expect(rename).toBeFocused();
+    await expectFormHeights(rename, 44, 44, 44);
+    await expectIsolatedTouchTarget(button('Cancel'));
+  });
 });

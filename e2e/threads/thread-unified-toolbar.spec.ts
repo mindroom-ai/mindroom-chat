@@ -707,6 +707,8 @@ test('Compact toolbar fits one row with navigation and members beside the room',
   await search.click();
   const input = toolbar.getByRole('textbox', { name: 'Search threads', exact: true });
   await expect(input).toBeFocused();
+  expect(await search.boundingBox()).toMatchObject({ height: 32 });
+  expect(await input.locator('..').boundingBox()).toMatchObject({ height: 32 });
   await expect.poll(geometry).toEqual({ oneRow: false, searchWrapped: true, overflows: false });
   await input.press('Escape');
   await expect(search).toBeFocused();
@@ -823,9 +825,14 @@ test.describe('375 px', () => {
   test('expanded search fills the phone toolbar and clears in place', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     const { toolbar } = await openRoom(page);
-    await toolbar.locator('[data-search-toggle]').tap();
-    const search = toolbar.getByRole('textbox', { name: 'Search threads', exact: true });
+    const toggle = toolbar.locator('[data-search-toggle]');
+    expect(await toggle.boundingBox()).toMatchObject({ width: 32, height: 32 });
+    await toggle.tap();
+    const search = toolbar.locator('[data-search-input]');
     await expect(search).toBeFocused();
+    expect(await toggle.boundingBox()).toMatchObject({ width: 36, height: 36 });
+    expect(await search.locator('..').boundingBox()).toMatchObject({ height: 36 });
+    await expectCoarseTouchHeight(toggle);
     const { barWidth, fieldWidth, rightGap, overflow } = await search.evaluate((input) => {
       const bar = input.closest('[role="toolbar"]')!;
       const field = input.parentElement!;
