@@ -301,13 +301,15 @@ const readOverview = async (
   room: ReturnType<typeof setup>['room'],
   rootId: string,
   events: IEvent[],
-  question?: IEvent
+  question?: IEvent,
+  heldRootEditId?: string
 ) => {
   await saveThreadEventsToCache(sessionId, roomId, rootId, events, question);
-  const pages = await loadLatestCachedThreadEventsBatch(sessionId, roomId, [rootId], 32);
+  const held = heldRootEditId ? new Map([[rootId, heldRootEditId]]) : undefined;
+  const pages = await loadLatestCachedThreadEventsBatch(sessionId, roomId, [rootId], 32, held);
   const cachedPage = pages.get(rootId)!;
   const mapper = await mapCachedPagesForOverview(room.client, room, [cachedPage]);
-  return resolveCachedOverviewUpdate({ room, rootId, cachedPage, mapper })!;
+  return resolveCachedOverviewUpdate({ room, rootId, cachedPage, mapper, heldRootEditId })!;
 };
 
 it.each(['notice', 'replacement'])(
@@ -384,16 +386,26 @@ it.each(['notice', 'replacement'])(
   }
 );
 
-it('does not treat a rejected remote redaction or a pending local echo as a confirmed removal', async () => {
+it.each(['root', 'edit'])('keeps a warm %s after SDK rejection', async (target) => {
   const { room } = setup();
   const rootId = '$root';
   const root = text(rootId, 100);
-  const rejected = redaction(rootId, '@other:elsewhere.org');
+  const replacement = edit(rootId, 'Valid edited title');
+  const edited = { ...root, unsigned: { 'm.relations': { 'm.replace': replacement } } };
+  const targetId = target === 'root' ? rootId : replacement.event_id;
+  const rejected = redaction(targetId, '@other:elsewhere.org');
   const held = new MatrixEvent(structuredClone(rejected));
-  await room.addLiveEvents([new MatrixEvent(root), held], { addToState: false, fromCache: false });
+  await room.addLiveEvents([new MatrixEvent(root), new MatrixEvent(replacement), held], {
+    addToState: false,
+    fromCache: false,
+  });
   expect(held.getAssociatedId()).toBeUndefined();
-  const update = await readOverview(room, rootId, [rejected], root);
-  expect(update.removed).toBeUndefined();
+  const warm = await readOverview(room, rootId, [], edited);
+  expect(warm.root?.edit?.eventId).toBe(replacement.event_id);
+  const update = await readOverview(room, rootId, [rejected], root, replacement.event_id);
+  expect.soft(update.removed).toBeUndefined();
+  const rows = applyThreadOverviewCachedMetadataUpdates(room, new Map(), [warm, update]);
+  expect(rows.get(rootId)?.root?.text).toBe('Valid edited title');
   const unconfirmed = resolveCachedOverviewUpdate({
     room,
     rootId,

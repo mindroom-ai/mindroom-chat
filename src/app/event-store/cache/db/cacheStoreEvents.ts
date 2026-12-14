@@ -384,10 +384,22 @@ const runScrubRedactedRelationsTxn = async (
 
     /** `listed`: whether the row's keys in `EMBEDDED_EVENTS_STORE` are known to exist. */
     const repairEventRecord = (previous: CachedEventRecord, listed: boolean): void => {
-      const rawEvent = repairRawEvent(previous.rawEvent, previous.eventId);
+      const { scope, rawEvent: before, eventId } = previous;
+      const rawEvent = repairRawEvent(before, eventId);
+      // A reconciled root edit may live in the tail instead of the root metadata.
+      const relation = before.content?.['m.relates_to'];
+      if (
+        scope !== ROOM_SCOPE &&
+        relation?.rel_type === 'm.replace' &&
+        relation.event_id === scope &&
+        !before.unsigned?.redacted_because &&
+        (!rawEvent || rawEvent.unsigned?.redacted_because) &&
+        !isOtherRoomEvent(before, roomId)
+      )
+        changedRoots.add(scope);
       // What waits for the cursors holds the row's key and IDs, not the row.
       const { cacheKey } = previous;
-      const previousIds = listed ? embeddedIdsOfEvent(previous.rawEvent) : NO_EVENT_IDS;
+      const previousIds = listed ? embeddedIdsOfEvent(before) : NO_EVENT_IDS;
       const nextIds = embeddedIdsOfEvent(rawEvent);
       const list = (): void =>
         listEmbeddedEvents(
@@ -403,7 +415,7 @@ const runScrubRedactedRelationsTxn = async (
       if (!rawEvent) {
         ledger.noteDelete(previous);
         eventStore.delete(previous.cacheKey);
-      } else if (rawEvent !== previous.rawEvent) {
+      } else if (rawEvent !== before) {
         const nextRecord: CachedEventRecord = {
           ...previous,
           rawEvent,
@@ -1689,7 +1701,7 @@ const saveCacheScopes = async (
     try {
       if (!writable()) return false;
       const hasWrites = room || writes.some(hasCurrentLease) || chunk?.offlineProgressPatch;
-      if (!hasWrites && !scrubbedRoots.size) return true;
+      if (!hasWrites) return true;
       const owners = [
         ...(room?.attachmentOwners ?? []),
         ...writes.flatMap((save) => save.attachmentOwners ?? []),

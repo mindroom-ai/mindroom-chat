@@ -27,6 +27,7 @@ import type {
 import { readOnlyEventMapper } from '../../event-store/sdk/readOnlyEventMapper';
 import { subscribeThreadCacheChanges } from '../../event-store/cache/threadCacheChanges';
 import { hydrateCachedEvents } from '../../event-store/cache/eventCacheEditUtils';
+import { collectExplicitRedactedEventIds } from '../../matrix/eventRevision';
 
 const OVERVIEW_CACHE_PUBLICATION_INTERVAL_MS = 250;
 const OVERVIEW_CACHE_EVENT_LIMIT = 32;
@@ -190,14 +191,20 @@ export const resolveCachedOverviewUpdate = ({
   heldRootEditId,
 }: ResolveCachedOverviewUpdateOptions): CachedOverviewUpdate | null => {
   if (!hasCachedOverviewCoverage(cachedPage)) return null;
+  const removals: string[] = [];
+  // A matching tail redaction must go through the SDK authority check below.
+  if (heldRootEditId && cachedPage.removed?.size) {
+    const tailTargets = collectExplicitRedactedEventIds(
+      cachedPage.events.filter((event) => event.type === 'm.room.redaction')
+    );
+    for (const id of [rootId, heldRootEditId]) {
+      if (cachedPage.removed.has(id) && !tailTargets.has(id)) removals.push(id);
+    }
+  }
   const read = readOnlyEventMapper(room, mapper);
   const events = cachedPage.events.map((raw) => read(raw as IEvent));
   const rootEvent = cachedPage.rootEvent ? read(cachedPage.rootEvent as IEvent) : undefined;
   const all = rootEvent ? [rootEvent, ...events] : events;
-  // These IDs were checked against durable markers even if no redaction is in the tail.
-  const removals = heldRootEditId
-    ? [rootId, heldRootEditId].filter((id) => cachedPage.removed?.has(id))
-    : [];
   const accepted = all.filter((event) => {
     if (!event.isRedaction()) return true;
     // A rejected redaction loses its target in the room, even if an older page names it.
