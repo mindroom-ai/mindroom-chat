@@ -1,6 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { getHomeserver, getPrimaryCredentials } from '../env';
+import { readSessionStore } from '../helpers/accounts';
 import { loginWithPassword } from '../helpers/auth';
 import {
   createDefaultThreadFilterState,
@@ -15,19 +16,16 @@ import {
 const hasCredentials = !!process.env.E2E_USERNAME;
 const MESSAGE_COUNT = 700;
 const BACK_PAGE_LATENCY_MS = 250;
+const OPENING_OBSERVATION_MS = 12_000;
 const MAX_DRIFT_PX = 2;
-type Row = { id: string; top: number; bottom: number; height: number };
 type Sample = {
   time: number;
   phase: 'raf' | 'task';
-  rootTop: number;
   rootBottom: number;
-  clientHeight: number;
   scrollTop: number;
   scrollHeight: number;
-  latest: Row | null;
-  latestPaintVisible: boolean;
-  rows: Row[];
+  latest: { top: number; height: number } | null;
+  olderMounted: boolean;
 };
 type RecorderWindow = Window & { classicSamples: Sample[]; classicStop: boolean };
 type Paint = { timestamp: number; data: string };
@@ -45,7 +43,6 @@ type PaintedMarker = {
 };
 type BackPage = {
   kind: 'foreground' | 'offline' | 'unexpected-token';
-  phase: 'startup' | 'opening';
   requestedAt: number;
   releasedAt?: number;
   deliveredAt?: number;
@@ -106,27 +103,23 @@ const decodePaints = (page: Page, frames: Paint[]) =>
     if (!context) throw new Error('Compositor frame decoding unavailable');
     const output: PaintedMarker[] = [];
     for (const frame of captured) {
+      const image = new Image();
+      image.src = `data:image/png;base64,${frame.data}`;
       // eslint-disable-next-line no-await-in-loop
-      const image = await new Promise<HTMLImageElement>((done, fail) => {
-        const img = document.createElement('img');
-        img.addEventListener('load', () => done(img), { once: true });
-        img.addEventListener(
-          'error',
-          () => fail(new Error('Compositor frame could not be decoded')),
-          { once: true }
-        );
-        img.src = `data:image/png;base64,${frame.data}`;
-      });
+      await image.decode();
       canvas.width = image.width;
       canvas.height = image.height;
       context.drawImage(image, 0, 0);
       const pixels = context.getImageData(0, 0, image.width, image.height).data;
-      let latestTop: number | null = null;
-      let latestBottom: number | null = null;
-      let rootBottom: number | null = null;
-      let anchorTop: number | null = null;
-      let anchorBottom: number | null = null;
-      let olderPainted = false;
+      const mark: PaintedMarker = {
+        timestamp: frame.timestamp,
+        latestTop: null,
+        latestBottom: null,
+        rootBottom: null,
+        anchorTop: null,
+        anchorBottom: null,
+        olderPainted: false,
+      };
       for (let y = 0; y < image.height; y += 1) {
         for (let x = 0; x < image.width; x += 1) {
           const offset = (y * image.width + x) * 4;
@@ -134,26 +127,18 @@ const decodePaints = (page: Page, frames: Paint[]) =>
           const g = pixels[offset + 1]!;
           const b = pixels[offset + 2]!;
           if (r > 245 && g < 10 && b > 245) {
-            latestTop ??= y;
-            latestBottom = y;
+            mark.latestTop ??= y;
+            mark.latestBottom = y;
           }
-          if (r < 10 && g > 245 && b > 245) rootBottom = y;
-          if (r > 245 && g >= 60 && g <= 68 && b < 10) olderPainted = true;
+          if (r < 10 && g > 245 && b > 245) mark.rootBottom = y;
+          if (r > 245 && g >= 60 && g <= 68 && b < 10) mark.olderPainted = true;
           if (r > 245 && g > 245 && b < 10) {
-            anchorTop ??= y;
-            anchorBottom = y;
+            mark.anchorTop ??= y;
+            mark.anchorBottom = y;
           }
         }
       }
-      output.push({
-        timestamp: frame.timestamp,
-        latestTop,
-        latestBottom,
-        rootBottom,
-        anchorTop,
-        anchorBottom,
-        olderPainted,
-      });
+      output.push(mark);
     }
     return output;
   }, frames);
@@ -183,28 +168,21 @@ const startSampling = (page: Page, ids: { latestId: string; anchorId: string; ol
           element.style.outline = `3px solid ${color}`;
           element.style.outlineOffset = '-3px';
         };
+        const older = findRow(olderId);
         mark(root, 'rgb(0, 255, 255)');
         mark(latest, 'rgb(255, 0, 255)');
         mark(findRow(anchorId), 'rgb(255, 255, 0)');
-        mark(findRow(olderId), 'rgb(255, 64, 0)');
-        const rect = root.getBoundingClientRect();
-        const row = (element: HTMLElement): Row => {
-          const { top, bottom, height } = element.getBoundingClientRect();
-          return { id: element.dataset.messageId ?? '', top, bottom, height };
-        };
-        const latestRow = latest ? row(latest) : null;
-        if (!recorder.classicSamples.length && !latestRow) return;
+        mark(older, 'rgb(255, 64, 0)');
+        if (!recorder.classicSamples.length && !latest) return;
+        const bounds = latest?.getBoundingClientRect();
         recorder.classicSamples.push({
           time: performance.timeOrigin + performance.now(),
           phase,
-          rootTop: rect.top,
-          rootBottom: rect.bottom,
-          clientHeight: root.clientHeight,
+          rootBottom: root.getBoundingClientRect().bottom,
           scrollTop: root.scrollTop,
           scrollHeight: root.scrollHeight,
-          latest: latestRow,
-          latestPaintVisible: !!latest && getComputedStyle(latest).visibility === 'visible',
-          rows: Array.from(root.querySelectorAll<HTMLElement>('[data-message-id]')).map(row),
+          latest: bounds ? { top: bounds.top, height: bounds.height } : null,
+          olderMounted: !!older,
         });
       };
       const tick = () => {
@@ -227,22 +205,49 @@ const firstRowPaint = (frames: PaintedMarker[]) =>
 const tracksAnchors = (frame: PaintedMarker) =>
   frame.latestTop !== null && frame.rootBottom !== null && frame.anchorTop !== null;
 
+// Same per-session cache as cached-room-population. Read the real offline commit,
+// not a network completion that can precede the controller's next-page decision.
+const readOfflineCommit = (page: Page, sessionId: string, roomId: string, cursor: string) =>
+  page.evaluate(
+    ({ dbName, key, cursor }) =>
+      new Promise<number>((resolve, reject) => {
+        const open = indexedDB.open(dbName);
+        open.onupgradeneeded = () => open.transaction?.abort();
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const db = open.result;
+          if (!db.objectStoreNames.contains('meta')) {
+            db.close();
+            reject(new Error('Missing room cache metadata store'));
+            return;
+          }
+          const request = db.transaction('meta').objectStore('meta').get(key);
+          db.close();
+          request.onerror = () => reject(request.error);
+          request.onsuccess = () => {
+            const row = request.result as
+              | { updatedAt: number; offline?: { nextToken?: string; savedEvents?: number } }
+              | undefined;
+            resolve(
+              row?.offline?.nextToken === cursor && row.offline.savedEvents === 200
+                ? row.updatedAt
+                : 0
+            );
+          };
+        };
+      }),
+    { dbName: `mindroom-cache::${sessionId}`, key: `${roomId}|__offline`, cursor }
+  );
+
 const paintDrift = (before: PaintedMarker, after: PaintedMarker, marker: 'latest' | 'anchor') => {
-  const aTop = before[`${marker}Top`];
-  const aBottom = before[`${marker}Bottom`];
-  const bTop = after[`${marker}Top`];
-  const bBottom = after[`${marker}Bottom`];
-  if (
-    aTop === null ||
-    aBottom === null ||
-    bTop === null ||
-    bBottom === null ||
-    before.rootBottom === null ||
-    after.rootBottom === null
-  )
-    return Infinity;
-  const resize = after.rootBottom - before.rootBottom;
-  return Math.min(Math.abs(bTop - aTop - resize), Math.abs(bBottom - aBottom - resize));
+  const delta = (key: 'rootBottom' | 'latestTop' | 'latestBottom' | 'anchorTop' | 'anchorBottom') =>
+    (after[key] ?? NaN) - (before[key] ?? NaN);
+  const resize = delta('rootBottom');
+  const drift = Math.min(
+    Math.abs(delta(`${marker}Top`) - resize),
+    Math.abs(delta(`${marker}Bottom`) - resize)
+  );
+  return Number.isFinite(drift) ? drift : Infinity;
 };
 
 test.use({ serviceWorkers: 'block' });
@@ -270,11 +275,12 @@ test.describe('ISSUE-077: classic large room loading scroll stability', () => {
     );
     const origin = new URL(homeserver).origin;
     const interactive = gate();
-    const visitDone = gate();
+    const offline = gate();
     const pages: BackPage[] = [];
     let openingToken: string | undefined;
     let openedAt = 0;
-    let visitPageCount: number | undefined;
+    let offlineCursor: string | undefined;
+    let offlineCommittedAt = 0;
     await page.route(
       (url) =>
         url.origin === origin &&
@@ -282,26 +288,26 @@ test.describe('ISSUE-077: classic large room loading scroll stability', () => {
         url.searchParams.get('dir') === 'b',
       async (route) => {
         const from = new URL(route.request().url()).searchParams.get('from');
-        const phase = openedAt ? 'opening' : 'startup';
-        const isForeground = phase === 'opening' && from === openingToken;
-        const kind = !from ? 'offline' : isForeground ? 'foreground' : 'unexpected-token';
-        const entry: BackPage = { kind, phase, requestedAt: Date.now() };
+        const interactiveCursor = openedAt > 0 && from === openingToken;
+        const kind = !from ? 'offline' : interactiveCursor ? 'foreground' : 'unexpected-token';
+        const entry: BackPage = { kind, requestedAt: Date.now() };
         pages.push(entry);
         try {
           // Hold independent offline history so only the viewport page can supply older rows.
           await Promise.all([
             delay(BACK_PAGE_LATENCY_MS),
-            kind === 'foreground' ? interactive.wait : visitDone.wait,
+            kind === 'foreground' ? interactive.wait : offline.wait,
           ]);
-          if (visitPageCount !== undefined && kind === 'foreground') {
-            await route.abort();
-            return;
-          }
           const response = await route.fetch({ timeout: 8_000 });
           entry.status = response.status();
-          if (kind === 'foreground' && response.ok()) {
-            const { chunk } = (await response.json()) as { chunk: { event_id: string }[] };
-            entry.hasOlder = chunk.some((event) => event.event_id === olderEventId);
+          if (response.ok() && kind !== 'unexpected-token') {
+            const { chunk, end } = (await response.json()) as {
+              chunk: MatrixEventRef[];
+              end?: string;
+            };
+            if (kind === 'foreground')
+              entry.hasOlder = chunk.some((event) => event.event_id === olderEventId);
+            else offlineCursor ??= end;
           }
           entry.releasedAt = Date.now();
           await route.fulfill({ response });
@@ -312,6 +318,13 @@ test.describe('ISSUE-077: classic large room loading scroll stability', () => {
         }
       }
     );
+    // Keep desktop layout and online transport; use the same Save-Data policy as offlineConnection.
+    await page.addInitScript(() => {
+      const nav = navigator as Navigator & { connection?: EventTarget };
+      const connection = nav.connection ?? new EventTarget();
+      Object.defineProperty(connection, 'saveData', { value: true });
+      if (!nav.connection) Object.defineProperty(nav, 'connection', { value: connection });
+    });
     const session = await page.context().newCDPSession(page);
     const frames: Paint[] = [];
     const acknowledgements: Promise<void>[] = [];
@@ -328,15 +341,17 @@ test.describe('ISSUE-077: classic large room loading scroll stability', () => {
       );
     });
     const painted: PaintedMarker[] = [];
-    const decodePending = async () => {
+    const readPaints = async () => {
       if (painted.length < frames.length)
         painted.push(...(await decodePaints(page, frames.slice(painted.length))));
+      return firstRowPaint(painted);
     };
     let samples: Sample[] = [];
     let commitAt = 0;
     let initialRows: string[] = [];
     let failure: unknown;
-    const foregroundPages = () => pages.filter((entry) => entry.kind === 'foreground');
+    const foregroundPage = () => pages.find((entry) => entry.kind === 'foreground');
+    const offlinePages = () => pages.filter((entry) => entry.kind === 'offline');
     try {
       const [startup] = await Promise.all([
         page.waitForResponse(
@@ -365,6 +380,8 @@ test.describe('ISSUE-077: classic large room loading scroll stability', () => {
         anchorEventId,
         latestEventId,
       ]);
+      const { activeSessionId } = await readSessionStore(page);
+      if (!activeSessionId) throw new Error('Missing logged-in cache session');
       await seedRoomOverviewState({
         page,
         roomId,
@@ -384,67 +401,68 @@ test.describe('ISSUE-077: classic large room loading scroll stability', () => {
         window.dispatchEvent(new PopStateEvent('popstate'));
       }, `/home/${encodeURIComponent(roomId)}`);
       await expect
-        .poll(() => foregroundPages().length, {
-          timeout: 12_000,
-          message: 'Classic opening did not request the startup cursor',
-        })
-        .toBeGreaterThan(0);
-      const readFirstPaint = async () => {
-        await decodePending();
-        return firstRowPaint(painted);
-      };
-      await expect
-        .poll(readFirstPaint, { message: 'No row painted with the interactive page held' })
-        .toBeGreaterThanOrEqual(0);
+        .poll(async () => {
+          if (!foregroundPage()) return 'missing startup-cursor request';
+          return (await readPaints()) < 0 ? 'missing row paint with the page held' : 'held and painted';
+        }, { timeout: 12_000, message: 'Classic opening never painted before backfill' })
+        .toBe('held and painted');
       const first = painted[firstRowPaint(painted)]!;
       expect(tracksAnchors(first) && !first.olderPainted, 'Incomplete first row paint').toBe(true);
       interactive.release();
-      const backPage = foregroundPages()[0]!;
+      const backPage = foregroundPage()!;
       await expect
         .poll(() => Boolean(backPage.deliveredAt || backPage.error), {
           message: 'No interactive history response delivered',
         })
         .toBe(true);
-      expect(backPage.error, 'Interactive request failed').toBeUndefined();
-      expect(backPage.status, 'Real interactive history response').toBe(200);
-      expect(backPage.hasOlder, 'Interactive response lacks the older message').toBe(true);
-      const openingCoverage = async () => {
-        const observation = await page.evaluate(
-          ({ eventId, releasedAt }) => {
-            const { classicSamples } = window as unknown as RecorderWindow;
-            const commit = classicSamples.find(
-              (sample) => sample.time >= releasedAt && sample.rows.some((row) => row.id === eventId)
-            );
-            return {
-              commitAt: commit?.time ?? 0,
-              taskCount: classicSamples.filter((sample) => sample.phase === 'task').length,
-            };
-          },
-          { eventId: olderEventId, releasedAt: backPage.releasedAt! }
+      expect(backPage, 'Interactive page must deliver the known older row').toMatchObject({
+        deliveredAt: expect.any(Number),
+        status: 200,
+        hasOlder: true,
+      });
+      const olderWasPainted = async () => {
+        commitAt = await page.evaluate(
+          (releasedAt) =>
+            (window as unknown as RecorderWindow).classicSamples.find(
+              (sample) => sample.time >= releasedAt && sample.olderMounted
+            )?.time ?? 0,
+          backPage.releasedAt!
         );
-        commitAt = observation.commitAt;
-        await decodePending();
-        const tracked = painted.slice(firstRowPaint(painted));
-        const olderPainted = tracked.some(
-          (frame) => frame.olderPainted && frame.timestamp * 1000 >= commitAt && tracksAnchors(frame)
+        await readPaints();
+        return (
+          commitAt > 0 && painted.some(
+            (frame) => frame.olderPainted && frame.timestamp * 1000 >= commitAt && tracksAnchors(frame)
+          )
         );
-        return {
-          tasks: observation.taskCount > 100,
-          paints: tracked.length >= 3,
-          older: commitAt > 0 && olderPainted,
-        };
       };
       await expect
-        .poll(openingCoverage, {
-          timeout: 8_000,
-          message: 'Missing coverage of the older-row commit',
-        })
-        .toEqual({ tasks: true, paints: true, older: true });
+        .poll(olderWasPainted, { timeout: 8_000, message: 'Older row never committed and painted' })
+        .toBe(true);
+
+      const offlineReleasedAt = Date.now();
+      offline.release();
+      const visitSettled = async () => {
+        const [entry] = offlinePages();
+        if (entry && !offlineCommittedAt) {
+          if (entry.error || (entry.status !== undefined && entry.status !== 200))
+            throw new Error('Offline history request failed');
+          if (!entry.deliveredAt || !offlineCursor) return false;
+          offlineCommittedAt = await readOfflineCommit(page, activeSessionId, roomId, offlineCursor);
+          if (!offlineCommittedAt) return false;
+        }
+        // Keep the original full observation after the real commit so the controller
+        // can make another paging decision with routing and paint still armed.
+        return Date.now() - Math.max(offlineReleasedAt, offlineCommittedAt) >= OPENING_OBSERVATION_MS;
+      };
+      await expect
+        .poll(visitSettled, { timeout: 36_000, message: 'Offline history did not settle in this visit' })
+        .toBe(true);
     } catch (error) {
       failure = error;
     } finally {
-      // Freeze observation before releasing offline history, even on failure.
-      visitPageCount = pages.length;
+      // On failure, unblock both routes before waiting for route teardown.
+      offline.release();
+      interactive.release();
       await session.send('Page.stopScreencast').catch(() => undefined);
       await Promise.all(acknowledgements);
       await session.detach().catch(() => undefined);
@@ -453,10 +471,8 @@ test.describe('ISSUE-077: classic large room loading scroll stability', () => {
         recorder.classicStop = true;
         return recorder.classicSamples ?? [];
       }).catch(() => []);
-      visitDone.release();
-      interactive.release();
       await page.unrouteAll({ behavior: 'wait' });
-      await decodePending().catch(() => captureErrors.push('Compositor decode failed'));
+      await readPaints().catch(() => captureErrors.push('Compositor decode failed'));
     }
     const firstMarker = firstRowPaint(painted);
     const trackedFrames = firstMarker < 0 ? [] : painted.slice(firstMarker);
@@ -484,7 +500,7 @@ test.describe('ISSUE-077: classic large room loading scroll stability', () => {
         openedAt,
         commitAt,
         pages,
-        visitPageCount,
+        offlineCommittedAt,
         samples,
         painted,
         taskDrifts,
@@ -507,28 +523,33 @@ test.describe('ISSUE-077: classic large room loading scroll stability', () => {
       });
     if (failure !== undefined) throw failure;
     expect(captureErrors, 'Compositor capture failed').toEqual([]);
-    const visitPages = pages.slice(0, visitPageCount);
-    const foreground = visitPages.filter((entry) => entry.kind === 'foreground');
+    expect(trackedFrames.length, 'Insufficient compositor coverage').toBeGreaterThanOrEqual(3);
+    expect(taskSamples.length, 'Missing post-rAF samples').toBeGreaterThan(100);
+    const foreground = pages.filter((entry) => entry.kind === 'foreground');
     expect(foreground, 'Visible timeline must fill with one backward page').toHaveLength(1);
-    expect(visitPages.filter((entry) => entry.kind === 'unexpected-token')).toEqual([]);
-    expect(visitPages.filter((entry) => entry.error), 'History route failed').toEqual([]);
+    expect(
+      pages.filter((entry) => entry.kind === 'unexpected-token'),
+      'Unexpected history cursor'
+    ).toEqual([]);
+    expect(
+      pages.filter((entry) => entry.error || entry.status !== 200 || !entry.deliveredAt),
+      'History route failed or remained pending'
+    ).toEqual([]);
     const release = foreground[0]!.releasedAt!;
     expect(release - foreground[0]!.requestedAt).toBeGreaterThanOrEqual(BACK_PAGE_LATENCY_MS);
     const firstPaintAt = baseline!.timestamp * 1000;
     expect(firstPaintAt, 'First row paint must follow room opening').toBeGreaterThanOrEqual(openedAt);
     expect(firstPaintAt, 'First row paint must precede interactive release').toBeLessThan(release);
     const olderWasPrefilled = samples.some(
-      (sample) => sample.time < release && sample.rows.some((row) => row.id === olderEventId)
+      (sample) => sample.time < release && sample.olderMounted
     );
     expect(olderWasPrefilled, 'Older history appeared before interactive release').toBe(false);
     expect(
       Math.max(...paintDrifts, ...totalPaintDrifts, ...anchorPaintDrifts),
       'Painted latest-event displacement, corrected for viewport and own row resize'
     ).toBeLessThanOrEqual(MAX_DRIFT_PX);
-    // Unknown (non-Wi-Fi) connections allow one 200-event offline page per visit.
-    expect(
-      visitPages.filter((entry) => entry.kind === 'offline').length,
-      'Offline history must stay within its visit allowance'
-    ).toBeLessThanOrEqual(1);
+    expect(offlinePages(), 'Save-Data allows at most one offline page').toHaveLength(
+      offlineCommittedAt ? 1 : 0
+    );
   });
 });
