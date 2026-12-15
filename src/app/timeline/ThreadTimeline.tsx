@@ -5,6 +5,7 @@ import { usePhoneReadingLayout } from '../messages/layout/usePhoneReadingLayout'
 import { MessageLayout } from '../preferences/settings';
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -48,6 +49,8 @@ import { useThreadForkPrefix } from '../threads/fork/useThreadForkPrefix';
 import { useRoomThreadForks } from '../threads/fork/useThreadForks';
 import { ThreadForkDivider } from '../threads/fork/ThreadForkDivider';
 import { ForkDraftPrefixRow } from './RoomTimeline.css';
+import { useStore } from 'jotai';
+import { LoadedThreadRowsContext } from '../threads/loadedThreadRows';
 import { useThreadSession } from '../threads/open/useThreadSession';
 import { useThreadPagination } from '../threads/open/useThreadPagination';
 import type {
@@ -100,7 +103,7 @@ import { useRoomBackgroundJobs } from '../matrix/hooks/useRoomBackgroundJobs';
 import { roomTrustContextFor } from '../matrix/protocol/agentTrustStore';
 import { isSilentScheduledWakeCandidate } from '../matrix/protocol/silentScheduleRun';
 import { indexThreadBackgroundJobs } from '../matrix/protocol/threadBackgroundJobs';
-import { useThreadOpeningReveal } from './useThreadOpeningReveal';
+import { openingThreadNeedsRows, useThreadOpeningReveal } from './useThreadOpeningReveal';
 import { useThreadReplyAbove } from './useThreadReplyAbove';
 import { useViewScopedFlag, useViewScopedState } from './roomTimelineViewScope';
 import { useThreadOpenedAtLatest, useTimelineRowJumps } from './roomTimelineScroll';
@@ -230,6 +233,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadEventIndexMapRef,
     threadInitialRenderMode,
   } = threadState;
+  const dockRows = useContext(LoadedThreadRowsContext);
+  const store = useStore();
+  useEffect(() => {
+    if (dockRows && !forkAt) store.set(dockRows, { room, threadId, rows: ownThreadEvents });
+  }, [dockRows, forkAt, ownThreadEvents, room, store, threadId]);
   const displayOnlyEvent =
     ownThreadRows === ownThreadEvents ? undefined : session.snapshot.open.detachedTarget;
   const ownThreadEventsRef = useLatestRef(ownThreadEvents);
@@ -1459,6 +1467,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     latestAtTop: false,
     committedView: `${viewKey}|${viewMode}`,
     focusItem,
+    openingWheelNeedsRange:
+      opensAtLatest &&
+      openingThreadNeedsRows(hideOpeningThreadRows, threadEvents.length, initialBackwardLoading),
     matchesReply: (id) =>
       id !== displayOnlyEvent?.getId() &&
       (ownThreadEventIndexMapRef.current.has(id) ||

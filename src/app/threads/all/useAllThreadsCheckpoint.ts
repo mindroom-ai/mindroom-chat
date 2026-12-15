@@ -127,7 +127,7 @@ export function useAllThreadsCheckpoint({
   );
   const invalidation = useSyncExternalStore(
     subscribe,
-    () => sessionId && getAllThreadsRevision(sessionId)
+    () => sessionId && getAllThreadsRevision(sessionId, roomById.keys())
   );
 
   // Re-read even on warm reentry: other views may have learned more in our absence.

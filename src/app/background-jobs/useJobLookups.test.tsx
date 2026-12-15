@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { createRoot, type Root } from 'react-dom/client';
 import { act } from 'react';
+import { atom, getDefaultStore } from 'jotai';
+import { LoadedThreadRowsContext, type LoadedThreadRows } from '../threads/loadedThreadRows';
 import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { BackgroundJob } from '../matrix/protocol/backgroundJobsContract';
@@ -15,6 +17,10 @@ import { getSubagentRunStore } from '../messages/live/subagentRunStore';
 import { indexJobToolCalls, useJobLookups } from './useJobLookups';
 
 const mx = vi.hoisted(() => ({ getUserId: () => '@me:example.org' }));
+vi.mock('../matrix/hooks/useIgnoredUsers', () => {
+  const ignored: string[] = [];
+  return { useIgnoredUsers: () => ignored };
+});
 vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mx }));
 const hydrateCachedLongText = vi.hoisted(() =>
   vi.fn(async (_mx: object, source: LongTextSource) => source.previewContent)
@@ -522,6 +528,106 @@ it('resolves args_preview from hydrated sidecars, replaces stale borrowed traces
     job_a: { tool: 'run_shell_command', preview: cmd },
     job_b_current: { tool: 'run_shell_command', preview: cmd },
   });
+});
+
+it('uses the projected original reply, not live frames or a thread-stamped standalone edit', async () => {
+  const reply = message(
+    '$a',
+    AGENT,
+    longText('mxc://server/subagent-receipt', { 'io.mindroom.stream_status': 'streaming' })
+  );
+  const edit = message(
+    '$a',
+    AGENT,
+    longText('mxc://server/stale-edit', {
+      'm.relates_to': { rel_type: 'm.replace', event_id: reply.getId() },
+    })
+  );
+  edit.setThreadId('$a');
+  const room = roomOf({});
+  const loadedRows = atom<LoadedThreadRows | undefined>(undefined);
+  const job: BackgroundJob = {
+    ...runningToolJob('job_1', '$a'),
+    kind: 'subagent',
+    tool: 'dev',
+    subagent: 'delegation',
+    run: 'turn-2',
+  };
+  const frameOnly = { ...job, jobId: 'job_2', subagent: 'another', run: 'another' };
+  const jobs = [job, frameOnly];
+  const receipt = {
+    type: 'tool_call_completed',
+    tool_name: 'run_subagent',
+    args_preview: 'title=Cached title, task=Invented example',
+    result_preview: '{"subagent_id":"delegation"}',
+  };
+  getLiveReplyStore(mx as never).ingest(
+    ROOM,
+    AGENT,
+    {
+      reply: reply.getId()!,
+      sid: SID,
+      seq: 0,
+      snapshot: {
+        md: '',
+        reasoning: '',
+        tools: [
+          { ...receipt, args_preview: 'title=Cached…', truncated: true },
+          { ...receipt, result_preview: '{"subagent_id":"another"}' },
+        ],
+        status: 'streaming',
+        activity: '',
+        segments: [],
+      },
+    },
+    Date.now()
+  );
+  function Probe({ showRows }: { showRows: boolean }) {
+    const { subagentHintFor } = useJobLookups(room, jobs, false, showRows);
+    return (
+      <span>
+        {jobs
+          .map((job) => subagentHintFor?.(job)?.title)
+          .filter(Boolean)
+          .join(', ')}
+      </span>
+    );
+  }
+  const render = (showRows: boolean) =>
+    act(() =>
+      root.render(
+        <LoadedThreadRowsContext.Provider value={loadedRows}>
+          <Probe showRows={showRows} />
+        </LoadedThreadRowsContext.Provider>
+      )
+    );
+  render(false);
+  expect(signals.listeners.size).toBe(0);
+  render(true);
+  expect(container.textContent).toBe('');
+  await act(async () =>
+    hydrateSidecar(edit, {
+      'io.mindroom.tool_trace': {
+        version: 3,
+        events: [{ ...receipt, args_preview: 'title=Stale title, task=Text' }],
+      },
+    })
+  );
+  act(() => getDefaultStore().set(loadedRows, { room, threadId: '$a', rows: [edit] }));
+  expect(container.textContent).toBe('');
+  act(() => getDefaultStore().set(loadedRows, { room, threadId: '$a', rows: [reply, edit] }));
+  await act(async () =>
+    hydrateSidecar(reply, { 'io.mindroom.tool_trace': { version: 3, events: [receipt] } })
+  );
+  expect(container.textContent).toBe('Cached title');
+  render(false);
+  expect(container.textContent).toBe('');
+  expect(signals.listeners.size).toBe(0);
+  render(true);
+  expect(container.textContent).toBe('Cached title');
+  act(() => getDefaultStore().set(loadedRows, { room, threadId: '$elsewhere', rows: [reply] }));
+  expect(container.textContent).toBe('');
+  expect(hydrateCachedLongText).not.toHaveBeenCalled();
 });
 
 it('updates when an uncached long_text sidecar hydrates externally', async () => {

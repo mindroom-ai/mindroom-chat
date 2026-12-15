@@ -49,6 +49,9 @@ const ViewBase = style({
 const roomInsets = {
   paddingBlockStart: topInset,
   paddingBlockEnd: `calc(${footerInset} + ${config.space.S300})`,
+  // Even a 0.01ms reduced-motion transition can leave WebKit using stale padding
+  // during scroll restoration, then adjusting scroll after the inset updates.
+  transitionProperty: 'none',
 };
 const pageTopInset = {
   paddingBlockStart: `calc(${overviewInset} + ${config.space.S100})`,
@@ -56,13 +59,7 @@ const pageTopInset = {
   transitionProperty: 'none',
 };
 
-export const View = style([
-  ViewBase,
-  ScrollViewport,
-  // Even a 0.01ms reduced-motion transition can leave WebKit using stale padding
-  // during scroll restoration, then adjusting scroll after the inset updates.
-  { ...roomInsets, transitionProperty: 'none' },
-]);
+export const View = style([ViewBase, ScrollViewport, roomInsets]);
 export const ViewPage = style([
   ViewBase,
   Viewport,

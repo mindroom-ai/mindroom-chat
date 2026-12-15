@@ -12,11 +12,12 @@ export type CommandPaletteChoice = {
   value: string;
   title: string;
   current: boolean;
+  keywords?: readonly string[];
   /** The language of the title, when it is not the app's. */
   lang?: string;
 };
 
-/** A page's choices as rows `<pageId>:<value>`, in the given order (sortRank descends), searched by title only. */
+/** A page's choices as rows `<pageId>:<value>`, in the given order (sortRank descends). */
 export const getCommandPalettePageRows = (
   pageId: CommandPalettePageId,
   choices: readonly CommandPaletteChoice[]
@@ -28,6 +29,7 @@ export const getCommandPalettePageRows = (
     icon: COMMAND_PALETTE_PAGE_ICONS[pageId],
     current: choice.current,
     sortRank: choices.length - index,
+    ...(choice.keywords === undefined ? {} : { keywords: choice.keywords }),
     ...(choice.lang === undefined ? {} : { lang: choice.lang }),
   }));
 

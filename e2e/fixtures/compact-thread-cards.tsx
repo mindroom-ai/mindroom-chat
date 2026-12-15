@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { Activity, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Box, Icon, IconButton, Icons } from 'folds';
 import 'folds/dist/style.css';
@@ -8,7 +8,11 @@ import i18n from '../../src/app/i18n/i18n';
 import { LightTheme, THEMES } from '../../src/app/theme/useTheme';
 import { applyThemeToDom } from '../../src/app/theme/themeBootstrap';
 import { CompactThreadCard } from '../../src/app/threads/overview/CompactThreadCard';
-import { CompactThreadColumns } from '../../src/app/threads/overview/CompactThreadColumns';
+import { CompactCardActions } from '../../src/app/threads/overview/CompactThreadCardChrome';
+import { BrokenContent } from '../../src/app/messages/content/BrokenContent';
+import { CompactRoomColumnsBody } from '../../src/app/threads/overview/CompactRoomColumnsBody';
+import type { ColumnViewport, ScrollAnchorMemory } from '../../src/app/ui/scrollAnchorMemory';
+import { seedCompactColumnsPosition } from '../../src/app/threads/overview/useCompactColumnsBoard';
 import type {
   CompactThreadSection,
   CompactThreadSectionId,
@@ -40,7 +44,9 @@ import type {
 // zoomed-out Columns board).
 
 const params = new URLSearchParams(window.location.search);
-if (params.has('columns')) document.documentElement.style.fontSize = '50%';
+const spaceColumns = params.has('spaceColumns');
+if (spaceColumns) document.documentElement.style.fontSize = '11px';
+else if (params.has('columns')) document.documentElement.style.fontSize = '50%';
 applyThemeToDom(THEMES.find((theme) => theme.id === `${params.get('theme')}-theme`) ?? LightTheme);
 
 const avatar = (background: string, label: string) =>
@@ -411,46 +417,167 @@ const columnSections: CompactThreadSection[] = [
   { id: 'working', rootIds: ['24'] },
   { id: 'done', rootIds: ['25'] },
 ];
+const columnArrivals = params.has('columnArrivals');
+const shortColumn = params.has('shortColumn');
+const linkedCard = params.has('columnLink')
+  ? { eventId: '700', entryKey: 'default', pushed: false }
+  : undefined;
+const coldColumn = params.has('coldColumn');
+const brokenColumn = params.has('brokenColumn');
+const longColumn =
+  params.has('longColumns') ||
+  columnArrivals ||
+  spaceColumns ||
+  coldColumn ||
+  brokenColumn ||
+  !!linkedCard;
+const longIds = Array.from({ length: 1200 }, (_, index) => String(index + 100));
+const boardSections: CompactThreadSection[] = columnArrivals
+  ? [{ id: 'needsYou', rootIds: longIds }]
+  : longColumn
+    ? [
+        { id: 'needsYou', rootIds: ['24'] },
+        { id: 'done', rootIds: longIds },
+      ]
+    : columnSections;
 const columnSample = laterSample({ title: 'Example discussion' });
 
 function ColumnsFixture() {
   const [folded, setFolded] = useState<CompactThreadSectionId[]>([]);
   const [resolvedId, setResolvedId] = useState<string>();
-  return (
-    <div className={css.ViewColumns} style={{ blockSize: '300px' }}>
-      <CompactThreadColumns
-        sections={columnSections}
+  const [arrived, setArrived] = useState(false);
+  const [threadOpen, setThreadOpen] = useState(false);
+  const [focusRequest, setFocusRequest] = useState(linkedCard);
+  const [memory] = useState<ScrollAnchorMemory>(() => {
+    const next: ScrollAnchorMemory = new Map();
+    const saved = coldColumn && sessionStorage.getItem('column-viewport');
+    if (saved) seedCompactColumnsPosition(next, 'fixture', JSON.parse(saved) as ColumnViewport);
+    return next;
+  });
+  const sections: CompactThreadSection[] = arrived
+    ? [{ id: 'needsYou', rootIds: ['99', ...longIds] }]
+    : boardSections;
+  const blockSize = shortColumn ? '180px' : longColumn ? '640px' : '300px';
+  const board = (
+    <div className={css.ViewColumns} style={{ blockSize, flex: shortColumn ? 'none' : undefined }}>
+      <CompactRoomColumnsBody
+        variant={spaceColumns ? 'page' : 'room'}
+        scopeKey="fixture"
+        memory={memory}
+        onViewport={
+          coldColumn
+            ? ({ columns }) => sessionStorage.setItem('column-viewport', JSON.stringify(columns))
+            : undefined
+        }
+        focusRequest={focusRequest}
+        sections={sections}
+        sectionCounts={new Map(sections.map(({ id, rootIds }) => [id, rootIds.length]))}
+        getRowId={(row) => row.getAttribute('data-scroll-anchor')?.replace('$thread-', '')}
         folded={folded}
+        pinError={false}
+        fixedDone={false}
+        getRecord={() => undefined}
         onToggleFold={(id) =>
           setFolded((closed) =>
             closed.includes(id) ? closed.filter((item) => item !== id) : [...closed, id]
           )
         }
         onReorder={() => undefined}
-        renderCard={(id) => {
-          const isResolved = resolvedId === id;
-          const viewModel = toViewModel({ ...columnSample, isResolved }, Number(id));
-          return (
-            <div key={id} className={css.CardShell}>
-              <CompactCardSwipe
-                enabled
-                resolved={isResolved}
-                label={i18n.t(isResolved ? 'threadActions.reopen' : 'thread.resolve')}
-                onSwipe={(wasResolved) => setResolvedId(wasResolved ? undefined : id)}
-              >
-                <CompactThreadCard viewModel={viewModel} onClick={openThread} />
-              </CompactCardSwipe>
-            </div>
-          );
+        cards={{
+          renderCard: (id) => {
+            const index = Number(id);
+            const isResolved = resolvedId === id || (longColumn && !columnArrivals && index >= 100);
+            const sample =
+              longColumn && (index % 5 === 4 || (linkedCard && index >= 690 && index < 700))
+                ? {
+                    ...columnSample,
+                    title:
+                      'Planning a neighborhood seed swap and checking the garden inventory '.repeat(
+                        4
+                      ),
+                  }
+                : columnSample;
+            const viewModel = toViewModel({ ...sample, isResolved }, index);
+            return (
+              <div className={css.CardShell} data-scroll-anchor={viewModel.id.threadRootId}>
+                <CompactCardSwipe
+                  enabled
+                  resolved={isResolved}
+                  label={i18n.t(isResolved ? 'threadActions.reopen' : 'thread.resolve')}
+                  onSwipe={(wasResolved) => setResolvedId(wasResolved ? undefined : id)}
+                >
+                  {brokenColumn && id === '101' ? (
+                    <>
+                      <BrokenContent />
+                      <CompactCardActions
+                        pinned={false}
+                        showPinAction
+                        showResolveAction={false}
+                        onPin={() => undefined}
+                        onResolve={() => undefined}
+                        onOpenMenu={() => undefined}
+                      />
+                    </>
+                  ) : (
+                    <CompactThreadCard
+                      viewModel={viewModel}
+                      onClick={spaceColumns ? () => setThreadOpen(true) : openThread}
+                      attachment={
+                        shortColumn &&
+                        id === '1' && (
+                          <div style={{ blockSize: '180px' }}>
+                            <button type="button">Join live call</button>
+                          </div>
+                        )
+                      }
+                    />
+                  )}
+                </CompactCardSwipe>
+              </div>
+            );
+          },
         }}
       />
     </div>
   );
+  if (spaceColumns)
+    return (
+      <>
+        <Activity mode={threadOpen ? 'hidden' : 'visible'}>{board}</Activity>
+        {threadOpen && (
+          <button type="button" onClick={() => setThreadOpen(false)}>
+            Back to Space threads
+          </button>
+        )}
+      </>
+    );
+  if (columnArrivals)
+    return (
+      <>
+        <button type="button" onClick={() => setArrived(true)} disabled={arrived}>
+          Receive a new card
+        </button>
+        {board}
+      </>
+    );
+  if (shortColumn)
+    return (
+      <>
+        {board}
+        <button
+          type="button"
+          onClick={() => setFocusRequest({ eventId: '1', entryKey: 'short-link', pushed: true })}
+        >
+          Show linked thread
+        </button>
+      </>
+    );
+  return board;
 }
 
 void i18n.changeLanguage(params.get('lang') ?? 'en').then(async () => {
   createRoot(document.getElementById('root')!).render(
-    params.has('columns') ? <ColumnsFixture /> : <Fixture />
+    params.has('columns') || longColumn || shortColumn ? <ColumnsFixture /> : <Fixture />
   );
   await document.fonts.ready;
   document.body.dataset.fixtureReady = 'true';

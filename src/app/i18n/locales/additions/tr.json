@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "Özel"
+    }
+  },
   "threadFilter": {
     "layout": "Konuşma dizisi düzeni",
     "list": "Liste",
@@ -2263,6 +2268,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "Sürdürüldü",
+      "jobAge": "Görev yaşı",
+      "turnElapsed": "Bu tur",
+      "previousModel": "Daha önce görülen model: {{model}}",
+      "requestedModel": "Başta istenen model: {{model}}",
       "serviceRunning": "Hizmet çalışıyor",
       "serviceRunningFor": "Hizmet çalışıyor: {{tool}}",
       "serviceCount_one": "{{count}} hizmet",
@@ -3337,7 +3347,6 @@
     "collapseColumn": "{{section}} sütununu daralt ({{count}})",
     "expandColumn": "{{section}} sütununu genişlet ({{count}})",
     "foldColumn": "Daralt",
-    "showMoreInColumn": "{{count}} tane daha göster",
     "live": {
       "title": "Etkin ileti dizileri",
       "resize": "Etkin ileti dizileri panelini yeniden boyutlandır",

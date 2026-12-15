@@ -1,6 +1,7 @@
 import { createTheme, globalStyle } from '@vanilla-extract/css';
 import { color } from 'folds';
 import { DARK_THEMES, LIGHT_THEMES, type ThemeName } from '../preferences/themeNames';
+import { type Palette, type ThemePalette, toThemePalette } from './themePalette';
 
 // MindRoom's palettes for the folds colour contract. Light and dark follow the reference
 // screenshots (docs/design/reference/): neutral greys with a faint violet cast, a violet
@@ -13,11 +14,6 @@ import { DARK_THEMES, LIGHT_THEMES, type ThemeName } from '../preferences/themeN
 // ocean, wine and synthwave are the app's own. Catppuccin (Latte and Mocha), Dracula, Gruvbox,
 // Nord, Rosé Pine, Solarized and Tokyo Night take the surface, text and accent colours those
 // schemes publish (NOTICE, "Colour schemes"); the steps between are mixed here.
-
-// A colour for every token of the folds colour contract, which `createTheme(color, palette)` takes.
-type Palette = {
-  [Group in keyof typeof color]: { [Token in keyof (typeof color)[Group]]: string };
-};
 
 const lightAccents = {
   Primary: {
@@ -1292,25 +1288,6 @@ export const pageColors = mapPalettes((palette) => palette.Background.Container)
 
 /** Each theme's primary accent colour, its Primary.Main. */
 export const primaryColors = mapPalettes((palette) => palette.Primary.Main);
-
-const toThemePalette = ({ Background, Surface, SurfaceVariant, Primary }: Palette) =>
-  Object.freeze({
-    background: Background.Container,
-    surface: Surface.Container,
-    surfaceVariant: SurfaceVariant.Container,
-    surfaceHover: Surface.ContainerHover,
-    surfaceActive: Surface.ContainerActive,
-    surfaceLine: Surface.ContainerLine,
-    onSurface: Surface.OnContainer,
-    primary: Primary.Main,
-    primaryHover: Primary.MainHover,
-    onPrimary: Primary.OnMain,
-    primaryContainer: Primary.Container,
-    onPrimaryContainer: Primary.OnContainer,
-  });
-
-/** Resolved #RRGGBB colours for surfaces that cannot read the app's CSS variables. */
-export type ThemePalette = ReturnType<typeof toThemePalette>;
 
 export const themePalettes: Readonly<Record<ThemeName, ThemePalette>> = mapPalettes(toThemePalette);
 

@@ -6,6 +6,10 @@ import { useViewScopedState } from './roomTimelineViewScope';
 /** The longest a thread's rows stay hidden while it opens, whatever holds them back. */
 export const THREAD_REVEAL_AFTER_MS = 1_500;
 
+/** A loading indicator is not an event row, even after reveal. */
+export const openingThreadNeedsRows = (hidden: boolean, eventCount: number, loading: boolean) =>
+  hidden || (eventCount === 0 && loading);
+
 type ThreadOpeningRevealOptions = {
   /** The view shown: the room and its open thread. */
   viewKey: string;

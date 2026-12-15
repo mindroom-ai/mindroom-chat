@@ -16,6 +16,7 @@ import {
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
 import { mockEmptyRoomTriggers } from '../helpers/emptyRoomTriggers';
+import { expectNoCompetingHits, measureHitAreas } from '../helpers/hitAreas';
 import {
   joinRoom,
   matrixFetch,
@@ -819,14 +820,29 @@ const expectInsideViewport = async (panel: Locator) => {
     .toBe(true);
 };
 
+const expectCollapsedSearchHitArea = async (page: Page, toolbar: Locator, size: number) => {
+  const search = toolbar.getByRole('button', { name: 'Search threads', exact: true });
+  await expect(search).toHaveAttribute('aria-expanded', 'false');
+  await expect(search).toHaveCSS('width', `${size}px`);
+  await expect(search).toHaveCSS('height', `${size}px`);
+  const layer = await search.evaluate((node) => {
+    const { width, height } = getComputedStyle(node, '::after');
+    return { width, height };
+  });
+  expect(layer).toEqual({ width: '44px', height: '44px' });
+  expect(await measureHitAreas(page, search)).toEqual({ checked: 1, misses: [] });
+  await expectNoCompetingHits(search);
+  expect(await toolbar.evaluate((bar) => bar.scrollWidth - bar.clientWidth)).toBeLessThanOrEqual(0);
+};
+
 test.describe('375 px', () => {
   test.use({ viewport: { width: 375, height: 844 }, hasTouch: true, isMobile: true });
 
-  test('expanded search fills the phone toolbar and clears in place', async ({ page }) => {
+  test('expanded search fills the phone toolbar and clears in place @webkit', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     const { toolbar } = await openRoom(page);
     const toggle = toolbar.locator('[data-search-toggle]');
-    expect(await toggle.boundingBox()).toMatchObject({ width: 32, height: 32 });
+    await expectCollapsedSearchHitArea(page, toolbar, 32);
     await toggle.tap();
     const search = toolbar.locator('[data-search-input]');
     await expect(search).toBeFocused();
@@ -897,7 +913,7 @@ test.describe('375 px', () => {
     await expectInsideViewport(toolbar);
   });
 
-  test('phone controls stay inside the toolbar while chips wrap inside Filters', async ({
+  test('phone controls stay inside the toolbar while chips wrap inside Filters @webkit', async ({
     page,
   }) => {
     await seedSettings(page, { useSystemTheme: false, themeId: 'light-theme' });
@@ -1119,5 +1135,11 @@ test.describe('375 px', () => {
     await expect(trigger).toHaveAccessibleName(`Filters ${savedName}`);
     await expect(trigger.getByText(savedName, { exact: true })).toHaveAttribute('title', savedName);
     await expectPhoneGeometry();
+    await expectCollapsedSearchHitArea(page, toolbar, 32);
+
+    await page.setViewportSize({ width: 435, height: 844 });
+    await expectCollapsedSearchHitArea(page, toolbar, 28);
+    await toolbar.evaluate((bar) => bar.setAttribute('dir', 'rtl'));
+    await expectCollapsedSearchHitArea(page, toolbar, 28);
   });
 });

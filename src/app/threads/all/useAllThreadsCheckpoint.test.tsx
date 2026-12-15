@@ -45,6 +45,7 @@ import {
   getCompactRoomSectionsAtom,
 } from '../overview/compactRoomSections';
 import * as compactColumnsAvailable from '../overview/useCompactColumnsAvailable';
+import { stubColumnLayout } from '../overview/compactBlocks.test.shared';
 import { displayThreadReplyCount } from '../threadBadgeViewModel';
 import {
   clearRoomThreadFiltersStore,
@@ -68,7 +69,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { deferred } from '../open/test-utils/deferred';
 import { discardAllThreadsRoom } from '../../event-store/cache/db/cacheStoreAllThreads';
 import { clearRoomCachedContent } from '../../event-store/cache/db/cacheEviction';
@@ -3691,6 +3692,65 @@ const coldVisit = (children = [ORCHARD]) => {
   return { room, space, multi, compact, store, wrapper };
 };
 
+it('keeps the mounted All checkpoint when Space links change without changing its rooms', async () => {
+  const { room, multi, store, space } = coldVisit();
+  await save(ORCHARD, 'Orchard bench');
+  const restore = vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint');
+  const view = multi('all');
+  await waitFor(() => expect(view.result.current.checkpoint.entries).toHaveLength(1));
+  const { entries, roots } = view.result.current.checkpoint;
+  restore.mockClear();
+
+  act(() => {
+    store.set(roomToParentsAtom, {
+      type: 'PUT',
+      parent: space.roomId,
+      children: [ORCHARD, '!unjoined:example.org'],
+      chatRoom: false,
+    });
+  });
+  expect.soft(restore).not.toHaveBeenCalled();
+  expect.soft(view.result.current.checkpoint.entries).toBe(entries);
+  expect(view.result.current.checkpoint.roots).toBe(roots);
+
+  const replacement = new Room(ORCHARD, room.client, ME);
+  replacement.updateMyMembership(KnownMembership.Join);
+  room.client.store.storeRoom(replacement);
+  act(() => {
+    store.set(roomToParentsAtom, {
+      type: 'PUT',
+      parent: space.roomId,
+      children: [ORCHARD],
+      chatRoom: false,
+    });
+  });
+  expect(restore).toHaveBeenCalledOnce();
+  expect(view.result.current.roomsById.get(ORCHARD)?.room).toBe(replacement);
+  await waitFor(() => expect(view.result.current.checkpoint.entries).toHaveLength(1));
+});
+
+it('ignores cache removals outside the mounted All checkpoint but honors removals inside it', async () => {
+  const { multi, space } = coldVisit();
+  await save(ORCHARD, 'Orchard bench');
+  await save(GARDEN, 'Garden gate');
+  const view = multi('all');
+  await waitFor(() => expect(view.result.current.checkpoint.entries).toHaveLength(2));
+  const { checkpoint, result } = view.result.current;
+
+  await act(async () => deleteRoomEventsFromCache(SESSION, space.roomId, ['$root']));
+  expect.soft(view.result.current.checkpoint.entries).toBe(checkpoint.entries);
+  expect.soft(view.result.current.checkpoint.roots).toBe(checkpoint.roots);
+  expect.soft(view.result.current.result).toBe(result);
+
+  await act(async () => deleteRoomEventsFromCache(SESSION, ORCHARD, ['$root']));
+  expect(view.result.current.result.orderedKeys).toEqual([
+    getCrossRoomThreadIndexKey(GARDEN, '$root'),
+  ]);
+  expect(view.result.current.checkpoint.entries[0]).toBe(
+    checkpoint.entries.find(({ roomId }) => roomId === GARDEN)
+  );
+});
+
 it('promotes a Compact standalone once, without overwriting an edit or a confirmed thread', async () => {
   const event = root();
   const edit = reply('$edit', 250, '* Grow sage', {
@@ -4624,6 +4684,84 @@ it('picks up another visit on a warm All return without sharing position with Sp
   expect((await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).location).toEqual(position);
 });
 
+it('cold-opens mixed-height Columns at the saved panel ordinal after cards move', async () => {
+  const count = 600;
+  const index = 400;
+  const height = (i: number) => (i % 2 === 0 ? 84 : 116);
+  const offset = -17;
+  const saved = {
+    scrollTop: 0,
+    anchors: [
+      { roomId: ORCHARD, rootId: '$mover', offset: 8 },
+      { roomId: ORCHARD, rootId: '$row-400', offset },
+    ],
+    columns: {
+      left: 0,
+      panels: [
+        { id: 'needsYou', top: 0 },
+        { id: 'quiet', top: 41_625, row: { index, offset } },
+      ],
+    },
+  };
+  const stale = Date.now() - 7 * 86_400_000;
+  const quiet = (id: string, activity: number) => {
+    const row = fact(id, `Thread ${id}`);
+    return { ...row, activity, presentation: { ...row.presentation, mentionsViewer: false } };
+  };
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    // While closed, the Needs You anchor aged into Quiet and Quiet's anchor moved up.
+    quiet('$mover', stale + 2_000),
+    ...Array.from({ length: count }, (_, i) =>
+      quiet(`$row-${i}`, stale + (i === index ? 1_000 : -i * 1_000))
+    ),
+  ]);
+  expect(await saveLocation(saved)).toBe(true);
+  expect((await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).location).toEqual(saved);
+
+  const { room, store, wrapper } = coldVisit();
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      type: StateEvent.RoomMember,
+      room_id: ORCHARD,
+      sender: '@mindroom_gardener:example.org',
+      state_key: '@mindroom_gardener:example.org',
+      content: { membership: KnownMembership.Join },
+    }),
+  ]);
+  store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout: 'columns' });
+  store.set(getCompactRoomSectionsAtom(ME), { type: 'TOGGLE_FOLD', id: 'quiet' });
+  vi.spyOn(compactColumnsAvailable, 'useCompactColumnsAvailable').mockReturnValue(true);
+  onTestFinished(stubColumnLayout());
+  stubResizeObserver();
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement
+  ) {
+    const body = this.closest<HTMLElement>('[data-compact-column-body]');
+    const tile = this.closest<HTMLElement>('[data-index]');
+    const row = tile?.querySelector('[data-scroll-anchor]') ?? this;
+    const id = row.getAttribute('data-scroll-anchor');
+    if (!body || !tile || !id) return new DOMRect(0, 0, 320, 500);
+    const i = Number(id.slice(5));
+    const top = Number.parseFloat(tile.style.top);
+    return new DOMRect(0, top - body.scrollTop, 320, height(i));
+  });
+
+  const { container } = render(<AllThreadsView scope={ALL_THREADS_SCOPE} />, { wrapper });
+  const body = () => container.querySelector<HTMLElement>('[data-compact-column-body="quiet"]')!;
+  await waitFor(() => expect(body()?.querySelector('[data-scroll-anchor]')).toBeTruthy());
+  fireEvent.scroll(body());
+  const firstVisible = () =>
+    [...body().querySelectorAll('[data-scroll-anchor]')].find(
+      (row) => row.getBoundingClientRect().bottom > 0
+    );
+  expect(firstVisible()?.getAttribute('data-scroll-anchor')).toBe('$row-398');
+  expect(firstVisible()?.getBoundingClientRect().top).toBeCloseTo(offset, 0);
+
+  body().scrollTop = 0;
+  fireEvent.scroll(body());
+  expect(firstVisible()?.getAttribute('data-scroll-anchor')).toBe('$mover');
+});
+
 it('restores older scoped facts without paging and never drops live roots', async () => {
   const rows = Array.from({ length: 620 }, (_, i) => ({
     ...fact(`$row${i}`, `Row ${i}`),
@@ -4848,6 +4986,7 @@ it.each(['list', 'group', 'columns'] as const)(
     ]);
     const done = liveBench(room, '$done', 'Done orchard notes');
     vi.spyOn(compactColumnsAvailable, 'useCompactColumnsAvailable').mockReturnValue(true);
+    onTestFinished(stubColumnLayout());
     store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout });
     store.set(getCompactRoomSectionsAtom(ME), { type: 'TOGGLE_FOLD', id: 'quiet' });
     store.set(crossRoomThreadIndexAtom, {
@@ -4920,6 +5059,7 @@ it.each(['group', 'columns'] as const)(
       }),
     ]);
     vi.spyOn(compactColumnsAvailable, 'useCompactColumnsAvailable').mockReturnValue(true);
+    onTestFinished(stubColumnLayout());
     store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout });
     store.set(crossRoomThreadIndexAtom, {
       ...store.get(crossRoomThreadIndexAtom),
@@ -5024,6 +5164,7 @@ it.each(['columns', 'group'] as const)('keeps Space %s warm on return', async (l
   if (layout === 'columns')
     store.set(getCompactRoomSectionsAtom(ME), { type: 'TOGGLE_FOLD', id: 'quiet' });
   vi.spyOn(compactColumnsAvailable, 'useCompactColumnsAvailable').mockReturnValue(true);
+  onTestFinished(stubColumnLayout());
   stubResizeObserver();
   const live = liveBench(room);
   store.set(crossRoomThreadIndexAtom, {

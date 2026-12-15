@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "Aangepast"
+    }
+  },
   "threadFilter": {
     "layout": "Threadindeling",
     "list": "Lijst",
@@ -2263,6 +2268,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "Hervat",
+      "jobAge": "Taakleeftijd",
+      "turnElapsed": "Deze beurt",
+      "previousModel": "Eerder gezien model: {{model}}",
+      "requestedModel": "Oorspronkelijk aangevraagd model: {{model}}",
       "serviceRunning": "Dienst actief",
       "serviceRunningFor": "Dienst actief: {{tool}}",
       "serviceCount_one": "{{count}} dienst",
@@ -3337,7 +3347,6 @@
     "collapseColumn": "{{section}} inklappen ({{count}})",
     "expandColumn": "{{section}} uitklappen ({{count}})",
     "foldColumn": "Inklappen",
-    "showMoreInColumn": "Nog {{count}} tonen",
     "live": {
       "title": "Actieve threads",
       "resize": "Grootte van actieve threads aanpassen",

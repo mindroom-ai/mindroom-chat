@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { useImperativeHandle, useRef, useState } from 'react';
+import { useImperativeHandle, useRef, useState, type ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { runFindTarget } from '../../shortcuts/findTarget';
 import { ThreadSearchBar } from './ThreadSearchBar';
@@ -13,13 +13,17 @@ function Toolbar({
   openPreferred,
   hidden = true,
   loading = false,
+  query = 'tag:todo draft',
   onOpenAndFocus,
+  children,
 }: {
   flushSearch: (draft: string, clearFreeText?: boolean) => void;
   openPreferred: ThreadListFindHandle;
   hidden?: boolean;
   loading?: boolean;
+  query?: string;
   onOpenAndFocus?: () => void;
+  children?: ReactNode;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const find = useThreadListFind({
@@ -32,9 +36,11 @@ function Toolbar({
   useImperativeHandle(find.listRef, () => openPreferred, [openPreferred]);
   return (
     <div ref={containerRef} data-search-revealed={find.findSearchRevealed}>
-      <button type="button" data-thread-root-id="$focused" data-key-focus="">
-        Focused card
-      </button>
+      {children ?? (
+        <button type="button" data-thread-root-id="$focused" data-key-focus="">
+          Focused card
+        </button>
+      )}
       {(!hidden || find.findSearchRevealed) && !loading && (
         <ThreadSearchBar
           ref={
@@ -52,8 +58,9 @@ function Toolbar({
               : find.searchRef
           }
           crossRoomDsl
-          filtering
-          searchQuery="tag:todo draft"
+          filtering={!!query}
+          temporarilyRevealed={hidden}
+          searchQuery={query}
           onSearchQueryChange={() => undefined}
           onToggleCollapse={find.concealSearch}
           onSubmit={find.submitSearch}
@@ -110,7 +117,7 @@ it('reveals a hidden search, selects its free text and returns focus to the invo
 });
 
 it('restores the card on Escape after reopening visible Find, and the magnifier after a click', () => {
-  render(<Toolbar hidden={false} flushSearch={vi.fn()} openPreferred={vi.fn()} />);
+  render(<Toolbar hidden={false} query="" flushSearch={vi.fn()} openPreferred={vi.fn()} />);
   const card = screen.getByRole('button', { name: 'Focused card' });
   const magnifier = screen.getByRole('button', { expanded: false });
   const open = () =>
@@ -132,6 +139,30 @@ it('restores the card on Escape after reopening visible Find, and the magnifier 
   fireEvent.click(magnifier);
   fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' });
   expect(document.activeElement).toBe(magnifier);
+});
+
+it('focuses visible active search on magnifier click without concealing it', () => {
+  const flushSearch = vi.fn();
+  render(<Toolbar hidden={false} flushSearch={flushSearch} openPreferred={vi.fn()} />);
+  const magnifier = screen.getByRole('button', { expanded: true });
+  const input = screen.getByRole<HTMLInputElement>('textbox');
+  expect(document.activeElement).not.toBe(input);
+  fireEvent.click(magnifier);
+  expect(document.activeElement).toBe(input);
+
+  const card = screen.getByRole('button', { name: 'Focused card' });
+  card.focus();
+  act(() => {
+    expect(runFindTarget('open')).toBe(true);
+  });
+  expect(input.selectionStart).toBe('tag:todo '.length);
+  fireEvent.click(magnifier);
+  expect(screen.getByRole('textbox')).toBe(input);
+  expect(document.activeElement).toBe(input);
+  expect(flushSearch).not.toHaveBeenCalled();
+  fireEvent.keyDown(input, { key: 'Escape' });
+  expect(flushSearch).toHaveBeenCalledExactlyOnceWith('tag:todo draft', true);
+  expect(document.activeElement).toBe(card);
 });
 
 it('restores a temporarily hidden toolbar when search is collapsed with the magnifier', () => {
@@ -171,7 +202,7 @@ it('focuses a revealed search once when the toolbar mounts after loading', () =>
   expect(onOpenAndFocus).toHaveBeenCalledOnce();
 });
 
-it('clears the filter without collapsing search or leaving focus on the clear button', () => {
+it.each(['edit', 'clear'])('keeps restored search focused on %s', (action) => {
   function Search() {
     const [query, setQuery] = useState('draft');
     return (
@@ -184,13 +215,69 @@ it('clears the filter without collapsing search or leaving focus on the clear bu
     );
   }
   render(<Search />);
-  fireEvent.click(screen.getByRole('button', { expanded: false }));
   const input = screen.getByRole<HTMLInputElement>('textbox');
   const clear = screen.getByRole('button', { name: 'Clear search' });
-  clear.focus();
-  fireEvent.click(clear);
+  if (action === 'edit') {
+    act(() => input.focus());
+    fireEvent.change(input, { target: { value: '' } });
+  } else {
+    clear.focus();
+    fireEvent.click(clear);
+  }
   expect(input.value).toBe('');
   expect(document.activeElement).toBe(input);
   expect(clear.isConnected).toBe(false);
   expect(screen.getByRole('button', { expanded: true })).toBeTruthy();
+});
+
+it.each([
+  { name: 'First card', remount: true },
+  { name: 'More options', remount: true },
+  { name: 'More options', remount: false },
+])('restores $name on Escape from Columns Find (remount: $remount)', ({ name, remount }) => {
+  const props = { flushSearch: vi.fn(), openPreferred: vi.fn() };
+  const toolbar = (inWindow: boolean) => (
+    <Toolbar {...props} hidden={!remount}>
+      <div data-compact-room-view="true" data-compact-columns-board="true">
+        <div data-compact-column-body="needsYou">
+          {inWindow && (
+            <div data-scroll-anchor="$first">
+              <button type="button" data-thread-root-id="$first">
+                First card
+              </button>
+              <button type="button" data-compact-thread-more="true">
+                More options
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </Toolbar>
+  );
+  const { rerender } = render(toolbar(true));
+  const first = screen.getByRole('button', { name });
+  first.focus();
+  act(() => {
+    expect(runFindTarget('open')).toBe(true);
+  });
+  const search = screen.getByRole('textbox');
+  if (remount) {
+    rerender(toolbar(false));
+    rerender(toolbar(true));
+  }
+  expect(first.isConnected).toBe(!remount);
+  const target = screen.getByRole('button', { name });
+  const body = target.closest('[data-compact-column-body]')!;
+  const rect = (el: Element, y = 0) =>
+    vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, y, 100, 100));
+  // The temporary toolbar can clip the original control until the next commit.
+  const measure = rect(target, remount ? 0 : 110);
+  rect(body);
+  rect(body.parentElement!);
+  const focus = vi.spyOn(target, 'focus');
+  expect(document.activeElement).toBe(search);
+  fireEvent.keyDown(search, { key: 'Escape' });
+  expect(document.activeElement).toBe(target);
+  expect(focus).toHaveBeenCalledExactlyOnceWith({ preventScroll: true });
+  if (!remount) expect(measure).not.toHaveBeenCalled();
 });

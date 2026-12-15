@@ -402,11 +402,8 @@ test(
 
 const QUERY = 'tealorchid';
 
-const openSearch = async (page: Page) => {
-  const toolbar = page.getByRole('toolbar', { name: 'Thread filters' });
-  await toolbar.getByRole('button', { name: 'Search threads', exact: true }).click();
-  return toolbar.locator('[data-search-input]');
-};
+const threadToolbar = (page: Page) => page.getByRole('toolbar', { name: 'Thread filters' });
+const threadSearch = (page: Page) => threadToolbar(page).locator('[data-search-input]');
 
 test.describe('Encrypted All threads', () => {
   test.use({ viewport: { width: 1280, height: 800 }, isMobile: false, hasTouch: false });
@@ -433,8 +430,8 @@ test.describe('Encrypted All threads', () => {
     // The next online session saves a recent sync rather than the one at login, before seeding.
     await page.reload();
     await expect(list).toHaveAttribute('data-compact-card-count', String(rows.length));
-    const input = await openSearch(page);
-    await input.fill(QUERY);
+    await threadToolbar(page).getByRole('button', { name: 'Search threads', exact: true }).click();
+    await threadSearch(page).fill(QUERY);
     await expect(list).toHaveAttribute('data-compact-card-count', total);
     await page.evaluate(recordFrames, LIST);
     await list.evaluate((view) => {
@@ -496,6 +493,9 @@ test.describe('Encrypted All threads', () => {
     try {
       const cold = await openCold(context);
       checkView((await readFrames(cold))[0]!);
+      await expect(threadSearch(cold)).toBeVisible();
+      await expect(threadSearch(cold)).toHaveValue(QUERY);
+      await expect(threadSearch(cold)).not.toBeFocused();
       const card = cold.locator(`${LIST} [data-thread-root-id="${target.id}"]`);
       await card.click();
       const banner = cold.locator('[data-thread-context-banner]');
@@ -538,7 +538,7 @@ test.describe('Encrypted All threads', () => {
       await expect(card).toContainText('blooming');
       await afterPaint(cold);
       checkView((await readFrames(cold)).at(-1)!);
-      await expect(await openSearch(cold)).toHaveValue(new RegExp(QUERY));
+      await expect(threadSearch(cold)).toHaveValue(QUERY);
     } finally {
       gate.release();
     }

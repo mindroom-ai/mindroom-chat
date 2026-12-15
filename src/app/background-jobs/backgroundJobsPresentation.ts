@@ -1,4 +1,7 @@
 import type { TFunction } from 'i18next';
+import type { Room } from 'matrix-js-sdk';
+import { agentMember } from '../approvals/approvalPeople';
+import { getMemberDisplayName } from '../matrix/room';
 import {
   isPassiveService,
   type BackgroundJob,
@@ -10,6 +13,7 @@ import { workflowRunHeading } from '../messages/workflow-run/workflowRunLabels';
 import { runToolCall, type ToolActivity } from '../subagents/runActivity';
 import { runOfJob } from '../subagents/runJob';
 import { plainToolName } from '../ui/toolNames';
+import type { SubagentJobHint } from './subagentJobHints';
 
 export type BackgroundJobsBarItem = {
   jobId: string;
@@ -24,6 +28,8 @@ export type BackgroundJobsBarItem = {
   finished: boolean;
   // A sub-agent's run, which the room's Sub-agents panel shows: its row's name opens the panel.
   subagent: boolean;
+  headline: string;
+  hint?: SubagentJobHint;
   // Workflow run job (`kind: 'workflow'`), holding its run ID (or empty string before arrival).
   workflow?: string;
   // Live state of a workflow run job, joined by `job.workflow`.
@@ -34,8 +40,9 @@ export type BackgroundJobsBarItem = {
   state: JobState;
   // A sub-agent job's agent: its run's, else the job's tool, which names the agent it delegates to.
   agent?: string;
-  // When it started, in ms; NaN when its time does not parse.
+  // The duration starts at job creation or an exact resumed turn, in ms.
   startedAt: number;
+  elapsedKind?: 'jobAge' | 'turnElapsed';
   // A sub-agent's newest turn, joined by the sub-agent the job names; none before its first frame.
   run?: SubagentRun;
   // What it does now: a tool job's own call in its reply, a sub-agent's run's current call.
@@ -77,6 +84,24 @@ export type BackgroundJobLookups = {
   toolCallFor: (job: BackgroundJob) => JobActivity | undefined;
   // Workflow runs in the room keyed by run ID (`wf-...`).
   workflowRuns?: ReadonlyMap<string, WorkflowRunEntry>;
+  subagentHintFor?: (job: BackgroundJob) => SubagentJobHint | undefined;
+};
+
+/** The same name is shown on the row and announced by its Stop button. */
+const subagentHeadline = (
+  job: BackgroundJob,
+  run: SubagentRun | undefined,
+  hint: SubagentJobHint | undefined,
+  room?: Room
+): string => {
+  const described = run?.meta.title || run?.meta.task?.split('\n', 1)[0];
+  if (described) return described;
+  const agent = run?.meta.agent ?? job.tool;
+  const member = room && agentMember(room, agent);
+  const name = (room && member && getMemberDisplayName(room, member.userId)) || agent;
+  if (run) return name;
+  const identity = `${name} #${(job.subagent ?? job.jobId).slice(0, 8)}`;
+  return hint?.title ? `${hint.title} · ${identity}` : identity;
 };
 
 const NO_LOOKUPS: BackgroundJobLookups = {
@@ -191,12 +216,13 @@ export const presentBackgroundJobs = (
   // Whether the reader shows the usage details (`showUsageDetails`), which name a tool job by its tool.
   details = true,
   // Only the whole-room view knows the count of passive services not listed.
-  passiveTotal?: number
+  passiveTotal?: number,
+  room?: Room
 ): BackgroundJobsBarModel | null => {
   const [first] = jobs;
   if (!first) return null;
   const several = jobs.length > 1;
-  const listed: BackgroundJobsBarItem[] = jobs.map((job) => {
+  const listed = jobs.map((job): BackgroundJobsBarItem => {
     const joined = joinJob(job, lookups, details);
     const isWorkflow = job.kind === 'workflow';
     const finished = job.status === FINISHED_JOB_STATUS;
@@ -211,21 +237,31 @@ export const presentBackgroundJobs = (
     else if (stopping) state = 'stopping';
     else if (waitingOn !== undefined) state = 'waiting';
     const name = jobName(job, t, joined.workflowRun);
+    const subagent = job.kind === 'subagent';
+    const unframed = subagent && !joined.run;
+    const resumed = subagent && !!job.run && !!job.subagent && job.run !== job.subagent;
+    const hint = unframed ? lookups.subagentHintFor?.(job) : undefined;
+    const plainName = !details && !subagent && !isWorkflow ? plainToolName(name, t) : undefined;
+    // A restart can reuse the job, but only the exact run frame dates this turn.
+    const turnStart =
+      resumed && joined.run ? new Date(joined.run.meta.startedAt * 1000).getTime() : NaN;
+    const turnKnown = Number.isFinite(turnStart);
     return {
       jobId: job.jobId,
       name,
+      headline: subagent ? subagentHeadline(job, joined.run, hint, room) : (plainName ?? name),
       ...(job.service ? { service: true } : {}),
-      ...(!details && job.kind !== 'subagent' && !isWorkflow
-        ? { plainName: plainToolName(name, t) }
-        : {}),
+      ...(plainName !== undefined ? { plainName } : {}),
       ...(waitingOn !== undefined ? { waitingOn } : {}),
       ...(isWorkflow ? { workflow: job.workflow ?? '' } : {}),
       stopping,
       finished,
       state,
-      subagent: job.kind === 'subagent',
+      subagent,
+      ...(hint ? { hint } : {}),
       threadId: job.threadId,
-      startedAt: Date.parse(job.startedAt),
+      startedAt: turnKnown ? turnStart : Date.parse(job.startedAt),
+      ...(resumed ? { elapsedKind: turnKnown ? 'turnElapsed' : 'jobAge' } : {}),
       depth: 0,
       ...joined,
     };
@@ -307,7 +343,7 @@ export const presentBackgroundJobs = (
     return { title, heading: title, ...model };
   }
   const item = items[0]!;
-  const tool = item.plainName ?? item.name;
+  const tool = item.headline;
   const heading =
     inventoryHeading ??
     (finished
