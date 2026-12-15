@@ -170,6 +170,14 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         XCTAssertEqual(unrelated, MindRoomDiagnosticState(osLogStatus: .available, webkitTerminationReason: .crash))
     }
 
+    func testSamePageDispatchDoesNotMergeAcrossTheCallbackOutsideTheTolerance() {
+        let state = details([
+            log("[pageProxyID=1] WebPageProxy::processDidTerminate: (pid 123)", at: -0.05),
+            log("[pageProxyID=1] WebPageProxy::dispatchProcessDidTerminate: reason=Crash", at: 0.05, category: "Loading")
+        ])
+        XCTAssertNil(state.webkitTerminationReason, "The later dispatch must not add a reason to the pre-callback marker")
+    }
+
     func testEachCallbackUsesItsOwnWebContentPIDAcrossARecoveryReload() {
         let beforeSecondTermination = [
             log("WebContent[123] phys_footprint_mb: 42", at: -3, category: "PerformanceLogging"),
@@ -221,6 +229,8 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         XCTAssertEqual(viaExtension.webContentExitDomain, "jetsam")
         XCTAssertEqual(viaExtension.webContentExitCode, 7)
         XCTAssertNil(details(Array(exits.dropFirst())).webContentExitDomain)
+        XCTAssertEqual(details([extensionExit(123, status, process: "WebContent.CaptivePortal")]).webContentExitCode, 7)
+        XCTAssertNil(details([extensionExit(123, status, process: "WebContentHelper")]).webContentExitCode)
         let replacementExit = extensionExit(456, "domain:signal(2) code:SIGKILL(9)", at: 2)
         XCTAssertEqual(details(exits + [replacementExit]).webContentExitCode, 7)
 

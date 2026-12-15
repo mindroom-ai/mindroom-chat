@@ -147,6 +147,10 @@ final class MindRoomDiagnosticsRecorder {
         pageTerminationDispatchMarker
     ]
 
+    private typealias TerminationMarker = (
+        date: Date, marker: String, pageID: UInt64?, pid: Int?, reason: MindRoomWebKitTerminationReason?
+    )
+
     private static let terminationReasons: [String: MindRoomWebKitTerminationReason] = [
         "ExceededMemoryLimit": .exceededMemoryLimit,
         "ExceededCPULimit": .exceededCPULimit,
@@ -169,7 +173,7 @@ final class MindRoomDiagnosticsRecorder {
         let windowStart = terminatedAt.addingTimeInterval(-15)
         let windowEnd = terminatedAt.addingTimeInterval(postTerminationWindow)
         var details = MindRoomDiagnosticState(osLogStatus: entries.isEmpty ? .empty : .available)
-        var webKitExit: (date: Date, marker: String, pageID: UInt64?, pid: Int?, reason: MindRoomWebKitTerminationReason?)?
+        var webKitExit: TerminationMarker?
         var loggedWebKitPIDs: Set<Int> = []
         var extensionExits: [(pid: Int, distance: TimeInterval)] = []
         let ordered = entries.sorted { $0.date < $1.date }
@@ -189,20 +193,14 @@ final class MindRoomDiagnosticsRecorder {
                 let pid = ["terminatedPID=", "(pid ", "pid=", "[PID=", ", PID="].lazy.compactMap {
                     logDigits(after: $0, in: text).flatMap { Int($0) }
                 }.first { $0 > 0 }
-                // Cleanup between reset and dispatch can take time. Use the shared page
-                // identity, but keep the time limit for matches across the callback or without it.
+                let current: TerminationMarker = (date, marker, pageID, pid, reason)
                 if let previous = webKitExit,
-                   marker == pageTerminationDispatchMarker, previous.marker == pageTerminationMarker,
-                   pageID == nil || previous.pageID == nil || pageID == previous.pageID,
-                   (pageID != nil && pageID == previous.pageID && (date <= terminatedAt || previous.date > terminatedAt))
-                       || date.timeIntervalSince(previous.date) <= 0.01,
-                   pid == nil || previous.pid == nil || pid == previous.pid,
-                   reason == nil || previous.reason == nil || reason == previous.reason {
+                   continuesPageTermination(from: previous, to: current, terminatedAt: terminatedAt) {
                     webKitExit = (date, marker, pageID, pid ?? previous.pid, reason ?? previous.reason)
                 } else if date <= terminatedAt || webKitExit == nil {
                     // Prefer the last marker before the delegate callback. A later
                     // marker is only a fallback, not a replacement for an identified exit.
-                    webKitExit = (date, marker, pageID, pid, reason)
+                    webKitExit = current
                 } else {
                     continue
                 }
@@ -253,6 +251,20 @@ final class MindRoomDiagnosticsRecorder {
         return details
     }
 
+    private static func continuesPageTermination(
+        from previous: TerminationMarker, to current: TerminationMarker, terminatedAt: Date
+    ) -> Bool {
+        guard previous.marker == pageTerminationMarker, current.marker == pageTerminationDispatchMarker,
+              current.pageID == nil || previous.pageID == nil || current.pageID == previous.pageID,
+              current.pid == nil || previous.pid == nil || current.pid == previous.pid,
+              current.reason == nil || previous.reason == nil || current.reason == previous.reason else { return false }
+
+        // Cleanup can delay dispatch. Keep the time limit across the callback or without a shared page ID.
+        let samePage = current.pageID != nil && current.pageID == previous.pageID
+        let sameSideOfCallback = (current.date <= terminatedAt) == (previous.date <= terminatedAt)
+        return (samePage && sameSideOfCallback) || current.date.timeIntervalSince(previous.date) <= 0.01
+    }
+
     private static func logTerminationReason(_ line: Substring) -> MindRoomWebKitTerminationReason? {
         guard let start = line.range(of: "reason=")?.upperBound else { return nil }
         let token = line[start...].prefix { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }
@@ -278,7 +290,7 @@ final class MindRoomDiagnosticsRecorder {
     }
 
     private static func webContentExtensionExit(in message: String) -> Regex<(Substring, Substring)>.Match? {
-        message.firstMatch(of: #/extension<com\.apple\.WebKit\.WebContent\b(?:(?!extension<)[^\r\n])*?:([0-9]+)\] terminated with /#)
+        message.firstMatch(of: #/extension<com\.apple\.WebKit\.WebContent(?![A-Za-z0-9])(?:(?!extension<)[^\r\n])*?:([0-9]+)\] terminated with /#)
     }
 
     private static func webContentExitStatus(_ subsystem: String, _ category: String, _ message: String, terminatedPID: Int)
