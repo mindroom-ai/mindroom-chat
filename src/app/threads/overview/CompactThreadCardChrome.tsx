@@ -33,7 +33,7 @@ import { CompactSectionHeader } from './CompactSectionHeader';
 import { sectionRowKey } from './compactShownOrder';
 import type { CompactThreadSectionId } from './compactThreadSections';
 import type { WorkflowBucketMotion } from './WorkflowBucketChrome';
-import type { CompactBlockRow } from './useCompactBlocks';
+import type { CompactBlockRow } from './compactBlocksProjection';
 
 class CompactHeightGuard extends Component<{
   scrollRef: RefObject<HTMLDivElement | null>;

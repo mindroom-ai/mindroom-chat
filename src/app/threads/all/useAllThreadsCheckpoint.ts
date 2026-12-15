@@ -87,6 +87,11 @@ type CheckpointLifecycleOptions = {
   refreshWindow: () => void;
 };
 
+// The stable paging action must not share the read effect's capture of the opened visit in JSC.
+function makeLoadMore(more: RefObject<(() => Promise<void>) | undefined>) {
+  return async () => more.current?.();
+}
+
 function useReadCheckpointWindow({
   mx,
   opened,
@@ -252,7 +257,7 @@ function useReadCheckpointWindow({
   ]);
 
   return {
-    loadMore: useCallback(async () => more.current?.(), []),
+    loadMore: useMemo(() => makeLoadMore(more), [more]),
     onSearch,
     firstReadPending:
       !!(space && opened.visit.locationLease && roomById.size) && !paused && firstRead !== opened,

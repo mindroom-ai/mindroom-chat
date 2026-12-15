@@ -57,6 +57,7 @@ import { useSnoozeNow } from '../../threads/tags/useSnoozeNow';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import type { AllThreadsEmptyKey } from './AllThreadsList';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
+import { useIsAllThreadsPassive } from './allThreadsPassiveContext';
 import { buildRoomScopeGroups, resolveScopeRoomIds, toggleScopeRule } from './roomScopeGroups';
 import { ALL_THREADS_SCOPE, getAllThreadsScopeKey, type AllThreadsScope } from './roomCatalog';
 import { mergeMultiRoomThreadEntries } from './standaloneThreadEntries';
@@ -101,7 +102,8 @@ function useCheckpointSignals(
   }, [restored, paused, space]);
 }
 
-// Escaping callbacks must not share a JSC lexical environment with the list projections.
+// Keep escaping callbacks in narrow module-scope helpers. In JSC, a shared
+// JSLexicalEnvironment can retain sibling captures such as the controller's AllThreadsResult.
 function useAllThreadsActions({
   mx,
   outsideView,
@@ -217,6 +219,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
   const draftKey = getSpaceThreadsDraftKey(myUserId, scopeKey);
   const hasDraft = useAtomValue(useMemo(() => spaceThreadsHasDraftAtom(draftKey), [draftKey]));
   const paused = usePanePaused();
+  const passive = useIsAllThreadsPassive();
   const ignoredUsers = useIgnoredUsers();
   const ignoredUsersSet = useMemo(() => new Set(ignoredUsers), [ignoredUsers]);
 
@@ -236,7 +239,8 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
   } = useAllThreadsRooms(outsideView ? ALL_THREADS_SCOPE : scope, paused, {
     indexOnly: outsideView,
   });
-  const indexSnapshot = usePausableCrossRoomThreadIndex(paused, mx);
+  // Back peeks show live cards without resuming the parked pane's background work.
+  const indexSnapshot = usePausableCrossRoomThreadIndex(paused && !passive, mx);
   const { outsideNeedsYou: outsideThreads } = useLiveThreadWorkflowFromSnapshot(indexSnapshot, {
     spaceId: needsYouOutside,
     enabled: outsideView,

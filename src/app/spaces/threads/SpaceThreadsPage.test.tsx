@@ -349,6 +349,96 @@ const toggleRoomOption = (container: HTMLElement, roomId: string) => {
 };
 
 describe('SpaceThreadsPage', () => {
+  it('shows current order, reply preview and unread state on Back peek without staying subscribed while parked', ({
+    onTestFinished,
+  }) => {
+    const stopIndex = vi.fn();
+    const startIndex = vi.fn(() => stopIndex);
+    const originalOnMount = crossRoomThreadIndexAtom.onMount;
+    crossRoomThreadIndexAtom.onMount = startIndex;
+    onTestFinished(() => {
+      crossRoomThreadIndexAtom.onMount = originalOnMount;
+    });
+
+    const first = makeEntry(ROOM_ENG, 'Engineering', '$first', 'First thread', NOW);
+    const second = (lastActivityTs: number, latestReplyPreviewText: string, isUnread = false) =>
+      makeSpaceThreadEntry({
+        roomId: ROOM_ENG,
+        threadRootId: '$second',
+        summaryText: 'Second thread',
+        lastActivityTs,
+        latestReplyPreviewText,
+        isUnread,
+      });
+    const { container, store, setPhase } = renderSpaceThreads({
+      rooms: [makeRoom(ROOM_ENG, 'Engineering')],
+      entries: [first, second(NOW - 1000, 'Original reply', true)],
+      screenSize: ScreenSize.Mobile,
+    });
+    const cards = () =>
+      [...container.querySelectorAll('[data-thread-root-id]')].map((card) => ({
+        id: card.getAttribute('data-thread-root-id'),
+        preview: card.querySelector('[data-compact-card-preview]')?.textContent,
+        unread: card.hasAttribute('data-thread-unread'),
+      }));
+    const updateSecond = (entry: CrossRoomThreadIndexEntry) => {
+      act(() => {
+        const index = store.get(crossRoomThreadIndexAtom);
+        store.set(crossRoomThreadIndexAtom, {
+          ...index,
+          entries: new Map([
+            [first.key, first],
+            [entry.key, entry],
+          ]),
+          version: index.version + 1,
+        });
+      });
+    };
+
+    const original = cards();
+    expect(original.map(({ id }) => id)).toEqual(['$first', '$second']);
+    expect(original[1]).toMatchObject({
+      preview: expect.stringContaining('Original reply'),
+      unread: true,
+    });
+    expect(startIndex).toHaveBeenCalledTimes(1);
+    setPhase('forward');
+    expect(stopIndex).toHaveBeenCalledTimes(1); // Detached even before Activity hides the pane.
+    setPhase('hidden');
+    const listCalls = mocks.threadListCalls.length;
+    updateSecond(second(NOW + 1000, 'Reply sent while parked'));
+    expect(mocks.threadListCalls).toHaveLength(listCalls);
+    expect(cards()).toEqual(original);
+
+    mocks.threadCardBadgesCalls.length = 0;
+    setPhase('peek');
+    expect(cards().map(({ id }) => id)).toEqual(['$second', '$first']);
+    expect(cards()[0]).toMatchObject({
+      preview: expect.stringContaining('Reply sent while parked'),
+      unread: false,
+    });
+    expect(startIndex).toHaveBeenCalledTimes(2);
+    expect(mocks.threadCardBadgesCalls).toHaveLength(0);
+
+    setPhase('hidden'); // Cancel the peek.
+    expect(stopIndex).toHaveBeenCalledTimes(2);
+    const cancelled = cards();
+    const cancelledListCalls = mocks.threadListCalls.length;
+    updateSecond(second(NOW + 2000, 'Another reply after cancellation', true));
+    expect(mocks.threadListCalls).toHaveLength(cancelledListCalls);
+    expect(cards()).toEqual(cancelled);
+
+    setPhase('peek');
+    expect(cards()[0]).toMatchObject({
+      id: '$second',
+      preview: expect.stringContaining('Another reply after cancellation'),
+      unread: true,
+    });
+    setPhase('active'); // Committing the swipe keeps the same live subscription.
+    expect(startIndex).toHaveBeenCalledTimes(3);
+    expect(stopIndex).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps read standalone trigger threads in Later, including during a back peek', async () => {
     const store = createStore();
     store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout: 'group' });

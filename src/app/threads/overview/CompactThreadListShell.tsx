@@ -1,11 +1,4 @@
-import {
-  useCallback,
-  useImperativeHandle,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode, Ref, RefObject } from 'react';
 import { Box } from 'folds';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
@@ -133,6 +126,18 @@ type ShownOrder = {
   tiers?: ReturnType<typeof compactListTiers>;
 };
 
+function readHeldOrder(
+  shownRef: RefObject<ShownOrder | undefined>,
+  orderHeld: boolean,
+  scopeKey: string,
+  filterScopeKey: string
+) {
+  const shown = shownRef.current;
+  return orderHeld && shown?.scopeKey === scopeKey && shown.filterScopeKey === filterScopeKey
+    ? shown
+    : undefined;
+}
+
 type ThreadMenu = ReturnType<typeof useThreadActionsMenu>;
 
 function useClearMissingMenu(
@@ -211,17 +216,12 @@ function useShownOrder(
   bypassIds: ReadonlySet<string> | undefined
 ) {
   const shownRef = useRef<ShownOrder>(undefined);
-  const getHeldOrder = useCallback(() => {
-    const shown = shownRef.current;
-    return orderHeld && shown?.scopeKey === scopeKey && shown.filterScopeKey === filterScopeKey
-      ? shown
-      : undefined;
-  }, [filterScopeKey, orderHeld, scopeKey]);
-  const held = getHeldOrder();
+  const held = readHeldOrder(shownRef, orderHeld, scopeKey, filterScopeKey);
   // Defer discoveries until release, even if the catalogue finishes during this hold.
   const deferArrivals = held && (held.provisional || (restorePending && held.rows.length > 0));
+  // Re-read the committed order when inputs change; don't retain it as a memo dependency.
   const heldSections = useMemo(() => {
-    const shown = getHeldOrder()?.sections;
+    const shown = readHeldOrder(shownRef, orderHeld, scopeKey, filterScopeKey)?.sections;
     if (!shown || !sections?.length) return sections;
     let live = [...sections];
     if (deferArrivals) {
@@ -232,7 +232,7 @@ function useShownOrder(
       });
     }
     return step(shown, live, true, sectionOrder ?? COMPACT_THREAD_SECTION_ORDER, bypassIds);
-  }, [bypassIds, deferArrivals, getHeldOrder, sectionOrder, sections]);
+  }, [bypassIds, deferArrivals, filterScopeKey, orderHeld, scopeKey, sectionOrder, sections]);
   const doneForcedOpen = Boolean(heldSections && expandDone);
   const folded = useMemo(
     () => (doneForcedOpen ? foldedSections.filter((id) => id !== 'done') : foldedSections),
@@ -249,7 +249,7 @@ function useShownOrder(
   const flat = !heldSections;
   const { rows: shownRows, tiers } = useMemo(() => {
     if (!flat) return { rows: listedRows };
-    const held = getHeldOrder();
+    const held = readHeldOrder(shownRef, orderHeld, scopeKey, filterScopeKey);
     if (variant === 'room') {
       const live = compactListTiers(listedRows, pins);
       const displayed = held
@@ -271,7 +271,17 @@ function useShownOrder(
       return { rows: held.rows.filter((id) => live.has(id)) };
     }
     return { rows: held ? holdCompactRowOrder(held.rows, listedRows) : listedRows };
-  }, [bypassIds, deferArrivals, flat, getHeldOrder, listedRows, pins, variant]);
+  }, [
+    bypassIds,
+    deferArrivals,
+    filterScopeKey,
+    flat,
+    listedRows,
+    orderHeld,
+    pins,
+    scopeKey,
+    variant,
+  ]);
   useLayoutEffect(() => {
     shownRef.current = {
       scopeKey,
