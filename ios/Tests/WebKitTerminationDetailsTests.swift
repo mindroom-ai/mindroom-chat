@@ -430,6 +430,35 @@ final class WebKitTerminationDetailsTests: XCTestCase {
     }
 
     @MainActor
+    func testDefaultEnrichmentDelayCapturesLateRunningBoardExit() async {
+        let store = MindRoomDiagnosticsStore(directoryURL: temporaryDirectory())
+        let termination = terminatedAt
+        let entries = [log("WebPageProxy::processDidTerminate: (pid 123), reason=Unresponsive"),
+                       runningboardExit(123, "domain:signal(2) code:SIGKILL(9)", at: 2)]
+        var startedAt = DispatchTime.now()
+        let recorder = MindRoomDiagnosticsRecorder(store: store, webKitLogReader: { _ in
+            // The stub only exposes entries that have arrived by the time the scan starts.
+            let readAt = DispatchTime.now()
+            return entries.filter { readAt >= startedAt + $0.date.timeIntervalSince(termination) }
+        }, now: {
+            startedAt = .now()
+            return termination
+        }, readWaitTimeout: 8)
+        recorder.recordTerminationReason(3, webView: WKWebView(frame: .zero))
+
+        let read = expectation(description: "Read includes the RunningBoard exit that arrives at +2 s")
+        recorder.read { snapshot in
+            let data = snapshot.events.last?.data
+            XCTAssertEqual(data?.osLogStatus, .available)
+            XCTAssertEqual(data?.webContentExitDomain, "signal")
+            XCTAssertEqual(data?.webContentExitCode, 9)
+            read.fulfill()
+        }
+        await fulfillment(of: [read], timeout: 6)
+        withExtendedLifetime(recorder) {}
+    }
+
+    @MainActor
     func testReadAwaitsEnrichmentInPlaceWithoutBlockingMain() async throws {
         struct LogFailure: Error {}
         let webView = WKWebView(frame: .zero)
@@ -439,12 +468,14 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         ]
         for (status, launchOffset, sinceOffset) in cases {
             let store = MindRoomDiagnosticsStore(directoryURL: temporaryDirectory())
+            let readerEntered = DispatchSemaphore(value: 0)
             let releaseReader = DispatchSemaphore(value: 0)
             var clock = termination.addingTimeInterval(launchOffset)
             let recorder = MindRoomDiagnosticsRecorder(store: store, webKitLogReader: { since in
                 XCTAssertFalse(Thread.isMainThread)
                 XCTAssertEqual(since, termination.addingTimeInterval(sinceOffset))
-                guard releaseReader.wait(timeout: .now() + 1) == .success else {
+                readerEntered.signal()
+                guard releaseReader.wait(timeout: .now() + 6) == .success else {
                     XCTFail("read must return to main before OSLog enrichment can finish")
                     throw LogFailure()
                 }
@@ -453,7 +484,7 @@ final class WebKitTerminationDetailsTests: XCTestCase {
                 return [self.log("WebPageProxy::processDidTerminate: (pid 123), reason=ExceededMemoryLimit"),
                         self.runningboardExit(123, "domain:jetsam(1) code:per-process-limit(7)", at: 2),
                         self.log("GPUProcessProxy::gpuProcessExited: reason=IdleExit", at: 1.2)]
-            }, now: { clock }, enrichmentDelay: 0, readWaitTimeout: 1.5)
+            }, now: { clock }, enrichmentDelay: 0, readWaitTimeout: 4)
             defer {
                 releaseReader.signal()
                 withExtendedLifetime(recorder) {}
@@ -480,15 +511,20 @@ final class WebKitTerminationDetailsTests: XCTestCase {
                 at: pending.at, monotonicMs: pending.monotonicMs, sequence: pending.sequence,
                 sessionId: pending.sessionId, name: pending.name, data: expectedData
             )
+            XCTAssertEqual(readerEntered.wait(timeout: .now() + 2), .success)
+            let callbackStarted = XCTestExpectation(description: "Read callback starts")
             let read = expectation(description: "Read the \(status) enrichment before the recorder timeout")
             recorder.read { snapshot in
+                callbackStarted.fulfill()
                 XCTAssertEqual(snapshot.events.map(\.name), [.memoryWarning, .webViewTerminationReason])
                 XCTAssertEqual(snapshot.events.last, expected)
                 read.fulfill()
             }
-            // Only main can unblock the reader, after recorder.read has returned.
+            let earlyRead = await XCTWaiter.fulfillment(of: [callbackStarted], timeout: 0.1)
+            XCTAssertEqual(earlyRead, .timedOut, "Read must wait until the reader is released")
+            // Main can unblock the reader because recorder.read returned without blocking it.
             releaseReader.signal()
-            await fulfillment(of: [read], timeout: 1)
+            await fulfillment(of: [read], timeout: 2)
         }
     }
 
@@ -526,27 +562,35 @@ final class WebKitTerminationDetailsTests: XCTestCase {
     @MainActor
     func testReadAwaitsOverlappingEnrichmentsEvenWhenOneFails() async {
         let store = MindRoomDiagnosticsStore(directoryURL: temporaryDirectory())
+        let readerEntered = DispatchSemaphore(value: 0)
         let releaseReader = DispatchSemaphore(value: 0)
         var scans = 0 // Only accessed on the serial OSLog queue.
         let recorder = MindRoomDiagnosticsRecorder(store: store, webKitLogReader: { _ in
-            XCTAssertEqual(releaseReader.wait(timeout: .now() + 1), .success)
+            readerEntered.signal()
+            XCTAssertEqual(releaseReader.wait(timeout: .now() + 6), .success)
             scans += 1
             if scans == 2 { throw CocoaError(.fileReadUnknown) }
             return []
-        }, enrichmentDelay: 0, readWaitTimeout: 1.5)
+        }, enrichmentDelay: 0, readWaitTimeout: 4)
         let webView = WKWebView(frame: .zero)
         recorder.recordTerminationReason(0, webView: webView)
         recorder.recordTerminationReason(3, webView: webView)
 
+        XCTAssertEqual(readerEntered.wait(timeout: .now() + 2), .success)
+        let callbackStarted = XCTestExpectation(description: "Read callback starts")
         let read = expectation(description: "Both enrichments finish before the recorder timeout")
         recorder.read { snapshot in
+            callbackStarted.fulfill()
             XCTAssertEqual(snapshot.events.map { $0.data?.osLogStatus }, [.empty, .unavailable])
             XCTAssertEqual(snapshot.events.map { $0.data?.terminationReason }, ["memory", "crash"])
             read.fulfill()
         }
         releaseReader.signal()
+        XCTAssertEqual(readerEntered.wait(timeout: .now() + 2), .success)
+        let earlyRead = await XCTWaiter.fulfillment(of: [callbackStarted], timeout: 0.1)
+        XCTAssertEqual(earlyRead, .timedOut, "Read must still wait for the second reader")
         releaseReader.signal()
-        await fulfillment(of: [read], timeout: 1)
+        await fulfillment(of: [read], timeout: 2)
         withExtendedLifetime(recorder) {}
     }
 
