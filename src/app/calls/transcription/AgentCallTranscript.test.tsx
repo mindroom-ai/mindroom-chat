@@ -3,10 +3,10 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStore, Provider } from 'jotai';
 import { AgentCallTranscript } from './AgentCallTranscript';
-import { activeCallAtom, type ActiveCall } from '../callStore';
+import { activeCallAtom, callPanelRoomAtom, type ActiveCall } from '../callStore';
 import type { CallState } from '../RoomCall';
 import { TranscriptionApiError, type LiveCall, type TranscriptCall } from './api';
-import { transcriptPanelAtom } from './transcriptPanel';
+import { closeTranscriptPanel, openTranscriptPanel, transcriptPanelAtom } from './transcriptPanel';
 import { callTranscriptionAtom, liveTranscriptAtom } from './transcriptionState';
 
 const CALL_ROOM = '!agent-call:example.org';
@@ -223,6 +223,19 @@ describe('AgentCallTranscript', () => {
 
     act(() => store.set(activeCallAtom, undefined));
     expect(store.get(transcriptPanelAtom)).toEqual(external);
+  });
+
+  it('does not restore the docked agent call after it ends behind an external transcript', () => {
+    const { store, set } = mount();
+    set('connected');
+    store.set(callPanelRoomAtom, ORIGIN);
+    openTranscriptPanel(store, ORIGIN, false, 'meeting-1');
+    expect(store.get(callPanelRoomAtom)).toBeUndefined();
+
+    set('ended');
+    expect(store.get(transcriptPanelAtom)?.externalCallId).toBe('meeting-1');
+    closeTranscriptPanel(store, ORIGIN);
+    expect(store.get(callPanelRoomAtom)).toBeUndefined();
   });
 
   it('leaves room calls to their transcriber', () => {
