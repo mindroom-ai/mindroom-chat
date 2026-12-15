@@ -238,7 +238,15 @@ test('a cold Columns reload restores the bottom', { tag: '@webkit' }, async ({ p
   const column = page.locator('[data-compact-column-body="done"]');
   const last = column.locator('[data-thread-root-id="$thread-1299"]');
   const remaining = () => column.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
-  await jumpToBottom(column);
+  // Measure the prefix in native-sized steps before the cold mount loses those sizes.
+  await column.evaluate(async (el) => {
+    for (let i = 0; i < 250 && el.scrollHeight - el.clientHeight - el.scrollTop > 1; i += 1) {
+      el.scrollTop += 548;
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+    }
+    el.scrollTop = el.scrollHeight;
+  });
   await expect(last).toBeInViewport({ ratio: 0.98 });
   await expect.poll(remaining).toBeLessThanOrEqual(1);
   await expect
@@ -257,6 +265,33 @@ test('a cold Columns reload restores the bottom', { tag: '@webkit' }, async ({ p
   // The column treats a gap of up to two pixels as the end.
   await expect.poll(remaining).toBeLessThanOrEqual(2);
 });
+
+test(
+  'Page Zoom keeps the reading point inside a tall Columns card',
+  { tag: '@webkit' },
+  async ({ page }) => {
+    await openColumns(page, 'shortColumn');
+    const call = page.locator('[data-scroll-anchor="$thread-1"]');
+    const position = (place = false) =>
+      call.evaluate((node, place) => {
+        const tile = node.closest<HTMLElement>('[data-index]')!;
+        const body = tile.closest<HTMLElement>('[data-compact-column-body]')!;
+        const { top, height } = tile.getBoundingClientRect();
+        const within = body.getBoundingClientRect().top - top;
+        if (place) body.scrollTop += height / 2 - within;
+        return within / height;
+      }, place);
+    await position(true);
+    await expect.poll(() => position()).toBeCloseTo(0.5, 1);
+    const card = call.locator('[data-thread-root-id]');
+    const height = (await card.boundingBox())!.height;
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = '22px';
+    });
+    await expect.poll(async () => (await card.boundingBox())!.height).toBeGreaterThan(height * 1.2);
+    await expect.poll(() => position()).toBeCloseTo(0.5, 1);
+  }
+);
 
 test('a new first card appears without shifting a long column away from the top', async ({
   page,
