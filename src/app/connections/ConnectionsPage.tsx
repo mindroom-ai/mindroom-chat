@@ -36,6 +36,8 @@ export function ConnectionsPage() {
 function BrowserHandoff({ hints }: { hints: string[] }) {
   const { t } = useTranslation();
   const { urls, discovered } = useConnectionsHandoffServers();
+  const hint = hints.length === 1 ? hints[0] : undefined;
+  const choices = hint === undefined ? urls : urls.filter((url) => url === hint);
   const bare = new URLSearchParams(useLocation().search).size === 0;
   const effectiveServer = useComputerApiUrl();
   const handOff = useConnectionsHandoff();
@@ -45,51 +47,56 @@ function BrowserHandoff({ hints }: { hints: string[] }) {
   // Back from the portal opens Chat, not this route, which could sign in again.
   const returnTo = useHref(ROOT_PATH);
 
-  if (!attempt && urls.length > 0) {
-    // A report can name one exact account/operator-trusted origin, never a discovery-only origin.
+  const currentAttempt =
+    attempt?.url && attempt.handOff === handOff && choices.includes(attempt.url)
+      ? attempt
+      : undefined;
+  if (!attempt && choices.length > 0) {
+    // Only auto-select a hinted server if account or operator trust covers it.
     // Only a bare legacy link prefers the effective server over the chooser.
     const automatic =
       hints.length === 0
         ? urls.find((url) => urls.length === 1 || (bare && url === effectiveServer))
-        : !discovered && hints.length === 1
-          ? urls.find((url) => url === hints[0])
+        : !discovered && hint !== undefined
+          ? choices[0]
           : undefined;
     setAttempt({
       url: automatic && connectionsHandoffSupported(automatic) ? automatic : undefined,
       handOff,
     });
-  } else if (attempt?.url && (attempt.handOff !== handOff || !urls.includes(attempt.url))) {
+  } else if (attempt?.url && !currentAttempt) {
     // A switch or removal cancels this attempt, not permission to sign in somewhere else.
     setAttempt({ handOff });
   }
-  const destination =
-    attempt?.handOff === handOff && attempt.url && urls.includes(attempt.url)
-      ? attempt.url
-      : undefined;
   useLayoutEffect(() => {
-    if (!destination) return undefined;
+    if (!currentAttempt?.url) return undefined;
     const controller = new AbortController();
-    handOff(destination, controller.signal, returnTo).catch(() => {
+    currentAttempt.handOff(currentAttempt.url, controller.signal, returnTo).catch(() => {
       if (!controller.signal.aborted) setFailure('unavailable');
     });
     return () => controller.abort();
-  }, [handOff, destination, returnTo]);
+  }, [currentAttempt, returnTo]);
 
-  if (urls.length === 0) return <ConnectionsSettings />;
+  if (hint === undefined && choices.length === 0) return <ConnectionsSettings />;
   return (
     <SequenceCard variant="SurfaceVariant" direction="Column" gap="200">
       <Text as="h1" size="L400">
         {t('settings.general.connections.sectionTitle')}
       </Text>
-      {urls.map((url) => (
+      {choices.length === 0 && (
+        <Text size="T200" role="note">
+          {t('settings.general.connections.noBackend')}
+        </Text>
+      )}
+      {choices.map((url) => (
         <Box key={url} gap="200" wrap="Wrap" alignItems="Center">
           <KitButton
             aria-label={`${t('settings.general.connections.open')} ${url}`}
-            disabled={destination === url && !failure}
+            disabled={currentAttempt?.url === url && !failure}
             onClick={() => {
               setFailure(undefined);
-              if (failure !== 'unavailable' && connectionsHandoffSupported(url))
-                setAttempt({ url, handOff });
+              const tryForm = hint !== undefined || failure !== 'unavailable';
+              if (tryForm && connectionsHandoffSupported(url)) setAttempt({ url, handOff });
               else {
                 setAttempt({ handOff });
                 if (openPortal(url) === 'blocked') setFailure('blocked');

@@ -138,7 +138,6 @@ describe('ConnectionsPage', () => {
   it.each([
     ['/connections?intent=signin', [first, second], second],
     ['/connections', [undefined, first, second], second],
-    ['/connections?intent=signin&server=https%3A%2F%2Fignored.example', [first], first],
     [`/connections?intent=signin&${server(first)}&${server(first)}`, [first], first],
   ])(
     'requires a trusted choice for %s when the destination is ambiguous or URL-supplied',
@@ -148,7 +147,6 @@ describe('ConnectionsPage', () => {
       visit(path);
       expect(mocks.request).not.toHaveBeenCalled();
       expect(fetch).not.toHaveBeenCalled();
-      expect(screen.queryByText('https://ignored.example')).toBeNull();
       choose(chosen);
       await waitFor(() => submitted(chosen));
     }
@@ -164,7 +162,20 @@ describe('ConnectionsPage', () => {
     }
   );
 
-  it('does not sign in to a report when another account takes over the waiting tab', async () => {
+  it('retries a failed report handoff in the same tab', async () => {
+    mocks.urls = [first];
+    mocks.request.mockRejectedValueOnce(new Error('Temporary failure'));
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    visit(`/manage-connections/?intent=signin&${server(first)}`);
+    await screen.findByRole('alert');
+
+    choose(first);
+
+    expect(open).not.toHaveBeenCalled();
+    await waitFor(() => submitted(first));
+  });
+
+  it('offers guidance for an unmatched report hint and does not hand it to a new account', async () => {
     const credentials = {
       baseUrl: 'https://matrix.example.org',
       deviceId: 'DEVICE',
@@ -194,9 +205,10 @@ describe('ConnectionsPage', () => {
         <SignedInVisit />
       </MemoryRouter>
     );
+    expect(screen.getByRole('note').textContent).toBe('settings.general.connections.noBackend');
     expect(
-      screen.getByRole('button', { name: `settings.general.connections.open ${first}` })
-    ).toBeTruthy();
+      screen.queryByRole('button', { name: `settings.general.connections.open ${first}` })
+    ).toBeNull();
     expect(mocks.submit).not.toHaveBeenCalled();
 
     await act(async () => {
