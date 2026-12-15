@@ -240,7 +240,9 @@ If **Model accounts** gives you a device code, follow its instructions instead: 
 
 Use a MindRoom backend with support for in-app Connections and a Matrix homeserver that binds OpenID tokens to the backend origin. Set `MINDROOM_PUBLIC_URL` to the reachable backend origin.
 For self-hosted web Chat, allow its exact origin if it is not already allowed by the backend's `MINDROOM_CONNECTIONS_ALLOWED_ORIGINS` policy. To enable Android against a remote backend, include `https://localhost` in that JSON list, retaining the web origins you still use.
-On a shared origin, upgrade Chat along with MindRoom so the standalone portal can send the browser to the new Chat sign-in route.
+On a shared origin, update web Chat first.
+Before updating MindRoom, verify that `/manage-connections/` opens in Chat on both navigation and reload and that `/connections` still reaches the standalone backend.
+If the browser is still running an older copy of Chat, reload Chat to get the update, then reopen the original report or portal link.
 See the [backend Connections settings](https://docs.mindroom.chat/connections-portal/#settings) and [Chat deployment routing](deployment.md#serve).
 
 ### Client plugins
