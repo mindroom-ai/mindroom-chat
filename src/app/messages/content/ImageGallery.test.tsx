@@ -12,6 +12,9 @@ import { ImageGallery } from './ImageGallery';
 import { ImageSlidesContext, type ImageSlide } from './imageSlides';
 import { MAX_HEIC_BYTES } from './imageOriginal';
 
+// Exercise the real Quiet Glass menu and its ARIA roles, not the global folds doubles.
+vi.unmock('../../ui/glass/GlassPrimitives');
+
 const downloads = vi.hoisted(() => ({
   calls: [] as {
     source: CachedAttachmentSource;

@@ -14,6 +14,9 @@ import {
 import { usePinchToZoom } from '../../theme/usePinchToZoom';
 import { ImageOverlay } from './ImageOverlay';
 
+// Exercise the real Quiet Glass menu and its ARIA roles, not the global folds doubles.
+vi.unmock('../../ui/glass/GlassPrimitives');
+
 const IMAGE_VIEWER_HISTORY_MARKER = '__mindroomImageViewer';
 
 // JSDOM lays nothing out, so every element counts as shown for the image viewer's focus trap.
@@ -415,7 +418,7 @@ describe('ImageOverlay interactive edge close', () => {
       ],
       250
     );
-    expect((screen.getByRole('img') as HTMLImageElement).style.transform).toMatch(/scale\(2\)/);
+    expect(screen.getByRole<HTMLImageElement>('img').style.transform).toMatch(/scale\(2\)/);
     expect(onClose).not.toHaveBeenCalled();
   });
 
@@ -599,7 +602,7 @@ describe('ImageOverlay interactive edge close', () => {
     flushRaf();
 
     expect(setPageZoom).not.toHaveBeenCalled();
-    expect((screen.getByRole('img') as HTMLImageElement).style.transform).toMatch(/scale\(2\)/);
+    expect(screen.getByRole<HTMLImageElement>('img').style.transform).toMatch(/scale\(2\)/);
     expect(onClose).not.toHaveBeenCalled();
   });
 

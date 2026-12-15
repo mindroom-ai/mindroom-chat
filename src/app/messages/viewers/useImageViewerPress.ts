@@ -41,16 +41,19 @@ export function useImageViewerPress({
   onSwipe?: (leftward: boolean) => void;
 }) {
   const pointers = useRef(new Set<number>());
-  const start = useRef<{
-    id: number;
-    point: Point;
-    area: Area;
-    edge: boolean;
-    atFit: boolean;
-    moved: boolean;
-  }>();
-  const click = useRef<Area>();
-  const tap = useRef<{ point: Point; timer: ReturnType<typeof setTimeout> }>();
+  const start = useRef<
+    | {
+        id: number;
+        point: Point;
+        area: Area;
+        edge: boolean;
+        atFit: boolean;
+        moved: boolean;
+      }
+    | undefined
+  >(undefined);
+  const click = useRef<Area>(undefined);
+  const tap = useRef<{ point: Point; timer: ReturnType<typeof setTimeout> }>(undefined);
   const cancelTap = useCallback(() => {
     clearTimeout(tap.current?.timer);
     tap.current = undefined;

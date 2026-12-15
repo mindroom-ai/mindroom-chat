@@ -65,16 +65,6 @@ vi.mock('focus-trap-react', () => ({
   FocusTrap: ({ children }: { children?: React.ReactNode }) => children,
 }));
 
-vi.mock('./ImageViewer.css', () => ({
-  ImageViewer: 'ImageViewer',
-  ImageViewerContent: 'ImageViewerContent',
-  ImageViewerHeader: 'ImageViewerHeader',
-  ImageViewerImg: 'ImageViewerImg',
-  ImageViewerStage: 'ImageViewerStage',
-  ImageViewerStep: 'ImageViewerStep',
-  ImageViewerZoomHint: 'ImageViewerZoomHint',
-}));
-
 vi.mock('./PdfViewer.css', () => ({
   PdfViewer: 'PdfViewer',
   PdfViewerContent: 'PdfViewerContent',
@@ -183,21 +173,23 @@ describe('attachment viewer downloads', () => {
       );
     });
 
+    const action = (label: string) => renderer.root.findByProps({ 'aria-label': label });
+
     await act(async () => {
-      findButtonByText(renderer, 'Download')?.props.onClick();
+      action('Download').props.onClick();
       await flushAsyncState();
     });
 
-    expect(findButtonByText(renderer, 'Retry Download')).toBeDefined();
+    expect(action('Retry Download')).toBeDefined();
     expect(downloadMediaMock).toHaveBeenCalledTimes(1);
     expect(saveFileMock).toHaveBeenCalledTimes(1);
 
     await act(async () => {
-      findButtonByText(renderer, 'Retry Download')?.props.onClick();
+      action('Retry Download').props.onClick();
       await flushAsyncState();
     });
 
-    expect(findButtonByText(renderer, 'Download')).toBeDefined();
+    expect(action('Download')).toBeDefined();
     expect(downloadMediaMock).toHaveBeenCalledTimes(1);
     expect(saveFileMock).toHaveBeenCalledTimes(2);
   });

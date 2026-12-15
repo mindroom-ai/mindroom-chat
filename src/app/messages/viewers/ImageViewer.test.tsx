@@ -4,6 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SWIPE_PRIORITY } from '../../navigation/interactiveSwipe';
 import { ImageViewer } from './ImageViewer';
 
+// Exercise the real Quiet Glass menu and its ARIA roles, not the global folds doubles.
+vi.unmock('../../ui/glass/GlassPrimitives');
+
 const downloadMedia = vi.hoisted(() => vi.fn(async (_src: string) => new Blob(['picture'])));
 vi.mock('../../matrix/matrix', () => ({ downloadMedia }));
 const saveFile = vi.hoisted(() => vi.fn(async (_blob?: Blob, _fileName?: string) => true));
@@ -72,7 +75,7 @@ it.each([
   openMenu();
   expect(screen.getByRole('menuitem', { name: 'Zoom Out' })).toBeTruthy();
   zoomIn(80);
-  expect(screen.getByRole('menuitem', { name: `Fit image ${zoom}` })).toBeTruthy();
+  expect(screen.getByRole('menuitem', { name: `Fit image (${zoom})` })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Close' }));
   expect(requestClose).toHaveBeenCalledOnce();
 });
@@ -348,10 +351,10 @@ describe('ImageViewer paging', () => {
     const { rerender } = render(<ImageViewer {...props} src="blob:a" />);
     openMenu();
     zoomIn(5);
-    expect(screen.getByRole('menuitem', { name: 'Fit image 200%' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Fit image (200%)' })).toBeTruthy();
 
     rerender(<ImageViewer {...props} src="blob:b" position={{ index: 1, count: 2 }} />);
-    expect(screen.getByRole('menuitem', { name: 'Fit image 100%' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Fit image (100%)' })).toBeTruthy();
   });
 });
 
@@ -391,7 +394,7 @@ describe('ImageViewer left-edge close', () => {
     openMenu();
     zoomIn(5);
     expect(edgeSwipe.last?.enabled).toBe(false);
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Fit image 200%' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Fit image (200%)' }));
     expect(edgeSwipe.last?.enabled).toBe(true);
   });
 

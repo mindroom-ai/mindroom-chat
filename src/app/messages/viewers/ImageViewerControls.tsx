@@ -57,6 +57,8 @@ export function ImageViewerControls({
   const menuRef = useRef<HTMLDivElement>(null);
   const cornerClass = classNames(css.ChromeButton, css.Corner);
   const more = t('composer.moreActions');
+  const fitLabel = t('sharedUi.imageViewer.fit');
+  const percentage = `${Math.round(zoom * 100)}%`;
   const closeMenu = () => {
     setMenuOpen(false);
     moreRef.current?.focus({ preventScroll: true });
@@ -164,8 +166,13 @@ export function ImageViewerControls({
                   onSelect={zoomOut}
                 />
                 <MenuEntry
-                  label={t('sharedUi.imageViewer.fit')}
-                  after={<Text as="span" size="T200">{`${Math.round(zoom * 100)}%`}</Text>}
+                  label={fitLabel}
+                  aria-label={`${fitLabel} (${percentage})`}
+                  after={
+                    <Text as="span" size="T200">
+                      {percentage}
+                    </Text>
+                  }
                   disabled={!canZoom}
                   onSelect={fit}
                 />
