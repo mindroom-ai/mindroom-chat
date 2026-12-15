@@ -431,11 +431,45 @@ test('both upload panels stay reachable above a short phone keyboard', async ({
   });
   await expect(jump).toBeVisible();
 
+  const keyboardHeight = () =>
+    page.locator('#root').evaluate((root) => root.getBoundingClientRect().height);
   await editor.focus();
-  await page.evaluate(() => window.__setKeyboardViewport?.(310, 0, 'resize'));
+  await page.evaluate(() => window.__setKeyboardViewport?.(380, 0, 'resize'));
+  await expect.poll(keyboardHeight).toBe(380);
+  await jump.click({ timeout: 5_000 });
+  // Jump can release editor focus. Read the latest row with the keyboard taking space again.
+  await editor.focus();
+  await expect.poll(keyboardHeight).toBe(380);
   await expect
-    .poll(() => page.locator('#root').evaluate((root) => root.getBoundingClientRect().height))
-    .toBe(310);
+    .poll(() => scroll.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+    .toBeLessThan(2);
+  const last = scroll
+    .getByText('Example handover reply 10', { exact: true })
+    .locator('xpath=ancestor::*[@data-message-id][1]');
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await expect
+    .poll(async () => {
+      const [banner, reply, files] = await Promise.all([
+        thread.locator('[data-thread-header]').boundingBox(),
+        last.boundingBox(),
+        row.locator('..').boundingBox(),
+      ]);
+      return banner && reply && files
+        ? Math.max(banner.y + banner.height - reply.y, reply.y + reply.height - files.y)
+        : Infinity;
+    })
+    .toBeLessThanOrEqual(0);
+  expect(
+    await last.evaluate((el) => {
+      const { x, y, width, height } = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    })
+  ).toBe(true);
+  await expect(row).toContainText(caption);
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+  await page.evaluate(() => window.__setKeyboardViewport?.(310, 0, 'resize'));
+  await expect.poll(keyboardHeight).toBe(310);
   expect(page.viewportSize()?.height).toBe(844);
 
   const [header, stack, jobs, cancelBox] = await Promise.all([
@@ -487,38 +521,6 @@ test('both upload panels stay reachable above a short phone keyboard', async ({
   await expect(board.getByText(discarded, { exact: true })).toHaveCount(0);
   await expect(board.getByRole('button', { name: '1 File', exact: true })).toHaveCount(1);
 
-  await jump.click({ timeout: 5_000 });
-  await expect
-    .poll(() => scroll.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
-    .toBeLessThan(2);
-  const last = scroll
-    .getByText('Example handover reply 10', { exact: true })
-    .locator('xpath=ancestor::*[@data-message-id][1]');
-  await expect(last).toBeInViewport({ ratio: 1 });
-  await expect
-    .poll(async () => {
-      const [banner, reply, files] = await Promise.all([
-        thread.locator('[data-thread-header]').boundingBox(),
-        last.boundingBox(),
-        row.locator('..').boundingBox(),
-      ]);
-      return (
-        !!banner &&
-        !!reply &&
-        !!files &&
-        reply.y >= banner.y + banner.height &&
-        reply.y + reply.height <= files.y
-      );
-    })
-    .toBe(true);
-  await last.hover();
-  await expect(row).toContainText(caption);
-  await expect(board.getByRole('button', { name: '1 File', exact: true })).toHaveAttribute(
-    'aria-expanded',
-    'true'
-  );
-
-  await removeAll.hover();
   await page.mouse.wheel(0, -150);
   await expect(cancel).toBeInViewport({ ratio: 1 });
   await cancel.click();
