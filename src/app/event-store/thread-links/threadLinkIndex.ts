@@ -207,7 +207,7 @@ export function createThreadLinkIndex(mx: MatrixClient) {
       update(roomId, target);
     }
   };
-  const record = (incoming: MatrixEvent, live = true) => {
+  const record = (incoming: MatrixEvent, authoritative = true) => {
     const roomId = incoming.getRoomId();
     const id = incoming.getId();
     const room = roomId && mx.getRoom(roomId);
@@ -232,13 +232,23 @@ export function createThreadLinkIndex(mx: MatrixClient) {
     if (isUnreadableYet(incoming)) return;
     const type = incoming.getType();
     const anchorThread = messageThread(incoming, room);
+    const incomingRelation = incoming.getRelation();
     if (
       !anchorThread &&
       type !== MINDROOM_THREAD_LINK &&
       !(
         matchesEnum(type, EventType.RoomMessage) &&
-        incoming.getRelation()?.rel_type === RelationType.Replace
+        incomingRelation?.rel_type === RelationType.Replace
       )
+    )
+      return;
+    // A cache-only page can still carry a standalone edit that the server's complete
+    // replacement page excluded. Don't admit it during or after that target's check.
+    if (
+      !authoritative &&
+      incomingRelation?.rel_type === RelationType.Replace &&
+      isEventId(incomingRelation.event_id) &&
+      detached.get(keyOf(roomId, incomingRelation.event_id))?.checked !== undefined
     )
       return;
     const held = roomEvents(roomId);
@@ -246,13 +256,13 @@ export function createThreadLinkIndex(mx: MatrixClient) {
     if (held.redacted.has(id) || owned?.isRedacted()) return;
     const key = keyOf(roomId, id);
     const entry = detached.get(key);
-    if (owned === incoming || (owned && !isUnreadableYet(owned) && !live)) {
+    if (owned === incoming || (owned && !isUnreadableYet(owned) && !authoritative)) {
       held.observed.add(owned);
       if (entry?.checked === undefined) detached.delete(key);
       else delete entry.copy;
     } else if (type !== MINDROOM_THREAD_LINK) {
       // Only non-SDK copies need a strong reference. Bound it across the entire session.
-      if (live || !entry?.copy) {
+      if (authoritative || !entry?.copy) {
         const next = entry ?? {};
         next.copy = incoming;
         keepDetached(key, next);
@@ -313,11 +323,9 @@ export function createThreadLinkIndex(mx: MatrixClient) {
         pending.checked = true;
         for (const copy of copies) {
           const rel = copy.getRelation();
-          if (
-            copy.getId() === id ||
-            (rel?.rel_type === RelationType.Replace && rel.event_id === id)
-          )
-            record(copy, false);
+          if (copy.getId() === id) record(copy, false);
+          // The checked page supplies authoritative edits; the SDK still owns the original.
+          else if (rel?.rel_type === RelationType.Replace && rel.event_id === id) record(copy);
         }
       };
     },
