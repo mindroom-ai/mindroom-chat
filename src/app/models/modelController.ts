@@ -1136,10 +1136,9 @@ export class ModelController {
     if (!typedCommands.size) return;
     const sender = event.getSender();
     if (!sender || !joinedModelCandidates(this.mx, scope.room).includes(sender)) return;
+    const result = parseModelSelectionResult(content[MODEL_RESULT]);
     let commandId: string | undefined;
-    let applied = false;
     if (MODEL_RESULT in content) {
-      const result = parseModelSelectionResult(content[MODEL_RESULT]);
       if (
         !result ||
         result.room_id !== scope.room.roomId ||
@@ -1148,13 +1147,12 @@ export class ModelController {
       )
         return;
       commandId = result.command_event_id;
-      applied = result.status === 'applied';
     } else if (!relation.is_falling_back) {
       commandId = event.replyEventId;
     }
     if (!commandId || !typedCommands.delete(commandId)) return;
     this.cancelQuery(scope);
-    const offer = applied && this.currentRoomOffer(scope);
+    const offer = result?.status !== 'rejected' && this.currentRoomOffer(scope);
     if (offer) {
       // A typed reply can invalidate the old choice, but cannot confirm a new one.
       this.updateThreadOverrides(scope, [[offer.runtime.id, null]], false);

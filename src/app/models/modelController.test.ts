@@ -2750,7 +2750,7 @@ describe('model mutation acknowledgement', () => {
     expect(h.sent.length).toBe(asked + 1);
   });
 
-  it('drops an offer-backed choice after a typed change applies without thread discovery', async () => {
+  it.each(['!model', '/model'])('drops an offer pick after a %s reply', async (command) => {
     const h = setup();
     const { roomId } = h.room;
     const models = [
@@ -2763,7 +2763,7 @@ describe('model mutation acknowledgement', () => {
       },
       { key: 'deep', provider: 'anthropic', id: 'b' },
     ];
-    await h.discover({ models }, h.room, '$earlier');
+    await h.discover({ models, selection: { override: null, inherited: [] } }, h.room, '$earlier');
     h.controller.subscribe(h.room, '$root', () => {});
     h.controller.selectModel(h.room, '$root', 'fast', 'low');
     await flush();
@@ -2787,11 +2787,18 @@ describe('model mutation acknowledgement', () => {
     expect(badges()).toEqual([{ provider: 'openai', id: 'a' }]);
 
     const previousQuery = h.request().request_id;
-    h.message(viewer, '!model deep', '$typed');
-    h.ack(
-      { command_event_id: '$typed', runtime_user_id: helper, model: 'deep', override: 'deep' },
-      { sender: helper, event_id: '$typedAck' }
-    );
+    h.message(viewer, `${command} deep`, '$typed');
+    if (command === '!model') {
+      h.ack(
+        { command_event_id: '$typed', runtime_user_id: helper, model: 'deep', override: 'deep' },
+        { sender: helper, event_id: '$typedAck' }
+      );
+    } else {
+      h.message(helper, 'This thread now uses deep.', '$typedAck', {
+        eventId: '$typed',
+        isFallback: false,
+      });
+    }
     await vi.advanceTimersByTimeAsync(12000);
     expect(h.request().request_id).not.toBe(previousQuery);
     expect.soft(h.snapshot()).toMatchObject({
@@ -2801,7 +2808,9 @@ describe('model mutation acknowledgement', () => {
       canMutate: true,
       models,
     });
-    expect(badges()).toEqual([{ provider: 'anthropic', id: 'b' }]);
+    expect(badges()).toEqual([
+      command === '!model' ? { provider: 'anthropic', id: 'b' } : undefined,
+    ]);
   });
 
   it('reprobes once for each overlapping typed model command', async () => {
