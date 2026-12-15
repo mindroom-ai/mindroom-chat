@@ -20,8 +20,6 @@ import { ProfileCard, useProfileName } from './UserRoomProfile';
 // Escape (which goes no further than the card) and clicks outside end the trap and the card; a
 // trap that unmounts because another card replaced its card closes nothing.
 const endsOn = (close: () => void) => ({
-  // Overlay focus knows the pressed button even when WebKit focused its parent row instead.
-  returnFocusOnDeactivate: false,
   escapeDeactivates: (event: KeyboardEvent) => stopPropagation(event) && (close(), true),
   clickOutsideDeactivates: () => (close(), true),
 });

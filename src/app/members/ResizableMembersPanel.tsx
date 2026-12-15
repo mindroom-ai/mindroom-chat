@@ -28,7 +28,6 @@ export function ResizableMembersPanel({
   const mobile = usePanelForm(useScreenSizeContext() === ScreenSize.Mobile || overlay);
   const phoneSheetSlot = usePhoneSheetSlot();
   const overlayRef = useRef<HTMLDivElement>(null);
-  const focusBeforePause = useRef<Element | null>(null);
   const panel = (
     <ResizablePanel
       side="end"
@@ -58,19 +57,6 @@ export function ResizableMembersPanel({
     <Overlay open backdrop={<OverlayBackdrop onClick={onClose} />}>
       <FocusTrap
         focusTrapOptions={{
-          onPause: () => {
-            const drawer = overlayRef.current;
-            const active = drawer?.ownerDocument.activeElement ?? null;
-            focusBeforePause.current = drawer?.contains(active) ? active : null;
-          },
-          initialFocus: () => {
-            const drawer = overlayRef.current;
-            if (!drawer || drawer.ownerDocument.activeElement !== drawer.ownerDocument.body)
-              return false;
-            // Leave a surviving opener to overlay focus. If it was removed, keep focus in the
-            // drawer rather than letting restoration fall through to the room header.
-            return focusBeforePause.current?.isConnected === false ? drawer : false;
-          },
           allowOutsideClick: true,
           escapeDeactivates: (event) => {
             event.preventDefault();
@@ -83,7 +69,6 @@ export function ResizableMembersPanel({
       >
         <DialogFrame
           ref={overlayRef}
-          tabIndex={-1}
           className={css.MobileOverlay}
           aria-modal="true"
           aria-label={t('mindroomUi.threads.mindroomRoomViewHeader.members')}

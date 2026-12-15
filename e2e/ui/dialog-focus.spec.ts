@@ -429,19 +429,6 @@ const checkTabletMemberProfile = async (page: Page, roomId: string) => {
   await expect(drawer).toBeVisible();
   await expect(opener).toBeFocused();
 
-  await openProfile();
-  const kick = profile.getByRole('button', { name: 'Kick', exact: true });
-  await kick.click();
-  await kick.click();
-  await expect(opener).toHaveCount(0);
-  await expect(profile.getByText('Kicked User', { exact: true })).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(profile).toHaveCount(0);
-  await expect(drawer).toBeVisible();
-  await expect
-    .poll(() => drawer.evaluate((element) => element.contains(document.activeElement)))
-    .toBe(true);
-
   await page.keyboard.press('Escape');
   await expect(drawer).toHaveCount(0);
   await expect(show).toBeFocused();
