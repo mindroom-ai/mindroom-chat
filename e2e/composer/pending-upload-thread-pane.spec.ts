@@ -196,6 +196,31 @@ for (const back of [false, true]) {
   });
 }
 
+test('All Threads pending uploads stay below the expanded toolbar on a short phone', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openFixture(page, 'all_threads_phone');
+  await page.goto('/threads/');
+  const bar = page.locator('[data-room-thread-overview]');
+  await bar.getByRole('button', { name: 'Search threads', exact: true }).click();
+  const composer = page.locator('[data-space-composer]');
+  const editor = composer.locator('[contenteditable="true"]');
+  const { releaseUpload } = await queueUpload(page, composer, editor, 'another-note.txt');
+  const pane = composer.locator('[data-pending-submission="pane"]');
+  await expect(pane).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 270 });
+  await expect
+    .poll(async () => {
+      const { y, height } = (await bar.boundingBox())!;
+      return (await composer.boundingBox())!.y - (y + height);
+    })
+    .toBeGreaterThanOrEqual(-1);
+  await pane.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(pane).toBeHidden();
+  releaseUpload('ok');
+});
+
 test('upload failure restores the draft; media Retry uploads but only a new Send delivers', async ({
   page,
 }) => {
