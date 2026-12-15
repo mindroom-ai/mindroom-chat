@@ -1,10 +1,6 @@
+import { formatDateTimeLocalValue, parseDateTimeLocalValue } from '../../lib/localDate';
 import { afterEach, expect, it, vi } from 'vitest';
-import {
-  formatDateTimeLocalValue,
-  formatReminderTime,
-  parseDateTimeLocalValue,
-  reminderPresetTime,
-} from './reminderPresets';
+import { formatReminderTime, reminderPresetTime } from './reminderPresets';
 
 afterEach(() => vi.unstubAllEnvs());
 

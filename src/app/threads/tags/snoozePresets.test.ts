@@ -1,10 +1,6 @@
+import { formatDateTimeLocalValue, parseDateTimeLocalValue } from '../../lib/localDate';
 import { describe, expect, it } from 'vitest';
-import {
-  parseDateTimeLocalValue,
-  snoozePresets,
-  toDateTimeLocalValue,
-  type SnoozePresetId,
-} from './snoozePresets';
+import { snoozePresets, type SnoozePresetId } from './snoozePresets';
 
 const presetAt = (now: Date, id: SnoozePresetId) =>
   snoozePresets(now).find((preset) => preset.id === id)?.until;
@@ -63,7 +59,7 @@ describe('snoozePresets', () => {
 
 describe('datetime-local values', () => {
   it('writes and reads local times to the minute', () => {
-    expect(toDateTimeLocalValue(new Date(2026, 0, 5, 7, 3, 59))).toBe('2026-01-05T07:03');
+    expect(formatDateTimeLocalValue(new Date(2026, 0, 5, 7, 3, 59))).toBe('2026-01-05T07:03');
     expect(parseDateTimeLocalValue('2026-01-05T07:03')).toEqual(new Date(2026, 0, 5, 7, 3));
     expect(parseDateTimeLocalValue('2026-01-05T07:03:30')).toEqual(new Date(2026, 0, 5, 7, 3, 30));
   });

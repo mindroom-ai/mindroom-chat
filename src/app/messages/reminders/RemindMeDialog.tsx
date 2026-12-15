@@ -1,5 +1,5 @@
-import { useId, useRef, useState, type FormEvent } from 'react';
-import { Box, Button, Chip, Input, Text, TextArea } from 'folds';
+import { useRef, useState, type FormEvent } from 'react';
+import { Box, Button, Chip, Text, TextArea } from 'folds';
 import classNames from 'classnames';
 import { reminderErrorKind } from './api';
 import { useTranslation } from 'react-i18next';
@@ -8,12 +8,12 @@ import { DialogCloseButton, SheetScrollArea } from '../../ui/DialogChrome';
 import * as chrome from '../../ui/DialogChrome.css';
 import { Header } from '../../ui/glass/GlassPrimitives';
 import { Modal500 } from '../../ui/Modal500';
+import { DateTimeField } from '../../ui/kit/DateTimeField';
+import { formatDateTimeLocalValue, parseDateTimeLocalValue } from '../../lib/localDate';
 import { reminderPatch, type ReminderPublic, type ReminderReference } from './api';
 import {
-  formatDateTimeLocalValue,
   formatReminderTime,
   isRelativePreset,
-  parseDateTimeLocalValue,
   PRESET_IDS,
   reminderPresetTime,
   type ReminderPresetId,
@@ -42,9 +42,6 @@ export function RemindMeDialog(props: RemindMeDialogProps) {
   const update = useUpdateReminder(route);
   const { available, mutation } = original ? update : create;
   const submitting = useRef(false);
-  const timeId = useId();
-  const previewId = useId();
-  const timeErrorId = useId();
   const time = preset ? formatDateTimeLocalValue(preset.due) : customTime;
   const changedTime = !initialDue || time !== initialTime || !!preset;
   // A preset can land in the second occurrence of a local time during DST fall-back.
@@ -142,34 +139,19 @@ export function RemindMeDialog(props: RemindMeDialogProps) {
                 </Chip>
               ))}
             </div>
-            <Text as="label" htmlFor={timeId} size="T200">
-              {t('featureUi.reminders.time')}
-            </Text>
-            <Input
-              id={timeId}
-              type="datetime-local"
-              size="400"
-              className={chrome.InsetField}
+            <DateTimeField
+              label={t('featureUi.reminders.time')}
+              ariaLabel={t('featureUi.reminders.time')}
               value={confirmedTime ? formatDateTimeLocalValue(confirmedTime) : time}
+              displayValue={shownTime ? formatReminderTime(shownTime, i18n.language) : undefined}
               disabled={locked}
-              aria-invalid={!!timeError}
-              aria-describedby={timeError ? timeErrorId : shownTime ? previewId : undefined}
-              onChange={(event) => {
-                setCustomTime(event.target.value);
+              error={timeError ? t(`featureUi.reminders.${timeError}`) : undefined}
+              onChange={(value) => {
+                setCustomTime(value);
                 setPreset(undefined);
                 setTimeError(undefined);
               }}
             />
-            {shownTime && (
-              <Text id={previewId} size="T200" priority="300" dir="auto">
-                {formatReminderTime(shownTime, i18n.language)}
-              </Text>
-            )}
-            {timeError && (
-              <Text id={timeErrorId} size="T200" role="alert">
-                {t(`featureUi.reminders.${timeError}`)}
-              </Text>
-            )}
             <TextArea
               size="400"
               rows={3}

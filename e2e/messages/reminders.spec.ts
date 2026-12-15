@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import type {
   ReminderCreate,
   ReminderPatch,
@@ -183,12 +183,22 @@ const customTime = async (page: Page, days: number) =>
     const date = new Date();
     date.setDate(date.getDate() + daysAhead);
     date.setHours(10, 15, 0, 0);
-    const pad = (value: number) => String(value).padStart(2, '0');
     return {
-      local: `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T10:15`,
+      day: new Intl.DateTimeFormat('en', { dateStyle: 'long' }).format(date),
       iso: date.toISOString(),
     };
   }, days);
+
+const setReminderTime = async (dialog: Locator, day: string) => {
+  await dialog.getByRole('button', { name: 'Reminder time' }).click();
+  const picker = dialog.getByRole('dialog', { name: 'Reminder time' });
+  await picker.getByRole('button', { name: day }).click();
+  const time = picker.getByRole('textbox', { name: 'Time' });
+  await time.fill('1015');
+  await time.press('Enter');
+  await expect(picker).toBeHidden();
+  await expect(dialog.getByRole('button', { name: 'Reminder time' })).toBeFocused();
+};
 
 test.use({ viewport: { width: 1280, height: 850 }, serviceWorkers: 'block' });
 test.beforeEach(async () => {
@@ -213,7 +223,20 @@ test('creates private reminders, edits over Activity, jumps to both sources, and
   await page.goto(pathFor(room, replyId, rootId));
   const custom = await openReminder(page, replyId, REPLY);
   const time = await customTime(page, 2);
-  await custom.getByLabel('Reminder time').fill(time.local);
+  const trigger = custom.getByRole('button', { name: 'Reminder time' });
+  const picker = custom.getByRole('dialog', { name: 'Reminder time' });
+  for (const outside of [false, true]) {
+    await trigger.click();
+    const input = picker.getByRole('textbox', { name: 'Time' });
+    await input.fill('18');
+    if (outside) await page.mouse.click(4, 4);
+    else await input.press('Escape');
+    await expect(picker).toBeHidden();
+    await expect(custom).toBeVisible();
+    await expect(trigger).toBeFocused();
+  }
+  await setReminderTime(custom, time.day);
+  expect(backend.writes).toHaveLength(1);
   await custom.getByRole('textbox', { name: 'Note (optional)' }).fill('Bring the totals');
   await custom.getByRole('button', { name: 'Save reminder' }).click();
   await expect(custom.getByRole('status')).toHaveText('Reminder set.');
@@ -240,7 +263,7 @@ test('creates private reminders, edits over Activity, jumps to both sources, and
   await expect(edit.getByRole('button', { name: 'Save reminder' })).toBeDisabled();
   await edit.getByRole('textbox', { name: 'Note (optional)' }).fill('');
   const rescheduled = await customTime(page, 3);
-  await edit.getByLabel('Reminder time').fill(rescheduled.local);
+  await setReminderTime(edit, rescheduled.day);
   await edit.getByRole('button', { name: 'Save reminder' }).click();
   await expect(edit.getByRole('status')).toHaveText('Reminder updated.');
   expect(backend.writes[2]).toEqual({ note: null, due_at: rescheduled.iso });
@@ -270,6 +293,11 @@ test('creates private reminders, edits over Activity, jumps to both sources, and
   const sheet = page.getByRole('dialog', { name: 'Activity', exact: true });
   await sheet.getByRole('tab', { name: 'Reminders, 1 pending' }).click();
   await sheet.getByRole('button', { name: 'Edit', exact: true }).click();
+  await edit.getByRole('button', { name: 'Reminder time' }).click();
+  const phonePicker = edit.getByRole('dialog', { name: 'Reminder time' });
+  await phonePicker.getByRole('textbox', { name: 'Time' }).press('Escape');
+  await expect(phonePicker).toBeHidden();
+  await expect(edit).toBeVisible();
   await edit.getByRole('textbox', { name: 'Note (optional)' }).fill('Phone follow-up');
   await edit.getByRole('button', { name: 'Save reminder' }).click();
   await expect(edit.getByRole('status')).toHaveText('Reminder updated.');

@@ -21,24 +21,3 @@ export const snoozePresets = (now: Date): { id: SnoozePresetId; until: Date }[] 
     { id: 'nextMonday', until: new Date(year, month, day + toMonday, WAKE_HOUR) },
   ];
 };
-
-const pad = (value: number) => String(value).padStart(2, '0');
-
-/** A local time as a `datetime-local` input value, to the minute: `YYYY-MM-DDTHH:mm`. */
-export const toDateTimeLocalValue = (date: Date): string =>
-  `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
-    date.getHours()
-  )}:${pad(date.getMinutes())}`;
-
-const DATE_TIME_LOCAL = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/;
-
-/** The local time a `datetime-local` input value names; undefined for an empty or invalid one. */
-export const parseDateTimeLocalValue = (value: string): Date | undefined => {
-  const match = DATE_TIME_LOCAL.exec(value);
-  if (!match) return undefined;
-  const [year = 0, month = 1, day = 1, hours = 0, minutes = 0, seconds = 0] = match
-    .slice(1)
-    .map((part) => Number(part ?? 0));
-  const date = new Date(year, month - 1, day, hours, minutes, seconds);
-  return Number.isFinite(date.getTime()) ? date : undefined;
-};

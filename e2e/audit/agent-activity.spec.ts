@@ -200,8 +200,26 @@ test('opens Agent actions from the bell without provider usage, filters pages an
   expect(hits.list).toHaveLength(7);
   expect(hits.list[6]?.searchParams.has('cursor')).toBe(false);
 
-  await auditView.getByLabel('Until', { exact: true }).fill('2030-01-01T12:00');
-  await expect.poll(() => hits.list.at(-1)?.searchParams.has('until')).toBe(true);
+  const until = auditView.getByRole('button', { name: 'Until', exact: true });
+  const untilPicker = page.getByRole('dialog', { name: 'Until', exact: true });
+  const day = await page.evaluate(() => {
+    const now = new Date();
+    now.setHours(23, 59, 0, 0);
+    return {
+      label: new Intl.DateTimeFormat('en', { dateStyle: 'long' }).format(now),
+      iso: now.toISOString(),
+    };
+  });
+  await until.click();
+  await untilPicker.getByRole('button', { name: 'Next month' }).click();
+  await page.keyboard.press('Escape');
+  await expect(until).toBeFocused();
+  await until.click();
+  await untilPicker.getByRole('button', { name: day.label }).click();
+  expect(hits.list).toHaveLength(7);
+  await untilPicker.getByRole('button', { name: 'Apply' }).click();
+  await expect.poll(() => hits.list.at(-1)?.searchParams.get('until')).toBe(day.iso);
+  expect(hits.list.at(-1)?.searchParams.has('since')).toBe(false);
 
   await first.click();
   const dialog = page.getByRole('dialog', { name: 'Action detail' });

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
@@ -7,7 +8,12 @@ import { SnoozePicker } from './SnoozePicker';
 
 vi.mock('folds', async (original) => ({
   ...(await original<typeof import('folds')>()),
-  PopOut: ({ content }: { content: React.ReactNode }) => content,
+  PopOut: ({ content, children }: { content: React.ReactNode; children?: React.ReactNode }) => (
+    <>
+      {children}
+      {content}
+    </>
+  ),
 }));
 // jsdom lays nothing out, so focus-trap would find no tabbable node. The options the menu gives
 // it are kept, to check what Escape and a click outside would do.
@@ -37,13 +43,14 @@ let root: Root;
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([
+    new DOMRect(),
+  ] as unknown as DOMRectList);
   vi.stubGlobal(
     'ResizeObserver',
     class {
       observe() {}
-
       unobserve() {}
-
       disconnect() {}
     }
   );
@@ -60,6 +67,7 @@ afterEach(() => {
   document.body.innerHTML = '';
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const renderPicker = (screenSize: ScreenSize = ScreenSize.Desktop, written = true) => {
@@ -84,12 +92,13 @@ const option = (label: string) =>
     node.textContent?.startsWith(label)
   );
 
-const typeDateTime = (input: HTMLInputElement, value: string) => {
-  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-  act(() => {
-    setValue?.call(input, value);
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+const chooseDateTime = (day: string, time: string) => {
+  const trigger = screen.getByRole('button', { name: 'Pick date and time' });
+  fireEvent.click(trigger);
+  const picker = within(screen.getByRole('dialog', { name: 'Pick date and time' }));
+  fireEvent.click(picker.getByRole('button', { name: day }));
+  fireEvent.change(picker.getByRole('textbox', { name: 'Time' }), { target: { value: time } });
+  fireEvent.click(picker.getByRole('button', { name: 'Apply' }));
 };
 
 describe('SnoozePicker', () => {
@@ -132,19 +141,16 @@ describe('SnoozePicker', () => {
 
     act(() => option('Pick date and time')?.click());
     expect(onClose).not.toHaveBeenCalled();
-    const input = document.querySelector<HTMLInputElement>('input[type="datetime-local"]');
-    expect(input).not.toBeNull();
-    expect(input?.min).toBe('2026-11-13T15:30');
     const confirm = () => document.querySelector<HTMLButtonElement>('button[type="submit"]');
     expect(confirm()?.disabled).toBe(true);
 
-    typeDateTime(input!, '2026-11-13T15:00');
+    chooseDateTime('November 13, 2026', '1500');
     expect(confirm()?.disabled).toBe(true);
     expect(confirm()?.textContent).toBe('Pick a time in the future');
     act(() => confirm()?.form?.requestSubmit());
     expect(onPick).not.toHaveBeenCalled();
 
-    typeDateTime(input!, '2026-11-20T14:45');
+    chooseDateTime('November 20, 2026', '14:45');
     expect(confirm()?.disabled).toBe(false);
     expect(confirm()?.textContent).toBe('Snooze');
     act(() => confirm()?.click());
@@ -171,7 +177,7 @@ describe('SnoozePicker', () => {
     expect(modal?.style.height).toBe('auto');
     expect(modal?.style.maxHeight).toContain('var(--app-height');
     expect(document.querySelector('[role="menu"]')).toBeNull();
-    expect(sheet?.querySelector('input[type="datetime-local"]')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Pick date and time' })).toBeTruthy();
 
     act(() => option('In 3 hours')?.click());
     expect(onPick).toHaveBeenCalledWith(new Date(2026, 10, 13, 18, 30));
@@ -229,15 +235,14 @@ describe('SnoozePicker', () => {
     await act(async () => option('In 1 hour')?.click());
     expect(document.querySelector('[role="alert"]')).not.toBeNull();
     act(() => option('Pick date and time')?.click());
-    expect(document.querySelector('input[type="datetime-local"]')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Pick date and time' })).toBeTruthy();
     expect(document.querySelector('[role="alert"]')).toBeNull();
   });
 
   it('says the time has passed when it passes before it is confirmed', () => {
     const { onPick } = renderPicker();
     act(() => option('Pick date and time')?.click());
-    const input = document.querySelector<HTMLInputElement>('input[type="datetime-local"]')!;
-    typeDateTime(input, '2026-11-13T15:32');
+    chooseDateTime('November 13, 2026', '1532');
     const confirm = () => document.querySelector<HTMLButtonElement>('button[type="submit"]');
     expect(confirm()?.textContent).toBe('Snooze');
 
@@ -246,6 +251,22 @@ describe('SnoozePicker', () => {
     expect(onPick).not.toHaveBeenCalled();
     expect(confirm()?.textContent).toBe('Pick a time in the future');
     expect(confirm()?.disabled).toBe(true);
+  });
+
+  it('keeps a committed custom time available to retry after a failed save', async () => {
+    const { onPick, onClose } = renderPicker(ScreenSize.Desktop, false);
+    act(() => option('Pick date and time')?.click());
+    chooseDateTime('November 20, 2026', '14:45');
+    const snooze = screen.getByRole('button', { name: 'Snooze' });
+    await act(async () => snooze.click());
+    expect(screen.getByRole('alert')).toBeTruthy();
+    onPick.mockResolvedValueOnce(true);
+    await act(async () => snooze.click());
+    expect(onPick.mock.calls).toEqual([
+      [new Date(2026, 10, 20, 14, 45)],
+      [new Date(2026, 10, 20, 14, 45)],
+    ]);
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it('shows a failed save in the sheet on phones', async () => {

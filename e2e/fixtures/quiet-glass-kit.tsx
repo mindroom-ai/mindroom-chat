@@ -25,6 +25,7 @@ import { Chip, Surface } from '../../src/app/ui/glass/GlassPrimitives';
 import { KitButton } from '../../src/app/ui/kit/Button';
 import { CriticalSpinner } from '../../src/app/ui/kit/Button.css';
 import { DateField } from '../../src/app/ui/kit/DateField';
+import { DateTimeField } from '../../src/app/ui/kit/DateTimeField';
 import { FormSheet } from '../../src/app/ui/kit/FormSheet';
 import { InlineEditableText } from '../../src/app/ui/kit/InlineEditableText';
 import { MemberPicker } from '../../src/app/ui/kit/MemberPicker';
@@ -202,6 +203,7 @@ function Gallery() {
     'Bring a pencil, a notebook and a spare water bottle.'
   );
   const [date, setDate] = useState('2030-06-12T10:30');
+  const [followUp, setFollowUp] = useState('2030-06-12T10:30');
   const descriptionOverLimit = description.length > DESCRIPTION_LIMIT;
   const choices = [{ name: 'Latest changes' }, { name: 'Oldest changes', detail: 'First to last' }];
   useEffect(() => installOverlayFocus(), []);
@@ -331,6 +333,13 @@ function Gallery() {
                 mode="datetime"
                 value={date}
                 onChange={setDate}
+              />
+              <DateTimeField
+                label="Follow up at"
+                ariaLabel="Follow up at"
+                value={followUp}
+                onChange={setFollowUp}
+                clearable
               />
               <Select
                 ariaLabel="Survey route"

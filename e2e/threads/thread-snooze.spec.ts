@@ -157,7 +157,19 @@ test.describe('thread snooze', () => {
     await expect(page.getByRole('menu', { name: 'Thread options' })).toBeVisible();
     await page.getByRole('menuitem', { name: 'Snooze', exact: true }).click();
     const picker = page.getByRole('menu', { name: 'Snooze until' });
-    await expect(picker).toBeVisible();
+    await picker.getByRole('menuitemradio', { name: 'Pick date and time' }).click();
+    const custom = page.getByRole('dialog', { name: 'Snooze until' });
+    const trigger = custom.getByRole('button', { name: 'Pick date and time' });
+    await trigger.click();
+    const dateTime = custom.getByRole('dialog', { name: 'Pick date and time' });
+    await dateTime.getByRole('textbox', { name: 'Time' }).press('Escape');
+    await expect(dateTime).toBeHidden();
+    await expect(trigger).toBeFocused();
+    await expect(custom).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(custom).toBeHidden();
+    await card.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Snooze', exact: true }).click();
     await picker.getByRole('menuitemradio', { name: /^Tomorrow 09:00/ }).click();
     await expect(picker).toHaveCount(0);
 
@@ -189,7 +201,7 @@ test.describe('thread snooze', () => {
     await expect(card).toBeVisible({ timeout: 30_000 });
   });
 
-  test('on a phone the picker is a bottom sheet and a preset snoozes', async ({
+  test('on a phone the picker is a bottom sheet and a custom time snoozes', async ({
     browser,
     baseURL,
   }) => {
@@ -222,16 +234,34 @@ test.describe('thread snooze', () => {
       expect(box.x + box.width).toBeLessThanOrEqual(PHONE.viewport.width - inset);
       expect(box.y + box.height).toBeLessThanOrEqual(PHONE.viewport.height - inset);
 
-      const before = Date.now();
-      await sheet.getByRole('button', { name: /^In 1 hour/ }).tap();
+      const trigger = sheet.getByRole('button', { name: 'Pick date and time' });
+      const dateTime = sheet.getByRole('dialog', { name: 'Pick date and time' });
+      await trigger.tap();
+      await expect(dateTime).toBeVisible();
+      await page.touchscreen.tap(4, 4);
+      await expect(dateTime).toBeHidden();
+      await expect(sheet).toBeVisible();
+
+      const tomorrow = await page.evaluate(() => {
+        const date = new Date();
+        date.setDate(date.getDate() + 1);
+        date.setHours(9, 15, 0, 0);
+        return {
+          label: new Intl.DateTimeFormat('en', { dateStyle: 'long' }).format(date),
+          iso: date.toISOString(),
+        };
+      });
+      await trigger.tap();
+      await dateTime.getByRole('button', { name: tomorrow.label }).tap();
+      await dateTime.getByRole('textbox', { name: 'Time' }).fill('0915');
+      await dateTime.getByRole('button', { name: 'Apply' }).tap();
+      await expect(sheet).toBeVisible();
+      expect(await snoozedUntil(homeserver, me, roomId, snoozedRoot)).toBeUndefined();
+      await sheet.getByRole('button', { name: 'Snooze', exact: true }).tap();
       await expect(sheet).toHaveCount(0);
       await expect
         .poll(() => snoozedUntil(homeserver, me, roomId, snoozedRoot), { timeout: 30_000 })
-        .toEqual(expect.any(String));
-      const untilTs = Date.parse((await snoozedUntil(homeserver, me, roomId, snoozedRoot)) ?? '');
-      const HOUR = 60 * 60_000;
-      expect(untilTs).toBeGreaterThanOrEqual(before + HOUR - 1000);
-      expect(untilTs).toBeLessThanOrEqual(Date.now() + HOUR + 1000);
+        .toBe(tomorrow.iso);
       await expect(card).toHaveCount(0);
       await expect(cardOf(page, listedRoot)).toBeVisible();
     } finally {
