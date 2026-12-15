@@ -686,6 +686,7 @@ export const renderTimelineTiles = (p: {
   roomWindowRows?: MatrixEvent[];
   /** Real state notices and view-only annotations that stay inside their owning tile. */
   renderAfterRoomRow?: (eventId: string) => ReactNode;
+  hasContentAfterRoomRow?: (event: MatrixEvent) => boolean;
   roomRowEntries?: TimelineEventEntry[];
   windowStart?: number;
   readUptoAbsoluteIndex?: number;
@@ -780,6 +781,7 @@ export const renderTimelineTiles = (p: {
       .map((item) => item.index - leadingOffset),
     getEvent: getRowEvent,
     isSkipped: isRowHidden,
+    hasContentAfter: threadId ? undefined : p.hasContentAfterRoomRow,
     resolveReplyTarget: anchorByTail?.size
       ? (eventId) => anchorByTail.get(eventId) ?? eventId
       : undefined,

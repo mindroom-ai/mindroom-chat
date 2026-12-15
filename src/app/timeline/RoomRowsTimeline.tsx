@@ -548,7 +548,7 @@ export function RoomRowsTimeline({
     return pluginIds?.size ? new Set([...pluginIds, ...hiddenEventIds]) : hiddenEventIds;
   }, [attachmentSends, hiddenHistory, pluginGroups]);
   const roomProjection = membershipFolds.rows;
-  const { renderEvent, renderAfterRoomRow, extraHeight } = usePinHistoryRows({
+  const { renderEvent, renderAfterRoomRow, hasContentAfterRoomRow, extraHeight } = usePinHistoryRows({
     room,
     viewerId,
     history: importHistory,
@@ -1123,6 +1123,7 @@ export function RoomRowsTimeline({
         roomWindowRows,
         renderEvent,
         renderAfterRoomRow,
+        hasContentAfterRoomRow,
         roomRowEntries: roomProjection.entries,
         windowStart: activeTimelineRange.start,
         readUptoAbsoluteIndex: latestAtTop ? undefined : windowState.readUptoAbsoluteIndex,
