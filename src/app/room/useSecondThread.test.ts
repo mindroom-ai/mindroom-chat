@@ -1,90 +1,137 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { EventEmitter } from 'node:events';
+import type { MatrixClient } from 'matrix-js-sdk';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { accountStorageKeys, secondThreadStorageKey } from '../preferences/accountStorageKeys';
-import { useSecondThread } from './useSecondThread';
+import { useSecondThread, type SecondThreadScope } from './useSecondThread';
 
 const user = '@u:x';
 const key = secondThreadStorageKey(user);
 const stored = (): unknown => JSON.parse(localStorage.getItem(key) ?? 'null');
+const r1 = { roomId: '!r1', rootId: '$b' };
+const r2 = { roomId: '!r2', rootId: '$b2' };
+const roomScope = (roomId: string): SecondThreadScope => ({ kind: 'room', roomId });
+const global = { kind: 'all' } as const;
+const fixture = () => {
+  const rooms = new Map<string, ReturnType<typeof makeRoom>>();
+  function makeRoom(roomId: string) {
+    const room = {
+      roomId,
+      getMyMembership: vi.fn(() => 'join'),
+      isSpaceRoom: () => false,
+      getThread: () => undefined,
+      findEventById: () => undefined,
+    };
+    rooms.set(roomId, room);
+    return room;
+  }
+  makeRoom(r1.roomId);
+  makeRoom(r2.roomId);
+  const events = new EventEmitter();
+  const mx = Object.assign(events, {
+    getRoom: (id: string) => rooms.get(id),
+    getSafeUserId: () => user,
+    isInitialSyncComplete: () => false,
+  }) as unknown as MatrixClient;
+  return { mx, rooms, makeRoom, events };
+};
 
 describe('useSecondThread', () => {
   beforeEach(() => localStorage.clear());
 
-  it('remembers B per room across a new hook instance', () => {
-    const first = renderHook(() => useSecondThread('!r1', user, undefined));
-    act(() => first.result.current.open('$b'));
-    expect(first.result.current.threadId).toBe('$b');
-    first.unmount();
-
-    expect(renderHook(() => useSecondThread('!r1', user, undefined)).result.current.threadId).toBe(
-      '$b'
+  it('restores the existing room record without focus, and remembers it after visiting another room', () => {
+    localStorage.setItem(key, JSON.stringify({ [r1.roomId]: r1.rootId }));
+    const { mx } = fixture();
+    const { result, rerender } = renderHook(
+      ({ scope }) => useSecondThread({ mx, scope, locationKey: 'visit' }),
+      { initialProps: { scope: roomScope(r1.roomId) } }
     );
-    expect(
-      renderHook(() => useSecondThread('!r2', user, undefined)).result.current.threadId
-    ).toBeUndefined();
+    expect(result.current.thread).toEqual(r1);
+    expect(result.current.focus).toBe(false);
+    rerender({ scope: roomScope(r2.roomId) });
+    expect(result.current.thread).toBeUndefined();
+    act(() => result.current.open(r2));
+    rerender({ scope: roomScope(r1.roomId) });
+    expect(result.current.thread).toEqual(r1);
+    act(() => result.current.close());
+    expect(stored()).toEqual({ [r2.roomId]: r2.rootId });
   });
 
-  it('looks B up again when the room changes', () => {
-    localStorage.setItem(key, JSON.stringify({ '!r2': '$b2' }));
-    const { result, rerender } = renderHook(({ room }) => useSecondThread(room, user, undefined), {
-      initialProps: { room: '!r1' },
+  it('carries a cross-room pick from an overview into a route and back, without storage', () => {
+    const { mx } = fixture();
+    const denied = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Disabled');
     });
-    expect(result.current.threadId).toBeUndefined();
-    rerender({ room: '!r2' });
-    expect(result.current.threadId).toBe('$b2');
-  });
-
-  it('close forgets B in its room only', () => {
-    const r1 = renderHook(() => useSecondThread('!r1', user, undefined));
-    act(() => r1.result.current.open('$b1'));
-    const r2 = renderHook(() => useSecondThread('!r2', user, undefined));
-    act(() => r2.result.current.open('$b2'));
-    act(() => r1.result.current.close());
-    expect(r1.result.current.threadId).toBeUndefined();
-    expect(stored()).toEqual({ '!r2': '$b2' });
-  });
-
-  it.each(['[1]', '3', '{"!r1":5}', '{"!r1":"~stale"}', '{"!r1":""}', 'not json'])(
-    'ignores malformed storage %s',
-    (value) => {
-      localStorage.setItem(key, value);
-      const { result } = renderHook(() => useSecondThread('!r1', user, undefined));
-      expect(result.current.threadId).toBeUndefined();
-      act(() => result.current.open('$b'));
-      expect(stored()).toEqual({ '!r1': '$b' });
+    try {
+      const first = renderHook(() => useSecondThread({ mx, scope: global, locationKey: 'list' }));
+      act(() => first.result.current.open(r2));
+      first.unmount();
+      const thread = renderHook(() =>
+        useSecondThread({ mx, scope: global, main: r1, locationKey: 'thread' })
+      );
+      expect(thread.result.current.thread).toEqual(r2);
+      expect(thread.result.current.focus).toBe(false);
+      thread.unmount();
+      expect(
+        renderHook(() => useSecondThread({ mx, scope: global, locationKey: 'list' })).result.current
+          .thread
+      ).toEqual(r2);
+      const space = { kind: 'space', spaceId: '!space' } as const;
+      expect(
+        renderHook(() => useSecondThread({ mx, scope: space, locationKey: 'space' })).result.current
+          .thread
+      ).toBeUndefined();
+    } finally {
+      denied.mockRestore();
     }
-  );
-
-  it('takes the focus only for an explicit open, not a restored B', () => {
-    localStorage.setItem(key, JSON.stringify({ '!r1': '$b' }));
-    const focus: boolean[] = [];
-    const { result } = renderHook(() => {
-      const second = useSecondThread('!r1', user, undefined);
-      focus.push(second.focus);
-      return second;
-    });
-    expect(result.current).toMatchObject({ threadId: '$b', focus: false });
-    focus.length = 0;
-    act(() => result.current.open('$c'));
-    // Asked for in the render that opens it, then spent: a later mount of B does not take it.
-    expect(focus[0]).toBe(true);
-    expect(result.current).toMatchObject({ threadId: '$c', focus: false });
   });
 
-  it('closes B when it becomes the main thread', () => {
-    const { result, rerender } = renderHook(({ main }) => useSecondThread('!r1', user, main), {
-      initialProps: { main: undefined as string | undefined },
-    });
-    act(() => result.current.open('$b'));
-    rerender({ main: '$b' });
-    expect(result.current.threadId).toBeUndefined();
+  it('waits for an unresolved room but removes its pick after membership loss', () => {
+    const { mx, rooms, makeRoom, events } = fixture();
+    rooms.delete(r1.roomId);
+    localStorage.setItem(key, JSON.stringify({ [r1.roomId]: r1.rootId }));
+    const { result } = renderHook(() =>
+      useSecondThread({ mx, scope: roomScope(r1.roomId), locationKey: 'room' })
+    );
+    expect(result.current.thread).toBeUndefined();
+    expect(stored()).toEqual({ [r1.roomId]: r1.rootId });
+    const source = makeRoom(r1.roomId);
+    act(() => { events.emit('Room', source); });
+    expect(result.current.thread).toEqual(r1);
+    source.getMyMembership.mockReturnValue('leave');
+    act(() => { events.emit('Room.myMembership', source); });
+    expect(result.current.thread).toBeUndefined();
     expect(stored()).toEqual({});
   });
 
-  it('is listed among the keys sign-out removes', () => {
+  it('rejects an unconfirmed root; a Keep does not clear itself before the route leaves', () => {
+    const { mx } = fixture();
+    const { result, rerender } = renderHook(
+      ({ main, locationKey }) => useSecondThread({ mx, scope: global, main, locationKey }),
+      { initialProps: { main: r1 as typeof r1 | undefined, locationKey: 'thread' } }
+    );
+    act(() => result.current.open({ ...r2, rootId: '~draft' }));
+    expect(result.current.thread).toBeUndefined();
+    act(() => result.current.open(r1, { moving: true }));
+    expect(result.current.thread).toBeUndefined();
+    rerender({ main: undefined, locationKey: 'list' });
+    expect(result.current.thread).toEqual(r1);
+    rerender({ main: r1, locationKey: 'thread' });
+    expect(result.current.thread).toBeUndefined();
+    rerender({ main: undefined, locationKey: 'list' });
+    expect(result.current.thread).toBeUndefined();
+  });
+
+  it('ignores malformed identities and includes both selection keys in sign-out cleanup', () => {
+    const { mx } = fixture();
+    localStorage.setItem(key, JSON.stringify({ [r1.roomId]: '~pending' }));
+    const { result } = renderHook(() =>
+      useSecondThread({ mx, scope: roomScope(r1.roomId), locationKey: 'room' })
+    );
+    expect(result.current.thread).toBeUndefined();
     expect(accountStorageKeys(user)).toEqual(
-      expect.arrayContaining(['mindroom.secondThread:@u:x', 'mindroom.secondThread.width:@u:x'])
+      expect.arrayContaining([key, 'mindroom.secondThread.overview:@u:x', 'mindroom.secondThread.width:@u:x'])
     );
   });
 });
