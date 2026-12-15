@@ -1,40 +1,94 @@
-import { useEffect } from 'react';
+import { useLayoutEffect, useState } from 'react';
+import { Box, Button, Text } from 'folds';
+import { useTranslation } from 'react-i18next';
+import { useHref, useLocation } from 'react-router-dom';
 import { isBundledApp } from '../lib/nativeShell';
-import { useHref } from 'react-router-dom';
 import { Page, PageContent } from '../ui/page/Page';
+import { SequenceCard } from '../ui/SequenceCard';
 import { ROOT_PATH } from '../routes/paths';
+import { isConnectionsHandoff } from '../routes/pathUtils';
 import { useComputerApiUrls } from '../computer/useComputerApiUrl';
 import { ConnectionsSettings } from './ConnectionsSettings';
 import { connectionsHandoffSupported } from './openConnections';
-import { useConnectionsHandoff } from './useOpenConnectionsPortal';
+import { useConnectionsHandoff, useOpenConnectionsPortal } from './useOpenConnectionsPortal';
 
-/**
- * `/connections` in Chat: with one MindRoom server, sign in to its Connections portal and open it in this tab.
- * The Settings card stays on the page, for several servers, none, an HTTP server behind HTTPS Chat, or a failed sign-in.
- */
 export function ConnectionsPage() {
-  const { urls, discovered } = useComputerApiUrls();
-  const handOff = useConnectionsHandoff(discovered);
-  const onlyBackend = urls.length === 1 ? urls[0] : undefined;
-  // Back from the portal opens Chat, not this page, which would hand off again.
-  const returnTo = useHref(ROOT_PATH);
-
-  useEffect(() => {
-    // The native shells keep the portal out of their web view.
-    if (!onlyBackend || isBundledApp() || !connectionsHandoffSupported(onlyBackend)) {
-      return undefined;
-    }
-    const controller = new AbortController();
-    // A failed token request leaves the card, whose button opens the portal in a window instead.
-    handOff(onlyBackend, controller.signal, returnTo).catch(() => undefined);
-    return () => controller.abort();
-  }, [handOff, onlyBackend, returnTo]);
-
+  const { key, search } = useLocation();
   return (
     <Page>
       <PageContent>
-        <ConnectionsSettings />
+        {isConnectionsHandoff(search, isBundledApp()) ? (
+          <BrowserHandoff key={key} hasServerHint={new URLSearchParams(search).has('server')} />
+        ) : (
+          <ConnectionsSettings />
+        )}
       </PageContent>
     </Page>
+  );
+}
+
+function BrowserHandoff({ hasServerHint }: { hasServerHint: boolean }) {
+  const { t } = useTranslation();
+  const { urls, discovered } = useComputerApiUrls();
+  const handOff = useConnectionsHandoff(discovered);
+  const openPortal = useOpenConnectionsPortal(discovered);
+  const [blocked, setBlocked] = useState(false);
+  const [choice, setChoice] = useState<{ url: string; handOff: typeof handOff }>();
+  const [failed, setFailed] = useState(false);
+  const [offeredChoice, setOfferedChoice] = useState(false);
+  // Back from the portal opens Chat, not this route, which could sign in again.
+  const returnTo = useHref(ROOT_PATH);
+  // A URL-supplied hint never chooses the destination. Use only the current server list.
+  const requiresChoice = hasServerHint || urls.length > 1 || offeredChoice;
+  const canPost = urls.filter((url) => connectionsHandoffSupported(url));
+  const selected =
+    choice?.handOff === handOff && canPost.includes(choice.url) ? choice.url : undefined;
+  const destination = selected ?? (requiresChoice ? undefined : canPost[0]);
+
+  useLayoutEffect(() => {
+    if (requiresChoice) setOfferedChoice(true);
+  }, [requiresChoice]);
+
+  useLayoutEffect(() => {
+    if (!destination) return undefined;
+    const controller = new AbortController();
+    handOff(destination, controller.signal, returnTo).catch(() => {
+      if (!controller.signal.aborted) setFailed(true);
+    });
+    return () => controller.abort();
+  }, [handOff, destination, returnTo]);
+
+  return requiresChoice && urls.length > 0 && !failed ? (
+    <SequenceCard variant="SurfaceVariant" direction="Column" gap="200">
+      <Text as="h1" size="L400">
+        {t('settings.general.connections.sectionTitle')}
+      </Text>
+      {urls.map((url) => (
+        <Box key={url} gap="200" wrap="Wrap" alignItems="Center">
+          <Button
+            size="300"
+            variant="Primary"
+            fill="Soft"
+            outlined
+            radii="300"
+            aria-label={`${t('settings.general.connections.open')} ${url}`}
+            onClick={() => {
+              if (connectionsHandoffSupported(url)) setChoice({ url, handOff });
+              else setBlocked(openPortal(url) === 'blocked');
+            }}
+          >
+            <Text size="B300">{t('settings.general.connections.open')}</Text>
+          </Button>
+          <Text size="T200">{url}</Text>
+        </Box>
+      ))}
+      {blocked && (
+        <Text size="T200" role="alert">
+          {t('settings.general.connections.blocked')}
+        </Text>
+      )}
+    </SequenceCard>
+  ) : (
+    <ConnectionsSettings />
   );
 }

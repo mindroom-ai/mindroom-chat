@@ -8,6 +8,8 @@ import { rememberDirectoryViaServers } from '../matrix/directoryViaServers';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import { getActiveSession, updateSessionLastPath } from '../matrix/session/sessions';
 import { resolveSessionRestorePath } from '../routes/sessionRouteRestore';
+import { isConnectionsHandoff, isConnectionsPath } from '../routes/pathUtils';
+import { isBundledApp } from '../lib/nativeShell';
 import {
   canonicalizeSessionPathname,
   pathnameContainsAliasRoute,
@@ -67,7 +69,9 @@ export function ClientLayout({
   const router = useContext(UNSAFE_DataRouterContext)?.router;
   const sessionId = activeSession?.sessionId;
 
-  const handOff = isRuntimeHandOffPath(pathname);
+  const handOff = isConnectionsPath(pathname)
+    ? isConnectionsHandoff(search, isBundledApp())
+    : isRuntimeHandOffPath(pathname);
   const restoringSession =
     !!sessionId &&
     !handOff &&

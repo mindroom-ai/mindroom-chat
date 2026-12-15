@@ -1,7 +1,7 @@
 import { ConnectionsPage } from './ConnectionsPage';
 import * as css from './ConnectionsRoute.css';
 
-/** `/connections`: the Connections portal hand-off, whose fallback card looks like the one in Settings. */
+/** `/connections`: an in-app view or a browser sign-in visit, as selected by the route intent. */
 export function ConnectionsRoute() {
   return (
     <div className={css.ConnectionsRoute}>

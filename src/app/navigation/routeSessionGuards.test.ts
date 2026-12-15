@@ -216,6 +216,20 @@ describe('routeSessionGuards', () => {
     });
   });
 
+  it.each(['/connections', '/connections?intent=signin', '/connections/?view=keys'])(
+    'returns to %s after sign-in without changing its intent',
+    (path) => {
+      Object.defineProperty(globalThis, 'window', {
+        value: { location: { origin: 'https://chat.example.org' } },
+        configurable: true,
+      });
+      expect(
+        resolveProtectedRouteRedirect(`https://chat.example.org${path}`, undefined, false)
+          ?.afterLoginPath
+      ).toBe(path);
+    }
+  );
+
   it('keeps the invite fragment through sign-in', () => {
     Object.defineProperty(globalThis, 'window', {
       value: { location: { origin: 'https://chat.mindroom.chat' } },

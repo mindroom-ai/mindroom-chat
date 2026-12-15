@@ -151,7 +151,7 @@ describe('ClientLayout', () => {
     expect(shown).toBe('/home/!bobs-room%3Aexample.org');
   });
 
-  it.each(['/connections', '/connections/'])(
+  it.each(['/connections', '/connections/', '/connections?intent=signin'])(
     'keeps the earlier route through %s, which hands the tab to the portal',
     async (path) => {
       putSession({
@@ -167,6 +167,20 @@ describe('ClientLayout', () => {
       expect(resolveRootRouteRedirect('https://chat.example.org/').redirectTo).toBe(ROOM_PATH);
     }
   );
+
+  it('remembers an explicit Connections view as an in-app route', async () => {
+    putSession({
+      baseUrl: 'https://matrix.example.org',
+      userId: '@alice:example.org',
+      deviceId: 'DEVICE',
+      accessToken: 'fake',
+    });
+    const path = '/connections/?view=models';
+    await visit(path);
+    expect(resolveRootRouteRedirect('https://chat.example.org/').redirectTo).toBe(
+      '/connections?view=models'
+    );
+  });
 
   it.each(['/invite/', '/%69nvite/', '/INVITE'])(
     'never stores the bearer code of an invite link at %s',

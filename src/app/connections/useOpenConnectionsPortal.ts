@@ -1,6 +1,8 @@
 import { useCallback } from 'react';
 import type { IOpenIDToken } from 'matrix-js-sdk';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { getActiveSession } from '../matrix/session/sessions';
+import { useActiveSession } from '../matrix/session/useSessionStore';
 import { requestAudienceOpenIdToken } from '../matrix/openidAudience';
 import {
   openConnectionsPortal,
@@ -14,16 +16,22 @@ import {
  */
 const useConnectionsOpenIdToken = (discovered: boolean) => {
   const mx = useMatrixClient();
-  return useCallback(
+  const sessionId = useActiveSession()?.sessionId;
+  const checkCurrent = useCallback(() => {
+    if (!mx.clientRunning) throw new Error('Matrix client stopped');
+    // The session store switches before it necessarily stops the outgoing client.
+    if (getActiveSession()?.sessionId !== sessionId) throw new Error('Connections account changed');
+  }, [mx, sessionId]);
+  const getOpenIdToken = useCallback(
     async (audience: string): Promise<IOpenIDToken> => {
-      // An account switch stops this client but not the portal session, so a stopped client never answers.
-      if (!mx.clientRunning) throw new Error('Matrix client stopped');
+      checkCurrent();
       const token = await requestAudienceOpenIdToken(mx, audience, { requireBinding: discovered });
-      if (!mx.clientRunning) throw new Error('Matrix client stopped');
+      checkCurrent();
       return token;
     },
-    [mx, discovered]
+    [mx, discovered, checkCurrent]
   );
+  return { getOpenIdToken, checkCurrent };
 };
 
 /**
@@ -32,7 +40,7 @@ const useConnectionsOpenIdToken = (discovered: boolean) => {
  * Call the returned function synchronously from a click handler so popup blockers allow the window.
  */
 export const useOpenConnectionsPortal = (discovered: boolean) => {
-  const getOpenIdToken = useConnectionsOpenIdToken(discovered);
+  const { getOpenIdToken } = useConnectionsOpenIdToken(discovered);
   return useCallback(
     (backendUrl: string, options?: Pick<OpenConnectionsPortalOptions, 'next' | 'portalPath'>) =>
       openConnectionsPortal({ ...options, backendUrl, getOpenIdToken }),
@@ -45,12 +53,15 @@ export const useOpenConnectionsPortal = (discovered: boolean) => {
  * An abort before the token arrives submits nothing, so leaving the page never navigates away later.
  */
 export const useConnectionsHandoff = (discovered: boolean) => {
-  const getOpenIdToken = useConnectionsOpenIdToken(discovered);
+  const { getOpenIdToken, checkCurrent } = useConnectionsOpenIdToken(discovered);
   return useCallback(
     async (backendUrl: string, signal: AbortSignal, returnTo?: string) => {
+      if (signal.aborted) return;
       const token = await getOpenIdToken(new URL(backendUrl).origin);
-      if (!signal.aborted) submitConnectionsHandoff(backendUrl, token, returnTo);
+      if (signal.aborted) return;
+      checkCurrent();
+      submitConnectionsHandoff(backendUrl, token, returnTo);
     },
-    [getOpenIdToken]
+    [getOpenIdToken, checkCurrent]
   );
 };

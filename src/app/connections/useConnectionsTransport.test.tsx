@@ -1,0 +1,226 @@
+// @vitest-environment jsdom
+import { act, cleanup, renderHook } from '@testing-library/react';
+import type { MatrixClient } from 'matrix-js-sdk';
+import type { ReactNode } from 'react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { ClientConfigProvider } from '../config/useClientConfig';
+import { putSession } from '../matrix/session/sessions';
+import { useConnectionsTransport } from './useConnectionsTransport';
+
+const matrix = 'https://matrix.example.org';
+const first = 'https://first.example.org';
+const second = 'https://second.example.org';
+const alice = '@alice:example.org';
+const bob = '@bob:example.org';
+const me = '/api/connections/me';
+const revokeClient = '/api/connections/mcp/clients/demo';
+const tokenPath = '/api/connections/session/token';
+const proof = {
+  access_token: 'proof',
+  token_type: 'Bearer',
+  matrix_server_name: 'example.org',
+  expires_in: 30,
+};
+const issueProof = vi.fn(async () => proof);
+
+const matrixClient = (user: string) =>
+  ({
+    clientRunning: true,
+    getUserId: () => user,
+    getSafeUserId: () => user,
+    getHomeserverUrl: () => matrix,
+    http: { authedRequest: issueProof },
+  }) as unknown as MatrixClient;
+let client: MatrixClient;
+vi.mock('../matrix/hooks/useMatrixClient', () => ({
+  useMatrixClient: () => client,
+  useOptionalMatrixClient: () => client,
+}));
+
+const signIn = (userId: string) => {
+  client = matrixClient(userId);
+  putSession({ baseUrl: matrix, deviceId: 'FIXTURE', accessToken: 'fixture-matrix-token', userId });
+};
+const wrapper = ({ children }: { children: ReactNode }) => (
+  <ClientConfigProvider
+    value={{ mindroom: { computers: { apiUrl: first, trustedApiUrls: [second] } } }}
+  >
+    {children}
+  </ClientConfigProvider>
+);
+const mount = (origin = first) => {
+  signIn(alice);
+  return renderHook(useConnectionsTransport, { initialProps: origin, wrapper });
+};
+
+const readJson = (response: Response): Promise<unknown> => response.json();
+const readStatus = async (response: Response) => response.status;
+
+const fixture = (
+  options: {
+    bound?: boolean;
+    issueStatus?: number;
+    issuedFor?: string;
+    mutation?: () => Response | Promise<Response>;
+  } = {}
+) => {
+  const fetch = vi.fn(async (url: string, init: RequestInit) => {
+    if (url.startsWith(matrix)) {
+      expect(url).toBe(`${matrix}/_matrix/client/versions`);
+      expect(init.cache).toBe('no-store');
+      return Response.json({
+        versions: ['v1.1'],
+        unstable_features: { 'io.mindroom.openid_audience': options.bound ?? true },
+      });
+    }
+    const { origin, pathname } = new URL(url);
+    expect([first, second]).toContain(origin);
+    expect(init).toMatchObject({ redirect: 'error', credentials: 'omit' });
+    const headers = new Headers(init.headers);
+    expect(headers.get('cookie')).toBeNull();
+    const user = client.getSafeUserId();
+    if (pathname === tokenPath && init.method === 'POST') {
+      expect(JSON.parse(String(init.body))).toEqual({ openid_token: proof });
+      expect(headers.get('authorization')).toBeNull();
+      return options.issueStatus
+        ? new Response(null, { status: options.issueStatus })
+        : Response.json({
+            token: `bearer-${origin}-${user}`,
+            matrix_user_id: options.issuedFor ?? user,
+            expires_in: 60,
+          });
+    }
+    expect(headers.get('x-mindroom-connections-user')).toBe(user);
+    expect(headers.get('authorization')).toBe(`Bearer bearer-${origin}-${user}`);
+    if (pathname === me) return Response.json({ matrix_user_id: user });
+    if (pathname === tokenPath && init.method === 'DELETE')
+      return new Response(null, { status: 204 });
+    expect(pathname).toBe(revokeClient);
+    expect(init.method).toBe('DELETE');
+    return options.mutation ? options.mutation() : new Response(null, { status: 204 });
+  });
+  vi.stubGlobal('fetch', fetch);
+  return fetch;
+};
+
+afterEach(() => {
+  cleanup();
+  issueProof.mockClear();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  localStorage.clear();
+});
+
+it('reads, mutates, then revokes over direct HTTP with a single audience-bound session', async () => {
+  const fetch = fixture();
+  const { result } = mount();
+  expect(result.current).toBeDefined();
+  const transport = result.current!;
+  await expect(transport.request(me, {}, readJson)).resolves.toEqual({ matrix_user_id: alice });
+  await expect(transport.request(revokeClient, { method: 'DELETE' }, readStatus)).resolves.toBe(
+    204
+  );
+  await transport.revoke();
+  await expect(transport.request(me, {}, readJson)).rejects.toMatchObject({ name: 'AbortError' });
+  expect(issueProof).toHaveBeenCalledExactlyOnceWith(
+    'POST',
+    `/user/${encodeURIComponent(alice)}/openid/request_token`,
+    undefined,
+    { 'io.mindroom.audience': first }
+  );
+  expect(fetch.mock.calls.map(([url, init]) => [url, init.method])).toEqual([
+    [`${matrix}/_matrix/client/versions`, 'GET'],
+    [`${matrix}/_matrix/client/versions`, 'GET'],
+    [`${first}${tokenPath}`, 'POST'],
+    [`${first}${me}`, undefined],
+    [`${first}${revokeClient}`, 'DELETE'],
+    [`${first}${tokenPath}`, 'DELETE'],
+  ]);
+});
+
+it('exchanges a fresh token only when the next action starts after expiry', async () => {
+  fixture();
+  const { result } = mount();
+  const start = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+  await result.current!.request(me, {}, readJson);
+  clock.mockReturnValue(start + 60_001);
+  await expect(
+    result.current!.request(revokeClient, { method: 'DELETE' }, readStatus)
+  ).resolves.toBe(204);
+  expect(issueProof).toHaveBeenCalledTimes(2);
+});
+
+it('rejects an API path outside the personal namespace before asking for proof', async () => {
+  const fetch = fixture();
+  const { result } = mount();
+  await expect(
+    result.current!.request('/api/connections/../model-accounts', {}, readJson)
+  ).rejects.toThrow(/personal Connections API path/);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('does not replay an unauthorized mutation', async () => {
+  const fetch = fixture({ mutation: () => new Response(null, { status: 401 }) });
+  const { result } = mount();
+  await expect(
+    result.current!.request(revokeClient, { method: 'DELETE' }, readStatus)
+  ).resolves.toBe(401);
+  expect(fetch.mock.calls.filter(([url]) => url.startsWith(first))).toHaveLength(2);
+});
+
+it.each(['account', 'server'])(
+  'aborts a pending mutation on %s switch and cannot use its old scope',
+  async (change) => {
+    const reply = Promise.withResolvers<Response>();
+    const started = Promise.withResolvers<void>();
+    const fetch = fixture({
+      mutation: () => {
+        started.resolve();
+        return reply.promise;
+      },
+    });
+    const { result, rerender } = mount();
+    const previous = result.current!;
+    const outcome = expect(
+      previous.request(revokeClient, { method: 'DELETE' }, readStatus)
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    await started.promise;
+    if (change === 'account') act(() => signIn(bob));
+    else rerender(second);
+    const outgoing = fetch.mock.calls.find(([url]) => url.endsWith(revokeClient))?.[1].signal;
+    expect(outgoing?.aborted).toBe(true);
+    expect(result.current?.scopeKey).not.toBe(previous.scopeKey);
+    reply.resolve(new Response(null, { status: 204 }));
+    await outcome;
+    await expect(previous.request(me, {}, readJson)).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(result.current!.request(me, {}, readJson)).resolves.toEqual({
+      matrix_user_id: change === 'account' ? bob : alice,
+    });
+    expect(fetch.mock.calls.filter(([url]) => url.endsWith(revokeClient))).toHaveLength(1);
+    expect(fetch.mock.lastCall?.[0]).toBe(`${change === 'server' ? second : first}${me}`);
+  }
+);
+
+it('never requests a token for an origin outside the chosen list, or on an unbound homeserver', async () => {
+  const fetch = fixture({ bound: false });
+  const { result, rerender } = mount('https://published-only.example.org');
+  expect(result.current).toBeUndefined();
+  expect(fetch).not.toHaveBeenCalled();
+  rerender(first);
+  await expect(result.current!.request(me, {}, readJson)).rejects.toThrow(/does not bind/);
+  expect(issueProof).not.toHaveBeenCalled();
+  expect(fetch.mock.calls.every(([url]) => url.startsWith(matrix))).toBe(true);
+});
+
+it.each([{ issueStatus: 404 }, { issuedFor: bob }])(
+  'never sends an operation when token exchange fails (%j)',
+  async (options) => {
+    const fetch = fixture(options);
+    const { result } = mount();
+    const request = result.current!.request(me, {}, readJson);
+    if ('issueStatus' in options) await expect(request).rejects.toMatchObject({ status: 404 });
+    else await expect(request).rejects.toThrow();
+    expect(fetch.mock.calls.some(([url]) => url.endsWith(me))).toBe(false);
+  }
+);

@@ -6,6 +6,7 @@ import {
   ACTIVITY_ROOM_PATH,
   CANVASES_PATH,
   CONNECT_PATH,
+  CONNECTIONS_PATH,
   DIRECT_CREATE_PATH,
   DIRECT_PATH,
   DIRECT_ROOM_PATH,
@@ -213,6 +214,29 @@ export const getActivityRoomPath = (roomIdOrAlias: string, eventId?: string): st
   roomInSectionPath(ACTIVITY_ROOM_PATH, roomIdOrAlias, eventId);
 export const getCanvasesPath = (): string => CANVASES_PATH;
 export const getUsagePath = (): string => USAGE_PATH;
+
+const connectionsViews = ['overview', 'agents', 'models', 'keys', 'contacts', 'apps'] as const;
+export type ConnectionsView = (typeof connectionsViews)[number];
+
+export const getConnectionsPath = (view: ConnectionsView = 'overview'): string =>
+  `${CONNECTIONS_PATH}?view=${view}`;
+
+export const getConnectionsView = (search: string): ConnectionsView => {
+  const view = new URLSearchParams(search).get('view');
+  return connectionsViews.find((candidate) => candidate === view) ?? 'overview';
+};
+
+export const isConnectionsPath = (pathname: string): boolean =>
+  matchesIndexPath(decodeRouteParam(pathname), CONNECTIONS_PATH);
+
+/** No referrer is needed, and even an unknown explicit view stays in Chat. */
+export const isConnectionsHandoff = (search: string, bundled: boolean): boolean => {
+  const params = new URLSearchParams(search);
+  return (
+    !bundled && !params.has('view') && (params.size === 0 || params.get('intent') === 'signin')
+  );
+};
+
 export const getAuditPath = fixedPath(AUDIT_PATH);
 
 export const getSpacePath = (spaceIdOrAlias: string): string =>
