@@ -9,17 +9,20 @@ import {
   type RoomStateEventHandlerMap,
 } from 'matrix-js-sdk';
 
+const EMPTY_EVENTS: MatrixEvent[] = [];
+
 type StateSnapshot = {
-  room: Room;
+  room: Room | undefined;
   eventType: string;
   events: MatrixEvent[];
   redacted: boolean[];
 };
 
 /** The current state events of `eventType`, one per state key; empty when there are none. */
-const takeSnapshot = (room: Room, eventType: string): StateSnapshot => {
+const takeSnapshot = (room: Room | undefined, eventType: string): StateSnapshot => {
   const events =
-    room.getLiveTimeline().getState(EventTimeline.FORWARDS)?.getStateEvents(eventType) ?? [];
+    room?.getLiveTimeline().getState(EventTimeline.FORWARDS)?.getStateEvents(eventType) ??
+    EMPTY_EVENTS;
   return { room, eventType, events, redacted: events.map((event) => event.isRedacted()) };
 };
 
@@ -34,9 +37,9 @@ const sameSnapshot = (previous: StateSnapshot, next: StateSnapshot): boolean =>
 
 /**
  * The room's current state events of `eventType`, read again whenever one of them changes. The
- * array keeps its identity between changes, so callers can key memos and caches on it.
+ * array keeps its identity between changes. Without a room, returns an empty array and does not listen.
  */
-export const useStateEvents = (room: Room, eventType: string): MatrixEvent[] => {
+export const useStateEvents = (room: Room | undefined, eventType: string): MatrixEvent[] => {
   const [stored, setStored] = useState(() => takeSnapshot(room, eventType));
 
   // Switching rooms or types reads the new state during render instead of showing the old one.
@@ -45,6 +48,7 @@ export const useStateEvents = (room: Room, eventType: string): MatrixEvent[] => 
   if (stale) setStored(snapshot);
 
   useLayoutEffect(() => {
+    if (!room) return undefined;
     const refresh = () => {
       const next = takeSnapshot(room, eventType);
       setStored((previous) => (sameSnapshot(previous, next) ? previous : next));

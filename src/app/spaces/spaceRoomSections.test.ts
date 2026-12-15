@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { MatrixClient } from 'matrix-js-sdk';
 import type { RoomToParents, RoomToUnread } from '../matrix/types/room';
+import { stepRoom } from '../shortcuts/roomSteps';
+import { buildSubRoomList, makeSubRoomCategoryId } from '../sidebar/room-nav/SubRoomRows';
 import { makeNavCategoryId } from '../ui/nav/closedNavCategories';
 import {
   getCollapsedSectionUnread,
@@ -451,17 +453,13 @@ describe('buildSpaceSectionTree', () => {
     opts: {
       isRoot?: boolean;
       ancestorSpaceIds?: string[];
-      closed?: boolean;
       shownRoomIds?: string[];
-      listedRoomIds?: string[];
     } = {}
   ) => ({
     spaceId,
     isRoot: opts.isRoot ?? false,
     ancestorSpaceIds: opts.ancestorSpaceIds ?? [],
-    closed: opts.closed ?? false,
     shownRoomIds: opts.shownRoomIds ?? [],
-    listedRoomIds: opts.listedRoomIds ?? opts.shownRoomIds ?? [],
   });
 
   it('keeps root Rooms top-level, nests sub-spaces under nearest present non-root ancestor, and rolls up subtreeShownRoomIds', () => {
@@ -500,15 +498,61 @@ describe('buildSpaceSectionTree', () => {
 });
 
 describe('collectShortcutRoomIds', () => {
-  it('collects visible rooms across sections in rendered order, deduplicated', () => {
+  it('steps past a shared room even when selecting it reveals a copy under an earlier fold', () => {
+    const mx = makeClient({
+      '!root': { name: 'Root', space: true },
+      '!a': { name: 'A', space: true },
+      '!b': { name: 'B', space: true },
+      '!h': { name: 'Hidden' },
+      '!p': { name: 'P' },
+      '!r': { name: 'R' },
+      '!x': { name: 'X' },
+      '!z': { name: 'Z' },
+    });
+    const rooms = ['!h', '!p', '!r', '!x', '!z'];
+    const joined = ['!root', '!a', '!b', ...rooms];
+    const parents = makeParents({
+      '!a': ['!root'],
+      '!b': ['!root'],
+      '!h': ['!p'],
+      '!p': ['!a'],
+      '!r': ['!b'],
+      '!x': ['!p', '!b'],
+      '!z': ['!b'],
+    });
+    const chat = new Set(['!p']);
+    const raw = getSpaceRoomSections(mx, '!root', joined, joined, rooms, new Set(), parents, chat);
+    const folds = new Set([makeSubRoomCategoryId('!p')]);
+    const project = (selected: string | undefined) =>
+      buildSpaceSectionTree(
+        raw.map(({ ownRoomsByName: top, scopeRoomsByName: scope, ...section }) => ({
+          ...section,
+          closed: false,
+          ...buildSubRoomList(top, scope, parents, chat, (ids) => [...ids], false, selected, folds),
+        }))
+      );
+    const shared = stepRoom(collectShortcutRoomIds(project('!r'), '!r'), '!r', 1);
+    expect(shared).toBe('!x');
+    const tree = project(shared);
+    expect(stepRoom(collectShortcutRoomIds(tree, shared), shared, 1)).toBe('!z');
+    expect(collectShortcutRoomIds(tree.slice(0, 1), shared)).toEqual(['!p', '!x']);
+    expect(tree[0]?.subtreeShownRoomIds).toEqual(['!p', '!h', '!x']);
+  });
+
+  it('collects ordinary rooms before considering retention under a closed group', () => {
+    const entries = [
+      { closed: false, visibleRoomIds: ['!a', '!a-sub'] },
+      { closed: true, visibleRoomIds: [] },
+      { closed: true, visibleRoomIds: ['!selected'] },
+      { closed: false, visibleRoomIds: ['!a', '!b'] },
+    ];
+    expect(collectShortcutRoomIds(entries, '!selected')).toEqual(['!a', '!a-sub', '!selected', '!b']);
     expect(
-      collectShortcutRoomIds([
-        { closed: false, listedRoomIds: ['!a'], shownRoomIds: ['!a', '!a-sub'] },
-        { closed: true, listedRoomIds: [], shownRoomIds: ['!hidden'] },
-        { closed: true, listedRoomIds: ['!selected'], shownRoomIds: ['!selected', '!other'] },
-        { closed: false, listedRoomIds: ['!a', '!b'], shownRoomIds: ['!a', '!b'] },
-      ])
-    ).toEqual(['!a', '!a-sub', '!selected', '!b']);
+      collectShortcutRoomIds(
+        [...entries, { closed: false, visibleRoomIds: ['!selected'] }],
+        '!selected'
+      )
+    ).toEqual(['!a', '!a-sub', '!b', '!selected']);
   });
 
   it('skips rooms inside expanded sub-spaces under a collapsed ancestor except the lone selected room', () => {
@@ -518,7 +562,7 @@ describe('collectShortcutRoomIds', () => {
         isRoot: false,
         ancestorSpaceIds: [],
         closed: true,
-        listedRoomIds: [],
+        visibleRoomIds: [],
         shownRoomIds: ['!planning'],
       },
       {
@@ -526,7 +570,7 @@ describe('collectShortcutRoomIds', () => {
         isRoot: false,
         ancestorSpaceIds: ['!work'],
         closed: false,
-        listedRoomIds: ['!sketches', '!icons'],
+        visibleRoomIds: ['!sketches', '!icons'],
         shownRoomIds: ['!sketches', '!icons'],
       },
       {
@@ -534,13 +578,16 @@ describe('collectShortcutRoomIds', () => {
         isRoot: false,
         ancestorSpaceIds: [],
         closed: false,
-        listedRoomIds: ['!plants'],
+        visibleRoomIds: ['!plants'],
         shownRoomIds: ['!plants'],
       },
     ]);
 
     expect(collectShortcutRoomIds(tree, undefined)).toEqual(['!plants']);
     expect(collectShortcutRoomIds(tree, '!icons')).toEqual(['!icons', '!plants']);
+    expect(
+      collectShortcutRoomIds([...tree, { closed: false, visibleRoomIds: ['!icons'] }], '!icons')
+    ).toEqual(['!plants', '!icons']);
   });
 });
 
