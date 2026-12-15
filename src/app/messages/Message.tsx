@@ -1444,7 +1444,7 @@ export function Message({
             ts={mEvent.getTs()}
             className={identityWidth === undefined ? undefined : css.ReadingTimeHidden}
             compact={compactLayout}
-            clockOnly={clockOnly}
+            clockOnly={clockOnly && !highlight}
             stacked={reading}
             timing={replyTiming}
             hour24Clock={hour24Clock}

@@ -12,6 +12,7 @@ import { MessageLayout } from '../preferences/settings';
 import { agentId, makeUiEvent, makeUiRoom, viewerId } from '../ui-actions/testUtils';
 import { importBeforeTests } from '../../test/utils/importBeforeTests';
 import { MessageInlineCanvasContext } from './hoverToolbarPlacement';
+import { ChronologicalRoom } from './layout/chronologicalRoom';
 import { AvatarColumn, BubbleContent } from './layout/layout.css';
 import * as readingLayout from './layout/usePhoneReadingLayout';
 import { matrixRoute } from './reminders/__tests__/fixtures';
@@ -230,6 +231,38 @@ const allowMenuFocus = () => {
 };
 
 describe('Message toolbar on a phone', () => {
+  it('shows the date in a highlighted chronological header and returns to a clock afterward', async () => {
+    vi.spyOn(readingLayout, 'usePhoneReadingLayout').mockReturnValue(true);
+    const Message = await loadMessage();
+    const { mx, room } = makeUiRoom();
+    const mEvent = makeUiEvent(
+      {},
+      { event_id: '$event', origin_server_ts: new Date(2000, 0, 20, 12).getTime() }
+    );
+    const message = (highlight: boolean) => (
+      <MatrixClientProvider value={mx}>
+        <ChronologicalRoom value>
+          <Message
+            room={room}
+            mEvent={mEvent}
+            collapse={false}
+            highlight={highlight}
+            messageLayout={MessageLayout.Modern}
+            dateFormatString="YYYY-MM-DD"
+            data-message-id="$event"
+          />
+        </ChronologicalRoom>
+      </MatrixClientProvider>
+    );
+    const { rerender } = render(message(false));
+    const time = () => row().querySelector('[data-message-sender-line] time');
+    expect(time()?.textContent).not.toContain('2000-01-20');
+    rerender(message(true));
+    expect(time()?.textContent).toContain('2000-01-20');
+    rerender(message(false));
+    expect(time()?.textContent).not.toContain('2000-01-20');
+  });
+
   it('reveals the compact timestamp of a grouped follow-up on keyboard focus and touch', async () => {
     vi.spyOn(readingLayout, 'usePhoneReadingLayout').mockReturnValue(true);
     const { text } = await mountMessage(false, undefined, undefined, {
