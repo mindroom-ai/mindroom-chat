@@ -451,17 +451,13 @@ describe('buildSpaceSectionTree', () => {
     opts: {
       isRoot?: boolean;
       ancestorSpaceIds?: string[];
-      closed?: boolean;
       shownRoomIds?: string[];
-      listedRoomIds?: string[];
     } = {}
   ) => ({
     spaceId,
     isRoot: opts.isRoot ?? false,
     ancestorSpaceIds: opts.ancestorSpaceIds ?? [],
-    closed: opts.closed ?? false,
     shownRoomIds: opts.shownRoomIds ?? [],
-    listedRoomIds: opts.listedRoomIds ?? opts.shownRoomIds ?? [],
   });
 
   it('keeps root Rooms top-level, nests sub-spaces under nearest present non-root ancestor, and rolls up subtreeShownRoomIds', () => {
@@ -506,7 +502,6 @@ describe('collectShortcutRoomIds', () => {
       isRoot: true,
       ancestorSpaceIds: [],
       closed: false,
-      listedRoomIds: ['!parent'],
       shownRoomIds: ['!parent', '!child', '!active'],
       visibleRoomIds: ['!parent', '!active'],
     };
@@ -518,10 +513,10 @@ describe('collectShortcutRoomIds', () => {
   it('collects visible rooms across sections in rendered order, deduplicated', () => {
     expect(
       collectShortcutRoomIds([
-        { closed: false, listedRoomIds: ['!a'], shownRoomIds: ['!a', '!a-sub'] },
-        { closed: true, listedRoomIds: [], shownRoomIds: ['!hidden'] },
-        { closed: true, listedRoomIds: ['!selected'], shownRoomIds: ['!selected', '!other'] },
-        { closed: false, listedRoomIds: ['!a', '!b'], shownRoomIds: ['!a', '!b'] },
+        { closed: false, visibleRoomIds: ['!a', '!a-sub'] },
+        { closed: true, visibleRoomIds: [] },
+        { closed: true, visibleRoomIds: ['!selected'] },
+        { closed: false, visibleRoomIds: ['!a', '!b'] },
       ])
     ).toEqual(['!a', '!a-sub', '!selected', '!b']);
   });
@@ -533,7 +528,7 @@ describe('collectShortcutRoomIds', () => {
         isRoot: false,
         ancestorSpaceIds: [],
         closed: true,
-        listedRoomIds: [],
+        visibleRoomIds: [],
         shownRoomIds: ['!planning'],
       },
       {
@@ -541,7 +536,7 @@ describe('collectShortcutRoomIds', () => {
         isRoot: false,
         ancestorSpaceIds: ['!work'],
         closed: false,
-        listedRoomIds: ['!sketches', '!icons'],
+        visibleRoomIds: ['!sketches', '!icons'],
         shownRoomIds: ['!sketches', '!icons'],
       },
       {
@@ -549,7 +544,7 @@ describe('collectShortcutRoomIds', () => {
         isRoot: false,
         ancestorSpaceIds: [],
         closed: false,
-        listedRoomIds: ['!plants'],
+        visibleRoomIds: ['!plants'],
         shownRoomIds: ['!plants'],
       },
     ]);

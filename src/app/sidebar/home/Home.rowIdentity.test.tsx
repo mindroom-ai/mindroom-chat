@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React, { useState } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { Provider, createStore } from 'jotai';
+import { atom, Provider, createStore } from 'jotai';
 import { createClient, MatrixEvent, Room, RoomEvent, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -18,18 +18,22 @@ import { roomToParentsAtom } from '../../matrix/state/roomToParents';
 import { Home } from './Home';
 import { HomeListTabs, HomePeopleFilter } from './HomeListControls';
 import { getHomeRoomPath } from '../../routes/pathUtils';
+import { makeNavCategoryId } from '../../ui/nav/closedNavCategories';
 import type { HomeAgent } from './homeAgents';
 
 // A room row keeps state of its own, such as an open Leave prompt. When the list changes under
 // it, that state must stay with its room, not with the row's position.
 
-const { passthrough, subRooms, virtualizerKeys, directs, homeAgents } = vi.hoisted(() => ({
-  subRooms: { renderRoom: undefined as ((room: unknown) => React.ReactNode) | undefined },
-  virtualizerKeys: { keyOf: undefined as ((index: number) => unknown) | undefined },
-  passthrough: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
-  directs: { rooms: [] as Room[], client: undefined as MatrixClient | undefined },
-  homeAgents: [] as HomeAgent[],
-}));
+const { passthrough, subRooms, virtualizerKeys, directs, homeAgents, selection } = vi.hoisted(
+  () => ({
+    subRooms: { renderRoom: undefined as ((room: unknown) => React.ReactNode) | undefined },
+    virtualizerKeys: { keyOf: undefined as ((index: number) => unknown) | undefined },
+    passthrough: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
+    directs: { rooms: [] as Room[], client: undefined as MatrixClient | undefined },
+    homeAgents: [] as HomeAgent[],
+    selection: { roomId: undefined as string | undefined },
+  })
+);
 
 vi.mock('react-router-dom', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-router-dom')>()),
@@ -90,10 +94,12 @@ vi.mock('../room-nav/SortableRoomList', () => ({
     room,
     linkPath,
     subRoom,
+    inBranch,
   }: {
     room: { roomId: string };
     linkPath: string;
     subRoom?: boolean;
+    inBranch?: boolean;
   }) => {
     const [firstRoomId] = useState(room.roomId);
     return (
@@ -102,6 +108,7 @@ vi.mock('../room-nav/SortableRoomList', () => ({
         data-first-room={firstRoomId}
         data-link={linkPath}
         data-sub-room={subRoom}
+        data-in-branch={inBranch}
       />
     );
   },
@@ -125,7 +132,7 @@ vi.mock('../../matrix/hooks/useMatrixClient', () => {
   };
   return { useMatrixClient: () => directs.client ?? defaultClient };
 });
-vi.mock('../../navigation/useSelectedRoom', () => ({ useSelectedRoom: () => undefined }));
+vi.mock('../../navigation/useSelectedRoom', () => ({ useSelectedRoom: () => selection.roomId }));
 vi.mock('../../routes/useHomeSelected', () => ({
   useHomeCreateSelected: () => false,
 }));
@@ -155,16 +162,14 @@ vi.mock('../../matrix/hooks/useRoomsNotificationPreferences', async (importOrigi
   getRoomNotificationMode: () => undefined,
   useRoomsNotificationPreferencesContext: () => ({}),
 }));
-vi.mock('../../ui/nav/useClosedNavCategories', async () => {
-  const { atom } = await import('jotai');
-  const closed = atom(
-    () => new Set<string>(),
-    () => {
-      // Categories stay expanded in these tests.
-    }
-  );
-  return { useClosedNavCategoriesAtom: () => closed };
-});
+const closedCategories = atom(new Set<string>());
+const closedCategoriesView = atom(
+  (get) => get(closedCategories),
+  () => undefined
+);
+vi.mock('../../ui/nav/useClosedNavCategories', () => ({
+  useClosedNavCategoriesAtom: () => closedCategoriesView,
+}));
 vi.mock('../../matrix/state/archivedRooms', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../matrix/state/archivedRooms')>()),
   useVisibleRooms: (roomIds: string[]) => roomIds,
@@ -205,6 +210,7 @@ const rows = (renderer: ReactTestRenderer) =>
       first: node.props['data-first-room'] as string,
       link: node.props['data-link'] as string,
       subRoom: node.props['data-sub-room'] as boolean | undefined,
+      inBranch: node.props['data-in-branch'] as boolean | undefined,
     }));
 
 const makeStore = (roomIds: string[]) => {
@@ -228,6 +234,7 @@ describe('Home room rows', () => {
 
   afterEach(() => {
     subRooms.renderRoom = undefined;
+    selection.roomId = undefined;
     act(() => renderer?.unmount());
     renderer = undefined;
   });
@@ -266,6 +273,25 @@ describe('Home room rows', () => {
     expect([0, 1].map((index) => virtualizerKeys.keyOf?.(index))).toEqual(['!bees', '!compost']);
   });
 
+  it('keeps the selected top room mounted when the Rooms section folds and unfolds', () => {
+    const store = makeStore(['!bees', '!compost']);
+    selection.roomId = '!compost';
+    act(() => {
+      renderer = createHome(
+        <Provider store={store}>
+          <Home />
+        </Provider>
+      );
+    });
+    const activeRow = () => renderer!.root.findByProps({ 'data-row-room': '!compost' });
+    const mounted = activeRow();
+    act(() => store.set(closedCategories, new Set([makeNavCategoryId('home', 'room')])));
+    expect(rows(renderer!).map((row) => row.room)).toEqual(['!compost']);
+    expect(activeRow() === mounted).toBe(true);
+    act(() => store.set(closedCategories, new Set()));
+    expect(activeRow() === mounted).toBe(true);
+  });
+
   it('uses branch chrome only on the rows rendered under another room', () => {
     const store = makeStore(['!bees']);
     act(() => {
@@ -277,6 +303,7 @@ describe('Home room rows', () => {
     });
 
     expect(rows(renderer!).map((row) => row.subRoom)).toEqual([undefined]);
+    expect(rows(renderer!).map((row) => row.inBranch)).toEqual([undefined]);
     const under = subRooms.renderRoom?.({ roomId: '!bees-hives' });
     expect(React.isValidElement<{ inBranch?: boolean }>(under) && under.props.inBranch).toBe(true);
   });

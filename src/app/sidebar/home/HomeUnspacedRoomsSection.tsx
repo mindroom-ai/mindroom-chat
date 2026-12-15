@@ -150,25 +150,21 @@ export function HomeUnspacedRoomsSection({
                 virtualItem={item}
                 ref={virtualizer.measureElement}
               >
-                {roomsClosed ? (
-                  <SortableRoomRow {...rowProps(room)} />
-                ) : (
-                  <RoomBranch
-                    parent={room}
-                    tree={tree}
-                    selectedRoomId={selectedRoomId}
-                    closedCategories={closedCategories}
-                    onCategoryClick={onCategoryClick}
-                    previewPath={getHomeRoomPath}
-                    renderRow={(child, inBranch, branch) =>
-                      inBranch ? (
-                        <RoomNavItem {...rowProps(child)} inBranch branch={branch} />
-                      ) : (
-                        <SortableRoomRow {...rowProps(child)} branch={branch} />
-                      )
-                    }
-                  />
-                )}
+                <RoomBranch
+                  parent={room}
+                  showBranch={!roomsClosed}
+                  tree={tree}
+                  selectedRoomId={selectedRoomId}
+                  closedCategories={closedCategories}
+                  onCategoryClick={onCategoryClick}
+                  previewPath={getHomeRoomPath}
+                  renderRow={(child, inBranch, branch) => {
+                    const Row = inBranch ? RoomNavItem : SortableRoomRow;
+                    return (
+                      <Row {...rowProps(child)} inBranch={inBranch || undefined} branch={branch} />
+                    );
+                  }}
+                />
               </VirtualTile>
             );
           })}

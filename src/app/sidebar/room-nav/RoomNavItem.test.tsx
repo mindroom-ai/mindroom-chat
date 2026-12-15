@@ -13,7 +13,7 @@ import { activeCallAtom, type ActiveCall } from '../../calls/callStore';
 import type { CallState } from '../../calls/RoomCall';
 import { RoomNavItem } from './RoomNavItem';
 import { RoomDisclosure } from './RoomNavItem.css';
-import { QuietHighlightDot, QuietUnreadDot } from '../space/SpaceSectionHeader.css';
+import { QuietHighlightDot, QuietUnreadDot } from '../ListNavigation.css';
 import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
 import { LONG_PRESS_MS } from '../../lib/hooks/useLongPress';
 import { RoomNotificationMode } from '../../matrix/hooks/useRoomsNotificationPreferences';
@@ -538,6 +538,14 @@ describe('RoomNavItem disclosure', () => {
     cleanup();
     testState.unread = undefined;
     vi.useRealTimers();
+  });
+
+  it('opens room options by right-clicking the options button', () => {
+    const view = render(<RoomNavItem room={room} selected={false} linkPath="/room" />);
+    domAct(() => testState.setHover?.(true));
+    const options = view.container.querySelector('button[aria-pressed]')!;
+    expect(fireEvent.contextMenu(options)).toBe(false);
+    expect(options.getAttribute('aria-pressed')).toBe('true');
   });
 
   it('is a sibling control that toggles without taking pointer focus or opening room options', () => {

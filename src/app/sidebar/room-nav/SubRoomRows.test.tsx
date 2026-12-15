@@ -144,12 +144,12 @@ describe('SubRoomRows', () => {
     renderer = undefined;
   });
 
-  const child = (stateKey: string, via: string[]) =>
+  const child = (stateKey: string, via: string[], parentId = PARENT) =>
     new MatrixEvent({
       type: 'm.space.child',
       state_key: stateKey,
       sender: ME,
-      room_id: PARENT,
+      room_id: parentId,
       event_id: `$${stateKey}`,
       content: { via },
     });
@@ -298,6 +298,12 @@ describe('SubRoomRows', () => {
     expect(ids('data-room-row')).toEqual([PARENT, branch.roomId, sibling.roomId]);
     expect(ids('data-sub-rooms-of')).toEqual([PARENT]);
 
+    const directRow = () => renderer!.root.findByProps({ 'data-room-row': branch.roomId });
+    const mounted = directRow();
+    render(tree, [PARENT, branch.roomId], branch.roomId);
+    expect(directRow() === mounted).toBe(true);
+    expect(counts()).toEqual(before.map((count, index) => count + (index === 0 ? 1 : 0)));
+
     render(tree, [PARENT, branch.roomId], leaf.roomId);
     expect(ids('data-room-row')).toEqual([PARENT, leaf.roomId]);
     expect(marked('data-room-row')[0]?.props['data-hidden-rooms']).toBe(
@@ -311,6 +317,27 @@ describe('SubRoomRows', () => {
 
     render(tree, [branch.roomId]);
     expect(ids('data-room-row')).toEqual([PARENT, branch.roomId, sibling.roomId]);
+  });
+
+  it('keeps a deep selected preview and its via servers without mounting the listing room', () => {
+    const { mx, room, render } = fixture();
+    const branch = room('!child:example.org');
+    const previewId = '!preview:remote.org';
+    branch.currentState.setStateEvents([child(previewId, ['remote.org'], branch.roomId)]);
+    const readState = vi.spyOn(branch.currentState, 'getStateEvents');
+    vi.spyOn(mx, 'getRoomSummary').mockRejectedValue(new Error('No summary'));
+    const tree = { top: [PARENT], children: new Map([[PARENT, [branch.roomId]]]) };
+
+    render(tree, [PARENT], branch.roomId);
+    expect(readState).not.toHaveBeenCalled();
+    render(tree, [PARENT], previewId);
+    expect(ids('data-room-row')).toEqual([PARENT]);
+    expect(ids('data-sub-room-to-join')).toEqual([previewId]);
+    expect(renderer!.root.findByType('a').props.href).toBe(
+      `/preview/${previewId}?viaServers=remote.org`
+    );
+    for (const args of readState.mock.calls) expect(args).toEqual(['m.space.child', previewId]);
+    expect(branch.listenerCount(RoomStateEvent.Events)).toBe(0);
   });
 });
 

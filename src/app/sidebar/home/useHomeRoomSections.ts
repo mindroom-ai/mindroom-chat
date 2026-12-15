@@ -271,21 +271,15 @@ export function useHomeRoomSections(selectedRoomId: string | undefined) {
     () =>
       collectShortcutRoomIds(
         [
-          {
-            closed: roomsClosed,
-            listedRoomIds: unspacedList.listedRoomIds,
-            shownRoomIds: unspacedList.shownRoomIds,
-            visibleRoomIds: unspacedList.visibleRoomIds,
-          },
+          { closed: roomsClosed, visibleRoomIds: unspacedList.visibleRoomIds },
           ...spaceGroups.flatMap<ShortcutRoomEntry>(({ closed, nodes, roomIds }) =>
             !closed
               ? nodes
               : [
                   {
                     closed,
-                    listedRoomIds:
+                    visibleRoomIds:
                       selectedRoomId && roomIds.includes(selectedRoomId) ? [selectedRoomId] : [],
-                    shownRoomIds: roomIds,
                   },
                 ]
           ),

@@ -13,10 +13,14 @@ import * as css from './RoomNavItem.css';
 
 const AVATAR_SIZE = 96;
 
-export const getBranchAccessIcon = (joinRule?: string) => {
-  if (joinRule === JoinRule.Public) return Icons.Globe;
-  if (joinRule === JoinRule.Invite || joinRule === JoinRule.Knock) return Icons.Lock;
-  return undefined;
+export const renderBranchAccessIcon = (joinRule?: string) => {
+  const src =
+    joinRule === JoinRule.Public
+      ? Icons.Globe
+      : joinRule === JoinRule.Invite || joinRule === JoinRule.Knock
+        ? Icons.Lock
+        : undefined;
+  return src ? <Icon size="50" src={src} aria-hidden /> : null;
 };
 
 export type RoomNavItemAvatarProps = {
@@ -80,8 +84,6 @@ export function RoomNavItemAvatar({
   if (!src && personAvatar) src = getRoomAvatarUrl(mx, room, AVATAR_SIZE, useAuthentication);
 
   const joinRule = room.getJoinRule();
-  const branchGlyph = inBranch && !isSpace;
-  const access = branchGlyph ? getBranchAccessIcon(joinRule) : undefined;
   const renderFallback = () => {
     if (personAvatar) {
       return (
@@ -90,7 +92,7 @@ export function RoomNavItemAvatar({
         </Text>
       );
     }
-    if (branchGlyph) return access ? <Icon size="50" src={access} aria-hidden /> : null;
+    if (inBranch && !isSpace) return renderBranchAccessIcon(joinRule);
     return (
       <RoomIcon size="100" filled={selected} joinRule={joinRule} space={isSpace} subRoom={nested} />
     );
@@ -98,7 +100,8 @@ export function RoomNavItemAvatar({
 
   // A room without a picture shows the bare privacy icon, with no tinted tile behind it.
   if (!src && !personAvatar) {
-    if (branchGlyph && !access) return null;
+    const fallback = renderFallback();
+    if (!fallback) return null;
     return wrap(
       <Avatar
         size="200"
@@ -106,7 +109,7 @@ export function RoomNavItemAvatar({
         className={css.RoomGlyph}
         style={quiet ? { opacity: config.opacity.P300 } : undefined}
       >
-        {renderFallback()}
+        {fallback}
       </Avatar>
     );
   }

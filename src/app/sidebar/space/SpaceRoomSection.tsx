@@ -321,32 +321,27 @@ export function SpaceRoomSection({
         {section.listedRoomIds.map((roomId) => {
           const room = client.getRoom(roomId);
           if (!room) return null;
-          return section.closed ? (
-            <SortableRoomRow
-              key={roomId}
-              {...spaceRoomProps(room)}
-              removeFromSpaceId={section.spaceId}
-            />
-          ) : (
+          return (
             <RoomBranch
               key={roomId}
               parent={room}
+              showBranch={!section.closed}
               tree={section.tree}
               selectedRoomId={selectedRoomId}
               closedCategories={closedCategories}
               onCategoryClick={onCategoryClick}
               previewPath={previewPath}
-              renderRow={(child, inBranch, branch) =>
-                inBranch ? (
-                  <RoomNavItem {...spaceRoomProps(child)} inBranch branch={branch} />
-                ) : (
-                  <SortableRoomRow
+              renderRow={(child, inBranch, branch) => {
+                const Row = inBranch ? RoomNavItem : SortableRoomRow;
+                return (
+                  <Row
                     {...spaceRoomProps(child)}
+                    inBranch={inBranch || undefined}
                     branch={branch}
-                    removeFromSpaceId={section.spaceId}
+                    removeFromSpaceId={inBranch ? undefined : section.spaceId}
                   />
-                )
-              }
+                );
+              }}
             />
           );
         })}

@@ -56,11 +56,7 @@ export const attachSpaceSectionNodes = <T extends TreeAttachable>(
   return roots;
 };
 
-export type SpaceSectionTreeInput = TreeAttachable & {
-  closed: boolean;
-  listedRoomIds: readonly string[];
-  shownRoomIds: readonly string[];
-};
+type SpaceSectionTreeInput = TreeAttachable & { shownRoomIds: readonly string[] };
 
 export type SpaceSectionTreeNode<T extends SpaceSectionTreeInput> = {
   section: T;
@@ -110,12 +106,7 @@ export const findSelectedDescendantSection = <T extends SpaceSectionTreeInput>(
   return undefined;
 };
 
-export type ShortcutRoomSection = {
-  closed: boolean;
-  listedRoomIds: readonly string[];
-  shownRoomIds: readonly string[];
-  visibleRoomIds?: readonly string[];
-};
+type ShortcutRoomSection = { closed: boolean; visibleRoomIds: readonly string[] };
 
 export type ShortcutRoomEntry =
   | ShortcutRoomSection
@@ -124,14 +115,6 @@ export type ShortcutRoomEntry =
       children: readonly ShortcutRoomEntry[];
       subtreeShownRoomIds?: readonly string[];
     };
-
-const isShortcutTreeEntry = (
-  entry: ShortcutRoomEntry
-): entry is {
-  section: ShortcutRoomSection;
-  children: readonly ShortcutRoomEntry[];
-  subtreeShownRoomIds?: readonly string[];
-} => 'section' in entry;
 
 /**
  * Deduplicated room IDs across rendered sections or tree nodes for keyboard room-stepping,
@@ -142,31 +125,18 @@ export const collectShortcutRoomIds = (
   entries: readonly ShortcutRoomEntry[],
   selectedRoomId?: string
 ): string[] => {
-  const result: string[] = [];
-  const seen = new Set<string>();
-  const push = (roomId: string) => {
-    if (seen.has(roomId)) return;
-    seen.add(roomId);
-    result.push(roomId);
-  };
+  const ids = new Set<string>();
+  const push = (roomId: string) => ids.add(roomId);
   const visit = (entry: ShortcutRoomEntry) => {
-    const section = isShortcutTreeEntry(entry) ? entry.section : entry;
-    if (section.closed) {
-      section.listedRoomIds.forEach(push);
-      if (
-        selectedRoomId !== undefined &&
-        isShortcutTreeEntry(entry) &&
-        entry.subtreeShownRoomIds?.includes(selectedRoomId)
-      ) {
-        push(selectedRoomId);
-      }
-      return;
-    }
-    (section.visibleRoomIds ?? section.shownRoomIds).forEach(push);
-    if (isShortcutTreeEntry(entry)) {
-      entry.children.forEach(visit);
+    if ('section' in entry) {
+      entry.section.visibleRoomIds.forEach(push);
+      if (!entry.section.closed) entry.children.forEach(visit);
+      else if (selectedRoomId !== undefined && entry.subtreeShownRoomIds?.includes(selectedRoomId))
+        ids.add(selectedRoomId);
+    } else {
+      entry.visibleRoomIds.forEach(push);
     }
   };
   entries.forEach(visit);
-  return result;
+  return Array.from(ids);
 };
