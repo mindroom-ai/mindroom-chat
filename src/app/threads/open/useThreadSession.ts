@@ -669,6 +669,8 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               firstPaint.ready();
             scheduleWarmContent();
             if (!isCurrentThreadOpen()) return;
+            // Focus a root permalink after bootstrap, even if no reply page is needed.
+            if (eventId === threadId) await targetSession.load();
             if (!shouldContinue) return;
             liveProgressed = true;
             const cachedPage =
@@ -724,7 +726,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               threadId,
             });
             if (shouldScrollToLatestOnOpen && hasForwardGap) pinThreadToBottomOnOpen();
-            if (!shouldScrollToLatestOnOpen) await targetSession.load();
+            if (eventId && eventId !== threadId) await targetSession.load();
           } finally {
             logTimelineDebug(debugTraceId, 'thread-open-settled', {
               current: isCurrentThreadOpen(),

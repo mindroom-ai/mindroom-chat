@@ -74,15 +74,20 @@ export function createThreadLinkIndex(mx: MatrixClient) {
     const copy = detached.get(keyOf(roomId, eventId));
     return owned && held.observed.has(owned) && !isUnreadableYet(owned) ? owned : copy;
   };
+  const visibleEvent = (roomId: string, eventId: string) => {
+    const found = event(roomId, eventId);
+    const sender = found?.getSender();
+    return sender && mx.isUserIgnored(sender) ? undefined : found;
+  };
   const root = ({ roomId, threadId }: ThreadEndpoint) => {
-    const found = event(roomId, threadId);
+    const found = visibleEvent(roomId, threadId);
     return found && messageThread(found) === threadId ? found : undefined;
   };
   const locate = (room: string, eventId: string, expected?: string) => {
     const roomId = resolveKnownRoomId(mx, room);
     if (!roomId) return undefined;
     dependencies.add(keyOf(roomId, eventId));
-    const found = event(roomId, eventId);
+    const found = visibleEvent(roomId, eventId);
     const threadId = found && messageThread(found);
     if (!threadId || (expected && threadId !== expected)) return undefined;
     dependencies.add(keyOf(roomId, threadId));
@@ -243,14 +248,14 @@ export function createThreadLinkIndex(mx: MatrixClient) {
           origin &&
           'threadId' in origin &&
           origin.threadId !== threadId &&
-          event(roomId, item.eventId)
+          visibleEvent(roomId, item.eventId)
         ) {
           yield origin.threadId;
           yield origin.eventId;
         }
       }
     },
-    event,
+    event: visibleEvent,
     root,
     *roots(roomId: string) {
       for (const id of rooms.get(roomId)?.roots ?? []) {

@@ -1,6 +1,7 @@
 import {
   ClientEvent,
   Direction,
+  EventType,
   MatrixEvent,
   MatrixEventEvent,
   RelationType,
@@ -11,6 +12,7 @@ import {
   type Room,
   type Thread,
 } from 'matrix-js-sdk';
+import { matchesEnum } from '../../lib/matchesEnum';
 import { createDecryptionWaits, isUnreadableYet } from '../../matrix/decryptionWaits';
 import { MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
@@ -147,6 +149,10 @@ export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): 
     }
     index.forgetRoom(roomId);
   };
+  const onAccountData = (event: MatrixEvent) => {
+    if (matchesEnum(event.getType(), EventType.IgnoredUserList)) index.refresh();
+  };
+  mx.on(ClientEvent.AccountData, onAccountData);
   mx.on(ClientEvent.Event, onEvent);
   mx.on(ClientEvent.Room, watch);
   mx.on(ClientEvent.DeleteRoom, roomDeleted);
@@ -161,6 +167,7 @@ export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): 
 
   return () => {
     watchers.forEach((stop) => stop());
+    mx.off(ClientEvent.AccountData, onAccountData);
     mx.off(ClientEvent.Event, onEvent);
     mx.off(ClientEvent.Room, watch);
     mx.off(ClientEvent.DeleteRoom, roomDeleted);

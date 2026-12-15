@@ -23,6 +23,7 @@ import { SectionLabel } from '../../ui/kit/PropertyList';
 import { useThreadTitle } from '../fork/ThreadForkDivider';
 import { useThreadTags } from '../tags/useThreadTags';
 import { canWriteThreadLink, unlinkThreads } from './threadLinkActions';
+import { distinctThreadLinkJumps } from './threadLinkJumps';
 import { ThreadLinkPicker } from './ThreadLinkPicker';
 import { useThreadLinks } from './useThreadLinks';
 import * as css from './ThreadLinks.css';
@@ -81,15 +82,7 @@ function ConnectionRow({
       setBusy(false);
     }
   };
-  const seen = new Set<string>();
-  const jumps = evidence.filter((item) => {
-    const key = JSON.stringify([item.kind === 'reference' ? item.kind : reason(item), item.there]);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-  const multipleReferences = jumps.filter(({ kind }) => kind === 'reference').length > 1;
-  let referenceNumber = 0;
+  const jumps = distinctThreadLinkJumps(evidence.map((item) => ({ other, item })));
   return (
     <div className={css.Entry}>
       <Box alignItems="Center" gap="100">
@@ -139,9 +132,9 @@ function ConnectionRow({
         </Text>
       )}
       <div className={css.Reasons}>
-        {jumps.map((item) => {
+        {jumps.map(({ key, item, ordinal }) => {
           const label = reason(item);
-          const reference = item.kind === 'reference';
+          const showDetail = item.kind === 'reference' || ordinal !== undefined;
           const message = index.event(room.roomId, item.there);
           const description =
             message &&
@@ -149,23 +142,23 @@ function ConnectionRow({
           const time = message && new Date(message.getTs()).toLocaleString(i18n.language);
           return (
             <KitButton
-              key={JSON.stringify([label, item.there])}
+              key={key}
               size="sm"
               fill="Soft"
-              className={reference ? css.Reference : undefined}
+              className={showDetail ? css.JumpWithPreview : undefined}
               title={description || time}
               onClick={() => onJump(other, item.there)}
             >
               <span>
                 {t(label)}
-                {reference && multipleReferences && (
+                {ordinal !== undefined && (
                   <>
                     {' '}
-                    <bdi>{(++referenceNumber).toLocaleString(i18n.language)}</bdi>
+                    <bdi>{ordinal.toLocaleString(i18n.language)}</bdi>
                   </>
                 )}
               </span>
-              {reference && (description || time) && (
+              {showDetail && (description || time) && (
                 <Text as="span" size="T200" priority="300" truncate {...ownDirectionLine}>
                   {description || time}
                 </Text>

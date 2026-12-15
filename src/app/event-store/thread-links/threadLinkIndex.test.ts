@@ -1,9 +1,13 @@
-import { MatrixEvent, Room, createClient, type IEvent } from 'matrix-js-sdk';
+import { ClientEvent, MatrixEvent, Room, createClient, type IEvent } from 'matrix-js-sdk';
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { describe, expect, it, vi } from 'vitest';
 import fixture from '../../matrix/protocol/__fixtures__/thread-links-v1.json';
-import { createThreadLinkHistoryReader, primeThreadLinks } from './threadLinkHistory';
+import {
+  createThreadLinkHistoryReader,
+  primeThreadLinks,
+  recordThreadLinkHistory,
+} from './threadLinkHistory';
 import { threadLinkIndex } from './threadLinkIndex';
 
 const local = fixture.sameRoomOrigin.room_id;
@@ -276,6 +280,61 @@ describe('connected conversations', () => {
       }
     }
   );
+
+  it('updates both backlinks and the picker catalogue when blocking or unblocking a sender', async () => {
+    const { mx, index, put, read } = setup();
+    const sender = '@visitor:example.org';
+    const stopHistory = recordThreadLinkHistory(mx);
+    const root = '$visitorsNotes';
+    const catalogue = vi.fn();
+    const stopCatalogue = index.subscribeCatalogue(catalogue);
+    const setBlocked = (blocked: boolean) => {
+      const data = new MatrixEvent({
+        type: 'm.ignored_user_list',
+        content: { ignored_users: blocked ? { [sender]: {} } : {} },
+      });
+      mx.store.storeAccountDataEvents([data]);
+      mx.emit(ClientEvent.AccountData, data, undefined);
+    };
+    try {
+      put({
+        type: 'm.room.message',
+        event_id: root,
+        sender,
+        content: { msgtype: 'm.text', body: 'An unrelated root' },
+      });
+      put({
+        type: 'm.room.message',
+        event_id: '$mentionFromVisitor',
+        sender,
+        content: {
+          msgtype: 'm.text',
+          body: `See https://matrix.to/#/${remote}/${notes.threadId}`,
+          'm.relates_to': { rel_type: 'm.thread', event_id: planning.threadId },
+        },
+      });
+      await Promise.resolve();
+      expect(read(notes)).toMatchObject([
+        { other: planning, evidence: [{ there: '$mentionFromVisitor' }] },
+      ]);
+      expect([...index.roots(local)].map((event) => event.getId())).toContain(root);
+      catalogue.mockClear();
+      setBlocked(true);
+      await Promise.resolve();
+      expect(index.connections(notes)).toEqual([]);
+      expect([...index.roots(local)].map((event) => event.getId())).not.toContain(root);
+      expect(catalogue).toHaveBeenCalledTimes(1);
+      catalogue.mockClear();
+      setBlocked(false);
+      await Promise.resolve();
+      expect(index.connections(notes)).toMatchObject([{ other: planning }]);
+      expect([...index.roots(local)].map((event) => event.getId())).toContain(root);
+      expect(catalogue).toHaveBeenCalledTimes(1);
+    } finally {
+      stopCatalogue();
+      stopHistory();
+    }
+  });
 
   it('withdraws a departed room, even when a late read still contains its root and halves', () => {
     const { put, text, read, index, rooms } = setup();

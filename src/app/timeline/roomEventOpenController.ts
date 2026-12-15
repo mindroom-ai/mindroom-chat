@@ -477,14 +477,18 @@ export const useRoomEventOpenController = (opts: {
       // including hits already in the viewport and the loader's missing-event fallback.
       let redirected = false;
       try {
-        await handleOpenEvent(targetEventId, true, undefined, undefined, {
-          fromRoute: true,
-          returned,
-          isCurrentRoute,
-          onRedirect: () => {
-            redirected = true;
-          },
-        });
+        // Thread open owns the root permalink. Do not start viewport retries while the
+        // root may still be loading from cache or the homeserver.
+        if (o.threadId !== targetEventId) {
+          await handleOpenEvent(targetEventId, true, undefined, undefined, {
+            fromRoute: true,
+            returned,
+            isCurrentRoute,
+            onRedirect: () => {
+              redirected = true;
+            },
+          });
+        }
       } finally {
         if (!redirected && o.alive() && isCurrentRoute()) {
           optsRef.current.clearPendingThreadOrigin?.(targetEventId);

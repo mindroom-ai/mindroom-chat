@@ -62,12 +62,16 @@ describe('useRoomEventOpenController thread scrub options', () => {
     };
   };
 
-  it('queues a requested root even before a standalone thread has a rendered row or SDK Thread', async () => {
+  it('leaves a cold root permalink to the opener but still queues an in-thread jump', async () => {
     const { controller, queueTarget } = mount(null);
     await act(async () => {
       await controller.openRoomEventRoute('$root', () => true, false);
     });
-    expect(queueTarget).toHaveBeenCalledWith({
+    expect(queueTarget).not.toHaveBeenCalled();
+    await act(async () => {
+      await controller.handleOpenEvent('$root');
+    });
+    expect(queueTarget).toHaveBeenCalledExactlyOnceWith({
       threadId: '$root',
       eventId: '$root',
       highlight: true,

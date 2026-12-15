@@ -45,14 +45,14 @@ describe('createThreadOpenTargetSession', () => {
     });
   });
 
-  it('does not queue target scroll for latest opens or root-event opens', async () => {
+  it('queues a root permalink without a second context lookup, but not a latest open', async () => {
     const room = makeRoom();
     const pending = vi.fn();
     const mx = { getEventTimeline: vi.fn() };
 
-    await expect(
+    const targetSession = (eventId?: string) =>
       createThreadOpenTargetSession({
-        eventId: undefined,
+        eventId,
         notifyEventsChanged: vi.fn(),
         isCurrentThreadOpen: () => true,
         mx: mx as never,
@@ -60,24 +60,17 @@ describe('createThreadOpenTargetSession', () => {
         targets: { queue: pending } as never,
         showDetachedTarget: vi.fn(),
         threadId: '$root',
-      }).load()
-    ).resolves.toBeUndefined();
+      });
 
-    await expect(
-      createThreadOpenTargetSession({
-        eventId: '$root',
-        notifyEventsChanged: vi.fn(),
-        isCurrentThreadOpen: () => true,
-        mx: mx as never,
-        room: room as never,
-        targets: { queue: pending } as never,
-        showDetachedTarget: vi.fn(),
-        threadId: '$root',
-      }).load()
-    ).resolves.toBeUndefined();
-
-    expect(mx.getEventTimeline).not.toHaveBeenCalled();
+    await targetSession().load();
     expect(pending).not.toHaveBeenCalled();
+    await targetSession('$root').load();
+    expect(mx.getEventTimeline).not.toHaveBeenCalled();
+    expect(pending).toHaveBeenCalledExactlyOnceWith({
+      threadId: '$root',
+      eventId: '$root',
+      highlight: true,
+    });
   });
 
   it('aborts without queuing scroll when the thread route changes during context load', async () => {

@@ -23,7 +23,7 @@ export const TitleButton = style({
   selectors: { '&&': { justifyContent: 'start', paddingInline: config.space.S100 } },
 });
 export const Reasons = style({ display: 'flex', flexWrap: 'wrap', gap: config.space.S100 });
-export const Reference = style({
+export const JumpWithPreview = style({
   inlineSize: '100%',
   minInlineSize: 0,
   gridTemplateColumns: 'auto minmax(0, 1fr)',
@@ -59,6 +59,9 @@ export const Markers = style({
   gap: config.space.S100,
   marginBlock: toRem(3),
 });
+export const MarkerButton = style({ minInlineSize: 0, maxInlineSize: '100%' });
+export const MarkerText = style({ ...stack, minInlineSize: 0, textAlign: 'start' });
+export const MarkerTitle = style({ display: 'flex', gap: config.space.S100, minInlineSize: 0 });
 export const Heading = style({
   padding: config.space.S200,
   paddingInlineStart: config.space.S300,

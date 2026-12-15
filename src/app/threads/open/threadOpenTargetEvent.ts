@@ -85,6 +85,11 @@ export const createThreadOpenTargetSession = ({
       else if (reportMissing) onThreadLoadError?.(threadId);
     },
     load: async () => {
+      if (!eventId) return;
+      if (eventId === threadId) {
+        if (isCurrentThreadOpen()) queue(eventId);
+        return;
+      }
       if (!targetId) return;
       const timelineSet = room.getThread(threadId)?.getUnfilteredTimelineSet();
       if (timelineSet) {
