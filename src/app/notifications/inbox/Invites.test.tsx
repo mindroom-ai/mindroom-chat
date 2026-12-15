@@ -205,25 +205,36 @@ it('keeps invitation categories, selection and bulk acceptance current while ope
     state_key: id,
     content: { membership },
   });
-  const sync = async (body: Omit<ISyncResponse, 'next_batch'>) => {
+  const sync = async ({
+    rooms,
+    ...updates
+  }: {
+    rooms?: Partial<ISyncResponse['rooms']>;
+    account_data?: ISyncResponse['account_data'];
+  }) => {
     const next_batch = `batch-${++seq}`;
     await act(async () => {
       await api['processSyncResponse'](
         { catchingUp: false, nextSyncToken: next_batch },
-        { next_batch, ...body }
+        { next_batch, ...updates, rooms: { join: {}, invite: {}, leave: {}, knock: {}, ...rooms } }
       );
     });
   };
   const direct = (content: Record<string, string[]>) =>
     sync({ account_data: { events: [{ type: EventType.Direct, content }] } });
-  const membership = (id: string, value: 'join' | 'leave') =>
-    sync({
-      rooms: {
-        [id === myUserId ? value : 'join']: {
-          [shared]: { timeline: { events: [member(id, value)], limited: false } },
-        },
+  const membership = (id: string, value: 'join' | 'leave') => {
+    const rooms = {
+      [shared]: {
+        timeline: { events: [member(id, value)], limited: false, prev_batch: 'before' },
+        state: { events: [] },
+        account_data: { events: [] },
+        ephemeral: { events: [] },
+        summary: {},
+        unread_notifications: {},
       },
-    });
+    };
+    return sync({ rooms: id === myUserId && value === 'leave' ? { leave: rooms } : { join: rooms } });
+  };
   const invitation = (from: string) => ({
     invite_state: { events: [member(from, 'join'), member(myUserId, 'invite', from)] },
   });
@@ -270,7 +281,9 @@ it('keeps invitation categories, selection and bulk acceptance current while ope
   expectInPublic(false);
   await membership(sender, 'leave');
   expectInPublic(true);
-  await act(async () => fireEvent.click(getByRole('button', { name: 'Accept All' })));
+  await act(async () => {
+    fireEvent.click(getByRole('button', { name: 'Accept All' }));
+  });
   expect(join.mock.calls.map(([id]) => id).sort()).toEqual([control, invite]);
 
   await membership(sender, 'join');
