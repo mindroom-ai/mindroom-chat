@@ -79,7 +79,7 @@ export function createThreadLinkHistoryReader(mx: MatrixClient, room: Room, sign
     if (owned && !isUnreadableYet(owned)) index.record(owned);
     else {
       const raw = await mx.fetchRoomEvent(roomId, id, options);
-      if (raw.event_id === id) await record([raw]);
+      if (raw.event_id === id) await record([raw], (copies) => copies.forEach(index.recordAnchor));
     }
   };
   return { record, loadExact, options, active, encrypted, relations };

@@ -1,5 +1,6 @@
 import {
   Direction,
+  RelationType,
   THREAD_RELATION_TYPE,
   type EventTimeline,
   type MatrixClient,
@@ -7,6 +8,8 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import { noUnsafeEventProps } from 'matrix-js-sdk/lib/utils';
+import { MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
+import { threadLinkIndex } from '../thread-links/threadLinkIndex';
 import { holdPageThreadEvents, keepHistoryReplies } from '../timeline/classicHistoryReplies';
 import { getLinkedTimelines } from '../timeline/linkedTimelines';
 
@@ -103,9 +106,16 @@ export const paginateRoomHistory = (
         roomEvents.filter((event) => event.getServerAggregatedRelation(THREAD_RELATION_TYPE.name)),
         false
       );
-      [...unknownRelations, ...relations].forEach((event) =>
-        room.relations.aggregateChildEvent(event)
-      );
+      const links = keepReplies ? threadLinkIndex(mx) : undefined;
+      for (const event of [...unknownRelations, ...relations]) {
+        room.relations.aggregateChildEvent(event);
+        // These sidebands never emit Timeline; encrypted references can reveal a marker later.
+        if (
+          event.getType() === MINDROOM_THREAD_LINK ||
+          (event.isEncrypted() && event.isRelation(RelationType.Reference))
+        )
+          links?.record(event);
+      }
       const atEnd = response.end === undefined || response.end === response.start;
       // The forward token stays, so a gappy sync can still be filled.
       if (backwards && complete && atEnd) edge.setPaginationToken(null, dir);

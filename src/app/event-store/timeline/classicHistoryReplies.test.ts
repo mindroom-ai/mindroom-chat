@@ -5,6 +5,7 @@ import {
   MatrixClient,
   MatrixEvent,
   MemoryStore,
+  RoomEvent,
   Room,
   type IRoomEvent,
 } from 'matrix-js-sdk';
@@ -140,6 +141,68 @@ describe('paginateRoomHistory', () => {
           '$reply',
         ]);
       }
+    }
+  );
+
+  it.each(['cleartext', 'late key', 'left before key'] as const)(
+    'recovers manual links from Classic pages that precede both roots (%s)',
+    async (encoding) => {
+      const marker = (id: string, root: string) => ({
+        ...raw(id, 4),
+        type: 'io.mindroom.thread.link',
+        content: {
+          v: 1,
+          op: 'link',
+          id: 'a'.repeat(64),
+          'm.relates_to': { rel_type: 'm.reference', event_id: root },
+        },
+      });
+      const a = marker('$halfA', '$root');
+      const b = marker('$halfB', '$target');
+      const wrapped = {
+        ...a,
+        type: 'm.room.encrypted',
+        content: { ciphertext: 'opaque', 'm.relates_to': a.content['m.relates_to'] },
+      };
+      const { mx, room, edge, request } = setup(encoding === 'cleartext' ? [a, b] : [wrapped, b]);
+      mx.store.storeRoom(room);
+      room.updateMyMembership('join');
+      mx.reEmitter.reEmit(room, [RoomEvent.Timeline]);
+      onTestFinished(recordThreadLinkHistory(mx));
+      let locked: MatrixEvent | undefined;
+      vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+        if (event.isEncrypted()) locked = event;
+      });
+      await paginateRoomHistory(mx, room, edge, true, 50, true);
+      expect(room.findEventById('$halfA')).toBeUndefined();
+      expect(room.findEventById('$halfB')).toBeUndefined();
+
+      request.mockResolvedValue({ chunk: [raw('$target', 2), raw('$root', 1)], start: 'oldest' });
+      await paginateRoomHistory(mx, room, edge, true, 50, true);
+      const index = threadLinkIndex(mx);
+      const endpoint = { roomId: ROOM_ID, threadId: '$target' };
+      const relations = vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [b] });
+      const controller = new AbortController();
+      onTestFinished(() => controller.abort());
+      primeThreadLinks(mx, room, endpoint.threadId, controller.signal);
+      if (encoding !== 'cleartext') {
+        expect(index.connections(endpoint)).toEqual([]);
+        expect(locked?.getId()).toBe(a.event_id);
+        if (encoding === 'left before key') {
+          room.updateMyMembership('leave');
+          mx.emit(RoomEvent.MyMembership, room, 'leave', 'join');
+        }
+        await locked!.attemptDecryption({
+          decryptEvent: () => Promise.resolve({ clearEvent: a }),
+        } as never);
+      }
+      index.flush();
+      if (encoding === 'left before key') expect(index.connections(endpoint)).toEqual([]);
+      else
+        expect(index.connections(endpoint)).toMatchObject([
+          { other: { threadId: '$root' }, evidence: [{ kind: 'manual' }] },
+        ]);
+      expect(relations.mock.calls.map(([, id]) => id)).toEqual(['$target']);
     }
   );
 

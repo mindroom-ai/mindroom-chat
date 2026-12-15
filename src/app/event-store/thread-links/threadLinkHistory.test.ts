@@ -33,7 +33,11 @@ import { markChatCacheEvent } from '../../matrix/editEvent';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import { STREAM_STATUS_KEY } from '../../matrix/protocol/aiRun';
 import { deferred } from '../../threads/open/test-utils/deferred';
-import { primeThreadLinks, recordThreadLinkHistory } from './threadLinkHistory';
+import {
+  createThreadLinkHistoryReader,
+  primeThreadLinks,
+  recordThreadLinkHistory,
+} from './threadLinkHistory';
 import { threadLinkIndex } from './threadLinkIndex';
 
 const roomId = '!room:example.org';
@@ -318,6 +322,33 @@ describe('previously observed links on a cold destination', () => {
       }
     }
   );
+
+  it('uses a bare point lookup as an exact reply anchor, not as proof of its old citation', async () => {
+    const next = cold({ edits: [edit] });
+    next.sync(a);
+    const { mx, room, controller } = next;
+    const { loadExact } = createThreadLinkHistoryReader(mx, room, controller.signal);
+    await loadExact(cite);
+    const index = threadLinkIndex(mx);
+    index.flush();
+    expect(index.locate(roomId, cite)).toEqual({ roomId, threadId: origin, eventId: cite });
+    expect(next.pointRead).toHaveBeenCalledTimes(1);
+    expect(next.relations).not.toHaveBeenCalled();
+    expect(next.evidence(destination)).toBeUndefined();
+
+    // The normal history path can still supply independent revisions of the same message.
+    next.sync(citation, edit);
+    index.flush();
+    expect(next.evidence(destination)).toBeUndefined();
+    next.sync({
+      ...edit,
+      event_id: '$freshCitation',
+      origin_server_ts: 3,
+      content: { ...edit.content, 'm.new_content': citation.content },
+    });
+    index.flush();
+    expect(next.evidence(destination)).toMatchObject([expected[1]]);
+  });
 
   it('recovers a previously missing citation from normal sync after replay fails', async () => {
     await observeWarm();
