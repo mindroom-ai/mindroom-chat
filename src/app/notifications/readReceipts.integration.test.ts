@@ -1,7 +1,10 @@
 import { createClient, MatrixEvent, Method, ReceiptType, RelationType, Room } from 'matrix-js-sdk';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { getThreadReadState, getThreadUnread } from '../event-store/threads/roomThreadList';
+import { keepUnopenedThreadEditsShown } from '../matrix/client/unopenedThreadEdits';
+import * as roomUnread from '../matrix/state/roomToUnread';
+import { deferred } from '../threads/open/test-utils/deferred';
 import { markMainTimelineAsRead, markRoomAndThreadsAsRead, markThreadAsRead } from './readReceipts';
 
 const ROOM_ID = '!receipts:example.org';
@@ -20,6 +23,19 @@ const message = (id: string, ts: number, threadId?: string) =>
       ...(threadId
         ? { 'm.relates_to': { rel_type: RelationType.Thread, event_id: threadId } }
         : {}),
+    },
+  });
+
+const editReply = (id: string, ts: number, target: string, status?: string) =>
+  new MatrixEvent({
+    ...message(id, ts).event,
+    content: {
+      'm.relates_to': { rel_type: RelationType.Replace, event_id: target },
+      'm.new_content': {
+        msgtype: 'm.text',
+        body: 'Updated reply',
+        'io.mindroom.stream_status': status,
+      },
     },
   });
 
@@ -150,6 +166,72 @@ describe('thread receipt unread state with SDK models', () => {
     expect(thread.getReadReceiptForUserId(USER_ID, true)?.eventId).toBe('$finish');
     expect(getThreadReadState(thread, USER_ID)?.readUpToTs).toBe(4000);
     expect(getThreadUnread(thread, USER_ID)).toBe(false);
+  });
+
+  it.each(['none', 'reply', 'finish'])(
+    'keeps the click target during a newer %s',
+    async (arrival) => {
+      const { mx, thread, requests } = await setupRoom();
+      thread.replyToEvent!.makeReplaced(editReply('$finish', 4000, '$reply', 'completed'));
+      const ownReceipt = vi.spyOn(roomUnread, 'sendOwnReceipt');
+      const mainReceipt = deferred<object>();
+      requests.mockClear().mockReturnValueOnce(mainReceipt.promise);
+
+      const marking = markThreadAsRead(mx, ROOM_ID, '$root', false);
+      await vi.waitFor(() => expect(requests).toHaveBeenCalledOnce());
+      if (arrival === 'reply') {
+        const reply = message('$new-reply', 4001, '$root');
+        thread.addEvents([reply], false);
+        await vi.waitFor(() => expect(thread.events.at(-1)).toBe(reply));
+      } else if (arrival === 'finish') {
+        onTestFinished(keepUnopenedThreadEditsShown(mx));
+        const finish = editReply('$new-finish', 4001, '$reply', 'completed');
+        thread.addEvents([finish], false);
+        await vi.waitFor(() => expect(thread.replyToEvent?.replacingEvent()).toBe(finish));
+      }
+      mainReceipt.resolve({});
+      await marking;
+
+      expect(requests).toHaveBeenNthCalledWith(
+        2,
+        'POST',
+        `/rooms/${encodeURIComponent(ROOM_ID)}/receipt/${ReceiptType.Read}/%24finish`,
+        undefined,
+        { thread_id: '$root' }
+      );
+      expect(ownReceipt).toHaveBeenCalledTimes(arrival === 'none' ? 2 : 1);
+    }
+  );
+
+  it('does not send a detached tail behind a receipt on a newer edit', async () => {
+    const { mx, room, thread, requests } = await setupRoom();
+    const summary = thread.replyToEvent!;
+    summary.makeReplaced(editReply('$correction', 4000, '$reply'));
+    thread.rootEvent!.setUnsigned({
+      'm.relations': {
+        [RelationType.Thread]: {
+          count: 2,
+          latest_event: summary.event,
+          'io.mindroom.latest_reply': message('$detached', 3500, '$root').event,
+        },
+      },
+    });
+    room.addReceipt(
+      new MatrixEvent({
+        type: 'm.receipt',
+        room_id: ROOM_ID,
+        content: {
+          $correction: { [ReceiptType.Read]: { [USER_ID]: { thread_id: '$root', ts: 4500 } } },
+        },
+      })
+    );
+    expect(getThreadReadState(thread, USER_ID)?.readUpToTs).toBe(4000);
+    await markMainTimelineAsRead(mx, ROOM_ID, false);
+    requests.mockClear();
+
+    await markThreadAsRead(mx, ROOM_ID, '$root', false);
+
+    expect(requests).not.toHaveBeenCalled();
   });
 
   it('reads no reply of a thread whose view shows only its root yet', async () => {

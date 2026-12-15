@@ -3,10 +3,12 @@ import {
   EventType,
   ReceiptType,
   RoomEvent,
+  RoomStateEvent,
   SyncState,
   type MatrixClient,
   type MatrixEvent,
   type Room,
+  type RoomState,
 } from 'matrix-js-sdk';
 import { isRecord } from '../../lib/isRecord';
 import { matchesEnum } from '../../lib/matchesEnum';
@@ -74,10 +76,26 @@ type SavedEvent = {
   unsigned?: Record<string, unknown>;
 };
 
-/** The SDK's sync accumulator, the part of it that holds each joined room's saved timeline. */
+/** The SDK's sync accumulator, the saved timeline and current state of each joined room. */
 type SavedSync = {
-  joinRooms?: Record<string, { _timeline?: { event: SavedEvent; token: string | null }[] }>;
+  joinRooms?: Record<
+    string,
+    {
+      _timeline?: { event: SavedEvent; token: string | null }[];
+      _currentState?: Record<string, Record<string, SavedEvent>>;
+    }
+  >;
 };
+
+type RedactedStateKey = {
+  roomId: string;
+  type: string;
+  stateKey: string;
+  awaitingAccumulation: boolean;
+};
+
+const getSavedSync = (mx: MatrixClient): SavedSync | undefined =>
+  (mx.store as unknown as { backend?: { syncAccumulator?: SavedSync } }).backend?.syncAccumulator;
 
 type Relations = { 'm.replace'?: unknown; 'm.thread'?: { latest_event?: SavedEvent } };
 
@@ -172,13 +190,23 @@ export const dropRedactedContent = (
 /**
  * Drops the redacted content from the sync the client's store saves (only the IndexedDB store has
  * one), with the edits each room took a redaction of as it arrived (eventRevision.ts), and the
- * scheduled tasks that are no longer pending (savedSyncScheduledTasks.ts).
+ * scheduled tasks that are no longer pending (savedSyncScheduledTasks.ts). Current state
+ * outlives the saved timeline, so copy its SDK-confirmed redactions too.
  */
-const trimSavedSync = (mx: MatrixClient): void => {
-  const sync = (mx.store as unknown as { backend?: { syncAccumulator?: SavedSync } }).backend
-    ?.syncAccumulator;
+const trimSavedSync = (mx: MatrixClient, redactedState: Map<string, RedactedStateKey>): void => {
+  const sync = getSavedSync(mx);
   if (!sync) return;
   dropRedactedContent(sync, (roomId) => mx.getRoom(roomId)?.redactedBundledEdits ?? new Set());
+  for (const [key, { roomId, type, stateKey, awaitingAccumulation }] of redactedState) {
+    const liveEvent = mx.getRoom(roomId)?.currentState.getStateEvents(type, stateKey);
+    const savedByKey = sync.joinRooms?.[roomId]?._currentState?.[type];
+    const id = liveEvent?.getId();
+    if (liveEvent?.isRedacted() && id && savedByKey?.[stateKey]?.event_id === id) {
+      savedByKey[stateKey] = structuredClone(liveEvent.event);
+    }
+    // A timer may save during event injection, before accumulate writes even a matching ID.
+    if (!awaitingAccumulation) redactedState.delete(key);
+  }
   dropSettledScheduledTasks(sync);
 };
 
@@ -204,6 +232,7 @@ export const keepRedactionsInSavedSync = (
   let waitingUntil = Number.POSITIVE_INFINITY;
   let waitingForRedaction = false;
   let stopped = false;
+  const redactedState = new Map<string, RedactedStateKey>();
 
   const dropWaitingSave = () => {
     if (waiting !== undefined) clearTimeout(waiting);
@@ -245,7 +274,7 @@ export const keepRedactionsInSavedSync = (
     }
     dropWaitingSave();
     saving = true;
-    trimSavedSync(mx);
+    trimSavedSync(mx, redactedState);
     mx.store
       .save(true)
       .catch((error: unknown) => {
@@ -279,12 +308,29 @@ export const keepRedactionsInSavedSync = (
     if (!UNSAVED_ROOM_ACCOUNT_DATA.has(event.getType())) changeSinceSave = true;
   };
 
+  const onRoomStateEvent = (event: MatrixEvent, state: RoomState) => {
+    const stateKey = event.getStateKey();
+    const { roomId } = state;
+    if (!event.isRedacted() || !event.getId() || stateKey === undefined) return;
+    // The SDK emits state events before storing a new room. Recheck current state when saving.
+    const room = mx.getRoom(roomId);
+    if ((room && state !== room.currentState) || !getSavedSync(mx)) return;
+    const type = event.getType();
+    redactedState.set(JSON.stringify([roomId, type, stateKey]), {
+      roomId,
+      type,
+      stateKey,
+      awaitingAccumulation: true,
+    });
+  };
+
   // The SDK reports SYNCING once it has processed a batch, just before it decides to save.
   // A redaction a room takes without a synced event, such as one that comes with thread events
   // paginated back, only grows its record of redacted bundled edits (eventRevision.ts).
   const takenEdits = new WeakMap<Room, number>();
   const onSync = (state: SyncBatchState) => {
     if (state !== SyncState.Syncing) return;
+    for (const key of redactedState.values()) key.awaitingAccumulation = false;
     mx.getRooms().forEach((room) => {
       const taken = room.redactedBundledEdits.size;
       if (taken > (takenEdits.get(room) ?? 0)) redactionSinceSave = true;
@@ -294,7 +340,7 @@ export const keepRedactionsInSavedSync = (
     // every batch before them.
     if (mx.store.wantsSave()) {
       lastSaveEndedAt = Date.now();
-      trimSavedSync(mx);
+      trimSavedSync(mx, redactedState);
       redactionSinceSave = false;
       changeSinceSave = false;
       dropWaitingSave();
@@ -317,6 +363,7 @@ export const keepRedactionsInSavedSync = (
   mx.on(ClientEvent.Event, onEvent);
   mx.on(ClientEvent.AccountData, onAccountData);
   mx.on(RoomEvent.AccountData, onRoomAccountData);
+  mx.on(RoomStateEvent.Events, onRoomStateEvent);
   mx.on(ClientEvent.Sync, onSync);
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', onVisibilityChange);
@@ -324,9 +371,11 @@ export const keepRedactionsInSavedSync = (
   return () => {
     stopped = true;
     dropWaitingSave();
+    redactedState.clear();
     mx.removeListener(ClientEvent.Event, onEvent);
     mx.removeListener(ClientEvent.AccountData, onAccountData);
     mx.removeListener(RoomEvent.AccountData, onRoomAccountData);
+    mx.removeListener(RoomStateEvent.Events, onRoomStateEvent);
     mx.removeListener(ClientEvent.Sync, onSync);
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', onVisibilityChange);

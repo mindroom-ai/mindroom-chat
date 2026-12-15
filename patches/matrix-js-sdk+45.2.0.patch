@@ -2558,11 +2558,72 @@ index 5f6d1e4..285809d 100644
  }
  
  // --- implementation details ---
+diff --git a/node_modules/matrix-js-sdk/lib/models/room-state.d.ts b/node_modules/matrix-js-sdk/lib/models/room-state.d.ts
+index b88364b..d455271 100644
+--- a/node_modules/matrix-js-sdk/lib/models/room-state.d.ts
++++ b/node_modules/matrix-js-sdk/lib/models/room-state.d.ts
+@@ -121,6 +121,7 @@ export declare class RoomState extends TypedEventEmitter<EmittedEvents, EventHan
+     private modified;
+     members: Record<string, RoomMember>;
+     events: Map<string, Map<string, MatrixEvent>>;
++    private readonly eventsById;
+     paginationToken: string | null;
+     readonly beacons: Map<string, Beacon>;
+     private _liveBeaconIds;
+@@ -222,6 +223,8 @@ export declare class RoomState extends TypedEventEmitter<EmittedEvents, EventHan
+      * @returns A single event (or null if no match found).
+      */
+     getStateEvents(eventType: EventType | string, stateKey: string): MatrixEvent | null;
++    /** Find the current state event with this ID, if it is still the occupant of its state key. */
++    getStateEventById(eventId: string): MatrixEvent | undefined;
+     get hasLiveBeacons(): boolean;
+     get liveBeaconIds(): BeaconIdentifier[];
+     /**
 diff --git a/node_modules/matrix-js-sdk/lib/models/room-state.js b/node_modules/matrix-js-sdk/lib/models/room-state.js
-index 463ff11..0953238 100644
+index 463ff11..80aede5 100644
 --- a/node_modules/matrix-js-sdk/lib/models/room-state.js
 +++ b/node_modules/matrix-js-sdk/lib/models/room-state.js
-@@ -648,8 +648,9 @@ export class RoomState extends TypedEventEmitter {
+@@ -104,6 +104,7 @@ export class RoomState extends TypedEventEmitter {
+     // The state events dictionary, keyed on the event type and then the state_key value.
+     _defineProperty(this, "events", new Map());
+     // Map<eventType, Map<stateKey, MatrixEvent>>
++    _defineProperty(this, "eventsById", new Map());
+     // The pagination token for this state.
+     _defineProperty(this, "paginationToken", null);
+     _defineProperty(this, "beacons", new Map());
+@@ -254,6 +255,15 @@ export class RoomState extends TypedEventEmitter {
+     const event = this.events.get(eventType).get(stateKey);
+     return event ? event : null;
+   }
++  /** Find the current state event with this ID, if it is still the occupant of its state key. */
++  getStateEventById(eventId) {
++    const event = this.eventsById.get(eventId);
++    const stateKey = event?.getStateKey();
++    if (event && stateKey !== undefined && this.events.get(event.getType())?.get(stateKey) === event && event.getId() === eventId) {
++      return event;
++    }
++    return undefined;
++  }
+   get hasLiveBeacons() {
+     return !!this.liveBeaconIds?.length;
+   }
+@@ -508,7 +518,14 @@ export class RoomState extends TypedEventEmitter {
+     if (!this.events.has(event.getType())) {
+       this.events.set(event.getType(), new Map());
+     }
+-    this.events.get(event.getType()).set(event.getStateKey(), event);
++    const byStateKey = this.events.get(event.getType());
++    const stateKey = event.getStateKey();
++    const previous = byStateKey.get(stateKey);
++    const prevId = previous?.getId();
++    if (prevId && this.eventsById.get(prevId) === previous) this.eventsById.delete(prevId);
++    byStateKey.set(stateKey, event);
++    const id = event.getId();
++    if (typeof id === "string" && id.length) this.eventsById.set(id, event);
+   }
+ 
+   /**
+@@ -648,8 +665,9 @@ export class RoomState extends TypedEventEmitter {
      }
      const userId = stateEvent.getStateKey();
      const existingMember = this.getMember(userId);
@@ -2727,7 +2788,7 @@ index 34ffb71..e740c33 100644
       * Add some events to this room. This can include state events, message
       * events and typing notifications. These events are treated as "live" so
 diff --git a/node_modules/matrix-js-sdk/lib/models/room.js b/node_modules/matrix-js-sdk/lib/models/room.js
-index 4dd18d1..d67065a 100644
+index 4dd18d1..d6453df 100644
 --- a/node_modules/matrix-js-sdk/lib/models/room.js
 +++ b/node_modules/matrix-js-sdk/lib/models/room.js
 @@ -36,7 +36,7 @@ import { BeaconEvent } from "./beacon.js";
@@ -2811,12 +2872,13 @@ index 4dd18d1..d67065a 100644
        // FIXME: apply redactions to notification list
  
        // NB: We continue to add the redaction event to the timeline at the
-@@ -301,7 +322,11 @@ export class Room extends ReadReceipt {
+@@ -301,7 +322,12 @@ export class Room extends ReadReceipt {
          const redactId = event.event.redacts;
  
          // if we know about this event, redact its contents now.
 -        const redactedEvent = redactId ? this.findEventById(redactId) : undefined;
-+        const redactedEvent = redactId ? this.findEventById(redactId) ?? this.findBufferedThreadRelation(redactId) : undefined;
++        // Only sync batches may target state held outside the timelines.
++        const redactedEvent = redactId ? this.findEventById(redactId) ?? this.findBufferedThreadRelation(redactId) ?? (batch.length ? this.currentState.getStateEventById(redactId) : undefined) : undefined;
 +        // MindRoom: decided where the redaction is in its sync batch, also for an event earlier in the batch (a
 +        // thread reply). A page has no state of its own, so its redactions are not judged.
 +        const target = batch.length ? redactedEvent ?? batch.find(e => e.getId() === redactId) : undefined;
@@ -2824,7 +2886,7 @@ index 4dd18d1..d67065a 100644
          if (redactId) {
            try {
              this.stickyEvents.handleRedaction(redactedEvent || redactId);
-@@ -311,7 +336,10 @@ export class Room extends ReadReceipt {
+@@ -311,7 +337,10 @@ export class Room extends ReadReceipt {
            }
          }
          if (redactedEvent) {
@@ -2836,7 +2898,7 @@ index 4dd18d1..d67065a 100644
          }
        } else if (event.getType() === EventType.RoomMember) {
          const membership = event.getContent()["membership"];
-@@ -340,7 +368,12 @@ export class Room extends ReadReceipt {
+@@ -340,7 +369,12 @@ export class Room extends ReadReceipt {
            return c;
          }, []);
          for (const toRedact of events) {
@@ -2850,7 +2912,7 @@ index 4dd18d1..d67065a 100644
          }
        }
      });
-@@ -362,7 +395,9 @@ export class Room extends ReadReceipt {
+@@ -362,7 +396,9 @@ export class Room extends ReadReceipt {
  
      // all our per-room timeline sets. the first one is the unfiltered ones;
      // the subsequent ones are the filtered ones in no particular order.
@@ -2861,7 +2923,7 @@ index 4dd18d1..d67065a 100644
      this.reEmitter.reEmit(this.getUnfilteredTimelineSet(), [RoomEvent.Timeline, RoomEvent.TimelineReset]);
      this.fixUpLegacyTimelineFields();
      if (this.opts.pendingEventOrdering === PendingEventOrdering.Detached) {
-@@ -1069,7 +1104,7 @@ export class Room extends ReadReceipt {
+@@ -1069,7 +1105,7 @@ export class Room extends ReadReceipt {
        timelineSet.resetLiveTimeline(backPaginationToken ?? undefined, forwardPaginationToken ?? undefined);
      }
      for (const thread of this.threads.values()) {
@@ -2870,7 +2932,7 @@ index 4dd18d1..d67065a 100644
      }
      this.fixUpLegacyTimelineFields();
    }
-@@ -1198,7 +1233,7 @@ export class Room extends ReadReceipt {
+@@ -1198,7 +1234,7 @@ export class Room extends ReadReceipt {
     * the given event, or null if unknown
     */
    getTimelineForEvent(eventId) {
@@ -2879,7 +2941,7 @@ index 4dd18d1..d67065a 100644
      const thread = this.findThreadForEvent(event);
      if (thread) {
        return thread.timelineSet.getTimelineForEvent(eventId);
-@@ -1234,20 +1269,81 @@ export class Room extends ReadReceipt {
+@@ -1234,20 +1270,81 @@ export class Room extends ReadReceipt {
      return this.timelineNeedsRefresh;
    }
  
@@ -2962,7 +3024,7 @@ index 4dd18d1..d67065a 100644
            return event;
          }
        }
-@@ -1255,6 +1351,24 @@ export class Room extends ReadReceipt {
+@@ -1255,6 +1352,24 @@ export class Room extends ReadReceipt {
      return event;
    }
  
@@ -2987,7 +3049,7 @@ index 4dd18d1..d67065a 100644
    /**
     * Get one of the notification counts for this room
     * @param type - The type of notification count to get. default: 'total'
-@@ -1818,6 +1932,27 @@ export class Room extends ReadReceipt {
+@@ -1818,6 +1933,27 @@ export class Room extends ReadReceipt {
      }
    }
  
@@ -3015,7 +3077,7 @@ index 4dd18d1..d67065a 100644
    /**
     * Fetch the bare minimum of room threads required for the thread list to work reliably.
     * With server support that means fetching one page.
-@@ -1864,7 +1999,7 @@ export class Room extends ReadReceipt {
+@@ -1864,7 +2000,7 @@ export class Room extends ReadReceipt {
            latestMyThreadsRootEvent = rootEvent;
          }
        }
@@ -3024,7 +3086,7 @@ index 4dd18d1..d67065a 100644
        this.client.decryptEventIfNeeded(threadRoots[threadRoots.length - 1]);
        if (latestMyThreadsRootEvent) {
          this.client.decryptEventIfNeeded(latestMyThreadsRootEvent);
-@@ -1957,7 +2092,7 @@ export class Room extends ReadReceipt {
+@@ -1957,7 +2093,7 @@ export class Room extends ReadReceipt {
      timelineSet.getLiveTimeline().setPaginationToken(end ?? null, Direction.Backward);
      if (!events.length) return;
      const matrixEvents = events.map(this.client.getEventMapper());
@@ -3033,7 +3095,7 @@ index 4dd18d1..d67065a 100644
      const roomState = this.getLiveTimeline().getState(EventTimeline.FORWARDS);
      for (const rootEvent of matrixEvents) {
        timelineSet.addLiveEvent(rootEvent, {
-@@ -2025,7 +2160,7 @@ export class Room extends ReadReceipt {
+@@ -2025,7 +2161,7 @@ export class Room extends ReadReceipt {
      }
      let parentEvent;
      if (parentEventId) {
@@ -3042,7 +3104,7 @@ index 4dd18d1..d67065a 100644
      }
  
      // Treat non-thread-relations, redactions, and replies as extensions of their parents so evaluate parentEvent instead
-@@ -2060,6 +2195,17 @@ export class Room extends ReadReceipt {
+@@ -2060,6 +2196,17 @@ export class Room extends ReadReceipt {
        shouldLiveInThread: false
      };
    }
@@ -3060,7 +3122,7 @@ index 4dd18d1..d67065a 100644
    findThreadForEvent(event) {
      if (!event) return null;
      const {
-@@ -2067,13 +2213,15 @@ export class Room extends ReadReceipt {
+@@ -2067,13 +2214,15 @@ export class Room extends ReadReceipt {
      } = this.eventShouldLiveIn(event);
      return threadId ? this.getThread(threadId) : null;
    }
@@ -3079,7 +3141,7 @@ index 4dd18d1..d67065a 100644
      }
    }
  
-@@ -2083,7 +2231,8 @@ export class Room extends ReadReceipt {
+@@ -2083,7 +2232,8 @@ export class Room extends ReadReceipt {
    processThreadedEvents(events, toStartOfTimeline) {
      // ALWAYS filter out any events that are past retention
      events = events.filter(e => this.retention?.shouldEventBeRetained(e) ?? true);
@@ -3089,7 +3151,7 @@ index 4dd18d1..d67065a 100644
      const eventsByThread = {};
      for (const event of events) {
        const {
-@@ -2097,23 +2246,18 @@ export class Room extends ReadReceipt {
+@@ -2097,23 +2247,18 @@ export class Room extends ReadReceipt {
      }
      Object.entries(eventsByThread).map(([threadId, threadEvents]) => this.addThreadedEvents(threadId, threadEvents, toStartOfTimeline));
    }
@@ -3118,7 +3180,7 @@ index 4dd18d1..d67065a 100644
      });
  
      // Add the re-emitter before we start adding events to the thread so we don't miss events
-@@ -2127,12 +2271,21 @@ export class Room extends ReadReceipt {
+@@ -2127,12 +2272,21 @@ export class Room extends ReadReceipt {
      // This has to happen before thread.addEvents, because that adds events to the eventtimeline, and the
      // eventtimeline sometimes looks up thread information via the room.
      this.threads.set(thread.id, thread);
@@ -3141,7 +3203,7 @@ index 4dd18d1..d67065a 100644
  
      // We need to update the thread root events, but the thread may not be ready yet.
      // If it isn't, it will fire ThreadEvent.Update when it is and we'll call updateThreadRootEvents then.
-@@ -2153,9 +2306,9 @@ export class Room extends ReadReceipt {
+@@ -2153,9 +2307,9 @@ export class Room extends ReadReceipt {
     * @param redactedEvent The event being redacted.
     * @private
     */
@@ -3153,7 +3215,7 @@ index 4dd18d1..d67065a 100644
  
      // If this is in the current state, replace it with the redacted version
      if (redactedEvent.isState()) {
-@@ -2164,7 +2317,7 @@ export class Room extends ReadReceipt {
+@@ -2164,7 +2318,7 @@ export class Room extends ReadReceipt {
          this.currentState.setStateEvents([redactedEvent]);
        }
      }
@@ -3162,7 +3224,7 @@ index 4dd18d1..d67065a 100644
  
      // TODO: we stash user displaynames (among other things) in
      // RoomMember objects which are then attached to other events
-@@ -2181,8 +2334,121 @@ export class Room extends ReadReceipt {
+@@ -2181,8 +2335,121 @@ export class Room extends ReadReceipt {
        this.redactVisibilityChangeEvent(redactionEvent);
      }
    }
@@ -3286,7 +3348,7 @@ index 4dd18d1..d67065a 100644
  
      // Implement MSC3531: hiding messages.
      if (event.isVisibilityEvent()) {
-@@ -2247,7 +2513,8 @@ export class Room extends ReadReceipt {
+@@ -2247,7 +2514,8 @@ export class Room extends ReadReceipt {
      // Done after adding the event because otherwise the app would get a read receipt
      // pointing to an event that wasn't yet in the timeline
      // Don't synthesize RR for m.room.redaction as this causes the RR to go missing.
@@ -3296,7 +3358,7 @@ index 4dd18d1..d67065a 100644
        this.addReceipt(synthesizeReceipt(event.sender.userId, event, ReceiptType.Read), true);
  
        // Any live events from a user could be taken as implicit
-@@ -2415,11 +2682,16 @@ export class Room extends ReadReceipt {
+@@ -2415,11 +2683,16 @@ export class Room extends ReadReceipt {
      localEvent.handleRemoteEcho(remoteEvent.event);
      const {
        shouldLiveInRoom,
@@ -3315,7 +3377,7 @@ index 4dd18d1..d67065a 100644
      if (shouldLiveInRoom) {
        for (const timelineSet of this.timelineSets) {
          // if it's already in the timeline, update the timeline map. If it's not, add it.
-@@ -2521,7 +2793,7 @@ export class Room extends ReadReceipt {
+@@ -2521,7 +2794,7 @@ export class Room extends ReadReceipt {
      if (!redactId) {
        return;
      }
@@ -3324,7 +3386,7 @@ index 4dd18d1..d67065a 100644
      if (redactedEvent) {
        redactedEvent.unmarkLocallyRedacted();
        // re-render after undoing redaction
-@@ -2544,6 +2816,11 @@ export class Room extends ReadReceipt {
+@@ -2544,6 +2817,11 @@ export class Room extends ReadReceipt {
      }
    }
  
@@ -3336,7 +3398,7 @@ index 4dd18d1..d67065a 100644
    /**
     * Add some events to this room. This can include state events, message
     * events and typing notifications. These events are treated as "live" so
-@@ -2580,57 +2857,73 @@ export class Room extends ReadReceipt {
+@@ -2580,57 +2858,73 @@ export class Room extends ReadReceipt {
  
      // List of extra events to check for being parents of any relations encountered
      const neighbouringEvents = [...events];
@@ -8726,10 +8788,56 @@ index f91afa6..d384b73 100644
  
  // --- implementation details ---
 diff --git a/node_modules/matrix-js-sdk/src/models/room-state.ts b/node_modules/matrix-js-sdk/src/models/room-state.ts
-index e3dc0b8..4a64135 100644
+index e3dc0b8..02d2a49 100644
 --- a/node_modules/matrix-js-sdk/src/models/room-state.ts
 +++ b/node_modules/matrix-js-sdk/src/models/room-state.ts
-@@ -799,8 +799,9 @@ export class RoomState extends TypedEventEmitter<EmittedEvents, EventHandlerMap>
+@@ -165,6 +165,7 @@ export class RoomState extends TypedEventEmitter<EmittedEvents, EventHandlerMap>
+     public members: Record<string, RoomMember> = {}; // userId: RoomMember
+     // The state events dictionary, keyed on the event type and then the state_key value.
+     public events = new Map<string, Map<string, MatrixEvent>>(); // Map<eventType, Map<stateKey, MatrixEvent>>
++    private readonly eventsById = new Map<string, MatrixEvent>();
+     // The pagination token for this state.
+     public paginationToken: string | null = null;
+ 
+@@ -351,6 +352,21 @@ export class RoomState extends TypedEventEmitter<EmittedEvents, EventHandlerMap>
+         return event ? event : null;
+     }
+ 
++    /** Find the current state event with this ID, if it is still the occupant of its state key. */
++    public getStateEventById(eventId: string): MatrixEvent | undefined {
++        const event = this.eventsById.get(eventId);
++        const stateKey = event?.getStateKey();
++        if (
++            event &&
++            stateKey !== undefined &&
++            this.events.get(event.getType())?.get(stateKey) === event &&
++            event.getId() === eventId
++        ) {
++            return event;
++        }
++        return undefined;
++    }
++
+     public get hasLiveBeacons(): boolean {
+         return !!this.liveBeaconIds?.length;
+     }
+@@ -635,7 +651,14 @@ export class RoomState extends TypedEventEmitter<EmittedEvents, EventHandlerMap>
+         if (!this.events.has(event.getType())) {
+             this.events.set(event.getType(), new Map());
+         }
+-        this.events.get(event.getType())!.set(event.getStateKey()!, event);
++        const byStateKey = this.events.get(event.getType())!;
++        const stateKey = event.getStateKey()!;
++        const previous = byStateKey.get(stateKey);
++        const prevId = previous?.getId();
++        if (prevId && this.eventsById.get(prevId) === previous) this.eventsById.delete(prevId);
++        byStateKey.set(stateKey, event);
++        const id = event.getId();
++        if (typeof id === "string" && id.length) this.eventsById.set(id, event);
+     }
+ 
+     /**
+@@ -799,8 +822,9 @@ export class RoomState extends TypedEventEmitter<EmittedEvents, EventHandlerMap>
          }
          const userId = stateEvent.getStateKey()!;
          const existingMember = this.getMember(userId);
@@ -8742,7 +8850,7 @@ index e3dc0b8..4a64135 100644
          }
  
 diff --git a/node_modules/matrix-js-sdk/src/models/room.ts b/node_modules/matrix-js-sdk/src/models/room.ts
-index f01b44c..161c6d2 100644
+index f01b44c..e57870f 100644
 --- a/node_modules/matrix-js-sdk/src/models/room.ts
 +++ b/node_modules/matrix-js-sdk/src/models/room.ts
 @@ -27,6 +27,7 @@ import { getHttpUriForMxc } from "../content-repo.ts";
@@ -9309,13 +9417,16 @@ index f01b44c..161c6d2 100644
          // FIXME: apply redactions to notification list
  
          // NB: We continue to add the redaction event to the timeline at the
-@@ -2655,7 +2951,13 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2655,7 +2951,16 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
              const redactId = event.event.redacts;
  
              // if we know about this event, redact its contents now.
 -            const redactedEvent = redactId ? this.findEventById(redactId) : undefined;
++            // Only sync batches may target state held outside the timelines.
 +            const redactedEvent = redactId
-+                ? (this.findEventById(redactId) ?? this.findBufferedThreadRelation(redactId))
++                ? (this.findEventById(redactId) ??
++                    this.findBufferedThreadRelation(redactId) ??
++                    (batch.length ? this.currentState.getStateEventById(redactId) : undefined))
 +                : undefined;
 +            // MindRoom: decided where the redaction is in its sync batch, also for an event earlier in the batch (a
 +            // thread reply). A page has no state of its own, so its redactions are not judged.
@@ -9324,7 +9435,7 @@ index f01b44c..161c6d2 100644
              if (redactId) {
                  try {
                      this.stickyEvents.handleRedaction(redactedEvent || redactId);
-@@ -2665,7 +2967,10 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2665,7 +2970,10 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
                  }
              }
              if (redactedEvent) {
@@ -9336,7 +9447,7 @@ index f01b44c..161c6d2 100644
              }
          } else if (event.getType() === EventType.RoomMember) {
              const membership = event.getContent()["membership"];
-@@ -2701,13 +3006,18 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2701,13 +3009,18 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
                      return c;
                  }, []);
              for (const toRedact of events) {
@@ -9358,7 +9469,7 @@ index f01b44c..161c6d2 100644
  
          // Implement MSC3531: hiding messages.
          if (event.isVisibilityEvent()) {
-@@ -2767,7 +3077,8 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2767,7 +3080,8 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          // Done after adding the event because otherwise the app would get a read receipt
          // pointing to an event that wasn't yet in the timeline
          // Don't synthesize RR for m.room.redaction as this causes the RR to go missing.
@@ -9368,7 +9479,7 @@ index f01b44c..161c6d2 100644
              this.addReceipt(synthesizeReceipt(event.sender.userId, event, ReceiptType.Read), true);
  
              // Any live events from a user could be taken as implicit
-@@ -2944,10 +3255,14 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -2944,10 +3258,14 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          // any, which is good, because we don't want to try decoding it again).
          localEvent.handleRemoteEcho(remoteEvent.event);
  
@@ -9386,7 +9497,7 @@ index f01b44c..161c6d2 100644
  
          if (shouldLiveInRoom) {
              for (const timelineSet of this.timelineSets) {
-@@ -3060,7 +3375,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -3060,7 +3378,7 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          if (!redactId) {
              return;
          }
@@ -9395,7 +9506,7 @@ index f01b44c..161c6d2 100644
          if (redactedEvent) {
              redactedEvent.unmarkLocallyRedacted();
              // re-render after undoing redaction
-@@ -3091,6 +3406,11 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -3091,6 +3409,11 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          }
      }
  
@@ -9407,7 +9518,7 @@ index f01b44c..161c6d2 100644
      /**
       * Add some events to this room. This can include state events, message
       * events and typing notifications. These events are treated as "live" so
-@@ -3125,65 +3445,81 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
+@@ -3125,65 +3448,81 @@ export class Room extends ReadReceipt<RoomEmittedEvents, RoomEventHandlerMap> {
          // List of extra events to check for being parents of any relations encountered
          const neighbouringEvents = [...events];
  
