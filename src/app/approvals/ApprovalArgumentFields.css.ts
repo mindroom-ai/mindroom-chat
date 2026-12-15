@@ -59,8 +59,12 @@ export const Code = style({
   overflowWrap: 'anywhere',
 });
 
-// The touch target reaches 5 px above and below the button. In narrow lists (Activity)
-// its label wraps, and the button grows with it instead of spilling over.
+// Use a 1px outline border on touch so it resolves to the same width at different pixel ratios.
+// A 32px button then needs 6px beyond its border on each side to reach 44px.
+export const ACTION_TOUCH_ROW_GAP = '12px';
+export const ACTION_TOUCH_BLOCK_REACH = `calc(${ACTION_TOUCH_ROW_GAP} / 2 + ${config.borderWidth.B300})`;
+
+// In narrow lists (Activity) the label wraps and the button grows with it.
 export const Toggle = style([
   {
     flex: '0 0 auto',
@@ -73,8 +77,11 @@ export const Toggle = style([
         textAlign: 'start',
       },
     },
+    '@media': {
+      '(pointer: coarse)': { selectors: { '&&': { borderWidth: config.borderWidth.B300 } } },
+    },
   },
-  touchTarget('22px', '', { blockReach: '5px' }),
+  touchTarget('22px', '', { blockReach: ACTION_TOUCH_BLOCK_REACH }),
 ]);
 
 export const Count = style({
@@ -89,6 +96,7 @@ export const Arguments = style({
   columnGap: 12,
   rowGap: 8,
   minWidth: 0,
+  '@media': { '(pointer: coarse)': { rowGap: ACTION_TOUCH_ROW_GAP } },
 });
 
 const fullRow = { flex: '1 1 100%', minWidth: 0 };

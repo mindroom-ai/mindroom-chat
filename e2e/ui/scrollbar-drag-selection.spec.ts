@@ -20,6 +20,31 @@ const scrollTop = (page: Page) =>
     return document.getElementById(track.getAttribute('aria-controls')!)!.scrollTop;
   });
 
+test.describe('touch scrollbar', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test('the inset track leaves the scrollport tappable but still responds to the keyboard @webkit', async ({
+    page,
+  }) => {
+    const { x, top } = await open(page);
+    const track = page.getByRole('scrollbar', { name: 'Scroll example page' });
+    expect(
+      await track.evaluate(
+        (bar, point) => {
+          const viewport = document.getElementById(bar.getAttribute('aria-controls')!);
+          const hit = document.elementFromPoint(point.x, point.top);
+          return viewport?.contains(hit) && !bar.contains(hit);
+        },
+        { x, top }
+      )
+    ).toBe(true);
+
+    await track.press('End');
+    await expect(track).toBeFocused();
+    await expect.poll(() => scrollTop(page)).toBeGreaterThan(0);
+  });
+});
+
 const selected = (page: Page) => page.evaluate(() => window.getSelection()!.toString());
 
 /**
