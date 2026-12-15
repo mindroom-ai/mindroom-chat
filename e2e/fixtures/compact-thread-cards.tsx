@@ -8,6 +8,8 @@ import i18n from '../../src/app/i18n/i18n';
 import { LightTheme, THEMES } from '../../src/app/theme/useTheme';
 import { applyThemeToDom } from '../../src/app/theme/themeBootstrap';
 import { CompactThreadCard } from '../../src/app/threads/overview/CompactThreadCard';
+import { CompactCardActions } from '../../src/app/threads/overview/CompactThreadCardChrome';
+import { BrokenContent } from '../../src/app/messages/content/BrokenContent';
 import { CompactRoomColumnsBody } from '../../src/app/threads/overview/CompactRoomColumnsBody';
 import type { ColumnViewport, ScrollAnchorMemory } from '../../src/app/ui/scrollAnchorMemory';
 import { seedCompactColumnsPosition } from '../../src/app/threads/overview/useCompactColumnsBoard';
@@ -421,8 +423,14 @@ const linkedCard = params.has('columnLink')
   ? { eventId: '700', entryKey: 'default', pushed: false }
   : undefined;
 const coldColumn = params.has('coldColumn');
+const brokenColumn = params.has('brokenColumn');
 const longColumn =
-  params.has('longColumns') || columnArrivals || spaceColumns || coldColumn || !!linkedCard;
+  params.has('longColumns') ||
+  columnArrivals ||
+  spaceColumns ||
+  coldColumn ||
+  brokenColumn ||
+  !!linkedCard;
 const longIds = Array.from({ length: 1200 }, (_, index) => String(index + 100));
 const boardSections: CompactThreadSection[] = columnArrivals
   ? [{ id: 'needsYou', rootIds: longIds }]
@@ -498,18 +506,32 @@ function ColumnsFixture() {
                   label={i18n.t(isResolved ? 'threadActions.reopen' : 'thread.resolve')}
                   onSwipe={(wasResolved) => setResolvedId(wasResolved ? undefined : id)}
                 >
-                  <CompactThreadCard
-                    viewModel={viewModel}
-                    onClick={spaceColumns ? () => setThreadOpen(true) : openThread}
-                    attachment={
-                      shortColumn &&
-                      id === '1' && (
-                        <div style={{ blockSize: '180px' }}>
-                          <button type="button">Join live call</button>
-                        </div>
-                      )
-                    }
-                  />
+                  {brokenColumn && id === '101' ? (
+                    <>
+                      <BrokenContent />
+                      <CompactCardActions
+                        pinned={false}
+                        showPinAction={false}
+                        showResolveAction={false}
+                        onPin={() => undefined}
+                        onResolve={() => undefined}
+                        onOpenMenu={() => undefined}
+                      />
+                    </>
+                  ) : (
+                    <CompactThreadCard
+                      viewModel={viewModel}
+                      onClick={spaceColumns ? () => setThreadOpen(true) : openThread}
+                      attachment={
+                        shortColumn &&
+                        id === '1' && (
+                          <div style={{ blockSize: '180px' }}>
+                            <button type="button">Join live call</button>
+                          </div>
+                        )
+                      }
+                    />
+                  )}
                 </CompactCardSwipe>
               </div>
             );

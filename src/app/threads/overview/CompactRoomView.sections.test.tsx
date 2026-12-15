@@ -1516,6 +1516,7 @@ describe('the Compact room in sections', () => {
     });
     expect(board.getAttribute('data-order-held')).toBeNull();
 
+    state.viewModelRequests.length = 0;
     const workingColumn = () =>
       document.querySelector<HTMLDivElement>('[data-compact-column-body="working"]')!;
 
@@ -1541,6 +1542,8 @@ describe('the Compact room in sections', () => {
     expect(lastCard).not.toBeNull();
     expect(document.activeElement).toBe(lastCard);
     expect(mounted()).toBeLessThan(24);
+    expect(state.viewModelRequests.length).toBeGreaterThan(0);
+    expect(state.viewModelRequests.every((ids) => ids.length < 24)).toBe(true);
     fireEvent.click(firstCard);
     fireEvent.click(lastCard);
     expect(onThreadClick).toHaveBeenCalledWith('$need-0', 'Summary: $need-0');
@@ -1575,12 +1578,22 @@ describe('the Compact room in sections', () => {
     expect(isCompactFocusRequestOpen(freshMemory, pushedReq)).toBe(true);
     pushedRender.rerender(roomView(freshMemory, pushedReq));
     expect(isCompactFocusRequestOpen(freshMemory, pushedReq)).toBe(true);
-    fireEvent.scroll(workingColumn());
+    // Before the working window mounts, the target moves to another open section.
+    const sections = state.sections!;
+    state.sections = [
+      sections[0]!,
+      { id: 'working', rootIds: manyIds.filter((id) => id !== pushedReq.eventId) },
+      { id: 'later', rootIds: [pushedReq.eventId] },
+    ];
+    pushedRender.rerender(roomView(freshMemory, pushedReq));
     expect(scrollIntoView.mock.contexts).toEqual([
       expect.objectContaining({ dataset: expect.objectContaining({ threadRootId: '$col-65' }) }),
     ]);
     expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
     expect(isCompactFocusRequestOpen(freshMemory, pushedReq)).toBe(false);
+    state.sections = sections;
+    pushedRender.rerender(roomView(freshMemory, pushedReq));
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
 
     // Leaving a pushed entry before its destination mounts must not finish that reveal.
     const abandonedReq = { ...pushedReq, eventId: '$col-4', entryKey: 'abandoned-link' };
@@ -1609,7 +1622,7 @@ describe('the Compact room in sections', () => {
 
     // Unrelated rerenders do not keep scrolling back to the initial direct focusRequest.
     scrollIntoView.mockClear();
-    directRender.rerender(roomView(directMemory, directReq));
+    directRender.rerender(roomView(directMemory, { ...directReq }));
     expect(scrollIntoView).not.toHaveBeenCalled();
   });
 

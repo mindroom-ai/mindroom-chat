@@ -213,6 +213,30 @@ test(
 );
 
 test(
+  'Columns Tab reaches actions on a broken card, even across a gap',
+  { tag: '@webkit' },
+  async ({ page, browserName }) => {
+    await openColumns(page, 'brokenColumn');
+    const column = page.locator('[data-compact-column-body="done"]');
+    const first = column.locator('[data-thread-root-id="$thread-100"]');
+    const action = column.locator('[data-scroll-anchor="$thread-101"] [data-compact-thread-more]');
+    const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab';
+    await expect(action).toBeVisible();
+    await first.focus();
+    await page.keyboard.press(tab);
+    await expect(action).toBeFocused();
+
+    await first.focus();
+    await jumpToBottom(column);
+    await expect(action).toHaveCount(0);
+    await expect(first).toBeFocused();
+    await page.keyboard.press(tab);
+    await expect(action).toBeFocused();
+    await expect(action).toBeInViewport();
+  }
+);
+
+test(
   'a Columns deep link stays visible after the destination window is measured',
   { tag: '@webkit' },
   async ({ page }) => {
