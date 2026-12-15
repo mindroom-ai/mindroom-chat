@@ -423,6 +423,13 @@ test('both upload panels stay reachable above a short phone keyboard', async ({
   const removeAll = board.getByRole('button', { name: 'Remove All', exact: true });
   const removeFile = board.getByRole('button', { name: 'Cancel Upload', exact: true }).first();
   const cancel = row.getByRole('button', { name: 'Cancel', exact: true });
+  const thread = page.getByTestId('thread-column');
+  const scroll = thread.locator('[data-thread-header-scroller]');
+  const jump = thread.getByRole('button', { name: 'Jump to Latest', exact: true });
+  await scroll.evaluate((el) => {
+    el.scrollTop -= 500;
+  });
+  await expect(jump).toBeVisible();
 
   await editor.focus();
   await page.evaluate(() => window.__setKeyboardViewport?.(310, 0, 'resize'));
@@ -431,7 +438,6 @@ test('both upload panels stay reachable above a short phone keyboard', async ({
     .toBe(310);
   expect(page.viewportSize()?.height).toBe(844);
 
-  const thread = page.getByTestId('thread-column');
   const [header, stack, jobs, cancelBox] = await Promise.all([
     thread.locator('[data-room-header]').boundingBox(),
     row.locator('..').boundingBox(),
@@ -480,6 +486,39 @@ test('both upload panels stay reachable above a short phone keyboard', async ({
   await removeFile.click();
   await expect(board.getByText(discarded, { exact: true })).toHaveCount(0);
   await expect(board.getByRole('button', { name: '1 File', exact: true })).toHaveCount(1);
+
+  await jump.click({ timeout: 5_000 });
+  await expect
+    .poll(() => scroll.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+    .toBeLessThan(2);
+  const last = scroll
+    .getByText('Example handover reply 10', { exact: true })
+    .locator('xpath=ancestor::*[@data-message-id][1]');
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await expect
+    .poll(async () => {
+      const [banner, reply, files] = await Promise.all([
+        thread.locator('[data-thread-header]').boundingBox(),
+        last.boundingBox(),
+        row.locator('..').boundingBox(),
+      ]);
+      return (
+        !!banner &&
+        !!reply &&
+        !!files &&
+        reply.y >= banner.y + banner.height &&
+        reply.y + reply.height <= files.y
+      );
+    })
+    .toBe(true);
+  await last.hover();
+  await expect(row).toContainText(caption);
+  await expect(board.getByRole('button', { name: '1 File', exact: true })).toHaveAttribute(
+    'aria-expanded',
+    'true'
+  );
+
+  await removeAll.hover();
   await page.mouse.wheel(0, -150);
   await expect(cancel).toBeInViewport({ ratio: 1 });
   await cancel.click();

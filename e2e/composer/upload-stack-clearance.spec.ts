@@ -15,6 +15,12 @@ import {
 } from '../helpers/matrix';
 import { openThreadCardMenu } from '../helpers/threadCardMenu';
 
+declare global {
+  interface Window {
+    uploadResizeObserverErrors?: string[];
+  }
+}
+
 test.use({ serviceWorkers: 'block', viewport: { width: 1680, height: 900 } });
 
 test('Jump to Latest and the last reply clear the expanded and collapsed upload stack', async ({
@@ -91,6 +97,12 @@ test('Jump to Latest and the last reply clear the expanded and collapsed upload 
   await atEnd();
   await scrollBack();
   await editor.fill(draft);
+  await page.evaluate(() => {
+    window.uploadResizeObserverErrors = [];
+    window.addEventListener('error', ({ message }) => {
+      if (/ResizeObserver loop/.test(message)) window.uploadResizeObserverErrors?.push(message);
+    });
+  });
   await attachFiles(page, composer, file);
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await jumpAndCheck(true);
@@ -107,4 +119,9 @@ test('Jump to Latest and the last reply clear the expanded and collapsed upload 
   await expect(toggle).toHaveCount(0);
   await expect(editor).toHaveText(draft);
   await atEnd();
+  // Let the last stack resize deliver its observer notifications.
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+  );
+  expect(await page.evaluate(() => window.uploadResizeObserverErrors)).toEqual([]);
 });
