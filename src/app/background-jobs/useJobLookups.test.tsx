@@ -15,6 +15,10 @@ import { getSubagentRunStore } from '../messages/live/subagentRunStore';
 import { indexJobToolCalls, useJobLookups } from './useJobLookups';
 
 const mx = vi.hoisted(() => ({ getUserId: () => '@me:example.org' }));
+vi.mock('../matrix/hooks/useIgnoredUsers', () => {
+  const ignored: string[] = [];
+  return { useIgnoredUsers: () => ignored };
+});
 vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mx }));
 const hydrateCachedLongText = vi.hoisted(() =>
   vi.fn(async (_mx: object, source: LongTextSource) => source.previewContent)
@@ -522,6 +526,47 @@ it('resolves args_preview from hydrated sidecars, replaces stale borrowed traces
     job_a: { tool: 'run_shell_command', preview: cmd },
     job_b_current: { tool: 'run_shell_command', preview: cmd },
   });
+});
+
+it('uses the cached delegation receipt only while its row is visible and never loads its sidecar', async () => {
+  const reply = message('$a', AGENT, longText('mxc://server/subagent-receipt'));
+  const room = roomOf({ $a: [reply] });
+  const job: BackgroundJob = {
+    ...runningToolJob('job_1', '$a'),
+    kind: 'subagent',
+    tool: 'dev',
+    subagent: 'delegation',
+    run: 'turn-2',
+  };
+  const jobs = [job, { ...job, jobId: 'job_2', subagent: 'another', run: 'another' }];
+  function Probe({ showRows }: { showRows: boolean }) {
+    const { subagentHintFor } = useJobLookups(room, jobs, false, showRows);
+    return <span>{subagentHintFor?.(job)?.title}</span>;
+  }
+  act(() => root.render(<Probe showRows={false} />));
+  expect(signals.listeners.size).toBe(0);
+  act(() => root.render(<Probe showRows />));
+  expect(container.textContent).toBe('');
+  await act(async () =>
+    hydrateSidecar(reply, {
+      'io.mindroom.tool_trace': {
+        version: 3,
+        events: [
+          {
+            type: 'tool_call_completed',
+            tool_name: 'run_subagent',
+            args_preview: 'title=Cached title, task=Invented example',
+            result_preview: '{"subagent_id":"delegation"}',
+          },
+        ],
+      },
+    })
+  );
+  expect(container.textContent).toBe('Cached title');
+  expect(hydrateCachedLongText).not.toHaveBeenCalled();
+  act(() => root.render(<Probe showRows={false} />));
+  expect(container.textContent).toBe('');
+  expect(signals.listeners.size).toBe(0);
 });
 
 it('updates when an uncached long_text sidecar hydrates externally', async () => {

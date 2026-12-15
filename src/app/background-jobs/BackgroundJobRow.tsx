@@ -15,7 +15,7 @@ import { Icon, Icons, Text } from 'folds';
 import { IconAlertCircle, IconArrowUpRight, IconMessage } from '@tabler/icons-react';
 import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import { subscribeRelativeTimeClock, useRelativeTime } from '../i18n/useRelativeTime';
-import { formatWorkDuration } from '../lib/time';
+import { dateTimeFormat, formatWorkDuration } from '../lib/time';
 import { getAiRunCompactModelLabel, getAiRunModelLabel } from '../matrix/protocol/aiRunModelLabel';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
 import { settingsAtom } from '../preferences/settings';
@@ -27,7 +27,7 @@ import { workflowRunCountsLine } from '../messages/workflow-run/workflowRunLabel
 import { useThreadTitle } from '../threads/fork/ThreadForkDivider';
 import * as css from './BackgroundJobsBar.css';
 import { VisuallyHidden } from './InlineTyping.css';
-import type { BackgroundJobsBarItem } from './backgroundJobsPresentation';
+import { jobRowHeadline, type BackgroundJobsBarItem } from './backgroundJobsPresentation';
 
 /**
  * A job's logo: its run's model, else a sub-agent's agent or a tool's terminal, on a tile with a
@@ -61,7 +61,15 @@ export function JobLogo({
 }
 
 /** How long the job ran ("38m 12s"), ticking on one shared clock until `endedAt`; readers hear its start. */
-export function JobElapsed({ startedAt, endedAt }: { startedAt: number; endedAt?: number }) {
+function JobElapsed({
+  startedAt,
+  endedAt,
+  resumed,
+}: {
+  startedAt: number;
+  endedAt?: number;
+  resumed?: boolean;
+}) {
   const { t } = useTranslation();
   const language = useAppLanguageCode();
   const live = endedAt === undefined;
@@ -73,14 +81,21 @@ export function JobElapsed({ startedAt, endedAt }: { startedAt: number; endedAt?
   const now = endedAt ?? ticked;
   const started = useRelativeTime(Number.isFinite(startedAt) ? startedAt : undefined);
   if (!Number.isFinite(startedAt)) return <span className={css.Elapsed} />;
+  const duration = formatWorkDuration(now - startedAt, language);
+  const elapsed = resumed
+    ? t('mindroomUi.backgroundJobs.turnElapsed', {
+        duration,
+        time: dateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }).format(
+          startedAt
+        ),
+      })
+    : t('mindroomUi.backgroundJobs.started', { time: started });
   return (
-    <span className={css.Elapsed}>
+    <span className={css.Elapsed} title={resumed ? elapsed : undefined}>
       <span aria-hidden data-job-elapsed>
-        {formatWorkDuration(now - startedAt, language)}
+        {duration}
       </span>
-      <span className={VisuallyHidden}>
-        {t('mindroomUi.backgroundJobs.started', { time: started })}
-      </span>
+      <span className={VisuallyHidden}>{elapsed}</span>
     </span>
   );
 }
@@ -170,7 +185,7 @@ const waitingLabels = {
  * the numbers, and a tool job's headline is its tool in plain words.
  * Folded, the bar's one job is this row on its title line: the headline and the rest on one line,
  * the title listing it, and Open beside Stop.
- * A job without its run's frames shows its name alone, as before.
+ * Without its run's frames it names the session, not another turn's work.
  */
 export function BackgroundJobRow({
   room,
@@ -188,17 +203,20 @@ export function BackgroundJobRow({
   const agent = useAgentProfile(room, item.agent ?? '');
   const meta = item.run?.meta;
   const workflowMeta = item.workflowRun?.meta;
-  const modelLabel = meta?.model && getAiRunCompactModelLabel(meta.model);
+  const model = meta?.model ?? item.hint?.previousModel;
+  const fullModel = model && getAiRunModelLabel(model);
+  const label = (model && getAiRunCompactModelLabel(model)) ?? fullModel;
+  const modelLabel =
+    label && item.hint?.previousModel
+      ? t('mindroomUi.backgroundJobs.previousModel', { model: label })
+      : item.hint?.requestedModel
+        ? t('mindroomUi.backgroundJobs.requestedModel', { model: item.hint.requestedModel })
+        : label;
   const task = meta?.task?.split('\n', 1)[0];
   const [calls, tokens, cost] = useUsageCells(workflowMeta?.usage ?? meta?.usage);
-  const name = meta ? agent.name : item.name;
   const described = meta?.title || task;
   const isWorkflow = item.workflow !== undefined;
-  const headline = isWorkflow
-    ? item.name
-    : item.subagent
-      ? described || name
-      : (item.plainName ?? name);
+  const headline = jobRowHeadline(room, item);
   const nested = item.depth > 0;
   // A sub-agent names the tool it calls; a tool job's headline is its tool already.
   const tool = item.subagent ? item.activity?.tool : undefined;
@@ -209,8 +227,8 @@ export function BackgroundJobRow({
     !item.stopping && item.waitingOn ? t(waitingLabels[item.waitingOn]) : undefined;
   const desktopHint =
     item.waitingOn === 'desktop' ? t('mindroomUi.backgroundJobs.waitingDesktopHint') : undefined;
-  const detail = details && ((described && meta) || tool || doing);
-  const headlineTitle = meta?.task || item.name;
+  const detail = details && (described || modelLabel || tool || doing);
+  const headlineTitle = meta?.task || (item.subagent ? headline : item.name);
   const waitAction = onReviewApproval ?? onOpenSecretThread;
   const waitActionProps = waitAction && {
     'aria-label': t(
@@ -294,6 +312,11 @@ export function BackgroundJobRow({
       <span className={folded ? css.FoldedText : css.JobText}>
         <span className={css.Headline}>
           {title}
+          {item.resumed && (
+            <Text as="span" className={css.Resumed} size="T200" priority="300" truncate>
+              {t('mindroomUi.backgroundJobs.resumed')}
+            </Text>
+          )}
           {item.service && item.state === 'running' && (
             <Text as="span" size="T200" priority="300" truncate>
               {t('mindroomUi.backgroundJobs.serviceRunning')}
@@ -343,12 +366,8 @@ export function BackgroundJobRow({
                 {agent.name}
               </span>
             )}
-            {described && modelLabel && (
-              <span
-                className={css.Model}
-                title={meta?.model && getAiRunModelLabel(meta.model)}
-                data-job-model
-              >
+            {modelLabel && (
+              <span className={css.Model} title={meta ? fullModel : modelLabel} data-job-model>
                 {modelLabel}
               </span>
             )}
@@ -380,7 +399,7 @@ export function BackgroundJobRow({
             {cell?.text}
           </span>
         ))}
-      <JobElapsed startedAt={item.startedAt} endedAt={endedAt} />
+      <JobElapsed startedAt={item.startedAt} endedAt={endedAt} resumed={item.resumed} />
       <span className={folded ? css.FoldedActions : css.Actions}>
         {openAction}
         {threadAction}

@@ -2495,6 +2495,10 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "مستأنفة",
+      "turnElapsed": "هذه الجولة: ⁨{{duration}}⁩. بدأت في ⁨{{time}}⁩",
+      "previousModel": "النموذج السابق: ⁨{{model}}⁩",
+      "requestedModel": "النموذج المطلوب أصلاً: ⁨{{model}}⁩",
       "serviceRunning": "الخدمة قيد التشغيل",
       "serviceRunningFor": "الخدمة قيد التشغيل: ⁨{{tool}}⁩",
       "serviceCount_zero": "الخدمات: ⁨{{count}}⁩",

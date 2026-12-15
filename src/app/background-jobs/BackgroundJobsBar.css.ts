@@ -332,6 +332,8 @@ const truncate = {
   minWidth: 0,
 } as const;
 
+export const Resumed = style({ flex: '0 1 auto', minInlineSize: 0 });
+
 // The task (or the tool's name) is the row's one bold text; it gives way after nothing else.
 export const Task = style({
   ...truncate,
@@ -373,7 +375,10 @@ export const Name = style({
   '@container': { [panel]: { maxWidth: '7rem' } },
 });
 
-export const Model = style([{ flex: 'none', opacity: config.opacity.P300 }, hiddenOnPhone]);
+export const Model = style([
+  { ...truncate, flex: '0 1 auto', opacity: config.opacity.P300 },
+  hiddenOnPhone,
+]);
 
 // What it does now: the tool's name, then its arguments, muted, in the app's code font.
 export const Activity = style({ ...truncate, flex: '1 1 0' });

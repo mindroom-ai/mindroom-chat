@@ -2263,6 +2263,10 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "Fortgesetzt",
+      "turnElapsed": "Dieser Durchlauf: {{duration}}. Beginn: {{time}}",
+      "previousModel": "Vorheriges Modell: {{model}}",
+      "requestedModel": "Ursprünglich angefordertes Modell: {{model}}",
       "serviceRunning": "Dienst läuft",
       "serviceRunningFor": "Dienst läuft: {{tool}}",
       "serviceCount_one": "{{count}} Dienst",

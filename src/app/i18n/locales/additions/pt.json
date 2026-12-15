@@ -2321,6 +2321,10 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "Retomado",
+      "turnElapsed": "Este turno: {{duration}}. Início: {{time}}",
+      "previousModel": "Modelo anterior: {{model}}",
+      "requestedModel": "Modelo solicitado inicialmente: {{model}}",
       "serviceRunning": "Serviço em execução",
       "serviceRunningFor": "Serviço em execução: {{tool}}",
       "serviceCount_one": "{{count}} serviço",

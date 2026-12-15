@@ -2205,6 +2205,10 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "재개됨",
+      "turnElapsed": "이번 차례: {{duration}}. 시작: {{time}}",
+      "previousModel": "이전 모델: {{model}}",
+      "requestedModel": "처음 요청한 모델: {{model}}",
       "serviceRunning": "서비스 실행 중",
       "serviceRunningFor": "서비스 실행 중: {{tool}}",
       "serviceCount_other": "서비스 {{count}}개",

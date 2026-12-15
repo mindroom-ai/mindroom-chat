@@ -2263,6 +2263,10 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "फिर शुरू हुआ",
+      "turnElapsed": "यह चरण: {{duration}}। शुरू: {{time}}",
+      "previousModel": "पिछला मॉडल: {{model}}",
+      "requestedModel": "शुरू में अनुरोधित मॉडल: {{model}}",
       "serviceRunning": "सेवा चल रही है",
       "serviceRunningFor": "सेवा चल रही है: {{tool}}",
       "serviceCount_one": "{{count}} सेवा",

@@ -24,7 +24,11 @@ import { useSettingValue } from '../preferences/useSettingValue';
 import { glassDenseOverBackdrop } from '../ui/styles/Glass.css';
 import * as css from './BackgroundJobsBar.css';
 import { jobsInView } from '../matrix/protocol/backgroundJobsContract';
-import { type BackgroundJobsBarItem, presentBackgroundJobs } from './backgroundJobsPresentation';
+import {
+  type BackgroundJobsBarItem,
+  jobRowHeadline,
+  presentBackgroundJobs,
+} from './backgroundJobsPresentation';
 import { BackgroundJobRow } from './BackgroundJobRow';
 import { BackgroundJobGroupHeading, BackgroundJobsTitle } from './BackgroundJobsHeading';
 import { VisuallyHidden } from './InlineTyping.css';
@@ -117,7 +121,8 @@ function BackgroundJobsBarActive({
   // Only rows on show follow the jobs' calls (a tool job's in its reply, a sub-agent's current one):
   // the listed ones, or the folded bar's one job, and only with the usage details, as only they show
   // a call.
-  const lookups = useJobLookups(room, jobs, details && (expanded || !several));
+  const showRows = expanded || !several;
+  const lookups = useJobLookups(room, jobs, details && showRows, showRows);
   // When the bar first showed each job ended, so a held job's time stays as its rows fold and open.
   const ended = useRef(new Map<string, number>()).current;
   const endedAt = ({ finished, run, workflowRun, jobId }: BackgroundJobsBarItem) => {
@@ -285,7 +290,7 @@ function BackgroundJobsBarActive({
     // A task runs on apart from the reply, whose own Stop stops only the reply. It names the job as
     // its row does.
     const label = t('mindroomUi.backgroundJobs.stopTaskFor', {
-      tool: item.plainName ?? item.name,
+      tool: jobRowHeadline(room, item),
     });
     return (
       <button

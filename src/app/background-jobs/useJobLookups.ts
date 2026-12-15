@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'r
 import { useForceUpdate } from '../lib/hooks/useForceUpdate';
 import type { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { hydrateCachedLongText } from '../event-store/cache/attachmentRepository';
+import { useAgentTrustVersion } from '../matrix/hooks/useAgentTrustVersion';
+import { useIgnoredUsers } from '../matrix/hooks/useIgnoredUsers';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import type { BackgroundJob } from '../matrix/protocol/backgroundJobsContract';
@@ -22,6 +24,7 @@ import { runToolCall, toolActivity } from '../subagents/runActivity';
 import { runOfJob } from '../subagents/runJob';
 import { subscribeRoomSignals } from '../threads/cross-room/threadSignalsReader';
 import type { BackgroundJobLookups, JobActivity } from './backgroundJobsPresentation';
+import { readSubagentReceipt, type SubagentJobHint } from './subagentJobHints';
 
 /** Every loaded message of a conversation: a thread's, root included, or the main timeline's. */
 const loadedMessages = (room: Room, threadId: string | null): MatrixEvent[] =>
@@ -65,6 +68,49 @@ export const indexJobToolCalls = (
         })
       )
   );
+  return index;
+};
+
+type Scope = readonly [publisher: string, threadId: string | null, session: string];
+const scopeOf = (job: BackgroundJob): Scope => [job.agentId, job.threadId, job.subagent!];
+
+const indexSubagentReceipts = (
+  room: Room,
+  scopes: Scope[],
+  store: LiveReplyStore,
+  mx: MatrixClient
+) => {
+  const index = new Map<string, SubagentJobHint | null>();
+  const keys = new Set(scopes.map((scope) => JSON.stringify(scope)));
+  const now = Date.now();
+  for (const threadId of new Set(scopes.map((scope) => scope[1]))) {
+    const publishers = new Set(
+      scopes.filter((scope) => scope[1] === threadId).map((scope) => scope[0])
+    );
+    for (const reply of loadedMessages(room, threadId)) {
+      const sender = reply.getSender();
+      if (
+        !sender ||
+        !publishers.has(sender) ||
+        reply.getRoomId() !== room.roomId ||
+        reply.getType() !== 'm.room.message' ||
+        ((reply.threadRootId ?? null) !== threadId && reply.getId() !== threadId)
+      )
+        continue;
+      for (const event of getShownToolCalls(room, reply, store, now, mx)) {
+        const receipt = readSubagentReceipt(event);
+        if (!receipt) continue;
+        const key = JSON.stringify([sender, threadId, receipt.session]);
+        if (!keys.has(key)) continue;
+        const held = index.get(key);
+        const same =
+          held &&
+          held.title === receipt.hint.title &&
+          held.requestedModel === receipt.hint.requestedModel;
+        index.set(key, held === undefined || same ? receipt.hint : null);
+      }
+    }
+  }
   return index;
 };
 
@@ -128,44 +174,58 @@ const hydrateUnmatchedJobLongTexts = (
  * when the list opens, and again on each change of its messages, edits, redactions, live replies
  * or hydrated long-text sidecars.
  */
-const useJobToolCalls = (room: Room, jobs: readonly BackgroundJob[], listed: boolean) => {
+const useReplyLookups = (
+  room: Room,
+  jobs: readonly BackgroundJob[],
+  listed: boolean,
+  receiptScopes: string
+) => {
   const mx = useMatrixClient();
   const store = getLiveReplyStore(mx);
   const [changed, refresh] = useForceUpdate();
+  const [liveChanged, refreshLive] = useForceUpdate();
   const attemptedRef = useRef<{ mx: object; ids: Set<string> }>(undefined);
   const toolJobs = useMemo(
     () => (listed ? jobs.filter((job) => job.kind !== 'subagent' && job.toolCallId) : []),
     [jobs, listed]
   );
-  // A list of sub-agents only has no call to follow.
-  const linked = toolJobs.length > 0;
+  const followsTools = toolJobs.length > 0;
+  const watching = followsTools || receiptScopes !== '[]';
   useEffect(() => {
-    if (!linked) return undefined;
+    if (!watching) return undefined;
     const stops = [
       subscribeRoomSignals(mx, room.roomId, refresh),
-      store.subscribeRoom(room.roomId, refresh),
+      ...(followsTools ? [store.subscribeRoom(room.roomId, refreshLive)] : []),
       subscribeLongTextHydration(mx, refresh),
     ];
     return () => stops.forEach((stop) => stop());
-  }, [linked, mx, refresh, room.roomId, store]);
+  }, [watching, followsTools, mx, refresh, refreshLive, room.roomId, store]);
 
   const index = useMemo(() => {
     void changed;
+    void liveChanged;
     return indexJobToolCalls(room, toolJobs, store, Date.now(), mx);
-  }, [changed, mx, room, store, toolJobs]);
+  }, [changed, liveChanged, mx, room, store, toolJobs]);
 
   useEffect(() => {
-    if (!linked) return;
     const unmatched = toolJobs.filter((job) => !index.get(callKey(job)));
     if (unmatched.length === 0) return;
     if (attemptedRef.current?.mx !== mx) attemptedRef.current = { mx, ids: new Set() };
     hydrateUnmatchedJobLongTexts(mx, room, unmatched, attemptedRef.current.ids);
-  }, [index, linked, mx, room, toolJobs]);
+  }, [index, mx, room, toolJobs]);
 
-  return useMemo(
-    () => (job: BackgroundJob) => (job.toolCallId && index.get(callKey(job))) || undefined,
-    [index]
-  );
+  // Historical receipts can follow message and cache changes, not every live activity frame.
+  const receipts = useMemo(() => {
+    void changed;
+    return indexSubagentReceipts(room, JSON.parse(receiptScopes) as Scope[], store, mx);
+  }, [changed, mx, receiptScopes, room, store]);
+  return {
+    receipts,
+    toolCallFor: useCallback(
+      (job: BackgroundJob) => (job.toolCallId && index.get(callKey(job))) || undefined,
+      [index]
+    ),
+  };
 };
 
 /**
@@ -175,14 +235,65 @@ const useJobToolCalls = (room: Room, jobs: readonly BackgroundJob[], listed: boo
 export const useJobLookups = (
   room: Room,
   jobs: readonly BackgroundJob[],
-  listed: boolean
+  listed: boolean,
+  showRows = listed
 ): BackgroundJobLookups => {
   const mx = useMatrixClient();
   const [subStore, wfStore] = [getSubagentRunStore(mx), getWorkflowRunStore(mx)];
+  const trust = useAgentTrustVersion(room.roomId, mx);
+  const ignored = useIgnoredUsers();
+  const candidates = useMemo(() => {
+    void trust;
+    return showRows
+      ? jobs.filter(
+          (job) =>
+            job.kind === 'subagent' &&
+            !!job.subagent &&
+            !ignored.includes(job.agentId) &&
+            isTrustedMindroomAgent(job.agentId, mx.getUserId(), room)
+        )
+      : [];
+  }, [ignored, jobs, mx, room, showRows, trust]);
   const pickRuns = useCallback(() => {
     const all = subStore.runs(room.roomId);
-    return [...new Set(jobs.flatMap((job) => runOfJob(all, job) ?? []))];
-  }, [jobs, room.roomId, subStore]);
+    const current = jobs.map((job) => runOfJob(all, job));
+    const candidateSet = new Set(candidates);
+    const pending = new Map<string, { job: BackgroundJob; prior?: SubagentRun; tied?: boolean }>();
+    jobs.forEach((job, i) => {
+      if (!current[i] && candidateSet.has(job)) pending.set(JSON.stringify(scopeOf(job)), { job });
+    });
+    if (pending.size)
+      for (const run of all) {
+        const { threadId, subagent, startedAt, status } = run.meta;
+        const entry = pending.get(JSON.stringify([run.sender, threadId, subagent]));
+        if (
+          !entry ||
+          status === 'failed' ||
+          status === 'denied' ||
+          !(startedAt < Date.parse(entry.job.startedAt) / 1000)
+        )
+          continue;
+        const held = entry.prior?.meta.startedAt ?? -Infinity;
+        if (startedAt > held) {
+          entry.prior = run;
+          entry.tied = false;
+        } else if (startedAt === held) entry.tied = true;
+      }
+    const hints = new Map<string, SubagentJobHint>();
+    const scopes: Scope[] = [];
+    for (const { job, prior, tied } of pending.values()) {
+      const meta = !tied && prior?.meta;
+      if (meta && (meta.title || meta.model))
+        hints.set(job.jobId, { title: meta.title, previousModel: meta.model });
+      else scopes.push(scopeOf(job));
+    }
+    // A key, not the current frame objects: activity on other rows must not reindex the timeline.
+    return {
+      runs: [...new Set(current.flatMap((run) => run ?? []))],
+      hints,
+      receiptScopes: JSON.stringify(scopes),
+    };
+  }, [candidates, jobs, room.roomId, subStore]);
   const pickWf = useCallback(
     () =>
       new Map(
@@ -194,11 +305,11 @@ export const useJobLookups = (
       ),
     [jobs, room.roomId, wfStore]
   );
-  const runs = useRoomSelection(
+  const { runs, hints, receiptScopes } = useRoomSelection(
     subStore,
     room.roomId,
     pickRuns,
-    (p) => p.map((r) => shownOfRun(r, listed)),
+    (p) => [p.runs.map((r) => shownOfRun(r, listed)), [...p.hints], p.receiptScopes],
     listed
   );
   const workflowRuns = useRoomSelection(
@@ -208,6 +319,16 @@ export const useJobLookups = (
     (p) => [...p.values()].map((e) => shownOfWorkflowRun(e, listed)),
     listed
   );
-  const toolCallFor = useJobToolCalls(room, jobs, listed);
-  return useMemo(() => ({ runs, toolCallFor, workflowRuns }), [runs, toolCallFor, workflowRuns]);
+  const { receipts, toolCallFor } = useReplyLookups(room, jobs, listed, receiptScopes);
+  return useMemo(
+    () => ({
+      runs,
+      toolCallFor,
+      workflowRuns,
+      subagentHintFor: (job: BackgroundJob) =>
+        hints.get(job.jobId) ??
+        (job.subagent ? (receipts.get(JSON.stringify(scopeOf(job))) ?? undefined) : undefined),
+    }),
+    [hints, receipts, runs, toolCallFor, workflowRuns]
+  );
 };

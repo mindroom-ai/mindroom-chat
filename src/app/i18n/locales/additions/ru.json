@@ -2379,6 +2379,10 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "Возобновлено",
+      "turnElapsed": "Этот ход: {{duration}}. Начало: {{time}}",
+      "previousModel": "Предыдущая модель: {{model}}",
+      "requestedModel": "Изначально запрошенная модель: {{model}}",
       "serviceRunning": "Сервис запущен",
       "serviceRunningFor": "Сервис запущен: {{tool}}",
       "serviceCount_one": "{{count}} сервис",

@@ -2263,6 +2263,10 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "আবার শুরু",
+      "turnElapsed": "এই পালা: {{duration}}। শুরু {{time}}",
+      "previousModel": "আগের মডেল: {{model}}",
+      "requestedModel": "শুরুতে চাওয়া মডেল: {{model}}",
       "serviceRunning": "সার্ভিস চলছে",
       "serviceRunningFor": "সার্ভিস চলছে: {{tool}}",
       "serviceCount_one": "{{count}}টি সার্ভিস",

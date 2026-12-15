@@ -2205,6 +2205,10 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "已继续",
+      "turnElapsed": "本轮耗时：{{duration}}。开始于 {{time}}",
+      "previousModel": "上一轮使用的模型：{{model}}",
+      "requestedModel": "最初请求的模型：{{model}}",
       "serviceRunning": "服务运行中",
       "serviceRunningFor": "服务运行中：{{tool}}",
       "serviceCount_other": "{{count}} 个服务",

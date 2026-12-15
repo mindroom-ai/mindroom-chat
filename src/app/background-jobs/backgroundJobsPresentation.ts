@@ -1,4 +1,7 @@
 import type { TFunction } from 'i18next';
+import type { Room } from 'matrix-js-sdk';
+import { agentMember } from '../approvals/approvalPeople';
+import { getMemberDisplayName } from '../matrix/room';
 import {
   isPassiveService,
   type BackgroundJob,
@@ -10,6 +13,7 @@ import { workflowRunHeading } from '../messages/workflow-run/workflowRunLabels';
 import { runToolCall, type ToolActivity } from '../subagents/runActivity';
 import { runOfJob } from '../subagents/runJob';
 import { plainToolName } from '../ui/toolNames';
+import type { SubagentJobHint } from './subagentJobHints';
 
 export type BackgroundJobsBarItem = {
   jobId: string;
@@ -24,6 +28,9 @@ export type BackgroundJobsBarItem = {
   finished: boolean;
   // A sub-agent's run, which the room's Sub-agents panel shows: its row's name opens the panel.
   subagent: boolean;
+  resumed?: boolean;
+  sessionTag?: string;
+  hint?: SubagentJobHint;
   // Workflow run job (`kind: 'workflow'`), holding its run ID (or empty string before arrival).
   workflow?: string;
   // Live state of a workflow run job, joined by `job.workflow`.
@@ -77,6 +84,18 @@ export type BackgroundJobLookups = {
   toolCallFor: (job: BackgroundJob) => JobActivity | undefined;
   // Workflow runs in the room keyed by run ID (`wf-...`).
   workflowRuns?: ReadonlyMap<string, WorkflowRunEntry>;
+  subagentHintFor?: (job: BackgroundJob) => SubagentJobHint | undefined;
+};
+
+/** The same name is shown on the row and announced by its Stop button. */
+export const jobRowHeadline = (room: Room, item: BackgroundJobsBarItem): string => {
+  if (!item.subagent) return item.plainName ?? item.name;
+  const meta = item.run?.meta;
+  const member = item.agent && agentMember(room, item.agent);
+  const name = (member && getMemberDisplayName(room, member.userId)) || item.agent || item.name;
+  if (meta) return meta.title || meta.task?.split('\n', 1)[0] || name;
+  const identity = `${name} #${item.sessionTag ?? item.jobId.slice(-8)}`;
+  return item.hint?.title ? `${item.hint.title} · ${identity}` : identity;
 };
 
 const NO_LOOKUPS: BackgroundJobLookups = {
@@ -211,6 +230,9 @@ export const presentBackgroundJobs = (
     else if (stopping) state = 'stopping';
     else if (waitingOn !== undefined) state = 'waiting';
     const name = jobName(job, t, joined.workflowRun);
+    const subagent = job.kind === 'subagent';
+    const unframed = subagent && !joined.run;
+    const hint = unframed ? lookups.subagentHintFor?.(job) : undefined;
     return {
       jobId: job.jobId,
       name,
@@ -223,7 +245,10 @@ export const presentBackgroundJobs = (
       stopping,
       finished,
       state,
-      subagent: job.kind === 'subagent',
+      subagent,
+      ...(subagent && job.run && job.subagent && job.run !== job.subagent ? { resumed: true } : {}),
+      ...(unframed ? { sessionTag: (job.subagent ?? job.jobId).slice(-8) } : {}),
+      ...(hint ? { hint } : {}),
       threadId: job.threadId,
       startedAt: Date.parse(job.startedAt),
       depth: 0,
