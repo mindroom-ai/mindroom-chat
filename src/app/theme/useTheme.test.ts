@@ -5,11 +5,10 @@ import type { ClientConfig } from '../config/useClientConfig';
 import {
   DarkTheme,
   GreenTheme,
-  LightTheme,
   SilverTheme,
   THEMES,
   availableThemesAtom,
-  customThemeAtom,
+  deploymentThemesAtom,
   deploymentDefaultTheme,
   effectiveThemeSettings,
   resolveChosenTheme,
@@ -103,21 +102,21 @@ describe('the configured theme', () => {
     defaultTheme: 'custom',
     customTheme: { dark, fonts: { mono: 'Menlo' } },
   });
-  const light = resolveDeploymentThemes(config(false)).customTheme;
-  const dark = resolveDeploymentThemes(config(true)).customTheme;
+  const light = resolveDeploymentThemes(config(false));
+  const dark = resolveDeploymentThemes(config(true));
 
   it('inserts at the end of its kind without touching the built-in catalog', () => {
     const store = createStore();
     expect(store.get(availableThemesAtom)).toBe(THEMES);
-    store.set(customThemeAtom, light);
+    store.set(deploymentThemesAtom, light);
     expect(store.get(availableThemesAtom)).toEqual([
       ...THEMES.filter((theme) => theme.kind === 'light'),
-      light,
+      light.customTheme,
       ...THEMES.filter((theme) => theme.kind === 'dark'),
     ]);
-    store.set(customThemeAtom, dark);
-    expect(store.get(availableThemesAtom)).toEqual([...THEMES, dark]);
-    store.set(customThemeAtom, undefined);
+    store.set(deploymentThemesAtom, dark);
+    expect(store.get(availableThemesAtom)).toEqual([...THEMES, dark.customTheme]);
+    store.set(deploymentThemesAtom, resolveDeploymentThemes(undefined));
     expect(store.get(availableThemesAtom)).toBe(THEMES);
     expect(THEMES).toHaveLength(23);
   });
@@ -141,26 +140,25 @@ describe('the configured theme', () => {
     }
   });
 
-  it('ignores removed and wrong-kind picks before deciding if a user has made a choice', () => {
+  it('honors the system switch when the stored Custom pick no longer fits its slot', () => {
     const saved = Object.freeze({ useSystemTheme: true, darkThemeId: 'custom-theme' });
-    expect(effectiveThemeSettings(saved, undefined, dark)).toBe(saved);
-    expect(effectiveThemeSettings(saved, GreenTheme)).toMatchObject({
-      useSystemTheme: false,
-      themeId: GreenTheme.id,
-    });
-    expect(effectiveThemeSettings(saved, GreenTheme, light)).toMatchObject({
-      useSystemTheme: false,
-      themeId: GreenTheme.id,
-    });
-    expect(resolveChosenTheme(saved, 'dark', light)).toBe(DarkTheme);
-    expect(resolveChosenTheme({ useSystemTheme: false, themeId: saved.darkThemeId })).toBe(
-      LightTheme
-    );
-    expect(
-      resolveChosenTheme({ useSystemTheme: false, themeId: saved.darkThemeId }, 'dark', light)
-    ).toBe(light);
-    expect(withSystemTheme(saved, GreenTheme, true, light).darkThemeId).toBe(GreenTheme.id);
-    expect(withSystemTheme(saved, GreenTheme, true, dark).darkThemeId).toBe('custom-theme');
+    expect(effectiveThemeSettings(saved, undefined, dark.customTheme)).toBe(saved);
+
+    const afterFlip = effectiveThemeSettings(saved, light.deploymentTheme, light.customTheme);
+    expect(afterFlip).toMatchObject({ useSystemTheme: true, lightThemeId: 'custom-theme' });
+    expect(afterFlip.darkThemeId).toBeUndefined();
+    expect(resolveChosenTheme(afterFlip, 'dark', light.customTheme)).toBe(DarkTheme);
+    expect(resolveChosenTheme(afterFlip, 'light', light.customTheme)).toBe(light.customTheme);
     expect(saved.darkThemeId).toBe('custom-theme');
+  });
+
+  it('fills the default slot on a system switch only when the stored pick is unavailable for it', () => {
+    const saved = { useSystemTheme: false, darkThemeId: 'custom-theme' };
+    expect(withSystemTheme(saved, GreenTheme, true, light.customTheme).darkThemeId).toBe(
+      GreenTheme.id
+    );
+    expect(withSystemTheme(saved, GreenTheme, true, dark.customTheme).darkThemeId).toBe(
+      'custom-theme'
+    );
   });
 });

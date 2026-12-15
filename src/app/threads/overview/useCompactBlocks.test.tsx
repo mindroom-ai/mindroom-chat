@@ -674,6 +674,24 @@ it('cancels pending measurement while collapsed and catches up on current rows a
   expect(anchor(view, '$row60')?.getBoundingClientRect().top).toBeCloseTo(0, 0);
 });
 
+it('remeasures offscreen code when the custom mono stack changes without changing the theme ID', () => {
+  const root = document.documentElement;
+  const { view, rerender } = mount();
+  tick(12);
+  const extent = spacerHeight(view);
+  const originalHeight = height('$row60');
+  expect(anchor(view, '$row60')).toBeNull();
+  try {
+    grown.add('$row60');
+    root.style.setProperty('--font-mono', 'Menlo');
+    rerender();
+    tick(12);
+    expect(spacerHeight(view)).toBe(extent + height('$row60') - originalHeight);
+  } finally {
+    root.style.removeProperty('--font-mono');
+  }
+});
+
 it.each(['paused', 'hidden'] as const)(
   'remeasures a font loaded while %s only on return',
   (mode) => {

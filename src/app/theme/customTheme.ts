@@ -41,7 +41,7 @@ const translucentColor = (value: string): string | undefined => {
   return undefined;
 };
 
-const unquotedFamily = /^[A-Za-z0-9_-]+(?:\s+[A-Za-z0-9_-]+)*$/;
+const familyIdent = /^(?:[A-Za-z_]|-[A-Za-z_])[A-Za-z0-9_-]*$/;
 const quotedFamily = /^'[\p{L}\p{N} _.-]+'$|^"[\p{L}\p{N} _.-]+"$/u;
 const reservedFamily = /^(?:inherit|initial|unset|revert|revert-layer|default|none)$/i;
 const fontStack = (value: unknown): string | undefined => {
@@ -51,7 +51,9 @@ const fontStack = (value: unknown): string | undefined => {
   const families = trimmed.split(',').map((family) => family.trim());
   if (
     !families.every(
-      (item) => quotedFamily.test(item) || (unquotedFamily.test(item) && !reservedFamily.test(item))
+      (item) =>
+        quotedFamily.test(item) ||
+        (!reservedFamily.test(item) && item.split(/ +/).every((word) => familyIdent.test(word)))
     )
   ) {
     return undefined;

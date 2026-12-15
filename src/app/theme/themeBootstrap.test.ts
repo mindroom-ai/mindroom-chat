@@ -158,9 +158,12 @@ describe('themeBootstrap', () => {
     expect(body.style.getPropertyValue('--unrelated')).toBe('keep');
   });
 
-  it('uses a new default when Custom is gone without rewriting the saved choice', () => {
+  it.each([
+    { config: {}, id: 'dark-theme' },
+    { config: { defaultTheme: 'silver' }, id: 'silver-theme' },
+  ])('uses $id when fixed Custom is gone without rewriting the saved choice', ({ config, id }) => {
     setStoredSessionStore(ACTIVE_SESSION_STORE);
-    setStoredSettings({ useSystemTheme: true, darkThemeId: 'custom-theme' });
+    setStoredSettings({ useSystemTheme: false, themeId: 'custom-theme' });
     setCachedConfig({
       defaultTheme: 'custom',
       customTheme: { dark: true, fonts: { mono: 'Menlo' } },
@@ -168,8 +171,8 @@ describe('themeBootstrap', () => {
     setMatchMedia(true);
     expectInitialTheme('custom-theme', '/');
     const before = localStorage.getItem('settings');
-    setCachedConfig({ defaultTheme: 'silver' });
-    expectInitialTheme('silver-theme', '/');
+    setCachedConfig(config);
+    expectInitialTheme(id, '/');
     expect(localStorage.getItem('settings')).toBe(before);
   });
 
@@ -216,14 +219,14 @@ describe('themeBootstrap', () => {
     expectInitialTheme('dark-theme');
   });
 
-  it('falls back to light-theme when useSystemTheme is false and themeId is missing', () => {
+  it('falls back to the system theme when useSystemTheme is false and themeId is missing', () => {
     setMatchMedia(true);
     setStoredSessionStore(ACTIVE_SESSION_STORE);
     setStoredSettings({
       useSystemTheme: false,
     });
 
-    expectInitialTheme('light-theme');
+    expectInitialTheme('dark-theme');
   });
 
   it('uses darkThemeId when useSystemTheme is true and the system theme is dark', () => {
@@ -248,13 +251,13 @@ describe('themeBootstrap', () => {
   });
 
   it.each(['purple-theme', 'toString'])(
-    'falls back to light-theme when the fixed theme id is %s',
+    'falls back to the system theme when the fixed theme id is %s',
     (themeId) => {
       setMatchMedia(true);
       setStoredSessionStore(ACTIVE_SESSION_STORE);
       setStoredSettings({ useSystemTheme: false, themeId });
 
-      expectInitialTheme('light-theme');
+      expectInitialTheme('dark-theme');
     }
   );
 

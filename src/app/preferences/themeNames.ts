@@ -39,8 +39,14 @@ export const CUSTOM_THEME_NAME = 'custom' as const;
 export const CUSTOM_THEME_ID = 'custom-theme' as const;
 export type AppThemeName = ThemeName | typeof CUSTOM_THEME_NAME;
 
-const carriesOneOf = (names: readonly ThemeName[], kind: 'light' | 'dark'): string =>
-  `:is(${names.map((name) => `.${name}-theme`).join(', ')}, .${CUSTOM_THEME_ID}:where([data-theme-kind="${kind}"]))`;
+const carriesOneOf = (names: readonly ThemeName[], kind?: 'light' | 'dark'): string => {
+  const classes = names.map((name) => `.${name}-theme`);
+  if (kind) classes.push(`.${CUSTOM_THEME_ID}:where([data-theme-kind="${kind}"])`);
+  return `:is(${classes.join(', ')})`;
+};
+
+/** Selects built-in dark themes, for styles that depend on their specific colors. */
+export const BUILTIN_DARK_THEMES = carriesOneOf(DARK_THEME_NAMES);
 
 /** Selects an element that carries a light theme's ID class. */
 export const LIGHT_THEMES = carriesOneOf(LIGHT_THEME_NAMES, 'light');

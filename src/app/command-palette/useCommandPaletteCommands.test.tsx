@@ -10,8 +10,12 @@ import type { RoomCommand } from '../navigation/roomCommands';
 import { MessageLayout, settingsAtom } from '../preferences/settings';
 import type { SettingsContext } from '../preferences/settingsRegistry';
 import type { SettingsSearchValues } from '../settings/settingsSearchIndex';
-import { deploymentCustomTheme } from '../theme/customTheme';
-import { THEMES, customThemeAtom, themePreviewAtom } from '../theme/useTheme';
+import {
+  THEMES,
+  deploymentThemesAtom,
+  resolveDeploymentThemes,
+  themePreviewAtom,
+} from '../theme/useTheme';
 import { roomToUnreadAtom } from '../matrix/state/roomToUnread';
 import { commandPaletteSearchConfig, matchCommandPaletteSection } from './commandPaletteSearch';
 import type { CommandPaletteActionItem, Executable } from './commandPaletteTypes';
@@ -224,12 +228,12 @@ describe('useCommandPaletteCommands pages', () => {
 
   it('adds a custom choice live, previews without saving, and removes the row when unavailable', () => {
     const { store, result } = render();
-    const custom = deploymentCustomTheme({ customTheme: { fonts: { body: 'Georgia' } } });
+    const custom = resolveDeploymentThemes({ customTheme: { fonts: { body: 'Georgia' } } });
     const rows = () => result.current.pages.theme.items;
     const id = 'theme:custom-theme';
     expect(rows().some((item) => item.id === id)).toBe(false);
     const before = store.get(settingsAtom);
-    act(() => store.set(customThemeAtom, custom));
+    act(() => store.set(deploymentThemesAtom, custom));
     const row = find(rows(), id);
     expect(row.title).toBe('Custom');
     let end: (() => void) | undefined;
@@ -244,7 +248,7 @@ describe('useCommandPaletteCommands pages', () => {
       themeId: 'custom-theme',
       useSystemTheme: false,
     });
-    act(() => store.set(customThemeAtom, undefined));
+    act(() => store.set(deploymentThemesAtom, resolveDeploymentThemes(undefined)));
     expect(rows().some((item) => item.id === id)).toBe(false);
   });
 

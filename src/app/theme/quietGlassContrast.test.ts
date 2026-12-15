@@ -3,7 +3,13 @@ import { type StyleRule } from '@vanilla-extract/css';
 import chroma from 'chroma-js';
 import { color } from 'folds';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { ALL_THEME_NAMES, DARK_THEME_NAMES, DARK_THEMES } from '../preferences/themeNames';
+import {
+  ALL_THEME_NAMES,
+  BUILTIN_DARK_THEMES,
+  CUSTOM_THEME_ID,
+  DARK_THEME_NAMES,
+  DARK_THEMES,
+} from '../preferences/themeNames';
 
 // Read the actual rules and resolved palette values, not a second table of expected colors.
 const rules = new Map<string, StyleRule>();
@@ -35,6 +41,30 @@ const contrast = (text: string, background: string, context: string) => {
 };
 const neutralGroups = [color.Background, color.Surface, color.SurfaceVariant];
 
+const solidButton = (tone: 'primary' | 'critical', onMain: string) => {
+  const solid = buttonClass({ tone, fill: 'Solid' })
+    .split(' ')
+    .map((cls) => rules.get(cls))
+    .find((rule) => rule?.color === onMain);
+  if (!solid) throw new Error(`Missing solid ${tone} recipe`);
+  return solid;
+};
+
+it.each(['primary', 'critical'] as const)(
+  'keeps Dark Custom solid %s buttons on the palette',
+  (tone) => {
+    const { Main, MainHover, MainActive, OnMain } =
+      tone === 'primary' ? color.Primary : color.Critical;
+    const solid = solidButton(tone, OnMain);
+    expect(solid.backgroundColor).toBe(Main);
+    expect(solid.selectors?.['&:not(:disabled):hover']?.backgroundColor).toBe(MainHover);
+    expect(solid.selectors?.['&:not(:disabled):active']?.backgroundColor).toBe(MainActive);
+    expect(
+      Object.keys(solid.selectors ?? {}).some((selector) => selector.includes(CUSTOM_THEME_ID))
+    ).toBe(false);
+  }
+);
+
 describe.each(ALL_THEME_NAMES)('%s Quiet Glass contrast', (name) => {
   const resolve = (value: string) => {
     const selector = themeClasses[name];
@@ -50,16 +80,14 @@ describe.each(ALL_THEME_NAMES)('%s Quiet Glass contrast', (name) => {
       for (const { Container } of neutralGroups) {
         contrast(resolve(accent.Main), resolve(Container), `${name} ${Container}`);
       }
-      const classes = buttonClass({ tone, fill: 'Solid' }).split(' ');
-      const solid = classes
-        .map((cls) => rules.get(cls))
-        .find((rule) => rule?.color === accent.OnMain);
-      if (!solid) throw new Error(`Missing solid ${tone} recipe`);
+      const solid = solidButton(tone, accent.OnMain);
       for (const state of ['', ':not(:disabled):hover', ':not(:disabled):active']) {
         const selector = `&${state}`;
-        const dark = isDark(name) ? solid.selectors?.[`${DARK_THEMES} ${selector}`] : undefined;
+        const dark = isDark(name)
+          ? solid.selectors?.[`${BUILTIN_DARK_THEMES} ${selector}`]
+          : undefined;
         const foreground = isDark(name)
-          ? (solid.selectors?.[`${DARK_THEMES} &`]?.color ?? solid.color)
+          ? (solid.selectors?.[`${BUILTIN_DARK_THEMES} &`]?.color ?? solid.color)
           : solid.color;
         const fill =
           dark?.backgroundColor ??

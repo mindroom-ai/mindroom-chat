@@ -13,7 +13,7 @@ import { parkLiveCapture } from '../composer/capture/liveCapture';
 import {
   ThemeContextProvider,
   customThemeAtom,
-  deploymentThemeAtom,
+  deploymentThemesAtom,
   getThemeById,
   resolveDeploymentThemes,
   themePreviewAtom,
@@ -121,14 +121,12 @@ function AppRouter({ clientConfig }: { clientConfig: ClientConfig }) {
   useLayoutEffect(() => {
     if (pageTitle !== undefined) document.title = pageTitle;
   }, [pageTitle]);
-  // The configured default theme, which the theme above had from the configuration loaded last.
-  const setDeploymentTheme = useSetAtom(deploymentThemeAtom);
-  const setCustomTheme = useSetAtom(customThemeAtom);
-  const { customTheme, deploymentTheme } = resolveDeploymentThemes(clientConfig);
+  // Replace the last configuration's default and Custom choice together.
+  const setDeploymentThemes = useSetAtom(deploymentThemesAtom);
+  const deploymentThemes = resolveDeploymentThemes(clientConfig);
   useLayoutEffect(() => {
-    setCustomTheme(customTheme);
-    setDeploymentTheme(deploymentTheme);
-  }, [setCustomTheme, customTheme, setDeploymentTheme, deploymentTheme]);
+    setDeploymentThemes(deploymentThemes);
+  }, [setDeploymentThemes, deploymentThemes]);
   return (
     <ScreenSizeProvider value={screenSize}>
       {/* Each new location renders at once, as before React Router 7, which would otherwise make

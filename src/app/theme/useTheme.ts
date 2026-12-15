@@ -110,7 +110,7 @@ const themeOfKind = (
   return theme?.kind === kind ? theme : undefined;
 };
 
-// A removed custom theme or one whose kind changed doesn't count as a pick. Don't rewrite storage.
+// Unavailable picks aren't applied, but still record the user's intent in the stored settings.
 const validPicks = <T extends ThemeSettings>(settings: T, customTheme?: Theme): T => {
   const themeId = getThemeById(settings.themeId, customTheme)?.id;
   const lightThemeId = themeOfKind(settings.lightThemeId, ThemeKind.Light, customTheme)?.id;
@@ -133,9 +133,10 @@ export const effectiveThemeSettings = <T extends ThemeSettings>(
   deploymentTheme: Theme | undefined,
   customTheme?: Theme
 ): T => {
+  const hasStoredPick = Boolean(settings.themeId || settings.lightThemeId || settings.darkThemeId);
   settings = validPicks(settings, customTheme);
   if (!deploymentTheme) return settings;
-  if (!settings.themeId && !settings.lightThemeId && !settings.darkThemeId) {
+  if (!hasStoredPick) {
     return { ...settings, useSystemTheme: false, themeId: deploymentTheme.id };
   }
   const kindPick = deploymentTheme.kind === ThemeKind.Dark ? 'darkThemeId' : 'lightThemeId';
@@ -146,22 +147,15 @@ export const effectiveThemeSettings = <T extends ThemeSettings>(
   };
 };
 
-const NOT_SET = Symbol('not set');
+// Start with a single cached snapshot until the app shell supplies the fresh one.
+const liveDeploymentThemesAtom = atom<DeploymentThemes | undefined>(undefined);
+export const deploymentThemesAtom = atom(
+  (get) => get(liveDeploymentThemesAtom) ?? resolveDeploymentThemes(readCachedClientConfig()),
+  (_get, set, themes: DeploymentThemes) => set(liveDeploymentThemesAtom, themes)
+);
 
-// Start with the cached configuration until the app shell supplies the fresh one.
-const deploymentThemeSlot = (key: keyof DeploymentThemes) => {
-  const slot = atom<Theme | undefined | typeof NOT_SET>(NOT_SET);
-  return atom(
-    (get) => {
-      const stored = get(slot);
-      return stored === NOT_SET ? resolveDeploymentThemes(readCachedClientConfig())[key] : stored;
-    },
-    (_get, set, theme: Theme | undefined) => set(slot, theme)
-  );
-};
-
-export const deploymentThemeAtom = deploymentThemeSlot('deploymentTheme');
-export const customThemeAtom = deploymentThemeSlot('customTheme');
+export const deploymentThemeAtom = atom((get) => get(deploymentThemesAtom).deploymentTheme);
+export const customThemeAtom = atom((get) => get(deploymentThemesAtom).customTheme);
 
 export const availableThemesAtom = atom((get) => {
   const customTheme = get(customThemeAtom);
@@ -171,9 +165,10 @@ export const availableThemesAtom = atom((get) => {
 });
 
 /** The settings with the theme settings in effect (`effectiveThemeSettings`). */
-export const themeSettingsAtom = atom((get) =>
-  effectiveThemeSettings(get(settingsAtom), get(deploymentThemeAtom), get(customThemeAtom))
-);
+export const themeSettingsAtom = atom((get) => {
+  const { deploymentTheme, customTheme } = get(deploymentThemesAtom);
+  return effectiveThemeSettings(get(settingsAtom), deploymentTheme, customTheme);
+});
 
 /**
  * The ID of a theme the app shows for a look in place of the chosen one, which stays stored: the
@@ -199,7 +194,11 @@ export const resolveChosenTheme = (
   systemKind?: ThemeKind,
   customTheme?: Theme
 ): Theme => {
-  if (!settings.useSystemTheme) return getThemeById(settings.themeId, customTheme) ?? LightTheme;
+  if (!settings.useSystemTheme) {
+    return (
+      getThemeById(settings.themeId, customTheme) ?? resolveSignedOutTheme(undefined, systemKind)
+    );
+  }
   return (systemKind ?? readSystemThemeKind()) === ThemeKind.Dark
     ? (themeOfKind(settings.darkThemeId, ThemeKind.Dark, customTheme) ?? DarkTheme)
     : (themeOfKind(settings.lightThemeId, ThemeKind.Light, customTheme) ?? LightTheme);

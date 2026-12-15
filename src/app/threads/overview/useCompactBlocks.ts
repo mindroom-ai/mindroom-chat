@@ -394,7 +394,7 @@ export function useCompactBlocks(options: Options) {
     let snapshot: LayoutSnapshot | undefined;
     let savedAnchorTop: number | undefined;
     let firstUnknownTop: number | undefined;
-    const scanLayout = (inputs: string, styleKey: string, width: number, fontRevision: number) => {
+    const scanLayout = (inputs: string, styleKey: string, width: number, fontKey: string) => {
       let styleCache = geometry.styleCache;
       if (!styleCache || styleCache.key !== styleKey) {
         const style = getComputedStyle(content);
@@ -407,7 +407,7 @@ export function useCompactBlocks(options: Options) {
         geometry.styleCache = styleCache;
       }
       const measuredGap = styleCache.gap;
-      const metrics = `${width}|${styleCache.fontFamily}|${styleCache.fontSize}|${measuredGap}|${fontRevision}`;
+      const metrics = `${width}|${styleCache.fontFamily}|${styleCache.fontSize}|${measuredGap}|${fontKey}`;
       let changed = metrics !== geometry.metrics;
       if (changed) fresh.clear();
       const { top } = view.getBoundingClientRect();
@@ -500,7 +500,9 @@ export function useCompactBlocks(options: Options) {
         const fontRevision = readFontRevision();
         const inputs = `${width}|${height}|${clientHeight}|${fontRevision}`;
         const root = document.documentElement;
-        const styleKey = `${fontRevision}|${root.style.fontSize}|${root.className}|${content.className}|${content.style.fontSize}|${content.style.fontFamily}|${content.style.rowGap}`;
+        // Mono can change a code block's wrap without changing the list's computed family.
+        const fontKey = `${fontRevision}|${root.style.getPropertyValue('--font-body')}|${root.style.getPropertyValue('--font-mono')}`;
+        const styleKey = `${fontKey}|${root.style.fontSize}|${root.className}|${content.className}|${content.style.fontSize}|${content.style.fontFamily}|${content.style.rowGap}`;
         const valid = snapshot?.inputs === inputs && snapshot.styleKey === styleKey;
         // ResizeObserver also reports size changes the commit just measured, including probes.
         if (reason === 'check' && valid) return false;
@@ -511,7 +513,7 @@ export function useCompactBlocks(options: Options) {
         }
         let discovered = false;
         if (reason === 'scroll' && valid) measuredTop = view.scrollTop;
-        else discovered = scanLayout(inputs, styleKey, width, fontRevision);
+        else discovered = scanLayout(inputs, styleKey, width, fontKey);
         const changed = layout(clientHeight, discovered);
         pending ||= changed;
         return changed;

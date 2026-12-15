@@ -142,8 +142,21 @@ describe('resolveCustomTheme', () => {
   });
 
   it.each([
+    "'3270', monospace",
+    '-apple-system, BlinkMacSystemFont, sans-serif',
+    'Segoe UI, sans-serif',
+  ])('accepts valid CSS family identifiers or quoted names: %s', (body) => {
+    expect(resolve({ fonts: { body } })?.fonts?.body).toBe(body);
+  });
+
+  it.each([
     '',
     'Menlo,, monospace',
+    '3270, monospace',
+    '-3, monospace',
+    '--foo, sans-serif',
+    '-, monospace',
+    'Font 3270, monospace',
     'Menlo, Revert-Layer',
     'NONE',
     'initial',

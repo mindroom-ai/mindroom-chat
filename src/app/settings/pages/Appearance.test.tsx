@@ -4,8 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { Provider, createStore } from 'jotai';
 import { afterEach, expect, it, vi } from 'vitest';
 import { settingsAtom } from '../../preferences/settings';
-import { deploymentCustomTheme } from '../../theme/customTheme';
-import { customThemeAtom } from '../../theme/useTheme';
+import { deploymentThemesAtom, resolveDeploymentThemes } from '../../theme/useTheme';
 import { Appearance } from './Appearance';
 
 vi.mock('react-i18next', async (original) => {
@@ -28,8 +27,8 @@ it('offers Custom only for its kind, and falls back visibly after the deployment
   const store = createStore();
   const setCustom = (dark: boolean) =>
     store.set(
-      customThemeAtom,
-      deploymentCustomTheme({
+      deploymentThemesAtom,
+      resolveDeploymentThemes({
         customTheme: { dark, fonts: { body: 'Georgia' } },
       })
     );

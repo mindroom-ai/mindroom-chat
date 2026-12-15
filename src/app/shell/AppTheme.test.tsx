@@ -11,14 +11,13 @@ import {
   LightTheme,
   MidnightTheme,
   SilverTheme,
-  customThemeAtom,
-  deploymentThemeAtom,
+  deploymentThemesAtom,
+  resolveDeploymentThemes,
   themePreviewAtom,
   useTheme,
 } from '../theme/useTheme';
 import { getSettings, settingsAtom } from '../preferences/settings';
 import { putSession, removeSession } from '../matrix/session/sessions';
-import { deploymentCustomTheme } from '../theme/customTheme';
 import { applyAppTheme } from '../theme/appliedTheme';
 import * as nativeSso from '../native/nativeSso';
 import App, { AppTheme } from './App';
@@ -33,9 +32,9 @@ vi.mock('./Router', () => ({
   createRouter: vi.fn(),
 }));
 
-vi.mock('../config/ClientConfigLoader', () => ({
+vi.mock('../config/ClientConfigLoader', async (original) => ({
+  ...(await original<typeof import('../config/ClientConfigLoader')>()),
   ClientConfigLoader: () => <div>App shell</div>,
-  readCachedClientConfig: () => undefined,
 }));
 
 vi.mock('../desktop-profiles/ProfilesHost', () => {
@@ -156,29 +155,57 @@ describe('AppTheme', () => {
     expect(providedTheme(renderer)).toBe(DarkTheme.id);
   });
 
-  it('reapplies a chosen or previewed Custom on same-ID config updates', () => {
+  it('reapplies a preview on same-ID config updates and ends it if Custom is removed', () => {
     installColorScheme(false);
     signIn();
     const store = createStore();
-    const first = deploymentCustomTheme({ customTheme: { fonts: { mono: 'Menlo' } } });
-    const next = deploymentCustomTheme({ customTheme: { fonts: { mono: 'Consolas' } } });
-    store.set(customThemeAtom, first);
-    store.set(settingsAtom, { ...getSettings(), useSystemTheme: false, themeId: 'custom-theme' });
-    const renderer = renderTheme(store);
-    expect(lastApplied()).toBe(first);
-    act(() => store.set(customThemeAtom, next));
-    expect(lastApplied()).toBe(next);
-    expect(providedTheme(renderer)).toBe('custom-theme');
-
-    act(() => {
-      store.set(settingsAtom, { ...getSettings(), useSystemTheme: false, themeId: DarkTheme.id });
-      store.set(themePreviewAtom, 'custom-theme');
-    });
-    expect(lastApplied()).toBe(next);
-    act(() => store.set(customThemeAtom, first));
-    expect(lastApplied()).toBe(first);
-    act(() => store.set(customThemeAtom, undefined));
+    const first = resolveDeploymentThemes({ customTheme: { fonts: { mono: 'Menlo' } } });
+    const next = resolveDeploymentThemes({ customTheme: { fonts: { mono: 'Consolas' } } });
+    store.set(deploymentThemesAtom, first);
+    store.set(settingsAtom, { ...getSettings(), useSystemTheme: false, themeId: DarkTheme.id });
+    store.set(themePreviewAtom, 'custom-theme');
+    renderTheme(store);
+    expect(lastApplied()).toBe(first.customTheme);
+    act(() => store.set(deploymentThemesAtom, next));
+    expect(lastApplied()).toBe(next.customTheme);
+    act(() => store.set(deploymentThemesAtom, resolveDeploymentThemes(undefined)));
     expect(lastApplied()).toBe(DarkTheme);
+  });
+
+  it('replaces cached Custom live, including a kind flip and removal, without rewriting the system pick', () => {
+    const changeScheme = installColorScheme(true);
+    signIn();
+    const store = createStore();
+    const config = (dark: boolean, mono: string) => ({
+      defaultTheme: 'custom',
+      customTheme: { dark, fonts: { mono } },
+    });
+    localStorage.setItem(
+      'io.mindroom.client-config:/config.json',
+      JSON.stringify(config(true, 'Menlo'))
+    );
+    store.set(settingsAtom, {
+      ...getSettings(),
+      useSystemTheme: true,
+      darkThemeId: 'custom-theme',
+    });
+    const saved = localStorage.getItem('settings');
+    renderTheme(store);
+    expect(lastApplied()).toMatchObject({ name: 'custom', kind: 'dark', fonts: { mono: 'Menlo' } });
+
+    const fresh = resolveDeploymentThemes(config(true, 'Consolas'));
+    act(() => store.set(deploymentThemesAtom, fresh));
+    expect(lastApplied()).toBe(fresh.customTheme);
+
+    const light = resolveDeploymentThemes(config(false, 'Monaco'));
+    act(() => store.set(deploymentThemesAtom, light));
+    expect(lastApplied()).toBe(DarkTheme);
+    act(() => changeScheme(false));
+    expect(lastApplied()).toBe(light.customTheme);
+
+    act(() => store.set(deploymentThemesAtom, resolveDeploymentThemes({})));
+    expect(lastApplied()).toBe(LightTheme);
+    expect(localStorage.getItem('settings')).toBe(saved);
   });
 
   it('follows the system switching between light and dark', () => {
@@ -220,7 +247,7 @@ describe('AppTheme', () => {
   it("shows the deployment's default theme signed out and until a theme is picked", () => {
     installColorScheme(false);
     const store = createStore();
-    store.set(deploymentThemeAtom, GreenTheme);
+    store.set(deploymentThemesAtom, resolveDeploymentThemes({ defaultTheme: 'green' }));
     store.set(settingsAtom, { ...getSettings(), useSystemTheme: true });
     renderTheme(store);
     expect(lastApplied()).toBe(GreenTheme);
