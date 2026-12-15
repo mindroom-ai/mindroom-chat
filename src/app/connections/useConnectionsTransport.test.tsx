@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../config/useClientConfig';
 import { putSession } from '../matrix/session/sessions';
+import { deferred } from '../threads/open/test-utils/deferred';
 import { useConnectionsTransport } from './useConnectionsTransport';
 
 const matrix = 'https://matrix.example.org';
@@ -169,8 +170,8 @@ it('does not replay an unauthorized mutation', async () => {
 it.each(['account', 'server'])(
   'aborts a pending mutation on %s switch and cannot use its old scope',
   async (change) => {
-    const reply = Promise.withResolvers<Response>();
-    const started = Promise.withResolvers<void>();
+    const reply = deferred<Response>();
+    const started = deferred<void>();
     const fetch = fixture({
       mutation: () => {
         started.resolve();

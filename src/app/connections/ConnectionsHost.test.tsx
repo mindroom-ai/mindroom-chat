@@ -8,6 +8,7 @@ import type { ReactNode } from 'react';
 import { settingsModalAtom } from '../navigation/settingsModal';
 import { useHistoryStackRecorder } from '../routes/historyStack';
 import { MindroomServerError } from '../lib/mindroomRequestError';
+import { deferred } from '../threads/open/test-utils/deferred';
 import { ConnectionsPage } from './ConnectionsPage';
 import type { ConnectionsTransport } from './connectionsTransport';
 
@@ -138,7 +139,7 @@ const visit = (entry: string) => {
     </MemoryRouter>
   );
 };
-const picker = () => screen.getByRole('combobox', { name: 'mindroomUi.agentAudit.server' });
+const picker = () => screen.getByRole('combobox', { name: 'sharedUi.serverPicker.server' });
 
 afterEach(() => {
   cleanup();
@@ -191,7 +192,7 @@ it('requires a trusted choice for an unmatched hint, and does not substitute a r
 it('drops a late identity on server switch and refuses to mount for another Matrix user', async () => {
   origins = [first, second];
   transports = {};
-  const late = Promise.withResolvers<unknown>();
+  const late = deferred<unknown>();
   fixture(first, () => late.promise);
   fixture(second, async () => ({ ...me, matrix_user_id: '@other:example.org' }), 2);
   visit(`/manage-connections/?view=overview&server=${encodeURIComponent(first)}`);

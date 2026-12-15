@@ -68,12 +68,11 @@ function SignedInConnections() {
     if (nextView === view && nextAgent === agentName) return;
     void routerNavigate(getConnectionsPath(nextView, { server: origin, agent: nextAgent }));
   };
-  const serverLabel = t('mindroomUi.agentAudit.server');
   const serverPicker =
     origins.length > 1 || (!origin && origins.length !== 0) ? (
       <NativeSelect
         className={css.ServerPicker}
-        ariaLabel={serverLabel}
+        ariaLabel={t('sharedUi.serverPicker.server')}
         value={origin ?? ''}
         onChange={(event) => {
           const next = origins.find((trusted) => trusted === event.currentTarget.value);
