@@ -155,6 +155,10 @@ describe('InviteNotifications', () => {
     expect(playChime).not.toHaveBeenCalled();
     expect(bodies()).toEqual([]);
 
+    const claim = vi.fn();
+    raiseOnce(ME, ['invite:!muted:example.org'], claim);
+    expect(claim).not.toHaveBeenCalled();
+
     // An expired device claim must not make an invite that is still listed new again.
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(Date.now() + MESSAGE_NOTIFY_MAX_AGE_MS + 1);

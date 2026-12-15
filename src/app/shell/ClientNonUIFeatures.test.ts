@@ -13,7 +13,7 @@ import {
 } from 'matrix-js-sdk';
 import { MemoryRouter } from 'react-router-dom';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import InviteSound from '../../../public/sound/invite.ogg';
 import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
@@ -60,11 +60,12 @@ function inviteClient(
 ) {
   const rooms = new Map(stored.map((room) => [room.roomId, room]));
   let syncState = initialState;
+  let syncData = { fromCache: initialState === SyncState.Prepared };
   const emitter = Object.assign(new EventEmitter(), {
     getRooms: () => [...rooms.values()],
     getRoom: (roomId: string) => rooms.get(roomId) ?? null,
     getSyncState: () => syncState,
-    getSyncStateData: () => ({ fromCache: syncState === SyncState.Prepared }),
+    getSyncStateData: () => syncData,
     getUserId: () => userId,
   });
   return {
@@ -83,8 +84,9 @@ function inviteClient(
     },
     serverSync() {
       const previous = syncState;
-      syncState = SyncState.Syncing;
-      emitter.emit(ClientEvent.Sync, syncState, previous, {});
+      syncState = SyncState.Prepared;
+      syncData = { fromCache: false };
+      emitter.emit(ClientEvent.Sync, syncState, previous, syncData);
     },
   };
 }
@@ -95,7 +97,7 @@ const inviteShell = (store: Store, client: MatrixClient, strict = false) => {
     { store },
     React.createElement(
       MatrixClientProvider,
-      { key: client.getUserId(), value: client },
+      { value: client },
       React.createElement(
         ClientBindAtoms,
         null,
@@ -143,26 +145,23 @@ describe('InviteNotifications', () => {
     const batched = inviteRoom('!batched-with-sync:server');
     const client = inviteClient('@starting:server', [stored], SyncState.Prepared);
 
-    const published = vi.fn();
-    const unsubscribe = store.sub(allInvitesAtom, published);
-    try {
-      await act(async () => {
-        renderer = create(inviteShell(store, client.mx));
-      });
-    } finally {
-      unsubscribe();
-    }
-    expect(store.get(allInvitesAtom)).toEqual([stored.roomId]);
-    expect(published).toHaveBeenCalledOnce();
+    const publications: string[][] = [];
+    onTestFinished(store.sub(allInvitesAtom, () => publications.push(store.get(allInvitesAtom))));
+    await act(async () => {
+      renderer = create(inviteShell(store, client.mx));
+    });
 
     await act(async () => client.storeRoom(before));
-    expect(store.get(allInvitesAtom)).toEqual([stored.roomId, before.roomId]);
     // React can render the SDK's last room event and sync completion together.
     await act(async () => {
       client.storeRoom(batched);
       client.serverSync();
     });
-    expect(store.get(allInvitesAtom)).toEqual([stored.roomId, before.roomId, batched.roomId]);
+    expect(publications).toEqual([
+      [stored.roomId],
+      [stored.roomId, before.roomId],
+      [stored.roomId, before.roomId, batched.roomId],
+    ]);
     expect(play).not.toHaveBeenCalled();
     expect(notificationMock).not.toHaveBeenCalled();
 
