@@ -93,11 +93,15 @@ test('Settings opens on Appearance with its pages under group headings', async (
   expect(
     await themeLabel.evaluate((label) => label.scrollWidth - label.clientWidth)
   ).toBeLessThanOrEqual(1);
-  const zoom = (await setting(dialog, 'pageZoom').getByRole('button').boundingBox())!;
-  const layout = (await setting(dialog, 'messageLayout').getByRole('button').boundingBox())!;
+  // Compare layout within the two rows, without the glass button's hover scaling.
+  const pickerLayout = (id: string) =>
+    setting(dialog, id).getByRole('button').evaluate((button: HTMLElement) => ({
+      width: button.offsetWidth,
+      left: button.offsetLeft,
+    }));
+  const zoom = await pickerLayout('pageZoom');
   expect(zoom.width).toBeGreaterThanOrEqual(160);
-  expect(layout.width).toBeCloseTo(zoom.width, 0);
-  expect(layout.x).toBeCloseTo(zoom.x, 0);
+  expect(await pickerLayout('messageLayout')).toEqual(zoom);
   await systemTheme.click();
   await expect(setting(dialog, 'lightTheme').getByRole('button')).toBeVisible();
   await expect(setting(dialog, 'darkTheme').getByRole('button')).toBeVisible();
