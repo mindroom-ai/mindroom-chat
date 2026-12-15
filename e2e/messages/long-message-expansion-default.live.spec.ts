@@ -123,7 +123,8 @@ const auditNativeWheel = (scroller: ElementHandle<HTMLElement>) =>
   scroller.evaluateHandle((scroll) => {
     const { __appScrollWrites: writes } = window as Window & { __appScrollWrites?: unknown[] };
     if (!Array.isArray(writes)) throw new Error('Scroll write probe missing');
-    if (scroll.dataset.e2eScroller !== '1') throw new Error('Ride sampler marked the wrong scroller');
+    if (scroll.dataset.e2eScroller !== '1')
+      throw new Error('Ride sampler marked the wrong scroller');
     const inputs: { deltaY: number; deltaMode: number; trusted: boolean }[] = [];
     const record = (event: WheelEvent) => {
       inputs.push({ deltaY: event.deltaY, deltaMode: event.deltaMode, trusted: event.isTrusted });
