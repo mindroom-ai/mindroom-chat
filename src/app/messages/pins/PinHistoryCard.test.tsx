@@ -47,8 +47,8 @@ const raw = (body = STALE) => ({
   content: { msgtype: 'm.text', body },
 });
 
-const knownReply = () => {
-  const event = raw();
+const knownReply = (body = STALE) => {
+  const event = raw(body);
   return new MatrixEvent({
     ...event,
     content: {
@@ -58,12 +58,12 @@ const knownReply = () => {
   });
 };
 
-const mount = (room: Room, ignored = new Set<string>()) =>
-  render(
-    <QueryClientProvider client={client}>
-      <PinHistoryCard room={room} actor={USER} at={1} target={TARGET} ignored={ignored} />
-    </QueryClientProvider>
-  );
+const preview = (room: Room, ignored: ReadonlySet<string>) => (
+  <QueryClientProvider client={client}>
+    <PinHistoryCard room={room} actor={USER} at={1} target={TARGET} ignored={ignored} />
+  </QueryClientProvider>
+);
+const mount = (room: Room, ignored = new Set<string>()) => render(preview(room, ignored));
 
 // jsdom does not synthesize the button's zero-detail click on Enter.
 const pressEnter = (button: HTMLElement) => {
@@ -187,23 +187,32 @@ it.each(['an unknown event', 'known room state'])(
 );
 
 it.each([false, true])(
-  'honors server ignore without retrying (local reply: %s)',
+  'honors server ignore until unignored without remounting (local reply: %s)',
   async (local) => {
     const room = new Room(ROOM, mx, USER);
     if (local) room.addKnownEvent(knownReply());
     const fetch = vi
       .spyOn(mx, 'fetchRoomEvent')
       .mockRejectedValueOnce({ errcode: 'M_SENDER_IGNORED' })
-      .mockResolvedValue(raw());
-    mount(room);
+      .mockResolvedValue(knownReply('Bring the new seed tray.').event);
+    const { rerender } = mount(room);
 
     const button = await screen.findByRole('button', { name: /Message unavailable/ });
-    expect(fetch).toHaveBeenCalledOnce();
     expect(button.getAttribute('aria-disabled')).toBe('true');
     expect(button.tabIndex).toBe(-1);
     expect(screen.queryByText(STALE, { exact: false })).toBeNull();
     pressEnter(button);
+
+    rerender(preview(room, new Set([AUTHOR, '@other:example.org'])));
+    pressEnter(button);
     expect(openPin).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledOnce();
+    rerender(preview(room, new Set(['@other:example.org'])));
+    const recovered = await screen.findByRole('button', { name: /Bring the new seed tray/ });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(recovered.getAttribute('aria-disabled')).toBe('false');
+    pressEnter(recovered);
+    expect(openPin).toHaveBeenCalledExactlyOnceWith(TARGET, '$root');
   }
 );
 
