@@ -23,15 +23,18 @@ export function CompactRoomSurface({
   props: RoomTimelineProps;
   state: RoomSurfaceState;
 }) {
-  const { room, eventId, focusEventInRoom, threadFilterState } = props;
+  const { room, eventId, focusEventInRoom, onOpenThread, threadFilterState } = props;
   const { resolved, statusMode, sortBy, sortDirection } = threadFilterState;
   const {
     threadIndex,
     env: { navigateRoomThread },
   } = state;
   const onThreadClick = useCallback(
-    (rootId: string) => navigateRoomThread(room.roomId, rootId),
-    [navigateRoomThread, room.roomId]
+    (rootId: string) => {
+      if (onOpenThread) onOpenThread(rootId);
+      else navigateRoomThread(room.roomId, rootId);
+    },
+    [navigateRoomThread, onOpenThread, room.roomId]
   );
   const paused = usePanePaused();
   const fallbackScrollStateRef = useRef<ScrollAnchorMemory>(new Map());

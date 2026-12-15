@@ -24,6 +24,8 @@ export type RoomTimelineProps = {
   findPaneRef?: RefObject<HTMLElement | null>;
   filterBarReveal?: ThreadListFindReveal & { scopeKey: string };
   room: Room;
+  /** The room view owns normal opens from its visible timeline and thread cards. */
+  onOpenThread?: (threadId: string) => void;
   roomOverviewReuse?: RoomOverviewReuse;
   /** True while the room is only shown underneath an uncommitted swipe back. */
   uncommittedBackPeek?: boolean;

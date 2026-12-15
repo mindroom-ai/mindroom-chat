@@ -528,13 +528,24 @@ describe('the second thread beside the open one', () => {
       }
     );
 
-    it('does not open a side panel card from another room', async () => {
-      await renderRoom('$a');
-      await toggleBoard();
-      expect(pressModEnter(focusCard('Other room thread'))).toBe(false);
-      expect(state.view?.shownPanel).toBe('test-board/threads');
-      expect(panel()).toBeNull();
-    });
+    it.each([false, true])(
+      'rejects a foreign plugin card with overview origin=%s',
+      async (overview) => {
+        if (overview) {
+          state.origin = withRoomThreadExitTargetState(undefined, {
+            roomId: '!r',
+            threadId: '$a',
+            exitPath: '/threads/',
+            returnToOrigin: true,
+          });
+        }
+        await renderRoom('$a');
+        await toggleBoard();
+        expect(pressModEnter(focusCard('Other room thread'))).toBe(false);
+        expect(state.view?.shownPanel).toBe('test-board/threads');
+        expect(panel()).toBeNull();
+      }
+    );
 
     it('does not open a card in a side panel that is still mounted but closing', async () => {
       vi.stubGlobal('matchMedia', () => ({ matches: false }));

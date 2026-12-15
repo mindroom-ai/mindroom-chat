@@ -655,7 +655,9 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
       const ids = liveFindIds.current;
       const preferredId = preferred?.dataset.messageId;
       const id = preferredId && ids.includes(preferredId) ? preferredId : ids[0];
-      if (id) env.navigateRoomThread(room.roomId, id);
+      if (!id) return;
+      if (props.onOpenThread) props.onOpenThread(id);
+      else env.navigateRoomThread(room.roomId, id);
     },
   });
   const filterBarShown = offersOverview && (!hiddenToolbar || find.findSearchRevealed);

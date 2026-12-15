@@ -708,6 +708,7 @@ export function RoomView(props: RoomViewProps) {
   const findEnabled = !hidden && !peekingOnly && !parentCollapsed && !parentPassive;
   const timelineProps: RoomTimelineProps = {
     room,
+    onOpenThread: threadState.handleOpenThread,
     findEnabled,
     findPaneRef: areaRef,
     filterBarReveal: { scopeKey, revealedScope, setRevealedScope },
