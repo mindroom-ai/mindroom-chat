@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { configClass, varsClass } from 'folds';
 
 const statusBarTheme = vi.hoisted(() => ({
@@ -9,7 +9,7 @@ const statusBarTheme = vi.hoisted(() => ({
 
 vi.mock('./statusBarTheme', () => statusBarTheme);
 
-import { DarkTheme, LightTheme, SilverTheme, THEMES } from './useTheme';
+import { DarkTheme, SilverTheme, THEMES } from './useTheme';
 import { applyAppTheme, subscribeAppliedTheme } from './appliedTheme';
 import { SESSION_STORE_KEY } from '../matrix/session/sessions';
 import { applyThemeToDom, resolveInitialTheme } from './themeBootstrap';
@@ -62,6 +62,8 @@ describe('themeBootstrap', () => {
     setMatchMedia(false);
     statusBarTheme.syncNativeStatusBarTheme.mockReset();
   });
+
+  afterEach(() => vi.restoreAllMocks());
 
   describe("with the deployment's default theme", () => {
     beforeEach(() => setCachedConfig({ defaultTheme: 'green' }));
@@ -267,8 +269,11 @@ describe('themeBootstrap', () => {
       useSystemTheme: false,
       themeId: 'butter-theme',
     });
+    const getItem = vi.spyOn(Storage.prototype, 'getItem');
 
     expectInitialTheme('light-theme', '/');
+    expect(getItem).toHaveBeenCalledWith(SESSION_STORE_KEY);
+    expect(getItem).not.toHaveBeenCalledWith('settings');
   });
 
   it('falls back to dark-theme on / when the session store exists but has no sessions', () => {
@@ -377,11 +382,14 @@ describe('themeBootstrap', () => {
         useSystemTheme: false,
         themeId: 'silver-theme',
       });
+      const getItem = vi.spyOn(Storage.prototype, 'getItem');
 
       expectInitialTheme('light-theme', pathname, hash);
 
       setMatchMedia(true);
       expectInitialTheme('dark-theme', pathname, hash);
+      expect(getItem).not.toHaveBeenCalledWith(SESSION_STORE_KEY);
+      expect(getItem).not.toHaveBeenCalledWith('settings');
     }
   );
 
@@ -389,7 +397,7 @@ describe('themeBootstrap', () => {
     setStoredSessionStore(ACTIVE_SESSION_STORE);
     setStoredSettings({ useSystemTheme: false, themeId: theme.id });
     const root = document.documentElement;
-    root.classList.add('desktop-shell', LightTheme.id, DarkTheme.id);
+    root.classList.add('desktop-shell', ...THEMES.map(({ id }) => id));
     document.body.className = 'stale-body-class';
 
     const nativeSync = statusBarTheme.syncNativeStatusBarTheme;
