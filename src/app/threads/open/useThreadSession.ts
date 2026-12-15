@@ -610,18 +610,18 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             publish((current) => ({ ...current, detachedTarget: { route: openRoute, event } })),
         });
         const restorePlace = async (cacheWork: Promise<unknown>) => {
-          if (!initialPlace) return;
-          const current = () =>
-            isCurrentThreadOpen() && runtime.readInitialPlace?.() === initialPlace;
+          if (!initialPlace || runtime.readInitialPlace?.() !== initialPlace) return;
           const { eventId, offset, finish } = initialPlace;
           const loaded = () => readRows().some((row) => row.getId() === eventId);
-          if (current() && nextRequestId === initialRequest && !loaded()) {
-            const timelines = liveProgressed && room.getThread(threadId)?.getUnfilteredTimelineSet();
-            if (timelines && eventId !== threadId) {
-              await mx.getEventTimeline(timelines, eventId).then(notifyEventsChanged, () => undefined);
-            } else if (!liveProgressed) await cacheWork;
+          if (nextRequestId === initialRequest && !loaded()) {
+            if (!liveProgressed) await cacheWork;
+            else {
+              const timelines = room.getThread(threadId)?.getUnfilteredTimelineSet();
+              if (timelines && eventId !== threadId)
+                await mx.getEventTimeline(timelines, eventId).catch(() => undefined);
+            }
           }
-          if (!current()) return;
+          if (!isCurrentThreadOpen() || runtime.readInitialPlace?.() !== initialPlace) return;
           if (nextRequestId !== initialRequest || (!liveProgressed && !loaded())) finish();
           else targets.queue({ threadId, eventId, highlight: false, restoreOffset: offset, onScroll: finish });
         };
@@ -756,10 +756,8 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             if (isCurrentThreadOpen()) {
               publish((current) => ({ ...current, openInFlight: false }));
               commands.beginManualHistoryRead();
-              if (initialPlace) {
-                firstPaint.ready();
-                await restorePlace(cacheWork);
-              }
+              if (initialPlace) firstPaint.ready();
+              await restorePlace(cacheWork);
             }
           }
         };

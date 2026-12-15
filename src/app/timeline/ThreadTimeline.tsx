@@ -185,7 +185,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     () => restore && { ...restore, finish: finishReadingPlace },
     [finishReadingPlace, restore]
   );
-  const opensAtLatest = !eventId && !restoring && !forkAt && !isLocalEchoEventId(threadId);
+  const atOpeningTarget = !!eventId || restoring;
+  const opensAtLatest = !atOpeningTarget && !forkAt && !isLocalEchoEventId(threadId);
   const crossRoomForkTarget =
     props.forkTargetRoom?.roomId !== room.roomId ? props.forkTargetRoom : undefined;
   const env = useTimelineEnvironment();
@@ -1245,7 +1246,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   );
   const hideOpeningThreadRows = useThreadOpeningReveal({
     viewKey,
-    opensAtLatest: !eventId && !restoring && !isLocalEchoEventId(threadId),
+    opensAtLatest: !atOpeningTarget && !isLocalEchoEventId(threadId),
     rows: threadEvents,
     indexOffset: threadLeadingOffset,
     scrollRef,
@@ -1491,7 +1492,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     roomId: room.roomId,
     surface: threadUserScrolled ? 'thread' : undefined,
     itemCount,
-    opensAtLatest: !eventId && !restoring,
+    opensAtLatest: !atOpeningTarget,
     latestAtTop: false,
     committedView: `${viewKey}|${viewMode}`,
     focusItem,
