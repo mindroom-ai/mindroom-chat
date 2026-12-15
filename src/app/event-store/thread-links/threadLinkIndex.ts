@@ -326,31 +326,45 @@ function createThreadLinkIndex(mx: MatrixClient) {
       const key = keyOf(roomId, id);
       const previous = detached.get(key);
       const original = event(roomId, id);
+      const source = evidence.get(roomId)?.get(id);
       // Reuse already-held anchors that aren't offering citation evidence. The flat hints
       // can't tell us which of the missing points were sources, so still check those.
-      if (original && previous?.checked !== false && !evidence.get(roomId)?.get(id)?.refs?.length)
-        return undefined;
+      if (original && previous?.checked !== false && !source?.refs?.length) return undefined;
 
-      // Withdraw unchecked cached edits now, not only on successful replay. An already-current
-      // edit from sync can stay visible, and any later authoritative edit can still take over.
-      const synced = getSyncedEdit(id, mx);
-      const syncedId = synced?.getId();
-      const keepSynced =
-        original &&
-        synced?.getRoomId() === roomId &&
-        syncedId &&
-        currentReplacement(roomId, original)?.getId() === syncedId;
+      // An incomplete hint replay must not withdraw an existing citation backed by the SDK's
+      // current history, but must not use an unverified copy to discover a new citation either.
+      const published =
+        source?.threadId &&
+        snapshots
+          .get(keyOf(roomId, source.threadId))
+          ?.some(({ evidence: links }) =>
+            links.some(
+              ({ kind, here, outgoing }) => kind === 'reference' && outgoing && here === id
+            )
+          );
+      const room = mx.getRoom(roomId);
+      const sdk =
+        original && room && published && getThreadRootCandidate(room, id) === original
+          ? latestReplacement(original, bundledEdits(original), held.redacted)
+          : undefined;
+      const current = original && currentReplacement(roomId, original)?.getId();
+      const keep = current
+        ? [getSyncedEdit(id, mx), sdk].find(
+            (edit) => edit?.getRoomId() === roomId && edit.getId() === current
+          )
+        : undefined;
+      const keepId = keep?.getId();
       for (const old of held.edits.get(id) ?? []) {
-        if (!keepSynced || old !== syncedId) forgetEdit(held, id, old);
+        if (old !== keepId) forgetEdit(held, id, old);
       }
       const pending = { copy: previous?.copy, checked: false };
       keepDetached(key, pending);
-      if (keepSynced) record(synced);
+      if (keep) record(keep);
       update(roomId, id);
       return (copies: readonly MatrixEvent[]) => {
         if (detached.get(key) !== pending) return;
-        // A complete page replaces the old revision, but not edits synced during the check.
-        if (keepSynced) forgetEdit(held, id, syncedId);
+        // A complete page replaces the old revision, but not edits observed during the check.
+        if (keepId) forgetEdit(held, id, keepId);
         pending.checked = true;
         for (const copy of copies) {
           const rel = copy.getRelation();

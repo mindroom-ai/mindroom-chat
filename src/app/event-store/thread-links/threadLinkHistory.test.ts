@@ -342,51 +342,69 @@ describe('previously observed links on a cold destination', () => {
     expect(next.evidence(destination)).toMatchObject(expected);
   });
 
-  it('keeps the synced citation when a streamed reply has more edits than one replay page', async () => {
-    await observeWarm();
-    const original = text(cite, 'Streaming…', origin);
-    const revisions = Array.from({ length: 24 }, (_, i) => ({
-      ...edit,
-      event_id: `$stream-${i}`,
-      origin_server_ts: i + 2,
-      content: {
-        ...edit.content,
-        [STREAM_STATUS_KEY]: i === 23 ? 'completed' : 'streaming',
-        'm.new_content': i === 23 ? citation.content : { msgtype: 'm.text', body: `Chunk ${i}` },
-      },
-    }));
-    const next = cold({ citations: [original] });
-    cleanups.push(keepSyncedEdits(next.mx));
-    const sdkCopy = new MatrixEvent(original);
-    next.room.getUnfilteredTimelineSet().addLiveEvent(sdkCopy, { addToState: false });
-    sdkCopy.makeReplaced(new MatrixEvent(revisions.at(-1)));
-    next.mx.emit(ClientEvent.Event, sdkCopy);
-    next.sync(a, halfA, halfB, ...revisions);
-    const fallback = next.relations.getMockImplementation()!;
-    next.relations.mockImplementation((room, id, relation, ...options) =>
-      id === cite && relation === 'm.replace'
-        ? // Backward pagination is not a guarantee of global origin_server_ts order.
-          Promise.resolve({ chunk: revisions.slice(0, 16).reverse(), next_batch: 'more' })
-        : fallback(room, id, relation, ...options)
-    );
-    const index = threadLinkIndex(next.mx);
-    index.flush();
-    expect(next.evidence(destination)).toMatchObject(expected);
-    const duringVisit: unknown[] = [];
-    cleanups.push(index.subscribe(() => duringVisit.push(next.evidence(destination))));
-    next.open();
-    await vi.waitFor(() => {
-      expect(next.relations).toHaveBeenCalledWith(
-        roomId,
-        cite,
-        'm.replace',
-        expect.anything(),
-        expect.anything()
+  it.each(['sync', 'SDK history', 'SDK bundle'] as const)(
+    'keeps a citation from %s when the reply has more edits than one replay page',
+    async (source) => {
+      await observeWarm();
+      const original = text(cite, 'Streaming…', origin);
+      const revisions = Array.from({ length: 24 }, (_, i) => ({
+        ...edit,
+        event_id: `$stream-${i}`,
+        origin_server_ts: i + 2,
+        content: {
+          ...edit.content,
+          [STREAM_STATUS_KEY]: i === 23 ? 'completed' : 'streaming',
+          'm.new_content': i === 23 ? citation.content : { msgtype: 'm.text', body: `Chunk ${i}` },
+        },
+      }));
+      const next = cold({ citations: [original] });
+      cleanups.push(keepSyncedEdits(next.mx));
+      const finalEdit = revisions.at(-1)!;
+      const sdkCopy = new MatrixEvent(
+        source === 'SDK bundle'
+          ? { ...original, unsigned: { 'm.relations': { 'm.replace': finalEdit } } }
+          : original
       );
-    });
-    expect(next.evidence(destination)).toMatchObject(expected);
-    duringVisit.forEach((evidence) => expect(evidence).toMatchObject(expected));
-  });
+      if (source !== 'SDK bundle') sdkCopy.makeReplaced(new MatrixEvent(finalEdit));
+      const timelineSet = next.room.getUnfilteredTimelineSet();
+      const timeline = timelineSet.getLiveTimeline();
+      timelineSet.addEventsToTimeline([sdkCopy], true, false, timeline);
+      next.mx.emit(RoomEvent.Timeline, sdkCopy, next.room, true, false, {
+        timeline,
+        liveEvent: false,
+      });
+      next.sync(a, halfA, halfB);
+      if (source === 'sync') next.sync(...revisions);
+      const fallback = next.relations.getMockImplementation()!;
+      next.relations.mockImplementation((room, id, relation, ...options) =>
+        id === cite && relation === 'm.replace'
+          ? // Backward pagination is not a guarantee of global origin_server_ts order.
+            Promise.resolve({ chunk: revisions.slice(0, 16).reverse(), next_batch: 'more' })
+          : fallback(room, id, relation, ...options)
+      );
+      const index = threadLinkIndex(next.mx);
+      index.flush();
+      expect(next.evidence(destination)).toMatchObject(expected);
+      const duringVisit: unknown[] = [];
+      cleanups.push(index.subscribe(() => duringVisit.push(next.evidence(destination))));
+      next.open();
+      await vi.waitFor(() => {
+        expect(next.relations).toHaveBeenCalledWith(
+          roomId,
+          cite,
+          'm.replace',
+          expect.anything(),
+          expect.anything()
+        );
+      });
+      expect(next.evidence(destination)).toMatchObject(expected);
+      expect(next.evidence(origin)).toMatchObject([
+        { kind: 'manual' },
+        { kind: 'reference', here: cite, there: target, outgoing: true },
+      ]);
+      duringVisit.forEach((evidence) => expect(evidence).toMatchObject(expected));
+    }
+  );
 
   it('accepts a fresh sync edit after an aborted replay without reviving unchecked cache edits', async () => {
     await observeWarm();
