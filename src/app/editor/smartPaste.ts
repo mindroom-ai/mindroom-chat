@@ -15,12 +15,15 @@ import { find as findLinks } from 'linkifyjs';
 import type { DesktopPasteSource } from '../lib/desktopBridge';
 import { parseHttpUrl } from '../lib/httpUrl';
 import { stripBidiControls } from '../rich-text/linkDestination';
-import { composerCodeBlockRanges } from '../rich-text/markdown/composerMarkdown';
-import { findInlineMDSpans } from '../rich-text/markdown/inline/parser';
+import {
+  composerCodeBlockRanges,
+  renderComposerMarkdown,
+} from '../rich-text/markdown/composerMarkdown';
 import { LinkRule } from '../rich-text/markdown/inline/rules';
 import { HTML_ENTITY_START } from '../rich-text/markdown/utils';
 import { sealUndoBatch } from './history';
 import { codeBlockInput, inlineCode } from './input';
+import { findMessageCommand, sendsAsTyped } from './messageCommand';
 import { linkTags } from './output';
 import { BlockType } from './types';
 import { createLinkElement, createParagraphElement, rangeTouchesCode } from './utils';
@@ -136,10 +139,13 @@ const touchesMarkdownCode = (source: string, from: number, to: number, block: bo
   return false;
 };
 
-const markdownSelectionBypassesPaste = (
+type MarkdownSelectionRun = { source: string; from: number; to: number; block: boolean };
+
+const someMarkdownSelectionRun = (
   editor: Editor,
   selection: Range,
-  inline: boolean
+  test: (run: MarkdownSelectionRun) => boolean,
+  commandLength = 0
 ): boolean => {
   const [start, end] = Range.edges(selection);
   const runs: NodeEntry<Element>[][] = [];
@@ -173,24 +179,38 @@ const markdownSelectionBypassesPaste = (
     let from = 0;
     let to = Infinity;
     const lines = run.map(([node, path]) => {
+      const skip = path.length === 1 && path[0] === 0 ? commandLength : 0;
       const at = (point: Point) =>
-        offset + Editor.string(editor, { anchor: Editor.start(editor, path), focus: point }).length;
+        offset -
+        skip +
+        Editor.string(editor, { anchor: Editor.start(editor, path), focus: point }).length;
       if (Path.isAncestor(path, start.path)) from = at(start);
       if (Path.isAncestor(path, end.path)) to = at(end);
-      const text = Node.string(node);
+      const text = Node.string(node).slice(skip);
       offset += text.length + 1;
       return text;
     });
-    const source = lines.join('\n');
-    // Let ordinary paste fill or edit an explicit Markdown link destination.
-    const link = /\[[^[\]\n]*\]\([ \t]*[^\s()]*$/.exec(source.slice(0, from));
-    // An odd backslash run before the replacement would escape the opening backtick.
-    return (
-      (link !== null && !hasEscapingBackslash(source, link.index)) ||
-      (inline && hasEscapingBackslash(source, from)) ||
-      touchesMarkdownCode(source, from, to, run[0]![0].type === BlockType.Paragraph)
-    );
+    return test({
+      source: lines.join('\n'),
+      from,
+      to,
+      block: run[0]![0].type === BlockType.Paragraph,
+    });
   });
+};
+
+const markdownSelectionBypassesPaste = (
+  { source, from, to, block }: MarkdownSelectionRun,
+  inline: boolean
+): boolean => {
+  // Let ordinary paste fill or edit an explicit Markdown link destination.
+  const link = /\[[^[\]\n]*\]\([ \t]*[^\s()]*$/.exec(source.slice(0, from));
+  // An odd backslash run before the replacement would escape the opening delimiter.
+  return (
+    (link !== null && !hasEscapingBackslash(source, link.index)) ||
+    (inline && hasEscapingBackslash(source, from)) ||
+    touchesMarkdownCode(source, from, to, block)
+  );
 };
 
 /** Turn a point into a top-level insertion index, splitting its block if needed. */
@@ -251,12 +271,38 @@ const markdownLinkDestination = (href: string): string => {
     : escaped.replace(/[()[\]]/g, '\\$&');
 };
 
+const canWrapMarkdownLabel = (
+  { source, from, to, block }: MarkdownSelectionRun,
+  label: string,
+  linkSchemes?: readonly string[]
+): boolean => {
+  // Use the send parser and the whole run, including reference definitions on other lines.
+  // A safe wrap adds just one non-nested anchor without changing any other rendered markup.
+  const probe = `https://link-paste.invalid/${crypto.getRandomValues(new Uint32Array(2)).join('-')}`;
+  const before = renderComposerMarkdown(source, linkSchemes, !block);
+  const wrapped = `${source.slice(0, from)}[${label}](${probe})${source.slice(to)}`;
+  const after = renderComposerMarkdown(wrapped, linkSchemes, !block);
+  const unwrapped = after.replace(
+    /(<a\b[^>]*>)([\s\S]*?)<\/a>/g,
+    (match, open: string, content: string) =>
+      open === `<a href="${probe}">` && !/<a\b/.test(content) ? content : match
+  );
+  return after !== unwrapped && unwrapped === before;
+};
+
 /** Pasting a single web address over words gives those words a link without changing their marks. */
 export const insertLinkPaste = (
   editor: Editor,
   rawText: string,
-  markdown: boolean,
-  exceedsBudget: (extraBody: string, extraHtml: string) => boolean
+  {
+    markdown,
+    exceedsBudget,
+    linkSchemes,
+  }: {
+    markdown: boolean;
+    exceedsBudget: (extraBody: string, extraHtml: string) => boolean;
+    linkSchemes?: readonly string[];
+  }
 ): 'inserted' | 'attachment' | undefined => {
   const { selection } = editor;
   if (!selection || Range.isCollapsed(selection)) return undefined;
@@ -278,8 +324,16 @@ export const insertLinkPaste = (
       at: selection,
       match: (node) => Element.isElement(node) && editor.isInline(node),
     }).next().done ||
-    rangeTouchesCode(editor, selection) ||
-    startsWithPlainCommandPrefix(editor)
+    rangeTouchesCode(editor, selection)
+  )
+    return undefined;
+
+  const command = findMessageCommand(editor.children);
+  if (
+    command
+      ? sendsAsTyped(command.command) ||
+        (Path.equals(start.path, [0, 0]) && start.offset < command.length)
+      : startsWithPlainCommandPrefix(editor)
   )
     return undefined;
 
@@ -294,14 +348,6 @@ export const insertLinkPaste = (
     findLinks(source, 'url').some(({ start: a, end: b }) => overlaps(a, b))
   )
     return undefined;
-  if (
-    markdown &&
-    (markdownSelectionBypassesPaste(editor, selection, true) ||
-      (source[from - 1] === '!' && !hasEscapingBackslash(source, from - 1)) ||
-      findInlineMDSpans(source, [LinkRule]).some((span) => overlaps(span.start, span.end)))
-  )
-    return undefined;
-
   let escapes = '';
   const label = Array.from(
     Editor.nodes<Text>(editor, { at: selection, match: Text.isText }),
@@ -320,6 +366,20 @@ export const insertLinkPaste = (
       return { ...node, text: escaped };
     }
   );
+  if (markdown) {
+    const escapedLabel = label.map((leaf) => leaf.text).join('');
+    if (
+      someMarkdownSelectionRun(
+        editor,
+        selection,
+        (run) =>
+          markdownSelectionBypassesPaste(run, true) ||
+          !canWrapMarkdownLabel(run, escapedLabel, linkSchemes),
+        command?.length
+      )
+    )
+      return undefined;
+  }
   const link = { ...createLinkElement(href, text), children: label };
   const { open, close } = linkTags(link);
   const suffix = markdown ? `](${markdownLinkDestination(href)})` : '';
@@ -357,7 +417,10 @@ export const insertSmartPaste = (
   if (
     !replacesDraft &&
     (startsWithPlainCommandPrefix(editor) ||
-      (markdown && markdownSelectionBypassesPaste(editor, selection, !multiline)))
+      (markdown &&
+        someMarkdownSelectionRun(editor, selection, (run) =>
+          markdownSelectionBypassesPaste(run, !multiline)
+        )))
   )
     return undefined;
   const language = multiline && source === 'vscode' ? readVSCodeLanguage(clipboard) : undefined;

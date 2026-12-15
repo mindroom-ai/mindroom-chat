@@ -90,6 +90,7 @@ type UseRoomInputAttachmentsOptions = {
   draftKey?: string;
   editor: Editor;
   isMarkdown: boolean;
+  linkSchemes?: readonly string[];
   fileDropContainerRef: RefObject<HTMLElement | null>;
   createUploadItems: CreateRoomInputUploadItems;
   /** Fixed staged-file key across target switches; also defers upload/encryption and renders the board inline. */
@@ -173,6 +174,7 @@ export const useRoomInputAttachments = ({
   draftKey,
   editor,
   isMarkdown,
+  linkSchemes,
   fileDropContainerRef,
   createUploadItems,
   stagedListKey,
@@ -953,7 +955,11 @@ export const useRoomInputAttachments = ({
           currentFormattedBody: formattedBody + html,
           pastedText: '',
         });
-      const link = insertLinkPaste(activeEditor, text, isMarkdown, exceedsBudget);
+      const link = insertLinkPaste(activeEditor, text, {
+        markdown: isMarkdown,
+        exceedsBudget,
+        linkSchemes,
+      });
       if (link) {
         if (link === 'attachment') attachText();
         else event.preventDefault();
@@ -975,7 +981,7 @@ export const useRoomInputAttachments = ({
       if (result === 'attachment') attachText();
       else if (result === 'inserted') event.preventDefault();
     },
-    [isMarkdown, pastePlainText, stageFiles, stagedListKey]
+    [isMarkdown, linkSchemes, pastePlainText, stageFiles, stagedListKey]
   );
 
   const attachAppLogs = useCallback(() => {

@@ -130,6 +130,7 @@ const renderHarness = (
     draftKey?: string;
     uploadContent?: ReturnType<typeof vi.fn>;
     isMarkdown?: boolean;
+    linkSchemes?: readonly string[];
   }
 ) => {
   const store = createStore();
@@ -167,6 +168,7 @@ const renderHarness = (
         (threadId ? getRoomInputDraftKey('@tester:example.org', roomId, threadId) : undefined),
       editor,
       isMarkdown: options?.isMarkdown ?? true,
+      linkSchemes: options?.linkSchemes,
       fileDropContainerRef: createRef<HTMLElement>(),
       createUploadItems: prepare,
       stagedListKey: options?.stagedListKey,
@@ -259,6 +261,75 @@ describe('smart paste routing', () => {
       expect(toPlainText(editor.children)).toBe(text);
     }
   );
+
+  it.each([
+    {
+      draft: 'See [site][docs]\n\n[docs]: https://old.example/docs',
+      selected: 'site',
+      html: '<p>See <a href="https://old.example/docs">site</a></p>',
+    },
+    {
+      draft: 'See [site][docs]\n\n[docs]: obsidian://open?vault=docs',
+      selected: 'site',
+      linkSchemes: ['obsidian'],
+      html: '<p>See <a href="obsidian://open?vault=docs">site</a></p>',
+    },
+    {
+      draft: 'Read **the guide** today.',
+      selected: 'guide** today',
+      html: '<p>Read <strong>the guide</strong> today.</p>',
+    },
+  ])(
+    'leaves the selection in $draft to ordinary paste',
+    ({ draft, selected, html, linkSchemes }) => {
+      vi.stubGlobal('window', {});
+      const { editor, feature } = renderHarness(undefined, { linkSchemes });
+      for (const [index, line] of draft.split('\n').entries()) {
+        if (index) Editor.insertBreak(editor);
+        Editor.insertText(editor, line);
+      }
+      const offset = draft.indexOf(selected);
+      Transforms.select(editor, {
+        anchor: { path: [0, 0], offset },
+        focus: { path: [0, 0], offset: offset + selected.length },
+      });
+      const event = paste('https://example.org');
+      act(() => feature.onPaste(event as never));
+
+      expect(event.preventDefault).not.toHaveBeenCalled();
+      expect(composeTextMessage(editor, true, undefined, linkSchemes)).toMatchObject({
+        body: draft,
+        formatted_body: html,
+      });
+    }
+  );
+
+  it.each([
+    ['/notice', 'm.notice', true],
+    ['/me', 'm.emote', true],
+    ['/notice', 'm.notice', false],
+    ['/me', 'm.emote', false],
+  ])('links text after %s (message type: %s, Markdown: %s)', (command, msgtype, isMarkdown) => {
+    vi.stubGlobal('window', {});
+    const { editor, feature } = renderHarness(undefined, { isMarkdown });
+    withInlineElements(editor);
+    editor.insertText(`${command} Read the guide.`);
+    Transforms.select(editor, {
+      anchor: { path: [0, 0], offset: command.length + 6 },
+      focus: { path: [0, 0], offset: command.length + 15 },
+    });
+    const url = 'https://example.org/docs';
+    const event = paste(url);
+    act(() => feature.onPaste(event as never));
+
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    const html = `Read <a href="${url}">the guide</a>.`;
+    expect(composeTextMessage(editor, isMarkdown, undefined)).toMatchObject({
+      msgtype,
+      body: isMarkdown ? `Read [the guide](${url}).` : 'Read the guide.',
+      formatted_body: isMarkdown ? `<p>${html}</p>` : html,
+    });
+  });
 
   it.each(['file', 'oversized URL'])(
     'gives attachment handling priority for a pasted %s',

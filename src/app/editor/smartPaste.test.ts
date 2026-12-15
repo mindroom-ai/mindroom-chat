@@ -32,7 +32,7 @@ const clipboard = (metadata = '') => ({ getData: vi.fn(() => metadata) });
 describe('pasting web links on selected text', () => {
   const url = 'https://example.org/docs';
   const linkPaste = (editor: Editor, text = url, markdown = true) =>
-    insertLinkPaste(editor, text, markdown, () => false);
+    insertLinkPaste(editor, text, { markdown, exceedsBudget: () => false });
 
   it.each([false, true])(
     'preserves mixed marks and types outside the link (Markdown: %s)',
@@ -71,6 +71,27 @@ describe('pasting web links on selected text', () => {
   );
 
   it.each([
+    [
+      'guide',
+      '<p>Read <strong>the <a href="https://example.org/docs">guide</a></strong> today.</p>',
+    ],
+    [
+      '**the guide**',
+      '<p>Read <a href="https://example.org/docs"><strong>the guide</strong></a> today.</p>',
+    ],
+  ])('wraps %j when the surrounding emphasis remains intact', (label, expected) => {
+    const draft = 'Read **the guide** today.';
+    const editor = editorWith([paragraph(draft)]);
+    const offset = draft.indexOf(label);
+    Transforms.select(editor, {
+      anchor: { path: [0, 0], offset },
+      focus: { path: [0, 0], offset: offset + label.length },
+    });
+    expect(linkPaste(editor)).toBe('inserted');
+    expect(toMatrixCustomHTML(editor.children, { markdown: true })).toBe(expected);
+  });
+
+  it.each([
     'https://',
     'https:example.org',
     'https://example.org extra',
@@ -87,7 +108,11 @@ describe('pasting web links on selected text', () => {
     { children: [paragraph('label')], offsets: [1, 1] },
     { children: [paragraph('  ')] },
     { children: [paragraph('first'), paragraph('second')] },
-    { children: [paragraph('/plain label')] },
+    { children: [paragraph('/plain label')], offsets: [7, 12] },
+    { children: [paragraph('/join room')], offsets: [6, 10] },
+    { children: [paragraph('!model default')], offsets: [7, 14] },
+    { children: [paragraph('/notice label')], offsets: [1, 13] },
+    { children: [paragraph('/me ```'), paragraph('code')], path: [1] },
     { children: [paragraph('`code`')] },
     { children: [paragraph('```'), paragraph('code')], path: [1] },
     {

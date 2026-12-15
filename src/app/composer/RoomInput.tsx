@@ -482,6 +482,7 @@ export function RoomInput({
     draftKey,
     editor,
     isMarkdown,
+    linkSchemes,
     fileDropContainerRef,
     createUploadItems,
     stagedListKey: stagedDraftKey,
