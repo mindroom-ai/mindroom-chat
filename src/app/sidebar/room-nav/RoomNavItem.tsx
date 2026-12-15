@@ -379,27 +379,6 @@ export function RoomNavItem({
       variant="Background"
       radii="400"
     >
-      {branch && (
-        <RoomNavCategoryButton
-          className={css.RoomDisclosure}
-          closed={branch.closed}
-          data-category-id={branch.categoryId}
-          aria-label={t('featureUi.spaceNav.toggleSpaceRooms', { name })}
-          aria-describedby={branchUnread ? branchUnreadId : undefined}
-          // Pointer activation must not hold the row's options open. Tab focus stays native.
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={branch.onToggle}
-          after={
-            branchUnread && (
-              <CollapsedBranchUnread
-                roomIds={branch.hiddenDescendantRoomIds}
-                descriptionId={branchUnreadId}
-                name={name}
-              />
-            )
-          }
-        />
-      )}
       <RoomNavLink
         to={linkPath}
         room={room}
@@ -429,6 +408,27 @@ export function RoomNavItem({
         onAnchorChange={setOptionsAnchor}
         showDialog={showDialog}
       />
+      {branch && (
+        <RoomNavCategoryButton
+          className={css.RoomDisclosure}
+          closed={branch.closed}
+          data-category-id={branch.categoryId}
+          aria-label={t('featureUi.spaceNav.toggleSpaceRooms', { name })}
+          aria-describedby={branchUnread ? branchUnreadId : undefined}
+          // Pointer activation must not hold the row's options open. Tab focus stays native.
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={branch.onToggle}
+          after={
+            branchUnread && (
+              <CollapsedBranchUnread
+                roomIds={branch.hiddenDescendantRoomIds}
+                descriptionId={branchUnreadId}
+                name={name}
+              />
+            )
+          }
+        />
+      )}
     </NavItem>
   );
 

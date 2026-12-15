@@ -1,6 +1,6 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { roomDisclosureWidth, roomLeadingInset, roomNotchInset } from '../room-nav/RoomNavItem.css';
+import { roomLeadingInset, roomNotchInset } from '../room-nav/RoomNavItem.css';
 import { spaceJoint } from './SpaceSectionHeader.css';
 
 /** Stack of groups; each group gives its rows their own pitch. */
@@ -34,7 +34,6 @@ export const NestedChildren = style({
   vars: {
     [roomNotchInset]: `calc(-1 * ${branchInset})`,
     [roomLeadingInset]: `calc(2 * ${spaceJoint})`,
-    [roomDisclosureWidth]: `calc(2 * ${spaceJoint})`,
   },
   display: 'flex',
   flexDirection: 'column',

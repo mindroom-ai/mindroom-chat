@@ -593,7 +593,7 @@ describe('RoomNavItem disclosure', () => {
     );
     const disclosure = view.container.querySelector<HTMLButtonElement>(`button.${RoomDisclosure}`)!;
     const link = view.getByRole('link');
-    expect(disclosure.nextElementSibling).toBe(link);
+    expect(disclosure.parentElement).toBe(link.parentElement);
     expect(disclosure.getAttribute('aria-expanded')).toBe('true');
     expect(fireEvent.mouseDown(disclosure)).toBe(false); // No default pointer focus.
     fireEvent.click(disclosure);

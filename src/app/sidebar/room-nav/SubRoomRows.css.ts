@@ -1,20 +1,39 @@
 import { createVar, fallbackVar, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import {
-  defaultRoomDisclosureWidth,
-  roomDisclosureWidth,
+  RoomGlyph,
+  RoomRow,
+  roomGlyphSize,
   roomLeadingInset,
   roomNotchInset,
 } from './RoomNavItem.css';
 
 const joint = createVar();
+const elbow = createVar();
 const rowMiddle = toRem(18);
-const radius = toRem(4);
+const radius = toRem(6);
 const guide = `1px solid ${color.Background.ContainerLine}`;
 
 export const SubRoomBranch = style({
-  vars: { [joint]: `calc(${fallbackVar(roomDisclosureWidth, defaultRoomDisclosureWidth)} / 2)` },
-  paddingInlineStart: `calc(2 * ${joint})`,
+  position: 'relative',
+  vars: {
+    [joint]: `calc(${fallbackVar(roomLeadingInset, config.space.S200)} + ${roomGlyphSize} / 2)`,
+    [elbow]: roomGlyphSize,
+  },
+  paddingInlineStart: `calc(${joint} + ${elbow})`,
+  selectors: {
+    // An iconless parent starts the next guide at its own elbow, not under its text.
+    [`${RoomRow}:not(:has(${RoomGlyph})) + &`]: { vars: { [joint]: '0px', [elbow]: toRem(10) } },
+    '&::before': {
+      content: '""',
+      position: 'absolute',
+      insetBlockEnd: '100%',
+      insetInlineStart: joint,
+      blockSize: `calc(${rowMiddle} - ${roomGlyphSize} / 2)`,
+      borderInlineStart: guide,
+      pointerEvents: 'none',
+    },
+  },
 });
 
 export const SubRoomItem = style({
@@ -22,21 +41,20 @@ export const SubRoomItem = style({
   vars: {
     [roomLeadingInset]: config.space.S200,
     [roomNotchInset]: '0px',
-    [roomDisclosureWidth]: defaultRoomDisclosureWidth,
   },
   selectors: {
     '&::after, &:not(:last-child)::before': {
       content: '""',
       position: 'absolute',
       insetBlockStart: 0,
-      insetInlineStart: `calc(-1 * ${joint})`,
+      insetInlineStart: `calc(-1 * ${elbow})`,
       borderInlineStart: guide,
       pointerEvents: 'none',
       boxSizing: 'border-box',
     },
     '&::after': {
       blockSize: rowMiddle,
-      inlineSize: joint,
+      inlineSize: elbow,
       borderBlockEnd: guide,
       borderEndStartRadius: radius,
     },
@@ -44,9 +62,9 @@ export const SubRoomItem = style({
     // The continuing trunk owns the first pixel; the elbow branches off it without overpainting.
     '&:not(:last-child)::after': {
       insetBlockStart: `calc(${rowMiddle} - ${radius})`,
-      insetInlineStart: `calc(1px - ${joint})`,
+      insetInlineStart: `calc(1px - ${elbow})`,
       blockSize: radius,
-      inlineSize: `calc(${joint} - 1px)`,
+      inlineSize: `calc(${elbow} - 1px)`,
     },
   },
 });

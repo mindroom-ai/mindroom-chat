@@ -4,11 +4,12 @@ import { ListNavigation, menuFill, quietNavInk, roomFill, roomNotch } from '../L
 
 export const roomNotchInset = createVar();
 export const roomLeadingInset = createVar();
-export const roomDisclosureWidth = createVar();
-export const defaultRoomDisclosureWidth = toRem(24);
+export const roomGlyphSize = toRem(20);
+const disclosureWidth = createVar();
 const resting = `${ListNavigation} &`;
 const selected = `${resting}[data-selected=true]`;
 export const RoomRow = style({
+  vars: { [disclosureWidth]: toRem(24) },
   selectors: {
     [resting]: { borderRadius: toRem(8) },
     [selected]: { backgroundColor: roomFill },
@@ -25,6 +26,7 @@ export const RoomRow = style({
     },
   },
   '@media': {
+    '(pointer: coarse)': { vars: { [disclosureWidth]: '44px' } },
     '(forced-colors: active)': {
       selectors: {
         [`${selected}::before`]: { forcedColorAdjust: 'none' },
@@ -41,8 +43,8 @@ globalStyle(`${ListNavigation} ${RoomRow} > a:focus-visible`, {
 export const RoomGlyph = style({
   selectors: {
     [`${ListNavigation} &&`]: {
-      inlineSize: toRem(20),
-      blockSize: toRem(20),
+      inlineSize: roomGlyphSize,
+      blockSize: roomGlyphSize,
       borderRadius: toRem(6),
       flexShrink: 0,
     },
@@ -55,7 +57,7 @@ export const RoomDisclosure = style({
       alignSelf: 'stretch',
       justifyContent: 'center',
       flex: 'none',
-      inlineSize: fallbackVar(roomDisclosureWidth, defaultRoomDisclosureWidth),
+      inlineSize: disclosureWidth,
       padding: 0,
       borderRadius: toRem(6),
     },
@@ -68,12 +70,15 @@ export const RoomDisclosure = style({
     },
   },
 });
+// Leave room for the options' slide towards the disclosure without crossing its hit area.
+globalStyle(`${RoomRow}:has(> ${RoomDisclosure}) > [data-shown]`, {
+  insetInlineEnd: `calc(${disclosureWidth} + ${toRem(6)})`,
+});
 export const RoomContent = style({
   selectors: {
     [`${ListNavigation} &&`]: {
       paddingInlineStart: fallbackVar(roomLeadingInset, config.space.S200),
     },
-    [`${RoomRow}:has(> ${RoomDisclosure}) &&`]: { paddingInlineStart: 0 },
   },
 });
 export const RoomLabel = style({});
