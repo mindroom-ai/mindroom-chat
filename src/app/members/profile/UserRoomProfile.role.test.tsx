@@ -130,6 +130,7 @@ describe('UserRoomProfile role', () => {
   ])(
     'opens agent connections with a hint only for a valid published origin (%s)',
     async (claim, query) => {
+      navigate.mockClear();
       cardText(await roomWith(claim ? { [HELPER]: { api_origin: claim } } : {}), HELPER);
       const action = renderer!.root.find(
         (node) => node.type === 'button' && node.children.includes('Manage agent connections')
@@ -137,7 +138,7 @@ describe('UserRoomProfile role', () => {
       act(() => {
         action.props.onClick();
       });
-      expect(navigate).toHaveBeenLastCalledWith(`/manage-connections/${query}`);
+      expect(navigate).toHaveBeenCalledExactlyOnceWith(`/manage-connections/${query}`);
     }
   );
 
