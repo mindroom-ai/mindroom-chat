@@ -1,5 +1,6 @@
-#!/bin/bash -e
+#!/bin/bash
 # Build only. The test mode links a separate entry point with synthetic process and PCM fixtures.
+set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 if [[ "${DEVELOPER_DIR:-}" == /nix/store/* ]]; then unset DEVELOPER_DIR; fi
 if [[ "${SDKROOT:-}" == /nix/store/* ]]; then unset SDKROOT; fi

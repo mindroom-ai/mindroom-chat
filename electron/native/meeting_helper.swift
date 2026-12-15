@@ -181,8 +181,8 @@ private final class MeetingHelper {
         do {
             guard micPermission() == "granted" else { throw MeetingAudioError.microphone }
             guard snapshot.apps.contains(app) else { throw MeetingAudioError.app }
-            let next = MeetingSession(app: app, destination: destination)
-            next.micEpisode.update(input: snapshot.usingMic(app), now: next.uptime)
+            let next = MeetingSession(app: app, destination: destination, manual: prompt.manual,
+                                      usingMic: snapshot.usingMic(app))
             try startAudio(next, scope: snapshot.scope(app) ?? [])
             session = next
             emit("session-started", ["sessionId": next.id, "appName": app.name, "bundleId": app.bundle,
@@ -258,10 +258,7 @@ private final class MeetingHelper {
                 finish(active, reason: "permission-revoked", error: .microphone, flush: false); return
             }
             guard process.alive(active.app) else { finish(active, reason: "app-exited", error: .app); return }
-            if snapshot.streams != nil {
-                active.micEpisode.update(input: snapshot.usingMic(active.app), now: now)
-                if active.micEpisode.ended(now: now) { finish(active, reason: "auto-end"); return }
-            }
+            if active.shouldAutoEnd(snapshot: snapshot, now: now) { finish(active, reason: "auto-end"); return }
             panel.tick(app: active.app.name, paused: active.paused, elapsed: elapsed(active))
             if !active.paused { pump(active, scope: snapshot.scope(active.app), now: now) }
             return

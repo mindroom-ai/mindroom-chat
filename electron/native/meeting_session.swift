@@ -8,16 +8,25 @@ final class MeetingSession {
     let startedAt = Int64(Date().timeIntervalSince1970 * 1000)
     let uptime = ProcessInfo.processInfo.systemUptime
     // Start with no mic history; watcher dismissal never applies to a consented session.
-    var micEpisode = MeetingEpisode()
+    private var micEpisode = MeetingEpisode()
+    private let manual: Bool
     var paused = false
     var audio: MeetingAudio?
     var scope = [AudioObjectID]()
     var devices: MeetingDevices?
     var recoverBy: TimeInterval?
 
-    init(app: MeetingApp, destination: MeetingDestination) {
+    init(app: MeetingApp, destination: MeetingDestination, manual: Bool, usingMic: Bool) {
         self.app = app
         self.destination = destination
+        self.manual = manual
+        micEpisode.update(input: usingMic, now: uptime)
+    }
+
+    func shouldAutoEnd(snapshot: MeetingProcesses.Snapshot, now: TimeInterval) -> Bool {
+        guard !manual, snapshot.streams != nil else { return false }
+        micEpisode.update(input: snapshot.usingMic(app), now: now)
+        return micEpisode.ended(now: now)
     }
 
     func closeAudio(final: ((String, MeetingStretch) -> Void)? = nil) {

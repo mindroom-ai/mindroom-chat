@@ -7,8 +7,7 @@ struct MeetingHelperTests {
     @MainActor static func main() throws {
         wireAndConsent()
         episodesAndScope()
-        autoEndAllowsNextEpisode()
-        manualListenOnlyRestartsDoNotInheritWatcherDismissal()
+        onlyWatcherAutoEndsWhenMuted()
         separateSpeechAndHardCap()
         try routeRebuildFlushesAuthorizedAudio()
         sealedInboxesDropLateCallbacks()
@@ -81,48 +80,36 @@ struct MeetingHelperTests {
         precondition(MeetingProcesses.Snapshot(apps: [browser], streams: []).scope(browser) == [])
     }
 
-    static func autoEndAllowsNextEpisode() {
+    @MainActor static func onlyWatcherAutoEndsWhenMuted() {
         let app = MeetingApp(identity: .init(pid: 42, birth: 100), bundle: "org.example.browser", name: "Browser")
         let id = app.identity
-        var episodes = MeetingEpisodes()
-        episodes.update(users: [id], now: 100)
-        precondition(episodes[id].ready(now: 103))
-        let active = MeetingSession(app: app, destination: .init(id: "!test:example", label: "Test"))
-        active.micEpisode.update(input: true, now: 103)
-        episodes.suppress(id)
-        episodes.update(users: [], now: 104)
-        active.micEpisode.update(input: false, now: 104)
-        episodes.update(users: [], now: 112)
-        precondition(active.micEpisode.ended(now: 112))
-        episodes.finish(id, automatically: true)
-        episodes.update(users: [], now: 112.25)
-        episodes.update(users: [id], now: 112.5) // Next call, same process, well inside another 8s window.
-        precondition(!episodes[id].ready(now: 114.99))
-        precondition(episodes[id].ready(now: 115))
-        episodes.finish(id, automatically: false)
-        episodes.update(users: [id], now: 116)
-        precondition(!episodes[id].ready(now: 118)) // Stop still suppresses the current call.
-    }
-
-    static func manualListenOnlyRestartsDoNotInheritWatcherDismissal() {
-        let app = MeetingApp(identity: .init(pid: 42, birth: 100), bundle: "org.example.browser", name: "Browser")
         let destination = MeetingDestination(id: "!test:example", label: "Test")
-        var watcher = MeetingEpisodes()
-        let first = MeetingSession(app: app, destination: destination)
-        watcher.suppress(app.identity)
-        first.micEpisode.update(input: false, now: 100)
-        first.micEpisode.update(input: false, now: 110)
-        precondition(!first.micEpisode.ended(now: 110))
-
-        watcher.finish(app.identity, automatically: false) // Stop, with the browser still in listen-only mode.
-        precondition(watcher[app.identity].dismissed)
-        let second = MeetingSession(app: app, destination: destination)
-        second.micEpisode.update(input: false, now: 110)
-        precondition(!second.micEpisode.ended(now: 118), "A fresh listen-only session must not inherit watcher suppression")
-
-        second.micEpisode.update(input: true, now: 119)
-        second.micEpisode.update(input: false, now: 120)
-        precondition(!second.micEpisode.ended(now: 127.99) && second.micEpisode.ended(now: 128))
+        func snapshot(input: Bool) -> MeetingProcesses.Snapshot {
+            .init(apps: [app], streams: [.init(object: 10, lineage: [id], input: input)])
+        }
+        let speaking = snapshot(input: true), muted = snapshot(input: false)
+        precondition(speaking.scope(app) == [10] && muted.scope(app) == [10]) // Playback remains scoped while muted.
+        let watched = MeetingSession(app: app, destination: destination, manual: false, usingMic: speaking.usingMic(app))
+        let manual = MeetingSession(app: app, destination: destination, manual: true, usingMic: speaking.usingMic(app))
+        let start = max(watched.uptime, manual.uptime)
+        var episodes = MeetingEpisodes()
+        episodes.update(users: speaking.micUsers, now: start - 3)
+        precondition(episodes[id].ready(now: start))
+        episodes.suppress(id)
+        for (offset, autoEnd) in [(1.0, false), (8.99, false), (9.0, true)] {
+            let now = start + offset
+            episodes.update(users: muted.micUsers, now: now)
+            precondition(watched.shouldAutoEnd(snapshot: muted, now: now) == autoEnd)
+            precondition(!manual.shouldAutoEnd(snapshot: muted, now: now), "Muting must not end manual capture")
+        }
+        episodes.finish(id, automatically: true)
+        episodes.update(users: [], now: start + 9.25)
+        episodes.update(users: [id], now: start + 9.5) // Next call, same process, well inside another 8s window.
+        precondition(!episodes[id].ready(now: start + 11.99))
+        precondition(episodes[id].ready(now: start + 12))
+        episodes.finish(id, automatically: false)
+        episodes.update(users: [id], now: start + 13)
+        precondition(!episodes[id].ready(now: start + 15)) // Stop still suppresses the current call.
     }
 
     static func separateSpeechAndHardCap() {
@@ -167,7 +154,8 @@ struct MeetingHelperTests {
 
     static func routeRebuildFlushesAuthorizedAudio() throws {
         let app = MeetingApp(identity: .init(pid: 42, birth: 100), bundle: "org.example.call", name: "Example")
-        let active = MeetingSession(app: app, destination: .init(id: "!test:example", label: "Test"))
+        let active = MeetingSession(app: app, destination: .init(id: "!test:example", label: "Test"),
+                                    manual: true, usingMic: false)
         let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
         func pcm(_ level: Float) -> AVAudioPCMBuffer {
             let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 3_840)!
