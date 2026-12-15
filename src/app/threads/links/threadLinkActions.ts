@@ -230,11 +230,13 @@ export async function startLinkedThread(
       event_id: anchor.eventId,
     },
   };
-  let eventContent: Record<string, unknown> = content;
+  let eventContent: RoomMessageEventContent = content;
   if (contentBytes(content) > MAX_EVENT_CONTENT_BYTES) {
     const { uploadLongTextSidecar } = await import('../../matrix/send/longTextSidecarUpload');
     signal?.throwIfAborted();
-    eventContent = await uploadLongTextSidecar(mx, room, content, buildLongTextPreview(content));
+    const preview = buildLongTextPreview(content);
+    const uploaded = await uploadLongTextSidecar(mx, room, content, preview);
+    eventContent = { ...uploaded, msgtype: MsgType.File, body: preview.body };
     signal?.throwIfAborted();
     if (
       mx.getRoom(room.roomId) !== room ||
@@ -243,7 +245,5 @@ export async function startLinkedThread(
     )
       throw new Error('Unavailable source');
   }
-  return sendFromLinkForm(mx, room, (txnId) =>
-    mx.sendMessage(room.roomId, eventContent as RoomMessageEventContent, txnId)
-  );
+  return sendFromLinkForm(mx, room, (txnId) => mx.sendMessage(room.roomId, eventContent, txnId));
 }

@@ -13,6 +13,7 @@ import {
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { recordThreadLinkHistory } from '../../event-store/thread-links/threadLinkHistory';
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
+import { isRecord } from '../../lib/isRecord';
 import { NATIVE_APP_WEB_ORIGIN } from '../../native/nativeAppOrigin';
 import {
   contentBytes,
@@ -204,7 +205,9 @@ it('uploads the entire first message, and sends a bounded preview with the same 
     [MINDROOM_THREAD_ORIGIN]: origin,
   });
   expect(send).toHaveBeenCalledOnce();
-  const sent = send.mock.calls[0]?.[1] as Record<string, unknown>;
+  // The spy's type reflects the threaded overload; this call sends a root, with content second.
+  const sent: unknown = send.mock.calls[0]?.[1];
+  if (!isRecord(sent)) throw new Error('Expected a root message content object');
   expect(sent).toMatchObject({ msgtype: 'm.file', [MINDROOM_THREAD_ORIGIN]: origin });
   expect(contentBytes(sent)).toBeLessThan(MAX_EVENT_CONTENT_BYTES);
   expect(getLongTextSource(sent)).toMatchObject({
