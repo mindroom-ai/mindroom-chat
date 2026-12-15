@@ -265,6 +265,11 @@ On a phone, tap the current section name to choose another section; on a wider s
 
 Available sections and actions depend on the server configuration and your account's permissions. You need access to at least one agent, and Connections does not grant dashboard access or override agent permissions.
 
+Depending on the service and setup, a connected account may be for you alone on one agent or across eligible agents, shared by people using one agent, or shared by people using eligible agents that draw from the server's common store for that service.
+Several eligible agents can use the same connection without a separate sign-in or a new grant for each agent.
+Review who can use the account before connecting it, removing it or allowing reuse.
+If that changes, reopen Connections and review who can use it before deciding again.
+
 #### Choose a trusted server
 
 Chat uses the server you save for this Matrix account on this device and the origins the deployment trusts with `mindroom.computers.apiUrl` or `mindroom.computers.trustedApiUrls`.
