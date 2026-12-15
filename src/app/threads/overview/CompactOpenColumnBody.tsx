@@ -35,14 +35,12 @@ export type CompactColumnPosition = {
   rem?: number;
   row?: ColumnViewport['panels'][number]['row'];
 };
+type CompleteCard = (card: HTMLElement) => void;
 type ColumnCardRequest = {
   key: string;
-  complete: (card: HTMLElement) => void;
+  destination: CompleteCard | { offset: number; proportional?: true };
 };
-export type PlaceColumnCard = (
-  key: string,
-  complete: ColumnCardRequest['complete']
-) => (() => void) | undefined;
+export type PlaceColumnCard = (key: string, complete: CompleteCard) => (() => void) | undefined;
 export type CompactColumnPlacers = Set<PlaceColumnCard>;
 
 export type CompactOpenColumnBodyProps = Pick<CompactBodyCards, 'renderCard' | 'singleRoom'> & {
@@ -171,7 +169,7 @@ export function CompactOpenColumnBody({
   useCompactCardSwipeList(bodyRef, { touch: touchSwipeEnabled });
 
   const remRef = useRef(rem);
-  const zoomAnchor = useRef<number | 'end'>(undefined);
+  const zoomAnchor = useRef<{ key: string; offset: number } | 'end'>(undefined);
 
   useLayoutEffect(() => {
     const body = bodyRef.current;
@@ -179,12 +177,14 @@ export function CompactOpenColumnBody({
     const reconcileZoom = () => {
       const next = rootRem();
       if (next === remRef.current) return;
+      const top = body.scrollTop;
+      const item = top > 0 ? virtual.getVirtualItemForOffset(top) : undefined;
       zoomAnchor.current =
-        body.scrollTop > 0
-          ? virtual.isAtEnd()
-            ? 'end'
-            : virtual.getVirtualItemForOffset(body.scrollTop)?.index
-          : undefined;
+        top > 0 && virtual.isAtEnd()
+          ? 'end'
+          : item?.size && typeof item.key === 'string'
+            ? { key: item.key, offset: (item.start - top) / item.size }
+            : undefined;
       remRef.current = next;
       virtual.measure();
       setRem(next);
@@ -219,12 +219,6 @@ export function CompactOpenColumnBody({
   }, [id, positions, virtual]);
 
   useLayoutEffect(() => {
-    const anchor = zoomAnchor.current;
-    zoomAnchor.current = undefined;
-    if (anchor === 'end') virtual.scrollToEnd();
-    else if (anchor !== undefined) virtual.scrollToIndex(anchor, { align: 'start' });
-  }, [rem, virtual]);
-  useLayoutEffect(() => {
     const body = bodyRef.current;
     if (!body || Math.abs(body.scrollTop - (virtual.scrollOffset ?? 0)) <= 1) return;
     // Like navScrollMemory: a formerly tall column can clamp a warm or checkpoint offset.
@@ -242,29 +236,48 @@ export function CompactOpenColumnBody({
     if (!pending) return;
     const index = ids.get(pending.key);
     const card = index === undefined ? undefined : findCard(index);
-    if (index !== undefined && (!card || !bodyRef.current?.clientHeight || card.closest('[inert]')))
-      return;
+    const body = bodyRef.current;
+    if (index !== undefined && (!card || !body?.clientHeight || card.closest('[inert]'))) return;
+    const { destination } = pending;
+    let scrollTop: number | undefined;
+    if (card && body && typeof destination !== 'function') {
+      const tile = cardTile(body, card);
+      const item = virtual.getVirtualItems().find((item) => item.index === index);
+      // Ref measurement can be newer than this commit's tile and extent. Let the
+      // virtualizer commit those sizes before asking the browser to place the row.
+      if (
+        !item ||
+        !tile ||
+        tile.style.top !== `${item.start}px` ||
+        tile.parentElement?.style.height !== `${virtual.getTotalSize()}px`
+      )
+        return;
+      const { top, height } = tile.getBoundingClientRect();
+      const offset = destination.offset * (destination.proportional ? height : 1);
+      scrollTop = body.scrollTop + top - body.getBoundingClientRect().top - offset;
+    }
     request.current = undefined;
-    // Once mounted, the actual control owns placement, not the virtual tile.
     virtual.cancelScroll();
-    if (card) pending.complete(card);
+    if (scrollTop !== undefined && body) body.scrollTop = scrollTop;
+    else if (card && typeof destination === 'function') destination(card);
   }, [findCard, ids, virtual]);
-  const requestCard = useCallback<PlaceColumnCard>(
-    (key, complete) => {
+  const requestCard = useCallback(
+    (key: string, destination: ColumnCardRequest['destination']) => {
       const index = ids.get(key);
       if (index === undefined) return undefined;
-      const pending = { key, complete };
+      const pending = { key, destination };
       request.current = pending;
       completeRequest();
       // Move the whole window so neighbouring cards are measured, not just the target tile.
-      if (request.current === pending) virtual.scrollToIndex(index, { align: 'center' });
+      if (request.current === pending && !findCard(index))
+        virtual.scrollToIndex(index, { align: 'center' });
       return () => {
         if (request.current !== pending) return;
         request.current = undefined;
         virtual.cancelScroll();
       };
     },
-    [completeRequest, ids, virtual]
+    [completeRequest, findCard, ids, virtual]
   );
   useLayoutEffect(() => {
     placers?.add(requestCard);
@@ -285,23 +298,15 @@ export function CompactOpenColumnBody({
     const snapshot = saved.current;
     // Like navScrollMemory, use the saved position only for the first layout.
     saved.current = undefined;
-    const row = snapshot?.row;
-    const index = row && first + row.index;
-    const key = index === undefined ? undefined : cardId(index);
-    if (!row || !key) return;
-    requestCard(key, (card) => {
-      // Use the model: neighbours can be measured before their DOM tops update.
-      const item = virtual.getVirtualItems().find((item) => item.index === index);
-      const body = bodyRef.current;
-      if (!item || !body) return;
-      const top = item.start - row.offset;
-      const extent = cardTile(body, card)?.parentElement;
-      // Near the bottom the browser clamps against the old extent until it grows.
-      if (extent && top > body.scrollHeight - body.clientHeight)
-        extent.style.height = `${virtual.getTotalSize()}px`;
-      body.scrollTop = top;
-    });
-  }, [cardId, first, requestCard, virtual]);
+    const zoom = zoomAnchor.current;
+    zoomAnchor.current = undefined;
+    if (zoom === 'end') virtual.scrollToEnd();
+    else if (zoom) requestCard(zoom.key, { offset: zoom.offset, proportional: true });
+    else if (snapshot?.row) {
+      const key = cardId(first + snapshot.row.index);
+      if (key) requestCard(key, { offset: snapshot.row.offset });
+    }
+  }, [cardId, first, rem, requestCard, virtual]);
 
   const focusIndex = (index: number, reverse = false) => {
     const key = cardId(index);
