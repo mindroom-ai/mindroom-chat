@@ -598,8 +598,15 @@ describe('evidence owners and ambiguity', () => {
     expect(read()).toHaveLength(1);
   });
 
-  it('finds a plain Matrix URI at the end of a sentence', () => {
-    const { text, read } = setup();
+  it('parses a plain Matrix URI, not a wire array shaped like parsed references', () => {
+    const { put, text, read } = setup();
+    put({
+      type: 'm.room.message',
+      event_id: '$notAParsedCitation',
+      content: [{ roomIdOrAlias: remote, eventId: notes.threadId }],
+    });
+    expect(read(notes)).toEqual([]);
+
     text('$citation', { body: `See matrix:roomid/${remote.slice(1)}/e/notes.` });
     expect(read(notes)).toMatchObject([
       { other: { threadId: '$citation' }, evidence: [{ kind: 'reference', there: '$citation' }] },

@@ -165,7 +165,9 @@ describe('paginateRoomHistory', () => {
     );
     const index = threadLinkIndex(mx);
     const links = () => index.connections({ roomId: ROOM_ID, threadId: '$target' });
-    expect(index.checkReplay(ROOM_ID, '$citation')).toBeTypeOf('function');
+    expect(index.checkReplay(ROOM_ID, '$citation', new AbortController().signal)).toBeTypeOf(
+      'function'
+    );
     expect(links()).toEqual([]);
 
     await paginateRoomHistory(mx, room, edge, true, 50, false);

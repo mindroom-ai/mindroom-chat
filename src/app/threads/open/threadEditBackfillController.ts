@@ -233,18 +233,6 @@ export const useThreadEditBackfillController = ({
               continue;
             }
 
-            // Keep sender guard aligned with edit auth semantics.
-            if (latestEdit.getSender() !== mEvent.getSender()) {
-              logEditDebug('threadBackfill:senderMismatch', {
-                threadId,
-                eventId: targetEventId,
-                editEventId: latestEdit.getId(),
-                editSender: latestEdit.getSender(),
-                targetSender: mEvent.getSender(),
-              });
-              continue;
-            }
-
             mEvent.makeReplaced(latestEdit);
             didUpdate = true;
             updatedCount += 1;

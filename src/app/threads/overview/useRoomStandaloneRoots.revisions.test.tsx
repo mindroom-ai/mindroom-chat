@@ -136,33 +136,38 @@ it('disposes a closed client’s catalog without subscribing again on a late loa
   expect(onRevoke).not.toHaveBeenCalled();
 });
 
-it.each([true, false])(
-  'indexes a reused cached root only after a matching filtered page (%s)',
-  async (sameBody) => {
+it.each(['matching', 'different', 'cached replacement'] as const)(
+  'indexes only the witnessed body of a reused cached root (%s)',
+  async (source) => {
     const { mx, room, request, options } = setup();
     mx.store.storeRoom(room);
     room.updateMyMembership('join');
     onTestFinished(recordThreadLinkHistory(mx));
     mx.emit(ClientEvent.Event, new MatrixEvent(text('$target', 90)));
     const root = text('$cached', 100);
-    root.content.body = `See https://matrix.to/#/${roomId}/$target`;
-    await saveRoomEventsToCache(sessionId, roomId, [root], 'edge');
+    const citation = `See https://matrix.to/#/${roomId}/$target`;
+    root.content.body = source === 'cached replacement' ? 'No reference' : citation;
+    const cached =
+      source === 'cached replacement'
+        ? { ...root, unsigned: { 'm.relations': { 'm.replace': edit(root.event_id, citation) } } }
+        : root;
+    await saveRoomEventsToCache(sessionId, roomId, [cached], 'edge');
     room.getLiveTimeline().setPaginationToken('edge', Direction.Backward);
     const links = () => threadLinkIndex(mx).connections({ roomId, threadId: '$target' });
     let restored: MatrixEvent | undefined;
     request.mockImplementationOnce(async () => {
       restored = room.getKnownEvent(root.event_id);
-      expect(restored?.getContent().body).toBe(root.content.body);
+      expect(restored?.getContent().body).toBe(citation);
       expect(links()).toEqual([]);
       const remote = structuredClone(root);
-      if (!sameBody) remote.content.body += ' (different)';
+      if (source === 'different') remote.content.body += ' (different)';
       return { start: 'edge', chunk: [remote] };
     });
     await loadRoomStandaloneRoots(options);
     expect(request).toHaveBeenCalledOnce();
     expect(restored).toBeDefined();
     expect(room.getKnownEvent(root.event_id)).toBe(restored);
-    expect(links()).toHaveLength(sameBody ? 1 : 0);
+    expect(links()).toHaveLength(source === 'matching' ? 1 : 0);
   }
 );
 

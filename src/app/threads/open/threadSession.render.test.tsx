@@ -338,7 +338,9 @@ it('keeps a citation first seen in a supplemental server page during a replay ch
     expect(room.getThread('$root')).toBeNull();
     expect(room.findEventById('$citation')).toBeUndefined();
     expect(index.connections(endpoint)).toMatchObject(expected);
-    expect(index.checkReplay(room.roomId, '$citation')).toBeTypeOf('function');
+    expect(index.checkReplay(room.roomId, '$citation', new AbortController().signal)).toBeTypeOf(
+      'function'
+    );
     index.flush();
     expect(index.connections(endpoint)).toMatchObject(expected);
   } finally {

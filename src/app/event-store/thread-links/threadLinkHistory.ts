@@ -256,7 +256,14 @@ async function replayObservedLinks(
   const { signal: replaySignal } = combineAbortSignals(signal, controller.signal);
   // Detached copies can still receive keys after the reads finish. Keep both cancellation
   // sources until the visit ends or the cache is revoked, when the helper detaches them.
-  replaySignal.addEventListener('abort', stop, { once: true });
+  replaySignal.addEventListener(
+    'abort',
+    () => {
+      stop();
+      index.cancelReplay(roomId, replaySignal);
+    },
+    { once: true }
+  );
   const { active, options, record, encrypted, relations } = createThreadLinkHistoryReader(
     mx,
     room,
@@ -290,15 +297,16 @@ async function replayObservedLinks(
   const validateMessages = async () => {
     // A small queue of exact reads, not a room or thread history walk.
     const checks = pointers.events.flatMap((id) => {
-      const accept = index.checkReplay(roomId, id);
+      const accept = index.checkReplay(roomId, id, replaySignal);
       return accept ? [{ id, accept }] : [];
     });
     /* eslint-disable no-await-in-loop -- Bound the concurrent point reads and decryption work. */
     for (let start = 0; active() && start < checks.length; start += 4) {
       await Promise.allSettled(
         checks.slice(start, start + 4).map(async ({ id, accept }) => {
-          const raw = await mx.fetchRoomEvent(roomId, id, options);
-          if (!active() || raw.event_id !== id || (raw.room_id && raw.room_id !== roomId)) return;
+          const raw = await mx.fetchRoomEvent(roomId, id, options).catch(() => undefined);
+          if (!active() || raw?.event_id !== id || (raw.room_id && raw.room_id !== roomId))
+            return accept();
           if (raw.unsigned?.redacted_because) {
             await record([raw], accept);
             return;
@@ -306,8 +314,10 @@ async function replayObservedLinks(
           // The raw point response can contain an original body even after an edit. The current
           // replacement page, not an old bundled aggregate, supplies the effective content.
           // Only this private copy is checked; the SDK point-read body remains unchecked.
-          const page = await relations(id, RelationType.Replace, EventType.RoomMessage, 16);
-          if (page.next_batch) return;
+          const page = await relations(id, RelationType.Replace, EventType.RoomMessage, 16).catch(
+            () => undefined
+          );
+          if (!page || page.next_batch) return accept();
           const unsigned = { ...raw.unsigned };
           delete unsigned['m.relations'];
           await record(

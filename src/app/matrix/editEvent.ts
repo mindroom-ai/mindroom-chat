@@ -67,7 +67,7 @@ const getRawSerializedRelationEvent = (
 
 // Track wire bodies, not SDK objects: the mapper can reuse or spread a model, and both
 // a disk row and a point lookup can show a message without checking its current citation.
-const wireBody = (raw: Partial<IEvent>) => (isRecord(raw.content) ? raw.content : raw);
+export const wireBody = (raw: Partial<IEvent>) => (isRecord(raw.content) ? raw.content : raw);
 const markUncheckedLinkBody = <T extends Partial<IEvent>>(raw: T): T => {
   uncheckedLinkBodies.add(wireBody(raw));
   return raw;
@@ -105,8 +105,11 @@ export const getSerializedRelationEvent = (
   return new MatrixEvent(raw);
 };
 
+export const getRawSerializedReplacementEvent = (mEvent: MatrixEvent) =>
+  getRawSerializedRelationEvent(mEvent, RelationType.Replace);
+
 export const getSerializedReplacementEventId = (mEvent: MatrixEvent): string | undefined =>
-  getRawSerializedRelationEvent(mEvent, RelationType.Replace)?.event_id;
+  getRawSerializedReplacementEvent(mEvent)?.event_id;
 
 export const getSerializedReplacementEvent = (mEvent: MatrixEvent): MatrixEvent | undefined =>
   getSerializedRelationEvent(mEvent, RelationType.Replace);
@@ -120,7 +123,7 @@ export const getSerializedReplacementEvent = (mEvent: MatrixEvent): MatrixEvent 
 export const getShallowSerializedReplacementEvent = (
   mEvent: MatrixEvent
 ): MatrixEvent | undefined => {
-  const relationEvent = getRawSerializedRelationEvent(mEvent, RelationType.Replace);
+  const relationEvent = getRawSerializedReplacementEvent(mEvent);
   if (!relationEvent) return undefined;
 
   const content = relationEvent.content ?? {};

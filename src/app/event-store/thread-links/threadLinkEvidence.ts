@@ -60,7 +60,7 @@ const URL_HINT = /https?:\/\/|matrix:/i;
 // Matrix URIs need a colon; web event links need a '$' (possibly URL-encoded).
 // Either can be HTML-encoded, and inline markup can split a plain-text scheme.
 const FORMATTED_URL_HINT = /[:$]|%24|&(?:#|colon;|dollar;)/;
-const references = (content: Record<string, unknown>) => {
+export const readCitationReferences = (content: Record<string, unknown>) => {
   const { body } = content;
   if (typeof body !== 'string') return [];
   const rendered = getFormattedMessageBody(content);
@@ -72,7 +72,7 @@ const references = (content: Record<string, unknown>) => {
 
 export function readLinkEvidence(
   event: MatrixEvent,
-  content: Record<string, unknown>,
+  content: Record<string, unknown> | ReturnType<typeof readCitationReferences>,
   room?: Room
 ) {
   const sender = event.getSender();
@@ -85,7 +85,7 @@ export function readLinkEvidence(
   if (!threadId) return undefined;
   const origin = readThreadOrigin(original[MINDROOM_THREAD_ORIGIN]);
   const fork = threadId === event.getId() ? parseThreadForkRef(original) : undefined;
-  const refs = references(content);
+  const refs = Array.isArray(content) ? content : readCitationReferences(content);
   if (origin || fork || refs.length) return { sender, threadId, origin, fork, refs };
   return undefined;
 }

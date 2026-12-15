@@ -436,10 +436,14 @@ describe('previously observed links on a cold destination', () => {
     ]);
   });
 
-  it('does not let a cache edit override an SDK reply after detached history is evicted', async () => {
-    const next = cold({ citations: [text(cite, 'No citation', origin)] });
-    const legacyEdit = { ...edit, content: { ...edit.content, 'm.new_content': citation.content } };
-    for (const event of [a, b, reply, text(cite, 'No citation', origin)]) {
+  it('does not restore a removed citation on an SDK reply after detached history is evicted', async () => {
+    const next = cold({ edits: [edit] });
+    const legacyEdit = {
+      ...edit,
+      event_id: '$legacyCitation',
+      content: { ...edit.content, 'm.new_content': citation.content },
+    };
+    for (const event of [a, b, reply, citation]) {
       publishSdkHistory(next, new MatrixEvent(event));
     }
     next.sync(legacyEdit);
@@ -452,16 +456,85 @@ describe('previously observed links on a cold destination', () => {
     await vi.waitFor(() => expect(next.evidence(destination)).toBeUndefined());
     const index = threadLinkIndex(next.mx);
     for (let i = 0; i < 1024; i += 1) next.sync(text(`$detached${i}`, 'Detached history'));
-    expect(index.event(roomId, cite)).toBe(next.room.findEventById(cite));
+    const held = next.room.findEventById(cite);
+    const refreshed = next.mx.getEventMapper()(await next.mx.fetchRoomEvent(roomId, cite));
+    expect(refreshed).toBe(held);
+    next.mx.emit(ClientEvent.Event, refreshed);
 
     const cached = await readCachedEdits(next);
     expect(cached.events.map((event) => event.getId())).toEqual([legacyEdit.event_id]);
     cached.events.forEach(index.record);
     index.flush();
     expect(next.evidence(destination)).toBeUndefined();
-    next.sync({ ...legacyEdit, event_id: '$freshEdit' });
+    next.sync({ ...legacyEdit, event_id: '$freshEdit', origin_server_ts: 2 });
     index.flush();
     expect(next.evidence(destination)).toMatchObject([expected[1]]);
+  });
+
+  it('keeps a checked SDK citation after detached eviction and a cached display edit', async () => {
+    const original = text(cite, citationBody);
+    const next = cold({ citations: [original] });
+    const { mx, room, sessionId, controller } = next;
+    const held = mx.getEventMapper()(structuredClone(original));
+    for (const event of [b, reply]) publishSdkHistory(next, new MatrixEvent(event));
+    publishSdkHistory(next, held);
+    await saveRoomEventsToCache(sessionId, roomId, [
+      { ...original, unsigned: { 'm.relations': { 'm.replace': edit } } },
+    ]);
+    await loadRoomStandaloneRoots({ room, sessionId, signal: controller.signal });
+    const index = threadLinkIndex(mx);
+    index.flush();
+    expect(held.getContent().body).toBe('Citation removed');
+    expect(next.evidence(destination)).toBeUndefined();
+
+    // The complete replacement page disproves the cached edit without changing the display.
+    await rememberThreadLinkPointers(
+      sessionId,
+      roomId,
+      { events: [cite, destination], manualRoots: [] },
+      () => true
+    );
+    next.open();
+    await vi.waitFor(() => expect(next.evidence(destination)).toMatchObject([expected[1]]));
+    for (let i = 0; i < 1024; i += 1) next.sync(text(`$detached${i}`, 'Detached history'));
+
+    expect(index.locate(roomId, target)?.threadId).toBe(destination);
+    const refreshed = mx.getEventMapper()(await mx.fetchRoomEvent(roomId, cite));
+    expect(refreshed).toBe(held);
+    mx.emit(ClientEvent.Event, refreshed);
+    index.flush();
+    expect(next.evidence(destination)).toMatchObject([expected[1]]);
+  });
+
+  it('keeps a new sync edit when the earlier replacement check completes', async () => {
+    await observeWarm();
+    const next = cold({ edits: [edit] });
+    const page = deferred<Awaited<ReturnType<typeof next.mx.fetchRelations>>>();
+    const fetch = next.relations.getMockImplementation()!;
+    next.relations.mockImplementation((room, id, relation, ...options) =>
+      id === cite && relation === 'm.replace' ? page.promise : fetch(room, id, relation, ...options)
+    );
+    const index = threadLinkIndex(next.mx);
+    next.sync(a, citation);
+    next.open();
+    await vi.waitFor(() =>
+      expect(next.relations).toHaveBeenCalledWith(
+        roomId,
+        cite,
+        'm.replace',
+        expect.anything(),
+        expect.anything()
+      )
+    );
+    next.sync({
+      ...edit,
+      event_id: '$newerCitation',
+      origin_server_ts: 2,
+      content: { ...edit.content, 'm.new_content': citation.content },
+    });
+    page.resolve({ chunk: [edit] });
+    await vi.waitFor(() => expect(index.event(roomId, edit.event_id)).toBeDefined());
+    expect(next.evidence(destination)).toMatchObject(expected);
   });
 
   it.each(['clear', 'encrypted'] as const)(

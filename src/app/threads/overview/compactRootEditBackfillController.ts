@@ -123,17 +123,6 @@ export const useCompactRootEditBackfillController = ({
             currentReplacement ? [currentReplacement, ...relationEvents] : relationEvents
           );
           if (!latestEdit) continue;
-          if (latestEdit.getSender() !== targetEvent.getSender()) {
-            logEditDebug('compactRootBackfill:senderMismatch', {
-              eventId,
-              roomId: room.roomId,
-              editEventId: latestEdit.getId(),
-              editSender: latestEdit.getSender(),
-              targetSender: targetEvent.getSender(),
-            });
-            continue;
-          }
-
           let didUpdateEvent = false;
           events.forEach((event) => {
             if (event.replacingEvent() === latestEdit) return;
