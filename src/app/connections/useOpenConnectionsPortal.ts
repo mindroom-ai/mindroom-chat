@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
 import type { IOpenIDToken } from 'matrix-js-sdk';
+import { useComputerApiUrl } from '../computer/useComputerApiUrl';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { getActiveSession } from '../matrix/session/sessions';
 import { useActiveSession } from '../matrix/session/useSessionStore';
@@ -10,12 +11,10 @@ import {
   type OpenConnectionsPortalOptions,
 } from './openConnections';
 
-/**
- * A Matrix OpenID token for the current user, bound to a backend origin.
- * `discovered` marks backends that agents published, whose token waits for a fresh binding check.
- */
-const useConnectionsOpenIdToken = (discovered: boolean) => {
+const useConnectionsOpenIdToken = () => {
   const mx = useMatrixClient();
+  // Only the account's effective configured server may use legacy OpenID without binding.
+  const legacyOrigin = useComputerApiUrl();
   const sessionId = useActiveSession()?.sessionId;
   const checkCurrent = useCallback(() => {
     if (!mx.clientRunning) throw new Error('Matrix client stopped');
@@ -25,11 +24,13 @@ const useConnectionsOpenIdToken = (discovered: boolean) => {
   const getOpenIdToken = useCallback(
     async (audience: string): Promise<IOpenIDToken> => {
       checkCurrent();
-      const token = await requestAudienceOpenIdToken(mx, audience, { requireBinding: discovered });
+      const token = await requestAudienceOpenIdToken(mx, audience, {
+        requireBinding: audience !== legacyOrigin,
+      });
       checkCurrent();
       return token;
     },
-    [mx, discovered, checkCurrent]
+    [mx, legacyOrigin, checkCurrent]
   );
   return { getOpenIdToken, checkCurrent };
 };
@@ -39,8 +40,8 @@ const useConnectionsOpenIdToken = (discovered: boolean) => {
  * The destination may be a portal path or a personal OAuth link.
  * Call the returned function synchronously from a click handler so popup blockers allow the window.
  */
-export const useOpenConnectionsPortal = (discovered: boolean) => {
-  const { getOpenIdToken } = useConnectionsOpenIdToken(discovered);
+export const useOpenConnectionsPortal = () => {
+  const { getOpenIdToken } = useConnectionsOpenIdToken();
   return useCallback(
     (backendUrl: string, options?: Pick<OpenConnectionsPortalOptions, 'next' | 'portalPath'>) =>
       openConnectionsPortal({ ...options, backendUrl, getOpenIdToken }),
@@ -52,8 +53,8 @@ export const useOpenConnectionsPortal = (discovered: boolean) => {
  * Sign this tab in to a backend's Connections portal and open it there, without a pop-up window.
  * An abort before the token arrives submits nothing, so leaving the page never navigates away later.
  */
-export const useConnectionsHandoff = (discovered: boolean) => {
-  const { getOpenIdToken, checkCurrent } = useConnectionsOpenIdToken(discovered);
+export const useConnectionsHandoff = () => {
+  const { getOpenIdToken, checkCurrent } = useConnectionsOpenIdToken();
   return useCallback(
     async (backendUrl: string, signal: AbortSignal, returnTo?: string) => {
       if (signal.aborted) return;

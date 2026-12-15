@@ -49,7 +49,7 @@ function SignedInConnections() {
   const openSettings = useSetAtom(settingsModalAtom);
   const origins = useConnectionsServerOrigins();
   const bundled = isBundledApp();
-  const { urls, discovered } = useConnectionsHandoffServers(!bundled);
+  const { urls } = useConnectionsHandoffServers(!bundled);
   const choices = bundled ? origins : urls;
   // The first trusted list may arrive after saving a server in Settings. Remember that decision
   // for the visit, so a server disappearing or an ambiguous list shrinking never changes it.
@@ -150,7 +150,7 @@ function SignedInConnections() {
               <ConnectionsBrowserFallback
                 key={selected}
                 origin={selected}
-                {...{ view, agentName, discovered }}
+                {...{ view, agentName }}
               />
             )}
             {origins.length === 0 && (

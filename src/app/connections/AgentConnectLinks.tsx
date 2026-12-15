@@ -62,10 +62,10 @@ function portalLinkTarget(
 
 /** Prefer Chat for trusted portal links; otherwise keep the web sign-in popup. */
 export function AgentConnectLinkFeature() {
-  const { urls, discovered } = useComputerApiUrls();
+  const { urls } = useComputerApiUrls();
   const origins = useConnectionsServerOrigins();
   const openConnections = useOpenConnections();
-  const openPortal = useOpenConnectionsPortal(discovered);
+  const openPortal = useOpenConnectionsPortal();
   const latest = useLatestRef({ urls, origins, openConnections, openPortal });
 
   useEffect(() => {

@@ -35,8 +35,8 @@ export function ConnectionsPage() {
 function BrowserHandoff({ hints }: { hints: string[] }) {
   const { t } = useTranslation();
   const { urls, discovered } = useConnectionsHandoffServers();
-  const handOff = useConnectionsHandoff(discovered);
-  const openPortal = useOpenConnectionsPortal(discovered);
+  const handOff = useConnectionsHandoff();
+  const openPortal = useOpenConnectionsPortal();
   const [attempt, setAttempt] = useState<{ url?: string; handOff: typeof handOff }>();
   const [failure, setFailure] = useState<'blocked' | 'unavailable'>();
   // Back from the portal opens Chat, not this route, which could sign in again.

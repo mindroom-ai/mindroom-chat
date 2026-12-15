@@ -24,14 +24,12 @@ const me = {
   is_administrator: true,
   dashboard_url: `${first}/dashboard`,
 } satisfies ConnectionsIdentity;
-const { browser, discoveredPopup, popup } = vi.hoisted(() => ({
-  discoveredPopup: vi.fn(() => 'opened'),
+const { browser, popup } = vi.hoisted(() => ({
   browser: vi.fn(async () => undefined),
   popup: vi.fn(() => 'opened'),
 }));
 let native = false;
 let portalOnly: string[] = [];
-let discovered = false;
 let origins: string[];
 let transports: Record<string, ConnectionsTransport>;
 
@@ -45,11 +43,10 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => k
 vi.mock('./useConnectionsHandoffServers', () => ({
   useConnectionsHandoffServers: (enabled = true) => ({
     urls: enabled ? [...origins, ...portalOnly] : [],
-    discovered,
   }),
 }));
 vi.mock('./useOpenConnectionsPortal', () => ({
-  useOpenConnectionsPortal: (requireBinding: boolean) => (requireBinding ? discoveredPopup : popup),
+  useOpenConnectionsPortal: () => popup,
   useConnectionsHandoff: () => {
     throw new Error('An in-app visit must not start browser handoff');
   },
@@ -175,33 +172,25 @@ afterEach(() => {
   cleanup();
   native = false;
   portalOnly = [];
-  discovered = false;
   browser.mockClear();
-  discoveredPopup.mockClear();
   popup.mockClear();
 });
 
-it.each([
-  ['https://discovered.example.org', true],
-  ['http://192.168.1.50:8765', false],
-] as const)(
+it.each(['https://discovered.example.org', 'http://192.168.1.50:8765'])(
   'offers the named browser-only server %s after opening Connected accounts',
-  (server, found) => {
+  (server) => {
     origins = [];
     transports = {};
     portalOnly = [server];
-    discovered = found;
     visit('/settings/agents');
     fireEvent.click(screen.getByRole('button', { name: 'settings.general.connections.open' }));
     expect(screen.getByText(server)).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Workspace' })).toBeNull();
     expect(popup).not.toHaveBeenCalled();
-    expect(discoveredPopup).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'sharedUi.userChips.openInBrowser' }));
-    expect(found ? discoveredPopup : popup).toHaveBeenCalledExactlyOnceWith(server, {
+    expect(popup).toHaveBeenCalledExactlyOnceWith(server, {
       portalPath: '/connections/',
     });
-    expect(found ? popup : discoveredPopup).not.toHaveBeenCalled();
   }
 );
 

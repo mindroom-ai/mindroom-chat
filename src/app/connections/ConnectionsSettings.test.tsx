@@ -284,9 +284,9 @@ describe('connections settings', () => {
     expect(mocks.authedRequest).toHaveBeenCalledTimes(1);
   });
 
-  it('binds the token to the audience the portal helper asks for', async () => {
+  it('asks for a token with the configured portal origin as the audience', async () => {
     mocks.authedRequest.mockResolvedValue({ access_token: 'openid-token' });
-    render();
+    render('https://custom.example');
     await click();
     await mocks.openConnectionsPortal.mock.calls[0]![0].getOpenIdToken('https://custom.example');
     expect(mocks.authedRequest).toHaveBeenCalledWith(

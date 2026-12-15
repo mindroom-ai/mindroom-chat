@@ -14,7 +14,7 @@ import { useOpenConnectionsPortal } from './useOpenConnectionsPortal';
 function ConnectedAccountsTile() {
   const { t } = useTranslation();
   const { urls: backendUrls, discovered } = useComputerApiUrls();
-  const openPortal = useOpenConnectionsPortal(discovered);
+  const openPortal = useOpenConnectionsPortal();
   const [blocked, setBlocked] = useState(false);
 
   // The window must open inside the click itself, so nothing here awaits before the call.
@@ -95,11 +95,10 @@ export function ConnectionsBrowserFallback(props: {
   origin: string;
   view: ConnectionsView;
   agentName?: string;
-  discovered?: boolean;
 }) {
-  const { origin, view, agentName, discovered = false } = props;
+  const { origin, view, agentName } = props;
   const { t } = useTranslation();
-  const openPortal = useOpenConnectionsPortal(discovered);
+  const openPortal = useOpenConnectionsPortal();
   const [failure, setFailure] = useState<'blocked' | 'browserFailed'>();
   const agentFragment =
     view === 'keys' && agentName && /^[a-zA-Z0-9_]+$/.test(agentName)

@@ -1,21 +1,34 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url": "https://chat.example.org/connections"}
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { deferred } from '../threads/open/test-utils/deferred';
 import { ConnectionsPage } from './ConnectionsPage';
 
 const first = 'https://first.example.org';
 const second = 'https://second.example.org';
+const token = {
+  access_token: 'fixture-token',
+  token_type: 'Bearer',
+  matrix_server_name: 'example.org',
+  expires_in: 3600,
+};
 const mocks = vi.hoisted(() => ({
-  urls: [] as string[],
+  urls: [] as (string | undefined)[],
   discovery: [] as string[],
   preference: null as string | null,
-  binding: vi.fn(),
+  binds: false,
   native: false,
-  openPortal: vi.fn(),
-  handOff: vi.fn(async (_url: string, _signal: AbortSignal, _returnTo?: string) => undefined),
+  request: vi.fn(),
+  submit: vi.fn(),
 }));
+const client = {
+  clientRunning: true,
+  getSafeUserId: () => '@owner:example.org',
+  getHomeserverUrl: () => 'https://matrix.example.org',
+  http: { authedRequest: mocks.request },
+};
 
 vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => mocks.native } }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -24,18 +37,17 @@ vi.mock('../config/useClientConfig', () => ({
     mindroom: { computers: { apiUrl: mocks.urls[0], trustedApiUrls: mocks.urls.slice(1) } },
   }),
 }));
-vi.mock('../computer/computerServiceSettings', () => ({
+vi.mock('../computer/computerServiceSettings', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../computer/computerServiceSettings')>()),
   useComputerServicePreference: () => [mocks.preference],
 }));
 vi.mock('../computer/useAgentServers', () => ({
   useAgentServerDiscovery: (enabled: boolean) => ({ urls: enabled ? mocks.discovery : [] }),
 }));
-vi.mock('./useOpenConnectionsPortal', () => ({
-  useConnectionsHandoff: (binding: boolean) => {
-    mocks.binding(binding);
-    return mocks.handOff;
-  },
-  useOpenConnectionsPortal: () => mocks.openPortal,
+vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => client }));
+vi.mock('./openConnections', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./openConnections')>()),
+  submitConnectionsHandoff: mocks.submit,
 }));
 vi.mock('./ConnectionsHost', () => ({ ConnectionsHost: () => <section>in-app host</section> }));
 vi.mock('./ConnectionsSettings', () => ({
@@ -54,34 +66,45 @@ const page = (path: string) => (
 
 const visit = (path: string) => render(page(path));
 const server = (url: string) => `server=${encodeURIComponent(url)}`;
+const choose = (url: string) =>
+  fireEvent.click(screen.getByRole('button', { name: `settings.general.connections.open ${url}` }));
+const submitted = (url: string) =>
+  expect(mocks.submit).toHaveBeenCalledExactlyOnceWith(url, token, '/base');
+
+beforeEach(() => {
+  mocks.request.mockResolvedValue(token);
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () =>
+      Response.json({
+        versions: ['v1.11'],
+        unstable_features: { 'io.mindroom.openid_audience': mocks.binds },
+      })
+    )
+  );
+});
 
 afterEach(() => {
   cleanup();
   mocks.urls = [];
   mocks.discovery = [];
   mocks.preference = null;
-  mocks.binding.mockClear();
+  mocks.binds = false;
   mocks.native = false;
-  mocks.handOff.mockClear();
-  mocks.openPortal.mockClear();
+  mocks.request.mockReset();
+  mocks.submit.mockClear();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('ConnectionsPage', () => {
   it.each(['/connections', '/connections?intent=signin', '/manage-connections/?intent=signin'])(
-    'hands off %s without a referrer and cancels the request on exit',
-    (path) => {
+    'signs in to the primary server on %s without a referrer or audience binding',
+    async (path) => {
       mocks.urls = [first];
       expect(document.referrer).toBe('');
-      const { unmount } = visit(path);
-      expect(mocks.handOff).toHaveBeenCalledExactlyOnceWith(
-        first,
-        expect.any(AbortSignal),
-        '/base'
-      );
-      const signal = mocks.handOff.mock.calls[0]![1];
-      expect(signal.aborted).toBe(false);
-      unmount();
-      expect(signal.aborted).toBe(true);
+      visit(path);
+      await waitFor(() => submitted(first));
     }
   );
 
@@ -98,7 +121,7 @@ describe('ConnectionsPage', () => {
     mocks.native = native;
     visit(path);
     expect(screen.getByText('in-app host')).toBeTruthy();
-    expect(mocks.handOff).not.toHaveBeenCalled();
+    expect(mocks.request).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -107,82 +130,129 @@ describe('ConnectionsPage', () => {
     [`/connections?intent=signin&${server(first)}&${server(first)}`, [first], first],
   ])(
     'requires a trusted choice for %s when the destination is ambiguous or URL-supplied',
-    (path, urls, chosen) => {
+    async (path, urls, chosen) => {
       mocks.urls = urls;
+      mocks.binds = true;
       visit(path);
-      expect(mocks.handOff).not.toHaveBeenCalled();
+      expect(mocks.request).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
       expect(screen.queryByText('https://ignored.example')).toBeNull();
-      fireEvent.click(screen.getByRole('button', { name: new RegExp(chosen) }));
-      expect(mocks.handOff).toHaveBeenCalledExactlyOnceWith(
-        chosen,
-        expect.any(AbortSignal),
-        '/base'
-      );
+      choose(chosen);
+      await waitFor(() => submitted(chosen));
     }
   );
 
   it.each(['/connections', '/manage-connections/'])(
     'returns the report to trusted B even with A configured (%s)',
-    (path) => {
+    async (path) => {
       mocks.urls = [first, second];
+      mocks.binds = true;
       visit(`${path}?intent=signin&${server(second)}`);
-      expect(mocks.handOff).toHaveBeenCalledExactlyOnceWith(
-        second,
-        expect.any(AbortSignal),
-        '/base'
-      );
-      const outgoing = mocks.handOff.mock.calls[0]![1];
-      fireEvent.click(screen.getByRole('button', { name: new RegExp(first) }));
-      expect(outgoing.aborted).toBe(true);
-      expect(mocks.handOff).toHaveBeenLastCalledWith(first, expect.any(AbortSignal), '/base');
+      await waitFor(() => submitted(second));
     }
   );
 
-  it('aborts a removed destination and never auto-selects the remaining server', () => {
+  it('aborts a removed destination and never auto-selects the remaining server', async () => {
     mocks.urls = [first, second];
+    mocks.binds = true;
+    const pending = deferred<typeof token>();
+    mocks.request.mockReturnValueOnce(pending.promise);
     const path = `/manage-connections/?intent=signin&${server(second)}`;
     const { rerender } = visit(path);
-    const outgoing = mocks.handOff.mock.calls[0]![1];
+    await waitFor(() => expect(mocks.request).toHaveBeenCalledTimes(1));
     mocks.urls = [first];
     rerender(page(path));
-    expect(outgoing.aborted).toBe(true);
-    expect(mocks.handOff).toHaveBeenCalledTimes(1);
+    await act(async () => pending.resolve(token));
+    expect(mocks.request).toHaveBeenCalledTimes(1);
+    expect(mocks.submit).not.toHaveBeenCalled();
     expect(screen.queryByText(second)).toBeNull();
   });
 
-  it('keeps binding on discovered servers but does not discover or sign in when turned off', () => {
+  it('does not discover or sign in when turned off', () => {
     mocks.discovery = [first];
-    const { rerender } = visit('/connections');
-    expect(mocks.binding).toHaveBeenLastCalledWith(true);
-    expect(mocks.handOff).toHaveBeenCalledTimes(1);
     mocks.preference = '';
-    rerender(page('/connections'));
-    expect(mocks.handOff).toHaveBeenCalledTimes(1);
-    expect(mocks.handOff.mock.calls[0]![1].aborted).toBe(true);
+    visit('/connections');
+    expect(screen.queryByText(first)).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(mocks.request).not.toHaveBeenCalled();
   });
 
-  it('does not let a report hint select a discovery-only server', () => {
+  it('does not let a report hint select a discovery-only server', async () => {
     mocks.discovery = [first];
+    mocks.binds = true;
     visit(`/connections?intent=signin&${server(first)}`);
-    expect(mocks.handOff).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: new RegExp(first) }));
-    expect(mocks.binding).toHaveBeenLastCalledWith(true);
-    expect(mocks.handOff).toHaveBeenCalledExactlyOnceWith(first, expect.any(AbortSignal), '/base');
+    expect(fetch).not.toHaveBeenCalled();
+    expect(mocks.request).not.toHaveBeenCalled();
+    choose(first);
+    await waitFor(() => submitted(first));
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['a list-only server', [undefined, second], null, '/connections'],
+    [
+      'a listed operator server beside a saved server',
+      [undefined, second],
+      first,
+      `/connections?intent=signin&${server(second)}`,
+    ],
+    [
+      'an overridden deployment server',
+      [second],
+      first,
+      `/connections?intent=signin&${server(second)}`,
+    ],
+  ])('does not sign in to %s without audience binding', async (_, urls, preference, path) => {
+    mocks.urls = urls;
+    mocks.preference = preference;
+    await act(async () => {
+      visit(path);
+    });
+    expect(mocks.request).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toBeTruthy();
+  });
+
+  it('allows a legacy sign-in to the saved server but not to the operator server in a popup', async () => {
+    const local = 'http://localhost:8765';
+    mocks.urls = [undefined, local];
+    mocks.preference = first;
+    visit('/connections');
+    const popup = { closed: false, postMessage: vi.fn() };
+    const open = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window);
+    choose(local);
+    expect(open).toHaveBeenCalledWith(`${local}/connections/`, 'mindroom-connections');
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: local,
+          source: popup as unknown as Window,
+          data: { type: 'mindroom:connections-ready' },
+        })
+      );
+    });
+    popup.closed = true;
+    expect(popup.postMessage).not.toHaveBeenCalled();
+    expect(mocks.request).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    choose(first);
+    await waitFor(() => submitted(first));
   });
 
   it('offers a popup for an HTTP server in the explicit chooser', () => {
     const local = 'http://localhost:8765';
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
     mocks.urls = [first, local];
     visit('/connections');
-    fireEvent.click(screen.getByRole('button', { name: new RegExp(local) }));
-    expect(mocks.openPortal).toHaveBeenCalledExactlyOnceWith(local);
-    expect(mocks.handOff).not.toHaveBeenCalled();
+    choose(local);
+    expect(open).toHaveBeenCalledWith(`${local}/connections/`, 'mindroom-connections');
+    expect(mocks.request).not.toHaveBeenCalled();
   });
 
   it('keeps the popup fallback for HTTP behind HTTPS', () => {
     mocks.urls = ['http://localhost:8765'];
     visit('/connections');
     expect(screen.getByRole('button', { name: /http:\/\/localhost:8765/ })).toBeTruthy();
-    expect(mocks.handOff).not.toHaveBeenCalled();
+    expect(mocks.request).not.toHaveBeenCalled();
   });
 });

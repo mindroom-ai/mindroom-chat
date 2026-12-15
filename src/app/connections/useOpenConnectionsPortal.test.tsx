@@ -2,6 +2,7 @@
 import { act, create } from 'react-test-renderer';
 import type { IOpenIDToken } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
+import { putSession } from '../matrix/session/sessions';
 import { useConnectionsHandoff, useOpenConnectionsPortal } from './useOpenConnectionsPortal';
 
 const TOKEN: IOpenIDToken = {
@@ -17,6 +18,9 @@ const mocks = vi.hoisted(() => ({
   resolveToken: undefined as ((token: IOpenIDToken) => void) | undefined,
 }));
 
+vi.mock('../computer/useComputerApiUrl', () => ({
+  useComputerApiUrl: () => 'https://backend.example.org',
+}));
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => ({ clientRunning: true }),
 }));
@@ -34,7 +38,7 @@ vi.mock('./openConnections', () => ({
 it('forwards optional destinations to the portal opener', () => {
   let openPortal: ReturnType<typeof useOpenConnectionsPortal> | undefined;
   function Harness() {
-    openPortal = useOpenConnectionsPortal(false);
+    openPortal = useOpenConnectionsPortal();
     return null;
   }
   act(() => {
@@ -50,10 +54,10 @@ it('forwards optional destinations to the portal opener', () => {
   expect(mocks.open.mock.calls).toEqual([[base], [{ ...base, next }], [{ ...base, portalPath }]]);
 });
 
-const handOffOnce = async (abortFirst: boolean) => {
+const handOffOnce = async (beforeToken?: (controller: AbortController) => void) => {
   let handOff: ReturnType<typeof useConnectionsHandoff> | undefined;
   function Harness() {
-    handOff = useConnectionsHandoff(false);
+    handOff = useConnectionsHandoff();
     return null;
   }
   await act(async () => {
@@ -61,7 +65,7 @@ const handOffOnce = async (abortFirst: boolean) => {
   });
   const controller = new AbortController();
   const pending = handOff!('https://backend.example.org', controller.signal, '/');
-  if (abortFirst) controller.abort();
+  act(() => beforeToken?.(controller));
   mocks.resolveToken!(TOKEN);
   await pending;
 };
@@ -69,13 +73,32 @@ const handOffOnce = async (abortFirst: boolean) => {
 describe('useConnectionsHandoff', () => {
   it('submits the token once it arrives', async () => {
     mocks.submit.mockClear();
-    await handOffOnce(false);
+    await handOffOnce();
     expect(mocks.submit).toHaveBeenCalledWith('https://backend.example.org', TOKEN, '/');
   });
 
   it('submits nothing when aborted before the token arrives', async () => {
     mocks.submit.mockClear();
-    await handOffOnce(true);
+    await handOffOnce((controller) => controller.abort());
     expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it('submits nothing when the account switches before the old client stops', async () => {
+    mocks.submit.mockClear();
+    try {
+      await expect(
+        handOffOnce(() => {
+          putSession({
+            baseUrl: 'https://matrix.example.org',
+            userId: '@other:example.org',
+            deviceId: 'FIXTURE',
+            accessToken: 'fixture-matrix-token',
+          });
+        })
+      ).rejects.toThrow('Connections account changed');
+      expect(mocks.submit).not.toHaveBeenCalled();
+    } finally {
+      localStorage.clear();
+    }
   });
 });
