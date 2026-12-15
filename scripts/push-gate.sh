@@ -17,8 +17,8 @@
 #             scripts/perf/bundle-budget.json (scripts/perf/bundle-report.mjs)
 #   tsc       tsc --noEmit -p config/tsconfig.app.json
 #   strict    tsc --noEmit -p config/tsconfig.strict.json (tests and e2e included)
-#   lint      ESLint on the files base...rev changes (on every file when the ESLint config or a file
-#             it reads changes: scripts/eslint-shared.mjs, scripts/eslint-legacy-ui.mjs, the tsconfigs)
+#   lint      ESLint on changed files in base...rev (full lint when a config input changes;
+#             see check_lint)
 #   vitest    the full unit suite; the files that fail run once more on their own, and only a
 #             second failure counts (the detail says how many passed on the rerun)
 #   keys      every object base..rev adds (files and commit messages) against the values in
