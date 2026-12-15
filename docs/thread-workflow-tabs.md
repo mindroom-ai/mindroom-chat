@@ -32,10 +32,6 @@ Live trigger wakes (including encrypted wakes after decryption) and finished run
 invalidation; streaming edits and run heartbeats do not. Trigger expiry updates workflow and
 indicators without a new event.
 
-Read, unpinned Needs you threads move to Quiet after 5 days of inactivity unless they have a
-pending approval or question, a mention, or a pending or failed send. The threshold counts expired
-snooze wake time via `threadQuietActivityTs`.
-
 Only published live jobs whose `thread_id` matches the root count; room-wide jobs do not.
 Completion removes a job from the published list. `finished` is only an internal jobs-bar display
 status, not an incoming job status. Long-lived managed services (`service: true`) stay visible
@@ -44,20 +40,30 @@ still counts as an approval wait. Pending sends alone do not constitute Working.
 
 ## Live threads sidebar
 
-Live threads shows only Needs you and Working. Group splits the same list into those two sections.
-For Later, Quiet, and Done, use Group or Columns in an agent room's Compact view or in a Space's
-All threads view.
+Live threads shows only Needs you and Working. Home spans eligible joined rooms; a Space limits
+its list to rooms in that Space. It excludes DMs, emoji rooms, archived or replaced rooms, ignored
+threads, and threads started by ignored users. **For me** is on by default: it keeps threads you
+take part in, threads an agent posted for you, and eligible threads you pinned to the sidebar.
 
-The 50-row limit is shared. Eligible pinned threads take places first, then unpinned Working
-threads, then unpinned Needs you threads. Group headers count threads before that limit.
+Both layouts select the same 50 rows at most: eligible pins first, then unpinned Working, then
+unpinned Needs you. The flat list shows pins first and sorts the rest by latest activity. **Group**
+shows Needs you before Working, with pins first in each section. Unpinned Needs you rows sort by
+recent activity, and unpinned Working rows by thread start, newest first. Group counts are taken
+before the cap.
 
 ## Layouts
 
-List is the default. In agent rooms and Spaces, Group organizes cards into Needs you, Working,
-Later, Quiet, and Done. On a wide pane, Columns presents them side by side. Group and Columns
-have their own ordering, so the sort and its lock are only available in List. Compact List hides
-Done and Snoozed by default. Compact Group and Columns include both and group them by workflow.
+List is the default. Group and Columns need a MindRoom agent in the Compact room or in at least
+one room in the All threads view's scope, including when you open it in a Space. Group organizes
+cards into Needs you, Working, Later, Quiet, and Done. Columns presents them side by side on wide
+panes. Group and Columns have their own ordering, so the sort and its lock are only available in
+List. Compact List hides Done and Snoozed by default. Compact Group and Columns include both.
 An explicit status inclusion from search or a migrated filter still narrows the list.
+
+In Group and Columns, read, unpinned Needs you threads move to Quiet after 5 days of inactivity
+unless they have a pending approval or question, a mention, or a pending or failed send. An expired
+snooze counts as activity. Live threads omits Quiet in both layouts. List does not split out Quiet,
+and Thread Board lists these threads in Open when it shows them.
 
 Working goes by when each thread started, Needs you and Quiet by recent activity, Later by the
 return time (`threadReturnTs`), with unknown times last, and Done by when it was resolved. Pins lead

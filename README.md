@@ -129,7 +129,7 @@ Use **Profiles** in the desktop menu to open separate instances with their own a
 
 On the Apple Watch, MindRoom records a voice message into a room you pick with one tap, from the app, a complication or Siri, shows that room's threads with their answers, and lets you approve an agent's tool call or answer its question from your wrist, in end-to-end encrypted rooms too. Connect it from the iPhone app: Settings, Apple Watch. It needs watchOS 27 or newer.
 
-On macOS and Linux, Control+Option+Space (Ctrl+Alt+Space on Linux, or Window > Quick Capture) opens Quick Capture: a small window that posts a note or a question as a new thread in a room you pick, and lists that room's threads with their answers. On macOS 14 or newer, you can also attach a screenshot.
+On macOS and Linux, Control+Option+Space (Ctrl+Alt+Space on Linux, or Window > Quick Capture) opens Quick Capture: a small window that posts a note or a question as a new thread in a room you pick, and lists that room's threads with their answers. The Mac release also lets you attach a screenshot on macOS 14 or newer.
 
 ## Development
 

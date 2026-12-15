@@ -275,13 +275,15 @@ Each account's pusher also puts the account's random tag on the device into its 
 | `push.ios.format`            | `"full"` or other  | `event_id_only`                                | `"full"` requests event content. Other values request `event_id_only`, with no message content and a generic "New message" alert. |
 | `push.ios.lang`              | string             | the app language                               | The pusher's `lang`.                                                                                                      |
 
-Chat does not discover Cloudflare Access policies automatically. If it already has a saved policy for the homeserver, `"push": false` hides the push switch and blocks registration. Otherwise, with a saved policy, new or updated pushers use `event_id_only` even if you set `"full"`.
+Publishing a Cloudflare Access advert does not change push behavior on a fresh Chat install: the app does not discover it. The override applies only if Chat already has a saved policy for the homeserver. In that case, `"push": false` hides the push switch and blocks registration; otherwise new or updated pushers use `event_id_only` even when configured for `"full"`.
 
-Do not assume existing pushers have changed. Before moving a homeserver behind Access, remove its existing full-format pushers that point to a public gateway.
+Before moving a homeserver behind Access, remove its existing full-format pushers that point to a public gateway. Removing them does not stop a client without a saved policy from registering in `full` again. For app builds you control, configure `event_id_only` or disable push explicitly.
 
 ### Push notifications (Android app)
 
 Android reads `push.android`, not `push.ios`. It uses Firebase Cloud Messaging (FCM). Before building, put a Firebase `google-services.json` for the Android application ID (`com.mindroom_ai.app` for MindRoom Chat) in `android/app/`. Without Firebase configured in the build, the app does not register or show the Android Push Notifications switch in Settings. See [Native shells](development.md#native-shells).
+
+Matching the Android package name is not enough. If you build against your own Firebase project, the gateway app selected by `push.android.appId` must send through that same project. Set `push.android.appId` and `push.android.gatewayUrl` to the app and HTTPS endpoint you configured for it.
 
 The shipped `config/mindroom.json` enables Android push with app ID `com.mindroom_ai.app`, the MindRoom gateway and `"format": "full"`. The defaults below apply when keys are missing from your configuration.
 
