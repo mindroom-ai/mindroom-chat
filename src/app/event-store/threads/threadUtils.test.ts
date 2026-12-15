@@ -234,9 +234,9 @@ describe('getPreferredVisibleThreadReplyEvents', () => {
     });
 
     expect(replyEvents).toEqual([visibleReply]);
-    expect(
-      getPreferredVisibleThreadReplyEvents({ events: [], timeline: [timelineReply] })
-    ).toEqual([timelineReply]);
+    expect(getPreferredVisibleThreadReplyEvents({ events: [], timeline: [timelineReply] })).toEqual(
+      [timelineReply]
+    );
   });
 });
 

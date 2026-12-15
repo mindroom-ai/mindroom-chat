@@ -219,12 +219,17 @@ describe('buildCompactThreadSections', () => {
   it('orders Working by start time from the index entry or oldest event', () => {
     const records = recordsOf(
       record('$loaded', { isStreaming: true, lastActivityTs: 900 }),
-      record('$rootless', { isStreaming: true, lastActivityTs: 100 }, 50)
+      record('$rootless', { isStreaming: true, lastActivityTs: 100 }, 50),
+      record('$older-loaded', { isStreaming: true, lastActivityTs: 990 })
     );
-    const entries = new Map([['$loaded', { rootTs: 75 }]]);
+    const entries = new Map([
+      ['$loaded', { rootTs: 75 }],
+      ['$older-loaded', { rootTs: 25 }],
+    ]);
+    const threadRootIds = ['$rootless', '$older-loaded', '$loaded'];
 
-    expect(build({ threadRootIds: ['$rootless', '$loaded'], records, entries })).toEqual([
-      ['working', ['$loaded', '$rootless']],
+    expect(build({ threadRootIds, records, entries })).toEqual([
+      ['working', ['$loaded', '$rootless', '$older-loaded']],
     ]);
   });
 
