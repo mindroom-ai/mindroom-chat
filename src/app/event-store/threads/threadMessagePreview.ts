@@ -16,7 +16,7 @@ import { stripPreviewMath } from './previewMath';
 import { containsSpoiler } from '../../rich-text/linkFaviconPolicy';
 import { parseHtmlToDom } from '../../rich-text/parseHtml';
 import {
-  getClosedDetailsPreviewText,
+  getDisclosedPreviewSource,
   getFormattedMessageBody,
 } from '../../rich-text/visibleBodyUrls';
 
@@ -393,18 +393,24 @@ const resolvePreview = (
       }
     );
 
-  const { body } = previewContent;
   const disclosed =
-    passiveLink && getClosedDetailsPreviewText(getFormattedMessageBody(previewContent) ?? '');
-  if (disclosed !== undefined) {
-    const text = tidy(disclosed);
-    if (text) return { text, localization: undefined };
-  } else if (typeof body === 'string') {
+    passiveLink && getDisclosedPreviewSource(getFormattedMessageBody(previewContent) ?? '');
+  const body = disclosed ?? previewContent.body;
+  if (typeof body === 'string') {
     const isAgentContent = hasMindroomAgentMessageMetadata(content);
     const aiRunToolCount = isAgentContent ? positiveInteger(getAiRunInfo(content)?.toolCount) : 0;
     const isLongText = hasLongTextMetadata(previewContent);
     const preferPostToolAnswer =
       allowPostToolAnswer && !isLongText && isFinishedAgentReply(content);
+    // Formatted text must preserve the tool boundaries before it can name a completed answer.
+    if (
+      disclosed !== undefined &&
+      preferPostToolAnswer &&
+      typeof previewContent.body === 'string' &&
+      extractPreviewTools(previewContent.body, false).toolCallCount !==
+        extractPreviewTools(body, false).toolCallCount
+    )
+      return NO_PREVIEW;
     const { preview, strippedRestartMarker } = analyzeBodyPreview(
       body,
       tidy,

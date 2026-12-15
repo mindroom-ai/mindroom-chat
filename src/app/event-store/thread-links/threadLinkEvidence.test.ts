@@ -1,5 +1,6 @@
 import { EventType, MatrixEvent } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { getLocalizedThreadMessagePreviewText } from '../threads/threadMessagePreview';
 import * as htmlParser from '../../rich-text/parseHtml';
 import { readCitationReferences, readLinkEvidence } from './threadLinkEvidence';
 
@@ -55,4 +56,56 @@ describe('formatted message references', () => {
     ).toBeUndefined();
     expect(parse).not.toHaveBeenCalled();
   });
+});
+
+it.each(['think', 'debug', 'system', 'plan', 'analysis', 'research'])(
+  'excludes collapsed <%s> text and destinations even without native details',
+  (tag) => {
+    const visible = 'https://matrix.to/#/!room/$visible';
+    const hidden = 'https://matrix.to/#/!room/$hidden';
+    const content = {
+      msgtype: 'm.text',
+      format: 'org.matrix.custom.html',
+      body: `<${tag}>Internal work ${hidden}</${tag}>\nPublic prose`,
+      formatted_body: `<${tag}><a href="${hidden}">Internal work</a></${tag}><p><a href="${visible}">Public prose</a></p>`,
+    };
+    expect(readCitationReferences(content)).toEqual([
+      { roomIdOrAlias: '!room', eventId: '$visible' },
+    ]);
+    expect(getLocalizedThreadMessagePreviewText(content, undefined, 'linked-thread')).toBe(
+      'Public prose'
+    );
+  }
+);
+
+it('keeps only the visible post-tool answer when agent blocks and native details are mixed', () => {
+  const visible = 'https://matrix.to/#/!room/$visible';
+  const hidden = 'https://matrix.to/#/!room/$hidden';
+  const content = {
+    msgtype: 'm.text',
+    format: 'org.matrix.custom.html',
+    'io.mindroom.ai_run': { version: 1, status: 'completed', tools: { count: 1 } },
+    body: `<think>Private notes</think>\n<plan>Private plan ${hidden}</plan>\nPre-tool progress\n🔧 \`look\` [1]\nFinal answer ${visible}\nSummary Hidden detail\nOpen body`,
+    formatted_body:
+      `<think>Private notes</think><plan><a href="${hidden}">Private plan</a></plan>` +
+      `<p>Pre-tool progress</p><p>🔧 <code>look</code> [1]</p><p><a href="${visible}">Final answer</a></p>` +
+      `<details><summary>Summary</summary>Hidden detail</details><details open>Open body</details>`,
+  };
+  expect(getLocalizedThreadMessagePreviewText(content, undefined, 'linked-thread')).toBe(
+    'Final answer Summary Open body'
+  );
+  expect(readCitationReferences(content)).toEqual([
+    { roomIdOrAlias: '!room', eventId: '$visible' },
+  ]);
+  // If HTML loses the tool boundary, neither that text nor the raw fallback is safe.
+  expect(
+    getLocalizedThreadMessagePreviewText(
+      {
+        ...content,
+        formatted_body: content.formatted_body.replace('<code>look</code>', 'look'),
+      },
+      undefined,
+      'linked-thread'
+    )
+  ).toBeUndefined();
 });

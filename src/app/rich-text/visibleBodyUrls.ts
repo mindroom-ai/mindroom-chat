@@ -4,6 +4,13 @@ import { parseHttpUrl } from '../lib/httpUrl';
 import { isExplicitWebUrl } from '../lib/regex';
 import { containsSpoiler } from './linkFaviconPolicy';
 import { parseHtmlToDom } from './parseHtml';
+import { FOLDED_MINDROOM_TAGS } from './foldedMindRoomTags';
+
+const foldedTags = new Set(FOLDED_MINDROOM_TAGS);
+const foldedTagHint = new RegExp(
+  String.raw`<(?:details|${FOLDED_MINDROOM_TAGS.join('|')})[\s/>]`,
+  'i'
+);
 
 const NON_TEXT_TAGS = new Set([
   'mx-reply',
@@ -99,6 +106,7 @@ const addHtmlUrls = (html: string, urls: Set<string>, relations: boolean): void 
       const { name, attribs, children } = node;
       if (
         SKIP_TAGS.has(name) ||
+        (relations && foldedTags.has(name)) ||
         'data-mx-spoiler' in attribs ||
         ((name === 'span' || name === 'div') && 'data-mx-maths' in attribs)
       ) {
@@ -135,24 +143,30 @@ const addHtmlUrls = (html: string, urls: Set<string>, relations: boolean): void 
   flushText();
 };
 
-/** Visible text when a real closed disclosure makes the plain fallback unsafe. */
-export const getClosedDetailsPreviewText = (html: string): string | undefined => {
-  if (!/<details[\s/>]/i.test(html)) return undefined;
-  let closed = false;
+/** Project a source for the same preview analyzer when HTML marks part of the fallback as folded. */
+export const getDisclosedPreviewSource = (html: string): string | undefined => {
+  if (!foldedTagHint.test(html)) return undefined;
+  let folded = false;
   const text = (nodes: readonly ChildNode[]): string =>
     nodes
       .map((node) => {
         if (isText(node)) return node.data;
         if (!isTag(node) || NON_TEXT_TAGS.has(node.name)) return '';
+        if (foldedTags.has(node.name)) {
+          folded = true;
+          return '\n';
+        }
         const disclosure = closedDetailsChildren(node);
-        closed ||= disclosure !== undefined;
+        folded ||= disclosure !== undefined;
         const body = text(disclosure ?? node.children);
-        return BLOCK_TAGS.has(node.name) || node.name === 'pre' ? ` ${body} ` : body;
+        if (node.name === 'code') return `\`${body}\``;
+        if (node.name === 'pre') return `\n\`\`\`\n${body}\n\`\`\`\n`;
+        return BLOCK_TAGS.has(node.name) ? `\n${body}\n` : body;
       })
       .join('');
   try {
     const shown = text(parseHtmlToDom(html));
-    return closed ? shown : undefined;
+    return folded ? shown : undefined;
   } catch {
     return ''; // Do not fall back to text that may include the hidden body.
   }
