@@ -201,6 +201,20 @@ function publishSdkHistory({ mx, room }: ReturnType<typeof start>, event: Matrix
   mx.emit(RoomEvent.Timeline, event, room, true, false, { timeline, liveEvent: false });
 }
 
+const readCachedEdits = ({ mx, room, sessionId }: ReturnType<typeof start>) =>
+  loadThreadCachedPaginationSnapshot({
+    sessionId,
+    roomId,
+    threadId: origin,
+    earliestLoadedReply: new MatrixEvent({
+      ...text('$laterReply', 'Later', origin),
+      origin_server_ts: 10,
+    }),
+    heldEventIds: new Set([cite]),
+    mapEvent: createPreferLiveEventMapper(room, mx.getEventMapper({ decrypt: false })),
+    limit: 20,
+  });
+
 describe('previously observed links on a cold destination', () => {
   it('rediscovers the same-room pair and exact incoming citation on older browsers', async () => {
     const original = Object.getOwnPropertyDescriptor(AbortSignal, 'any');
@@ -297,57 +311,58 @@ describe('previously observed links on a cold destination', () => {
     }
   );
 
-  it('does not revive a redacted standalone edit from a later cache-only thread page', async () => {
-    const original = text(cite, 'No citation', origin);
-    const legacyEdit = {
-      ...edit,
-      origin_server_ts: 2,
-      content: { ...edit.content, 'm.new_content': citation.content },
-    };
-    const warm = start();
-    warm.sync(a, b, reply, original, legacyEdit, halfA, halfB);
-    await vi.waitFor(() => expect(warm.evidence(destination)).toMatchObject(expected));
-    // A legacy standalone row written before the server redacted this edit; the new client
-    // missed that redaction and will only learn the current state from the replacement page.
-    await saveThreadEventsToCache(warm.sessionId, roomId, origin, [legacyEdit]);
-    warm.stop();
+  it.each(['clear', 'encrypted'] as const)(
+    'does not revive a redacted %s edit from a later cache-only thread page',
+    async (encoding) => {
+      const original = text(cite, 'No citation', origin);
+      const legacyEdit = {
+        ...edit,
+        origin_server_ts: 2,
+        content: { ...edit.content, 'm.new_content': citation.content },
+      };
+      const warm = start();
+      warm.sync(a, b, reply, original, legacyEdit, halfA, halfB);
+      await vi.waitFor(() => expect(warm.evidence(destination)).toMatchObject(expected));
+      // The cache missed a server redaction. Its edit is absent from the checked relations page.
+      await saveThreadEventsToCache(warm.sessionId, roomId, origin, [
+        encoding === 'encrypted' ? encrypt(legacyEdit) : legacyEdit,
+      ]);
+      warm.stop();
 
-    const next = cold({ citations: [original] });
-    const index = threadLinkIndex(next.mx);
-    next.open();
-    await vi.waitFor(() => {
-      expect(index.event(roomId, cite)?.getOriginalContent().body).toBe('No citation');
+      const next = cold({ citations: [original] });
+      const index = threadLinkIndex(next.mx);
+      next.open();
+      await vi.waitFor(() => {
+        expect(index.event(roomId, cite)?.getOriginalContent().body).toBe('No citation');
+        expect(next.evidence(destination)).toMatchObject([{ kind: 'manual' }]);
+      });
+      expect(next.relations).toHaveBeenCalledWith(
+        roomId,
+        cite,
+        'm.replace',
+        expect.anything(),
+        expect.anything()
+      );
+      const cached = await readCachedEdits(next);
+      expect(cached.status).toBe('cache-hit');
+      expect(cached.events.map((event) => event.getId())).toEqual([legacyEdit.event_id]);
+      if (encoding === 'encrypted') await decrypt(cached.events[0]!, legacyEdit);
+      cached.events.forEach((event) => index.record(event, false));
+      index.flush();
       expect(next.evidence(destination)).toMatchObject([{ kind: 'manual' }]);
-    });
-    expect(next.relations).toHaveBeenCalledWith(
-      roomId,
-      cite,
-      'm.replace',
-      expect.anything(),
-      expect.anything()
-    );
-    const cached = await loadThreadCachedPaginationSnapshot({
-      sessionId: next.sessionId,
-      roomId,
-      threadId: origin,
-      earliestLoadedReply: new MatrixEvent({
-        ...text('$laterReply', 'Later', origin),
-        origin_server_ts: 3,
-      }),
-      heldEventIds: new Set([cite]),
-      limit: 20,
-      mapEvent: createPreferLiveEventMapper(next.room, next.mx.getEventMapper()),
-    });
-    expect(cached.status).toBe('cache-hit');
-    expect(cached.events.map((event) => event.getId())).toEqual([legacyEdit.event_id]);
-    cached.events.forEach((event) => index.record(event, false));
-    index.flush();
-    expect(next.evidence(destination)).toMatchObject([{ kind: 'manual' }]);
 
-    next.sync({ ...legacyEdit, event_id: '$newLiveCitation', origin_server_ts: 4 });
-    index.flush();
-    expect(next.evidence(destination)).toMatchObject(expected);
-  });
+      const fresh = { ...legacyEdit, event_id: '$newLiveCitation', origin_server_ts: 4 };
+      if (encoding === 'encrypted') {
+        const sdkEdit = next.mx.getEventMapper({ decrypt: false })(encrypt(fresh));
+        next.mx.emit(ClientEvent.Event, sdkEdit);
+        index.flush();
+        expect(next.evidence(destination)).toMatchObject([{ kind: 'manual' }]);
+        await decrypt(sdkEdit, fresh);
+      } else next.sync(fresh);
+      index.flush();
+      expect(next.evidence(destination)).toMatchObject(expected);
+    }
+  );
 
   it.each(['sync', 'SDK history', 'SDK bundle'] as const)(
     'keeps a citation from %s when the reply has more edits than one replay page',
@@ -407,11 +422,26 @@ describe('previously observed links on a cold destination', () => {
     }
   );
 
-  it('keeps an unedited SDK citation after a failed check, but accepts a later checked edit', async () => {
-    await observeWarm();
+  it('keeps a published SDK citation through a failed check and stale cache pagination', async () => {
+    const session = await observeWarm();
+    const c = text('$otherDestination', 'C');
+    await saveThreadEventsToCache(session, roomId, origin, [
+      {
+        ...edit,
+        event_id: '$staleRedirect',
+        origin_server_ts: 2,
+        content: {
+          ...edit.content,
+          'm.new_content': {
+            msgtype: 'm.text',
+            body: `https://matrix.to/#/${roomId}/${c.event_id}`,
+          },
+        },
+      },
+    ]);
     const next = cold({ edits: [edit] });
     publishSdkHistory(next, new MatrixEvent(citation));
-    next.sync(a, halfA, halfB);
+    next.sync(a, c, halfA, halfB);
     await vi.waitFor(() => expect(next.evidence(destination)).toMatchObject(expected));
 
     const fallback = next.pointRead.getMockImplementation()!;
@@ -427,6 +457,35 @@ describe('previously observed links on a cold destination', () => {
       { kind: 'manual' },
       { kind: 'reference', here: cite, there: target, outgoing: true },
     ]);
+
+    const cached = await readCachedEdits(next);
+    expect(cached.events.map((event) => event.getId())).toEqual(['$staleRedirect']);
+    const index = threadLinkIndex(next.mx);
+    cached.events.forEach((event) => index.record(event, false));
+    index.flush();
+    expect(next.evidence(destination)).toMatchObject(expected);
+    expect(next.evidence(c.event_id)).toBeUndefined();
+
+    // A server bundle for the held reply is a real edit even if its key arrives later.
+    const bundle = {
+      ...edit,
+      event_id: '$serverBundle',
+      origin_server_ts: 3,
+      content: {
+        ...edit.content,
+        'm.new_content': { msgtype: 'm.text', body: `https://matrix.to/#/${roomId}/${c.event_id}` },
+      },
+    };
+    const sdkCopy = next.mx.getEventMapper({ decrypt: false })({
+      ...citation,
+      unsigned: { 'm.relations': { 'm.replace': encrypt(bundle) } },
+    });
+    next.mx.emit(ClientEvent.Event, sdkCopy);
+    index.flush();
+    expect(next.evidence(destination)).toMatchObject(expected);
+    await decrypt(sdkCopy.replacingEvent()!, bundle);
+    index.flush();
+    expect(next.evidence(c.event_id)).toMatchObject([{ kind: 'reference', there: cite }]);
 
     next.pointRead.mockImplementation(fallback);
     next.open();
