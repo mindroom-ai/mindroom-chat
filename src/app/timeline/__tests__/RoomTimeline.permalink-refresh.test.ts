@@ -526,6 +526,10 @@ describe('RoomTimeline', () => {
         await act(async () => {
           view = create(route(older.getId()));
         });
+        expect(matrixClientMock.getEventTimeline).toHaveBeenCalledWith(
+          threadWindow.getUnfilteredTimelineSet(),
+          older.getId()
+        );
         await act(async () => view.update(route(newer.getId())));
         await act(async () => {
           threadWindow.addEvents([older], true);
