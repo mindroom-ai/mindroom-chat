@@ -2,13 +2,18 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { attachFiles } from '../helpers/attachFiles';
 import { loginWithPassword } from '../helpers/auth';
+import { createRoom } from '../helpers/createRoom';
+import { seedSettings } from '../helpers/designChoices';
 import {
   DISPOSABLE_HOMESERVER as HS,
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
+import { standInVisualViewport } from '../helpers/keyboardViewport';
 import {
   createThreadFixture,
+  joinRoom,
+  registerAgentAccount,
   seedRoomOverviewState,
   sendRoomMessage,
   threadRelation,
@@ -124,4 +129,88 @@ test('Jump to Latest and the last reply clear the expanded and collapsed upload 
     () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
   );
   expect(await page.evaluate(() => window.uploadResizeObserverErrors)).toEqual([]);
+});
+
+test.describe('short phone Threads view', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('Jump and the last message fit between the thread filters and uploads', async ({
+    page,
+    context,
+  }) => {
+    test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HS}`);
+    await standInVisualViewport(context);
+    await seedSettings(page, { hideThreadFilterBar: false });
+    const user = await registerDisposableUser(`room_clearance_${randomUUID()}`, randomUUID());
+    const agent = await registerAgentAccount(HS, 'library_helper');
+    const roomId = await createRoom(HS, user.accessToken, {
+      name: 'Library volunteers',
+      invite: [agent.userId],
+    });
+    await joinRoom(HS, agent.accessToken, roomId);
+    const send = (body: string) =>
+      sendRoomMessage(HS, user.accessToken, roomId, { msgtype: 'm.text', body });
+    for (let i = 1; i <= 20; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await send(`Shelf ${i}: ${'Check that the shelf labels match the catalogue. '.repeat(4)}`);
+    }
+    const latest = await send('The catalogue is ready.');
+    await loginWithPassword(page, { homeserver: HS, ...user });
+    await seedRoomOverviewState({ page, roomId, userId: user.userId, viewMode: 'threaded' });
+    await page.goto(`/home/${encodeURIComponent(roomId)}`);
+    const filters = page.getByRole('toolbar', { name: 'Thread filters', exact: true });
+    const scroll = page.getByTestId('room-virtual-inner').locator('xpath=../..');
+    const last = scroll.locator(`[data-message-id="${latest}"]`);
+    const composer = page.locator('[data-footer-of="room"]');
+    const editor = composer.locator('[data-editable-name="RoomInput"]');
+    const stack = composer.locator('[data-room-upload-stack]');
+    const jump = page.getByRole('button', { name: 'Jump to Latest', exact: true });
+    const keyboardHeight = () =>
+      page.locator('#root').evaluate((root) => root.getBoundingClientRect().height);
+
+    await expect(filters).toBeVisible();
+    await expect(last).toBeInViewport({ ratio: 1 });
+    await scroll.evaluate((el) => {
+      el.scrollTop -= 500;
+    });
+    await expect(jump).toBeVisible();
+    await editor.fill('Here are the shelf labels.');
+    const names = Array.from({ length: 12 }, (_, i) => `shelf-${i + 1}.txt`);
+    await attachFiles(page, composer, 'index.txt', ...names);
+    await editor.focus();
+    await page.evaluate(() => window.__setKeyboardViewport?.(420, 0, 'resize'));
+    await expect.poll(keyboardHeight).toBe(420);
+    await jump.click({ timeout: 5_000 });
+
+    // Jump can blur the editor; measure the final row with the keyboard taking space again.
+    await editor.focus();
+    await expect.poll(keyboardHeight).toBe(420);
+    await expect
+      .poll(() => scroll.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+      .toBeLessThan(2);
+    await expect(last).toBeInViewport({ ratio: 1 });
+    await expect
+      .poll(async () => {
+        const [bar, row, uploads] = await Promise.all([
+          filters.boundingBox(),
+          last.boundingBox(),
+          stack.boundingBox(),
+        ]);
+        return bar && row && uploads
+          ? Math.max(bar.y + bar.height - row.y, row.y + row.height - uploads.y)
+          : Infinity;
+      })
+      .toBeLessThanOrEqual(0);
+    expect(
+      await last.evaluate((el) => {
+        const { x, y, width, height } = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      })
+    ).toBe(true);
+    await expect(composer.getByRole('button', { name: '13 Files', exact: true })).toHaveAttribute(
+      'aria-expanded',
+      'true'
+    );
+    await expect(editor).toHaveText('Here are the shelf labels.');
+  });
 });
