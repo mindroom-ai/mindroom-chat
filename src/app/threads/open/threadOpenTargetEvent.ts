@@ -131,10 +131,18 @@ export const createThreadOpenTargetSession = ({
       if (!targetId) return;
       const timelineSet = room.getThread(threadId)?.getUnfilteredTimelineSet();
       if (timelineSet) {
-        const [error] = await to(mx.getEventTimeline(timelineSet, targetId));
+        const [error, timeline] = await to(mx.getEventTimeline(timelineSet, targetId));
         if (!isCurrentThreadOpen()) return;
-        if (!error) notifyEventsChanged();
-        else if (await onHistoryFailure(error)) return;
+        if (!error) {
+          notifyEventsChanged();
+          // The thread view reads the live chain. Project only the verified anchor from this gap.
+          if (
+            timeline &&
+            timelineSet.isDetachedContextTimeline(timeline) &&
+            timelineSet.getTimelineForEvent(targetId) === timeline
+          )
+            showIndexedTarget();
+        } else if (await onHistoryFailure(error)) return;
       }
       if (isCurrentThreadOpen()) queue(targetId);
     },

@@ -249,16 +249,18 @@ for (const encrypted of [false, true]) {
 }
 
 test(
-  'recovers an edited send’s exact older source on a cold destination open',
+  'highlights an edited send’s exact source beyond the live thread context',
   { tag: '@webkit' },
   async ({ page }) => {
     const { user, trail, launch, anchor, send } = await seedRooms();
-    // The trigger is no longer the recent or bundled reply in the source thread.
-    await Promise.all(
-      Array.from({ length: 48 }, (_, i) =>
-        send(trail, `Bridge archive update ${i}`, threadRelation(launch))
-      )
-    );
+    // Keep the source beyond both startup history and a single forward relations page.
+    for (let batch = 0; batch < 14; batch += 1) {
+      await Promise.all(
+        Array.from({ length: 32 }, (_, i) =>
+          send(trail, `Bridge archive update ${batch * 32 + i}`, threadRelation(launch))
+        )
+      );
+    }
     const destination = await send(trail, 'Archive the bridge measurements');
     const received = await send(trail, 'Initial measurement: 17 metres', {
       ...threadRelation(destination),
@@ -276,7 +278,12 @@ test(
     await expect(row(page, received)).toContainText(corrected, { timeout: TIMEOUT });
     await exactSource;
     await expect(links(page)).toHaveAccessibleName('Linked threads (1)', { timeout: TIMEOUT });
+    const context = page.waitForResponse(
+      (res) =>
+        decodeURIComponent(res.url()).includes(`/rooms/${trail}/context/${anchor}`) && res.ok()
+    );
     await page.locator('[data-thread-origin="sentFrom"]').click();
+    await context;
     await checkJump(page, launch, anchor);
   }
 );

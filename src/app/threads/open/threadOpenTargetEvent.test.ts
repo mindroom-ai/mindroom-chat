@@ -12,6 +12,7 @@ describe('createThreadOpenTargetSession', () => {
     const threadTimeline = makeTimeline([]);
     const threadTimelineSet = {
       getLiveTimeline: () => threadTimeline,
+      isDetachedContextTimeline: () => false,
     };
     const thread = {
       id: '$root',
