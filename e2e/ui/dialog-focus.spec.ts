@@ -422,10 +422,16 @@ const checkTabletMemberProfile = async (page: Page, roomId: string) => {
   await expect(opener).toBeFocused();
 
   await openProfile();
-  const search = drawer.getByRole('textbox');
-  await search.click();
+  // The popout consumes outside clicks on its backdrop, not on the drawer underneath.
+  const backdrop = page.locator('[data-popout]').filter({ has: profile });
+  await backdrop.click({ position: { x: 20, y: 20 } });
   await expect(profile).toHaveCount(0);
-  await expect(search).toBeFocused();
+  await expect(drawer).toBeVisible();
+  await expect(opener).toBeFocused();
+
+  await page.keyboard.press('Escape');
+  await expect(drawer).toHaveCount(0);
+  await expect(show).toBeFocused();
 };
 
 test.beforeAll(async () => {
