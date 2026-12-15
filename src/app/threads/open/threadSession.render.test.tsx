@@ -25,7 +25,7 @@ import {
   saveThreadOpenSeedSnapshot,
 } from '../../event-store/cache/threadOpenSeedCache';
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
-import { markChatCacheEvent } from '../../matrix/editEvent';
+import { markUncheckedLinkEvent } from '../../matrix/editEvent';
 import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../../matrix/protocol/silentScheduleRun';
 import { getLongTextSource, hydrateLongTextSource } from '../../matrix/protocol/longText';
 import { hydrateCachedLongText } from '../../event-store/cache/attachmentRepository';
@@ -284,7 +284,7 @@ it('renders a permalink from a backward cache page without indexing it as a cita
   index.record(threadMessage(room.roomId, '$other', 50));
   const permalink = `See https://matrix.to/#/${room.roomId}/$other`;
   const older = threadMessage(room.roomId, '$older', 40, { body: permalink, threadId: '$root' });
-  markChatCacheEvent(older.event);
+  markUncheckedLinkEvent(older.event);
   vi.mocked(loadThreadCachedPaginationSnapshot).mockResolvedValueOnce({
     status: 'cache-hit',
     events: [older],

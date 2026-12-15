@@ -464,6 +464,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         };
         const appendOpenRows: typeof render.append = (id, events) => {
           appendThreadHistory(runtime, id, events);
+          focusRootIfPresent();
           scheduleWarmContent();
         };
         const threadOpenSeedSession = createThreadOpenSeedSession({
@@ -599,6 +600,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           }).then((result) => {
             cacheResult = result;
             if (cacheCompleteForWindow()) firstPaint.ready();
+            focusRootIfPresent();
           });
 
         const targetSession = createThreadOpenTargetSession({
@@ -615,9 +617,22 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             publish((current) => ({ ...current, detachedTarget: { route: openRoute, event } })),
         });
 
+        let focusedRoot = false;
+        const focusRootIfPresent = () => {
+          if (
+            focusedRoot ||
+            eventId !== threadId ||
+            !isCurrentThreadOpen() ||
+            !readRows().some((event) => event.getId() === threadId)
+          )
+            return;
+          focusedRoot = true;
+          void targetSession.load();
+        };
+
         // Storage can stall independently of the homeserver. Start server loading now;
         // only a cache result already available at the join may guide pagination.
-        const load = async (cache: Promise<void>) => {
+        const load = async () => {
           try {
             const shouldContinue = await runThreadOpenSdkBootstrap({
               debugTraceId,
@@ -677,16 +692,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               firstPaint.ready();
             scheduleWarmContent();
             if (!isCurrentThreadOpen()) return;
-            if (eventId === threadId) {
-              const hasRoot = () => readRows().some((event) => event.getId() === threadId);
-              if (shouldContinue || hasRoot()) await targetSession.load();
-              else {
-                // Offline, the existing cache read can supply the root after bootstrap fails.
-                void cache.then(() => {
-                  if (isCurrentThreadOpen() && hasRoot()) void targetSession.load();
-                });
-              }
-            }
+            focusRootIfPresent();
             if (!shouldContinue) return;
             liveProgressed = true;
             const cachedPage =
@@ -763,10 +769,11 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           } else {
             threadOpenSeedSession.applyInitialRoomThreadSeed();
           }
-          const cache = startCache().catch(() =>
+          focusRootIfPresent();
+          void startCache().catch(() =>
             logTimelineDebug(debugTraceId, 'thread-cache-hydrate-error')
           );
-          void load(cache).catch(() => logTimelineDebug(debugTraceId, 'thread-open-error'));
+          void load().catch(() => logTimelineDebug(debugTraceId, 'thread-open-error'));
         };
         // React can start the open effect inside the native click, and Chromium
         // keeps its event priority through microtasks. Start work after the slide's first frame.

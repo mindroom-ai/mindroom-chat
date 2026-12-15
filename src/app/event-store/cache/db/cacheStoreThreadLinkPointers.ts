@@ -1,6 +1,5 @@
 import { isEventId } from '../../../lib/matrixIds';
 import { isCacheWritable } from '../cacheHealth';
-import { captureCacheStoreWriteLease } from './cacheStoreDb';
 import { readMetaRecord, updateMetaRecord } from './cacheStoreMeta';
 import { buildMetaKey, type CachedMetaRecord } from './cacheStoreSchema';
 
@@ -24,7 +23,7 @@ const uniqueTail = (ids: readonly string[] | undefined, limit: number) =>
 export const boundThreadLinkPointers = (pointers?: ThreadLinkPointers): ThreadLinkPointers => {
   const manualRoots = uniqueTail(pointers?.manualRoots, MAX_MANUAL_ROOTS);
   const events = uniqueTail(
-    [...uniqueTail(pointers?.events, MAX_EVENTS), ...manualRoots],
+    [...(Array.isArray(pointers?.events) ? pointers.events : []), ...manualRoots],
     MAX_EVENTS
   );
   return { events, manualRoots };
@@ -42,29 +41,22 @@ export function rememberThreadLinkPointers(
   active: () => boolean
 ) {
   if (!isCacheWritable()) return Promise.resolve();
-  const lease = captureCacheStoreWriteLease(sessionId, roomId);
-  return updateMetaRecord(
-    sessionId,
-    roomId,
-    SCOPE,
-    (previous, store) => {
-      if (!active()) return;
-      const old = boundThreadLinkPointers(previous?.threadLinkPointers);
-      const threadLinkPointers = boundThreadLinkPointers({
-        events: [...old.events, ...observed.events],
-        manualRoots: [...old.manualRoots, ...observed.manualRoots],
-      });
-      if (JSON.stringify(old) === JSON.stringify(threadLinkPointers)) return;
-      store.put({
-        metaKey: buildMetaKey(roomId, SCOPE),
-        roomId,
-        scope: SCOPE,
-        updatedAt: Date.now(),
-        threadLinkPointers,
-      } satisfies CachedMetaRecord);
-    },
-    lease
-  );
+  return updateMetaRecord(sessionId, roomId, SCOPE, (previous, store) => {
+    if (!active()) return;
+    const old = boundThreadLinkPointers(previous?.threadLinkPointers);
+    const threadLinkPointers = boundThreadLinkPointers({
+      events: [...old.events, ...observed.events],
+      manualRoots: [...old.manualRoots, ...observed.manualRoots],
+    });
+    if (JSON.stringify(old) === JSON.stringify(threadLinkPointers)) return;
+    store.put({
+      metaKey: buildMetaKey(roomId, SCOPE),
+      roomId,
+      scope: SCOPE,
+      updatedAt: Date.now(),
+      threadLinkPointers,
+    } satisfies CachedMetaRecord);
+  });
 }
 
 export const forgetThreadLinkPointers = (sessionId: string, roomId: string) =>

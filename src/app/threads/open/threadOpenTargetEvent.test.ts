@@ -31,7 +31,7 @@ describe('createThreadOpenTargetSession', () => {
       isCurrentThreadOpen: () => true,
       mx: mx as never,
       room: room as never,
-      targets: { queue: pending } as never,
+      targets: { queue: pending },
       showDetachedTarget: vi.fn(),
       threadId: '$root',
     }).load();
@@ -57,7 +57,7 @@ describe('createThreadOpenTargetSession', () => {
         isCurrentThreadOpen: () => true,
         mx: mx as never,
         room: room as never,
-        targets: { queue: pending } as never,
+        targets: { queue: pending },
         showDetachedTarget: vi.fn(),
         threadId: '$root',
       });
@@ -94,7 +94,7 @@ describe('createThreadOpenTargetSession', () => {
       isCurrentThreadOpen: () => false,
       mx: mx as never,
       room: room as never,
-      targets: { queue: pending } as never,
+      targets: { queue: pending },
       showDetachedTarget: vi.fn(),
       threadId: '$root',
     }).load();

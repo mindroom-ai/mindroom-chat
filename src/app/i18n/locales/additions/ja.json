@@ -2,7 +2,6 @@
   "threadLinks": {
     "title": "リンクされたスレッド",
     "count": "リンクされたスレッド（{{count}}）",
-    "close": "閉じる",
     "choose": "スレッドをリンク…",
     "link": "スレッドをリンク",
     "unlink": "手動リンクを解除",

@@ -2,7 +2,6 @@
   "threadLinks": {
     "title": "Conversas vinculadas",
     "count": "Conversas vinculadas ({{count}})",
-    "close": "Fechar",
     "choose": "Vincular uma conversa…",
     "link": "Vincular conversa",
     "unlink": "Remover vínculo manual",

@@ -1,14 +1,11 @@
+import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import { Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import { isThreadHistoryUnavailable } from '../../event-store/engine/threadRelationsFetcher';
-import {
-  endpointKey,
-  hasManualLink,
-  type ThreadEndpoint,
-} from '../../event-store/thread-links/threadLinkEvidence';
+import { endpointKey, hasManualLink } from '../../event-store/thread-links/threadLinkEvidence';
 import { createThreadLinkHistoryReader } from '../../event-store/thread-links/threadLinkHistory';
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
 import {
@@ -50,7 +47,7 @@ export function ThreadLinkPicker({
   const joinedRooms = useAtomValue(allRoomsAtom);
   const { roomId } = room;
   const links = useThreadLinks(room, threadId);
-  const [revision, refresh] = useState(0);
+  const [revision, changed] = useForceUpdate();
   const [selected, select] = useState<string>();
   const [href, setHref] = useState('');
   const [stage, setStage] = useState<'lookup' | 'write'>();
@@ -59,7 +56,6 @@ export function ThreadLinkPicker({
   const [error, setError] = useState<'invalid' | 'failed'>();
   const attempt = useRef<AbortController>(undefined);
   useEffect(() => {
-    const changed = () => refresh((n) => n + 1);
     const unsubscribe = index.subscribeCatalogue(changed);
     const stopTitles = joinedRooms.map((id) =>
       subscribeToThreadSummaryState(sessionId, id, changed)
@@ -68,7 +64,7 @@ export function ThreadLinkPicker({
       unsubscribe();
       stopTitles.forEach((stop) => stop());
     };
-  }, [index, joinedRooms, sessionId]);
+  }, [changed, index, joinedRooms, sessionId]);
   useEffect(() => {
     const controller = new AbortController();
     const { loadExact } = createThreadLinkHistoryReader(mx, room, controller.signal);
@@ -125,15 +121,15 @@ export function ThreadLinkPicker({
       .sort((a, b) => b.ts - a.ts);
   }, [index, joinedRooms, links, mx, revision, roomId, sessionId, threadId, t]);
   const selection = options.find(({ value }) => value === selected)?.endpoint;
-  const submit = async (picked: ThreadEndpoint | undefined) => {
+  const submit = async () => {
     if (!sourceReady || attempt.current) return;
     const controller = new AbortController();
     attempt.current = controller;
-    setStage(picked ? 'write' : 'lookup');
+    setStage(selection ? 'write' : 'lookup');
     setError(undefined);
     try {
       const target =
-        picked ??
+        selection ??
         (await resolvePastedThread(mx, href, controller.signal).catch((error: unknown) => {
           if (isThreadHistoryUnavailable(error)) return undefined;
           throw error;
@@ -157,7 +153,7 @@ export function ThreadLinkPicker({
   return (
     <FormSheet
       title={t('threadLinks.choose')}
-      closeLabel={t('threadLinks.close')}
+      closeLabel={t('sharedUi.textViewer.close')}
       onClose={() => {
         attempt.current?.abort();
         onClose();
@@ -168,7 +164,7 @@ export function ThreadLinkPicker({
           <KitButton
             tone="primary"
             disabled={!sourceReady || busy || (!selection && !href.trim())}
-            onClick={() => void submit(selection)}
+            onClick={() => void submit()}
           >
             {t('threadLinks.link')}
           </KitButton>
@@ -184,6 +180,7 @@ export function ThreadLinkPicker({
       >
         <PickerOptions
           searchable
+          disabled={busy}
           limit={60}
           onSearchChange={() => select(undefined)}
           options={options}
@@ -199,7 +196,7 @@ export function ThreadLinkPicker({
         className={css.Paste}
         onSubmit={(event) => {
           event.preventDefault();
-          if (href.trim()) void submit(undefined);
+          if (href.trim()) void submit();
         }}
       >
         <TextField

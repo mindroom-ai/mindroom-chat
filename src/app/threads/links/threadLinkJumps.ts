@@ -6,6 +6,9 @@ import {
 
 export type ThreadLinkJump = { other: ThreadEndpoint; item: LinkEvidence };
 
+export const originReasonKey = (kind: 'started' | 'sent', outgoing: boolean) =>
+  kind === 'started' ? (outgoing ? 'started' : 'startedFrom') : outgoing ? 'sent' : 'sentFrom';
+
 /** One touch target per counterpart, kind and destination; keep all its directions. */
 export function distinctThreadLinkJumps(jumps: readonly ThreadLinkJump[]) {
   const counts = new Map<string, number>();

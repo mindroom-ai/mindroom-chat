@@ -72,7 +72,7 @@ export const readCitationReferences = (content: Record<string, unknown>) => {
 
 export function readLinkEvidence(
   event: MatrixEvent,
-  content: Record<string, unknown> | ReturnType<typeof readCitationReferences>,
+  refs: ReturnType<typeof readCitationReferences>,
   room?: Room
 ) {
   const sender = event.getSender();
@@ -85,7 +85,6 @@ export function readLinkEvidence(
   if (!threadId) return undefined;
   const origin = readThreadOrigin(original[MINDROOM_THREAD_ORIGIN]);
   const fork = threadId === event.getId() ? parseThreadForkRef(original) : undefined;
-  const refs = Array.isArray(content) ? content : readCitationReferences(content);
   if (origin || fork || refs.length) return { sender, threadId, origin, fork, refs };
   return undefined;
 }
@@ -98,13 +97,14 @@ type Location = ThreadEndpoint & { eventId: string };
 type ProjectReader = {
   locate(room: string, id: string, expectedThread?: string): Location | undefined;
   isIgnored(sender: string): boolean;
+  references?(record: EvidenceRecord): EvidenceRecord['refs'];
   onLocalLink?(here: Location, there: Location, kind: LinkKind): void;
 };
 const ORDER: Record<LinkKind, number> = { started: 0, sent: 1, fork: 2, manual: 3, reference: 4 };
 
 export function projectThreadLinks(
   records: Iterable<EvidenceRecord>,
-  { locate, isIgnored, onLocalLink }: ProjectReader
+  { locate, isIgnored, onLocalLink, references = ({ refs }) => refs }: ProjectReader
 ) {
   const groups = new Map<string, Map<string, ThreadConnection>>();
   const addDirection = (
@@ -194,12 +194,12 @@ export function projectThreadLinks(
     }
     const target = locate(roomId, eventId, record.threadId);
     if (!target) continue;
-    const { origin, fork, refs } = record;
+    const { origin, fork } = record;
     if (origin && 'id' in origin) getPair(sender, origin.id).destinations.push(target);
     else if (origin)
       connect(locate(roomId, origin.eventId, origin.threadId), target, originKind(target));
     if (fork) connect(locate(fork.roomId ?? roomId, fork.eventId, fork.threadId), target, 'fork');
-    refs?.forEach((ref) =>
+    references(record)?.forEach((ref) =>
       connect(target, locate(ref.roomIdOrAlias, ref.eventId, ref.threadId), 'reference')
     );
   }

@@ -23,17 +23,16 @@ import { SectionLabel } from '../../ui/kit/PropertyList';
 import { useThreadTitle } from '../fork/ThreadForkDivider';
 import { useThreadTags } from '../tags/useThreadTags';
 import { canWriteThreadLink, unlinkThreads } from './threadLinkActions';
-import { distinctThreadLinkJumps } from './threadLinkJumps';
+import { distinctThreadLinkJumps, originReasonKey } from './threadLinkJumps';
 import { ThreadLinkPicker } from './ThreadLinkPicker';
 import { useLinkedThreadJump, useThreadLinks } from './useThreadLinks';
 import * as css from './ThreadLinks.css';
 
-const reason = ({ kind, outgoing }: LinkEvidence) => {
+const reason = (kind: LinkEvidence['kind'], outgoing: boolean) => {
   switch (kind) {
     case 'started':
-      return outgoing ? 'threadLinks.started' : 'threadLinks.startedFrom';
     case 'sent':
-      return outgoing ? 'threadLinks.sent' : 'threadLinks.sentFrom';
+      return `threadLinks.${originReasonKey(kind, outgoing)}` as const;
     case 'fork':
       return outgoing ? 'threadLinks.forked' : 'threadLinks.forkedFrom';
     case 'manual':
@@ -133,7 +132,8 @@ function ConnectionRow({
       )}
       <div className={css.Reasons}>
         {jumps.map(({ key, item, ordinal, directions }) => {
-          const label = directions.map((outgoing) => t(reason({ ...item, outgoing }))).join(' · ');
+          const keys = new Set(directions.map((outgoing) => reason(item.kind, outgoing)));
+          const label = [...keys].map((key) => t(key)).join(' · ');
           const showDetail = item.kind === 'reference' || ordinal !== undefined;
           const message = index.event(room.roomId, item.there);
           const description =
@@ -277,7 +277,7 @@ function ActiveLinkedThreadsChip({ room, threadId }: { room: Room; threadId: str
           {popoverProps.open && (
             <BottomSheet
               title={t('threadLinks.title')}
-              closeLabel={t('threadLinks.close')}
+              closeLabel={t('sharedUi.textViewer.close')}
               requestClose={close}
               fitContent
             >
@@ -296,7 +296,7 @@ function ActiveLinkedThreadsChip({ room, threadId }: { room: Room; threadId: str
             <Text as="h2" size="H5">
               {t('threadLinks.title')}
             </Text>
-            <DialogCloseButton label={t('threadLinks.close')} onClick={close} />
+            <DialogCloseButton label={t('sharedUi.textViewer.close')} onClick={close} />
           </Box>
           <SheetScrollArea>{body}</SheetScrollArea>
         </PickerPopover>

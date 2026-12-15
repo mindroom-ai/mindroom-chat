@@ -47,6 +47,7 @@ export function focusPickerOption(
 export function PickerOptions({
   options,
   searchable,
+  disabled,
   limit,
   onSearchChange,
   selected,
@@ -56,6 +57,7 @@ export function PickerOptions({
 }: {
   options: readonly SelectOption[];
   searchable?: boolean;
+  disabled?: boolean;
   limit?: number;
   onSearchChange?: () => void;
   selected: (value: string) => boolean;
@@ -70,7 +72,7 @@ export function PickerOptions({
     .filter(({ label, detail }) =>
       `${label} ${detail ?? ''}`.toLocaleLowerCase(i18n.language).includes(needle)
     )
-    .slice(0, limit ?? options.length);
+    .slice(0, limit);
   const rowsRef = useRef<HTMLDivElement>(null);
   const rowCount = Math.max(1, matches.length) + Number(!!onClear);
   useVerticalScrollFade(rowsRef, rowCount, needle);
@@ -80,6 +82,7 @@ export function PickerOptions({
         <div className={css.Search}>
           <TextField
             type="search"
+            disabled={disabled}
             ariaLabel={t('sharedUi.kit.search')}
             placeholder={t('sharedUi.kit.search')}
             value={query}
@@ -104,7 +107,7 @@ export function PickerOptions({
         </div>
       )}
       <div ref={rowsRef} className={classNames(ScrollableMenuRows, css.Rows)}>
-        {matches.map(({ value, label, icon, detail, badge, critical, disabled }) => {
+        {matches.map(({ value, label, icon, detail, badge, critical, disabled: unavailable }) => {
           const checked = selected(value);
           return (
             <MenuItem
@@ -120,7 +123,7 @@ export function PickerOptions({
               className={css.Option}
               before={icon}
               after={checked ? <Icon src={Icons.Check} size="50" aria-hidden /> : undefined}
-              disabled={disabled}
+              disabled={disabled || unavailable}
               onClick={() => onChoose(value)}
             >
               <span className={css.OptionText}>
@@ -143,7 +146,14 @@ export function PickerOptions({
           </Text>
         )}
         {onClear && (
-          <MenuItem type="button" size="300" radii="300" className={css.Option} onClick={onClear}>
+          <MenuItem
+            type="button"
+            size="300"
+            radii="300"
+            className={css.Option}
+            disabled={disabled}
+            onClick={onClear}
+          >
             {t('sharedUi.kit.clear')}
           </MenuItem>
         )}

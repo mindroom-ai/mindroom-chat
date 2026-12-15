@@ -1,7 +1,7 @@
 import { EventType, MatrixEvent } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as htmlParser from '../../rich-text/parseHtml';
-import { readLinkEvidence } from './threadLinkEvidence';
+import { readCitationReferences, readLinkEvidence } from './threadLinkEvidence';
 
 const readReferences = (formatted_body: string) => {
   const content = {
@@ -17,7 +17,7 @@ const readReferences = (formatted_body: string) => {
     room_id: '!room:example.org',
     content,
   });
-  return readLinkEvidence(event, content)?.refs;
+  return readLinkEvidence(event, readCitationReferences(content))?.refs;
 };
 
 afterEach(() => vi.restoreAllMocks());

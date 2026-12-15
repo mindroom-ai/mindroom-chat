@@ -4,7 +4,7 @@ import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { describe, expect, it, vi } from 'vitest';
 import { closeClient, onClientClose } from '../../matrix/client/closeClient';
-import { markChatCacheEvent } from '../../matrix/editEvent';
+import { markUncheckedLinkEvent } from '../../matrix/editEvent';
 import { resolveThreadPreview } from '../threads/threadMessagePreview';
 import fixture from '../../matrix/protocol/__fixtures__/thread-links-v1.json';
 import {
@@ -511,7 +511,7 @@ describe('connected conversations', () => {
     onClientClose(mx, recordThreadLinkHistory(mx));
     expect(index.root(planning)).toBeDefined();
     const cached = event(
-      markChatCacheEvent({
+      markUncheckedLinkEvent({
         event_id: planning.threadId,
         type: 'm.room.message',
         content: { msgtype: 'm.text', body: 'Planning' },

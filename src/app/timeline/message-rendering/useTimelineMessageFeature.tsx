@@ -1012,8 +1012,7 @@ export const useTimelineMessageFeature = ({
       // parent's rows shown in a fork, where they would repeat the chip the parent's own view shows.
       const forks = readOnly ? undefined : forksByPoint.get(eventId);
       const origins = readOnly ? undefined : originsByEvent.get(eventId);
-      const linkSource =
-        canStartLinked && !readOnly && eventRoom === room && forkTargetFor(event, room.roomId);
+      const canStartLinkedHere = canStartLinked && !readOnly && !!forkTargetFor(event, room.roomId);
       // Keep the native thread reachable when unread, even if the only replies are folded parts.
       // An unfolded send keeps its native thread link; Classic already shows the replies.
       const threadRecord = data.threadRecordMap.get(eventId);
@@ -1142,7 +1141,7 @@ export const useTimelineMessageFeature = ({
                 : undefined
             }
             onStartLinkedThread={
-              linkSource && threadId
+              canStartLinkedHere && threadId
                 ? () => setStartLinkedSource({ roomId: room.roomId, threadId, event })
                 : undefined
             }

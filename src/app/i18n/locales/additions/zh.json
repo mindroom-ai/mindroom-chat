@@ -2,7 +2,6 @@
   "threadLinks": {
     "title": "关联话题",
     "count": "关联话题（{{count}}）",
-    "close": "关闭",
     "choose": "关联话题…",
     "link": "关联",
     "unlink": "取消手动关联",

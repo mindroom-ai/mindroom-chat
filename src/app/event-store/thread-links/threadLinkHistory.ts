@@ -115,7 +115,7 @@ export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): 
     if (sessionId) void forgetThreadLinkPointers(sessionId, roomId).catch(() => undefined);
   };
   const departed = new WeakSet<Room>();
-  const onEvent = (event: MatrixEvent) => index.record(event);
+  const { record: onEvent } = index;
   const onTimeline = (
     event: MatrixEvent,
     _room: Room | undefined,
@@ -248,7 +248,7 @@ async function replayObservedLinks(
   const manual = pointers.manualRoots.includes(threadId);
   // An unrelated visit stays at its one normal local relations read, however busy the room is.
   if (signal.aborted || !joined() || !isCacheStoreWriteLeaseCurrent(lease)) return;
-  if (!manual && !pointers.events.includes(threadId)) return;
+  if (!pointers.events.includes(threadId)) return;
   const controller = new AbortController();
   const stop = subscribeCacheStoreRevocation(sessionId, (affected) => {
     if (affected === undefined || affected === roomId) controller.abort();

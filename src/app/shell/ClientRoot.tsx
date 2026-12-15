@@ -612,8 +612,9 @@ function ClientSession({ session, children }: ClientSessionProps) {
 
   useEffect(() => observeUserInteraction(), []);
 
+  const shellEngine = mx && engine?.mx === mx ? engine : undefined;
   useEffect(() => {
-    if (!mx || engine?.mx !== mx) return undefined;
+    if (!mx || !shellEngine) return undefined;
     let abandoned = false;
     startClient(mx, isNavigationMotionActive, isInteractionActive).then(
       () => {
@@ -630,7 +631,7 @@ function ClientSession({ session, children }: ClientSessionProps) {
     return () => {
       abandoned = true;
     };
-  }, [mx, engine]);
+  }, [mx, shellEngine]);
 
   const retry = useCallback(() => {
     autoRetriedHiddenFailureRef.current = false;
@@ -651,7 +652,6 @@ function ClientSession({ session, children }: ClientSessionProps) {
     );
   }
 
-  const shellEngine = mx && engine?.mx === mx ? engine : undefined;
   const shellReady = sync.reported || (startup.status === 'started' && sync.restoredRooms);
 
   return (

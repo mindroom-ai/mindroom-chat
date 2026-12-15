@@ -29,7 +29,7 @@ import { createSyncEngine } from '../engine/syncEngine';
 import { insertCachedRoomTimeline, prependCachedRoomTimeline } from '../sdk/roomTimelineSdk';
 import { loadRoomStandaloneRoots } from '../threads/roomStandaloneRoots';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
-import { markChatCacheEvent } from '../../matrix/editEvent';
+import { markUncheckedLinkEvent } from '../../matrix/editEvent';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import { STREAM_STATUS_KEY } from '../../matrix/protocol/aiRun';
 import { deferred } from '../../threads/open/test-utils/deferred';
@@ -927,6 +927,15 @@ describe('previously observed links on a cold destination', () => {
       index.flush();
       expect(index.event(roomId, cite)).toBe(verified);
       expectVerifiedEvidence();
+
+      // The matching SDK body can outlive the checked detached copy.
+      for (const raw of [b, reply]) publishSdkHistory(next, new MatrixEvent(raw));
+      for (let i = 0; i < 1024; i += 1) next.sync(text(`$detached${i}`, 'Detached history'));
+      const owned = room.getKnownEvent(cite)!;
+      mx.emit(ClientEvent.Event, owned);
+      expect(index.event(roomId, cite)).toBe(owned);
+      index.flush();
+      expectVerifiedEvidence();
     }
   );
 
@@ -1021,8 +1030,8 @@ describe('previously observed links on a cold destination', () => {
     const index = threadLinkIndex(next.mx);
     next.sync(a, halfA, halfB);
     // Chat history provides a readable anchor, not a citation that could predate a redaction.
-    index.record(new MatrixEvent(markChatCacheEvent(structuredClone(original))));
-    const cachedEdit = () => new MatrixEvent(markChatCacheEvent(structuredClone(stale)));
+    index.record(new MatrixEvent(markUncheckedLinkEvent(structuredClone(original))));
+    const cachedEdit = () => new MatrixEvent(markUncheckedLinkEvent(structuredClone(stale)));
     index.record(cachedEdit());
     index.flush();
     expect(next.evidence(destination)).toMatchObject([{ kind: 'manual' }]);

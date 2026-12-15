@@ -68,21 +68,16 @@ const getRawSerializedRelationEvent = (
 // Track wire bodies, not SDK objects: the mapper can reuse or spread a model, and both
 // a disk row and a point lookup can show a message without checking its current citation.
 export const wireBody = (raw: Partial<IEvent>) => (isRecord(raw.content) ? raw.content : raw);
-const markUncheckedLinkBody = <T extends Partial<IEvent>>(raw: T): T => {
-  uncheckedLinkBodies.add(wireBody(raw));
-  return raw;
-};
 export const markUncheckedLinkEvent = <T extends Partial<IEvent>>(raw: T): T => {
-  markUncheckedLinkBody(raw);
+  uncheckedLinkBodies.add(wireBody(raw));
   const edit = getSameSenderBundledEdit(raw);
-  if (edit) markUncheckedLinkBody(edit);
+  if (edit) uncheckedLinkBodies.add(wireBody(edit));
   const latest = raw.unsigned?.['m.relations']?.[THREAD_RELATION_TYPE.name] as
     { latest_event?: Partial<IEvent> } | undefined;
   if (isRecord(latest?.latest_event) && !uncheckedLinkBodies.has(wireBody(latest.latest_event)))
     markUncheckedLinkEvent(latest.latest_event);
   return raw;
 };
-export { markUncheckedLinkEvent as markChatCacheEvent };
 export const isUncheckedLinkBody = ({ event }: MatrixEvent): boolean =>
   uncheckedLinkBodies.has(wireBody(event));
 

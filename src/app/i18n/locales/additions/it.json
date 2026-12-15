@@ -2,7 +2,6 @@
   "threadLinks": {
     "title": "Discussioni collegate",
     "count": "Discussioni collegate ({{count}})",
-    "close": "Chiudi",
     "choose": "Collega una discussione…",
     "link": "Collega discussione",
     "unlink": "Rimuovi collegamento manuale",

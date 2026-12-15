@@ -7,6 +7,7 @@ import {
   type RoomEventHandlerMap,
 } from 'matrix-js-sdk';
 import { scheduleReconcile, type SyncEngine } from '../../event-store/engine';
+import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
 import { hydrateThreadFromCache } from './threadOpenCacheController';
 import { compareThreadRenderOrder } from '../../event-store/threads/threadRenderUtils';
 
@@ -40,9 +41,9 @@ const isRowModifier = (mEvent: MatrixEvent): boolean => {
  */
 export const keepRecoveredEventsInLoadedSpan = (
   threadId: string,
-  recoveredEvents: MatrixEvent[],
+  recoveredEvents: readonly MatrixEvent[],
   loadedEvents: readonly MatrixEvent[]
-): MatrixEvent[] => {
+): readonly MatrixEvent[] => {
   const earliestLoadedReply = loadedEvents.find(
     (mEvent) => mEvent.getId() !== threadId && !isRowModifier(mEvent)
   );
@@ -87,15 +88,17 @@ export const useThreadGapRecovery = ({
         },
         threadId
       );
-    const appendInLoadedSpan = (events: MatrixEvent[]) => {
+    const appendInLoadedSpan = (events: readonly MatrixEvent[]) => {
       if (!active) return;
+      // Discover server replies even behind Load Older; cache bodies remain unchecked.
+      events.forEach(threadLinkIndex(engine.mx).record);
       const latest = latestRef.current;
       const recoveredEvents = keepRecoveredEventsInLoadedSpan(
         threadId,
         events,
         latest.getLoadedEvents?.() ?? []
       );
-      if (recoveredEvents.length) latest.append(threadId, recoveredEvents);
+      if (recoveredEvents.length) latest.append(threadId, [...recoveredEvents]);
     };
     const refresh = async () => {
       dirty = true;
@@ -156,7 +159,7 @@ export const useThreadGapRecovery = ({
             threadId,
             cachedPage,
             debugTraceId: latestRef.current.debugTraceId,
-            onRepaired: (events) => appendInLoadedSpan([...events]),
+            onRepaired: appendInLoadedSpan,
           }).catch((error: unknown) => {
             // eslint-disable-next-line no-console
             console.warn('[thread-gap-recovery] reconcile rejected', error);

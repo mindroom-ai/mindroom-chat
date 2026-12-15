@@ -8,7 +8,7 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { ownDirectionLine } from '../../ui/directional';
 import { KitButton } from '../../ui/kit/Button';
 import { useThreadTitle } from '../fork/ThreadForkDivider';
-import { distinctThreadLinkJumps, type ThreadLinkJump } from './threadLinkJumps';
+import { distinctThreadLinkJumps, originReasonKey, type ThreadLinkJump } from './threadLinkJumps';
 import * as css from './ThreadLinks.css';
 import { useLinkedThreadJump } from './useThreadLinks';
 
@@ -48,14 +48,7 @@ function JoinedOriginChip({
   const index = threadLinkIndex(mx);
   const jump = useLinkedThreadJump();
   const title = useThreadTitle(room, other.threadId, root, undefined);
-  const reason =
-    item.kind === 'started'
-      ? item.outgoing
-        ? 'started'
-        : 'startedFrom'
-      : item.outgoing
-        ? 'sent'
-        : 'sentFrom';
+  const reason = originReasonKey(item.kind === 'started' ? 'started' : 'sent', item.outgoing);
   const label = t(`threadLinks.marker.${reason}`, { title });
   const target = ordinal !== undefined && index.event(other.roomId, item.there);
   const preview =

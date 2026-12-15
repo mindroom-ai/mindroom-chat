@@ -2,7 +2,6 @@
   "threadLinks": {
     "title": "Linked threads",
     "count": "Linked threads ({{count}})",
-    "close": "Close",
     "choose": "Link a thread…",
     "link": "Link thread",
     "unlink": "Unlink manual connection",

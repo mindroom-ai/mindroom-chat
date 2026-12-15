@@ -2,7 +2,6 @@
   "threadLinks": {
     "title": "Verknüpfte Threads",
     "count": "Verknüpfte Threads ({{count}})",
-    "close": "Schließen",
     "choose": "Thread verknüpfen…",
     "link": "Thread verknüpfen",
     "unlink": "Manuelle Verknüpfung entfernen",

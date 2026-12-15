@@ -89,6 +89,12 @@ async function write(
     );
 }
 
+const findConnection = (
+  index: ReturnType<typeof threadLinkIndex>,
+  first: ThreadEndpoint,
+  second: ThreadEndpoint
+) => index.connections(first).find(({ other }) => endpointKey(other) === endpointKey(second));
+
 export async function addThreadLink(
   mx: MatrixClient,
   first: ThreadEndpoint,
@@ -103,15 +109,8 @@ export async function addThreadLink(
     )
   )
     throw new Error('Unavailable endpoint');
-  if (
-    index
-      .connections(first)
-      .some(
-        (connection) =>
-          endpointKey(connection.other) === endpointKey(second) && hasManualLink(connection)
-      )
-  )
-    return;
+  const existing = findConnection(index, first, second);
+  if (existing && hasManualLink(existing)) return;
   const id = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) =>
     byte.toString(16).padStart(2, '0')
   ).join('');
@@ -130,16 +129,15 @@ export async function unlinkThreads(
   const index = threadLinkIndex(mx);
   index.flush();
   if (!index.root(first) || !index.root(second)) throw new Error('Unavailable endpoint');
-  const active = index
-    .connections(first)
-    .find(({ other }) => endpointKey(other) === endpointKey(second));
+  const active = findConnection(index, first, second);
   const ids = new Set(active?.evidence.flatMap(({ manualId }) => manualId ?? []));
+  const writable = [first, second].filter(({ roomId }) =>
+    canWriteThreadLink(mx, mx.getRoom(roomId))
+  );
   const outcomes = await Promise.all(
     [...ids].map(async (id) => {
       const outcomesForId = await Promise.allSettled(
-        [first, second]
-          .filter(({ roomId }) => canWriteThreadLink(mx, mx.getRoom(roomId)))
-          .map((endpoint) => write(mx, endpoint, { op: 'unlink', id }))
+        writable.map((endpoint) => write(mx, endpoint, { op: 'unlink', id }))
       );
       return outcomesForId.some(({ status }) => status === 'fulfilled');
     })

@@ -2,7 +2,6 @@
   "threadLinks": {
     "title": "Hilos vinculados",
     "count": "Hilos vinculados ({{count}})",
-    "close": "Cerrar",
     "choose": "Vincular un hilo…",
     "link": "Vincular hilo",
     "unlink": "Quitar el vínculo manual",

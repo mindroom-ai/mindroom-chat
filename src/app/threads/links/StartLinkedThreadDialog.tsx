@@ -46,7 +46,7 @@ export function StartLinkedThreadDialog({
   return (
     <FormSheet
       title={t('threadLinks.start')}
-      closeLabel={t('threadLinks.close')}
+      closeLabel={t('sharedUi.textViewer.close')}
       onClose={onClose}
       busy={busy}
       footer={

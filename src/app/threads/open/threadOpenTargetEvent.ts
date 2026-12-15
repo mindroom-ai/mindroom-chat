@@ -31,7 +31,7 @@ export const createThreadOpenTargetSession = ({
   onThreadLoadError?: (threadId: string) => void;
   room: Room;
   showDetachedTarget: (event: MatrixEvent) => void;
-  targets: ThreadTargetCommands;
+  targets: Pick<ThreadTargetCommands, 'queue'>;
   threadId: string;
 }) => {
   const targetId = eventId === threadId ? undefined : eventId;
@@ -86,19 +86,16 @@ export const createThreadOpenTargetSession = ({
     },
     load: async () => {
       if (!eventId) return;
-      if (eventId === threadId) {
-        if (isCurrentThreadOpen()) queue(eventId);
-        return;
-      }
-      if (!targetId) return;
-      const timelineSet = room.getThread(threadId)?.getUnfilteredTimelineSet();
-      if (timelineSet) {
+      const timelineSet = targetId
+        ? room.getThread(threadId)?.getUnfilteredTimelineSet()
+        : undefined;
+      if (targetId && timelineSet) {
         const [error] = await to(mx.getEventTimeline(timelineSet, targetId));
         if (!isCurrentThreadOpen()) return;
         if (!error) notifyEventsChanged();
         else if (isThreadHistoryUnavailable(error)) await showVerifiedTarget(targetId);
       }
-      if (isCurrentThreadOpen()) queue(targetId);
+      if (isCurrentThreadOpen()) queue(eventId);
     },
     cleanup: () => {
       if (ownedTarget && targetId && room.getKnownEvent(targetId) === ownedTarget)

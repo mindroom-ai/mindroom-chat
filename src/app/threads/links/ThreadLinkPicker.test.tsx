@@ -27,7 +27,7 @@ const matrixError = (errcode: string, httpStatus: number) =>
 const retry = 'Could not complete the action. Try again.';
 const invalid = 'Choose a different thread in a room you can use.';
 
-const setup = () => {
+const setup = (withTarget = false) => {
   const userId = '@reader:example.org';
   const roomId = '!room:example.org';
   const mx = createClient({ baseUrl: 'https://example.org', userId });
@@ -36,7 +36,7 @@ const setup = () => {
   mx.store.storeRoom(room);
   for (const [id, body] of [
     ['$source', 'Source thread'],
-    ['$target', 'Target thread'],
+    ...(withTarget ? [['$target', 'Target thread']] : []),
   ]) {
     threadLinkIndex(mx).record(
       new MatrixEvent({
@@ -167,7 +167,7 @@ it.each([
 it.each(['lookup', 'write'] as const)(
   'disables editing the picked target during %s',
   async (stage) => {
-    const fixture = setup();
+    const fixture = setup(true);
     const directory = deferred<Response>();
     const write = deferred<{ event_id: string }>();
     const lookup = vi.spyOn(fixture.mx.http, 'fetch').mockReturnValue(directory.promise);
@@ -189,7 +189,7 @@ it.each(['lookup', 'write'] as const)(
 );
 
 it('labels opposite manual halves once for their shared destination', async () => {
-  const fixture = setup();
+  const fixture = setup(true);
   const index = threadLinkIndex(fixture.mx);
   for (const [digit, roots] of [
     ['a', ['$source', '$target']],
@@ -216,7 +216,5 @@ it('labels opposite manual halves once for their shared destination', async () =
   index.flush();
   mount(fixture, <LinkedThreadsChip room={fixture.room} threadId="$source" />);
   fireEvent.click(screen.getByRole('button', { name: 'Linked threads (1)' }));
-  expect(
-    await screen.findAllByRole('button', { name: 'Manually linked', exact: true })
-  ).toHaveLength(1);
+  expect(await screen.findAllByRole('button', { name: 'Manually linked' })).toHaveLength(1);
 });

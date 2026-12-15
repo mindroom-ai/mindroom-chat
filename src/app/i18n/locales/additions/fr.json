@@ -2,7 +2,6 @@
   "threadLinks": {
     "title": "Fils liés",
     "count": "Fils liés ({{count}})",
-    "close": "Fermer",
     "choose": "Lier un fil…",
     "link": "Lier le fil",
     "unlink": "Supprimer le lien manuel",
