@@ -68,7 +68,7 @@ vi.mock('./EventSourceViewer.css', () =>
       'EventSourceViewer',
       'FilterCount',
       'FilterGroup',
-      'FilterInput',
+      'FilterField',
       'FoldButton',
       'FoldPill',
       'MatchMark',
@@ -356,6 +356,20 @@ describe('EventSourceViewer', () => {
 
     const stopNonEmpty = vi.fn();
     const preventNonEmpty = vi.fn();
+    for (const composition of [{ nativeEvent: { isComposing: true } }, { keyCode: 229 }]) {
+      act(() => {
+        r.root.findByType('input').props.onKeyDown({
+          ...composition,
+          key: 'Escape',
+          stopPropagation: stopNonEmpty,
+          preventDefault: preventNonEmpty,
+        });
+      });
+      expect(stopNonEmpty).not.toHaveBeenCalled();
+      expect(preventNonEmpty).not.toHaveBeenCalled();
+      expect(r.root.findByType('input').props.value).toBe('ceramic probes');
+    }
+
     act(() => {
       r.root.findByType('input').props.onKeyDown({
         key: 'Escape',

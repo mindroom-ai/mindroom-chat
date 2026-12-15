@@ -106,6 +106,26 @@ const menuBoxes = (page: Page) =>
     })
   );
 
+const checkSourceFilter = async (page: Page) => {
+  const source = page.getByRole('dialog', { name: 'Source Code' });
+  const search = source.getByRole('searchbox', { name: 'Filter keys or values…' });
+  const raw = source.getByRole('button', { name: 'Raw', exact: true });
+  await search.fill('pallets');
+  await expect(source.getByText('1 match', { exact: true })).toBeVisible();
+  await raw.click();
+  await expect(search).toBeDisabled();
+  await expect(source.getByText('1 match', { exact: true })).toBeHidden();
+  await raw.click();
+  await expect(search).toHaveValue('pallets');
+  await source.getByRole('button', { name: 'Clear search' }).click();
+  await expect(search).toHaveValue('');
+  await expect(search).toBeFocused();
+  await search.fill('pallets');
+  await search.press('Escape');
+  await expect(search).toHaveValue('');
+  await expect(source).toBeVisible();
+};
+
 const check = async (page: Page, world: World, label: string, phone: boolean) => {
   await page.evaluate(
     (id) => localStorage.setItem(`roomViewMode:${id}`, JSON.stringify('classic')),
@@ -174,6 +194,10 @@ const check = async (page: Page, world: World, label: string, phone: boolean) =>
       }
       // eslint-disable-next-line no-await-in-loop
       expect(await menuBoxes(page), `${step}: no menu stays open behind the dialog`).toEqual([]);
+      if (opener === openers[0]?.[0] && entry === 'View Source') {
+        // eslint-disable-next-line no-await-in-loop
+        await checkSourceFilter(page);
+      }
       // eslint-disable-next-line no-await-in-loop
       await page.keyboard.press('Escape');
       // eslint-disable-next-line no-await-in-loop
