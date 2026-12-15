@@ -7,6 +7,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
+import classNames from 'classnames';
 import { Text } from 'folds';
 import { useAtom, useAtomValue, useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
@@ -36,6 +37,7 @@ import {
 } from '../../event-store/threads/threadRouteUtils';
 import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 import { usePanePaused, usePassivePeek } from '../../lib/hooks/usePaneCollapsed';
+import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomThreadMode } from '../../matrix/hooks/useRoomThreadMode';
@@ -45,6 +47,7 @@ import { StateEvent } from '../../matrix/types/room';
 import { getRecentRoomsAtom } from '../../navigation/recentRooms';
 import { ownDirectionLine, revealDirectionControls } from '../../ui/directional';
 import { KitButton } from '../../ui/kit/Button';
+import { FooterOnPhone } from '../../ui/styles/RoomOverlay.css';
 import { ComposerDestinationBar } from './ComposerDestinationBar';
 import { getAllThreadsScopeKey, type AllThreadsScope, type ThreadRoomItem } from './roomCatalog';
 import { getAllThreadsLastDestinationAtom } from './allThreadsLastDestination';
@@ -82,6 +85,7 @@ export function AllThreadsComposer({
   const mx = useMatrixClient();
   const myUserId = mx.getSafeUserId();
   const store = useStore();
+  const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const passive = usePassivePeek();
   const paused = usePanePaused();
   const pending = useAtomValue(pendingUploadSendsAtom).get(draftKey);
@@ -246,7 +250,7 @@ export function AllThreadsComposer({
 
   const renderDock = (content: ReactNode) => (
     <div
-      className={css.ComposerDock}
+      className={classNames(css.ComposerDock, phone && FooterOnPhone)}
       data-space-composer="true"
       data-space-composer-active-target={targetRoomId}
     >
@@ -285,7 +289,7 @@ export function AllThreadsComposer({
       void forgetPastesOutsideDraft(myUserId, draftKey, new Set());
     };
     return renderDock(
-      <>
+      <div className={css.ComposerStatusCard}>
         <Text size="T200" className={css.ReadOnlyNotice} role="status" {...ownDirectionLine}>
           {notice}
         </Text>
@@ -297,7 +301,7 @@ export function AllThreadsComposer({
             </KitButton>
           </div>
         )}
-      </>
+      </div>
     );
   }
 
@@ -312,10 +316,10 @@ export function AllThreadsComposer({
   return renderDock(
     <>
       {pane.selected && (
-        <>
+        <div className={css.ComposerStatusCard}>
           <div className={css.ComposerTargetBar}>{destinationBar}</div>
           <PendingSubmissionPane pending={pane.selected} back={pane.back} docked />
-        </>
+        </div>
       )}
       <div className={css.ComposerEditorSlot} hidden={!!pane.selected}>
         <RoomInput
