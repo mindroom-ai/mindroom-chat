@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createClient, EventTimelineSet, MatrixEvent, Room, RoomEvent } from 'matrix-js-sdk';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ClientEvent, createClient, EventTimelineSet, MatrixEvent, Room, RoomEvent } from 'matrix-js-sdk';
+import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
+import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { afterEach, expect, it, vi } from 'vitest';
 import { PinHistoryCard } from './PinHistoryCard';
+import { installEventContentGuard } from '../../matrix/protocol/untrustedContent';
 
 const USER = '@river:example.org';
 const AUTHOR = '@fern:example.org';
@@ -157,4 +160,70 @@ it('opens a known reply in its thread when fetching the pin preview fails', asyn
   expect(screen.queryByText(STALE, { exact: false })).toBeNull();
   fireEvent.click(button);
   expect(openPin).toHaveBeenCalledExactlyOnceWith(TARGET, '$root');
+});
+
+const replacement = (body: string) => ({
+  event_id: '$edit',
+  sender: AUTHOR,
+  origin_server_ts: 2,
+  type: 'm.room.message',
+  content: {
+    'm.relates_to': { rel_type: 'm.replace', event_id: TARGET },
+    'm.new_content': { msgtype: 'm.text', body },
+  },
+});
+
+it('withholds a superseded body when an encrypted edit fails and recovers on the same mount', async () => {
+  installEventContentGuard();
+  const room = new Room(ROOM, mx, USER);
+  const edit = replacement('Use the new tray.');
+  const decryptEvent = vi
+    .fn<(event: MatrixEvent) => Promise<unknown>>()
+    .mockRejectedValueOnce(
+      new DecryptionError(DecryptionFailureCode.MEGOLM_UNKNOWN_INBOUND_SESSION_ID, 'no key')
+    )
+    .mockResolvedValue({ clearEvent: { type: edit.type, content: edit.content } });
+  const crypto = { decryptEvent } as unknown as NonNullable<ReturnType<typeof mx.getCrypto>>;
+  vi.spyOn(mx, 'getCrypto').mockReturnValue(crypto);
+  vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue({
+    ...raw(),
+    unsigned: {
+      'm.relations': {
+        'm.replace': { ...edit, type: 'm.room.encrypted', content: { algorithm: 'm.megolm.v1.aes-sha2', ciphertext: 'sealed' } },
+      },
+    },
+  });
+  mount(room);
+  await screen.findByText('Message unavailable');
+  expect(screen.queryByText(STALE, { exact: false })).toBeNull();
+  const [applied] = decryptEvent.mock.calls[0]!;
+  await act(async () => {
+    await applied.attemptDecryption(crypto as unknown as Parameters<MatrixEvent['attemptDecryption']>[0]);
+  });
+  await screen.findByText(/Use the new tray/);
+});
+
+it('drops an in-flight response bundling an edit redacted before the response arrived', async () => {
+  const room = new Room(ROOM, mx, USER);
+  const edit = replacement('Withdrawn edit');
+  const stale = { ...raw(), unsigned: { 'm.relations': { 'm.replace': edit } } };
+  let finish!: (event: typeof stale) => void;
+  const response = new Promise<typeof stale>((resolve) => { finish = resolve; });
+  const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockReturnValueOnce(response).mockResolvedValue(raw());
+  mount(room);
+  await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+  await act(async () => {
+    mx.emit(ClientEvent.Event, new MatrixEvent({
+      type: 'm.room.redaction', event_id: '$remove-edit', room_id: ROOM, redacts: '$edit',
+    }));
+    finish(stale);
+  });
+  await screen.findByText(/Bring the old seed tray/);
+  expect(screen.queryByText(/Withdrawn edit/)).toBeNull();
+  act(() => {
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+  });
+  focusManager.setFocused(undefined);
+  expect(fetch).toHaveBeenCalledTimes(2);
 });

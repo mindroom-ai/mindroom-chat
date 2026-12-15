@@ -212,6 +212,76 @@ describe('RoomTimeline threaded view and the filter bar', () => {
     }
   });
 
+  it.each(['legacy', 'mixed', 'empty predecessor', 'later', 'noncreator', 'no history'])(
+    'only presents a neutral legacy disclosure for the proven-shaped first write (%s)',
+    async (scenario) => {
+      const creator = '@alice:example.org';
+      const ignoredPinner = '@beau:example.org';
+      ignoredUsersMock.push(ignoredPinner);
+      const targets = Array.from({ length: 6 }, (_, i) => `$seed-${i}`);
+      const pinState = makeEvent('$pin-state', {
+        type: 'm.room.pinned_events',
+        stateKey: '',
+        sender: scenario === 'noncreator' ? '@iris:example.org' : creator,
+        content: { pinned: [...targets, targets[0], ...(scenario === 'mixed' ? ['$other'] : [])] },
+        unsigned:
+          scenario === 'empty predecessor'
+            ? { prev_content: { pinned: [] } }
+            : scenario === 'later'
+              ? { prev_content: { pinned: [] }, replaces_state: '$older' }
+              : {},
+        ts: 10,
+      });
+      stateEventsByTypeMock.set('m.room.create', [
+        makeEvent('$create', { type: 'm.room.create', stateKey: '', sender: creator }),
+      ]);
+      if (scenario !== 'no history') {
+        stateEventsByTypeMock.set('io.mindroom.import_history', [
+          makeEvent('$history', {
+            type: 'io.mindroom.import_history',
+            stateKey: '',
+            sender: creator,
+            content: {
+              version: 1,
+              pins: targets.map((target, i) => ({
+                id: target,
+                target,
+                after: target,
+                actor: i === 0 ? ignoredPinner : null,
+                at: i + 1,
+              })),
+              pin_batches: [],
+              setup: [],
+            },
+          }),
+        ]);
+      }
+      const room = makeRoom({ liveEvents: [...targets.map((id, i) => makeEvent(id, { ts: i + 1 })), pinState] });
+      const rendered = await renderThreadedView(false, undefined, { room });
+      try {
+        const row = rendered.root.findAllByProps({ 'data-message-id': '$pin-state' }).at(-1)!;
+        expect(row).toBeDefined();
+        const details = row.findAllByType('details');
+        expect(details).toHaveLength(scenario === 'legacy' ? 1 : 0);
+        if (scenario === 'legacy') {
+          const [disclosure] = details;
+          expect(disclosure!.props.open).toBeUndefined();
+          expect(disclosure!.findByType('summary').findAll(
+            (node) => node.props.children === 'Pinned messages updated'
+          ).length).toBeGreaterThan(0);
+          expect(disclosure!.findAll((node) => typeof node.props['data-pin-target'] === 'string')
+            .map((node) => node.props['data-pin-target'])).toEqual(targets);
+        } else {
+          expect(row.findAll((node) => typeof node.props['data-pin-target'] === 'string')).toHaveLength(
+            scenario === 'mixed' ? 7 : 6
+          );
+        }
+      } finally {
+        act(() => rendered.unmount());
+      }
+    }
+  );
+
   it('ignores a stored pre-upgrade Compact filter in a plain threaded room', async () => {
     const renderer = await renderThreadedView(false, {
       ...createDefaultThreadFilterState(),
