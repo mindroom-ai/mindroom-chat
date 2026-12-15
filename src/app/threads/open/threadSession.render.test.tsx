@@ -103,7 +103,6 @@ const useRenderedThreadSession = ({
       },
       viewport: {
         resetForOpen: () => undefined,
-        resetAfterLeave: () => undefined,
         requestLatestPin,
       },
     }),

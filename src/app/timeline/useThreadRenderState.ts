@@ -225,7 +225,7 @@ export const useThreadRenderState = ({
   forkPointIndex: number | undefined;
   threadInitialRenderMode: ThreadInitialRenderMode;
   setSupplementalThreadEvents: (expectedThreadId: string, events: MatrixEvent[]) => void;
-  resetThreadRenderState: (nextThreadId?: string) => void;
+  resetThreadRenderState: (nextThreadId: string) => void;
   /** The thread's rows as they show once nothing holds them, read now (no render needed). */
   getThreadRenderEvents: (expectedThreadId: string) => MatrixEvent[];
 } => {
@@ -362,7 +362,7 @@ export const useThreadRenderState = ({
     [openThreadIdRef, room]
   );
 
-  const resetThreadRenderState = useCallback((nextThreadId?: string) => {
+  const resetThreadRenderState = useCallback((nextThreadId: string) => {
     if (
       !fallbackThreadEventsRef.current.events.length &&
       !threadSupplementalRelationIdsRef.current.relationEventIds.size
