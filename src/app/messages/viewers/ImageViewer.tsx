@@ -203,7 +203,6 @@ export const ImageViewer = as<'div', ImageViewerProps>(
     const canStep = (delta: StepDelta) =>
       !!position && position.index + delta >= 0 && position.index + delta < position.count;
     const stepRef = useLatestRef(onStep);
-    const stageRef = useRef<HTMLDivElement>(null);
 
     const atFit = zoom === 1 && !isZooming;
     const press = useImageViewerPress({
@@ -229,7 +228,7 @@ export const ImageViewer = as<'div', ImageViewerProps>(
       const handleKeyDown = (event: KeyboardEvent) => {
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
         if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
-        if (keyIsElsewhere(event.target, stageRef.current ?? gestureAreaRef.current)) return;
+        if (keyIsElsewhere(event.target, gestureAreaRef.current)) return;
         cancelTap();
         event.preventDefault();
         event.stopPropagation();
@@ -385,6 +384,7 @@ export const ImageViewer = as<'div', ImageViewerProps>(
         <div
           ref={gestureAreaRef}
           className={css.GestureArea}
+          role="presentation"
           onPointerDown={(event) => {
             panning.onPointerDown(event);
             press.onPointerDown(event);
@@ -414,7 +414,7 @@ export const ImageViewer = as<'div', ImageViewerProps>(
             style={{ cursor }}
           >
             {src && !onRetry ? (
-              <div ref={stageRef} className={css.Picture}>
+              <div className={css.Picture}>
                 <button
                   type="button"
                   className={css.Picture}

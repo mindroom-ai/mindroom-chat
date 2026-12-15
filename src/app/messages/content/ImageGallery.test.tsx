@@ -158,6 +158,8 @@ describe('ImageGallery', () => {
     expect(shown()).toBe('blob:2');
   });
 
+  const openMenu = () => fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+
   it('copies the selected original event even when two images have the same filename', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
@@ -165,7 +167,10 @@ describe('ImageGallery', () => {
     try {
       const edited = { ...B, body: A.body, owner: { ...B.owner!, revisionId: '$edit' } };
       render(<Conversation slides={[A, edited]} origin={A} />);
-      const copy = () => fireEvent.click(screen.getByRole('button', { name: 'Copy Link: a.png' }));
+      const copy = () => {
+        openMenu();
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Copy Link' }));
+      };
       copy();
       await waitFor(() =>
         expect(writeText).toHaveBeenLastCalledWith(getMatrixToRoomEvent(ROOM, A.eventId))
@@ -183,7 +188,8 @@ describe('ImageGallery', () => {
 
   it('offers no event link for an image without an event owner', () => {
     render(<Conversation origin={{ ...A, eventId: '', owner: undefined }} />);
-    expect(screen.queryByRole('button', { name: /Copy Link/ })).toBeNull();
+    openMenu();
+    expect(screen.queryByRole('menuitem', { name: 'Copy Link' })).toBeNull();
   });
 
   it('stops at the ends', () => {
@@ -344,7 +350,8 @@ describe('ImageGallery', () => {
       fireEvent.error(screen.getByRole('img', { name }));
 
       expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
-      expect(screen.getByRole('button', { name: `Copy Link: ${name}` })).toBeTruthy();
+      openMenu();
+      expect(screen.getByRole('menuitem', { name: 'Copy Link' })).toBeTruthy();
       const download = screen.getByRole('button', { name: 'Download' });
       expect(download.hasAttribute('disabled')).toBe(false);
       await act(async () => {
@@ -374,8 +381,9 @@ describe('ImageGallery', () => {
 
     expect(downloads.calls).toHaveLength(2);
     expect(screen.queryByRole('img')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Copy Link: e.heic' })).toBeTruthy();
-    const download = screen.getByRole('button', { name: 'Download e.heic' });
+    openMenu();
+    expect(screen.getByRole('menuitem', { name: 'Copy Link' })).toBeTruthy();
+    const download = screen.getByRole('button', { name: 'Download' });
     fireEvent.click(download);
     expect(downloads.calls).toHaveLength(3);
     const original = downloads.calls.at(-1);
@@ -391,7 +399,7 @@ describe('ImageGallery', () => {
     expect(saveFile).toHaveBeenCalledExactlyOnceWith(blob, fifth.body);
 
     press('ArrowLeft');
-    expect(screen.queryByRole('button', { name: 'Download e.heic' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Download' }).hasAttribute('disabled')).toBe(true);
   });
 
   it('shows only its own picture outside a conversation, without a counter or arrows', async () => {

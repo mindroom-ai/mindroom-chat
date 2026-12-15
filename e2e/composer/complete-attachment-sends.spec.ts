@@ -44,6 +44,13 @@ const footerOf = (page: Page, surface: 'room' | 'thread') =>
 const rowOf = (page: Page, eventId: string) => page.locator(`[data-message-id="${eventId}"]`);
 const copyFileLink = (row: Locator, filename: string) =>
   row.getByRole('button', { name: `Copy Link: ${filename}`, exact: true });
+const viewerMore = (viewer: Locator) =>
+  viewer.getByRole('button', { name: 'More actions', exact: true });
+const copyViewerLink = async (viewer: Locator) => {
+  await viewerMore(viewer).click();
+  await viewer.getByRole('menuitem', { name: 'Copy Link', exact: true }).click();
+  await expect(viewer.getByRole('menu')).toBeHidden();
+};
 const capturePageClipboard = async (page: Page) => {
   // Other browser jobs share the machine's clipboard; capture this page's own writes.
   await page.addInitScript(() => {
@@ -359,7 +366,7 @@ test('a grouped photo root in Threads pages through both images and counts only 
   await page.getByRole('dialog').getByRole('button', { name: 'Next image', exact: true }).click();
   const next = page.getByRole('dialog', { name: 'west.png', exact: true });
   const member = await eventByBody(world, 'west.png');
-  await copyFileLink(next, 'west.png').click();
+  await copyViewerLink(next);
   await expect
     .poll(() => page.evaluate(() => navigator.clipboard.readText()))
     .toContain(member.event_id);
@@ -463,7 +470,7 @@ test('a compact photo album keeps all twenty originals in timeline order', async
     await next.click();
     await expect(viewer).toHaveAccessibleName(name);
   }
-  await copyFileLink(viewer, 'album-20.png').click();
+  await copyViewerLink(viewer);
   await expect
     .poll(() => page.evaluate(() => navigator.clipboard.readText()))
     .toContain(last.event_id);
@@ -472,6 +479,41 @@ test('a compact photo album keeps all twenty originals in timeline order', async
   expect((await saved).suggestedFilename()).toBe('album-20.png');
   await viewer.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(photos).toHaveCount(4);
+});
+
+test('the thread gallery pages across separate image sends and acts on the displayed event', async ({
+  page,
+}) => {
+  await capturePageClipboard(page);
+  const world = await setup(page, 'thread_gallery', 'threaded', true);
+  const footer = footerOf(page, 'thread');
+  await sendFiles(page, footer, [imageFile('first.png')]);
+  const first = await eventByBody(world, 'first.png');
+  const between = await sendThreadReply(world, world.rootId, 'Text between separate image sends');
+  await expect(rowOf(page, between)).toBeVisible();
+  await sendFiles(page, footer, [imageFile('second.png', shortPng)]);
+  const second = await eventByBody(world, 'second.png');
+  expect(second.event_id).not.toBe(first.event_id);
+  await expect(rowOf(page, second.event_id).getByRole('img', { name: 'second.png' })).toBeVisible();
+
+  await rowOf(page, first.event_id).getByRole('img', { name: 'first.png' }).click();
+  const viewer = page.locator('[data-image-viewer]');
+  await expect(viewer.getByRole('status')).toHaveText('1 / 2');
+  await page.keyboard.press('ArrowRight');
+  await expect(viewer.getByRole('img', { name: 'second.png' })).toBeVisible();
+  await expect(viewer.getByRole('status')).toHaveText('2 / 2');
+  await page.keyboard.press('ArrowRight');
+  await expect(viewer).toHaveAccessibleName('second.png');
+  await copyViewerLink(viewer);
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toContain(second.event_id);
+  const download = page.waitForEvent('download');
+  await viewer.getByRole('button', { name: 'Download', exact: true }).click();
+  expect((await download).suggestedFilename()).toBe('second.png');
+  await page.goBack();
+  await expect(viewer).toBeHidden();
+  await expect(rowOf(page, between)).toBeVisible();
 });
 
 test('a short photo keeps View and the loaded preview clickable at their centers', async ({
@@ -561,19 +603,18 @@ test.describe('on a narrow touchscreen', () => {
     expect((await heldDownload).suggestedFilename()).toBe('pier.png');
     await buoy.tap();
     const viewer = page.getByRole('dialog', { name: 'buoy.png', exact: true });
-    const title = viewer.getByText('buoy.png', { exact: true });
     const download = viewer.getByRole('button', { name: 'Download', exact: true });
-    await expect(title).toBeVisible();
-    await expect(download).toBeInViewport({ ratio: 1 });
-    await page.evaluate(() => document.fonts.ready);
-    const titleBox = (await title.boundingBox())!;
-    for (const action of [download, copyFileLink(viewer, 'buoy.png')]) {
+    await expect(viewer.getByText('buoy.png', { exact: true })).toHaveCount(0);
+    for (const action of [download, viewerMore(viewer)]) {
+      await expect(action).toBeInViewport({ ratio: 1 });
       const box = (await action.boundingBox())!;
-      expect(box.y).toBeGreaterThanOrEqual(titleBox.y + titleBox.height);
-      expect(box.width + 0.01).toBeGreaterThanOrEqual(44);
-      expect(box.height + 0.01).toBeGreaterThanOrEqual(44);
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(44);
     }
-    expect(await title.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await viewerMore(viewer).tap();
+    const menu = viewer.getByRole('menu');
+    await expect(menu.getByText('buoy.png', { exact: true })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: 'Copy Link', exact: true })).toBeVisible();
   });
 
   test('a held short photo keeps its center and the next file’s shortcuts tappable', async ({
@@ -695,7 +736,8 @@ test.describe('on a narrow touchscreen', () => {
     await more.tap();
     const viewer = page.getByRole('dialog', { name: retryName, exact: true });
     await expect(viewer).toBeVisible();
-    await viewer.getByRole('button', { name: 'Next image', exact: true }).tap();
+    await viewerMore(viewer).tap();
+    await viewer.getByRole('menuitem', { name: 'Next image', exact: true }).tap();
     const fifth = page.getByRole('dialog', { name: overflowName, exact: true });
     await expect(fifth.getByRole('button', { name: 'Download', exact: true })).toBeEnabled();
     await fifth.getByRole('button', { name: 'Close', exact: true }).tap();

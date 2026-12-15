@@ -62,7 +62,8 @@ export function ImageViewerControls({
     moreRef.current?.focus({ preventScroll: true });
   };
   useEffect(() => {
-    if (menuOpen) menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    if (menuOpen)
+      menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')?.focus();
   }, [menuOpen]);
 
   return (

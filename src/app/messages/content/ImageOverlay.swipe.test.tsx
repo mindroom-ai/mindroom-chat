@@ -347,8 +347,11 @@ describe('ImageOverlay interactive edge close', () => {
     const { onClose, modal, backdrop } = mountViewer({ onLowerBack });
 
     // Zoom to 200%.
-    fireEvent.click(screen.getByRole('button', { name: '100%' }));
-    expect(screen.getByRole('button', { name: '200%' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    for (let i = 0; i < 5; i += 1)
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Zoom In' }));
+    expect(screen.getByText('200%')).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
 
     dispatchTouch(modal, 'touchstart', [{ clientX: 8, clientY: 200 }], 100);
     dispatchTouch(modal, 'touchmove', [{ clientX: 240, clientY: 200 }], 220);
@@ -412,7 +415,7 @@ describe('ImageOverlay interactive edge close', () => {
       ],
       250
     );
-    expect(screen.getByRole('button', { name: '200%' })).toBeTruthy();
+    expect((screen.getByRole('img') as HTMLImageElement).style.transform).toMatch(/scale\(2\)/);
     expect(onClose).not.toHaveBeenCalled();
   });
 
@@ -596,7 +599,7 @@ describe('ImageOverlay interactive edge close', () => {
     flushRaf();
 
     expect(setPageZoom).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: '200%' })).toBeTruthy();
+    expect((screen.getByRole('img') as HTMLImageElement).style.transform).toMatch(/scale\(2\)/);
     expect(onClose).not.toHaveBeenCalled();
   });
 

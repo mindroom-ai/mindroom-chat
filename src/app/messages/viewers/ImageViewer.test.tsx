@@ -47,6 +47,12 @@ afterEach(() => {
 
 const imageArea = () => screen.getByRole('img').parentElement!;
 
+const openMenu = () => fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+const zoomIn = (steps: number) => {
+  const row = screen.getByRole('menuitem', { name: 'Zoom In' });
+  for (let i = 0; i < steps; i += 1) fireEvent.click(row);
+};
+
 it.each([
   [undefined, '500%', true],
   [16, '1600%', false],
@@ -63,10 +69,10 @@ it.each([
   );
   const downloadButton = screen.queryByRole('button', { name: 'Download' });
   expect(!!downloadButton).toBe(download);
-  expect(screen.getByRole('button', { name: 'Zoom Out' })).toBeTruthy();
-  const zoomIn = screen.getByRole('button', { name: 'Zoom In' });
-  for (let i = 0; i < 80; i += 1) fireEvent.click(zoomIn);
-  expect(screen.getByRole('button', { name: zoom })).toBeTruthy();
+  openMenu();
+  expect(screen.getByRole('menuitem', { name: 'Zoom Out' })).toBeTruthy();
+  zoomIn(80);
+  expect(screen.getByRole('menuitem', { name: `Fit image ${zoom}` })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Close' }));
   expect(requestClose).toHaveBeenCalledOnce();
 });
@@ -114,7 +120,7 @@ describe('ImageViewer paging', () => {
         onStep={onStep}
       />
     );
-    expect(screen.getByText('1 / 5').getAttribute('aria-live')).toBe('polite');
+    expect(screen.getByRole('status').textContent).toBe('1 / 5');
 
     const previous = screen.getByRole('button', { name: 'Previous image' });
     expect(previous.getAttribute('aria-disabled')).toBe('true');
@@ -279,7 +285,8 @@ describe('ImageViewer paging', () => {
     swipe(200, 400);
     expect(onStep).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: '100%' }));
+    openMenu();
+    zoomIn(5);
     swipe(200);
     expect(onStep).not.toHaveBeenCalled();
   });
@@ -308,7 +315,8 @@ describe('ImageViewer paging', () => {
     render(<ImageViewer src="blob:b" alt="b.png" requestClose={vi.fn()} />);
     const area = imageArea();
     const image = screen.getByRole('img');
-    fireEvent.click(screen.getByRole('button', { name: '100%' }));
+    openMenu();
+    zoomIn(5);
     const pointer = { pointerId: 1, pointerType: 'touch', button: 0 };
     fireEvent.pointerDown(area, { ...pointer, clientX: 300, clientY: 200 });
     fireEvent.pointerMove(area, { ...pointer, clientX: 340, clientY: 230 });
@@ -338,11 +346,12 @@ describe('ImageViewer paging', () => {
       onStep: vi.fn(),
     };
     const { rerender } = render(<ImageViewer {...props} src="blob:a" />);
-    fireEvent.click(screen.getByRole('button', { name: '100%' }));
-    expect(screen.getByRole('button', { name: '200%' })).toBeTruthy();
+    openMenu();
+    zoomIn(5);
+    expect(screen.getByRole('menuitem', { name: 'Fit image 200%' })).toBeTruthy();
 
     rerender(<ImageViewer {...props} src="blob:b" position={{ index: 1, count: 2 }} />);
-    expect(screen.getByRole('button', { name: '100%' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Fit image 100%' })).toBeTruthy();
   });
 });
 
@@ -379,9 +388,10 @@ describe('ImageViewer left-edge close', () => {
 
   it('pans rather than closes while zoomed in', () => {
     mount(area);
-    fireEvent.click(screen.getByRole('button', { name: '100%' }));
+    openMenu();
+    zoomIn(5);
     expect(edgeSwipe.last?.enabled).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: '200%' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Fit image 200%' }));
     expect(edgeSwipe.last?.enabled).toBe(true);
   });
 
