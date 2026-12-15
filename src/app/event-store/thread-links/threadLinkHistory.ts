@@ -14,6 +14,7 @@ import {
 import { combineAbortSignals } from '../../lib/combineAbortSignals';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { createDecryptionWaits, isUnreadableYet } from '../../matrix/decryptionWaits';
+import { markUncheckedLinkEvent } from '../../matrix/editEvent';
 import { MINDROOM_THREAD_LINK, readLinkRecord } from '../../matrix/protocol/threadLinks';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
 import {
@@ -79,7 +80,7 @@ export function createThreadLinkHistoryReader(mx: MatrixClient, room: Room, sign
     if (owned && !isUnreadableYet(owned)) index.record(owned);
     else {
       const raw = await mx.fetchRoomEvent(roomId, id, options);
-      if (raw.event_id === id) await record([raw], (copies) => copies.forEach(index.recordAnchor));
+      if (raw.event_id === id) await record([markUncheckedLinkEvent(raw)]);
     }
   };
   return { record, loadExact, options, active, encrypted, relations };

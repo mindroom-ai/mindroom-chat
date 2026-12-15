@@ -1,4 +1,5 @@
 import { IEvent, MatrixEvent, RelationType, THREAD_RELATION_TYPE } from 'matrix-js-sdk';
+import { deepCompare } from 'matrix-js-sdk/lib/utils';
 import { isRecord } from '../lib/isRecord';
 import { getEventTrustRoomId } from './protocol/untrustedContent';
 
@@ -58,22 +59,48 @@ const getRawSerializedRelationEvent = (
   return isValidSerializedRelationEvent(relationEvent) ? relationEvent : undefined;
 };
 
-// The SDK can reuse an original or spread a summary's wire object. Track the body that
-// came from Chat's disk cache, not the SDK object or its shared "fromCache" timeline flag.
-const chatCacheBodies = new WeakSet<object>();
+// Track wire bodies, not SDK objects: the mapper can reuse or spread a model, and both
+// a disk row and a point lookup can show a message without checking its current citation.
+const uncheckedLinkBodies = new WeakSet<object>();
 const wireBody = (raw: Partial<IEvent>) => (isRecord(raw.content) ? raw.content : raw);
-export const markChatCacheEvent = <T extends Partial<IEvent>>(raw: T): T => {
-  chatCacheBodies.add(wireBody(raw));
-  const edit = getSameSenderBundledEdit(raw);
-  if (edit) chatCacheBodies.add(wireBody(edit));
-  const latest = raw.unsigned?.['m.relations']?.[THREAD_RELATION_TYPE.name] as
-    { latest_event?: Partial<IEvent> } | undefined;
-  if (isRecord(latest?.latest_event) && !chatCacheBodies.has(wireBody(latest.latest_event)))
-    markChatCacheEvent(latest.latest_event);
+export const markUncheckedLinkBody = <T extends Partial<IEvent>>(raw: T): T => {
+  uncheckedLinkBodies.add(wireBody(raw));
   return raw;
 };
-export const isChatCacheEvent = ({ event }: MatrixEvent): boolean =>
-  chatCacheBodies.has(wireBody(event));
+export const markUncheckedLinkEvent = <T extends Partial<IEvent>>(raw: T): T => {
+  markUncheckedLinkBody(raw);
+  const edit = getSameSenderBundledEdit(raw);
+  if (edit) markUncheckedLinkBody(edit);
+  const latest = raw.unsigned?.['m.relations']?.[THREAD_RELATION_TYPE.name] as
+    { latest_event?: Partial<IEvent> } | undefined;
+  if (isRecord(latest?.latest_event) && !uncheckedLinkBodies.has(wireBody(latest.latest_event)))
+    markUncheckedLinkEvent(latest.latest_event);
+  return raw;
+};
+export { markUncheckedLinkEvent as markChatCacheEvent };
+export const isUncheckedLinkBody = ({ event }: MatrixEvent): boolean =>
+  uncheckedLinkBodies.has(wireBody(event));
+
+/** A history response confirms the body it actually returned, never the model's merged edits. */
+export const confirmLinkHistoryBody = (raw: Partial<IEvent>, event: MatrixEvent): boolean => {
+  const model = event.event;
+  if (
+    !isUncheckedLinkBody(event) ||
+    raw.room_id !== model.room_id ||
+    raw.event_id !== model.event_id ||
+    raw.sender !== model.sender ||
+    raw.type !== model.type ||
+    raw.origin_server_ts !== model.origin_server_ts ||
+    raw.state_key !== model.state_key
+  )
+    return false;
+  try {
+    return deepCompare(raw.content, model.content) && uncheckedLinkBodies.delete(wireBody(model));
+  } catch {
+    // The SDK comparator can throw on unusual JSON keys. An unchecked body stays unchecked.
+    return false;
+  }
+};
 
 export const getSerializedRelationEvent = (
   mEvent: MatrixEvent,
@@ -84,7 +111,7 @@ export const getSerializedRelationEvent = (
   // Detached bundles never pass through makeReplaced, which supplies the SDK's room context.
   const raw = cloneRawEvent(relationEvent);
   raw.room_id ??= getEventTrustRoomId(mEvent);
-  if (chatCacheBodies.has(wireBody(relationEvent))) markChatCacheEvent(raw);
+  if (uncheckedLinkBodies.has(wireBody(relationEvent))) markUncheckedLinkEvent(raw);
   return new MatrixEvent(raw);
 };
 
@@ -116,7 +143,7 @@ export const getShallowSerializedReplacementEvent = (
         ? { ...content, 'm.new_content': { ...newContent } }
         : content,
   };
-  if (chatCacheBodies.has(wireBody(relationEvent))) markChatCacheEvent(raw);
+  if (uncheckedLinkBodies.has(wireBody(relationEvent))) markUncheckedLinkEvent(raw);
   return new MatrixEvent(raw);
 };
 

@@ -13,7 +13,12 @@ import { logger } from 'matrix-js-sdk/lib/logger';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import { keepCachedHistoryReplies } from '../cache/cachedHistoryReplies';
-import { deleteCacheStoreDb, saveThreadEventsToCache } from '../cache/db';
+import {
+  deleteCacheStoreDb,
+  loadCachedRoomEvent,
+  saveRoomEventsToCache,
+  saveThreadEventsToCache,
+} from '../cache/db';
 import { loadThreadLinkPointers, rememberThreadLinkPointers } from '../cache/eventRepository';
 import { createSyncEngine } from '../engine/syncEngine';
 import { primeThreadLinks, recordThreadLinkHistory } from '../thread-links/threadLinkHistory';
@@ -143,6 +148,49 @@ describe('paginateRoomHistory', () => {
       }
     }
   );
+
+  it('indexes a wire citation even when the SDK reuses the cached room model', async () => {
+    const target = raw('$target', 1);
+    const citation = raw('$citation', 2, { body: `See https://matrix.to/#/${ROOM_ID}/$target` });
+    const { mx, room, edge } = setup([structuredClone(citation), target]);
+    mx.store.storeRoom(room);
+    room.updateMyMembership('join');
+    mx.reEmitter.reEmit(room, [RoomEvent.Timeline]);
+    onTestFinished(recordThreadLinkHistory(mx));
+    const sessionId = 'cached-room-citation';
+    onTestFinished(() => deleteCacheStoreDb(sessionId));
+    await saveRoomEventsToCache(sessionId, ROOM_ID, [citation]);
+    const cached = room.addKnownEvent(
+      mx.getEventMapper()((await loadCachedRoomEvent(sessionId, ROOM_ID, '$citation'))!)
+    );
+    const links = () => threadLinkIndex(mx).connections({ roomId: ROOM_ID, threadId: '$target' });
+    expect(links()).toEqual([]);
+
+    await paginateRoomHistory(mx, room, edge, true, 50, false);
+    expect(room.findTimelineEventById('$citation')).toBe(cached);
+    expect(links()).toMatchObject([{ evidence: [{ kind: 'reference', there: '$citation' }] }]);
+  });
+
+  it('uses an unbundled standalone edit from a newer backward page', async () => {
+    const citation = raw('$citation', 2, { body: `See https://matrix.to/#/${ROOM_ID}/$target` });
+    const edit = raw('$edit', 3, editOf('$citation'));
+    const { mx, room, edge, request } = setup([edit]);
+    mx.store.storeRoom(room);
+    room.updateMyMembership('join');
+    mx.reEmitter.reEmit(room, [RoomEvent.Timeline]);
+    onTestFinished(recordThreadLinkHistory(mx));
+
+    await paginateRoomHistory(mx, room, edge, true, 50, false);
+    expect(room.findEventById('$edit')).toBeUndefined();
+    request.mockResolvedValue({ chunk: [citation, raw('$target', 1)], start: 'oldest' });
+    await paginateRoomHistory(mx, room, edge, true, 50, false);
+    const index = threadLinkIndex(mx);
+    const shown = room.findTimelineEventById('$citation')!;
+    expect(
+      getLatestMessageContent(shown, getEditedEvent('$citation', shown, edge.getTimelineSet())).body
+    ).toBe('edited');
+    expect(index.connections({ roomId: ROOM_ID, threadId: '$target' })).toEqual([]);
+  });
 
   it.each([
     ['cleartext', true],

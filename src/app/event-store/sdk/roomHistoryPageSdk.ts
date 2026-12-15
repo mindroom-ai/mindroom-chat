@@ -8,6 +8,7 @@ import {
   type Room,
 } from 'matrix-js-sdk';
 import { noUnsafeEventProps } from 'matrix-js-sdk/lib/utils';
+import { confirmLinkHistoryBody } from '../../matrix/editEvent';
 import { MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
 import { threadLinkIndex } from '../thread-links/threadLinkIndex';
 import { holdPageThreadEvents, keepHistoryReplies } from '../timeline/classicHistoryReplies';
@@ -70,7 +71,8 @@ export const paginateRoomHistory = (
           .getState(dir)
           ?.setUnknownStateEvents(response.state.filter(noUnsafeEventProps).map(mapper));
       }
-      const events = response.chunk.filter(noUnsafeEventProps).map(mapper);
+      const chunk = response.chunk.filter(noUnsafeEventProps);
+      const events = chunk.map(mapper);
       let pageEvents = events;
       let hitLiveBarrier = false;
       // Cut the page before partitioning: Classic's thread events bypass the room timeline.
@@ -84,6 +86,15 @@ export const paginateRoomHistory = (
           hitLiveBarrier = true;
         }
       }
+      // The mapper can reuse a body from disk or a point lookup. Confirm only what survived
+      // the pagination barrier, and observe it even if the SDK skips a duplicate timeline row.
+      const links = threadLinkIndex(mx);
+      const confirmed = pageEvents.filter((event, i) => {
+        const raw = chunk[i]!;
+        return (
+          raw.room_id === room.roomId && !event.isRedaction() && confirmLinkHistoryBody(raw, event)
+        );
+      });
       const [roomEvents, threadedEvents, unknownRelations] =
         room.partitionThreadedEvents(pageEvents);
       const [placed, relations] = splitTimelinePage(room, roomEvents);
@@ -108,13 +119,15 @@ export const paginateRoomHistory = (
       );
       for (const event of [...unknownRelations, ...relations]) {
         room.relations.aggregateChildEvent(event);
-        // These sidebands never emit Timeline; encrypted references can reveal a marker later.
+        // These sidebands never emit Timeline; a later page may bring their target.
         if (
           event.getType() === MINDROOM_THREAD_LINK ||
+          event.isRelation(RelationType.Replace) ||
           (event.isEncrypted() && event.isRelation(RelationType.Reference))
         )
-          threadLinkIndex(mx).record(event);
+          links.record(event);
       }
+      confirmed.forEach(links.record);
       const atEnd = response.end === undefined || response.end === response.start;
       // The forward token stays, so a gappy sync can still be filled.
       if (backwards && complete && atEnd) edge.setPaginationToken(null, dir);

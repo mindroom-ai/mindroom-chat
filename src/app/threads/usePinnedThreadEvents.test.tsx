@@ -10,7 +10,7 @@ import {
   type IEvent,
   type Room,
 } from 'matrix-js-sdk';
-import { beforeAll, expect, it, vi } from 'vitest';
+import { beforeAll, expect, it, onTestFinished, vi } from 'vitest';
 import {
   deleteCacheStoreDb,
   deleteRoomEventsFromCache,
@@ -29,6 +29,8 @@ import {
   getRoomStandaloneRootsStatus,
   loadRoomStandaloneRoots,
 } from '../event-store/threads/roomStandaloneRoots';
+import { recordThreadLinkHistory } from '../event-store/thread-links/threadLinkHistory';
+import { threadLinkIndex } from '../event-store/thread-links/threadLinkIndex';
 import { getAppliedEdit, installEventContentGuard } from '../matrix/protocol/untrustedContent';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import {
@@ -106,6 +108,27 @@ it('does one /event lookup on a cold miss and adopts it without writing room his
   expect(pins.read()).toBe(pins.known());
   expect(f.room.getTimelineForEvent(root.event_id)).toBeNull();
   expect(await loadCachedRoomEvent(sessionId, roomId, root.event_id)).toBeUndefined();
+});
+
+it('adopts an older pinned citation from a bare point lookup as an anchor only', async () => {
+  const f = setup();
+  f.mx.store.storeRoom(f.room);
+  f.room.updateMyMembership('join');
+  f.mx.reEmitter.reEmit(f.room, [RoomEvent.Timeline]);
+  onTestFinished(recordThreadLinkHistory(f.mx));
+  const target = text('$target', 101);
+  await f.room.addLiveEvents([f.mx.getEventMapper()(target)], { addToState: false });
+  const relations = vi.spyOn(f.mx, 'fetchRelations');
+  const pins = mount(f);
+  await waitFor(() => expect(pins.fetch).toHaveBeenCalledOnce());
+  const body = `See https://matrix.to/#/${roomId}/$target`;
+  await pins.finish({ ...root, content: { ...root.content, body } });
+
+  const index = threadLinkIndex(f.mx);
+  expect(pins.read()?.getContent().body).toBe(body);
+  expect(index.root({ roomId, threadId: root.event_id })).toBe(pins.read());
+  expect(index.connections({ roomId, threadId: '$target' })).toEqual([]);
+  expect(relations).not.toHaveBeenCalled();
 });
 
 it.each([

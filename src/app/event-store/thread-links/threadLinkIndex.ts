@@ -9,7 +9,7 @@ import { getLatestEdit } from '../../matrix/room';
 import {
   getSerializedReplacementEventId,
   getShallowSerializedReplacementEvent,
-  isChatCacheEvent,
+  isUncheckedLinkBody,
   isEventOrderedAfter,
 } from '../../matrix/editEvent';
 import { resolveKnownRoomId } from '../../navigation/useResolvedRoomIdOrAlias';
@@ -61,7 +61,7 @@ const latestReplacement = (
     original,
     candidates.filter(
       (edit): edit is MatrixEvent =>
-        !!edit && !isChatCacheEvent(edit) && isReplacement(original, edit, redacted)
+        !!edit && !isUncheckedLinkBody(edit) && isReplacement(original, edit, redacted)
     )
   );
 
@@ -122,7 +122,7 @@ function createThreadLinkIndex(mx: MatrixClient) {
     return owned &&
       (held.observed.has(owned) || held.roots.has(eventId)) &&
       !isUnreadableYet(owned) &&
-      !(copy && isChatCacheEvent(owned))
+      !(copy && isUncheckedLinkBody(owned))
       ? owned
       : copy;
   };
@@ -189,14 +189,14 @@ function createThreadLinkIndex(mx: MatrixClient) {
     const replay = detached.get(keyOf(roomId, original.getId() ?? ''))?.replay;
     if (replay === 'withhold') return undefined;
     const revision = currentReplacement(roomId, original);
-    if (!revision && isChatCacheEvent(original)) return undefined;
+    if (!revision && isUncheckedLinkBody(original)) return undefined;
     // A newer edit displayed on this SDK model can make an unchecked body uncertain. A disk
     // page by itself is not evidence for or against a link, and cannot contradict a check.
     const applied = original.replacingEvent();
     if (
       replay !== 'verified' &&
       applied &&
-      isChatCacheEvent(applied) &&
+      isUncheckedLinkBody(applied) &&
       (!revision || isEventOrderedAfter(applied, revision)) &&
       isReplacement(original, applied, rooms.get(roomId)?.redacted)
     )
@@ -251,7 +251,7 @@ function createThreadLinkIndex(mx: MatrixClient) {
       update(roomId, target);
     }
   };
-  const record = (incoming: MatrixEvent, anchorOnly = false) => {
+  const record = (incoming: MatrixEvent) => {
     const roomId = getEventTrustRoomId(incoming);
     const id = incoming.getId();
     const room = roomId && mx.getRoom(roomId);
@@ -286,28 +286,26 @@ function createThreadLinkIndex(mx: MatrixClient) {
     if (!unreadable && !anchorThread && !editTarget && type !== MINDROOM_THREAD_LINK) return;
     const held = roomEvents(roomId);
     const observed = held.observed.has(incoming);
-    const cacheOnly = isChatCacheEvent(incoming);
+    const unchecked = isUncheckedLinkBody(incoming);
     held.observed.add(incoming);
-    if (unreadable || (cacheOnly && editTarget)) return;
-    if (anchorOnly && (!anchorThread || event(roomId, id))) return;
+    if (unreadable || (unchecked && !anchorThread)) return;
     const owned = getThreadRootCandidate(room, id);
     if (held.redacted.has(id) || owned?.isRedacted()) return;
     const key = keyOf(roomId, id);
     const entry = detached.get(key);
-    if (!cacheOnly && !observed && entry?.replay === 'withhold') delete entry.replay;
-    const sdkCopy = !anchorOnly && owned && !isUnreadableYet(owned) ? owned : undefined;
-    if (sdkCopy && (sdkCopy === incoming || !isChatCacheEvent(sdkCopy))) {
+    if (!unchecked && !observed && entry?.replay === 'withhold') delete entry.replay;
+    const sdkCopy = owned && !isUnreadableYet(owned) ? owned : undefined;
+    if (sdkCopy && (sdkCopy === incoming || !isUncheckedLinkBody(sdkCopy))) {
       held.observed.add(sdkCopy);
-      // Registering a cache model with the SDK does not replace a server copy.
-      if (!entry?.copy || !isChatCacheEvent(sdkCopy) || isChatCacheEvent(entry.copy)) {
+      // Registering an unchecked model with the SDK does not replace an observed copy.
+      if (!entry?.copy || !isUncheckedLinkBody(sdkCopy) || isUncheckedLinkBody(entry.copy)) {
         if (!entry?.replay) detached.delete(key);
         else delete entry.copy;
       }
-    } else if (type !== MINDROOM_THREAD_LINK && (!cacheOnly || !entry?.copy)) {
+    } else if (type !== MINDROOM_THREAD_LINK && (!unchecked || !entry?.copy)) {
       // Only non-SDK copies need a strong reference. Bound it across the entire session.
       const next = entry ?? {};
       next.copy = incoming;
-      if (anchorOnly) next.replay = 'withhold';
       keepDetached(key, next);
     }
     const original = event(roomId, id) ?? incoming;
@@ -331,9 +329,9 @@ function createThreadLinkIndex(mx: MatrixClient) {
       update(roomId, editTarget, target);
     } else {
       // Treat a bundle as an edit observation, not as a second source of effective content.
-      const applied = anchorOnly ? undefined : incoming.replacingEvent();
-      // A point lookup or a repeat notification during replay cannot supply a fresh bundle.
-      const readBundle = !anchorOnly && (!entry?.replay || !observed);
+      const applied = incoming.replacingEvent();
+      // A repeat notification during replay cannot supply a fresh bundle.
+      const readBundle = !entry?.replay || !observed;
       const serialized = readBundle ? getShallowSerializedReplacementEvent(incoming) : undefined;
       const edit = latestReplacement(incoming, [applied, serialized], held.redacted);
       if (edit && !held.observed.has(edit)) record(edit);
@@ -349,14 +347,13 @@ function createThreadLinkIndex(mx: MatrixClient) {
     }
   };
   return {
-    record: (event: MatrixEvent) => record(event),
-    recordAnchor: (event: MatrixEvent) => record(event, true),
+    record,
     recordDecryption(decrypted: MatrixEvent) {
       const roomId = getEventTrustRoomId(decrypted);
       if (!roomId) return;
       // A key can change the displayed replacement without changing the SDK's applied edit.
       // Refresh only its actual parent; a detached disk page still isn't citation proof.
-      if (isChatCacheEvent(decrypted)) {
+      if (isUncheckedLinkBody(decrypted)) {
         const relation = decrypted.getRelation();
         if (
           relation?.rel_type === RelationType.Replace &&
