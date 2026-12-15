@@ -181,7 +181,7 @@ it('keeps one first-day divider while the first chronological message waits for 
     renderer = create(frame());
   });
   const separators = () => renderer.root.findAllByProps({ role: 'separator' });
-  const messages = () => renderer.root.findAllByType('p').map(text);
+  const messages = () => renderer.root.findAllByProps({ 'data-row': 'true' }).map(text);
   expect(separators()).toHaveLength(1);
   expect(messages()).toEqual(['$readable']);
   vi.spyOn(pending, 'getType').mockReturnValue('m.room.message');
@@ -359,6 +359,12 @@ it('uses the custom date and localized digits only on chronological day dividers
     });
     const label = () => text(renderer.root.findByProps({ role: 'separator' }));
     expect(label()).toBe('৩ Nov ২০২৬'); // The default setting is the Short preset.
+    for (const dateFormatString of ['dddd', 'dddd [D MMM YYYY]']) {
+      act(() => {
+        store.set(settingsAtom, { ...store.get(settingsAtom), dateFormatString });
+      });
+      expect(label()).toBe(timeDayMonthYear(START, 'bn'));
+    }
     act(() => {
       store.set(settingsAtom, { ...store.get(settingsAtom), dateFormatString: 'YYYY-MM-DD' });
     });

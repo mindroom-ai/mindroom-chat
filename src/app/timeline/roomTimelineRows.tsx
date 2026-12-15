@@ -461,7 +461,13 @@ function DayDivider({ ts }: { ts: number }) {
   let label = timeDayMonthYear(ts, i18n.language);
   if (today(ts)) label = t('mindroomUi.threads.mindroomRoomTimeline.today');
   else if (yesterday(ts)) label = t('mindroomUi.threads.mindroomRoomTimeline.yesterday');
-  else if (chronological && format) label = localDigits(dayjs(ts).format(format), i18n.language);
+  else if (chronological) {
+    // Dividers must identify the calendar date, not just the weekday or time.
+    const tokens = format.replace(/\[[^\]]*\]/g, ' ');
+    if (tokens.includes('D') && tokens.includes('M') && /YYYY|(?<!Y)YY(?!Y)/.test(tokens)) {
+      label = localDigits(dayjs(ts).format(format), i18n.language);
+    }
+  }
   return <DividerLabel label={label} className={RoomDayDivider} />;
 }
 
