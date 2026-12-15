@@ -636,13 +636,13 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
     if (deferQueuePumpDepth === 0) void pumpQueue(activeGen);
   };
 
-  const ensureVadLoading = (activeGen: number) => {
+  const ensureVadLoading = (activeGen: number, options?: { retryFailed?: boolean }) => {
     if (!sessionAbort || isStale(activeGen)) return;
     if (vadState === 'ready' && vadInstance) {
       void segmenter?.attachVad(vadInstance);
       return;
     }
-    if (vadState === 'failed') {
+    if (vadState === 'failed' && !options?.retryFailed) {
       void segmenter?.markVadFailed();
       return;
     }
@@ -799,7 +799,7 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
       requestMode = undefined;
       captureAbort = undefined;
       activeCapture = handle;
-      ensureVadLoading(activeGen);
+      ensureVadLoading(activeGen, { retryFailed: true });
       recordingStartedAt = now();
       if (traceStartup) recordDeepTraceEvent('dictation.start.recording_ready');
       publish({

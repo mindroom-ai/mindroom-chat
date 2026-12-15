@@ -186,6 +186,7 @@ export class DictationSegmenter {
   private readonly longSilenceFrames: number;
 
   private scorer: VadScorer | null = null;
+  private failedScorer: VadScorer | null = null;
   private pending: (PendingFrame | FlushBarrier)[] = [];
   private drainPromise: Promise<void> | null = null;
   private resolveCleared?: () => void;
@@ -250,9 +251,8 @@ export class DictationSegmenter {
   }
 
   attachVad(scorer: VadScorer): Promise<void> {
-    if (this.cleared) return Promise.resolve();
-    // Reattaching the ready VAD on Resume or Finish must not undo an earlier scoring fallback.
-    this.scorer ??= scorer;
+    if (this.cleared || scorer === this.failedScorer) return Promise.resolve();
+    this.scorer = scorer;
     return this.scheduleDrain();
   }
 
@@ -300,6 +300,7 @@ export class DictationSegmenter {
   clear(): void {
     this.cleared = true;
     this.scorer = null;
+    this.failedScorer = null;
     for (const item of this.pending) {
       if (item.kind === 'flush') item.resolve();
     }
@@ -353,6 +354,7 @@ export class DictationSegmenter {
         prob = result;
       } catch {
         if (this.cleared) return;
+        this.failedScorer = this.scorer;
         this.scorer = rmsFallbackScorer;
         prob = await this.scorer.score(frame);
       } finally {
@@ -367,10 +369,13 @@ export class DictationSegmenter {
   private finishBoundary(): void {
     const { speaking, segmentFrames, nextSegmentOverlapped } = this;
     this.resetState();
-    if (speaking && segmentFrames.length > 0) {
-      this.emitSegment(segmentFrames, nextSegmentOverlapped, 'flush');
+    try {
+      if (speaking && segmentFrames.length > 0) {
+        this.emitSegment(segmentFrames, nextSegmentOverlapped, 'flush');
+      }
+    } finally {
+      this.resetFlushBoundary();
     }
-    this.resetFlushBoundary();
   }
 
   private resetState(): void {

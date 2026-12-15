@@ -364,10 +364,8 @@ describe('DictationSegmenter', () => {
       segmenter.pushFrame(makeFrame(0.25));
       const draining = stage === 'scoring' ? segmenter.attachVad({ score }) : undefined;
       const flushing = segmenter.flush({ onBoundary, signal: abort.signal });
-      if (stage === 'aborted') {
-        abort.abort();
-        expect(segmenter).toHaveProperty('pending', [expect.objectContaining({ kind: 'frame' })]);
-      } else {
+      if (stage === 'aborted') abort.abort();
+      else {
         await Promise.resolve();
         if (stage === 'scoring') expect(score).toHaveBeenCalledOnce();
         segmenter.clear();
@@ -376,7 +374,9 @@ describe('DictationSegmenter', () => {
       await draining;
       if (stage === 'scoring') rejectScore(new Error('late score failure'));
       if (stage === 'aborted') {
-        await segmenter.attachVad({ score: async () => 0.05 });
+        const scoreAfterAbort = vi.fn(async () => 0.05);
+        await segmenter.attachVad({ score: scoreAfterAbort });
+        expect(scoreAfterAbort).toHaveBeenCalledOnce();
         expect(segmenter.hasUnscoredWork()).toBe(false);
       }
       expect(onBoundary).not.toHaveBeenCalled();
@@ -384,28 +384,34 @@ describe('DictationSegmenter', () => {
     }
   );
 
-  it.each(['onSegment', 'onBoundary'])('rejects a queued flush when %s throws', async (callback) => {
-    const error = new Error(`${callback} failed`);
-    const onSegment = vi.fn();
-    const onBoundary = vi.fn();
-    const throwingCallback = callback === 'onSegment' ? onSegment : onBoundary;
-    throwingCallback.mockImplementationOnce(() => {
-      throw error;
-    });
-    const segmenter = new DictationSegmenter({ onSegment });
-    const frame = makeFrame(0.25);
-    segmenter.pushFrame(frame);
-    segmenter.pushFrame(frame);
+  it.each(['onSegment', 'onBoundary'])(
+    'rejects a queued flush when %s throws',
+    async (callback) => {
+      const error = new Error(`${callback} failed`);
+      const onSegment = vi.fn();
+      const onBoundary = vi.fn();
+      const throwingCallback = callback === 'onSegment' ? onSegment : onBoundary;
+      throwingCallback.mockImplementationOnce(() => {
+        throw error;
+      });
+      const segmenter = new DictationSegmenter({ onSegment });
+      const frame = makeFrame(0.25);
+      segmenter.pushFrame(frame);
+      segmenter.pushFrame(frame);
 
-    const flushing = segmenter.flush({ onBoundary }).catch((reason: unknown) => reason);
-    await segmenter.attachVad({ score: async () => 0.9 });
-    expect(await flushing).toBe(error);
+      const flushing = segmenter.flush({ onBoundary }).catch((reason: unknown) => reason);
+      await segmenter.attachVad({ score: async () => 0.9 });
+      expect(await flushing).toBe(error);
 
-    segmenter.pushFrame(frame);
-    segmenter.pushFrame(frame);
-    await segmenter.flush({ onBoundary });
-    expect(onSegment).toHaveBeenCalledTimes(2);
-  });
+      segmenter.pushFrame(frame);
+      segmenter.pushFrame(frame);
+      await segmenter.flush({ onBoundary });
+      expect(onSegment).toHaveBeenCalledTimes(2);
+      expect(onSegment).toHaveBeenLastCalledWith(
+        expect.objectContaining({ pauseBeforeMs: Infinity })
+      );
+    }
+  );
 
   it('flushes an empty segmenter immediately without a scorer', async () => {
     const segmenter = new DictationSegmenter({ onSegment: vi.fn() });

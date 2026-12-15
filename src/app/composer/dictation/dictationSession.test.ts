@@ -650,6 +650,52 @@ describe('createDictationSession', () => {
     if (prob === -1) expect(vad.score).toHaveBeenCalledOnce();
   });
 
+  it('retries a transient VAD load failure on Resume and transcribes quiet speech', async () => {
+    const { session, vad, load, loadVad, transcribe, pushFrame, setTailOnStop } =
+      createFirstUseRig();
+    loadVad.mockReturnValueOnce(load.promise).mockResolvedValue(vad);
+    await session.start();
+    load.reject(new Error('load failed'));
+    await flushMicrotasks();
+
+    setTailOnStop([quietSpeechFrame, quietSpeechFrame]);
+    await session.pause();
+    expect(loadVad).toHaveBeenCalledOnce();
+    expect(transcribe).not.toHaveBeenCalled();
+
+    expect(await session.resume()).toBe(true);
+    pushFrame(quietSpeechFrame);
+    pushFrame(quietSpeechFrame);
+    await expect(session.finish()).resolves.toEqual({ status: 'completed', text: 'Speech.' });
+    expect(loadVad).toHaveBeenCalledTimes(2);
+    expect(vad.score).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps RMS fallback on Resume after an attached VAD fails to score', async () => {
+    const { session, vad, load, loadVad, transcribe, pushFrame } = createFirstUseRig();
+    vad.score.mockResolvedValueOnce(0.05).mockRejectedValueOnce(new Error('scoring failed'));
+    load.resolve(vad);
+    await session.start();
+    pushFrame(quietSpeechFrame);
+    pushFrame(quietSpeechFrame);
+    await session.pause();
+
+    expect(await session.resume()).toBe(true);
+    pushFrame(quietSpeechFrame);
+    pushFrame(quietSpeechFrame);
+    await session.pause();
+    expect(transcribe).not.toHaveBeenCalled();
+
+    expect(await session.resume()).toBe(true);
+    const loudFrame = makeFrame(0.03);
+    pushFrame(loudFrame);
+    pushFrame(loudFrame);
+    await expect(session.finish()).resolves.toEqual({ status: 'completed', text: 'Speech.' });
+    expect(transcribe).toHaveBeenCalledOnce();
+    expect(loadVad).toHaveBeenCalledOnce();
+    expect(vad.score).toHaveBeenCalledTimes(2);
+  });
+
   it.each(['pause', 'park', 'track-ended', 'pause then finish'])(
     'keeps quiet speech on %s before VAD loads',
     async (action) => {
