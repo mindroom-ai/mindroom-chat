@@ -77,6 +77,7 @@ export function ResizablePanel({
   passthrough = false,
   openStrip = false,
   side = 'start',
+  minPanelWidth = MIN_WIDTH,
   minContentWidth = 320,
   maxPanelWidth = MAX_WIDTH,
   resizeLabel,
@@ -105,6 +106,7 @@ export function ResizablePanel({
   /** Keep the 40 px Fill/Fold strip while open (for legacy `title: 'own'` plugins). */
   openStrip?: boolean;
   side?: 'start' | 'end';
+  minPanelWidth?: number;
   minContentWidth?: number;
   /** The widest the panel may be dragged; the content beside it keeps minContentWidth. */
   maxPanelWidth?: number;
@@ -158,7 +160,7 @@ export function ResizablePanel({
   const resizable = !full && !folded && !passthrough;
   // Folded, only the frame's edge tab shows; open, only legacy `openStrip` panels reserve a strip.
   const strip = folded || (openStrip && frame) ? STRIP_WIDTH : 0;
-  const smallest = MIN_WIDTH + strip;
+  const smallest = minPanelWidth + strip;
   // Beside the content a panel opens and closes by moving its width; phones, full-width and
   // folded panels switch at once.
   const moves = resizable && !mobile;
@@ -366,7 +368,7 @@ export function ResizablePanel({
         next = width + 20 * resizeDirection();
         break;
       case 'Home':
-        next = MIN_WIDTH;
+        next = minPanelWidth;
         break;
       case 'End':
         next = maxWidth;
@@ -378,7 +380,7 @@ export function ResizablePanel({
         return;
     }
     event.preventDefault();
-    setPreferredWidth(Math.round(clamp(next, maxWidth)));
+    setPreferredWidth(Math.round(clamp(next, maxWidth, minWidth)));
   };
 
   let contentStyle: CSSProperties = { display: 'contents' };

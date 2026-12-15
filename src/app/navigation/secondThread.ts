@@ -9,18 +9,27 @@ export type SecondThreadControl = {
 export const SecondThreadContext = createContext<SecondThreadControl | undefined>(undefined);
 
 /**
- * The drag data type of a thread card dragged toward the second column: JSON `{ roomId, rootId }`.
+ * The drag data type of a thread card dragged toward the second column: JSON `{ roomId, rootId }` (plus `keep` for a live header).
  * The room page reads it as the drag starts (`useThreadDrag`).
  */
 export const THREAD_DRAG_TYPE = 'application/x-mindroom-thread';
 
-export type ThreadDragData = { roomId: string; rootId: string };
+export type ThreadDragData = { roomId: string; rootId: string; keep?: true };
 
 export const sameThread = (a: ThreadDragData | undefined, b: ThreadDragData | undefined): boolean =>
   !!a && !!b && a.roomId === b.roomId && a.rootId === b.rootId;
 
+// A Keep invokes the source header's real exit action, never a command from a payload.
+const keepActions = new WeakMap<DataTransfer, () => void>();
+export const keepActionForDrag = (data: DataTransfer | null) => data && keepActions.get(data);
+
 /** Puts the thread in a drag about to start, to be moved (into the second column). */
-export const setThreadDragData = (data: DataTransfer, thread: ThreadDragData): void => {
+export const setThreadDragData = (
+  data: DataTransfer,
+  thread: ThreadDragData,
+  keep?: () => void
+): void => {
+  if (keep) keepActions.set(data, keep);
   data.setData(THREAD_DRAG_TYPE, JSON.stringify(thread));
   // eslint-disable-next-line no-param-reassign -- how a drag source says what it allows
   data.effectAllowed = 'move';
@@ -35,9 +44,9 @@ export const readThreadDragData = (
   try {
     const value: unknown = JSON.parse(raw);
     if (typeof value !== 'object' || value === null) return undefined;
-    const { roomId, rootId } = value as Record<string, unknown>;
+    const { roomId, rootId, keep } = value as Record<string, unknown>;
     return typeof roomId === 'string' && typeof rootId === 'string'
-      ? { roomId, rootId }
+      ? { roomId, rootId, ...(keep === true ? { keep } : {}) }
       : undefined;
   } catch {
     return undefined;

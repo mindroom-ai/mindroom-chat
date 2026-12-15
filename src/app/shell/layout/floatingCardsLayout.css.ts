@@ -53,9 +53,12 @@ globalStyle(`${FloatingShell} ${PageDivider}`, { display: 'none' });
 // is the one outside a page: an ancestor test inside the `:has()` makes WebKit check every element
 // added anywhere in the document against it (~0.2 ms a message row).
 const SIDE_PANEL = `${Panel}[data-side='end']:not(${PageSurface} *)`;
+globalStyle(`${FloatingShell} [data-panel-row]:not(${PageSurface}, ${PageSurface} *)`, {
+  vars: { '--mr-panel-row-end-gap': CARD_GAP },
+});
 globalStyle(
   `${FloatingShell} [data-panel-row]:not(${PageSurface}, ${PageSurface} *):has(> ${Panel}[data-side='end'], > [data-side-panel-host] > ${Panel}[data-side='end'])`,
-  { paddingInlineEnd: CARD_GAP }
+  { paddingInlineEnd: 'var(--mr-panel-row-end-gap)' }
 );
 globalStyle(`${FloatingShell} ${SIDE_PANEL}`, { paddingBlock: CARD_BLOCK_GAPS });
 // Expanded, a panel takes the conversation's place, so it keeps the gap on both sides.

@@ -60,7 +60,12 @@ import { unignoreThread, useRoomIgnoredThreads } from '../preferences/roamingIgn
 import { focusedCompactCard } from './overview/compactCardKeys';
 import { useShortcut } from '../shortcuts/useShortcut';
 import { conversationBehindPanelAtom } from '../navigation/conversationCover';
-import { ThreadBannerActions, ThreadBannerBackButton } from './ThreadBannerChrome';
+import { setThreadDragData } from '../navigation/secondThread';
+import {
+  ThreadBannerActions,
+  ThreadBannerBackButton,
+  ThreadBannerMoveActions,
+} from './ThreadBannerChrome';
 import { useShortViewport } from '../ui/page/floatingCards';
 import { coalesceOnNextFrame } from '../lib/nextPaint';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
@@ -93,6 +98,9 @@ export interface ThreadContextBannerProps {
   /** Given, the banner starts with a Close button in place of Back (a second thread's view). */
   onClose?: () => void;
   sourceName?: string;
+  onKeepOnSide?: () => void;
+  onSwap?: () => void;
+  onExpand?: () => void;
 }
 
 const DESKTOP_MAX_PILLS = 3;
@@ -284,6 +292,9 @@ export function ThreadContextBanner({
   onShowFull,
   onClose,
   sourceName,
+  onKeepOnSide: keepOnSide,
+  onSwap: swap,
+  onExpand: expand,
 }: ThreadContextBannerProps) {
   const { t, i18n } = useTranslation();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
@@ -307,6 +318,11 @@ export function ThreadContextBanner({
   const store = useStore();
   const ignoredThreads = useRoomIgnoredThreads(room.roomId);
   const canOpenMenu = isConfirmedMatrixEventId(threadRootId);
+  const onKeepOnSide = !phone && canOpenMenu ? keepOnSide : undefined;
+  const onSwap = !phone && canOpenMenu ? swap : undefined;
+  const onExpand = !phone && canOpenMenu ? expand : undefined;
+  const [mousePressed, setMousePressed] = useState(false);
+  const draggable = !!onKeepOnSide && mousePressed;
   const [menu, setMenu] = useState<BannerMenuState>();
   const menuRef = useRef<BannerMenuState>(undefined);
   const moreButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -499,7 +515,8 @@ export function ThreadContextBanner({
     narrowRow ? [items[1], items[0]] : items;
   const snoozedText = useSnoozedUntilText(headerModel.snoozedUntilTs);
   const isLater = !headerModel.isResolved && !snoozedText && (hasScheduled || hasTriggers);
-  const hasSubtitle = !!sourceName || !!title || hasScheduled || hasTriggers || !!snoozedText || isIgnored;
+  const hasSubtitle =
+    !!sourceName || !!title || hasScheduled || hasTriggers || !!snoozedText || isIgnored;
   const metadataDot = (
     <Text
       as="span"
@@ -530,6 +547,7 @@ export function ThreadContextBanner({
     />
   );
 
+  const moveActions = <ThreadBannerMoveActions {...{ onKeepOnSide, onSwap, onExpand }} />;
   return (
     <>
       <div
@@ -547,6 +565,36 @@ export function ThreadContextBanner({
         data-thread-context-banner="true"
         {...{ [THREAD_HEADER_BANNER_ATTRIBUTE]: '' }}
         data-banner-later={isLater ? 'true' : undefined}
+        draggable={draggable || undefined}
+        onPointerDown={
+          onKeepOnSide
+            ? (event) => {
+                const target = event.target as Element;
+                setMousePressed(
+                  event.pointerType === 'mouse' &&
+                    event.button === 0 &&
+                    event.currentTarget.contains(target) &&
+                    !target.closest(
+                      'button, a, input, textarea, select, label, [role="button"], [contenteditable], [data-thread-title-edit]'
+                    ) &&
+                    !window.getSelection()?.toString()
+                );
+              }
+            : undefined
+        }
+        onPointerUp={() => setMousePressed(false)}
+        onPointerCancel={() => setMousePressed(false)}
+        onDragEnd={() => setMousePressed(false)}
+        onDragStart={(event) => {
+          if (event.target !== event.currentTarget) return;
+          if (draggable && !window.getSelection()?.toString()) {
+            setThreadDragData(
+              event.dataTransfer,
+              { roomId: room.roomId, rootId: threadRootId, keep: true },
+              onKeepOnSide
+            );
+          } else if (onKeepOnSide) event.preventDefault();
+        }}
         tabIndex={-1}
         onContextMenu={(event) => {
           if (!canOpenMenu || !event.currentTarget.contains(event.target as Node)) return;
@@ -573,6 +621,7 @@ export function ThreadContextBanner({
             <AutoApproveChip room={room} threadId={threadId} />
             <ThreadApprovalPermissions />
             {pluginControls}
+            {moveActions}
             <IconTooltip label={t('thread.showDetails')}>
               {(triggerRef) => (
                 <IconButton
@@ -635,7 +684,11 @@ export function ThreadContextBanner({
                 </Box>
                 {(hasSubtitle || showResolver) && (
                   <div className={css.SubtitleRow}>
-                    {sourceName && <Text size="T200" priority="300" truncate>{sourceName}</Text>}
+                    {sourceName && (
+                      <Text size="T200" priority="300" truncate>
+                        {sourceName}
+                      </Text>
+                    )}
                     {title && (
                       <InlineThreadTitleEditor room={room} rootId={threadRootId} text={title}>
                         {({ onDoubleClick, hint }) =>
@@ -654,6 +707,7 @@ export function ThreadContextBanner({
                               onAnimationEnd={() =>
                                 setShownSummary((shown) => ({ ...shown, changed: false }))
                               }
+                              data-thread-title-edit={hint ? '' : undefined}
                               onDoubleClick={onDoubleClick}
                               size="T300"
                               truncate={!wholeTitle}
@@ -666,6 +720,7 @@ export function ThreadContextBanner({
                             <ThreadRootTitle
                               text={title}
                               hint={hint}
+                              data-thread-title-edit={hint ? '' : undefined}
                               onDoubleClick={onDoubleClick}
                               whole={wholeTitle}
                             />
@@ -794,7 +849,12 @@ export function ThreadContextBanner({
               </div>,
               <ThreadBannerActions
                 key="actions"
-                before={pluginControls}
+                before={
+                  <>
+                    {pluginControls}
+                    {moveActions}
+                  </>
+                }
                 moreButtonRef={moreButtonRef}
                 canOpenMenu={canOpenMenu}
                 menuOpen={!!activeMenu}
@@ -839,6 +899,7 @@ export function ThreadContextBanner({
             onHideDetails={collapsed ? undefined : () => toggleCollapsed(true)}
             onShowBeside={onShowBeside}
             onShowFull={onShowFull}
+            {...{ onKeepOnSide, onSwap, onExpand }}
             shortcutless={!!onClose}
             tagsAtTop={compact}
             anchor={activeMenu.anchor}

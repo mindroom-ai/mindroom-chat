@@ -221,19 +221,22 @@ export const useRoomNavigate = ({ keepHomeDms = false }: { keepHomeDms?: boolean
    * steps back there when that page is the thread's room.
    */
   const navigateRoomThread = useCallback(
-    (roomId: string, threadId: string, eventId?: string, opts?: NavigateRoomThreadOptions) =>
+    (roomId: string, threadId: string, eventId?: string, opts?: NavigateRoomThreadOptions) => {
+      const preserveOverviewOrigin = opts?.preserveOverviewOrigin ?? !opts?.replace;
       navigateToRoomThread({
         navigateRoomThreadDirect,
         roomId,
         threadId,
         eventId,
-        opts,
+        opts: preserveOverviewOrigin ? { ...opts, preserveOverviewOrigin } : opts,
         location: currentHistoryLocation(),
         desktopThreadHistory,
-        overviewRoute: opts?.preserveOverviewOrigin
-          ? { mx: client, roomToParents, directRooms: directChats, location: locationRef.current }
-          : undefined,
-      }),
+        overviewRoute:
+          preserveOverviewOrigin || opts?.preserveRoomOrigin
+            ? { mx: client, roomToParents, directRooms: directChats, location: locationRef.current }
+            : undefined,
+      });
+    },
     [
       client,
       desktopThreadHistory,

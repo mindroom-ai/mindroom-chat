@@ -64,6 +64,8 @@ export function SecondThreadPanel({
   autoFocus,
   onClose,
   showRoomName,
+  onSwap,
+  onExpand,
   onGone,
   widthKey,
 }: {
@@ -72,6 +74,8 @@ export function SecondThreadPanel({
   autoFocus: boolean;
   onClose: () => void;
   showRoomName?: boolean;
+  onSwap?: () => void;
+  onExpand: () => void;
   /** As B's view goes (closed, or no longer the room's second thread): whether it held the focus. */
   onGone: (hadFocus: boolean) => void;
   widthKey: string;
@@ -102,7 +106,8 @@ export function SecondThreadPanel({
   );
 
   const handleKeyDown = (evt: KeyboardEvent<HTMLDivElement>) => {
-    noteThreadViewKey(evt, threadId);
+    if (closing) return;
+    noteThreadViewKey(evt, room.roomId, threadId);
     if (evt.defaultPrevented || !startsMessage(evt.nativeEvent)) return;
     focusComposer.current?.();
   };
@@ -113,6 +118,7 @@ export function SecondThreadPanel({
       storageKey={widthKey}
       defaultWidth={SECOND_THREAD_DEFAULT_WIDTH}
       minContentWidth={CONVERSATION_MIN_WIDTH}
+      minPanelWidth={CONVERSATION_MIN_WIDTH}
       maxPanelWidth={SIDE_PANEL_MAX_WIDTH}
       resizeLabel={t('thread.resizeSecond')}
       collapseLabel={t('thread.close')}
@@ -132,25 +138,32 @@ export function SecondThreadPanel({
           <RoomProvider value={room}>
             <IsDirectRoomProvider value={direct}>
               <SecondThreadContext value={undefined}>
-                <RoomMessageAnnouncer room={room} threadId={threadId} myUserId={mx.getSafeUserId()} />
+                <RoomMessageAnnouncer
+                  room={room}
+                  threadId={threadId}
+                  myUserId={mx.getSafeUserId()}
+                />
                 <ThreadView
-            key={`${room.roomId}:${threadId}`}
-            findPanePriority={0}
-            room={room}
-            threadId={threadId}
-            header={
-              <ThreadContextBanner
-                room={room}
-                threadId={threadId}
-                onExitThread={onClose}
-                onClose={onClose}
-                sourceName={showRoomName ? room.name : undefined}
-              />
-            }
-            autoFocus={autoFocus}
-            focusRef={focusComposer}
-            onThreadLoadError={onClose}
-            fileDropContainerRef={columnRef}
+                  key={`${room.roomId}:${threadId}`}
+                  appOwned
+                  findPanePriority={0}
+                  room={room}
+                  threadId={threadId}
+                  header={
+                    <ThreadContextBanner
+                      room={room}
+                      threadId={threadId}
+                      onExitThread={onClose}
+                      onClose={onClose}
+                      sourceName={showRoomName ? room.name : undefined}
+                      onSwap={onSwap}
+                      onExpand={onExpand}
+                    />
+                  }
+                  autoFocus={autoFocus}
+                  focusRef={focusComposer}
+                  onThreadLoadError={onClose}
+                  fileDropContainerRef={columnRef}
                 />
               </SecondThreadContext>
             </IsDirectRoomProvider>

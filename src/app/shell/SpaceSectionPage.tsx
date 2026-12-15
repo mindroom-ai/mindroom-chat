@@ -23,6 +23,7 @@ import { SpacePageRoot } from '../sidebar/Navigation';
 import { CollapsiblePageNav } from '../sidebar/ResizablePageNav';
 import { Space } from '../sidebar/space/Space';
 import { SpaceUnderLayerContext } from '../spaces/spaceUnderLayerContext';
+import { SecondThreadOverviewHost } from '../room/SecondThreadOverviewHost';
 import { SpaceThreadsPage } from '../spaces/threads/SpaceThreadsPage';
 import { AllThreadsPassiveContext } from '../threads/all/allThreadsPassiveContext';
 
@@ -169,7 +170,9 @@ export function SpaceSectionPage() {
               <PassivePeekContext.Provider value={stage.parked}>
                 <AllThreadsPassiveContext.Provider value={stage.parked && stage.peeking}>
                   <Activity mode={stage.underVisible ? 'visible' : 'hidden'}>
-                    <SpaceThreadsPage />
+                    <SecondThreadOverviewHost scope={{ kind: 'space', space }}>
+                      <SpaceThreadsPage />
+                    </SecondThreadOverviewHost>
                   </Activity>
                 </AllThreadsPassiveContext.Provider>
               </PassivePeekContext.Provider>

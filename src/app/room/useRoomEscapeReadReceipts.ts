@@ -6,6 +6,7 @@ import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { markMainTimelineAsRead, markThreadAsRead } from '../notifications/readReceipts';
 import { conversationOutOfSightAtom } from '../navigation/conversationCover';
 import { ROOM_MESSAGES_VIEW, shownConversationViewsAtom } from '../navigation/conversationView';
+import { type ThreadDragData } from '../navigation/secondThread';
 import { phoneNavDrawerOpenAtom } from '../navigation/phoneNavDrawer';
 
 // Keys pressed in the thread's column, as its React tree sees them: on its resize handle too, and
@@ -18,9 +19,46 @@ export const isThreadColumnKey = (evt: Event): boolean => threadColumnKeys.has(e
 
 // Keys pressed in a view of another thread on the page (the second thread beside the open one),
 // with that thread: Escape there marks it read.
-const threadViewKeys = new WeakMap<Event, string>();
-export const noteThreadViewKey = (evt: ReactKeyboardEvent, threadId: string): void => {
-  threadViewKeys.set(evt.nativeEvent, threadId);
+const threadViewKeys = new WeakMap<Event, ThreadDragData>();
+export const noteThreadViewKey = (
+  evt: ReactKeyboardEvent,
+  roomId: string,
+  rootId: string
+): void => {
+  threadViewKeys.set(evt.nativeEvent, { roomId, rootId });
+};
+
+const readSecondThread = (
+  evt: KeyboardEvent,
+  mx: ReturnType<typeof useMatrixClient>,
+  store: ReturnType<typeof useStore>,
+  hideActivity: boolean
+) => {
+  const thread = threadViewKeys.get(evt);
+  if (!thread || !matchesHotkey('escape', evt)) return false;
+  if (
+    !store.get(phoneNavDrawerOpenAtom) &&
+    store
+      .get(shownConversationViewsAtom)
+      .some((place) => place.roomId === thread.roomId && place.threadId === thread.rootId)
+  )
+    void markThreadAsRead(mx, thread.roomId, thread.rootId, hideActivity);
+  return true;
+};
+
+/** The overview owns no main conversation to mark read. */
+export const useOverviewEscapeReadReceipts = (enabled: boolean, hideActivity: boolean): void => {
+  const mx = useMatrixClient();
+  const store = useStore();
+  useKeyDown(
+    enabled ? window : undefined,
+    useCallback(
+      (evt) => {
+        readSecondThread(evt, mx, store, hideActivity);
+      },
+      [hideActivity, mx, store]
+    )
+  );
 };
 
 type UseRoomEscapeReadReceiptsOptions = {
@@ -52,12 +90,7 @@ export const useRoomEscapeReadReceipts = ({
           store
             .get(shownConversationViewsAtom)
             .some((place) => place.roomId === roomId && place.threadId === id);
-        // Escape in a second thread's view (B) reads B where it shows, whatever covers the rest.
-        const noted = threadViewKeys.get(evt);
-        if (noted && matchesHotkey('escape', evt)) {
-          if (shows(noted)) void markThreadAsRead(mx, roomId, noted, hideActivity);
-          return;
-        }
+        if (readSecondThread(evt, mx, store, hideActivity)) return;
         const threadShows = shows(threadId);
         if (store.get(conversationOutOfSightAtom) && !threadShows) return;
         if (!matchesHotkey('escape', evt)) return;

@@ -56,7 +56,7 @@ import { TextAreaField } from '../ui/kit/TextAreaField';
 import { ActionDialog } from '../ui/ActionDialog';
 import { describeError } from '../lib/describeError';
 import { ErrorDetail } from '../ui/ErrorDetail';
-import { ExpandIcon, ShrinkIcon } from '../ui/panels/panelIcons';
+import { ExpandIcon, ShrinkIcon, SplitIcon, SwapIcon } from '../ui/panels/panelIcons';
 import { useToolCallsShown } from '../messages/toolCallVisibility';
 import { isSnoozedAt } from '../event-store/threads/threadSnooze';
 import { useSnoozeNow } from './tags/useSnoozeNow';
@@ -91,6 +91,9 @@ export type ThreadActionsMenuProps = {
   onShowBeside?: () => void;
   /** Offered from the banner of a thread beside the messages, to fill the page with it. */
   onShowFull?: () => void;
+  onKeepOnSide?: () => void;
+  onSwap?: () => void;
+  onExpand?: () => void;
   /** The menu of a view the keys do not act on (a second thread's banner): it advertises none. */
   shortcutless?: boolean;
   /**
@@ -122,6 +125,9 @@ export function ThreadActionsMenu({
   onHideDetails,
   onShowBeside,
   onShowFull,
+  onKeepOnSide,
+  onSwap,
+  onExpand,
   shortcutless = false,
   tagsAtTop = false,
   initialDialog,
@@ -597,6 +603,22 @@ export function ThreadActionsMenu({
   }
 
   const viewItems: ThreadActionMenuItem[] = [];
+  for (const { action, label, icon, run } of [
+    { action: 'keepOnSide', label: t('thread.keepOnSide'), icon: SplitIcon, run: onKeepOnSide },
+    { action: 'swapSides', label: t('thread.swapSides'), icon: SwapIcon, run: onSwap },
+    { action: 'expandSide', label: t('thread.expandSide'), icon: ExpandIcon, run: onExpand },
+  ]) {
+    if (run)
+      viewItems.push({
+        action,
+        label,
+        icon,
+        onSelect: () => {
+          run();
+          onClose();
+        },
+      });
+  }
   if (onShowBeside) {
     viewItems.push({
       action: 'showBeside',

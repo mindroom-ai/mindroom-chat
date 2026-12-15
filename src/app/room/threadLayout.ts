@@ -7,7 +7,7 @@ import {
 } from '../lib/state/atomWithLocalStorage';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { CONVERSATION_MIN_WIDTH } from '../ui/panels/ResizablePanel';
-import { usePanelRowWidth } from '../members/PanelRow';
+import { usePanelRowElement, usePanelRowWidth } from '../members/PanelRow';
 
 /**
  * How the thread column shows on a room page wide enough for two columns: beside the room's
@@ -68,4 +68,40 @@ export const useThreadLayout = (pageRef: RefObject<HTMLElement | null>) => {
   }, [pageRef]);
   const roomy = !phone && wide;
   return { roomy, layout, setLayout };
+};
+
+const secondThreadFits = (row: HTMLElement): boolean | undefined => {
+  const width = row.clientWidth;
+  if (!width) return undefined;
+  const style = getComputedStyle(row);
+  const gap = style.getPropertyValue('--mr-panel-row-end-gap').trim();
+  const unit = gap.endsWith('rem')
+    ? parseFloat(getComputedStyle(row.ownerDocument.documentElement).fontSize)
+    : 1;
+  const padding = (parseFloat(gap) || 0) * (unit || 1);
+  return width >= BESIDE_MIN_WIDTH + padding + (parseFloat(style.columnGap) || 0);
+};
+
+/** The end panel, whether open yet or not, must leave two readable conversations in the row. */
+export const useSecondThreadFits = (): boolean => {
+  const getRow = usePanelRowElement();
+  const [fits, setFits] = useState(() => {
+    const row = getRow();
+    return row ? (secondThreadFits(row) ?? true) : true;
+  });
+  useLayoutEffect(() => {
+    const row = getRow();
+    if (!row) return undefined;
+    const measure = () => {
+      // Zero has no layout (e.g. a test renderer or parked layer). It is not a resize.
+      const next = secondThreadFits(row);
+      if (next !== undefined) setFits(next);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(row, { box: 'border-box' });
+    return () => observer.disconnect();
+  }, [getRow]);
+  return fits;
 };

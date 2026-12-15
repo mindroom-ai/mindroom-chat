@@ -5,6 +5,7 @@ import { Box, Icon, IconButton, Icons } from 'folds';
 import { shortcutAttributes } from '../shortcuts/ShortcutKeys';
 import type { ShortcutId } from '../shortcuts/shortcuts';
 import { IconTooltip } from '../ui/IconTooltip';
+import { ExpandIcon, SplitIcon, SwapIcon } from '../ui/panels/panelIcons';
 import { PhoneBackButton } from '../ui/page/PhoneBackButton';
 import * as toolbarCss from '../messages/styles.css';
 import * as css from './ThreadContextBanner.css';
@@ -51,6 +52,41 @@ export function ThreadBannerBackButton({
         </IconButton>
       )}
     </IconTooltip>
+  );
+}
+
+export function ThreadBannerMoveActions({
+  onKeepOnSide,
+  onSwap,
+  onExpand,
+}: {
+  onKeepOnSide?: () => void;
+  onSwap?: () => void;
+  onExpand?: () => void;
+}) {
+  const { t } = useTranslation();
+  return [
+    { label: t('thread.keepOnSide'), icon: SplitIcon, run: onKeepOnSide },
+    { label: t('thread.swapSides'), icon: SwapIcon, run: onSwap },
+    { label: t('thread.expandSide'), icon: ExpandIcon, run: onExpand },
+  ].map(
+    ({ label, icon, run }) =>
+      run && (
+        <IconTooltip key={label} label={label}>
+          {(ref) => (
+            <IconButton
+              ref={ref}
+              aria-label={label}
+              className={toolbarCss.MessageOptionsButton}
+              variant="SurfaceVariant"
+              fill="None"
+              onClick={run}
+            >
+              <Icon src={icon} size="100" />
+            </IconButton>
+          )}
+        </IconTooltip>
+      )
   );
 }
 

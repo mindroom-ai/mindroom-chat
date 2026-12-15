@@ -41,6 +41,7 @@ export type NavigateRoomThreadDirect = (
 export type NavigateRoomThreadOptions = NavigateOptions & {
   returnToOrigin?: boolean;
   preserveOverviewOrigin?: boolean;
+  preserveRoomOrigin?: boolean;
 };
 
 /** Electron has browser history controls at any width; phones keep a one-step swipe/Back. */
@@ -68,7 +69,8 @@ export const threadOverviewIdentity = (
   if (
     !isSpaceThreadsPage(page) ||
     getSpaceThreadsSearchParams(new URLSearchParams(page.search)).needsYouOutside
-  ) return undefined;
+  )
+    return undefined;
   const spaceId = resolveKnownRoomId(mx, decodeRouteParam(page.pathname.split('/')[1] ?? ''));
   return spaceId ? { kind: 'space', spaceId } : undefined;
 };
@@ -83,9 +85,11 @@ export const isRoomInThreadOverview = (
   const room = mx.getRoom(targetRoomId);
   if (!room || !isJoinedRoom(room) || room.isSpaceRoom()) return false;
   const overview = threadOverviewIdentity(mx, exitPath);
-  return overview?.kind === 'all' || (
-    overview?.kind === 'space' && !directRooms.has(targetRoomId) &&
-    isInSpace(roomToParents, targetRoomId, overview.spaceId)
+  return (
+    overview?.kind === 'all' ||
+    (overview?.kind === 'space' &&
+      !directRooms.has(targetRoomId) &&
+      isInSpace(roomToParents, targetRoomId, overview.spaceId))
   );
 };
 
@@ -153,6 +157,22 @@ const resolveReplacementOverviewOrigin = (
   return resolveInheritableOverviewOrigin(route, roomId, sessionId);
 };
 
+const resolveSameRoomOrigin = (
+  { mx, location }: OverviewRoute,
+  roomId: string,
+  sessionId?: string
+) => {
+  const target = getLocationRoomThreadExitTarget(location);
+  return target &&
+    !target.returnToOrigin &&
+    target.roomId === roomId &&
+    (target.sessionId === undefined || target.sessionId === sessionId) &&
+    new URLSearchParams(location.search).get('threadId') === target.threadId &&
+    resolveKnownRoomId(mx, decodeRouteParam(location.pathname.split('/')[2] ?? '')) === roomId
+    ? target
+    : undefined;
+};
+
 export type RoomThreadNavigationOptions = {
   roomId: string;
   threadId: string;
@@ -185,9 +205,10 @@ export const navigateToRoomThread = ({
   isNativeIOSDevice = isNativeIOS,
   getSessionId = () => getActiveSession()?.sessionId,
 }: RoomThreadNavigationOptions): void => {
-  const { returnToOrigin, preserveOverviewOrigin, ...navigateOpts } = opts ?? {};
+  const { returnToOrigin, preserveOverviewOrigin, preserveRoomOrigin, ...navigateOpts } =
+    opts ?? {};
   const routerOpts: NavigateOptions | undefined = opts ? navigateOpts : undefined;
-  const inherited =
+  const inheritedOverview =
     preserveOverviewOrigin && overviewRoute
       ? (routerOpts?.replace ? resolveReplacementOverviewOrigin : resolveInheritableOverviewOrigin)(
           overviewRoute,
@@ -195,6 +216,11 @@ export const navigateToRoomThread = ({
           getSessionId()
         )
       : undefined;
+  const inherited =
+    inheritedOverview ??
+    (preserveRoomOrigin && overviewRoute && routerOpts?.replace
+      ? resolveSameRoomOrigin(overviewRoute, roomId, getSessionId())
+      : undefined);
   const replaceInherited =
     inherited &&
     (!desktopThreadHistory ||

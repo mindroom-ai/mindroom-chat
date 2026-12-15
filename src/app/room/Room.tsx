@@ -159,6 +159,8 @@ import {
 import { SecondThreadContext, type SecondThreadControl } from '../navigation/secondThread';
 import { SecondThreadPanel } from './SecondThreadPanel';
 import { SecondThreadDropZone } from './SecondThreadDropZone';
+import { SecondThreadRecovery } from './SecondThreadRecovery';
+import { useSecondThreadFits } from './threadLayout';
 import { useSecondThread, useSecondThreadOrigin } from './useSecondThread';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { ROOM_COMPOSER, THREAD_COLUMN_COMPOSER } from './composerSelectors';
@@ -416,8 +418,10 @@ function RoomContent() {
     main,
     locationKey: entryKey,
     enabled: !mobile && !panePaused,
+    retainDrafts: !panePaused,
   });
   const { thread: kept, room: secondRoom, close: closeSecond } = second;
+  const secondFits = useSecondThreadFits();
   // Whether B's view held the focus as it went (SecondThreadPanel), for the handoff below.
   const secondHadFocus = useRef(false);
   useInitializeOpenThread(room, threadId);
@@ -777,36 +781,84 @@ function RoomContent() {
       open: !!kept,
       close: closeSecond,
       covers: false,
-      render: () => kept && secondRoom && (
-        <AttachmentDockContext value={kept.roomId === roomId ? attachmentDock : undefined}>
-          <ChatUiActionContext value={kept.roomId === roomId ? uiActions : undefined}>
-            <PluginPanelControlsContext value={kept.roomId === roomId ? pluginPanelControls : undefined}>
-              <SecondThreadPanel
-                room={secondRoom}
-                threadId={kept.rootId}
-                showRoomName={!!overviewOrigin || kept.roomId !== roomId}
-                autoFocus={second.focus}
-                onClose={closeSecond}
-                onGone={(hadFocus) => {
-                  secondHadFocus.current = hadFocus;
-                }}
-                widthKey={secondThreadWidthStorageKey(ownUserId)}
-              />
-            </PluginPanelControlsContext>
-          </ChatUiActionContext>
-        </AttachmentDockContext>
-      ),
+      render: () =>
+        kept &&
+        secondRoom &&
+        (secondFits ? (
+          <AttachmentDockContext value={kept.roomId === roomId ? attachmentDock : undefined}>
+            <ChatUiActionContext value={kept.roomId === roomId ? uiActions : undefined}>
+              <PluginPanelControlsContext
+                value={kept.roomId === roomId ? pluginPanelControls : undefined}
+              >
+                <SecondThreadPanel
+                  room={secondRoom}
+                  threadId={kept.rootId}
+                  showRoomName={!!overviewOrigin || kept.roomId !== roomId}
+                  onExpand={navigateKept}
+                  onSwap={swapThreads}
+                  autoFocus={second.focus}
+                  onClose={closeSecond}
+                  onGone={(hadFocus) => {
+                    secondHadFocus.current = hadFocus;
+                  }}
+                  widthKey={secondThreadWidthStorageKey(ownUserId)}
+                />
+              </PluginPanelControlsContext>
+            </ChatUiActionContext>
+          </AttachmentDockContext>
+        ) : (
+          <SecondThreadRecovery
+            room={secondRoom}
+            threadId={kept.rootId}
+            onOpen={swapThreads ?? navigateKept}
+            onClose={closeSecond}
+          />
+        )),
     },
   ];
   const { shown, layout, setLayout, request } = useRoomPanels(roomId, panels);
-  const secondThread: SecondThreadControl | undefined = mobile || panePaused ? undefined : {
-    offers: (target, rootId) => second.offers({ roomId: target, rootId }),
-    open: (target, rootId) => {
-      const thread = { roomId: target, rootId };
-      if (second.offers(thread)) request('thread', () => second.open(thread));
-    },
+  const secondThread: SecondThreadControl | undefined =
+    mobile || panePaused
+      ? undefined
+      : {
+          offers: (target, rootId) => second.offers({ roomId: target, rootId }),
+          open: (target, rootId) => {
+            const thread = { roomId: target, rootId };
+            if (second.offers(thread)) request('thread', () => second.open(thread));
+          },
+        };
+  const liveMain =
+    !mobile &&
+    !panePaused &&
+    routeReady &&
+    main &&
+    isConfirmedMatrixEventId(main.rootId) &&
+    second.allows(main)
+      ? main
+      : undefined;
+  const navigateKept = () => {
+    if (!kept || !second.allows(kept)) return;
+    navigateRoomThread(kept.roomId, kept.rootId, undefined, {
+      replace: !!threadId || isForkDraft,
+      preserveOverviewOrigin: true,
+      preserveRoomOrigin: true,
+    });
   };
-  const secondShown = shown?.id === 'thread' ? kept?.rootId : undefined;
+  const swapThreads =
+    liveMain && kept
+      ? () => {
+          second.open(liveMain, { moving: true });
+          navigateKept();
+        }
+      : undefined;
+  const keepMain =
+    liveMain && !kept && secondFits
+      ? (exit: () => void) => {
+          request('thread', () => second.open(liveMain, { moving: true }));
+          exit();
+        }
+      : undefined;
+  const secondShown = secondFits && shown?.id === 'thread' ? kept?.rootId : undefined;
   // The return shortcut, transcript and sub-agent jobs ask for their panels as the room's own
   // buttons do, even if the panel is already open but folded.
   const store = useStore();
@@ -1429,8 +1481,10 @@ function RoomContent() {
     ),
     false,
     (key) =>
-      !key.startsWith('attachments:') ||
-      (!mobile && key === attachmentSlotKey && isJoinedRoom(room))
+      key === 'thread'
+        ? !mobile && !panePaused && secondFits
+        : !key.startsWith('attachments:') ||
+          (!mobile && key === attachmentSlotKey && isJoinedRoom(room))
   );
 
   const wasBehindPanelRef = useRef(false);
@@ -1501,7 +1555,8 @@ function RoomContent() {
                     isAgentDm={isAgentDm}
                     joinRequestCount={joinRequestCount}
                     onThreadLoadError={onThreadLoadError}
-                    besideWhileSecond={!!secondShown}
+                    onKeepThread={keepMain}
+                    onSwapThreads={secondShown ? swapThreads : undefined}
                     {...headerPanels}
                   />
                 </AttachmentDockContext>
@@ -1542,7 +1597,7 @@ function RoomContent() {
               )}
             </RoomPanelEdgeSwipeContext>
             {/* A thread card dragged on the page drops at the room's end edge into B. */}
-            {secondThread && (
+            {secondThread && secondFits && !behindPanel && (
               <SecondThreadDropZone
                 widthKey={secondThreadWidthStorageKey(ownUserId)}
                 onOpen={secondThread.open}

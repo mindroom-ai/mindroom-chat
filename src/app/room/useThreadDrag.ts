@@ -1,8 +1,12 @@
 import { useEffect, useState } from 'react';
-import { readThreadDragData, type ThreadDragData } from '../navigation/secondThread';
+import {
+  keepActionForDrag,
+  readThreadDragData,
+  type ThreadDragData,
+} from '../navigation/secondThread';
 
 /** The thread a card's drag carries and where the drag started, on the page. */
-export type ThreadDragStart = ThreadDragData & { x: number; y: number };
+export type ThreadDragStart = ThreadDragData & { x: number; y: number; onKeep?: () => void };
 
 /**
  * A thread card's drag under way on the page, with its thread (read as it starts: the Mac app's
@@ -34,7 +38,9 @@ export const useThreadDrag = (): ThreadDragStart | undefined => {
       end();
       const thread = evt.defaultPrevented ? undefined : readThreadDragData(evt.dataTransfer);
       if (!thread) return;
-      const from = { ...thread, x: evt.clientX, y: evt.clientY };
+      const onKeep = thread.keep ? keepActionForDrag(evt.dataTransfer) : undefined;
+      if (thread.keep && !onKeep) return;
+      const from = { ...thread, x: evt.clientX, y: evt.clientY, onKeep: onKeep ?? undefined };
       if (evt.target instanceof Node) {
         const card = evt.target;
         source = card;

@@ -43,6 +43,7 @@ import {
   conversationCoveredAtom,
   conversationUnderThreadAtom,
 } from '../navigation/conversationCover';
+import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useInert } from '../lib/hooks/useInert';
 import { usePaneCollapsed, usePassivePeek } from '../lib/hooks/usePaneCollapsed';
 import { ROOM_MESSAGES_VIEW, useShownConversationView } from '../navigation/conversationView';
@@ -118,11 +119,8 @@ export type RoomViewProps = Omit<
   /** Whether the app's Back put that entry in a thread's place (`RETURN_TO_ROOM_STATE`). */
   entryReturned?: boolean;
   onThreadLoadError?: (threadId: string) => void;
-  /**
-   * A second thread shows beside the page (Open in second column): the open thread then goes
-   * beside the room's messages while the page has room, whatever layout is stored.
-   */
-  besideWhileSecond?: boolean;
+  onKeepThread?: (exit: () => void) => void;
+  onSwapThreads?: () => void;
 };
 
 /**
@@ -149,7 +147,8 @@ export function RoomView(props: RoomViewProps) {
     hasMindroomAgents,
     isAgentDm = false,
     onThreadLoadError,
-    besideWhileSecond = false,
+    onKeepThread,
+    onSwapThreads,
     ...headerProps
   } = props;
   // A local peek changes state, not incoming props. Keep the header passed to the thread stable.
@@ -304,8 +303,7 @@ export function RoomView(props: RoomViewProps) {
 
   const columnsAvailable = useCompactColumnsAvailable(areaRef);
   const threadLayout = useThreadLayout(pageRef);
-  const threadFillsPage =
-    !threadLayout.roomy || (threadLayout.layout === 'full' && !besideWhileSecond);
+  const threadFillsPage = !threadLayout.roomy || threadLayout.layout === 'full';
   const threadState = useRoomViewThreadState({
     columnsAvailable,
     room,
@@ -367,7 +365,7 @@ export function RoomView(props: RoomViewProps) {
     [handleThreadLoadError, onThreadLoadError]
   );
   // Every open thread (or cross-room fork draft) shows in the column: beside the room's messages
-  // while the person chose that (or a second thread shows) and the page has room, else filling
+  // while the person chose that and the page has room, else filling
   // the page, over the room's conversation. Only the vertical phone Compact overview stays mounted under it.
   columnOpenRef.current = columnOpen;
   const columnFills = columnOpen && threadFillsPage;
@@ -579,7 +577,7 @@ export function RoomView(props: RoomViewProps) {
   }, [columnOpen, focusConversation, phone, unlessCardTakesFocus]);
 
   const onShowBeside = columnFills && threadLayout.roomy ? showBeside : undefined;
-  const onShowFull = columnFills || besideWhileSecond ? undefined : showFull;
+  const onShowFull = columnFills ? undefined : showFull;
   const isSameRoomForkDraft = !crossRoomFork && Boolean(openThreadId && isEventId(forkAt));
   const parentCollapsed = usePaneCollapsed();
   const parentPassive = usePassivePeek();
@@ -602,6 +600,13 @@ export function RoomView(props: RoomViewProps) {
   const openPoll = offerRoomPoll || offerThreadPoll ? pollOpener : undefined;
   // The open thread's banner (or read-only draft banner for same-room and cross-room fork drafts).
   const { handleExitThread, threadFilterState } = threadState;
+  const canMoveThread =
+    !phone && !peekingForwardOnly && !parentPassive && !parentCollapsed && !behindPanel;
+  const currentKeep = useLatestRef(canMoveThread && onKeepThread ? onKeepThread : undefined);
+  const keepThread = useCallback(
+    () => currentKeep.current?.(handleExitThread),
+    [currentKeep, handleExitThread]
+  );
   const summaryInfo = renderedThreadId ? threadState.summaryMap.get(renderedThreadId) : undefined;
   const threadBanner = useMemo(
     () =>
@@ -623,6 +628,8 @@ export function RoomView(props: RoomViewProps) {
             onExitThread={peekingForwardOnly ? NOOP : handleExitThread}
             onShowBeside={peekingForwardOnly ? undefined : onShowBeside}
             onShowFull={peekingForwardOnly ? undefined : onShowFull}
+            onKeepOnSide={canMoveThread && onKeepThread ? keepThread : undefined}
+            onSwap={canMoveThread ? onSwapThreads : undefined}
           />
         )
       ),
@@ -635,6 +642,10 @@ export function RoomView(props: RoomViewProps) {
       handleExitThread,
       onShowBeside,
       onShowFull,
+      canMoveThread,
+      onKeepThread,
+      keepThread,
+      onSwapThreads,
       renderedThreadId,
       summaryInfo,
       peekingForwardOnly,
@@ -786,8 +797,7 @@ export function RoomView(props: RoomViewProps) {
           maxPanelWidth={SIDE_PANEL_MAX_WIDTH}
           fullWidth={columnFillsOrPeeks}
           resizeLabel={t('thread.resize')}
-          // While a second thread keeps it beside the messages, filling the page would not take.
-          onExpand={besideWhileSecond ? undefined : showFull}
+          onExpand={showFull}
           expandLabel={t('thread.showFull')}
           testId="thread-column"
           onKeyDown={noteThreadColumnKey}
@@ -828,6 +838,7 @@ export function RoomView(props: RoomViewProps) {
               <ForegroundThreadView
                 room={room}
                 sourceRoom={crossRoomFork?.sourceRoom}
+                appOwned={!peekingForwardOnly && !crossRoomFork && !isSameRoomForkDraft}
                 hasMindroomAgents={crossRoomFork ? undefined : hasMindroomAgents}
                 threadId={crossRoomFork ? crossRoomFork.threadId : renderedThreadId!}
                 eventId={
