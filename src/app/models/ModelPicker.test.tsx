@@ -976,6 +976,19 @@ describe('composer model picker', () => {
     expect(trigger()).toBe(document.activeElement);
   });
 
+  it('closes an open room offer instead of targeting the newly answering runtime', async () => {
+    await open(createState({ selectionUnknown: true }));
+    expect(list()).not.toBeNull();
+
+    const answering = { ...runtime, id: 'runtime-two', deviceId: 'SECOND' };
+    const state = createState({ runtime: answering, runtimes: [answering] });
+    act(() => root.render(<ModelPicker state={state} />));
+
+    expect(list()).toBeNull();
+    expect(state.selectModel).not.toHaveBeenCalled();
+    expect(state.resetToRoomDefault).not.toHaveBeenCalled();
+  });
+
   it('keeps a model rejection visible after trying to switch runtimes while pending', async () => {
     const state = createState({
       runtimes: [runtime, { ...runtime, id: 'runtime-two', deviceId: 'SECOND' }],

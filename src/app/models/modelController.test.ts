@@ -42,6 +42,14 @@ const cleanups: (() => void)[] = [];
 const flush = async () => {
   for (let i = 0; i < 30; i += 1) await Promise.resolve();
 };
+const threadMessage = (room: Room, event_id: string, relation?: object) =>
+  new MatrixEvent({
+    event_id,
+    room_id: room.roomId,
+    sender: viewer,
+    type: 'm.room.message',
+    content: { msgtype: 'm.text', body: 'Message', ...(relation && { 'm.relates_to': relation }) },
+  });
 const setup = (lazyLoadMembers = false, userId = viewer, roomId = '!room:test') => {
   vi.useFakeTimers();
   const mx = createClient({
@@ -69,6 +77,10 @@ const setup = (lazyLoadMembers = false, userId = viewer, roomId = '!room:test') 
     return added;
   };
   const room = addRoom(roomId);
+  room.addKnownEvent(threadMessage(room, '$root'));
+  const fetchEvent = vi
+    .spyOn(mx, 'fetchRoomEvent')
+    .mockRejectedValue(new Error('Event unavailable'));
   const member = (id: string, membership = 'join') => memberOf(room, id, membership);
   vi.spyOn(mx, 'getRoom').mockImplementation((id) => rooms.get(id ?? '') ?? null);
   const device = (userId = router, deviceId = 'DEVICE', key = 'curve') =>
@@ -204,6 +216,7 @@ const setup = (lazyLoadMembers = false, userId = viewer, roomId = '!room:test') 
     devices,
     crypto,
     sendToDevice,
+    fetchEvent,
     sent,
     send,
     controller,
@@ -1115,9 +1128,11 @@ describe('shared model discovery', () => {
     await flush();
     h.response(h.request(), {}, { senderCurve25519KeyBase64: 'other-curve' }, other);
     await flush();
-    expect(h.snapshot('$new')).toMatchObject({ loading: true, canMutate: false });
-    await vi.advanceTimersByTimeAsync(12000);
-    expect(h.snapshot('$new')).toMatchObject({ runtime: { userId: other }, canMutate: true });
+    expect(h.snapshot('$new')).toMatchObject({
+      loading: true,
+      runtime: { userId: other },
+      canMutate: true,
+    });
 
     h.controller.selectModel(h.room, '$new', 'fast');
     expect(h.crypto.getUserDeviceInfo).toHaveBeenLastCalledWith([other], true);
@@ -1125,6 +1140,7 @@ describe('shared model discovery', () => {
     h.mx.emit(CryptoEvent.DevicesUpdated, [router], false);
     await flush();
     expect(h.send).toHaveBeenCalledOnce();
+    expect(h.fetchEvent).not.toHaveBeenCalled();
   });
   it('lets a watcher read a scope without asking for it', async () => {
     const h = setup();
@@ -1222,6 +1238,7 @@ describe('shared model discovery', () => {
     await flush();
     h.ack();
     await flush();
+    h.room.addKnownEvent(threadMessage(h.room, '$second'));
     h.controller.subscribe(h.room, '$second', () => {});
     await flush();
     expect(h.snapshot('$second').eligible).toBe(true);
@@ -1568,6 +1585,7 @@ describe('shared model discovery', () => {
   it('keeps verified choices usable when an unvisited thread never answers', async () => {
     const h = setup();
     await h.discover();
+    h.room.addKnownEvent(threadMessage(h.room, '$a'));
     h.controller.subscribe(h.room, '$a', () => {});
     await flush();
     expect(h.snapshot('$a')).toMatchObject({ eligible: true, loading: true, canMutate: true });
@@ -1585,6 +1603,7 @@ describe('shared model discovery', () => {
       '$a',
       expect.objectContaining({ body: '!model fast' })
     );
+    expect(h.fetchEvent).not.toHaveBeenCalled();
   });
   it('keeps room offers ambiguous when a sibling discovery hears only one runtime', async () => {
     const h = setup();
@@ -1613,9 +1632,82 @@ describe('shared model discovery', () => {
     await flush();
     expect(h.send).not.toHaveBeenCalled();
   });
+  it.each([
+    ['select', { rel_type: 'm.thread', event_id: '$root' }],
+    ['reset', { rel_type: 'm.replace', event_id: '$root' }],
+    ['reset', { 'm.in_reply_to': { event_id: '$root' } }],
+  ] as const)(
+    'refuses a room-offer %s targeting a known child (%j)',
+    async (operation, relation) => {
+      const h = setup();
+      await h.discover();
+      h.room.addKnownEvent(threadMessage(h.room, '$child', relation));
+      if (operation === 'select') h.controller.selectModel(h.room, '$child', 'fast');
+      else h.controller.resetToRoomDefault(h.room, '$child');
+      await flush();
+      expect(h.send).not.toHaveBeenCalled();
+      expect(h.fetchEvent).not.toHaveBeenCalled();
+      expect(h.snapshot('$child')).toMatchObject({ pending: false });
+    }
+  );
+  it.each(['root', 'reply', 'wrong room', 'wrong event', 'unavailable'])(
+    'checks one unknown room-offer target on activation: %s',
+    async (result) => {
+      const h = setup();
+      await h.discover();
+      const target = '$unindexed';
+      const relation = result === 'reply' ? { rel_type: 'm.thread', event_id: '$root' } : undefined;
+      const event = threadMessage(h.room, result === 'wrong event' ? '$other' : target, relation);
+      if (result !== 'unavailable')
+        h.fetchEvent.mockResolvedValue({
+          ...event.event,
+          ...(result === 'wrong room' && { room_id: '!other:test' }),
+        });
+      h.controller.subscribe(h.room, target, () => {});
+      await flush();
+      expect(h.fetchEvent).not.toHaveBeenCalled();
+      h.controller.resetToRoomDefault(h.room, target);
+      await flush();
+      expect(h.fetchEvent).toHaveBeenCalledExactlyOnceWith(h.room.roomId, target);
+      if (result === 'root') {
+        expect(h.send).toHaveBeenCalledExactlyOnceWith(
+          h.room.roomId,
+          target,
+          expect.objectContaining({ body: '!model reset' })
+        );
+      } else expect(h.send).not.toHaveBeenCalled();
+    }
+  );
+  it.each(['child learned', 'device replaced', 'generation changed'])(
+    'rechecks a room-offer command after looking up its root: %s',
+    async (change) => {
+      const h = setup();
+      await h.discover();
+      const root = threadMessage(h.room, '$unindexed');
+      let resolve!: (value: typeof root.event) => void;
+      const result = new Promise<typeof root.event>((done) => {
+        resolve = done;
+      });
+      h.fetchEvent.mockReturnValue(result);
+      h.controller.selectModel(h.room, '$unindexed', 'fast');
+      await flush();
+      expect(h.send).not.toHaveBeenCalled();
+      if (change === 'child learned')
+        h.room.addKnownEvent(
+          threadMessage(h.room, '$unindexed', { 'm.in_reply_to': { event_id: '$root' } })
+        );
+      else if (change === 'device replaced') h.devices.get(router)!.delete('DEVICE');
+      else h.mx.emit(CryptoEvent.DevicesUpdated, [router], false);
+      resolve(root.event);
+      await flush();
+      expect(h.send).not.toHaveBeenCalled();
+      expect(h.snapshot('$unindexed').pending).toBe(false);
+    }
+  );
   it('cannot target a pending root, but can pick a model after the root is confirmed', async () => {
     const h = setup();
     (await h.discover(undefined, h.room, '$earlier'))();
+    h.room.forgetKnownEvent('$root');
     const localId = '~pending';
     const root = new MatrixEvent({
       type: 'm.room.message',

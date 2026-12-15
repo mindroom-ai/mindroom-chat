@@ -12,6 +12,7 @@ import type { ReceivedToDeviceMessage } from 'matrix-js-sdk/lib/sync-accumulator
 import type { RoomMessageEventContent } from 'matrix-js-sdk/lib/@types/events';
 import { CryptoEvent } from 'matrix-js-sdk/lib/crypto-api';
 import { ROOM_STORAGE_LIMIT } from '../lib/boundedRoomStorage';
+import { isRecord } from '../lib/isRecord';
 import {
   THREAD_MODEL_KEY,
   threadModelContent,
@@ -148,6 +149,17 @@ const scopeKey = (room: Room, threadId?: string, catalogOnly = false): string =>
 // A local echo has no confirmed thread relation to discover or mutate.
 const validThreadId = (id?: string): boolean =>
   id === undefined || (id.startsWith('$') && id.length <= 1024);
+const hasRelation = (relation: unknown): boolean =>
+  relation !== undefined && (!isRecord(relation) || Object.keys(relation).length > 0);
+const isModelThreadRoot = (event: MatrixEvent, roomId: string, threadId: string): boolean =>
+  event.getId() === threadId &&
+  event.getRoomId() === roomId &&
+  event.getType() === 'm.room.message' &&
+  !event.isState() &&
+  !event.isRedacted() &&
+  (!event.threadRootId || event.threadRootId === threadId) &&
+  !hasRelation(event.getWireContent()['m.relates_to']) &&
+  !hasRelation(event.getOriginalContent()['m.relates_to']);
 /** Discovery asks again after these delays while a composer shows the scope, the last repeating. */
 const RETRY_DELAYS = [3000, 10000, 30000, 60000];
 /** Failed attempts after which a button shown without a confirmed catalog hides. */
@@ -837,13 +849,10 @@ export class ModelController {
       !scope.catalogs.size &&
       !scope.send &&
       (scope.chosenRuntimeId ?? runtime.id) === runtime.id &&
-      (!scope.threadId ||
-        (query.replies.size === 1 &&
-          (!scope.snapshot.runtime || scope.snapshot.runtime.id === runtime.id)))
+      (!scope.threadId || query.replies.size === 1)
     ) {
       // A first discovery shows its first answer now rather than when the window ends, so the chip
-      // is there before someone types `!model`. A different runtime than the thread was showing
-      // must wait for discovery to finish, not take over an active room offer.
+      // is there before someone types `!model`. The thread's own answer supersedes a room offer.
       scope.catalogs = new Map([[runtime.id, catalog]]);
       scope.needsRefresh = undefined;
       this.showRuntime(scope, runtime, { eligible: true, runtimes: [runtime], error: undefined });
@@ -1033,35 +1042,44 @@ export class ModelController {
 
   private async sendCommand(command: Command): Promise<void> {
     const { scope, runtime, operation } = command;
+    const { room, threadId } = scope;
+    const { roomId } = room;
+    const localRoot = (id: string) => room.findEventById(id) ?? room.getThread(id)?.rootEvent;
     const model = commandModel(command);
     try {
+      if (!threadId || !this.currentCommand(command)) return;
+      let root: MatrixEvent | undefined;
+      // Only an offer-backed command lacks the runtime's own confirmation of the thread.
+      if (!scope.catalogs.size) {
+        root =
+          localRoot(threadId) ?? new MatrixEvent(await this.mx.fetchRoomEvent(roomId, threadId));
+        if (!this.currentCommand(command)) return;
+        if (root.getId() !== threadId || root.getRoomId() !== roomId)
+          return this.uncertain(command);
+        if (root.shouldAttemptDecryption()) await this.mx.decryptEventIfNeeded(root);
+        if (!isModelThreadRoot(root, roomId, threadId)) return this.uncertain(command);
+        if (!this.currentCommand(command)) return;
+      }
       if (!(await isCurrentModelRuntime(this.mx, runtime))) {
         if (!this.currentCommand(command)) return;
-        this.pruneRoomCatalogs(scope.room.roomId, (catalog) => catalog.runtime.id !== runtime.id);
+        this.pruneRoomCatalogs(roomId, (catalog) => catalog.runtime.id !== runtime.id);
         this.invalidate(scope);
         if (scope.listeners.size) this.refreshScope(scope);
         return;
       }
       if (!this.currentCommand(command)) return;
       if (
+        (root && !isModelThreadRoot(localRoot(threadId) ?? root, roomId, threadId)) ||
         scope.snapshot.runtime?.id !== runtime.id ||
         !this.mutationAgents(scope) ||
         !hasJoinedModelAgent(this.mx, scope.room, runtime, command.agentUserIds) ||
         !offersChoice(scope.snapshot, operation === 'reset' ? null : command.model, command.level)
-      ) {
-        clearTimeout(command.timer);
-        scope.command = undefined;
-        this.publish(scope, {
-          pending: false,
-          error: SELECTION_UNAVAILABLE,
-        });
-        this.refreshScope(scope);
-        return;
-      }
+      )
+        return this.uncertain(command);
       const content = {
         msgtype: 'm.text',
         body: '!model ' + (operation === 'reset' ? 'reset' : model),
-        'm.relates_to': getMessageRelation(undefined, undefined, scope.threadId),
+        'm.relates_to': getMessageRelation(undefined, undefined, threadId),
         [MODEL_SELECTION]: {
           version: 1,
           runtime_user_id: runtime.userId,
@@ -1073,7 +1091,7 @@ export class ModelController {
       // The client scheduler already retries a dropped connection within its window; sending
       // the command again afterwards could change the model long after it was chosen.
       scope.send = command;
-      const result = await this.mx.sendMessage(scope.room.roomId, scope.threadId!, content);
+      const result = await this.mx.sendMessage(roomId, threadId, content);
       if (!this.currentCommand(command)) return;
       command.eventId = result.event_id;
       command.early.forEach((ack) => this.applyResult(command, ack));
