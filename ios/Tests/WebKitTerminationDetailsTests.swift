@@ -82,9 +82,9 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         ]
         XCTAssertEqual(details(outside), MindRoomDiagnosticState(osLogStatus: .available))
         let state = details(outside + [
-            log("WebPageProxy::dispatchProcessDidTerminate: reason=RequestedByNetworkProcess"),
+            log("WebPageProxy::dispatchProcessDidTerminate: reason=RequestedByNetworkProcess", at: 1),
             log("GPUProcessProxy::gpuProcessExited: reason=Crash", at: 2),
-            log("WebPageProxy::processDidTerminate: (pid 123), reason=Crash", at: -15),
+            log("WebPageProxy::processDidTerminate: (pid 456), reason=Crash", at: 1.5),
             log("NetworkProcessProxy::networkProcessDidClose", at: 2),
             log("WebProcessProxy::didReceiveInvalidMessage: SYNTHETIC_IPC_MESSAGE", category: "IPC"),
             log("invalidation reason: 0", at: -15, category: "ProcessSuspension"),
@@ -123,6 +123,48 @@ final class WebKitTerminationDetailsTests: XCTestCase {
         ])
         XCTAssertEqual(latest.webContentExitDomain, "runningboard")
         XCTAssertNil(latest.webContentExitCode, "Do not mix fields from different exit statuses")
+    }
+
+    func testPostCallbackWebKitMarkerCorrelatesAnEarlierRunningBoardExit() {
+        let state = details([
+            runningboardExit(123, "domain:signal(2) code:SIGSEGV(11)", at: -0.1),
+            log("WebPageProxy::processDidTerminate: (pid 123), reason=Crash", at: 0.1),
+            log("WebPageProxy::processDidTerminate: (pid 456), reason=ExceededMemoryLimit", at: 1.2),
+            runningboardExit(456, "domain:jetsam(1) code:per-process-limit(7)", at: 1.5)
+        ])
+        XCTAssertEqual(state, MindRoomDiagnosticState(
+            osLogStatus: .available, webkitTerminationReason: .crash,
+            webContentExitDomain: "signal", webContentExitCode: 11
+        ))
+    }
+
+    func testPageTerminationAndDispatchKeepComplementaryEvidence() {
+        let reset = "[pageProxyID=1, webPageID=2, PID=123] WebPageProxy::processDidTerminate: (pid 123), reason=Crash"
+        let dispatches = [
+            "[pageProxyID=1, webPageID=2, PID=123] WebPageProxy::dispatchProcessDidTerminate: reason=Crash",
+            "[pageProxyID=1, webPageID=2, PID=0] WebPageProxy::dispatchProcessDidTerminate: reason=Crash",
+            "WebPageProxy::dispatchProcessDidTerminate: reason=Crash",
+            "WebPageProxy::dispatchProcessDidTerminate: terminatedPID=123"
+        ]
+        let evidence = [
+            log(reset, at: -0.005),
+            log("WebContent[123] Memory usage info dump\nphys_footprint_mb: 42\njavascript_gc_heap_capacity_mb: 12",
+                at: -3, category: "PerformanceLogging"),
+            log("WebContent[456] phys_footprint_mb: 64", at: -1, category: "PerformanceLogging"),
+            runningboardExit(123, "domain:signal(2) code:SIGSEGV(11)", at: -0.1),
+            extensionExit(123, "domain:signal(2) code:SIGABRT(6)", at: 0.1)
+        ]
+        for dispatch in dispatches {
+            let state = details(evidence + [log(dispatch, at: -0.001, category: "Loading")])
+            XCTAssertEqual(state, MindRoomDiagnosticState(
+                osLogStatus: .available, webkitTerminationReason: .crash,
+                webContentExitDomain: "signal", webContentExitCode: 6,
+                webContentFootprintMb: 42, webContentJsHeapMb: 12, webContentFootprintAgeMs: 3_000
+            ), dispatch)
+        }
+        let legacyDispatch = details(Array(evidence.dropFirst()) + [log(dispatches[0], category: "Loading")])
+        XCTAssertEqual(legacyDispatch.webContentFootprintMb, 42)
+        XCTAssertEqual(legacyDispatch.webContentExitCode, 6)
     }
 
     func testEachCallbackUsesItsOwnWebContentPIDAcrossARecoveryReload() {

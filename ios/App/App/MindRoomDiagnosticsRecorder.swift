@@ -139,10 +139,12 @@ final class MindRoomDiagnosticsRecorder {
         }
     }
 
+    private static let pageTerminationMarker = "WebPageProxy::processDidTerminate:"
+    private static let pageTerminationDispatchMarker = "WebPageProxy::dispatchProcessDidTerminate:"
     private static let terminationMarkers = [
         "WebProcessProxy::processDidTerminateOrFailedToLaunch:",
-        "WebPageProxy::processDidTerminate:",
-        "WebPageProxy::dispatchProcessDidTerminate:"
+        pageTerminationMarker,
+        pageTerminationDispatchMarker
     ]
 
     private static let terminationReasons: [String: MindRoomWebKitTerminationReason] = [
@@ -167,7 +169,7 @@ final class MindRoomDiagnosticsRecorder {
         let windowStart = terminatedAt.addingTimeInterval(-15)
         let windowEnd = terminatedAt.addingTimeInterval(postTerminationWindow)
         var details = MindRoomDiagnosticState(osLogStatus: entries.isEmpty ? .empty : .available)
-        var webKitPID: Int?
+        var webKitExit: (date: Date, marker: String, pid: Int?, reason: MindRoomWebKitTerminationReason?)?
         var loggedWebKitPIDs: Set<Int> = []
         var extensionExits: [(pid: Int, distance: TimeInterval)] = []
         let ordered = entries.sorted { $0.date < $1.date }
@@ -178,22 +180,35 @@ final class MindRoomDiagnosticsRecorder {
                let exit = webContentExtensionExit(in: message), let pid = Int(exit.1), pid > 0 {
                 extensionExits.append((pid, abs(date.timeIntervalSince(terminatedAt))))
             }
-            // WebKit logs its page termination before notifying the delegate. A later
-            // marker can belong to the replacement process after Capacitor reloads.
-            guard subsystem == webKitSubsystem, date <= terminatedAt else { continue }
-            for line in message.split(whereSeparator: \.isNewline)
-            where terminationMarkers.contains(where: { line.contains($0) }) {
-                // Take both fields from the latest marker, even if it omits one.
-                details.webkitTerminationReason = logTerminationReason(line)
-                webKitPID = ["terminatedPID=", "(pid ", "pid=", "[PID="].lazy.compactMap {
+            guard subsystem == webKitSubsystem else { continue }
+            for line in message.split(whereSeparator: \.isNewline) {
+                guard let marker = terminationMarkers.first(where: { line.contains($0) }) else { continue }
+                let reason = logTerminationReason(line)
+                let pid = ["terminatedPID=", "(pid ", "pid=", "[PID=", ", PID="].lazy.compactMap {
                     logDigits(after: $0, in: String(line)).flatMap { Int($0) }
                 }.first { $0 > 0 }
-                if let webKitPID { loggedWebKitPIDs.insert(webKitPID) }
+                // Pair only a nearby page reset and dispatch with compatible evidence.
+                // Older WebKit logs the PID on the reset but may omit it on dispatch.
+                if let previous = webKitExit,
+                   marker == pageTerminationDispatchMarker, previous.marker == pageTerminationMarker,
+                   date.timeIntervalSince(previous.date) <= 0.01,
+                   pid == nil || previous.pid == nil || pid == previous.pid,
+                   reason == nil || previous.reason == nil || reason == previous.reason {
+                    webKitExit = (date, marker, pid ?? previous.pid, reason ?? previous.reason)
+                } else if date <= terminatedAt || webKitExit == nil {
+                    // Prefer the last marker before the delegate callback. A later
+                    // marker is only a fallback, not a replacement for an identified exit.
+                    webKitExit = (date, marker, pid, reason)
+                } else {
+                    continue
+                }
+                if let pid { loggedWebKitPIDs.insert(pid) }
             }
         }
+        details.webkitTerminationReason = webKitExit?.reason
         // If the latest marker lacks a PID, an ExtensionKit exit for an earlier
         // marker's PID does not identify this process, even if it was logged late.
-        let terminatedPID = webKitPID ?? extensionExits.lazy
+        let terminatedPID = webKitExit?.pid ?? extensionExits.lazy
             .filter { !loggedWebKitPIDs.contains($0.pid) }
             .min { $0.distance < $1.distance }?.pid
 
