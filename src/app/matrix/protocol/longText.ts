@@ -13,6 +13,8 @@ const TOOL_TRACE_TAG = 'io.mindroom.tool_trace';
 const MAIN_EVENT_SNAPSHOT_KEY = '<== MAIN_EVENT ==>';
 const REPLACEMENT_EVENT_SNAPSHOT_KEY_REG = /^<== REPLACEMENT_EVENT_(\d+) ==>$/;
 
+// Bounded LRU of completed sidecars per owner. Pending downloads have their own map.
+const MAX_CACHED_LONG_TEXTS = 32;
 let longTextHydrationCache = new WeakMap<object, Map<string, Record<string, unknown>>>();
 // In-flight downloads, coalesced per (owner, identity): a thread open loading
 // its last rows' long texts before its first paint (threadOpenFirstPaint.ts)
@@ -384,11 +386,25 @@ export const withLongTextSidecarMetadata = (
   },
 });
 
+const readCachedLongText = (
+  cacheOwner: object,
+  identity: string
+): Record<string, unknown> | undefined => {
+  const cache = longTextHydrationCache.get(cacheOwner);
+  if (!cache) return undefined;
+  const content = cache.get(identity);
+  if (content) {
+    cache.delete(identity);
+    cache.set(identity, content);
+  }
+  return content;
+};
+
 export const getCachedLongTextContent = (
   source: LongTextSource,
   cacheOwner: object
 ): Record<string, unknown> | undefined =>
-  getLongTextCache(cacheOwner).get(getLongTextSourceIdentity(source));
+  readCachedLongText(cacheOwner, getLongTextSourceIdentity(source));
 
 export const hydrateLongTextSource = async (
   source: LongTextSource,
@@ -397,10 +413,10 @@ export const hydrateLongTextSource = async (
   isCurrent: () => boolean = () => true
 ): Promise<Record<string, unknown>> => {
   if (!isCurrent()) return source.previewContent;
-  const cached = getCachedLongTextContent(source, cacheOwner);
+  const identity = getLongTextSourceIdentity(source);
+  const cached = readCachedLongText(cacheOwner, identity);
   if (cached) return cached;
 
-  const identity = getLongTextSourceIdentity(source);
   const inflight = getLongTextInflight(cacheOwner);
   const pending = inflight.get(identity);
 
@@ -426,10 +442,18 @@ export const hydrateLongTextSource = async (
   inflight.set(identity, download);
   // Shared parsing does not share publication authority between room consumers.
   const content = await download;
-  if (!isCurrent() || !content) return source.previewContent;
+  // Clearing the cache replaces the owner's in-flight map, invalidating older downloads.
+  if (!isCurrent() || !content || longTextInflight.get(cacheOwner) !== inflight) {
+    return source.previewContent;
+  }
   const cache = getLongTextCache(cacheOwner);
-  const alreadyCached = cache.get(identity) === content;
+  if (cache.get(identity) === content) return content;
+  cache.delete(identity);
   cache.set(identity, content);
-  if (!alreadyCached) notifyLongTextHydration(cacheOwner);
+  if (cache.size > MAX_CACHED_LONG_TEXTS) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  notifyLongTextHydration(cacheOwner);
   return content;
 };
