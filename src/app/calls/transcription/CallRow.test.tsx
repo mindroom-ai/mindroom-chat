@@ -783,6 +783,7 @@ describe('CallRow', () => {
 
     const poll = state.polls[0]!;
     const answer = await poll.client.live(poll.roomId, undefined, poll.signal);
+    if (!answer) throw new Error('Expected an external transcript reply');
     act(() => poll.onLive(answer));
     expect(sideTranscript()?.textContent).toContain(spoken);
     expect(sideTranscript()?.textContent).not.toContain('Not selected.');
@@ -811,6 +812,7 @@ describe('CallRow', () => {
     expect(state.polls).toHaveLength(1);
     const poll = state.polls[0]!;
     const answer = await poll.client.live(poll.roomId, undefined, poll.signal);
+    if (!answer) throw new Error('Expected an external transcript reply');
     act(() => poll.onLive(answer));
     expect(reads).toEqual([DEPLOYMENT]);
     expect(sideTranscript()?.textContent).toContain('Heard on the deployment.');
