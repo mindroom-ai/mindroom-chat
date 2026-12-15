@@ -30,7 +30,12 @@ import {
 import { getThreadRootCandidate } from '../threads/threadUtils';
 import { getLinkedTimelines, getThreadTimelineEvents } from '../timeline/linkedTimelines';
 import { threadLinkIndex } from './threadLinkIndex';
-import { boundThreadLinkPointers, forgetThreadLinkPointers, loadThreadLinkPointers, rememberThreadLinkPointers } from './threadLinkPointers';
+import {
+  boundThreadLinkPointers,
+  forgetThreadLinkPointers,
+  loadThreadLinkPointers,
+  rememberThreadLinkPointers,
+} from './threadLinkPointers';
 
 /** Detached reads are bounded by callers. Observe each copy directly until its visit ends. */
 export function createThreadLinkHistoryReader(mx: MatrixClient, room: Room, signal: AbortSignal) {
@@ -93,17 +98,23 @@ export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): 
   const sessionId = engine?.sessionId;
   const lastPointers = new Map<string, string>();
   let stopped = false;
-  const stopPointers = sessionId && index.subscribePointers((byRoom) => {
-    for (const [roomId, observed] of byRoom) {
-      const pointers = boundThreadLinkPointers(observed);
-      const revision = JSON.stringify(pointers);
-      if (lastPointers.get(roomId) === revision) continue;
-      lastPointers.set(roomId, revision);
-      const valid = index.roomLease(roomId);
-      void rememberThreadLinkPointers(sessionId, roomId, pointers, () => !stopped && valid())
-        .catch(() => lastPointers.delete(roomId));
-    }
-  });
+  const stopPointers =
+    sessionId &&
+    index.subscribePointers((byRoom) => {
+      for (const [roomId, observed] of byRoom) {
+        const pointers = boundThreadLinkPointers(observed);
+        const revision = JSON.stringify(pointers);
+        if (lastPointers.get(roomId) === revision) continue;
+        lastPointers.set(roomId, revision);
+        const valid = index.roomLease(roomId);
+        void rememberThreadLinkPointers(
+          sessionId,
+          roomId,
+          pointers,
+          () => !stopped && valid()
+        ).catch(() => lastPointers.delete(roomId));
+      }
+    });
   const forget = (roomId: string) => {
     index.forgetRoom(roomId);
     lastPointers.delete(roomId);
@@ -236,6 +247,12 @@ async function replayObservedLinks(
 ) {
   const { roomId } = room;
   const lease = captureCacheStoreWriteLease(sessionId, roomId);
+  const joined = threadLinkIndex(mx).roomLease(roomId);
+  const pointers = await loadThreadLinkPointers(sessionId, roomId);
+  const manual = pointers.manualRoots.includes(threadId);
+  // An unrelated visit stays at its one normal local relations read, however busy the room is.
+  if (signal.aborted || !joined() || !isCacheStoreWriteLeaseCurrent(lease)) return;
+  if (!manual && !pointers.events.includes(threadId)) return;
   const controller = new AbortController();
   const stop = subscribeCacheStoreRevocation(sessionId, (affected) => {
     if (affected === undefined || affected === roomId) controller.abort();
@@ -243,8 +260,6 @@ async function replayObservedLinks(
   const replaySignal = AbortSignal.any([signal, controller.signal]);
   replaySignal.addEventListener('abort', stop, { once: true });
   const { active, options, record } = createThreadLinkHistoryReader(mx, room, replaySignal);
-  const pointers = await loadThreadLinkPointers(sessionId, roomId);
-  if (!active() || !isCacheStoreWriteLeaseCurrent(lease)) return;
   const encrypted = room.hasEncryptionStateEvent();
   const relations = (id: string, rel: RelationType, type: string, limit: number) =>
     mx.fetchRelations(roomId, id, rel, encrypted ? null : type, {
@@ -253,11 +268,19 @@ async function replayObservedLinks(
       limit,
     });
   const validateManual = async () => {
-    const pages = await Promise.all(pointers.manualRoots.map((id) => id === threadId
-      ? localRelations
-      : relations(id, RelationType.Reference, MINDROOM_THREAD_LINK, 50)));
+    if (!manual) return;
+    const pages = await Promise.all(
+      pointers.manualRoots.map((id) =>
+        id === threadId
+          ? localRelations
+          : relations(id, RelationType.Reference, MINDROOM_THREAD_LINK, 50)
+      )
+    );
     if (pages.every((page) => !page.next_batch)) {
-      await record(pages.flatMap(({ chunk }) => chunk), true);
+      await record(
+        pages.flatMap(({ chunk }) => chunk),
+        true
+      );
     }
   };
   const validateMessages = async () => {
@@ -265,25 +288,27 @@ async function replayObservedLinks(
     const index = threadLinkIndex(mx);
     /* eslint-disable no-await-in-loop -- Bound the concurrent point reads and decryption work. */
     for (let start = 0; active() && start < pointers.events.length; start += 4) {
-      await Promise.allSettled(pointers.events.slice(start, start + 4).map(async (id) => {
-        if (index.event(roomId, id)) return;
-        const raw = await mx.fetchRoomEvent(roomId, id, options);
-        if (!active() || raw.event_id !== id || (raw.room_id && raw.room_id !== roomId)) return;
-        if (raw.unsigned?.redacted_because) {
-          await record([raw]);
-          return;
-        }
-        // The raw point response can contain an original body even after an edit. The current
-        // replacement page, not an old bundled aggregate, supplies the effective content.
-        const page = await relations(id, RelationType.Replace, EventType.RoomMessage, 16);
-        if (page.next_batch) return;
-        const unsigned = { ...raw.unsigned };
-        delete unsigned['m.relations'];
-        await record([
-          ...page.chunk.filter((edit) => edit.sender === raw.sender),
-          { ...raw, unsigned },
-        ], true);
-      }));
+      await Promise.allSettled(
+        pointers.events.slice(start, start + 4).map(async (id) => {
+          if (index.event(roomId, id)) return;
+          const raw = await mx.fetchRoomEvent(roomId, id, options);
+          if (!active() || raw.event_id !== id || (raw.room_id && raw.room_id !== roomId)) return;
+          if (raw.unsigned?.redacted_because) {
+            await record([raw]);
+            return;
+          }
+          // The raw point response can contain an original body even after an edit. The current
+          // replacement page, not an old bundled aggregate, supplies the effective content.
+          const page = await relations(id, RelationType.Replace, EventType.RoomMessage, 16);
+          if (page.next_batch) return;
+          const unsigned = { ...raw.unsigned };
+          delete unsigned['m.relations'];
+          await record(
+            [...page.chunk.filter((edit) => edit.sender === raw.sender), { ...raw, unsigned }],
+            true
+          );
+        })
+      );
     }
     /* eslint-enable no-await-in-loop */
   };
@@ -318,15 +343,16 @@ export function primeThreadLinks(
   signal.addEventListener('abort', stop, { once: true });
   resolveLocalOrigins();
   const localRelations = mx.fetchRelations(
-      room.roomId,
-      threadId,
-      RelationType.Reference,
-      room.hasEncryptionStateEvent() ? null : MINDROOM_THREAD_LINK,
-      { ...options, dir: Direction.Backward, limit: 50 }
-    );
+    room.roomId,
+    threadId,
+    RelationType.Reference,
+    room.hasEncryptionStateEvent() ? null : MINDROOM_THREAD_LINK,
+    { ...options, dir: Direction.Backward, limit: 50 }
+  );
   void localRelations.then(({ chunk }) => record(chunk)).catch(() => undefined);
   if (sessionId) {
-    void replayObservedLinks(mx, room, threadId, sessionId, signal, localRelations)
-      .catch(() => undefined);
+    void replayObservedLinks(mx, room, threadId, sessionId, signal, localRelations).catch(
+      () => undefined
+    );
   }
 }

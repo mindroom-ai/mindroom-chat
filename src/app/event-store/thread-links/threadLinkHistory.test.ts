@@ -1,9 +1,22 @@
 import 'fake-indexeddb/auto';
-import { ClientEvent, MatrixEvent, Room, RoomEvent, createClient, type IEvent } from 'matrix-js-sdk';
+import {
+  ClientEvent,
+  MatrixEvent,
+  Room,
+  RoomEvent,
+  createClient,
+  type IEvent,
+} from 'matrix-js-sdk';
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { clearRoomCachedContent, deleteCacheStoreDb, openCacheStore, META_STORE } from '../cache/db';
+import {
+  clearRoomCachedContent,
+  deleteCacheStoreDb,
+  openCacheStore,
+  META_STORE,
+  type CachedMetaRecord,
+} from '../cache/db';
 import { createSyncEngine } from '../engine/syncEngine';
 import { primeThreadLinks, recordThreadLinkHistory } from './threadLinkHistory';
 import { threadLinkIndex } from './threadLinkIndex';
@@ -55,7 +68,10 @@ const decrypt = (event: MatrixEvent, clearEvent?: IEvent) =>
   event.attemptDecryption({
     decryptEvent: () => {
       if (!clearEvent) {
-        throw new DecryptionError(DecryptionFailureCode.HISTORICAL_MESSAGE_NO_KEY_BACKUP, 'No key yet');
+        throw new DecryptionError(
+          DecryptionFailureCode.HISTORICAL_MESSAGE_NO_KEY_BACKUP,
+          'No key yet'
+        );
       }
       return Promise.resolve({ clearEvent });
     },
@@ -87,16 +103,22 @@ function start() {
   const controller = new AbortController();
   cleanups.push(() => controller.abort());
   return {
-    mx, room, sessionId, sync, evidence, stop, controller,
-    open: () => primeThreadLinks(mx, room, destination, controller.signal, sessionId),
+    mx,
+    room,
+    sessionId,
+    sync,
+    evidence,
+    stop,
+    controller,
+    open: (id = destination) => primeThreadLinks(mx, room, id, controller.signal, sessionId),
   };
 }
 
-async function readMetadata(sessionId: string): Promise<string> {
+async function readMetadata(sessionId: string): Promise<CachedMetaRecord[]> {
   const db = (await openCacheStore(sessionId))!;
   return new Promise((resolve, reject) => {
     const request = db.transaction(META_STORE).objectStore(META_STORE).getAll();
-    request.onsuccess = () => resolve(JSON.stringify(request.result));
+    request.onsuccess = () => resolve(request.result as CachedMetaRecord[]);
     request.onerror = () => reject(request.error);
   });
 }
@@ -110,19 +132,24 @@ function cold({
   // New SDK store: only the destination thread and its local relation page are naturally read.
   next.sync(b, reply, ordinary);
   const pointRead = vi.spyOn(next.mx, 'fetchRoomEvent').mockImplementation(async (room, id) => {
-    const item = [a, b, reply, ...citations].find((event) => event.event_id === id && event.room_id === room);
+    const item = [a, b, reply, ...citations].find(
+      (event) => event.event_id === id && event.room_id === room
+    );
     if (!item) throw new Error('Not in test history');
     return item;
   });
-  const relations = vi.spyOn(next.mx, 'fetchRelations').mockImplementation(async (room, id, rel) => {
-    if (room !== roomId) throw new Error('Wrong room');
-    if (rel === 'm.replace' && [cite, origin].includes(id)) {
-      return { chunk: id === cite ? [...edits] : [] };
-    }
-    if (rel === 'm.reference' && id === origin) return { chunk: [...sourceMarkers] };
-    if (rel === 'm.reference' && id === destination) return { chunk: [halfB] };
-    throw new Error('Not in test history');
-  });
+  const relations = vi
+    .spyOn(next.mx, 'fetchRelations')
+    .mockImplementation(async (room, id, rel) => {
+      if (room !== roomId) throw new Error('Wrong room');
+      if (rel === 'm.replace' && [cite, origin].includes(id)) {
+        return { chunk: id === cite ? [...edits] : [] };
+      }
+      if (rel === 'm.reference' && id === origin) return { chunk: [...sourceMarkers] };
+      if (rel === 'm.reference' && id === destination) return { chunk: [halfB] };
+      if (rel === 'm.reference') return { chunk: [] };
+      throw new Error('Not in test history');
+    });
   return { ...next, pointRead, relations };
 }
 
@@ -153,7 +180,9 @@ describe('previously observed links on a cold destination', () => {
     next.open();
     await vi.waitFor(() => expect(next.evidence(destination)).toMatchObject(expected));
     expect(next.pointRead.mock.calls.map(([, id]) => id)).not.toContain(ordinary.event_id);
-    const stored = await readMetadata(session);
+    expect(next.pointRead).toHaveBeenCalledTimes(2);
+    expect(next.relations).toHaveBeenCalledTimes(4);
+    const stored = JSON.stringify(await readMetadata(session));
     expect(stored).not.toContain(pair);
     expect(stored).not.toContain('Invented citation');
     expect(stored).not.toContain(ordinary.event_id);
@@ -162,26 +191,47 @@ describe('previously observed links on a cold destination', () => {
   it.each([
     ['edit and unlink', { edits: [edit], sourceMarkers: [tombstone, halfA] }, undefined],
     ['edit only', { edits: [edit] }, [{ kind: 'manual' }]],
-    ['redacted citation', { citations: [{ ...citation, content: {}, unsigned: { redacted_because: redaction } }] }, [{ kind: 'manual' }]],
+    [
+      'redacted citation',
+      { citations: [{ ...citation, content: {}, unsigned: { redacted_because: redaction } }] },
+      [{ kind: 'manual' }],
+    ],
     ['unlink only', { sourceMarkers: [tombstone, halfA] }, [expected[1]]],
-  ] as const)('does not briefly republish superseded evidence (%s)', async (_reason, changes, surviving) => {
-    await observeWarm();
-    const next = cold(changes);
-    const seen: Array<ReturnType<typeof next.evidence>> = [];
-    cleanups.push(threadLinkIndex(next.mx).subscribe(() => seen.push(next.evidence(destination))));
-    next.open();
-    await vi.waitFor(() => {
-      expect(next.relations).toHaveBeenCalledWith(roomId, origin, 'm.reference', expect.anything(), expect.anything());
-      if ('edits' in changes) {
-        expect(next.relations).toHaveBeenCalledWith(roomId, cite, 'm.replace', expect.anything(), expect.anything());
-        expect(threadLinkIndex(next.mx).event(roomId, cite)?.getId()).toBe(cite);
-      }
-      if (surviving) expect(next.evidence(destination)).toMatchObject(surviving);
-      else expect(next.evidence(destination)).toBeUndefined();
-    });
-    const kinds = [...new Set(seen.flatMap((entries) => entries?.map(({ kind }) => kind) ?? []))];
-    expect(kinds).toEqual(surviving?.map((item) => item?.kind) ?? []);
-  });
+  ] as const)(
+    'does not briefly republish superseded evidence (%s)',
+    async (_reason, changes, surviving) => {
+      await observeWarm();
+      const next = cold(changes);
+      const seen: Array<ReturnType<typeof next.evidence>> = [];
+      cleanups.push(
+        threadLinkIndex(next.mx).subscribe(() => seen.push(next.evidence(destination)))
+      );
+      next.open();
+      await vi.waitFor(() => {
+        expect(next.relations).toHaveBeenCalledWith(
+          roomId,
+          origin,
+          'm.reference',
+          expect.anything(),
+          expect.anything()
+        );
+        if ('edits' in changes) {
+          expect(next.relations).toHaveBeenCalledWith(
+            roomId,
+            cite,
+            'm.replace',
+            expect.anything(),
+            expect.anything()
+          );
+          expect(threadLinkIndex(next.mx).event(roomId, cite)?.getId()).toBe(cite);
+        }
+        if (surviving) expect(next.evidence(destination)).toMatchObject(surviving);
+        else expect(next.evidence(destination)).toBeUndefined();
+      });
+      const kinds = [...new Set(seen.flatMap((entries) => entries?.map(({ kind }) => kind) ?? []))];
+      expect(kinds).toEqual(surviving?.map((item) => item?.kind) ?? []);
+    }
+  );
 
   it('waits for a potentially citation-removing encrypted edit without hiding independent evidence', async () => {
     await observeWarm();
@@ -202,35 +252,78 @@ describe('previously observed links on a cold destination', () => {
     expect(next.evidence(destination)?.map(({ kind }) => kind)).toEqual(['manual']);
   });
 
-  it.each(['abort', 'leave', 'clear'] as const)('discards in-flight historical reads on %s', async (cause) => {
-    const session = await observeWarm();
-    const next = cold();
-    const pending = Promise.withResolvers<IEvent>();
-    const fallback = next.pointRead.getMockImplementation()!;
-    next.pointRead.mockImplementation((room, id, opts) =>
-      id === origin ? pending.promise : fallback(room, id, opts)
+  it.each(['abort', 'leave', 'clear'] as const)(
+    'discards in-flight historical reads on %s',
+    async (cause) => {
+      const session = await observeWarm();
+      const next = cold();
+      let deliver: (event: IEvent) => void;
+      const pending = new Promise<IEvent>((resolve) => {
+        deliver = resolve;
+      });
+      const fallback = next.pointRead.getMockImplementation()!;
+      next.pointRead.mockImplementation((room, id, opts) =>
+        id === origin ? pending : fallback(room, id, opts)
+      );
+      next.open();
+      await vi.waitFor(() =>
+        expect(next.pointRead).toHaveBeenCalledWith(roomId, origin, expect.anything())
+      );
+      if (cause === 'abort') next.controller.abort();
+      if (cause === 'clear') await clearRoomCachedContent(session, roomId);
+      if (cause === 'leave') {
+        next.room.updateMyMembership('leave');
+        next.mx.emit(RoomEvent.MyMembership, next.room, 'leave', 'join');
+        next.room.updateMyMembership('join');
+        next.mx.emit(RoomEvent.MyMembership, next.room, 'join', 'leave');
+        await vi.waitFor(async () => expect(JSON.stringify(await readMetadata(session))).not.toContain(cite));
+      }
+      deliver!(a);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(next.evidence(destination)).toBeUndefined();
+      if (cause !== 'abort') {
+        next.stop();
+        const resumed = cold();
+        resumed.open();
+        await vi.waitFor(() => expect(resumed.relations).toHaveBeenCalledTimes(1));
+        expect(resumed.pointRead).not.toHaveBeenCalled();
+      }
+    }
+  );
+
+  it('makes only the normal local relation read on repeated unrelated opens with full hints', async () => {
+    const warm = start();
+    const c = text('$c', 'C');
+    const d = text('$d', 'D');
+    const pair2 = (id: string, root: string) => {
+      const item = marker(id, root);
+      return { ...item, content: { ...item.content, id: 'b'.repeat(64) } };
+    };
+    warm.sync(
+      a, b, c, d, halfA, halfB, pair2('$halfC', '$c'), pair2('$halfD', '$d'),
+      ...Array.from({ length: 24 }, (_unused, i) =>
+        text(`$reference${i}`, `https://matrix.to/#/${roomId}/${destination}`, origin)
+      )
     );
-    next.open();
-    await vi.waitFor(() => expect(next.pointRead).toHaveBeenCalledWith(roomId, origin, expect.anything()));
-    if (cause === 'abort') next.controller.abort();
-    if (cause === 'clear') await clearRoomCachedContent(session, roomId);
-    if (cause === 'leave') {
-      next.room.updateMyMembership('leave');
-      next.mx.emit(RoomEvent.MyMembership, next.room, 'leave', 'join');
-      next.room.updateMyMembership('join');
-      next.mx.emit(RoomEvent.MyMembership, next.room, 'join', 'leave');
-      await vi.waitFor(async () => expect(await readMetadata(session)).not.toContain(cite));
+    await vi.waitFor(async () => {
+      const pointers = (await readMetadata(warm.sessionId)).find((row) => row.threadLinkPointers)?.threadLinkPointers;
+      expect(pointers?.events).toHaveLength(16);
+      expect(pointers?.manualRoots).toHaveLength(4);
+    });
+    warm.stop();
+    const next = cold();
+    for (const id of ['$unrelatedOne', '$unrelatedTwo', '$unrelatedOne']) {
+      next.open(id);
+      // Drain an IndexedDB transaction behind this visit's metadata read before measuring.
+      // eslint-disable-next-line no-await-in-loop
+      await readMetadata(warm.sessionId);
     }
-    pending.resolve(a);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(next.evidence(destination)).toBeUndefined();
-    if (cause !== 'abort') {
-      next.stop();
-      const resumed = cold();
-      resumed.open();
-      await vi.waitFor(() => expect(resumed.relations).toHaveBeenCalledTimes(1));
-      expect(resumed.pointRead).not.toHaveBeenCalled();
-    }
+    expect(next.pointRead).not.toHaveBeenCalled();
+    expect(next.relations.mock.calls.map(([, id, rel]) => [id, rel])).toEqual([
+      ['$unrelatedOne', 'm.reference'],
+      ['$unrelatedTwo', 'm.reference'],
+      ['$unrelatedOne', 'm.reference'],
+    ]);
   });
 
   it('does not hunt for a counterpart when the old session only ever saw the local half', async () => {
