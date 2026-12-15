@@ -8,7 +8,7 @@ import { Menu, Line } from '../../ui/glass/GlassPrimitives';
 import { MenuEntry, MenuGroup } from '../../ui/MenuEntry';
 import { ownDirectionBlock } from '../../ui/directional';
 import { ScrollableMenu, ScrollableMenuRows } from '../../ui/ScrollableMenu.css';
-import { AttachmentCopyLinkItem, hasAttachmentLink } from '../MessageCopyLinkItem';
+import { AttachmentCopyLink, hasAttachmentLink } from '../MessageCopyLinkItem';
 import * as css from './ImageViewer.css';
 
 const DOWNLOAD_LABEL_KEY = {
@@ -153,18 +153,20 @@ export function ImageViewerControls({
                       }}
                     />
                   ))}
-                <MenuEntry
-                  label={t('sharedUi.imageViewer.zoomIn')}
-                  icon={Icons.Plus}
-                  disabled={!canZoom}
-                  onSelect={zoomIn}
-                />
-                <MenuEntry
-                  label={t('sharedUi.imageViewer.zoomOut')}
-                  icon={Icons.Minus}
-                  disabled={!canZoom}
-                  onSelect={zoomOut}
-                />
+                {(
+                  [
+                    ['sharedUi.imageViewer.zoomIn', Icons.Plus, zoomIn],
+                    ['sharedUi.imageViewer.zoomOut', Icons.Minus, zoomOut],
+                  ] as const
+                ).map(([label, icon, onSelect]) => (
+                  <MenuEntry
+                    key={label}
+                    label={t(label)}
+                    icon={icon}
+                    disabled={!canZoom}
+                    onSelect={onSelect}
+                  />
+                ))}
                 <MenuEntry
                   label={fitLabel}
                   aria-label={`${fitLabel} (${percentage})`}
@@ -177,7 +179,7 @@ export function ImageViewerControls({
                   onSelect={fit}
                 />
                 {hasAttachmentLink(attachmentOwner) && (
-                  <AttachmentCopyLinkItem owner={attachmentOwner} onClose={closeMenu} />
+                  <AttachmentCopyLink owner={attachmentOwner} onClose={closeMenu} />
                 )}
               </MenuGroup>
             </div>

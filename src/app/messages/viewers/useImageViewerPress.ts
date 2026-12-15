@@ -40,7 +40,6 @@ export function useImageViewerPress({
   toggleZoom: (offset: Point) => void;
   onSwipe?: (leftward: boolean) => void;
 }) {
-  const pointers = useRef(new Set<number>());
   const start = useRef<
     | {
         id: number;
@@ -74,8 +73,7 @@ export function useImageViewerPress({
     onPointerDown(event: PointerEvent<HTMLElement>) {
       if (event.button !== 0) return;
       click.current = undefined;
-      pointers.current.add(event.pointerId);
-      if (pointers.current.size !== 1 || event.isPrimary === false) {
+      if (start.current || event.isPrimary === false) {
         cancel();
         return;
       }
@@ -103,10 +101,9 @@ export function useImageViewerPress({
       return press.moved;
     },
     onPointerUp(event: PointerEvent<HTMLElement>) {
-      if (!pointers.current.delete(event.pointerId)) return;
       const press = start.current;
-      start.current = undefined;
       if (press?.id !== event.pointerId) return;
+      start.current = undefined;
       const dx = event.clientX - press.point.x;
       const dy = event.clientY - press.point.y;
       if (!press.moved && Math.hypot(dx, dy) < 6) {
@@ -114,13 +111,14 @@ export function useImageViewerPress({
         return;
       }
       cancelTap();
-      if (press.edge || !press.atFit || !atFit) return;
+      if (!press.atFit || !atFit) return;
       if (phone && event.pointerType === 'touch' && dy >= SWIPE_MIN_PX && dy > Math.abs(dx) * 1.25)
         close();
-      else if (Math.abs(dx) >= SWIPE_MIN_PX && Math.abs(dx) > Math.abs(dy)) onSwipe?.(dx < 0);
+      else if (!press.edge && Math.abs(dx) >= SWIPE_MIN_PX && Math.abs(dx) > Math.abs(dy))
+        onSwipe?.(dx < 0);
     },
     onPointerCancel(event: PointerEvent<HTMLElement>) {
-      if (pointers.current.delete(event.pointerId)) cancel();
+      if (start.current?.id === event.pointerId) cancel();
     },
     onClick(event: MouseEvent<HTMLElement>) {
       const area =

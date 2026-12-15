@@ -30,7 +30,7 @@ import { getImageDownloadName } from './imageDownloadName';
 import * as css from './ImageViewer.css';
 
 const ZOOM_STEP = 0.2;
-// The zoom percentage switches between fitting the image and this closer look.
+// A double press switches between fitting the image and this closer look.
 const CLOSE_LOOK_ZOOM = 2;
 const MAX_DOTS = 10;
 
@@ -125,14 +125,6 @@ const keyIsElsewhere = (target: EventTarget | null, viewer: Element | null): boo
  */
 const arrowStep = (rightward: boolean): StepDelta =>
   rightward !== documentIsRightToLeft() ? 1 : -1;
-
-const findImageViewerBackdrop = (modal: HTMLElement): HTMLElement | null => {
-  const overlayRoot = modal.closest('[data-image-viewer-overlay]');
-  if (overlayRoot) {
-    return overlayRoot.querySelector<HTMLElement>('[data-image-viewer-backdrop]');
-  }
-  return modal.ownerDocument.querySelector<HTMLElement>('[data-image-viewer-backdrop]');
-};
 
 /**
  * Shows an image full size with zoom, pan, and a download that can be retried. Given a
@@ -250,7 +242,9 @@ export const ImageViewer = as<'div', ImageViewerProps>(
         const extent = modal.getBoundingClientRect().width;
         if (extent <= 0) return null;
 
-        const backdrop = findImageViewerBackdrop(modal);
+        const backdrop = modal
+          .closest('[data-image-viewer-overlay]')
+          ?.querySelector<HTMLElement>('[data-image-viewer-backdrop]');
         modal.setAttribute('data-swiping', '');
         modal.setAttribute('data-swipe-shadow', '');
         backdrop?.setAttribute('data-swiping', '');
@@ -304,9 +298,7 @@ export const ImageViewer = as<'div', ImageViewerProps>(
             });
             clearStyles();
           },
-          cleanup() {
-            clearStyles();
-          },
+          cleanup: clearStyles,
         };
       },
       [edgeSwipeArea, edgeClosesRef, requestCloseRef]

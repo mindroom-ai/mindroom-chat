@@ -74,9 +74,9 @@ export const ImageViewerImg = style([
 export const GalleryPosition = style({
   position: 'absolute',
   insetBlockStart: 'calc(100% + 12px)',
-  insetInlineStart: '50%',
-  translate: '-50%',
+  insetInline: 0,
   display: 'flex',
+  justifyContent: 'center',
   alignItems: 'center',
   blockSize: 16,
   color: '#a4a8a9',
@@ -86,7 +86,6 @@ export const GalleryPosition = style({
   whiteSpace: 'nowrap',
   pointerEvents: 'none',
   selectors: {
-    '&:dir(rtl)': { translate: '50%' },
     '&[data-floating]': { insetBlockStart: `calc(100% - ${gutter} + 12px)` },
   },
 });
@@ -151,7 +150,7 @@ export const Corner = style({
   },
 });
 
-globalStyle(`${Corner} svg`, { inlineSize: 21, blockSize: 21, strokeWidth: 1.45 });
+globalStyle(`${Corner} svg`, { inlineSize: 21, blockSize: 21 });
 
 export const ImageViewerStep = style({
   inlineSize: 52,

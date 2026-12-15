@@ -78,14 +78,14 @@ export function MessageCopyLinkItem({
 export const hasAttachmentLink = (owner?: EventAttachmentOwner): owner is EventAttachmentOwner =>
   !!owner && !owner.redacted && isConfirmedMatrixEventId(owner.eventId);
 
-/** Copy the link to the original attachment event, not the file URL or an edit. */
-export function AttachmentCopyLinkButton({
+/** Permalink to the original attachment event; a named icon button, or a row in a viewer menu. */
+export function AttachmentCopyLink({
   owner,
   name,
-}: {
-  owner?: EventAttachmentOwner;
-  name: string;
-}) {
+  onClose,
+}: { owner?: EventAttachmentOwner } & (
+  { name: string; onClose?: never } | { name?: never; onClose: () => void }
+)) {
   const client = useMatrixClient();
   if (!hasAttachmentLink(owner)) return null;
   return (
@@ -95,25 +95,6 @@ export function AttachmentCopyLinkButton({
       eventId={owner.eventId}
       getRoom={() => client.getRoom(owner.roomId)}
       attachmentName={name}
-    />
-  );
-}
-
-/** The same attachment permalink in a viewer menu, for the picture currently shown. */
-export function AttachmentCopyLinkItem({
-  owner,
-  onClose,
-}: {
-  owner: EventAttachmentOwner;
-  onClose: () => void;
-}) {
-  const client = useMatrixClient();
-  return (
-    <CopyLinkAction
-      key={`${owner.roomId}/${owner.eventId}`}
-      roomId={owner.roomId}
-      eventId={owner.eventId}
-      getRoom={() => client.getRoom(owner.roomId)}
       onClose={onClose}
     />
   );
