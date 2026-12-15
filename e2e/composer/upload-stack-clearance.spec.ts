@@ -169,6 +169,8 @@ test.describe('short phone Threads view', () => {
     const jump = page.getByRole('button', { name: 'Jump to Latest', exact: true });
     const keyboardHeight = () =>
       page.locator('#root').evaluate((root) => root.getBoundingClientRect().height);
+    // Short enough to cap the uploads, with room for a multiline row and one file-control strip.
+    const shortKeyboardHeight = 460;
 
     await expect(filters).toBeVisible();
     await expect(last).toBeInViewport({ ratio: 1 });
@@ -180,13 +182,16 @@ test.describe('short phone Threads view', () => {
     const names = Array.from({ length: 12 }, (_, i) => `shelf-${i + 1}.txt`);
     await attachFiles(page, composer, 'index.txt', ...names);
     await editor.focus();
-    await page.evaluate(() => window.__setKeyboardViewport?.(420, 0, 'resize'));
-    await expect.poll(keyboardHeight).toBe(420);
+    await page.evaluate(
+      (height) => window.__setKeyboardViewport?.(height, 0, 'resize'),
+      shortKeyboardHeight
+    );
+    await expect.poll(keyboardHeight).toBe(shortKeyboardHeight);
     await jump.click({ timeout: 5_000 });
 
     // Jump can blur the editor; measure the final row with the keyboard taking space again.
     await editor.focus();
-    await expect.poll(keyboardHeight).toBe(420);
+    await expect.poll(keyboardHeight).toBe(shortKeyboardHeight);
     await expect
       .poll(() => scroll.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
       .toBeLessThan(2);
@@ -214,5 +219,7 @@ test.describe('short phone Threads view', () => {
       'true'
     );
     await expect(editor).toHaveText('Here are the shelf labels.');
+    await stack.getByRole('button', { name: 'Cancel Upload', exact: true }).last().click();
+    await expect(stack.getByRole('button', { name: '12 Files', exact: true })).toBeVisible();
   });
 });
