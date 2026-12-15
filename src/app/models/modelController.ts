@@ -175,8 +175,6 @@ const roomCatalogOf = (catalog: Catalog): RoomCatalog => ({
   ...(supportsRootModel(catalog) && { supportsRootModel: true }),
   inherited: catalog.response.selection.inherited,
 });
-const roomCatalogsOf = (catalogs: Iterable<Catalog>): RoomCatalog[] =>
-  [...catalogs].map(roomCatalogOf);
 const mergeRuntimeCatalogs = <T extends RoomCatalog>(
   previous: readonly T[],
   incoming: readonly T[]
@@ -1358,7 +1356,7 @@ export class ModelController {
     // behind a button no composer shows while each of its runtimes and all their agents do.
     const shown = scope.listeners.size > 0;
     const verified =
-      (scope.catalogs.size ? roomCatalogsOf(scope.catalogs.values()) : scope.kept) ?? [];
+      (scope.catalogs.size ? [...scope.catalogs.values()].map(roomCatalogOf) : scope.kept) ?? [];
     const kept = verified.filter((catalog) =>
       hasJoinedModelAgent(this.mx, scope.room, catalog.runtime, catalog.agentUserIds)
     );
