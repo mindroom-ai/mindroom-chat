@@ -8,8 +8,8 @@ import { Label as MenuEntryLabel } from '../../ui/MenuEntry.css';
 import { glassDenseOverBackdrop } from '../../ui/styles/Glass.css';
 import { roomArea, shortRoomArea } from '../../ui/styles/roomArea.css';
 import {
-  CardComposerGutter,
   composerGutter,
+  ComposerInsets,
   Footer,
   headerInset,
   Overview as FilterSlot,
@@ -131,7 +131,7 @@ export const RoomBadge = style([
 
 export const ComposerDock = style([
   Footer,
-  CardComposerGutter,
+  ComposerInsets,
   {
     display: 'flex',
     flexDirection: 'column',

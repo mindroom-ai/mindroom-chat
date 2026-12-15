@@ -720,7 +720,6 @@ export function RoomView(props: RoomViewProps) {
       <ConversationLayout
         room={room}
         threadOverview={viewMode !== 'classic'}
-        compact={roomTimelineViewMode === 'compact'}
         areaRef={areaRef}
         // The plugins' slot shows under the header people see: the column's as it fills.
         header={(headerRef) => (

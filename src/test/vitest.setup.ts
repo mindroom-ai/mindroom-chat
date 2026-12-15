@@ -163,7 +163,7 @@ vi.mock('../app/ui/styles/RoomOverlay.css', () => ({
   Footer: 'room-footer',
   FooterOnPhone: 'room-footer-on-phone',
   DockRow: 'room-dock-row',
-  CardComposerGutter: 'card-composer-gutter',
+  ComposerInsets: 'composer-insets',
   composerGutter: '16px',
   DockBars: 'room-dock-bars',
   Overview: 'room-overview',

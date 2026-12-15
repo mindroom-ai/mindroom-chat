@@ -101,11 +101,10 @@ describe('the dock styles', () => {
 
   it('moves both the lane and the standalone float to inline-end in compact areas without visible Following', async () => {
     await withCssRules(async (rules) => {
-      const { config } = await import('folds');
       const { RoomArea } = await import('./RoomView.css');
       const { JumpToLatestFloat } = await import('../timeline/RoomTimeline.css');
       const { Following } = await import('../timeline/RoomViewFollowing.css');
-      const { DockRow, jumpLane } = await import('../ui/styles/RoomOverlay.css');
+      const { DockRow, composerGutter, jumpLane } = await import('../ui/styles/RoomOverlay.css');
       const { compactJumpArea } = await import('../ui/styles/roomArea.css');
       const { shortViewport } = await import('../ui/styles/shortViewport');
       const ruleFor = (selector: string) => rules.find((css) => css.selector === selector)?.rule;
@@ -116,7 +115,7 @@ describe('the dock styles', () => {
       const columns = { gridTemplateColumns: `minmax(0, 1fr) ${jumpLane}` };
       const float = {
         insetInlineStart: 'auto',
-        insetInlineEnd: config.space.S400,
+        insetInlineEnd: composerGutter,
         marginInline: 0,
         inlineSize: 'max(44px, 2rem)',
         justifyContent: 'center',
