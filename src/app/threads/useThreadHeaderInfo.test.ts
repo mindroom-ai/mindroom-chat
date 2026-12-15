@@ -112,8 +112,9 @@ const renderHookHarness = (
 } => {
   let latestSnapshot: ThreadHeaderInfo | undefined;
   let renderer!: ReactTestRenderer;
+  const emptySlotEvents: MatrixEvent[] = [];
   mockedUseStateEvents.mockImplementation((_room, type) =>
-    type === MINDROOM_SCHEDULED_TASK_EVENT ? getEvents() : []
+    type === MINDROOM_SCHEDULED_TASK_EVENT ? getEvents() : emptySlotEvents
   );
 
   const onRender = (value: ThreadHeaderInfo) => {
@@ -329,6 +330,37 @@ describe('useThreadHeaderInfo', () => {
     });
 
     renderer.unmount();
+  });
+
+  it('expires mixed schedules without new task state', () => {
+    const events = [
+      makeScheduledTaskEvent(
+        { threadId: '$root', executeAt: '2026-04-04T18:00:01.500Z' },
+        'once-1'
+      ),
+      makeScheduledTaskEvent({ threadId: '$root', cronDescription: 'At 09:00' }, 'cron'),
+      makeScheduledTaskEvent(
+        { threadId: '$root', executeAt: '2026-04-04T18:00:03.750Z' },
+        'once-2'
+      ),
+    ];
+    const { getSnapshot, renderer } = renderHookHarness(createRoom(), '$root', () => events);
+    try {
+      expect(getSnapshot().scheduledDisplayText).toBe('3 scheduled tasks');
+      act(() => {
+        vi.advanceTimersByTime(1_500);
+      });
+      expect(getSnapshot().scheduledDisplayText).toBe('2 scheduled tasks');
+      act(() => {
+        vi.advanceTimersByTime(2_250);
+      });
+      expect(getSnapshot()).toMatchObject({
+        scheduledTaskCount: 1,
+        scheduledDisplayText: 'At 09:00',
+      });
+    } finally {
+      act(() => renderer.unmount());
+    }
   });
 
   it('updates the countdown text as time advances', () => {

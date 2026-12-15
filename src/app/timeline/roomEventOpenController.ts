@@ -363,6 +363,7 @@ export const useRoomEventOpenController = (opts: {
             const retryScrollToMountedTarget = () => {
               const cur = optsRef.current;
               if (!cur.alive() || threadJumpGenerationRef.current !== generation) return;
+              if (context?.isCurrentRoute?.() === false) return;
               const retryTarget = getEventElementById(cur.scrollRef.current, evtId);
               if (retryTarget) {
                 cur.scrollToElement(retryTarget, { behavior, align: 'center', stopInView });
@@ -426,6 +427,7 @@ export const useRoomEventOpenController = (opts: {
         const [err, threadEventTimeline] = await to(
           mx.getEventTimeline(currentThreadTimelineSet, evtId)
         );
+        if (context?.isCurrentRoute?.() === false) return;
         if (err || !threadEventTimeline) {
           onScroll?.(false);
           return;

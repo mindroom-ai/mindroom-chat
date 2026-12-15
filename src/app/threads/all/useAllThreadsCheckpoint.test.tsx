@@ -10,6 +10,7 @@ import {
   KnownMembership,
   MatrixEvent,
   MatrixEventEvent,
+  NotificationCountType,
   Room,
   RoomEvent,
   RoomStateEvent,
@@ -21,7 +22,9 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import { PaneCollapsedContext } from '../../lib/hooks/usePaneCollapsed';
 import { allRoomsAtom } from '../../matrix/state/roomList';
+import { MINDROOM_ACTIVE_RUNS_EVENT } from '../../matrix/protocol/activeRunsContract';
 import { MINDROOM_TOOL_APPROVAL_RESPONSE_EVENT } from '../../matrix/protocol/toolApproval';
 import {
   SAVED_THREAD_RECEIPT_TARGET_TS_KEY,
@@ -103,11 +106,13 @@ import { hasLoadedEveryThreadReply } from '../../event-store/threads/threadUtils
 import { loadRoomThreads, roomThreadListIsListed } from '../../event-store/threads/roomThreadList';
 import type { ScrollAnchorMemory, ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
 import {
+  applyCrossRoomThreadIndexBatch,
   crossRoomThreadIndexAtom,
   getCrossRoomThreadIndexKey,
   type CrossRoomThreadIndexEntry,
 } from '../cross-room/crossRoomThreadIndex';
 import { useCrossRoomThreadIndex } from '../cross-room/useCrossRoomThreadIndex';
+import { QUESTION_WAITS_MS } from '../cross-room/threadSignals';
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { createInitializedThreadForRoot } from '../../event-store/sdk/threadBootstrapSdk';
 import { restoreCachedRoomThreads } from '../../event-store/sdk/roomTimelineSdk';
@@ -118,10 +123,13 @@ import * as detached from '../../matrix/client/detachedEventDecryption';
 import * as eventRepository from '../../event-store/cache/eventRepository';
 import * as windowReader from './allThreadsCheckpointWindow';
 import * as checkpointModel from './allThreadsCheckpointModel';
+import * as checkpointProjections from './allThreadsProjection';
+import * as allThreadsModel from './allThreadsModel';
 import { useAllThreadsCheckpoint } from './useAllThreadsCheckpoint';
 import { createAllThreadsRoomSnapshot } from './allThreadsRoomSnapshot';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
 import { createDefaultThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
+import { QUIET_AFTER_MS } from '../../event-store/threads/threadWorkflow';
 
 vi.mock('../../composer/RoomInput', () => ({ RoomInput: () => null }));
 vi.mock('../../event-store/cache/db/cacheStoreLegacyWipe', () => ({
@@ -142,13 +150,17 @@ const ORCHARD = '!orchard:example.org';
 const GARDEN = '!garden:example.org';
 const ME = '@grower:example.org';
 
-const setup = (paused = false, freeText = '', lazyLoadMembers = false, checkWaiting = false) => {
+const setup = (
+  paused = false,
+  freeText = '',
+  lazyLoadMembers = false,
+  checkWaiting = false,
+  roomIds = [ORCHARD, GARDEN]
+) => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
   vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
   vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [] });
-  const roomById = new Map(
-    [ORCHARD, GARDEN].map((id) => [id, new Room(id, mx, ME, { lazyLoadMembers })])
-  );
+  const roomById = new Map(roomIds.map((id) => [id, new Room(id, mx, ME, { lazyLoadMembers })]));
   roomById.forEach((room) => {
     room.updateMyMembership(KnownMembership.Join);
     mx.store.storeRoom(room);
@@ -3544,8 +3556,8 @@ it.each([
 
 // Mount the actual list consumers, without any card or viewport. A fresh client has
 // no saved SDK sync. Leave both the room listing and /messages outstanding.
-const coldVisit = (children = [ORCHARD]) => {
-  const client = setup();
+const coldVisit = (children = [ORCHARD], roomIds?: string[]) => {
+  const client = setup(false, '', false, false, roomIds);
   const { store, roomById, mx } = client;
   vi.mocked(mx.http.authedRequest).mockReturnValue(new Promise(() => {}));
   const room = roomById.get(ORCHARD)!;
@@ -4079,6 +4091,536 @@ const trackCheckpointProjections = () => {
   });
   return projected;
 };
+
+const sectionAgentMember = (room: Room) => {
+  const agent = '@mindroom_gardener:example.org';
+  const member = new MatrixEvent({
+    type: StateEvent.RoomMember,
+    room_id: room.roomId,
+    sender: agent,
+    state_key: agent,
+    content: { membership: KnownMembership.Join },
+  });
+  room.currentState.setStateEvents([member]);
+  return member;
+};
+
+it.each(['thread update', 'sync reset'])(
+  'moves a read All Threads card into Quiet when only its SDK highlight count clears (%s)',
+  async (source) => {
+    const { room, multi, store } = coldVisit();
+    const member = sectionAgentMember(room);
+    store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout: 'group' });
+    const row = fact('$root', 'Old orchard notes');
+    row.activity = Date.now() - QUIET_AFTER_MS - 60_000;
+    row.presentation.mentionsViewer = false;
+    await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [row]);
+    room.setThreadUnreadNotificationCount(row.id, NotificationCountType.Highlight, 1);
+
+    const view = multi('all');
+    await waitFor(() => expect(view.result.current.checkpoint.restored).toBe(true));
+    const current = () => view.result.current;
+    const key = getCrossRoomThreadIndexKey(ORCHARD, row.id);
+    const sectionOf = () =>
+      current().result.sections.find(({ rootIds }) => rootIds.includes(key))?.id;
+    const { entries, roots } = current().checkpoint;
+    expect(current().result.effectiveFilterState.waiting).toBeUndefined();
+    expect(entries[0]?.isUnread).toBe(false);
+    expect(sectionOf()).toBe('needsYou');
+
+    const highlighted = current().result;
+    act(() => {
+      room.setThreadUnreadNotificationCount(row.id, NotificationCountType.Total, 1);
+      room.setThreadUnreadNotificationCount(row.id, NotificationCountType.Highlight, 2);
+      room.setThreadUnreadNotificationCount('$not-listed', NotificationCountType.Highlight, 1);
+      room.resetThreadUnreadNotificationCountFromSync([row.id]);
+    });
+    expect(current().result).toBe(highlighted);
+    act(() => {
+      if (source === 'thread update')
+        room.setThreadUnreadNotificationCount(row.id, NotificationCountType.Highlight, 0);
+      else room.resetThreadUnreadNotificationCountFromSync();
+    });
+    expect.soft(sectionOf()).toBe('quiet');
+    const { metaVersion, result } = current();
+    act(() => {
+      room.client.emit(
+        RoomStateEvent.Members,
+        member,
+        room.currentState,
+        room.getMember(member.getStateKey()!)!
+      );
+    });
+    await waitFor(() => expect(current().metaVersion).toBeGreaterThan(metaVersion));
+    expect(sectionOf()).toBe('quiet');
+    expect(current().result).toBe(result);
+    expect(current().checkpoint.entries).toBe(entries);
+    expect(current().checkpoint.roots).toBe(roots);
+  }
+);
+
+it('keeps Sections highlights current as roots, rooms and visibility change', async () => {
+  const { room, space, store, wrapper: Wrapper } = coldVisit();
+  const sections = getCompactRoomSectionsAtom(ME);
+  store.set(sections, { type: 'SET_LAYOUT', layout: 'group' });
+  sectionAgentMember(room);
+  const key = getCrossRoomThreadIndexKey(ORCHARD, '$root');
+  const card = () => new MatrixEvent({ ...root().event, sender: ME });
+  liveBench(room.client.getRoom(GARDEN)!, '$existing');
+  room.client.reEmitter.reEmit(room, [RoomEvent.Receipt]);
+  let paused = false;
+  const view = renderHook(() => useAllThreadsController(ALL_THREADS_SCOPE), {
+    wrapper: ({ children }) => (
+      <Wrapper>
+        <PaneCollapsedContext.Provider value={paused}>{children}</PaneCollapsedContext.Provider>
+      </Wrapper>
+    ),
+  });
+  const current = () => view.result.current;
+  const bucket = () => current().result.sections.find(({ rootIds }) => rootIds.includes(key))?.id;
+  const highlight = (target: Room, count: number) =>
+    target.setThreadUnreadNotificationCount('$root', NotificationCountType.Highlight, count);
+  await waitFor(() => expect(current().checkpoint.restored).toBe(true));
+  const originalListener = room.listeners(RoomEvent.UnreadNotifications);
+  expect(originalListener).toHaveLength(1);
+  expect(current().roomLatestActivityTs.has(ORCHARD)).toBe(false);
+  const beforeReceipt = current().result;
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    act(() =>
+      room.addReceipt(
+        new MatrixEvent({
+          type: 'm.receipt',
+          room_id: ORCHARD,
+          content: { '$not-listed': { 'm.read': { [ME]: { ts: Date.now() } } } },
+        })
+      )
+    );
+    await act(() => vi.advanceTimersByTimeAsync(300));
+  } finally {
+    vi.useRealTimers();
+  }
+  expect.soft(current().result).toBe(beforeReceipt);
+  act(() => highlight(room, 1)); // The root's first visible projection must see the existing count.
+  await act(async () => {
+    const event = card();
+    await room.addLiveEvents([event], { addToState: false });
+    room.client.emit(RoomEvent.Timeline, event, room, false, false, {
+      liveEvent: true,
+      timeline: room.getLiveTimeline(),
+    });
+  });
+  await waitFor(() => expect(bucket()).toBe('needsYou'));
+  expect(room.listeners(RoomEvent.UnreadNotifications)).toEqual(originalListener);
+  act(() => highlight(room, 0));
+  expect(bucket()).toBe('quiet');
+
+  paused = true;
+  view.rerender();
+  expect(room.listenerCount(RoomEvent.UnreadNotifications)).toBe(0);
+  act(() => highlight(room, 1));
+  paused = false;
+  view.rerender();
+  expect(bucket()).toBe('needsYou');
+
+  const replacement = new Room(ORCHARD, room.client, ME);
+  replacement.updateMyMembership(KnownMembership.Join);
+  sectionAgentMember(replacement);
+  await replacement.addLiveEvents([card()], { addToState: false });
+  await act(async () => {
+    room.client.store.storeRoom(replacement);
+    store.set(roomToParentsAtom, {
+      type: 'PUT',
+      parent: space.roomId,
+      children: [ORCHARD, GARDEN],
+      chatRoom: false,
+    });
+  });
+  await waitFor(() => expect(bucket()).toBe('quiet'));
+  expect(room.listenerCount(RoomEvent.UnreadNotifications)).toBe(0);
+  expect(replacement.listenerCount(RoomEvent.UnreadNotifications)).toBe(1);
+  act(() => highlight(replacement, 1));
+  expect(bucket()).toBe('needsYou');
+  act(() => store.set(sections, { type: 'SET_LAYOUT', layout: 'list' }));
+  expect(replacement.listenerCount(RoomEvent.UnreadNotifications)).toBe(0);
+  const list = current().result;
+  act(() => replacement.resetThreadUnreadNotificationCountFromSync());
+  expect(current().result).toBe(list);
+  act(() => store.set(sections, { type: 'SET_LAYOUT', layout: 'group' }));
+  expect(bucket()).toBe('quiet');
+});
+
+it('updates All Threads sections when an old question is answered with Waiting unfiltered', async () => {
+  const { room, multi, store } = coldVisit();
+  const { root, question } = await saveQuestion(Date.now() - QUIET_AFTER_MS - 60_000);
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      type: StateEvent.RoomMember,
+      room_id: ORCHARD,
+      sender: question.sender,
+      state_key: question.sender,
+      content: { membership: KnownMembership.Join },
+    }),
+  ]);
+  store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout: 'group' });
+  const view = multi('all');
+  const key = getCrossRoomThreadIndexKey(ORCHARD, '$root');
+  const sectionOf = () =>
+    view.result.current.result.sections.find(({ rootIds }) => rootIds.includes(key))?.id;
+  await waitFor(() => expect(sectionOf()).toBe('needsYou'));
+
+  const filter = roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE));
+  act(() => store.set(filter, { ...createDefaultThreadFilterState(), waiting: 'exclude' }));
+  expect(view.result.current.displayKeys).not.toContain(key);
+  const filtered = view.result.current.result;
+  act(() => room.setThreadUnreadNotificationCount('$root', NotificationCountType.Highlight, 1));
+  expect.soft(view.result.current.result).toBe(filtered);
+  act(() => {
+    room.resetThreadUnreadNotificationCountFromSync();
+    store.set(filter, createDefaultThreadFilterState());
+  });
+  expect(sectionOf()).toBe('needsYou');
+
+  const answer = new MatrixEvent({
+    ...root.event,
+    event_id: '$answer',
+    type: 'm.reaction',
+    content: { 'm.relates_to': { rel_type: 'm.annotation', event_id: '$question', key: '🪵' } },
+  });
+  act(() => {
+    room.getUnfilteredTimelineSet().relations.aggregateChildEvent(answer);
+    room.client.emit(ClientEvent.Event, answer);
+  });
+  await waitFor(() => expect(sectionOf()).toBe('quiet'));
+});
+
+it('bounds live All Threads work with 6000 rows across 200 rooms', async () => {
+  const ids = [ORCHARD, GARDEN, ...Array.from({ length: 198 }, (_, i) => `!room${i}:example.org`)];
+  const { room, multi, store, wrapper } = coldVisit([ORCHARD], ids);
+  const mx = room.client;
+  const { root: ownRoot, question, now } = await saveQuestion();
+  const original = new MatrixEvent(question);
+  await room.addLiveEvents([ownRoot, original], { addToState: false });
+  const member = new MatrixEvent({
+    ...ownRoot.event,
+    event_id: '$member',
+    type: StateEvent.RoomMember,
+    state_key: ME,
+    content: { membership: KnownMembership.Join },
+  });
+  room.currentState.setStateEvents([member]);
+  const live = liveEntry(room);
+  const stop = [keepUnthreadedReceiptEvents(mx), keepSyncedEdits(mx)];
+  onTestFinished(() => stop.forEach((dispose) => dispose()));
+  const filter = roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE));
+  const waitingFilter = { ...createDefaultThreadFilterState(), waiting: 'include' as const };
+  const sections = getCompactRoomSectionsAtom(ME);
+  store.set(sections, { type: 'SET_LAYOUT', layout: 'group' });
+  sectionAgentMember(room);
+  await Promise.all(
+    ids.map((id) => {
+      const sdk = mx.getRoom(id)!;
+      vi.mocked(sdk.fetchRoomThreads).mockResolvedValue(undefined);
+      for (let i = 0; i < 5; i++) liveBench(sdk, `$live${i}`, `Standalone ${i}`);
+      return seedFacts(
+        captureAllThreadsWriteLease(SESSION, id),
+        Array.from({ length: id === ORCHARD ? 24 : 25 }, (_, i) =>
+          fact(`$cached${i}`, `Cached ${i}`)
+        )
+      );
+    })
+  );
+  await saveRoomEventsToCache(SESSION, GARDEN, [
+    { ...root().event, room_id: GARDEN, event_id: '$cached0', sender: ME },
+  ]);
+  const detachedKey = getCrossRoomThreadIndexKey(GARDEN, '$cached0');
+  await saveLocation({
+    scrollTop: 0,
+    anchors: [{ roomId: GARDEN, rootId: '$cached0', offset: 0 }],
+  });
+
+  // Sync forwards the Room's receipt to the MatrixClient; the index listens on the Room.
+  mx.reEmitter.reEmit(room, [RoomEvent.Receipt]);
+  renderHook(useCrossRoomThreadIndex, { wrapper });
+  const projected = trackCheckpointProjections();
+  const filters = vi.spyOn(allThreadsModel, 'filterAndSortMultiRoomThreads');
+  const create = checkpointProjections.createCheckpointProjections;
+  let validating = false;
+  const reads = new Map<string, [number, number]>();
+  let fullRefresh = false;
+  vi.spyOn(checkpointProjections, 'createCheckpointProjections').mockImplementation(() => {
+    const projections = create();
+
+    return {
+      ...projections,
+      forRoom(...args) {
+        const reader = (fullRefresh ? create() : projections).forRoom(...args);
+        return {
+          ...reader,
+          read(...inputs) {
+            validating = true;
+            try {
+              return reader.read(...inputs);
+            } finally {
+              validating = false;
+            }
+          },
+        };
+      },
+    };
+  });
+  const sectionWork = ids.map((id) => {
+    const sdk = mx.getRoom(id)!;
+    const count =
+      <T,>(read: (eventId: string) => T, i: 0 | 1) =>
+      (eventId: string) => {
+        if (validating) {
+          const total: [number, number] = reads.get(id) ?? [0, 0];
+          total[i]++;
+          reads.set(id, total);
+        }
+        return read(eventId);
+      };
+    const getThread = count(sdk.getThread.bind(sdk), 0);
+    const findEvent = count(sdk.findEventById.bind(sdk), 1);
+    vi.spyOn(sdk, 'getThread').mockImplementation(getThread);
+    vi.spyOn(sdk, 'findEventById').mockImplementation(findEvent);
+    return {
+      read: vi.spyOn(sdk, 'getThreadUnreadNotificationCount'),
+      add: vi.spyOn(sdk, 'on'),
+      remove: vi.spyOn(sdk, 'removeListener'),
+    };
+  });
+  type View = ReturnType<typeof useAllThreadsController>;
+  const frames: View['checkpoint'][] = [];
+  const writes = vi.spyOn(eventRepository, 'saveAllThreadsFacts');
+  const settleWrites = async () => {
+    await Promise.all(writes.mock.results.map(({ value }) => value));
+    writes.mockClear();
+  };
+  const view = multi('all', undefined, ({ checkpoint }) => frames.push(checkpoint));
+  const current = () => view.result.current;
+  const card = () => current().result.entryByKey.get(live.key)!;
+  await waitFor(
+    () => {
+      expect(current().isSettled).toBe(true);
+      expect(current().checkpoint.entries).toHaveLength(6000);
+      expect(current().checkpoint.roots?.get(detachedKey)?.root?.event?.getId()).toBe('$cached0');
+      expect(store.get(crossRoomThreadIndexAtom).entries.get(live.key)?.isUnread).toBe(true);
+    },
+    { timeout: 10000 }
+  );
+  await act(async () => {
+    window.dispatchEvent(new Event('pagehide'));
+    await settleWrites();
+  });
+  const untouched = () => current().checkpoint.entries.find(({ key }) => key === detachedKey);
+  const originalSibling = untouched();
+  expect(card().isUnread).toBe(true);
+  expect(current().displayKeys).toHaveLength(6000);
+  expect(current().sectionsEnabled).toBe(true);
+  const profile = async (name: string, change: () => void) => {
+    const before = current().checkpoint;
+    projected.length = frames.length = 0;
+    filters.mockClear();
+    reads.clear();
+    sectionWork.forEach(({ read, add, remove }) => {
+      read.mockClear();
+      add.mockClear();
+      remove.mockClear();
+    });
+    const start = performance.now();
+    act(change);
+    for (const ms of [150, 150, 250]) {
+      // Separate each existing coalescing and persistence timer to observe every publication.
+      // eslint-disable-next-line no-await-in-loop
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+        await settleWrites();
+      });
+    }
+    const changes = (field: 'entries' | 'roots') =>
+      frames.filter((frame, i) => frame[field] !== (frames[i - 1] ?? before)[field]).length;
+    const total = (i: number) => [...reads.values()].reduce((n, pair) => n + pair[i]!, 0);
+    const counts = {
+      rooms: reads.size,
+      getThread: total(0),
+      findEventById: total(1),
+      projected: projected.length,
+      entries: changes('entries'),
+      roots: changes('roots'),
+      filterSort: filters.mock.calls.length,
+      highlightReads: sectionWork.reduce(
+        (n, { read }) =>
+          n + read.mock.calls.filter(([, type]) => type === NotificationCountType.Highlight).length,
+        0
+      ),
+      subscribed: sectionWork.reduce(
+        (n, { add }) =>
+          n + add.mock.calls.filter(([type]) => type === RoomEvent.UnreadNotifications).length,
+        0
+      ),
+      unsubscribed: sectionWork.reduce(
+        (n, { remove }) =>
+          n + remove.mock.calls.filter(([type]) => type === RoomEvent.UnreadNotifications).length,
+        0
+      ),
+    };
+    console.info(
+      'All Threads profile',
+      name,
+      counts,
+      `${Math.round(performance.now() - start)} ms`
+    );
+    expect(untouched()).toBe(originalSibling);
+    return counts;
+  };
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  try {
+    const receipt = await profile('receipt', () => {
+      const event = new MatrixEvent({
+        type: 'm.receipt',
+        room_id: ORCHARD,
+        content: { $question: { 'm.read': { [ME]: { thread_id: '$root', ts: now } } } },
+      });
+      room.addReceipt(event);
+    });
+    expect(card().isUnread).toBe(false);
+    expect(store.get(crossRoomThreadIndexAtom).entries.get(live.key)?.isUnread).toBe(false);
+    const edit = await profile('edit and repeated member state', () => {
+      const text = 'Pick a cedar tray';
+      const replacement = new MatrixEvent({
+        ...reply('$edit', now, `* ${text}`, {
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$question' },
+          'm.new_content': { ...question.content, body: text },
+        }).event,
+        sender: question.sender,
+      });
+      original.makeReplaced(replacement);
+      mx.emit(ClientEvent.Event, replacement);
+      mx.emit(RoomStateEvent.Members, member, room.currentState, room.getMember(ME)!);
+    });
+    expect(card().threadRecord.presentation.latestReplyPreviewText).toBe('Pick a cedar tray');
+    expect(current().displayKeys).toHaveLength(6000);
+    act(() => {
+      store.set(sections, { type: 'SET_LAYOUT', layout: 'list' });
+      store.set(filter, waitingFilter);
+    });
+    expect(current().displayKeys).toEqual([live.key]);
+    const waiting = await profile('waiting answer', () => {
+      const answer = new MatrixEvent({
+        ...ownRoot.event,
+        event_id: '$reaction',
+        type: 'm.reaction',
+        content: { 'm.relates_to': { rel_type: 'm.annotation', event_id: '$question', key: '🪵' } },
+      });
+      room.getUnfilteredTimelineSet().relations.aggregateChildEvent(answer);
+      mx.emit(ClientEvent.Event, answer);
+    });
+    expect(current().displayKeys).toEqual([]);
+    const rescan = await profile('equivalent standalone scan', () => {
+      const topic = new MatrixEvent({
+        ...ownRoot.event,
+        event_id: '$topic',
+        type: 'm.room.topic',
+        state_key: '',
+        content: { topic: 'Plants' },
+      });
+      mx.emit(RoomEvent.Timeline, topic, room, false, false, {
+        liveEvent: true,
+        timeline: room.getLiveTimeline(),
+      });
+    });
+    const skipped = await profile('skipped index publication', () => {
+      store.set(crossRoomThreadIndexAtom, (snapshot) => {
+        const entry = snapshot.entries.get(live.key)!;
+        const intermediate = applyCrossRoomThreadIndexBatch(snapshot, {
+          upserts: [{ ...entry, summaryText: 'Intermediate' }],
+        });
+        // Only the last batch reaches React, so its coverage cannot justify scoped reads.
+        return applyCrossRoomThreadIndexBatch(intermediate, { upserts: [entry] });
+      });
+    });
+    act(() => store.set(filter, { ...createDefaultThreadFilterState(), freeText: 'cedar' }));
+    expect(current().displayKeys).toEqual([live.key]);
+    act(() => store.set(filter, createDefaultThreadFilterState()));
+    expect(current().displayKeys[0]).toBe(live.key);
+    const before = current();
+    fullRefresh = true;
+    act(() => before.checkpoint.refresh?.());
+    const visibleRows = (view: View) =>
+      view.checkpoint.entries.map((entry) => [
+        entry.key,
+        entry.summaryText,
+        entry.isUnread,
+        entry.lastActivityTs,
+        entry.threadRecord.presentation.latestReplyPreviewText,
+      ]);
+    expect(visibleRows(current())).toEqual(visibleRows(before));
+    expect(current().displayKeys).toEqual(before.displayKeys);
+    expect.soft(receipt).toMatchObject({ rooms: 1, entries: 1, roots: 1, filterSort: 1 });
+    expect.soft(receipt.getThread + receipt.findEventById).toBeLessThan(600);
+    expect.soft(edit.filterSort).toBe(1);
+    for (const change of [receipt, edit]) {
+      expect.soft(change).toMatchObject({ subscribed: 0, unsubscribed: 0 });
+      expect.soft(change.highlightReads).toBeLessThan(6100);
+    }
+    expect.soft(waiting.filterSort).toBe(1);
+    expect.soft(rescan).toMatchObject({ projected: 0, entries: 0, roots: 0, filterSort: 0 });
+    expect.soft(skipped.rooms).toBe(ids.length);
+  } finally {
+    vi.useRealTimers();
+  }
+}, 20000);
+
+it('expires active runs and detached waiting signals without another SDK notification', async () => {
+  const { room, multi, store } = coldVisit();
+  const { question } = await saveQuestion(Date.now() - QUESTION_WAITS_MS + 60_000);
+  const view = multi('all');
+  const streaming = () =>
+    view.result.current.checkpoint.entries[0]?.threadRecord.status.isStreaming;
+  await waitFor(() => expect(streaming()).toBe(false));
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  try {
+    act(() =>
+      store.set(roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE)), {
+        ...createDefaultThreadFilterState(),
+        waiting: 'include',
+      })
+    );
+    expect(view.result.current.displayKeys).toHaveLength(1);
+    const now = Date.now();
+    const agent = '@mindroom_gardener:example.org';
+    const active = new MatrixEvent({
+      ...root().event,
+      sender: agent,
+      state_key: agent,
+      type: MINDROOM_ACTIVE_RUNS_EVENT,
+      origin_server_ts: now,
+      event_id: '$active',
+      content: { version: 1, updated_at: now, ttl_ms: 30_000, threads: [{ thread_id: '$root' }] },
+    });
+    act(() => {
+      room.currentState.setStateEvents([active]);
+      room.client.emit(RoomStateEvent.Events, active, room.currentState, null);
+    });
+    act(() => {
+      vi.advanceTimersByTime(150);
+    });
+    expect(streaming()).toBe(true);
+    act(() => {
+      vi.advanceTimersByTime(30_001 - 150);
+    });
+    expect(streaming()).toBe(false);
+    expect(view.result.current.displayKeys).toHaveLength(1);
+    act(() => {
+      vi.advanceTimersByTime(question.origin_server_ts + QUESTION_WAITS_MS - Date.now());
+    });
+    expect(view.result.current.displayKeys).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it('reuses earlier All rows across partial listing pages', async () => {
   const { mx, roomById, page, entries } = setup();
