@@ -617,7 +617,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
 
         // Storage can stall independently of the homeserver. Start server loading now;
         // only a cache result already available at the join may guide pagination.
-        const load = async () => {
+        const load = async (cache: Promise<void>) => {
           try {
             const shouldContinue = await runThreadOpenSdkBootstrap({
               debugTraceId,
@@ -677,12 +677,16 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
               firstPaint.ready();
             scheduleWarmContent();
             if (!isCurrentThreadOpen()) return;
-            // Focus a root permalink after bootstrap, even if no reply page is needed.
-            if (
-              eventId === threadId &&
-              (shouldContinue || readRows().some((event) => event.getId() === threadId))
-            )
-              await targetSession.load();
+            if (eventId === threadId) {
+              const hasRoot = () => readRows().some((event) => event.getId() === threadId);
+              if (shouldContinue || hasRoot()) await targetSession.load();
+              else {
+                // Offline, the existing cache read can supply the root after bootstrap fails.
+                void cache.then(() => {
+                  if (isCurrentThreadOpen() && hasRoot()) void targetSession.load();
+                });
+              }
+            }
             if (!shouldContinue) return;
             liveProgressed = true;
             const cachedPage =
@@ -759,10 +763,10 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           } else {
             threadOpenSeedSession.applyInitialRoomThreadSeed();
           }
-          void startCache().catch(() =>
+          const cache = startCache().catch(() =>
             logTimelineDebug(debugTraceId, 'thread-cache-hydrate-error')
           );
-          void load().catch(() => logTimelineDebug(debugTraceId, 'thread-open-error'));
+          void load(cache).catch(() => logTimelineDebug(debugTraceId, 'thread-open-error'));
         };
         // React can start the open effect inside the native click, and Chromium
         // keeps its event priority through microtasks. Start work after the slide's first frame.

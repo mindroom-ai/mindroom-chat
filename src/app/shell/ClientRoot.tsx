@@ -26,6 +26,7 @@ import { SplashScreen } from '../ui/splash/SplashScreen';
 import { MindRoomSplashScreen } from '../ui/splash/BrandedSplashScreen';
 import { ServerConfigsLoader } from '../matrix/ServerConfigsLoader';
 import { useClientConfig } from '../config/useClientConfig';
+import { reloadForNewVersion } from '../config/appUpdate';
 import { useActiveSession, useStoredSessions } from '../matrix/session/useSessionStore';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { CapabilitiesProvider } from '../matrix/hooks/useCapabilities';
@@ -81,7 +82,7 @@ export const hasCachedClientShell = (mx: MatrixClient): boolean => mx.getRooms()
 type StartupState =
   | { status: 'loading'; mx?: MatrixClient }
   | { status: 'started'; mx: MatrixClient }
-  | { status: 'error'; mx?: MatrixClient; error: unknown };
+  | { status: 'error'; mx?: MatrixClient; error: unknown; reloadOnRetry?: boolean };
 
 /**
  * What the client's sync loop reported so far. `reported` turns on with the
@@ -118,7 +119,7 @@ const noteStoreRestored = (known: SyncProgress, hasRooms: boolean): SyncProgress
     ? known
     : { ...known, restoredRooms: hasRooms };
 
-type RecoveryAction = 'logout' | 'remove-account' | 'clear-cache' | 'sign-in-again';
+type RecoveryAction = 'logout' | 'remove-account' | 'clear-cache' | 'sign-in-again' | 'reload';
 
 /**
  * The ways out of a start that hangs or fails: sign out (with a client), clear the cache, remove
@@ -150,6 +151,7 @@ function useRecoveryActions(session: StoredSession, mx: MatrixClient | undefined
       : t('sharedUi.clientRoot.clearCacheAndReload'),
     logout: mx && (() => run('logout', () => logoutClient(mx))),
     clearCache: () => run('clear-cache', () => clearAllCacheAndReload(mx)),
+    reload: () => run('reload', reloadForNewVersion),
     removeAccount: () => run('remove-account', () => removeSessionAndReload(session, mx)),
     signInAgain: (loginHref: string) =>
       run('sign-in-again', () => logoutSessionWithoutStores(session, loginHref)),
@@ -249,7 +251,7 @@ function StartupSplash({ session, mx }: StartupScreenProps) {
   );
 }
 
-type StartupFailureProps = StartupScreenProps & { error: unknown; onRetry: () => void };
+type StartupFailureProps = StartupScreenProps & { error: unknown; onRetry?: () => void };
 
 /**
  * Why startup failed, translated: the device identity check says what to do (its own text is
@@ -358,7 +360,7 @@ function StartupFailure({ session, mx, error, onRetry }: StartupFailureProps) {
               })}
               {showDetail && <ErrorDetail error={error} />}
             </Text>
-            <Button variant="Primary" disabled={busy} onClick={onRetry}>
+            <Button variant="Primary" disabled={busy} onClick={onRetry ?? recovery.reload}>
               <Text as="span" size="B400">
                 {t('sharedUi.clientRoot.retry')}
               </Text>
@@ -552,9 +554,11 @@ function ClientSession({ session, children }: ClientSessionProps) {
     };
     const unregisterClose = onClientClose(mx, cancelRecording);
     // Keep the recorder out of the entry bundle; publishing the engine releases the sync gate.
+    let recorderLoaded = false;
     import('../event-store/thread-links/threadLinkHistory')
       .then(({ recordThreadLinkHistory }) => {
         if (abandoned) return;
+        recorderLoaded = true;
         created.start();
         stopRecording = recordThreadLinkHistory(mx, created);
         setEngine(created);
@@ -562,7 +566,8 @@ function ClientSession({ session, children }: ClientSessionProps) {
       .catch((error: unknown) => {
         if (abandoned) return;
         created.stop();
-        setStartup({ status: 'error', mx, error });
+        // The browser can keep a failed module load for the lifetime of this page.
+        setStartup({ status: 'error', mx, error, reloadOnRetry: !recorderLoaded });
       });
     return () => {
       unregisterClose();
@@ -637,7 +642,12 @@ function ClientSession({ session, children }: ClientSessionProps) {
       return <EncryptionKeysLost session={session} />;
     }
     return (
-      <StartupFailure session={session} mx={startup.mx} error={startup.error} onRetry={retry} />
+      <StartupFailure
+        session={session}
+        mx={startup.mx}
+        error={startup.error}
+        onRetry={startup.reloadOnRetry ? undefined : retry}
+      />
     );
   }
 

@@ -6,6 +6,7 @@ import { createStore, Provider } from 'jotai';
 import { createClient, MatrixError } from 'matrix-js-sdk';
 import { ClientRoot } from './ClientRoot';
 import { SpecVersions } from './SpecVersions';
+import * as appUpdate from '../config/appUpdate';
 import { useActiveSession, useStoredSessions } from '../matrix/session/useSessionStore';
 import type { StoredSession } from '../matrix/session/sessions';
 import {
@@ -172,10 +173,11 @@ describe('ClientRoot when an account cannot start', () => {
   });
 
   it.each(['import', 'setup'] as const)(
-    'does not leave the engine active on recorder %s failure',
+    'stops the engine and offers recovery on recorder %s failure',
     async (failure) => {
       const mx = createClient({ baseUrl: SESSION.baseUrl, userId: SESSION.userId });
       const engine = createRealSyncEngine({ mx });
+      const reload = vi.spyOn(appUpdate, 'reloadForNewVersion').mockResolvedValue(undefined);
       const start = vi.spyOn(engine, 'start');
       const stop = vi.spyOn(engine, 'stop');
       const record = vi.fn(() => {
@@ -188,6 +190,7 @@ describe('ClientRoot when an account cannot start', () => {
         return { recordThreadLinkHistory: record };
       });
       onTestFinished(() => {
+        reload.mockRestore();
         vi.doUnmock('../event-store/thread-links/threadLinkHistory');
       });
 
@@ -202,6 +205,16 @@ describe('ClientRoot when an account cannot start', () => {
         expect(start).toHaveBeenCalledBefore(record);
         expect(record).toHaveBeenCalledBefore(stop);
       }
+
+      const retry = renderer!.root
+        .findAllByType('button')
+        .find((node) => textOf(node) === 'Retry')!;
+      vi.mocked(initClient).mockRejectedValue(new Error('Still unavailable'));
+      await act(async () => {
+        retry.props.onClick();
+      });
+      expect(reload).toHaveBeenCalledTimes(failure === 'import' ? 1 : 0);
+      expect(initClient).toHaveBeenCalledTimes(failure === 'import' ? 1 : 2);
     }
   );
 
