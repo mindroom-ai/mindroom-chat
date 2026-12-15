@@ -112,17 +112,20 @@ it.each([undefined, agent])(
   }
 );
 
-it('finds the displayed mention and quote, not the fallback quote marker', () => {
+it.each([
+  ['Bring a pencil', 'Bring a pencil'],
+  ['Bring a pencil\n> Bring a ruler', 'Bring a pencil<br>Bring a ruler'],
+])('finds the displayed mention and quote of %s, not fallback markers', (body, quote) => {
   const event = message('$quoted', {
-    ...formatted('<p>@room</p><blockquote><p>Bring a pencil</p></blockquote>'),
-    body: '@here\n> Bring a pencil',
+    ...formatted(`<p>@room</p><blockquote><p>${quote}</p></blockquote>`),
+    body: `@here\n> ${body}`,
     'm.mentions': { room: true },
   });
   const entries = [{ event, chronologicalRoom: true }];
   expect(buildTimelineFindIndex(entries, '@here', viewer)).toHaveLength(1);
   expect(buildTimelineFindIndex(entries, '@room', viewer)).toHaveLength(0);
   expect(extractSearchableFields(entries[0]!)).toEqual([
-    { field: 'body', text: '@here Bring a pencil' },
+    { field: 'body', text: `@here ${body.replaceAll('\n> ', ' ')}` },
   ]);
 });
 

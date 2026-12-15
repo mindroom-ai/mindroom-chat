@@ -137,30 +137,35 @@ describe('RenderMessageContent with a plain body', () => {
     }
   );
 
-  it.each(['Bring a pencil', '<p>Bring a pencil</p>'])(
-    'restores @here above a quote of %s',
-    (quote) => {
-      const root = render(
-        PERSON,
-        {
-          msgtype: 'm.text',
-          body: '@here\n> Bring a pencil',
-          format: 'org.matrix.custom.html',
-          formatted_body: `<p>@room</p><blockquote>${quote}</blockquote>`,
-          'm.mentions': { room: true },
-        },
-        true
-      );
-      expect(mentions().map(renderedText)).toEqual(['@here']);
-      expect(renderedText(root.findByType('blockquote'))).toBe('Bring a pencil');
-    }
-  );
+  it.each([
+    ['Bring a pencil', 'Bring a pencil'],
+    ['Bring a pencil', '<p>Bring a pencil</p>'],
+    ['Bring a pencil\n> Bring a ruler', '<p>Bring a pencil<br>Bring a ruler</p>'],
+  ])('restores @here above a quote of %s', (body, quote) => {
+    const root = render(
+      PERSON,
+      {
+        msgtype: 'm.text',
+        body: `@here\n> ${body}`,
+        format: 'org.matrix.custom.html',
+        formatted_body: `<p>@room</p><blockquote>${quote}</blockquote>`,
+        'm.mentions': { room: true },
+      },
+      true
+    );
+    expect(mentions().map(renderedText)).toEqual(['@here']);
+    expect(renderedText(root.findByType('blockquote'))).toBe(body.replaceAll('\n> ', ''));
+  });
 
   it.each([
     ['@here\n> Bring a pen', '<blockquote>Bring a pencil</blockquote>'],
     ['@here\n> Bring a pencil', '<p>Bring a pencil</p>'],
     ['@here > Bring a pencil', '<blockquote>Bring a pencil</blockquote>'],
     ['@here\n> @room', '<blockquote>@room</blockquote>'],
+    [
+      '@here\n> Bring a pencil\n> Bring a ruler',
+      '<blockquote>Bring a pencil</blockquote><p>Bring a ruler</p>',
+    ],
   ])('does not infer a quote alias from %s and %s', (body, quote) => {
     render(
       PERSON,

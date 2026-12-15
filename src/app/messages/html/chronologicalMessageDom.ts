@@ -41,7 +41,8 @@ const mentionNodes = (node: Text, tokens: Token[]): ChildNode[] => {
 
 const projectMentions = (nodes: readonly ChildNode[], plainBody: string): readonly ChildNode[] => {
   let text = '';
-  const quoteStarts: number[] = [];
+  // Alternating start/end offsets, for outer blockquotes only.
+  const quoteBounds: number[] = [];
   const sources: { node: Text; start: number }[] = [];
   const read = (children: readonly ChildNode[], prose: boolean) => {
     for (const node of children) {
@@ -51,7 +52,8 @@ const projectMentions = (nodes: readonly ChildNode[], plainBody: string): readon
       } else if (isTag(node)) {
         const block = !INLINE_TAGS.has(node.name);
         if (block) text += ' ';
-        if (prose && node.name === 'blockquote') quoteStarts.push(text.length);
+        const quote = prose && node.name === 'blockquote' && quoteBounds.length % 2 === 0;
+        if (quote) quoteBounds.push(text.length);
         read(
           node.children,
           prose &&
@@ -59,6 +61,7 @@ const projectMentions = (nodes: readonly ChildNode[], plainBody: string): readon
             !('data-mx-maths' in node.attribs) &&
             !('data-mx-spoiler' in node.attribs)
         );
+        if (quote) quoteBounds.push(text.length);
         if (block) text += ' ';
       }
     }
@@ -67,14 +70,16 @@ const projectMentions = (nodes: readonly ChildNode[], plainBody: string): readon
 
   const matchesBody = (expected: string) => {
     if (normalize(text) === normalize(expected)) return true;
-    if (!quoteStarts.length) return false;
-    // A line's quote prefix can stand for an HTML blockquote only at the same point in the text.
-    const parts = expected.split(/^[ \t]*>[ \t]+/m);
+    if (!quoteBounds.length) return false;
+    // Split into alternating prose and whole quote blocks. Only remove prefixes in quote blocks.
+    const parts = expected.split(/(^[ \t]*>[ \t]+[^\r\n]*(?:\r?\n[ \t]*>[ \t]+[^\r\n]*)*)/gm);
     return (
-      parts.length === quoteStarts.length + 1 &&
-      [0, ...quoteStarts].every(
-        (start, i) => normalize(text.slice(start, quoteStarts[i])) === normalize(parts[i]!)
-      )
+      parts.length === quoteBounds.length + 1 &&
+      [0, ...quoteBounds].every((start, i) => {
+        const part = parts[i]!;
+        const plain = i % 2 === 0 ? part : part.replace(/^[ \t]*>[ \t]+/gm, '');
+        return normalize(text.slice(start, quoteBounds[i])) === normalize(plain);
+      })
     );
   };
   // Restore a bridge alias only when the bodies agree apart from a single token.

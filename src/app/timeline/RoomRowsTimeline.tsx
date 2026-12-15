@@ -115,7 +115,10 @@ export function RoomRowsTimeline({
   const { renderableEvents } = state;
   const { mx, alive, phone, ignoredUsersSet, settings } = env;
   const compactViewRequested = viewMode === 'compact';
-  const chronologicalRoom = !compactViewRequested && !threadIndex.roomOverviewOrderActive;
+  const chronologicalRoom =
+    !compactViewRequested &&
+    (!threadIndex.roomOverviewOrderActive ||
+      threadIndex.effectiveThreadFilterState.sortBy === 'natural');
   const showThreadRepliesInRoom = viewMode === 'classic';
   const {
     threadFilteredEvents: loadedRoomRows,

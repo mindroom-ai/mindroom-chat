@@ -82,19 +82,22 @@ describe('RoomTimeline threaded view and the filter bar', () => {
   });
 
   it.each([
-    ['threaded', 'lastReply', undefined, 0],
-    ['threaded', 'lastReply', '$third', 0],
-    ['threaded', 'natural', undefined, 1],
-    ['classic', 'lastReply', '$third', 1],
+    ['threaded', 'lastReply', '', undefined, 0],
+    ['threaded', 'lastReply', '', '$third', 0],
+    ['threaded', 'natural', '', undefined, 1],
+    ['threaded', 'natural', 'third', undefined, 1],
+    ['classic', 'lastReply', '', '$third', 1],
   ] as const)(
-    'shows first-day dividers as appropriate for %s with %s and focus %s',
-    async (viewMode, sortBy, eventId, count) => {
+    'dates the first row according to %s order (%s, query %j, focus %s)',
+    async (viewMode, sortBy, freeText, eventId, count) => {
       const renderer = await renderThreadedView(
         true,
-        { ...createDefaultThreadFilterState(), sortBy },
+        { ...createDefaultThreadFilterState(), sortBy, freeText },
         { viewMode, eventId, focusEventInRoom: !!eventId }
       );
-      expect(getRenderedEventIds(renderer)).toContain('$third');
+      const ids = getRenderedEventIds(renderer);
+      if (freeText) expect(ids).toEqual(['$third']);
+      else expect(ids).toContain('$third');
       expect(
         renderer.root.findAllByProps({ role: 'separator', className: 'RoomDayDivider' })
       ).toHaveLength(count);
@@ -139,5 +142,8 @@ describe('RoomTimeline threaded view and the filter bar', () => {
 
     expect(renderer.root.findAllByType(roomThreadOverviewType as never)).toHaveLength(0);
     expect(getRenderedEventIds(renderer)).toEqual(['$first', '$second', '$third']);
+    expect(
+      renderer.root.findAllByProps({ role: 'separator', className: 'RoomDayDivider' })
+    ).toHaveLength(1);
   });
 });
