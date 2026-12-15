@@ -94,7 +94,9 @@ function cold({ updated = false, candidate = [a, b, reply, citation, halfA, half
   });
   const relations = vi.spyOn(next.mx, 'fetchRelations').mockImplementation(async (room, id, rel) => {
     if (room !== roomId) throw new Error('Wrong room');
-    if (rel === 'm.replace' && id === cite) return { chunk: updated ? [edit] : [] };
+    if (rel === 'm.replace' && [cite, origin].includes(id)) {
+      return { chunk: updated && id === cite ? [edit] : [] };
+    }
     if (rel === 'm.reference' && id === origin) return { chunk: updated ? [tombstone, halfA] : [halfA] };
     if (rel === 'm.reference' && id === destination) return { chunk: [halfB] };
     throw new Error('Not in test history');

@@ -150,6 +150,7 @@ export type CachedEventRecord = {
 
 export type CachedMetaRecord = {
   offline?: RoomOfflineProgress;
+  threadLinkPointers?: { events: string[]; manualRoots: string[] };
   // `${roomId}|${scope}` — one meta row per (room, scope). Room-timeline
   // rows use scope=='' and thread rows use scope==threadId.
   metaKey: string;

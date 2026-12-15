@@ -74,10 +74,14 @@ export type EvidenceRecord = NonNullable<ReturnType<typeof readLinkEvidence>> & 
 type Location = ThreadEndpoint & { eventId: string };
 type ProjectReader = {
   locate(room: string, id: string, expectedThread?: string): Location | undefined;
+  onLocalLink?(here: Location, there: Location, kind: LinkKind): void;
 };
 const ORDER: Record<LinkKind, number> = { started: 0, sent: 1, fork: 2, manual: 3, reference: 4 };
 
-export function projectThreadLinks(records: Iterable<EvidenceRecord>, { locate }: ProjectReader) {
+export function projectThreadLinks(
+  records: Iterable<EvidenceRecord>,
+  { locate, onLocalLink }: ProjectReader
+) {
   const groups = new Map<string, Map<string, ThreadConnection>>();
   const addDirection = (
     here: Location,
@@ -88,7 +92,6 @@ export function projectThreadLinks(records: Iterable<EvidenceRecord>, { locate }
   ) => {
     const key = endpointKey(here);
     const otherKey = endpointKey(there);
-    if (key === otherKey) return;
     const byOther = groups.get(key) ?? new Map<string, ThreadConnection>();
     groups.set(key, byOther);
     const connection = byOther.get(otherKey) ?? {
@@ -121,7 +124,8 @@ export function projectThreadLinks(records: Iterable<EvidenceRecord>, { locate }
     kind: LinkKind,
     manualId?: string
   ) => {
-    if (!here || !there) return;
+    if (!here || !there || endpointKey(here) === endpointKey(there)) return;
+    if (here.roomId === there.roomId) onLocalLink?.(here, there, kind);
     addDirection(here, there, kind, true, manualId);
     addDirection(there, here, kind, false, manualId);
   };

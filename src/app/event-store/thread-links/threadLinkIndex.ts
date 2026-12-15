@@ -7,6 +7,7 @@ import { MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
 import { getShallowSerializedReplacementEvent, isEventOrderedAfter } from '../../matrix/editEvent';
 import { resolveKnownRoomId } from '../../navigation/useResolvedRoomIdOrAlias';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
+import type { ThreadLinkPointers } from './threadLinkPointers';
 import { getThreadRootCandidate } from '../threads/threadUtils';
 import {
   endpointKey,
@@ -37,6 +38,7 @@ export function createThreadLinkIndex(mx: MatrixClient) {
   const detached = new Map<string, MatrixEvent>();
   const evidence = new Map<string, Map<string, EvidenceRecord>>();
   const subscribers = new Set<() => void>();
+  const pointerListeners = new Set<(pointers: Map<string, ThreadLinkPointers>) => void>();
   let dependencies = new Set<string>();
   let snapshots = new Map<string, ThreadConnection[]>();
   const catalogue = new Set<() => void>();
@@ -97,10 +99,22 @@ export function createThreadLinkIndex(mx: MatrixClient) {
     if (!queued) return;
     queued = false;
     dependencies = new Set();
+    const pointers = new Map<string, ThreadLinkPointers>();
     snapshots = projectThreadLinks(
       [...evidence.values()].flatMap((records) => [...records.values()]),
-      { locate }
+      {
+        locate,
+        onLocalLink: pointerListeners.size
+          ? (here, there, kind) => {
+              const held = pointers.get(here.roomId) ?? { events: [], manualRoots: [] };
+              held.events.push(here.threadId, there.threadId, here.eventId, there.eventId);
+              if (kind === 'manual') held.manualRoots.push(here.threadId, there.threadId);
+              pointers.set(here.roomId, held);
+            }
+          : undefined,
+      }
     );
+    pointerListeners.forEach((listener) => listener(pointers));
     subscribers.forEach((listener) => listener());
   };
   const refresh = () => {
@@ -267,6 +281,11 @@ export function createThreadLinkIndex(mx: MatrixClient) {
     subscribeCatalogue(listener: () => void) {
       catalogue.add(listener);
       return () => catalogue.delete(listener);
+    },
+    subscribePointers(listener: (pointers: Map<string, ThreadLinkPointers>) => void) {
+      pointerListeners.add(listener);
+      refresh();
+      return () => pointerListeners.delete(listener);
     },
     subscribe(listener: () => void) {
       subscribers.add(listener);

@@ -16,6 +16,11 @@ import { matchesEnum } from '../../lib/matchesEnum';
 import { createDecryptionWaits, isUnreadableYet } from '../../matrix/decryptionWaits';
 import { MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
+import {
+  captureCacheStoreWriteLease,
+  isCacheStoreWriteLeaseCurrent,
+  subscribeCacheStoreRevocation,
+} from '../cache/db/cacheStoreDb';
 import { decryptDetachedEvents } from '../cache/eventRepository';
 import type { SyncEngine } from '../engine/types';
 import {
@@ -25,6 +30,7 @@ import {
 import { getThreadRootCandidate } from '../threads/threadUtils';
 import { getLinkedTimelines, getThreadTimelineEvents } from '../timeline/linkedTimelines';
 import { threadLinkIndex } from './threadLinkIndex';
+import { forgetThreadLinkPointers, loadThreadLinkPointers, rememberThreadLinkPointers } from './threadLinkPointers';
 
 /** Detached reads are bounded by callers. Observe each copy directly until its visit ends. */
 export function createThreadLinkHistoryReader(mx: MatrixClient, room: Room, signal: AbortSignal) {
@@ -35,17 +41,32 @@ export function createThreadLinkHistoryReader(mx: MatrixClient, room: Room, sign
   const waits = createDecryptionWaits();
   signal.addEventListener('abort', waits.stop, { once: true });
   const options = { abortSignal: signal, localTimeoutMs: 8_000 };
-  const record = async (events: readonly Partial<IEvent>[]) => {
+  const record = async (events: readonly Partial<IEvent>[], together = false) => {
     if (!active()) return;
     const copies = events
       .filter((raw) => !raw.room_id || raw.room_id === roomId)
       .map((raw) => new MatrixEvent({ ...raw, room_id: roomId }));
     const encrypted = copies.filter((copy) => copy.isEncrypted() && !copy.isRedacted());
-    for (const copy of copies) {
-      if (!copy.isEncrypted() || copy.isRedacted()) index.record(copy, false);
+    if (!together) {
+      for (const copy of copies) {
+        if (!copy.isEncrypted() || copy.isRedacted()) index.record(copy, false);
+      }
     }
     await decryptDetachedEvents(mx, encrypted, signal);
     if (!active()) return;
+    if (together) {
+      // A missing key could hide an unlink or a citation-removing edit. Never publish half
+      // of a checked group while the other half is unreadable.
+      const pending = encrypted.filter(isUnreadableYet);
+      const publish = () => {
+        if (active() && !pending.some(isUnreadableYet)) {
+          copies.forEach((copy) => index.record(copy, false));
+        }
+      };
+      pending.forEach((copy) => waits.wait(copy, undefined, publish));
+      publish();
+      return;
+    }
     for (const copy of encrypted) {
       if (isUnreadableYet(copy)) {
         waits.wait(copy, undefined, () => {
@@ -63,12 +84,30 @@ export function createThreadLinkHistoryReader(mx: MatrixClient, room: Room, sign
       if (raw.event_id === id) await record([raw]);
     }
   };
-  return { record, loadExact, options };
+  return { record, loadExact, options, active };
 }
 
 export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): () => void {
   const index = threadLinkIndex(mx);
   const watchers = new Map<Room, () => void>();
+  const sessionId = engine?.sessionId;
+  const lastPointers = new Map<string, string>();
+  let stopped = false;
+  const stopPointers = sessionId && index.subscribePointers((byRoom) => {
+    for (const [roomId, pointers] of byRoom) {
+      const revision = JSON.stringify(pointers);
+      if (lastPointers.get(roomId) === revision) continue;
+      lastPointers.set(roomId, revision);
+      const valid = index.roomLease(roomId);
+      void rememberThreadLinkPointers(sessionId, roomId, pointers, () => !stopped && valid())
+        .catch(() => lastPointers.delete(roomId));
+    }
+  });
+  const forget = (roomId: string) => {
+    index.forgetRoom(roomId);
+    lastPointers.delete(roomId);
+    if (sessionId) void forgetThreadLinkPointers(sessionId, roomId).catch(() => undefined);
+  };
   const departed = new WeakSet<Room>();
   const onEvent = (event: MatrixEvent) => index.record(event);
   const onTimeline = (
@@ -136,7 +175,7 @@ export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): 
       departed.add(room);
       watchers.get(room)?.();
       watchers.delete(room);
-      index.forgetRoom(room.roomId);
+      forget(room.roomId);
     }
     index.refresh();
   };
@@ -147,7 +186,7 @@ export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): 
       watchers.delete(room);
       departed.add(room);
     }
-    index.forgetRoom(roomId);
+    forget(roomId);
   };
   const onAccountData = (event: MatrixEvent) => {
     if (matchesEnum(event.getType(), EventType.IgnoredUserList)) index.refresh();
@@ -166,6 +205,8 @@ export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): 
   mx.getRooms().forEach(watch);
 
   return () => {
+    stopped = true;
+    if (stopPointers) stopPointers();
     watchers.forEach((stop) => stop());
     mx.off(ClientEvent.AccountData, onAccountData);
     mx.off(ClientEvent.Event, onEvent);
@@ -182,13 +223,80 @@ export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): 
   };
 }
 
-/** One page of local sideband relations on visit. The normal thread opener owns message history.
- * No search for an opaque counterpart: it appears when its own half is observed. */
+/** Validate a bounded set of previously observed IDs in this room only. In particular, a
+ * cached manual half cannot prove absence of a newer unlink on its own endpoint. */
+async function replayObservedLinks(
+  mx: MatrixClient,
+  room: Room,
+  threadId: string,
+  sessionId: string,
+  signal: AbortSignal,
+  localRelations: ReturnType<MatrixClient['fetchRelations']>
+) {
+  const { roomId } = room;
+  const lease = captureCacheStoreWriteLease(sessionId, roomId);
+  const controller = new AbortController();
+  const stop = subscribeCacheStoreRevocation(sessionId, (affected) => {
+    if (affected === undefined || affected === roomId) controller.abort();
+  });
+  const replaySignal = AbortSignal.any([signal, controller.signal]);
+  replaySignal.addEventListener('abort', stop, { once: true });
+  const { active, options, record } = createThreadLinkHistoryReader(mx, room, replaySignal);
+  const pointers = await loadThreadLinkPointers(sessionId, roomId);
+  if (!active() || !isCacheStoreWriteLeaseCurrent(lease)) return;
+  const encrypted = room.hasEncryptionStateEvent();
+  const relations = (id: string, rel: RelationType, type: string, limit: number) =>
+    mx.fetchRelations(roomId, id, rel, encrypted ? null : type, {
+      ...options,
+      dir: Direction.Backward,
+      limit,
+    });
+  const validateManual = async () => {
+    const pages = await Promise.all(pointers.manualRoots.map((id) => id === threadId
+      ? localRelations
+      : relations(id, RelationType.Reference, MINDROOM_THREAD_LINK, 50)));
+    if (pages.every((page) => !page.next_batch)) {
+      await record(pages.flatMap(({ chunk }) => chunk), true);
+    }
+  };
+  const validateMessages = async () => {
+    // A small queue of exact reads, not a room or thread history walk.
+    const index = threadLinkIndex(mx);
+    /* eslint-disable no-await-in-loop -- Bound the concurrent point reads and decryption work. */
+    for (let start = 0; active() && start < pointers.events.length; start += 4) {
+      await Promise.allSettled(pointers.events.slice(start, start + 4).map(async (id) => {
+        if (index.event(roomId, id)) return;
+        const raw = await mx.fetchRoomEvent(roomId, id, options);
+        if (!active() || raw.event_id !== id || (raw.room_id && raw.room_id !== roomId)) return;
+        if (raw.unsigned?.redacted_because) {
+          await record([raw]);
+          return;
+        }
+        // The raw point response can contain an original body even after an edit. The current
+        // replacement page, not an old bundled aggregate, supplies the effective content.
+        const page = await relations(id, RelationType.Replace, EventType.RoomMessage, 16);
+        if (page.next_batch) return;
+        const unsigned = { ...raw.unsigned };
+        delete unsigned['m.relations'];
+        await record([
+          ...page.chunk.filter((edit) => edit.sender === raw.sender),
+          { ...raw, unsigned },
+        ], true);
+      }));
+    }
+    /* eslint-enable no-await-in-loop */
+  };
+  await Promise.all([validateManual(), validateMessages()]);
+}
+
+/** One page of local sideband relations on visit. The normal opener owns message history.
+ * No opaque counterpart search: replay is limited to previously observed same-room evidence. */
 export function primeThreadLinks(
   mx: MatrixClient,
   room: Room,
   threadId: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  sessionId?: string
 ) {
   if (!isJoinedRoom(room) || signal.aborted) return;
   const { roomId } = room;
@@ -208,14 +316,16 @@ export function primeThreadLinks(
   const stop = index.subscribe(resolveLocalOrigins);
   signal.addEventListener('abort', stop, { once: true });
   resolveLocalOrigins();
-  void mx
-    .fetchRelations(
+  const localRelations = mx.fetchRelations(
       room.roomId,
       threadId,
       RelationType.Reference,
       room.hasEncryptionStateEvent() ? null : MINDROOM_THREAD_LINK,
       { ...options, dir: Direction.Backward, limit: 50 }
-    )
-    .then(({ chunk }) => record(chunk))
-    .catch(() => undefined);
+    );
+  void localRelations.then(({ chunk }) => record(chunk)).catch(() => undefined);
+  if (sessionId) {
+    void replayObservedLinks(mx, room, threadId, sessionId, signal, localRelations)
+      .catch(() => undefined);
+  }
 }
