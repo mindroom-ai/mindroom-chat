@@ -2,19 +2,23 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { BrowserRouter, HashRouter, Route, Routes, useLocation } from 'react-router-dom';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { useOpenPin } from '../messages/pins/useOpenPin';
 import { getRoomThreadExitTargetFromHistoryState } from '../routes/roomNavigateState';
 import { useHistoryStackRecorder } from '../routes/historyStack';
 import { getHomeRoomPath, withSearchParam } from '../routes/pathUtils';
+import { HOME_ROOM_PATH } from '../routes/paths';
+import { useRoomEventRouteOpenController } from '../timeline/roomEventOpenController';
 import { useRoomNavigate } from './useRoomNavigate';
+import { useRoomRouteParams } from './useRoomRouteParams';
 
 const ROOM = '!lobby:example.org';
 const THREAD = '$root:example.org';
 const REPLY = '$pinned:example.org';
 // A client that knows no room by an alias, so paths name rooms by their ID.
 const client = { getRoom: () => null } as unknown as MatrixClient;
+const openRoomEventRoute = vi.fn(async () => false);
 
 afterEach(cleanup);
 
@@ -26,6 +30,15 @@ function Thread() {
   // As in the app, whose signed-in pages all sit inside the recorder.
   useHistoryStackRecorder(undefined);
   const { pathname, search } = useLocation();
+  const { eventId } = useRoomRouteParams();
+  useRoomEventRouteOpenController({
+    effectiveViewMode: 'threaded',
+    eventId,
+    openRoomEventRoute,
+    roomId: ROOM,
+    roomOverviewOrderActive: false,
+    threadId: new URLSearchParams(search).get('threadId') ?? undefined,
+  });
   const { navigatePath, navigateRoomThread } = useRoomNavigate();
   const openPin = useOpenPin(ROOM);
   const back = () => {
@@ -53,6 +66,18 @@ function Thread() {
       </button>
       <button type="button" onClick={() => openPin(REPLY, THREAD)}>
         Open pinned reply
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          navigateRoomThread(ROOM, '$kept', undefined, {
+            replace: true,
+            preserveOverviewOrigin: true,
+            preserveRoomOrigin: true,
+          })
+        }
+      >
+        Promote kept thread
       </button>
       <button type="button" onClick={back}>
         Back
@@ -137,7 +162,10 @@ describe("a thread's recorded return address", () => {
       render(
         <MatrixClientProvider value={client}>
           <BrowserRouter>
-            <Thread />
+            <Routes>
+              <Route path={HOME_ROOM_PATH} element={<Thread />} />
+              <Route path="*" element={<Thread />} />
+            </Routes>
           </BrowserRouter>
         </MatrixClientProvider>
       );
@@ -151,11 +179,19 @@ describe("a thread's recorded return address", () => {
         returnToOrigin: true,
       });
 
+      openRoomEventRoute.mockClear();
       click('Open pinned reply');
       const replyAddress = withSearchParam(getHomeRoomPath(ROOM, REPLY), { threadId: THREAD });
       expect(address()).toBe(replyAddress);
       expect(target()).toEqual(opening);
       expect(window.history.state).toMatchObject({ idx: 2 });
+      expect(openRoomEventRoute).toHaveBeenCalledExactlyOnceWith(REPLY, expect.any(Function), false);
+
+      click('Open pinned reply');
+      expect(address()).toBe(replyAddress);
+      expect(target()).toEqual(opening);
+      expect(window.history.state).toMatchObject({ idx: 2 });
+      expect(openRoomEventRoute).toHaveBeenCalledTimes(2);
 
       click('Open');
       expect(target()).toMatchObject({ exitPath: replyAddress });
@@ -163,4 +199,29 @@ describe("a thread's recorded return address", () => {
       expect(target()?.returnToOrigin).toBeUndefined();
     }
   );
+
+  it('replaces the main thread on promotion without losing Back to Needs you outside', () => {
+    const overview = '/!space%3Aexample.org/threads/?needsYouOutside=1&search=paper';
+    window.history.replaceState({ key: 'outside-overview', idx: 0 }, '', overview);
+    render(
+      <MatrixClientProvider value={client}>
+        <BrowserRouter>
+          <Thread />
+        </BrowserRouter>
+      </MatrixClientProvider>
+    );
+    click('Open from overview');
+    click('Promote kept thread');
+    expect(address()).toBe(withSearchParam(getHomeRoomPath(ROOM), { threadId: '$kept' }));
+    expect(window.history.state).toMatchObject({ idx: 1 });
+    expect(getRoomThreadExitTargetFromHistoryState(window.history.state)).toMatchObject({
+      threadId: '$kept',
+      exitPath: overview,
+      overviewCard: 'opening-card',
+      overviewHistoryIndex: 0,
+      returnToOrigin: true,
+    });
+    click('Back');
+    expect(address()).toBe(overview);
+  });
 });

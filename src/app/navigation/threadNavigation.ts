@@ -216,11 +216,11 @@ export const resolveOverviewOrigin = (
   return { overview, target: { ...target, returnToOrigin: true } };
 };
 
-const resolveSameRoomOrigin = (
-  { mx, location }: OverviewRoute,
-  roomId: string,
-  sessionId?: string
-) => {
+const resolveSameRoomOrigin = (route: OverviewRoute, roomId: string, sessionId?: string) => {
+  // An overview can be a Back destination even when it cannot host a kept thread.
+  const overview = resolveRecordedOverviewOrigin(route, sessionId)?.target;
+  if (overview?.roomId === roomId) return overview;
+  const { mx, location } = route;
   const target = getLocationRoomThreadExitTarget(location);
   return target &&
     !target.returnToOrigin &&

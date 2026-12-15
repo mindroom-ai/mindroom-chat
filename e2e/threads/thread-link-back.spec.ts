@@ -519,29 +519,37 @@ test.describe('desktop All Threads browser history', () => {
     const { overview, sourceCard } = await openFromOverview(page, seeded, {
       keptRootId: linked.rootId,
     });
-    const keptReply = page
-      .getByTestId('second-thread-panel')
-      .locator(`[data-message-id="${linked.replyId}"]`);
+    const kept = page.getByTestId('second-thread-panel');
+    const keptReply = kept.locator(`[data-message-id="${linked.replyId}"]`);
     await expect(keptReply).toBeVisible();
+    const chooser = page.waitForEvent('filechooser');
+    await kept.getByRole('button', { name: 'Attach files' }).click();
+    await (
+      await chooser
+    ).setFiles({
+      name: 'paper-notes.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('Paper notes'),
+    });
+    const stagedFile = kept.getByText('paper-notes.txt', { exact: true });
+    await expect(stagedFile).toBeVisible();
 
-    await openRoomPins(page);
-    await page
-      .getByRole('dialog', { name: 'Pinned Messages', exact: true })
-      .locator(`[data-pinned-event-id="${pinnedReply}"]`)
-      .getByText('The pinned sample strips.')
-      .click();
-    await expectThread(
-      page,
-      sameRoom.rootId,
-      pinnedReply,
-      'the pin opens a reply in the same thread',
-      { replyInPath: true }
-    );
-    await expect(keptReply).toBeVisible();
+    for (const jump of ['first', 'repeat']) {
+      await openRoomPins(page);
+      await page
+        .getByRole('dialog', { name: 'Pinned Messages', exact: true })
+        .locator(`[data-pinned-event-id="${pinnedReply}"]`)
+        .getByText('The pinned sample strips.')
+        .click();
+      await expectThread(page, sameRoom.rootId, pinnedReply, `${jump} jump opens the pinned reply`, {
+        replyInPath: true,
+      });
+      await expect(stagedFile).toBeVisible();
+    }
     await back(page).press('Alt+ArrowLeft');
     await expectOverview(page, overview, sourceCard);
     await expect(sourceCard).toBeFocused();
-    await expect(keptReply).toBeVisible();
+    await expect(stagedFile).toBeVisible();
     await page.goForward();
     await expectThread(page, sourceRootId, sourceReplyId, 'Forward restores the first thread');
   });
