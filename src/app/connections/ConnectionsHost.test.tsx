@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ConnectionsIdentity, ConnectionsWorkspaceProps } from '@mindroom/connections-ui';
 import type { MatrixClient } from 'matrix-js-sdk';
+import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createStore, Provider } from 'jotai';
@@ -125,7 +126,7 @@ function fixture(origin: string, readIdentity: () => Promise<unknown>, scopeKey 
   return readMe;
 }
 
-function App() {
+function App({ connectionsPage = <ConnectionsPage /> }: { connectionsPage?: ReactNode }) {
   useHistoryStackRecorder('fixture-session');
   const navigate = useNavigate();
   return (
@@ -134,8 +135,8 @@ function App() {
         Device back
       </button>
       <Routes>
-        <Route path="/connections/" element={<ConnectionsPage />} />
-        <Route path="/manage-connections/" element={<ConnectionsPage />} />
+        <Route path="/connections/" element={connectionsPage} />
+        <Route path="/manage-connections/" element={connectionsPage} />
         <Route
           path="/room/example"
           element={
@@ -162,11 +163,11 @@ function App() {
   );
 }
 let visitKey = 0;
-const visit = (entry: string) => {
+const visit = (entry: string, connectionsPage?: ReactNode) => {
   const [pathname, search] = entry.split('?', 2);
   return render(
     <MemoryRouter initialEntries={[{ pathname, search, key: `visit-${++visitKey}` }]}>
-      <App />
+      <App connectionsPage={connectionsPage} />
     </MemoryRouter>
   );
 };
@@ -181,6 +182,30 @@ afterEach(() => {
   pending = false;
   browser.mockClear();
   popup.mockClear();
+});
+
+it('keeps Back to chat and Retry available when the workspace stylesheet fails to load', async () => {
+  origins = [first];
+  transports = {};
+  fixture(first, async () => me);
+  vi.resetModules(); // The shared lazy component may already have loaded in another test.
+  vi.doMock('@mindroom/connections-ui/style.css', () => {
+    throw new Error('Workspace stylesheet failed to load');
+  });
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  try {
+    const { ConnectionsHost } = await import('./ConnectionsHost');
+    visit('/manage-connections/', <ConnectionsHost />);
+    expect(await screen.findByText('sharedUi.partUnavailable.failed')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'sharedUi.partUnavailable.retry' })).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'mindroomUi.local-mindroom.connect.backToChat' })
+    );
+    expect(screen.getByText('Chat home')).toBeTruthy();
+  } finally {
+    warn.mockRestore();
+    vi.doMock('@mindroom/connections-ui/style.css', () => ({}));
+  }
 });
 
 it.each(['https://discovered.example.org', 'http://192.168.1.50:8765'])(
@@ -332,24 +357,34 @@ it('drops a late identity on server switch and refuses to mount for another Matr
   await act(async () => late.resolve(me));
   expect(await screen.findByText('mindroomUi.connectionsHost.denied')).toBeTruthy();
   expect(screen.queryByRole('region', { name: 'Workspace' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'sharedUi.userChips.openInBrowser' })).toBeNull();
 });
 
 it.each([
-  [new MindroomServerError('Not found', 404), 'unsupported'],
-  [new TypeError('Failed to fetch'), 'unavailable'],
-])('offers explicit browser fallback for %s and lets a retry succeed', async (failure, message) => {
-  origins = [first];
-  transports = {};
-  const readMe = fixture(first, async () => me);
-  readMe.mockRejectedValueOnce(failure);
-  visit('/manage-connections/?view=overview');
-  expect(await screen.findByText(`mindroomUi.connectionsHost.${message}`)).toBeTruthy();
-  expect(popup).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('button', { name: 'sharedUi.userChips.openInBrowser' }));
-  expect(popup).toHaveBeenCalledExactlyOnceWith(first, { portalPath: '/connections/' });
-  fireEvent.click(screen.getByRole('button', { name: 'mindroomUi.usage.retry' }));
-  expect(await screen.findByText(`Example Owner ${first} overview`)).toBeTruthy();
-});
+  ['an unsupported endpoint', new MindroomServerError('Not found', 404), 'unsupported'],
+  ['a network failure', new TypeError('Failed to fetch'), 'unavailable'],
+  ['a null identity', null, 'unavailable'],
+  ['a missing Matrix ID', {}, 'unavailable'],
+  ['a nonstring Matrix ID', { ...me, matrix_user_id: 42 }, 'unavailable'],
+  ['a blank Matrix ID', { ...me, matrix_user_id: '  ' }, 'unavailable'],
+])(
+  'offers explicit browser fallback for %s and lets a retry succeed',
+  async (_label, failure, message) => {
+    origins = [first];
+    transports = {};
+    const readMe = fixture(first, async () => me);
+    if (failure instanceof Error) readMe.mockRejectedValueOnce(failure);
+    else readMe.mockResolvedValueOnce(failure);
+    visit('/manage-connections/?view=overview');
+    expect(await screen.findByText(`mindroomUi.connectionsHost.${message}`)).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Workspace' })).toBeNull();
+    expect(popup).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'sharedUi.userChips.openInBrowser' }));
+    expect(popup).toHaveBeenCalledExactlyOnceWith(first, { portalPath: '/connections/' });
+    fireEvent.click(screen.getByRole('button', { name: 'mindroomUi.usage.retry' }));
+    expect(await screen.findByText(`Example Owner ${first} overview`)).toBeTruthy();
+  }
+);
 
 it.each(['proof', '/api/connections/session/token', '/api/connections/me'])(
   'offers Retry when the initial %s stalls',

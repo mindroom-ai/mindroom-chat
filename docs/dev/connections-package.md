@@ -14,16 +14,20 @@ Do not add another scoping class or a transformed or clipped fixed-position cont
 
 In a Chat checkout, point `backend` to the MindRoom repository and set `sha` to the full commit used by the archive (or the new commit to pin).
 Use Bun 1.4.3, Node 26.14.0, and npm 11.21.3 to reproduce the bytes.
+The subshell uses `umask 022` so your shell's umask does not change the archived file modes or the archive hash.
 
 ```sh
-chat=$PWD
-scratch=$(mktemp -d)
-git -C "$backend" archive "$sha" LICENSE frontend | tar -xf - -C "$scratch"
-(cd "$scratch/frontend" && bun install --frozen-lockfile --ignore-scripts && \
-  bun run test --run --maxWorkers=1 scripts/connections-package.test.mjs && bun run pack:connections "$sha" "$scratch")
-name=mindroom-connections-ui-0.0.0-g$sha.tgz
-tar -tzf "$scratch/$name"
-cmp "$scratch/$name" "$chat/vendor/connections/$name"
+(
+  umask 022
+  chat=$PWD
+  scratch=$(mktemp -d)
+  git -C "$backend" archive "$sha" LICENSE frontend | tar -xf - -C "$scratch"
+  (cd "$scratch/frontend" && bun install --frozen-lockfile --ignore-scripts && \
+    bun run test --run --maxWorkers=1 scripts/connections-package.test.mjs && bun run pack:connections "$sha" "$scratch")
+  name=mindroom-connections-ui-0.0.0-g$sha.tgz
+  tar -tzf "$scratch/$name"
+  cmp "$scratch/$name" "$chat/vendor/connections/$name"
+)
 ```
 
 For an update, inspect the archive before replacing the old pin, copy it to `vendor/connections/` and run `npm install --package-lock-only "./vendor/connections/$name"`.

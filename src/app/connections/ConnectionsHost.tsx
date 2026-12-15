@@ -1,10 +1,11 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { Suspense, useEffect, useState, type ReactNode } from 'react';
 import { Box, Spinner, Text } from 'folds';
 import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { ConnectionsIdentity, ConnectionsWorkspaceProps } from '@mindroom/connections-ui';
 import { isRecord } from '../lib/isRecord';
+import { lazyPart } from '../lib/lazyPart';
 import { MindroomServerError } from '../lib/mindroomRequestError';
 import { isBundledApp } from '../lib/nativeShell';
 import { useActiveSession } from '../matrix/session/useSessionStore';
@@ -22,6 +23,7 @@ import { useTheme } from '../theme/useTheme';
 import { KitButton } from '../ui/kit/Button';
 import { NativeSelect } from '../ui/kit/NativeSelect';
 import { Page } from '../ui/page/Page';
+import { PartUnavailable } from '../ui/PartUnavailable';
 import { SequenceCard } from '../ui/SequenceCard';
 import { ConnectionsConfigStatus } from './ConnectionsConfigStatus';
 import { ConnectionsBrowserFallback } from './ConnectionsSettings';
@@ -31,11 +33,18 @@ import { useConnectionsHandoffServers } from './useConnectionsHandoffServers';
 import { useConnectionsServerOrigins, useConnectionsTransport } from './useConnectionsTransport';
 import * as css from './ConnectionsRoute.css';
 
-const ConnectionsWorkspace = lazy(async () => {
-  const { ConnectionsWorkspace: Workspace } = await import('@mindroom/connections-ui');
-  await import('@mindroom/connections-ui/style.css');
-  return { default: Workspace };
-});
+const ConnectionsWorkspace = lazyPart<ConnectionsWorkspaceProps>(
+  async () => {
+    const { ConnectionsWorkspace: Workspace } = await import('@mindroom/connections-ui');
+    await import('@mindroom/connections-ui/style.css');
+    return { default: Workspace };
+  },
+  ({ onBack, serverPicker, retryLoad }) => (
+    <HostStatus {...{ onBack, serverPicker }}>
+      <PartUnavailable retryLoad={retryLoad} />
+    </HostStatus>
+  )
+);
 
 export function ConnectionsHost() {
   const sessionId = useActiveSession()?.sessionId;
@@ -183,7 +192,10 @@ async function readIdentity(response: Response, userId: string): Promise<Connect
   if (!response.ok)
     throw new MindroomServerError('Connections identity request failed.', response.status);
   const body: unknown = await response.json();
-  if (!isRecord(body) || body.matrix_user_id !== userId) {
+  if (!isRecord(body) || typeof body.matrix_user_id !== 'string' || !body.matrix_user_id.trim()) {
+    throw new Error('Invalid Connections identity response');
+  }
+  if (body.matrix_user_id !== userId) {
     throw new MindroomServerError('Connections identity did not match the Chat account.', 401);
   }
   if (

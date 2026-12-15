@@ -5,6 +5,7 @@ import { matrixFetch } from '../helpers/matrix';
 
 const test = agentTest.extend<{ connectionsPage: Page }>({
   connectionsPage: async ({ browser, baseURL, stack }, runWithPage) => {
+    if (!baseURL) throw new Error('The Connections contract test requires a Chat baseURL');
     const context = await browser.newContext({ baseURL, storageState: undefined });
     try {
       const page = await context.newPage();
@@ -15,7 +16,7 @@ const test = agentTest.extend<{ connectionsPage: Page }>({
           if (location.origin === origin) localStorage.setItem(key, value);
         },
         {
-          origin: baseURL,
+          origin: new URL(baseURL).origin,
           key: computerServiceStorageKey(stack.tester.userId),
           value: JSON.stringify(stack.apiUrl),
         }
