@@ -345,7 +345,7 @@ export const presentBackgroundJobs = (
     return { title, heading: title, ...model };
   }
   const item = items[0]!;
-  const tool = item.plainName ?? item.name;
+  const tool = item.headline;
   const heading =
     inventoryHeading ??
     (finished

@@ -586,7 +586,16 @@ export const Elapsed = style({
   textAlign: 'end',
   whiteSpace: 'nowrap',
   opacity: config.opacity.P300,
+  selectors: {
+    '[data-job-annotated-time] > &': {
+      whiteSpace: 'normal',
+      overflowWrap: 'anywhere',
+      lineHeight: 1.15,
+    },
+  },
 });
+
+export const ElapsedCaption = style({ display: 'block', fontSize: '0.6875rem' });
 
 // Long names give way to the title and the approval warning, not to the right-hand controls.
 globalStyle(`${Status} > ${InlineTyping}:not([data-typing-count])`, {
@@ -731,8 +740,14 @@ globalStyle(inlineFolded, {
 globalStyle(`${Folded}:has(> ${InlineTyping}[data-typing-count])`, {
   '@container': { [compactJumpArea]: { vars: { [typing]: 'max-content' } } },
 });
-globalStyle(`${inlineFolded} > ${Elapsed}`, {
+globalStyle(`${inlineFolded}:not([data-job-annotated-time]) > ${Elapsed}`, {
   '@container': { [compactJumpArea]: { display: 'none' } },
+});
+// Keep both the caption and its duration when typing shares a resumed job's line.
+globalStyle(`${inlineFolded}[data-job-annotated-time]`, {
+  '@container': {
+    [compactJumpArea]: { gridTemplateColumns: `${typing} ${foldedColumns} ${time} auto` },
+  },
 });
 globalStyle(`${inlineFolded} ${Headline}`, {
   '@container': { [compactJumpArea]: { minWidth: 0, overflow: 'hidden', gap: config.space.S100 } },

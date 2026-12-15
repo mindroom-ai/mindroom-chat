@@ -2264,8 +2264,8 @@
     },
     "backgroundJobs": {
       "resumed": "Fortgesetzt",
-      "jobAge": "Zeit seit Auftragserstellung: {{duration}}",
-      "turnElapsed": "Dieser Durchlauf: {{duration}}. Beginn: {{time}}",
+      "jobAge": "Jobalter",
+      "turnElapsed": "Dieser Lauf",
       "previousModel": "Vorheriges Modell: {{model}}",
       "requestedModel": "Ursprünglich angefordertes Modell: {{model}}",
       "serviceRunning": "Dienst läuft",

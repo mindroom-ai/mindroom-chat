@@ -2496,8 +2496,8 @@
     },
     "backgroundJobs": {
       "resumed": "مستأنفة",
-      "jobAge": "عمر المهمة: ⁨{{duration}}⁩",
-      "turnElapsed": "هذه الجولة: ⁨{{duration}}⁩. بدأت في ⁨{{time}}⁩",
+      "jobAge": "عمر المهمة",
+      "turnElapsed": "هذه الجولة",
       "previousModel": "النموذج السابق: ⁨{{model}}⁩",
       "requestedModel": "النموذج المطلوب أصلاً: ⁨{{model}}⁩",
       "serviceRunning": "الخدمة قيد التشغيل",

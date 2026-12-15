@@ -2264,8 +2264,8 @@
     },
     "backgroundJobs": {
       "resumed": "আবার শুরু",
-      "jobAge": "কাজটির বয়স: {{duration}}",
-      "turnElapsed": "এই পালা: {{duration}}। শুরু {{time}}",
+      "jobAge": "কাজের বয়স",
+      "turnElapsed": "এই পালা",
       "previousModel": "আগের মডেল: {{model}}",
       "requestedModel": "শুরুতে চাওয়া মডেল: {{model}}",
       "serviceRunning": "সার্ভিস চলছে",

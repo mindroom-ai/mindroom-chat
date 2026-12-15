@@ -2322,8 +2322,8 @@
     },
     "backgroundJobs": {
       "resumed": "Ripreso",
-      "jobAge": "Tempo dalla creazione dell’attività: {{duration}}",
-      "turnElapsed": "Questo turno: {{duration}}. Inizio: {{time}}",
+      "jobAge": "Età dell’attività",
+      "turnElapsed": "Questo turno",
       "previousModel": "Modello precedente: {{model}}",
       "requestedModel": "Modello richiesto in origine: {{model}}",
       "serviceRunning": "Servizio in esecuzione",

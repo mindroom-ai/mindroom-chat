@@ -327,7 +327,7 @@ test('a folded quiet bar cuts its title short before the time, with Open, Thread
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`/home/${encodeURIComponent(room.roomId)}`);
   const folded = page.locator('[data-job-folded]');
-  await expect(folded).toBeVisible({ timeout: 30_000 });
+  await expect(folded.getByText('Job age', { exact: true })).toBeVisible({ timeout: 30_000 });
   const title = "Summarize this week's meeting notes and draft the follow-up email";
   await sendRun(
     room,
@@ -354,12 +354,20 @@ test('a folded quiet bar cuts its title short before the time, with Open, Thread
   // phone, beside the Sub-agents panel's width and on a desktop; on the phone the title is cut short.
   for (const width of [390, 800, 1100]) {
     await page.setViewportSize({ width, height: 844 });
+    await expect(folded.getByText('This turn', { exact: true })).toBeVisible();
     const layout = await folded.evaluate((row) => {
       const task = row.querySelector('button[aria-expanded]')!;
       const text = task.parentElement!.parentElement!;
-      const time = row.querySelector('[data-job-elapsed]')!.getBoundingClientRect();
+      const time = row.querySelector('[data-job-elapsed]')!.parentElement!.getBoundingClientRect();
+      const headline = task.parentElement!.getBoundingClientRect();
+      const resumed = task.nextElementSibling!.getBoundingClientRect();
+      const open = row.querySelector('[data-job-open]')!.getBoundingClientRect();
       return {
         timeStart: time.left,
+        timeEnd: time.right,
+        openStart: open.left,
+        headlineEnd: headline.right,
+        resumedEnd: resumed.right,
         ends: [...text.children].map((part) => part.getBoundingClientRect().right),
         textEnd: text.getBoundingClientRect().right,
         titleCut: task.scrollWidth > task.clientWidth,
@@ -368,10 +376,16 @@ test('a folded quiet bar cuts its title short before the time, with Open, Thread
     testInfo.annotations.push({ type: `layout ${width}`, description: JSON.stringify(layout) });
     for (const end of [...layout.ends, layout.textEnd])
       expect(end, `${width} px`).toBeLessThanOrEqual(layout.timeStart + 0.5);
+    expect(layout.resumedEnd, `${width} px`).toBeLessThanOrEqual(layout.headlineEnd + 0.5);
+    expect(layout.timeEnd, `${width} px`).toBeLessThanOrEqual(layout.openStart + 0.5);
     if (width === 390) expect(layout.titleCut).toBe(true);
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await folded.screenshot({ path: testInfo.outputPath('jobs-bar-quiet-phone-folded.png') });
+  await folded.locator('button[aria-expanded]').click();
+  await expect(
+    page.getByRole('listitem').filter({ hasText: title }).getByText('This turn', { exact: true })
+  ).toBeVisible();
 });
 
 test('shows a workflow job as its own row whose counts follow a workflow delta', async ({

@@ -72,22 +72,29 @@ function JobElapsed({
   const { t } = useTranslation();
   const language = useAppLanguageCode();
   const ticked = useLiveClock(endedAt === undefined);
-  const now = endedAt ?? ticked;
   const started = useRelativeTime(kind ? undefined : startedAt);
-  const duration = formatWorkDuration(now - startedAt, language);
-  const elapsed =
+  const duration = formatWorkDuration((endedAt ?? ticked) - startedAt, language);
+  const caption =
     kind === 'turnElapsed'
-      ? t('mindroomUi.backgroundJobs.turnElapsed', {
-          duration,
-          time: dateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }).format(
-            startedAt
-          ),
-        })
+      ? t('mindroomUi.backgroundJobs.turnElapsed')
       : kind === 'jobAge'
-        ? t('mindroomUi.backgroundJobs.jobAge', { duration })
-        : t('mindroomUi.backgroundJobs.started', { time: started });
+        ? t('mindroomUi.backgroundJobs.jobAge')
+        : undefined;
+  const time =
+    kind === 'turnElapsed'
+      ? dateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }).format(startedAt)
+      : started;
+  const start = t('mindroomUi.backgroundJobs.started', { time });
+  const elapsed = caption
+    ? `${caption} · ${duration}${kind === 'turnElapsed' ? ` · ${start}` : ''}`
+    : start;
   return (
-    <span className={css.Elapsed} title={kind ? elapsed : undefined}>
+    <span className={css.Elapsed} title={caption ? elapsed : undefined}>
+      {caption && (
+        <span aria-hidden className={css.ElapsedCaption}>
+          {caption}
+        </span>
+      )}
       <span aria-hidden data-job-elapsed>
         {duration}
       </span>
@@ -299,6 +306,7 @@ export function BackgroundJobRow({
       data-job-kind={isWorkflow ? 'workflow' : item.subagent ? 'subagent' : 'tool'}
       data-job-depth={item.depth}
       data-job-folded={folded ? '' : undefined}
+      data-job-annotated-time={item.elapsedKind && Number.isFinite(item.startedAt) ? '' : undefined}
       data-job-three-actions={openAction && threadAction && stop ? '' : undefined}
       data-job-actionable={actionableRow ? '' : undefined}
       data-job-reviewable={actionableRow && onReviewApproval ? '' : undefined}

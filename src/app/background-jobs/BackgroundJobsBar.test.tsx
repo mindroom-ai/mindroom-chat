@@ -108,6 +108,7 @@ vi.mock('./BackgroundJobsBar.css', () => ({
   SummaryWaitingIcon: 'SummaryWaitingIcon',
   SummaryWaitingText: 'SummaryWaitingText',
   Elapsed: 'Elapsed',
+  ElapsedCaption: 'ElapsedCaption',
   Alert: 'Alert',
   ToolName: 'ToolName',
   Folded: 'Folded',
@@ -897,7 +898,6 @@ it('leaves focus where the person moved it when the jobs change later', async ()
 });
 
 // The mocked t, for a sub-agent job's strings.
-const subagentName = 'mindroomUi.backgroundJobs.subagent{"tool":"run_subagent"}';
 
 // A frame of sub-agent `subagent`'s run `run-<subagent>`, as the room's Sub-agents panel gets it.
 const ingestRun = (
@@ -958,6 +958,9 @@ it('marks a folded resumed turn and only borrows the prior title and previous mo
   expect(container.querySelector('[data-job-folded]')?.textContent).toContain(
     'mindroomUi.backgroundJobs.resumed'
   );
+  expect(container.querySelector('.ElapsedCaption')?.textContent).toBe(
+    'mindroomUi.backgroundJobs.jobAge'
+  );
   expect(container.querySelector('.Elapsed')?.getAttribute('title')).toContain('jobAge');
   expect(toggle()?.textContent).toMatch(/^Draft plan/);
   expect(toggle()?.title).not.toContain('earlier task');
@@ -967,11 +970,15 @@ it('marks a folded resumed turn and only borrows the prior title and previous mo
   expect(container.querySelector('[data-job-open], [data-job-activity]')).toBeNull();
   expect(container.querySelector('[data-job-stat="calls"]')?.textContent).toBe('');
   const identity = toggle()!.textContent;
+  expect(title()).toBe(tr('mindroomUi.backgroundJobs.running', { tool: identity }));
   expect(container.querySelector('[data-cancel-job]')?.getAttribute('aria-label')).toBe(
     tr('mindroomUi.backgroundJobs.stopTaskFor', { tool: identity })
   );
   expand();
   expect(container.querySelector('li .Task')?.textContent).toBe(identity);
+  expect(container.querySelector('li .ElapsedCaption')?.textContent).toBe(
+    'mindroomUi.backgroundJobs.jobAge'
+  );
   expect(container.querySelector('[data-cancel-job]')?.getAttribute('aria-label')).toContain(
     identity
   );
@@ -982,6 +989,9 @@ it('marks a folded resumed turn and only borrows the prior title and previous mo
     model: { modelConfig: 'new-model', modelDisplayName: 'New Model' },
   });
   expect(container.querySelector('li .Task')?.textContent).toBe('Current pass');
+  expect(container.querySelector('li .ElapsedCaption')?.textContent).toBe(
+    'mindroomUi.backgroundJobs.turnElapsed'
+  );
   expect(jobModelText()).toBe('New Model');
   expect(container.querySelector('[data-job-open]')).not.toBeNull();
 });
@@ -1317,7 +1327,7 @@ it("opens one sub-agent job's run from beside its title, whose title stays the s
   // The title's live text is not inside the button, so its changes are still announced.
   expect(open?.querySelector('[role="status"]')).toBeNull();
   expect(container.querySelector('[role="status"]')?.textContent).toBe(
-    tr('mindroomUi.backgroundJobs.running', { tool: subagentName })
+    tr('mindroomUi.backgroundJobs.running', { tool: 'mindroom_dev' })
   );
   // The one job's row: its logo with its dot, its title, how long it has run, Open, then Stop.
   expect(container.querySelector('[data-job-logo]')?.getAttribute('data-job-logo')).toBe('agent');
