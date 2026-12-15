@@ -5,9 +5,15 @@ import { withWordUndo } from './history';
 import { toggleBlockFormat } from './blockFormat';
 import { htmlToEditorInput } from './input';
 import { toMatrixCustomHTML, toPlainText } from './output';
-import { insertSmartPaste } from './smartPaste';
+import { createMarkdownDecorate } from './markdownDecorations';
+import { insertLinkPaste, insertSmartPaste } from './smartPaste';
 import { BlockType } from './types';
-import { createParagraphElement } from './utils';
+import {
+  createLinkElement,
+  createMentionElement,
+  createParagraphElement,
+  withInlineElements,
+} from './utils';
 
 const paragraph = createParagraphElement;
 const list = (...items: string[]): Descendant => ({
@@ -22,6 +28,191 @@ const editorWith = (children: Descendant[] = [paragraph()]) => {
 };
 
 const clipboard = (metadata = '') => ({ getData: vi.fn(() => metadata) });
+
+describe('pasting web links on selected text', () => {
+  const url = 'https://example.org/docs';
+  const linkPaste = (editor: Editor, text = url, markdown = true) =>
+    insertLinkPaste(editor, text, { markdown, exceedsBudget: () => false });
+
+  it.each(['README.md', 'deploy.sh'])('links the filename %s as a label', (filename) => {
+    const editor = editorWith([paragraph(filename)]);
+    Transforms.select(editor, Editor.range(editor, []));
+    expect(linkPaste(editor)).toBe('inserted');
+    expect(toMatrixCustomHTML(editor.children, { markdown: true })).toBe(
+      `<p><a href="${url}">${filename}</a></p>`
+    );
+  });
+
+  it.each([false, true])(
+    'preserves mixed marks and types outside the link (Markdown: %s)',
+    (markdown) => {
+      const children: Descendant[] = [
+        {
+          type: 'paragraph',
+          children: [
+            { text: 'See ', italic: true },
+            { text: '[draft]', bold: true },
+            { text: ' notes' },
+          ],
+        },
+      ];
+      const editor = withInlineElements(editorWith(children));
+      Transforms.select(editor, {
+        anchor: { path: [0, 1], offset: 0 },
+        focus: Editor.end(editor, []),
+      });
+      const href = 'https://example.org/page)?tab[]=all&copy;';
+      expect(linkPaste(editor, href, markdown)).toBe('inserted');
+      if (markdown) {
+        expect(createMarkdownDecorate()([editor, []]).some(({ linkLabel }) => linkLabel)).toBe(
+          true
+        );
+      }
+      editor.insertText('!');
+      const queryKey = markdown ? 'tab%5B%5D' : 'tab[]';
+      const linked = `<i>See </i><a href="https://example.org/page)?${queryKey}=all&amp;copy;"><strong>[draft]</strong> notes</a>`;
+      expect(toMatrixCustomHTML(editor.children, { markdown })).toContain(`${linked}!`);
+      editor.undo();
+      editor.undo();
+      expect(editor.children).toEqual(children);
+      editor.redo();
+      editor.insertText('.');
+      expect(toMatrixCustomHTML(editor.children, { markdown })).toContain(`${linked}.`);
+    }
+  );
+
+  it.each([
+    [
+      'guide',
+      '<p>Read <strong>the <a href="https://example.org/docs">guide</a></strong> today.</p>',
+    ],
+    [
+      '**the guide**',
+      '<p>Read <a href="https://example.org/docs"><strong>the guide</strong></a> today.</p>',
+    ],
+  ])('wraps %j when the surrounding emphasis remains intact', (label, expected) => {
+    const draft = 'Read **the guide** today.';
+    const editor = editorWith([paragraph(draft)]);
+    const offset = draft.indexOf(label);
+    Transforms.select(editor, {
+      anchor: { path: [0, 0], offset },
+      focus: { path: [0, 0], offset: offset + label.length },
+    });
+    expect(linkPaste(editor)).toBe('inserted');
+    expect(toMatrixCustomHTML(editor.children, { markdown: true })).toBe(expected);
+  });
+
+  it('links part of a marked leaf if its Markdown survives the split', () => {
+    const draft = '||secret|| Read the guide, please.';
+    const editor = editorWith([{ type: 'paragraph', children: [{ text: draft, italic: true }] }]);
+    Transforms.select(editor, {
+      anchor: { path: [0, 0], offset: draft.indexOf('the guide') },
+      focus: { path: [0, 0], offset: draft.indexOf(',') },
+    });
+    expect(linkPaste(editor)).toBe('inserted');
+    expect(toMatrixCustomHTML(editor.children, { markdown: true })).toBe(
+      `<p><i><span data-mx-spoiler>secret</span> Read </i><a href="${url}"><i>the guide</i></a><i>, please.</i></p>`
+    );
+  });
+
+  it('leaves selected whitespace with its original Slate marks', () => {
+    const children: Descendant[] = [
+      {
+        type: 'paragraph',
+        children: [{ text: ' ', italic: true }, { text: ' guide ', bold: true }, { text: ' ' }],
+      },
+    ];
+    const editor = editorWith(children);
+    Transforms.select(editor, Editor.range(editor, []));
+    expect(linkPaste(editor)).toBe('inserted');
+    expect(toMatrixCustomHTML(editor.children, { markdown: true })).toBe(
+      `<p><i> </i><strong> </strong><a href="${url}"><strong>guide</strong></a><strong> </strong></p>`
+    );
+    expect(toPlainText(editor.children)).toBe(`  [guide](${url})  `);
+    editor.undo();
+    expect(editor.children).toEqual(children);
+  });
+
+  it.each([
+    'https://',
+    'https:example.org',
+    'https://example.org extra',
+    'https://example.org\nhttps://b.org',
+    'javascript:alert(1)',
+    'https://example.org@other.org',
+  ])('does not intercept %j', (href) => {
+    const editor = editorWith([paragraph('label')]);
+    Transforms.select(editor, Editor.range(editor, []));
+    expect(linkPaste(editor, href)).toBeUndefined();
+  });
+
+  it.each([
+    { children: [paragraph('label')], offsets: [1, 1] },
+    { children: [paragraph('  ')] },
+    { children: [paragraph('first'), paragraph('second')] },
+    { children: [paragraph('/plain label')], offsets: [7, 12] },
+    { children: [paragraph('/join room')], offsets: [6, 10] },
+    { children: [paragraph('!model default')], offsets: [7, 14] },
+    { children: [paragraph('/notice label')], offsets: [1, 13] },
+    { children: [paragraph('/me ```'), paragraph('code')], path: [1] },
+    { children: [paragraph('`code`')] },
+    { children: [paragraph('```'), paragraph('code')], path: [1] },
+    {
+      children: [{ type: 'paragraph', children: [{ text: 'code', code: true }] }],
+      markdown: false,
+    },
+    { children: [paragraph('[label](https://old.org)')], offsets: [1, 6] },
+    { children: [paragraph('[label](https://old.org)')], offsets: [8, 23] },
+    { children: [paragraph('See https://old.org/docs')], offsets: [20, 24] },
+    { children: [paragraph('See example.org')], offsets: [4, 11] },
+    { children: [paragraph('http://example.sh')] },
+    { children: [paragraph('support@example.org')] },
+    { children: [paragraph('Email support@example.org')], offsets: [6, 13], markdown: false },
+    {
+      children: [
+        {
+          type: 'paragraph',
+          children: [
+            { text: 'before ' },
+            createLinkElement('https://old.org', 'label'),
+            { text: '' },
+          ],
+        },
+      ],
+      path: [0, 1],
+    },
+    {
+      children: [
+        {
+          type: 'paragraph',
+          children: [
+            { text: 'Hi ' },
+            createMentionElement('@ada:example.org', 'Ada', false),
+            { text: ' there' },
+          ],
+        },
+      ],
+    },
+  ] satisfies {
+    children: Descendant[];
+    path?: number[];
+    offsets?: [number, number];
+    markdown?: boolean;
+  }[])('lets ordinary paste handle $children', ({ children, path, offsets, markdown }) => {
+    const editor = withInlineElements(editorWith(children));
+    Transforms.select(
+      editor,
+      offsets
+        ? {
+            anchor: { path: [0, 0], offset: offsets[0] },
+            focus: { path: [0, 0], offset: offsets[1] },
+          }
+        : Editor.range(editor, path ?? [])
+    );
+    expect(linkPaste(editor, url, markdown)).toBeUndefined();
+    expect(editor.children).toEqual(children);
+  });
+});
 
 describe('smart paste', () => {
   it('leaves indented code in a footnote alone even when another code block follows it', () => {
