@@ -111,7 +111,7 @@ describe('RoomTimeline thread opening pin lifecycle', () => {
     return { scrollElement, innerElement };
   };
 
-  it('keeps the reader's first wheel movement when opening history completes', async () => {
+  it('keeps the first wheel movement when opening history completes', async () => {
     const { RoomTimeline } = await import('../RoomTimeline');
     const { loadLatestCachedThreadEvents } = await import('../../event-store/cache/db');
     const threadId = '$opening-input-ownership';

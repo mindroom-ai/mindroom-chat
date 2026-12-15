@@ -230,7 +230,7 @@ describe('oldest-first room anchoring with real virtualizer', () => {
           setAtBottom,
         } : undefined,
         readMeasurementCorrectionPx: controller.readMeasurementCorrectionPx,
-        widthReflowRef,
+        widthReflowRef: threadSurface ? widthReflowRef : undefined,
         itemCount: keys.length,
         virtualizer: controller.virtualizer,
         listHeightHeld: heldLayout.listHeightHeld,

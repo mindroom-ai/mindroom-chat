@@ -974,7 +974,9 @@ describe('bottom-pin requests', () => {
 
   const openThreadPlacement = () => {
     const area = makeScrollArea();
-    const scrollTo = vi.fn(({ top }: ScrollToOptions) => { area.scrollTop = top ?? 0; });
+    const scrollTo = vi.fn(({ top }: ScrollToOptions) => {
+      Object.defineProperty(area, 'scrollTop', { configurable: true, value: top ?? 0 });
+    });
     area.scrollTo = scrollTo;
     const options = { scrollElement: area, bottomFollow: createBottomFollowOwner() };
     options.bottomFollow.commitThreadVisit('$thread', true);

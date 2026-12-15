@@ -374,11 +374,19 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
 
     const target = event.type === 'pointerdown' ? icon : button;
     target.dispatchEvent(event);
-    if (event.type === 'touchstart') button.dispatchEvent(new Event('touchend', { bubbles: true }));
+    if (event.type === 'touchstart') {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      button.dispatchEvent(new Event('touchend', { bubbles: true }));
+    }
 
     render(['$root', ...PAGE_ONE, '$latest']);
     const bottom = scrollElement.scrollHeight - scrollElement.clientHeight;
     expect(bottom).toBeGreaterThan(0);
+    if (event.type === 'touchstart') {
+      await Promise.resolve();
+      vi.advanceTimersByTime(150);
+      await Promise.resolve();
+    }
     expect(scrollElement.scrollTop).toBe(keepPin ? bottom : 0);
   });
 

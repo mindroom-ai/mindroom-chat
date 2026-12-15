@@ -28,6 +28,7 @@ import type {
 import {
   canWriteScroll,
   clearVirtualizerHoldOffset,
+  hasAnySmoothScrollPhase,
   hasPendingVirtualizerAnchor,
   readLiveClassificationOffset,
   readVirtualizerHoldOffset,
@@ -389,6 +390,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
     return (
       !bottomFollow.isContactHeld() &&
       canWriteScroll(cur.virtualizer) &&
+      !hasAnySmoothScrollPhase(cur.virtualizer) &&
       readVirtualizerHoldOffset(cur.virtualizer) === 0 &&
       !cur.widthReflowRef?.current.ownsHeldOffset?.() &&
       !isDisclosureRevealActive(element)
@@ -422,13 +424,15 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
     if (!placement) return false;
     const cur = latestRef.current;
     const { opening, revision, correction } = placement;
+    const previousTop = element.scrollTop;
+    const firstPlacement = openingPositionRef.current?.revision !== revision;
     if (
       distanceBelowView(element) > 1 &&
       !isAtHeldListEnd(element, cur.listHeightHeld, cur.pendingListShrinkPx)
     ) opening.scrollThreadToEnd();
     cur.widthReflowRef?.current.noteThreadOpeningPin?.();
     openingPositionRef.current = { revision, top: element.scrollTop, correction };
-    opening.setAtBottom(true);
+    if (firstPlacement || element.scrollTop !== previousTop) opening.setAtBottom(true);
     return true;
   }, [latestRef, readOpening]);
 
@@ -601,7 +605,8 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
       scrollElement?.scrollTo({ top: 0 });
     } else if (!isAtHeldListEnd(scrollElement, listHeightHeld, pendingListShrinkPx)) {
       if (surface === 'room') virtualizer?.scrollToIndex(itemCount - 1, { align: 'end' });
-      else if (scrollElement) scrollToBottom(scrollElement, 'instant');
+      else if (scrollElement && distanceBelowView(scrollElement) > 1)
+        scrollToBottom(scrollElement, 'instant');
     }
     markPinned(scrollElement);
   });
