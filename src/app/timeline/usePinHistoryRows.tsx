@@ -75,7 +75,17 @@ const isNeutralPinBatch = (
   history: History,
   ids: string[]
 ) => {
-  if (!ids.length || hasPinPredecessor(event)) return false;
+  if (!ids.length) return false;
+  const key = 'io.mindroom.import_pin_batch';
+  const nonce: unknown = event.getContent()[key];
+  // Ordinary pin writes copy the field; only a fresh nonce signals an import write.
+  if (
+    typeof nonce === 'string' &&
+    /^[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}$/.test(nonce) &&
+    event.getUnsigned().prev_content?.[key] !== nonce
+  )
+    return true;
+  if (hasPinPredecessor(event)) return false;
   const sender = event.getSender();
   // Federation backfill can drop all predecessor fields. Only same-homeserver writes are
   // presumed to be native first writes; an absent unsigned predecessor is not proof otherwise.

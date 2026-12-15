@@ -462,7 +462,7 @@ describe('RoomTimeline threaded view and the filter bar', () => {
     }
   );
 
-  it('shows new import pin marks neutrally, but not a mark carried by an ordinary pin', async () => {
+  it('shows fresh import pin marks neutrally, but not carried marks', async () => {
     const mark = 'io.mindroom.import_pin_batch';
     const first = { pinned: ['$a'], [mark]: '7d1fac72954644498d22858037a883fe' };
     const second = { pinned: ['$a', '$b'], [mark]: 'bacf5198eed442c8b87f94dd31bb9271' };
@@ -492,7 +492,9 @@ describe('RoomTimeline threaded view and the filter bar', () => {
           (node) => node.type === 'button' && node.props['aria-expanded'] === false
         );
         act(() => (disclosure.props.onClick as () => void)());
-        const cards = row(index).findAll((node) => typeof node.props['data-pin-target'] === 'string');
+        const cards = row(index).findAll(
+          (node) => typeof node.props['data-pin-target'] === 'string'
+        );
         expect(cards.map((node) => node.props['data-pin-target'])).toEqual([target]);
         expect(cards[0]!.props['data-pin-time']).toBeUndefined();
       }
