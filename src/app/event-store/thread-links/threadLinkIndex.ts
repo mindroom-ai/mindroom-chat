@@ -7,7 +7,7 @@ import { MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
 import { getShallowSerializedReplacementEvent, isEventOrderedAfter } from '../../matrix/editEvent';
 import { resolveKnownRoomId } from '../../navigation/useResolvedRoomIdOrAlias';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
-import type { ThreadLinkPointers } from './threadLinkPointers';
+import type { ThreadLinkPointers } from '../cache/eventRepository';
 import { getThreadRootCandidate } from '../threads/threadUtils';
 import {
   endpointKey,

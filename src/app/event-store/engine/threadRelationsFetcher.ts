@@ -28,13 +28,26 @@ export const fetchThreadRelationPage = (
   roomId: string,
   eventId: string,
   relation: RelationType | null,
-  { from, signal, limit }: { from?: string; signal?: AbortSignal; limit?: number }
+  {
+    from,
+    signal,
+    limit,
+    eventType = null,
+    localTimeoutMs,
+  }: {
+    from?: string;
+    signal?: AbortSignal;
+    limit?: number;
+    eventType?: string | null;
+    localTimeoutMs?: number;
+  }
 ) =>
-  mx.fetchRelations(roomId, eventId, relation, null, {
+  mx.fetchRelations(roomId, eventId, relation, eventType, {
     dir: Direction.Backward,
     recurse: relation === null,
     limit,
     abortSignal: signal,
+    ...(localTimeoutMs === undefined ? {} : { localTimeoutMs }),
     ...(from ? { from } : {}),
   });
 

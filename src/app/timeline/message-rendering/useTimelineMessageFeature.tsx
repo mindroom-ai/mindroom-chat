@@ -1,6 +1,8 @@
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
 import React, {
   isValidElement,
+  lazy,
+  Suspense,
   useCallback,
   useContext,
   useEffect,
@@ -111,7 +113,6 @@ import { forkPrefixThreadId, rowEditTimelineSet, rowEventRoom } from '../forkPre
 import { useStartThreadFork } from '../../threads/fork/useStartThreadFork';
 import { ForkToRoomDialog } from '../../threads/fork/ForkToRoomDialog';
 import { ThreadForksChip } from '../../threads/fork/ThreadForksChip';
-import { StartLinkedThreadDialog } from '../../threads/links/StartLinkedThreadDialog';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
 import { ThreadOriginChips, threadOriginsByEvent } from '../../threads/links/ThreadOriginChips';
 import { useThreadLinks } from '../../threads/links/useThreadLinks';
@@ -135,6 +136,14 @@ import { renderWorkflowRunShelfRow } from './renderWorkflowRunShelfRow';
 import { renderPluginMessageGroupRow } from './renderPluginMessageGroupRow';
 import { renderAttachmentSendContent } from './renderAttachmentSendContent';
 import { getSendStateEvent, PENDING_SEND_STATUSES } from '../pluginMessageGroups';
+
+const StartLinkedThreadDialog = lazy(() =>
+  import('../../threads/links/StartLinkedThreadDialog').then(
+    ({ StartLinkedThreadDialog: Dialog }) => ({
+      default: Dialog,
+    })
+  )
+);
 
 const roomStateVersions = new WeakMap<RoomState, number>();
 const getRoomStateVersion = (state: RoomState | undefined) => {
@@ -1393,10 +1402,12 @@ export const useTimelineMessageFeature = ({
     forkToRoomDialog,
     startLinkedDialog:
       startLinkedSource?.roomId === room.roomId && startLinkedSource.threadId === threadId ? (
-        <StartLinkedThreadDialog
-          source={startLinkedSource}
-          onClose={() => setStartLinkedSource(undefined)}
-        />
+        <Suspense fallback={null}>
+          <StartLinkedThreadDialog
+            source={startLinkedSource}
+            onClose={() => setStartLinkedSource(undefined)}
+          />
+        </Suspense>
       ) : null,
     wrapExpansion,
     markLiveExpansionCandidate,

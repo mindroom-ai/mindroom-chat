@@ -1,8 +1,8 @@
-import { isEventId } from '../../lib/matrixIds';
-import { isCacheWritable } from '../cache/cacheHealth';
-import { captureCacheStoreWriteLease } from '../cache/db/cacheStoreDb';
-import { readMetaRecord, updateMetaRecord } from '../cache/db/cacheStoreMeta';
-import { buildMetaKey, type CachedMetaRecord } from '../cache/db/cacheStoreSchema';
+import { isEventId } from '../../../lib/matrixIds';
+import { isCacheWritable } from '../cacheHealth';
+import { captureCacheStoreWriteLease } from './cacheStoreDb';
+import { readMetaRecord, updateMetaRecord } from './cacheStoreMeta';
+import { buildMetaKey, type CachedMetaRecord } from './cacheStoreSchema';
 
 const SCOPE = '__thread_link_pointers';
 // Four anchors cover two simple manual pairs; sixteen IDs allow several additional exact

@@ -1,6 +1,5 @@
 import {
   ClientEvent,
-  Direction,
   EventType,
   MatrixEvent,
   MatrixEventEvent,
@@ -17,11 +16,16 @@ import { createDecryptionWaits, isUnreadableYet } from '../../matrix/decryptionW
 import { MINDROOM_THREAD_LINK, readLinkRecord } from '../../matrix/protocol/threadLinks';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
 import {
+  boundThreadLinkPointers,
   captureCacheStoreWriteLease,
+  decryptDetachedEvents,
+  forgetThreadLinkPointers,
   isCacheStoreWriteLeaseCurrent,
+  loadThreadLinkPointers,
+  rememberThreadLinkPointers,
   subscribeCacheStoreRevocation,
-} from '../cache/db/cacheStoreDb';
-import { decryptDetachedEvents } from '../cache/eventRepository';
+} from '../cache/eventRepository';
+import { fetchThreadRelationPage } from '../engine/threadRelationsFetcher';
 import type { SyncEngine } from '../engine/types';
 import {
   getRoomStandaloneRoots,
@@ -30,12 +34,6 @@ import {
 import { getThreadRootCandidate } from '../threads/threadUtils';
 import { getLinkedTimelines, getThreadTimelineEvents } from '../timeline/linkedTimelines';
 import { threadLinkIndex } from './threadLinkIndex';
-import {
-  boundThreadLinkPointers,
-  forgetThreadLinkPointers,
-  loadThreadLinkPointers,
-  rememberThreadLinkPointers,
-} from './threadLinkPointers';
 
 /** Detached reads are bounded by callers. Observe each copy directly until its visit ends. */
 export function createThreadLinkHistoryReader(mx: MatrixClient, room: Room, signal: AbortSignal) {
@@ -267,9 +265,10 @@ async function replayObservedLinks(
   const { active, options, record } = createThreadLinkHistoryReader(mx, room, replaySignal);
   const encrypted = room.hasEncryptionStateEvent();
   const relations = (id: string, rel: RelationType, type: string, limit: number) =>
-    mx.fetchRelations(roomId, id, rel, encrypted ? null : type, {
-      ...options,
-      dir: Direction.Backward,
+    fetchThreadRelationPage(mx, roomId, id, rel, {
+      signal: replaySignal,
+      localTimeoutMs: options.localTimeoutMs,
+      eventType: encrypted ? null : type,
       limit,
     });
   const validateManual = async () => {
@@ -360,13 +359,12 @@ export function primeThreadLinks(
   const stop = index.subscribe(resolveLocalOrigins);
   signal.addEventListener('abort', stop, { once: true });
   resolveLocalOrigins();
-  const localRelations = mx.fetchRelations(
-    room.roomId,
-    threadId,
-    RelationType.Reference,
-    room.hasEncryptionStateEvent() ? null : MINDROOM_THREAD_LINK,
-    { ...options, dir: Direction.Backward, limit: 50 }
-  );
+  const localRelations = fetchThreadRelationPage(mx, roomId, threadId, RelationType.Reference, {
+    signal,
+    localTimeoutMs: options.localTimeoutMs,
+    eventType: room.hasEncryptionStateEvent() ? null : MINDROOM_THREAD_LINK,
+    limit: 50,
+  });
   void localRelations.then(({ chunk }) => record(chunk)).catch(() => undefined);
   if (sessionId) {
     void replayObservedLinks(mx, room, threadId, sessionId, signal, localRelations).catch(
