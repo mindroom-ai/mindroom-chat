@@ -205,10 +205,7 @@ it('keeps invitation categories, selection and bulk acceptance current while ope
     state_key: id,
     content: { membership },
   });
-  const sync = async ({
-    rooms,
-    ...updates
-  }: {
+  const sync = async (updates: {
     rooms?: Partial<ISyncResponse['rooms']>;
     account_data?: ISyncResponse['account_data'];
   }) => {
@@ -216,7 +213,11 @@ it('keeps invitation categories, selection and bulk acceptance current while ope
     await act(async () => {
       await api['processSyncResponse'](
         { catchingUp: false, nextSyncToken: next_batch },
-        { next_batch, ...updates, rooms: { join: {}, invite: {}, leave: {}, knock: {}, ...rooms } }
+        {
+          next_batch,
+          rooms: { join: {}, invite: {}, leave: {}, knock: {}, ...updates.rooms },
+          account_data: updates.account_data ?? { events: [] },
+        }
       );
     });
   };
@@ -225,7 +226,7 @@ it('keeps invitation categories, selection and bulk acceptance current while ope
   const membership = (id: string, value: 'join' | 'leave') => {
     const rooms = {
       [shared]: {
-        timeline: { events: [member(id, value)], limited: false, prev_batch: 'before' },
+        timeline: { events: [member(id, value)], limited: false, prev_batch: null },
         state: { events: [] },
         account_data: { events: [] },
         ephemeral: { events: [] },
@@ -233,7 +234,8 @@ it('keeps invitation categories, selection and bulk acceptance current while ope
         unread_notifications: {},
       },
     };
-    return sync({ rooms: id === myUserId && value === 'leave' ? { leave: rooms } : { join: rooms } });
+    const left = id === myUserId && value === 'leave';
+    return sync({ rooms: left ? { leave: rooms } : { join: rooms } });
   };
   const invitation = (from: string) => ({
     invite_state: { events: [member(from, 'join'), member(myUserId, 'invite', from)] },
