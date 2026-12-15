@@ -9,6 +9,7 @@ import {
   MatrixEvent,
   MemoryStore,
   Room,
+  SyncState,
   createClient,
   type MatrixClient,
 } from 'matrix-js-sdk';
@@ -276,6 +277,49 @@ describe('useHomeRoomSections', () => {
     expect(reloadedStore.get(reloaded.closedAtom).has(makeNavCategoryId('!work', 'room'))).toBe(
       false
     );
+  });
+
+  it('persists a branch fold without trimming room membership and steps only through rendered rooms', async () => {
+    const { client, setAccountData } = makeRealClient({
+      '!a': { name: 'A' },
+      '!b': { name: 'B' },
+      '!c': { name: 'C' },
+      '!d': { name: 'D' },
+    });
+    vi.spyOn(client, 'getSyncState').mockReturnValue(SyncState.Prepared);
+    vi.spyOn(client.http, 'authedRequest').mockResolvedValue(undefined);
+    vi.spyOn(client, 'setAccountDataRaw').mockImplementation(
+      setAccountData as MatrixClient['setAccountDataRaw']
+    );
+    const joined = ['!a', '!b', '!c', '!d'];
+    const parents = { '!b': ['!a'], '!c': ['!b'] };
+    const freshStore = () => makeStore(joined, parents, [], ['!a', '!b']);
+    const { state } = mount(client, freshStore(), makeClosedNavCategoriesAtom(ME), '!c');
+    const id = makeNavCategoryId('subrooms', '!a');
+    expect(state.sections.shortcutRoomIds).toEqual(joined);
+    expect(setAccountData).not.toHaveBeenCalled();
+
+    act(() => {
+      state.sections.onCategoryClick({
+        currentTarget: { getAttribute: () => id },
+      } as unknown as React.MouseEvent<HTMLElement>);
+    });
+    expect(state.sections.shortcutRoomIds).toEqual(['!a', '!c', '!d']);
+    expect(state.sections.unspacedShownRoomIds).toEqual(joined);
+    expect(state.sections.listedRoomIds).toEqual(['!a', '!d']);
+    await act(async () => {
+      await vi.waitFor(() =>
+        expect(setAccountData).toHaveBeenCalledWith(
+          AccountDataEvent.MindroomClientSidebarFolds,
+          expect.objectContaining({ folds: { [id]: true } })
+        )
+      );
+    });
+
+    act(() => renderer?.unmount());
+    const reloaded = mount(client, freshStore());
+    expect(reloaded.state.sections.shortcutRoomIds).toEqual(['!a', '!d']);
+    expect(reloaded.state.sections.unspacedShownRoomIds).toEqual(joined);
   });
 
   it('keeps a Home activity-times edit visible and saved when sorting in Space before sync', async () => {
