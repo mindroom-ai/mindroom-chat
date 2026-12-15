@@ -106,7 +106,6 @@ export const paginateRoomHistory = (
         roomEvents.filter((event) => event.getServerAggregatedRelation(THREAD_RELATION_TYPE.name)),
         false
       );
-      const links = keepReplies ? threadLinkIndex(mx) : undefined;
       for (const event of [...unknownRelations, ...relations]) {
         room.relations.aggregateChildEvent(event);
         // These sidebands never emit Timeline; encrypted references can reveal a marker later.
@@ -114,7 +113,7 @@ export const paginateRoomHistory = (
           event.getType() === MINDROOM_THREAD_LINK ||
           (event.isEncrypted() && event.isRelation(RelationType.Reference))
         )
-          links?.record(event);
+          threadLinkIndex(mx).record(event);
       }
       const atEnd = response.end === undefined || response.end === response.start;
       // The forward token stays, so a gappy sync can still be filled.

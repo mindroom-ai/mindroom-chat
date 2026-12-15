@@ -144,9 +144,14 @@ describe('paginateRoomHistory', () => {
     }
   );
 
-  it.each(['cleartext', 'late key', 'left before key'] as const)(
-    'recovers manual links from Classic pages that precede both roots (%s)',
-    async (encoding) => {
+  it.each([
+    ['cleartext', true],
+    ['late key', true],
+    ['left before key', true],
+    ['cleartext', false],
+  ] as const)(
+    'recovers manual links from pages that precede both roots (%s, keepReplies: %s)',
+    async (encoding, keepReplies) => {
       const marker = (id: string, root: string) => ({
         ...raw(id, 4),
         type: 'io.mindroom.thread.link',
@@ -173,12 +178,12 @@ describe('paginateRoomHistory', () => {
       vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
         if (event.isEncrypted()) locked = event;
       });
-      await paginateRoomHistory(mx, room, edge, true, 50, true);
+      await paginateRoomHistory(mx, room, edge, true, 50, keepReplies);
       expect(room.findEventById('$halfA')).toBeUndefined();
       expect(room.findEventById('$halfB')).toBeUndefined();
 
       request.mockResolvedValue({ chunk: [raw('$target', 2), raw('$root', 1)], start: 'oldest' });
-      await paginateRoomHistory(mx, room, edge, true, 50, true);
+      await paginateRoomHistory(mx, room, edge, true, 50, keepReplies);
       const index = threadLinkIndex(mx);
       const endpoint = { roomId: ROOM_ID, threadId: '$target' };
       const relations = vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [b] });
