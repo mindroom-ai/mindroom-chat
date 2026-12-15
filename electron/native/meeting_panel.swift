@@ -103,7 +103,8 @@ final class MeetingPanel {
             actions.isHidden.toggle()
             self.place(width: 282, opacity: actions.isHidden ? 0.9 : 1)
         }
-        summary.bezelStyle = .inline
+        summary.isBordered = false
+        summary.heightAnchor.constraint(equalToConstant: 18).isActive = true
         summary.alignment = .left
         summary.lineBreakMode = .byTruncatingTail
         summary.toolTip = "Show or hide meeting controls"
@@ -117,9 +118,11 @@ final class MeetingPanel {
         let duration = String(format: "%d:%02d", elapsed / 60, elapsed % 60)
         let state = paused ? "Paused" : "Live"
         let title = "\(state) · \(duration) · \(app)"
-        guard pillLabel?.title != title else { return }
-        pillLabel?.title = title
-        pillLabel?.setAccessibilityLabel("\(title), meeting controls")
+        guard let pillLabel, pillLabel.title != title else { return }
+        pillLabel.attributedTitle = NSAttributedString(string: title, attributes: [
+            .foregroundColor: NSColor.labelColor, .font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .medium),
+        ])
+        pillLabel.setAccessibilityLabel("\(title), meeting controls")
     }
 
     func toast(_ text: String, action: String? = nil, perform: (() -> Void)? = nil) {
