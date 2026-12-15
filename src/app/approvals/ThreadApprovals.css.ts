@@ -4,7 +4,7 @@ import { Button as kitButton } from '../ui/kit/Button.css';
 import { glassFloating, glassSurface } from '../ui/styles/Glass.css';
 import * as disclosure from '../ui/styles/MessageDisclosure.css';
 import { globalTouchTarget } from '../ui/styles/touchTarget';
-import { ACTION_TOUCH_BLOCK_REACH, ACTION_TOUCH_ROW_GAP } from './ApprovalArgumentFields.css';
+import { ACTION_TOUCH_ROW_GAP, actionTouchBlockReach } from './approvalTouchSpacing';
 
 export const Bar = style([
   glassSurface({ level: 'panel', variant: 'SurfaceVariant' }),
@@ -162,7 +162,7 @@ globalStyle(outlinedActions, {
   '@media': { '(pointer: coarse)': { borderWidth: config.borderWidth.B300 } },
 });
 globalTouchTarget(outlinedActions, `calc(4px + ${config.borderWidth.B300})`, {
-  blockReach: ACTION_TOUCH_BLOCK_REACH,
+  blockReach: actionTouchBlockReach(config.borderWidth.B300),
 });
 
 export const Call = style({

@@ -1,6 +1,7 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { touchTarget } from '../ui/styles/touchTarget';
+import { ACTION_TOUCH_ROW_GAP, actionTouchBlockReach } from './approvalTouchSpacing';
 
 // Argument rows sit inside an approval or tool surface, which owns the glass.
 export const Fields = style({
@@ -59,11 +60,6 @@ export const Code = style({
   overflowWrap: 'anywhere',
 });
 
-// Use a 1px outline border on touch so it resolves to the same width at different pixel ratios.
-// A 32px button then needs 6px beyond its border on each side to reach 44px.
-export const ACTION_TOUCH_ROW_GAP = '12px';
-export const ACTION_TOUCH_BLOCK_REACH = `calc(${ACTION_TOUCH_ROW_GAP} / 2 + ${config.borderWidth.B300})`;
-
 // In narrow lists (Activity) the label wraps and the button grows with it.
 export const Toggle = style([
   {
@@ -78,10 +74,11 @@ export const Toggle = style([
       },
     },
     '@media': {
+      // The 1px border resolves to the same width at different pixel ratios.
       '(pointer: coarse)': { selectors: { '&&': { borderWidth: config.borderWidth.B300 } } },
     },
   },
-  touchTarget('22px', '', { blockReach: ACTION_TOUCH_BLOCK_REACH }),
+  touchTarget('22px', '', { blockReach: actionTouchBlockReach(config.borderWidth.B300) }),
 ]);
 
 export const Count = style({

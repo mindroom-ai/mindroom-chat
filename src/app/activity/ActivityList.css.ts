@@ -1,6 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { ACTION_TOUCH_ROW_GAP } from '../approvals/ApprovalArgumentFields.css';
+import { ACTION_TOUCH_ROW_GAP } from '../approvals/approvalTouchSpacing';
 import { InlineScrollFade, inlineScrollFadeLength } from '../ui/inlineScrollFade.css';
 import { globalTouchTarget, touchTarget } from '../ui/styles/touchTarget';
 
