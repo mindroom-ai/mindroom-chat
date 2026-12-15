@@ -51,6 +51,21 @@ function FocusProbe({
   return null;
 }
 
+export function useSecondThreadFocus(onGone: (hadFocus: boolean) => void) {
+  // React focus events include portaled menus and dialogs, not just DOM descendants.
+  const ownsFocus = useRef(false);
+  return {
+    ownsFocus,
+    probe: <FocusProbe ownsFocus={ownsFocus} onGone={onGone} />,
+    onFocus: () => {
+      ownsFocus.current = true;
+    },
+    onBlur: () => {
+      ownsFocus.current = false;
+    },
+  };
+}
+
 /**
  * A second thread (B) beside the one the room page shows, in a side panel of its own: its banner
  * with a Close button, its timeline and its composer. Typing on no field in it goes to its composer,
@@ -87,10 +102,7 @@ export function SecondThreadPanel({
   const direct = useAtomValue(mDirectAtom).has(room.roomId);
   const columnRef = useRef<HTMLDivElement>(null);
   const focusComposer = useRef<() => void>(undefined);
-  // Whether the focus is in B's tree, its splitter included: React's focus events come through its
-  // portals too (its menus and dialogs, drawn outside its nodes). Focus going elsewhere blurs
-  // first; a node that goes with B leaves it set.
-  const ownsFocus = useRef(false);
+  const { ownsFocus, probe, onFocus, onBlur } = useSecondThreadFocus(onGone);
   const closing = usePanelPresence()?.phase === 'exit';
   useInitializeOpenThread(room, closing ? undefined : threadId);
 
@@ -127,15 +139,11 @@ export function SecondThreadPanel({
       onCollapse={onClose}
       testId="second-thread-panel"
       onKeyDown={handleKeyDown}
-      onFocus={() => {
-        ownsFocus.current = true;
-      }}
-      onBlur={() => {
-        ownsFocus.current = false;
-      }}
+      onFocus={onFocus}
+      onBlur={onBlur}
     >
       <div ref={columnRef} style={COLUMN_STYLE} role="region" aria-label={t('thread.second')}>
-        {!closing && <FocusProbe ownsFocus={ownsFocus} onGone={onGone} />}
+        {!closing && probe}
         {!closing && (
           <RoomProvider value={room}>
             <IsDirectRoomProvider value={direct}>

@@ -44,6 +44,9 @@ function OverviewContent({ scope, children }: { scope: AllThreadsScope; children
   const widthKey = secondThreadWidthStorageKey(mx.getSafeUserId());
   const listRef = useRef<HTMLDivElement>(null);
   const hadFocus = useRef(false);
+  const noteSecondGone = (focused: boolean) => {
+    hadFocus.current = focused;
+  };
   const [hideActivity] = useSetting(settingsAtom, 'hideActivity');
   useOverviewEscapeReadReceipts(enabled && fits && !!thread, hideActivity);
 
@@ -83,23 +86,21 @@ function OverviewContent({ scope, children }: { scope: AllThreadsScope; children
         verified={second.verified}
         onClose={close}
         onExpand={expand}
-        onGone={(focused) => {
-          hadFocus.current = focused;
-        }}
+        onGone={noteSecondGone}
       />
     ) : undefined,
     false,
     () => enabled && fits
   );
   useEffect(() => {
-    if (thread && fits) return;
     const focusBack = hadFocus.current;
     hadFocus.current = false;
     const list = listRef.current;
-    if (focusBack && list && list.ownerDocument.activeElement === list.ownerDocument.body) {
+    if (!enabled || (thread && fits) || !focusBack || !list || hasOpenOverlay()) return;
+    if (list.ownerDocument.activeElement === list.ownerDocument.body) {
       list.focus({ preventScroll: true });
     }
-  }, [fits, thread]);
+  }, [enabled, fits, thread]);
 
   return (
     <SecondThreadContext value={control}>
@@ -112,10 +113,8 @@ function OverviewContent({ scope, children }: { scope: AllThreadsScope; children
           room={room}
           threadId={thread.rootId}
           onOpen={expand}
-          onClose={(hadFocus) => {
-            if (hadFocus) listRef.current?.focus({ preventScroll: true });
-            close();
-          }}
+          onClose={close}
+          onGone={noteSecondGone}
         />
       )}
       {control && fits && <SecondThreadDropZone widthKey={widthKey} onOpen={control.open} />}

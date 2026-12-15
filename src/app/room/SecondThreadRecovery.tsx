@@ -1,4 +1,3 @@
-import { useRef } from 'react';
 import { Box, Icon, IconButton, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
@@ -7,6 +6,7 @@ import { useThreadTitle } from '../threads/fork/ThreadForkDivider';
 import { IconTooltip } from '../ui/IconTooltip';
 import { SplitIcon } from '../ui/panels/panelIcons';
 import { Tab, TabLabel } from '../ui/panels/PanelFrame.css';
+import { useSecondThreadFocus } from './SecondThreadPanel';
 import * as css from './SecondThreadRecovery.css';
 
 /** The kept thread when the row cannot support two live timelines. */
@@ -15,23 +15,27 @@ export function SecondThreadRecovery({
   threadId,
   onOpen,
   onClose,
+  onGone,
 }: {
   room: Room;
   threadId: string;
   onOpen: () => void;
-  onClose: (hadFocus: boolean) => void;
+  onClose: () => void;
+  onGone: (hadFocus: boolean) => void;
 }) {
   const { t } = useTranslation();
-  const stripRef = useRef<HTMLDivElement>(null);
+  const { probe, onFocus, onBlur } = useSecondThreadFocus(onGone);
   const name = useThreadTitle(room, threadId, undefined, undefined);
   return (
     <Box
-      ref={stripRef}
       className={css.Recovery}
       data-testid="second-thread-recovery"
       alignItems="Center"
       direction="Column"
+      onFocus={onFocus}
+      onBlur={onBlur}
     >
+      {probe}
       <button
         type="button"
         className={`${Tab} ${css.Open}`}
@@ -51,10 +55,7 @@ export function SecondThreadRecovery({
             variant="SurfaceVariant"
             fill="None"
             aria-label={t('thread.close')}
-            onClick={() => {
-              const strip = stripRef.current;
-              onClose(!!strip?.contains(strip.ownerDocument.activeElement));
-            }}
+            onClick={onClose}
           >
             <Icon src={Icons.Cross} size="100" />
           </IconButton>
