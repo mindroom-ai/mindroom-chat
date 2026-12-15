@@ -240,9 +240,15 @@ it.each(['Open overview', 'Open Connections'])(
     fireEvent.click(screen.getByRole('button', { name: entry }));
     if (entry === 'Open overview') {
       fireEvent.click(await screen.findByRole('button', { name: 'Models' }));
+    }
+    fireEvent.click(await screen.findByRole('button', { name: 'Keys' }));
+    expect(screen.getByText(`Example Owner ${first} keys`)).toBeTruthy();
+    if (entry === 'Open overview') {
+      fireEvent.click(screen.getByRole('button', { name: 'Device back' }));
+      expect(screen.getByText(`Example Owner ${first} models`)).toBeTruthy();
       fireEvent.click(screen.getByRole('button', { name: 'Keys' }));
     }
-    fireEvent.click(await screen.findByRole('button', { name: 'Back to Connections' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Connections' }));
     expect(screen.getByText(`Example Owner ${first} overview`)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Device back' }));
     expect(screen.getByRole('button', { name: entry })).toBeTruthy();

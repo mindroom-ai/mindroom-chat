@@ -77,27 +77,23 @@ function SignedInConnections() {
   const navigate: ConnectionsWorkspaceProps['navigate'] = (nextView, nextAgent) => {
     if (nextView === view && nextAgent === agentName) return;
     const path = getConnectionsPath(nextView, { server: origin, agent: nextAgent });
-    if (nextView === 'overview' && view !== 'overview') {
-      const sameWorkspace = ({ pathname, search: previousSearch }: HistoryPage) => {
-        const servers = new URLSearchParams(previousSearch).getAll('server');
-        const server =
-          servers.length === 0 ? defaultOrigin : servers.length === 1 ? servers[0] : null;
-        return (
-          server === origin &&
-          isConnectionsPath(pathname) &&
-          !isConnectionsHandoff(pathname, previousSearch, bundled)
-        );
-      };
-      // Skip details in this workspace only. A different server or page ends this visit.
-      const previous = previousHistoryOrigin(
-        (page) => !sameWorkspace(page) || getConnectionsView(page.search) === 'overview'
-      );
-      if (previous && sameWorkspace(historyPageOf(previous.path)))
-        void routerNavigate(-previous.steps);
-      else void routerNavigate(path, { replace: true });
+    if (view === 'overview') {
+      void routerNavigate(path);
       return;
     }
-    void routerNavigate(path);
+    const sameWorkspace = ({ pathname, search: previousSearch }: HistoryPage) => {
+      if (!isConnectionsPath(pathname) || isConnectionsHandoff(pathname, previousSearch, bundled))
+        return false;
+      const servers = new URLSearchParams(previousSearch).getAll('server');
+      return servers.length < 2 && (servers[0] ?? defaultOrigin) === origin;
+    };
+    // Keep detail history only when Back can lead to this server's overview.
+    const previous = previousHistoryOrigin(
+      (page) => !sameWorkspace(page) || getConnectionsView(page.search) === 'overview'
+    );
+    const hasOverview = previous && sameWorkspace(historyPageOf(previous.path));
+    if (nextView === 'overview' && hasOverview) void routerNavigate(-previous.steps);
+    else void routerNavigate(path, { replace: !hasOverview });
   };
   const serverPicker =
     choices.length > 1 || (!selected && choices.length !== 0) ? (
