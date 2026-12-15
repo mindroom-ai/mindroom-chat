@@ -59,6 +59,16 @@ export const focusCompactCard = (card: HTMLElement | undefined): boolean => {
   return true;
 };
 
+export const compactCardControl = (card?: HTMLElement, target?: CompactCardFocusTarget) => {
+  if (!target) return card;
+  const shell = card?.closest('[data-scroll-anchor]');
+  if (!shell) return undefined;
+  if (target === 'last') return tabbablesOf(shell).at(-1);
+  return Array.from(
+    shell.querySelectorAll<HTMLButtonElement>('button:enabled:not([aria-disabled="true"])')
+  ).find(target);
+};
+
 /** Focus a particular control on the card, falling back to the primary button. */
 export const focusCompactCardAt = (
   card: HTMLElement | undefined,
@@ -66,15 +76,7 @@ export const focusCompactCardAt = (
   scroll = false
 ): boolean => {
   if (!card) return false;
-  const shell = card.closest('[data-scroll-anchor]');
-  const action =
-    target &&
-    shell &&
-    (target === 'last'
-      ? tabbablesOf(shell).at(-1)
-      : Array.from(
-          shell.querySelectorAll<HTMLButtonElement>('button:enabled:not([aria-disabled="true"])')
-        ).find(target));
+  const action = compactCardControl(card, target);
   if (action && action !== card) {
     if (scroll || target !== 'last') action.scrollIntoView?.({ block: 'nearest' });
     if (focusCompactCard(action)) return true;
@@ -91,6 +93,28 @@ export const compactCardsIn = (root: ParentNode | null | undefined): HTMLElement
 
 const cardKey = (card: HTMLElement, idOf?: (card: HTMLElement) => string | undefined): string =>
   idOf?.(card) ?? card.dataset.threadRootId ?? '';
+
+const controlMatcher = (element: Element, matchLabel: boolean): CompactCardAction | undefined => {
+  if (element.tagName !== 'BUTTON') return undefined;
+  const attr = element.getAttributeNames().find((name) => name.startsWith('data-compact-thread-'));
+  if (attr) return (button) => button.hasAttribute(attr);
+  const label = matchLabel && element.getAttribute('aria-label');
+  return label ? (button) => button.getAttribute('aria-label') === label : undefined;
+};
+
+export const captureCompactCardFocus = (
+  element: Element,
+  idOf?: (card: HTMLElement) => string | undefined,
+  { matchLabel = true } = {}
+) => {
+  const card =
+    element.closest<HTMLElement>('[data-thread-root-id]') ??
+    element.closest('[data-scroll-anchor]')?.querySelector<HTMLElement>('[data-thread-root-id]');
+  if (!card) return undefined;
+  const id = cardKey(card, idOf);
+  const action = element === card ? undefined : controlMatcher(element, matchLabel);
+  return id ? { card, id, action } : undefined;
+};
 
 export const findCompactCard = (root: HTMLElement | null, id: string): HTMLElement | undefined => {
   const idOf = navigationIn(root)?.idOf;

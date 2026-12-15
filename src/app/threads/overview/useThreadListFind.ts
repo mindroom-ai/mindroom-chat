@@ -1,27 +1,34 @@
 import { flushSync } from 'react-dom';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useFindTarget } from '../../shortcuts/findTarget';
-import { findCompactCard, isKeyboardFocus, navigationIn } from './compactCardKeys';
+import {
+  captureCompactCardFocus,
+  compactCardControl,
+  findCompactCard,
+  isKeyboardFocus,
+  navigationIn,
+} from './compactCardKeys';
 import type { ThreadSearchBarHandle } from './ThreadSearchBar';
 
 export type ThreadListFindHandle = (preferred?: HTMLElement) => void;
 
 const rememberOrigin = (element: HTMLElement) => {
-  const { threadRootId } = element.dataset;
   const board = element.closest<HTMLElement>('[data-compact-columns-board]');
-  if (!threadRootId || !board) return element;
-  const id = navigationIn(board)?.idOf?.(element) ?? threadRootId;
+  if (!board) return element;
+  const focus = captureCompactCardFocus(element, navigationIn(board)?.idOf, { matchLabel: false });
+  if (!focus || (focus.card !== element && !focus.action)) return element;
+  const { id, action } = focus;
   return () => {
-    const card = findCompactCard(board, id);
-    const body = card?.closest('[data-compact-column-body]');
-    if (!card || !body) return undefined;
-    const { top, bottom, left, right } = card.getBoundingClientRect();
+    const control = compactCardControl(findCompactCard(board, id), action);
+    const body = control?.closest('[data-compact-column-body]');
+    if (!control || !body) return undefined;
+    const { top, bottom, left, right } = control.getBoundingClientRect();
     const column = body.getBoundingClientRect();
     const viewport = board.getBoundingClientRect();
     // A mounted overscan card can still be outside either scrollport.
     return Math.max(top, column.top) < Math.min(bottom, column.bottom) &&
       Math.max(left, viewport.left) < Math.min(right, viewport.right)
-      ? card
+      ? control
       : undefined;
   };
 };

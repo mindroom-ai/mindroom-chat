@@ -199,35 +199,44 @@ it('clears the filter without collapsing search or leaving focus on the clear bu
   expect(screen.getByRole('button', { expanded: true })).toBeTruthy();
 });
 
-it('restores a Columns card remounted after scrolling away and back during Find', () => {
-  const props = { flushSearch: vi.fn(), openPreferred: vi.fn() };
-  const toolbar = (inWindow: boolean) => (
-    <Toolbar {...props} hidden={false}>
-      <div data-compact-room-view="true" data-compact-columns-board="true">
-        <div data-compact-column-body="needsYou">
-          {inWindow && (
-            <button type="button" data-thread-root-id="$first">
-              First card
-            </button>
-          )}
+it.each(['First card', 'More options'])(
+  'restores %s after a Columns card remounts during Find',
+  (name) => {
+    const props = { flushSearch: vi.fn(), openPreferred: vi.fn() };
+    const toolbar = (inWindow: boolean) => (
+      <Toolbar {...props} hidden={false}>
+        <div data-compact-room-view="true" data-compact-columns-board="true">
+          <div data-compact-column-body="needsYou">
+            {inWindow && (
+              <div data-scroll-anchor="$first">
+                <button type="button" data-thread-root-id="$first">
+                  First card
+                </button>
+                <button type="button" data-compact-thread-more="true">
+                  More options
+                </button>
+              </div>
+            )}
+          </div>
         </div>
-      </div>
-    </Toolbar>
-  );
-  const { rerender } = render(toolbar(true));
-  const first = screen.getByRole('button', { name: 'First card' });
-  first.focus();
-  act(() => {
-    expect(runFindTarget('open')).toBe(true);
-  });
-  const search = screen.getByRole('textbox');
-  rerender(toolbar(false));
-  expect(first.isConnected).toBe(false);
-  rerender(toolbar(true));
-  const remounted = screen.getByRole('button', { name: 'First card' });
-  for (const el of [remounted, remounted.parentElement!, remounted.parentElement!.parentElement!])
-    vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 100));
-  expect(document.activeElement).toBe(search);
-  fireEvent.keyDown(search, { key: 'Escape' });
-  expect(document.activeElement).toBe(remounted);
-});
+      </Toolbar>
+    );
+    const { rerender } = render(toolbar(true));
+    const first = screen.getByRole('button', { name });
+    first.focus();
+    act(() => {
+      expect(runFindTarget('open')).toBe(true);
+    });
+    const search = screen.getByRole('textbox');
+    rerender(toolbar(false));
+    expect(first.isConnected).toBe(false);
+    rerender(toolbar(true));
+    const remounted = screen.getByRole('button', { name });
+    const body = remounted.closest('[data-compact-column-body]')!;
+    for (const el of [remounted, body, body.parentElement!])
+      vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 100));
+    expect(document.activeElement).toBe(search);
+    fireEvent.keyDown(search, { key: 'Escape' });
+    expect(document.activeElement).toBe(remounted);
+  }
+);
