@@ -483,6 +483,7 @@ export function RoomInput({
     editor,
     isMarkdown,
     linkSchemes,
+    parseCommands,
     fileDropContainerRef,
     createUploadItems,
     stagedListKey: stagedDraftKey,

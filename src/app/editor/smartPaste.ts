@@ -15,7 +15,7 @@ import { HistoryEditor } from 'slate-history';
 import { find as findLinks } from 'linkifyjs';
 import type { DesktopPasteSource } from '../lib/desktopBridge';
 import { parseHttpUrl } from '../lib/httpUrl';
-import { stripBidiControls } from '../rich-text/linkDestination';
+import { claimedSite, stripBidiControls } from '../rich-text/linkDestination';
 import { composerCodeBlockRanges } from '../rich-text/markdown/composerMarkdown';
 import { LinkRule } from '../rich-text/markdown/inline/rules';
 import { HTML_ENTITY_START } from '../rich-text/markdown/utils';
@@ -23,14 +23,9 @@ import { sealUndoBatch } from './history';
 import { codeBlockInput, inlineCode } from './input';
 import { addsOnlyMarkdownLink } from './linkPasteHtml';
 import { findMessageCommand, sendsAsTyped, takeMessageCommand } from './messageCommand';
-import { linkTags, toMatrixCustomHTML } from './output';
+import { messageBody, toMatrixCustomHTML, trimCustomHtml } from './output';
 import { BlockType } from './types';
-import {
-  createLinkElement,
-  createParagraphElement,
-  rangeTouchesCode,
-  withInlineElements,
-} from './utils';
+import { createParagraphElement, rangeTouchesCode, withInlineElements } from './utils';
 
 // Only languages loaded by ReactPrism. VS Code mode IDs need not be Prism grammar names.
 const vscodeModes = new Set([
@@ -289,10 +284,12 @@ export const insertLinkPaste = (
     markdown,
     exceedsBudget,
     linkSchemes,
+    parseCommands = true,
   }: {
     markdown: boolean;
-    exceedsBudget: (extraBody: string, extraHtml: string) => boolean;
+    exceedsBudget: (body: string, html: string) => boolean;
     linkSchemes?: readonly string[];
+    parseCommands?: boolean;
   }
 ): 'inserted' | 'attachment' | undefined => {
   const { selection } = editor;
@@ -319,12 +316,12 @@ export const insertLinkPaste = (
   )
     return undefined;
 
-  const command = findMessageCommand(editor.children);
+  const command = parseCommands ? findMessageCommand(editor.children) : undefined;
   if (
     command
       ? sendsAsTyped(command.command) ||
         (Path.equals(selectionStart.path, [0, 0]) && selectionStart.offset < command.length)
-      : startsWithPlainCommandPrefix(editor)
+      : parseCommands && startsWithPlainCommandPrefix(editor)
   )
     return undefined;
 
@@ -336,60 +333,60 @@ export const insertLinkPaste = (
   const text = Editor.string(editor, selection);
   const trimmed = text.trim();
   const to = from + text.length;
-  const overlaps = (a: number, b: number) => a < to && b > from;
   if (
     !trimmed ||
     text.includes('\n') ||
-    findLinks(source, 'url').some(({ start: a, end: b }) => overlaps(a, b))
+    findLinks(source, 'url').some(
+      ({ start: a, end: b, value }) => a < to && b > from && claimedSite(value) !== undefined
+    )
   )
     return undefined;
   // Keep incidental whitespace in the draft, outside the Markdown link. The renderer can
   // trim it at paragraph edges only if it is not part of the label.
   const labelRange =
     markdown && trimmed !== text ? trimLinkLabelRange(editor, selection) : selection;
-  if (!labelRange) return undefined;
+  if (
+    !labelRange ||
+    (markdown && markdownSelectionBypassesPaste(editor, labelRange, true, command?.length))
+  )
+    return undefined;
   const [start, end] = Range.edges(labelRange);
-  let escapes = '';
   const label: Text[] = [];
   for (const [node, path] of Editor.nodes<Text>(editor, { at: labelRange, match: Text.isText })) {
     const startOffset = Path.equals(path, start.path) ? start.offset : 0;
     const endOffset = Path.equals(path, end.path) ? end.offset : node.text.length;
     const part = node.text.slice(startOffset, endOffset);
     const escaped = markdown
-      ? part.replace(/\\[\s\S]|[[\]\\]/g, (character) => {
-          if (character.length > 1) return character;
-          escapes += '\\';
-          return `\\${character}`;
-        })
+      ? part.replace(/\\[\s\S]|[[\]\\]/g, (c) => (c.length > 1 ? c : `\\${c}`))
       : part;
     label.push({ ...node, text: escaped });
   }
-  const link = { ...createLinkElement(href, text), children: label };
-  const { open, close } = linkTags(link);
   const destination = markdown ? markdownLinkDestination(href) : '';
-  const suffix = markdown ? `](${destination})` : '';
+  const nodes: Descendant | Descendant[] = markdown
+    ? [{ text: '[' }, ...label, { text: `](${destination})` }]
+    : { type: BlockType.Link, href, children: label };
   const insert = (draft: Editor) => {
     Transforms.insertNodes(
       draft,
-      markdown ? [{ text: '[' }, ...label, { text: suffix }] : link,
+      nodes,
       labelRange === selection ? undefined : { at: labelRange, select: true }
     );
     if (!markdown) Transforms.move(draft, { unit: 'offset' });
   };
-  if (markdown) {
-    if (markdownSelectionBypassesPaste(editor, labelRange, true, command?.length)) return undefined;
-    // Slate transformations produce new nodes. Preview the same insertion off-editor so a
-    // rejected wrap cannot change the live selection, draft, or history.
-    const preview = withInlineElements(createEditor());
-    preview.children = editor.children;
-    preview.selection = selection;
-    insert(preview);
-    const render = (draft: Editor) =>
-      toMatrixCustomHTML(takeMessageCommand(draft.children).document, { markdown, linkSchemes });
-    if (!addsOnlyMarkdownLink(render(editor), render(preview), destination, linkSchemes))
-      return undefined;
-  }
-  if (exceedsBudget(markdown ? '[' + escapes + suffix : '', open + close)) return 'attachment';
+  // Preview off-editor to check the real send output and size without touching the draft.
+  const preview = withInlineElements(createEditor());
+  preview.children = editor.children;
+  preview.selection = selection;
+  insert(preview);
+  const forSend = (draft: Editor) =>
+    parseCommands ? takeMessageCommand(draft.children).document : draft.children;
+  const render = (document: Descendant[]) =>
+    toMatrixCustomHTML(document, { markdown, linkSchemes });
+  const document = forSend(preview);
+  const html = render(document);
+  if (markdown && !addsOnlyMarkdownLink(render(forSend(editor)), html, destination, linkSchemes))
+    return undefined;
+  if (exceedsBudget(messageBody(document, markdown), trimCustomHtml(html))) return 'attachment';
   HistoryEditor.withNewBatch(editor, () => insert(editor));
   sealUndoBatch(editor);
   return 'inserted';

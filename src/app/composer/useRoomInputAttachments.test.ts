@@ -131,6 +131,7 @@ const renderHarness = (
     uploadContent?: ReturnType<typeof vi.fn>;
     isMarkdown?: boolean;
     linkSchemes?: readonly string[];
+    parseCommands?: boolean;
   }
 ) => {
   const store = createStore();
@@ -169,6 +170,7 @@ const renderHarness = (
       editor,
       isMarkdown: options?.isMarkdown ?? true,
       linkSchemes: options?.linkSchemes,
+      parseCommands: options?.parseCommands,
       fileDropContainerRef: createRef<HTMLElement>(),
       createUploadItems: prepare,
       stagedListKey: options?.stagedListKey,
@@ -263,6 +265,30 @@ describe('smart paste routing', () => {
   );
 
   it.each([
+    { surface: 'All Threads', prefix: 'Read ', parseCommands: true },
+    { surface: 'Home Ask', prefix: '/plain ', parseCommands: false },
+  ])('links a selection in the staged $surface draft', ({ surface, prefix, parseCommands }) => {
+    const getPasteSource = vi.fn(() => 'code');
+    vi.stubGlobal('window', { mindroomDesktop: { getPasteSource } });
+    const { editor, feature } = renderHarness(undefined, { stagedListKey: surface, parseCommands });
+    editor.insertText(`${prefix}the guide`);
+    Transforms.select(editor, {
+      anchor: { path: [0, 0], offset: prefix.length },
+      focus: Editor.end(editor, []),
+    });
+    const url = 'https://example.org/docs';
+    const event = paste(url);
+    act(() => feature.onPaste(event as never));
+
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    expect(getPasteSource).not.toHaveBeenCalled();
+    expect(composeTextMessage(editor, true, undefined, undefined, parseCommands)).toMatchObject({
+      body: `${prefix}[the guide](${url})`,
+      formatted_body: `<p>${prefix}<a href="${url}">the guide</a></p>`,
+    });
+  });
+
+  it.each([
     {
       name: 'a word plus its trailing space',
       draft: 'Read the guide ',
@@ -312,6 +338,7 @@ describe('smart paste routing', () => {
       selected: 'guide** today',
       html: '<p>Read <strong>the guide</strong> today.</p>',
     },
+    { draft: 'See !guide', selected: 'guide', html: undefined },
   ])(
     'leaves the selection in $draft to ordinary paste',
     ({ draft, selected, html, linkSchemes }) => {
@@ -330,10 +357,9 @@ describe('smart paste routing', () => {
       act(() => feature.onPaste(event as never));
 
       expect(event.preventDefault).not.toHaveBeenCalled();
-      expect(composeTextMessage(editor, true, undefined, linkSchemes)).toMatchObject({
-        body: draft,
-        formatted_body: html,
-      });
+      const content = composeTextMessage(editor, true, undefined, linkSchemes);
+      expect(content?.body).toBe(draft);
+      expect(content?.formatted_body).toBe(html);
     }
   );
 
@@ -440,28 +466,30 @@ describe('smart paste routing', () => {
     });
   });
 
-  it.each(['file', 'oversized URL'])(
-    'gives attachment handling priority for a pasted %s',
-    async (kind) => {
-      const prepare = vi.fn<Parameters<typeof useRoomInputAttachments>[0]['createUploadItems']>(
-        async () => []
-      );
-      const { editor, feature } = renderHarness(prepare);
-      editor.insertText('label');
-      Transforms.select(editor, Editor.range(editor, []));
-      const url = `https://example.org/${kind === 'file' ? 'docs' : 'x'.repeat(MINDROOM_PASTE_EVENT_CONTENT_BUDGET_BYTES)}`;
-      const event = paste(url);
-      const file = new File(['content'], 'notes.txt');
-      if (kind === 'file') Object.assign(event.clipboardData, { files: [file] });
-      await act(async () => feature.onPaste(event as never));
+  it.each([
+    ['file', 'docs'],
+    ['oversized URL', 'x'.repeat(MINDROOM_PASTE_EVENT_CONTENT_BUDGET_BYTES)],
+    ['URL that exceeds budget only when escaped', '|'.repeat(10_000)],
+  ])('gives attachment handling priority for a pasted %s', async (kind, path) => {
+    const prepare = vi.fn<Parameters<typeof useRoomInputAttachments>[0]['createUploadItems']>(
+      async () => []
+    );
+    const { editor, feature } = renderHarness(prepare);
+    editor.insertText('label');
+    Transforms.select(editor, Editor.range(editor, []));
+    const url = `https://example.org/${path}`;
+    const event = paste(url);
+    const file = new File(['content'], 'notes.txt');
+    if (kind === 'file') Object.assign(event.clipboardData, { files: [file] });
+    await act(async () => feature.onPaste(event as never));
 
-      expect(event.preventDefault).toHaveBeenCalledOnce();
-      const attached = prepare.mock.calls[0]?.[0][0];
-      if (kind === 'file') expect(attached).toBe(file);
-      else expect(await attached?.text()).toBe(url);
-      expect(toPlainText(editor.children)).toBe('label');
-    }
-  );
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    expect(prepare).toHaveBeenCalledOnce();
+    const attached = prepare.mock.calls[0]?.[0][0];
+    if (kind === 'file') expect(attached).toBe(file);
+    else expect(await attached?.text()).toBe(url);
+    expect(toPlainText(editor.children)).toBe('label');
+  });
 
   it.each([undefined, '$thread'])(
     'handles native code paste in room and thread drafts (%s)',

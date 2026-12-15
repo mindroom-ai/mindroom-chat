@@ -34,6 +34,15 @@ describe('pasting web links on selected text', () => {
   const linkPaste = (editor: Editor, text = url, markdown = true) =>
     insertLinkPaste(editor, text, { markdown, exceedsBudget: () => false });
 
+  it.each(['README.md', 'deploy.sh'])('links the filename %s as a label', (filename) => {
+    const editor = editorWith([paragraph(filename)]);
+    Transforms.select(editor, Editor.range(editor, []));
+    expect(linkPaste(editor)).toBe('inserted');
+    expect(toMatrixCustomHTML(editor.children, { markdown: true })).toBe(
+      `<p><a href="${url}">${filename}</a></p>`
+    );
+  });
+
   it.each([false, true])(
     'preserves mixed marks and types outside the link (Markdown: %s)',
     (markdown) => {
@@ -153,6 +162,8 @@ describe('pasting web links on selected text', () => {
     { children: [paragraph('[label](https://old.org)')], offsets: [1, 6] },
     { children: [paragraph('[label](https://old.org)')], offsets: [8, 23] },
     { children: [paragraph('See https://old.org/docs')], offsets: [20, 24] },
+    { children: [paragraph('See example.org')], offsets: [4, 11] },
+    { children: [paragraph('http://example.sh')] },
     {
       children: [
         {

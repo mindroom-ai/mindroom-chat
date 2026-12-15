@@ -91,6 +91,7 @@ type UseRoomInputAttachmentsOptions = {
   editor: Editor;
   isMarkdown: boolean;
   linkSchemes?: readonly string[];
+  parseCommands?: boolean;
   fileDropContainerRef: RefObject<HTMLElement | null>;
   createUploadItems: CreateRoomInputUploadItems;
   /** Fixed staged-file key across target switches; also defers upload/encryption and renders the board inline. */
@@ -175,6 +176,7 @@ export const useRoomInputAttachments = ({
   editor,
   isMarkdown,
   linkSchemes,
+  parseCommands,
   fileDropContainerRef,
   createUploadItems,
   stagedListKey,
@@ -938,33 +940,28 @@ export const useRoomInputAttachments = ({
         event.preventDefault();
         pastePlainText(text).catch(() => undefined);
       };
-      if (
+      const exceedsBudget = (body: string, html: string, pastedText = '') =>
         shouldConvertPasteToAttachment({
-          currentPlainText: plainText,
-          currentFormattedBody: formattedBody,
-          pastedText: text,
-        })
-      ) {
+          currentPlainText: body,
+          currentFormattedBody: html,
+          pastedText,
+        });
+      if (exceedsBudget(plainText, formattedBody, text)) {
         attachText();
         return;
       }
-      if (stagedListKey) return;
-      const exceedsBudget = (body: string, html: string) =>
-        shouldConvertPasteToAttachment({
-          currentPlainText: `${plainText}\n${body}`,
-          currentFormattedBody: formattedBody + html,
-          pastedText: '',
-        });
       const link = insertLinkPaste(activeEditor, text, {
         markdown: isMarkdown,
         exceedsBudget,
         linkSchemes,
+        parseCommands,
       });
       if (link) {
         if (link === 'attachment') attachText();
         else event.preventDefault();
         return;
       }
+      if (stagedListKey) return;
       const bridge = desktopBridge();
       if (!bridge?.getPasteSource || !event.nativeEvent.isTrusted || !text.trim()) return;
       const source = bridge.getPasteSource();
@@ -976,12 +973,15 @@ export const useRoomInputAttachments = ({
         clipboardData,
         isMarkdown,
         (payload) =>
-          exceedsBudget(toPlainText(payload), toMatrixCustomHTML(payload, { markdown: isMarkdown }))
+          exceedsBudget(
+            `${plainText}\n${toPlainText(payload)}`,
+            formattedBody + toMatrixCustomHTML(payload, { markdown: isMarkdown })
+          )
       );
       if (result === 'attachment') attachText();
       else if (result === 'inserted') event.preventDefault();
     },
-    [isMarkdown, linkSchemes, pastePlainText, stageFiles, stagedListKey]
+    [isMarkdown, linkSchemes, parseCommands, pastePlainText, stageFiles, stagedListKey]
   );
 
   const attachAppLogs = useCallback(() => {
