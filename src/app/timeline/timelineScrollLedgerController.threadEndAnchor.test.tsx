@@ -216,6 +216,8 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
         committedView: '!room:example.org|$thread-1|threaded',
         focusItem: undefined,
         onReaderGesture,
+        threadOpeningReaderTookOver: () =>
+          readerScrolledRef.current.value || backController.isOpenBottomPinSuppressed(),
         registerLiveEndPin: controller.registerLiveEndPin,
       });
 
@@ -301,6 +303,29 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       expect(scrollInternals(v)._clampedAdjustment).toBeNull();
     }
   );
+
+  it('keeps the opening pin after a wheel before the thread has any scroll range', async () => {
+    const { scrollElement, getVirtualizer, render } = await mountThread(undefined, false, true);
+    const wheelDown = () =>
+      scrollElement.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 3 }));
+    expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
+    wheelDown();
+    expect(scrollElement.scrollTop).toBe(0);
+
+    const keys = ['$root', ...PAGE_ONE, '$latest'];
+    render(keys);
+    const bottom = scrollElement.scrollHeight - scrollElement.clientHeight;
+    expect(bottom).toBeGreaterThan(0);
+    expect(scrollElement.scrollTop).toBe(bottom);
+
+    // The same wheel hands off to the reader once the list can scroll, even at the clamp.
+    const cancelScroll = vi.spyOn(getVirtualizer(), 'cancelScroll');
+    wheelDown();
+    expect(cancelScroll).toHaveBeenCalledTimes(1);
+    getVirtualizer().resizeItem(keys.length - 1, ROW_HEIGHT + 200);
+    render();
+    expect(scrollElement.scrollTop).toBe(bottom);
+  });
 
   it('starts a long warm thread with the newest virtual rows, before the opening pin', async () => {
     const { firstRows, initialKeys } = await mountThread(undefined, true);
