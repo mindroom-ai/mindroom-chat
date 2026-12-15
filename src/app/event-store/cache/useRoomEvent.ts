@@ -124,9 +124,11 @@ const readCurrentEditHint = (room: Room, event: MatrixEvent, eventId: string) =>
       ? bundled
       : event;
   if (event.isRedacted()) return { baseline };
+  // Cache restoration can leave the replacement only on the loaded original.
+  const loaded = room.findEventById(eventId);
   const edits = collectMessageEdits(
     eventId,
-    event,
+    loaded && loaded.getSender() === event.getSender() ? loaded : event,
     room.getUnfilteredTimelineSet(),
     getSyncedEdit(eventId, room.client)
   );
