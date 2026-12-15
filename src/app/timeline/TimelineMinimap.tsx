@@ -357,15 +357,12 @@ export function TimelineMinimap({
           }}
           onPointerUp={(event) => {
             if (dragRef.current?.pointerId !== event.pointerId) return;
-            const rect = event.currentTarget.getBoundingClientRect();
-            const insideRail =
-              event.clientX >= rect.left &&
-              event.clientX <= rect.right &&
-              event.clientY >= rect.top &&
-              event.clientY <= rect.bottom;
-            const nextActiveIndex = insideRail ? resolveActiveIndexFromPointer(event) : null;
-            event.currentTarget.blur();
-            endDrag(event.currentTarget, nextActiveIndex);
+            const rail = event.currentTarget;
+            // Capture delivers the release even when the pointer is off the rail's hit area.
+            const hit = rail.ownerDocument.elementFromPoint(event.clientX, event.clientY);
+            const nextIndex = rail.contains(hit) ? resolveActiveIndexFromPointer(event) : null;
+            rail.blur();
+            endDrag(rail, nextIndex);
           }}
           onPointerCancel={cancelDrag}
           onLostPointerCapture={cancelDrag}
