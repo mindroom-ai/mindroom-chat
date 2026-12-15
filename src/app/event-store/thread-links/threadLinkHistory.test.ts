@@ -337,7 +337,10 @@ describe('previously observed links on a cold destination', () => {
     expect(next.evidence(destination)).toBeUndefined();
 
     // The normal history path can still supply independent revisions of the same message.
-    next.sync(citation, edit);
+    next.sync(citation);
+    index.flush();
+    expect(next.evidence(destination)).toMatchObject([expected[1]]);
+    next.sync(edit);
     index.flush();
     expect(next.evidence(destination)).toBeUndefined();
     next.sync({
