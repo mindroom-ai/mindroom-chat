@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "カスタム"
+    }
+  },
   "threadFilter": {
     "layout": "スレッドのレイアウト",
     "list": "リスト",
@@ -2205,6 +2210,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "再開",
+      "jobAge": "ジョブ経過",
+      "turnElapsed": "このターン",
+      "previousModel": "以前確認したモデル：{{model}}",
+      "requestedModel": "最初にリクエストしたモデル：{{model}}",
       "serviceRunning": "サービス実行中",
       "serviceRunningFor": "サービス実行中: {{tool}}",
       "serviceCount_other": "サービス {{count}} 件",
@@ -3226,7 +3236,6 @@
     "collapseColumn": "{{section}}を折りたたむ ({{count}})",
     "expandColumn": "{{section}}を展開する ({{count}})",
     "foldColumn": "折りたたむ",
-    "showMoreInColumn": "さらに{{count}}件表示",
     "live": {
       "title": "進行中のスレッド",
       "resize": "進行中のスレッドの表示サイズを変更",

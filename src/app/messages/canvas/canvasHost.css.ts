@@ -146,7 +146,7 @@ export const Data = style({
   backgroundColor: color.Surface.Container,
   border: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
   borderRadius: config.radii.R300,
-  fontFamily: 'monospace',
+  fontFamily: 'var(--font-mono)',
   fontSize: '0.75rem',
   margin: 0,
   maxBlockSize: '10rem',

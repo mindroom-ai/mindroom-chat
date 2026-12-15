@@ -6,8 +6,10 @@ export type ParticleTheme = {
   backgroundRadialGradient: string;
 };
 
+export const isHexRgb = (value: string): boolean => /^#[\da-f]{6}$/i.test(value);
+
 const parseHexRgb = (hex: string): readonly [number, number, number] => {
-  if (!/^#[\da-f]{6}$/i.test(hex)) {
+  if (!isHexRgb(hex)) {
     throw new Error(`Expected 6-digit hex color, got: ${hex}`);
   }
   return [

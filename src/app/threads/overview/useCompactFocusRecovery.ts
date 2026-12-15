@@ -1,5 +1,10 @@
 import { createElement, PureComponent, type RefObject, useLayoutEffect, useRef } from 'react';
-import { type CompactCardAction, isKeyboardFocus, navigationIn } from './compactCardKeys';
+import {
+  captureCompactCardFocus,
+  type CompactCardAction,
+  isKeyboardFocus,
+  navigationIn,
+} from './compactCardKeys';
 
 type FocusedCard = { element: Element; id: string; index: number; action?: CompactCardAction };
 type FocusRecoveryOptions = {
@@ -9,14 +14,6 @@ type FocusRecoveryOptions = {
 };
 type SnapshotProps = FocusRecoveryOptions & { snapshotRef: RefObject<FocusedCard | null> };
 
-const controlMatcher = (element: Element): CompactCardAction | undefined => {
-  if (element.tagName !== 'BUTTON') return undefined;
-  const attr = element.getAttributeNames().find((name) => name.startsWith('data-compact-thread-'));
-  if (attr) return (button) => button.hasAttribute(attr);
-  const label = element.getAttribute('aria-label');
-  return label ? (button) => button.getAttribute('aria-label') === label : undefined;
-};
-
 /** Snapshot before DOM mutations, not during render or after cards have unmounted. */
 class CompactFocusSnapshot extends PureComponent<SnapshotProps> {
   override getSnapshotBeforeUpdate({ ids, idOf }: SnapshotProps): FocusedCard | null {
@@ -24,15 +21,9 @@ class CompactFocusSnapshot extends PureComponent<SnapshotProps> {
     if (!view || typeof document === 'undefined') return null;
     const element = view.ownerDocument.activeElement;
     if (!element || !view.contains(element) || !isKeyboardFocus(element)) return null;
-    const card =
-      element.closest<HTMLElement>('[data-thread-root-id]') ??
-      element.closest('[data-scroll-anchor]')?.querySelector<HTMLElement>('[data-thread-root-id]');
-    if (!card) return null;
-    const id = idOf?.(card) ?? card.dataset.threadRootId;
-    const index = id ? ids.indexOf(id) : -1;
-    return id && index >= 0
-      ? { element, id, index, action: element === card ? undefined : controlMatcher(element) }
-      : null;
+    const focus = captureCompactCardFocus(element, idOf);
+    const index = focus ? ids.indexOf(focus.id) : -1;
+    return focus && index >= 0 ? { element, id: focus.id, action: focus.action, index } : null;
   }
 
   override componentDidUpdate(_prev: SnapshotProps, _state: unknown, snapshot: FocusedCard | null) {

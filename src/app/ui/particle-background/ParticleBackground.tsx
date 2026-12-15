@@ -5,9 +5,8 @@ import classNames from 'classnames';
 
 import { MINDROOM_CLIENT_BRANDING } from '../branding/clientBranding';
 import * as css from './ParticleBackground.css';
-import { PARTICLE_THEMES } from './particleBackgroundTheme';
 import { rendersWebGLOnCpu } from './softwareWebGL';
-import { useParticleThemeName } from './useParticleTheme';
+import { useParticleTheme } from './useParticleTheme';
 
 // Where WebGL2 runs on the GPU, the count follows the kind of screen, not the CPU cores.
 const DESKTOP_PARTICLE_COUNT = 120000;
@@ -74,7 +73,7 @@ export function MindRoomParticleBackground({
   );
   const software = React.useMemo(() => !reducedMotion && rendersWebGLOnCpu(), [reducedMotion]);
   const particleCount = React.useMemo(() => resolveMindRoomParticleCount(), []);
-  const particleTheme = PARTICLE_THEMES[useParticleThemeName()];
+  const particleTheme = useParticleTheme();
   const options = React.useMemo<ParticularDriftUserOptions>(
     () => ({
       imageFit: 'contain',

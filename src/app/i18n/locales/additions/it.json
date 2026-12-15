@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "Personalizzato"
+    }
+  },
   "threadFilter": {
     "layout": "Disposizione delle conversazioni",
     "list": "Elenco",
@@ -2321,6 +2326,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "Ripreso",
+      "jobAge": "Età dell’attività",
+      "turnElapsed": "Questo turno",
+      "previousModel": "Modello visto in precedenza: {{model}}",
+      "requestedModel": "Modello richiesto in origine: {{model}}",
       "serviceRunning": "Servizio in esecuzione",
       "serviceRunningFor": "Servizio in esecuzione: {{tool}}",
       "serviceCount_one": "{{count}} servizio",
@@ -3448,7 +3458,6 @@
     "collapseColumn": "Comprimi {{section}} ({{count}})",
     "expandColumn": "Espandi {{section}} ({{count}})",
     "foldColumn": "Riduci",
-    "showMoreInColumn": "Mostra altri {{count}}",
     "live": {
       "title": "Discussioni attive",
       "resize": "Ridimensiona le discussioni attive",

@@ -190,7 +190,7 @@ export const JumpArrow = style([
   { '@container': { '(max-width: 24rem)': { display: 'none' } } },
 ]);
 export const ContextChevron = style([directionalArrow, { verticalAlign: 'middle' }]);
-export const ToolName = style({ fontFamily: 'monospace' });
+export const ToolName = style({ fontFamily: 'var(--font-mono)' });
 export const ExpandMark = style({ flex: 'none', marginBlockStart: '0.25rem' });
 globalStyle(`${ActionButton}[aria-expanded="true"] ${ExpandMark}`, { transform: 'rotate(180deg)' });
 export const ActionMeta = style({

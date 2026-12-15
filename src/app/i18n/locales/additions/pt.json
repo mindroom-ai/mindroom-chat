@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "Personalizado"
+    }
+  },
   "threadFilter": {
     "layout": "Layout das conversas",
     "list": "Lista",
@@ -2321,6 +2326,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "Retomado",
+      "jobAge": "Idade da tarefa",
+      "turnElapsed": "Este turno",
+      "previousModel": "Modelo visto antes: {{model}}",
+      "requestedModel": "Modelo solicitado inicialmente: {{model}}",
       "serviceRunning": "Serviço em execução",
       "serviceRunningFor": "Serviço em execução: {{tool}}",
       "serviceCount_one": "{{count}} serviço",
@@ -3448,7 +3458,6 @@
     "collapseColumn": "Recolher {{section}} ({{count}})",
     "expandColumn": "Expandir {{section}} ({{count}})",
     "foldColumn": "Recolher",
-    "showMoreInColumn": "Mostrar mais {{count}}",
     "live": {
       "title": "Tópicos ativos",
       "resize": "Redimensionar tópicos ativos",
