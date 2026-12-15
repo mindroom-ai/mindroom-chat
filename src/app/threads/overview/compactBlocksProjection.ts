@@ -96,7 +96,7 @@ export function describeBlockOrder(
 }
 
 // The blocks of `ids`, each buffered alone: with unmeasured blocks between, they can be far.
-export const slotsForIds = (index: BlockOrder['index'], ids: string[]) =>
+export const slotsForIds = (index: BlockOrder['index'], ids: readonly string[]) =>
   [...new Set(ids.flatMap((id) => index.get(id) ?? []))].sort((a, b) => a - b);
 // Offsets through a block are real once it and its buffer are measured.
 const slotIsKnown = (slot: number | undefined, extentComplete: boolean, missing: number) =>
