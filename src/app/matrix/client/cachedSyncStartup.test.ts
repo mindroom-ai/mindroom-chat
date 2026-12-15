@@ -251,7 +251,10 @@ describe('cached Matrix startup', () => {
   );
 
   it('saves a migrated receipt proof together with the first live sync, not during replay', async () => {
-    const live = Promise.withResolvers<Response>();
+    let releaseLive!: (response: Response) => void;
+    const live = new Promise<Response>((resolve) => {
+      releaseLive = resolve;
+    });
     const json = (data: unknown) =>
       new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } });
     const fetchFn: typeof fetch = async (input) => {
@@ -260,7 +263,7 @@ describe('cached Matrix startup', () => {
       if (url.pathname.includes('/pushrules')) return json({ global: {} });
       if (url.pathname.endsWith('/filter')) return json({ filter_id: 'filter' });
       if (url.pathname.endsWith('/sync')) {
-        if (url.searchParams.get('since') === 'saved-position') return live.promise;
+        if (url.searchParams.get('since') === 'saved-position') return live;
         return new Promise(() => {});
       }
       return json({});
@@ -319,7 +322,7 @@ describe('cached Matrix startup', () => {
     expect(save).not.toHaveBeenCalled();
     expect(client.store.wantsSave()).toBe(true);
 
-    live.resolve(json(batch('live-position', [recentMessage], [])));
+    releaseLive(json(batch('live-position', [recentMessage], [])));
     await vi.waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith());
     expect(client.getSyncState()).toBe(SyncState.Syncing);
     await save.mock.results[0]!.value;
