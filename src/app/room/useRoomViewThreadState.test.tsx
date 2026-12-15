@@ -55,6 +55,7 @@ import {
   updateRecentThreadSummary,
 } from '../event-store/threads/recentThreads';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
+import { getCrossRoomThreadIndexKey } from '../threads/cross-room/crossRoomThreadIndexKey';
 import { getCompactRoomSectionsAtom } from '../threads/overview/compactRoomSections';
 import {
   useRoomViewThreadState,
@@ -1272,36 +1273,45 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
     }
   );
 
-  it('preserves the app-wide origin and entry state when confirming a local-echo root', () => {
-    const origin = {
-      roomId: ROOM_ID,
-      threadId: '~draft',
-      exitPath: '/threads/',
-      returnToOrigin: true,
-    };
-    const { rerender } = mountThreadState({
-      threadId: '~draft',
-      locationState: withRoomThreadExitTargetState({ existing: true }, origin),
-    });
-    resolvedThreadRoot.current = '$confirmed';
-    rerender();
-    expect(navigation.navigateRoomThread).toHaveBeenLastCalledWith(
-      ROOM_ID,
-      '$confirmed',
-      undefined,
-      {
-        replace: true,
-        state: {
-          existing: true,
-          [ROOM_THREAD_EXIT_TARGET_STATE_KEY]: {
-            ...origin,
-            threadId: '$confirmed',
-            useHistoryBack: true,
+  it.each([
+    ['the opened card', ROOM_ID, '~draft', '$confirmed'],
+    ['an inherited card in the same room', ROOM_ID, '$other', '$other'],
+    ['an inherited card in a different room', '!other:example.org', '~draft', '~draft'],
+  ] as const)(
+    'preserves the origin and entry state for %s when confirming a local-echo root',
+    (_, cardRoomId, cardThreadId, confirmedCardThreadId) => {
+      const origin = {
+        roomId: ROOM_ID,
+        threadId: '~draft',
+        exitPath: '/threads/',
+        returnToOrigin: true,
+        overviewCard: getCrossRoomThreadIndexKey(cardRoomId, cardThreadId),
+      };
+      const { rerender } = mountThreadState({
+        threadId: '~draft',
+        locationState: withRoomThreadExitTargetState({ existing: true }, origin),
+      });
+      resolvedThreadRoot.current = '$confirmed';
+      rerender();
+      expect(navigation.navigateRoomThread).toHaveBeenLastCalledWith(
+        ROOM_ID,
+        '$confirmed',
+        undefined,
+        {
+          replace: true,
+          state: {
+            existing: true,
+            [ROOM_THREAD_EXIT_TARGET_STATE_KEY]: {
+              ...origin,
+              threadId: '$confirmed',
+              useHistoryBack: true,
+              overviewCard: getCrossRoomThreadIndexKey(cardRoomId, confirmedCardThreadId),
+            },
           },
-        },
-      }
-    );
-  });
+        }
+      );
+    }
+  );
 
   it('does not copy location state from an unrelated local-echo exit target', () => {
     resolvedThreadRoot.current = '$confirmed';
