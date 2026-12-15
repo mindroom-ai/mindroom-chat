@@ -1,4 +1,11 @@
-import { createClient, EventStatus, MatrixEvent, PendingEventOrdering, Room } from 'matrix-js-sdk';
+import {
+  createClient,
+  EventStatus,
+  MatrixError,
+  MatrixEvent,
+  PendingEventOrdering,
+  Room,
+} from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
 import { startLinkedThread } from './threadLinkActions';
