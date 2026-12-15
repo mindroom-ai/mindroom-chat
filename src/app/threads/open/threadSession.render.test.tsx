@@ -335,7 +335,10 @@ it.each(anchorScenarios)('shows only the exact offline permalink anchor (%s)', a
   expect(session!.snapshot.history.backwardBoundaryConfirmed).toBe(false);
   expect(room.findEventById(eventId)).toBeUndefined();
   expect(persist).not.toHaveBeenCalled();
-  expect(point).toHaveBeenCalledTimes(denied ? 1 : 0);
+  // SDK initialization refreshes a modeled root; the offline fallback makes no point read.
+  expect(point.mock.calls.map(([roomId, id]) => [roomId, id])).toEqual(
+    modeled ? [[room.roomId, threadId]] : denied ? [[room.roomId, eventId]] : []
+  );
   if (showsAnchor) {
     expect(session!.targets.getPending()).toMatchObject({ eventId, highlight: true });
     await act(async () => {
