@@ -71,7 +71,7 @@ type SettingsProps = {
 type PageContentProps = {
   page: SettingsPageId;
   requestClose: () => void;
-  /** Closes the whole dialog, for pages that open a room. */
+  /** Closes the whole dialog, for pages that navigate away from Settings. */
   closeDialog: () => void;
 };
 
@@ -104,7 +104,7 @@ function SettingsPageContent({ page, requestClose, closeDialog }: PageContentPro
     case 'language':
       return <LanguageRegion requestClose={requestClose} />;
     case 'mindroom':
-      return <MindroomSettingsPage requestClose={requestClose} />;
+      return <MindroomSettingsPage requestClose={requestClose} onNavigate={closeDialog} />;
     case 'thisMac':
       return (
         <Suspense fallback={null}>

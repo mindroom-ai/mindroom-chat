@@ -42,11 +42,13 @@ function MidTurnSendTile() {
   );
 }
 
+type MindroomSettingsPageProps = SettingsPageProps & { onNavigate: () => void };
+
 /**
  * MindRoom › Agents & servers: replying and message defaults for agents, connected accounts,
  * and the MindRoom server this account uses on this device for agents' computers.
  */
-export function MindroomSettingsPage({ requestClose }: SettingsPageProps) {
+export function MindroomSettingsPage({ requestClose, onNavigate }: MindroomSettingsPageProps) {
   const { t } = useTranslation();
   const { urls, discovered } = useComputerApiUrls();
   const [, setPreference] = useComputerServicePreference();
@@ -104,7 +106,7 @@ export function MindroomSettingsPage({ requestClose }: SettingsPageProps) {
         />
       </SettingsSection>
       <SettingsSection title={t('featureUi.settings.sections.connectionsComputers')}>
-        <ConnectionsShortcutTile onOpen={requestClose} />
+        <ConnectionsShortcutTile onOpen={onNavigate} />
         <SettingTile
           focusId="computerServerInUse"
           title={t('featureUi.settings.computers.inUse')}
