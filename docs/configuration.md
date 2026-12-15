@@ -228,6 +228,7 @@ To enter an address yourself, go to **Advanced > Computer service URL** on that 
 #### Open the standalone portal or finish provider sign-in
 
 Select **Open in Browser** in Connections to use the standalone portal, including when the chosen server is too old for in-app Connections.
+On web Chat, you can also open a configured private HTTP server or a room-discovered server (when your homeserver binds OpenID tokens) this way without trusting it for in-app Connections.
 You can also go directly to `/connections/` on a MindRoom backend you trust, even if you have not saved it in Chat. Sign in there if prompted.
 
 Links to known Connections pages, such as **Agent Keys** or **Model accounts**, open in Chat when the server is trusted for in-app Connections. On web Chat, if Chat knows the server only through discovery, the link can still open its exact destination in a signed-in browser popup when the homeserver binds OpenID tokens to that server.

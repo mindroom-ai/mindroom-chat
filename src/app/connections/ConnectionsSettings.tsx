@@ -90,15 +90,16 @@ const legacyPortalPaths: Partial<Record<ConnectionsView, string>> = {
   contacts: '/connections/contacts',
 };
 
-/** Manual fallback for the current trusted origin only, not a connection through another server. */
+/** Manual fallback for the selected eligible origin, never an automatic handoff. */
 export function ConnectionsBrowserFallback(props: {
   origin: string;
   view: ConnectionsView;
   agentName?: string;
+  discovered?: boolean;
 }) {
-  const { origin, view, agentName } = props;
+  const { origin, view, agentName, discovered = false } = props;
   const { t } = useTranslation();
-  const openPortal = useOpenConnectionsPortal(false);
+  const openPortal = useOpenConnectionsPortal(discovered);
   const [failure, setFailure] = useState<'blocked' | 'browserFailed'>();
   const agentFragment =
     view === 'keys' && agentName && /^[a-zA-Z0-9_]+$/.test(agentName)

@@ -26,6 +26,7 @@ import { SequenceCard } from '../ui/SequenceCard';
 import { ConnectionsBrowserFallback } from './ConnectionsSettings';
 import { openWorkspaceExternalLink } from './connectionsExternalBrowser';
 import type { ConnectionsTransport } from './connectionsTransport';
+import { useConnectionsHandoffServers } from './useConnectionsHandoffServers';
 import { useConnectionsServerOrigins, useConnectionsTransport } from './useConnectionsTransport';
 import * as css from './ConnectionsRoute.css';
 
@@ -47,6 +48,9 @@ function SignedInConnections() {
   const theme = useTheme();
   const openSettings = useSetAtom(settingsModalAtom);
   const origins = useConnectionsServerOrigins();
+  const bundled = isBundledApp();
+  const { urls, discovered } = useConnectionsHandoffServers(!bundled);
+  const choices = bundled ? origins : urls;
   // The first trusted list may arrive after saving a server in Settings. Remember that decision
   // for the visit, so a server disappearing or an ambiguous list shrinking never changes it.
   const [defaultOrigin, setDefaultOrigin] = useState<string | null>();
@@ -55,8 +59,12 @@ function SignedInConnections() {
   }
   const params = new URLSearchParams(search);
   const hints = params.getAll('server');
-  const requested = hints.length === 0 ? defaultOrigin : hints.length === 1 ? hints[0] : undefined;
-  const origin = origins.find((trusted) => trusted === requested);
+  const defaultServer =
+    defaultOrigin === undefined && choices.length === 1 ? choices[0] : defaultOrigin;
+  const requested = hints.length === 0 ? defaultServer : hints.length === 1 ? hints[0] : undefined;
+  const selected = choices.find((candidate) => candidate === requested);
+  // A browser-eligible choice is not necessarily trusted for a Chat transport.
+  const origin = origins.find((trusted) => trusted === selected);
   const transport = useConnectionsTransport(origin);
   const view = getConnectionsView(search);
   const agentName = params.get('agent') || undefined;
@@ -77,7 +85,7 @@ function SignedInConnections() {
         return (
           server === origin &&
           isConnectionsPath(pathname) &&
-          !isConnectionsHandoff(pathname, previousSearch, isBundledApp())
+          !isConnectionsHandoff(pathname, previousSearch, bundled)
         );
       };
       // Skip details in this workspace only. A different server or page ends this visit.
@@ -92,14 +100,14 @@ function SignedInConnections() {
     void routerNavigate(path);
   };
   const serverPicker =
-    origins.length > 1 || (!origin && origins.length !== 0) ? (
+    choices.length > 1 || (!selected && choices.length !== 0) ? (
       <NativeSelect
         className={css.ServerPicker}
         ariaLabel={t('sharedUi.serverPicker.server')}
-        value={origin ?? ''}
+        value={selected ?? ''}
         onChange={(event) => {
-          const next = origins.find((trusted) => trusted === event.currentTarget.value);
-          if (next && next !== origin) {
+          const next = choices.find((candidate) => candidate === event.currentTarget.value);
+          if (next && next !== selected) {
             // A named agent is scoped to the old origin, so don't carry it to the new backend.
             void routerNavigate(getConnectionsPath(view, { server: next }), { replace: true });
           }
@@ -108,19 +116,19 @@ function SignedInConnections() {
         <option value="" disabled>
           {t('sharedUi.kit.choose')}
         </option>
-        {origins.map((trusted) => (
-          <option key={trusted} value={trusted}>
-            {trusted}
+        {choices.map((candidate) => (
+          <option key={candidate} value={candidate}>
+            {candidate}
           </option>
         ))}
       </NativeSelect>
-    ) : origin ? (
+    ) : selected ? (
       <Text size="T200" className={css.ServerOrigin}>
-        {origin}
+        {selected}
       </Text>
     ) : null;
   const selectionMessage =
-    origins.length === 0
+    choices.length === 0
       ? 'mindroomUi.connectionsHost.saveServer'
       : hints.length > 0 || defaultOrigin
         ? 'mindroomUi.connectionsHost.untrustedServer'
@@ -136,7 +144,15 @@ function SignedInConnections() {
           />
         ) : (
           <HostStatus {...{ onBack, serverPicker }}>
-            {origin ? <LoadingConnections /> : <Text size="T300">{t(selectionMessage)}</Text>}
+            {origin && <LoadingConnections />}
+            {!selected && <Text size="T300">{t(selectionMessage)}</Text>}
+            {selected && !origin && (
+              <ConnectionsBrowserFallback
+                key={selected}
+                origin={selected}
+                {...{ view, agentName, discovered }}
+              />
+            )}
             {origins.length === 0 && (
               <KitButton
                 onClick={() =>

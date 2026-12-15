@@ -9,6 +9,7 @@ import { useHistoryStackRecorder } from '../routes/historyStack';
 import { MindroomServerError } from '../lib/mindroomRequestError';
 import { deferred } from '../threads/open/test-utils/deferred';
 import { ConnectionsPage } from './ConnectionsPage';
+import { ConnectionsShortcutTile } from './ConnectionsShortcutTile';
 import type { ConnectionsTransport } from './connectionsTransport';
 
 const first = 'https://first.example.org';
@@ -23,11 +24,14 @@ const me = {
   is_administrator: true,
   dashboard_url: `${first}/dashboard`,
 } satisfies ConnectionsIdentity;
-const { browser, popup } = vi.hoisted(() => ({
+const { browser, discoveredPopup, popup } = vi.hoisted(() => ({
+  discoveredPopup: vi.fn(() => 'opened'),
   browser: vi.fn(async () => undefined),
   popup: vi.fn(() => 'opened'),
 }));
 let native = false;
+let portalOnly: string[] = [];
+let discovered = false;
 let origins: string[];
 let transports: Record<string, ConnectionsTransport>;
 
@@ -38,8 +42,14 @@ vi.mock('../computer/useComputerApiUrl', () => ({
 }));
 vi.mock('../theme/useTheme', () => ({ useTheme: () => ({ kind: 'light' }) }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('./useConnectionsHandoffServers', () => ({
+  useConnectionsHandoffServers: (enabled = true) => ({
+    urls: enabled ? [...origins, ...portalOnly] : [],
+    discovered,
+  }),
+}));
 vi.mock('./useOpenConnectionsPortal', () => ({
-  useOpenConnectionsPortal: () => popup,
+  useOpenConnectionsPortal: (requireBinding: boolean) => (requireBinding ? discoveredPopup : popup),
   useConnectionsHandoff: () => {
     throw new Error('An in-app visit must not start browser handoff');
   },
@@ -141,6 +151,10 @@ function App() {
             </>
           }
         />
+        <Route
+          path="/settings/agents"
+          element={<ConnectionsShortcutTile onOpen={() => undefined} />}
+        />
         <Route path="/home/" element={<p>Chat home</p>} />
       </Routes>
     </>
@@ -160,8 +174,52 @@ const picker = () => screen.getByRole('combobox', { name: 'sharedUi.serverPicker
 afterEach(() => {
   cleanup();
   native = false;
+  portalOnly = [];
+  discovered = false;
   browser.mockClear();
+  discoveredPopup.mockClear();
   popup.mockClear();
+});
+
+it.each([
+  ['https://discovered.example.org', true],
+  ['http://192.168.1.50:8765', false],
+] as const)(
+  'offers the named browser-only server %s after opening Connected accounts',
+  (server, found) => {
+    origins = [];
+    transports = {};
+    portalOnly = [server];
+    discovered = found;
+    visit('/settings/agents');
+    fireEvent.click(screen.getByRole('button', { name: 'settings.general.connections.open' }));
+    expect(screen.getByText(server)).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Workspace' })).toBeNull();
+    expect(popup).not.toHaveBeenCalled();
+    expect(discoveredPopup).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'sharedUi.userChips.openInBrowser' }));
+    expect(found ? discoveredPopup : popup).toHaveBeenCalledExactlyOnceWith(server, {
+      portalPath: '/connections/',
+    });
+    expect(found ? popup : discoveredPopup).not.toHaveBeenCalled();
+  }
+);
+
+it('uses the same picker for a browser-only server without offering fallback for a denied server', async () => {
+  origins = [first];
+  transports = {};
+  const lan = 'http://192.168.1.50:8765';
+  portalOnly = [lan];
+  fixture(first, async () => {
+    throw new MindroomServerError('Denied', 403);
+  });
+  visit('/manage-connections/?view=keys&agent=example');
+  expect(await screen.findByText('mindroomUi.connectionsHost.denied')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'sharedUi.userChips.openInBrowser' })).toBeNull();
+  fireEvent.change(picker(), { target: { value: lan } });
+  expect(popup).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'sharedUi.userChips.openInBrowser' }));
+  expect(popup).toHaveBeenCalledExactlyOnceWith(lan, { portalPath: '/connections/egress' });
 });
 
 it('opens a scoped agent view from a conversation, changes section, and returns to that conversation', async () => {
