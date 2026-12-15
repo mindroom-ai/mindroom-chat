@@ -651,6 +651,26 @@ describe('the second thread beside the open one', () => {
     expect(JSON.parse(localStorage.getItem(storageKey) ?? '{}')).toEqual({});
   });
 
+  it.each([true, false])(
+    'closing narrow recovery hands back focus only when it owned it (%s)',
+    async (focused) => {
+      const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(480);
+      try {
+        await renderRoom('$a');
+        await openBeside('$b');
+        const recovery = screen.getByTestId('second-thread-recovery');
+        const close = screen.getByRole('button', { name: 'Close thread' });
+        const elsewhere = screen.getByRole('button', { name: 'Elsewhere' });
+        (focused ? close : elsewhere).focus();
+        await act(async () => close.click());
+        expect(recovery.isConnected).toBe(false);
+        expect(document.activeElement).toBe(focused ? screen.getByTestId('a-composer') : elsewhere);
+      } finally {
+        width.mockRestore();
+      }
+    }
+  );
+
   it('offers Keep only before another thread takes the side', async () => {
     await renderRoom('$a');
     expect(state.view?.onKeepThread).toBeTypeOf('function');

@@ -178,6 +178,8 @@ import * as swipeCss from './RoomSidePanelSwipe.css';
 const SECOND_THREAD_PANEL = '[data-testid="second-thread-panel"]';
 // The composers the focus goes back to from the second thread: the open thread's, else the room's.
 const MAIN_COMPOSERS = [THREAD_COLUMN_COMPOSER, ROOM_COMPOSER];
+const mainComposerIn = (box: HTMLElement) =>
+  MAIN_COMPOSERS.map((selector) => box.querySelector<HTMLElement>(selector)).find(Boolean);
 
 /** The computer opens wide enough for a desktop screen beside the conversation. */
 const COMPUTER_DEFAULT_WIDTH = 672;
@@ -423,6 +425,7 @@ function RoomContent() {
   });
   const { thread: kept, room: secondRoom, close: closeSecond } = second;
   const secondFits = useSecondThreadFits();
+  const conversationRef = useRef<HTMLDivElement>(null);
   // Whether B's view held the focus as it went (SecondThreadPanel), for the handoff below.
   const secondHadFocus = useRef(false);
   useInitializeOpenThread(room, threadId);
@@ -816,7 +819,17 @@ function RoomContent() {
             room={secondRoom}
             threadId={kept.rootId}
             onOpen={swapThreads ?? navigateKept}
-            onClose={closeSecond}
+            onClose={(hadFocus) => {
+              const box = conversationRef.current;
+              if (hadFocus && box) {
+                const composer = mainComposerIn(box);
+                composer?.focus({ preventScroll: true });
+                if (box.ownerDocument.activeElement !== composer) {
+                  box.focus({ preventScroll: true });
+                }
+              }
+              closeSecond();
+            }}
           />
         )),
     },
@@ -1210,7 +1223,6 @@ function RoomContent() {
   // draft and a recording in progress, out of reach and out of sight (conversationBehindPanelAtom),
   // as under a plugin's cover.
   const behindPanel = (!!shown?.covers && !(shown.ownFrame && folded)) || layout === 'filled';
-  const conversationRef = useRef<HTMLDivElement>(null);
   useInert(conversationRef, behindPanel);
   // B gone however it closed (its Close, another panel or a call in its place) with the focus in
   // it hands the focus to the main composer: the open thread's, else the room's. Focus left on the
@@ -1226,9 +1238,7 @@ function RoomContent() {
     if (!was || secondShown || !box || !focused) return;
     const inShell = !!focused.closest(SECOND_THREAD_PANEL);
     if (!inShell && !(hadFocus && focused === box.ownerDocument.body)) return;
-    MAIN_COMPOSERS.map((selector) => box.querySelector<HTMLElement>(selector))
-      .find(Boolean)
-      ?.focus();
+    mainComposerIn(box)?.focus();
   }, [secondShown]);
   const setBehindPanel = useSetAtom(conversationBehindPanelAtom);
   useLayoutEffect(() => {
@@ -1513,6 +1523,7 @@ function RoomContent() {
           <SecondThreadContext value={secondThread}>
             <Box
               ref={conversationRef}
+              tabIndex={-1}
               data-conversation-behind-panel={String(behindPanel)}
               data-plugin-panel-open={shown && shown.id === pluginPanel?.id ? '' : undefined}
               grow="Yes"

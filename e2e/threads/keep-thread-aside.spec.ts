@@ -379,9 +379,19 @@ for (const scope of ['global', 'space'] as const) {
       const list = (await card(page, a.root).boundingBox())!;
       expect(strip.width).toBeLessThanOrEqual(44);
       expect(list.x + list.width).toBeLessThanOrEqual(strip.x);
-      await recovery.getByRole('button', { name: 'Close thread' }).focus();
-      await expect(recovery.getByRole('button', { name: 'Close thread' })).toBeFocused();
       await page.setViewportSize({ width: 1680, height: 900 });
+      await expect(side(page)).toBeVisible();
+      await page.setViewportSize({ width: 790, height: 840 });
+      await recovery.getByRole('button', { name: 'Open side thread: Mix blue ink' }).focus();
+      await page.keyboard.press('Tab');
+      await expect(recovery.getByRole('button', { name: 'Close thread' })).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(recovery).toHaveCount(0);
+      await expect(
+        page.locator('[data-panel-row] > [tabindex="-1"]').filter({ has: card(page, a.root) })
+      ).toBeFocused();
+      await page.setViewportSize({ width: 1680, height: 900 });
+      await openBeside(b.root);
       await expect(side(page)).toBeVisible();
     }
     await side(page).getByRole('button', { name: 'Expand', exact: true }).click();

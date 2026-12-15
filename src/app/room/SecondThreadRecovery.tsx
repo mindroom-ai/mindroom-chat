@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { Box, Icon, IconButton, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
@@ -18,12 +19,14 @@ export function SecondThreadRecovery({
   room: Room;
   threadId: string;
   onOpen: () => void;
-  onClose: () => void;
+  onClose: (hadFocus: boolean) => void;
 }) {
   const { t } = useTranslation();
+  const stripRef = useRef<HTMLDivElement>(null);
   const name = useThreadTitle(room, threadId, undefined, undefined);
   return (
     <Box
+      ref={stripRef}
       className={css.Recovery}
       data-testid="second-thread-recovery"
       alignItems="Center"
@@ -48,7 +51,10 @@ export function SecondThreadRecovery({
             variant="SurfaceVariant"
             fill="None"
             aria-label={t('thread.close')}
-            onClick={onClose}
+            onClick={() => {
+              const strip = stripRef.current;
+              onClose(!!strip?.contains(strip.ownerDocument.activeElement));
+            }}
           >
             <Icon src={Icons.Cross} size="100" />
           </IconButton>

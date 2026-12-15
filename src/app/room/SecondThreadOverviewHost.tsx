@@ -112,7 +112,10 @@ function OverviewContent({ scope, children }: { scope: AllThreadsScope; children
           room={room}
           threadId={thread.rootId}
           onOpen={expand}
-          onClose={close}
+          onClose={(hadFocus) => {
+            if (hadFocus) listRef.current?.focus({ preventScroll: true });
+            close();
+          }}
         />
       )}
       {control && fits && <SecondThreadDropZone widthKey={widthKey} onOpen={control.open} />}

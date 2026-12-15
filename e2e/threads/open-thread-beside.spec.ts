@@ -186,9 +186,18 @@ test('Open in second column shows a second thread in its own column at each widt
   });
   await expect(column(page)).not.toHaveAttribute('data-filled', 'true');
 
+  // The narrow strip's Close returns focus to the addressed conversation too.
+  await page.setViewportSize({ width: 790, height: 840 });
+  const recovery = page.getByTestId('second-thread-recovery');
+  await recovery.getByRole('button', { name: 'Open side thread: Example thread gamma' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(recovery.getByRole('button', { name: 'Close thread' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(recovery).toHaveCount(0);
+  await expect(composerIn(column(page))).toBeFocused();
+  await page.setViewportSize({ width: 1920, height: 1080 });
+
   // From a direct room route the quiet Keep control returns to that room, not an overview.
-  await second(page).getByRole('button', { name: 'Close thread' }).click();
-  await expect(second(page)).toHaveCount(0);
   await column(page).getByRole('button', { name: 'Keep on the side' }).click();
   const roomPath = `/home/${encodeURIComponent(roomId)}`;
   await expect(page).toHaveURL(
