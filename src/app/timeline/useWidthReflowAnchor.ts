@@ -39,7 +39,7 @@ export type WidthReflowControl = {
   isActive?: () => boolean;
   ownsHeldOffset?: () => boolean;
   reset?: () => void;
-  onWidthChange?: () => boolean | undefined;
+  onViewportResize?: (rewrapped: boolean, topGrowth: number) => boolean | undefined;
   noteWrite?: (scrollTop: number) => void;
   noteThreadOpeningPin?: () => void;
   readWasNearBottom?: () => boolean;
@@ -538,10 +538,23 @@ export const useWidthReflowAnchor = ({
         return readVirtualizerHoldOffset(v) !== 0 || (!!sessionRef.current && !canWriteScroll(v));
       };
       control.reset = reset;
-      control.onWidthChange = () => {
-        ensure(scroll);
+      control.onViewportResize = (rewrapped, topGrowth) => {
+        if (rewrapped) ensure(scroll);
         const session = sessionRef.current;
-        return session && session.kind === 'live-end' && !latestAtTopRef.current;
+        if (latestAtTopRef.current || (session && session.kind !== 'live-end')) return false;
+        const v = virtualizerRef.current;
+        if (topGrowth > 0 && !canWriteScroll(v)) {
+          if (!session && !control.readWasNearBottom?.()) return false;
+          const inner = virtualInnerRef.current;
+          // Price the live end through core even before a hold has banked its first delta.
+          if (inner)
+            applySessionAnchor(v, scroll, inner, session ?? { kind: 'live-end', settled: false }, {
+              commitOnHoldAdjustment: !session,
+            });
+          // Only request a deferred pin if the session or core owns a hold to release.
+          return control.ownsHeldOffset?.() ?? false;
+        }
+        return session ? true : undefined;
       };
       control.noteWrite = noteWrite;
       control.noteThreadOpeningPin = () => {
@@ -625,7 +638,7 @@ export const useWidthReflowAnchor = ({
         control.isActive = undefined;
         control.ownsHeldOffset = undefined;
         control.reset = undefined;
-        control.onWidthChange = undefined;
+        control.onViewportResize = undefined;
         control.noteWrite = undefined;
         control.noteThreadOpeningPin = undefined;
       }
@@ -633,6 +646,7 @@ export const useWidthReflowAnchor = ({
       clearBlock();
     };
   }, [
+    applySessionAnchor,
     clearBlock,
     clearClick,
     control,
