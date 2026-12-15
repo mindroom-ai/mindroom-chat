@@ -217,3 +217,29 @@ globalStyle(`${FooterInput}:has(input[type="datetime-local"]) > ${Readout}`, {
 export const NoNativePicker = style({});
 globalStyle(`${Input}${NoNativePicker}::-webkit-calendar-picker-indicator`, { display: 'none' });
 globalStyle(`${Input}${NoNativePicker}:dir(rtl)::-webkit-datetime-edit`, { marginInline: 0 });
+
+// Let the shared PopOut clamp against the keyboard's visual viewport, not the layout viewport.
+export const TimeViewport = style({
+  contain: 'layout',
+  selectors: {
+    '&&': {
+      insetBlockStart: 'var(--app-viewport-offset-top, 0px)',
+      insetBlockEnd: 'auto',
+      blockSize: 'var(--app-height, 100%)',
+    },
+  },
+});
+
+export const TimePopover = style({
+  selectors: {
+    '&&': {
+      inlineSize: '19rem',
+      maxHeight:
+        'calc(var(--app-height, 100dvh) - var(--app-inset-top, env(safe-area-inset-top, 0px)) - env(safe-area-inset-bottom, 0px) - 1.5rem)',
+    },
+  },
+});
+export const TimeInput = style({ fontVariantNumeric: 'tabular-nums' });
+globalStyle(`${TimeInput} input`, {
+  '@media': { '(pointer: coarse)': { fontSize: 'max(16px, 1em)' } },
+});

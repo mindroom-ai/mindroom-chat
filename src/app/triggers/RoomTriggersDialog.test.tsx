@@ -87,6 +87,30 @@ describe('RoomTriggersDialog', () => {
     expect(button('Enable')).toBeTruthy();
   });
 
+  it('keeps localized filter counts and pressed state when selection changes', async () => {
+    const language = i18next.language;
+    i18next.addResource('bn', 'translation', 'roomTriggers.filterLabel', 'ট্রিগার ফিল্টার');
+    try {
+      await i18next.changeLanguage('bn');
+      renderDialog({
+        triggers: [makeTrigger(), makeTrigger({ triggerId: 'off', enabled: false })],
+      });
+      const filters = within(screen.getByRole('group', { name: 'ট্রিগার ফিল্টার' }));
+      const active = filters.getByRole('button', { name: 'Active ১', pressed: true });
+      const off = filters.getByRole('button', { name: 'Off ১', pressed: false });
+      const all = filters.getByRole('button', { name: 'All ২', pressed: false });
+      fireEvent.click(all);
+      expect(all.getAttribute('aria-pressed')).toBe('true');
+      expect(active.getAttribute('aria-pressed')).toBe('false');
+      expect(off.getAttribute('aria-pressed')).toBe('false');
+      expect(screen.getAllByRole('article')).toHaveLength(2);
+    } finally {
+      cleanup();
+      await i18next.changeLanguage(language);
+      i18next.removeResourceBundle('bn', 'translation');
+    }
+  });
+
   it('shows Off without a disabled reason when all triggers are off and filters are hidden', () => {
     renderDialog({ triggers: [makeTrigger({ enabled: false, disabledReason: null })] });
     expect(screen.queryByRole('group', { name: 'Filter triggers by status' })).toBeNull();
@@ -200,7 +224,7 @@ describe('RoomTriggersDialog', () => {
       reopenOnFire: true,
       expiresAt: NOW + 90_000,
     });
-    const simple = makeTrigger({ triggerId: 'tr_simple', description: '', prompt: null });
+    const simple = makeTrigger({ triggerId: 'tr_simple', description: '', prompt: ' \n ' });
     const { onOpenThread, rerenderDialog } = renderDialog({ triggers: [rich, simple] });
     fireEvent.click(disclosure('Design triage'));
     expect(screen.getByText('Design triage').classList.contains(css.TitleClamped)).toBe(false);
@@ -262,6 +286,7 @@ describe('RoomTriggersDialog', () => {
     fireEvent.click(disclosure('tr_simple'));
     expect(disclosure('Design triage').getAttribute('aria-expanded')).toBe('false');
     expect(promptRegion.isConnected).toBe(false);
+    expect(screen.queryByRole('region', { name: 'Prompt' })).toBeNull();
     fireEvent.click(disclosure('Design triage'));
     expect(
       screen

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { getHomeserver, getPrimaryCredentials, hasPrimaryCredentials } from '../env';
 import { loginWithPassword } from '../helpers/auth';
+import { localDateTimeOnPage } from '../helpers/localDateTime';
 import {
   createPrivateRoom,
   getStateEvent,
@@ -16,7 +17,7 @@ import {
 // Snoozing a thread: a snoozed thread leaves Compact and comes back when its time passes, by the
 // page's clock and without a reload; the thread menu snoozes until tomorrow 09:00, which writes the
 // `snoozed` tag with that `until`; the banner's Unsnooze clears the tag; and on a phone the picker
-// is a bottom sheet whose presets work.
+// is a bottom sheet that accepts a typed custom time.
 const DESKTOP = { width: 1280, height: 800 };
 const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
 const TAGS_EVENT = 'com.mindroom.thread.tags';
@@ -89,21 +90,6 @@ const snoozedUntil = async (
   return typeof until === 'string' ? until : undefined;
 };
 
-/** Whether `until` is 09:00 tomorrow on the page's own calendar. */
-const isTomorrowNineOnPage = (page: Page, until: string) =>
-  page.evaluate((value) => {
-    const at = new Date(value);
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    return (
-      at.getFullYear() === tomorrow.getFullYear() &&
-      at.getMonth() === tomorrow.getMonth() &&
-      at.getDate() === tomorrow.getDate() &&
-      at.getHours() === 9 &&
-      at.getMinutes() === 0
-    );
-  }, until);
-
 test.describe('thread snooze', () => {
   test.skip(!hasPrimaryCredentials(), 'Requires a Matrix test account');
 
@@ -157,15 +143,26 @@ test.describe('thread snooze', () => {
     await expect(page.getByRole('menu', { name: 'Thread options' })).toBeVisible();
     await page.getByRole('menuitem', { name: 'Snooze', exact: true }).click();
     const picker = page.getByRole('menu', { name: 'Snooze until' });
-    await expect(picker).toBeVisible();
+    await picker.getByRole('menuitemradio', { name: 'Pick date and time' }).click();
+    const custom = page.getByRole('dialog', { name: 'Snooze until' });
+    const trigger = custom.getByRole('button', { name: 'Pick date and time' });
+    await trigger.click();
+    const dateTime = custom.getByRole('dialog', { name: 'Pick date and time' });
+    await dateTime.getByRole('textbox', { name: 'Time' }).press('Escape');
+    await expect(dateTime).toBeHidden();
+    await expect(trigger).toBeFocused();
+    await expect(custom).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(custom).toBeHidden();
+    await card.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Snooze', exact: true }).click();
+    const tomorrow = await localDateTimeOnPage(page, 1, 9, 0);
     await picker.getByRole('menuitemradio', { name: /^Tomorrow 09:00/ }).click();
     await expect(picker).toHaveCount(0);
 
     await expect
       .poll(() => snoozedUntil(homeserver, me, roomId, snoozedRoot), { timeout: 30_000 })
-      .toEqual(expect.any(String));
-    const until = (await snoozedUntil(homeserver, me, roomId, snoozedRoot)) ?? '';
-    expect(await isTomorrowNineOnPage(page, until), `until ${until}`).toBe(true);
+      .toBe(tomorrow.iso);
     await expect(card).toHaveCount(0);
     await expect(cardOf(page, listedRoot)).toBeVisible();
 
@@ -189,7 +186,7 @@ test.describe('thread snooze', () => {
     await expect(card).toBeVisible({ timeout: 30_000 });
   });
 
-  test('on a phone the picker is a bottom sheet and a preset snoozes', async ({
+  test('on a phone the picker is a bottom sheet and a custom time snoozes', async ({
     browser,
     baseURL,
   }) => {
@@ -222,16 +219,26 @@ test.describe('thread snooze', () => {
       expect(box.x + box.width).toBeLessThanOrEqual(PHONE.viewport.width - inset);
       expect(box.y + box.height).toBeLessThanOrEqual(PHONE.viewport.height - inset);
 
-      const before = Date.now();
-      await sheet.getByRole('button', { name: /^In 1 hour/ }).tap();
+      const trigger = sheet.getByRole('button', { name: 'Pick date and time' });
+      const dateTime = sheet.getByRole('dialog', { name: 'Pick date and time' });
+      await trigger.tap();
+      await expect(dateTime).toBeVisible();
+      await page.touchscreen.tap(4, 4);
+      await expect(dateTime).toBeHidden();
+      await expect(sheet).toBeVisible();
+
+      const tomorrow = await localDateTimeOnPage(page, 1, 9, 15);
+      await trigger.tap();
+      await dateTime.getByRole('button', { name: tomorrow.label }).tap();
+      await dateTime.getByRole('textbox', { name: 'Time' }).fill('0915');
+      await dateTime.getByRole('button', { name: 'Apply' }).tap();
+      await expect(sheet).toBeVisible();
+      expect(await snoozedUntil(homeserver, me, roomId, snoozedRoot)).toBeUndefined();
+      await sheet.getByRole('button', { name: 'Snooze', exact: true }).tap();
       await expect(sheet).toHaveCount(0);
       await expect
         .poll(() => snoozedUntil(homeserver, me, roomId, snoozedRoot), { timeout: 30_000 })
-        .toEqual(expect.any(String));
-      const untilTs = Date.parse((await snoozedUntil(homeserver, me, roomId, snoozedRoot)) ?? '');
-      const HOUR = 60 * 60_000;
-      expect(untilTs).toBeGreaterThanOrEqual(before + HOUR - 1000);
-      expect(untilTs).toBeLessThanOrEqual(Date.now() + HOUR + 1000);
+        .toBe(tomorrow.iso);
       await expect(card).toHaveCount(0);
       await expect(cardOf(page, listedRoot)).toBeVisible();
     } finally {

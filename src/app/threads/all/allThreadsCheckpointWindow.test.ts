@@ -53,7 +53,7 @@ it('reads only viewport roots and related previews, without changing the SDK roo
     message('$reply', 'Set aside the lavender', { rel_type: 'm.thread', event_id: '$bench' }),
     message('$shed', 'Sort the garden shed'),
   ]);
-  const roots = await read();
+  const { events: roots } = await read();
   expect([...roots.keys()]).toEqual([getCrossRoomThreadIndexKey(ROOM, '$bench')]);
   const events = [...roots.values()][0];
   expect(events?.root?.getContent().body).toBe('Check the potting bench');
@@ -76,5 +76,5 @@ it('never uses an old plaintext event for an encrypted viewport', async () => {
       content: { algorithm: 'm.megolm.v1.aes-sha2' },
     }),
   ]);
-  expect((await read()).size).toBe(0);
+  expect((await read()).events.size).toBe(0);
 });

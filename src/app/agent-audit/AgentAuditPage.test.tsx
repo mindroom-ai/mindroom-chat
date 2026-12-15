@@ -74,6 +74,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   clients.splice(0).forEach(closeClient);
+  vi.useRealTimers();
 });
 
 const filterTrigger = (name: string) => screen.getByRole('button', { name });
@@ -166,30 +167,57 @@ it.each(['leaves', 'is deleted'] as const)(
 );
 
 it('blocks invalid date ranges and applies text filters on Enter', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(2026, 11, 2, 12));
   renderAudit();
   await screen.findByRole('button', { name: /Read the checklist/ });
-  const since = screen.getByLabelText('Since');
-  const until = screen.getByLabelText('Until');
-  fireEvent.change(since, { target: { value: '2026-12-02T00:00' } });
-  await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(2));
-  fireEvent.change(until, { target: { value: '2026-12-01T00:00' } });
+  const since = filterTrigger('Since');
+  const until = filterTrigger('Until');
+  const openDate = (trigger: HTMLElement) => {
+    fireEvent.click(trigger);
+    return within(screen.getByRole('dialog', { name: trigger.getAttribute('aria-label')! }));
+  };
+  const sincePicker = openDate(since);
+  fireEvent.click(sincePicker.getByRole('button', { name: 'Next month' }));
+  fireEvent.click(sincePicker.getByRole('button', { name: 'Cancel' }));
+  expect(mocks.send).toHaveBeenCalledTimes(1);
+  const reopened = openDate(since);
+  fireEvent.click(reopened.getByRole('button', { name: 'December 2, 2026' }));
+  expect(mocks.send).toHaveBeenCalledTimes(1);
+  fireEvent.click(reopened.getByRole('button', { name: 'Apply' }));
+  const lastQuery = () => new URL(mocks.send.mock.lastCall?.[0] ?? '', serverA).searchParams;
+  await waitFor(() => expect(lastQuery().get('since')).toBe(new Date(2026, 11, 2).toISOString()));
+  expect(lastQuery().has('until')).toBe(false);
+
+  const untilPicker = openDate(until);
+  fireEvent.click(untilPicker.getByRole('button', { name: 'December 1, 2026' }));
+  fireEvent.click(untilPicker.getByRole('button', { name: 'Apply' }));
   const alert = screen.getByRole('alert');
   expect(alert.textContent).toBe('Since must be at or before Until.');
   for (const field of [since, until]) {
     expect(field.getAttribute('aria-invalid')).toBe('true');
-    expect(field.getAttribute('data-invalid')).toBe('');
-    expect(field.getAttribute('aria-describedby')).toBe(alert.id);
+    expect(field.getAttribute('aria-describedby')?.split(' ')).toContain(alert.id);
   }
   expect(mocks.send).toHaveBeenCalledTimes(2);
+
+  const adjusted = openDate(until);
+  fireEvent.click(adjusted.getByRole('button', { name: 'December 2, 2026' }));
+  fireEvent.click(adjusted.getByRole('button', { name: 'Apply' }));
+  await waitFor(() =>
+    expect(lastQuery().get('until')).toBe(new Date(2026, 11, 2, 23, 59).toISOString())
+  );
+  fireEvent.click(openDate(since).getByRole('button', { name: 'Clear' }));
+  await waitFor(() => expect(lastQuery().has('since')).toBe(false));
+  expect(lastQuery().has('until')).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
-  await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(lastQuery().has('until')).toBe(false));
+  const requests = mocks.send.mock.calls.length;
   const input = screen.getByRole('searchbox', { name: 'Search activity' });
   fireEvent.change(input, { target: { value: ' checklist ' } });
   fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
-  expect(mocks.send).toHaveBeenCalledTimes(3);
+  expect(mocks.send).toHaveBeenCalledTimes(requests);
   fireEvent.keyDown(input, { key: 'Enter' });
-  await vi.waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(4));
-  expect(mocks.send.mock.lastCall?.[0]).toContain('q=checklist');
+  await waitFor(() => expect(lastQuery().get('q')).toBe('checklist'));
   fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
   expect(input).toHaveProperty('value', '');
   expect(document.activeElement).toBe(input);

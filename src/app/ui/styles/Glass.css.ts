@@ -382,7 +382,8 @@ export const glassSurface = recipe({
 // whole content through its backdrop filter, so the frame and the panel's text come out blurred.
 // The sibling paint layer preserves refraction without filtering foreground text, and lets
 // toolbar popovers sample the backdrop outside the panel.
-const layeredContent = ':has([data-glass-flat="true"], [data-toolbar-popover], iframe)';
+const layeredContent =
+  ':has([data-glass-flat="true"], [data-toolbar-popover], > [data-layer-host] > [data-popout], iframe)';
 export const glassScrollPanel = style({
   '@supports': {
     [backdropSupport]: {
