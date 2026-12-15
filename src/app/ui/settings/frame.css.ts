@@ -12,14 +12,12 @@ import { Main as TileBody } from '../SettingTile.css';
 import { ClearButton, Field, textFieldInset } from '../kit/Fields.css';
 import { surfaceContainer } from '../styles/Glass.css';
 import { COMPACT_SETTINGS, ScopeLabel, ScopeLine } from './scopeLabel.css';
-import { SequenceCardStyle } from './styles.css';
 
 // Room and Space Settings still use paired title bars over the compact menu and content.
 const INSET = config.space.S300;
 const BAR_HEIGHT = '--mr-settings-bar-height';
 const BAR = `calc(${toRem(32)} + 2 * ${INSET})`;
 const DESKTOP = `not all and ${COMPACT_SETTINGS}`;
-const OPAQUE = '(prefers-reduced-transparency: reduce), (prefers-contrast: more)';
 const NAV_INSET = config.space.S400;
 const DIALOG_MARGIN = config.space.S500;
 const CONTENT_INSET = `clamp(${config.space.S400}, 5%, ${toRem(42)})`;
@@ -65,15 +63,10 @@ export const SettingsNav = style({
   containerType: 'size',
   overflowY: 'auto',
   vars: { [paneHeaderFill]: color.SurfaceVariant.Container },
-  backgroundImage: `linear-gradient(${color.SurfaceVariant.Container}, transparent)`,
+  backgroundColor: color.SurfaceVariant.Container,
   '@media': {
     [DESKTOP]: {
       selectors: { '&&': { inlineSize: `min(${toRem(264)}, 34%)`, borderInlineEnd: HAIRLINE } },
-    },
-    [OPAQUE]: {
-      vars: { [paneHeaderFill]: color.Background.Container },
-      backgroundImage: 'none',
-      backgroundColor: color.Background.Container,
     },
   },
 });
@@ -134,20 +127,8 @@ export const SettingsNavRow = style([
   SettingsMenuRow,
   {
     selectors: {
-      '&&': { position: 'relative', minBlockSize: toRem(NAV_ROW), blockSize: 'auto' },
+      '&&': { minBlockSize: toRem(NAV_ROW), blockSize: 'auto' },
       '&& + &&': { marginBlockStart: 0 },
-      '&&&[aria-pressed="true"]': {
-        backgroundColor: `color-mix(in srgb, ${color.Primary.Container} 62%, ${color.Surface.Container})`,
-        boxShadow: `inset 0 0 0 ${config.borderWidth.B300} ${color.Primary.ContainerLine}`,
-      },
-      '&&&[aria-pressed="true"]::before': {
-        content: '""',
-        position: 'absolute',
-        insetInlineStart: 0,
-        insetBlock: '30%',
-        borderInlineStart: `${config.borderWidth.B600} solid ${color.Primary.Main}`,
-        borderRadius: config.radii.R300,
-      },
     },
     '@media': {
       '(pointer: coarse)': { selectors: { '&&': { minBlockSize: 'max(44px, 2.25rem)' } } },
@@ -226,22 +207,12 @@ export const SettingsSearchHeader = style([
 
 globalStyle(`${SettingsSearchHeader} > ${Field}`, { flexGrow: 1 });
 
-/** Align the magnifier with menu icons and keep the field's keyboard ring on an opaque fill. */
+/** Align the magnifier with menu icons. */
 export const SettingsSearchField = style({
   vars: { [textFieldInset]: config.space.S200 },
-  selectors: {
-    '&&&&': { backgroundColor: color.Background.Container },
-    '&&&:has(> input:focus-visible)': {
-      boxShadow: `inset 0 0 0 ${config.borderWidth.B600} ${color.Primary.Main}`,
-    },
-  },
   '@media': { [DESKTOP]: { minBlockSize: toRem(36) } },
 });
 
-globalStyle(`${SettingsSearchField}${SettingsSearchField} > input::placeholder`, {
-  color: color.Background.OnContainer,
-  opacity: 1,
-});
 globalStyle(`${SettingsSearchField} > ${ClearButton}`, {
   '@media': { '(pointer: coarse)': { inlineSize: '44px', blockSize: '44px' } },
 });
@@ -395,12 +366,6 @@ globalStyle(GLOBAL_HEADING, {
   lineHeight: toRem(24),
   overflowWrap: 'anywhere',
   '@media': { [DESKTOP]: { paddingInline: 0 } },
-});
-
-globalStyle(`${GLOBAL_PAGE} ${SequenceCardStyle}`, {
-  borderRadius: toRem(14),
-  backgroundColor: `color-mix(in srgb, ${color.Surface.Container} 60%, ${color.SurfaceVariant.Container})`,
-  boxShadow: `0 ${toRem(2)} ${toRem(8)} color-mix(in srgb, ${color.Other.Shadow} 28%, transparent)`,
 });
 
 globalStyle(GLOBAL_TILE, {

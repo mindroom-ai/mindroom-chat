@@ -406,7 +406,7 @@ test.describe('message hover toolbar', () => {
     }
   });
 
-  test('Escape returns focus to More Options before Tab continues', async ({ page }) => {
+  test('Escape and Cancel Delete refocus More Options before Tab', async ({ page }) => {
     test.setTimeout(300_000);
     const homeserver = getHomeserver();
     const { username, password } = getPrimaryCredentials();
@@ -436,6 +436,23 @@ test.describe('message hover toolbar', () => {
     await page.keyboard.press('Escape');
     await expect(items).toHaveCount(0);
     await expect(more).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(link).toBeFocused();
+
+    await page.keyboard.press('Shift+Tab');
+    await expect(more).toBeFocused();
+    const original = await more.elementHandle();
+    await page.keyboard.press('Enter');
+    await expect(items.first()).toBeFocused();
+    await page.keyboard.press('End');
+    await expect(page.getByRole('menuitem', { name: 'Delete', exact: true })).toBeFocused();
+    await page.keyboard.press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Delete message' });
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect
+      .poll(() => original.evaluate((button) => button === document.activeElement))
+      .toBe(true);
     await page.keyboard.press('Tab');
     await expect(link).toBeFocused();
   });
