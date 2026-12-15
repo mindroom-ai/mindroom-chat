@@ -4421,6 +4421,58 @@ it('picks up another visit on a warm All return without sharing position with Sp
   expect((await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).location).toEqual(position);
 });
 
+it('cold-opens All threads Columns on the saved card in a mixed-height catalogue', async () => {
+  const count = 600;
+  const index = 400;
+  const height = (i: number) => (i % 2 === 0 ? 84 : 116);
+  const start = (i: number) => 8 + Math.floor(i / 2) * 208 + (i % 2) * 88;
+  const rootId = `$row-${index}`;
+  const offset = -17;
+  const saved = {
+    scrollTop: 0,
+    anchors: [{ roomId: ORCHARD, rootId, offset }],
+    columns: { left: 0, panels: [{ id: 'needsYou', top: start(index) - offset, limit: count }] },
+  };
+  await seedFacts(
+    captureAllThreadsWriteLease(SESSION, ORCHARD),
+    Array.from({ length: count }, (_, i) => ({
+      ...fact(`$row-${i}`, `Row ${i}`),
+      activity: count - i,
+    }))
+  );
+  expect(await saveLocation(saved)).toBe(true);
+  expect((await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).location).toEqual(saved);
+
+  const { store, wrapper } = coldVisit();
+  store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout: 'columns' });
+  vi.spyOn(compactColumnsAvailable, 'useCompactColumnsAvailable').mockReturnValue(true);
+  onTestFinished(stubColumnLayout());
+  stubResizeObserver();
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement
+  ) {
+    const body = this.closest<HTMLElement>('[data-compact-column-body]');
+    const tile = this.closest<HTMLElement>('[data-index]');
+    const row = tile?.querySelector('[data-scroll-anchor]') ?? this;
+    const id = row.getAttribute('data-scroll-anchor');
+    if (!body || !id?.startsWith('$row-')) return new DOMRect(0, 0, 320, 500);
+    const i = Number(id.slice(5));
+    const top = tile ? Number.parseFloat(tile.style.top) : start(i);
+    return new DOMRect(0, top - body.scrollTop, 320, height(i));
+  });
+
+  const { container } = render(<AllThreadsView scope={ALL_THREADS_SCOPE} />, { wrapper });
+  const body = () => container.querySelector<HTMLElement>('[data-compact-column-body="needsYou"]')!;
+  await waitFor(() => expect(body()?.querySelector('[data-scroll-anchor]')).toBeTruthy());
+  fireEvent.scroll(body());
+  const firstVisible = () =>
+    [...body().querySelectorAll('[data-scroll-anchor]')].find(
+      (row) => row.getBoundingClientRect().bottom > 0
+    );
+  expect(firstVisible()?.getAttribute('data-scroll-anchor')).toBe(rootId);
+  expect(firstVisible()?.getBoundingClientRect().top).toBeCloseTo(offset, 0);
+});
+
 it('restores older scoped facts without paging and never drops live roots', async () => {
   const rows = Array.from({ length: 620 }, (_, i) => ({
     ...fact(`$row${i}`, `Row ${i}`),
