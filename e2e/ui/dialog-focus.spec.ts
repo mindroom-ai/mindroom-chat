@@ -225,12 +225,27 @@ const CASES: Case[] = [
     open: fromRoomMenu('Show Members'),
   },
   {
-    name: 'member profile',
+    name: 'member profile from the timeline sender',
     from: 'room',
     screens: ['desktop'],
     open: async (page, screen) => {
-      // The members list's entry; the timeline names the same person first.
-      const opener = page.locator('button[data-user-id]').filter({ hasText: 'Sam Taylor' }).last();
+      const opener = page
+        .locator('[data-message-sender-line]')
+        .getByRole('button', { name: 'Sam Taylor', exact: true });
+      await press(opener, screen);
+      return opener;
+    },
+  },
+  {
+    name: 'member profile from the members drawer',
+    from: 'room',
+    screens: ['desktop'],
+    open: async (page, screen) => {
+      const show = page.getByRole('button', { name: 'Show Members', exact: true });
+      if (await show.isVisible()) await press(show, screen);
+      const opener = page
+        .getByTestId('resizable-members-panel')
+        .getByRole('button', { name: 'Sam Taylor', exact: true });
       await press(opener, screen);
       return opener;
     },
