@@ -100,7 +100,7 @@ function Harness({ onOwner, scrollEl, rows = 0, ...overrides }: HarnessProps) {
     threadTimelineTick: 0,
     timelineAtLiveEnd: true,
     ...overrides,
-  } as RoomFocusScrollControllerOptions);
+  });
   useTimelineLiveEnd({
     surface: 'thread',
     itemCount: rows,
