@@ -100,7 +100,8 @@ function BrowserHandoff({ hints }: { hints: string[] }) {
               if (tryForm && connectionsHandoffSupported(url)) setAttempt({ url, handOff });
               else {
                 setAttempt({ handOff });
-                if (openPortal(url) === 'blocked') setFailure('blocked');
+                const result = openPortal(url);
+                if (result !== 'opened') setFailure(result);
               }
             }}
           >

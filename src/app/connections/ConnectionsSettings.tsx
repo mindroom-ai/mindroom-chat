@@ -21,11 +21,12 @@ function ConnectedAccountsTile() {
     retry,
   } = useConnectionsHandoffServers(true, 'personal');
   const openPortal = useOpenConnectionsPortal();
-  const [blocked, setBlocked] = useState(false);
+  const [failure, setFailure] = useState<'blocked' | 'unavailable'>();
 
   // The window must open inside the click itself, so nothing here awaits before the call.
   const open = (backendUrl: string) => {
-    setBlocked(openPortal(backendUrl) === 'blocked');
+    const result = openPortal(backendUrl);
+    setFailure(result === 'opened' ? undefined : result);
   };
 
   return (
@@ -64,9 +65,13 @@ function ConnectedAccountsTile() {
             </Text>
           )}
         </ConnectionsConfigStatus>
-        {blocked && (
+        {failure && (
           <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
-            {t('settings.general.connections.blocked')}
+            {t(
+              failure === 'blocked'
+                ? 'settings.general.connections.blocked'
+                : 'mindroomUi.connectionsHost.unavailable'
+            )}
           </Text>
         )}
       </Box>
@@ -107,7 +112,7 @@ export function ConnectionsBrowserFallback(props: {
   const { origin, view, agentName } = props;
   const { t } = useTranslation();
   const openPortal = useOpenConnectionsPortal('handoff');
-  const [failure, setFailure] = useState<'blocked' | 'browserFailed'>();
+  const [failure, setFailure] = useState<'blocked' | 'unavailable' | 'browserFailed'>();
   const agentFragment =
     view === 'keys' && agentName && /^[a-zA-Z0-9_]+$/.test(agentName)
       ? `#egress-agent-${agentName}`
@@ -118,8 +123,9 @@ export function ConnectionsBrowserFallback(props: {
     setFailure(undefined);
     if (isCapacitorApp()) {
       void openConnectionsSystemBrowser(url).catch(() => setFailure('browserFailed'));
-    } else if (!isBundledApp() && openPortal(origin, { portalPath }) === 'blocked') {
-      setFailure('blocked');
+    } else if (!isBundledApp()) {
+      const result = openPortal(origin, { portalPath });
+      if (result !== 'opened') setFailure(result);
     }
   };
   return (
@@ -132,7 +138,7 @@ export function ConnectionsBrowserFallback(props: {
           {t(
             failure === 'blocked'
               ? 'settings.general.connections.blocked'
-              : 'mindroomUi.connectionsHost.browserFailed'
+              : `mindroomUi.connectionsHost.${failure}`
           )}
         </Text>
       )}

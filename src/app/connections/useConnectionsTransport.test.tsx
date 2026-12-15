@@ -302,31 +302,52 @@ it('does not replay a mutation even with an explicit Bearer challenge', async ()
   expect(fetch.mock.calls.filter(([url]) => url.startsWith(first))).toHaveLength(2);
 });
 
-it.each(['headers', 'body'])(
-  'times out stalled OAuth completion %s without replay',
-  async (phase) => {
+it.each([
+  ['stalled headers', false, false],
+  ['stalled body', true, false],
+  ['disconnected fetch', false, true],
+  ['interrupted body', true, true],
+  ['stalled HTTP refusal body', true, false, 403],
+] as const)(
+  'reports the OAuth outcome for %s without replay',
+  async (_, body, interrupted, status?) => {
     vi.useFakeTimers();
     const fetch = fixture();
     const { result } = mount();
     const transport = result.current!;
     await transport.request(me, {}, readJson);
     const path = '/api/connections/oauth/complete';
-    fetch.mockReturnValueOnce(
-      phase === 'headers'
-        ? deferred<Response>().promise
-        : Promise.resolve(new Response(new ReadableStream()))
-    );
+    const networkError = new TypeError('Connection lost');
+    if (body) {
+      const stream = new ReadableStream({
+        start(controller) {
+          if (interrupted) controller.error(networkError);
+        },
+      });
+      fetch.mockResolvedValueOnce(new Response(stream, { status }));
+    } else if (interrupted) fetch.mockRejectedValueOnce(networkError);
+    else fetch.mockReturnValueOnce(deferred<Response>().promise);
 
+    // The workspace's reader hides the raw JSON/body failure behind its own error.
+    const read = (response: Response) =>
+      response.json().catch(() => {
+        throw new Error('Could not read the server response.');
+      });
     const failure = vi.fn<(cause: unknown) => void>();
-    void transport.request(path, { method: 'POST' }, readJson).catch(failure);
+    void transport.request(path, { method: 'POST' }, read).catch(failure);
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(DEFAULT_TIMEOUT_MS);
     expect(failure).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        message: expect.stringMatching(
-          /could not confirm.*check connection status before trying again/i
-        ),
-      })
+      expect.objectContaining(
+        status
+          ? { status }
+          : {
+              message: expect.stringMatching(
+                /could not confirm.*check connection status before trying again/i
+              ),
+              ...(interrupted ? { cause: networkError } : {}),
+            }
+      )
     );
     expect(fetch.mock.calls.filter(([url]) => url === `${first}${path}`)).toHaveLength(1);
   }

@@ -24,7 +24,7 @@ export function useConnectionsHandoffServers(
     urls: trusted ? configured : discovery.urls,
     discovered: !trusted,
     effective,
-    pending: config === 'pending',
+    pending: config === 'pending' || discovery.pending,
     retry: typeof config === 'function' ? config : undefined,
   };
 }

@@ -2,7 +2,12 @@ import type { MatrixClient } from 'matrix-js-sdk';
 import { abortDeadline, combineAbortSignals } from '../lib/combineAbortSignals';
 import { isRecord } from '../lib/isRecord';
 import { DEFAULT_TIMEOUT_MS, isMindroomRead } from '../lib/mindroomHttp';
-import { cancelled, MindroomServerError, untilAborted } from '../lib/mindroomRequestError';
+import {
+  cancelled,
+  isMindroomAbort,
+  MindroomServerError,
+  untilAborted,
+} from '../lib/mindroomRequestError';
 import { requestAudienceOpenIdToken } from '../matrix/openidAudience';
 
 const API_PATH = '/api/connections';
@@ -147,6 +152,17 @@ export function createConnectionsTransport(
         url.pathname === `${API_PATH}/oauth/complete` && request.method?.toUpperCase() === 'POST';
       const { signal: caller, cleanup } = combineAbortSignals(live, init.signal);
       let deadline: ReturnType<typeof abortDeadline> | undefined;
+      let response: Response | undefined;
+      const completionWireFailure = (error: unknown): never => {
+        assertCurrent(caller);
+        if (deadline?.expired() || error instanceof TypeError) {
+          throw new Error(
+            'Could not confirm whether the account connected. Check connection status before trying again.',
+            { cause: error }
+          );
+        }
+        throw error;
+      };
       try {
         assertCurrent(caller);
         const credential = await untilAborted(credentialFor(), caller);
@@ -161,12 +177,13 @@ export function createConnectionsTransport(
             throw new MindroomServerError('Connections session expired.', 401);
           const headers = new Headers(request.headers);
           headers.set('Authorization', `Bearer ${credential.token}`);
-          const response = await send(url, { ...request, headers }, signal);
+          const sent = send(url, { ...request, headers }, signal);
+          const response = await (isOAuthCompletion ? sent.catch(completionWireFailure) : sent);
           assertCurrent(signal);
           if (response.status === 401 && session === credential) session = undefined;
           return response;
         };
-        let response = await sendWithSession(credential);
+        response = await sendWithSession(credential);
         // Only the backend's stale-session challenge permits a read replay, not an account refusal.
         if (
           isRead &&
@@ -177,16 +194,25 @@ export function createConnectionsTransport(
           response = await sendWithSession(await untilAborted(credentialFor(), signal));
         }
         assertCurrent(signal);
+        if (isOAuthCompletion && response.ok && response.body) {
+          // The workspace's JSON reader hides body I/O errors behind a parse error.
+          const body = await untilAborted(response.arrayBuffer(), signal).catch(
+            completionWireFailure
+          );
+          response = new Response(body, response);
+        }
         const result = await untilAborted(read(response), signal);
         assertCurrent(signal);
         return result;
       } catch (error) {
-        if (isOAuthCompletion && deadline?.expired()) {
+        if (isOAuthCompletion) {
           assertCurrent(caller);
-          throw new Error(
-            'Could not confirm whether the account connected. Check connection status before trying again.',
-            { cause: error }
-          );
+          if (deadline?.expired() && isMindroomAbort(error) && response && !response.ok) {
+            throw new MindroomServerError(
+              `MindRoom answered ${response.status} to ${url.pathname}.`,
+              response.status
+            );
+          }
         }
         throw error;
       } finally {

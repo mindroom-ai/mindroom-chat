@@ -7,7 +7,7 @@ import { ClientConfigProvider } from '../config/useClientConfig';
 import { getComputerServicePreferenceAtom } from '../computer/computerServiceSettings';
 import { putSession } from '../matrix/session/sessions';
 import type { OpenConnectionsPortalOptions } from './openConnections';
-import { ConnectionsSettings } from './ConnectionsSettings';
+import { ConnectionsBrowserFallback, ConnectionsSettings } from './ConnectionsSettings';
 
 vi.mock('../ui/kit/Button', () => ({ KitButton: 'button' }));
 
@@ -135,13 +135,13 @@ beforeEach(() => {
 afterEach(() => {
   act(() => renderer?.unmount());
 });
-const render = (deploymentUrl = 'https://backend.example') =>
+const render = (deploymentUrl = 'https://backend.example', child = <ConnectionsSettings />) =>
   act(() => {
     const config = { mindroom: { computers: { apiUrl: deploymentUrl } } };
     renderer = create(
       <Provider store={store}>
         <ClientConfigProvider value={config} authority={config}>
-          <ConnectionsSettings />
+          {child}
         </ClientConfigProvider>
       </Provider>
     );
@@ -327,6 +327,27 @@ describe('connections settings', () => {
     await expect(readToken('https://backend.example')).rejects.toThrow('Matrix client stopped');
     expect(mocks.authedRequest).toHaveBeenCalledTimes(1);
   });
+
+  it.each(['settings tile', 'browser fallback'])(
+    'shows an unavailable alert when the %s loses its grant',
+    async (surface) => {
+      const origin = 'https://backend.example';
+      render(
+        origin,
+        surface === 'settings tile' ? (
+          <ConnectionsSettings />
+        ) : (
+          <ConnectionsBrowserFallback origin={origin} view="overview" />
+        )
+      );
+      mocks.client.clientRunning = false;
+      await act(() => renderer.root.findByType('button').props.onClick());
+      expect(mocks.openConnectionsPortal).not.toHaveBeenCalled();
+      expect(alerts().map((node) => node.children.join(''))).toEqual([
+        'Could not load Connections from this server.',
+      ]);
+    }
+  );
 
   it('shows the blocked message when the window is blocked', async () => {
     mocks.openConnectionsPortal.mockReturnValue('blocked');

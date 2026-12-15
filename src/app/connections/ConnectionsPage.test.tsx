@@ -27,6 +27,7 @@ const token = {
 const mocks = vi.hoisted(() => ({
   urls: [] as (string | undefined)[],
   discovery: [] as string[],
+  discoveryPending: false,
   preference: null as string | null,
   binds: false,
   native: false,
@@ -47,7 +48,10 @@ const client = {
 vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => mocks.native } }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('../computer/useAgentServers', () => ({
-  useAgentServerDiscovery: (enabled: boolean) => ({ urls: enabled ? mocks.discovery : [] }),
+  useAgentServerDiscovery: (enabled: boolean) => ({
+    urls: enabled ? mocks.discovery : [],
+    pending: enabled && mocks.discoveryPending,
+  }),
   joinedRoomServerUrls: () => mocks.discovery,
 }));
 vi.mock('./openConnections', async (importOriginal) => ({
@@ -131,6 +135,8 @@ afterEach(() => {
   store.set(preferenceAtom, null);
   mocks.urls = [];
   mocks.discovery = [];
+  mocks.discoveryPending = false;
+  client.clientRunning = true;
   mocks.preference = null;
   mocks.binds = false;
   mocks.native = false;
@@ -301,6 +307,30 @@ describe('ConnectionsPage', () => {
     expect(mocks.request).not.toHaveBeenCalled();
     choose(first);
     await waitFor(() => submitted(first));
+  });
+
+  it('shows loading rather than setup guidance while a server awaits binding', () => {
+    const path = `/manage-connections/?intent=signin&${server(first)}`;
+    mocks.discoveryPending = true;
+    const { rerender } = visit(path);
+    expect(screen.getByRole('status').textContent).toBe('mindroomUi.connectionsHost.loading');
+    expect(screen.queryByRole('note')).toBeNull();
+    mocks.discoveryPending = false;
+    rerender(configuredPage(path));
+    expect(screen.getByRole('note')).toBeTruthy();
+  });
+
+  it('shows an unavailable alert when a popup retry loses its grant', async () => {
+    mocks.discovery = [first];
+    mocks.binds = true;
+    mocks.request.mockRejectedValueOnce(new Error('Temporary failure'));
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    visit('/connections');
+    await screen.findByRole('alert');
+    client.clientRunning = false;
+    choose(first);
+    expect(open).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toBe('mindroomUi.connectionsHost.unavailable');
   });
 
   it('retries a failed report handoff in the same tab', async () => {
