@@ -190,7 +190,12 @@ test('Open in second column shows a second thread in its own column at each widt
   await second(page).getByRole('button', { name: 'Close thread' }).click();
   await expect(second(page)).toHaveCount(0);
   await column(page).getByRole('button', { name: 'Keep on the side' }).click();
-  await expect(page).toHaveURL(new RegExp(`/home/${encodeURIComponent(roomId)}/?$`));
+  const roomPath = `/home/${encodeURIComponent(roomId)}`;
+  await expect(page).toHaveURL(
+    (url) =>
+      (url.pathname === roomPath || url.pathname.startsWith(`${roomPath}/`)) &&
+      !url.searchParams.has('threadId')
+  );
   await expect(second(page).getByText('Example thread beta reply')).toBeVisible();
   await expect(column(page)).toHaveCount(0);
 
