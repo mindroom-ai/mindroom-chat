@@ -2266,7 +2266,7 @@
       "resumed": "Resumed",
       "jobAge": "Job age",
       "turnElapsed": "This turn",
-      "previousModel": "Previous model: {{model}}",
+      "previousModel": "Model seen earlier: {{model}}",
       "requestedModel": "Originally requested model: {{model}}",
       "serviceRunning": "Service running",
       "serviceRunningFor": "Service running: {{tool}}",

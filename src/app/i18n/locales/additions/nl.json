@@ -2266,7 +2266,7 @@
       "resumed": "Hervat",
       "jobAge": "Taakleeftijd",
       "turnElapsed": "Deze beurt",
-      "previousModel": "Vorig model: {{model}}",
+      "previousModel": "Eerder gezien model: {{model}}",
       "requestedModel": "Oorspronkelijk aangevraagd model: {{model}}",
       "serviceRunning": "Dienst actief",
       "serviceRunningFor": "Dienst actief: {{tool}}",

@@ -2266,7 +2266,7 @@
       "resumed": "Sürdürüldü",
       "jobAge": "Görev yaşı",
       "turnElapsed": "Bu tur",
-      "previousModel": "Önceki model: {{model}}",
+      "previousModel": "Daha önce görülen model: {{model}}",
       "requestedModel": "Başta istenen model: {{model}}",
       "serviceRunning": "Hizmet çalışıyor",
       "serviceRunningFor": "Hizmet çalışıyor: {{tool}}",

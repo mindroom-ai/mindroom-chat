@@ -1282,6 +1282,11 @@ it.each([
     { requestedModel: 'asked-model' },
     false,
   ],
+  [
+    'model=asked-model, title=Logs, metrics and traces, task=Compare',
+    { requestedModel: 'asked-model' },
+    false,
+  ],
   ['task=Compare, model=not-metadata, title=Not a title', undefined, false],
   ['title=An incomplete ti', undefined, true],
 ] as const)('uses only the intact receipt prefix: %s', (args_preview, expected, truncated) => {

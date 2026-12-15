@@ -2324,7 +2324,7 @@
       "resumed": "Retomado",
       "jobAge": "Idade da tarefa",
       "turnElapsed": "Este turno",
-      "previousModel": "Modelo anterior: {{model}}",
+      "previousModel": "Modelo visto antes: {{model}}",
       "requestedModel": "Modelo solicitado inicialmente: {{model}}",
       "serviceRunning": "Serviço em execução",
       "serviceRunningFor": "Serviço em execução: {{tool}}",

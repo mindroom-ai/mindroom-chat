@@ -2208,7 +2208,7 @@
       "resumed": "Dilanjutkan",
       "jobAge": "Umur tugas",
       "turnElapsed": "Giliran ini",
-      "previousModel": "Model sebelumnya: {{model}}",
+      "previousModel": "Model yang pernah terlihat: {{model}}",
       "requestedModel": "Model yang awalnya diminta: {{model}}",
       "serviceRunning": "Layanan berjalan",
       "serviceRunningFor": "Layanan berjalan: {{tool}}",

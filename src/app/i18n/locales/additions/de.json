@@ -2266,7 +2266,7 @@
       "resumed": "Fortgesetzt",
       "jobAge": "Jobalter",
       "turnElapsed": "Dieser Lauf",
-      "previousModel": "Vorheriges Modell: {{model}}",
+      "previousModel": "Früher gesehenes Modell: {{model}}",
       "requestedModel": "Ursprünglich angefordertes Modell: {{model}}",
       "serviceRunning": "Dienst läuft",
       "serviceRunningFor": "Dienst läuft: {{tool}}",

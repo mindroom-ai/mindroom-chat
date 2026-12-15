@@ -22,7 +22,7 @@ export const readSubagentReceipt = (event: ToolTraceEvent) => {
   }
   if (!isRecord(parsed) || typeof parsed.subagent_id !== 'string') return undefined;
   // The preview is unescaped. Only scalars at the start have trustworthy boundaries.
-  // Title is display-only: keep its literal prefix, then stop before any apparent fields.
+  // A title is display-only. Stop after it without interpreting any later fields.
   const hint: SubagentJobHint = {};
   for (let start = 0; start < args.length;) {
     const end = args.indexOf(', ', start);
@@ -31,7 +31,9 @@ export const readSubagentReceipt = (event: ToolTraceEvent) => {
     if (/…|\*\*\*redacted\*\*\*|redaction failed|[\r\n]/i.test(field)) break;
     if (field.startsWith('title=')) {
       const title = field.slice('title='.length).trim();
-      if (title && title !== 'null') hint.title = title;
+      // A comma followed by prose is not a field boundary.
+      if (title && title !== 'null' && (end < 0 || /^[a-z_]\w*=/i.test(args.slice(end + 2))))
+        hint.title = title;
       break;
     }
     const model = /^model=([\w./:@+-]+)$/.exec(field)?.[1];

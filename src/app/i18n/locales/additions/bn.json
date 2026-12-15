@@ -2266,7 +2266,7 @@
       "resumed": "আবার শুরু",
       "jobAge": "কাজের বয়স",
       "turnElapsed": "এই পালা",
-      "previousModel": "আগের মডেল: {{model}}",
+      "previousModel": "আগে দেখা মডেল: {{model}}",
       "requestedModel": "শুরুতে চাওয়া মডেল: {{model}}",
       "serviceRunning": "সার্ভিস চলছে",
       "serviceRunningFor": "সার্ভিস চলছে: {{tool}}",
