@@ -27,7 +27,6 @@ import {
   scrollToItemMock,
   scrollType,
   setThreadAwareTimelineRefreshHook,
-  settingsState,
   TEST_DEFAULT_THREAD_FILTER_STATE,
   threadLastActivityTsMapMock,
   threadRenderStateMock,
@@ -489,24 +488,26 @@ describe('RoomTimeline', () => {
         }
       );
 
-      it.each(['current', 'superseded reply lookup', 'superseded thread lookup'] as const)(
-        'keeps the routed reply highlighted when a lookup settles (%s)',
-        async (visit) => {
-          const superseded = visit !== 'current';
-          const waitingForThread = visit === 'superseded thread lookup';
+      it.each([
+        ['reply', false],
+        ['reply', true],
+        ['thread', false],
+        ['thread', true],
+      ] as const)(
+        'keeps the routed reply highlighted when the %s lookup settles (superseded: %s)',
+        async (lookupKind, superseded) => {
+          const waitingForThread = lookupKind === 'thread';
           const { RoomTimeline } = await import('../RoomTimeline');
           const { Message } = await import('../../messages/Message');
           const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
           const root = makeEvent('$root', { isThreadRoot: true, ts: 1 });
           const a = makeEvent('$older-reply', {
-            isRedacted: true,
             relation: { rel_type: 'm.thread', event_id: root.getId() },
             threadRootId: root.getId(),
             ts: 2,
           });
           const b = makeEvent('$newer-reply', { threadRootId: root.getId(), ts: 3 });
-          // A redacted pin can register an SDK-known reply without giving it a timeline position.
-          settingsState.showHiddenEvents = true;
+          // Model a reply known to the SDK but not positioned in the thread window yet.
           const known = waitingForThread ? [a] : [root, a, b];
           const room = makeRoom({
             findEventById: (id) => known.find((event) => event.getId() === id),
@@ -534,9 +535,10 @@ describe('RoomTimeline', () => {
           if (initialThread) matrixClientMock.getEventTimeline.mockReturnValueOnce(lookup.promise);
           else {
             matrixClientMock.getThreadTimeline.mockReturnValueOnce(lookup.promise);
-            matrixClientMock.getEventTimeline.mockImplementation((_set, id) =>
-              id === root.getId() ? sdkBootstrap : Promise.resolve(undefined)
-            );
+            matrixClientMock.getEventTimeline.mockImplementation((_set, id) => {
+              if (id === a.getId()) return lookup.promise;
+              return id === root.getId() ? sdkBootstrap : Promise.resolve(undefined);
+            });
           }
           const route = (eventId: string) =>
             React.createElement(Harness, { room, threadId: root.getId(), eventId });
@@ -550,6 +552,7 @@ describe('RoomTimeline', () => {
           await act(async () => {
             view = create(route(a.getId()));
           });
+          await act(async () => view.update(route(a.getId())));
           if (initialThread) {
             expect(matrixClientMock.getEventTimeline).toHaveBeenCalledExactlyOnceWith(
               initialThread.getUnfilteredTimelineSet(),
@@ -573,21 +576,23 @@ describe('RoomTimeline', () => {
             const thread = initialThread ?? makeThread();
             thread.addEvents([a], true);
             showRows([root, a, b]);
-            view.update(route(superseded ? b.getId() : a.getId()));
+            if (superseded) view.update(route(b.getId()));
             lookup.resolve(thread.getUnfilteredTimelineSet().getLiveTimeline());
           });
 
           expect(getRenderedEventIds(view)).toContain(a.getId());
-          expect.soft(highlighted()).toEqual([superseded ? b.getId() : a.getId()]);
+          expect({
+            highlighted: highlighted(),
+            replyLookups: matrixClientMock.getEventTimeline.mock.calls.filter(
+              ([, id]) => id === a.getId()
+            ).length,
+          }).toEqual({
+            highlighted: [superseded ? b.getId() : a.getId()],
+            replyLookups: waitingForThread && superseded ? 0 : 1,
+          });
           if (superseded) expect(scroll).not.toHaveBeenCalled();
           else expect(scroll).toHaveBeenCalledWith(1, { align: 'center' });
           expect(navigateRoomThreadMock).not.toHaveBeenCalled();
-          if (waitingForThread) {
-            expect(matrixClientMock.getEventTimeline).not.toHaveBeenCalledWith(
-              expect.anything(),
-              a.getId()
-            );
-          }
         }
       );
 
