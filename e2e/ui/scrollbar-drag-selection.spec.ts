@@ -20,6 +20,80 @@ const scrollTop = (page: Page) =>
     return document.getElementById(track.getAttribute('aria-controls')!)!.scrollTop;
   });
 
+const belowViewport = (page: Page) =>
+  page.evaluate(() => {
+    const track = document.querySelector('[role="scrollbar"]')!;
+    const scroll = document.getElementById(track.getAttribute('aria-controls')!)!;
+    return scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop;
+  });
+
+test.describe('touch scrollbar', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test('the inset track leaves the scrollport tappable but still responds to the keyboard @webkit', async ({
+    page,
+  }) => {
+    const { x, top } = await open(page);
+    const track = page.getByRole('scrollbar', { name: 'Scroll example page' });
+    expect(
+      await page.evaluate(
+        () => matchMedia('(pointer: coarse) and (not (any-pointer: fine))').matches
+      )
+    ).toBe(true);
+    const hitsViewport = () =>
+      track.evaluate(
+        (bar, point) => {
+          const viewport = document.getElementById(bar.getAttribute('aria-controls')!);
+          const hit = document.elementFromPoint(point.x, point.top);
+          return viewport?.contains(hit) && !bar.contains(hit);
+        },
+        { x, top }
+      );
+    expect(await hitsViewport()).toBe(true);
+
+    await track.press('End');
+    await expect(track).toBeFocused();
+    await expect.poll(() => belowViewport(page)).toBeLessThan(1);
+    await expect(track).toHaveAttribute('data-active', 'true');
+    expect(await hitsViewport()).toBe(true);
+  });
+});
+
+test('a coarse-primary hybrid still supports mouse dragging on the scrollbar', async ({
+  playwright,
+  browserName,
+  launchOptions,
+  baseURL,
+}) => {
+  test.skip(browserName !== 'chromium', 'Requires Chromium pointer settings');
+  const browser = await playwright.chromium.launch({
+    ...launchOptions,
+    // Blink's pointer values are flags: coarse = 2, fine = 4. Set both in the renderer so
+    // actual CSS media queries match a hybrid, without translating the mouse into touch events.
+    args: [
+      ...(launchOptions.args ?? []),
+      '--blink-settings=primaryPointerType=2,availablePointerTypes=6',
+    ],
+  });
+  try {
+    const page = await browser.newPage({ baseURL });
+    const { x, top, bottom } = await open(page);
+    expect(
+      await page.evaluate(() => matchMedia('(pointer: coarse) and (any-pointer: fine)').matches)
+    ).toBe(true);
+    const track = page.getByRole('scrollbar', { name: 'Scroll example page' });
+    await expect(track).toHaveCSS('pointer-events', 'auto');
+    await page.mouse.move(x, top);
+    await page.mouse.down();
+    await page.mouse.move(x, bottom, { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(() => scrollTop(page)).toBeGreaterThan(0);
+    await expect(track).toBeFocused();
+  } finally {
+    await browser.close();
+  }
+});
+
 const selected = (page: Page) => page.evaluate(() => window.getSelection()!.toString());
 
 /**
@@ -141,12 +215,6 @@ test('a drag on the scrollbar beside a draft keeps the keys on the scrollbar @we
   await expect(track).toBeFocused();
   await page.keyboard.press('End');
   // At the bottom: nothing left below the viewport.
-  const below = () =>
-    page.evaluate(() => {
-      const track = document.querySelector('[role="scrollbar"]')!;
-      const scroll = document.getElementById(track.getAttribute('aria-controls')!)!;
-      return scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop;
-    });
-  await expect.poll(below).toBeLessThan(1);
+  await expect.poll(() => belowViewport(page)).toBeLessThan(1);
   expect(await scrollTop(page)).toBeGreaterThan(0);
 });

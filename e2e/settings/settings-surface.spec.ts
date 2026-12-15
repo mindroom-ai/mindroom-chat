@@ -152,7 +152,7 @@ const surfaceOf = (dialog: Locator) =>
     };
   });
 
-/** Sample modal show-through under the nav, but measure text contrast on its painted gradient. */
+/** Sample modal show-through under the nav, but measure text contrast on the painted sidebar. */
 const menuBackdrop = async (page: Page, dialog: Locator, nav: Locator) => {
   const text = nav
     .getByRole('button', { name: 'Notifications', exact: true })
@@ -187,7 +187,7 @@ const checkSurface = async (
       const nav = dialog.getByRole('navigation', { name: 'Settings' });
       await expect(nav).toHaveCSS('border-inline-end-width', '1px');
       await expect(nav).toHaveCSS('border-inline-end-style', 'solid');
-      await expect(nav).toHaveCSS('background-image', /linear-gradient/);
+      await expect(nav).toHaveCSS('background-image', 'none');
       const title = nav.getByText('Settings', { exact: true });
       const search = nav.getByRole('combobox', { name: 'Search settings' });
       expect((await title.boundingBox())!.y + (await title.boundingBox())!.height).toBeLessThan(

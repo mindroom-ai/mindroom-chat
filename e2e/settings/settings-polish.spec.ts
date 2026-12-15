@@ -73,6 +73,22 @@ const computedRgb = (css: string): Rgba => {
   return [red! * scale, green! * scale, blue! * scale, alpha];
 };
 
+/** The kit field is translucent; compare ink with its fill painted over the sidebar. */
+const paintedSearchFill = async (frame: Locator): Promise<Rgba> => {
+  const { field, nav } = await frame.evaluate((element) => ({
+    field: getComputedStyle(element).backgroundColor,
+    nav: getComputedStyle(element.closest('nav')!).backgroundColor,
+  }));
+  const [r, g, b, alpha] = computedRgb(field);
+  const [nr, ng, nb] = computedRgb(nav);
+  return [
+    r * alpha + nr * (1 - alpha),
+    g * alpha + ng * (1 - alpha),
+    b * alpha + nb * (1 - alpha),
+    1,
+  ];
+};
+
 /** The `/` key with nothing focused, from a switch, and in two text fields. */
 const exerciseSlash = async (page: Page) => {
   const dialog = await openSettings(page);
@@ -80,14 +96,13 @@ const exerciseSlash = async (page: Page) => {
   await expect(field).not.toBeFocused();
   const frame = field.locator('..');
   const idleShadow = await frame.evaluate((element) => getComputedStyle(element).boxShadow);
-  const fill = await frame.evaluate((element) => getComputedStyle(element).backgroundColor);
   const placeholder = await field.evaluate((element) => {
     const style = getComputedStyle(element, '::placeholder');
     return { color: style.color, opacity: Number(style.opacity) };
   });
   const ink = computedRgb(placeholder.color);
   ink[3] *= placeholder.opacity;
-  expect(contrastRatio(ink, computedRgb(fill))).toBeGreaterThanOrEqual(4.5);
+  expect(contrastRatio(ink, await paintedSearchFill(frame))).toBeGreaterThanOrEqual(4.5);
 
   // Nothing focused yet: the key goes to the search field and types nothing.
   await page.keyboard.press('/');
@@ -98,9 +113,9 @@ const exerciseSlash = async (page: Page) => {
   await expect
     .poll(async () => {
       const ring = await frame.evaluate((element) => getComputedStyle(element).boxShadow);
-      if (ring === idleShadow || !ring.includes('inset') || !/rgba?\(|color\(srgb /.test(ring))
-        return 0;
-      return contrastRatio(computedRgb(ring), computedRgb(fill));
+      const ink = ring.match(/rgba?\([^)]+\)|color\(srgb [^)]+\)/)?.[0];
+      if (ring === idleShadow || !ring.includes('inset') || !ink) return 0;
+      return contrastRatio(computedRgb(ink), await paintedSearchFill(frame));
     })
     .toBeGreaterThanOrEqual(3);
 

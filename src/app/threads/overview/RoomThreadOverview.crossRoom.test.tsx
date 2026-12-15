@@ -57,8 +57,6 @@ it('offers cross-room search and a single Time filter without agents', () => {
   const toolbar = within(screen.getByRole('toolbar', { name: 'Thread filters' }));
   expect(toolbar.getAllByRole('button', { name: 'Time' })).toHaveLength(1);
   expect(toolbar.queryByRole('button', { name: 'Activity recency' })).toBeNull();
-  fireEvent.click(toolbar.getByRole('button', { name: 'Search threads' }));
-
   const input = toolbar.getByRole<HTMLInputElement>('textbox', { name: 'Search threads' });
   expect(input.placeholder).toBe('Search: in:… from:…');
   expect(input.value).toBe(initialQuery);
@@ -67,6 +65,27 @@ it('offers cross-room search and a single Time filter without agents', () => {
   const draft = 'from:"sample person" ';
   fireEvent.change(input, { target: { value: draft } });
   expect(input.value).toBe(draft);
+});
+
+it('collapses unsupported-only search without losing the unsupported token', () => {
+  const query = 'is:bogus';
+  const state = applyThreadSearchQuery(createDefaultThreadFilterState(), query, false, {
+    crossRoom: true,
+  });
+  const toggle = () => screen.getByRole('button', { name: 'Search threads' });
+  const input = () => screen.getByRole('textbox', { name: 'Search threads' });
+  render(<RoomThreadOverview {...overviewProps} state={state} onSearchQueryChange={noop} />);
+
+  fireEvent.click(toggle());
+  expect(input()).toHaveProperty('value', query);
+  fireEvent.keyDown(input(), { key: 'Escape' });
+  expect(toggle().getAttribute('aria-expanded')).toBe('false');
+  expect(document.activeElement).toBe(toggle());
+
+  fireEvent.click(toggle());
+  expect(input()).toHaveProperty('value', query);
+  fireEvent.click(toggle());
+  expect(toggle().getAttribute('aria-expanded')).toBe('false');
 });
 
 it('saves draft searches, reapplies views, and restores focus on chip removal', () => {
@@ -81,7 +100,7 @@ it('saves draft searches, reapplies views, and restores focus on chip removal', 
   saveSavedThreadView(store, 'Design System', { ...defaults, freeText: 'Design System' });
 
   function Overview() {
-    const [state, setState] = useState(garden);
+    const [state, setState] = useState(defaults);
     const [searchResetKey, setSearchResetKey] = useState(0);
     const { update, search, clear, read } = useDebouncedThreadSearch(setState, false, {
       crossRoom: true,
@@ -116,9 +135,14 @@ it('saves draft searches, reapplies views, and restores focus on chip removal', 
 
   const chips = () => within(screen.getByRole('group', { name: 'Active thread filters' }));
   expect(screen.queryByRole('group', { name: 'Active thread filters' })).toBeNull();
-  expect(screen.getByRole('button', { name: 'Filters Garden Club' })).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Search threads' }));
+  const popover = () => within(screen.getByRole('dialog', { name: 'Filters' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
+  fireEvent.click(popover().getByRole('tab', { name: 'Saved' }));
+  fireEvent.click(popover().getByRole('button', { name: 'Garden Club', pressed: false }));
   const input = screen.getByRole('textbox', { name: 'Search threads' });
+  expect(input).toHaveProperty('value', 'Garden Club');
+  expect(document.activeElement).not.toBe(input);
+  expect(screen.getByRole('button', { name: 'Filters Garden Club' })).toBeTruthy();
   const type = (value: string) => {
     act(() => input.focus());
     fireEvent.change(input, { target: { value } });
@@ -131,8 +155,7 @@ it('saves draft searches, reapplies views, and restores focus on chip removal', 
   type('Weekly Triage');
   openFilters('Filters');
   expect(chips().queryByRole('button', { name: 'Design System' })).toBeNull();
-  const popover = within(screen.getByRole('dialog', { name: 'Filters' }));
-  fireEvent.click(popover.getByRole('button', { name: 'Save filter' }));
+  fireEvent.click(popover().getByRole('button', { name: 'Save filter' }));
   const name = screen.getByRole('textbox', { name: 'View name' });
   expect(document.activeElement).toBe(name);
   fireEvent.change(name, { target: { value: 'Weekly Triage' } });
