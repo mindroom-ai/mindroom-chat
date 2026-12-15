@@ -287,7 +287,9 @@ export function QuestionCard({
       data-question-card={answer ? 'answered' : 'waiting'}
       data-question-answerable={canAnswer && !answer ? askedAt : undefined}
       data-question-room={roomId}
-      data-question-thread={mEvent.isRelation(RelationType.Thread) ? mEvent.threadRootId : undefined}
+      data-question-thread={
+        mEvent.isRelation(RelationType.Thread) ? mEvent.threadRootId : undefined
+      }
     >
       {status && (
         <span className={css.VisuallyHidden} data-find-ignore="true">

@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useRef } from 'react';
-import { EventType, MsgType, RelationType, type MatrixClient, type MatrixEvent } from 'matrix-js-sdk';
+import {
+  EventType,
+  MsgType,
+  RelationType,
+  type MatrixClient,
+  type MatrixEvent,
+} from 'matrix-js-sdk';
 import { getPendingThreadEvents } from '../../event-store/cache/pendingThreadEvents';
 import { getLinkedTimelines } from '../../event-store/timeline/linkedTimelines';
+import { matchesEnum } from '../../lib/matchesEnum';
 import { desktopBridge } from '../../lib/nativeShell';
 import { useOptionalMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
@@ -41,7 +48,7 @@ const isCurrentRecommendation = (mx: MatrixClient | undefined, card: Element): b
   // in this conversation. Do not infer an option or close the manual answer controls.
   const laterText = (event: MatrixEvent) =>
     (event.status != null || event.getTs() >= askedAt) &&
-    event.getType() === EventType.RoomMessage &&
+    matchesEnum(event.getType(), EventType.RoomMessage) &&
     event.getOriginalContent().msgtype === MsgType.Text &&
     !event.isRelation(RelationType.Replace) &&
     !isTrustedMindroomAgent(event.getSender(), mx?.getUserId(), room);

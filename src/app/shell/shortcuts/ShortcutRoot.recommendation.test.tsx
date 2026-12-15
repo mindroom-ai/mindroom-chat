@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 import type { ReactNode } from 'react';
 import { cleanup, fireEvent, render as renderDom, screen, waitFor } from '@testing-library/react';
-import { EventStatus, MatrixClient, MatrixEvent, MemoryStore, Room, RoomEvent } from 'matrix-js-sdk';
+import {
+  EventStatus,
+  MatrixClient,
+  MatrixEvent,
+  MemoryStore,
+  Room,
+  RoomEvent,
+} from 'matrix-js-sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import { trackPendingThreadEvent } from '../../event-store/cache/pendingThreadEvents';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
@@ -245,7 +252,7 @@ it('answers while reading a message row, but not from its nested controls', () =
       <ShortcutRoot />
       <Pane
         timelineChildren={
-          <div data-message-reading-row="" tabIndex={0}>
+          <div data-message-reading-row="" tabIndex={-1}>
             <span>Which color?</span>
             <button type="button">Message menu</button>
             <Suggested name="Green" choose={choose} />
