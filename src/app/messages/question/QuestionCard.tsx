@@ -42,7 +42,6 @@ const useReactions = (mEvent: MatrixEvent, roomId: string | undefined): MatrixEv
   const [, refresh] = useReducer((count: number) => count + 1, 0);
   const room = roomId ? mx.getRoom(roomId) : null;
   const eventId = mEvent.getId();
-  const answerThreadId = threadId ?? mEvent.threadRootId;
   const relations =
     room && eventId ? getEventReactions(room.getUnfilteredTimelineSet(), eventId) : undefined;
   useEffect(() => {
@@ -193,6 +192,7 @@ export function QuestionCard({
   const viewerId = mx.getUserId() ?? undefined;
   const room = roomId ? mx.getRoom(roomId) : null;
   const eventId = mEvent.getId();
+  const answerThreadId = threadId ?? mEvent.threadRootId;
   const answer = readQuestionAnswer(useReactions(mEvent, roomId), question, viewerId);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
