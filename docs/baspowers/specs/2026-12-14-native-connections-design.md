@@ -15,4 +15,14 @@ Chat embeds MindRoom's personal Connections workspace for agents and tools, mode
 
 Chat uses a dedicated, origin-bound Connections bearer obtained with audience-bound Matrix OpenID, not portal cookies, a generic client session, or Matrix transport for credentials. The selected server and signed-in account scope the workspace and its pending work. A switch discards pending results and drafts without retrying mutations. The backend still decides which sections, agents and actions are available. The bearer grants no dashboard or report access.
 
-For provider OAuth started in Chat, the browser callback shows a short-lived, one-use return code. Only the original Chat flow can redeem it under the same account and server, with permissions checked again before storing credentials. This avoids an opener dependency or app callback URL. Model account device codes and standalone consent keep their separate flows.
+For provider OAuth started in Chat, the browser callback issues a short-lived, one-use return code. Only the original Chat flow can redeem it under the same account and server, with permissions checked again before storing credentials. When Chat and the callback share an origin and browser, a channel specific to the active flow can deliver that code. Keep a copyable code for other browsers, older servers and failed delivery. Neither path needs an opener, a polling endpoint or an app callback URL. Model account device codes and standalone consent keep their separate flows.
+
+## Finding and managing access
+
+Open Agents & tools directly at every width. Show the selected account and server once. Keep the five available sections within reach using a side list on wide layouts and a compact section picker on narrow ones. Retain Back to chat, the browser option and the unavailable-section recovery paths.
+
+Group by agent on a first visit. Remember an explicit switch to **By service** or **By agent** locally for that Matrix account and backend origin. An explicit agent link takes precedence for the visit without writing a preference. Searching by agent, provider or tool keeps the chosen grouping. Do not persist search, pending sign-in or account details. A storage failure cannot block the page.
+
+Both views show the same grants. Each action names its agent and service and respects service-specific sharing and management rights. A shared account must explain who can act as that account before sign-in. Show eligible grouped sign-in before individual actions, and make existing verified issues easy to find. Neither filtering nor a shared provider name changes a grant's scope. Disconnect previews identify known dependent tools and account uses. Keep command reuse a separate decision.
+
+After opening the browser, let people hide the prompt and resume it in the current workspace, or cancel explicitly. Do not confuse delivery with success, silently replace a pending sign-in, or retry a mutation. Show partial grants, expiry and uncertain outcomes. Leaving the initiating scope discards pending work.
