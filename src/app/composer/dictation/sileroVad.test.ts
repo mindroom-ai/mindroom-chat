@@ -48,17 +48,48 @@ class MockWorker {
 
   async initAndWaitForCreate() {
     this.reply({ id: this.requests[0]!.id, ok: true, type: 'init' });
-    await vi.waitFor(() => expect(this.requests[1]?.type).toBe('create'));
+    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(0);
+    else await vi.waitFor(() => expect(this.requests[1]?.type).toBe('create'));
     return this.requests[1]!.id;
   }
+
+  async finishLoading() {
+    this.reply({ id: await this.initAndWaitForCreate(), ok: true, type: 'create', sessionId: 1 });
+  }
 }
+
+const backgroundEvents = ['visibilitychange', 'pagehide'] as const;
+
+const stubPageLifecycle = (source: (typeof backgroundEvents)[number]) => {
+  const document = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  const window = new EventTarget();
+  vi.stubGlobal('document', document);
+  vi.stubGlobal('window', window);
+  const setVisibility = (state: DocumentVisibilityState) => {
+    document.visibilityState = state;
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  return {
+    background: () => {
+      if (source === 'visibilitychange') setVisibility('hidden');
+      else window.dispatchEvent(new Event('pagehide'));
+    },
+    foreground: () => {
+      if (source === 'visibilitychange') setVisibility('visible');
+      else window.dispatchEvent(new Event('pageshow'));
+    },
+  };
+};
 
 beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
   MockWorker.instances.length = 0;
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 describe('loadSileroVad', () => {
   it('shares one worker and init, clones frames, and posts score/reset/release in order', async () => {
@@ -78,11 +109,15 @@ describe('loadSileroVad', () => {
     worker.reply({ id: worker.requests[1]!.id, ok: true, type: 'create', sessionId: 10 });
     worker.reply({ id: worker.requests[2]!.id, ok: true, type: 'create', sessionId: 11 });
     const [first, second] = await Promise.all([firstLoad, secondLoad]);
+    vi.useFakeTimers();
 
     const frame = new Float32Array(1536).fill(0.5);
     const score = first.score(frame);
     first.reset();
     const released = first.release();
+    await first.release();
+    vi.advanceTimersByTime(5_000);
+    expect(worker.terminate).not.toHaveBeenCalled();
     const otherRelease = second.release();
     const [scoreReq, resetReq, releaseReq, otherReq] = worker.requests.slice(3);
     expect(scoreReq).toMatchObject({ type: 'score', sessionId: 10, frame });
@@ -100,8 +135,126 @@ describe('loadSileroVad', () => {
     expect(worker.terminate).not.toHaveBeenCalled();
   });
 
+  describe('worker lifetime', () => {
+    beforeEach(() => {
+      vi.stubGlobal('Worker', MockWorker);
+      vi.useFakeTimers();
+    });
+
+    it('reuses idle workers and expires them despite stalled releases', async () => {
+      const { loadSileroVad } = await import('./sileroVad');
+      const loading = loadSileroVad();
+      const worker = MockWorker.instances[0]!;
+      await worker.finishLoading();
+      const vad = await loading;
+      await vad.release();
+      expect(worker.requests.at(-1)).toMatchObject({ type: 'release', sessionId: 1 });
+
+      vi.advanceTimersByTime(4_999);
+      expect(worker.terminate).not.toHaveBeenCalled();
+      const reused = loadSileroVad();
+      vi.advanceTimersByTime(5_000);
+      expect(MockWorker.instances).toHaveLength(1);
+      expect(worker.terminate).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(0);
+      const create = worker.requests.at(-1)!;
+      expect(create.type).toBe('create');
+      worker.reply({ id: create.id, ok: true, type: 'create', sessionId: 2 });
+      await (await reused).release();
+
+      vi.advanceTimersByTime(4_999);
+      expect(worker.terminate).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(worker.terminate).toHaveBeenCalledOnce();
+      const fresh = loadSileroVad();
+      expect(MockWorker.instances).toHaveLength(2);
+      await MockWorker.instances[1]!.finishLoading();
+      await (await fresh).release();
+    });
+
+    it('expires an orphaned initialization without falling back to page ONNX', async () => {
+      const { loadSileroVad } = await import('./sileroVad');
+      const abort = new AbortController();
+      const loading = expect(loadSileroVad(abort.signal)).rejects.toMatchObject({
+        name: 'AbortError',
+      });
+      const worker = MockWorker.instances[0]!;
+      abort.abort();
+      await loading;
+
+      vi.advanceTimersByTime(4_999);
+      expect(worker.terminate).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(worker.terminate).toHaveBeenCalledOnce();
+      expect(worker.requests.map(({ type }) => type)).toEqual(['init']);
+      expect(loadSpeechRuntime).not.toHaveBeenCalled();
+    });
+
+    it.each(backgroundEvents)('%s immediately disposes an idle generation', async (source) => {
+      const { background, foreground } = stubPageLifecycle(source);
+      const { loadSileroVad } = await import('./sileroVad');
+      const loading = loadSileroVad();
+      const worker = MockWorker.instances[0]!;
+      await worker.finishLoading();
+      await (await loading).release();
+      background();
+      expect(worker.terminate).toHaveBeenCalledOnce();
+
+      foreground();
+      const abort = new AbortController();
+      const orphan = expect(loadSileroVad(abort.signal)).rejects.toMatchObject({
+        name: 'AbortError',
+      });
+      const next = MockWorker.instances[1]!;
+      abort.abort();
+      await orphan;
+      expect(next.terminate).not.toHaveBeenCalled();
+      background();
+      expect(next.terminate).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(next.requests.map(({ type }) => type)).toEqual(['init']);
+      expect(loadSpeechRuntime).not.toHaveBeenCalled();
+    });
+
+    it.each(backgroundEvents)('%s waits for the last active lease', async (source) => {
+      const { background } = stubPageLifecycle(source);
+      const { loadSileroVad } = await import('./sileroVad');
+      const abort = new AbortController();
+      const abandoned = expect(loadSileroVad(abort.signal)).rejects.toMatchObject({
+        name: 'AbortError',
+      });
+      const loading = loadSileroVad();
+      const worker = MockWorker.instances[0]!;
+      background(); // The lease is already active while init is pending.
+      abort.abort();
+      await abandoned;
+      expect(worker.terminate).not.toHaveBeenCalled();
+      await worker.finishLoading();
+      const vad = await loading;
+      expect(worker.terminate).not.toHaveBeenCalled();
+      await vad.release();
+      expect(worker.terminate).toHaveBeenCalledOnce();
+    });
+
+    it.each(backgroundEvents)('clears deferred %s disposal on foreground', async (source) => {
+      const { background, foreground } = stubPageLifecycle(source);
+      const { loadSileroVad } = await import('./sileroVad');
+      const loading = loadSileroVad();
+      const worker = MockWorker.instances[0]!;
+      await worker.finishLoading();
+      const vad = await loading;
+      background();
+      foreground();
+      await vad.release();
+      expect(worker.terminate).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(5_000);
+      expect(worker.terminate).toHaveBeenCalledOnce();
+    });
+  });
+
   it('aborts during init without creating a session, and releases a late create after abort', async () => {
     vi.stubGlobal('Worker', MockWorker);
+    vi.useFakeTimers();
     const { loadSileroVad } = await import('./sileroVad');
     const duringInit = new AbortController();
     const initLoad = loadSileroVad(duringInit.signal);
@@ -117,10 +270,10 @@ describe('loadSileroVad', () => {
     await expect(createLoad).rejects.toMatchObject({ name: 'AbortError' });
 
     worker.reply({ id: createId, ok: true, type: 'create', sessionId: 15 });
-    await vi.waitFor(() =>
-      expect(worker.requests[2]).toMatchObject({ type: 'release', sessionId: 15 })
-    );
-    worker.reply({ id: worker.requests[2]!.id, ok: true, type: 'release' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(worker.requests[2]).toMatchObject({ type: 'release', sessionId: 15 });
+    vi.advanceTimersByTime(5_000);
+    expect(worker.terminate).toHaveBeenCalledOnce();
   });
 
   it.each(['error', 'messageerror', 'init'] as const)(
@@ -146,8 +299,14 @@ describe('loadSileroVad', () => {
       expect(MockWorker.instances).toHaveLength(2);
       const fresh = MockWorker.instances[1]!;
       const createId = await fresh.initAndWaitForCreate();
+      worker.onerror?.({ message: 'Late worker failure' });
+      worker.reply({ id: createId, ok: false, error: 'Late worker reply' });
+      const joined = loadSileroVad();
+      expect(MockWorker.instances).toHaveLength(2);
+      await vi.waitFor(() => expect(fresh.requests[2]?.type).toBe('create'));
       fresh.reply({ id: createId, ok: true, type: 'create', sessionId: 1 });
-      await expect(retried).resolves.toHaveProperty('score');
+      fresh.reply({ id: fresh.requests[2]!.id, ok: true, type: 'create', sessionId: 2 });
+      await expect(Promise.all([retried, joined])).resolves.toHaveLength(2);
     }
   );
 

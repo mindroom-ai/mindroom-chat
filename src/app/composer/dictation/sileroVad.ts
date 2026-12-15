@@ -9,14 +9,19 @@ export type SileroVadInstance = VadScorer & {
 };
 
 type VadResult = Extract<SileroVadResponse, { ok: true }>;
-type WorkerClient = {
+type WorkerLease = {
   ready: Promise<VadResult>;
   send: (command: SileroVadCommand) => Promise<VadResult>;
+  releaseSession: (sessionId: number) => void;
+  release: () => void;
 };
+type WorkerGeneration = { reserve: () => WorkerLease };
 
 class WorkerStartupError extends Error {}
 
-let sharedWorker: WorkerClient | undefined;
+const IDLE_WORKER_TIMEOUT_MS = 5_000;
+const abortError = () => new DOMException('Aborted', 'AbortError');
+let sharedWorker: WorkerGeneration | undefined;
 
 const getAbsoluteDirectory = (directory: string) => {
   try {
@@ -26,7 +31,7 @@ const getAbsoluteDirectory = (directory: string) => {
   }
 };
 
-const getWorker = (directory: string): WorkerClient | undefined => {
+const getWorker = (directory: string): WorkerGeneration | undefined => {
   if (sharedWorker || typeof Worker !== 'function') return sharedWorker;
   let worker: Worker;
   try {
@@ -35,6 +40,11 @@ const getWorker = (directory: string): WorkerClient | undefined => {
     return undefined;
   }
 
+  const page = globalThis.document;
+  const pageWindow = globalThis.window;
+  let leases = 0;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let disposeWhenIdle = page?.visibilityState === 'hidden';
   let failure: Error | undefined;
   let nextId = 0;
   const pending = new Map<
@@ -61,14 +71,63 @@ const getWorker = (directory: string): WorkerClient | undefined => {
   const fail = (error: Error) => {
     if (failure) return;
     failure = error;
-    if (sharedWorker?.send === send) sharedWorker = undefined;
+    if (sharedWorker === generation) sharedWorker = undefined;
+    clearTimeout(idleTimer);
+    page?.removeEventListener('visibilitychange', onVisibilityChange);
+    pageWindow?.removeEventListener('pagehide', onPageHide);
+    pageWindow?.removeEventListener('pageshow', onPageShow);
     worker.terminate();
     pending.forEach(({ reject }) => reject(error));
     pending.clear();
   };
+  const dispose = () => fail(abortError());
+  const onPageHide = () => {
+    disposeWhenIdle = true;
+    if (leases === 0) dispose();
+  };
+  const onPageShow = () => {
+    disposeWhenIdle = false;
+  };
+  const onVisibilityChange = () => {
+    if (page.visibilityState === 'hidden') onPageHide();
+    else if (page.visibilityState === 'visible') onPageShow();
+  };
+  const releaseSession = (sessionId: number) => {
+    if (failure) return;
+    // Best effort: a stalled worker must not hold the caller or keep its own lease alive.
+    try {
+      worker.postMessage({ id: ++nextId, type: 'release', sessionId } satisfies SileroVadRequest);
+    } catch {
+      // The worker may already be gone.
+    }
+  };
+  const generation: WorkerGeneration = {
+    reserve: () => {
+      clearTimeout(idleTimer);
+      leases += 1;
+      let released = false;
+      return {
+        ready,
+        send,
+        releaseSession,
+        release: () => {
+          if (released) return;
+          released = true;
+          leases -= 1;
+          if (failure || leases !== 0) return;
+          if (disposeWhenIdle) dispose();
+          else idleTimer = setTimeout(dispose, IDLE_WORKER_TIMEOUT_MS);
+        },
+      };
+    },
+  };
+  page?.addEventListener('visibilitychange', onVisibilityChange);
+  pageWindow?.addEventListener('pagehide', onPageHide);
+  pageWindow?.addEventListener('pageshow', onPageShow);
 
   let responded = false;
   worker.onmessage = ({ data }: MessageEvent<SileroVadResponse>) => {
+    if (failure) return;
     responded = true;
     const request = pending.get(data.id);
     if (!request) return;
@@ -88,25 +147,26 @@ const getWorker = (directory: string): WorkerClient | undefined => {
       throw error;
     }
   );
-  sharedWorker = { ready, send };
-  return sharedWorker;
+  if (!failure) sharedWorker = generation;
+  return generation;
 };
 
-const abortError = () => new DOMException('Aborted', 'AbortError');
-
-const loadInstance = async (signal?: AbortSignal): Promise<SileroVadInstance> => {
-  const directory = getSpeechModelDirectory();
-  let worker = getWorker(directory);
+const loadInstance = async (
+  directory: string,
+  lease: WorkerLease | undefined,
+  signal?: AbortSignal
+): Promise<SileroVadInstance> => {
   try {
-    if (worker) await worker.ready;
+    if (lease) await lease.ready;
   } catch (error) {
     if (!(error instanceof WorkerStartupError)) throw error;
-    worker = undefined;
+    lease?.release();
+    lease = undefined;
   }
   if (signal?.aborted) throw abortError();
   let session: SileroVadSession;
-  if (worker) {
-    const { send } = worker;
+  if (lease) {
+    const { send, releaseSession, release: releaseLease } = lease;
     const created = await send({ type: 'create' });
     if (created.type !== 'create') throw new Error('Missing Silero VAD session ID.');
     const { sessionId } = created;
@@ -119,8 +179,10 @@ const loadInstance = async (signal?: AbortSignal): Promise<SileroVadInstance> =>
       reset: async () => {
         await send({ type: 'reset', sessionId });
       },
-      release: async () => {
-        await send({ type: 'release', sessionId });
+      release: () => {
+        releaseSession(sessionId);
+        releaseLease();
+        return Promise.resolve();
       },
     };
   } else {
@@ -130,7 +192,8 @@ const loadInstance = async (signal?: AbortSignal): Promise<SileroVadInstance> =>
   }
   let released = false;
   return {
-    score: session.score,
+    score: (frame) =>
+      released ? Promise.reject(new Error('VAD session released.')) : session.score(frame),
     reset: () => {
       if (!released) void session.reset().catch(() => undefined);
     },
@@ -142,14 +205,23 @@ const loadInstance = async (signal?: AbortSignal): Promise<SileroVadInstance> =>
   };
 };
 
-/** Gets a fresh Silero hidden state pair, reusing the shared ONNX session. */
+/** Gets a fresh Silero hidden state pair, reusing the shared ONNX session while leased. */
 export const loadSileroVad = (signal?: AbortSignal): Promise<SileroVadInstance> => {
   if (signal?.aborted) return Promise.reject(abortError());
-  const load = loadInstance(signal);
+  const directory = getSpeechModelDirectory();
+  // Reserve before awaiting init so a pending acquisition counts as active.
+  const lease = getWorker(directory)?.reserve();
+  const load = loadInstance(directory, lease, signal).catch((error: unknown) => {
+    lease?.release();
+    throw error;
+  });
   if (!signal) return load;
 
   return new Promise((resolve, reject) => {
-    const onAbort = () => reject(abortError());
+    const onAbort = () => {
+      lease?.release();
+      reject(abortError());
+    };
     if (signal.aborted) onAbort();
     else signal.addEventListener('abort', onAbort, { once: true });
     void load.then(
