@@ -43,7 +43,8 @@ still counts as an approval wait. Pending sends alone do not constitute Working.
 Live threads shows only Needs you and Working. Home spans eligible joined rooms; a Space limits
 its list to rooms in that Space. It excludes DMs, emoji rooms, archived or replaced rooms, ignored
 threads, and threads started by ignored users. **For me** is on by default: it keeps threads you
-take part in, threads an agent posted for you, and eligible threads you pinned to the sidebar.
+take part in or that directly mention you, threads an agent posted for you, and eligible threads
+you pinned to the sidebar.
 
 Both layouts select the same 50 rows at most: eligible pins first, then unpinned Working, then
 unpinned Needs you. The flat list shows pins first and sorts the rest by latest activity. **Group**
