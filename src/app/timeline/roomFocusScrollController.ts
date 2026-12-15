@@ -432,28 +432,35 @@ const useThreadJumpTarget = (o: Options) => {
     scrollThreadEventIntoView,
     scrollToElement,
     setFocusItem,
+    threadId,
+    threadUserScrolled,
+    onThreadPlaceRestored,
+    threadEventIndexMapRef,
+    scrollRef,
+    pendingThreadOpenTick,
+    threadTimelineTick,
     threadTargets,
   } = o;
   useLayoutEffect(() => {
-    if (!o.threadId) return;
+    if (!threadId) return;
     const target = threadTargets.getPending();
     if (!target) return;
     const { requestId, eventId, restoreOffset } = target;
-    if (restoreOffset !== undefined && o.threadUserScrolled) {
+    if (restoreOffset !== undefined && threadUserScrolled) {
       threadTargets.discard(requestId);
-      o.onThreadPlaceRestored?.();
+      onThreadPlaceRestored?.();
       return;
     }
-    if (target.threadId !== o.threadId) {
+    if (target.threadId !== threadId) {
       threadTargets.discard(requestId);
       return;
     }
     bottomFollow?.disarm();
-    const index = o.threadEventIndexMapRef.current.get(eventId);
+    const index = threadEventIndexMapRef.current.get(eventId);
     if (index !== undefined) {
       setFocusItem({ eventId, index, scrollTo: false, highlight: target.highlight });
     }
-    const row = getEventElementById(o.scrollRef.current, eventId);
+    const row = getEventElementById(scrollRef.current, eventId);
     if (row) {
       cancelThreadBottomSettle?.();
       scrollToElement(
@@ -463,12 +470,12 @@ const useThreadJumpTarget = (o: Options) => {
           : { align: 'start', behavior: 'instant', offset: restoreOffset }
       );
       threadTargets.complete(requestId, true);
-      if (restoreOffset !== undefined) o.onThreadPlaceRestored?.();
+      if (restoreOffset !== undefined) onThreadPlaceRestored?.();
       return;
     }
     if (target.attempts >= THREAD_TARGET_ATTEMPTS) {
       threadTargets.complete(requestId, false);
-      if (restoreOffset !== undefined) o.onThreadPlaceRestored?.();
+      if (restoreOffset !== undefined) onThreadPlaceRestored?.();
       return;
     }
     if (restoreOffset === undefined) scrollThreadEventIntoView?.(eventId);
@@ -478,17 +485,17 @@ const useThreadJumpTarget = (o: Options) => {
   }, [
     bottomFollow,
     cancelThreadBottomSettle,
-    o.pendingThreadOpenTick,
-    o.onThreadPlaceRestored,
-    o.threadUserScrolled,
-    o.scrollRef,
+    pendingThreadOpenTick,
+    onThreadPlaceRestored,
+    threadUserScrolled,
+    scrollRef,
     scrollThreadEventIntoView,
     scrollToElement,
     setFocusItem,
-    o.threadEventIndexMapRef,
-    o.threadId,
+    threadEventIndexMapRef,
+    threadId,
     threadTargets,
-    o.threadTimelineTick,
+    threadTimelineTick,
   ]);
 };
 

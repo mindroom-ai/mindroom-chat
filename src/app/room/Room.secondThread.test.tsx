@@ -43,7 +43,7 @@ const { mx, room, state } = vi.hoisted(() => {
       members,
       config: {},
       thread: undefined as string | undefined,
-      origin: undefined as unknown,
+      origin: undefined,
       view: undefined as RoomViewProps | undefined,
       inView: undefined as React.ReactNode,
       second: undefined as SecondThreadControl | undefined,

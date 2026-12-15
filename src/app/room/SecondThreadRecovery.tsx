@@ -27,7 +27,7 @@ export function SecondThreadRecovery({
     <Box className={css.Recovery} data-testid="second-thread-recovery" alignItems="Center">
       <Button
         size="300"
-        variant="SurfaceVariant"
+        variant="Secondary"
         fill="None"
         onClick={onOpen}
         aria-label={t('thread.restoreSide', { name })}

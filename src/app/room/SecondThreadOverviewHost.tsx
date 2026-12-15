@@ -100,7 +100,7 @@ function OverviewContent({ scope, children }: { scope: AllThreadsScope; children
     const focusBack = hadFocus.current;
     hadFocus.current = false;
     const list = listRef.current;
-    if (focusBack && list?.ownerDocument.activeElement === list.ownerDocument.body) {
+    if (focusBack && list && list.ownerDocument.activeElement === list.ownerDocument.body) {
       list.focus({ preventScroll: true });
     }
   }, [fits, thread]);

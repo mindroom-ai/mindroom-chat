@@ -97,10 +97,14 @@ describe('useSecondThread', () => {
     expect(result.current.thread).toBeUndefined();
     expect(stored()).toEqual({ [r1.roomId]: r1.rootId });
     const source = makeRoom(r1.roomId);
-    act(() => { events.emit('Room', source); });
+    act(() => {
+      events.emit('Room', source);
+    });
     expect(result.current.thread).toEqual(r1);
     source.getMyMembership.mockReturnValue('leave');
-    act(() => { events.emit('Room.myMembership', source); });
+    act(() => {
+      events.emit('Room.myMembership', source);
+    });
     expect(result.current.thread).toBeUndefined();
     expect(stored()).toEqual({});
   });
@@ -108,8 +112,9 @@ describe('useSecondThread', () => {
   it('rejects an unconfirmed root; a Keep does not clear itself before the route leaves', () => {
     const { mx } = fixture();
     const { result, rerender } = renderHook(
-      ({ main, locationKey }) => useSecondThread({ mx, scope: global, main, locationKey }),
-      { initialProps: { main: r1 as typeof r1 | undefined, locationKey: 'thread' } }
+      ({ main, locationKey }: { main?: typeof r1; locationKey: string }) =>
+        useSecondThread({ mx, scope: global, main, locationKey }),
+      { initialProps: { main: r1, locationKey: 'thread' } }
     );
     act(() => result.current.open({ ...r2, rootId: '~draft' }));
     expect(result.current.thread).toBeUndefined();
@@ -131,7 +136,11 @@ describe('useSecondThread', () => {
     );
     expect(result.current.thread).toBeUndefined();
     expect(accountStorageKeys(user)).toEqual(
-      expect.arrayContaining([key, 'mindroom.secondThread.overview:@u:x', 'mindroom.secondThread.width:@u:x'])
+      expect.arrayContaining([
+        key,
+        'mindroom.secondThread.overview:@u:x',
+        'mindroom.secondThread.width:@u:x',
+      ])
     );
   });
 });
