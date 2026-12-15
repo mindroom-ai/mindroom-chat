@@ -49,7 +49,11 @@ const isCredentialFreeWebUrl = (url: string): boolean => {
 const addTextUrls = (text: string, urls: Set<string>, relations: boolean): void => {
   if (relations) {
     for (const match of text.matchAll(/(?:^|[\s(<])((?:matrix:)(?:roomid|r)\/[^\s<>)[\]]+)/g)) {
-      if (match[1]) urls.add(match[1].replace(/[.,;:!?]+$/, ''));
+      const uri = match[1];
+      if (!uri) continue;
+      let end = uri.length;
+      while (end > 0 && '.,;:!?'.includes(uri.charAt(end - 1))) end -= 1;
+      urls.add(uri.slice(0, end));
     }
   }
   for (const link of findLinks(text, { defaultProtocol: 'https' })) {
@@ -110,10 +114,10 @@ const addHtmlUrls = (html: string, urls: Set<string>, relations: boolean): void 
         if (!containsSpoiler(children)) addAttributeUrl(href);
         continue;
       }
-      if (name === 'img' && !relations) {
-        // Sanitization drops external inline images; they can still have a preview card.
+      if (name === 'img') {
         flushText();
-        addAttributeUrl(attribs.src);
+        // Sanitization drops external inline images; they can still have a preview card.
+        if (!relations) addAttributeUrl(attribs.src);
         continue;
       }
       const block = BLOCK_TAGS.has(name);

@@ -56,11 +56,14 @@ export const messageThread = (event: MatrixEvent, room?: Room): string | undefin
 };
 
 const URL_HINT = /https?:\/\/|matrix:/i;
+// Matrix URIs need a colon; web event links need a '$' (possibly URL-encoded).
+// Either can be HTML-encoded, and inline markup can split a plain-text scheme.
+const FORMATTED_URL_HINT = /[:$]|%24|&(?:#|colon;|dollar;)/;
 const references = (content: Record<string, unknown>) => {
   const { body } = content;
   if (typeof body !== 'string') return [];
   const rendered = getFormattedMessageBody(content);
-  if (!URL_HINT.test(rendered ?? body)) return [];
+  if (rendered ? !FORMATTED_URL_HINT.test(rendered) : !URL_HINT.test(body)) return [];
   return extractVisibleBodyUrls(rendered ? '' : trimReplyFromBody(body), rendered, true).flatMap(
     (href) => parseMatrixConversationPermalink(href) ?? []
   );
