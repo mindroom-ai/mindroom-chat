@@ -53,21 +53,21 @@ test('the agent room Threads view keeps thread Find and answers the exact recomm
   const row = page.locator(`[data-message-id="${questionId}"]`);
   const card = row.locator('[data-question-card]');
   const recommended = card.getByRole('button', { name: /Spreadsheet/ });
-  const reading = row.getByText(QUESTION, { exact: true }).first();
   await expect(recommended).toHaveAttribute('aria-keyshortcuts', /^(Meta|Control)\+Enter$/, {
     timeout: 60_000,
   });
   await expect(page.locator('[data-room-view-switch]')).toHaveAttribute('aria-pressed', 'false');
 
   // Real Find goes to the thread-list toolbar here, not the message timeline.
-  await reading.click({ timeout: 10_000 });
+  await page.locator('[data-editable-name="RoomInput"]').click({ timeout: 10_000 });
   await page.keyboard.press('ControlOrMeta+f');
   const search = page.locator('[data-room-thread-overview] [data-search-input]');
   await expect(search).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(search).toHaveCount(0);
 
-  await reading.click({ timeout: 10_000 });
+  await row.focus();
+  await expect(row).toBeFocused();
   await recommended.hover({ timeout: 10_000 }); // The option must clear the floating controls.
   await page.keyboard.press(CHORD);
   await expect(card).toHaveAttribute('data-question-card', 'answered');
