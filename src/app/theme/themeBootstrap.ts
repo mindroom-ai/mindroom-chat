@@ -4,7 +4,6 @@ import {
   LightTheme,
   THEMES,
   type Theme,
-  type ThemeKind,
   deploymentDefaultTheme,
   effectiveThemeSettings,
   getThemeById,
@@ -13,34 +12,8 @@ import { readCachedClientConfig } from '../config/ClientConfigLoader';
 import { MINDROOM_SESSION_STORE_KEY } from '../lib/sessionStoreConfig';
 import { syncNativeStatusBarTheme } from './statusBarTheme';
 import { getSettings } from '../preferences/settings';
-import type { ThemeName } from '../preferences/themeNames';
 
 const UNAUTH_ROUTE_PATH_PATTERN = /(?:^|\/)(login|register|reset-password)(?:\/[^/]+)?\/?$/;
-
-export type ResolvedTheme = {
-  themeId: string;
-  themeKind: ThemeKind;
-  themeName: ThemeName;
-  bgColor: string;
-  scheme: ThemeKind;
-  classNames: string[];
-};
-
-declare global {
-  interface Window {
-    __INITIAL_THEME__?: string;
-  }
-}
-
-/** A theme as the document shows it. */
-const resolveTheme = (theme: Theme): ResolvedTheme => ({
-  themeId: theme.id,
-  themeKind: theme.kind,
-  themeName: theme.name,
-  bgColor: theme.pageColor,
-  scheme: theme.kind,
-  classNames: [configClass, varsClass, ...theme.classNames],
-});
 
 const stripSearchAndHash = (raw: string | undefined): string => {
   if (typeof raw !== 'string') return '';
@@ -98,12 +71,12 @@ const hasActiveStoredSession = (): boolean => {
   }
 };
 
-const resolveStoredThemeSettings = (deploymentTheme: Theme | undefined): ResolvedTheme => {
+const resolveStoredThemeSettings = (deploymentTheme: Theme | undefined): Theme => {
   const settings = effectiveThemeSettings(getSettings(), deploymentTheme);
 
-  if (!settings.useSystemTheme) return resolveTheme(getThemeById(settings.themeId) ?? LightTheme);
-  if (prefersDarkMode()) return resolveTheme(getThemeById(settings.darkThemeId) ?? DarkTheme);
-  return resolveTheme(getThemeById(settings.lightThemeId) ?? LightTheme);
+  if (!settings.useSystemTheme) return getThemeById(settings.themeId) ?? LightTheme;
+  if (prefersDarkMode()) return getThemeById(settings.darkThemeId) ?? DarkTheme;
+  return getThemeById(settings.lightThemeId) ?? LightTheme;
 };
 
 const setMetaContent = (name: string, content: string): void => {
@@ -119,38 +92,34 @@ const setMetaContent = (name: string, content: string): void => {
 export const resolveInitialTheme = (
   pathname = typeof window !== 'undefined' ? window.location.pathname : undefined,
   hash = typeof window !== 'undefined' ? window.location.hash : undefined
-): ResolvedTheme => {
+): Theme => {
   const deploymentTheme = deploymentDefaultTheme(readCachedClientConfig());
   if (isUnauthRouteUrl(pathname, hash) || !hasActiveStoredSession()) {
-    return resolveTheme(deploymentTheme ?? (prefersDarkMode() ? DarkTheme : LightTheme));
+    return deploymentTheme ?? (prefersDarkMode() ? DarkTheme : LightTheme);
   }
 
-  const initialTheme =
-    typeof window !== 'undefined' ? getThemeById(window.__INITIAL_THEME__) : undefined;
-  return initialTheme ? resolveTheme(initialTheme) : resolveStoredThemeSettings(deploymentTheme);
+  return resolveStoredThemeSettings(deploymentTheme);
 };
 
-export const applyThemeToDom = (theme: Pick<Theme, 'id'> | ResolvedTheme): void => {
+export const applyThemeToDom = ({ id }: Pick<Theme, 'id'>): void => {
   if (typeof document === 'undefined') return;
 
-  const resolvedTheme = resolveTheme(
-    getThemeById('themeId' in theme ? theme.themeId : theme.id) ?? DarkTheme
-  );
+  const theme = getThemeById(id) ?? DarkTheme;
   const html = document.documentElement;
   const body = document.body;
 
   if (!html || !body) return;
 
   body.className = '';
-  body.classList.add(...resolvedTheme.classNames);
+  body.classList.add(configClass, varsClass, ...theme.classNames);
 
   html.classList.remove(...THEMES.map(({ id }) => id));
-  html.classList.add(resolvedTheme.themeId);
-  html.style.setProperty('--app-bg-color', resolvedTheme.bgColor);
-  html.style.backgroundColor = resolvedTheme.bgColor;
-  body.style.backgroundColor = resolvedTheme.bgColor;
+  html.classList.add(theme.id);
+  html.style.setProperty('--app-bg-color', theme.pageColor);
+  html.style.backgroundColor = theme.pageColor;
+  body.style.backgroundColor = theme.pageColor;
 
-  setMetaContent('theme-color', resolvedTheme.bgColor);
-  setMetaContent('color-scheme', resolvedTheme.scheme);
-  syncNativeStatusBarTheme(resolvedTheme.scheme);
+  setMetaContent('theme-color', theme.pageColor);
+  setMetaContent('color-scheme', theme.kind);
+  syncNativeStatusBarTheme(theme.kind);
 };

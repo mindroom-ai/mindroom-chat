@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { configClass, varsClass } from 'folds';
 
 const statusBarTheme = vi.hoisted(() => ({
@@ -9,7 +9,8 @@ const statusBarTheme = vi.hoisted(() => ({
 
 vi.mock('./statusBarTheme', () => statusBarTheme);
 
-import { DarkTheme, SilverTheme } from './useTheme';
+import { DarkTheme, LightTheme, SilverTheme, THEMES } from './useTheme';
+import { applyAppTheme, subscribeAppliedTheme } from './appliedTheme';
 import { SESSION_STORE_KEY } from '../matrix/session/sessions';
 import { applyThemeToDom, resolveInitialTheme } from './themeBootstrap';
 
@@ -57,6 +58,11 @@ const setStoredSessionStore = (value: unknown) => {
   window.localStorage.setItem(SESSION_STORE_KEY, JSON.stringify(value));
 };
 
+const expectInitialTheme = (id: string, pathname?: string, hash?: string) => {
+  applyAppTheme(resolveInitialTheme(pathname, hash));
+  expect(document.documentElement.classList.contains(id)).toBe(true);
+};
+
 describe('themeBootstrap', () => {
   beforeEach(() => {
     document.head.innerHTML = `
@@ -65,46 +71,42 @@ describe('themeBootstrap', () => {
     `;
     document.documentElement.className = '';
     document.documentElement.style.cssText = '';
+    delete document.documentElement.dataset.themeKind;
+    delete document.documentElement.dataset.themeName;
     document.body.className = '';
     document.body.style.cssText = '';
     window.location.hash = '';
     window.localStorage.clear();
-    delete window.__INITIAL_THEME__;
     setMatchMedia(false);
-    statusBarTheme.syncNativeStatusBarTheme.mockClear();
-  });
-
-  afterEach(() => {
-    delete window.__INITIAL_THEME__;
-    vi.restoreAllMocks();
+    statusBarTheme.syncNativeStatusBarTheme.mockReset();
   });
 
   describe("with the deployment's default theme", () => {
     beforeEach(() => setCachedConfig({ defaultTheme: 'green' }));
 
     it('shows it signed out, whatever the system prefers', () => {
-      expect(resolveInitialTheme()).toMatchObject({ themeId: 'green-theme', themeName: 'green' });
+      expectInitialTheme('green-theme');
       setMatchMedia(true);
-      expect(resolveInitialTheme('/login').themeId).toBe('green-theme');
+      expectInitialTheme('green-theme', '/login');
     });
 
     it('shows it signed in until a theme is picked, though the stored switch follows the system', () => {
       setStoredSessionStore(ACTIVE_SESSION_STORE);
       setStoredSettings({ useSystemTheme: true, isPeopleDrawer: false });
 
-      expect(resolveInitialTheme('/').themeId).toBe('green-theme');
+      expectInitialTheme('green-theme', '/');
     });
 
     it('keeps a picked theme, and fills the unset pick of its kind', () => {
       setStoredSessionStore(ACTIVE_SESSION_STORE);
       setStoredSettings({ useSystemTheme: true, lightThemeId: 'silver-theme' });
-      expect(resolveInitialTheme('/').themeId).toBe('silver-theme');
+      expectInitialTheme('silver-theme', '/');
 
       setMatchMedia(true);
-      expect(resolveInitialTheme('/').themeId).toBe('green-theme');
+      expectInitialTheme('green-theme', '/');
 
       setStoredSettings({ useSystemTheme: false, themeId: 'dark-theme' });
-      expect(resolveInitialTheme('/').themeId).toBe('dark-theme');
+      expectInitialTheme('dark-theme', '/');
     });
 
     it('is ignored when it names no theme', () => {
@@ -112,18 +114,18 @@ describe('themeBootstrap', () => {
       setStoredSessionStore(ACTIVE_SESSION_STORE);
       setStoredSettings({ useSystemTheme: true });
 
-      expect(resolveInitialTheme('/').themeId).toBe('light-theme');
+      expectInitialTheme('light-theme', '/');
     });
   });
 
   it('defaults to dark-theme when storage is empty and the system theme is dark', () => {
     setMatchMedia(true);
 
-    expect(resolveInitialTheme()).toMatchObject({ themeId: 'dark-theme', themeName: 'dark' });
+    expectInitialTheme('dark-theme');
   });
 
   it('defaults to light-theme when storage is empty and the system theme is light', () => {
-    expect(resolveInitialTheme()).toMatchObject({ themeId: 'light-theme', themeName: 'light' });
+    expectInitialTheme('light-theme');
   });
 
   it('falls back without throwing when stored settings JSON is malformed', () => {
@@ -131,7 +133,7 @@ describe('themeBootstrap', () => {
     setStoredSessionStore(ACTIVE_SESSION_STORE);
     setStoredSettings('{bad json');
 
-    expect(resolveInitialTheme().themeId).toBe('dark-theme');
+    expectInitialTheme('dark-theme');
   });
 
   it('falls back without throwing when stored settings JSON is null', () => {
@@ -139,7 +141,7 @@ describe('themeBootstrap', () => {
     setStoredSessionStore(ACTIVE_SESSION_STORE);
     setStoredSettings('null');
 
-    expect(resolveInitialTheme().themeId).toBe('dark-theme');
+    expectInitialTheme('dark-theme');
   });
 
   it('uses the explicit theme when useSystemTheme is false', () => {
@@ -149,7 +151,7 @@ describe('themeBootstrap', () => {
       themeId: 'dark-theme',
     });
 
-    expect(resolveInitialTheme().themeId).toBe('dark-theme');
+    expectInitialTheme('dark-theme');
   });
 
   it('falls back to light-theme when useSystemTheme is false and themeId is missing', () => {
@@ -158,7 +160,7 @@ describe('themeBootstrap', () => {
       useSystemTheme: false,
     });
 
-    expect(resolveInitialTheme().themeId).toBe('light-theme');
+    expectInitialTheme('light-theme');
   });
 
   it('uses darkThemeId when useSystemTheme is true and the system theme is dark', () => {
@@ -169,7 +171,7 @@ describe('themeBootstrap', () => {
       darkThemeId: 'butter-theme',
     });
 
-    expect(resolveInitialTheme()).toMatchObject({ themeId: 'butter-theme', themeName: 'butter' });
+    expectInitialTheme('butter-theme');
   });
 
   it('uses lightThemeId when useSystemTheme is true and the system theme is light', () => {
@@ -179,38 +181,30 @@ describe('themeBootstrap', () => {
       lightThemeId: 'silver-theme',
     });
 
-    expect(resolveInitialTheme()).toMatchObject({ themeId: 'silver-theme', themeName: 'silver' });
+    expectInitialTheme('silver-theme');
   });
 
-  it('falls back to light-theme when useSystemTheme is false and themeId is invalid', () => {
+  it.each(['purple-theme', 'toString'])(
+    'falls back to light-theme when the fixed theme id is %s',
+    (themeId) => {
+      setStoredSessionStore(ACTIVE_SESSION_STORE);
+      setStoredSettings({ useSystemTheme: false, themeId });
+
+      expectInitialTheme('light-theme');
+    }
+  );
+
+  it.each([
+    { dark: false, pick: 'lightThemeId', id: 'purple-theme', fallback: 'light-theme' },
+    { dark: false, pick: 'lightThemeId', id: 'constructor', fallback: 'light-theme' },
+    { dark: true, pick: 'darkThemeId', id: 'purple-theme', fallback: 'dark-theme' },
+    { dark: true, pick: 'darkThemeId', id: 'constructor', fallback: 'dark-theme' },
+  ])('falls back to $fallback when $pick is $id', ({ dark, pick, id, fallback }) => {
+    setMatchMedia(dark);
     setStoredSessionStore(ACTIVE_SESSION_STORE);
-    setStoredSettings({
-      useSystemTheme: false,
-      themeId: 'purple-theme',
-    });
+    setStoredSettings({ useSystemTheme: true, [pick]: id });
 
-    expect(resolveInitialTheme()).toMatchObject({ themeId: 'light-theme', themeName: 'light' });
-  });
-
-  it('falls back to light-theme when useSystemTheme is false and themeId is a prototype key', () => {
-    setStoredSessionStore(ACTIVE_SESSION_STORE);
-    setStoredSettings({
-      useSystemTheme: false,
-      themeId: 'toString',
-    });
-
-    expect(resolveInitialTheme().themeId).toBe('light-theme');
-  });
-
-  it('falls back to dark-theme when the stored dark theme id is a prototype key', () => {
-    setMatchMedia(true);
-    setStoredSessionStore(ACTIVE_SESSION_STORE);
-    setStoredSettings({
-      useSystemTheme: true,
-      darkThemeId: 'constructor',
-    });
-
-    expect(resolveInitialTheme().themeId).toBe('dark-theme');
+    expectInitialTheme(fallback);
   });
 
   it.each([
@@ -236,7 +230,7 @@ describe('themeBootstrap', () => {
         themeId,
       });
 
-      expect(resolveInitialTheme('/').themeId).toBe(expectedThemeId);
+      expectInitialTheme(expectedThemeId, '/');
     }
   );
 
@@ -247,7 +241,7 @@ describe('themeBootstrap', () => {
       themeId: 'silver-theme',
     });
 
-    expect(resolveInitialTheme('/').themeId).toBe('dark-theme');
+    expectInitialTheme('dark-theme', '/');
   });
 
   it('treats an empty stored settings object as system theme mode', () => {
@@ -255,22 +249,23 @@ describe('themeBootstrap', () => {
     setStoredSessionStore(ACTIVE_SESSION_STORE);
     setStoredSettings({});
 
-    expect(resolveInitialTheme('/').themeId).toBe('dark-theme');
+    expectInitialTheme('dark-theme', '/');
   });
 
   it.each([
     { matches: false, expectedThemeId: 'light-theme' },
     { matches: true, expectedThemeId: 'dark-theme' },
   ])(
-    'ignores stored custom themes on unauth route cold launch when system dark mode matches=$matches',
+    'ignores an active session theme on unauth route cold launch when system dark mode matches=$matches',
     ({ matches, expectedThemeId }) => {
       setMatchMedia(matches);
+      setStoredSessionStore(ACTIVE_SESSION_STORE);
       setStoredSettings({
         useSystemTheme: false,
         themeId: 'silver-theme',
       });
 
-      expect(resolveInitialTheme('/login/').themeId).toBe(expectedThemeId);
+      expectInitialTheme(expectedThemeId, '/login/');
     }
   );
 
@@ -280,7 +275,7 @@ describe('themeBootstrap', () => {
       themeId: 'butter-theme',
     });
 
-    expect(resolveInitialTheme('/').themeId).toBe('light-theme');
+    expectInitialTheme('light-theme', '/');
   });
 
   it('falls back to dark-theme on / when the session store exists but has no sessions', () => {
@@ -294,7 +289,7 @@ describe('themeBootstrap', () => {
       themeId: 'silver-theme',
     });
 
-    expect(resolveInitialTheme('/').themeId).toBe('dark-theme');
+    expectInitialTheme('dark-theme', '/');
   });
 
   it('uses the stored explicit theme on / when the session store has a matching active session', () => {
@@ -305,10 +300,7 @@ describe('themeBootstrap', () => {
       themeId: 'butter-theme',
     });
 
-    expect(resolveInitialTheme('/')).toMatchObject({
-      themeId: 'butter-theme',
-      themeName: 'butter',
-    });
+    expectInitialTheme('butter-theme', '/');
   });
 
   it('falls back to light-theme on / when the session store has sessions but no activeSessionId', () => {
@@ -321,7 +313,7 @@ describe('themeBootstrap', () => {
       themeId: 'silver-theme',
     });
 
-    expect(resolveInitialTheme('/').themeId).toBe('light-theme');
+    expectInitialTheme('light-theme', '/');
   });
 
   it('falls back to light-theme on / when the session store activeSessionId does not match a session', () => {
@@ -335,7 +327,7 @@ describe('themeBootstrap', () => {
       themeId: 'butter-theme',
     });
 
-    expect(resolveInitialTheme('/').themeId).toBe('light-theme');
+    expectInitialTheme('light-theme', '/');
   });
 
   it('falls back to light-theme on / when the session store JSON is malformed', () => {
@@ -345,22 +337,23 @@ describe('themeBootstrap', () => {
       themeId: 'silver-theme',
     });
 
-    expect(resolveInitialTheme('/').themeId).toBe('light-theme');
+    expectInitialTheme('light-theme', '/');
   });
 
   it.each([{ hash: '#/login' }, { hash: '#/mindroom/register' }, { hash: '#/reset-password' }])(
-    'ignores stored custom themes on hash-router unauth route $hash',
+    'ignores an active session theme on hash-router unauth route $hash',
     ({ hash }) => {
+      setStoredSessionStore(ACTIVE_SESSION_STORE);
       setStoredSettings({
         useSystemTheme: false,
         themeId: 'silver-theme',
       });
 
       window.location.hash = hash;
-      expect(resolveInitialTheme().themeId).toBe('light-theme');
+      expectInitialTheme('light-theme');
 
       setMatchMedia(true);
-      expect(resolveInitialTheme().themeId).toBe('dark-theme');
+      expectInitialTheme('dark-theme');
     }
   );
 
@@ -372,57 +365,68 @@ describe('themeBootstrap', () => {
     { pathname: '/', hash: '#/mindroom/login?addAccount=1' },
     { pathname: '/login?return_to=/foo', hash: '' },
   ])(
-    'ignores stored custom themes on query-bearing unauth route pathname=$pathname hash=$hash',
+    'ignores an active session theme on query-bearing unauth route pathname=$pathname hash=$hash',
     ({ pathname, hash }) => {
+      setStoredSessionStore(ACTIVE_SESSION_STORE);
       setStoredSettings({
         useSystemTheme: false,
         themeId: 'silver-theme',
       });
 
-      expect(resolveInitialTheme(pathname, hash).themeId).toBe('light-theme');
+      expectInitialTheme('light-theme', pathname, hash);
 
       setMatchMedia(true);
-      expect(resolveInitialTheme(pathname, hash).themeId).toBe('dark-theme');
+      expectInitialTheme('dark-theme', pathname, hash);
     }
   );
 
-  it('uses window.__INITIAL_THEME__ as a fast path before localStorage', () => {
-    const getItemSpy = vi.spyOn(Object.getPrototypeOf(window.localStorage), 'getItem');
+  it.each(THEMES)('applies $id to the DOM before syncing native bars and notifying', (theme) => {
     setStoredSessionStore(ACTIVE_SESSION_STORE);
-    window.__INITIAL_THEME__ = 'silver-theme';
+    setStoredSettings({ useSystemTheme: false, themeId: theme.id });
+    const root = document.documentElement;
+    root.classList.add('desktop-shell', LightTheme.id, DarkTheme.id);
+    document.body.className = 'stale-body-class';
 
-    expect(resolveInitialTheme()).toMatchObject({ themeId: 'silver-theme', themeName: 'silver' });
-    expect(getItemSpy).toHaveBeenCalledWith(SESSION_STORE_KEY);
-    expect(getItemSpy).not.toHaveBeenCalledWith('settings');
-  });
-
-  it('applies the full class stack, syncs the html theme id, and updates meta/native status bar colors conditionally', () => {
-    applyThemeToDom(SilverTheme);
-
-    expect(document.documentElement.classList.contains('silver-theme')).toBe(true);
-    expect(document.documentElement.classList.contains('dark-theme')).toBe(false);
-    expect(document.querySelector('meta[name="theme-color"]')?.getAttribute('content')).toBe(
-      '#DEDEDE'
-    );
-    expect(document.querySelector('meta[name="color-scheme"]')?.getAttribute('content')).toBe(
-      'light'
-    );
-    expect(statusBarTheme.syncNativeStatusBarTheme).toHaveBeenLastCalledWith('light');
-
-    [configClass, varsClass, ...SilverTheme.classNames].forEach((className) => {
-      expect(document.body.classList.contains(className)).toBe(true);
+    const nativeSync = statusBarTheme.syncNativeStatusBarTheme;
+    nativeSync.mockImplementationOnce(() => {
+      expect([...root.classList]).toEqual(['desktop-shell', theme.id]);
+      expect([...document.body.classList]).toEqual([configClass, varsClass, ...theme.classNames]);
+      expect(root.style.getPropertyValue('--app-bg-color')).toBe(theme.pageColor);
+      const { style } = document.createElement('div');
+      style.backgroundColor = theme.pageColor;
+      expect(root.style.backgroundColor).toBe(style.backgroundColor);
+      expect(document.body.style.backgroundColor).toBe(style.backgroundColor);
+      expect(document.querySelector('meta[name="theme-color"]')?.getAttribute('content')).toBe(
+        theme.pageColor
+      );
+      expect(document.querySelector('meta[name="color-scheme"]')?.getAttribute('content')).toBe(
+        theme.kind
+      );
     });
 
-    applyThemeToDom(DarkTheme);
+    const heard = vi.fn();
+    const unsubscribe = subscribeAppliedTheme((kind) => {
+      heard(kind, root.dataset.themeKind, root.dataset.themeName);
+    });
+    try {
+      applyAppTheme(resolveInitialTheme());
+      expect(nativeSync).toHaveBeenCalledExactlyOnceWith(theme.kind);
+      expect(heard).toHaveBeenCalledAfter(nativeSync);
+      expect(heard).toHaveBeenCalledExactlyOnceWith(theme.kind, theme.kind, theme.name);
+    } finally {
+      unsubscribe();
+    }
+  });
 
-    expect(document.documentElement.classList.contains('dark-theme')).toBe(true);
-    expect(document.documentElement.classList.contains('silver-theme')).toBe(false);
-    expect(document.querySelector('meta[name="theme-color"]')?.getAttribute('content')).toBe(
-      '#1A1A1A'
-    );
-    expect(document.querySelector('meta[name="color-scheme"]')?.getAttribute('content')).toBe(
-      'dark'
-    );
-    expect(statusBarTheme.syncNativeStatusBarTheme).toHaveBeenLastCalledWith('dark');
+  it.each([
+    { id: SilverTheme.id, expected: SilverTheme },
+    { id: 'purple-theme', expected: DarkTheme },
+    { id: 'constructor', expected: DarkTheme },
+  ])('applies $expected.id when called with only the ID $id', ({ id, expected }) => {
+    applyThemeToDom({ id });
+
+    expect([...document.documentElement.classList]).toEqual([expected.id]);
+    expect([...document.body.classList]).toEqual([configClass, varsClass, ...expected.classNames]);
+    expect(statusBarTheme.syncNativeStatusBarTheme).toHaveBeenCalledExactlyOnceWith(expected.kind);
   });
 });
