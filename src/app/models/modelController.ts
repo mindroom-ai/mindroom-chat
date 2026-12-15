@@ -155,6 +155,7 @@ const STALE_ATTEMPTS = 5;
 const DISCOVERY_BUSY = 'Model discovery is busy. Try again.';
 const DISCOVERY_UNAVAILABLE = 'Model discovery unavailable. Retry or use !model.';
 const SELECTION_UNAVAILABLE = 'Model selection unavailable. Retry or use !model.';
+const SELECTION_UNCONFIRMED = 'Model selection unconfirmed. Try again once the models reload.';
 const isDiscoveryError = (error?: string): boolean =>
   error === DISCOVERY_BUSY || error === DISCOVERY_UNAVAILABLE;
 const threadChoice = ({ runtime, response }: Catalog): [string, string | null] => [
@@ -1099,7 +1100,7 @@ export class ModelController {
     scope.needsRefresh = 'mutation';
     this.cancelQuery(scope);
     scope.generation += 1;
-    this.publish(scope, { pending: this.active() });
+    this.publish(scope, { pending: false, error: SELECTION_UNCONFIRMED });
     if (this.active()) this.refresh(scope.room, scope.threadId);
   }
 
@@ -1257,9 +1258,7 @@ export class ModelController {
     if (mayHaveSent) scope.needsRefresh = 'mutation';
     this.publish(scope, {
       pending: !!scope.send,
-      error: mayHaveSent
-        ? 'Model selection unconfirmed. Try again once the models reload.'
-        : SELECTION_UNAVAILABLE,
+      error: mayHaveSent ? SELECTION_UNCONFIRMED : SELECTION_UNAVAILABLE,
     });
     this.refresh(scope.room, scope.threadId);
   }

@@ -2269,7 +2269,12 @@ describe('model mutation acknowledgement', () => {
       if (settlement === 'resolve') resolve({ event_id: '$command' });
       else reject(new Error('transport failed'));
       await flush();
-      expect(h.snapshot().loading).toBe(true);
+      expect(h.snapshot()).toMatchObject({
+        loading: true,
+        pending: false,
+        canMutate: false,
+        error: 'Model selection unconfirmed. Try again once the models reload.',
+      });
       expect(h.request().request_id).not.toBe(requestBeforeSettlement);
       h.controller.resetToRoomDefault(h.room, '$root');
       await flush();
@@ -2314,7 +2319,7 @@ describe('model mutation acknowledgement', () => {
     h.controller.resetToRoomDefault(h.room, '$root');
     await flush();
     expect(h.send).toHaveBeenCalledTimes(1);
-    expect(h.snapshot().pending).toBe(true);
+    expect(h.snapshot()).toMatchObject({ pending: false, canMutate: false });
     h.response(afterSettlement, { selection: { override: 'fast', inherited: [] } });
     await flush();
     await vi.advanceTimersByTimeAsync(12000);
@@ -2381,7 +2386,9 @@ describe('model mutation acknowledgement', () => {
   );
   it('does not send the command again after its send fails', async () => {
     const h = setup();
-    await h.discover();
+    await h.discover(undefined, h.room, '$earlier');
+    h.controller.subscribe(h.room, '$root', () => {});
+    expect(h.snapshot()).toMatchObject({ canMutate: true, selectionUnknown: true });
     h.send.mockRestore();
     // A synced client re-emits room local echo updates; the old fallback resent from those.
     h.mx.reEmitter.reEmit(h.room, [RoomEvent.LocalEchoUpdated]);
@@ -2392,11 +2399,15 @@ describe('model mutation acknowledgement', () => {
     });
     h.controller.selectModel(h.room, '$root', 'fast');
     await flush();
-    await flush();
+    await vi.advanceTimersByTimeAsync(12000);
     expect(sends).toHaveLength(1);
-    expect(h.snapshot().error).toBe(
-      'Model selection unconfirmed. Try again once the models reload.'
-    );
+    expect(h.snapshot()).toMatchObject({
+      loading: false,
+      pending: false,
+      canMutate: false,
+      selectionUnknown: true,
+      error: 'Model selection unconfirmed. Try again once the models reload.',
+    });
   });
   it('sends reset without a model key and applies only a confirmed null override', async () => {
     const h = setup();
