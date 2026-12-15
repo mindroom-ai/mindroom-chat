@@ -11,6 +11,7 @@ import {
   redactEvent,
   sendMessageEdit,
   sendRoomMessage,
+  sendStateEvent,
   threadRelation,
 } from '../helpers/matrix';
 import { openMessageMenu } from '../helpers/messageMenu';
@@ -36,7 +37,7 @@ async function shot(page: Page, name: string) {
 
 const permalink = (room: string, event: string) => `https://matrix.to/#/${room}/${event}`;
 
-async function seed(page: Page) {
+async function seed(page: Page, encryptMap = false) {
   const user = await registerDisposableUser(
     `thread_links_${Date.now().toString(36)}_${test.info().project.name}`,
     PASSWORD
@@ -49,6 +50,12 @@ async function seed(page: Page) {
   const anchor = await send(trail, ANCHOR, threadRelation(launch));
   const printing = await send(map, MAP);
   const route = await send(map, MAP_REPLY, threadRelation(printing));
+  // An existing room can turn on encryption; the roots and these earlier replies stay readable.
+  if (encryptMap) {
+    await sendStateEvent(HS, user.accessToken, map, 'm.room.encryption', '', {
+      algorithm: 'm.megolm.v1.aes-sha2',
+    });
+  }
   await loginWithPassword(page, { homeserver: HS, username: user.username, password: PASSWORD });
   await page.goto(`/home/${encodeURIComponent(trail)}/?threadId=${encodeURIComponent(launch)}`);
   await expect(row(page, anchor)).toBeVisible({ timeout: TIMEOUT });
@@ -66,10 +73,10 @@ test.beforeEach(async () => {
 });
 
 test(
-  'links across rooms, jumps both ways, and keeps an independent backlink after unlinking',
+  'links across an encrypted room, jumps both ways, and keeps a backlink after unlinking',
   { tag: '@webkit' },
   async ({ page }) => {
-    const { trail, map, launch, printing, route, user, send } = await seed(page);
+    const { trail, map, launch, printing, route, user, send } = await seed(page, true);
     await expect(links(page)).toHaveCount(0);
     await page
       .getByTestId('thread-column')
@@ -82,6 +89,20 @@ test(
       .getByRole('menuitemradio', { name: /Review the printed trail map/ })
       .click({ timeout: TIMEOUT });
     await picker.getByRole('button', { name: 'Link thread', exact: true }).click();
+    await expect(links(page)).toHaveAccessibleName('Linked threads (1)', { timeout: TIMEOUT });
+    const wire = await matrixFetch<{ chunk: { type: string; content: Record<string, unknown> }[] }>(
+      HS,
+      `/rooms/${encodeURIComponent(map)}/relations/${encodeURIComponent(printing)}/m.reference`,
+      { accessToken: user.accessToken }
+    );
+    expect(wire.chunk).toHaveLength(1);
+    expect(wire.chunk[0]).toMatchObject({
+      type: 'm.room.encrypted',
+      content: { 'm.relates_to': { rel_type: 'm.reference', event_id: printing } },
+    });
+    expect(wire.chunk[0]?.content).not.toHaveProperty('id');
+    expect(wire.chunk[0]?.content).not.toHaveProperty('op');
+    await page.reload();
     await expect(links(page)).toHaveAccessibleName('Linked threads (1)', { timeout: TIMEOUT });
     await links(page).click();
     await expect(panel(page).getByText('Map workshop')).toBeVisible();
