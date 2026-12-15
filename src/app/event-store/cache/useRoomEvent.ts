@@ -131,7 +131,7 @@ export const useRoomEvent = (
       return event;
     },
     enabled: !localEvent,
-    staleTime: current ? 0 : Infinity,
+    ...(current ? { staleTime: 0, refetchOnMount: 'always' } : { staleTime: Infinity }),
     gcTime: 60 * 60 * 1000,
     retry: (failureCount: number, error: unknown) => !isNotFound(error) && failureCount < 3,
   });
@@ -198,6 +198,8 @@ export const useRoomEvent = (
 
   if (localEvent) return localEvent;
   if (query.isError || (current && query.isPaused)) return null;
-  if (current && (query.isFetching || !query.isFetchedAfterMount)) return undefined;
+  // A current preview refetches on mount, so the optimistic fetching state hides cached data.
+  // Live edits and redactions reset the query, so no old result survives their refetch either.
+  if (current && query.isFetching) return undefined;
   return query.data;
 };

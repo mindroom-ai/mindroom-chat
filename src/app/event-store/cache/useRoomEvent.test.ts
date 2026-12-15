@@ -139,7 +139,7 @@ describe('useRoomEvent', () => {
     }
   );
 
-  it('refreshes for synced edits outside the timeline, scoped to the mounted room and target', async () => {
+  it('refreshes a remounted preview on synced edits, scoped to its room and target', async () => {
     const alice = '@alice:example.org';
     const first = new Room('!first:example.org', matrixClientMock, alice);
     const second = new Room('!second:example.org', matrixClientMock, alice);
@@ -148,7 +148,7 @@ describe('useRoomEvent', () => {
         ...makeRawEvent(`$edit-${n}`),
         room_id: room.roomId,
         sender: alice,
-        origin_server_ts: n,
+        origin_server_ts: 123 + n,
         content: {
           'm.relates_to': { rel_type: 'm.replace', event_id: target },
           'm.new_content': { body: 'Updated reply' },
@@ -156,7 +156,7 @@ describe('useRoomEvent', () => {
       });
     const stop = keepSyncedEdits(matrixClientMock);
     fetchRoomEventMock.mockImplementation((roomId: string, id: string) =>
-      Promise.resolve({ ...makeRawEvent(id), room_id: roomId })
+      Promise.resolve({ ...makeRawEvent(id), room_id: roomId, sender: alice })
     );
     const queryClient = new QueryClient();
     const resetQueries = vi.spyOn(queryClient, 'resetQueries');
@@ -177,12 +177,34 @@ describe('useRoomEvent', () => {
       await act(async () => {
         renderer = create(mount(first));
       });
+      await act(() => flushAsyncWork());
+      expect(onEvent.mock.lastCall?.[0]?.getContent().body).toBe('body-$reply');
+
+      // Leave the query cached when the reader leaves and returns to the room.
+      onEvent.mockClear();
       await act(async () => {
-        matrixClientMock.emit(ClientEvent.Event, edit(first, '$reply', 1));
+        renderer?.unmount();
+        renderer = create(mount(first));
+      });
+      await act(() => flushAsyncWork());
+      expect(onEvent.mock.calls.map(([event]) => event?.getContent().body)).toEqual([
+        undefined,
+        'body-$reply',
+      ]);
+
+      const firstEdit = edit(first, '$reply', 1);
+      fetchRoomEventMock.mockResolvedValueOnce({
+        ...makeRawEvent('$reply'),
+        sender: alice,
+        unsigned: { 'm.relations': { 'm.replace': firstEdit.event } },
+      });
+      await act(async () => {
+        matrixClientMock.emit(ClientEvent.Event, firstEdit);
         await flushAsyncWork();
       });
       expect(resetQueries).toHaveBeenCalledTimes(1);
-      expect(fetchRoomEventMock).toHaveBeenCalledTimes(2);
+      expect(fetchRoomEventMock).toHaveBeenCalledTimes(3);
+      expect(onEvent.mock.lastCall?.[0]?.getContent().body).toBe('Updated reply');
       await act(async () => {
         renderer?.update(mount(second));
       });
