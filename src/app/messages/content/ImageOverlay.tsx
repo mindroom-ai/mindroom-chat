@@ -3,10 +3,11 @@ import { useSetAtom } from 'jotai';
 import { FocusTrap } from 'focus-trap-react';
 import { Overlay, OverlayBackdrop } from 'folds';
 import { revealDirectionControls } from '../../ui/directional';
+import { DialogFrame } from '../../ui/noticeSlots';
 import { ImageViewer } from '../viewers/ImageViewer';
 import { viewerTrapOptions } from './viewerFrame';
 import { stopPropagation } from '../../lib/keyboard';
-import { Backdrop } from '../viewers/ImageViewer.css';
+import { Backdrop, Screen } from '../viewers/ImageViewer.css';
 import { PINCH_SURFACE_ATTRIBUTE } from '../../theme/usePinchToZoom';
 import { imageViewerOpenAtom } from '../../navigation/imageViewerState';
 import {
@@ -134,19 +135,23 @@ export function ImageOverlay({ openWhileLoading = false, ...viewer }: ImageOverl
           },
         }}
       >
-        <ImageViewer
-          {...viewer}
+        <DialogFrame
           {...PINCH_SURFACE}
           ref={screenRef}
-          role="dialog"
+          className={Screen}
+          data-image-viewer="true"
           aria-modal="true"
           tabIndex={-1}
           aria-label={revealDirectionControls(alt)}
           onContextMenu={keepContextMenu}
-          dismissMenuRef={dismissMenuRef}
-          edgeSwipeArea={phone ? screenRef : undefined}
-          pinchSurfaceRef={phone ? overlayRef : undefined}
-        />
+        >
+          <ImageViewer
+            {...viewer}
+            dismissMenuRef={dismissMenuRef}
+            edgeSwipeArea={phone ? screenRef : undefined}
+            pinchSurfaceRef={phone ? overlayRef : undefined}
+          />
+        </DialogFrame>
       </FocusTrap>
     </Overlay>
   );

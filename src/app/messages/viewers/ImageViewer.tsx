@@ -345,7 +345,6 @@ export const ImageViewer = as<'div', ImageViewerProps>(
 
     return (
       <div
-        data-image-viewer="true"
         data-quiet={quiet && !onRetry ? '' : undefined}
         className={classNames(css.ImageViewer, className)}
         {...props}

@@ -5,7 +5,7 @@ import { stopPropagation } from '../../lib/keyboard';
 import { PhoneModal, PhoneOverlayCenter } from '../../ui/Modal500.css';
 import type { SurfaceAppearance } from '../../ui/glass/GlassPrimitives';
 
-// Attachment viewers (image, text, PDF) get most of the window, past the modal's usual size cap.
+// Text and PDF viewers get most of the window, past the modal's usual size cap.
 const WINDOW_BOX: CSSProperties = {
   width: '90vw',
   height: '90vh',

@@ -323,6 +323,7 @@ test('a reply to a grouped caption quotes it only after an intervening message',
 test('media-only sends are one reply in an existing thread, with the member deep link still available', async ({
   page,
 }) => {
+  await capturePageClipboard(page);
   const world = await setup(page, 'existing', 'compact', true);
   await sendFiles(page, footerOf(page, 'thread'), [imageFile('north.png'), imageFile('south.png')]);
   const first = await eventByBody(world, 'north.png');
@@ -344,7 +345,10 @@ test('media-only sends are one reply in an existing thread, with the member deep
   await expect(standalone.getByText('south.png', { exact: true })).toHaveCount(0);
   await standalone.getByRole('img', { name: 'south.png' }).click();
   const viewer = page.getByRole('dialog', { name: 'south.png' });
-  await expect(copyFileLink(viewer, 'south.png')).toBeVisible();
+  await copyViewerLink(viewer);
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toContain(second.event_id);
   await viewer.getByRole('button', { name: 'Close', exact: true }).click();
   const ordinary = await openDelete(page, standalone, 'Delete Message');
   await expect(ordinary).toContainText('Are you sure that you want to delete this message?');

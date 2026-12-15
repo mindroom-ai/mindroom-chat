@@ -1,5 +1,5 @@
 import { globalStyle, style } from '@vanilla-extract/css';
-import { DefaultReset } from 'folds';
+import { DefaultReset, config } from 'folds';
 import { MOBILE_MAX_WIDTH } from '../../lib/screenBreakpoints';
 
 const phone = `(max-width: ${MOBILE_MAX_WIDTH}px)`;
@@ -21,9 +21,22 @@ export const Backdrop = style({
   },
 });
 
+export const Screen = style({
+  position: 'absolute',
+  inset: 0,
+  display: 'grid',
+  // Give a populated notice slot its own row so notices cannot cover the image or its controls.
+  gridTemplate: 'minmax(0, 1fr) auto / minmax(0, 1fr)',
+});
+
+globalStyle(`${Screen} > [data-dialog-notice-slot]`, {
+  paddingInline: `max(${config.space.S200}, ${safeInline})`,
+  paddingBlockEnd: `calc(${config.space.S200} + env(safe-area-inset-bottom, 0px))`,
+});
+
 export const ImageViewer = style([
   DefaultReset,
-  { position: 'absolute', inset: 0, overflow: 'hidden', color: '#eef0f1' },
+  { position: 'relative', overflow: 'hidden', color: '#eef0f1' },
 ]);
 
 export const GestureArea = style({ position: 'absolute', inset: 0, touchAction: 'none' });
