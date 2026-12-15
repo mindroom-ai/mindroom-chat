@@ -175,6 +175,7 @@ test(
     await links(page).click();
     await panel(page).getByRole('button', { name: 'Unlink manual connection' }).click();
     await expect(panel(page).getByRole('button', { name: 'Manually linked' })).toHaveCount(0);
+    await expectNoHorizontalScroll(page);
     await panel(page)
       .getByRole('button', { name: /Referenced by.*Consult the route/ })
       .click();
