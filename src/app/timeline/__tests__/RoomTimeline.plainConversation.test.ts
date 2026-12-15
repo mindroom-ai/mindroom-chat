@@ -146,8 +146,16 @@ describe('RoomTimeline threaded view and the filter bar', () => {
           makeEvent('$sage', { ts: 3 }),
         ],
       });
-    const visiblePins = async (room: ReturnType<typeof makeRoom>, viewMode: RoomViewMode) => {
-      const rendered = await renderThreadedView(false, undefined, { room, viewMode });
+    const visiblePins = async (
+      room: ReturnType<typeof makeRoom>,
+      viewMode: RoomViewMode,
+      eventId?: string
+    ) => {
+      const rendered = await renderThreadedView(false, undefined, {
+        room,
+        viewMode,
+        ...(eventId ? { eventId } : {}),
+      });
       try {
         return rendered.root
           .findAll((node) => typeof node.props['data-pin-target'] === 'string')
@@ -158,6 +166,10 @@ describe('RoomTimeline threaded view and the filter bar', () => {
     };
     expect(await visiblePins(roomWithRoot(false), 'threaded')).toEqual(['$basil']);
     expect(await visiblePins(roomWithRoot(true), 'threaded')).toEqual(['$basil']);
+    expect(await visiblePins(roomWithRoot(true), 'threaded', '$lavender')).toEqual([
+      '$lavender',
+      '$basil',
+    ]);
     expect(await visiblePins(roomWithRoot(true), 'classic')).toEqual(['$lavender', '$basil']);
   });
 
