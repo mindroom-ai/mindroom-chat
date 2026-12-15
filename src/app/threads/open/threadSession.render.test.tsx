@@ -1,7 +1,9 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  ConnectionError,
   createClient,
   Direction,
+  MatrixError,
   MatrixEvent,
   RelationType,
   Room,
@@ -274,6 +276,69 @@ const makeReaderRoom = () => {
   vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
   return { mx, room };
 };
+
+it.each(['offline', 'denied'] as const)(
+  'only displays the unchecked linked root when its history request is offline (%s)',
+  async (failure) => {
+    const { mx, room } = makeReaderRoom();
+    room.updateMyMembership('join');
+    const threadId = '$olderRoot';
+    const root = threadMessage(room.roomId, threadId, 1, { body: 'Older linked root' });
+    markUncheckedLinkEvent(root.event);
+    const index = threadLinkIndex(mx);
+    index.record(root);
+    expect(index.root({ roomId: room.roomId, threadId })).toBe(root);
+    expect(room.findEventById(threadId)).toBeUndefined();
+    const failureError =
+      failure === 'offline'
+        ? new ConnectionError('offline')
+        : new MatrixError({ errcode: 'M_FORBIDDEN' }, 403);
+    const context = vi.spyOn(mx, 'getEventTimeline').mockRejectedValue(failureError);
+    const point = vi.spyOn(mx, 'fetchRoomEvent').mockRejectedValue(failureError);
+    const persist = vi.fn();
+    const beginCacheWrite = () => persist;
+    let session: ReturnType<typeof useRenderedThreadSession>['session'];
+    function Harness() {
+      const opened = useRenderedThreadSession({
+        mx,
+        room,
+        threadId,
+        eventId: threadId,
+        beginCacheWrite,
+      });
+      session = opened.session;
+      return renderBodies(opened.timeline.threadEvents);
+    }
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<Harness />);
+    });
+    rendererCleanup.track(renderer);
+    await act(async () => undefined);
+    expect(context).toHaveBeenCalled();
+    expect(readBodies(renderer)).toEqual(failure === 'offline' ? ['Older linked root'] : []);
+    expect(session!.snapshot.history.backwardBoundaryConfirmed).toBe(false);
+    expect(session!.snapshot.open.sdkReady).toBe(false);
+    expect(room.findEventById(threadId)).toBeUndefined();
+    expect(persist).not.toHaveBeenCalled();
+    expect(point).not.toHaveBeenCalled();
+    if (failure === 'offline') {
+      expect(session!.targets.getPending()).toMatchObject({ eventId: threadId, highlight: true });
+      await act(async () => {
+        index.record(
+          new MatrixEvent({
+            event_id: '$redaction',
+            room_id: room.roomId,
+            type: 'm.room.redaction',
+            redacts: threadId,
+          })
+        );
+        index.flush();
+      });
+      expect(readBodies(renderer)).toEqual([]);
+    }
+  }
+);
 
 it('highlights a listed root permalink when its first renderable row arrives', async () => {
   vi.useFakeTimers();

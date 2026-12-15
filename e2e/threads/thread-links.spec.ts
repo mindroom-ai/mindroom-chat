@@ -334,3 +334,32 @@ test('highlights an older pasted root after its delayed context loads', async ({
   }
   await checkJump(page, coldRoot, coldRoot);
 });
+
+test('highlights an older pasted root when context and event reads fail offline', async ({
+  page,
+}) => {
+  const { trail, launch, anchor, map, send, user } = await seedRooms();
+  const title = 'Offline archived trail survey';
+  const coldRoot = await send(map, title);
+  await Promise.all(Array.from({ length: 60 }, (_, i) => send(map, `Later survey note ${i}`)));
+  await login(page, user);
+  await page.goto(threadPath(trail, launch));
+  await expect(row(page, anchor)).toBeVisible({ timeout: TIMEOUT });
+  const picker = await openLinkPicker(page);
+  await pasteThreadLink(picker, permalink(map, coldRoot));
+  await expect(picker).toHaveCount(0, { timeout: TIMEOUT });
+  await links(page).click();
+
+  const isContext = (url: URL) =>
+    decodeURIComponent(url.pathname).endsWith(`/rooms/${map}/context/${coldRoot}`);
+  await page.route(
+    (url) =>
+      isContext(url) ||
+      decodeURIComponent(url.pathname).endsWith(`/rooms/${map}/event/${coldRoot}`),
+    (route) => route.abort('internetdisconnected')
+  );
+  const failedContext = page.waitForEvent('requestfailed', (req) => isContext(new URL(req.url())));
+  await panel(page).getByRole('button', { name: title, exact: true }).click();
+  await failedContext;
+  await checkJump(page, coldRoot, coldRoot);
+});
