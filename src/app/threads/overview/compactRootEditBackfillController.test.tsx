@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { useState } from 'react';
-import { Direction, MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { Direction, MatrixEvent, Room, createClient } from 'matrix-js-sdk';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { deleteCacheStoreDb, saveRoomEventsToCache } from '../../event-store/cache/db';
 import {
@@ -32,7 +32,7 @@ it('starts root edit requests after paint and does not mark a cancelled start as
   vi.stubGlobal('cancelAnimationFrame', vi.fn());
   const roomId = '!room:example.org';
   const userId = '@agent:example.org';
-  const mx = new MatrixClient({ baseUrl: 'https://example.org', userId });
+  const mx = createClient({ baseUrl: 'https://example.org', userId });
   const room = new Room(roomId, mx, userId);
   const relations = vi
     .spyOn(mx, 'relations')
@@ -89,7 +89,7 @@ it.each([
   async (source, bundled) => {
     const roomId = '!room:example.org';
     const userId = '@agent:example.org';
-    const mx = new MatrixClient({ baseUrl: 'https://example.org', userId });
+    const mx = createClient({ baseUrl: 'https://example.org', userId });
     const room = new Room(roomId, mx, userId);
     mx.store.storeRoom(room);
     room.updateMyMembership('join');
