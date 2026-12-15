@@ -44,6 +44,14 @@ export function createThreadLinkHistoryReader(mx: MatrixClient, room: Room, sign
   const waits = createDecryptionWaits();
   signal.addEventListener('abort', waits.stop, { once: true });
   const options = { abortSignal: signal, localTimeoutMs: 8_000 };
+  const encrypted = room.hasEncryptionStateEvent();
+  const relations = (id: string, rel: RelationType, type: string, limit: number) =>
+    fetchThreadRelationPage(mx, roomId, id, rel, {
+      signal,
+      localTimeoutMs: options.localTimeoutMs,
+      eventType: encrypted ? null : type,
+      limit,
+    });
   const record = async (
     events: readonly Partial<IEvent>[],
     together: boolean | ((copies: readonly MatrixEvent[]) => void) = false
@@ -91,7 +99,7 @@ export function createThreadLinkHistoryReader(mx: MatrixClient, room: Room, sign
       if (raw.event_id === id) await record([raw]);
     }
   };
-  return { record, loadExact, options, active };
+  return { record, loadExact, options, active, encrypted, relations };
 }
 
 export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): () => void {
@@ -183,22 +191,22 @@ export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): 
       room.off(RoomEvent.KnownEventsChanged, onKnown);
     });
   };
+  const unwatch = (room: Room) => {
+    departed.add(room);
+    watchers.get(room)?.();
+    watchers.delete(room);
+  };
   const membership = (room: Room) => {
     if (isJoinedRoom(room)) watch(room);
     else {
-      departed.add(room);
-      watchers.get(room)?.();
-      watchers.delete(room);
+      unwatch(room);
       forget(room.roomId);
     }
     index.refresh();
   };
   const roomDeleted = (roomId: string) => {
-    for (const [room, stop] of watchers) {
-      if (room.roomId !== roomId) continue;
-      stop();
-      watchers.delete(room);
-      departed.add(room);
+    for (const room of watchers.keys()) {
+      if (room.roomId === roomId) unwatch(room);
     }
     forget(roomId);
   };
@@ -262,15 +270,11 @@ async function replayObservedLinks(
   });
   const replaySignal = AbortSignal.any([signal, controller.signal]);
   replaySignal.addEventListener('abort', stop, { once: true });
-  const { active, options, record } = createThreadLinkHistoryReader(mx, room, replaySignal);
-  const encrypted = room.hasEncryptionStateEvent();
-  const relations = (id: string, rel: RelationType, type: string, limit: number) =>
-    fetchThreadRelationPage(mx, roomId, id, rel, {
-      signal: replaySignal,
-      localTimeoutMs: options.localTimeoutMs,
-      eventType: encrypted ? null : type,
-      limit,
-    });
+  const { active, options, record, encrypted, relations } = createThreadLinkHistoryReader(
+    mx,
+    room,
+    replaySignal
+  );
   const validateManual = async () => {
     if (!manual) return;
     const local = await localRelations;
@@ -286,17 +290,15 @@ async function replayObservedLinks(
       })
     )
       return;
-    const pages = await Promise.all(
+    const pages = await Promise.allSettled(
       pointers.manualRoots
         .filter((id) => id !== threadId)
         .map((id) => relations(id, RelationType.Reference, MINDROOM_THREAD_LINK, 50))
     );
-    if (pages.every((page) => !page.next_batch)) {
-      await record(
-        [local, ...pages].flatMap(({ chunk }) => chunk),
-        true
-      );
-    }
+    const counterparts = pages.flatMap((page) =>
+      page.status === 'fulfilled' && !page.value.next_batch ? page.value.chunk : []
+    );
+    if (counterparts.length) await record([...local.chunk, ...counterparts], true);
   };
   const validateMessages = async () => {
     // A small queue of exact reads, not a room or thread history walk.
@@ -344,7 +346,7 @@ export function primeThreadLinks(
   if (!isJoinedRoom(room) || signal.aborted) return;
   const { roomId } = room;
   const index = threadLinkIndex(mx);
-  const { loadExact, options, record } = createThreadLinkHistoryReader(mx, room, signal);
+  const { loadExact, relations, record } = createThreadLinkHistoryReader(mx, room, signal);
   const attempted = new Set<string>();
   // A cold open may load the destination and its edit, but not the older same-room source.
   // Resolve only the exact IDs carried by original messages in this thread, once per visit.
@@ -359,13 +361,9 @@ export function primeThreadLinks(
   const stop = index.subscribe(resolveLocalOrigins);
   signal.addEventListener('abort', stop, { once: true });
   resolveLocalOrigins();
-  const localRelations = fetchThreadRelationPage(mx, roomId, threadId, RelationType.Reference, {
-    signal,
-    localTimeoutMs: options.localTimeoutMs,
-    eventType: room.hasEncryptionStateEvent() ? null : MINDROOM_THREAD_LINK,
-    limit: 50,
-  });
-  void localRelations.then(({ chunk }) => record(chunk)).catch(() => undefined);
+  const localRelations = relations(threadId, RelationType.Reference, MINDROOM_THREAD_LINK, 50);
+  // A still unreadable event on this page could unlink a half that is already readable.
+  void localRelations.then(({ chunk }) => record(chunk, true)).catch(() => undefined);
   if (sessionId) {
     void replayObservedLinks(mx, room, threadId, sessionId, signal, localRelations).catch(
       () => undefined

@@ -594,9 +594,12 @@ describe('previously observed links on a cold destination', () => {
   it.each([true, false])(
     'waits for late keys before publishing local link evidence (key reveals unlink: %s)',
     async (isUnlink) => {
-      const later = marker('$late', destination, 'unlink');
-      later.content.id = isUnlink ? pair : 'b'.repeat(64);
+      const unlink = marker('$late', destination, 'unlink');
+      const later = isUnlink
+        ? unlink
+        : { ...unlink, content: { ...unlink.content, id: 'b'.repeat(64) } };
       const next = cold({ targetMarkers: [encrypt(halfB), encrypt(later)] });
+      vi.spyOn(next.room, 'hasEncryptionStateEvent').mockReturnValue(true);
       next.sync(a, halfA);
       let locked: MatrixEvent | undefined;
       vi.spyOn(next.mx, 'decryptEventIfNeeded').mockImplementation((event) => {

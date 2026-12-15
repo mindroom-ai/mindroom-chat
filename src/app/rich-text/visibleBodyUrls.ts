@@ -49,7 +49,7 @@ const isCredentialFreeWebUrl = (url: string): boolean => {
 const addTextUrls = (text: string, urls: Set<string>, relations: boolean): void => {
   if (relations) {
     for (const match of text.matchAll(/(?:^|[\s(<])((?:matrix:)(?:roomid|r)\/[^\s<>)[\]]+)/g)) {
-      if (match[1]) urls.add(match[1]);
+      if (match[1]) urls.add(match[1].replace(/[.,;:!?]+$/, ''));
     }
   }
   for (const link of findLinks(text, { defaultProtocol: 'https' })) {

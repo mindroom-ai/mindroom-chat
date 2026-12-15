@@ -135,7 +135,7 @@ export async function unlinkThreads(
       return outcomesForId.some(({ status }) => status === 'fulfilled');
     })
   );
-  if (outcomes.some((success) => !success)) throw new Error('Unlink did not reach both threads');
+  if (outcomes.some((success) => !success)) throw new Error('Unlink did not reach either thread');
 }
 
 export async function resolvePastedThread(
