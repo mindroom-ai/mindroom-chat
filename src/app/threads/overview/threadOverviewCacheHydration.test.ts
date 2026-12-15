@@ -375,22 +375,21 @@ describe('resolveCachedOverviewUpdate', () => {
     });
   });
 
-  it('does not treat an empty cache miss as record coverage', () => {
-    const threadRootId = '$thread-root';
-    const rootEvent = makeEvent(threadRootId, { isThreadRoot: true, ts: 10 });
-    const room = makeRoom([rootEvent]);
-
-    expect(
-      resolveCachedOverviewUpdate({
-        rootId: threadRootId,
-        room,
-        mapper: mapRawCachedEvent,
-        cachedPage: {
-          events: [],
-          hasMoreBefore: false,
-        },
-      })
-    ).toBeNull();
+  it.each([
+    [{}, false],
+    [{ beforeToken: null }, true],
+    [{ expectedReplyCount: 0 }, true],
+    [{ snapshotComplete: true }, true],
+    [{ relationSnapshotComplete: true }, true],
+    [{ tailLoaded: true }, true],
+  ] as const)('projects an empty page only with evidence (%j)', (metadata, covered) => {
+    const update = resolveCachedOverviewUpdate({
+      rootId: '$thread-root',
+      room: makeRoom(),
+      mapper: mapRawCachedEvent,
+      cachedPage: { events: [], hasMoreBefore: false, ...metadata },
+    });
+    expect(!!update?.coverage).toBe(covered);
   });
 
   it.each([

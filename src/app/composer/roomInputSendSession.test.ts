@@ -4,9 +4,8 @@ import { IReplyDraft } from './roomInputDrafts';
 import { Upload, UploadStatus } from '../matrix/state/upload';
 import {
   createRoomInputSendSessionState,
+  getSendSessionRelation,
   getSubmissionMarker,
-  getTextRelationForSendSession,
-  getUploadRelationForSendSession,
   isRoomInputSendSessionStalled,
   resolveRoomInputSendStep,
   RoomInputSendSessionState,
@@ -47,8 +46,6 @@ describe('roomInputSendSession', () => {
       files: [first, second],
       hasText: true,
     });
-
-    expect(session.mode).toBe('auto-thread-upload-root');
 
     expect(
       resolveRoomInputSendStep(
@@ -96,6 +93,12 @@ describe('roomInputSendSession', () => {
         [first, second]
       )
     ).toEqual({ kind: 'send-text' });
+    expect(getSendSessionRelation(session)).toEqual({
+      'm.in_reply_to': { event_id: '$root' },
+      event_id: '$root',
+      rel_type: RelationType.Thread,
+      is_falling_back: true,
+    });
 
     session.textPending = false;
 
@@ -106,11 +109,6 @@ describe('roomInputSendSession', () => {
         [first, second]
       )
     ).toEqual({ kind: 'complete' });
-
-    expect(getTextRelationForSendSession(session)).toMatchObject({
-      event_id: '$root',
-      rel_type: RelationType.Thread,
-    });
   });
 
   it('auto-threads a single attachment with a caption under the upload root', () => {
@@ -120,7 +118,6 @@ describe('roomInputSendSession', () => {
       hasText: true,
     });
 
-    expect(session.mode).toBe('auto-thread-upload-root');
     expect(resolveRoomInputSendStep(session, [successUpload(only)], [only])).toEqual({
       kind: 'send-upload',
       file: only,
@@ -145,7 +142,6 @@ describe('roomInputSendSession', () => {
       hasText: false,
     });
 
-    expect(session.mode).toBe('auto-thread-upload-root');
     expect(
       resolveRoomInputSendStep(
         session,
@@ -183,7 +179,6 @@ describe('roomInputSendSession', () => {
       hasText: false,
     });
 
-    expect(session.mode).toBe('room');
     expect(resolveRoomInputSendStep(session, [successUpload(only)], [only])).toEqual({
       kind: 'send-upload',
       file: only,
@@ -199,13 +194,6 @@ describe('roomInputSendSession', () => {
       files: [first, second],
       hasText: true,
       threadId: '$thread',
-    });
-
-    expect(session.mode).toBe('existing-thread');
-    expect(getTextRelationForSendSession({ ...session, threadId: '$thread' })).toMatchObject({
-      event_id: '$thread',
-      rel_type: RelationType.Thread,
-      is_falling_back: true,
     });
 
     expect(resolveRoomInputSendStep(session, [], [first, second])).toEqual({ kind: 'wait' });
@@ -234,12 +222,17 @@ describe('roomInputSendSession', () => {
       )
     ).toEqual({ kind: 'send-text' });
     expect(session.rootEventId).toBeUndefined();
+    expect(getSendSessionRelation({ ...session, threadId: '$thread' })).toEqual({
+      'm.in_reply_to': { event_id: '$thread' },
+      event_id: '$thread',
+      rel_type: RelationType.Thread,
+      is_falling_back: true,
+    });
   });
 
   it('keeps classic-mode sends at room level and suppresses thread reply relations', () => {
-    const session = createRoomInputSendSessionState({
-      files: [createFile('first.png'), createFile('second.png')],
-      hasText: true,
+    const first = createFile('first.png');
+    const context = {
       replyDraft: {
         ...plainReplyDraft(),
         relation: {
@@ -248,90 +241,21 @@ describe('roomInputSendSession', () => {
         },
       },
       threadingEnabled: false,
-    });
-
-    expect(session.mode).toBe('room');
-    expect(
-      getTextRelationForSendSession({
-        ...session,
-        replyDraft: {
-          ...plainReplyDraft(),
-          relation: {
-            rel_type: RelationType.Thread,
-            event_id: '$thread',
-          },
-        },
-        threadingEnabled: false,
-      })
-    ).toEqual({
-      'm.in_reply_to': {
-        event_id: '$reply',
-      },
-    });
-  });
-
-  it('keeps plain reply metadata on the root and threads later attachments under the new root', () => {
-    const first = createFile('first.png');
-    const captionedSession = createRoomInputSendSessionState({
+    };
+    const session = createRoomInputSendSessionState({
       files: [first],
       hasText: true,
-      replyDraft: plainReplyDraft(),
+      ...context,
     });
 
-    expect(
-      getUploadRelationForSendSession({ ...captionedSession, replyDraft: plainReplyDraft() }, true)
-    ).toEqual({
-      'm.in_reply_to': {
-        event_id: '$reply',
-      },
+    expect(resolveRoomInputSendStep(session, [successUpload(first)], [first])).toEqual({
+      kind: 'send-upload',
+      file: first,
+      mxc: 'mxc://mindroom/first.png',
+      isRoot: false,
     });
-
-    captionedSession.rootEventId = '$new-root';
-
-    expect(
-      getTextRelationForSendSession({ ...captionedSession, replyDraft: plainReplyDraft() })
-    ).toMatchObject({
-      event_id: '$new-root',
-      rel_type: RelationType.Thread,
-    });
-
-    const uploadSession = createRoomInputSendSessionState({
-      files: [first, createFile('second.png')],
-      hasText: false,
-      replyDraft: plainReplyDraft(),
-    });
-
-    expect(
-      getUploadRelationForSendSession(
-        {
-          ...uploadSession,
-          replyDraft: plainReplyDraft(),
-        },
-        true
-      )
-    ).toEqual({
-      'm.in_reply_to': {
-        event_id: '$reply',
-      },
-    });
-
-    uploadSession.rootEventId = '$new-root';
-
-    expect(
-      getUploadRelationForSendSession(
-        {
-          ...uploadSession,
-          replyDraft: plainReplyDraft(),
-        },
-        false
-      )
-    ).toEqual({
-      'm.in_reply_to': {
-        event_id: '$new-root',
-      },
-      event_id: '$new-root',
-      rel_type: RelationType.Thread,
-      is_falling_back: true,
+    expect(getSendSessionRelation({ ...session, ...context })).toEqual({
+      'm.in_reply_to': { event_id: '$reply' },
     });
   });
 
@@ -352,21 +276,18 @@ describe('roomInputSendSession', () => {
       )
     ).toEqual({ kind: 'wait' });
 
-    expect(
-      resolveRoomInputSendStep(
-        session,
-        [successUpload(second), successUpload(third)],
-        [second, third]
-      )
-    ).toEqual({
-      kind: 'send-upload',
-      file: second,
-      mxc: 'mxc://mindroom/second.png',
-      isRoot: true,
-    });
+    for (const remaining of [[second], [second, third]]) {
+      const uploads = remaining.map((file) => successUpload(file));
+      expect(resolveRoomInputSendStep(session, uploads, remaining)).toEqual({
+        kind: 'send-upload',
+        file: second,
+        mxc: 'mxc://mindroom/second.png',
+        isRoot: true,
+      });
+    }
   });
 
-  it('skips failed non-root uploads without blocking later successful attachments and reuses the same root on retry', () => {
+  it('skips failed non-root uploads without blocking later successful attachments', () => {
     const first = createFile('first.png');
     const second = createFile('second.png');
     const third = createFile('third.png');
@@ -392,19 +313,6 @@ describe('roomInputSendSession', () => {
     });
 
     session.sentFiles.add(third);
-
-    expect(
-      getUploadRelationForSendSession(
-        {
-          ...session,
-          replyDraft: plainReplyDraft(),
-        },
-        false
-      )
-    ).toMatchObject({
-      event_id: '$root',
-      rel_type: RelationType.Thread,
-    });
 
     expect(
       resolveRoomInputSendStep(
@@ -455,14 +363,13 @@ describe('roomInputSendSession', () => {
     const first = createFile('first.png');
     const session = createRoomInputSendSessionState({ files: [first], hasText: true });
 
-    expect(session.mode).toBe('auto-thread-upload-root');
     expect(resolveRoomInputSendStep(session, [errorUpload(first)], [first])).toEqual({
       kind: 'send-text',
     });
     // No thread exists yet, so the caption goes to the room, still replying where it was written.
-    const relation = getTextRelationForSendSession({ ...session, replyDraft: plainReplyDraft() });
-    expect(relation?.rel_type).toBeUndefined();
-    expect(relation?.['m.in_reply_to']?.event_id).toBe('$reply');
+    expect(getSendSessionRelation({ ...session, replyDraft: plainReplyDraft() })).toEqual({
+      'm.in_reply_to': { event_id: '$reply' },
+    });
 
     session.textPending = false;
     expect(resolveRoomInputSendStep(session, [errorUpload(first)], [first])).toEqual({

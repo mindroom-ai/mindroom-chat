@@ -8,11 +8,11 @@ import { copyToClipboard } from '../../lib/dom';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { saveFile } from '../../native/nativeFileSave';
 import { MAX_TEXT_HIGHLIGHT_LENGTH } from '../../rich-text/code/codeHighlightLimits';
+import { renderLive } from '../../rich-text/markdown/markdownCore';
 import { FootnoteScopeContext } from '../../rich-text/Footnote';
 import { LinkFaviconContext } from '../../rich-text/MessageLink';
 import { MessageLinkCardContext, MessageLinkHostContext } from '../../rich-text/messageLinkCards';
 import { DOWNLOAD_MIME_TYPE } from '../content/attachmentDownload';
-import { renderLiveMarkdown } from '../live/liveMarkdown';
 import { MarkdownViewer } from './MarkdownViewer';
 
 vi.mock('../../event-store/cache/attachmentRepository', async (importOriginal) => ({
@@ -27,7 +27,7 @@ vi.mock('../../native/nativeFileSave', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../native/nativeFileSave')>()),
   saveFile: vi.fn(),
 }));
-vi.mock('../live/liveMarkdown', { spy: true });
+vi.mock('../../rich-text/markdown/markdownCore', { spy: true });
 
 const FILENAME = 'release-notes.md';
 const client = createClient({ baseUrl: 'https://matrix.example.org' });
@@ -307,7 +307,7 @@ it('switches modes by click and keyboard, leaves Escape alone and copies raw sou
   expect(raw.tabIndex).toBe(0);
   expect(container.querySelector('pre code')?.textContent).toBe(text.replace('\u202e', '<U+202E>'));
   expect(screen.queryByRole('heading', { name: 'Release notes' })).toBeNull();
-  expect(renderLiveMarkdown).toHaveBeenCalledTimes(1);
+  expect(renderLive).toHaveBeenCalledTimes(1);
 
   fireEvent.keyDown(raw, { key: 'ArrowLeft' });
   expect(document.activeElement).toBe(rendered);
@@ -407,7 +407,7 @@ it('never formats a document above the text length limit, even on keyboard navig
   expect(panel.tabIndex).toBe(0);
   panel.focus();
   expect(document.activeElement).toBe(panel);
-  expect(renderLiveMarkdown).not.toHaveBeenCalled();
+  expect(renderLive).not.toHaveBeenCalled();
 
   rerender(view('# Release notes'));
   fireEvent.click(rendered);
@@ -417,5 +417,5 @@ it('never formats a document above the text length limit, even on keyboard navig
   expect(raw.getAttribute('aria-selected')).toBe('true');
   expect(panel.getAttribute('aria-labelledby')).toBe(raw.id);
   expect(screen.queryByRole('heading', { name: 'Release notes' })).toBeNull();
-  expect(renderLiveMarkdown).toHaveBeenCalledOnce();
+  expect(renderLive).toHaveBeenCalledOnce();
 });

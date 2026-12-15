@@ -7,10 +7,14 @@ import {
   withNewestCachedReplies,
 } from '../cachedThreadSummary';
 import { isCacheWritable, reportCacheWriteError } from '../cacheHealth';
+import { arePlainValuesEqual } from '../../../lib/arePlainValuesEqual';
+import { getSameSenderBundledEdit } from '../../../matrix/editEvent';
 import {
   collectEmbeddedRelationEventIds,
   describeRawEventRevision,
   collectExplicitRedactedEventIds,
+  collectRawRedactionTargets,
+  getReplacementRevision,
   mergeRawEventRevisions,
   stripRedactedRelationsFromRawEvent,
   type RelationSnapshotMode,
@@ -101,6 +105,25 @@ const abortTransaction = (transaction: IDBTransaction): void => {
 
 const isRawLocalEchoEventId = (eventId: unknown): boolean =>
   typeof eventId === 'string' && eventId.startsWith('~');
+
+/** The root itself, not its reply aggregates or incidental unsigned data. */
+const rootRevision = (root?: Partial<IEvent>) => {
+  if (!root) return undefined;
+  const edit = getSameSenderBundledEdit(root);
+  const replacement = getReplacementRevision(root.sender, edit);
+  return [
+    root.event_id,
+    root.origin_server_ts,
+    root.sender,
+    root.type,
+    root.content,
+    !!root.unsigned?.redacted_because,
+    replacement && [replacement, edit?.type, edit?.content],
+  ];
+};
+
+const rootRevisionChanged = (before?: Partial<IEvent>, after?: Partial<IEvent>) =>
+  before !== after && !arePlainValuesEqual(rootRevision(before), rootRevision(after));
 
 /** Ownership is derived only from the revision accepted by this event transaction. */
 const getAcceptedAttachmentOwner = (
@@ -272,8 +295,9 @@ const runScrubRedactedRelationsTxn = async (
   redactedEventIds: ReadonlySet<string>,
   tombstones: ReadonlyMap<string, Partial<IEvent>>,
   current: () => boolean
-): Promise<void> =>
-  new Promise<void>((resolve, reject) => {
+): Promise<ReadonlySet<string>> =>
+  new Promise((resolve, reject) => {
+    const changedRoots = new Set<string>();
     const transaction = db.transaction(
       [
         EVENTS_STORE,
@@ -364,10 +388,22 @@ const runScrubRedactedRelationsTxn = async (
 
     /** `listed`: whether the row's keys in `EMBEDDED_EVENTS_STORE` are known to exist. */
     const repairEventRecord = (previous: CachedEventRecord, listed: boolean): void => {
-      const rawEvent = repairRawEvent(previous.rawEvent, previous.eventId);
+      const { scope, rawEvent: before, eventId } = previous;
+      const rawEvent = repairRawEvent(before, eventId);
+      // A reconciled root edit may live in the tail instead of the root metadata.
+      const relation = before.content?.['m.relates_to'];
+      if (
+        scope !== ROOM_SCOPE &&
+        relation?.rel_type === 'm.replace' &&
+        relation.event_id === scope &&
+        !before.unsigned?.redacted_because &&
+        (!rawEvent || rawEvent.unsigned?.redacted_because) &&
+        !isOtherRoomEvent(before, roomId)
+      )
+        changedRoots.add(scope);
       // What waits for the cursors holds the row's key and IDs, not the row.
       const { cacheKey } = previous;
-      const previousIds = listed ? embeddedIdsOfEvent(previous.rawEvent) : NO_EVENT_IDS;
+      const previousIds = listed ? embeddedIdsOfEvent(before) : NO_EVENT_IDS;
       const nextIds = embeddedIdsOfEvent(rawEvent);
       const list = (): void =>
         listEmbeddedEvents(
@@ -383,7 +419,7 @@ const runScrubRedactedRelationsTxn = async (
       if (!rawEvent) {
         ledger.noteDelete(previous);
         eventStore.delete(previous.cacheKey);
-      } else if (rawEvent !== previous.rawEvent) {
+      } else if (rawEvent !== before) {
         const nextRecord: CachedEventRecord = {
           ...previous,
           rawEvent,
@@ -405,8 +441,11 @@ const runScrubRedactedRelationsTxn = async (
         listEmbeddedEvents(embeddedStore, roomId, EMBED_OWNER_META, metaKey, previousIds, nextIds);
       if (listed) list();
       else listAfterCursors.push(list);
-      if (rootEvent !== currentMeta.rootEvent)
+      if (rootEvent !== previousRoot) {
         metaStore.put({ ...currentMeta, rootEvent, updatedAt: Date.now() });
+        if (!isOtherRoomEvent(previousRoot, roomId) && rootRevisionChanged(previousRoot, rootEvent))
+          changedRoots.add(currentMeta.scope);
+      }
     };
 
     /** Rows an earlier schema wrote are not listed: repair every row of the room, and list it. */
@@ -511,7 +550,7 @@ const runScrubRedactedRelationsTxn = async (
       };
     });
 
-    transaction.oncomplete = () => resolve();
+    transaction.oncomplete = () => resolve(changedRoots);
     transaction.onabort = () =>
       reject(transaction.error ?? new DOMException('Cache write aborted', 'AbortError'));
   });
@@ -523,7 +562,7 @@ export type CachedRoomEventPage = {
 };
 
 export type CachedThreadEventPage = {
-  /** Durable targets of standalone redactions in this overview tail. */
+  /** Durable targets checked for this overview tail and the held root revision. */
   removed?: ReadonlySet<string>;
   rootEvent?: Partial<IEvent>;
   events: CachedThreadEvent[];
@@ -1423,7 +1462,8 @@ export const loadLatestCachedThreadEventsBatch = async (
   sessionId: string,
   roomId: string,
   threadIds: readonly string[],
-  limit: number
+  limit: number,
+  heldRootEdits?: ReadonlyMap<string, string | null> // null: held root without an edit
 ): Promise<Map<string, CachedThreadEventPage>> => {
   const uniqueThreadIds = Array.from(new Set(threadIds));
   const pages = new Map<string, CachedThreadEventPage>();
@@ -1441,7 +1481,7 @@ export const loadLatestCachedThreadEventsBatch = async (
     const chunk = uniqueThreadIds.slice(offset, offset + chunkSize);
     // eslint-disable-next-line no-await-in-loop
     await enqueueBackgroundMetaRead(sessionId, () =>
-      runLatestCachedThreadEventsChunk(db, roomId, chunk, limit, pages)
+      runLatestCachedThreadEventsChunk(db, roomId, chunk, limit, pages, heldRootEdits)
     );
     if (offset + chunkSize < uniqueThreadIds.length) {
       // eslint-disable-next-line no-await-in-loop
@@ -1456,7 +1496,8 @@ const runLatestCachedThreadEventsChunk = async (
   roomId: string,
   threadIds: readonly string[],
   limit: number,
-  pages: Map<string, CachedThreadEventPage>
+  pages: Map<string, CachedThreadEventPage>,
+  heldRootEdits?: ReadonlyMap<string, string | null>
 ): Promise<void> => {
   const collect: (() => void)[] = [];
   await readThreadRootPage(db, (metaStore, eventsStore) => {
@@ -1469,6 +1510,7 @@ const runLatestCachedThreadEventsChunk = async (
         [roomId, threadId, MAX_EVENT_TS, MAX_EVENT_ID]
       );
       let removed: ReadonlySet<string> | undefined;
+      const metaRequest = metaStore.get(buildMetaKey(roomId, threadId));
       const cursorRequest = eventIndex.openCursor(range, 'prev');
       cursorRequest.onsuccess = () => {
         const cursor = cursorRequest.result;
@@ -1483,17 +1525,17 @@ const runLatestCachedThreadEventsChunk = async (
           }
           hasMoreBefore = true;
         }
-        // Compaction may leave the redaction but no edit row to hydrate. Check only the
-        // targets named in this bounded tail, in the transaction that read it.
-        const candidates = collectExplicitRedactedEventIds(
-          events.filter((e) => e.type === 'm.room.redaction')
-        );
+        const candidates = collectRawRedactionTargets(events);
+        const heldEdit = heldRootEdits?.get(threadId);
+        if (heldEdit) candidates.add(heldEdit).add(threadId);
+        // A held unedited root only needs a marker if it disappeared from metadata.
+        const meta = metaRequest.result as CachedMetaRecord | undefined;
+        if (heldEdit === null && !meta?.rootEvent) candidates.add(threadId);
         if (candidates.size)
           loadBatchRedactions(metaStore, roomId, candidates, NO_EVENT_IDS, (ids) => {
             removed = ids;
           });
       };
-      const metaRequest = metaStore.get(buildMetaKey(roomId, threadId));
       collect.push(() => {
         const meta = metaRequest.result as CachedMetaRecord | undefined;
         const page = buildThreadEventPage(meta, events.reverse(), hasMoreBefore, roomId);
@@ -1636,6 +1678,7 @@ const saveCacheScopes = async (
         .flatMap(({ rawEvents, rootEvent }) => (rootEvent ? [...rawEvents, rootEvent] : rawEvents)),
     ];
     const redacted = collectExplicitRedactedEventIds(evidence());
+    let scrubbedRoots = NO_EVENT_IDS;
     if (redacted.size) {
       const unmarked = await collectRedactedIdsWithoutMarker(db, roomId, redacted);
       if (!writable()) return false;
@@ -1644,7 +1687,7 @@ const saveCacheScopes = async (
         [...collectExplicitRedactedEventIds(liveEvidence)].filter((id) => unmarked.has(id))
       );
       if (scrub.size) {
-        await runScrubRedactedRelationsTxn(
+        scrubbedRoots = await runScrubRedactedRelationsTxn(
           db,
           sessionId,
           roomId,
@@ -1654,23 +1697,35 @@ const saveCacheScopes = async (
         );
       }
     }
-    if (!writable()) return false;
     const writes = threads.filter((entry) => entry.normalizedEvents.length || entry.rootEvent);
-    if (!room && !writes.some(hasCurrentLease) && !chunk?.offlineProgressPatch) return true;
-    const owners = [
-      ...(room?.attachmentOwners ?? []),
-      ...writes.flatMap((save) => save.attachmentOwners ?? []),
-    ];
-    const changed = await withAttachmentWriteScope(db, roomId, owners, (scope) => {
-      if (!writable()) return Promise.resolve(undefined);
-      const ready = writes.filter(hasCurrentLease);
-      return room || ready.length || chunk?.offlineProgressPatch
-        ? runSaveRoomAndThreadBatchTxn(db, roomId, room, ready, scope, chunk)
-        : Promise.resolve([]);
-    });
+    let changed: string[] | undefined;
+    try {
+      if (!writable()) return false;
+      const hasWrites = room || writes.some(hasCurrentLease) || chunk?.offlineProgressPatch;
+      if (!hasWrites) return true;
+      const owners = [
+        ...(room?.attachmentOwners ?? []),
+        ...writes.flatMap((save) => save.attachmentOwners ?? []),
+      ];
+      changed = await withAttachmentWriteScope(db, roomId, owners, (scope) => {
+        if (!writable()) return Promise.resolve(undefined);
+        const ready = writes.filter(hasCurrentLease);
+        return room || ready.length || chunk?.offlineProgressPatch
+          ? runSaveRoomAndThreadBatchTxn(db, roomId, room, ready, scope, chunk)
+          : Promise.resolve([]);
+      });
+    } finally {
+      // Let the batch settle before readers load its final state. An abort cannot undo the scrub.
+      for (const threadId of scrubbedRoots) {
+        if (current()) notifyThreadCacheChanged(sessionId, roomId, threadId);
+      }
+    }
     if (!changed) return false;
     for (const threadId of changed) {
-      if (writes.some((save) => save.threadId === threadId && hasCurrentLease(save)))
+      if (
+        !scrubbedRoots.has(threadId) &&
+        writes.some((save) => save.threadId === threadId && hasCurrentLease(save))
+      )
         notifyThreadCacheChanged(sessionId, roomId, threadId);
     }
     if (!chunk?.skipEvictionCheck) maybeScheduleEvictionCheck(sessionId);
@@ -1873,24 +1928,24 @@ const runSaveRoomAndThreadBatchTxn = (
             done();
             return;
           }
+          const previousRoot = currentMeta?.rootEvent;
           const cacheableRootEvent =
             incomingRootEvent &&
             !isRawLocalEchoEventPublic(incomingRootEvent) &&
-            canPersistMarkedEvent(incomingRootEvent, currentMeta?.rootEvent, knownRedactedEventIds)
+            canPersistMarkedEvent(incomingRootEvent, previousRoot, knownRedactedEventIds)
               ? incomingRootEvent
               : undefined;
+          const nextRoot = cacheableRootEvent
+            ? mergeRawEventRevisions(previousRoot, cacheableRootEvent, relationSnapshotMode)
+            : previousRoot;
+          if (!changed.has(scope) && rootRevisionChanged(previousRoot, nextRoot))
+            changed.add(scope);
           const nextMeta: CachedMetaRecord = {
             metaKey,
             roomId,
             scope,
             beforeTokens,
-            rootEvent: cacheableRootEvent
-              ? mergeRawEventRevisions(
-                  currentMeta?.rootEvent,
-                  cacheableRootEvent,
-                  relationSnapshotMode
-                )
-              : currentMeta?.rootEvent,
+            rootEvent: nextRoot,
             expectedReplyCount: mergeThreadExpectedReplyCount(
               currentMeta?.expectedReplyCount,
               normalizedExpectedReplyCount,
@@ -1912,11 +1967,10 @@ const runSaveRoomAndThreadBatchTxn = (
             roomId,
             EMBED_OWNER_META,
             metaKey,
-            embeddedIdsOfRoot(currentMeta?.rootEvent),
-            embeddedIdsOfRoot(nextMeta.rootEvent)
+            embeddedIdsOfRoot(previousRoot),
+            embeddedIdsOfRoot(nextRoot)
           );
-          const owner =
-            nextMeta.rootEvent && getAcceptedAttachmentOwner(nextMeta.rootEvent, attachmentOwners);
+          const owner = nextRoot && getAcceptedAttachmentOwner(nextRoot, attachmentOwners);
           if (owner) acceptOwner(owner);
           done();
         };

@@ -123,6 +123,7 @@ import {
 } from '../../event-store/timeline/timelineRowTypes';
 import { clearBulkExpansionOverrides } from '../../messages/manualExpansionState';
 import { LiveReplyMessageContent } from './LiveReplyMessageContent';
+import type { GetReaderScrollWait } from '../useReaderScrollWait';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import type { QuietMarkerData, TimelineMessageData, TimelineMessageRow } from './types';
 import { renderWorkflowRunShelfRow } from './renderWorkflowRunShelfRow';
@@ -157,6 +158,7 @@ type UseTimelineMessageFeatureOptions = TimelineSettings & {
   threadId?: string;
   scrollRef: RefObject<HTMLDivElement | null>;
   showThreadRepliesInRoom: boolean;
+  getReaderScrollWait?: GetReaderScrollWait;
   /** Persistent expansion choices shared across room surface switches (`useTimelineExpansionState`). */
   expansionState?: TimelineExpansionState;
 };
@@ -467,6 +469,7 @@ export const useTimelineMessageFeature = ({
   threadId,
   scrollRef,
   showThreadRepliesInRoom,
+  getReaderScrollWait,
   hideActivity,
   messageLayout,
   messageSpacing,
@@ -902,7 +905,17 @@ export const useTimelineMessageFeature = ({
             }
           }
         >
-          <Content {...contentProps} hydrateLongText={hydrateLongText} />
+          <Content
+            {...contentProps}
+            {...(isAgentReply &&
+              kind === 'message' &&
+              showThreadRepliesInRoom &&
+              !threadId && {
+                getReaderScrollWait,
+                editedEvent,
+              })}
+            hydrateLongText={hydrateLongText}
+          />
         </PasteAttachmentsContext>
       );
       // A voice message's echo shows under it, as its latest version says.
@@ -1166,6 +1179,7 @@ export const useTimelineMessageFeature = ({
       forkTargetRoom,
       forksAnswered,
       forksByPoint,
+      getReaderScrollWait,
       getRoomRenderers,
       handleOpenThread,
       handleReplyClick,

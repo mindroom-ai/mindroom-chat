@@ -160,6 +160,9 @@ export const collectExplicitRedactedEventIds = (
   return redactedEventIds;
 };
 
+export const collectRawRedactionTargets = (rawEvents: readonly Partial<IEvent>[]): Set<string> =>
+  collectExplicitRedactedEventIds(rawEvents.filter((event) => event.type === 'm.room.redaction'));
+
 export const collectEmbeddedRelationEventIds = (
   rawEvents: readonly Partial<IEvent>[]
 ): Set<string> => {

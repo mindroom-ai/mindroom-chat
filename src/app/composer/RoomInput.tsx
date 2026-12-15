@@ -321,8 +321,8 @@ export function RoomInput({
   const replyDraft = forkFrom || deferredDraft ? undefined : viewReplyDraft;
   // The placeholder says where sent text goes: into the thread it joins, or, from the timeline, a
   // new thread only where every agent of the room answers in threads (mode `thread`); mixed or
-  // unknown modes promise nothing. Files sent with text, or several files, start a thread of their
-  // own (`getRoomInputSendMode`); the placeholder speaks for text alone.
+  // unknown modes promise nothing. The placeholder speaks for text alone: with threading enabled
+  // and no explicit thread, files sent with text or other files can start their own thread.
   const roomThreadMode = useRoomThreadMode(roomId, true);
   const newThread =
     !ask &&

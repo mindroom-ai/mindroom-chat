@@ -38,7 +38,7 @@ import { getMessageCopyTexts, scanToolMarkerLines } from '../messageCopyText';
 import { splitFinishedWorkDom } from '../agent-run/finishedWorkSplit';
 import { cloneDomNodes, parseRenderedHtml } from '../agent-run/replyDom';
 import { formatMessageTextBodyAsHtml } from './blocks';
-import { renderLiveMarkdown } from '../live/liveMarkdown';
+import { renderLive } from '../../rich-text/markdown/markdownCore';
 import { LinkFaviconContext } from '../../rich-text/MessageLink';
 import { sanitizeCustomHtml } from '../../rich-text/sanitize';
 import { createStore, Provider } from 'jotai';
@@ -1983,9 +1983,9 @@ describe('getReactCustomHtmlParser', () => {
   });
 
   it('renders live Markdown inline math after a literal dollar', () => {
-    const html = renderLiveMarkdown(String.raw`The price is \$$a_1 + b_1$ per seat.`);
+    const html = renderLive(String.raw`The price is \$$a_1 + b_1$ per seat.`);
     expect(html).toBe('<p>The price is $$a_1 + b_1$ per seat.</p>\n');
-    const markup = renderCustomHtmlMarkup(html!);
+    const markup = renderCustomHtmlMarkup(html);
 
     expect(markup).toContain('The price is $<span class="MathInline">');
     expect(markup).toContain('<annotation encoding="application/x-tex">a_1 + b_1</annotation>');

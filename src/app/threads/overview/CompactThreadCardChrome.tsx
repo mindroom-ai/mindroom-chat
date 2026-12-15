@@ -30,7 +30,8 @@ import { CompactStaleThreadsDivider, type StaleCleanupAction } from './CompactSt
 import { CompactTimeBandDivider } from './CompactTimeBandDivider';
 import type { CompactBlockGroup } from './compactBlockGroups';
 import { CompactSectionHeader } from './CompactSectionHeader';
-import type { CompactThreadSection, CompactThreadSectionId } from './compactThreadSections';
+import { sectionRowKey } from './compactShownOrder';
+import type { CompactThreadSectionId } from './compactThreadSections';
 import type { WorkflowBucketMotion } from './WorkflowBucketChrome';
 import type { CompactBlockRow } from './useCompactBlocks';
 
@@ -142,42 +143,34 @@ function CompactBlockSpacer(props: {
   );
 }
 
-export const renderCompactBlockRow = (
-  row: CompactBlockRow,
-  scrollRef: RefObject<HTMLElement | null>,
-  renderCard: (id: string) => ReactNode
-): ReactNode =>
-  typeof row === 'string' ? (
-    renderCard(row)
-  ) : (
-    <CompactBlockSpacer key={`spacer:${row.key}`} row={row} scrollRef={scrollRef} />
-  );
-
 export const renderCompactSections = (p: {
-  groupDescriptors: readonly CompactBlockGroup[];
+  groups: readonly { group: CompactBlockGroup; rows: readonly CompactBlockRow[] }[];
   quietStaleAction?: StaleCleanupAction;
-  rows: readonly (readonly CompactBlockRow[])[];
   folded: readonly CompactThreadSectionId[];
   fixedDone: boolean;
   emptyNeedsYouLabel?: string;
   onToggle: (id: CompactThreadSectionId) => void;
   scrollRef: RefObject<HTMLElement | null>;
   renderCard: (id: string) => ReactNode;
-  getCount?: (section: CompactThreadSection) => number;
+  sectionCounts: ReadonlyMap<CompactThreadSectionId, number>;
   countPending?: boolean | undefined;
-  motionKey?: (id: CompactThreadSectionId) => string;
   bucketMotion?: WorkflowBucketMotion;
 }): ReactNode[] =>
-  p.rows.flatMap((groupRows, index) => {
-    const group = p.groupDescriptors[index];
-    const cards = groupRows.map((row) => renderCompactBlockRow(row, p.scrollRef, p.renderCard));
-    if (group?.pinned) return <PinnedThreadsSection key={group.key}>{cards}</PinnedThreadsSection>;
-    const section = group?.section;
-    const count = section ? (p.getCount?.(section) ?? section.rootIds.length) : 0;
+  p.groups.flatMap(({ group, rows }) => {
+    const cards = rows.map((row) =>
+      typeof row === 'string' ? (
+        p.renderCard(row)
+      ) : (
+        <CompactBlockSpacer key={`spacer:${row.key}`} row={row} scrollRef={p.scrollRef} />
+      )
+    );
+    if (group.pinned) return <PinnedThreadsSection key={group.key}>{cards}</PinnedThreadsSection>;
+    const section = group.section;
+    const count = section ? (p.sectionCounts.get(section.id) ?? 0) : 0;
     const emptyNeedsYou = section?.id === 'needsYou' && section.rootIds.length === 0 && count === 0;
     const header = section && (
       <CompactSectionHeader
-        key={`section:${section.id}`}
+        key={sectionRowKey(section.id)}
         id={section.id}
         count={count}
         countPending={p.countPending}
@@ -188,15 +181,15 @@ export const renderCompactSections = (p: {
             : () => p.onToggle(section.id)
         }
         emptyLabel={emptyNeedsYou ? p.emptyNeedsYouLabel : undefined}
-        motionRow={p.motionKey?.(section.id)}
+        motionRow={sectionRowKey(section.id)}
         motion={p.bucketMotion}
         staleAction={p.quietStaleAction}
       />
     );
     return [
       ...(header ? [header] : []),
-      ...(group?.band ? [<CompactTimeBandDivider key={group.key} band={group.band} />] : []),
-      ...(group?.staleDivider
+      ...(group.band ? [<CompactTimeBandDivider key={group.key} band={group.band} />] : []),
+      ...(group.staleDivider
         ? [<CompactStaleThreadsDivider key={group.key} {...group.staleDivider} />]
         : []),
       ...cards,

@@ -41,9 +41,8 @@ import { uploadLongTextSidecar } from '../matrix/send/longTextSidecarUpload';
 import { discardFailedLocalEcho } from '../matrix/protocol/pendingLocalEcho';
 import {
   createRoomInputSendSessionState,
+  getSendSessionRelation,
   getSubmissionMarker,
-  getTextRelationForSendSession,
-  getUploadRelationForSendSession,
   hasRoomInputSendFailures,
   isRoomInputSendSessionStalled,
   isRoomInputSendSessionUploading,
@@ -395,18 +394,21 @@ export const skipsRootModel = (content?: IContent): boolean =>
  */
 const placeMessage = async (
   session: SendSession,
-  content: IContent,
-  relation: IContent['m.relates_to'] | undefined
+  rawContent: IContent
 ): Promise<{
   content: IContent;
   relation: IContent['m.relates_to'] | undefined;
   settleFork?: (rootId?: string) => void;
 }> => {
-  const fork = relation ? undefined : session.forkStart;
+  const content = session.midTurnMode
+    ? { ...rawContent, [MID_TURN_MODE_KEY]: session.midTurnMode }
+    : rawContent;
+  const relation = getSendSessionRelation(session);
+  if (relation) return { content: { ...content, 'm.relates_to': relation }, relation };
+  const fork = session.forkStart;
   if (!fork) {
-    if (relation) return { content: { ...content, 'm.relates_to': relation }, relation };
     const pick = !content['m.relates_to'] ? session.rootModel : undefined;
-    return { content: pick ? { ...content, ...pick } : content, relation };
+    return { content: pick ? { ...content, ...pick } : content, relation: undefined };
   }
   const place = await placeInFork(fork);
   if ('rootId' in place) {
@@ -415,7 +417,7 @@ const placeMessage = async (
   }
   return {
     content: { ...content, ...threadForkContent(fork.ref, session.roomId) },
-    relation,
+    relation: undefined,
     settleFork: place.settle,
   };
 };
@@ -605,14 +607,7 @@ export const useRoomInputSendSessionController = ({
     async (session: SendSession) => {
       if (!session.textContent) return;
 
-      const textContent = session.midTurnMode
-        ? { ...session.textContent, [MID_TURN_MODE_KEY]: session.midTurnMode }
-        : session.textContent;
-      const { content, relation, settleFork } = await placeMessage(
-        session,
-        textContent,
-        getTextRelationForSendSession(session)
-      );
+      const { content, relation, settleFork } = await placeMessage(session, session.textContent);
       const markedContent = withSubmissionMarker(session, content, undefined);
       // Content too large for one event goes as a long-text sidecar, as MindRoom's long replies do.
       // A failed upload throws before anything is sent, so the text returns to the composer.
@@ -692,19 +687,8 @@ export const useRoomInputSendSessionController = ({
       const fileItem = trackedAttachments(attachments.snapshot(session.roomId)).get(file);
       if (!fileItem) throw new Error('Missing upload item for send session.');
 
-      const content = await buildUploadMessageContent(fileItem, mxc, session.signalBridgedRoom);
-      const contentWithMidTurn = session.midTurnMode
-        ? { ...content, [MID_TURN_MODE_KEY]: session.midTurnMode }
-        : content;
-      const {
-        content: contentWithRelation,
-        relation,
-        settleFork,
-      } = await placeMessage(
-        session,
-        contentWithMidTurn,
-        getUploadRelationForSendSession(session, isRoot)
-      );
+      const rawContent = await buildUploadMessageContent(fileItem, mxc, session.signalBridgedRoom);
+      const { content, relation, settleFork } = await placeMessage(session, rawContent);
       // An upload retried while this file built or waited for its fork holds it back, as
       // resolveRoomInputSendStep does: the file stays unsent, gives up its place as the fork's
       // start, and the session builds and places it again once nothing uploads.
@@ -717,7 +701,7 @@ export const useRoomInputSendSessionController = ({
         throw new BeforeSendRefusedError();
       }
       const txnId = mx.makeTxnId();
-      const eventContent = withSubmissionMarker(session, contentWithRelation, file);
+      const eventContent = withSubmissionMarker(session, content, file);
       const { pending } = session;
       if (
         pending &&
@@ -743,7 +727,7 @@ export const useRoomInputSendSessionController = ({
       const paste = fileItem.metadata.mindroomPasteAttachment;
       if (pending && paste) forgetDeliveredPaste(session.composerFallback, paste.fileName);
       session.failedFiles.delete(file);
-      if (session.mode === 'auto-thread-upload-root' && isRoot) {
+      if (isRoot) {
         // A root that joined a fork another message started keeps that thread for the rest.
         session.rootEventId =
           relation?.rel_type === RelationType.Thread && relation.event_id

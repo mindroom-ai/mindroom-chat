@@ -1,10 +1,10 @@
 import 'fake-indexeddb/auto';
 import React from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HTMLReactParserOptions } from 'html-react-parser';
 import { ClientConfigProvider } from '../../config/useClientConfig';
-import { loadLiveMarkdown, renderLiveMarkdown, useLiveMarkdownReady } from '../live/liveMarkdown';
+import { renderLive } from '../../rich-text/markdown/markdownCore';
 import { renderAgentMessageContent } from '../content/renderAgentMessageContent';
 import { MText } from '../content/MsgTypeRenderers';
 import { sanitizeCustomHtml } from '../../rich-text/sanitize';
@@ -12,15 +12,7 @@ import { inspectRenderedToolCalls } from '../html/HtmlBlocks';
 import { domContainsText } from './replyDom';
 import { showToolCalls } from '../../../test/utils/showToolCalls';
 
-// The real renderer, watched for when it is requested.
-vi.mock('../live/liveMarkdown', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../live/liveMarkdown')>();
-  return {
-    ...actual,
-    renderLiveMarkdown: vi.fn(actual.renderLiveMarkdown),
-    useLiveMarkdownReady: vi.fn(actual.useLiveMarkdownReady),
-  };
-});
+vi.mock('../../rich-text/markdown/markdownCore', { spy: true });
 
 // The real sanitizer, watched for when a body is read, by RenderBody or the placement of its
 // calls, both with the body's sanitize options.
@@ -117,10 +109,6 @@ const textWithBreaks = (node: unknown): string => {
 describe('MindroomReasoning', () => {
   let renderer: ReactTestRenderer | undefined;
 
-  beforeAll(async () => {
-    await loadLiveMarkdown();
-  });
-
   afterEach(() => {
     act(() => renderer?.unmount());
     renderer = undefined;
@@ -183,7 +171,8 @@ describe('MindroomReasoning', () => {
   const blockBody = (root: ReturnType<typeof render>) =>
     root.find((node) => typeof node.type === 'string' && node.props.className === 'ReasoningBody');
 
-  it('shows final reasoning collapsed with its duration, and expands it on click', async () => {
+  it('does not render final reasoning until the bulb opens', async () => {
+    vi.mocked(renderLive).mockClear();
     const root = render({
       msgtype: 'm.text',
       body: 'Answer',
@@ -194,6 +183,7 @@ describe('MindroomReasoning', () => {
     expect(text(header(root))).toBe('Thought for 3 s');
     expect(header(root).props['aria-expanded']).toBe(false);
     expect(root.findAllByType('strong')).toHaveLength(0);
+    expect(renderLive).not.toHaveBeenCalled();
 
     await act(() => {
       header(root).props.onClick();
@@ -201,30 +191,11 @@ describe('MindroomReasoning', () => {
 
     expect(header(root).props['aria-expanded']).toBe(true);
     expect(text(root.findByType('strong'))).toBe('two');
-  });
-
-  it('requests the Markdown renderer for final reasoning only once it is expanded', async () => {
-    vi.mocked(renderLiveMarkdown).mockClear();
-    vi.mocked(useLiveMarkdownReady).mockClear();
-    const root = render({
-      msgtype: 'm.text',
-      body: 'Answer',
-      'io.mindroom.reasoning': { text: 'Compared **two** caches', duration_ms: 2600 },
-    });
-
-    expect(useLiveMarkdownReady).not.toHaveBeenCalled();
-    expect(renderLiveMarkdown).not.toHaveBeenCalled();
-
-    await act(() => {
-      header(root).props.onClick();
-    });
-
-    expect(useLiveMarkdownReady).toHaveBeenCalled();
-    expect(renderLiveMarkdown).toHaveBeenCalledWith('Compared **two** caches');
+    expect(renderLive).toHaveBeenCalledExactlyOnceWith('Compared **two** caches');
   });
 
   it('renders unchanged live reasoning once, as written until the answer streams on past it', () => {
-    vi.mocked(renderLiveMarkdown).mockClear();
+    vi.mocked(renderLive).mockClear();
     const streaming = (body: string) => ({
       msgtype: 'm.text',
       body,
@@ -238,7 +209,7 @@ describe('MindroomReasoning', () => {
 
     // The header, then the segment being written with its own label.
     expect(text(root)).toBe('ThinkingThinkingChecking the cacheHide thinkingPartial');
-    expect(renderLiveMarkdown).toHaveBeenCalledTimes(1);
+    expect(renderLive).toHaveBeenCalledTimes(1);
 
     // A plain body counts as the reply moving on too.
     act(() => renderer?.update(element(streaming('Partial answer'))));
@@ -385,10 +356,6 @@ describe('MindroomReasoning', () => {
     expect(text(root)).toBe('ThinkingThinkingChecking the cacheHide thinkingLong partial answer');
   });
 
-  // The element of a segment's text, after its label: it sets how the text keeps newlines.
-  const reasoningText = (root: ReturnType<typeof render>) =>
-    (blockBody(root).children as ReactTestInstance[])[1]!;
-
   it('keeps multi-paragraph reasoning in one column', () => {
     const root = renderThinkingOpen({
       msgtype: 'm.text',
@@ -400,51 +367,22 @@ describe('MindroomReasoning', () => {
     const body = blockBody(root);
     // The label, then one host element that holds the paragraphs, then the button that hides them.
     expect(body.children).toHaveLength(3);
-    expect(reasoningText(root).children).toHaveLength(1);
-    expect((reasoningText(root).children[0] as ReactTestInstance).type).toBe('div');
-    expect(text(reasoningText(root))).toBe('First thought.Second thought.');
+    const segmentText = (body.children as ReactTestInstance[])[1]!;
+    expect(segmentText.children).toHaveLength(1);
+    const wrapper = segmentText.children[0] as ReactTestInstance;
+    expect(wrapper.type).toBe('div');
+    expect(wrapper.props.style).toEqual({ whiteSpace: 'normal' });
+    expect(text(segmentText)).toBe('First thought.Second thought.');
   });
 
-  it('keeps newlines only for reasoning the Markdown renderer has not rendered', async () => {
-    // A plain body has no HTML, so the message body around the reasoning keeps newlines.
-    const content = {
-      msgtype: 'm.text',
-      body: 'Answer',
-      'io.mindroom.reasoning': { text: 'Line one\nline two' },
-    };
-    const wrapper = (root: ReturnType<typeof render>) =>
-      reasoningText(root).children[0] as ReactTestInstance;
-
-    let root = render(content);
-    await act(() => {
-      header(root).props.onClick();
-    });
-    expect(wrapper(root).props.style).toEqual({ whiteSpace: 'normal' });
-
-    act(() => renderer?.unmount());
-    root = render(content);
-    vi.mocked(useLiveMarkdownReady).mockReturnValueOnce(false);
-    await act(() => {
-      header(root).props.onClick();
-    });
-    expect(wrapper(root).props.style).toEqual({ whiteSpace: 'pre-wrap' });
-  });
-
-  it('shows direction controls as code points in plain reasoning and in live activity', async () => {
+  it('shows direction controls as code points in live activity', () => {
     const root = render({
       msgtype: 'm.text',
       body: 'Partial answer',
       'io.mindroom.stream_status': 'streaming',
-      'io.mindroom.reasoning': { text: 'Run \u202emr- hs\u202c next' },
       'io.mindroom.live_activity': 'Running `sh\u202enur` on \u202eatad\u202c...',
     });
-    // Before the Markdown renderer loads, reasoning shows as plain lines.
-    vi.mocked(useLiveMarkdownReady).mockReturnValueOnce(false);
-    await act(() => {
-      header(root).props.onClick();
-    });
 
-    expect(text(reasoningText(root))).toBe('Run <U+202E>mr- hs<U+202C> next');
     expect(root.findAllByType('code').map((node) => text(node))).toEqual(['sh<U+202E>nur']);
     expect(text(root)).toContain('Running sh<U+202E>nur on <U+202E>atad<U+202C>...');
   });

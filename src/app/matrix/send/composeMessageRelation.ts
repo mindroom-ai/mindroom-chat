@@ -9,6 +9,13 @@ type MessageRelation = {
   is_falling_back?: boolean;
 };
 
+export const getReplyThreadRootId = (relation?: IEventRelation): string | undefined =>
+  relation?.rel_type === RelationType.Thread &&
+  typeof relation.event_id === 'string' &&
+  relation.event_id.length > 0
+    ? relation.event_id
+    : undefined;
+
 export const getMessageRelation = (
   replyEventId?: string,
   replyRelation?: IEventRelation,
@@ -25,15 +32,9 @@ export const getMessageRelation = (
     };
   }
 
-  let threadRootId: string | undefined;
-  if (allowThreadRelation) {
-    threadRootId =
-      replyRelation?.rel_type === RelationType.Thread &&
-      typeof replyRelation.event_id === 'string' &&
-      replyRelation.event_id.length > 0
-        ? replyRelation.event_id
-        : threadId;
-  }
+  const threadRootId = allowThreadRelation
+    ? (getReplyThreadRootId(replyRelation) ?? threadId)
+    : undefined;
 
   if (threadRootId) {
     relation.event_id = threadRootId;

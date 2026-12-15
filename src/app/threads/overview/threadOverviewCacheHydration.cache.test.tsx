@@ -1,10 +1,11 @@
 import 'fake-indexeddb/auto';
 import { act, create } from 'react-test-renderer';
-import { MatrixClient, Room } from 'matrix-js-sdk';
+import { MatrixClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
 import {
   deleteCacheStoreDb,
   loadCachedThreadSummaries,
+  loadLatestCachedThreadEventsBatch,
   saveThreadEventsToCache,
 } from '../../event-store/cache/db';
 import {
@@ -13,8 +14,12 @@ import {
   subscribeToThreadSummaryState,
 } from '../../event-store/threads/threadSummaryState';
 import { useRoomThreadSummaryState } from '../../event-store/threads/useRoomThreadSummaryState';
+import { buildThreadRecord } from '../../event-store/threads/threadRecord';
 import { useThreadOverviewCachedMetadata } from './threadOverviewCacheMetadata';
-import { useThreadOverviewCacheHydration } from './threadOverviewCacheHydration';
+import {
+  resolveCachedOverviewUpdate,
+  useThreadOverviewCacheHydration,
+} from './threadOverviewCacheHydration';
 
 it('reads later overview batches even when the first threads have no cached replies', async () => {
   const sessionId = 'overview-batches';
@@ -132,6 +137,62 @@ it('reads later overview batches even when the first threads have no cached repl
     await act(async () => renderer?.unmount());
     unsubscribe();
     clearThreadSummarySharedState(sessionId);
+    await deleteCacheStoreDb(sessionId);
+  }
+});
+
+it('distinguishes real empty batch pages from a saved zero-reply root', async () => {
+  const sessionId = 'overview-empty-pages';
+  const mx = new MatrixClient({ baseUrl: 'https://example.org', userId: '@alice:example.org' });
+  const roomId = '!room:example.org';
+  const room = new Room(roomId, mx, '@alice:example.org');
+  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+  const savedRoot = {
+    event_id: '$zero',
+    room_id: roomId,
+    type: 'm.room.message',
+    sender: room.myUserId,
+    origin_server_ts: 100,
+    content: { msgtype: 'm.text', body: 'Saved root' },
+  };
+  const reply = new MatrixEvent({
+    ...savedRoot,
+    event_id: '$live-reply',
+    origin_server_ts: 200,
+    content: { msgtype: 'm.text', 'm.relates_to': { rel_type: 'm.thread', event_id: '$absent' } },
+  });
+  const liveRoot = new MatrixEvent({ ...savedRoot, event_id: '$absent' });
+  room.createThread('$absent', liveRoot, [reply], false);
+  const read = (limit: number) =>
+    loadLatestCachedThreadEventsBatch(sessionId, roomId, ['$absent', '$zero'], limit);
+  const mapper = mx.getEventMapper();
+  const build = (pages: Awaited<ReturnType<typeof read>>, rootId: string) => {
+    const cachedPage = pages.get(rootId)!;
+    const history = resolveCachedOverviewUpdate({ room, rootId, mapper, cachedPage });
+    return buildThreadRecord({ room, threadRootId: rootId, history: history ?? undefined });
+  };
+  try {
+    vi.stubGlobal('indexedDB', undefined);
+    const unavailable = await read(32);
+    vi.unstubAllGlobals();
+    await deleteCacheStoreDb(sessionId);
+    await saveThreadEventsToCache(sessionId, roomId, '$zero', [], savedRoot, null, true, true, 0);
+    const [pages, disabled] = await Promise.all([read(32), read(0)]);
+    for (const [label, batch] of Object.entries({ unavailable, disabled, absent: pages })) {
+      expect.soft(build(batch, '$absent').cache, label).toMatchObject({
+        newestTs: 200,
+        hasMoreBackward: undefined,
+      });
+    }
+    const zero = build(pages, '$zero');
+    expect(zero.presentation.rootPreviewText).toBe('Saved root');
+    expect(zero.cache).toMatchObject({
+      eventCount: 0,
+      expectedReplyCount: 0,
+      snapshotComplete: true,
+    });
+  } finally {
+    vi.unstubAllGlobals();
     await deleteCacheStoreDb(sessionId);
   }
 });

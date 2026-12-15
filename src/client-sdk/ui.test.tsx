@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react';
 import { createClient, KnownMembership, MatrixEvent, Room } from 'matrix-js-sdk';
 import {
   type ComponentProps,
@@ -223,10 +223,16 @@ const expectSafe = (html: string) => {
 describe('useMarkdownHtml', () => {
   const MARKDOWN = '# Plan\n\n- one\n- `two`\n\nSee [the docs](https://example.org/docs).';
 
-  it("renders the HTML the app's reasoning shows", async () => {
-    const { result } = renderHook(() => useMarkdownHtml(MARKDOWN));
-    expect(result.current).toBeDefined();
-    const shown = elementsOf(result.current ?? '');
+  it("renders the HTML the app's reasoning shows on first display", () => {
+    const renders: (string | undefined)[] = [];
+    renderHook(() => {
+      const html = useMarkdownHtml(MARKDOWN);
+      renders.push(html);
+      return html;
+    });
+    const [firstHtml] = renders;
+    expect(firstHtml).toBeDefined();
+    const shown = elementsOf(firstHtml ?? '');
     expect(shown.querySelector('h1')?.textContent).toBe('Plan');
     expect([...shown.querySelectorAll('li')].map((item) => item.textContent)).toEqual([
       'one',
@@ -236,81 +242,73 @@ describe('useMarkdownHtml', () => {
     expect(shown.querySelector('a')?.getAttribute('href')).toBe('https://example.org/docs');
 
     // The app's reasoning, once its bulb is open, shows the same elements for the same Markdown.
-    const { findByRole, getByRole } = render(
+    const { getByRole } = render(
       <>{withReasoning({ 'io.mindroom.reasoning': { text: MARKDOWN } }, null, {})}</>
     );
     fireEvent.click(getByRole('button', { name: 'Thought' }));
-    const heading = await findByRole('heading', { level: 1, name: 'Plan' });
+    const heading = getByRole('heading', { level: 1, name: 'Plan' });
     expect(heading.parentElement?.innerHTML).toBe(shown.innerHTML);
   });
 
-  it('drops scripts, event handlers and script links', async () => {
+  it('drops scripts, event handlers and script links', () => {
     const { result } = renderHook(() => useMarkdownHtml(UNSAFE));
-    await waitFor(() => expect(result.current).toBeDefined());
     expectSafe(result.current ?? '');
   });
 
-  it("keeps the link schemes the deployment adds, as the app's timeline does", async () => {
+  it("keeps the link schemes the deployment adds, as the app's timeline does", () => {
     const config = { messageRendering: { additionalAllowedUriSchemes: ['obsidian'] } };
     const link = (wrapper?: (props: { children: ReactNode }) => ReactNode) => {
       const { result } = renderHook(() => useMarkdownHtml('[note](obsidian://vault/x)'), {
         wrapper,
       });
-      return waitFor(() => {
-        expect(result.current).toBeDefined();
-        return elementsOf(result.current ?? '').querySelector('a');
-      });
+      return elementsOf(result.current ?? '').querySelector('a');
     };
-    expect((await link())?.hasAttribute('href')).toBe(false);
-    const configured = await link(({ children }) => (
+    expect(link()?.hasAttribute('href')).toBe(false);
+    const configured = link(({ children }) => (
       <ClientConfigProvider value={config}>{children}</ClientConfigProvider>
     ));
     expect(configured?.getAttribute('href')).toBe('obsidian://vault/x');
   });
 
-  it("keeps an https image only through the plugin's imageSource", async () => {
+  it("keeps an https image only through the plugin's imageSource", () => {
     const IMAGE = '![a](https://x.example/a.png)';
-    const image = async (options?: Parameters<typeof useMarkdownHtml>[1]) => {
+    const image = (options?: Parameters<typeof useMarkdownHtml>[1]) => {
       const { result } = renderHook(() => useMarkdownHtml(IMAGE, options));
-      await waitFor(() => expect(result.current).toBeDefined());
+      expect(result.current).toBeDefined();
       return elementsOf(result.current ?? '').querySelector('img');
     };
-    expect(await image()).toBeNull();
-    const kept = await image({ imageSource: (src) => src });
+    expect(image()).toBeNull();
+    const kept = image({ imageSource: (src) => src });
     expect(kept?.getAttribute('src')).toBe('https://x.example/a.png');
     expect(kept?.getAttribute('alt')).toBe('a');
   });
 
-  it('renders the Markdown after an inline <title> as HTML, the tag as text', async () => {
+  it('renders the Markdown after an inline <title> as HTML, the tag as text', () => {
     const { result } = renderHook(() =>
       useMarkdownHtml('Set the <title> of `index.html`\n\n- **one**')
     );
-    await waitFor(() => expect(result.current).toBeDefined());
     const shown = elementsOf(result.current ?? '');
     expect(shown.querySelector('p')?.textContent).toBe('Set the <title> of index.html');
     expect(shown.querySelector('code')?.textContent).toBe('index.html');
     expect(shown.querySelector('li strong')?.textContent).toBe('one');
   });
 
-  it('keeps line-start HTML comments escaped by default and strips them with commonMarkHtml', async () => {
+  it('keeps line-start HTML comments escaped by default and strips them with commonMarkHtml', () => {
     const md = '<!-- note -->\n**after**';
     const { result, rerender } = renderHook(
       ({ commonMarkHtml }: { commonMarkHtml?: boolean }) =>
         useMarkdownHtml(md, commonMarkHtml === undefined ? undefined : { commonMarkHtml }),
       { initialProps: { commonMarkHtml: undefined as boolean | undefined } }
     );
-    await waitFor(() => expect(result.current).toBeDefined());
     expect(elementsOf(result.current ?? '').textContent).toContain('<!-- note -->');
 
     rerender({ commonMarkHtml: true });
-    await waitFor(() => {
-      const shown = elementsOf(result.current ?? '');
-      expect(shown.textContent?.trim()).toBe('after');
-      expect(shown.querySelector('strong')?.textContent).toBe('after');
-    });
+    const shown = elementsOf(result.current ?? '');
+    expect(shown.textContent?.trim()).toBe('after');
+    expect(shown.querySelector('strong')?.textContent).toBe('after');
   });
 
-  it('strips block, multiline, inline and empty HTML comments while keeping code, lists, paragraphs and XSS safety', async () => {
+  it('strips block, multiline, inline and empty HTML comments while keeping code, lists, paragraphs and XSS safety', () => {
     const md = [
       '<!-- block -->',
       '<!-- first line',
@@ -347,7 +345,6 @@ describe('useMarkdownHtml', () => {
     ].join('\n');
 
     const { result } = renderHook(() => useMarkdownHtml(md, { commonMarkHtml: true }));
-    await waitFor(() => expect(result.current).toBeDefined());
     const html = result.current ?? '';
     const shown = elementsOf(html);
 
@@ -514,13 +511,12 @@ describe('replaceMatrixUserIdsWithDisplayNames', () => {
     ).toBe('Ask Ada Lovelace or Ada Lovelace. Not @bob:example.org.');
   });
 
-  it('gives a shared name with its user ID, which shows so in Markdown', async () => {
+  it('gives a shared name with its user ID, which shows so in Markdown', () => {
     const room = roomWith({ [ADA]: 'Ada', '@ada2:example.org': 'Ada' });
     const named = replaceMatrixUserIdsWithDisplayNames(room, `Ask ${ADA}.`);
     // The user ID keeps its own direction beside a name in any script (U+2066 to U+2069).
     expect(named).toBe(`Ask Ada (\u2066${ADA}\u2069).`);
     const { result } = renderHook(() => useMarkdownHtml(named));
-    await waitFor(() => expect(result.current).toBeDefined());
     expect(elementsOf(result.current ?? '').textContent?.trim()).toBe(named);
   });
 });

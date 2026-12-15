@@ -2,7 +2,7 @@
 
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { createClient, MatrixEvent, Room, type IContent, type MatrixClient } from 'matrix-js-sdk';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   hydrateCachedEvents,
   serializeEventsForCache,
@@ -10,7 +10,6 @@ import {
 import { readReplyPhase } from '../../matrix/protocol/aiRun';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import type { LiveDocs, LiveFrame } from '../../matrix/protocol/liveFrame';
-import { loadLiveMarkdown } from './liveMarkdown';
 import { getLiveReplyStore, LIVE_REPLY_FRESHNESS_MS } from './liveReplyStore';
 import {
   getLiveVerdict,
@@ -95,10 +94,6 @@ function Harness({
 describe('useLiveReplyContent', () => {
   let mx: MatrixClient;
   let renderer: ReactTestRenderer | undefined;
-
-  beforeAll(async () => {
-    await loadLiveMarkdown();
-  });
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -254,15 +249,25 @@ describe('useLiveReplyContent', () => {
     });
   });
 
-  it('shows the thinking placeholder while the live Markdown is empty', () => {
+  it('shows the thinking placeholder and tool trace without HTML when live Markdown is empty', () => {
     ingest(snapshot(0, ''));
     render(durable('pending'));
 
     expect(shown()).toMatchObject({
       body: 'Thinking...',
       'io.mindroom.stream_status': 'streaming',
+      'io.mindroom.tool_trace': { version: 2, events: [tool] },
     });
+    expect(shown()).not.toHaveProperty('format');
     expect(shown()).not.toHaveProperty('formatted_body');
+  });
+
+  it('keeps whitespace-only live Markdown as the body even when its HTML is empty', () => {
+    const body = ' \t\n  ';
+    ingest(snapshot(0, body));
+    render(durable('pending'));
+
+    expect(shown()).toMatchObject({ body, format: 'org.matrix.custom.html', formatted_body: '' });
   });
 
   it('follows new frames without a new durable edit', () => {

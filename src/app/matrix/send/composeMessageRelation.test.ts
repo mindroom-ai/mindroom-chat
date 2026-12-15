@@ -37,21 +37,15 @@ describe('getMessageRelation', () => {
     });
   });
 
-  it('prefers thread relation root from reply relation over context thread id', () => {
-    expect(
-      getMessageRelation(
-        '$reply',
-        {
-          rel_type: RelationType.Thread,
-          event_id: '$thread-from-reply',
-        },
-        '$thread-from-context'
-      )
-    ).toEqual({
-      'm.in_reply_to': {
-        event_id: '$reply',
-      },
-      event_id: '$thread-from-reply',
+  it.each([
+    [RelationType.Thread, '$thread-from-reply', '$thread-from-reply'],
+    [RelationType.Thread, '', '$thread-from-context'],
+    [RelationType.Thread, undefined, '$thread-from-context'],
+    [RelationType.Replace, '$not-a-thread', '$thread-from-context'],
+  ] as const)('prefers a valid reply thread root (%s, %s)', (rel_type, event_id, root) => {
+    expect(getMessageRelation('$reply', { rel_type, event_id }, '$thread-from-context')).toEqual({
+      'm.in_reply_to': { event_id: '$reply' },
+      event_id: root,
       rel_type: RelationType.Thread,
       is_falling_back: false,
     });

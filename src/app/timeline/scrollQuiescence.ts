@@ -60,6 +60,8 @@ export type WaitForScrollQuiescenceOptions = {
   // setTimeout clamps int32-overflowing delays to 0, turning the cap
   // into an immediate fire — a real bug the ios-momentum e2e caught.)
   maxWaitMs?: number;
+  // A qualifying wheel started this wait before its listeners were installed.
+  initialWheel?: boolean;
 };
 
 // Window-level active-touch tracker (greptile P1 on PR #75): a wait
@@ -77,36 +79,68 @@ const installTouchTracker = () => {
   // `touches` is read defensively: synthetic Events (tests, exotic
   // embedders) may lack it.
   const readActiveTouches = (event: Event): number => (event as TouchEvent).touches?.length ?? 0;
+  const touchOptions = { passive: true, capture: true };
+  let touchOrigins: AbortController | undefined;
+  const resetTouches = () => {
+    windowActiveTouches = 0;
+    touchOrigins?.abort();
+    touchOrigins = undefined;
+  };
+  const onTouchSettle = (event: Event) => {
+    windowActiveTouches = readActiveTouches(event);
+    if (windowActiveTouches === 0) resetTouches();
+  };
   window.addEventListener(
     'touchstart',
     (event) => {
       windowActiveTouches = Math.max(readActiveTouches(event), 1);
+      // A virtual row can unmount while the finger is down. Its end/cancel can
+      // still reach the touch origin without ever passing through the window.
+      const origin = event.target;
+      if (!origin || origin === window) return;
+      touchOrigins ??= new AbortController();
+      const options = { ...touchOptions, signal: touchOrigins.signal };
+      origin.addEventListener('touchend', onTouchSettle, options);
+      origin.addEventListener('touchcancel', onTouchSettle, options);
     },
-    { passive: true, capture: true }
+    touchOptions
   );
-  const onTouchSettle = (event: Event) => {
-    windowActiveTouches = readActiveTouches(event);
-  };
-  window.addEventListener('touchend', onTouchSettle, { passive: true, capture: true });
-  window.addEventListener('touchcancel', onTouchSettle, { passive: true, capture: true });
-  // A swallowed touchend/touchcancel (target unmounted mid-gesture, tab
-  // backgrounded during a touch, UA gesture-cancel racing listener
-  // install) would wedge the counter above zero for the rest of the
-  // session — and every Infinity-cap wait (the ledger settles) would
-  // pend forever, rescued only by the boundary guard (adversarial
-  // review 2026-07-07, periphery F1). No real touch survives a page
-  // lifecycle transition, so those transitions re-zero the model.
-  const onLifecycleReset = () => {
-    windowActiveTouches = 0;
-  };
-  window.addEventListener('visibilitychange', onLifecycleReset, { capture: true });
-  window.addEventListener('pagehide', onLifecycleReset, { capture: true });
+  window.addEventListener('touchend', onTouchSettle, touchOptions);
+  window.addEventListener('touchcancel', onTouchSettle, touchOptions);
+  // A touch does not survive a page lifecycle transition, even when the
+  // browser never dispatches its end/cancel (e.g. the tab was backgrounded).
+  window.addEventListener('visibilitychange', resetTouches, { capture: true });
+  window.addEventListener('pagehide', resetTouches, { capture: true });
 };
 installTouchTracker();
 
+const canScrollVertically = (element: Element, deltaY: number) =>
+  deltaY < 0
+    ? element.scrollTop > 0
+    : deltaY > 0 && element.scrollTop < element.scrollHeight - element.clientHeight - 1;
+
+/** A vertical wheel that can move this scroller, not a zoom, edge push, or nested scroll. */
+export const wheelCanScroll = (scroller: HTMLElement, event: WheelEvent): boolean => {
+  if (event.ctrlKey || !canScrollVertically(scroller, event.deltaY)) return false;
+  // The bottom edge allows 1px: at fractional zoom the native maximum sits just below it.
+  for (
+    let node = event.target as Element | null;
+    node && node !== scroller;
+    node = node.parentElement
+  ) {
+    const overflowY = canScrollVertically(node, event.deltaY) && getComputedStyle(node).overflowY;
+    if (overflowY === 'auto' || overflowY === 'scroll') return false;
+  }
+  return true;
+};
+
 export const waitForScrollQuiescence = (
   scrollElement: HTMLElement | null,
-  { idleMs = SCROLL_QUIESCENCE_IDLE_MS, maxWaitMs = 2500 }: WaitForScrollQuiescenceOptions = {}
+  {
+    idleMs = SCROLL_QUIESCENCE_IDLE_MS,
+    maxWaitMs = 2500,
+    initialWheel,
+  }: WaitForScrollQuiescenceOptions = {}
 ): Promise<void> => {
   // Detached elements can't scroll and their touchend may never fire —
   // resolve immediately (gemini on PR #75).
@@ -139,12 +173,8 @@ export const waitForScrollQuiescence = (
       resolve();
     };
 
-    // Touch state has a SINGLE source of truth: the window-level
-    // tracker (counts remaining touches, capture phase, observing from
-    // module load). A per-wait element flag was removed after PR #75
-    // review round 7 — any local boolean can wedge (stuck true blocks
-    // until the cap; stuck false is covered by the tracker anyway),
-    // and the tracker sees every touch the element would.
+    // Touch state comes from the shared tracker, including touches already
+    // down when this wait starts.
     const armIdleTimer = () => {
       if (idleTimer !== undefined) clearTimeout(idleTimer);
       sampledScrollTop = scrollElement.scrollTop;
@@ -197,26 +227,10 @@ export const waitForScrollQuiescence = (
     // A wheel starts a scroll whose first scroll event comes a frame or
     // more later (over a second after a heavy WebKit frame), and WebKit
     // cancels a wheel scroll that a scrollTop write lands on before it
-    // moves. So a wheel counts as that scroll's first event, unless it
-    // cannot move this scroller: sideways, into an edge (a reader pushing at
-    // the top still gets the settle that reveals the rows folded in above),
-    // a zoom (ctrl, pinch), or consumed by a scrollable descendant. The
-    // bottom edge allows 1px: at fractional zoom the native maximum sits
-    // just below scrollHeight - clientHeight.
-    const canScroll = (element: Element, deltaY: number) =>
-      deltaY < 0
-        ? element.scrollTop > 0
-        : deltaY > 0 && element.scrollTop < element.scrollHeight - element.clientHeight - 1;
-    function onWheel(event: WheelEvent) {
-      const scroller = event.currentTarget as Element;
-      if (event.ctrlKey || !canScroll(scroller, event.deltaY)) return;
-      for (let node = event.target as Element | null; node && node !== scroller;) {
-        const overflowY = canScroll(node, event.deltaY) && getComputedStyle(node).overflowY;
-        if (overflowY === 'auto' || overflowY === 'scroll') return;
-        node = node.parentElement;
-      }
-      onActivity();
-    }
+    // moves.
+    const onWheel = (event: WheelEvent) => {
+      if (wheelCanScroll(scrollElement, event)) onActivity();
+    };
 
     scrollElement.addEventListener('scroll', onActivity, { passive: true });
     scrollElement.addEventListener('wheel', onWheel, { passive: true, capture: true });
@@ -227,6 +241,7 @@ export const waitForScrollQuiescence = (
     if (Number.isFinite(maxWaitMs)) {
       capTimer = setTimeout(settle, maxWaitMs);
     }
-    armIdleTimer();
+    if (initialWheel) onActivity();
+    else armIdleTimer();
   });
 };
