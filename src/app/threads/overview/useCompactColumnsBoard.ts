@@ -142,8 +142,18 @@ export const useCompactColumnsBoard = ({
     const nav: NonNullable<ReturnType<typeof compactCardNavigation.get>> = {
       ids: allOpenIds,
       idOf,
-      focus: (id, target) =>
-        id !== undefined && !!placeCard(id, (card) => focusCompactCardAt(card, target, true)),
+      focus: (id, target) => {
+        const doc = view.ownerDocument;
+        const from = doc.activeElement;
+        return (
+          id !== undefined &&
+          !!placeCard(id, (card) => {
+            const active = doc.activeElement;
+            if (active === from || active === view || active === doc.body)
+              focusCompactCardAt(card, target, true);
+          })
+        );
+      },
     };
     compactCardNavigation.set(view, nav);
     return () => {

@@ -54,6 +54,7 @@ import { installErrorCapture } from './app/bug-reports/error-reporting/errorRepo
 import { leavePage } from './boot/inviteFragment';
 import { markPageStartup } from './app/lib/startupTimeline';
 import { desktopBridge, isDesktopApp, markDesktopShell } from './app/lib/nativeShell';
+import { isMacOS } from './app/lib/user-agent';
 import { walkHistoryOnMouseButtons } from './app/native/desktopHistoryButtons';
 
 markPageStartup('js.entry');
@@ -113,6 +114,13 @@ const prepareDocument = (): void => {
   });
   runSafely('desktop history buttons', () => {
     walkHistoryOnMouseButtons(window);
+  });
+  runSafely('browser scroll flash workaround', () => {
+    if (!isDesktopApp() && isMacOS() && /(?:Chrome|Chromium)\/\d/.test(navigator.userAgent)) {
+      // Work around scroll flashes: https://issues.chromium.org/issues/524030512
+      // Hint on body, the common ancestor of #root and portalled dialogs, without applying a filter.
+      document.body.style.willChange = 'filter';
+    }
   });
   runSafely('theme', () => applyAppTheme(resolveInitialTheme()));
   // The legacy push flag moves first, so the settings store migration sees it.

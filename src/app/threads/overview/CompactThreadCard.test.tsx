@@ -755,6 +755,7 @@ describe('the badge of a fork', () => {
       <CompactThreadCard
         viewModel={makeViewModel({ forkedFrom: { threadId: '$parent', eventId: '$p2' } })}
         room={room}
+        roomName="Project Beta"
         onClick={vi.fn()}
       />
     );
@@ -762,9 +763,12 @@ describe('the badge of a fork', () => {
     expect(badge.title).toBe('Forked from Plan the trip to Lisbon');
     expect(container.querySelector('[data-compact-card-metadata]')?.contains(badge)).toBe(true);
     // The card's button has a label of its own, which screen readers read instead of the badge.
-    expect(
-      container.querySelector('[data-thread-root-id]')?.getAttribute('aria-label')?.split('. ')
-    ).toContain('Forked from Plan the trip to Lisbon');
+    const segments = container
+      .querySelector('[data-thread-root-id]')
+      ?.getAttribute('aria-label')
+      ?.split('. ');
+    expect(segments).toContain('Forked from Plan the trip to Lisbon');
+    expect(segments).toContain('Project Beta');
   });
 
   it('marks a plain thread with none', () => {
@@ -812,6 +816,7 @@ describe('the badge of a fork', () => {
             forkedFrom: { roomId: alphaRoomId, threadId: '$alphaRoot', eventId: '$a2' },
           })}
           room={room}
+          roomName="Project Beta"
           onClick={vi.fn()}
         />
       </MatrixClientProvider>
@@ -820,12 +825,12 @@ describe('the badge of a fork', () => {
       '[data-compact-card-fork-badge]'
     ) as HTMLElement;
     expect(joinedBadge.title).toBe('Forked from API migration plan in Project Alpha');
-    expect(
-      joined.container
-        .querySelector('[data-thread-root-id]')
-        ?.getAttribute('aria-label')
-        ?.split('. ')
-    ).toContain('Forked from API migration plan in Project Alpha');
+    const segments = joined.container
+      .querySelector('[data-thread-root-id]')
+      ?.getAttribute('aria-label')
+      ?.split('. ');
+    expect(segments).toContain('Forked from API migration plan in Project Alpha');
+    expect(segments).toContain('Project Beta');
     cleanup();
 
     const unjoinedMx = Object.assign(new EventEmitter(), {

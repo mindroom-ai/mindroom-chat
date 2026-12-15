@@ -5,6 +5,7 @@ import { useCallback, useEffect, useReducer, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { THREAD_HEADER_ATTRIBUTE } from '../ui/styles/threadHeaderInset';
 import { useTimelineScrollLedgerController } from './timelineScrollLedgerController';
 import { canWriteScroll, readVirtualizerHoldOffset } from './virtualizerPort';
 import { useRoomFocusScrollController } from './roomFocusScrollController';
@@ -336,6 +337,64 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       expect(scrollInternals(v)._clampedAdjustment).toBeNull();
     }
   );
+
+  it.each([
+    ['pointer press', true, new Event('pointerdown', { bubbles: true })],
+    ['touch tap', true, new Event('touchstart', { bubbles: true })],
+    ['Enter', true, new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })],
+    ['Space on the button', true, new KeyboardEvent('keydown', { bubbles: true, key: ' ' })],
+    ['Escape', true, new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })],
+    ['wheel', false, new WheelEvent('wheel', { bubbles: true, deltaY: -3 })],
+    ['touch move', false, new Event('touchmove', { bubbles: true })],
+    ['PageUp', false, new KeyboardEvent('keydown', { bubbles: true, key: 'PageUp' })],
+    [
+      'Shift+Tab',
+      false,
+      new KeyboardEvent('keydown', { bubbles: true, key: 'Tab', shiftKey: true }),
+    ],
+  ])('opens after %s in the sticky header (keep opening pin: %s)', async (_, keepPin, event) => {
+    const { scrollElement, render } = await mountThread(undefined, true, 'visible');
+    const header = document.createElement('div');
+    header.setAttribute(THREAD_HEADER_ATTRIBUTE, '');
+    const button = document.createElement('button');
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    button.append(icon);
+    header.append(button);
+    scrollElement.append(header);
+
+    const target = event.type === 'pointerdown' ? icon : button;
+    target.dispatchEvent(event);
+    if (event.type === 'touchstart') button.dispatchEvent(new Event('touchend', { bubbles: true }));
+
+    render(['$root', ...PAGE_ONE, '$latest']);
+    const bottom = scrollElement.scrollHeight - scrollElement.clientHeight;
+    expect(bottom).toBeGreaterThan(0);
+    expect(scrollElement.scrollTop).toBe(keepPin ? bottom : 0);
+  });
+
+  it('keeps a message in view after tabbing from the header while replies load', async () => {
+    const { scrollElement, render } = await mountThread(undefined, true, 'visible');
+    const inner = scrollElement.firstElementChild;
+    if (!inner) throw new Error('Virtual inner element never mounted');
+    const header = document.createElement('div');
+    header.setAttribute(THREAD_HEADER_ATTRIBUTE, '');
+    const bannerButton = document.createElement('button');
+    header.append(bannerButton);
+    scrollElement.prepend(header);
+    const message = document.createElement('button');
+    inner.append(message);
+
+    expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
+    bannerButton.focus();
+    bannerButton.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Tab' }));
+    message.focus(); // jsdom does not run the default Tab focus navigation.
+    expect(document.activeElement).toBe(message);
+    expect(scrollElement.scrollTop).toBe(0);
+
+    render(['$root', ...PAGE_ONE, '$latest']);
+    expect(scrollElement.scrollHeight).toBeGreaterThan(scrollElement.clientHeight);
+    expect(scrollElement.scrollTop).toBe(0);
+  });
 
   it('keeps the opening pin after a wheel over hidden rows with no scroll range', async () => {
     const { scrollElement, getVirtualizer, render } = await mountThread(undefined, true, 'hidden');

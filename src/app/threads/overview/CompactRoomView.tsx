@@ -13,15 +13,13 @@ import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { useTranslation } from 'react-i18next';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { getThreadRecordActivityTs } from '../../event-store/threads/threadRecordOverview';
-import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
+import { getResolvableThreadRootEvent } from '../../event-store/threads/threadResolvableRoot';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import { useThreadPinning } from '../../event-store/threads/useThreadPinning';
 import { useHomeserverUnreachable } from '../../matrix/client/homeserverReachability';
-import { useShortcut } from '../../shortcuts/useShortcut';
 import type { ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
 import * as overlay from '../../ui/styles/RoomOverlay.css';
 import { useToggleThreadResolution } from '../tags/useRoomThreadTags';
-import { focusCardBeside, focusedCompactCard, navigationIn } from './compactCardKeys';
 import type { CompactFocusRequest } from './compactFocusRequest';
 import { CompactRoomEmptyState, type CompactRoomEmptyStateConfig } from './CompactRoomEmptyState';
 import { getCompactRoomSectionsAtom } from './compactRoomSections';
@@ -153,35 +151,6 @@ export function CompactRoomView({
       ?.focus({ preventScroll: true });
   }, []);
 
-  // On a focused card, the keys that resolve the open thread resolve or reopen the card's, and
-  // the focus moves on to the next card: under a filter, either may take the card off the list.
-  useShortcut('resolveThread', () => {
-    const card = focusedCompactCard(viewRef.current);
-    const rootId = card?.dataset.threadRootId;
-    const viewModel = rootId === undefined ? undefined : viewModelByRootRef.current.get(rootId);
-    if (!card || !rootId || !viewModel) return false;
-    const fixed =
-      !canToggle ||
-      pins.has(rootId) ||
-      !isConfirmedMatrixEventId(rootId) ||
-      updatingThreadRootIds.has(rootId);
-    if (fixed) return true;
-    const activeCardIds = navigationIn(viewRef.current)?.ids ?? [];
-    if (activeCardIds.length > 1) {
-      const step = activeCardIds.at(-1) === rootId ? -1 : 1;
-      const advancing = focusCardBeside(viewRef.current, rootId, step);
-      // An off-window Columns target mounts on scroll. Don't recover the resolving card.
-      if (advancing && card.ownerDocument.activeElement === card) {
-        card
-          .closest('[data-compact-column-body]')
-          ?.closest<HTMLElement>('[data-compact-room-view]')
-          ?.focus({ preventScroll: true });
-      }
-    }
-    handleSetResolved(rootId, !viewModel.isResolved);
-    return true;
-  });
-
   useEffect(() => {
     if (error) {
       // eslint-disable-next-line no-console
@@ -241,6 +210,17 @@ export function CompactRoomView({
       scrollbarClassName={overlay.Scrollbar}
       onToggleFold={toggleFold}
       onReorder={reorderSections}
+      prepareResolve={(id) => {
+        const model = viewModelByRootRef.current.get(id);
+        if (
+          !model ||
+          !canToggle ||
+          updatingThreadRootIds.has(id) ||
+          !getResolvableThreadRootEvent(room, id)
+        )
+          return undefined;
+        return () => handleSetResolved(id, !model.isResolved);
+      }}
       onOpenFindCard={handleCardClick}
       onOpenThread={({ rootId }) => handleCardClick(rootId)}
       renderCard={(rootId, scrollRootRef, { pinned, menuOpen, openMenu, viewModel }) =>
