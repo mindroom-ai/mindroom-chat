@@ -1,6 +1,5 @@
 import {
   ClientEvent,
-  EventType,
   MatrixEventEvent,
   Room,
   RoomEvent,
@@ -157,7 +156,7 @@ const namedTargetTs = (room: Room, eventId: string) => {
 const prepareReceiptBatch = (room: Room, events: MatrixEvent[]) => {
   const userId = room.myUserId;
   const receipts = events.flatMap((event) =>
-    event.getType() === EventType.Receipt ? [...ownReceipts(event, userId)] : []
+    event.getType() === 'm.receipt' ? [...ownReceipts(event, userId)] : []
   );
   const unthreaded = receipts.filter(({ data }) => !isThreadReceipt(data.thread_id));
   if (!unthreaded.length) return;
