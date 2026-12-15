@@ -47,9 +47,11 @@ test('uses a copied poll permalink for a manual link and an exact reference jump
   await openMessageMenu(page, row(page, pollId), 'survey', false);
   await page.getByRole('menuitem', { name: 'Copy Link', exact: true }).click();
   const copied = page.locator('html');
-  await expect(copied).toHaveAttribute('data-copied-link', /https:\/\/matrix\.to\//);
+  await expect(copied).toHaveAttribute('data-copied-link', /\S/);
   const href = (await copied.getAttribute('data-copied-link'))!;
-  expect(decodeURIComponent(href)).toContain(`/${map}/${pollId}`);
+  const copiedUrl = new URL(href);
+  expect(copiedUrl.origin).toBe(new URL(page.url()).origin);
+  expect(copiedUrl.pathname.split('/').slice(-2).map(decodeURIComponent)).toEqual([map, pollId]);
 
   await page.goto(threadURL(trail, launch));
   await expect(row(page, anchor)).toBeVisible({ timeout: TIMEOUT });
