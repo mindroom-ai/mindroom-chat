@@ -14,9 +14,14 @@ import {
   clearRoomCachedContent,
   deleteCacheStoreDb,
   openCacheStore,
+  saveThreadEventsToCache,
   META_STORE,
   type CachedMetaRecord,
 } from '../cache/db';
+import {
+  createPreferLiveEventMapper,
+  loadThreadCachedPaginationSnapshot,
+} from '../cache/eventRepository';
 import { createSyncEngine } from '../engine/syncEngine';
 import { primeThreadLinks, recordThreadLinkHistory } from './threadLinkHistory';
 import { threadLinkIndex } from './threadLinkIndex';
@@ -275,6 +280,58 @@ describe('previously observed links on a cold destination', () => {
       }
     }
   );
+
+  it('does not revive a redacted standalone edit from a later cache-only thread page', async () => {
+    const original = text(cite, 'No citation', origin);
+    const legacyEdit = {
+      ...edit,
+      origin_server_ts: 2,
+      content: { ...edit.content, 'm.new_content': citation.content },
+    };
+    const warm = start();
+    warm.sync(a, b, reply, original, legacyEdit, halfA, halfB);
+    await vi.waitFor(() => expect(warm.evidence(destination)).toMatchObject(expected));
+    // A legacy standalone row written before the server redacted this edit; the new client
+    // missed that redaction and will only learn the current state from the replacement page.
+    await saveThreadEventsToCache(warm.sessionId, roomId, origin, [legacyEdit]);
+    warm.stop();
+
+    const next = cold({ citations: [original] });
+    const index = threadLinkIndex(next.mx);
+    next.open();
+    await vi.waitFor(() => {
+      expect(index.event(roomId, cite)?.getOriginalContent().body).toBe('No citation');
+      expect(next.evidence(destination)).toMatchObject([{ kind: 'manual' }]);
+    });
+    expect(next.relations).toHaveBeenCalledWith(
+      roomId,
+      cite,
+      'm.replace',
+      expect.anything(),
+      expect.anything()
+    );
+    const cached = await loadThreadCachedPaginationSnapshot({
+      sessionId: next.sessionId,
+      roomId,
+      threadId: origin,
+      earliestLoadedReply: new MatrixEvent({
+        ...text('$laterReply', 'Later', origin),
+        origin_server_ts: 3,
+      }),
+      heldEventIds: new Set([cite]),
+      limit: 20,
+      mapEvent: createPreferLiveEventMapper(next.room, next.mx.getEventMapper()),
+    });
+    expect(cached.status).toBe('cache-hit');
+    expect(cached.events.map((event) => event.getId())).toEqual([legacyEdit.event_id]);
+    cached.events.forEach((event) => index.record(event, false));
+    index.flush();
+    expect(next.evidence(destination)).toMatchObject([{ kind: 'manual' }]);
+
+    next.sync({ ...legacyEdit, event_id: '$newLiveCitation', origin_server_ts: 4 });
+    index.flush();
+    expect(next.evidence(destination)).toMatchObject(expected);
+  });
 
   it('skips counterpart relation reads on a hinted visit with no local manual half', async () => {
     await observeWarm();
