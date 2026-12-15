@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+import { renderHook } from '@testing-library/react';
 import { createClient, MatrixEvent, Room, RoomEvent } from 'matrix-js-sdk';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { deferred } from '../../threads/open/test-utils/deferred';
@@ -7,6 +9,8 @@ import {
   receiptReadTs,
   rememberReceiptTargetTs,
 } from '../../matrix/receiptReadTs';
+import type { SyncEngine } from '../engine/types';
+import { useResolveThreadReceiptTargets } from './useResolveThreadReceiptTargets';
 import { createBackfillScheduler } from '../engine/backfillScheduler';
 import { loadCachedRoomEvent, loadCachedThreadEvent } from '../cache/eventRepository';
 import { resolveThreadReceiptTargets } from './resolveThreadReceiptTargets';
@@ -28,16 +32,10 @@ const setup = () => {
   const room = new Room('!receipt-repair:example.org', mx, userId);
   const fetchEvent = vi.spyOn(mx, 'fetchRoomEvent');
   const scheduler = createBackfillScheduler();
-  const owner = new AbortController();
+  const engine = { scheduler, sessionId: 'session' };
   const resolve = (...ids: string[]) =>
-    resolveThreadReceiptTargets(
-      { scheduler, sessionId: 'session' },
-      room,
-      '$root',
-      new Set(ids),
-      owner.signal
-    );
-  return { fetchEvent, room, resolve, scheduler, owner };
+    resolveThreadReceiptTargets(engine, room, '$root', new Set(ids));
+  return { fetchEvent, room, resolve, scheduler, engine };
 };
 
 const raw = (id: string, origin_server_ts: number, target = '$root', rel_type = 'm.thread') => ({
@@ -80,61 +78,60 @@ it('bounds and deduplicates requests and does not retry missing targets', async 
   expect(scheduler.pendingJobs()).toHaveLength(0);
 });
 
-it.each(['success', 'failure', 'owner abort', 'engine stop', 'sync delivery'] as const)(
+it.each(['success', 'failure', 'ignored sender', 'engine stop', 'sync delivery'] as const)(
   'uses one abortable retry of a transient receipt error (%s)',
   async (outcome) => {
     vi.useFakeTimers();
-    const { room, fetchEvent, resolve, owner, scheduler } = setup();
+    const { room, fetchEvent, resolve, scheduler } = setup();
     try {
       const id = '$late-receipt';
       const error = new Error('timed out');
-      fetchEvent.mockRejectedValueOnce(error);
+      fetchEvent.mockRejectedValueOnce(
+        outcome === 'ignored sender' ? { httpStatus: 404, errcode: 'M_SENDER_IGNORED' } : error
+      );
       if (outcome === 'failure') fetchEvent.mockRejectedValue(error);
       else fetchEvent.mockResolvedValue(raw(id, 300));
       resolve(id);
       await vi.advanceTimersByTimeAsync(29_999);
       expect(fetchEvent).toHaveBeenCalledOnce();
       expect(vi.getTimerCount()).toBe(1);
-      if (outcome === 'owner abort') owner.abort();
       if (outcome === 'engine stop') scheduler.abortAll();
       if (outcome === 'sync delivery') rememberReceiptTargetTs(room, id, 280, '$root');
-      if (owner.signal.aborted || outcome === 'engine stop') expect(vi.getTimerCount()).toBe(0);
+      if (outcome === 'engine stop') expect(vi.getTimerCount()).toBe(0);
       await vi.advanceTimersByTimeAsync(1);
-      const calls = outcome === 'success' || outcome === 'failure' ? 2 : 1;
+      const calls = ['success', 'failure', 'ignored sender'].includes(outcome) ? 2 : 1;
       expect(fetchEvent).toHaveBeenCalledTimes(calls);
       await vi.advanceTimersByTimeAsync(60_000);
       expect(fetchEvent).toHaveBeenCalledTimes(calls);
       expect(vi.getTimerCount()).toBe(0);
       expect(receiptReadTs(room, room, id, -1)).toBe(
-        outcome === 'success' ? 300 : outcome === 'sync delivery' ? 280 : -1
+        outcome === 'success' || outcome === 'ignored sender'
+          ? 300
+          : outcome === 'sync delivery'
+            ? 280
+            : -1
       );
     } finally {
-      owner.abort();
+      scheduler.abortAll();
       vi.useRealTimers();
     }
   }
 );
 
-it('cancels pending and active requests when leaving the room', async () => {
-  const { fetchEvent, owner, resolve, room, scheduler } = setup();
+it('cancels pending and active requests when stopping the engine', async () => {
+  const { fetchEvent, resolve, room, scheduler } = setup();
   const pending = deferred<ReturnType<typeof raw>>();
   fetchEvent.mockReturnValueOnce(pending.promise).mockReturnValueOnce(pending.promise);
   resolve('$cancelled-one', '$cancelled-two', '$queued');
   await vi.waitFor(() => expect(fetchEvent).toHaveBeenCalledTimes(2));
-  owner.abort();
+  scheduler.abortAll();
   expect(fetchEvent.mock.calls[0]?.[2]?.abortSignal?.aborted).toBe(true);
   pending.reject({ errcode: 'M_NOT_FOUND' });
   await vi.waitFor(() => expect(scheduler.pendingJobs()).toHaveLength(0));
   expect(fetchEvent).toHaveBeenCalledTimes(2);
   expect(receiptReadTs(room, room, '$cancelled-one', -1)).toBe(-1);
   fetchEvent.mockResolvedValueOnce(raw('$cancelled-one', 320));
-  resolveThreadReceiptTargets(
-    { scheduler, sessionId: 'session' },
-    room,
-    '$root',
-    new Set(['$cancelled-one']),
-    new AbortController().signal
-  );
+  resolve('$cancelled-one');
   await vi.waitFor(() => expect(receiptReadTs(room, room, '$cancelled-one', -1)).toBe(320));
 });
 
@@ -185,4 +182,39 @@ it('looks up ancestors beyond the fetched parent by their own IDs', async () => 
   await vi.waitFor(() => expect(scheduler.pendingJobs()).toHaveLength(0));
   expect(fetchEvent.mock.calls.map(([, id]) => id)).toEqual(['$target', '$vote']);
   expect(receiptReadTs(room, room, '$target', -1)).toBe(400);
+});
+
+it('shares a view lookup at interactive priority even when its first view unmounts', async () => {
+  const { room, engine, scheduler, fetchEvent } = setup();
+  const pending = deferred<ReturnType<typeof raw>>();
+  fetchEvent.mockReturnValue(pending.promise);
+  const jobs = [[room, '$root', new Set(['$shared'])]] as const;
+  const mount = () => renderHook(() => useResolveThreadReceiptTargets(engine as SyncEngine, jobs));
+  const compact = mount();
+  const space = mount();
+  try {
+    await vi.waitFor(() => expect(fetchEvent).toHaveBeenCalledOnce());
+    expect(scheduler.pendingJobs()[0]?.priority).toBe(1);
+    compact.unmount();
+    expect(fetchEvent.mock.calls[0]?.[2]?.abortSignal?.aborted).toBe(false);
+    pending.resolve(raw('$shared', 250));
+    await vi.waitFor(() => expect(receiptReadTs(room, room, '$shared', -1)).toBe(250));
+    expect(fetchEvent).toHaveBeenCalledOnce();
+  } finally {
+    space.unmount();
+    scheduler.abortAll();
+  }
+});
+
+it('looks past placeholder cached times and fetches two detached ancestors', async () => {
+  const { room, fetchEvent, resolve } = setup();
+  vi.mocked(loadCachedThreadEvent).mockResolvedValueOnce(raw('$reaction', 0));
+  vi.mocked(loadCachedRoomEvent).mockResolvedValueOnce(raw('$reaction', 0));
+  fetchEvent
+    .mockResolvedValueOnce(raw('$reaction', 400, '$vote', 'm.annotation'))
+    .mockResolvedValueOnce(raw('$vote', 300, '$poll', 'm.reference'))
+    .mockResolvedValueOnce(raw('$poll', 0)); // Parent timestamps are not evidence.
+  resolve('$reaction');
+  await vi.waitFor(() => expect(receiptReadTs(room, room, '$reaction', -1)).toBe(400));
+  expect(fetchEvent.mock.calls.map(([, id]) => id)).toEqual(['$reaction', '$vote', '$poll']);
 });

@@ -409,6 +409,63 @@ describe('keepRedactionsInSavedSync', () => {
     }
   });
 
+  it('flushes a queued receipt write on pagehide even while visible and moving', async () => {
+    const page = new EventTarget();
+    vi.stubGlobal('window', page);
+    let moving = false;
+    const { store, finishSaves, observe, stop } = makeReceiptClient(() => moving);
+    try {
+      observe('$one');
+      await finishSaves();
+      moving = true;
+      observe('$two');
+      expect(store.save).toHaveBeenCalledOnce();
+      page.dispatchEvent(new Event('pagehide'));
+      expect(store.save).toHaveBeenCalledTimes(2);
+      await finishSaves();
+    } finally {
+      stop();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('saves a newly stamped live receipt without an earlier detached target stamp', async () => {
+    keepEveryReceiptInSavedSync();
+    const accumulator = new SyncAccumulator();
+    const { mx, store, finishSaves } = makeClient();
+    Object.assign(store, { backend: { syncAccumulator: accumulator } });
+    const stop = keepRedactionsInSavedSync(mx);
+    const response = (eventId: string) => {
+      const batch = syncOf([raw(eventId, text('Reply'))], 'prev', eventId);
+      batch.rooms.join[ROOM]!.ephemeral = {
+        events: [
+          {
+            type: 'm.receipt',
+            content: {
+              [eventId]: { 'm.read': { [ME]: { ts: 500 } } },
+            },
+          },
+        ],
+      };
+      return batch;
+    };
+    try {
+      accumulator.accumulate(response('from-db'), true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.save).not.toHaveBeenCalled();
+      const live = response('$live');
+      accumulator.accumulate(live);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.save).toHaveBeenCalledExactlyOnceWith(true);
+      await finishSaves();
+      accumulator.accumulate(live);
+      await vi.advanceTimersByTimeAsync(CHANGE_SAVE_GAP_MS);
+      expect(store.save).toHaveBeenCalledOnce();
+    } finally {
+      stop();
+    }
+  });
+
   it('flushes a receipt stamp queued behind an active save when the page hides', async () => {
     const page = Object.assign(new EventTarget(), { visibilityState: 'visible' });
     vi.stubGlobal('document', page);

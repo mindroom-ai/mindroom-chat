@@ -395,7 +395,7 @@ export const createSyncEngine = ({
           room,
           threadId,
           eventIds,
-          effectiveScheduler.abortSignal()
+          { priority: 3 }
         );
     });
     recountEncryptedRooms(mx);

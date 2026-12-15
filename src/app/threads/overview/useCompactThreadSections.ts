@@ -157,7 +157,7 @@ export const useCompactThreadSections = ({
     }
     return jobs;
   }, [engine, result, room, running, threadRecordMap]);
-  useResolveThreadReceiptTargets(running ? engine : undefined, room, receiptJobs);
+  useResolveThreadReceiptTargets(running ? engine : undefined, receiptJobs);
   useLayoutEffect(() => {
     if (paused) return;
     if (result)

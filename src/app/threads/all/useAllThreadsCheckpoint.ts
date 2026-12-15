@@ -26,7 +26,7 @@ import { useResolveThreadReceiptTargets } from '../../event-store/threads/useRes
 import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { onSyncedEdit } from '../../matrix/client/syncedEdits';
-import { onReceiptTargetTsChange } from '../../matrix/receiptReadTs';
+import { exactThreadReceiptState, onReceiptTargetTsChange } from '../../matrix/receiptReadTs';
 import { onSeenThreadRootsChange } from '../../matrix/seenThreadRoots';
 import type { ScrollAnchorMemory, ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
 import {
@@ -327,7 +327,15 @@ export function useAllThreadsCheckpoint({
           }
         }
         // Space adds missing cards only. Even a live stub owns its signals and counts.
-        if (live && !global) return;
+        if (live && !global) {
+          if (live.isUnread) {
+            const { missingTargets } = exactThreadReceiptState(room, userId, id, {
+              thread: room.getThread(id),
+            });
+            if (missingTargets.size) receiptJobs.push([room, id, missingTargets]);
+          }
+          return;
+        }
         const {
           entry,
           local: hydrated,
@@ -362,7 +370,7 @@ export function useAllThreadsCheckpoint({
     windowVersion,
   ]);
 
-  useResolveThreadReceiptTargets(paused ? undefined : visit.engine, visit, merged.receiptJobs);
+  useResolveThreadReceiptTargets(paused ? undefined : visit.engine, merged.receiptJobs);
 
   useWorkflowDeadline(refreshWindow, paused ? undefined : merged.workflowDeadline);
 

@@ -379,10 +379,12 @@ export const keepRedactionsInSavedSync = (
   };
 
   // A hidden page may be closed or frozen before its gap ends.
-  const onVisibilityChange = () => {
-    if (document.visibilityState !== 'hidden') return;
+  const flushQueuedSave = () => {
     if (inFlightSave && gapAfterThisOne !== undefined) gapAfterThisOne = 0;
-    else if (waiting !== undefined) requestSave(0);
+    else if (waiting !== undefined) requestSave(0, false, true);
+  };
+  const onVisibilityChange = () => {
+    if (document.visibilityState === 'hidden') flushQueuedSave();
   };
 
   closeFlushes.set(mx, async () => {
@@ -394,9 +396,7 @@ export const keepRedactionsInSavedSync = (
     // Only drain a follow-up that was already requested at close time.
     if (followUp && !stopped) await inFlightSave;
   });
-  const stopReceiptStamps = onSavedReceiptTargetStamped((client) => {
-    if (client === mx) requestSave(CHANGE_SAVE_GAP_MS);
-  });
+  const stopReceiptStamps = onSavedReceiptTargetStamped(mx, () => requestSave(CHANGE_SAVE_GAP_MS));
   mx.on(ClientEvent.Event, onEvent);
   mx.on(ClientEvent.AccountData, onAccountData);
   mx.on(RoomEvent.AccountData, onRoomAccountData);
@@ -405,8 +405,10 @@ export const keepRedactionsInSavedSync = (
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', onVisibilityChange);
   }
+  if (typeof window !== 'undefined') window.addEventListener('pagehide', flushQueuedSave);
   return () => {
     stopped = true;
+    if (typeof window !== 'undefined') window.removeEventListener('pagehide', flushQueuedSave);
     closeFlushes.delete(mx);
     stopReceiptStamps();
     dropWaitingSave();

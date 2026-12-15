@@ -3977,6 +3977,41 @@ it('does not turn a complete Space omission into a shared deletion', async () =>
   }
 });
 
+it('recovers receipt targets on a live unread Space card', async () => {
+  const { multi, room, store } = coldVisit();
+  const { client: mx } = room;
+  const stop = keepUnthreadedReceiptEvents(mx);
+  const key = getCrossRoomThreadIndexKey(ORCHARD, '$root');
+  const live = { ...liveBench(room, '$root'), isUnread: true };
+  const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue({
+    ...reply('$off-timeline', 300, 'Reply').event,
+    room_id: ORCHARD,
+  });
+  store.set(crossRoomThreadIndexAtom, {
+    ...store.get(crossRoomThreadIndexAtom),
+    entries: new Map([[key, live]]),
+  });
+  mx.emit(
+    RoomEvent.Receipt,
+    new MatrixEvent({
+      type: 'm.receipt',
+      content: {
+        '$off-timeline': { 'm.read': { [ME]: { thread_id: '$root', ts: 500 } } },
+      },
+    }),
+    room
+  );
+  const view = multi('space');
+  try {
+    await waitFor(() => expect(view.result.current.checkpoint.entries).toContain(live));
+    await waitFor(() => expect(exactThreadReceiptState(room, ME, '$root').readUpToTs).toBe(300));
+    expect(fetch.mock.calls.map(([, id]) => id)).toEqual(['$off-timeline']);
+  } finally {
+    view.unmount();
+    stop();
+  }
+});
+
 it('keeps Space hydration local and drops its signals when the live stub arrives', async () => {
   const event = root();
   const edit = reply('$edit', 300, '* Rosemary', {

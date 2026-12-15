@@ -380,6 +380,9 @@ describe('unread counts of an encrypted room', () => {
         engine.start();
       }
       await vi.waitFor(() => expect(targetCalls()).toHaveLength(1));
+      expect(
+        engine.scheduler.pendingJobs().find((job) => job.kind === 'receipt-target')?.priority
+      ).toBe(3);
       if (mode === 'replaced') {
         const firstSignal = targetCalls()[0]?.[2]?.abortSignal;
         engine.stop();

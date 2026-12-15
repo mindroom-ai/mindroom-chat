@@ -6,7 +6,11 @@ import { rememberReceiptTargetTs } from '../receiptReadTs';
 import { getThreadUnread } from '../../event-store/threads/roomThreadList';
 import {
   keepEveryReceiptInSavedSync,
+  getReceiptTarget,
   readSavedReceiptEventTs,
+  receiptTargetEvents,
+  rememberObservedReceiptTarget,
+  rememberSavedReceiptTarget,
   SAVED_RECEIPT_EVENT_TS_KEY,
 } from './savedSyncReceipts';
 
@@ -396,4 +400,58 @@ describe('keepEveryReceiptInSavedSync', () => {
     );
     expect(readSavedReceiptEventTs(receiptFrom(live, '$unknown'))).toBeUndefined();
   });
+});
+
+it('validates bundled targets and prefers direct events', () => {
+  const rootId = '$root';
+  const event = (id: string, parent: string, type = 'm.thread', roomId = ROOM_ID) => ({
+    event_id: id,
+    origin_server_ts: 200,
+    room_id: roomId,
+    content: { 'm.relates_to': { rel_type: type, event_id: parent } },
+  });
+  const title = event('$title', rootId);
+  const preview = {
+    ...event('$preview', rootId),
+    unsigned: {
+      'm.relations': {
+        'm.replace': event('$bad-edit', '$other', 'm.replace'),
+      },
+    },
+  };
+  const root = {
+    event_id: rootId,
+    unsigned: {
+      'm.relations': {
+        'm.thread': {
+          latest_event: preview,
+          'io.mindroom.latest_reply': event('$bad-reply', '$other'),
+          'io.mindroom.title': title,
+        },
+        'm.replace': event('$foreign-edit', rootId, 'm.replace', '!elsewhere:example.org'),
+      },
+    },
+  };
+  const direct = { ...preview, origin_server_ts: 150 };
+  expect(receiptTargetEvents(ROOM_ID, [root], [direct])).toEqual(
+    new Map<string, Record<string, unknown>>([
+      [rootId, root],
+      ['$preview', direct],
+      ['$title', title],
+    ])
+  );
+});
+
+it('preserves existing evidence when observing another copy of the target', () => {
+  const mx = createClient({ baseUrl: 'https://example.org', userId: READER });
+  const room = new Room(ROOM_ID, mx, READER);
+  const target = { ts: 200, threadId: '$root' };
+  rememberSavedReceiptTarget(room, '$saved', target);
+  expect(
+    rememberObservedReceiptTarget(room, '$saved', { ts: 900, threadId: '$foreign' }, true)
+  ).toBe(false);
+  expect(getReceiptTarget(room, '$saved')).toEqual(target);
+  rememberSavedReceiptTarget(room, '$unscoped', { ts: 200 });
+  expect(rememberObservedReceiptTarget(room, '$unscoped', target)).toBe(true);
+  expect(getReceiptTarget(room, '$unscoped')).toEqual(target);
 });

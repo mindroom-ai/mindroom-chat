@@ -76,7 +76,7 @@ export const keepUnthreadedReceiptEvents = (mx: MatrixClient): (() => void) => {
     if (event.status || (!event.getRelation() && !event.getUnsigned()['m.relations'])) return;
     const room = mx.getRoom(event.getRoomId());
     if (!room) return;
-    const candidates = receiptTargetEvents([event.event]);
+    const candidates = receiptTargetEvents(room.roomId, [event.event]);
     for (const [id, raw] of candidates) {
       const ts = raw.origin_server_ts;
       const owner = receiptTargetThreadId(
@@ -148,8 +148,9 @@ const recordReceiptTarget = (
   const target = { ts, threadId };
   const previous = getReceiptTarget(room, id);
   const kept = namedEvents.get(room);
-  if (speculative && !kept?.asked.has(id)) rememberObservedReceiptTarget(room, id, target);
-  else rememberSavedReceiptTarget(room, id, target);
+  if (speculative) {
+    if (!rememberObservedReceiptTarget(room, id, target, kept?.asked.has(id))) return;
+  } else rememberSavedReceiptTarget(room, id, target);
   if (previous?.ts === ts && previous.threadId === threadId) return;
   stampAccumulatedReceiptTarget(room, id, target);
   if (kept?.asked.has(id)) {

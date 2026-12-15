@@ -52,18 +52,28 @@ export const rememberSavedReceiptTarget = (room: Room, id: string, target: Recei
   observedTargetsByRoom.get(room)?.delete(id);
 };
 
-export const rememberObservedReceiptTarget = (room: Room, id: string, target: ReceiptTarget) => {
-  if (savedTargetsByRoom.get(room)?.has(id)) {
+export const rememberObservedReceiptTarget = (
+  room: Room,
+  id: string,
+  target: ReceiptTarget,
+  pin = false
+): boolean => {
+  const saved = savedTargetsByRoom.get(room)?.get(id);
+  if (saved || pin) {
+    if (saved && (saved.threadId !== undefined || saved.ts !== target.ts)) return false;
     rememberSavedReceiptTarget(room, id, target);
-    return;
+  } else {
+    const targets = observedTargetsByRoom.get(room) ?? new Map<string, ReceiptTarget>();
+    observedTargetsByRoom.set(room, targets);
+    targets.set(id, target);
+    if (targets.size > 512) targets.delete(targets.keys().next().value!);
   }
-  const targets = observedTargetsByRoom.get(room) ?? new Map<string, ReceiptTarget>();
-  observedTargetsByRoom.set(room, targets);
-  targets.set(id, target);
-  if (targets.size > 512) targets.delete(targets.keys().next().value!);
+  return true;
 };
-
 const observingClients = new WeakMap<SyncAccumulator, MatrixClient>();
+const accumulatorOf = (mx: MatrixClient | undefined) =>
+  (mx?.store as { backend?: { syncAccumulator?: SyncAccumulator } } | undefined)?.backend
+    ?.syncAccumulator;
 
 const stamp = (entry: ReceiptEntry, { ts, threadId }: ReceiptTarget): boolean => {
   const scope = entry.data.thread_id;
@@ -77,17 +87,21 @@ const stamp = (entry: ReceiptEntry, { ts, threadId }: ReceiptTarget): boolean =>
 };
 
 const stampListeners = new Set<(mx: MatrixClient) => void>();
-export const onSavedReceiptTargetStamped = (listener: (mx: MatrixClient) => void) => {
-  stampListeners.add(listener);
+export const onSavedReceiptTargetStamped = (mx: MatrixClient, listener: () => void) => {
+  const sync = accumulatorOf(mx);
+  if (sync) observingClients.set(sync, mx);
+  const notify = (client: MatrixClient) => {
+    if (client === mx) listener();
+  };
+  stampListeners.add(notify);
   return () => {
-    stampListeners.delete(listener);
+    stampListeners.delete(notify);
   };
 };
 
 export const stampAccumulatedReceiptTarget = (room: Room, id: string, target: ReceiptTarget) => {
   const { client, roomId } = room;
-  const sync = (client?.store as { backend?: { syncAccumulator?: SyncAccumulator } } | undefined)
-    ?.backend?.syncAccumulator;
+  const sync = accumulatorOf(client);
   if (!sync) return;
   observingClients.set(sync, client);
   const receipts = savedRoom(sync, roomId)?._receipts;
@@ -132,26 +146,42 @@ const bundlesOf = (event: Record<string, unknown>) => {
   return isRecord(relations) ? relations : undefined;
 };
 
-/** Index timeline events and the non-timeline replies and edits they carry in bundles. */
-export const receiptTargetEvents = (...lists: (readonly unknown[] | undefined)[]) => {
+/** Index direct events first, then validated detached replies, titles and edits. */
+export const receiptTargetEvents = (
+  roomId: string | undefined,
+  ...lists: (readonly unknown[] | undefined)[]
+) => {
   const events = new Map<string, Record<string, unknown>>();
-  const add = (raw: unknown) => {
-    if (isRecord(raw) && typeof raw.event_id === 'string' && !events.has(raw.event_id))
-      events.set(raw.event_id, raw);
+  const add = (raw: unknown, parent?: string, relType?: string) => {
+    if (
+      !isRecord(raw) ||
+      typeof raw.event_id !== 'string' ||
+      (typeof raw.room_id === 'string' && raw.room_id !== roomId)
+    )
+      return;
+    if (relType) {
+      const relation = relationOf(raw);
+      if (relation?.type !== relType || relation.id !== parent) return;
+    }
+    if (!events.has(raw.event_id)) events.set(raw.event_id, raw);
+    return raw.event_id;
   };
   for (const list of lists)
-    for (const item of list ?? []) {
-      const raw = isRecord(item) && isRecord(item.event) ? item.event : item;
-      if (!isRecord(raw)) continue;
-      const thread = bundlesOf(raw)?.['m.thread'];
-      for (const event of isRecord(thread)
-        ? [raw, thread.latest_event, thread['io.mindroom.latest_reply']]
-        : [raw]) {
-        if (!isRecord(event)) continue;
-        add(event);
-        add(bundlesOf(event)?.['m.replace']);
-      }
+    for (const item of list ?? []) add(isRecord(item) && isRecord(item.event) ? item.event : item);
+  for (const [id, root] of [...events]) {
+    const bundles = bundlesOf(root);
+    add(bundles?.['m.replace'], id, 'm.replace');
+    const thread = bundles?.['m.thread'];
+    if (!isRecord(thread)) continue;
+    for (const preview of [
+      thread.latest_event,
+      thread['io.mindroom.latest_reply'],
+      thread['io.mindroom.title'],
+    ]) {
+      const child = add(preview, id, 'm.thread');
+      if (child && isRecord(preview)) add(bundlesOf(preview)?.['m.replace'], child, 'm.replace');
     }
+  }
   return events;
 };
 
@@ -196,11 +226,12 @@ const sanitizeReceiptData = (
 /** Stamps exact evidence before sync timeline events are pruned. */
 export const preserveReceiptEventTimestamps = (
   accumulator: unknown,
+  roomId: string,
   timeline?: readonly unknown[],
   previous?: readonly unknown[],
   liveRoom?: Room
-): void => {
-  if (!(accumulator instanceof ReceiptAccumulator)) return;
+): boolean => {
+  if (!(accumulator instanceof ReceiptAccumulator)) return false;
   const saved = savedReceipts.get(accumulator);
   const native = accumulator as unknown as {
     allUnthreaded?: () => Iterable<[string, ReceiptEntry]>;
@@ -209,8 +240,9 @@ export const preserveReceiptEventTimestamps = (
   const entries = saved
     ? [...saved.values()]
     : [...(native.allUnthreaded?.() ?? []), ...(native.allThreaded?.() ?? [])].map(([, r]) => r);
-  if (entries.every((entry) => readSavedReceiptEventTs(entry.data) !== undefined)) return;
-  const events = receiptTargetEvents(timeline, previous);
+  if (entries.every((entry) => readSavedReceiptEventTs(entry.data) !== undefined)) return false;
+  const events = receiptTargetEvents(roomId, timeline, previous);
+  let stamped = false;
   for (const entry of entries) {
     const event = events.get(entry.eventId);
     const ts = event?.origin_server_ts;
@@ -219,12 +251,18 @@ export const preserveReceiptEventTimestamps = (
       typeof ts === 'number' &&
       Number.isFinite(ts) &&
       stamp(entry, { ts, threadId: receiptTargetThreadId(event, (id) => events.get(id)) })
-    )
+    ) {
+      stamped = true;
       continue;
+    }
     if (!liveRoom) continue;
     const target = getReceiptTarget(liveRoom, entry.eventId);
-    if (target && stamp(entry, target)) rememberSavedReceiptTarget(liveRoom, entry.eventId, target);
+    if (target && stamp(entry, target)) {
+      stamped = true;
+      rememberSavedReceiptTarget(liveRoom, entry.eventId, target);
+    }
   }
+  return stamped;
 };
 
 function consumeEphemeralEvents(this: ReceiptAccumulator, events: IMinimalEvent[] | undefined) {
@@ -304,7 +342,17 @@ export const keepEveryReceiptInSavedSync = (): void => {
       isRecord(data.timeline) && Array.isArray(data.timeline.events)
         ? data.timeline.events
         : undefined;
-    const liveRoom = observingClients.get(this)?.getRoom(roomId);
-    preserveReceiptEventTimestamps(room?._receipts, incoming, prevTimeline, liveRoom ?? undefined);
+    const client = observingClients.get(this);
+    const liveRoom = client?.getRoom(roomId);
+    const stamped = preserveReceiptEventTimestamps(
+      room?._receipts,
+      roomId,
+      incoming,
+      prevTimeline,
+      liveRoom ?? undefined
+    );
+    // Do not save a partial batch from inside accumulateJoinState.
+    if (!fromDatabase && stamped && client)
+      queueMicrotask(() => stampListeners.forEach((listener) => listener(client)));
   };
 };

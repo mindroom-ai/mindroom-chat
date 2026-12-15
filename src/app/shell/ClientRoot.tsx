@@ -437,13 +437,17 @@ const closingSessions = new Map<string, Promise<void>>();
 const closeSessionClient = (sessionId: string, client: MatrixClient) => {
   const flush = clientsLeavingAfterLogout.has(client)
     ? flushMindroomBeforeRevoke(client)
-    : Promise.allSettled([flushMindroomBeforeRevoke(client), flushSavedSyncBeforeClose(client)]);
-  const closing = flush
-    .then(() => undefined)
-    .finally(() => {
-      closingSessions.delete(sessionId);
-      closeClient(client);
-    });
+    : Promise.allSettled([
+        flushMindroomBeforeRevoke(client),
+        flushSavedSyncBeforeClose(client),
+      ]).then((results) => {
+        const failed = results.find((result) => result.status === 'rejected');
+        if (failed) throw failed.reason;
+      });
+  const closing = flush.finally(() => {
+    closingSessions.delete(sessionId);
+    closeClient(client);
+  });
   closingSessions.set(sessionId, closing);
   void closing.catch((error: unknown) => {
     // eslint-disable-next-line no-console
