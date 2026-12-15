@@ -486,7 +486,8 @@ function ColumnsFixture() {
                     viewModel={viewModel}
                     onClick={spaceColumns ? () => setThreadOpen(true) : openThread}
                     attachment={
-                      shortColumn && id === '1' && (
+                      shortColumn &&
+                      id === '1' && (
                         <div style={{ blockSize: '180px' }}>
                           <button type="button">Join live call</button>
                         </div>
