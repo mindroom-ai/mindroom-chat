@@ -78,7 +78,9 @@ test.describe('live shell i18n', () => {
       await expect(page.getByRole('button', { name: 'Threads', exact: true })).toBeVisible(
         language === 'en' ? undefined : { timeout: 30_000 }
       );
-      await expect(homeNav.getByRole('heading', { level: 2, name: home, exact: true })).toBeVisible();
+      await expect(
+        homeNav.getByRole('heading', { level: 2, name: home, exact: true })
+      ).toBeVisible();
       await expect(railSearch).toBeVisible();
 
       const dialog = page.getByRole('dialog', { name: palette, exact: true });
