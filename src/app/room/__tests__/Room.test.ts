@@ -45,8 +45,6 @@ type MockComputerPanelProps = {
   requestedAgent?: { userId: string };
   onInteractionChange?: (interaction: { agentUserId?: string; locked: boolean }) => void;
   onClose?: () => void;
-  expanded?: boolean;
-  onToggleExpanded?: () => void;
   agents: Array<{ userId: string; name: string; serverUrl?: string }>;
   continuationReady?: boolean;
   apiUrl: string;
@@ -107,8 +105,6 @@ const { mx, navigateRoomMock, navigateRoomThreadMock, removeRecentThreadMock, ro
         | {
             event: MatrixEvent;
             onClose: () => void;
-            expanded: boolean;
-            onToggleExpanded: () => void;
           },
       workflowPanelProps: undefined as
         | undefined
@@ -343,12 +339,7 @@ vi.mock('../../computer/ComputerPanel', () => ({
 }));
 
 vi.mock('../../canvas/RoomCanvasPanel', () => ({
-  RoomCanvasPanel: (props: {
-    event: MatrixEvent;
-    onClose: () => void;
-    expanded: boolean;
-    onToggleExpanded: () => void;
-  }) => {
+  RoomCanvasPanel: (props: { event: MatrixEvent; onClose: () => void }) => {
     roomState.canvasPanelProps = props;
     return React.createElement('mock-canvas-panel');
   },
@@ -884,32 +875,7 @@ describe('Room', { timeout: 30_000 }, () => {
     expect(canvasOpen()).toBe(true);
     expect(roomState.canvasPanelProps?.event).toBe(request);
     expect(roomState.setPeopleDrawer).toHaveBeenCalledWith(false);
-    // Expanding gives the canvas the conversation's column; the conversation stays under it, out
-    // of sight, so it marks nothing read meanwhile.
-    const conversationShown = () => conversationShownIn(renderer!);
-    expect(roomState.canvasPanelProps?.expanded).toBe(false);
-    expect(conversationShown()).toBe(true);
-    await act(async () => roomState.canvasPanelProps?.onToggleExpanded());
-    expect(roomState.canvasPanelProps?.expanded).toBe(true);
-    expect(conversationShown()).toBe(false);
-    await act(async () => roomState.canvasPanelProps?.onToggleExpanded());
-    expect(conversationShown()).toBe(true);
-    // Closing an expanded canvas brings the conversation back and resets Expand.
-    await act(async () => roomState.canvasPanelProps?.onToggleExpanded());
-    await act(async () => roomState.canvasPanelProps?.onClose());
-    expect(conversationShown()).toBe(true);
-    await act(async () => {
-      emitAction('show_canvas', { canvas });
-    });
-    expect(roomState.canvasPanelProps?.expanded).toBe(false);
-    // Tablets follow the same rule as desktops.
-    roomState.screenSize = 'Tablet';
-    await act(async () => renderer!.update(React.createElement(Room)));
-    await act(async () => roomState.canvasPanelProps?.onToggleExpanded());
-    expect(conversationShown()).toBe(false);
-    await act(async () => roomState.canvasPanelProps?.onToggleExpanded());
-    roomState.screenSize = 'Desktop';
-    await act(async () => renderer!.update(React.createElement(Room)));
+    expect(conversationShownIn(renderer!)).toBe(true);
 
     await act(async () => {
       emitAction('open_panel', { panel: 'members' });
@@ -1032,7 +998,6 @@ describe('Room', { timeout: 30_000 }, () => {
     await act(async () => undefined);
     expect(room.canvasOpen()).toBe(true);
     expect(roomState.canvasPanelProps?.event).toBe(canvas);
-    expect(roomState.canvasPanelProps?.expanded).toBe(true);
     expect(room.conversationShown()).toBe(false);
     await room.unmount();
   });
@@ -1422,56 +1387,6 @@ describe('Room', { timeout: 30_000 }, () => {
       if (originalStorage) Object.defineProperty(globalThis, 'localStorage', originalStorage);
       else Reflect.deleteProperty(globalThis, 'localStorage');
     }
-  });
-
-  it("an expanded computer takes the conversation's column without reconnecting", async () => {
-    roomState.clientConfig = {
-      mindroom: { computers: { apiUrl: 'https://computer.example.org' } },
-    };
-    roomState.members = [{ membership: 'join', userId: '@mindroom_helper:example.org' }];
-    roomState.search = '?threadId=%24thread';
-    const { Room } = await import('../Room');
-    let renderer: ReturnType<typeof create>;
-    await act(async () => {
-      renderer = create(React.createElement(Room));
-    });
-    const roomViewShown = () => conversationShownIn(renderer!);
-    await act(async () => roomState.roomViewProps?.onComputerToggle?.());
-    expect(roomState.computerPanelProps?.expanded).toBe(false);
-    expect(roomViewShown()).toBe(true);
-
-    expect(computerWrapper(renderer!).props.style).toEqual({ width: 672 });
-    expect(renderer!.root.findAllByProps({ role: 'separator' })).toHaveLength(1);
-
-    await act(async () => roomState.computerPanelProps?.onToggleExpanded?.());
-    expect(roomState.computerPanelProps?.expanded).toBe(true);
-    expect(roomViewShown()).toBe(false);
-    expect(roomState.panelDisposals).toBe(0);
-    // The panel fills the room: full width and no resize handle.
-    expect(computerWrapper(renderer!).props.style).toEqual({ width: '100%' });
-    expect(renderer!.root.findAllByProps({ role: 'separator' })).toHaveLength(0);
-
-    await act(async () => roomState.computerPanelProps?.onToggleExpanded?.());
-    expect(roomState.computerPanelProps?.expanded).toBe(false);
-    expect(roomViewShown()).toBe(true);
-    expect(roomState.panelDisposals).toBe(0);
-    expect(computerWrapper(renderer!).props.style).toEqual({ width: 672 });
-    expect(renderer!.root.findAllByProps({ role: 'separator' })).toHaveLength(1);
-
-    // Closing the computer forgets the expansion.
-    await act(async () => roomState.computerPanelProps?.onToggleExpanded?.());
-    await act(async () => roomState.computerPanelProps?.onClose?.());
-    expect(roomViewShown()).toBe(true);
-    await act(async () => roomState.roomViewProps?.onComputerToggle?.());
-    expect(roomState.computerPanelProps?.expanded).toBe(false);
-    expect(roomViewShown()).toBe(true);
-
-    // Phones already show the computer full screen: no Expand toggle.
-    roomState.screenSize = 'Mobile';
-    await act(async () => renderer.update(React.createElement(Room)));
-    expect(roomState.computerPanelProps?.onToggleExpanded).toBeUndefined();
-
-    await act(async () => renderer!.unmount());
   });
 
   it("hides the conversation under the phone's full-screen computer without reconnecting", async () => {

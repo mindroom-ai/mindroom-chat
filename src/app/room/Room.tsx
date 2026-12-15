@@ -547,8 +547,6 @@ function RoomContent() {
               requestedAgent={computer.requestedAgent}
               onInteractionChange={reportInteraction}
               onClose={closeComputer}
-              expanded={layout === 'filled'}
-              onToggleExpanded={mobile ? undefined : () => toggleFilled('computer')}
             />
           </ResizablePanel>
         ),
@@ -566,8 +564,7 @@ function RoomContent() {
             room={room}
             event={canvas.event}
             onClose={closeCanvas}
-            expanded={layout === 'filled'}
-            onToggleExpanded={() => toggleFilled('canvas')}
+            fullWidth={layout === 'filled'}
             libraries={clientConfig.mindroom?.canvas?.libraries === true}
             remote={clientConfig.mindroom?.canvas?.remoteAssets === true}
           />
@@ -848,9 +845,6 @@ function RoomContent() {
     };
   }, [navigateRoom, navigateRoomThread, request, roomId, store, subagentsShown]);
   const folded = layout === 'folded';
-  function toggleFilled(id: string) {
-    setLayout(id, layout === 'filled' ? 'beside' : 'filled');
-  }
   // What a plugin's code may do with its panels here (useRoomSidePanel). It may call long after it
   // got these, once a save ends, say: they act on the room and the panel shown then, and not at all
   // once this page has gone.

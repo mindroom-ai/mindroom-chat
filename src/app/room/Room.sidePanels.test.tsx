@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useContext, useEffect, useLayoutEffect } from 'react';
 import { getDefaultStore, type PrimitiveAtom } from 'jotai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MatrixEvent } from 'matrix-js-sdk';
 import type { ClientConfig } from '../config/useClientConfig';
 import {
   activeCallAtom,
@@ -87,8 +88,7 @@ const { mx, room, state } = vi.hoisted(() => {
       userId: '@alice:example.org',
       /** How many times the conversation mounted. */
       mounts: 0,
-      computer: undefined as { expanded?: boolean; onToggleExpanded?: () => void } | undefined,
-      canvas: undefined as { expanded?: boolean; onToggleExpanded?: () => void } | undefined,
+      loadedCanvases: new Map<string, MatrixEvent>(),
     },
     mx: {
       getSafeUserId: () => state.userId,
@@ -101,6 +101,7 @@ const { mx, room, state } = vi.hoisted(() => {
       getSyncState: () => 'SYNCING',
       on: (name: string, handler: (...args: unknown[]) => void) => listeners.set(name, handler),
       removeListener: (name: string) => listeners.delete(name),
+      off: (name: string) => listeners.delete(name),
     },
     room: {
       roomId: '!room:example.org',
@@ -109,10 +110,12 @@ const { mx, room, state } = vi.hoisted(() => {
       getMember: (userId: string) => members.find((member) => member.userId === userId),
       getThread: () => undefined,
       findEventById: (eventId: string) =>
-        ['$thread', '$other'].includes(eventId)
+        state.loadedCanvases.get(eventId) ??
+        (['$thread', '$other'].includes(eventId)
           ? { getId: () => eventId, isSending: () => false }
-          : undefined,
+          : undefined),
       on: () => undefined,
+      off: () => undefined,
       removeListener: () => undefined,
     },
   };
@@ -157,18 +160,13 @@ vi.mock('../members/useMembersDrawer', async () => {
 vi.mock('../computer/ComputerPanel', async () => {
   const { PanelHeaderControls } = await import('../ui/panels/PanelFrame');
   return {
-    ComputerPanel: (props: typeof state.computer) => {
-      state.computer = props;
-      return <PanelHeaderControls />;
-    },
+    ComputerPanel: ({ onClose }: { onClose: () => void }) => (
+      <aside aria-label="Computer panel">
+        <PanelHeaderControls onClose={onClose} closeLabel="Close computer" />
+      </aside>
+    ),
   };
 });
-vi.mock('../canvas/RoomCanvasPanel', () => ({
-  RoomCanvasPanel: (props: typeof state.canvas) => {
-    state.canvas = props;
-    return <div data-testid="room-canvas-panel" />;
-  },
-}));
 vi.mock('../calls/CallPanel', async () => {
   const { PanelHeaderControls } = await import('../ui/panels/PanelFrame');
   return { CallPanel: () => <PanelHeaderControls /> };
@@ -374,7 +372,7 @@ const PANELS = ['computer', 'canvas', 'call', 'transcript', 'subagents', 'member
 type CorePanel = (typeof PANELS)[number];
 const TEST_IDS: Record<CorePanel, string> = {
   computer: 'resizable-computer-panel',
-  canvas: 'room-canvas-panel',
+  canvas: 'resizable-canvas-panel',
   call: 'resizable-call-panel',
   transcript: 'resizable-transcript-panel',
   subagents: 'resizable-subagents-panel',
@@ -491,8 +489,7 @@ describe('the side panels of a room', () => {
     state.userId = '@alice:example.org';
     localStorage.clear();
     state.mounts = 0;
-    state.computer = undefined;
-    state.canvas = undefined;
+    state.loadedCanvases.clear();
     state.roomId = room.roomId;
     state.threadId = '$thread';
     sketchSeen.frame = undefined;
@@ -1761,44 +1758,111 @@ describe('the side panels of a room', () => {
     expect(notes()).toBeNull();
   });
 
-  it('takes the focus out of the conversation as a panel fills the room', async () => {
-    await renderRoom();
-    await open('computer');
-    screen.getByRole('textbox', { name: 'Message' }).focus();
-    // As a browser that keeps the focus on a pressed button (Safari) leaves it in the composer.
-    await act(async () => state.computer?.onToggleExpanded?.());
-    expect(hidden()).toBe(true);
-    expect(document.activeElement).toBe(document.body);
-  });
+  it.each([
+    ['computer', 'Computer', 'Resize computer panel'],
+    ['canvas', 'Canvas', 'Resize canvas'],
+  ] as const)(
+    '%s fills, folds and crosses breakpoints without remounting',
+    async (id, label, resize) => {
+      const showRoom = await renderRoom();
+      await open(id);
+      const panel = screen.getByTestId(TEST_IDS[id]);
+      const content = () =>
+        id === 'canvas'
+          ? within(panel).getByTitle('Choose')
+          : within(panel).getByLabelText('Computer panel');
+      if (id === 'canvas') await within(panel).findByTitle('Choose');
+      const mounted = content();
+      const width = panel.style.width;
+      const fillName = `Fill the room with ${label}`;
+      const foldName = `Fold ${label} to the edge`;
+      const fill = () => screen.getByRole('button', { name: fillName });
+      const splitter = () => screen.queryByRole('separator', { name: resize });
+      expect(fill().getAttribute('aria-pressed')).toBe('false');
+      expect(splitter()).not.toBeNull();
 
-  it('fills the room with the computer from its own Expand, as from its Fill', async () => {
-    await renderRoom();
-    await open('computer');
-    await act(async () =>
-      screen.getByRole('button', { name: 'Fill the room with Computer' }).click()
-    );
-    expect(hidden()).toBe(true);
-    // The frame and the computer's own Expand share the layout.
-    expect(state.computer?.expanded).toBe(true);
-    await act(async () => state.computer?.onToggleExpanded?.());
-    expect(hidden()).toBe(false);
-    expect(frameButton('Fill the room with Computer')?.getAttribute('aria-pressed')).toBe('false');
-  });
+      // Safari leaves focus in the composer when a button is clicked. Fill must move it out.
+      const composer = screen.getByRole('textbox', { name: 'Message' });
+      composer.focus();
+      expect(document.activeElement).toBe(composer);
+      await act(async () => fill().click());
+      expect(document.activeElement).toBe(document.body);
+      expect(hidden()).toBe(true);
+      expectParkedConversation();
+      expect(fill().getAttribute('aria-pressed')).toBe('true');
+      expect(panel.dataset.filled).toBe('true');
+      expect(panel.style.width).toBe('100%');
+      expect(splitter()).toBeNull();
+      await act(async () => fill().click());
+      expect(hidden()).toBe(false);
+      expect(panel.style.width).toBe(width);
+      expect(splitter()).not.toBeNull();
+
+      await act(async () => screen.getByRole('button', { name: foldName }).click());
+      expect(panel.dataset.folded).toBe('true');
+      expect(frameButton(fillName)).toBeNull();
+      await act(async () => screen.getByRole('button', { name: `Unfold ${label}` }).click());
+      expect(fill().getAttribute('aria-pressed')).toBe('false');
+      expect(panel.style.width).toBe(width);
+      expect(content()).toBe(mounted);
+
+      await showRoom(room.roomId, state.threadId, ScreenSize.Mobile);
+      expect(hidden()).toBe(true);
+      expect(panel.style.display).toBe('contents');
+      expect(splitter()).toBeNull();
+      expect(frameButton(fillName)).toBeNull();
+      expect(frameButton(foldName)).toBeNull();
+      expect(frameButton(`Expand ${id}`)).toBeNull();
+      expect(content()).toBe(mounted);
+
+      await showRoom(room.roomId, state.threadId, ScreenSize.Desktop);
+      expect(content()).toBe(mounted);
+      expect(panel.style.width).toBe(width);
+      await act(async () => fill().click());
+      await act(async () => screen.getByRole('button', { name: `Close ${id}` }).click());
+      expect(hidden()).toBe(false);
+      await open(id);
+      expect(fill().getAttribute('aria-pressed')).toBe('false');
+      expect(hidden()).toBe(false);
+    }
+  );
 
   it("keeps the computer filling the room when an agent shows it again, but shows an agent's new canvas beside", async () => {
     await renderRoom();
     await open('computer');
-    await act(async () => state.computer?.onToggleExpanded?.());
+    const pressFill = (label: string) =>
+      act(async () => screen.getByRole('button', { name: `Fill the room with ${label}` }).click());
+    await pressFill('Computer');
     await agentRequest('show_computer');
-    expect(state.computer?.expanded).toBe(true);
+    expect(frameButton('Fill the room with Computer')?.getAttribute('aria-pressed')).toBe('true');
     expect(hidden()).toBe(true);
 
     await open('canvas');
-    await act(async () => state.canvas?.onToggleExpanded?.());
+    await pressFill('Canvas');
     expect(hidden()).toBe(true);
-    await open('canvas');
-    expect(state.canvas?.expanded).toBe(false);
+    await agentRequest('show_canvas', { canvas: { title: 'Another canvas', html: '<p></p>' } });
+    expect(await screen.findByTitle('Another canvas')).toBeTruthy();
+    expect(frameButton('Fill the room with Canvas')?.getAttribute('aria-pressed')).toBe('false');
     expect(hidden()).toBe(false);
+  });
+
+  it('keeps a canvas opened from the Canvases page filled across breakpoints', async () => {
+    const listed = makeUiEvent({
+      action: 'show_canvas',
+      canvas: { title: 'Listed', html: '<p></p>' },
+    });
+    state.loadedCanvases.set('$request', listed);
+    const { requestCanvasOpen } = await import('../canvas/useCanvasOpenRequest');
+    requestCanvasOpen(room.roomId, '$request');
+    const showRoom = await renderRoom(ScreenSize.Mobile);
+    const page = await screen.findByTitle('Listed');
+    expect(screen.getByTestId(TEST_IDS.canvas).dataset.filled).toBe('true');
+    expect(hidden()).toBe(true);
+    expect(frameButton('Fill the room with Canvas')).toBeNull();
+
+    await showRoom(room.roomId, state.threadId, ScreenSize.Tablet);
+    expect(frameButton('Fill the room with Canvas')?.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTitle('Listed')).toBe(page);
   });
 
   it('gives the members no frame: their header button shows and hides them', async () => {

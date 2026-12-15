@@ -132,8 +132,7 @@ const render = (event: MatrixEvent, onClose = vi.fn()) =>
         room={room}
         event={event}
         onClose={onClose}
-        expanded={false}
-        onToggleExpanded={() => undefined}
+        fullWidth={false}
         libraries={false}
       />
     );

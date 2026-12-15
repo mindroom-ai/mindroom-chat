@@ -24,8 +24,8 @@ type RoomCanvasPanelProps = {
   room: Room;
   event: MatrixEvent;
   onClose: () => void;
-  expanded: boolean;
-  onToggleExpanded: () => void;
+  /** Keep the filled layout on phones, where there is no frame. */
+  fullWidth: boolean;
   libraries: boolean;
   /** The deployment lets pages load remote assets. */
   remote?: boolean;
@@ -50,8 +50,7 @@ function LoadedCanvasPanel({
   request,
   action,
   onClose,
-  expanded,
-  onToggleExpanded,
+  fullWidth,
   libraries,
   remote = false,
 }: Omit<RoomCanvasPanelProps, 'event'> & { request: MatrixEvent; action: ShowCanvas }) {
@@ -109,8 +108,6 @@ function LoadedCanvasPanel({
       remote={remote}
       onClose={onClose}
       onRetry={() => setAttempt((count) => count + 1)}
-      expanded={!mobile && expanded}
-      onToggleExpanded={mobile ? undefined : onToggleExpanded}
       version={
         versions.length > 1 && current >= 0
           ? { current: current + 1, total: versions.length }
@@ -138,7 +135,7 @@ function LoadedCanvasPanel({
       defaultWidth={CANVAS_DEFAULT_WIDTH}
       minContentWidth={CONVERSATION_MIN_WIDTH}
       maxPanelWidth={SIDE_PANEL_MAX_WIDTH}
-      fullWidth={expanded}
+      fullWidth={fullWidth}
       passthrough={mobile}
       resizeLabel={t('mindroomUi.canvas.resize')}
       collapseLabel={t('mindroomUi.canvas.close')}

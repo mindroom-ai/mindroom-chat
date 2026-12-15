@@ -353,32 +353,13 @@ describe('ComputerPanel', () => {
     expect(agentPicker().textContent).toBe('Second');
   });
 
-  it('shows Expand computer as a pressed toggle only when given one', async () => {
-    const onToggleExpanded = vi.fn();
-    const expandButton = () =>
-      container.querySelector<HTMLButtonElement>('[aria-label="Expand computer"]');
-
-    renderPanel({ onToggleExpanded, expanded: false });
-    await waitFor(() => expect(container.textContent).toContain('Watch mode'));
-    expect(expandButton()!.getAttribute('aria-pressed')).toBe('false');
-    await click(expandButton()!);
-    expect(onToggleExpanded).toHaveBeenCalledTimes(1);
-
-    renderPanel({ onToggleExpanded, expanded: true });
-    await waitFor(() => expect(expandButton()!.getAttribute('aria-pressed')).toBe('true'));
-
-    renderPanel({ onToggleExpanded: undefined });
-    await waitFor(() => expect(expandButton()).toBeNull());
-  });
-
-  it('uses PanelFrame Fill and Fold controls instead of a duplicate Expand button when framed', async () => {
+  it('uses the room frame controls when framed', async () => {
     const setLayout = vi.fn();
     const props: ComputerPanelProps = {
       agents: [{ userId: '@mindroom_helper:example.org', name: 'Helper' }],
       apiUrl: 'https://computer.example.org',
       mx: makeMatrixClient(),
       onClose: vi.fn(),
-      onToggleExpanded: vi.fn(),
       request: createGateway(),
       roomId: '!room:example.org',
       ScreenComponent: TestScreen,
@@ -414,7 +395,6 @@ describe('ComputerPanel', () => {
     renderPanel({
       agents,
       requestedAgent: { userId: agents[0]!.userId },
-      onToggleExpanded: vi.fn(),
     });
     await waitFor(() => expect(container.textContent).toContain('Watch mode'));
 
@@ -443,7 +423,6 @@ describe('ComputerPanel', () => {
         element.textContent?.trim()
     );
     expect(readingOrder).toEqual([
-      'Expand computer',
       'Close computer',
       'Agent',
       'computer-screen',

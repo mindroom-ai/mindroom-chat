@@ -1368,19 +1368,7 @@ describe('CanvasPanel', () => {
     expect(container.textContent).not.toContain('updated this panel');
   });
 
-  it('offers expanding the panel where the room allows it', () => {
-    const onToggleExpanded = vi.fn();
-    render({ onToggleExpanded });
-    act(() => button('[aria-label="Expand canvas"]').click());
-    expect(onToggleExpanded).toHaveBeenCalled();
-    expect(button('[aria-label="Expand canvas"]').getAttribute('aria-pressed')).toBe('false');
-    render({ onToggleExpanded, expanded: true });
-    expect(button('[aria-label="Expand canvas"]').getAttribute('aria-pressed')).toBe('true');
-    render({ onToggleExpanded: undefined });
-    expect(button('[aria-label="Expand canvas"]')).toBeNull();
-  });
-
-  it('uses the frame Fill and Fold controls inside a PanelFrame instead of a duplicate Expand button', () => {
+  it('uses the room frame controls when framed', () => {
     const setLayout = vi.fn();
     act(() => {
       root.render(
@@ -1393,7 +1381,6 @@ describe('CanvasPanel', () => {
             colorScheme="light"
             theme={FALLBACK_CANVAS_THEMES.light}
             onClose={vi.fn()}
-            onToggleExpanded={vi.fn()}
           />
         </PanelFrameProvider>
       );
