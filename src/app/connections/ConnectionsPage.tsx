@@ -8,6 +8,7 @@ import { Page, PageContent } from '../ui/page/Page';
 import { SequenceCard } from '../ui/SequenceCard';
 import { CONNECTIONS_PATH, ROOT_PATH } from '../routes/paths';
 import { isConnectionsAliasPath, isConnectionsHandoff } from '../routes/pathUtils';
+import { ConnectionsConfigStatus } from './ConnectionsConfigStatus';
 import { ConnectionsHost } from './ConnectionsHost';
 import { ConnectionsSettings } from './ConnectionsSettings';
 import { connectionsHandoffSupported } from './openConnections';
@@ -34,7 +35,7 @@ export function ConnectionsPage() {
 
 function BrowserHandoff({ hints }: { hints: string[] }) {
   const { t } = useTranslation();
-  const { urls, discovered, effective, pending } = useConnectionsHandoffServers();
+  const { urls, discovered, effective, pending, retry } = useConnectionsHandoffServers();
   const hint = hints.length === 1 ? hints[0] : undefined;
   const choices = hint === undefined ? urls : urls.filter((url) => url === hint);
   const bare = new URLSearchParams(useLocation().search).size === 0;
@@ -49,7 +50,7 @@ function BrowserHandoff({ hints }: { hints: string[] }) {
     attempt?.url && attempt.handOff === handOff && choices.includes(attempt.url)
       ? attempt
       : undefined;
-  if (!attempt && !pending && choices.length > 0) {
+  if (!attempt && !pending && !retry && choices.length > 0) {
     // Only auto-select a hinted server if account or operator trust covers it.
     // Only a bare legacy link prefers the effective server over the chooser.
     const automatic =
@@ -81,11 +82,13 @@ function BrowserHandoff({ hints }: { hints: string[] }) {
       <Text as="h1" size="L400">
         {t('settings.general.connections.sectionTitle')}
       </Text>
-      {choices.length === 0 && (
-        <Text size="T200" role="note">
-          {t('settings.general.connections.noBackend')}
-        </Text>
-      )}
+      <ConnectionsConfigStatus {...{ pending, retry }}>
+        {choices.length === 0 && (
+          <Text size="T200" role="note">
+            {t('settings.general.connections.noBackend')}
+          </Text>
+        )}
+      </ConnectionsConfigStatus>
       {choices.map((url) => (
         <Box key={url} gap="200" wrap="Wrap" alignItems="Center">
           <KitButton

@@ -23,6 +23,7 @@ import { KitButton } from '../ui/kit/Button';
 import { NativeSelect } from '../ui/kit/NativeSelect';
 import { Page } from '../ui/page/Page';
 import { SequenceCard } from '../ui/SequenceCard';
+import { ConnectionsConfigStatus } from './ConnectionsConfigStatus';
 import { ConnectionsBrowserFallback } from './ConnectionsSettings';
 import { openWorkspaceExternalLink } from './connectionsExternalBrowser';
 import type { ConnectionsTransport } from './connectionsTransport';
@@ -49,13 +50,13 @@ function SignedInConnections() {
   const openSettings = useSetAtom(settingsModalAtom);
   const origins = useConnectionsServerOrigins();
   const bundled = isBundledApp();
-  const { urls, pending } = useConnectionsHandoffServers(!bundled);
+  const { urls, pending, retry } = useConnectionsHandoffServers(!bundled);
   const choices = bundled ? origins : urls;
   // The first trusted list may arrive after saving a server in Settings. Remember that decision
   // for the visit, so a server disappearing or an ambiguous list shrinking never changes it.
   const [defaultOrigin, setDefaultOrigin] = useState<string | null>();
   const defaults = origins.length > 0 ? origins : choices;
-  if (!pending && defaultOrigin === undefined && defaults.length > 0) {
+  if (!pending && !retry && defaultOrigin === undefined && defaults.length > 0) {
     setDefaultOrigin(defaults.length === 1 ? (defaults[0] ?? null) : null);
   }
   const params = new URLSearchParams(search);
@@ -139,8 +140,10 @@ function SignedInConnections() {
           />
         ) : (
           <HostStatus {...{ onBack, serverPicker }}>
-            {(origin || (pending && !selected)) && <LoadingConnections />}
-            {!pending && !selected && <Text size="T300">{t(selectionMessage)}</Text>}
+            {origin && !pending && <LoadingConnections />}
+            <ConnectionsConfigStatus {...{ pending, retry }}>
+              {!selected && <Text size="T300">{t(selectionMessage)}</Text>}
+            </ConnectionsConfigStatus>
             {selected && !origin && (
               <ConnectionsBrowserFallback
                 key={selected}
@@ -148,7 +151,7 @@ function SignedInConnections() {
                 {...{ view, agentName }}
               />
             )}
-            {!pending && origins.length === 0 && (
+            {!pending && !retry && origins.length === 0 && (
               <KitButton
                 onClick={() =>
                   openSettings({

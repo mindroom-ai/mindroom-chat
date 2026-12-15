@@ -68,6 +68,7 @@ describe('client configuration loading', () => {
       cache: 'no-store',
       credentials: 'same-origin',
       redirect: 'manual',
+      signal: expect.any(AbortSignal),
     });
   });
 
@@ -163,7 +164,7 @@ describe('client configuration loading', () => {
 
     expect(renderedConfig).toEqual(cachedConfig);
     expect(renderer.root.findByType('span').children).toEqual(['Cached chats']);
-    expect(getAuthoritativeClientConfig()).toBe('unavailable');
+    expect(getAuthoritativeClientConfig()).toBeTypeOf('function');
     act(() => renderer.unmount());
   });
 

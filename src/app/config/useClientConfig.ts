@@ -6,7 +6,8 @@ import {
   type ReactNode,
 } from 'react';
 
-export type ClientConfigAuthority = ClientConfig | 'pending' | 'unavailable';
+// After a failed refresh, a mounted loader can supply its in-place retry instead of the sentinel.
+export type ClientConfigAuthority = ClientConfig | 'pending' | 'unavailable' | (() => void);
 
 const authorityContext = createContext<ClientConfigAuthority>('unavailable');
 const configContext = createContext<ClientConfig | undefined>(undefined);

@@ -25,5 +25,6 @@ export function useConnectionsHandoffServers(
     discovered: !trusted,
     effective,
     pending: config === 'pending',
+    retry: typeof config === 'function' ? config : undefined,
   };
 }

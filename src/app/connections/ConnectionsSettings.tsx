@@ -6,6 +6,7 @@ import { Box, Button, Text, color } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { SequenceCard } from '../ui/SequenceCard';
 import { SettingTile } from '../ui/SettingTile';
+import { ConnectionsConfigStatus } from './ConnectionsConfigStatus';
 import { useConnectionsHandoffServers } from './useConnectionsHandoffServers';
 import type { ConnectionsView } from '../routes/pathUtils';
 import { useOpenConnectionsPortal } from './useOpenConnectionsPortal';
@@ -13,7 +14,12 @@ import { useOpenConnectionsPortal } from './useOpenConnectionsPortal';
 /** Tile for opening the MindRoom Connections portal on the active server(s). */
 function ConnectedAccountsTile() {
   const { t } = useTranslation();
-  const { urls: backendUrls, discovered, pending } = useConnectionsHandoffServers(true, 'personal');
+  const {
+    urls: backendUrls,
+    discovered,
+    pending,
+    retry,
+  } = useConnectionsHandoffServers(true, 'personal');
   const openPortal = useOpenConnectionsPortal();
   const [blocked, setBlocked] = useState(false);
 
@@ -51,11 +57,13 @@ function ConnectedAccountsTile() {
             {backendUrl && discovered && <Text size="T200">{backendUrl}</Text>}
           </Box>
         ))}
-        {!pending && backendUrls.length === 0 && (
-          <Text size="T200" role="note">
-            {t('settings.general.connections.noBackend')}
-          </Text>
-        )}
+        <ConnectionsConfigStatus {...{ pending, retry }}>
+          {backendUrls.length === 0 && (
+            <Text size="T200" role="note">
+              {t('settings.general.connections.noBackend')}
+            </Text>
+          )}
+        </ConnectionsConfigStatus>
         {blocked && (
           <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
             {t('settings.general.connections.blocked')}

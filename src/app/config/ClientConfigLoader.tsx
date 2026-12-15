@@ -7,6 +7,9 @@ import {
   useOptionalClientConfig,
 } from './useClientConfig';
 import { trimTrailingSlash } from '../lib/common';
+import { abortDeadline } from '../lib/combineAbortSignals';
+import { DEFAULT_TIMEOUT_MS } from '../lib/mindroomHttp';
+import { untilAborted } from '../lib/mindroomRequestError';
 import { markPageStartup } from '../lib/startupTimeline';
 import {
   authenticationConfigurationLoaded,
@@ -97,20 +100,29 @@ const isAuthenticationResponse = (response: Response): boolean =>
 export const fetchClientConfig = async (
   basePath: string = DEFAULT_BASE_PATH
 ): Promise<ClientConfig> => {
-  const response = await fetch(`${basePath}/config.json`, {
-    method: 'GET',
-    cache: 'no-store',
-    credentials: 'same-origin',
-    // An authenticating proxy answers with a redirect to its login page; keep it visible.
-    redirect: 'manual',
-  });
-  if (isAuthenticationResponse(response)) throw new ClientConfigAuthenticationError();
-  if (!response.ok) throw new ClientConfigHttpError(response.status);
-  const config: unknown = await response.json();
-  if (!isConfigObject(config)) throw new Error('Client configuration must be a JSON object.');
-  writeCachedClientConfig(basePath, config);
-  authenticationConfigurationLoaded();
-  return config;
+  const { signal, stop } = abortDeadline(DEFAULT_TIMEOUT_MS);
+  try {
+    const response = await untilAborted(
+      fetch(`${basePath}/config.json`, {
+        method: 'GET',
+        cache: 'no-store',
+        credentials: 'same-origin',
+        // An authenticating proxy answers with a redirect to its login page; keep it visible.
+        redirect: 'manual',
+        signal,
+      }),
+      signal
+    );
+    if (isAuthenticationResponse(response)) throw new ClientConfigAuthenticationError();
+    if (!response.ok) throw new ClientConfigHttpError(response.status);
+    const config: unknown = await untilAborted(response.json(), signal);
+    if (!isConfigObject(config)) throw new Error('Client configuration must be a JSON object.');
+    writeCachedClientConfig(basePath, config);
+    authenticationConfigurationLoaded();
+    return config;
+  } finally {
+    stop();
+  }
 };
 
 /** The page address, or `undefined` outside a browser or when it does not parse. */
@@ -187,7 +199,13 @@ export function ClientConfigLoader({ children, error, fallback }: ClientConfigLo
   const load = useCallback((background: boolean) => {
     requestRef.current += 1;
     const request = requestRef.current;
-    if (!background) setState({ status: 'loading' });
+    if (background) {
+      setState((current) =>
+        current.status === 'ready' && current.authority === 'unavailable'
+          ? { ...current, authority: 'pending' }
+          : current
+      );
+    } else setState({ status: 'loading' });
     fetchClientConfig().then(
       (config) => {
         if (request !== requestRef.current) return;
@@ -225,6 +243,7 @@ export function ClientConfigLoader({ children, error, fallback }: ClientConfigLo
   }, [load]);
 
   const retry = useCallback(() => load(false), [load]);
+  const retryRefresh = useCallback(() => load(true), [load]);
 
   const authenticate = useCallback(() => {
     requestRef.current += 1;
@@ -256,7 +275,10 @@ export function ClientConfigLoader({ children, error, fallback }: ClientConfigLo
   const content = useMemo(() => (shown === undefined ? null : children(shown)), [shown, children]);
   if (state.status === 'ready') {
     return (
-      <ClientConfigProvider value={state.config} authority={state.authority}>
+      <ClientConfigProvider
+        value={state.config}
+        authority={state.authority === 'unavailable' ? retryRefresh : state.authority}
+      >
         {content}
       </ClientConfigProvider>
     );

@@ -6,6 +6,7 @@ import type { MatrixClient } from 'matrix-js-sdk';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientConfigLoader } from '../config/ClientConfigLoader';
+import { DEFAULT_TIMEOUT_MS } from '../lib/mindroomHttp';
 import { ClientConfigProvider, type ClientConfig } from '../config/useClientConfig';
 import { getComputerServicePreferenceAtom } from '../computer/computerServiceSettings';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
@@ -54,9 +55,6 @@ vi.mock('./openConnections', async (importOriginal) => ({
   submitConnectionsHandoff: mocks.submit,
 }));
 vi.mock('./ConnectionsHost', () => ({ ConnectionsHost: () => <section>in-app host</section> }));
-vi.mock('./ConnectionsSettings', () => ({
-  ConnectionsSettings: () => <section>settings card</section>,
-}));
 vi.mock('../ui/page/Page', () => ({
   Page: ({ children }: { children?: React.ReactNode }) => <main>{children}</main>,
   PageContent: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
@@ -90,12 +88,12 @@ const visit = (path: string) => {
   store.set(preferenceAtom, mocks.preference);
   return render(configuredPage(path));
 };
-const visitWithRefresh = (path: string, cached: ClientConfig) => {
+const visitWithRefresh = (path: string, cached: ClientConfig, load?: () => Promise<Response>) => {
   localStorage.setItem('io.mindroom.client-config:/config.json', JSON.stringify(cached));
   const refresh = deferred<Response>();
   const versions = vi.mocked(fetch).getMockImplementation()!;
   vi.mocked(fetch).mockImplementation((input, init) =>
-    input === '/config.json' ? refresh.promise : versions(input, init)
+    input === '/config.json' ? (load?.() ?? refresh.promise) : versions(input, init)
   );
   render(providers(<ClientConfigLoader>{() => page(path)}</ClientConfigLoader>));
   return refresh;
@@ -138,6 +136,7 @@ afterEach(() => {
   mocks.native = false;
   mocks.request.mockReset();
   mocks.submit.mockClear();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -230,15 +229,77 @@ describe('ConnectionsPage', () => {
     await waitFor(() => submitted(first));
   });
 
+  it.each(['headers', 'body'])(
+    'times out stalled config %s without later trusting or caching it',
+    async (phase) => {
+      vi.useFakeTimers();
+      const late = deferred<ClientConfig>();
+      const json = vi.fn(() => late.promise);
+      const read = () =>
+        phase === 'headers'
+          ? late.promise.then((config) => Response.json(config))
+          : Promise.resolve(Object.assign(Response.json({}), { json }));
+      const cached = configFor([second]);
+      visitWithRefresh(`/manage-connections/?intent=signin&${server(first)}`, cached, read);
+      await act(async () => {});
+      if (phase === 'body') expect(json).toHaveBeenCalledTimes(1);
+
+      await act(async () => vi.advanceTimersByTimeAsync(DEFAULT_TIMEOUT_MS));
+      expect(screen.getByRole('button', { name: 'sharedUi.configConfig.retry' })).toBeTruthy();
+      expect(screen.queryByRole('note')).toBeNull();
+
+      await act(async () => late.resolve(configFor([first])));
+      expect(mocks.request).not.toHaveBeenCalled();
+      expect(mocks.submit).not.toHaveBeenCalled();
+      expect(localStorage.getItem('io.mindroom.client-config:/config.json')).toBe(
+        JSON.stringify(cached)
+      );
+    }
+  );
+
+  it('recovers the exact report in place when Retry loads fresh config after an offline start', async () => {
+    store.set(preferenceAtom, second);
+    mocks.binds = true;
+    const online = deferred<Response>();
+    const load = vi
+      .fn<() => Promise<Response>>()
+      .mockRejectedValueOnce(new TypeError('Offline'))
+      .mockReturnValueOnce(online.promise);
+    visitWithRefresh(
+      `/manage-connections/?intent=signin&${server(first)}`,
+      configFor([second]),
+      load
+    );
+    expect(screen.queryByRole('note')).toBeNull();
+    const retry = await screen.findByRole('button', { name: 'sharedUi.configConfig.retry' });
+    expect(load).toHaveBeenCalledTimes(1);
+    const pageBeforeRetry = screen.getByRole('main');
+    fireEvent.click(retry);
+    expect(screen.getByRole('main')).toBe(pageBeforeRetry);
+    expect(screen.queryByRole('note')).toBeNull();
+    expect(mocks.request).not.toHaveBeenCalled();
+
+    await act(async () =>
+      online.resolve(Response.json({ ...configFor([first]), hashRouter: { enabled: true } }))
+    );
+    await waitFor(() => submitted(first));
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
   it('continues with the saved server but does not offer cached or discovered servers on failure', async () => {
-    const refresh = visitWithRefresh('/connections?intent=signin', configFor([second]));
+    const refresh = visitWithRefresh('/connections', configFor([second]));
     mocks.discovery = [second];
     await act(async () => refresh.reject(new TypeError('Offline')));
+    expect(screen.getByRole('button', { name: 'sharedUi.configConfig.retry' })).toBeTruthy();
     expect(screen.queryByText(second)).toBeNull();
     expect(mocks.request).not.toHaveBeenCalled();
     expect(fetch).toHaveBeenCalledTimes(1);
 
-    await act(async () => store.set(preferenceAtom, first));
+    await act(async () => {
+      store.set(preferenceAtom, first);
+    });
+    expect(mocks.request).not.toHaveBeenCalled();
+    choose(first);
     await waitFor(() => submitted(first));
   });
 
