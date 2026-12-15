@@ -1021,6 +1021,7 @@ export function RoomRowsTimeline({
     if (!findSearching) return [];
     return timelineFindEntries({
       events: roomRows,
+      hasContentAfter: hasContentAfterRoomRow,
       isSkipped: isHiddenBeforeFolding,
       isFoldBreak: (event) => membershipFolds.view.breaks.get(event.getId() ?? '')?.open === false,
       roomFor: () => room,
@@ -1034,6 +1035,7 @@ export function RoomRowsTimeline({
     findSearching,
     timelineSetForRow,
     isHiddenBeforeFolding,
+    hasContentAfterRoomRow,
     latestAtTop,
     membershipFolds.view,
     room,

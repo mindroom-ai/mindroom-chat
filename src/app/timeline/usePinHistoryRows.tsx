@@ -245,6 +245,9 @@ export function usePinHistoryRows({
     },
     [byRow, history, homeServer, isPinThreadHidden, room.roomId]
   );
-  const hasContentAfterRoomRow = byRow && ((event: MatrixEvent) => byRow.has(event.getId()));
+  const hasContentAfterRoomRow = useMemo(
+    () => byRow && ((event: MatrixEvent) => byRow.has(event.getId())),
+    [byRow]
+  );
   return { renderEvent, renderAfterRoomRow, hasContentAfterRoomRow, extraHeight };
 }

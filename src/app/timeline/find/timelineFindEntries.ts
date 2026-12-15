@@ -14,6 +14,7 @@ import { visibleHtmlText, type TimelineFindEntry } from './timelineFindIndex';
 type Options = {
   events: readonly MatrixEvent[];
   isSkipped: (event: MatrixEvent) => boolean;
+  hasContentAfter?: (event: MatrixEvent) => boolean;
   isQuietMarker?: (event: MatrixEvent) => boolean;
   isFoldBreak?: (event: MatrixEvent) => boolean;
   roomFor: (event: MatrixEvent) => Room;
@@ -29,6 +30,7 @@ type Options = {
 export function timelineFindEntries({
   events,
   isSkipped,
+  hasContentAfter,
   isQuietMarker,
   isFoldBreak,
   roomFor,
@@ -50,6 +52,7 @@ export function timelineFindEntries({
     indexes: events.map((_, index) => index),
     getEvent: (index) => events[index],
     isSkipped: (event) => isSkipped(event) && !isSilentFold(event),
+    hasContentAfter,
     isQuietMarker,
     isFoldBreak: (index) => {
       const event = events[index];
