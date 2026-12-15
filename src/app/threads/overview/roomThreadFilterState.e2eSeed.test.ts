@@ -45,39 +45,24 @@ const expectFilter = (
   actual: ThreadFilterState | null,
   overrides: Partial<ThreadFilterState> = {}
 ) => {
-  expect({ ...actual, forMe: actual?.forMe ?? false }).toEqual({ ...all, ...overrides });
+  expect(actual).toEqual({ ...all, ...overrides });
 };
 
 describe('e2e room overview filter seed', () => {
   beforeEach(() => localStorage.clear());
 
   it.each([
-    ['implicit All', undefined, {}],
-    ['explicit All', defaults, {}],
-    ['resolved exclusion', { ...defaults, resolved: 'exclude' }, { resolved: 'exclude' }],
-    [
-      'resolved and snoozed exclusions',
-      { ...defaults, resolved: 'exclude', snoozed: 'exclude' },
-      { resolved: 'exclude', snoozed: 'exclude' },
-    ],
-    [
-      'sidebar text',
-      { ...defaults, freeText: 'unrelated saved query' },
-      { freeText: 'unrelated saved query' },
-    ],
-    ['ascending Space sort', { ...defaults, sortDirection: 'asc' }, { sortDirection: 'asc' }],
-    [
-      'focused room natural sort',
-      { ...defaults, sortBy: 'natural', snoozed: 'exclude' },
-      { sortBy: 'natural', snoozed: 'exclude' },
-    ],
-    ['timing room before showing resolved', undefined, {}],
-    [
-      'glass room before showing resolved',
-      { ...defaults, snoozed: 'exclude' },
-      { snoozed: 'exclude' },
-    ],
-  ] as const)('decodes %s for the requested and active users', async (_, filterState, expected) => {
+    ['implicit All', undefined],
+    ['explicit All', {}],
+    ['resolved exclusion', { resolved: 'exclude' }],
+    ['resolved and snoozed exclusions', { resolved: 'exclude', snoozed: 'exclude' }],
+    ['sidebar text', { freeText: 'unrelated saved query' }],
+    ['ascending Space sort', { sortDirection: 'asc' }],
+    ['focused room natural sort', { sortBy: 'natural', snoozed: 'exclude' }],
+    ['natural sort with snoozed visible', { sortBy: 'natural' }],
+    ['glass room before showing resolved', { snoozed: 'exclude' }],
+  ] as const)('decodes %s for the requested and active users', async (_, overrides) => {
+    const filterState = overrides ? { ...defaults, ...overrides } : undefined;
     localStorage.setItem(
       'mindroom_multi_account_store',
       JSON.stringify({
@@ -93,21 +78,29 @@ describe('e2e room overview filter seed', () => {
     try {
       expect(atoms.map((atom) => store.get(atom))).toEqual([null, null]);
       await seedRoomOverviewState({ page, roomId, userId, viewMode: 'compact', filterState });
-      atoms.forEach((atom) => expectFilter(store.get(atom), expected));
+      atoms.forEach((atom) => expectFilter(store.get(atom), overrides));
       expect(localStorage.getItem(getRoomViewModeStorageKey(sessionId, roomId))).toBe('"compact"');
     } finally {
       unsubscribe.forEach((stop) => stop());
     }
   });
 
-  it('initializes the requested user and the fallback view before login', async () => {
-    const roomId = '!before/login:example.org';
-    const addInitScript = vi.fn(runSeedScript);
-    const page = { addInitScript, evaluate: vi.fn() } as unknown as Page;
-    await seedRoomOverviewState({ page, roomId, userId });
+  it.each([
+    ['all', undefined],
+    ['exclude-resolved', { resolved: 'exclude' }],
+  ] as const)('replays the %s init seed before login', async (label, overrides) => {
+    const roomId = `!before/login-${label}:example.org`;
+    const filterState = overrides ? { ...defaults, ...overrides } : undefined;
+    const addInitScript = vi.fn<typeof runSeedScript>();
+    const page = { addInitScript, evaluate: vi.fn(runSeedScript) } as unknown as Page;
+    await seedRoomOverviewState({ page, roomId, userId, filterState });
 
+    // Replay only the registered script into empty storage, without the evaluate write.
+    localStorage.clear();
     expect(addInitScript).toHaveBeenCalledTimes(1);
-    expectFilter(createStore().get(roomThreadFilterAtomFamily(userId, roomId)));
+    runSeedScript(...addInitScript.mock.calls[0]!);
+
+    expectFilter(createStore().get(roomThreadFilterAtomFamily(userId, roomId)), overrides);
     expect(localStorage.getItem(getRoomViewModeStorageKey(sessionId, roomId))).toBeNull();
     expect(getStoredRoomViewMode(sessionId, roomId)).toBe('threaded');
     const stored: unknown = JSON.parse(
