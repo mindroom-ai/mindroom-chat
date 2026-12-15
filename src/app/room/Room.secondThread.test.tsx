@@ -722,7 +722,7 @@ describe('the second thread beside the open one', () => {
     }
   );
 
-  it('returns focus to room options with no composer and leaves the conversation unfocusable', async () => {
+  it('focuses room options without a composer or a focusable conversation', async () => {
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(680);
     state.readOnly = true;
     await renderRoom('$a');
@@ -731,7 +731,9 @@ describe('the second thread beside the open one', () => {
     close.focus();
     await act(async () => close.click());
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Room options' }));
-    const conversation = screen.getByTestId('room-view').closest('[data-conversation-behind-panel]');
+    const conversation = screen
+      .getByTestId('room-view')
+      .closest('[data-conversation-behind-panel]');
     expect(conversation?.hasAttribute('tabindex')).toBe(false);
   });
 
