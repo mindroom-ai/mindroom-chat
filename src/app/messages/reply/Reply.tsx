@@ -24,7 +24,7 @@ function ReplyPlaceholder() {
       grow="Yes"
       style={{
         height: toRem(12),
-        maxWidth: toRem(240),
+        width: toRem(240),
         borderRadius: toRem(4),
         background: 'currentColor',
         opacity: 0.12,
