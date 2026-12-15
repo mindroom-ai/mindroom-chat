@@ -37,6 +37,7 @@ import { type EmojiBoardTab } from '../emoji/board/EmojiBoard';
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import classNames from 'classnames';
 import { glassDenseOverBackdrop } from '../ui/styles/Glass.css';
+import { composerGutter } from '../ui/styles/RoomOverlay.css';
 import { ComposerForkDraft } from './RoomInput.css';
 import {
   getAudioMsgContent,
@@ -198,7 +199,7 @@ export type RoomInputProps = {
 };
 
 // The composer card lines up with the approval and typing bars above it.
-const COMPOSER_STYLE: React.CSSProperties = { marginInline: config.space.S400 };
+const COMPOSER_STYLE: React.CSSProperties = { marginInline: composerGutter };
 
 // Shown over the composer while files are dragged in; it never takes the drop itself. Built
 // on first use, so the theme tokens are read once the app has loaded them.

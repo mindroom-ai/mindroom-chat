@@ -204,6 +204,13 @@ test('All Threads cards scroll behind the filter bar and composer in List and Gr
   const scroller = list(page);
   const composer = page.locator('[data-space-composer]');
   const firstCard = scroller.locator('[data-thread-root-id]').first();
+  const glass = composer.locator('[data-composer-expanded] > :has(> [data-editor-layout])');
+  const glassBox = (await glass.boundingBox())!;
+  for (const surface of [bar, firstCard]) {
+    const { x, width } = (await surface.boundingBox())!;
+    expect(glassBox.x).toBeCloseTo(x, 0);
+    expect(glassBox.x + glassBox.width).toBeCloseTo(x + width, 0);
+  }
   const content = scroller.locator('[data-allow-body-swipe]');
   const expectClearOfComposer = async () => {
     const dock = (await composer.boundingBox())!;
@@ -401,11 +408,13 @@ test('All threads can remove a saved DM sidebar pin without offering to add it a
 test('the first mouse click opens or switches destinations in a collapsed phone-width composer', async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 440, height: 844 });
   await page.goto('/threads/');
   await expectThreads(page, TITLES);
 
   const composer = page.locator('[data-space-composer] [data-composer-expanded="false"]');
+  await expect(composer).toHaveCSS('margin-inline-start', '16px');
+  await expect(composer).toHaveCSS('margin-inline-end', '16px');
   const picker = composer.locator('[data-space-composer-picker] button');
   await picker.click();
   await expect(page.getByRole('menuitemradio', { name: CUTTING_ROOM, exact: true })).toBeVisible();
@@ -424,6 +433,17 @@ test.describe('on phones', () => {
     hasTouch: true,
     isMobile: true,
     reducedMotion: 'reduce',
+  });
+
+  test('a wide touch viewport keeps the composer gutters', async ({ page }) => {
+    await page.setViewportSize({ width: 1180, height: 820 });
+    await page.goto('/threads/');
+    await expectThreads(page, TITLES);
+    expect(await page.evaluate(() => window.innerWidth)).toBe(1180);
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+    const composer = page.locator('[data-space-composer] [data-composer-expanded]');
+    await expect(composer).toHaveCSS('margin-inline-start', '16px');
+    await expect(composer).toHaveCSS('margin-inline-end', '16px');
   });
 
   test('Send and the destination picker stay reachable on a short screen', async ({ page }) => {
