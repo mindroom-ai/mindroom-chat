@@ -80,43 +80,52 @@ test('timeline minimap: stripes render, hover previews, click jumps', async ({ p
     await expect(rail).toHaveAttribute('aria-valuenow', String(index));
   };
   const readable = (id: string, index?: number) =>
-    thread.evaluate((column, target) => {
-      const box = (selector: string) => column.querySelector(selector)?.getBoundingClientRect();
-      const row = box(`[data-message-id="${CSS.escape(target.id)}"]`);
-      const view = box('[data-thread-header-scroller]');
-      const banner = box('[data-thread-header-banner]');
-      const footer = box('[data-footer-of="thread"]');
-      if (!row?.height || !view || !banner || !footer) return false;
-      const top = Math.max(0, view.top, banner.bottom);
-      const bottom = Math.min(innerHeight, view.bottom, footer.top);
-      if (row.top < top || row.bottom > bottom) return false;
-      if (target.index === undefined) return true;
-      const stripe = column.querySelectorAll('[data-minimap-strip]')[target.index];
-      return stripe?.getAttribute('data-in-view') === 'true';
-    }, { id, index });
+    thread.evaluate(
+      (column, target) => {
+        const box = (selector: string) => column.querySelector(selector)?.getBoundingClientRect();
+        const row = box(`[data-message-id="${CSS.escape(target.id)}"]`);
+        const view = box('[data-thread-header-scroller]');
+        const banner = box('[data-thread-header-banner]');
+        const footer = box('[data-footer-of="thread"]');
+        if (!row?.height || !view || !banner || !footer) return false;
+        const top = Math.max(0, view.top, banner.bottom);
+        const bottom = Math.min(innerHeight, view.bottom, footer.top);
+        if (row.top < top || row.bottom > bottom) return false;
+        if (target.index === undefined) return true;
+        const stripe = column.querySelectorAll('[data-minimap-strip]')[target.index];
+        return stripe?.getAttribute('data-in-view') === 'true';
+      },
+      { id, index }
+    );
   const jumpTo = async (index: number, id: string) => {
     await hoverStripe(index);
-    const motion = await rail.evaluateHandle((button, direction) => {
-      const el = button.closest<HTMLElement>('[data-thread-header-scroller]')!;
-      const events = new AbortController();
-      const options = { signal: events.signal };
-      let start: number | undefined;
-      let end: number | undefined;
-      let moved = false;
-      const onDown = (event: Event) => {
-        if (event instanceof PointerEvent && event.isPrimary && event.button === 0)
-          start = el.scrollTop;
-      };
-      const onMotion = ({ type }: Event) => {
-        const offset = el.scrollTop;
-        if (type === 'scroll') moved = start !== undefined && direction * (offset - start) > 0;
-        end = type === 'scrollend' && moved ? offset : undefined;
-      };
-      button.addEventListener('pointerdown', onDown, { ...options, capture: true });
-      el.addEventListener('scroll', onMotion, options);
-      el.addEventListener('scrollend', onMotion, options);
-      return { offset: () => (end === el.scrollTop ? end : undefined), stop: () => events.abort() };
-    }, index === 0 ? -1 : 1);
+    const motion = await rail.evaluateHandle(
+      (button, direction) => {
+        const el = button.closest<HTMLElement>('[data-thread-header-scroller]')!;
+        const events = new AbortController();
+        const options = { signal: events.signal };
+        let start: number | undefined;
+        let end: number | undefined;
+        let moved = false;
+        const onDown = (event: Event) => {
+          if (event instanceof PointerEvent && event.isPrimary && event.button === 0)
+            start = el.scrollTop;
+        };
+        const onMotion = ({ type }: Event) => {
+          const offset = el.scrollTop;
+          if (type === 'scroll') moved = start !== undefined && direction * (offset - start) > 0;
+          end = type === 'scrollend' && moved ? offset : undefined;
+        };
+        button.addEventListener('pointerdown', onDown, { ...options, capture: true });
+        el.addEventListener('scroll', onMotion, options);
+        el.addEventListener('scrollend', onMotion, options);
+        return {
+          offset: () => (end === el.scrollTop ? end : undefined),
+          stop: () => events.abort(),
+        };
+      },
+      index === 0 ? -1 : 1
+    );
     try {
       await page.mouse.down();
       await page.mouse.up();

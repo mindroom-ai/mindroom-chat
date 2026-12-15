@@ -166,18 +166,21 @@ for (const viewport of [
       const draft = 'Draft line one\nDraft line two\nDraft line three\nDraft line four';
       const clearComposer = async () => {
         // Wait for the browser to deliver the full editor selection before deleting it.
-        const handoff = await composer.evaluateHandle((editor, expected) => {
-          const doc = editor.ownerDocument;
-          const watch = new AbortController();
-          const onSelection = () => {
-            const range = doc.getSelection();
-            if (doc.activeElement !== editor || !range || range.isCollapsed) return;
-            if (!editor.contains(range.anchorNode) || !editor.contains(range.focusNode)) return;
-            if (range.toString().replace(/\s+/g, '') === expected) watch.abort();
-          };
-          doc.addEventListener('selectionchange', onSelection, { signal: watch.signal });
-          return watch;
-        }, draft.replace(/\s+/g, ''));
+        const handoff = await composer.evaluateHandle(
+          (editor, expected) => {
+            const doc = editor.ownerDocument;
+            const watch = new AbortController();
+            const onSelection = () => {
+              const range = doc.getSelection();
+              if (doc.activeElement !== editor || !range || range.isCollapsed) return;
+              if (!editor.contains(range.anchorNode) || !editor.contains(range.focusNode)) return;
+              if (range.toString().replace(/\s+/g, '') === expected) watch.abort();
+            };
+            doc.addEventListener('selectionchange', onSelection, { signal: watch.signal });
+            return watch;
+          },
+          draft.replace(/\s+/g, '')
+        );
         try {
           await composer.press('ControlOrMeta+a');
           await expect.poll(() => handoff.evaluate((watch) => watch.signal.aborted)).toBe(true);
@@ -221,6 +224,9 @@ for (const viewport of [
         .toBeCloseTo(historyTop, 0);
       await clearComposer();
       await expectScrollbarBounds(scroll, banner, footer);
+      await expect
+        .poll(() => scroll.evaluate((element) => element.scrollTop))
+        .toBeCloseTo(historyTop, 0);
       await page.mouse.move(viewport.width - 2, viewport.height - 2);
       await scroll.getByRole('scrollbar').hover();
       await page.screenshot({ path: testInfo.outputPath('thread-overlay.png') });
@@ -232,6 +238,7 @@ for (const viewport of [
       const lastBox = (await lastMessage.boundingBox())!;
       expect(lastBox.y + lastBox.height).toBeLessThanOrEqual((await footer.boundingBox())!.y);
       await clearComposer();
+      await expect.poll(distanceFromBottom).toBeLessThan(2);
 
       await scroll.getByRole('scrollbar').hover();
       await page.screenshot({ path: testInfo.outputPath('scrollbar-bottom.png') });
@@ -256,7 +263,11 @@ for (const viewport of [
       await expect(page.locator('[data-thread-context-summary]')).toHaveCount(0);
       expect(errors).toEqual([]);
     } finally {
-      await leaveAndForgetRoom(homeserver, session.accessToken, roomId);
+      try {
+        await leaveAndForgetRoom(homeserver, session.accessToken, roomId);
+      } catch (error) {
+        expect.soft(error, 'Local fixture cleanup').toBeUndefined();
+      }
     }
   });
 }
