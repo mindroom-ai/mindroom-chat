@@ -15,7 +15,7 @@ import {
 } from '../helpers/matrix';
 import { showResolvedThreads } from '../helpers/threadOverview';
 
-const COUNT = 22;
+const COUNT = 36;
 const RUN = Date.now().toString(36);
 const cardSelector = (id: string) => `[data-thread-root-id=${JSON.stringify(id)}]`;
 const banner = (page: Page) => page.locator('[data-thread-context-banner]');
@@ -61,9 +61,9 @@ for (const scope of ['compact', 'all', 'space'] as const) {
     await expectCompactCardCount(list, COUNT, { timeout: 25_000 });
     const order = await walkCompactCards(list, roots);
     expect(order).toHaveLength(COUNT);
-    const id = order[10]!;
+    const id = order[16]!;
     const card = list.locator(cardSelector(id));
-    const next = list.locator(cardSelector(order[11]!));
+    const next = list.locator(cardSelector(order[17]!));
     await walkCompactCards(list, cardSelector(id));
     await card.evaluate((element) => element.scrollIntoView({ block: 'center' }));
     await card.focus();
@@ -101,7 +101,33 @@ for (const scope of ['compact', 'all', 'space'] as const) {
     page.on('request', (request) => {
       if (isResolveWrite(request)) writes += 1;
     });
-    await list.evaluate((view) => (view.scrollTop = view.scrollHeight));
+    // Scroll while the primary button keeps focus. Part of its rect is still inside the
+    // scrollport, but nothing is visible on the content side of the floating chrome.
+    const atBottom = scope === 'all';
+    const cover = page.locator(
+      atBottom ? '[data-space-composer]' : '[data-room-thread-overview]'
+    );
+    const view = (await list.boundingBox())!;
+    const chrome = (await cover.boundingBox())!;
+    const edge = atBottom ? chrome.y : chrome.y + chrome.height;
+    const boundary = atBottom ? view.y + view.height : view.y;
+    const cardEdge = async () => {
+      const { y, height } = (await card.boundingBox())!;
+      return atBottom ? y : y + height;
+    };
+    await page.mouse.move(view.x + view.width / 2, view.y + view.height / 2);
+    await page.mouse.wheel(0, (await cardEdge()) - (edge + boundary) / 2);
+    await expect
+      .poll(async () => (atBottom ? 1 : -1) * ((await cardEdge()) - edge))
+      .toBeGreaterThan(0);
+    await expect(card).toBeInViewport();
+    await expect(card).toBeFocused();
+    await page.keyboard.press('ControlOrMeta+Shift+Enter');
+    await expect(card, 'resolve ignores a card covered by floating chrome').toBeFocused();
+    await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+    await expect(card, 'step ignores a card covered by floating chrome').toBeFocused();
+
+    await page.mouse.wheel(0, (await cardEdge()) - boundary + (atBottom ? -2 : 2));
     await expect(card).not.toBeInViewport();
     await expect(card).toBeFocused();
     const offscreen = await position();
