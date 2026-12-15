@@ -49,6 +49,8 @@ const isNonScrollingThreadHeaderIntent = (event: Event): boolean => {
   if (!(target instanceof Element) || !target.closest(`[${THREAD_HEADER_ATTRIBUTE}]`)) return false;
   if (type !== 'keydown') return true;
   const { key } = event as KeyboardEvent;
+  // Tab can focus an already visible message without emitting a scroll event.
+  if (key === 'Tab') return false;
   // Space activates buttons, but can scroll when the header itself is focused.
   if (key === ' ') return target.closest('button, [role="button"]') !== null;
   return !VERTICAL_SCROLL_KEYS.has(key);

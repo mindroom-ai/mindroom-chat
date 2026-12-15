@@ -347,6 +347,11 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     ['wheel', false, new WheelEvent('wheel', { bubbles: true, deltaY: -3 })],
     ['touch move', false, new Event('touchmove', { bubbles: true })],
     ['PageUp', false, new KeyboardEvent('keydown', { bubbles: true, key: 'PageUp' })],
+    [
+      'Shift+Tab',
+      false,
+      new KeyboardEvent('keydown', { bubbles: true, key: 'Tab', shiftKey: true }),
+    ],
   ])('opens after %s in the sticky header (keep opening pin: %s)', async (_, keepPin, event) => {
     const { scrollElement, render } = await mountThread(undefined, true, 'visible');
     const header = document.createElement('div');
@@ -365,6 +370,30 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
     const bottom = scrollElement.scrollHeight - scrollElement.clientHeight;
     expect(bottom).toBeGreaterThan(0);
     expect(scrollElement.scrollTop).toBe(keepPin ? bottom : 0);
+  });
+
+  it('keeps a message in view after tabbing from the header while replies load', async () => {
+    const { scrollElement, render } = await mountThread(undefined, true, 'visible');
+    const inner = scrollElement.firstElementChild;
+    if (!inner) throw new Error('Virtual inner element never mounted');
+    const header = document.createElement('div');
+    header.setAttribute(THREAD_HEADER_ATTRIBUTE, '');
+    const bannerButton = document.createElement('button');
+    header.append(bannerButton);
+    scrollElement.prepend(header);
+    const message = document.createElement('button');
+    inner.append(message);
+
+    expect(scrollElement.scrollHeight).toBe(scrollElement.clientHeight);
+    bannerButton.focus();
+    bannerButton.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Tab' }));
+    message.focus(); // jsdom does not run the default Tab focus navigation.
+    expect(document.activeElement).toBe(message);
+    expect(scrollElement.scrollTop).toBe(0);
+
+    render(['$root', ...PAGE_ONE, '$latest']);
+    expect(scrollElement.scrollHeight).toBeGreaterThan(scrollElement.clientHeight);
+    expect(scrollElement.scrollTop).toBe(0);
   });
 
   it('keeps the opening pin after a wheel over hidden rows with no scroll range', async () => {
