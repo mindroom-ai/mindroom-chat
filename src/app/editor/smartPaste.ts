@@ -143,12 +143,10 @@ const touchesMarkdownCode = (source: string, from: number, to: number, block: bo
   return false;
 };
 
-type MarkdownSelectionRun = { source: string; from: number; to: number; block: boolean };
-
-const someMarkdownSelectionRun = (
+const markdownSelectionBypassesPaste = (
   editor: Editor,
   selection: Range,
-  test: (run: MarkdownSelectionRun) => boolean,
+  inline: boolean,
   commandLength = 0
 ): boolean => {
   const [start, end] = Range.edges(selection);
@@ -194,27 +192,16 @@ const someMarkdownSelectionRun = (
       offset += text.length + 1;
       return text;
     });
-    return test({
-      source: lines.join('\n'),
-      from,
-      to,
-      block: run[0]![0].type === BlockType.Paragraph,
-    });
+    const source = lines.join('\n');
+    // Let ordinary paste fill or edit an explicit Markdown link destination.
+    const link = /\[[^[\]\n]*\]\([ \t]*[^\s()]*$/.exec(source.slice(0, from));
+    // An odd backslash run before the replacement would escape the opening delimiter.
+    return (
+      (link !== null && !hasEscapingBackslash(source, link.index)) ||
+      (inline && hasEscapingBackslash(source, from)) ||
+      touchesMarkdownCode(source, from, to, run[0]![0].type === BlockType.Paragraph)
+    );
   });
-};
-
-const markdownSelectionBypassesPaste = (
-  { source, from, to, block }: MarkdownSelectionRun,
-  inline: boolean
-): boolean => {
-  // Let ordinary paste fill or edit an explicit Markdown link destination.
-  const link = /\[[^[\]\n]*\]\([ \t]*[^\s()]*$/.exec(source.slice(0, from));
-  // An odd backslash run before the replacement would escape the opening delimiter.
-  return (
-    (link !== null && !hasEscapingBackslash(source, link.index)) ||
-    (inline && hasEscapingBackslash(source, from)) ||
-    touchesMarkdownCode(source, from, to, block)
-  );
 };
 
 /** Turn a point into a top-level insertion index, splitting its block if needed. */
@@ -390,15 +377,7 @@ export const insertLinkPaste = (
     if (!markdown) Transforms.move(draft, { unit: 'offset' });
   };
   if (markdown) {
-    if (
-      someMarkdownSelectionRun(
-        editor,
-        labelRange,
-        (run) => markdownSelectionBypassesPaste(run, true),
-        command?.length
-      )
-    )
-      return undefined;
+    if (markdownSelectionBypassesPaste(editor, labelRange, true, command?.length)) return undefined;
     // Slate transformations produce new nodes. Preview the same insertion off-editor so a
     // rejected wrap cannot change the live selection, draft, or history.
     const preview = withInlineElements(createEditor());
@@ -441,10 +420,7 @@ export const insertSmartPaste = (
   if (
     !replacesDraft &&
     (startsWithPlainCommandPrefix(editor) ||
-      (markdown &&
-        someMarkdownSelectionRun(editor, selection, (run) =>
-          markdownSelectionBypassesPaste(run, !multiline)
-        )))
+      (markdown && markdownSelectionBypassesPaste(editor, selection, !multiline)))
   )
     return undefined;
   const language = multiline && source === 'vscode' ? readVSCodeLanguage(clipboard) : undefined;
