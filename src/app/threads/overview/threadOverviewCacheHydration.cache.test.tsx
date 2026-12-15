@@ -165,7 +165,7 @@ it('distinguishes real empty batch pages from a saved zero-reply root', async ()
   room.createThread('$absent', liveRoot, [reply], false);
   room.createThread(
     '$zero',
-    new MatrixEvent(savedRoot),
+    new MatrixEvent({ ...savedRoot, content: { msgtype: 'm.text', body: 'Thinking…' } }),
     [
       new MatrixEvent({
         ...reply.event,
@@ -193,7 +193,10 @@ it('distinguishes real empty batch pages from a saved zero-reply root', async ()
     for (const [label, batch] of Object.entries({ unavailable, disabled, absent: pages })) {
       expect.soft(build(batch, '$absent').eventBounds?.newestTs, label).toBe(200);
     }
-    expect(build(disabled, '$zero').eventBounds?.newestTs).toBe(200);
+    expect(build(disabled, '$zero')).toMatchObject({
+      presentation: { rootPreviewText: 'Thinking…' },
+      eventBounds: { newestTs: 200 },
+    });
     const zero = build(pages, '$zero');
     expect(zero.presentation.rootPreviewText).toBe('Saved root');
     expect(zero.eventBounds).toEqual({});

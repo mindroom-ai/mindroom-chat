@@ -304,10 +304,11 @@ const sameOptions = (left: BuildThreadRecordOptions, right: BuildThreadRecordOpt
   sameOption(left.fallbackSummaryInfo, right.fallbackSummaryInfo) &&
   sameOption(left.fallbackParticipantIds, right.fallbackParticipantIds) &&
   sameOption(left.threadResolution, right.threadResolution) &&
-  sameOption(left.scheduledStatus, right.scheduledStatus) &&
-  sameOption(left.eventBounds, right.eventBounds);
+  sameOption(left.scheduledStatus, right.scheduledStatus);
 
-const getLoadedThreadEvents = (thread: ReturnType<Room['getThread']>): MatrixEvent[] | undefined =>
+export const getLoadedThreadEvents = (
+  thread: ReturnType<Room['getThread']>
+): MatrixEvent[] | undefined =>
   thread?.events && thread.events.length > 0
     ? thread.events
     : thread?.timeline && thread.timeline.length > 0

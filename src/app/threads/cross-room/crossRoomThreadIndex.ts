@@ -20,6 +20,7 @@ import {
 } from '../../event-store/threads/threadBundledPreviews';
 import {
   buildThreadRecord,
+  getLoadedThreadEvents,
   resolveThreadRootRevision,
   type ThreadCardEvidence,
 } from '../../event-store/threads/threadRecord';
@@ -47,6 +48,8 @@ export type CrossRoomThreadIndexEntry = {
   /** When the root was sent, while it is loaded; unlike `lastActivityTs`, replies leave it. */
   rootTs?: number;
   lastActivityTs: number;
+  /** Live SDK history can add a relation that changes Activity signals without changing the card. */
+  loadedSdkEventCount?: number;
   /** A view-local checkpoint projection's selected detached sources; absent on the live index. */
   threadBundle?: ThreadBundleEvidence;
   isUnread: boolean;
@@ -430,6 +433,7 @@ export const buildCrossRoomThreadIndexEntry = ({
     rootSenderId,
     ...(rootTs !== undefined ? { rootTs } : {}),
     lastActivityTs,
+    ...(!evidence && { loadedSdkEventCount: getLoadedThreadEvents(thread)?.length ?? 0 }),
     isUnread: threadRecord.status.isUnread,
     isResolved,
     ...(threadRecord.status.snoozedUntilTs !== undefined
