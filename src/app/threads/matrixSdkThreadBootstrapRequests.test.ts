@@ -397,7 +397,21 @@ describe('SDK thread bootstrap requests', () => {
     >();
     const notifyEventsChanged = vi.fn();
     const setSupplementalThreadEvents = vi.fn();
-    const opened = await runThreadOpenCacheFirst({
+    const cachedPage = {
+      cacheCoverage: buildThreadCacheCoverage({
+        eventCount: 3,
+        backwardToken: null,
+        hasMoreBackward: false,
+        relationSnapshotComplete: true,
+        snapshotComplete: true,
+        tailLoaded: true,
+      }),
+      events: fromDisk,
+      hasMoreBefore: false,
+      rootEvent: root,
+      hydratedEvents: hydrated,
+    };
+    const settledPage = await runThreadOpenCacheFirst({
       debugTraceId: undefined,
       room,
       threadId: rootId,
@@ -407,20 +421,7 @@ describe('SDK thread bootstrap requests', () => {
       pinThreadToBottomOnOpen: vi.fn(),
       onCacheHydrated: vi.fn(),
       shouldScrollToLatestOnOpen: true,
-      hydrateThreadFromCache: async () => ({
-        cacheCoverage: buildThreadCacheCoverage({
-          eventCount: 3,
-          backwardToken: null,
-          hasMoreBackward: false,
-          relationSnapshotComplete: true,
-          snapshotComplete: true,
-          tailLoaded: true,
-        }),
-        events: fromDisk,
-        hasMoreBefore: false,
-        rootEvent: root,
-        hydratedEvents: hydrated,
-      }),
+      hydrateThreadFromCache: async () => cachedPage,
       scheduleReconcile: (args) => {
         reconciliation = scheduleReconcile({
           ...args,
@@ -433,7 +434,7 @@ describe('SDK thread bootstrap requests', () => {
       },
     });
 
-    expect(opened.shouldContinue).toBe(false);
+    expect(settledPage).toBe(cachedPage);
     if (stopped) {
       await vi.waitFor(() => expect(f.relationPages()).toBe(1));
       stopRecording();
