@@ -56,6 +56,9 @@ import { getThreadTimelineEvents } from '../event-store/timeline/linkedTimelines
 import { THREAD_BACK_AUTO_PAGINATE_TRIGGER_ROWS } from '../event-store/cache/preloadSettings';
 import { getKnownThreadReplyCount, isThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { isIgnoredFilterActive } from '../event-store/threads/roomThreadOverviewModel';
+import { getCurrentThreadIgnoreEntry } from '../event-store/threads/threadIgnoreLookup';
+import { useRoomIgnoredThreads } from '../preferences/roamingIgnoredThreads';
+import { getRoomEventThreadOpenTarget } from '../routes/roomDeepLink';
 import { useViewScopedFlag, useViewScopedState } from './roomTimelineViewScope';
 import { useLatestPinAsked, useTimelineRowJumps } from './roomTimelineScroll';
 import { useReaderScrollWait } from './useReaderScrollWait';
@@ -538,6 +541,21 @@ export function RoomRowsTimeline({
     if (hiddenEventIds.size === 0) return pluginIds;
     return pluginIds?.size ? new Set([...pluginIds, ...hiddenEventIds]) : hiddenEventIds;
   }, [attachmentSends, hiddenHistory, pluginGroups]);
+  const roomIgnored = useRoomIgnoredThreads(room.roomId);
+  const { normalThreadRecordMap, effectiveThreadFilterState } = threadIndex;
+  const hideIgnoredPins =
+    !showThreadRepliesInRoom && !isIgnoredFilterActive(effectiveThreadFilterState);
+  // A deleted root can still place an imported pin after it leaves the thread records.
+  const isSuppressedPinAnchor = useCallback(
+    (id: string) =>
+      isHiddenByThreadIgnoreId(id) ||
+      (hideIgnoredPins &&
+        id !== eventId &&
+        !normalThreadRecordMap.has(id) &&
+        !!getCurrentThreadIgnoreEntry(room, id, mx.getUserId(), roomIgnored[id]) &&
+        (!eventId || getRoomEventThreadOpenTarget({ eventId, room })?.threadId !== id)),
+    [eventId, hideIgnoredPins, isHiddenByThreadIgnoreId, mx, normalThreadRecordMap, room, roomIgnored]
+  );
   const roomProjection = membershipFolds.rows;
   const { renderEvent, renderAfterRoomRow, extraHeight } = usePinHistoryRows({
     room,
@@ -547,7 +565,7 @@ export function RoomRowsTimeline({
     entries: roomProjection.entries,
     linkedTimelines,
     ignored: ignoredUsersSet,
-    isHiddenByThreadIgnore,
+    isSuppressedPinAnchor,
     isHiddenBeforeFolding,
     groupedTailIds,
     renderMessage: feature.renderEvent,

@@ -63,7 +63,7 @@ export function usePinHistoryRows({
   entries,
   linkedTimelines,
   ignored,
-  isHiddenByThreadIgnore,
+  isSuppressedPinAnchor,
   isHiddenBeforeFolding,
   groupedTailIds,
   renderMessage,
@@ -75,27 +75,27 @@ export function usePinHistoryRows({
   entries: TimelineEventEntry[];
   linkedTimelines: EventTimeline[];
   ignored: ReadonlySet<string>;
-  isHiddenByThreadIgnore: (event: MatrixEvent) => boolean;
+  isSuppressedPinAnchor: (id: string) => boolean;
   isHiddenBeforeFolding: (event: MatrixEvent) => boolean;
   groupedTailIds?: ReadonlySet<string>;
   renderMessage: (row: TimelineMessageRow, data: TimelineMessageData) => ReactNode;
 }) {
   const { t } = useTranslation();
   const byRow = useMemo(() => {
-    if (!history?.pins.length) return undefined;
+    const pins = history?.pins.filter(({ after }) => !isSuppressedPinAnchor(after));
+    if (!pins?.length) return undefined;
     const canUseHiddenAnchor = (event: MatrixEvent) =>
-      (event.isRedacted() || ignored.has(event.getSender() ?? '')) &&
-      !isHiddenByThreadIgnore(event);
+      event.isRedacted() || ignored.has(event.getSender() ?? '');
     return historicalPinsByRow(
       room.roomId,
       includeHiddenPinAnchors(
         linkedTimelines,
         entries,
-        new Set(history.pins.map((pin) => pin.after)),
+        new Set(pins.map((pin) => pin.after)),
         classic,
         canUseHiddenAnchor
       ),
-      history.pins,
+      pins,
       classic,
       (event) =>
         isHiddenBeforeFolding(event) ||
@@ -110,7 +110,7 @@ export function usePinHistoryRows({
     history,
     classic,
     ignored,
-    isHiddenByThreadIgnore,
+    isSuppressedPinAnchor,
     isHiddenBeforeFolding,
     groupedTailIds,
   ]);

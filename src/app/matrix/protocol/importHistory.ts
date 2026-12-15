@@ -110,18 +110,15 @@ export const isImportSetup = (
     case 'm.room.member': {
       if (!isUserId(key)) return false;
       const self = event.getSender() === key;
+      const initial = before.membership === undefined && replaces === undefined;
+      const followsSetup = typeof replaces === 'string' && history.setup.has(replaces);
       switch (event.getContent().membership) {
         case 'invite':
-          return !self && (before.membership === undefined || before.membership === 'leave');
+          return !self && initial;
         case 'join':
-          return self && (before.membership === undefined || before.membership === 'invite');
+          return self && (initial || (before.membership === 'invite' && followsSetup));
         case 'leave':
-          return (
-            self &&
-            before.membership === 'join' &&
-            typeof replaces === 'string' &&
-            history.setup.has(replaces)
-          );
+          return self && before.membership === 'join' && followsSetup;
         default:
           return false;
       }
