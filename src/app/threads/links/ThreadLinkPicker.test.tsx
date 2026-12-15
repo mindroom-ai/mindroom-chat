@@ -7,6 +7,7 @@ import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex'
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import '../../ui/__tests__/kitSetup';
+import { deferred } from '../open/test-utils/deferred';
 import { ThreadLinkPicker } from './ThreadLinkPicker';
 
 vi.unmock('../../ui/glass/GlassPrimitives');
@@ -109,7 +110,7 @@ it.each([
   [ScreenSize.Mobile, 'Close'],
 ] as const)('dismisses the %s picker with %s during a directory fetch', async (size, gesture) => {
   const fixture = setup();
-  const response = Promise.withResolvers<Response>();
+  const response = deferred<Response>();
   const fetch = vi.spyOn(fixture.mx.http, 'fetch').mockReturnValue(response.promise);
   const read = vi.spyOn(fixture.mx, 'fetchRoomEvent');
   const send = vi.spyOn(fixture.mx, 'sendEvent');
