@@ -5,6 +5,7 @@ import {
   EventType,
   MatrixError,
   MatrixEvent,
+  Method,
   PendingEventOrdering,
   RelationType,
   Room,
@@ -48,7 +49,7 @@ it('opens pasted thread links and indexes live backlinks without URL.canParse', 
 
   const { mx, roomId, root } = setup();
   const directory = vi
-    .spyOn(mx, 'getRoomIdForAlias')
+    .spyOn(mx.http, 'authedRequest')
     .mockResolvedValue({ room_id: roomId, servers: ['example.org'] });
   const visit = new AbortController();
   onTestFinished(() => visit.abort());
@@ -100,7 +101,7 @@ it.each(['directory', 'advertised'])(
       ]);
     }
     const directory = vi
-      .spyOn(mx, 'getRoomIdForAlias')
+      .spyOn(mx.http, 'authedRequest')
       .mockResolvedValue({ room_id: roomId, servers: ['example.org'] });
     const read = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(root.event);
     const { signal } = new AbortController();
@@ -109,7 +110,15 @@ it.each(['directory', 'advertised'])(
       roomId,
       threadId: '$root',
     });
-    expect(directory.mock.calls).toEqual(kind === 'directory' ? [[alias]] : []);
+    if (kind === 'directory') {
+      expect(directory).toHaveBeenCalledExactlyOnceWith(
+        Method.Get,
+        '/directory/room/%23directory%3Aexample.org',
+        undefined,
+        undefined,
+        expect.objectContaining({ abortSignal: expect.any(AbortSignal) })
+      );
+    } else expect(directory).not.toHaveBeenCalled();
     expect(read).toHaveBeenCalledExactlyOnceWith(
       roomId,
       '$root',
@@ -121,7 +130,7 @@ it.each(['directory', 'advertised'])(
 it.each(['an unjoined room', 'an aborted paste'])('does not read events for %s', async (kind) => {
   const { mx, room, roomId } = setup();
   const directory = vi
-    .spyOn(mx, 'getRoomIdForAlias')
+    .spyOn(mx.http, 'authedRequest')
     .mockResolvedValue({ room_id: roomId, servers: ['example.org'] });
   const read = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue({});
   const visit = new AbortController();
@@ -131,7 +140,7 @@ it.each(['an unjoined room', 'an aborted paste'])('does not read events for %s',
   if (kind === 'an aborted paste') visit.abort();
 
   await expect(target).resolves.toBeUndefined();
-  expect(directory).toHaveBeenCalledExactlyOnceWith(alias);
+  expect(directory).toHaveBeenCalledOnce();
   expect(read).not.toHaveBeenCalled();
 });
 

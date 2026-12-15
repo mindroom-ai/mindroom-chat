@@ -1,4 +1,11 @@
-import { EventType, MatrixEvent, MsgType, type MatrixClient, type Room } from 'matrix-js-sdk';
+import {
+  EventType,
+  MatrixEvent,
+  Method,
+  MsgType,
+  type MatrixClient,
+  type Room,
+} from 'matrix-js-sdk';
 import { createThreadLinkHistoryReader } from '../../event-store/thread-links/threadLinkHistory';
 import {
   endpointKey,
@@ -7,6 +14,8 @@ import {
   type ThreadEndpoint,
 } from '../../event-store/thread-links/threadLinkEvidence';
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
+import { abortDeadline } from '../../lib/combineAbortSignals';
+import { untilAborted } from '../../lib/mindroomRequestError';
 import { discardFailedLocalEcho } from '../../matrix/protocol/pendingLocalEcho';
 import { parseMatrixConversationPermalink } from '../../matrix/matrix-to';
 import {
@@ -138,6 +147,29 @@ export async function unlinkThreads(
   if (outcomes.some((success) => !success)) throw new Error('Unlink did not reach either thread');
 }
 
+async function resolveDirectoryRoomId(mx: MatrixClient, alias: string, signal: AbortSignal) {
+  const deadline = abortDeadline(8_000, signal);
+  try {
+    // getRoomIdForAlias doesn't accept a signal. Also bound any wait for SDK token refresh.
+    const { room_id: roomId } = await untilAborted(
+      mx.http.authedRequest<{ room_id: string }>(
+        Method.Get,
+        `/directory/room/${encodeURIComponent(alias)}`,
+        undefined,
+        undefined,
+        { abortSignal: deadline.signal }
+      ),
+      deadline.signal
+    );
+    return roomId;
+  } catch (error) {
+    if (!signal.aborted) throw error;
+    return undefined;
+  } finally {
+    deadline.stop();
+  }
+}
+
 export async function resolvePastedThread(
   mx: MatrixClient,
   href: string,
@@ -147,7 +179,7 @@ export async function resolvePastedThread(
   if (!ref || signal.aborted) return undefined;
   const roomId =
     resolveKnownRoomId(mx, ref.roomIdOrAlias) ??
-    (await mx.getRoomIdForAlias(ref.roomIdOrAlias)).room_id;
+    (await resolveDirectoryRoomId(mx, ref.roomIdOrAlias, signal));
   if (signal.aborted) return undefined;
   const room = roomId ? mx.getRoom(roomId) : null;
   if (!canWriteThreadLink(mx, room)) return undefined;

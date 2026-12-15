@@ -106,6 +106,7 @@ import { CompactionNoticeSeam } from '../../messages/agent-run/CompactionSeam';
 import { getToolApprovalRenderContent } from '../../matrix/protocol/toolApproval';
 import { renderThreadBadge } from '../ThreadBadge';
 import { buildRoomTimelineReplyDraft } from '../roomTimelineReplyDraft';
+import { useViewScopedState } from '../roomTimelineViewScope';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { forkTargetFor, type ThreadForkRef } from '../../event-store/threads/threadFork';
 import { compareThreadRenderOrder } from '../../event-store/threads/threadRenderUtils';
@@ -598,7 +599,9 @@ export const useTimelineMessageFeature = ({
   const canStartLinked = !!threadId && !tombstone && canSendMessage && isJoinedRoom(room);
   const connections = useThreadLinks(room, threadId);
   const originsByEvent = useMemo(() => threadOriginsByEvent(connections), [connections]);
-  const [startLinkedSource, setStartLinkedSource] = useState<LinkedThreadSource>();
+  const [startLinkedSource, setStartLinkedSource] = useViewScopedState<
+    LinkedThreadSource | undefined
+  >(`${room.roomId}|${threadId ?? ''}`, () => undefined);
   const handleReplyClick = useCallback(
     (replyEventId: string, startThread = false) => {
       const reply = buildRoomTimelineReplyDraft(room, replyEventId, startThread);
@@ -1256,6 +1259,7 @@ export const useTimelineMessageFeature = ({
       roomStateVersion,
       client,
       setEditingEventId,
+      setStartLinkedSource,
       showThreadRepliesInRoom,
       startFork,
       threadId,
@@ -1399,15 +1403,14 @@ export const useTimelineMessageFeature = ({
     joinsQuietMarkerRun,
     forksByPoint,
     forkToRoomDialog,
-    startLinkedDialog:
-      startLinkedSource?.roomId === room.roomId && startLinkedSource.threadId === threadId ? (
-        <Suspense fallback={null}>
-          <StartLinkedThreadDialog
-            source={startLinkedSource}
-            onClose={() => setStartLinkedSource(undefined)}
-          />
-        </Suspense>
-      ) : null,
+    startLinkedDialog: startLinkedSource ? (
+      <Suspense fallback={null}>
+        <StartLinkedThreadDialog
+          source={startLinkedSource}
+          onClose={() => setStartLinkedSource(undefined)}
+        />
+      </Suspense>
+    ) : null,
     wrapExpansion,
     markLiveExpansionCandidate,
     isLiveExpansionCandidate: liveExpansion.has,

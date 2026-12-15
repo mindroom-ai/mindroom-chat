@@ -53,7 +53,8 @@ export function ThreadLinkPicker({
   const [revision, refresh] = useState(0);
   const [selected, select] = useState<string>();
   const [href, setHref] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [stage, setStage] = useState<'lookup' | 'write'>();
+  const busy = stage !== undefined;
   const [sourceChecked, setSourceChecked] = useState(false);
   const [error, setError] = useState<'invalid' | 'failed'>();
   const attempt = useRef<AbortController>(undefined);
@@ -128,7 +129,7 @@ export function ThreadLinkPicker({
     if (!sourceReady || attempt.current) return;
     const controller = new AbortController();
     attempt.current = controller;
-    setBusy(true);
+    setStage(picked ? 'write' : 'lookup');
     setError(undefined);
     try {
       const target =
@@ -142,13 +143,14 @@ export function ThreadLinkPicker({
         setError('invalid');
         return;
       }
+      setStage('write');
       await addThreadLink(mx, source, target);
       if (!controller.signal.aborted) onClose();
     } catch {
       if (!controller.signal.aborted) setError('failed');
     } finally {
       attempt.current = undefined;
-      if (!controller.signal.aborted) setBusy(false);
+      setStage(undefined);
       controller.abort();
     }
   };
@@ -156,8 +158,11 @@ export function ThreadLinkPicker({
     <FormSheet
       title={t('threadLinks.choose')}
       closeLabel={t('threadLinks.close')}
-      onClose={onClose}
-      busy={busy}
+      onClose={() => {
+        attempt.current?.abort();
+        onClose();
+      }}
+      busy={stage === 'write'}
       footer={
         <SheetActions>
           <KitButton

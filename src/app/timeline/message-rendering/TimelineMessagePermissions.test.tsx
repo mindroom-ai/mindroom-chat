@@ -1,4 +1,4 @@
-import { createRef } from 'react';
+import { createRef, type ComponentProps, type ReactNode } from 'react';
 import {
   createClient,
   EventType,
@@ -11,6 +11,7 @@ import { createEditor } from 'slate';
 import { act } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { create, makeEvent, makeRoom } from '../test-utils/RoomTimeline.test.shared';
+import type { Message } from '../../messages/Message';
 import { MessageLayout } from '../../preferences/settings';
 import type { TimelineMessageRow } from './types';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
@@ -63,13 +64,14 @@ const emptyData = () => ({
   modelChanges: NO_MODEL_CHANGES,
 });
 
-const mountMessages = async (events: MatrixEvent[], room: Room, threadId?: string) => {
+const mountMessages = async (events: MatrixEvent[], room: Room, initialThreadId?: string) => {
   const { useTimelineMessageFeature } = await import('./useTimelineMessageFeature');
   const editor = createEditor();
   const scrollRef = createRef<HTMLDivElement>();
   const data = emptyData() as never;
   const rows = events.map(rowFor);
-  function Harness() {
+  let startLinkedDialog: ReactNode;
+  function Harness({ threadId }: { threadId?: string }) {
     const feature = useTimelineMessageFeature({
       room,
       threadId,
@@ -80,18 +82,23 @@ const mountMessages = async (events: MatrixEvent[], room: Room, threadId?: strin
       messageSpacing: '400',
       hideActivity: false,
     });
+    startLinkedDialog = feature.startLinkedDialog;
     return feature.wrapExpansion(<>{rows.map((row) => feature.renderEvent(row, data))}</>);
   }
   let renderer!: ReturnType<typeof create>;
   act(() => {
-    renderer = create(<Harness />);
+    renderer = create(<Harness threadId={initialThreadId} />);
   });
-  return renderer;
+  return {
+    renderer,
+    startLinkedDialog: () => startLinkedDialog,
+    showThread: (threadId: string) => act(() => renderer.update(<Harness threadId={threadId} />)),
+  };
 };
 
 /** The `canDelete` and `canPinEvent` props each message received. */
 const renderPermissions = async (events: MatrixEvent[]) => {
-  const renderer = await mountMessages(events, makeRoom({ liveEvents: [] }) as unknown as Room);
+  const { renderer } = await mountMessages(events, makeRoom({ liveEvents: [] }) as unknown as Room);
   return Object.fromEntries(
     events.map((event) => {
       const { props } = renderer.root.findByProps({ 'data-message-id': event.getId() });
@@ -166,7 +173,7 @@ describe('timeline message permissions', () => {
       type: EventType.RoomMessage,
       content: { msgtype: 'm.text', body: 'Thread root' },
     });
-    const renderer = await mountMessages([root], room, '$root');
+    const { renderer } = await mountMessages([root], room, '$root');
     const startAction = () =>
       renderer.root.findByProps({ 'data-message-id': '$root' }).props.onStartLinkedThread;
     expect(startAction()).toBeTypeOf('function');
@@ -185,6 +192,34 @@ describe('timeline message permissions', () => {
     });
 
     expect(startAction()).toBeUndefined();
+    act(() => renderer.unmount());
+  });
+
+  it('does not reopen the start-linked dialog when returning to a thread in the same timeline', async () => {
+    const roomId = '!room:example.org';
+    const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
+    const room = new Room(roomId, mx, ME);
+    room.updateMyMembership('join');
+    const root = new MatrixEvent({
+      event_id: '$root',
+      room_id: roomId,
+      sender: ME,
+      type: EventType.RoomMessage,
+      content: { msgtype: 'm.text', body: 'Thread root' },
+    });
+    const { renderer, showThread, startLinkedDialog } = await mountMessages([root], room, '$root');
+    const start = renderer.root.findByProps({ 'data-message-id': '$root' }).props
+      .onStartLinkedThread as ComponentProps<typeof Message>['onStartLinkedThread'];
+    expect(start).toBeTypeOf('function');
+    act(() => start?.());
+    expect(startLinkedDialog()).not.toBeNull();
+
+    showThread('$root');
+    expect(startLinkedDialog()).not.toBeNull();
+    showThread('$other');
+    expect(startLinkedDialog()).toBeNull();
+    showThread('$root');
+    expect(startLinkedDialog()).toBeNull();
     act(() => renderer.unmount());
   });
 
