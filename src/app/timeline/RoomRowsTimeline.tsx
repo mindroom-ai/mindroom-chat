@@ -127,7 +127,14 @@ export function RoomRowsTimeline({
   const chronological = !compactViewRequested && !threadIndex.roomOverviewOrderActive;
   const importHistory = useImportHistory(room, chronological);
   const hiddenHistory = useMemo(
-    () => hiddenRoomHistoryIds(room.roomId, loadedRoomRows, importHistory, settings.showHiddenEvents, chronological),
+    () =>
+      hiddenRoomHistoryIds(
+        room.roomId,
+        loadedRoomRows,
+        importHistory,
+        settings.showHiddenEvents,
+        chronological
+      ),
     [room.roomId, loadedRoomRows, importHistory, settings.showHiddenEvents, chronological]
   );
   const isHiddenByThreadIgnoreId = useCallback(
@@ -343,7 +350,10 @@ export function RoomRowsTimeline({
       if (id) membershipRevealedRef.current.add(id);
     }
     if (importHistory?.pins.length) {
-      return new Set([...membershipRevealedRef.current, ...importHistory.pins.map((pin) => pin.after)]);
+      return new Set([
+        ...membershipRevealedRef.current,
+        ...importHistory.pins.map((pin) => pin.after),
+      ]);
     }
     return membershipRevealedRef.current.size === 0
       ? EMPTY_IDS
@@ -523,13 +533,21 @@ export function RoomRowsTimeline({
   const groupedTailIds = useMemo(() => {
     const { hiddenEventIds } = attachmentSends;
     const pluginIds = pluginGroups?.hiddenEventIds;
-    if (hiddenHistory.size) return new Set([...hiddenHistory, ...hiddenEventIds, ...(pluginIds ?? [])]);
+    if (hiddenHistory.size)
+      return new Set([...hiddenHistory, ...hiddenEventIds, ...(pluginIds ?? [])]);
     if (hiddenEventIds.size === 0) return pluginIds;
     return pluginIds?.size ? new Set([...pluginIds, ...hiddenEventIds]) : hiddenEventIds;
   }, [attachmentSends, hiddenHistory, pluginGroups]);
   const { renderEvent, renderAfterRoomRow, extraHeight } = usePinHistoryRows({
-    room, history: importHistory, classic: showThreadRepliesInRoom, chronological, rows: loadedRoomRows,
-    ignored: ignoredUsersSet, isHiddenBeforeFolding, groupedTailIds, renderMessage: feature.renderEvent,
+    room,
+    history: importHistory,
+    classic: showThreadRepliesInRoom,
+    chronological,
+    rows: loadedRoomRows,
+    ignored: ignoredUsersSet,
+    isHiddenBeforeFolding,
+    groupedTailIds,
+    renderMessage: feature.renderEvent,
   });
   const membershipFoldsRef = useLatestRef(membershipFolds.view);
   const renderedRoomRowsRef = useRef<RenderedRoomRows>(NO_RENDERED_ROOM_ROWS);
@@ -657,8 +675,12 @@ export function RoomRowsTimeline({
     return {
       ...sizing,
       estimateSize: (index?: number) => {
-        const event = index === undefined ? undefined : roomWindowRows[index - (hasRoomLeadingTile ? 1 : 0)];
-        return sizing.estimateSize(index) + (event && !groupedTailIds?.has(event.getId() ?? '') ? extraHeight(event) : 0);
+        const event =
+          index === undefined ? undefined : roomWindowRows[index - (hasRoomLeadingTile ? 1 : 0)];
+        return (
+          sizing.estimateSize(index) +
+          (event && !groupedTailIds?.has(event.getId() ?? '') ? extraHeight(event) : 0)
+        );
       },
     };
   }, [

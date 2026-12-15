@@ -7,7 +7,8 @@ export function useOpenPin(roomId: string) {
   const { eventId: routedEventId } = useRoomRouteParams();
   return (eventId: string, threadRootId?: string) => {
     const open = () => {
-      if (threadRootId && threadRootId !== eventId) navigateRoomThread(roomId, threadRootId, eventId);
+      if (threadRootId && threadRootId !== eventId)
+        navigateRoomThread(roomId, threadRootId, eventId);
       else navigateRoomFocusEvent(roomId, eventId);
     };
     if (eventId !== routedEventId) open();

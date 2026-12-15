@@ -1,6 +1,6 @@
-import { createClient, MatrixEvent } from 'matrix-js-sdk';
+import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
-import { getPinContent } from './pinContent';
+import { getPinContent, getPinPreview } from './pinContent';
 
 const ROOM_ID = '!terminal:example.org';
 const SENDER = '@coordinator:example.org';
@@ -96,5 +96,49 @@ describe('getPinContent', () => {
       content: { msgtype: 'm.text', body: 'Straddle carrier 12 has a hydraulic leak.' },
       edited: false,
     });
+  });
+});
+
+describe('history preview', () => {
+  const room = new Room(
+    ROOM_ID,
+    createClient({ baseUrl: 'https://example.org', userId: SENDER }),
+    SENDER
+  );
+  const ignored = new Set<string>();
+
+  it('distinguishes loading and missing targets and does not expose ignored or foreign originals', () => {
+    expect(getPinPreview(room, undefined, ignored)).toEqual({ kind: 'loading' });
+    expect(getPinPreview(room, null, ignored)).toEqual({ kind: 'unavailable' });
+    expect(getPinPreview(room, reply(), new Set([SENDER]))).toEqual({ kind: 'unavailable' });
+    expect(
+      getPinPreview(
+        room,
+        new MatrixEvent({ ...reply().event, room_id: '!other:example.org' }),
+        ignored
+      )
+    ).toEqual({ kind: 'unavailable' });
+  });
+
+  it('reads an edit from a detached target, then stops showing text when the target is redacted', async () => {
+    const event = reply();
+    const edit = encryptedEdit();
+    await edit.attemptDecryption(decryptAs('Carrier back in service.'));
+    event.makeReplaced(edit);
+    expect(getPinPreview(room, event, ignored)).toMatchObject({
+      kind: 'message',
+      content: { body: 'Carrier back in service.' },
+    });
+    event.makeRedacted(
+      new MatrixEvent({
+        type: 'm.room.redaction',
+        event_id: '$redaction',
+        redacts: '$reply',
+        room_id: ROOM_ID,
+        sender: SENDER,
+      }),
+      room
+    );
+    expect(getPinPreview(room, event, ignored)).toEqual({ kind: 'deleted' });
   });
 });

@@ -11,7 +11,13 @@ import { useOpenPin } from './useOpenPin';
 import { getPinPreview } from './pinContent';
 import * as css from './PinHistoryCard.css';
 
-export function PinHistoryCard({ room, actor, at, target, ignored }: {
+export function PinHistoryCard({
+  room,
+  actor,
+  at,
+  target,
+  ignored,
+}: {
   room: Room;
   actor: string | null;
   at: number;
@@ -24,7 +30,8 @@ export function PinHistoryCard({ room, actor, at, target, ignored }: {
   const [hour24Clock] = useSetting(settingsAtom, 'hour24Clock');
   const [dateFormatString] = useSetting(settingsAtom, 'dateFormatString');
   const preview = getPinPreview(room, event, ignored);
-  const canOpen = !event || (event.getRoomId() === room.roomId && !ignored.has(event.getSender() ?? ''));
+  const canOpen =
+    !event || (event.getRoomId() === room.roomId && !ignored.has(event.getSender() ?? ''));
   const actorName = actor && (getMemberDisplayName(room, actor) ?? actor);
   const label = actorName
     ? t('mindroomUi.messages.pinHistory.pinnedBy', { name: actorName })
@@ -39,21 +46,39 @@ export function PinHistoryCard({ room, actor, at, target, ignored }: {
         : t('mindroomUi.messages.pinHistory.messageBy', { author });
       break;
     }
-    case 'deleted': text = t('sharedUi.fallbackContent.thisMessageHasBeenDeleted'); break;
-    case 'loading': text = t('mindroomUi.messages.pinHistory.loading'); break;
-    default: text = t('mindroomUi.messages.pinHistory.unavailable');
+    case 'deleted':
+      text = t('sharedUi.fallbackContent.thisMessageHasBeenDeleted');
+      break;
+    case 'loading':
+      text = t('mindroomUi.messages.pinHistory.loading');
+      break;
+    default:
+      text = t('mindroomUi.messages.pinHistory.unavailable');
   }
   const contents = (
     <>
       <Icon src={Icons.Pin} size="100" aria-hidden />
-      <Text as="span" className={css.Line} size="T200" truncate dir="auto">{label}</Text>
+      <Text as="span" className={css.Line} size="T200" truncate dir="auto">
+        {label}
+      </Text>
       <Time ts={at} hour24Clock={hour24Clock} dateFormatString={dateFormatString || undefined} />
-      <Text as="span" className={css.Preview} size="T200" truncate dir="auto">{text}</Text>
+      <Text as="span" className={css.Preview} size="T200" truncate dir="auto">
+        {text}
+      </Text>
     </>
   );
   return canOpen ? (
-    <button type="button" data-pin-history-card className={css.Card} onClick={() => open(target, event?.threadRootId)}>
+    <button
+      type="button"
+      data-pin-history-card
+      className={css.Card}
+      onClick={() => open(target, event?.threadRootId)}
+    >
       {contents}
     </button>
-  ) : <div data-pin-history-card className={css.Card}>{contents}</div>;
+  ) : (
+    <div data-pin-history-card className={css.Card}>
+      {contents}
+    </div>
+  );
 }

@@ -1,4 +1,4 @@
-import type { MatrixEvent } from 'matrix-js-sdk';
+import { RelationType, type MatrixEvent } from 'matrix-js-sdk';
 import { isEventId } from '../../lib/matrixIds';
 import { isRecord } from '../../lib/isRecord';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
@@ -15,10 +15,15 @@ export const addedPinIds = (event: MatrixEvent): string[] => {
   if (!isPinnedState(event) || event.isRedacted()) return [];
   const pinned: unknown = event.getContent().pinned;
   if (!Array.isArray(pinned) || !pinned.every(isEventId)) return [];
-  const { prev_content: prev, replaces_state: replaces, prev_sender: prevSender } = event.getUnsigned();
+  const {
+    prev_content: prev,
+    replaces_state: replaces,
+    prev_sender: prevSender,
+  } = event.getUnsigned();
   // With no predecessor fields this is the first write. A known predecessor with omitted or
   // invalid content (for example a redacted state) cannot tell us what this write added.
-  if (prev === undefined) return replaces === undefined && prevSender === undefined ? [...new Set(pinned)] : [];
+  if (prev === undefined)
+    return replaces === undefined && prevSender === undefined ? [...new Set(pinned)] : [];
   if (!isRecord(prev)) return [];
   const before = prev.pinned;
   if (!Array.isArray(before) || !before.every(isEventId)) return [];
@@ -26,10 +31,18 @@ export const addedPinIds = (event: MatrixEvent): string[] => {
   return [...new Set(pinned)].filter((id) => !had.has(id));
 };
 
-const PIN_TYPES = new Set(['m.room.message', 'm.room.encrypted', 'm.sticker', ...POLL_START_EVENT_TYPES, MINDROOM_TOOL_APPROVAL_EVENT]);
+const PIN_TYPES = new Set([
+  'm.room.message',
+  'm.room.encrypted',
+  'm.sticker',
+  ...POLL_START_EVENT_TYPES,
+  MINDROOM_TOOL_APPROVAL_EVENT,
+]);
 
 export const isPinMessage = (event: MatrixEvent): boolean =>
-  event.getStateKey() === undefined && !reactionOrEditEvent(event) && PIN_TYPES.has(event.getType());
+  event.getStateKey() === undefined &&
+  !reactionOrEditEvent(event) &&
+  PIN_TYPES.has(event.getType());
 
 /** Attach to real rows, without giving a notice a timeline position or a receipt target. */
 export const historicalPinsByRow = (
@@ -52,8 +65,16 @@ export const historicalPinsByRow = (
     const id = event.getId();
     if (!id) continue;
     const pinsHere = byAnchor.get(id);
-    if (!pinsHere || event.getRoomId() !== roomId || event.isRedacted() ||
-        !isPinMessage(event) || isThreadReplyEvent(id, event.threadRootId) || isSkipped(event)) continue;
+    if (
+      !pinsHere ||
+      event.getRoomId() !== roomId ||
+      event.isRedacted() ||
+      !isPinMessage(event) ||
+      event.getRelation()?.rel_type === RelationType.Thread ||
+      isThreadReplyEvent(id, event.threadRootId) ||
+      isSkipped(event)
+    )
+      continue;
     byAnchor.delete(id);
     pinsHere.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
     let next = i + 1;
@@ -64,9 +85,18 @@ export const historicalPinsByRow = (
       if (classic) {
         while (next < events.length) {
           const reply = events[next]!;
-          if (isSkipped(reply)) { next += 1; continue; }
+          if (isSkipped(reply)) {
+            next += 1;
+            continue;
+          }
           const replyId = reply.getId();
-          if (!replyId || reply.getRoomId() !== roomId || !isThreadReplyEvent(replyId, reply.threadRootId) || reply.getTs() > pin.at) break;
+          if (
+            !replyId ||
+            reply.getRoomId() !== roomId ||
+            !isThreadReplyEvent(replyId, reply.threadRootId) ||
+            reply.getTs() > pin.at
+          )
+            break;
           if (isPinMessage(reply) && !reply.isRedacted()) owner = replyId;
           next += 1;
         }

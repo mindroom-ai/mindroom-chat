@@ -108,12 +108,19 @@ export const useRoomEvent = (
 
   const current = options?.current === true;
   const queryClient = useQueryClient();
-  const queryKey = useMemo(() => [room.roomId, eventId, threadId, current], [room.roomId, eventId, threadId, current]);
+  const queryKey = useMemo(
+    () => [room.roomId, eventId, threadId, current],
+    [room.roomId, eventId, threadId, current]
+  );
   const query = useQuery({
     queryKey,
-    queryFn: async () => current
-      ? hydrateLoadedEvent(mx, { room_id: room.roomId, ...await mx.fetchRoomEvent(room.roomId, eventId) })
-      : fetchEvent(eventId, threadId),
+    queryFn: async () =>
+      current
+        ? hydrateLoadedEvent(mx, {
+            room_id: room.roomId,
+            ...(await mx.fetchRoomEvent(room.roomId, eventId)),
+          })
+        : fetchEvent(eventId, threadId),
     enabled: !localEvent,
     staleTime: current ? 0 : Infinity,
     gcTime: 60 * 60 * 1000,
@@ -126,15 +133,19 @@ export const useRoomEvent = (
       const relation = event.getRelation();
       const shown = queryClient.getQueryData<MatrixEvent>(queryKey);
       const redacts = event.isRedaction() ? event.getAssociatedId() : undefined;
-      if ((redacts && (redacts === eventId || redacts === shown?.replacingEventId())) ||
-          (relation?.rel_type === RelationType.Replace && relation.event_id === eventId)) {
+      if (
+        (redacts && (redacts === eventId || redacts === shown?.replacingEventId())) ||
+        (relation?.rel_type === RelationType.Replace && relation.event_id === eventId)
+      ) {
         // A detached result is not in the SDK's timeline and need not be updated by sync.
         // Discard the observation (also cancels an in-flight older response) before re-reading it.
         void queryClient.resetQueries({ queryKey, exact: true });
       }
     };
     room.on(RoomEvent.Timeline, refresh);
-    return () => { room.removeListener(RoomEvent.Timeline, refresh); };
+    return () => {
+      room.removeListener(RoomEvent.Timeline, refresh);
+    };
   }, [current, eventId, localEvent, queryClient, queryKey, room]);
 
   // Events and their newest edits decrypt after they are found or loaded, and edits arrive later;
