@@ -21,7 +21,7 @@ import {
   REDACTION_SAVE_GAP_MS,
 } from './savedSyncRedactions';
 import { rememberReceiptTargetTs } from '../receiptReadTs';
-import { keepEveryReceiptInSavedSync } from './savedSyncReceipts';
+import { keepEveryReceiptInSavedSync, SAVED_RECEIPT_EVENT_TS_KEY } from './savedSyncReceipts';
 
 type Deferred = { resolve: () => void };
 
@@ -429,42 +429,77 @@ describe('keepRedactionsInSavedSync', () => {
     }
   });
 
-  it('saves a newly stamped live receipt without an earlier detached target stamp', async () => {
-    keepEveryReceiptInSavedSync();
-    const accumulator = new SyncAccumulator();
-    const { mx, store, finishSaves } = makeClient();
-    Object.assign(store, { backend: { syncAccumulator: accumulator } });
-    const stop = keepRedactionsInSavedSync(mx);
-    const response = (eventId: string) => {
-      const batch = syncOf([raw(eventId, text('Reply'))], 'prev', eventId);
-      batch.rooms.join[ROOM]!.ephemeral = {
-        events: [
-          {
-            type: 'm.receipt',
-            content: {
-              [eventId]: { 'm.read': { [ME]: { ts: 500 } } },
-            },
+  it.each(['other account', 'our account', 'SDK saves'] as const)(
+    'coalesces receipt stamps from two rooms at the end of a sync batch (%s)',
+    async (scenario) => {
+      keepEveryReceiptInSavedSync();
+      const accumulator = new SyncAccumulator();
+      const { mx, emitter, store, finishSaves } = makeClient({
+        sdkWantsSave: scenario === 'SDK saves',
+      });
+      Object.assign(store, { backend: { syncAccumulator: accumulator } });
+      const stop = keepRedactionsInSavedSync(mx);
+      const userId = scenario === 'other account' ? '@other:example.org' : ME;
+      const otherRoom = '!other:example.org';
+      const response = (id: string, includeTarget: boolean) => {
+        const sync = syncOf(includeTarget ? [raw(id, text('Reply'))] : [], 'prev', id);
+        const room = sync.rooms.join[ROOM]!;
+        room.ephemeral = {
+          events: [
+            { type: 'm.receipt', content: { [id]: { 'm.read': { [userId]: { ts: 500 } } } } },
+          ],
+        };
+        sync.rooms.join[otherRoom] = {
+          ...room,
+          timeline: {
+            ...room.timeline,
+            events: room.timeline.events.map((event) => ({ ...event, room_id: otherRoom })),
           },
-        ],
+        };
+        return sync;
       };
-      return batch;
-    };
-    try {
-      accumulator.accumulate(response('from-db'), true);
-      await vi.advanceTimersByTimeAsync(0);
-      expect(store.save).not.toHaveBeenCalled();
-      const live = response('$live');
-      accumulator.accumulate(live);
-      await vi.advanceTimersByTimeAsync(0);
-      expect(store.save).toHaveBeenCalledExactlyOnceWith(true);
-      await finishSaves();
-      accumulator.accumulate(live);
-      await vi.advanceTimersByTimeAsync(CHANGE_SAVE_GAP_MS);
-      expect(store.save).toHaveBeenCalledOnce();
-    } finally {
-      stop();
+      const expectStamped = (id: string) => {
+        for (const roomId of [ROOM, otherRoom]) {
+          expect(accumulator.getJSON().roomsData.join[roomId]?.ephemeral.events).toContainEqual({
+            type: 'm.receipt',
+            room_id: roomId,
+            content: {
+              [id]: {
+                'm.read': {
+                  [userId]: { ts: 500, [SAVED_RECEIPT_EVENT_TS_KEY]: expect.any(Number) },
+                },
+              },
+            },
+          });
+        }
+      };
+      try {
+        accumulator.accumulate(response('$from-db', true), true);
+        batch(emitter, []);
+        expect(store.save).not.toHaveBeenCalled();
+        accumulator.accumulate(response('$live', true));
+        expectStamped('$live');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(store.save).not.toHaveBeenCalled();
+        batch(emitter, []);
+        const writes = scenario === 'our account' ? 1 : 0;
+        expect(store.save).toHaveBeenCalledTimes(writes);
+        await finishSaves();
+        await vi.advanceTimersByTimeAsync(2 * CHANGE_SAVE_GAP_MS);
+        expect(store.save).toHaveBeenCalledTimes(writes);
+        if (scenario === 'other account') {
+          accumulator.accumulate(response('$detached', false));
+          for (const roomId of [ROOM, otherRoom])
+            rememberReceiptTargetTs({ client: mx, roomId } as Room, '$detached', 240, 'main');
+          expectStamped('$detached');
+          await vi.advanceTimersByTimeAsync(CHANGE_SAVE_GAP_MS);
+          expect(store.save).not.toHaveBeenCalled();
+        }
+      } finally {
+        stop();
+      }
     }
-  });
+  );
 
   it('flushes a receipt stamp queued behind an active save when the page hides', async () => {
     const page = Object.assign(new EventTarget(), { visibilityState: 'visible' });

@@ -396,7 +396,10 @@ export const keepRedactionsInSavedSync = (
     // Only drain a follow-up that was already requested at close time.
     if (followUp && !stopped) await inFlightSave;
   });
-  const stopReceiptStamps = onSavedReceiptTargetStamped(mx, () => requestSave(CHANGE_SAVE_GAP_MS));
+  const stopReceiptStamps = onSavedReceiptTargetStamped(mx, (fromSyncBatch) => {
+    if (fromSyncBatch) changeSinceSave = true;
+    else requestSave(CHANGE_SAVE_GAP_MS);
+  });
   mx.on(ClientEvent.Event, onEvent);
   mx.on(ClientEvent.AccountData, onAccountData);
   mx.on(RoomEvent.AccountData, onRoomAccountData);

@@ -86,12 +86,15 @@ const stamp = (entry: ReceiptEntry, { ts, threadId }: ReceiptTarget): boolean =>
   return true;
 };
 
-const stampListeners = new Set<(mx: MatrixClient) => void>();
-export const onSavedReceiptTargetStamped = (mx: MatrixClient, listener: () => void) => {
+const stampListeners = new Set<(mx: MatrixClient, fromSyncBatch: boolean) => void>();
+export const onSavedReceiptTargetStamped = (
+  mx: MatrixClient,
+  listener: (fromSyncBatch: boolean) => void
+) => {
   const sync = accumulatorOf(mx);
   if (sync) observingClients.set(sync, mx);
-  const notify = (client: MatrixClient) => {
-    if (client === mx) listener();
+  const notify = (client: MatrixClient, fromSyncBatch: boolean) => {
+    if (client === mx) listener(fromSyncBatch);
   };
   stampListeners.add(notify);
   return () => {
@@ -106,13 +109,14 @@ export const stampAccumulatedReceiptTarget = (room: Room, id: string, target: Re
   observingClients.set(sync, client);
   const receipts = savedRoom(sync, roomId)?._receipts;
   if (!(receipts instanceof ReceiptAccumulator)) return;
-  let changed = false;
-  for (const entry of receiptsOf(receipts).values())
-    if (entry.eventId === id && stamp(entry, target)) changed = true;
-  if (changed) {
+  const ownUserId = client.getUserId();
+  let ownStamped = false;
+  for (const entry of receiptsOf(receipts).values()) {
+    if (entry.eventId !== id || !stamp(entry, target)) continue;
     rememberSavedReceiptTarget(room, id, target);
-    stampListeners.forEach((listener) => listener(client));
+    ownStamped ||= entry.userId === ownUserId;
   }
+  if (ownStamped) stampListeners.forEach((listener) => listener(client, false));
 };
 
 const relationOf = (event: Record<string, unknown>) => {
@@ -229,7 +233,8 @@ export const preserveReceiptEventTimestamps = (
   roomId: string,
   timeline?: readonly unknown[],
   previous?: readonly unknown[],
-  liveRoom?: Room
+  liveRoom?: Room,
+  ownUserId?: string | null
 ): boolean => {
   if (!(accumulator instanceof ReceiptAccumulator)) return false;
   const saved = savedReceipts.get(accumulator);
@@ -238,12 +243,13 @@ export const preserveReceiptEventTimestamps = (
     allThreaded?: () => Iterable<[string, ReceiptEntry]>;
   };
   const entries = saved
-    ? [...saved.values()]
-    : [...(native.allUnthreaded?.() ?? []), ...(native.allThreaded?.() ?? [])].map(([, r]) => r);
-  if (entries.every((entry) => readSavedReceiptEventTs(entry.data) !== undefined)) return false;
+    ? [...saved.values()].map((entry) => [entry.userId, entry] as const)
+    : [...(native.allUnthreaded?.() ?? []), ...(native.allThreaded?.() ?? [])];
+  if (entries.every(([, entry]) => readSavedReceiptEventTs(entry.data) !== undefined)) return false;
   const events = receiptTargetEvents(roomId, timeline, previous);
   let stamped = false;
-  for (const entry of entries) {
+  for (const [userId, entry] of entries) {
+    const own = ownUserId === undefined || ownUserId === userId;
     const event = events.get(entry.eventId);
     const ts = event?.origin_server_ts;
     if (
@@ -252,13 +258,13 @@ export const preserveReceiptEventTimestamps = (
       Number.isFinite(ts) &&
       stamp(entry, { ts, threadId: receiptTargetThreadId(event, (id) => events.get(id)) })
     ) {
-      stamped = true;
+      stamped ||= own;
       continue;
     }
     if (!liveRoom) continue;
     const target = getReceiptTarget(liveRoom, entry.eventId);
     if (target && stamp(entry, target)) {
-      stamped = true;
+      stamped ||= own;
       rememberSavedReceiptTarget(liveRoom, entry.eventId, target);
     }
   }
@@ -349,10 +355,10 @@ export const keepEveryReceiptInSavedSync = (): void => {
       roomId,
       incoming,
       prevTimeline,
-      liveRoom ?? undefined
+      liveRoom ?? undefined,
+      client?.getUserId()
     );
-    // Do not save a partial batch from inside accumulateJoinState.
     if (!fromDatabase && stamped && client)
-      queueMicrotask(() => stampListeners.forEach((listener) => listener(client)));
+      stampListeners.forEach((listener) => listener(client, true));
   };
 };
