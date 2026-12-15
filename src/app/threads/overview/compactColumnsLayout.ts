@@ -1,7 +1,6 @@
 import {
   COMPACT_THREAD_SECTION_ORDER,
   normalizeCompactSectionOrder,
-  type CompactThreadSection,
   type CompactThreadSectionId,
 } from './compactThreadSections';
 
@@ -33,34 +32,6 @@ export const COMPACT_COLUMNS_MIN_WIDTH_PX =
   REMAINING_COLLAPSED_RAILS * COMPACT_COLLAPSED_RAIL_WIDTH_PX +
   COLUMN_GAP_COUNT * COMPACT_COLUMN_GAP_PX +
   COMPACT_BOARD_INLINE_PADDING_PX;
-
-/** Initial card cap mounted per open column before progressive reveal. */
-export const COMPACT_COLUMN_INITIAL_CARDS = 40;
-/** Additional cards revealed per "Show more" step in an open column. */
-export const COMPACT_COLUMN_CARDS_STEP = 40;
-
-/**
- * Visible card IDs across open workflow columns (collapsed columns mount 0 cards, and open columns
- * respect their progressive cap so huge Done/Quiet buckets stay snappy).
- */
-export const getVisibleColumnCardIds = (
-  sections: readonly CompactThreadSection[],
-  folded: readonly CompactThreadSectionId[],
-  limits?: ReadonlyMap<CompactThreadSectionId, number>
-): string[] => {
-  const foldedSet = new Set(folded);
-  const ids: string[] = [];
-  for (const section of sections) {
-    if (foldedSet.has(section.id)) continue;
-    const limit = limits?.get(section.id) ?? COMPACT_COLUMN_INITIAL_CARDS;
-    const end = Math.min(section.rootIds.length, limit);
-    for (let index = 0; index < end; index += 1) {
-      const rootId = section.rootIds[index];
-      if (rootId !== undefined) ids.push(rootId);
-    }
-  }
-  return ids;
-};
 
 /**
  * Merges a reordered subset of visible (non-empty) sections back into the full persisted order,

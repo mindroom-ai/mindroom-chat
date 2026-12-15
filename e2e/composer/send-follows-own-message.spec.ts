@@ -1,6 +1,7 @@
 import { expect, test, type BrowserContextOptions, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
+import { seedSettings } from '../helpers/designChoices';
 import {
   createDefaultThreadFilterState,
   joinRoom,
@@ -219,6 +220,7 @@ const openRoom = async (page: Page, name: string, phone: boolean) => {
 };
 
 const checkSends = async (page: Page, seeded: Seeded, label: string, phone: boolean) => {
+  await seedSettings(page, { hideThreadFilterBar: false });
   await loginWithPassword(page, {
     homeserver: HOMESERVER,
     username: seeded.reader.username,

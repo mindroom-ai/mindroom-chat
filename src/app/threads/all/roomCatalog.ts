@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useLayoutEffect, useMemo, useRef } from 'react';
 import { useAtomValue } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { ALL_THREADS_SCOPE_KEY } from '../../composer/roomInputDrafts';
@@ -139,9 +139,21 @@ export const useConversationRooms = (scope: AllThreadsScope) => {
   const directIds = useAtomValue(mDirectAtom);
   const parents = useAtomValue(roomToParentsAtom);
   const spaceId = scope.kind === 'space' ? scope.space.roomId : undefined;
-  const rooms = useMemo(
+  const nextRooms = useMemo(
     () => getConversationRooms({ mx, visibleIds, directIds, parents, spaceId }),
     [mx, visibleIds, directIds, parents, spaceId]
   );
+  const lastRooms = useRef(nextRooms);
+  const previous = lastRooms.current;
+  // Space links and direct classifications can change without changing the checkpoint's rooms.
+  // Compare ordered SDK Room objects, not IDs: a new room instance needs a new checkpoint read.
+  const rooms =
+    previous === nextRooms ||
+    (previous.length === nextRooms.length && nextRooms.every((room, i) => room === previous[i]))
+      ? previous
+      : nextRooms;
+  useLayoutEffect(() => {
+    lastRooms.current = rooms;
+  }, [rooms]);
   return { rooms, visibleIds, directIds, parents };
 };

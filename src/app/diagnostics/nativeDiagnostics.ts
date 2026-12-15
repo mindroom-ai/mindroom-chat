@@ -37,6 +37,7 @@ const NON_NEGATIVE_INTEGER_DATA_KEYS = new Set([
   'availableMemoryBytes',
   'msSinceMemoryWarning',
   'rbsInvalidationReason',
+  'webContentExitCode',
   'webContentFootprintMb',
   'webContentJsHeapMb',
   'webContentFootprintAgeMs',
@@ -63,6 +64,9 @@ const WEBKIT_TERMINATION_REASONS = [
 const TERMINATION_REASON =
   /^(memory|cpu|client|crash|shared_process_crash_limit|unknown\(-?\d{1,19}\))$/;
 
+const WEB_CONTENT_EXIT_DOMAIN =
+  /^(jetsam|signal|runningboard|guard|codesigning|dyld|libxpc|springboard|watchdog|none|other|unknown\(\d{1,19}\))$/;
+
 type NativeDiagnosticData = {
   applicationState?: number;
   sceneState?: number;
@@ -81,9 +85,13 @@ type NativeDiagnosticData = {
   osLogStatus?: (typeof OS_LOG_STATUSES)[number];
   webkitTerminationReason?: (typeof WEBKIT_TERMINATION_REASONS)[number];
   gpuProcessExited?: true;
+  gpuProcessExitReason?: (typeof WEBKIT_TERMINATION_REASONS)[number];
+  gpuProcessExitDeltaMs?: number;
   networkProcessExited?: true;
   invalidMessage?: true;
   rbsInvalidationReason?: number;
+  webContentExitDomain?: string;
+  webContentExitCode?: number;
   webContentFootprintMb?: number;
   webContentJsHeapMb?: number;
   webContentFootprintAgeMs?: number;
@@ -172,16 +180,26 @@ const normalizeData = (value: unknown): NativeDiagnosticData | undefined => {
         throw new Error('invalid native diagnostic error domain');
       }
       safeData[key] = item;
-    } else if (key === 'osLogStatus' || key === 'webkitTerminationReason') {
+    } else if (
+      key === 'osLogStatus' ||
+      key === 'webkitTerminationReason' ||
+      key === 'gpuProcessExitReason'
+    ) {
       const allowed: readonly string[] =
         key === 'osLogStatus' ? OS_LOG_STATUSES : WEBKIT_TERMINATION_REASONS;
       if (typeof item !== 'string' || !allowed.includes(item)) {
         throw new Error('invalid native diagnostic WebKit log data');
       }
       safeData[key] = item;
-    } else if (key === 'terminationReason') {
-      if (typeof item !== 'string' || !TERMINATION_REASON.test(item)) {
-        throw new Error('invalid native diagnostic termination reason');
+    } else if (key === 'terminationReason' || key === 'webContentExitDomain') {
+      const allowed = key === 'terminationReason' ? TERMINATION_REASON : WEB_CONTENT_EXIT_DOMAIN;
+      if (typeof item !== 'string' || !allowed.test(item)) {
+        throw new Error('invalid native diagnostic termination reason or exit domain');
+      }
+      safeData[key] = item;
+    } else if (key === 'gpuProcessExitDeltaMs') {
+      if (typeof item !== 'number' || !Number.isSafeInteger(item)) {
+        throw new Error('invalid native diagnostic GPU exit delta');
       }
       safeData[key] = item;
     }

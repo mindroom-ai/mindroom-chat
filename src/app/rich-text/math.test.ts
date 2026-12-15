@@ -9,7 +9,7 @@ describe('inline math', () => {
   ])('typesets inline math after a literal dollar in %j', (source, before, latex, after) => {
     expect(tokenizeTextWithLatex(source)).toEqual([
       { type: 'text', content: before },
-      { type: 'math', content: latex, displayMode: false },
+      { type: 'math', content: latex, displayMode: false, sourceLength: latex.length + 2 },
       { type: 'text', content: after },
     ]);
   });
@@ -18,14 +18,14 @@ describe('inline math', () => {
     const inline = 'An inline $$x^2$$ stays literal.';
     expect(tokenizeTextWithLatex(inline)).toEqual([{ type: 'text', content: inline }]);
     expect(tokenizeTextWithLatex('$$x^2$$')).toEqual([
-      { type: 'math', content: 'x^2', displayMode: true },
+      { type: 'math', content: 'x^2', displayMode: true, sourceLength: 7 },
     ]);
   });
 
   it('does not let a per-dollar unit consume nearby inline math', () => {
     expect(tokenizeTextWithLatex('Rate: $/unit; see ($x$).')).toEqual([
       { type: 'text', content: 'Rate: $/unit; see (' },
-      { type: 'math', content: 'x', displayMode: false },
+      { type: 'math', content: 'x', displayMode: false, sourceLength: 3 },
       { type: 'text', content: ').' },
     ]);
   });
@@ -37,7 +37,7 @@ describe('display math', () => {
       { type: 'text', content: 'a\n$$x\n' },
       { type: 'verbatim', content: '`b`' },
       { type: 'text', content: '\n' },
-      { type: 'math', content: 'y', displayMode: true },
+      { type: 'math', content: 'y', displayMode: true, sourceLength: 7 },
     ]);
     expect(findDisplayLatexBlockMatch('a\n$$x\n`b`\n$$\ny\n$$')).toMatchObject({
       latex: 'y',

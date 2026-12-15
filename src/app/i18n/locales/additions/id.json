@@ -34,6 +34,11 @@
       "sentFrom": "Dari {{title}}"
     }
   },
+  "options": {
+    "themeName": {
+      "custom": "Kustom"
+    }
+  },
   "threadFilter": {
     "layout": "Tata letak utas",
     "list": "Daftar",
@@ -1804,6 +1809,15 @@
       "messageReactionActions": {
         "reactionFailed": "Reaksi Anda tidak dapat diubah. Coba lagi."
       },
+      "pinHistory": {
+        "pinnedBy": "{{name}} menyematkan pesan",
+        "pinned": "Sebuah pesan disematkan",
+        "previewBy": "{{author}}: {{preview}}",
+        "messageBy": "Pesan dari {{author}}",
+        "loading": "Memuat pesan…",
+        "unavailable": "Pesan tidak tersedia",
+        "pinListUpdated": "Pesan yang disematkan diperbarui"
+      },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "Lompat ke pesan dari {{name}}"
       },
@@ -2240,6 +2254,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "Dilanjutkan",
+      "jobAge": "Umur tugas",
+      "turnElapsed": "Giliran ini",
+      "previousModel": "Model yang pernah terlihat: {{model}}",
+      "requestedModel": "Model yang awalnya diminta: {{model}}",
       "serviceRunning": "Layanan berjalan",
       "serviceRunningFor": "Layanan berjalan: {{tool}}",
       "serviceCount_other": "{{count}} layanan",
@@ -3261,7 +3280,6 @@
     "collapseColumn": "Ciutkan {{section}} ({{count}})",
     "expandColumn": "Luaskan {{section}} ({{count}})",
     "foldColumn": "Lipat",
-    "showMoreInColumn": "Tampilkan {{count}} lainnya",
     "live": {
       "title": "Utas aktif",
       "resize": "Ubah ukuran panel utas aktif",

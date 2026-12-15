@@ -107,9 +107,47 @@ config:
 
 ### Theme
 
-| Key            | Type   | Default | Effect                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| -------------- | ------ | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `defaultTheme` | string | none    | The theme shown on the signed-out pages, and to everyone who has not picked a theme in Settings, Appearance, whatever the system's light or dark setting: a light one (`light`, `silver`, `sakura`, `matcha`, `catppuccinLatte`, `gruvboxLight`, `solarizedLight`) or a dark one (`dark`, `midnight`, `butter`, `green`, `orange`, `black`, `ocean`, `wine`, `synthwave`, `catppuccinMocha`, `dracula`, `gruvboxDark`, `nord`, `rosePine`, `solarizedDark`, `tokyoNight`). A person who picked a theme keeps it; there it stands in for an unpicked fixed theme and for the unpicked light or dark theme of its own kind (`green` for the dark one). Turning System Theme on keeps it as that pick. Any other value is ignored: the app follows the system's light or dark setting with the Light and Dark themes. The first screens use the configuration loaded at the previous start, so on a browser's very first start the theme changes once `config.json` has loaded. |
+`defaultTheme` names the theme shown on signed-out pages and to anyone who hasn't picked a theme, regardless of the system's light or dark preference. Choose one of these names:
+
+- Light: `light`, `silver`, `sakura`, `matcha`, `catppuccinLatte`, `gruvboxLight`, `solarizedLight`.
+- Dark: `dark`, `midnight`, `butter`, `green`, `orange`, `black`, `ocean`, `wine`, `synthwave`, `catppuccinMocha`, `dracula`, `gruvboxDark`, `nord`, `rosePine`, `solarizedDark`, `tokyoNight`.
+- `custom`, if `customTheme` supplies at least one valid color or font override.
+
+People keep their own valid picks. The deployment default fills an unpicked fixed theme or the unpicked system theme of its own kind. Turning System Theme on keeps it as that kind's pick. With no valid default or personal picks, System Theme uses Light and Dark. Turning it off without a fixed pick uses Light. The first screens use the configuration cached from the last start; on a browser's first start, the theme changes after `config.json` loads.
+
+A valid `customTheme` appears as **Custom** in Settings > Appearance and in the command palette, even if it isn't the default. Set `label` to non-empty text without control characters or line breaks to give it a different display name. The configuration and saved theme ID do not change.
+
+Set `base` to any built-in theme above to inherit its palette and light or dark UI chrome. A valid `base` takes precedence over `dark`. Without a valid `base`, `dark: true` uses Dark, and `dark: false` or an omitted flag uses Light. Set only the palette tokens you want to change:
+
+| `palette` groups                                         | Tokens                                                                                  |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `Background`, `Surface`, `SurfaceVariant`                | `Container`, `ContainerHover`, `ContainerActive`, `ContainerLine`, `OnContainer`        |
+| `Primary`, `Secondary`, `Success`, `Warning`, `Critical` | All container tokens above plus `Main`, `MainHover`, `MainActive`, `MainLine`, `OnMain` |
+| `Other`                                                  | `FocusRing`, `Shadow`, `Overlay`                                                        |
+
+Colors must be opaque `#RGB` or `#RRGGBB`, except the `Other` group also accepts `#RGBA`, `#RRGGBBAA`, `rgb(...)` and `rgba(...)`. RGB functions accept comma or space/slash syntax, integer channels from 0 to 255, and optional alpha from 0 to 1 or 0% to 100%. Check text, control, and state contrast against both your overrides and the colors inherited from the base palette.
+
+`fonts.body` and `fonts.mono` are optional comma-separated local or system font-family stacks, each up to 240 characters. Quoted family names may contain only letters, digits, spaces, underscores (`_`), periods (`.`), and hyphens (`-`). No remote font URLs or `@font-face` rules are loaded. A fonts-only theme is valid.
+
+Invalid fields are ignored individually, with a console warning per issue per loaded configuration. If no valid overrides remain, Custom is unavailable. If Custom is removed and there is no valid `defaultTheme`, someone who picked it as their fixed theme falls back to following the system. If Custom is removed or changes kind, a saved pick that no longer fits its light or dark system slot counts as unset. Neither fallback erases the saved preference.
+
+```json
+{
+  "defaultTheme": "custom",
+  "customTheme": {
+    "base": "nord",
+    "label": "Polar Night",
+    "palette": {
+      "Primary": { "Main": "#8ED8C4", "OnMain": "#142B24" },
+      "Other": { "FocusRing": "rgb(142 216 196 / 60%)" }
+    },
+    "fonts": {
+      "body": "'Avenir Next', system-ui, sans-serif",
+      "mono": "Menlo, monospace"
+    }
+  }
+}
+```
 
 ### Routing
 

@@ -25,6 +25,15 @@ const isThreadReply = (event: MatrixEvent): boolean => event.isRelation(THREAD_R
 export const getHistoryReplies = (timelines: EventTimeline[]): MatrixEvent[] =>
   timelines.flatMap((timeline) => repliesByTimeline.get(timeline) ?? []);
 
+/** Look up one retained reply without copying the loaded history. */
+export const findHistoryReply = (timelines: readonly EventTimeline[], eventId: string) => {
+  for (const timeline of timelines) {
+    const reply = repliesByTimeline.get(timeline)?.find((event) => event.getId() === eventId);
+    if (reply) return reply;
+  }
+  return undefined;
+};
+
 /**
  * Keeps the thread replies among `threadedEvents` (events of a span of room history that live in
  * threads) with `timeline`, once per chain of timelines, and puts their edits and reactions where

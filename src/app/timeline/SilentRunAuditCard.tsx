@@ -256,7 +256,7 @@ export function SilentRunBreak({
   return (
     <>
       <DashedTimelineDisclosure
-        silent
+        variant="silent"
         label={label}
         open={open}
         onToggle={() => setOpen(!open)}

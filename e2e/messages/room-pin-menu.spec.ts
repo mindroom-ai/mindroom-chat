@@ -519,7 +519,9 @@ const checkJump = async (
   await page.goto(`/home/${encodeURIComponent(roomId)}`);
   const pinButton = pinOpener(page);
   await expect(pinButton).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByText(RECENT_PIN, { exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect(timelineRow(page, seeded.recent).getByText(RECENT_PIN, { exact: true })).toBeVisible({
+    timeout: 60_000,
+  });
   // The oldest pin is far older than the loaded timeline.
   await expect(timelineRow(page, seeded.far)).toHaveCount(0);
 

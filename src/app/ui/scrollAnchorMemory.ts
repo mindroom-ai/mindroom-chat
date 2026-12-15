@@ -11,7 +11,13 @@ type ScrollAnchor = {
 
 export type ColumnViewport = {
   left: number;
-  panels: { id: string; top: number; limit?: number }[];
+  panels: {
+    id: string;
+    top: number;
+    limit?: number;
+    /** Zero-based card ordinal (excluding controls) and tile top relative to the panel. */
+    row?: { index: number; offset: number };
+  }[];
 };
 
 export type ScrollAnchorSnapshot = {

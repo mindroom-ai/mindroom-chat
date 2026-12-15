@@ -4,7 +4,7 @@ import { act } from 'react';
 import { screen, within } from '@testing-library/react';
 import { getDefaultStore } from 'jotai';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { Room } from 'matrix-js-sdk';
+import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import { subagentsPanelAtom } from '../navigation/subagentsPanel';
 import { workflowRunPanelAtom } from '../navigation/workflowPanel';
 import { isPassiveService, type BackgroundJob } from '../matrix/protocol/backgroundJobsContract';
@@ -14,6 +14,7 @@ import { getSubagentRunStore } from '../messages/live/subagentRunStore';
 import { getWorkflowRunStore } from '../messages/live/workflowRunStore';
 import { PaneCollapsedContext } from '../lib/hooks/usePaneCollapsed';
 import { BackgroundJobsBar } from './BackgroundJobsBar';
+import { readSubagentReceipt } from './subagentJobHints';
 import { BackgroundJobRow } from './BackgroundJobRow';
 import type { BackgroundJobsBarItem } from './backgroundJobsPresentation';
 import { keepCancelsOf } from '../matrix/state/sentCancels';
@@ -38,6 +39,10 @@ vi.mock('../matrix/hooks/useRoomBackgroundJobs', () => ({
     return { jobs: state.jobs, total, passiveTotal, activeTotal: total - passiveTotal };
   },
 }));
+vi.mock('../matrix/hooks/useIgnoredUsers', () => {
+  const ignored: string[] = [];
+  return { useIgnoredUsers: () => ignored };
+});
 vi.mock('../matrix/hooks/useMatrixClient', () => ({
   useMatrixClient: () => mx,
 }));
@@ -79,6 +84,7 @@ vi.mock('./BackgroundJobsBar.css', () => ({
   RowOpen: 'RowOpen',
   Name: 'Name',
   Model: 'Model',
+  Resumed: 'Resumed',
   Activity: 'Activity',
   Preview: 'Preview',
   Pill: { waiting: 'Pill', stopping: 'Pill', done: 'Pill' },
@@ -102,6 +108,7 @@ vi.mock('./BackgroundJobsBar.css', () => ({
   SummaryWaitingIcon: 'SummaryWaitingIcon',
   SummaryWaitingText: 'SummaryWaitingText',
   Elapsed: 'Elapsed',
+  ElapsedCaption: 'ElapsedCaption',
   Alert: 'Alert',
   ToolName: 'ToolName',
   Folded: 'Folded',
@@ -891,13 +898,13 @@ it('leaves focus where the person moved it when the jobs change later', async ()
 });
 
 // The mocked t, for a sub-agent job's strings.
-const subagentName = 'mindroomUi.backgroundJobs.subagent{"tool":"run_subagent"}';
 
 // A frame of sub-agent `subagent`'s run `run-<subagent>`, as the room's Sub-agents panel gets it.
 const ingestRun = (
   subagent: string,
   extra: Partial<SubagentMeta> = {},
-  tools: ToolTraceEvent[] = []
+  tools: ToolTraceEvent[] = [],
+  seq = 0
 ) =>
   act(() =>
     getSubagentRunStore(mx as never).ingest(
@@ -906,7 +913,7 @@ const ingestRun = (
       {
         run: `run-${subagent}`,
         sid: 'sid',
-        seq: 0,
+        seq,
         meta: {
           agent: 'mindroom_dev',
           subagent,
@@ -928,12 +935,402 @@ const ingestRun = (
 const subagentJob = (jobId: string, overrides: Partial<BackgroundJob> = {}) =>
   job(jobId, { kind: 'subagent', tool: 'run_subagent', ...overrides });
 
+const session = '0123456789ab';
+const turnStart = '2026-10-11T00:00:00Z';
+const continuation = subagentJob('next', {
+  subagent: session,
+  run: 'run-next',
+  tool: 'dev',
+  startedAt: turnStart,
+});
+const jobModelText = () => container.querySelector('[data-job-model]')?.textContent;
+
+it('marks a folded resumed turn and only borrows the prior title and previous model', () => {
+  showUsageDetails(true);
+  ingestRun(session, {
+    status: 'completed',
+    title: 'Draft plan',
+    task: 'Do not show the earlier task',
+    model: { modelConfig: 'old-model', modelDisplayName: 'Old Model' },
+    usage: { inputTokens: 100, outputTokens: 1, toolCalls: 42 },
+  });
+  state.jobs = [continuation];
+  render();
+  expect(container.querySelector('[data-job-folded]')?.textContent).toContain(
+    'mindroomUi.backgroundJobs.resumed'
+  );
+  expect(container.querySelector('.ElapsedCaption')?.textContent).toBe(
+    'mindroomUi.backgroundJobs.jobAge'
+  );
+  expect(container.querySelector('.Elapsed')?.getAttribute('title')).toContain('jobAge');
+  expect(toggle()?.textContent).toMatch(/^Draft plan/);
+  expect(toggle()?.title).not.toContain('earlier task');
+  expect(jobModelText()).toBe(
+    tr('mindroomUi.backgroundJobs.previousModel', { model: 'Old Model' })
+  );
+  expect(container.querySelector('[data-job-open], [data-job-activity]')).toBeNull();
+  expect(container.querySelector('[data-job-stat="calls"]')?.textContent).toBe('');
+  const identity = toggle()!.textContent;
+  expect(title()).toBe(tr('mindroomUi.backgroundJobs.running', { tool: identity }));
+  expect(container.querySelector('[data-cancel-job]')?.getAttribute('aria-label')).toBe(
+    tr('mindroomUi.backgroundJobs.stopTaskFor', { tool: identity })
+  );
+  expand();
+  expect(container.querySelector('li .Task')?.textContent).toBe(identity);
+  expect(container.querySelector('li .ElapsedCaption')?.textContent).toBe(
+    'mindroomUi.backgroundJobs.jobAge'
+  );
+  expect(container.querySelector('[data-cancel-job]')?.getAttribute('aria-label')).toContain(
+    identity
+  );
+
+  ingestRun('next', {
+    subagent: session,
+    title: 'Current pass',
+    model: { modelConfig: 'new-model', modelDisplayName: 'New Model' },
+  });
+  expect(container.querySelector('li .Task')?.textContent).toBe('Current pass');
+  expect(container.querySelector('li .ElapsedCaption')?.textContent).toBe(
+    'mindroomUi.backgroundJobs.turnElapsed'
+  );
+  expect(jobModelText()).toBe('New Model');
+  expect(container.querySelector('[data-job-open]')).not.toBeNull();
+});
+
+it.each(['frame first', 'removal first'] as const)(
+  'times the exact run of a restarted job through its terminal frame (%s)',
+  async (order) => {
+    const now = Date.parse(turnStart) + 12_000;
+    const originalStart = now - 60_000;
+    vi.useFakeTimers();
+    vi.setSystemTime(originalStart + 30_000);
+    try {
+      const original = {
+        ...continuation,
+        subagent: 'run-original',
+        run: 'run-original',
+        startedAt: new Date(originalStart).toISOString(),
+      };
+      const elapsed = () => container.querySelector('[data-job-elapsed]')?.textContent;
+      ingestRun('original', {
+        subagent: original.subagent,
+        title: 'Original turn',
+        startedAt: (originalStart + 1000) / 1000,
+        model: { modelConfig: 'old-model', modelDisplayName: 'Old Model' },
+      });
+      state.jobs = [original];
+      render();
+      expect(elapsed()).toBe('30s');
+      state.jobs = [];
+      render();
+      expect(elapsed()).toBe('30s');
+
+      vi.setSystemTime(now);
+      const restarted = { ...original, run: 'run-restarted' };
+      state.jobs = [restarted];
+      act(() => showUsageDetails(true));
+      render();
+      expect(toggle()?.textContent).toMatch(/^Original turn · dev #run-orig/);
+      expect(jobModelText()).toBeUndefined();
+      expect(elapsed()).toBe('1m 0s');
+      expect(container.querySelector('.Elapsed')?.getAttribute('title')).toContain('jobAge');
+      await act(() => vi.advanceTimersByTime(1_000));
+      expect(elapsed()).toBe('1m 1s');
+      expect(container.querySelector('[data-job-open]')).toBeNull();
+
+      ingestRun('restarted', {
+        subagent: original.subagent,
+        title: 'Restarted turn',
+        startedAt: Date.parse(turnStart) / 1000,
+      });
+      expect(elapsed()).toBe('13s');
+      expect(container.querySelector('.Elapsed .VisuallyHidden')?.textContent).toMatch(
+        /turnElapsed.*13s.*2026/
+      );
+      const removeJob = () => {
+        state.jobs = [];
+        render();
+      };
+      if (order === 'removal first') {
+        removeJob();
+        expect(elapsed()).toBe('13s');
+      }
+      ingestRun(
+        'restarted',
+        {
+          subagent: original.subagent,
+          title: 'Restarted turn',
+          startedAt: Date.parse(turnStart) / 1000,
+          endedAt: Date.parse(turnStart) / 1000 + 7,
+          status: 'completed',
+        },
+        [],
+        1
+      );
+      expect(elapsed()).toBe('7s');
+      if (order === 'frame first') {
+        await act(() => vi.advanceTimersByTime(1_000));
+        expect(elapsed()).toBe('7s');
+        removeJob();
+      }
+      expect(elapsed()).toBe('7s');
+
+      state.jobs = [restarted];
+      render();
+      await click(tr('mindroomUi.backgroundJobs.stopTaskFor', { tool: 'Restarted turn' }));
+      expect(state.send).toHaveBeenCalledWith(
+        room.roomId,
+        'io.mindroom.background_job_cancel',
+        { job_id: original.jobId, 'm.relates_to': { rel_type: 'm.thread', event_id: '$thread' } },
+        'txn'
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+);
+
+it('clears a held end when the resumed job returns in a folded group', () => {
+  vi.useFakeTimers();
+  try {
+    const start = Date.parse(turnStart);
+    vi.setSystemTime(start + 30_000);
+    state.jobs = [continuation];
+    render();
+    state.jobs = [];
+    render();
+    expect(container.querySelector('[data-job-elapsed]')?.textContent).toBe('30s');
+
+    vi.setSystemTime(start + 45_000);
+    state.jobs = [continuation, job('other')];
+    render();
+    expect(container.querySelector('[data-job-elapsed]')).toBeNull();
+    state.jobs = [];
+    render();
+    expand();
+    const resumed = container.querySelector('li .ElapsedCaption')?.parentElement;
+    expect(resumed?.querySelector('[data-job-elapsed]')?.textContent).toBe('45s');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each([[{ modelConfig: 'failed-model', modelDisplayName: 'Failed Turn Model' }], [undefined]])(
+  'never skips a failed predecessor to show an older turn model (%j)',
+  (model) => {
+    showUsageDetails(true);
+    ingestRun(session, {
+      status: 'completed',
+      title: 'Original heading',
+      model: { modelConfig: 'older-model', modelDisplayName: 'Older Model' },
+    });
+    ingestRun('failed', {
+      subagent: session,
+      status: 'failed',
+      startedAt: 2,
+      model,
+    });
+    state.jobs = [continuation];
+    render();
+    expect(toggle()?.textContent).toMatch(/^Original heading/);
+    expect(jobModelText()).toBe(
+      model
+        ? tr('mindroomUi.backgroundJobs.previousModel', { model: model.modelDisplayName })
+        : undefined
+    );
+  }
+);
+
+it('distinguishes untitled sessions by agent display name and session, including with details off', () => {
+  const member = {
+    userId: '@mindroom_dev:example.org',
+    name: 'Dev Helper',
+    rawDisplayName: 'Dev Helper',
+    getMxcAvatarUrl: () => undefined,
+  };
+  const namedRoom = {
+    ...room,
+    getJoinedMembers: () => [member],
+    getMember: () => member,
+  } as unknown as Room;
+  state.jobs = [
+    continuation,
+    { ...continuation, jobId: 'first', subagent: 'abcdef123456', run: 'abcdef123456' },
+  ];
+  render(null, true, false, namedRoom);
+  expand();
+  const rows = [...container.querySelectorAll('li')];
+  const names = rows.map((row) => row.querySelector('.Task')!.textContent);
+  expect(names).toEqual([
+    expect.stringContaining('Dev Helper'),
+    expect.stringContaining('Dev Helper'),
+  ]);
+  expect(new Set(names).size).toBe(2);
+  expect(rows[0]?.textContent).toContain('mindroomUi.backgroundJobs.resumed');
+  expect(rows[1]?.textContent).not.toContain('mindroomUi.backgroundJobs.resumed');
+  expect(rows[1]?.querySelector('.Elapsed .VisuallyHidden')?.textContent).toContain(
+    'backgroundJobs.started'
+  );
+  expect(container.querySelector('[data-job-model], [data-job-stat]')).toBeNull();
+});
+
+const receipt = (extra: ToolTraceEvent = {}): ToolTraceEvent => ({
+  type: 'tool_call_completed',
+  tool_name: 'run_subagent',
+  args_preview: 'agent_name=dev, model=asked-model, minimal=true, title=Draft plan, task=Free text',
+  result_preview: JSON.stringify({ subagent_id: session }),
+  ...extra,
+});
+const roomWithTrace = (
+  events: ToolTraceEvent[],
+  sender = continuation.agentId,
+  threadId = '$thread',
+  roomId = room.roomId,
+  redacted = false
+) => {
+  const reply = new MatrixEvent({
+    type: 'm.room.message',
+    event_id: '$parent',
+    sender,
+    room_id: roomId,
+    unsigned: redacted
+      ? {
+          redacted_because: {
+            type: 'm.room.redaction',
+            event_id: '$redaction',
+            sender,
+            room_id: roomId,
+            origin_server_ts: 1,
+            content: { redacts: '$parent' },
+            unsigned: {},
+          },
+        }
+      : {},
+    content: {
+      msgtype: 'm.text',
+      body: 'Visible reply',
+      'm.relates_to': { rel_type: 'm.thread', event_id: threadId },
+      'io.mindroom.tool_trace': { version: 3, events },
+    },
+  });
+  const timelineSet = {
+    relations: { getChildEventsForEvent: () => undefined },
+    getLiveTimeline: () => ({ getEvents: () => [reply], getNeighbouringTimeline: () => null }),
+  };
+  return {
+    ...room,
+    getThread: () => ({ getUnfilteredTimelineSet: () => timelineSet, lastReply: () => reply }),
+  } as unknown as Room;
+};
+
+it('reopens from the already-loaded parent receipt without presenting the requested model as live', () => {
+  const target = roomWithTrace([receipt()]);
+  state.jobs = [continuation];
+  showUsageDetails(true);
+  render('$thread', true, false, target);
+  expect(toggle()?.textContent).toMatch(/^Draft plan/);
+  expect(jobModelText()).toBe(
+    tr('mindroomUi.backgroundJobs.requestedModel', { model: 'asked-model' })
+  );
+  expect(container.querySelector('[data-job-open], [data-job-activity]')).toBeNull();
+  expect(toggle()?.title).not.toContain('Free text');
+  act(() => showUsageDetails(false));
+  expect(toggle()?.textContent).toMatch(/^Draft plan/);
+  expect(jobModelText()).toBeUndefined();
+});
+
+it('shows the original title with the second turn model until the third turn is framed', () => {
+  const target = roomWithTrace([receipt()]);
+  ingestRun('second', {
+    subagent: session,
+    status: 'completed',
+    task: 'Second turn task',
+    model: { modelConfig: 'second-model', modelDisplayName: 'Second Model' },
+  });
+  state.jobs = [continuation];
+  render('$thread', true, false, target);
+  expect(toggle()?.textContent).toMatch(/^Draft plan · dev #01234567/);
+  expect(toggle()?.title).not.toContain('Second turn task');
+  expect(jobModelText()).toBeUndefined();
+
+  act(() => showUsageDetails(true));
+  expect(toggle()?.textContent).toMatch(/^Draft plan · dev #01234567/);
+  expect(jobModelText()).toBe(
+    tr('mindroomUi.backgroundJobs.previousModel', { model: 'Second Model' })
+  );
+  expect(container.querySelector('[data-job-open], [data-job-activity]')).toBeNull();
+
+  ingestRun('next', { subagent: session, task: 'Current turn task' });
+  expect(toggle()?.textContent).toBe('Current turn task');
+  expect(jobModelText()).toBeUndefined();
+  expect(container.querySelector('[data-job-open]')).not.toBeNull();
+});
+
+it.each([
+  [
+    'background_after=0.5, model=asked-model, title=Draft plan, task=Clipped…',
+    { title: 'Draft plan', requestedModel: 'asked-model' },
+    true,
+  ],
+  [
+    'agent_name=dev, title=Draft plan, model=not-metadata, background_after=0, task=Text',
+    { title: 'Draft plan' },
+    false,
+  ],
+  [
+    'model=asked-model, task=Compare, model=not-metadata, title=Not a title',
+    { requestedModel: 'asked-model' },
+    false,
+  ],
+  [
+    'model=asked-model, title=Logs, metrics and traces, task=Compare',
+    { requestedModel: 'asked-model' },
+    false,
+  ],
+  ['task=Compare, model=not-metadata, title=Not a title', undefined, false],
+  ['title=An incomplete ti', undefined, true],
+] as const)('uses only the intact receipt prefix: %s', (args_preview, expected, truncated) => {
+  expect(readSubagentReceipt(receipt({ args_preview, truncated }))?.hint).toEqual(expected);
+});
+
+it.each([
+  [
+    'partial JSON',
+    () => roomWithTrace([receipt({ result_preview: `{"subagent_id":"${session}"…` })]),
+  ],
+  ['result prose', () => roomWithTrace([receipt({ result_preview: `Subagent ID: ${session}` })])],
+  [
+    'another session',
+    () => roomWithTrace([receipt({ result_preview: '{"subagent_id":"other"}' })]),
+  ],
+  ['another publisher', () => roomWithTrace([receipt()], '@mindroom_other:example.org')],
+  ['another thread', () => roomWithTrace([receipt()], continuation.agentId, '$elsewhere')],
+  [
+    'another room',
+    () => roomWithTrace([receipt()], continuation.agentId, '$thread', '!other:example.org'),
+  ],
+  [
+    'redaction',
+    () => roomWithTrace([receipt()], continuation.agentId, '$thread', room.roomId, true),
+  ],
+  ['failed call', () => roomWithTrace([receipt({ is_error: true })])],
+  [
+    'conflict',
+    () => roomWithTrace([receipt(), receipt({ args_preview: 'title=Conflict, task=Text' })]),
+  ],
+] as const)('ignores %s when retrieving display-only receipt hints', (_why, target) => {
+  state.jobs = [continuation];
+  showUsageDetails(true);
+  render('$thread', true, false, target());
+  expect(toggle()?.textContent).not.toMatch(/Draft plan|Conflict/);
+  expect(jobModelText()).toBeUndefined();
+});
+
 it("opens the Sub-agents panel on a sub-agent job's run from its row's title, and from no other", async () => {
   ingestRun('s1');
   // The room's bar lists every thread's jobs: the panel opens for the job's own thread.
   state.jobs = [
     subagentJob('a', { threadId: '$other', subagent: 's1', run: 'run-s1' }),
-    // An older backend names no sub-agent, and one whose run sent no frame yet has none to show.
     subagentJob('c'),
     subagentJob('d', { subagent: 's2' }),
     job('b'),
@@ -977,7 +1374,7 @@ it("opens one sub-agent job's run from beside its title, whose title stays the s
   // The title's live text is not inside the button, so its changes are still announced.
   expect(open?.querySelector('[role="status"]')).toBeNull();
   expect(container.querySelector('[role="status"]')?.textContent).toBe(
-    tr('mindroomUi.backgroundJobs.running', { tool: subagentName })
+    tr('mindroomUi.backgroundJobs.running', { tool: 'mindroom_dev' })
   );
   // The one job's row: its logo with its dot, its title, how long it has run, Open, then Stop.
   expect(container.querySelector('[data-job-logo]')?.getAttribute('data-job-logo')).toBe('agent');
@@ -985,7 +1382,9 @@ it("opens one sub-agent job's run from beside its title, whose title stays the s
     'running'
   );
   expect(container.querySelector('[data-job-elapsed]')).not.toBeNull();
-  expect(button(tr('mindroomUi.backgroundJobs.stopTaskFor', { tool: subagentName }))).toBeDefined();
+  expect(
+    button(tr('mindroomUi.backgroundJobs.stopTaskFor', { tool: 'mindroom_dev' }))
+  ).toBeDefined();
   await act(async () => open?.click());
   expect(getDefaultStore().get(subagentsPanelAtom)).toEqual({
     roomId: room.roomId,
@@ -1017,7 +1416,7 @@ it('marks a folded job with Open, Thread and either Stop or Stopping', async () 
   expectActions(2); // No Stop.
   render(null);
   expectActions(3);
-  await click(tr('mindroomUi.backgroundJobs.stopTaskFor', { tool: subagentName }));
+  await click(tr('mindroomUi.backgroundJobs.stopTaskFor', { tool: 'mindroom_dev' }));
   expect(screen.getByTitle('mindroomUi.backgroundJobs.stopping')).toBeDefined();
   expectActions(3);
 });
@@ -1192,6 +1591,7 @@ it('heads a tool job with its tool in plain words, without its call, until the u
   const item = (extra: Partial<BackgroundJobsBarItem> = {}): BackgroundJobsBarItem => ({
     jobId: 'a',
     name: 'read_file',
+    headline: 'read_file',
     stopping: false,
     finished: false,
     subagent: false,
@@ -1214,7 +1614,7 @@ it('heads a tool job with its tool in plain words, without its call, until the u
   const activity = () => container.querySelector('[data-job-activity]')?.textContent ?? null;
   const read = { tool: 'read_file', preview: 'path=notes/2026-11-16.md' };
   // Its name in words, with the raw tool name in the tooltip.
-  row(item({ activity: read, plainName: 'mindroomUi.backgroundJobs.toolNames.readFile' }));
+  row(item({ activity: read, headline: 'mindroomUi.backgroundJobs.toolNames.readFile' }));
   expect(headline()).toBe('mindroomUi.backgroundJobs.toolNames.readFile');
   expect(tooltip()).toBe('read_file');
   expect(activity()).toBeNull();
@@ -1367,6 +1767,13 @@ it('restores the button and shows an error when the send fails', async () => {
   });
   expect(container.querySelector('[role="alert"]')?.textContent).toBe(
     'mindroomUi.backgroundJobs.stopFailed{"tool":"tool_a"}'
+  );
+  state.jobs = [continuation];
+  render();
+  const headline = 'dev #01234567';
+  await click(tr('mindroomUi.backgroundJobs.stopTaskFor', { tool: headline }));
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+    tr('mindroomUi.backgroundJobs.stopFailed', { tool: headline })
   );
 });
 

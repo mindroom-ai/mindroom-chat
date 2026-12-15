@@ -12,7 +12,7 @@ import {
 import { useThreadPinning } from '../../event-store/threads/useThreadPinning';
 import { useSetting } from '../../preferences/useSetting';
 import { settingsAtom } from '../../preferences/settings';
-import { getEditedEvent, getMemberAvatarMxc, getMemberDisplayName } from '../../matrix/room';
+import { getMemberAvatarMxc, getMemberDisplayName } from '../../matrix/room';
 import { getMxIdLocalPart, mxcUrlToHttp } from '../../matrix/matrix';
 import {
   factoryRenderLinkifyWithMention,
@@ -24,15 +24,13 @@ import {
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../../matrix/hooks/useMediaAuthentication';
 import { useRoomEvent } from '../../event-store/cache/useRoomEvent';
-import { useRoomNavigate } from '../../navigation/useRoomNavigate';
-import { useRoomRouteParams } from '../../navigation/useRoomRouteParams';
+import { useOpenPin } from './useOpenPin';
 import { UserAvatar } from '../../avatars/UserAvatar';
 import { shouldShowLinkFavicons } from '../../rich-text/linkFaviconPolicy';
 import { Time } from '../Time';
 import { useMentionClickHandler } from '../useMentionClickHandler';
 import { isPinnedToolApprovalEvent, renderPinnedToolApprovalEvent } from './pinnedToolApproval';
-import { getLoadedDecryptedEvent, getPinContent } from './pinContent';
-import { isRecord } from '../../lib/isRecord';
+import { readPinRevision } from './pinContent';
 import * as css from './RoomPinMenu.css';
 
 export type RoomPinMenuProps = {
@@ -95,7 +93,8 @@ function PinnedContent({
     };
   }, [mx, roomId, handleMentionClick, useAuthentication, showLinkFavicons]);
 
-  if (event.isRedacted()) return <MessageDeletedContent />;
+  const { shown, redacted, content, edit } = readPinRevision(room, event);
+  if (redacted) return <MessageDeletedContent />;
 
   const displayName =
     getMemberDisplayName(room, event.getSender() ?? '') ?? event.getSender() ?? '';
@@ -108,71 +107,35 @@ function PinnedContent({
     outlineAttachment: true,
   };
 
-  if (event.getType() === 'm.room.encrypted') {
-    const loaded = getLoadedDecryptedEvent(room, event);
-    if (loaded) {
-      const edited = getEditedEvent(eventId, loaded.event, loaded.timelineSet);
-      if (isPinnedToolApprovalEvent(loaded.event.getType())) {
-        return (
-          <>
-            {renderPinnedToolApprovalEvent(loaded.event, {
-              ...options,
-              displayName,
-              eventId,
-              editedEvent: edited,
-            })}
-          </>
-        );
-      }
-      // An edit found by relation shows its new content; else what the copy says.
-      const editedContent: unknown = edited?.getContent()['m.new_content'];
-      const shown = isRecord(editedContent)
-        ? { content: editedContent, edited: true }
-        : getPinContent(loaded.event);
-      return (
-        <RenderMessageContent
-          displayName={displayName}
-          msgType={typeof shown.content.msgtype === 'string' ? shown.content.msgtype : ''}
-          ts={loaded.event.getTs()}
-          edited={shown.edited}
-          getContent={(() => shown.content) as <T>() => T}
-          {...options}
-          mEvent={loaded.event}
-        />
-      );
-    }
-    // Neither the timeline nor the loaded copy could be decrypted (yet).
-    return event.isDecryptionFailure() ? (
+  if (shown.getType() === 'm.room.encrypted') {
+    return shown.isDecryptionFailure() ? (
       <MessageBadEncryptedContent />
     ) : (
       <MessageNotDecryptedContent />
     );
   }
-
-  if (isPinnedToolApprovalEvent(event.getType())) {
-    return <>{renderPinnedToolApprovalEvent(event, { ...options, displayName })}</>;
+  if (isPinnedToolApprovalEvent(shown.getType())) {
+    return (
+      <>
+        {renderPinnedToolApprovalEvent(shown, {
+          ...options,
+          displayName,
+          eventId,
+          editedEvent: edit,
+        })}
+      </>
+    );
   }
 
-  // The newest edit the timeline can read, as the message's row shows it (P2-e2ee-F008): the SDK
-  // applies the newest edit, also one it could not decrypt, and then reads the message as sent.
-  const timelineSet =
-    (event.threadRootId ? room.getThread(event.threadRootId)?.timelineSet : undefined) ??
-    room.getUnfilteredTimelineSet();
-  const editedContent: unknown = getEditedEvent(eventId, event, timelineSet)?.getContent()[
-    'm.new_content'
-  ];
-  const { content, edited } = isRecord(editedContent)
-    ? { content: editedContent, edited: true }
-    : getPinContent(event);
   return (
     <RenderMessageContent
       displayName={displayName}
       msgType={typeof content.msgtype === 'string' ? content.msgtype : ''}
-      ts={event.getTs()}
-      edited={edited}
+      ts={shown.getTs()}
+      edited={!!edit}
       getContent={(() => content) as <T>() => T}
       {...options}
-      mEvent={event}
+      mEvent={shown}
     />
   );
 }
@@ -336,8 +299,6 @@ function PinnedEntry({ room, eventId, timeFormat, onOpen, unpin }: PinnedEntryPr
 export function RoomPinMenu({ requestClose, room, ref }: RoomPinMenuProps) {
   const { pinnedEventIds, canPin, setPinned, updating } = useThreadPinning(room);
   const [clock24] = useSetting(settingsAtom, 'hour24Clock');
-  const { navigateRoom, navigateRoomFocusEvent, navigateRoomThread } = useRoomNavigate();
-  const { eventId: routedEventId } = useRoomRouteParams();
   const [datePattern] = useSetting(settingsAtom, 'dateFormatString');
   const { t } = useTranslation();
   const timeFormat = useMemo(
@@ -350,27 +311,10 @@ export function RoomPinMenu({ requestClose, room, ref }: RoomPinMenuProps) {
 
   const title = t('mindroomUi.messages.mindroomRoomPinMenu.pinnedMessages');
 
-  // A permalink route, which loads the history around the message when needed and highlights
-  // it. A message of the room is focused in the room, also in the thread views (as leaving a
-  // thread focuses its root); a thread reply opens in its thread, as a search hit does.
+  const openPin = useOpenPin(room.roomId);
   const openMessage = (eventId: string, threadRootId?: string) => {
     requestClose('navigate');
-    const open = () => {
-      if (threadRootId && threadRootId !== eventId) {
-        navigateRoomThread(room.roomId, threadRootId, eventId);
-      } else {
-        navigateRoomFocusEvent(room.roomId, eventId);
-      }
-    };
-    if (routedEventId !== eventId) {
-      open();
-      return;
-    }
-    // The address already names this message (the reader opened it before and scrolled away),
-    // and the timeline acts only on a change of it: drop the permalink first, as Jump to
-    // Latest does, and open the message on the next frame.
-    navigateRoom(room.roomId, undefined, { replace: true });
-    requestAnimationFrame(open);
+    openPin(eventId, threadRootId);
   };
 
   const unpinMessage = (eventId: string, from: HTMLElement) => {

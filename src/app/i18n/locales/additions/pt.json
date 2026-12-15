@@ -34,6 +34,11 @@
       "sentFrom": "De {{title}}"
     }
   },
+  "options": {
+    "themeName": {
+      "custom": "Personalizado"
+    }
+  },
   "threadFilter": {
     "layout": "Layout das conversas",
     "list": "Lista",
@@ -1864,6 +1869,15 @@
       "messageReactionActions": {
         "reactionFailed": "Não foi possível alterar sua reação. Tente novamente."
       },
+      "pinHistory": {
+        "pinnedBy": "{{name}} fixou uma mensagem",
+        "pinned": "Uma mensagem foi fixada",
+        "previewBy": "{{author}}: {{preview}}",
+        "messageBy": "Mensagem de {{author}}",
+        "loading": "Carregando mensagem…",
+        "unavailable": "Mensagem indisponível",
+        "pinListUpdated": "Mensagens fixadas atualizadas"
+      },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "Ir para a mensagem de {{name}}"
       },
@@ -2356,6 +2370,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "Retomado",
+      "jobAge": "Idade da tarefa",
+      "turnElapsed": "Este turno",
+      "previousModel": "Modelo visto antes: {{model}}",
+      "requestedModel": "Modelo solicitado inicialmente: {{model}}",
       "serviceRunning": "Serviço em execução",
       "serviceRunningFor": "Serviço em execução: {{tool}}",
       "serviceCount_one": "{{count}} serviço",
@@ -3483,7 +3502,6 @@
     "collapseColumn": "Recolher {{section}} ({{count}})",
     "expandColumn": "Expandir {{section}} ({{count}})",
     "foldColumn": "Recolher",
-    "showMoreInColumn": "Mostrar mais {{count}}",
     "live": {
       "title": "Tópicos ativos",
       "resize": "Redimensionar tópicos ativos",
