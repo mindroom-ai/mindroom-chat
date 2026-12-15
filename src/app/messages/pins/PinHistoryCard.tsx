@@ -36,6 +36,7 @@ export function PinHistoryCard({
   target,
   ignored,
   linkedTimelines,
+  isPinThreadHidden,
 }: {
   room: Room;
   actor?: string | null;
@@ -44,15 +45,18 @@ export function PinHistoryCard({
   target: string;
   ignored: ReadonlySet<string>;
   linkedTimelines?: readonly EventTimeline[];
+  isPinThreadHidden?: (id: string, threadRootId?: string) => boolean;
 }) {
   const { t } = useTranslation();
   const result = useRoomEvent(room, target, undefined, { current: true, linkedTimelines });
   const observation = result === SENDER_IGNORED ? null : result;
   const open = useOpenPin(room.roomId);
-  const preview = getPinPreview(room, observation, ignored);
   // An unavailable read can use a validated local copy for navigation only, unless the
   // server refused the read because the sender is ignored.
   const known = result === null ? room.findEventById(target) : undefined;
+  const threadRootId = (observedRoomEvent(observation) ?? known)?.threadRootId;
+  if (isPinThreadHidden?.(target, threadRootId)) return null;
+  const preview = getPinPreview(room, observation, ignored);
   const canOpenKnown =
     !!known && known.getId() === target && !!getEligiblePinSender(room, known, ignored);
   const canOpen = canOpenKnown || preview.kind === 'message' || preview.kind === 'deleted';
@@ -87,7 +91,7 @@ export function PinHistoryCard({
       aria-disabled={!canOpen}
       tabIndex={canOpen ? undefined : -1}
       onClick={() => {
-        if (canOpen) open(target, (observedRoomEvent(observation) ?? known)?.threadRootId);
+        if (canOpen) open(target, threadRootId);
       }}
     >
       {at !== undefined && (

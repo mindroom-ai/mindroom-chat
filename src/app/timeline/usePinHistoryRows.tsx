@@ -47,7 +47,8 @@ export const hiddenRoomHistoryIds = (
   rows: readonly MatrixEvent[],
   history: History,
   showHidden: boolean,
-  enabled: boolean
+  enabled: boolean,
+  isPinThreadHidden: (id: string) => boolean
 ): ReadonlySet<string> => {
   if (enabled && !history && !showHidden) return EMPTY_IDS;
   const hidden = new Set<string>();
@@ -56,7 +57,11 @@ export const hiddenRoomHistoryIds = (
     if (!id || event.getRoomId() !== roomId) continue;
     if (isPinnedState(event)) {
       const batch = history?.pin_batches.has(id);
-      if (!enabled || (batch ? !showHidden : pinUpdateTargets(event).length === 0)) hidden.add(id);
+      if (
+        !enabled ||
+        (batch ? !showHidden : pinUpdateTargets(event).every((target) => isPinThreadHidden(target)))
+      )
+        hidden.add(id);
     } else if (!showHidden && history && isImportSetup(roomId, event, history)) hidden.add(id);
   }
   return hidden;
@@ -115,7 +120,8 @@ export function usePinHistoryRows({
   entries,
   linkedTimelines,
   ignored,
-  isSuppressedPinAnchor,
+  hiddenHistory,
+  isPinThreadHidden,
   isHiddenBeforeFolding,
   groupedTailIds,
   renderMessage,
@@ -128,14 +134,18 @@ export function usePinHistoryRows({
   entries: TimelineEventEntry[];
   linkedTimelines: EventTimeline[];
   ignored: ReadonlySet<string>;
-  isSuppressedPinAnchor: (id: string) => boolean;
+  hiddenHistory: ReadonlySet<string>;
+  isPinThreadHidden: (id: string, threadRootId?: string) => boolean;
   isHiddenBeforeFolding: (event: MatrixEvent) => boolean;
   groupedTailIds?: ReadonlySet<string>;
   renderMessage: (row: TimelineMessageRow, data: TimelineMessageData) => ReactNode;
 }) {
   const homeServer = getMxIdServer(viewerId);
   const byRow = useMemo(() => {
-    const pins = history?.pins.filter(({ after }) => !isSuppressedPinAnchor(after));
+    const pins = history?.pins.filter(
+      ({ after, target }) =>
+        !hiddenHistory.has(after) && !isPinThreadHidden(after) && !isPinThreadHidden(target)
+    );
     if (!pins?.length) return undefined;
     const canUseHiddenAnchor = (event: MatrixEvent) =>
       event.isRedacted() || ignored.has(event.getSender() ?? '');
@@ -163,7 +173,8 @@ export function usePinHistoryRows({
     history,
     classic,
     ignored,
-    isSuppressedPinAnchor,
+    hiddenHistory,
+    isPinThreadHidden,
     isHiddenBeforeFolding,
     groupedTailIds,
   ]);
@@ -180,9 +191,10 @@ export function usePinHistoryRows({
             target={pin.target}
             ignored={ignored}
             linkedTimelines={linkedTimelines}
+            isPinThreadHidden={isPinThreadHidden}
           />
         )),
-    [byRow, ignored, linkedTimelines, room]
+    [byRow, ignored, isPinThreadHidden, linkedTimelines, room]
   );
   const renderEvent = useCallback(
     (row: TimelineMessageRow, data: TimelineMessageData) => {
@@ -197,25 +209,30 @@ export function usePinHistoryRows({
         );
       }
       const targets = pinUpdateTargets(event);
+      // Visibility cannot change how the original update is attributed.
       const neutral = isNeutralPinBatch(room.roomId, homeServer, event, history, targets);
-      const cards = targets.map((target) => (
-        <PinHistoryCard
-          key={target}
-          room={room}
-          actor={neutral ? undefined : (event.getSender() ?? null)}
-          at={neutral ? undefined : event.getTs()}
-          target={target}
-          ignored={ignored}
-          linkedTimelines={linkedTimelines}
-        />
-      ));
+      const cards = targets
+        .filter((target) => !isPinThreadHidden(target))
+        .map((target) => (
+          <PinHistoryCard
+            key={target}
+            room={room}
+            actor={neutral ? undefined : (event.getSender() ?? null)}
+            at={neutral ? undefined : event.getTs()}
+            target={target}
+            ignored={ignored}
+            linkedTimelines={linkedTimelines}
+            isPinThreadHidden={isPinThreadHidden}
+          />
+        ));
+      if (!cards.length) return null;
       return (
         <div data-message-id={eventId} data-message-item={row.index}>
           {neutral ? <PinBatch at={event.getTs()}>{cards}</PinBatch> : cards}
         </div>
       );
     },
-    [chronological, history, homeServer, ignored, linkedTimelines, renderMessage, room]
+    [chronological, history, homeServer, ignored, isPinThreadHidden, linkedTimelines, renderMessage, room]
   );
   const extraHeight = useCallback(
     (event: MatrixEvent) => {
@@ -224,10 +241,10 @@ export function usePinHistoryRows({
         isPinnedState(event) && !history?.pin_batches.has(id) ? pinUpdateTargets(event) : [];
       const rendered = isNeutralPinBatch(room.roomId, homeServer, event, history, targets)
         ? 0
-        : targets.length;
+        : targets.filter((target) => !isPinThreadHidden(target)).length;
       return PIN_HEIGHT * ((byRow?.get(id)?.length ?? 0) + rendered);
     },
-    [byRow, history, homeServer, room.roomId]
+    [byRow, history, homeServer, isPinThreadHidden, room.roomId]
   );
   return { renderEvent, renderAfterRoomRow, extraHeight };
 }

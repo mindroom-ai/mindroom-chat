@@ -69,7 +69,7 @@ export const showThreadLoadOlderMessages = (o: {
 const EMPTY_ROOT_IDS: ReadonlySet<string> = new Set();
 const SHOW_IGNORED_THREADS = {
   naturalHiddenThreadRootIds: EMPTY_ROOT_IDS,
-  isIgnoredPinAnchor: (_id: string) => false,
+  isPinThreadHidden: (_id: string, _threadRootId?: string) => false,
 };
 const EMPTY_EVENTS: MatrixEvent[] = [];
 const EMPTY_ENTRIES: TimelineEventEntry[] = [];
@@ -147,32 +147,35 @@ export const useRoomTimelineWindowController = (o: {
     !o.filteredRoomOverviewOrderActive &&
     effectiveIgnoredFilter(o.threadFilterState) === 'exclude';
   // Keep the natural window in its loaded-row coordinates. Only pins need an ignore lookup
-  // for missing records: their anchors can still be loaded as tombstones after deletion.
-  const { naturalHiddenThreadRootIds, isIgnoredPinAnchor } = useMemo(() => {
+  // for missing records: their anchors and targets can be off-page or deleted.
+  const { naturalHiddenThreadRootIds, isPinThreadHidden } = useMemo(() => {
     if (!hideIgnoredThreads) return SHOW_IGNORED_THREADS;
     const ids = new Set<string>();
     for (const [id, { status }] of o.normalThreadRecordMap) {
       if (status.isIgnored) ids.add(id);
     }
-    const revealedRoot =
-      eventId && (ids.size || Object.keys(roomIgnored).length)
-        ? getRoomEventThreadOpenTarget({
-            eventId,
-            room: o.room,
-            linkedTimelines: o.timeline.linkedTimelines,
-            roomThreads: o.roomThreadListThreads,
-          })?.threadId
-        : undefined;
+    if (!ids.size && !Object.keys(roomIgnored).length) return SHOW_IGNORED_THREADS;
+    const revealedRoot = eventId
+      ? getRoomEventThreadOpenTarget({
+          eventId,
+          room: o.room,
+          linkedTimelines: o.timeline.linkedTimelines,
+          roomThreads: o.roomThreadListThreads,
+        })?.threadId
+      : undefined;
     if (eventId) ids.delete(eventId);
     if (revealedRoot) ids.delete(revealedRoot);
     return {
       naturalHiddenThreadRootIds: ids.size ? ids : EMPTY_ROOT_IDS,
-      isIgnoredPinAnchor: (id: string) =>
-        ids.has(id) ||
-        (id !== eventId &&
-          id !== revealedRoot &&
-          !o.normalThreadRecordMap.has(id) &&
-          !!getCurrentThreadIgnoreEntry(o.room, id, o.currentUserId, roomIgnored[id])),
+      isPinThreadHidden: (id: string, threadRootId?: string) => {
+        const rootId = threadRootId ?? o.room.findEventById(id)?.threadRootId ?? id;
+        if (id === eventId || rootId === eventId || rootId === revealedRoot) return false;
+        return (
+          ids.has(rootId) ||
+          (!o.normalThreadRecordMap.has(rootId) &&
+            !!getCurrentThreadIgnoreEntry(o.room, rootId, o.currentUserId, roomIgnored[rootId]))
+        );
+      },
     };
   }, [
     hideIgnoredThreads,
@@ -250,7 +253,7 @@ export const useRoomTimelineWindowController = (o: {
     priorityThreadSeedPrewarmRoots,
     readUptoAbsoluteIndex,
     naturalHiddenThreadRootIds,
-    isIgnoredPinAnchor,
+    isPinThreadHidden,
     threadFilteredEventEntries,
     threadFilteredEvents,
     unreadScrollAnchorIndex,

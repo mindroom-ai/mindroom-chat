@@ -123,7 +123,7 @@ export function RoomRowsTimeline({
     readUptoAbsoluteIndex,
     activeTimelineRange: stateRange,
     naturalHiddenThreadRootIds,
-    isIgnoredPinAnchor,
+    isPinThreadHidden,
   } = windowState;
   const chronological = !compactViewRequested && !threadIndex.roomOverviewOrderActive;
   const importHistory = useImportHistory(room, chronological, ignoredUsersSet);
@@ -134,9 +134,17 @@ export function RoomRowsTimeline({
         loadedRoomRows,
         importHistory,
         settings.showHiddenEvents,
-        chronological
+        chronological,
+        isPinThreadHidden
       ),
-    [room.roomId, loadedRoomRows, importHistory, settings.showHiddenEvents, chronological]
+    [
+      room.roomId,
+      loadedRoomRows,
+      importHistory,
+      settings.showHiddenEvents,
+      chronological,
+      isPinThreadHidden,
+    ]
   );
   const isHiddenByThreadIgnoreId = useCallback(
     (id: string) => naturalHiddenThreadRootIds.has(id) || hiddenHistory.has(id),
@@ -539,10 +547,6 @@ export function RoomRowsTimeline({
     if (hiddenEventIds.size === 0) return pluginIds;
     return pluginIds?.size ? new Set([...pluginIds, ...hiddenEventIds]) : hiddenEventIds;
   }, [attachmentSends, hiddenHistory, pluginGroups]);
-  const isSuppressedPinAnchor = useCallback(
-    (id: string) => hiddenHistory.has(id) || isIgnoredPinAnchor(id),
-    [hiddenHistory, isIgnoredPinAnchor]
-  );
   const roomProjection = membershipFolds.rows;
   const { renderEvent, renderAfterRoomRow, extraHeight } = usePinHistoryRows({
     room,
@@ -553,7 +557,8 @@ export function RoomRowsTimeline({
     entries: roomProjection.entries,
     linkedTimelines,
     ignored: ignoredUsersSet,
-    isSuppressedPinAnchor,
+    hiddenHistory,
+    isPinThreadHidden,
     isHiddenBeforeFolding,
     groupedTailIds,
     renderMessage: feature.renderEvent,

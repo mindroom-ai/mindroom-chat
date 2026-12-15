@@ -236,13 +236,15 @@ describe('RoomTimeline threaded view and the filter bar', () => {
         const pinIds = (nodes: ReturnType<typeof targets>) =>
           nodes.map((node) => node.props['data-pin-target']);
         const imported = targets(rendered.root).filter((node) => node.props['data-pin-time'] === 3);
-        const replyTargets = classic ? ['$sage', '$lavender-reply'] : ['$sage'];
+        const replyTargets = classic ? ['$lavender-reply', '$sage'] : ['$sage'];
         expect(pinIds(imported)).toEqual(replyTargets);
         expect(pinIds(targets(row('$native')))).toEqual(classic ? ['$lavender', '$sage'] : ['$sage']);
         const neutral = row('$neutral');
-        const disclosure = neutral.findByProps({ 'aria-expanded': false });
+        const disclosure = neutral.find(
+          (node) => node.type === 'button' && node.props['aria-expanded'] === false
+        );
         act(() => (disclosure.props.onClick as () => void)());
-        expect(pinIds(targets(neutral))).toEqual(classic ? [...replyTargets].reverse() : ['$sage']);
+        expect(pinIds(targets(neutral))).toEqual(replyTargets);
         expect(targets(neutral).every((node) => node.props['data-pin-time'] === undefined)).toBe(true);
       } finally {
         act(() => rendered.unmount());
