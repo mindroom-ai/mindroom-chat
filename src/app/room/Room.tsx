@@ -544,7 +544,7 @@ function RoomContent() {
   };
 
   // One side panel at a time (useRoomPanels), the first open one of these. Opening one closes the
-  // others, except that members and attachments wait behind a call or its live transcript.
+  // others, except for panels that yield without closing.
   const panels: PanelEntry[] = [
     {
       id: 'computer',
@@ -776,7 +776,7 @@ function RoomContent() {
       open: membersShown,
       close: closeMembers,
       show: () => setMembersOpen(true),
-      yieldsTo: ['call', 'transcript'],
+      yieldsTo: overviewOrigin ? ['call', 'transcript', 'thread'] : ['call', 'transcript'],
       covers: false,
       render: () => (
         <ResizableMembersPanel onClose={closeMembers}>

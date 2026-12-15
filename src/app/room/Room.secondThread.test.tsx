@@ -9,6 +9,7 @@ import { clearCallWindowStore, getCallWindowSettingsAtom } from '../calls/window
 import { useTypeToCompose } from '../composer/typeToCompose';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScreenSize, ScreenSizeProvider } from '../lib/hooks/useScreenSize';
+import { phoneDrawerOpenAtom } from '../members/useMembersDrawer';
 import {
   conversationBehindPanelAtom,
   conversationCoveredAtom,
@@ -25,6 +26,7 @@ import {
   overviewSecondThreadStorageKey,
   secondThreadStorageKey,
 } from '../preferences/accountStorageKeys';
+import { settingsAtom } from '../preferences/settings';
 import { ShortcutRoot } from '../shell/shortcuts/ShortcutRoot';
 import { usesCommandKey } from '../shortcuts/shortcuts';
 import { runShortcut, useShortcut } from '../shortcuts/useShortcut';
@@ -43,7 +45,6 @@ const { mx, room, state } = vi.hoisted(() => {
     state: {
       ...route,
       members,
-      defaultMembers: false,
       pathname: '/home/!r',
       config: {},
       thread: undefined as string | undefined,
@@ -102,7 +103,7 @@ vi.mock('react-router-dom', async (original) => ({
   NavigationType: { Push: 'PUSH' },
   useNavigationType: () => 'POP',
   useLocation: () => ({
-    key: 'room-entry',
+    key: state.pathname,
     pathname: state.pathname,
     search: state.thread ? `?threadId=${state.thread}` : '',
     state: state.origin,
@@ -229,10 +230,17 @@ vi.mock('./ThreadView', () => ({
   },
 }));
 vi.mock('../threads/ThreadContextBanner', () => ({
-  ThreadContextBanner: ({ onClose }: { onClose?: () => void }) => (
-    <button type="button" onClick={onClose}>
-      Close thread
-    </button>
+  ThreadContextBanner: ({ onClose, onExpand }: { onClose?: () => void; onExpand?: () => void }) => (
+    <>
+      <button type="button" onClick={onClose}>
+        Close thread
+      </button>
+      {onExpand && (
+        <button type="button" onClick={onExpand}>
+          Expand
+        </button>
+      )}
+    </>
   ),
 }));
 vi.mock('../timeline/RoomMessageAnnouncer', () => ({
@@ -244,10 +252,6 @@ vi.mock('../threads/fork/ThreadForkDivider', () => ({ useThreadTitle: () => 'Pap
 vi.mock('../members/MembersDrawer', () => ({
   MembersDrawer: () => <aside>{state.inMembers}</aside>,
 }));
-vi.mock('../members/useMembersDrawer', async () => {
-  const { useState } = await vi.importActual<typeof import('react')>('react');
-  return { useMembersDrawer: () => useState(state.defaultMembers) };
-});
 vi.mock('../computer/ComputerPanel', () => ({ ComputerPanel: () => null }));
 vi.mock('../canvas/RoomCanvasPanel', () => ({ RoomCanvasPanel: () => null }));
 vi.mock('../calls/CallPanel', () => ({ CallPanel: () => null }));
@@ -331,6 +335,14 @@ importBeforeTests(() => import('./Room'));
 
 const storageKey = secondThreadStorageKey('@alice:example.org');
 const panel = () => screen.queryByTestId('second-thread-panel');
+const setMembersPreferences = (open: boolean) => {
+  const store = getDefaultStore();
+  store.set(settingsAtom, {
+    ...store.get(settingsAtom),
+    isPeopleDrawer: open,
+    membersBesideNarrowRoom: open,
+  });
+};
 
 let rerenderRoom: (() => Promise<void>) | undefined;
 let size = ScreenSize.Desktop;
@@ -372,10 +384,12 @@ beforeEach(() => {
       disconnect() {}
     }
   );
+  // The app window is on desktop even when a test gives the room row less space.
+  vi.spyOn(document.body, 'clientWidth', 'get').mockReturnValue(1440);
   localStorage.clear();
+  setMembersPreferences(false);
   activeClient = makeClient();
   state.origin = undefined;
-  state.defaultMembers = false;
   state.pathname = '/home/!r';
   state.second = undefined;
   state.readOnly = false;
@@ -386,6 +400,7 @@ afterEach(() => {
   cleanup();
   const store = getDefaultStore();
   store.set(callPanelRoomAtom, undefined);
+  store.set(phoneDrawerOpenAtom, {});
   store.set(conversationBehindPanelAtom, false);
   store.set(conversationUnderThreadAtom, false);
   store.set(conversationCoveredAtom, false);
@@ -398,16 +413,21 @@ afterEach(() => {
 
 describe('the second thread beside the open one', () => {
   it('Open in second column shows the thread in a second column', async () => {
+    setMembersPreferences(true);
     await renderRoom('$a');
     await openBeside('$b');
     const view = panel()?.querySelector('[data-thread-view]');
     expect(view?.getAttribute('data-thread-view')).toBe('$b');
     expect(screen.getByTestId('room-view').getAttribute('data-route-thread')).toBe('$a');
     expect(JSON.parse(localStorage.getItem(storageKey) ?? '{}')).toEqual({ '!r': '$b' });
+    expect(getDefaultStore().get(settingsAtom)).toMatchObject({
+      isPeopleDrawer: false,
+      membersBesideNarrowRoom: false,
+    });
   });
 
   it('shows the inherited pick over default Members without widening room-card actions', async () => {
-    state.defaultMembers = true;
+    setMembersPreferences(true);
     localStorage.setItem(storageKey, JSON.stringify({ '!r': '$c' }));
     localStorage.setItem(
       overviewSecondThreadStorageKey('@alice:example.org'),
@@ -435,6 +455,68 @@ describe('the second thread beside the open one', () => {
     expect(state.view?.shownPanel).toBe('members');
     expect(JSON.parse(localStorage.getItem(storageKey) ?? '{}')).toEqual({ '!r': '$c' });
   });
+
+  it.each(['Close thread', 'Expand'])(
+    'restores Members after overview Keep and %s',
+    async (action) => {
+      setMembersPreferences(true);
+      vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1200);
+      const { Room } = await import('./Room');
+      const { SecondThreadOverviewHost } = await import('./SecondThreadOverviewHost');
+      const showThread = () => {
+        state.pathname = '/home/!r';
+        state.thread = '$a';
+      };
+      showThread();
+      state.origin = withRoomThreadExitTargetState(undefined, {
+        roomId: room.roomId,
+        threadId: '$a',
+        exitPath: '/threads/',
+        returnToOrigin: true,
+      });
+      const ui = () => (
+        <ScreenSizeProvider value={ScreenSize.Desktop}>
+          {state.pathname === '/threads/' ? (
+            <SecondThreadOverviewHost scope={{ kind: 'all' }}>All Threads</SecondThreadOverviewHost>
+          ) : (
+            <Room />
+          )}
+        </ScreenSizeProvider>
+      );
+      const { rerender } = await act(async () => render(ui()));
+      expect(screen.getByTestId('resizable-members-panel')).toBeTruthy();
+
+      await act(async () => {
+        state.view?.onKeepThread?.(() => {
+          state.pathname = '/threads/';
+          state.thread = undefined;
+        });
+        rerender(ui());
+      });
+      expect(screen.getByText('All Threads')).toBeTruthy();
+      expect(panel()?.querySelector('[data-thread-view="$a"]')).toBeTruthy();
+      const membersPreferences = { isPeopleDrawer: true, membersBesideNarrowRoom: true };
+      expect(getDefaultStore().get(settingsAtom)).toMatchObject(membersPreferences);
+
+      if (action === 'Expand') state.navigateRoomThread.mockImplementationOnce(showThread);
+      await act(async () => screen.getByRole('button', { name: action }).click());
+      if (action === 'Expand') {
+        expect(state.navigateRoomThread).toHaveBeenCalledExactlyOnceWith(
+          room.roomId,
+          '$a',
+          undefined,
+          { returnToOrigin: true }
+        );
+      } else {
+        expect(panel()).toBeNull();
+        showThread();
+      }
+      await act(async () => rerender(ui()));
+      expect(screen.getByTestId('resizable-members-panel')).toBeTruthy();
+      expect(panel()).toBeNull();
+      expect(getDefaultStore().get(settingsAtom)).toMatchObject(membersPreferences);
+    }
+  );
 
   it('does not change the kept selection when Swap finds its room has left', async () => {
     state.origin = withRoomThreadExitTargetState(undefined, {
