@@ -101,27 +101,34 @@ const wholeThreadTail = (room: Room, thread: Thread, sdkTail = latestThreadReply
   const root = resolveThreadRootRevision(room, rootId)?.event;
   const bundled = getBundledThreadPreviews(room, root).reply;
   const id = bundled?.getId();
-  if (!id || !bundled || !isConfirmedReply(bundled, room)) return sdkTail;
+  if (!id || !bundled || !isConfirmedReply(bundled, room)) return { target: sdkTail };
   const sdkCopy =
     thread.events?.find((event) => event.getId() === id) ??
     (summary?.getId() === id ? summary : undefined);
   if (sdkCopy ? sdkCopy.getSender() !== bundled.getSender() : hasLoadedFirstThreadPage(thread))
-    return sdkTail;
+    return { target: sdkTail };
 
-  let latest = sdkTail;
+  let target = sdkTail;
+  let parent: MatrixEvent | undefined;
   const coldCopy = sdkCopy ? undefined : room.findEventById(id);
   for (const reply of [bundled, coldCopy]) {
     if (!reply || reply.threadRootId !== rootId || reply.getSender() !== bundled.getSender())
       continue;
     if (!isConfirmedReply(reply, room)) continue;
-    if (!sdkCopy) latest = newer(reply, latest);
+    if (!sdkCopy && newer(reply, target) === reply) {
+      target = reply;
+      parent = reply;
+    }
     const finish = finishingEditOf(reply, thread);
     if (!finish || !threadEditRevision(room, id, reply.getSender(), finish, reply.getType()))
       continue;
     // Keep SDK ties except that a finish advances its own reply, even at the same timestamp.
-    latest = latest?.getId() === id ? newer(latest, finish) : newer(finish, latest);
+    if ((target?.getId() === id ? newer(target, finish) : newer(finish, target)) === finish) {
+      target = finish;
+      parent = reply;
+    }
   }
-  return latest;
+  return { target, parent };
 };
 
 const send = (promise: Promise<unknown> | undefined): Promise<void> =>
@@ -415,7 +422,7 @@ export const markThreadAsRead = async (
   const thread = room.getThread(rootId);
   const sdkTail = thread && !shown ? latestThreadReply(thread) : undefined;
   const tail = thread && !shown ? wholeThreadTail(room, thread, sdkTail) : undefined;
-  const known = newer(tail, isConfirmed(seen) ? seen : undefined);
+  const known = newer(tail?.target, isConfirmed(seen) ? seen : undefined);
   // The root first, so views that update on the thread receipt find the root read too.
   await markThreadRootAsRead(mx, room, rootId, hideActivity);
   const fetched = !shown && !known ? await fetchThreadTail(mx, roomId, rootId) : undefined;
@@ -431,11 +438,14 @@ export const markThreadAsRead = async (
   if (!target || !targetId || !isConfirmed(target)) return;
   const current = shown ? thread : room.getThread(rootId);
   const parent =
-    fetched?.reply ?? shown?.find((event) => event.getId() === target.relationEventId) ?? sdkTail;
+    fetched?.reply ??
+    shown?.find((event) => event.getId() === target.relationEventId) ??
+    (target === tail?.target ? tail.parent : undefined) ??
+    sdkTail;
   if (current && threadReceiptReads(room, current, mx.getUserId(), target, parent)) return;
   const sendTarget = () => sendThreadReceipt(mx, room, rootId, target, hideActivity, parent);
   // Keep the click target, but avoid clearing counts for activity that arrived while it sent.
-  const liveTail = !shown && current ? wholeThreadTail(room, current) : undefined;
+  const liveTail = !shown && current ? wholeThreadTail(room, current).target : undefined;
   const reachesTail = shown
     ? !current || receiptReachesKnownTail(current, target, shown)
     : !liveTail || liveTail.getTs() <= target.getTs();

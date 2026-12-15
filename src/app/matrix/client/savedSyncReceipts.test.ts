@@ -480,6 +480,62 @@ describe('keepEveryReceiptInSavedSync', () => {
     expect(getThreadUnread(warm.second, READER)).toBe(true);
   });
 
+  it.each(['advance first', 'unthreaded first', 'proof in batch'])(
+    'keeps the off-timeline target timestamp through receipt replacement and replay (%s)',
+    (order) => {
+      const sync = new SyncAccumulator();
+      const proof = receiptEvent('$edit', ReceiptType.Read, {
+        thread_id: '$second',
+        ts: 3000,
+        [SAVED_THREAD_RECEIPT_TARGET_TS_KEY]: 2400,
+      } as RawReceipt);
+      const unthreaded = receiptEvent('$edit', ReceiptType.Read, { ts: 5000 });
+      const advance = receiptEvent('$next', ReceiptType.Read, { thread_id: '$second', ts: 5100 });
+      const crossType = receiptEvent('$edit', ReceiptType.ReadPrivate, {
+        thread_id: '$second',
+        ts: 5200,
+      });
+      const inBatch = order === 'proof in batch';
+      if (!inBatch) sync.accumulate(syncBatch('saved', [], [proof]), true);
+      const events = inBatch
+        ? [unthreaded, proof, advance]
+        : order === 'advance first'
+          ? [advance, unthreaded, crossType]
+          : [unthreaded, advance, crossType];
+      sync.accumulate(syncBatch('next', [], events), inBatch);
+
+      const expected = { ts: 5000, [SAVED_RECEIPT_EVENT_TS_KEY]: 2400 };
+      expect(receiptFrom(sync, '$edit')).toEqual(expected);
+      const { nextBatch, roomsData } = sync.getJSON(true);
+      const reload = new SyncAccumulator();
+      reload.accumulate(
+        { next_batch: nextBatch, rooms: roomsData } as Parameters<SyncAccumulator['accumulate']>[0],
+        true
+      );
+      expect(receiptFrom(reload, '$edit')).toEqual(expected);
+      expect(receiptFrom(reload, '$next')).toEqual({ thread_id: '$second', ts: 5100 });
+      if (!inBatch) {
+        expect(readSavedReceiptEventTs(receiptFrom(reload, '$edit', ReceiptType.ReadPrivate))).toBe(
+          2400
+        );
+      }
+    }
+  );
+
+  it.each([undefined, '$first'])('does not borrow threaded proof from scope %s', (scope) => {
+    const sync = new SyncAccumulator();
+    const proof = {
+      ts: 3000,
+      ...(scope
+        ? { thread_id: scope, [SAVED_THREAD_RECEIPT_TARGET_TS_KEY]: 2400 }
+        : { [SAVED_RECEIPT_EVENT_TS_KEY]: 2400 }),
+    };
+    sync.accumulate(syncBatch('saved', [], [receiptEvent('$edit', ReceiptType.Read, proof)]), true);
+    const other = { thread_id: '$second', ts: 5000 };
+    sync.accumulate(syncBatch('next', [], [receiptEvent('$edit', ReceiptType.ReadPrivate, other)]));
+    expect(receiptFrom(sync, '$edit', ReceiptType.ReadPrivate)).toEqual(other);
+  });
+
   it('ignores forged live stamps and legacy threaded stamps in the local database', async () => {
     const sync = new SyncAccumulator();
     const { room, second, receive } = await connect(sync);

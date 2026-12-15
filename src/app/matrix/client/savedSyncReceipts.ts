@@ -146,6 +146,7 @@ const threadOf = (receipt: SavedReceipt): string | undefined =>
 const sanitizeReceiptData = (
   data: Record<string, unknown>,
   receipts: Map<string, SavedReceipt>,
+  before: ReadonlyMap<string, SavedReceipt>,
   eventId: string,
   userId: string
 ): Record<string, unknown> => {
@@ -158,10 +159,11 @@ const sanitizeReceiptData = (
   const ts =
     prepared.get(data) ?? (trustingSavedEventTs ? readSavedReceiptEventTs(data) : undefined);
   if (ts !== undefined) return { ...clean, [key]: ts };
-  // Scope and type keep separate positions, but proof of the same target is reusable.
-  for (const scope of isThreadReceipt(data.thread_id) ? [data.thread_id] : ['', 'main']) {
-    for (const type of RECEIPT_TYPES) {
-      const previous = receipts.get(keyOf(scope, type, userId));
+  if (!isThreadReceipt(data.thread_id)) return clean;
+  // Thread ownership can only be reused within the same thread and reader's receipts.
+  for (const type of RECEIPT_TYPES) {
+    const position = keyOf(data.thread_id, type, userId);
+    for (const previous of [receipts.get(position), before.get(position)]) {
       const known =
         previous?.eventId === eventId ? readSavedReceiptEventTs(previous.data) : undefined;
       if (known !== undefined) return { ...clean, [key]: known };
@@ -216,8 +218,16 @@ export const preserveReceiptEventTimestamps = (
 };
 
 function consumeEphemeralEvents(this: ReceiptAccumulator, events: IMinimalEvent[] | undefined) {
+  if (!events?.some((event) => event.type === 'm.receipt')) return;
   const receipts = receiptsOf(this);
-  events?.forEach((event) => {
+  const before = new Map(receipts);
+  const knownTargets = new Map<string, number>();
+  const rememberTarget = ({ eventId, data }: ReceiptEntry) => {
+    const ts = readSavedReceiptEventTs(data);
+    if (ts !== undefined) knownTargets.set(eventId, ts);
+  };
+  before.forEach(rememberTarget);
+  events.forEach((event) => {
     if (event.type !== 'm.receipt' || !isRecord(event.content)) return;
     Object.entries(event.content).forEach(([eventId, byType]) => {
       if (!isRecord(byType)) return;
@@ -230,14 +240,23 @@ function consumeEphemeralEvents(this: ReceiptAccumulator, events: IMinimalEvent[
             eventId,
             type,
             userId,
-            data: sanitizeReceiptData(data, receipts, eventId, userId),
+            data: sanitizeReceiptData(data, receipts, before, eventId, userId),
           };
+          rememberTarget(receipt);
           // The server sends a user's receipts of one type and thread in order: the last wins.
           receipts.set(key, receipt);
         });
       });
     });
   });
+  // Unthreaded receipts need only the event time, even if its proof was replaced in this batch.
+  if (!knownTargets.size) return;
+  for (const receipt of receipts.values()) {
+    const { eventId, data } = receipt;
+    if (isThreadReceipt(data.thread_id) || readSavedReceiptEventTs(data) !== undefined) continue;
+    const ts = knownTargets.get(eventId);
+    if (ts !== undefined) receipt.data = { ...data, [SAVED_RECEIPT_EVENT_TS_KEY]: ts };
+  }
 }
 
 function buildAccumulatedReceiptEvent(
