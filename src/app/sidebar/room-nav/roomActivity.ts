@@ -129,7 +129,7 @@ export type ActivityTrackedSection = {
   showTimes: boolean;
   baseTop: readonly string[];
   orderedTop: readonly string[];
-  tree: SubRoomChildrenTree;
+  tree?: SubRoomChildrenTree;
   trackedRoomIds: ReadonlySet<string>;
 };
 

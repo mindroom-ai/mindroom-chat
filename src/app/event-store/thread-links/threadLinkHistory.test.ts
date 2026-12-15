@@ -91,6 +91,13 @@ const encrypt = (event: IEvent): IEvent => ({
   type: 'm.room.encrypted',
   content: { ciphertext: 'opaque', 'm.relates_to': event.content['m.relates_to'] },
 });
+const enableEncryption = (room: Room) =>
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      ...raw('$encryption', 'm.room.encryption', { algorithm: 'm.megolm.v1.aes-sha2' }),
+      state_key: '',
+    }),
+  ]);
 const decrypt = (event: MatrixEvent, clearEvent?: IEvent) =>
   event.attemptDecryption({
     decryptEvent: () => {
@@ -324,6 +331,35 @@ it('resolves a citation to a sticker root opened by a normal SDK thread reply', 
 });
 
 describe('previously observed links on a cold destination', () => {
+  it('observes decrypted manual links and citations without persisting discovery hints', async () => {
+    const { mx, room, sessionId, evidence } = start();
+    enableEncryption(room);
+    expect(room.hasEncryptionStateEvent()).toBe(true);
+    const mapEvent = mx.getEventMapper({ decrypt: false });
+    await Promise.all(
+      [a, b, reply, citation, halfA, halfB].map((clearEvent) => {
+        const event = mapEvent(encrypt(clearEvent));
+        mx.emit(ClientEvent.Event, event);
+        return decrypt(event, clearEvent);
+      })
+    );
+    threadLinkIndex(mx).flush();
+
+    expect(evidence(destination)).toMatchObject(expected);
+    expect((await readMetadata(sessionId)).some((row) => row.threadLinkPointers)).toBe(false);
+  });
+
+  it('does not write queued hints if encryption starts before the cache write', async () => {
+    const { mx, room, sessionId, sync, evidence } = start();
+    await openCacheStore(sessionId);
+    sync(a, b, reply, citation, halfA, halfB);
+    threadLinkIndex(mx).flush();
+    expect(evidence(destination)).toMatchObject(expected);
+    enableEncryption(room);
+
+    expect((await readMetadata(sessionId)).some((row) => row.threadLinkPointers)).toBe(false);
+  });
+
   it('rediscovers a citation added by an edit when sync restored only the original body', async () => {
     await observeWarm();
     const original = text(cite, 'No citation', origin);
@@ -1210,10 +1246,15 @@ describe('previously observed links on a cold destination', () => {
   it.each([false, true])(
     'waits for a citation-removing encrypted edit without hiding manual evidence (indexed: %s)',
     async (indexed) => {
-      await observeWarm();
+      const session = await observeWarm();
+      const before = (await readMetadata(session)).find((row) => row.threadLinkPointers);
+      expect(before?.threadLinkPointers).toEqual({
+        events: expect.arrayContaining([origin, destination, cite, target]),
+        manualRoots: expect.arrayContaining([origin, destination]),
+      });
       const next = cold({ edits: [encrypt(edit)] });
       if (indexed) next.sync(citation);
-      vi.spyOn(next.room, 'hasEncryptionStateEvent').mockReturnValue(true);
+      enableEncryption(next.room);
       let locked: MatrixEvent | undefined;
       vi.spyOn(next.mx, 'decryptEventIfNeeded').mockImplementation((event) => {
         locked = event;
@@ -1232,6 +1273,7 @@ describe('previously observed links on a cold destination', () => {
         )
       );
       expect(next.evidence(destination)?.map(({ kind }) => kind)).toEqual(['manual']);
+      expect((await readMetadata(session)).find((row) => row.threadLinkPointers)).toEqual(before);
     }
   );
 

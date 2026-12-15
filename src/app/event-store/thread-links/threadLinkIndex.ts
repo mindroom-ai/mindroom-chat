@@ -195,6 +195,8 @@ function createThreadLinkIndex(mx: MatrixClient) {
         },
         onLocalLink: pointerListeners.size
           ? (here, there, kind) => {
+              // Even bare event IDs disclose relationships when grouped by a link.
+              if (mx.getRoom(here.roomId)?.hasEncryptionStateEvent() !== false) return;
               const held = pointers.get(here.roomId) ?? { events: [], manualRoots: [] };
               held.events.push(here.threadId, there.threadId, here.eventId, there.eventId);
               if (kind === 'manual') held.manualRoots.push(here.threadId, there.threadId);

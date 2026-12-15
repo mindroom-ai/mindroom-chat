@@ -186,7 +186,11 @@ export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): 
           sessionId,
           roomId,
           pointers,
-          () => !lifetime.signal.aborted && valid()
+          // Recheck in the cache transaction in case encryption started after projection.
+          () =>
+            !lifetime.signal.aborted &&
+            valid() &&
+            mx.getRoom(roomId)?.hasEncryptionStateEvent() === false
         ).catch(() => lastPointers.delete(roomId));
       }
     });

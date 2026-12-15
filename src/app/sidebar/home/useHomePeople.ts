@@ -18,6 +18,7 @@ import {
 } from '../../matrix/hooks/useStateEventCallback';
 import { isAgentTrustStateEvent } from '../../matrix/protocol/roomAgentTrust';
 import { useAgentTrustVersion } from '../../matrix/hooks/useAgentTrustVersion';
+import { isHiddenReferenceEvent } from '../../matrix/room';
 import { StateEvent } from '../../matrix/types/room';
 import { useHomeAgents } from './homeAgents';
 import { splitHomeDirectSections } from './homeDirectSections';
@@ -60,6 +61,7 @@ const useDirectSectionMetaVersion = (
       if (!room || toStartOfTimeline || !data.liveEvent || !directIdsRef.current.has(room.roomId))
         return;
       if (event.isState() || event.getRelation()?.rel_type === RelationType.Replace) return;
+      if (isHiddenReferenceEvent(event)) return;
       if (room.roomId === topAgentDmRoomIdRef.current) return;
       bump();
     };
