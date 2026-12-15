@@ -180,7 +180,7 @@ export function primeThreadLinks(
       else
         void mx
           .fetchRoomEvent(roomId, id, options)
-          .then((raw) => raw.event_id === id && read([raw]))
+          .then((raw) => (raw.event_id === id ? read([raw]) : undefined))
           .catch(() => undefined);
     }
   };
