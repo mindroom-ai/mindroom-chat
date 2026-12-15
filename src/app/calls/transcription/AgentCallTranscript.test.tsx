@@ -31,42 +31,37 @@ const CALL: TranscriptCall = {
 
 /** Each read of the live call, to answer; and every other route, which agent calls never send. */
 const server = vi.hoisted(() => ({
-  apiUrl: 'https://mindroom.example.org',
   reads: [] as Array<{
     roomId: string;
-    after?: string;
+    after: string | null;
+    agentOnly: string | null;
     answer: (live: LiveCall) => void;
     fail: (error: unknown) => void;
   }>,
   other: vi.fn(),
 }));
 
-vi.mock('./api', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./api')>()),
-  TranscriptionClient: class {
-    live(roomId: string, after?: string) {
-      return new Promise((answer, fail) => {
-        server.reads.push({ roomId, after, answer, fail });
+const transport = {
+  send: (path: string, init?: RequestInit) =>
+    new Promise<Response>((resolve, fail) => {
+      if (init?.method !== 'GET') {
+        server.other(path, init);
+        fail(new Error('Agent calls only read transcripts.'));
+        return;
+      }
+      const url = new URL(path, 'https://mindroom.example.org');
+      server.reads.push({
+        roomId: decodeURIComponent(url.pathname.split('/').at(-2) ?? ''),
+        after: url.searchParams.get('after'),
+        agentOnly: url.searchParams.get('agentOnly'),
+        answer: (live) => resolve(Response.json(live)),
+        fail,
       });
-    }
-
-    join = server.other;
-
-    leave = server.other;
-
-    pause = server.other;
-
-    speech = server.other;
-  },
-}));
-vi.mock('../../computer/useRoomMindroomServer', async () => {
-  const { directMindroomTransport } = await import('../../computer/mindroomTransport');
-  return {
-    useRoomMindroomServer: () => ({
-      transport: directMindroomTransport(mx as never, server.apiUrl),
     }),
-  };
-});
+};
+vi.mock('../../computer/useRoomMindroomServer', () => ({
+  useRoomMindroomServer: () => ({ transport }),
+}));
 const mx = vi.hoisted(() => ({ getSafeUserId: () => '@ann:example.org' }));
 vi.mock('../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => mx }));
 
@@ -120,7 +115,6 @@ const lastRead = () => {
 };
 
 beforeEach(() => {
-  server.apiUrl = 'https://mindroom.example.org';
   server.reads = [];
   server.other.mockClear();
 });
@@ -128,6 +122,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => renderer?.unmount());
   renderer = undefined;
+  vi.useRealTimers();
 });
 
 describe('AgentCallTranscript', () => {
@@ -136,7 +131,7 @@ describe('AgentCallTranscript', () => {
     expect(server.reads).toHaveLength(0);
 
     set('connected');
-    expect(lastRead().roomId).toBe(CALL_ROOM);
+    expect(lastRead()).toMatchObject({ roomId: CALL_ROOM, agentOnly: 'true' });
     // Before MindRoom answers there is nothing to show yet: no "joining" as a room call has.
     expect(store.get(callTranscriptionAtom)).toBeUndefined();
 
@@ -163,6 +158,43 @@ describe('AgentCallTranscript', () => {
       lines: [{ id: 'l1', text: 'Hello, how can I help?' }],
     });
     expect(server.other).not.toHaveBeenCalled();
+  });
+
+  it('ignores external results from an older server without advancing the agent cursor', async () => {
+    vi.useFakeTimers();
+    const { store, set } = mount();
+    set('connected');
+    const line = {
+      id: 'agent-line',
+      callId: CALL.id,
+      userId: AGENT,
+      saidAt: CALL.startedAt,
+      seconds: 1,
+      kind: 'speech' as const,
+      text: 'Agent transcript',
+    };
+    const external = {
+      call: { ...CALL, id: 'meeting-1', source: 'external' as const },
+      lines: [{ ...line, id: 'external-line', callId: 'meeting-1', text: 'External transcript' }],
+      names: {},
+    };
+    const nextRead = () =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(2_000);
+      });
+    lastRead().answer(external);
+    await nextRead();
+    expect(store.get(callTranscriptionAtom)).toBeUndefined();
+    expect(store.get(liveTranscriptAtom)).toBeUndefined();
+    expect(lastRead().after).toBeNull();
+
+    lastRead().answer({ call: CALL, lines: [line], names: {} });
+    await nextRead();
+    expect(lastRead().after).toBe(line.id);
+    lastRead().answer(external);
+    await nextRead();
+    expect(store.get(liveTranscriptAtom)).toMatchObject({ call: CALL, lines: [line] });
+    expect(lastRead()).toMatchObject({ agentOnly: 'true', after: line.id });
   });
 
   it('shows nothing until MindRoom has the call, and says when it cannot be reached', async () => {

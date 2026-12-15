@@ -245,11 +245,19 @@ describe('standalone meeting transcription', () => {
   it('requests native consent for this exact room without any plugin', () => {
     vi.stubGlobal('mindroomDesktop', { meetingCapture: {} });
     state.meetingSupported = true;
+    state.members = [{ userId: '@mindroom_helper:example.org', membership: 'join' }];
     const close = vi.fn();
     render(<Harness close={close} />);
     fireEvent.click(screen.getByRole('menuitem', { name: 'Transcribe a meeting' }));
     expect(state.startMeeting).toHaveBeenCalledExactlyOnceWith(room.roomId);
     expect(close).toHaveBeenCalledOnce();
+  });
+
+  it('does not offer a stock-room action when there is no joined MindRoom agent', () => {
+    vi.stubGlobal('mindroomDesktop', { meetingCapture: {} });
+    state.meetingSupported = true;
+    render(<Harness />);
+    expect(screen.queryByRole('menuitem', { name: 'Transcribe a meeting' })).toBeNull();
   });
 
   it('never offers transcription in an encrypted room or on an unsupported host', () => {
@@ -258,6 +266,7 @@ describe('standalone meeting transcription', () => {
     cleanup();
     vi.stubGlobal('mindroomDesktop', { meetingCapture: {} });
     state.meetingSupported = true;
+    state.members = [{ userId: '@mindroom_helper:example.org', membership: 'join' }];
     state.encrypted = true;
     render(<Harness />);
     expect(screen.queryByRole('menuitem', { name: 'Transcribe a meeting' })).toBeNull();

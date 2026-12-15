@@ -4,11 +4,15 @@ import { desktopBridge } from '../../lib/nativeShell';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { useSelectedRoom } from '../../navigation/useSelectedRoom';
-import { mindroomTransport } from '../../computer/mindroomTransport';
 import { useMindroomDeploymentRoute } from '../../computer/useMindroomDeploymentRoute';
 import { useCallViewFloats } from '../window/callWindowState';
 import { awaitTranscript } from './confirmedTranscript';
 import { attachMeetingCapture } from './meetingCaptureState';
+import {
+  meetingAccountAuthority,
+  meetingRoomEligible,
+  resolveMeetingDispatch,
+} from './meetingCaptureRoute';
 import { createMeetingController } from './meetingController';
 import { openTranscriptPanel } from './transcriptPanel';
 
@@ -21,31 +25,26 @@ export default function MeetingCaptureOwner() {
   const selectedRoom = useSelectedRoom();
   const floats = useCallViewFloats();
   const store = useStore();
-  const current = useRef({ navigation, selectedRoom, floats });
+  const current = useRef({ navigation, selectedRoom, floats, deployment });
   useLayoutEffect(() => {
-    current.current = { navigation, selectedRoom, floats };
-  }, [navigation, selectedRoom, floats]);
+    current.current = { navigation, selectedRoom, floats, deployment };
+  }, [navigation, selectedRoom, floats, deployment]);
   useLayoutEffect(() => {
-    if (!host || !deployment) return undefined;
-    const { origin, authorize } = deployment;
-    const transport = mindroomTransport(client, { directOrigin: origin });
+    if (!host) return undefined;
+    const accountStillActive = meetingAccountAuthority(client);
     return attachMeetingCapture(client, () =>
       createMeetingController({
         host,
-        http: {
-          request: (path, init) => transport.request(path, init, authorize),
-          send: (path, init) => transport.send(path, init, authorize),
-        },
-        eligible: (roomId) => {
-          const room = client.getRoom(roomId);
-          return (
-            authorize() &&
-            !!room &&
-            room.getMyMembership() === 'join' &&
-            !room.isSpaceRoom() &&
-            !room.hasEncryptionStateEvent()
-          );
-        },
+        resolveDispatch: (roomId, signal, explicit) =>
+          resolveMeetingDispatch(
+            client,
+            roomId,
+            signal,
+            current.current.deployment,
+            explicit,
+            accountStillActive
+          ),
+        eligible: (roomId) => accountStillActive() && meetingRoomEligible(client.getRoom(roomId)),
         roomName: (roomId) => client.getRoom(roomId)?.name,
         open: (roomId, threadId) => {
           const nav = current.current.navigation;
@@ -60,6 +59,6 @@ export default function MeetingCaptureOwner() {
           awaitTranscript(client, roomId, receipt, signal),
       })
     );
-  }, [client, deployment, host, store]);
+  }, [client, host, store]);
   return null;
 }

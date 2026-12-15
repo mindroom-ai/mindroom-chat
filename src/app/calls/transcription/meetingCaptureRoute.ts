@@ -1,0 +1,118 @@
+import type { MatrixClient, Room } from 'matrix-js-sdk';
+import { getClientConfig } from '../../config/useClientConfig';
+import { resolveComputerApiUrl } from '../../computer/api';
+import { mindroomTransport } from '../../computer/mindroomTransport';
+import { resolveRoomMindroomTransport } from '../../computer/useRoomMindroomServer';
+import { readMindroomJson, responseTargetKeys } from '../../lib/mindroomHttp';
+import { MindroomServerError } from '../../lib/mindroomRequestError';
+import { isClientDeactivated } from '../../matrix/client/closeClient';
+import { createSessionId, getActiveSession } from '../../matrix/session/sessions';
+import type { ExternalCallHttp } from './externalCall';
+
+export type MeetingDispatch = { http: ExternalCallHttp; authorize: () => boolean };
+type Deployment = { origin: string; authorize: () => boolean };
+
+export const meetingRoomEligible = (room: Room | null): room is Room =>
+  !!room &&
+  room.getMyMembership() === 'join' &&
+  !room.isSpaceRoom() &&
+  !room.hasEncryptionStateEvent();
+
+const hasExplicitDeployment = () => {
+  const apiUrl: unknown = getClientConfig()?.mindroom?.computers?.apiUrl;
+  return typeof apiUrl === 'string' && !!resolveComputerApiUrl(apiUrl);
+};
+
+export const meetingAccountAuthority = (client: MatrixClient) => {
+  const userId = client.getUserId();
+  const deviceId = client.getDeviceId();
+  const baseUrl = client.getHomeserverUrl();
+  const sessionId = userId && createSessionId(baseUrl, userId);
+  return () => {
+    const account = getActiveSession();
+    return (
+      !!deviceId &&
+      !isClientDeactivated(client) &&
+      account?.sessionId === sessionId &&
+      account.deviceId === deviceId &&
+      client.getHomeserverUrl() === baseUrl &&
+      client.getUserId() === userId &&
+      client.getDeviceId() === deviceId &&
+      !!client.getAccessToken()
+    );
+  };
+};
+
+/** Allow route election only for the first preflight; consent and every later request use its pin. */
+export async function resolveMeetingDispatch(
+  client: MatrixClient,
+  roomId: string,
+  signal: AbortSignal,
+  deployment: Deployment | undefined,
+  explicit: boolean,
+  accountStillActive: () => boolean
+): Promise<MeetingDispatch | undefined> {
+  const room = client.getRoom(roomId);
+  if (!meetingRoomEligible(room)) return undefined;
+  const accountAndRoomUnchanged = () =>
+    accountStillActive() && client.getRoom(roomId) === room && meetingRoomEligible(room);
+  const routeUnchanged = () =>
+    deployment ? deployment.authorize() : explicit && !hasExplicitDeployment();
+  if (!accountAndRoomUnchanged() || !routeUnchanged()) return undefined;
+  const route = deployment
+    ? {
+        transport: mindroomTransport(client, { directOrigin: deployment.origin }),
+        authorizeTarget: (key: string) => key === deployment.origin,
+      }
+    : await resolveRoomMindroomTransport(client, room, signal);
+  if (!route) return undefined;
+  const { transport, authorizeTarget } = route;
+  let targetKey: string | undefined;
+  const authorize = () => {
+    const key = targetKey ?? transport.directOrigin;
+    return accountAndRoomUnchanged() && routeUnchanged() && (!key || authorizeTarget(key));
+  };
+  const denied = () =>
+    new MindroomServerError('The meeting destination is no longer trusted.', 403);
+  const guarded = async <T>(run: () => Promise<T>): Promise<T> => {
+    if (!authorize()) throw denied();
+    const value = await run().catch((error: unknown) => {
+      if (!authorize()) throw denied();
+      throw error;
+    });
+    if (!authorize()) throw denied();
+    return value;
+  };
+  return {
+    authorize,
+    http: {
+      request: <T>(path: string, init?: RequestInit) =>
+        guarded(async () => {
+          if (targetKey) return transport.request<T>(path, { ...init, targetKey }, authorize);
+          if (init?.method !== 'GET') throw denied();
+          return transport.withResponse(
+            path,
+            init,
+            async (response) => {
+              if (!response.ok)
+                throw new MindroomServerError(
+                  'Could not verify meeting destination.',
+                  response.status
+                );
+              const key = responseTargetKeys.get(response);
+              if (!key || !authorizeTarget(key)) throw denied();
+              const value = (await readMindroomJson(response)) as T;
+              targetKey = key;
+              return value;
+            },
+            authorize
+          );
+        }),
+      send: (path, init) =>
+        guarded(() => {
+          if (!targetKey) throw denied();
+          return transport.send(path, { ...init, targetKey }, authorize);
+        }),
+    },
+  };
+}

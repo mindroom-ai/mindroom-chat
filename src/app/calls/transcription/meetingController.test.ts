@@ -72,7 +72,10 @@ function rig() {
   );
   const controller = createMeetingController({
     host,
-    http: { request: request as <T>(path: string, init?: RequestInit) => Promise<T>, send },
+    resolveDispatch: async () => ({
+      http: { request: request as <T>(path: string, init?: RequestInit) => Promise<T>, send },
+      authorize: () => true,
+    }),
     eligible: () => true,
     open: vi.fn(),
     showLive: vi.fn(),

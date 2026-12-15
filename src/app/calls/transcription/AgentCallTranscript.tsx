@@ -30,8 +30,15 @@ function AgentCallReads({ active }: { active: ActiveCall }) {
   useEffect(() => {
     if (!transport) return undefined;
     const stop = new AbortController();
+    const client = new TranscriptionClient(transport);
     void pollLiveCall(
-      new TranscriptionClient(transport),
+      {
+        async live(id, after, signal, timeoutMs) {
+          const live = await client.live(id, after, signal, timeoutMs, { agentOnly: true });
+          // Older servers ignore agentOnly. Ignore their external result, including its cursor.
+          return live.call?.source === 'external' ? undefined : live;
+        },
+      },
       roomId,
       READ_MS,
       stop.signal,

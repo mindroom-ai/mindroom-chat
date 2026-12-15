@@ -6,6 +6,7 @@ import {
   noAnswer,
   untilAborted,
 } from '../lib/mindroomRequestError';
+import { assertDispatchAuthorized, type DispatchAuthority } from '../lib/mindroomHttp';
 import { isMindroomRead } from '../lib/isMindroomRead';
 import { requestAudienceOpenIdToken } from '../matrix/openidAudience';
 import { disposeMindroomTransports } from './mindroomTransportLifecycle';
@@ -37,12 +38,8 @@ export const tokenError = (error: unknown): MindroomServerError => {
 
 type ClientSession = { token: string; expiresAt: number };
 
-/** Optional authority for one caller of a shared direct session. */
-export type DispatchAuthority = () => boolean;
+export { assertDispatchAuthorized, type DispatchAuthority } from '../lib/mindroomHttp';
 
-export const assertDispatchAuthorized = (authorize?: DispatchAuthority) => {
-  if (authorize && !authorize()) throw cancelled();
-};
 const signInRefusal = (status: number, body?: unknown) =>
   new MindroomServerError(`MindRoom refused the sign-in (${status}).`, status, body);
 

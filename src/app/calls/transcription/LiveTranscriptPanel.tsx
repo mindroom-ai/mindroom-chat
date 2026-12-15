@@ -7,7 +7,7 @@ import { useActiveCall } from '../callStore';
 import { LiveTranscriptBody } from './LiveTranscriptBody';
 import { PauseControl } from './PauseControl';
 import { transcriptPanelAtom } from './transcriptPanel';
-import { useLiveTranscript } from './useLiveTranscript';
+import { useLiveTranscript, type LiveTranscriptView } from './useLiveTranscript';
 import * as panelCss from '../CallPanel.css';
 
 /** The panel reads the live call this often while it shows a call this device is not in. */
@@ -48,7 +48,20 @@ function RoomTranscript({
     externalCallId === undefined && active?.origin?.roomId === room.roomId
       ? active.call.room
       : room;
-  const view = useLiveTranscript(callRoom, READ_MS, { externalCallId });
+  // While the agent-specific reader is still waiting, do not fall back to the room's live call.
+  const ownAgentCall =
+    externalCallId === undefined &&
+    active?.kind === 'agent' &&
+    active.call.room.roomId === callRoom.roomId;
+  const read = useLiveTranscript(callRoom, READ_MS, { externalCallId, reading: !ownAgentCall });
+  const view: LiveTranscriptView =
+    ownAgentCall && !read.ownCall
+      ? {
+          state: read.serverKnown ? 'loading' : 'not-transcribed',
+          ownCall: false,
+          serverKnown: read.serverKnown,
+        }
+      : read;
   const { state } = view;
   const pausable = view.ownCall && active?.kind !== 'agent';
   const call = view.live?.call;

@@ -8,6 +8,8 @@ import {
   untilAborted,
 } from '../lib/mindroomRequestError';
 import {
+  assertDispatchAuthorized,
+  type DispatchAuthority,
   DEFAULT_TIMEOUT_MS,
   isMindroomRead,
   isMindroomReadRequest,
@@ -154,7 +156,12 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     if (this.peer === peer) this.peer = undefined;
   }
 
-  async send(input: string, init: MindroomRequestInit = {}): Promise<Response> {
+  async send(
+    input: string,
+    init: MindroomRequestInit = {},
+    authorize?: DispatchAuthority
+  ): Promise<Response> {
+    assertDispatchAuthorized(authorize);
     const startedAt = Date.now();
     const { path, query } = validateMindroomPath(input);
     const method = (init.method ?? 'GET').toUpperCase();
@@ -162,7 +169,7 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     if (init.integrity) throw invalidRequest();
     if (init.targetKey) {
       const agent = this.pinnedAgent(init.targetKey);
-      if (agent !== this) return agent.send(input, init);
+      if (agent !== this) return agent.send(input, init, authorize);
     }
     if (!isHttpMethod(method) || !validHttpPath(path) || !validQuery(query)) throw invalidRequest();
     if (!isMatrixHttpRoute(path, method)) return new Response(null, { status: 404 });
@@ -195,7 +202,17 @@ export class MatrixHttpCarrier implements MindroomCarrier {
         }
         const exchangeMs = remaining() ?? requested;
         try {
-          return await this.exchange(peer, method, path, query, init, signal, mutation, exchangeMs);
+          return await this.exchange(
+            peer,
+            method,
+            path,
+            query,
+            init,
+            signal,
+            mutation,
+            exchangeMs,
+            authorize
+          );
         } catch (error) {
           // A stale peer was forgotten before the request could reach it.
           if (!attempt && error instanceof MatrixHttpDiscoveryError) continue;
@@ -222,7 +239,8 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     init: MindroomRequestInit,
     caller: AbortSignal,
     mutation: boolean,
-    exchangeMs: number | undefined
+    exchangeMs: number | undefined,
+    authorize?: DispatchAuthority
   ) {
     const { runtime, hello, clockOffset } = peer;
     const caps = hello.capabilities;
@@ -237,7 +255,10 @@ export class MatrixHttpCarrier implements MindroomCarrier {
     let replied = false;
     let parsed = false;
     const checkPeer = async () => {
-      if (await untilAborted(currentHttpPeer(this.mx, this.target, runtime), signal)) return;
+      assertDispatchAuthorized(authorize);
+      const current = await untilAborted(currentHttpPeer(this.mx, this.target, runtime), signal);
+      assertDispatchAuthorized(authorize);
+      if (current) return;
       this.forget(peer);
       throw ambiguous ? cannotReachPeer() : new MatrixHttpDiscoveryError();
     };
@@ -269,11 +290,13 @@ export class MatrixHttpCarrier implements MindroomCarrier {
           if (!envelope.body_b64 || envelopeBytes(envelope) > caps.max_envelope_json_bytes) {
             delete envelope.body_b64;
             if (!caps.mxc) throw bodyTooLarge();
+            assertDispatchAuthorized(authorize);
             envelope.body_mxc = await uploadEncryptedHttpBody(
               this.mx,
               bytes,
               caps.max_mxc_bytes,
-              signal
+              signal,
+              authorize
             );
             if (envelopeBytes(envelope) > caps.max_envelope_json_bytes) throw bodyTooLarge();
           }

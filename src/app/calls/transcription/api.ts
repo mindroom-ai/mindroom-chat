@@ -211,9 +211,12 @@ export class TranscriptionClient {
     roomId: string,
     after?: string,
     signal?: AbortSignal,
-    timeoutMs?: number
+    timeoutMs?: number,
+    { agentOnly = false }: { agentOnly?: boolean } = {}
   ): Promise<LiveCall> {
-    const query = after === undefined ? '' : `?after=${encodeURIComponent(after)}`;
+    const cursor = after === undefined ? '' : `after=${encodeURIComponent(after)}`;
+    const params = [agentOnly ? 'agentOnly=true' : '', cursor].filter(Boolean).join('&');
+    const query = params ? `?${params}` : '';
     return this.sendJson<LiveCall>(`/rooms/${encodeURIComponent(roomId)}/call${query}`, {
       method: 'GET',
       signal,

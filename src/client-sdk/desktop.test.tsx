@@ -45,7 +45,7 @@ it('shares controls across surfaces without exposing audio, and revokes stale co
   const create = () =>
     createMeetingController({
       host,
-      http: { request: vi.fn(), send: vi.fn() },
+      resolveDispatch: vi.fn(),
       eligible: () => true,
       open: vi.fn(),
       showLive: vi.fn(),

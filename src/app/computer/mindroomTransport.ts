@@ -14,13 +14,10 @@ import { isMatrixHttpRoute } from '../matrix/isMatrixHttpRoute';
 import { isClientClosed } from '../matrix/client/closeClient';
 import { isLoopbackOrigin } from './agentServer';
 import { resolveComputerApiUrl } from './api';
+import { clientSessions, type ClientSessions } from './clientSessions';
 import {
   assertDispatchAuthorized,
-  clientSessions,
-  type ClientSessions,
   type DispatchAuthority,
-} from './clientSessions';
-import {
   isMindroomReadRequest,
   isMindroomReplayable,
   matrixPeerKey,
@@ -230,7 +227,8 @@ export class MindroomTransport {
       checkDispatch(this.stop.signal, init.signal);
       if (!matrix || carrier === 'direct' || directRequired) throw noDirect();
       validateMindroomPath(path);
-      return matrix.send(path, dispatchInit());
+      const request = dispatchInit();
+      return authorize ? matrix.send(path, request, authorize) : matrix.send(path, request);
     };
     const consumeMatrix = (response: Response) =>
       untilAborted(Promise.resolve(consume(response)), init.signal ?? undefined);

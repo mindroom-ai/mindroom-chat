@@ -25,12 +25,13 @@ export const sleep = (ms: number, signal: AbortSignal): Promise<boolean> =>
  * Reads the room's live call every `everyMs` until `signal` aborts, handing on each read. Each read
  * asks only for the lines after the last one read, and the first after `from`, the last line that
  * earlier reads read; MindRoom answers all of a new call's lines for a line of another call. A read
- * that fails or times out is reported (`onFailure`) and the next one tries again.
+ * that fails or times out is reported (`onFailure`) and the next one tries again. A reader can
+ * ignore a result by returning undefined, without moving the cursor.
  * Resolves `not-transcribed` as soon as MindRoom says the room is not transcribed (404 or 403), and
  * undefined once aborted.
  */
 export const pollLiveCall = async (
-  client: Pick<TranscriptionClient, 'live'>,
+  client: { live(...args: Parameters<TranscriptionClient['live']>): Promise<LiveCall | undefined> },
   roomId: string,
   everyMs: number,
   signal: AbortSignal,
@@ -43,8 +44,10 @@ export const pollLiveCall = async (
     try {
       const live = await client.live(roomId, after, signal, READ_TIMEOUT_MS);
       if (signal.aborted) return undefined;
-      after = live.lines[live.lines.length - 1]?.id ?? after;
-      onLive(live);
+      if (live) {
+        after = live.lines[live.lines.length - 1]?.id ?? after;
+        onLive(live);
+      }
     } catch (error) {
       if (signal.aborted) return undefined;
       if (isNotTranscribed(error)) return 'not-transcribed';

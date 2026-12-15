@@ -6,12 +6,8 @@ import {
   type MeetingCaptureHost,
   type MeetingWatcherConfig,
 } from '../../lib/meetingCaptureTypes';
-import {
-  startExternalCall,
-  type ExternalCall,
-  type ExternalCallHttp,
-  type ExternalCallReceipt,
-} from './externalCall';
+import { startExternalCall, type ExternalCall, type ExternalCallReceipt } from './externalCall';
+import type { MeetingDispatch } from './meetingCaptureRoute';
 import type {
   CaptureProblem,
   CaptureView,
@@ -20,9 +16,9 @@ import type {
 } from './meetingCaptureState';
 
 type Stretch = Extract<MeetingCaptureEvent, { type: 'audio-stretch' }>;
-type Session = {
+type Choice = { destination: Destination; dispatch: MeetingDispatch };
+type Session = Choice & {
   native: ActiveMeetingSession;
-  destination: Destination;
   check: AbortController;
   held: Record<Stretch['source'], Stretch[]>;
   call?: ExternalCall;
@@ -34,7 +30,11 @@ const roomIdValid = (id: string) => /^![^\s\p{Cc}\p{Cf}]{1,254}$/u.test(id);
 
 type Options = {
   host: MeetingCaptureHost;
-  http: ExternalCallHttp;
+  resolveDispatch: (
+    roomId: string,
+    signal: AbortSignal,
+    explicit: boolean
+  ) => Promise<MeetingDispatch | undefined>;
   eligible: (roomId: string) => boolean;
   roomName?: (roomId: string) => string | undefined;
   open: (roomId: string, threadId?: string) => void;
@@ -48,7 +48,7 @@ type Options = {
 
 export function createMeetingController({
   host,
-  http,
+  resolveDispatch,
   eligible,
   roomName,
   open,
@@ -59,8 +59,8 @@ export function createMeetingController({
   const changes = new Set<() => void>();
   let view: CaptureView = { pending: false, finishing: false, gap: false };
   let hints: MeetingWatcherOptions | undefined;
-  let configured = new Map<string, Destination>();
-  // A stale personal choice may never be represented as shared on this account and deployment.
+  let configured = new Map<string, Choice>();
+  // A stale personal choice may never be represented as shared on this account.
   const privateIds = new Set<string>();
   let working = false;
   let watching = false;
@@ -84,17 +84,24 @@ export function createMeetingController({
     update({ status: { supported, unsupportedReason, watcherEnabled, permissions } });
     if (!watcherEnabled && hints?.enabled) scheduleRetry();
   };
-  const check = async (id: string, signal: AbortSignal): Promise<Destination> => {
+  const check = async (
+    id: string,
+    caller: AbortSignal,
+    dispatch?: MeetingDispatch,
+    explicit = false
+  ): Promise<Choice> => {
     if (!roomIdValid(id) || !eligible(id)) throw new Error('Ineligible conversation');
-    const result = await http.request(
+    const signal = AbortSignal.any([scope.signal, caller, AbortSignal.timeout(12_000)]);
+    const route = dispatch ?? (await resolveDispatch(id, signal, explicit));
+    signal.throwIfAborted();
+    if (!route?.authorize()) throw new Error('No trusted destination route');
+    const result = await route.http.request(
       `/api/call-transcripts/v1/destination?${new URLSearchParams({ roomId: id })}`,
-      {
-        signal: AbortSignal.any([scope.signal, signal, AbortSignal.timeout(12_000)]),
-        cache: 'no-store',
-        redirect: 'error',
-      }
+      { method: 'GET', signal, cache: 'no-store', redirect: 'error' }
     );
+    signal.throwIfAborted();
     if (
+      !route.authorize() ||
       !eligible(id) ||
       !isRecord(result) ||
       result.id !== id ||
@@ -107,7 +114,10 @@ export function createMeetingController({
     const label = Array.from(name.replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim())
       .slice(0, 80)
       .join('');
-    return { id, label: label || id.slice(0, 80), personal: result.isPersonalAssistant };
+    return {
+      destination: { id, label: label || id.slice(0, 80), personal: result.isPersonalAssistant },
+      dispatch: route,
+    };
   };
   const choices = async (ids: readonly string[]) => {
     const checks = await Promise.allSettled(
@@ -116,13 +126,17 @@ export function createMeetingController({
     return checks.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
   };
   const configure = async (
-    rooms: readonly Destination[],
+    rooms: readonly Choice[],
     enabled: boolean,
     preferred: string | null,
     ignored: readonly string[] = [],
     manual = false
   ) => {
-    const destinations = rooms.filter(({ id, personal }) => personal || !privateIds.has(id));
+    const verified = rooms.filter(
+      ({ destination: { id, personal }, dispatch }) =>
+        dispatch.authorize() && (personal || !privateIds.has(id))
+    );
+    const destinations = verified.map(({ destination }) => destination);
     const draft: MeetingWatcherConfig = {
       enabled: enabled && destinations.length > 0,
       destinations,
@@ -141,7 +155,7 @@ export function createMeetingController({
     }
     if (scope.signal.aborted || active) return false;
     if (!destinations.length) return false;
-    configured = new Map(destinations.map((room) => [room.id, room]));
+    configured = new Map(verified.map((choice) => [choice.destination.id, choice]));
     destinations.forEach(({ id, personal }) => {
       if (personal) privateIds.add(id);
     });
@@ -194,7 +208,7 @@ export function createMeetingController({
     try {
       const rooms =
         roomId !== undefined
-          ? [await check(roomId, scope.signal)]
+          ? [await check(roomId, scope.signal, undefined, true)]
           : await choices(current?.roomIds ?? []);
       if (scope.signal.aborted || active || (roomId === undefined && current !== hints)) return;
       if (
@@ -210,6 +224,9 @@ export function createMeetingController({
         return;
       }
       if (scope.signal.aborted) return;
+      if ([...configured.values()].some(({ dispatch }) => !dispatch.authorize())) {
+        throw new Error('Destination changed before the prompt');
+      }
       update({ prompting: true });
       await host.requestManualPrompt();
     } catch {
@@ -241,8 +258,8 @@ export function createMeetingController({
   };
   const admit = async (native: ActiveMeetingSession) => {
     if (active?.native.sessionId === native.sessionId) return;
-    const destination = configured.get(native.destinationId);
-    if (active || view.finishing || !destination) {
+    const choice = configured.get(native.destinationId);
+    if (active || view.finishing || !choice) {
       if (view.prompting) update({ prompting: false, issue: 'destinationChanged' });
       try {
         await host.stop(native.sessionId);
@@ -252,9 +269,10 @@ export function createMeetingController({
       void refreshWatcher();
       return;
     }
+    const { destination, dispatch } = choice;
     const item: Session = {
+      ...choice,
       native,
-      destination,
       check: new AbortController(),
       held: { self: [], remote: [] },
     };
@@ -269,7 +287,7 @@ export function createMeetingController({
     });
     let fresh: Destination;
     try {
-      fresh = await check(destination.id, item.check.signal);
+      ({ destination: fresh } = await check(destination.id, item.check.signal, dispatch));
     } catch {
       if (!item.check.signal.aborted) fail(item, 'destinationsUnavailable');
       return;
@@ -288,7 +306,7 @@ export function createMeetingController({
       },
     });
     item.call = startExternalCall({
-      http,
+      http: dispatch.http,
       session: item.native,
       personalOnly: destination.personal,
       onFailure: (issue = 'callFailed') => fail(item, issue),
@@ -349,9 +367,11 @@ export function createMeetingController({
         return;
       }
       const { id, label } = item.destination;
-      const eventId = await confirmDelivery(id, receipt, scope.signal);
+      const eventId = item.dispatch.authorize()
+        ? await confirmDelivery(id, receipt, scope.signal)
+        : undefined;
       if (scope.signal.aborted) return;
-      if (!eventId) {
+      if (!eventId || !item.dispatch.authorize()) {
         update({ issue: 'deliveryUnconfirmed' });
         return;
       }

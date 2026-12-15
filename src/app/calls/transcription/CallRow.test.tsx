@@ -10,7 +10,7 @@ import { TranscriptionControls } from './TranscriptionControls';
 import { useLiveTranscript, type LiveTranscriptView } from './useLiveTranscript';
 import { activeCallAtom, callPanelRoomAtom, type ActiveCall } from '../callStore';
 import { callTranscriptionAtom, liveTranscriptAtom } from './transcriptionState';
-import { transcriptPanelAtom, useTranscriptPanel } from './transcriptPanel';
+import { openTranscriptPanel, transcriptPanelAtom, useTranscriptPanel } from './transcriptPanel';
 import { ScreenSize, ScreenSizeProvider } from '../../lib/hooks/useScreenSize';
 import {
   clearCallWindowStore,
@@ -24,7 +24,8 @@ import type { CallRowContent } from '../../matrix/protocol/callRow';
 import type { CallPhase } from '../RoomCall';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { putSession, SESSION_STORE_KEY } from '../../matrix/session/sessions';
-import type { LiveCall, TranscriptCall, TranscriptLine, TranscriptionClient } from './api';
+import type { LiveCall, TranscriptCall, TranscriptLine } from './api';
+import type { pollLiveCall } from './liveCallPoll';
 
 const ROOM_ID = '!room:example.org';
 const VIEWER = '@ann:example.org';
@@ -45,7 +46,7 @@ const state = vi.hoisted(() => ({
   realPoll: false,
   /** Each time the row reads the live call. */
   polls: [] as Array<{
-    client: Pick<TranscriptionClient, 'live'>;
+    client: Parameters<typeof pollLiveCall>[0];
     roomId: string;
     everyMs: number;
     signal: AbortSignal;
@@ -683,6 +684,28 @@ describe('CallRow', () => {
     act(() => button('Join')?.click());
     expect(store.get(callPanelRoomAtom)).toBe(ROOM_ID);
     expect(store.get(settings()).rect?.height).toBe(height ?? bar.rect?.height);
+  });
+
+  it('keeps a prior room transcript out of the panel while the agent reader catches up', () => {
+    const store = createStore();
+    openTranscriptPanel(store, ROOM_ID, false);
+    renderExternal(store);
+    expect(state.polls).toHaveLength(1);
+    const prior = state.polls[0]!;
+    act(() => prior.onLive(externalCall(EXTERNAL_ROW.callId, 'Previous room transcript.')));
+    expect(sideTranscript()?.textContent).toContain('Previous room transcript.');
+
+    const callRoomId = '!agent-call:example.org';
+    act(() =>
+      store.set(activeCallAtom, {
+        ...ownCall(callRoomId),
+        kind: 'agent',
+        origin: { roomId: ROOM_ID },
+      })
+    );
+    expect(prior.signal.aborted).toBe(true);
+    expect(state.polls).toHaveLength(1);
+    expect(sideTranscript()?.textContent).not.toContain('Previous room transcript.');
   });
 
   it.each([

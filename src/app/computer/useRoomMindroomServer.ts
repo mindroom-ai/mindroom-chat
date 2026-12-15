@@ -4,6 +4,7 @@ import {
   EventType,
   KnownMembership,
   RoomEvent,
+  type Room,
   RoomMemberEvent,
   RoomStateEvent,
 } from 'matrix-js-sdk';
@@ -13,13 +14,16 @@ import { useRoomMembers } from '../matrix/hooks/useRoomMembers';
 import { isMindroomAgentUserIdForViewer } from '../matrix/protocol/agentIdentity';
 import { isAgentTrustStateEvent, roomBoundRoster } from '../matrix/protocol/roomAgentTrust';
 import type { MDirectContent } from '../matrix/types/accountData';
-import { useClientConfig } from '../config/useClientConfig';
+import { getClientConfig, useClientConfig } from '../config/useClientConfig';
 import {
   roomAgentServers,
   useOpenIdBindingState,
   useRoomAgentServers,
   type OpenIdBindingState,
 } from './useAgentServers';
+import { pinnedMatrixTarget } from '../lib/mindroomHttp';
+import { untilAborted } from '../lib/mindroomRequestError';
+import { readOpenIdBinding } from '../matrix/openidAudience';
 import { resolveComputerApiUrl } from './api';
 import {
   MINDROOM_SERVER_EVENT,
@@ -34,7 +38,7 @@ import {
 } from './mindroomTransport';
 import { useForceUpdate } from '../lib/hooks/useForceUpdate';
 
-const hasJoinedAgent = (members: readonly RoomMember[], viewer: string | null) =>
+export const hasJoinedRoutingAgent = (members: readonly RoomMember[], viewer: string | null) =>
   members.some(
     (member) =>
       member.membership === 'join' && isMindroomAgentUserIdForViewer(member.userId, viewer)
@@ -74,12 +78,11 @@ const roomTransport = (
   });
 };
 
-const publishedServerUrl = (
+const publishedServer = (
   published: AgentServer[],
   bindingState: OpenIdBindingState,
   trusted: Set<string> | undefined
-): string | undefined =>
-  bindingState === 'bound' ? trustedServers(published, trusted)[0]?.apiUrl : undefined;
+) => (bindingState === 'bound' ? trustedServers(published, trusted)[0] : undefined);
 
 const useRoutingConfig = (enabled = true) => {
   const bindingState = useOpenIdBindingState(enabled);
@@ -106,9 +109,9 @@ export const useRoomMindroomServer = (mx: MatrixClient, roomId?: string, enabled
   const published = useRoomAgentServers(room);
   const members = useRoomMembers(mx, enabled ? roomId : undefined);
   const membersSettled = useMemberListSettled(room);
-  const hasAgent = useMemo(() => hasJoinedAgent(members, mx.getUserId()), [members, mx]);
+  const hasAgent = useMemo(() => hasJoinedRoutingAgent(members, mx.getUserId()), [members, mx]);
   const apiUrl = hasAgent
-    ? (publishedServerUrl(published, bindingState, trusted) ?? deploymentUrl)
+    ? (publishedServer(published, bindingState, trusted)?.apiUrl ?? deploymentUrl)
     : undefined;
   const transport =
     roomId && room?.getMyMembership?.() === 'join'
@@ -124,6 +127,50 @@ export const useRoomMindroomServer = (mx: MatrixClient, roomId?: string, enabled
       hasAgent &&
       !deploymentUrl &&
       trustedServers(published, trusted).length > 0,
+  };
+};
+
+/** Resolve the same room transport on demand, without making a long-lived owner follow navigation. */
+export const resolveRoomMindroomTransport = async (
+  mx: MatrixClient,
+  room: Room,
+  signal: AbortSignal
+) => {
+  const [bound] = await untilAborted(
+    Promise.all([
+      readOpenIdBinding(mx),
+      room.membersLoaded() ? undefined : room.loadMembersIfNeeded().catch(() => undefined),
+    ]),
+    signal
+  );
+  const computers = getClientConfig()?.mindroom?.computers;
+  const published = roomAgentServers(room);
+  const server = publishedServer(
+    published,
+    bound ? 'bound' : 'unbound',
+    trustedServerOrigins(computers)
+  );
+  const { roomId } = room;
+  if (room.getMyMembership() !== 'join' || mx.getRoom(roomId) !== room) return undefined;
+  const transport = roomTransport(mx, roomId, room.getJoinedMembers(), published, server?.apiUrl);
+  if (!transport) return undefined;
+  return {
+    transport,
+    authorizeTarget: (targetKey: string) => {
+      const pin = pinnedMatrixTarget(targetKey);
+      if (pin)
+        return pin.roomId === roomId && room.getMember(pin.agentUserId)?.membership === 'join';
+      if (targetKey !== transport.directOrigin || !server) return false;
+      // The origin must still be published by the same joined agent and allowed by current config.
+      const trusted = trustedServerOrigins(getClientConfig()?.mindroom?.computers);
+      return (
+        room.getMember(server.agentUserId)?.membership === 'join' &&
+        (!trusted || trusted.has(targetKey)) &&
+        roomAgentServers(room).some(
+          (entry) => entry.agentUserId === server.agentUserId && entry.apiUrl === targetKey
+        )
+      );
+    },
   };
 };
 
@@ -188,11 +235,11 @@ export const useRoomMindroomServerMap = (
     for (const room of rooms) {
       if (room?.getMyMembership() !== 'join') continue;
       const published = roomAgentServers(room);
-      const publishedUrl = publishedServerUrl(published, bindingState, trusted);
+      const publishedUrl = publishedServer(published, bindingState, trusted)?.apiUrl;
       const useDeployment =
         deploymentUrl &&
         (published.length > 0 ||
-          hasJoinedAgent(room.getJoinedMembers(), room.myUserId) ||
+          hasJoinedRoutingAgent(room.getJoinedMembers(), room.myUserId) ||
           isMindroomAgentUserIdForViewer(roomBoundRoster(room)?.boundUserId, room.myUserId) ||
           agentDirects.some(([userId, roomIds]) => {
             if (!roomIds.includes(room.roomId)) return false;
