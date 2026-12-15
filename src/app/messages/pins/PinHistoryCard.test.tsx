@@ -166,6 +166,7 @@ const replacement = (body: string) => ({
   event_id: '$edit',
   sender: AUTHOR,
   origin_server_ts: 2,
+  unsigned: {},
   type: 'm.room.message',
   content: {
     'm.relates_to': { rel_type: 'm.replace', event_id: TARGET },
@@ -177,11 +178,13 @@ it('withholds a superseded body when an encrypted edit fails and recovers on the
   installEventContentGuard();
   const room = new Room(ROOM, mx, USER);
   const edit = replacement('Use the new tray.');
+  let fail!: (error: DecryptionError) => void;
+  const pending = new Promise<never>((_, reject) => {
+    fail = reject;
+  });
   const decryptEvent = vi
     .fn<(event: MatrixEvent) => Promise<unknown>>()
-    .mockRejectedValueOnce(
-      new DecryptionError(DecryptionFailureCode.MEGOLM_UNKNOWN_INBOUND_SESSION_ID, 'no key')
-    )
+    .mockReturnValueOnce(pending)
     .mockResolvedValue({ clearEvent: { type: edit.type, content: edit.content } });
   const crypto = { decryptEvent } as unknown as NonNullable<ReturnType<typeof mx.getCrypto>>;
   vi.spyOn(mx, 'getCrypto').mockReturnValue(crypto);
@@ -194,6 +197,11 @@ it('withholds a superseded body when an encrypted edit fails and recovers on the
     },
   });
   mount(room);
+  await waitFor(() => expect(decryptEvent).toHaveBeenCalledOnce());
+  expect(screen.queryByText(STALE, { exact: false })).toBeNull();
+  await act(async () => {
+    fail(new DecryptionError(DecryptionFailureCode.MEGOLM_UNKNOWN_INBOUND_SESSION_ID, 'no key'));
+  });
   await screen.findByText('Message unavailable');
   expect(screen.queryByText(STALE, { exact: false })).toBeNull();
   const [applied] = decryptEvent.mock.calls[0]!;

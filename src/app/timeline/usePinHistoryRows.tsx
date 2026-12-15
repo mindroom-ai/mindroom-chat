@@ -17,26 +17,31 @@ import {
   readImportHistory,
 } from '../matrix/protocol/importHistory';
 import { PinHistoryCard } from '../messages/pins/PinHistoryCard';
+import { Time } from '../messages/Time';
 import type { TimelineMessageData, TimelineMessageRow } from './message-rendering/types';
 
-type History = ReturnType<typeof readImportHistory>;
+type History = ReturnType<typeof useImportHistory>;
 const EMPTY_IDS: ReadonlySet<string> = new Set();
 
 export const useImportHistory = (
   room: Room,
   enabled: boolean,
   ignored: ReadonlySet<string>
-): History => {
+) => {
   const stateKey = enabled ? '' : null;
   const event = useStateEvent(room, IMPORT_HISTORY_EVENT, stateKey);
   const create = useStateEvent(room, 'm.room.create', stateKey);
   const redacted = event?.isRedacted();
   return useMemo(() => {
     const history = redacted ? undefined : readImportHistory(room.roomId, event, create);
-    if (!history || !ignored.size) return history;
+    if (!history) return undefined;
     return {
       ...history,
-      pins: history.pins.filter(({ actor }) => actor === null || !ignored.has(actor)),
+      creator: create?.getSender(),
+      historicalTargets: new Set(history.pins.map(({ target }) => target)),
+      pins: ignored.size
+        ? history.pins.filter(({ actor }) => actor === null || !ignored.has(actor))
+        : history.pins,
     };
   }, [room.roomId, event, create, redacted, ignored]);
 };
@@ -62,6 +67,19 @@ export const hiddenRoomHistoryIds = (
 };
 
 const PIN_HEIGHT = 48;
+
+const mayBeLegacyBatch = (roomId: string, event: MatrixEvent, history: History, ids: string[]) => {
+  if (!history?.creator || event.getRoomId() !== roomId || event.getSender() !== history.creator)
+    return false;
+  const { prev_content, replaces_state, prev_sender } = event.getUnsigned();
+  return (
+    prev_content === undefined &&
+    replaces_state === undefined &&
+    prev_sender === undefined &&
+    ids.length > 0 &&
+    ids.every((id) => history.historicalTargets.has(id))
+  );
+};
 
 export function usePinHistoryRows({
   room,
@@ -156,31 +174,44 @@ export function usePinHistoryRows({
           </Text>
         );
       }
+      const targets = addedPinIds(event);
+      const legacy = mayBeLegacyBatch(room.roomId, event, history, targets);
+      const cards = targets.map((target) => (
+        <PinHistoryCard
+          key={target}
+          room={room}
+          actor={legacy ? null : (event.getSender() ?? null)}
+          at={event.getTs()}
+          target={target}
+          ignored={ignored}
+        />
+      ));
       return (
         <div data-message-id={eventId} data-message-item={row.index}>
-          {addedPinIds(event).map((target) => (
-            <PinHistoryCard
-              key={target}
-              room={room}
-              actor={event.getSender() ?? null}
-              at={event.getTs()}
-              target={target}
-              ignored={ignored}
-            />
-          ))}
+          {legacy ? (
+            <details>
+              <summary>
+                <Text as="span" size="T200" priority="300">
+                  {t('mindroomUi.messages.pinHistory.pinListUpdated')}
+                </Text>{' '}
+                <Time ts={event.getTs()} />
+              </summary>
+              {cards}
+            </details>
+          ) : cards}
         </div>
       );
     },
     [chronological, history, ignored, renderMessage, room, t]
   );
   const extraHeight = useCallback(
-    (event: MatrixEvent) =>
-      PIN_HEIGHT *
-      ((byRow?.get(event.getId() ?? '')?.length ?? 0) +
-        (isPinnedState(event) && !history?.pin_batches.has(event.getId() ?? '')
-          ? addedPinIds(event).length
-          : 0)),
-    [byRow, history]
+    (event: MatrixEvent) => {
+      const id = event.getId() ?? '';
+      const targets = isPinnedState(event) && !history?.pin_batches.has(id) ? addedPinIds(event) : [];
+      const rendered = mayBeLegacyBatch(room.roomId, event, history, targets) ? 0 : targets.length;
+      return PIN_HEIGHT * ((byRow?.get(id)?.length ?? 0) + rendered);
+    },
+    [byRow, history, room.roomId]
   );
   return { renderEvent, renderAfterRoomRow, extraHeight };
 }

@@ -1,6 +1,7 @@
 import type { IContent, MatrixEvent, Room } from 'matrix-js-sdk';
 import { getEditedEvent, isReadableEdit } from '../../matrix/room';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
+import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import { isPinMessage } from '../../event-store/timeline/roomPinHistory';
 import { isRecord } from '../../lib/isRecord';
 
@@ -65,17 +66,11 @@ export const getPinPreview = (
   if (event.isRedacted() || isKnownRedactedEventId(room, id)) return { kind: 'deleted' } as const;
   // The detached event carries the server's validated replacement. A retained sync edit can
   // predate a redaction we missed, so use synced edits to trigger refetches, not as preview bodies.
-  const edit = event.replacingEvent();
+  let edit = getAppliedEdit(event);
   const editId = edit?.getId();
-  const { content } = getPinContent(
-    event,
-    edit &&
-      editId &&
-      !edit.isRedacted() &&
-      !isKnownRedactedEventId(room, editId) &&
-      isReadableEdit(edit)
-      ? edit
-      : null
-  );
+  if (!editId || edit?.isRedacted() || isKnownRedactedEventId(room, editId)) edit = null;
+  if (edit?.isDecryptionFailure()) return { kind: 'unavailable' } as const;
+  if (edit?.isEncrypted() && edit.getClearContent() === null) return { kind: 'loading' } as const;
+  const { content } = getPinContent(event, edit && isReadableEdit(edit) ? edit : null);
   return { kind: 'message', sender, content } as const;
 };

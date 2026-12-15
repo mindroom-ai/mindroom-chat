@@ -15,6 +15,7 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
 import { onSyncedEdit } from '../../matrix/client/syncedEdits';
 import { getSerializedReplacementEvent, isSameSenderEditEvent } from '../../matrix/editEvent';
+import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import { loadCachedRoomEvent, loadCachedThreadEvent } from './eventRepository';
 
 export const decryptLoadedEvent = async (mx: MatrixClient, event: MatrixEvent): Promise<void> => {
@@ -133,7 +134,9 @@ export const useRoomEvent = (
       return event;
     },
     enabled: !localEvent,
-    ...(current ? { staleTime: 0, refetchOnMount: 'always' } : { staleTime: Infinity }),
+    ...(current
+      ? { staleTime: 0, refetchOnMount: 'always', refetchOnWindowFocus: false }
+      : { staleTime: Infinity }),
     gcTime: 60 * 60 * 1000,
     retry: (failureCount: number, error: unknown) => !isNotFound(error) && failureCount < 3,
   });
@@ -148,8 +151,15 @@ export const useRoomEvent = (
       if (!event.isRedaction() || event.getRoomId() !== room.roomId) return;
       const redacts: unknown = event.getAssociatedId() ?? event.getWireContent().redacts;
       if (typeof redacts !== 'string') return;
-      const shown = queryClient.getQueryData<MatrixEvent>(queryKey);
-      if (redacts === eventId || redacts === shown?.replacingEventId()) refresh();
+      const state = queryClient.getQueryState<MatrixEvent>(queryKey);
+      // The first response can still bundle an edit whose ID we do not know yet.
+      if (
+        redacts === eventId ||
+        (state?.data && redacts === getAppliedEdit(state.data)?.getId()) ||
+        (!state?.data && state?.fetchStatus === 'fetching')
+      ) {
+        refresh();
+      }
     };
     const onReset: RoomEventHandlerMap[RoomEvent.TimelineReset] = (_room, timelineSet) => {
       if (timelineSet === room.getUnfilteredTimelineSet()) refresh();
@@ -174,7 +184,8 @@ export const useRoomEvent = (
   // repaint when they do. A local copy may still be decrypting, such as a thread reply that
   // arrived with the first sync.
   const shownEvent = localEvent ?? query.data;
-  const shownEdit = shownEvent?.replacingEvent() ?? undefined;
+  const shownEdit =
+    shownEvent && (current ? getAppliedEdit(shownEvent) : shownEvent.replacingEvent());
   const [, setRevision] = useState(0);
   useEffect(() => {
     if (!shownEvent) return undefined;
