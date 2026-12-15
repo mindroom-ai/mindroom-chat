@@ -30,7 +30,9 @@ it('restarts the mounted thread visit when its engine changes without changing c
   );
   let rendered: ReactTestRenderer | undefined;
   try {
-    await act(async () => { rendered = create(tree(first)); });
+    await act(async () => {
+      rendered = create(tree(first));
+    });
     expect(fetchRelations).toHaveBeenCalledTimes(1);
     const initialSignal = fetchRelations.mock.calls[0]?.[4]?.abortSignal;
     expect(initialSignal?.aborted).toBe(false);

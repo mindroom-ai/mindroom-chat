@@ -74,13 +74,14 @@ export type EvidenceRecord = NonNullable<ReturnType<typeof readLinkEvidence>> & 
 type Location = ThreadEndpoint & { eventId: string };
 type ProjectReader = {
   locate(room: string, id: string, expectedThread?: string): Location | undefined;
+  isIgnored(sender: string): boolean;
   onLocalLink?(here: Location, there: Location, kind: LinkKind): void;
 };
 const ORDER: Record<LinkKind, number> = { started: 0, sent: 1, fork: 2, manual: 3, reference: 4 };
 
 export function projectThreadLinks(
   records: Iterable<EvidenceRecord>,
-  { locate, onLocalLink }: ProjectReader
+  { locate, isIgnored, onLocalLink }: ProjectReader
 ) {
   const groups = new Map<string, Map<string, ThreadConnection>>();
   const addDirection = (
@@ -151,6 +152,9 @@ export function projectThreadLinks(
     const { roomId, sender, eventId } = record;
     if (record.record) {
       const { op, id, threadId } = record.record;
+      // An ignored author can't contribute a link between other people's threads. An
+      // unlink still suppresses the old pair; ignoring its author must not undo it.
+      if (op !== 'unlink' && isIgnored(sender)) continue;
       const root = locate(roomId, threadId, threadId);
       if (!root) continue;
       if (op === 'unlink') {

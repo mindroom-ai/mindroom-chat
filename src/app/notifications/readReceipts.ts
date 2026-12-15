@@ -21,16 +21,17 @@ import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtil
 import { isVisibleThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { getMainTimelineReadTs } from '../matrix/mainTimelineRead';
 import { hasOwnTerminalStreamMetadata } from '../matrix/protocol/aiRun';
-import { getThreadRootReadAction } from '../matrix/room';
+import { getThreadRootReadAction, isHiddenReferenceEvent } from '../matrix/room';
 import { sendOwnReceipt } from '../matrix/state/roomToUnread';
 import { forgetReadThreadRoots, rememberSeenThreadRoot } from '../matrix/seenThreadRoots';
 
 const receiptTypeFor = (hideActivity: boolean): ReceiptType =>
   hideActivity ? ReceiptType.ReadPrivate : ReceiptType.Read;
 
-/** Only events the server has accepted can take a receipt. */
+/** Only accepted timeline events, not hidden reference metadata, can take a receipt. */
 const isConfirmed = (event: MatrixEvent | undefined): event is MatrixEvent => {
-  if (!event || !isConfirmedMatrixEventId(event.getId())) return false;
+  if (!event || !isConfirmedMatrixEventId(event.getId()) || isHiddenReferenceEvent(event))
+    return false;
   const status = event.status;
   return status === null || status === undefined || status === EventStatus.SENT;
 };

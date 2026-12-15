@@ -94,11 +94,13 @@ describe('thread receipt unread state with SDK models', () => {
       room.getUnfilteredTimelineSet().addLiveEvent(event, { addToState: false });
     };
     const reference = { rel_type: RelationType.Reference, event_id: '$root' };
-    append(new MatrixEvent({
-      ...message('$link', 4000).event,
-      type: 'io.mindroom.thread.link',
-      content: { v: 1, op: 'link', id: 'a'.repeat(64), 'm.relates_to': reference },
-    }));
+    append(
+      new MatrixEvent({
+        ...message('$link', 4000).event,
+        type: 'io.mindroom.thread.link',
+        content: { v: 1, op: 'link', id: 'a'.repeat(64), 'm.relates_to': reference },
+      })
+    );
     await markMainTimelineAsRead(mx, ROOM_ID, false);
     expect(requests).toHaveBeenCalledExactlyOnceWith(
       'POST',
@@ -108,16 +110,20 @@ describe('thread receipt unread state with SDK models', () => {
     );
     requests.mockClear();
 
-    append(new MatrixEvent({
-      ...message('$unlink', 5000).event,
-      type: 'io.mindroom.thread.link',
-      content: { v: 1, op: 'unlink', id: 'a'.repeat(64), 'm.relates_to': reference },
-    }));
-    append(new MatrixEvent({
-      ...message('$opaque', 6000).event,
-      type: 'm.room.encrypted',
-      content: { ciphertext: 'opaque', 'm.relates_to': reference },
-    }));
+    append(
+      new MatrixEvent({
+        ...message('$unlink', 5000).event,
+        type: 'io.mindroom.thread.link',
+        content: { v: 1, op: 'unlink', id: 'a'.repeat(64), 'm.relates_to': reference },
+      })
+    );
+    append(
+      new MatrixEvent({
+        ...message('$opaque', 6000).event,
+        type: 'm.room.encrypted',
+        content: { ciphertext: 'opaque', 'm.relates_to': reference },
+      })
+    );
     await markMainTimelineAsRead(mx, ROOM_ID, false);
     expect(requests).not.toHaveBeenCalled();
 

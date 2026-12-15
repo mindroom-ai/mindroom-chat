@@ -38,16 +38,15 @@ const text = (id: string, body: string, root?: string) =>
     body,
     ...(root ? { 'm.relates_to': { rel_type: 'm.thread', event_id: root } } : {}),
   });
-const marker = (id: string, root: string, op: 'link' | 'unlink' = 'link') =>
-  ({
-    ...raw(id, markerType, {
-      v: 1,
-      op,
-      id: pair,
-      'm.relates_to': { rel_type: 'm.reference', event_id: root },
-    }),
-    sender: markerSender,
-  });
+const marker = (id: string, root: string, op: 'link' | 'unlink' = 'link') => ({
+  ...raw(id, markerType, {
+    v: 1,
+    op,
+    id: pair,
+    'm.relates_to': { rel_type: 'm.reference', event_id: root },
+  }),
+  sender: markerSender,
+});
 const a = text(origin, 'A');
 const b = { ...text(destination, 'B'), sender: '@bob:example.org' };
 const reply = text(target, 'Exact destination', destination);
@@ -140,6 +139,7 @@ function cold({
   citations = [citation] as readonly IEvent[],
   edits = [] as readonly IEvent[],
   sourceMarkers = [halfA] as readonly IEvent[],
+  targetMarkers = [halfB] as readonly IEvent[],
 } = {}) {
   const next = start();
   // New SDK store: only the destination thread and its local relation page are naturally read.
@@ -159,7 +159,7 @@ function cold({
         return { chunk: id === cite ? [...edits] : [] };
       }
       if (rel === 'm.reference' && id === origin) return { chunk: [...sourceMarkers] };
-      if (rel === 'm.reference' && id === destination) return { chunk: [halfB] };
+      if (rel === 'm.reference' && id === destination) return { chunk: [...targetMarkers] };
       if (rel === 'm.reference') return { chunk: [] };
       throw new Error('Not in test history');
     });
@@ -244,7 +244,10 @@ describe('previously observed links on a cold destination', () => {
               ...original,
               unsigned: {
                 'm.relations': {
-                  'm.replace': { ...edit, content: { ...edit.content, 'm.new_content': citation.content } },
+                  'm.replace': {
+                    ...edit,
+                    content: { ...edit.content, 'm.new_content': citation.content },
+                  },
                 },
               },
             }
@@ -256,9 +259,13 @@ describe('previously observed links on a cold destination', () => {
       expect(index.event(roomId, cite)).toBe(sdkCopy);
       expect(next.evidence(destination)).toBeUndefined();
       const seen = new Set<string>();
-      cleanups.push(index.subscribe(() => next.evidence(destination)?.forEach(({ kind }) => seen.add(kind))));
+      cleanups.push(
+        index.subscribe(() => next.evidence(destination)?.forEach(({ kind }) => seen.add(kind)))
+      );
       next.open();
-      await vi.waitFor(() => expect(next.evidence(destination)).toMatchObject([{ kind: 'manual' }]));
+      await vi.waitFor(() =>
+        expect(next.evidence(destination)).toMatchObject([{ kind: 'manual' }])
+      );
       expect(seen).toEqual(new Set(['manual']));
       expect(next.pointRead).toHaveBeenCalledWith(roomId, cite, expect.anything());
       // Freshness of the link index must not rewrite the SDK's copy.
@@ -268,6 +275,17 @@ describe('previously observed links on a cold destination', () => {
       }
     }
   );
+
+  it('skips counterpart relation reads on a hinted visit with no local manual half', async () => {
+    await observeWarm();
+    const next = cold({ targetMarkers: [] });
+    next.open();
+    await vi.waitFor(() => expect(next.evidence(destination)).toMatchObject([expected[1]]));
+    expect(
+      next.relations.mock.calls.filter(([, , rel]) => rel === 'm.reference').map(([, id]) => id)
+    ).toEqual([destination]);
+    expect(next.pointRead.mock.calls.map(([, id]) => id).sort()).toEqual([origin, cite].sort());
+  });
 
   it.each([
     ['edit and unlink', { edits: [edit], sourceMarkers: [tombstone, halfA] }, undefined],
@@ -314,24 +332,33 @@ describe('previously observed links on a cold destination', () => {
     }
   );
 
-  it('waits for a potentially citation-removing encrypted edit without hiding independent evidence', async () => {
-    await observeWarm();
-    const next = cold({ edits: [encrypt(edit)] });
-    vi.spyOn(next.room, 'hasEncryptionStateEvent').mockReturnValue(true);
-    let locked: MatrixEvent | undefined;
-    vi.spyOn(next.mx, 'decryptEventIfNeeded').mockImplementation((event) => {
-      locked = event;
-      return decrypt(event);
-    });
-    next.open();
-    await vi.waitFor(() => {
-      expect(locked?.isDecryptionFailure()).toBe(true);
-      expect(next.evidence(destination)).toMatchObject([{ kind: 'manual' }]);
-    });
-    await decrypt(locked!, edit);
-    await vi.waitFor(() => expect(threadLinkIndex(next.mx).event(roomId, cite)).toBeDefined());
-    expect(next.evidence(destination)?.map(({ kind }) => kind)).toEqual(['manual']);
-  });
+  it.each([false, true])(
+    'waits for a citation-removing encrypted edit without hiding manual evidence (indexed: %s)',
+    async (indexed) => {
+      await observeWarm();
+      const next = cold({ edits: [encrypt(edit)] });
+      if (indexed) next.sync(citation);
+      vi.spyOn(next.room, 'hasEncryptionStateEvent').mockReturnValue(true);
+      let locked: MatrixEvent | undefined;
+      vi.spyOn(next.mx, 'decryptEventIfNeeded').mockImplementation((event) => {
+        locked = event;
+        return decrypt(event);
+      });
+      next.open();
+      await vi.waitFor(() => {
+        expect(locked?.isDecryptionFailure()).toBe(true);
+        expect(next.evidence(destination)).toMatchObject([{ kind: 'manual' }]);
+      });
+      await decrypt(locked!, edit);
+      const index = threadLinkIndex(next.mx);
+      await vi.waitFor(() =>
+        expect(index.currentContent(roomId, index.event(roomId, cite)!).body).toBe(
+          'Citation removed'
+        )
+      );
+      expect(next.evidence(destination)?.map(({ kind }) => kind)).toEqual(['manual']);
+    }
+  );
 
   it.each(['abort', 'leave', 'clear'] as const)(
     'discards in-flight historical reads on %s',

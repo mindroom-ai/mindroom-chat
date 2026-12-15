@@ -14,7 +14,7 @@ import {
 } from 'matrix-js-sdk';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { createDecryptionWaits, isUnreadableYet } from '../../matrix/decryptionWaits';
-import { MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
+import { MINDROOM_THREAD_LINK, readLinkRecord } from '../../matrix/protocol/threadLinks';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
 import {
   captureCacheStoreWriteLease,
@@ -46,7 +46,10 @@ export function createThreadLinkHistoryReader(mx: MatrixClient, room: Room, sign
   const waits = createDecryptionWaits();
   signal.addEventListener('abort', waits.stop, { once: true });
   const options = { abortSignal: signal, localTimeoutMs: 8_000 };
-  const record = async (events: readonly Partial<IEvent>[], together = false) => {
+  const record = async (
+    events: readonly Partial<IEvent>[],
+    together: boolean | ((copies: readonly MatrixEvent[]) => void) = false
+  ) => {
     if (!active()) return;
     const copies = events
       .filter((raw) => !raw.room_id || raw.room_id === roomId)
@@ -65,7 +68,8 @@ export function createThreadLinkHistoryReader(mx: MatrixClient, room: Room, sign
       const pending = encrypted.filter(isUnreadableYet);
       const publish = () => {
         if (active() && !pending.some(isUnreadableYet)) {
-          copies.forEach((copy) => index.record(copy, false));
+          if (typeof together === 'function') together(copies);
+          else copies.forEach((copy) => index.record(copy, false));
         }
       };
       pending.forEach((copy) => waits.wait(copy, undefined, publish));
@@ -246,8 +250,9 @@ async function replayObservedLinks(
   localRelations: ReturnType<MatrixClient['fetchRelations']>
 ) {
   const { roomId } = room;
+  const index = threadLinkIndex(mx);
   const lease = captureCacheStoreWriteLease(sessionId, roomId);
-  const joined = threadLinkIndex(mx).roomLease(roomId);
+  const joined = index.roomLease(roomId);
   const pointers = await loadThreadLinkPointers(sessionId, roomId);
   const manual = pointers.manualRoots.includes(threadId);
   // An unrelated visit stays at its one normal local relations read, however busy the room is.
@@ -269,32 +274,45 @@ async function replayObservedLinks(
     });
   const validateManual = async () => {
     if (!manual) return;
+    const local = await localRelations;
+    if (!active() || local.next_batch) return;
+    // With a complete cleartext page and no observed local half, no remote page can
+    // complete a pair on this visit. Don't draw that conclusion from unreadable ciphertext.
+    if (
+      !encrypted &&
+      !index.hasManualHalf(roomId, threadId) &&
+      !local.chunk.some((raw) => {
+        const marker = raw.type === MINDROOM_THREAD_LINK && readLinkRecord(raw.content);
+        return marker && marker.op === 'link' && marker.threadId === threadId;
+      })
+    )
+      return;
     const pages = await Promise.all(
-      pointers.manualRoots.map((id) =>
-        id === threadId
-          ? localRelations
-          : relations(id, RelationType.Reference, MINDROOM_THREAD_LINK, 50)
-      )
+      pointers.manualRoots
+        .filter((id) => id !== threadId)
+        .map((id) => relations(id, RelationType.Reference, MINDROOM_THREAD_LINK, 50))
     );
     if (pages.every((page) => !page.next_batch)) {
       await record(
-        pages.flatMap(({ chunk }) => chunk),
+        [local, ...pages].flatMap(({ chunk }) => chunk),
         true
       );
     }
   };
   const validateMessages = async () => {
     // A small queue of exact reads, not a room or thread history walk.
-    const index = threadLinkIndex(mx);
+    const checks = pointers.events.flatMap((id) => {
+      const accept = index.checkReplay(roomId, id);
+      return accept ? [{ id, accept }] : [];
+    });
     /* eslint-disable no-await-in-loop -- Bound the concurrent point reads and decryption work. */
-    for (let start = 0; active() && start < pointers.events.length; start += 4) {
+    for (let start = 0; active() && start < checks.length; start += 4) {
       await Promise.allSettled(
-        pointers.events.slice(start, start + 4).map(async (id) => {
-          if (index.event(roomId, id)) return;
+        checks.slice(start, start + 4).map(async ({ id, accept }) => {
           const raw = await mx.fetchRoomEvent(roomId, id, options);
           if (!active() || raw.event_id !== id || (raw.room_id && raw.room_id !== roomId)) return;
           if (raw.unsigned?.redacted_because) {
-            await record([raw]);
+            await record([raw], accept);
             return;
           }
           // The raw point response can contain an original body even after an edit. The current
@@ -305,7 +323,7 @@ async function replayObservedLinks(
           delete unsigned['m.relations'];
           await record(
             [...page.chunk.filter((edit) => edit.sender === raw.sender), { ...raw, unsigned }],
-            true
+            accept
           );
         })
       );

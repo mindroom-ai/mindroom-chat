@@ -21,6 +21,7 @@ import {
 
 const EMPTY: readonly ThreadConnection[] = [];
 const MAX_DETACHED_EVENTS = 1024;
+type DetachedEvent = { copy?: MatrixEvent; checked?: boolean };
 const keyOf = (roomId: string, eventId: string) => endpointKey({ roomId, threadId: eventId });
 
 /** One projection of observed Matrix events, not another source of room history. Reading a row
@@ -35,7 +36,7 @@ export function createThreadLinkIndex(mx: MatrixClient) {
     editedTargets: Map<string, string>;
   };
   const rooms = new Map<string, RoomEvents>();
-  const detached = new Map<string, MatrixEvent>();
+  const detached = new Map<string, DetachedEvent>();
   const evidence = new Map<string, Map<string, EvidenceRecord>>();
   const subscribers = new Set<() => void>();
   const pointerListeners = new Set<(pointers: Map<string, ThreadLinkPointers>) => void>();
@@ -73,7 +74,7 @@ export function createThreadLinkIndex(mx: MatrixClient) {
     if (!room || !isJoinedRoom(room) || !held || held.redacted.has(eventId)) return undefined;
     const owned = getThreadRootCandidate(room, eventId);
     if (owned?.isRedacted()) return undefined;
-    const copy = detached.get(keyOf(roomId, eventId));
+    const copy = detached.get(keyOf(roomId, eventId))?.copy;
     return owned && held.observed.has(owned) && !isUnreadableYet(owned) ? owned : copy;
   };
   const visibleEvent = (roomId: string, eventId: string) => {
@@ -104,6 +105,7 @@ export function createThreadLinkIndex(mx: MatrixClient) {
       [...evidence.values()].flatMap((records) => [...records.values()]),
       {
         locate,
+        isIgnored: (sender) => mx.isUserIgnored(sender),
         onLocalLink: pointerListeners.size
           ? (here, there, kind) => {
               const held = pointers.get(here.roomId) ?? { events: [], manualRoots: [] };
@@ -126,10 +128,12 @@ export function createThreadLinkIndex(mx: MatrixClient) {
   const currentContent = (roomId: string, original: MatrixEvent) => {
     const held = rooms.get(roomId);
     const originalId = original.getId() ?? '';
+    const checked = detached.get(keyOf(roomId, originalId))?.checked;
     let newest: MatrixEvent | undefined;
     for (const edit of [
-      original.replacingEvent(),
-      getShallowSerializedReplacementEvent(original),
+      ...(checked === true
+        ? []
+        : [original.replacingEvent(), getShallowSerializedReplacementEvent(original)]),
       ...[...(held?.edits.get(originalId) ?? [])].map((id) => event(roomId, id)),
     ]) {
       const id = edit?.getId();
@@ -153,7 +157,14 @@ export function createThreadLinkIndex(mx: MatrixClient) {
   };
   const update = (roomId: string, id: string, original = event(roomId, id)) => {
     if (original && messageThread(original) === id) queueCatalogue();
-    const next = original && readLinkEvidence(original, currentContent(roomId, original));
+    // Don't let a cached citation become visible when replay fills in another endpoint
+    // while its point/edit check is still outstanding. Immutable origins and forks are safe.
+    const next =
+      original &&
+      readLinkEvidence(
+        original,
+        detached.get(keyOf(roomId, id))?.checked === false ? {} : currentContent(roomId, original)
+      );
     const records = evidence.get(roomId);
     if (next) {
       const target = records ?? new Map<string, EvidenceRecord>();
@@ -164,6 +175,17 @@ export function createThreadLinkIndex(mx: MatrixClient) {
       refresh();
     }
     if (next || dependencies.has(keyOf(roomId, id))) refresh();
+  };
+  const keepDetached = (key: string, entry: DetachedEvent) => {
+    detached.delete(key);
+    detached.set(key, entry);
+    if (detached.size <= MAX_DETACHED_EVENTS) return;
+    const [oldKey, { copy }] = detached.entries().next().value!;
+    detached.delete(oldKey);
+    const oldRoom = copy?.getRoomId();
+    const oldId = copy?.getId();
+    if (oldRoom && oldId && !event(oldRoom, oldId)) rooms.get(oldRoom)?.roots.delete(oldId);
+    if (dependencies.has(oldKey)) refresh();
   };
   const redact = (roomId: string, id: string) => {
     const held = roomEvents(roomId);
@@ -210,22 +232,17 @@ export function createThreadLinkIndex(mx: MatrixClient) {
     const owned = getThreadRootCandidate(room, id);
     if (held.redacted.has(id) || owned?.isRedacted()) return;
     const key = keyOf(roomId, id);
+    const entry = detached.get(key);
     if (owned === incoming || (owned && !isUnreadableYet(owned) && !live)) {
       held.observed.add(owned);
-      detached.delete(key);
+      if (entry?.checked === undefined) detached.delete(key);
+      else delete entry.copy;
     } else if (type !== MINDROOM_THREAD_LINK) {
       // Only non-SDK copies need a strong reference. Bound it across the entire session.
-      if (live || !detached.has(key)) {
-        detached.delete(key);
-        detached.set(key, incoming);
-      }
-      if (detached.size > MAX_DETACHED_EVENTS) {
-        const [oldKey, old] = detached.entries().next().value!;
-        detached.delete(oldKey);
-        const oldRoom = old.getRoomId();
-        const oldId = old.getId();
-        if (oldRoom && oldId && !event(oldRoom, oldId)) rooms.get(oldRoom)?.roots.delete(oldId);
-        if (dependencies.has(oldKey)) refresh();
+      if (live || !entry?.copy) {
+        const next = entry ?? {};
+        next.copy = incoming;
+        keepDetached(key, next);
       }
     }
     const original = event(roomId, id) ?? incoming;
@@ -238,7 +255,9 @@ export function createThreadLinkIndex(mx: MatrixClient) {
         : undefined;
     const editId = editTarget
       ? id
-      : (original.replacingEvent() ?? getShallowSerializedReplacementEvent(original))?.getId();
+      : entry?.checked !== undefined
+        ? undefined
+        : (original.replacingEvent() ?? getShallowSerializedReplacementEvent(original))?.getId();
     if (isEventId(editId) && !held.redacted.has(editId)) {
       const target = editTarget ?? id;
       const revisions = held.edits.get(target) ?? new Set<string>();
@@ -251,9 +270,52 @@ export function createThreadLinkIndex(mx: MatrixClient) {
   };
   return {
     record,
+    checkReplay(roomId: string, id: string) {
+      const held = roomEvents(roomId);
+      if (held.redacted.has(id)) return undefined;
+      const key = keyOf(roomId, id);
+      const previous = detached.get(key);
+      // Reuse already-held anchors that aren't offering citation evidence. The flat hints
+      // can't tell us which of the missing points were sources, so still check those.
+      if (
+        event(roomId, id) &&
+        previous?.checked !== false &&
+        !evidence.get(roomId)?.get(id)?.refs?.length
+      )
+        return undefined;
+      const pending = { copy: previous?.copy, checked: false };
+      keepDetached(key, pending);
+      update(roomId, id);
+      const older = [...(held.edits.get(id) ?? [])];
+      return (copies: readonly MatrixEvent[]) => {
+        if (detached.get(key) !== pending) return;
+        // A complete replacement page supersedes old in-memory and bundled revisions,
+        // but not separately observed edits that arrived while the check ran.
+        for (const edit of older) {
+          held.edits.get(id)?.delete(edit);
+          held.editedTargets.delete(edit);
+        }
+        if (!held.edits.get(id)?.size) held.edits.delete(id);
+        pending.checked = true;
+        for (const copy of copies) {
+          const rel = copy.getRelation();
+          if (
+            copy.getId() === id ||
+            (rel?.rel_type === RelationType.Replace && rel.event_id === id)
+          )
+            record(copy, false);
+        }
+      };
+    },
     flush,
     refresh,
     locate,
+    hasManualHalf(roomId: string, threadId: string) {
+      for (const { record: marker } of evidence.get(roomId)?.values() ?? []) {
+        if (marker?.op === 'link' && marker.threadId === threadId) return true;
+      }
+      return false;
+    },
     *localOriginIds({ roomId, threadId }: ThreadEndpoint) {
       for (const item of evidence.get(roomId)?.values() ?? []) {
         const { origin } = item;
@@ -297,7 +359,8 @@ export function createThreadLinkIndex(mx: MatrixClient) {
     },
     forgetRoom(roomId: string) {
       rooms.delete(roomId);
-      for (const [key, copy] of detached) if (copy.getRoomId() === roomId) detached.delete(key);
+      const prefix = `[${JSON.stringify(roomId)},`;
+      for (const key of detached.keys()) if (key.startsWith(prefix)) detached.delete(key);
       evidence.delete(roomId);
       refresh();
       flush();

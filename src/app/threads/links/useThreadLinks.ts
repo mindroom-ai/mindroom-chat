@@ -17,14 +17,14 @@ export function ThreadLinkIndexFeature() {
 
 export function useThreadLinks(room: Room, threadId: string | undefined, prime = false) {
   const mx = useMatrixClient();
-  const sessionId = useOptionalSyncEngine()?.sessionId;
+  const engine = useOptionalSyncEngine();
   const index = threadLinkIndex(mx);
   useEffect(() => {
     if (!prime || !threadId) return undefined;
     const controller = new AbortController();
-    primeThreadLinks(mx, room, threadId, controller.signal, sessionId);
+    primeThreadLinks(mx, room, threadId, controller.signal, engine?.sessionId);
     return () => controller.abort();
-  }, [mx, room, threadId, prime, sessionId]);
+  }, [mx, room, threadId, prime, engine]);
   const snapshot = useCallback(
     () => index.connections({ roomId: room.roomId, threadId: threadId ?? '' }),
     [index, room, threadId]
