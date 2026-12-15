@@ -46,6 +46,7 @@ import {
 import { useInert } from '../lib/hooks/useInert';
 import { usePaneCollapsed, usePassivePeek } from '../lib/hooks/usePaneCollapsed';
 import { ROOM_MESSAGES_VIEW, useShownConversationView } from '../navigation/conversationView';
+import { focusedRoomViewMode } from '../navigation/roomViewMode';
 import {
   CONVERSATION_MIN_WIDTH,
   ResizablePanel,
@@ -180,7 +181,7 @@ export function RoomView(props: RoomViewProps) {
   const allThreadsUnderLayer = useAllThreadsUnderLayer();
   type LiveLayerState =
     | null
-    | { kind: 'back-peek'; focusEventId?: string }
+    | { kind: 'back-peek'; focus?: LiveRoomPeekFocus }
     | { kind: 'forward-push' }
     | { kind: 'forward-peek'; threadId: string };
   const [liveLayer, setLiveLayer] = useState<LiveLayerState>(null);
@@ -209,15 +210,15 @@ export function RoomView(props: RoomViewProps) {
       const savedReturnPlace = threadReturnPlaceRef.current;
       const savedCompactScroll = compactRoomScrollStateRef.current.get(roomId);
       const hasSavedReturnPlace = savedReturnPlace?.roomId === roomId;
-      const focusEventId =
+      const focus =
         peekFocus && (!peekFocus.onlyIfUnsaved || (!savedCompactScroll && !hasSavedReturnPlace))
-          ? peekFocus.eventId
+          ? peekFocus
           : undefined;
 
       stage.setAttribute(SWIPE_THREAD_STAGE, '');
       under.setAttribute(SWIPE_UNDER_THREAD, '');
       try {
-        flushSync(() => setLiveLayer({ kind: 'back-peek', focusEventId }));
+        flushSync(() => setLiveLayer({ kind: 'back-peek', focus }));
       } catch (error) {
         stage.removeAttribute(SWIPE_THREAD_STAGE);
         under.removeAttribute(SWIPE_UNDER_THREAD);
@@ -430,7 +431,9 @@ export function RoomView(props: RoomViewProps) {
   const renderColumn = !!pendingThread.selected || columnOpen || peekingForwardThreadId !== null;
   const columnFillsOrPeeks = pendingFills || columnFills || peekingForwardOnly;
   const peekingOnly = columnFills && (peekingBack || slidingForward);
-  const peekFocusEventId = columnFills && peekingBack ? liveLayer.focusEventId : undefined;
+  const peekFocus = columnFills && peekingBack ? liveLayer.focus : undefined;
+  const peekFocusEventId = peekFocus?.eventId;
+  const roomTimelineViewMode = focusedRoomViewMode(viewMode, peekFocus?.focusRoomTimeline);
 
   useLayoutEffect(() => {
     const committedBack = pendingBackHandoff.current === room && !columnFills;
@@ -718,7 +721,7 @@ export function RoomView(props: RoomViewProps) {
     onSelectLayout: threadState.handleSelectLayout,
     threadColumns: threadState.threadColumns,
     threadColumnsAvailable: columnsAvailable,
-    viewMode,
+    viewMode: roomTimelineViewMode,
     compactRoomScrollStateRef,
     threadReturnPlaceRef,
     editor,
@@ -744,6 +747,11 @@ export function RoomView(props: RoomViewProps) {
               canEditSchedule={composerShown && !hidden}
               openPoll={columnFills ? undefined : openPoll}
               {...stableHeaderProps}
+              viewOverride={
+                roomTimelineViewMode === viewMode
+                  ? stableHeaderProps.viewOverride
+                  : { viewMode: roomTimelineViewMode, setViewMode: NOOP }
+              }
             />
             {!peekingOnly && <RoomHeaderSlot room={room} headerRef={headerRef} />}
           </>

@@ -74,7 +74,8 @@ import {
 } from '../threads/overview/compactRoomSections';
 import type { UpdateThreadFilters } from '../threads/overview/threadFilterFacets';
 import { useDebouncedThreadSearch } from '../threads/overview/useDebouncedThreadSearch';
-import type { RoomViewMode } from '../navigation/roomViewMode';
+import { isRoomTimelineFocus, type RoomViewMode } from '../navigation/roomViewMode';
+import { ROUTE_PARAM_SEGMENT, routeSegment } from '../navigation/useRoomRouteParams';
 import { useRoomThreadSummaryState } from '../event-store/threads/useRoomThreadSummaryState';
 import { toggleThreadPerson } from '../event-store/threads/threadPeopleFilter';
 import { useThreadRootEvent } from '../threads/useThreadRootEvent';
@@ -91,6 +92,7 @@ import { useRecordRecentThread } from './useRecordRecentThread';
 export type LiveRoomPeekFocus = {
   eventId: string;
   onlyIfUnsaved?: boolean;
+  focusRoomTimeline?: boolean;
 };
 
 type UseRoomViewThreadStateOptions = {
@@ -276,6 +278,20 @@ export const useRoomViewThreadState = ({
     const originPage = overview ?? (originPath ? historyPageOf(originPath) : undefined);
     const returnsToRoom = !!originPage && showsRoom(originPage, addresses, ['']);
     const originFocusEventId = returnsToRoom ? roomFocusEventOf(originPage) : undefined;
+    const originTimelineFocus =
+      returnsToRoom &&
+      isRoomTimelineFocus(
+        mx,
+        roomId,
+        routeSegment(originPage.pathname, ROUTE_PARAM_SEGMENT.roomIdOrAlias),
+        new URLSearchParams(originPage.search)
+      );
+    const originPeekFocus: LiveRoomPeekFocus | undefined = originFocusEventId
+      ? {
+          eventId: originFocusEventId,
+          ...(originTimelineFocus ? { focusRoomTimeline: true } : { onlyIfUnsaved: true }),
+        }
+      : undefined;
     const openedForOrigin =
       !!overview || (origin ? openingTarget?.returnToOrigin : currentTarget?.returnToOrigin);
     const returnsToOverview = !!openedForOrigin && !!originPage && isThreadOverviewPage(originPage);
@@ -283,8 +299,8 @@ export const useRoomViewThreadState = ({
     return {
       exitTarget: returnsToOverview ? overviewTarget : currentTarget,
       origin,
-      originFocusEventId,
       originPath,
+      originPeekFocus,
       returnsToRoom,
       returnsToOverview,
       returnsToSpaceThreads,
@@ -349,7 +365,7 @@ export const useRoomViewThreadState = ({
 
   const resolveBackUnder = useCallback((): LiveThreadBackUnder | null => {
     if (!effectiveThreadId) return null;
-    const { originFocusEventId, returnsToRoom, returnsToOverview, returnsToSpaceThreads } =
+    const { originPeekFocus, returnsToRoom, returnsToOverview, returnsToSpaceThreads } =
       resolveThreadExit();
     if (returnsToSpaceThreads) {
       return spaceUnderLayerRef.current?.enterLiveSpaceThreadsPeek() ?? null;
@@ -357,11 +373,7 @@ export const useRoomViewThreadState = ({
     if (returnsToOverview) {
       return allThreadsUnderLayerRef.current?.enterLiveAllThreadsPeek() ?? null;
     }
-    const peekFocus: LiveRoomPeekFocus | undefined = !returnsToRoom
-      ? { eventId: effectiveThreadId }
-      : originFocusEventId
-        ? { eventId: originFocusEventId, onlyIfUnsaved: true }
-        : undefined;
+    const peekFocus = returnsToRoom ? originPeekFocus : { eventId: effectiveThreadId };
     return enterLiveRoomPeekRef.current?.(peekFocus) ?? null;
   }, [
     allThreadsUnderLayerRef,

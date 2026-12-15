@@ -61,7 +61,7 @@ import {
 import { RoomPanelEdgeSwipeContext } from '../navigation/roomPanelEdgeSwipeContext';
 import { useEdgeSwipeBack } from '../navigation/useEdgeSwipeBack';
 import { useRoomRouteParams } from '../navigation/useRoomRouteParams';
-import { resolveKnownRoomId } from '../navigation/useResolvedRoomIdOrAlias';
+import { focusedRoomViewMode, isRoomTimelineFocus } from '../navigation/roomViewMode';
 import { MembersDrawer } from '../members/MembersDrawer';
 import { ensureActiveRunsPowerLevel } from '../matrix/createRoom';
 import { hasActiveRoomMindroomAgent } from '../matrix/protocol/agentTrustStore';
@@ -241,7 +241,7 @@ const useRoomRoute = () => {
     hasThreadId: search.has('threadId'),
     routedThreadId: search.get('threadId') ?? undefined,
     focusEventInRoom: search.get('focusEvent') === '1',
-    focusRoomTimeline: search.get('focusRoomTimeline') === '1',
+    search,
     entryKey: location.key,
     entryPushed: useNavigationType() === NavigationType.Push,
     entryReturned: isReturnToRoom(location.state),
@@ -273,7 +273,7 @@ function RoomContent() {
     hasThreadId,
     routedThreadId,
     focusEventInRoom,
-    focusRoomTimeline,
+    search,
     entryKey,
     entryPushed,
     entryReturned,
@@ -338,14 +338,10 @@ function RoomContent() {
   const roomTimelineFocus =
     availableViewModes?.includes('compact') &&
     !!eventId &&
-    !hasThreadId &&
-    focusEventInRoom &&
-    focusRoomTimeline &&
-    resolveKnownRoomId(client, roomIdOrAlias) === roomId;
-  const viewMode =
-    threadLinkInFullView || (roomTimelineFocus && chosenViewMode === 'compact')
-      ? 'threaded'
-      : chosenViewMode;
+    isRoomTimelineFocus(client, roomId, roomIdOrAlias, search);
+  const viewMode = threadLinkInFullView
+    ? 'threaded'
+    : focusedRoomViewMode(chosenViewMode, roomTimelineFocus);
   useEffect(() => {
     if (threadLinkInFullView) setViewMode('threaded');
   }, [setViewMode, threadLinkInFullView]);
