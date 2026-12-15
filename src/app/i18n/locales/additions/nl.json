@@ -1728,6 +1728,7 @@
   },
   "mindroomUi": {
     "connectionsHost": {
+      "saveServer": "Kies en bewaar een vertrouwde MindRoom-server voor dit account op dit apparaat voordat je verbindingen beheert.",
       "chooseServer": "Kies een MindRoom-server om de verbindingen ervan te beheren.",
       "untrustedServer": "Deze link verwijst naar een server die niet beschikbaar is voor dit account. Kies een vertrouwde server om door te gaan.",
       "loading": "Verbindingen worden geladen…",

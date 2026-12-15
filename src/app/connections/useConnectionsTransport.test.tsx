@@ -13,7 +13,8 @@ const second = 'https://second.example.org';
 const alice = '@alice:example.org';
 const bob = '@bob:example.org';
 const me = '/api/connections/me';
-const revokeClient = '/api/connections/mcp/clients/demo';
+const revokeClient = '/api/connections/mcp/clients/demo/revoke';
+const revokeGrant = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' };
 const tokenPath = '/api/connections/session/token';
 const proof = {
   access_token: 'proof',
@@ -96,8 +97,10 @@ const fixture = (
     if (pathname === tokenPath && init.method === 'DELETE')
       return new Response(null, { status: 204 });
     expect(pathname).toBe(revokeClient);
-    expect(init.method).toBe('DELETE');
-    return options.mutation ? options.mutation() : new Response(null, { status: 204 });
+    expect(init.method).toBe('POST');
+    expect(headers.get('content-type')).toBe('application/json');
+    expect(init.body).toBe('{}');
+    return options.mutation ? options.mutation() : Response.json({ success: true });
   });
   vi.stubGlobal('fetch', fetch);
   return fetch;
@@ -117,9 +120,7 @@ it('reads, mutates, then revokes over direct HTTP with a single audience-bound s
   expect(result.current).toBeDefined();
   const transport = result.current!;
   await expect(transport.request(me, {}, readJson)).resolves.toEqual({ matrix_user_id: alice });
-  await expect(transport.request(revokeClient, { method: 'DELETE' }, readStatus)).resolves.toBe(
-    204
-  );
+  await expect(transport.request(revokeClient, revokeGrant, readStatus)).resolves.toBe(200);
   await transport.revoke();
   await expect(transport.request(me, {}, readJson)).rejects.toMatchObject({ name: 'AbortError' });
   expect(issueProof).toHaveBeenCalledExactlyOnceWith(
@@ -133,7 +134,7 @@ it('reads, mutates, then revokes over direct HTTP with a single audience-bound s
     [`${matrix}/_matrix/client/versions`, 'GET'],
     [`${first}${tokenPath}`, 'POST'],
     [`${first}${me}`, undefined],
-    [`${first}${revokeClient}`, 'DELETE'],
+    [`${first}${revokeClient}`, 'POST'],
     [`${first}${tokenPath}`, 'DELETE'],
   ]);
 });
@@ -145,9 +146,7 @@ it('exchanges a fresh token only when the next action starts after expiry', asyn
   const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
   await result.current!.request(me, {}, readJson);
   clock.mockReturnValue(start + 60_001);
-  await expect(
-    result.current!.request(revokeClient, { method: 'DELETE' }, readStatus)
-  ).resolves.toBe(204);
+  await expect(result.current!.request(revokeClient, revokeGrant, readStatus)).resolves.toBe(200);
   expect(issueProof).toHaveBeenCalledTimes(2);
 });
 
@@ -163,9 +162,7 @@ it('rejects an API path outside the personal namespace before asking for proof',
 it('does not replay an unauthorized mutation', async () => {
   const fetch = fixture({ mutation: () => new Response(null, { status: 401 }) });
   const { result } = mount();
-  await expect(
-    result.current!.request(revokeClient, { method: 'DELETE' }, readStatus)
-  ).resolves.toBe(401);
+  await expect(result.current!.request(revokeClient, revokeGrant, readStatus)).resolves.toBe(401);
   expect(fetch.mock.calls.filter(([url]) => url.startsWith(first))).toHaveLength(2);
 });
 
@@ -183,7 +180,7 @@ it.each(['account', 'server'])(
     const { result, rerender } = mount();
     const previous = result.current!;
     const outcome = expect(
-      previous.request(revokeClient, { method: 'DELETE' }, readStatus)
+      previous.request(revokeClient, revokeGrant, readStatus)
     ).rejects.toMatchObject({ name: 'AbortError' });
     await started.promise;
     if (change === 'account') act(() => signIn(bob));
@@ -191,7 +188,7 @@ it.each(['account', 'server'])(
     const outgoing = fetch.mock.calls.find(([url]) => url.endsWith(revokeClient))?.[1].signal;
     expect(outgoing?.aborted).toBe(true);
     expect(result.current?.scopeKey).not.toBe(previous.scopeKey);
-    reply.resolve(new Response(null, { status: 204 }));
+    reply.resolve(Response.json({ success: true }));
     await outcome;
     await expect(previous.request(me, {}, readJson)).rejects.toMatchObject({ name: 'AbortError' });
     await expect(result.current!.request(me, {}, readJson)).resolves.toEqual({

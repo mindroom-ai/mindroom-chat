@@ -1,92 +1,112 @@
 import { useLayoutEffect, useState } from 'react';
-import { Box, Button, Text } from 'folds';
+import { Box, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
-import { useHref, useLocation } from 'react-router-dom';
+import { Navigate, useHref, useLocation } from 'react-router-dom';
 import { isBundledApp } from '../lib/nativeShell';
+import { KitButton } from '../ui/kit/Button';
 import { Page, PageContent } from '../ui/page/Page';
 import { SequenceCard } from '../ui/SequenceCard';
-import { ROOT_PATH } from '../routes/paths';
-import { isConnectionsHandoff } from '../routes/pathUtils';
-import { useComputerApiUrls } from '../computer/useComputerApiUrl';
+import { CONNECTIONS_PATH, ROOT_PATH } from '../routes/paths';
+import { isConnectionsAliasPath, isConnectionsHandoff } from '../routes/pathUtils';
 import { ConnectionsHost } from './ConnectionsHost';
 import { ConnectionsSettings } from './ConnectionsSettings';
 import { connectionsHandoffSupported } from './openConnections';
+import { useConnectionsHandoffServers } from './useConnectionsHandoffServers';
 import { useConnectionsHandoff, useOpenConnectionsPortal } from './useOpenConnectionsPortal';
 
 export function ConnectionsPage() {
-  const { key, search } = useLocation();
-  if (!isConnectionsHandoff(search, isBundledApp())) return <ConnectionsHost />;
-  return (
-    <Page>
-      <PageContent data-connections-browser="">
-        <BrowserHandoff key={key} hasServerHint={new URLSearchParams(search).has('server')} />
-      </PageContent>
-    </Page>
+  const { hash, key, pathname, search } = useLocation();
+  if (isConnectionsHandoff(pathname, search, isBundledApp())) {
+    return (
+      <Page>
+        <PageContent data-connections-browser="">
+          <BrowserHandoff key={key} hints={new URLSearchParams(search).getAll('server')} />
+        </PageContent>
+      </Page>
+    );
+  }
+  return isConnectionsAliasPath(pathname) ? (
+    <Navigate to={{ pathname: CONNECTIONS_PATH, search, hash }} replace />
+  ) : (
+    <ConnectionsHost />
   );
 }
 
-function BrowserHandoff({ hasServerHint }: { hasServerHint: boolean }) {
+function BrowserHandoff({ hints }: { hints: string[] }) {
   const { t } = useTranslation();
-  const { urls, discovered } = useComputerApiUrls();
+  const { urls, discovered } = useConnectionsHandoffServers();
   const handOff = useConnectionsHandoff(discovered);
   const openPortal = useOpenConnectionsPortal(discovered);
-  const [blocked, setBlocked] = useState(false);
-  const [choice, setChoice] = useState<{ url: string; handOff: typeof handOff }>();
-  const [failed, setFailed] = useState(false);
-  const [offeredChoice, setOfferedChoice] = useState(false);
+  const [attempt, setAttempt] = useState<{ url?: string; handOff: typeof handOff }>();
+  const [failure, setFailure] = useState<'blocked' | 'unavailable'>();
   // Back from the portal opens Chat, not this route, which could sign in again.
   const returnTo = useHref(ROOT_PATH);
-  // A URL-supplied hint never chooses the destination. Use only the current server list.
-  const requiresChoice = hasServerHint || urls.length > 1 || offeredChoice;
-  const canPost = urls.filter((url) => connectionsHandoffSupported(url));
-  const selected =
-    choice?.handOff === handOff && canPost.includes(choice.url) ? choice.url : undefined;
-  const destination = selected ?? (requiresChoice ? undefined : canPost[0]);
 
-  useLayoutEffect(() => {
-    if (requiresChoice) setOfferedChoice(true);
-  }, [requiresChoice]);
-
+  if (!attempt && urls.length > 0) {
+    // A report can name one exact account/operator-trusted origin, never a discovery-only origin.
+    // No hint keeps the legacy behavior for one unambiguous server.
+    const automatic =
+      hints.length === 0 && urls.length === 1
+        ? urls[0]
+        : !discovered && hints.length === 1
+          ? urls.find((url) => url === hints[0])
+          : undefined;
+    setAttempt({
+      url: automatic && connectionsHandoffSupported(automatic) ? automatic : undefined,
+      handOff,
+    });
+  } else if (attempt?.url && (attempt.handOff !== handOff || !urls.includes(attempt.url))) {
+    // A switch or removal cancels this attempt, not permission to sign in somewhere else.
+    setAttempt({ handOff });
+  }
+  const destination =
+    attempt?.handOff === handOff && attempt.url && urls.includes(attempt.url)
+      ? attempt.url
+      : undefined;
   useLayoutEffect(() => {
     if (!destination) return undefined;
     const controller = new AbortController();
     handOff(destination, controller.signal, returnTo).catch(() => {
-      if (!controller.signal.aborted) setFailed(true);
+      if (!controller.signal.aborted) setFailure('unavailable');
     });
     return () => controller.abort();
   }, [handOff, destination, returnTo]);
 
-  return requiresChoice && urls.length > 0 && !failed ? (
+  if (urls.length === 0) return <ConnectionsSettings />;
+  return (
     <SequenceCard variant="SurfaceVariant" direction="Column" gap="200">
       <Text as="h1" size="L400">
         {t('settings.general.connections.sectionTitle')}
       </Text>
       {urls.map((url) => (
         <Box key={url} gap="200" wrap="Wrap" alignItems="Center">
-          <Button
-            size="300"
-            variant="Primary"
-            fill="Soft"
-            outlined
-            radii="300"
+          <KitButton
             aria-label={`${t('settings.general.connections.open')} ${url}`}
+            disabled={destination === url && !failure}
             onClick={() => {
-              if (connectionsHandoffSupported(url)) setChoice({ url, handOff });
-              else setBlocked(openPortal(url) === 'blocked');
+              setFailure(undefined);
+              if (failure !== 'unavailable' && connectionsHandoffSupported(url))
+                setAttempt({ url, handOff });
+              else {
+                setAttempt({ handOff });
+                if (openPortal(url) === 'blocked') setFailure('blocked');
+              }
             }}
           >
-            <Text size="B300">{t('settings.general.connections.open')}</Text>
-          </Button>
+            {t('settings.general.connections.open')}
+          </KitButton>
           <Text size="T200">{url}</Text>
         </Box>
       ))}
-      {blocked && (
+      {failure && (
         <Text size="T200" role="alert">
-          {t('settings.general.connections.blocked')}
+          {t(
+            failure === 'blocked'
+              ? 'settings.general.connections.blocked'
+              : 'mindroomUi.connectionsHost.unavailable'
+          )}
         </Text>
       )}
     </SequenceCard>
-  ) : (
-    <ConnectionsSettings />
   );
 }

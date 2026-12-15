@@ -1700,6 +1700,7 @@
   },
   "mindroomUi": {
     "connectionsHost": {
+      "saveServer": "연결을 관리하기 전에 이 기기에서 이 계정에 사용할 신뢰할 수 있는 MindRoom 서버를 선택하고 저장하세요.",
       "chooseServer": "연결을 관리할 MindRoom 서버를 선택하세요.",
       "untrustedServer": "이 링크에 지정된 서버는 이 계정에서 사용할 수 없습니다. 계속하려면 신뢰할 수 있는 서버를 선택하세요.",
       "loading": "연결을 불러오는 중…",

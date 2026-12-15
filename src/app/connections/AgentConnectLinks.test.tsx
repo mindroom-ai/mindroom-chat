@@ -119,7 +119,7 @@ describe('AgentConnectLinkFeature', () => {
     anchor.href = `https://app.example.org${path}`;
     act(() => expect(click().defaultPrevented).toBe(true));
     expect(mocks.openPortal).not.toHaveBeenCalled();
-    expect(location.pathname).toBe('/connections/');
+    expect(location.pathname).toBe('/manage-connections/');
     expect(Object.fromEntries(new URLSearchParams(location.search))).toEqual({
       ...Object.fromEntries(new URLSearchParams(search)),
       server: 'https://app.example.org',

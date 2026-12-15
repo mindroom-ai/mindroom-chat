@@ -184,7 +184,7 @@ describe('Agents & servers settings page', () => {
       tile.findByType('button').props.onClick();
     });
     expect(requestClose).toHaveBeenCalled();
-    expect(location.pathname).toBe('/connections/');
+    expect(location.pathname).toBe('/manage-connections/');
     expect(location.search).toBe('?view=overview');
     expect(location.state).toBeNull();
     expect(renderer.root.findAllByProps({ 'data-focus-id': 'computerServerInUse' })).toHaveLength(

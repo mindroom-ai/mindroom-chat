@@ -151,8 +151,27 @@ describe('ClientLayout', () => {
     expect(shown).toBe('/home/!bobs-room%3Aexample.org');
   });
 
-  it.each(['/connections', '/connections/', '/connections?intent=signin'])(
-    'keeps the earlier route through %s, which hands the tab to the portal',
+  it.each([
+    '/connections',
+    '/connections/',
+    '/connections?intent=signin',
+    '/manage-connections/?intent=signin',
+  ])('keeps the earlier route through %s, which hands the tab to the portal', async (path) => {
+    putSession({
+      baseUrl: 'https://matrix.example.org',
+      userId: '@alice:example.org',
+      deviceId: 'DEVICE',
+      accessToken: 'fake',
+    });
+    updateSessionLastPath(getActiveSession()!.sessionId, ROOM_PATH);
+    await visit(path);
+    expect(getActiveSession()?.lastKnownPath).toBe(ROOM_PATH);
+    // Opening Chat's root, as Back from the portal does, returns to the room instead of the hand-off.
+    expect(resolveRootRouteRedirect('https://chat.example.org/').redirectTo).toBe(ROOM_PATH);
+  });
+
+  it.each(['/connections/?view=models', '/manage-connections/?view=models'])(
+    'remembers %s as a canonical in-app route',
     async (path) => {
       putSession({
         baseUrl: 'https://matrix.example.org',
@@ -160,27 +179,12 @@ describe('ClientLayout', () => {
         deviceId: 'DEVICE',
         accessToken: 'fake',
       });
-      updateSessionLastPath(getActiveSession()!.sessionId, ROOM_PATH);
       await visit(path);
-      expect(getActiveSession()?.lastKnownPath).toBe(ROOM_PATH);
-      // Opening Chat's root, as Back from the portal does, returns to the room instead of the hand-off.
-      expect(resolveRootRouteRedirect('https://chat.example.org/').redirectTo).toBe(ROOM_PATH);
+      expect(resolveRootRouteRedirect('https://chat.example.org/').redirectTo).toBe(
+        '/manage-connections/?view=models'
+      );
     }
   );
-
-  it('remembers an explicit Connections view as an in-app route', async () => {
-    putSession({
-      baseUrl: 'https://matrix.example.org',
-      userId: '@alice:example.org',
-      deviceId: 'DEVICE',
-      accessToken: 'fake',
-    });
-    const path = '/connections/?view=models';
-    await visit(path);
-    expect(resolveRootRouteRedirect('https://chat.example.org/').redirectTo).toBe(
-      '/connections?view=models'
-    );
-  });
 
   it.each(['/invite/', '/%69nvite/', '/INVITE'])(
     'never stores the bearer code of an invite link at %s',

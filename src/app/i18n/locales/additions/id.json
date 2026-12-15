@@ -1700,6 +1700,7 @@
   },
   "mindroomUi": {
     "connectionsHost": {
+      "saveServer": "Pilih dan simpan server MindRoom tepercaya untuk akun ini di perangkat ini sebelum mengelola koneksi.",
       "chooseServer": "Pilih server MindRoom untuk mengelola koneksinya.",
       "untrustedServer": "Tautan ini mengarah ke server yang tidak tersedia untuk akun ini. Pilih server tepercaya untuk melanjutkan.",
       "loading": "Memuat Koneksi…",

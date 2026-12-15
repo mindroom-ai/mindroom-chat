@@ -1728,6 +1728,7 @@
   },
   "mindroomUi": {
     "connectionsHost": {
+      "saveServer": "Bağlantıları yönetmeden önce bu cihazda bu hesap için güvenilir bir MindRoom sunucusu seçip kaydedin.",
       "chooseServer": "Bağlantılarını yönetmek için bir MindRoom sunucusu seçin.",
       "untrustedServer": "Bu bağlantı, bu hesap için kullanılamayan bir sunucuyu gösteriyor. Devam etmek için güvenilen bir sunucu seçin.",
       "loading": "Bağlantılar yükleniyor…",

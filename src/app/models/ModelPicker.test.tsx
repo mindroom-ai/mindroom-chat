@@ -1999,7 +1999,7 @@ describe('ModelPicker inline provider usage', () => {
     );
     expect(manage).toBeDefined();
     await click(manage!);
-    expect(currentLocation.pathname).toBe('/connections/');
+    expect(currentLocation.pathname).toBe('/manage-connections/');
     expect(currentLocation.search).toBe('?view=models');
     expect(currentLocation.state).toBeNull();
     expect(container.querySelector('[role="dialog"]')).toBeNull();

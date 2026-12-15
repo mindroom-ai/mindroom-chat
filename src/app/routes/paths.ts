@@ -18,8 +18,9 @@ export const INVITE_PATH = '/invite/';
 export const QUICK_CAPTURE_PATH = '/quick-capture/';
 /** The floating shell-approval window (desktop-access/ShellApprovalView.tsx), outside Matrix sign-in. */
 export const SHELL_APPROVAL_PATH = '/shell-approval/';
-// Route pattern only. In-app links use getConnectionsPath(view) so web does not hand off.
-export const CONNECTIONS_PATH = '/connections/';
+// The Chat page must not overlap the backend's portal on shared-origin deployments.
+export const CONNECTIONS_PATH = '/manage-connections/';
+export const CONNECTIONS_ALIAS_PATH = '/connections/';
 
 export const HOME_PATH = '/home/';
 export const HOME_CREATE_PATH = '/home/create/';

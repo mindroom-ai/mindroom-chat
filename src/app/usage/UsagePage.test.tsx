@@ -161,7 +161,7 @@ describe('UsagePage (M1 · A+ Unified) & QuotaBar', () => {
     expect(manage).toBeDefined();
     act(() => manage!.click());
     expect(location).toMatchObject({
-      pathname: '/connections/',
+      pathname: '/manage-connections/',
       search: '?view=models',
     });
   });

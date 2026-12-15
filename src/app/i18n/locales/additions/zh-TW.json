@@ -1700,6 +1700,7 @@
   },
   "mindroomUi": {
     "connectionsHost": {
+      "saveServer": "管理連線前，請為這部裝置上的此帳戶選擇並儲存受信任的 MindRoom 伺服器。",
       "chooseServer": "選擇一部 MindRoom 伺服器來管理其連線。",
       "untrustedServer": "此連結指定的伺服器不適用於此帳號。請選擇受信任的伺服器以繼續。",
       "loading": "正在載入連線…",

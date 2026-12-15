@@ -7,6 +7,7 @@ import {
   CANVASES_PATH,
   CONNECT_PATH,
   CONNECTIONS_PATH,
+  CONNECTIONS_ALIAS_PATH,
   DIRECT_CREATE_PATH,
   DIRECT_PATH,
   DIRECT_ROOM_PATH,
@@ -228,14 +229,24 @@ export const getConnectionsView = (search: string): ConnectionsView => {
   return connectionsViews.find((candidate) => candidate === view) ?? 'overview';
 };
 
+export const isConnectionsAliasPath = (pathname: string): boolean =>
+  matchesIndexPath(decodeRouteParam(pathname), CONNECTIONS_ALIAS_PATH);
+
 export const isConnectionsPath = (pathname: string): boolean =>
-  matchesIndexPath(decodeRouteParam(pathname), CONNECTIONS_PATH);
+  matchesIndexPath(decodeRouteParam(pathname), CONNECTIONS_PATH) ||
+  isConnectionsAliasPath(pathname);
 
 /** No referrer is needed, and even an unknown explicit view stays in Chat. */
-export const isConnectionsHandoff = (search: string, bundled: boolean): boolean => {
+export const isConnectionsHandoff = (
+  pathname: string,
+  search: string,
+  bundled: boolean
+): boolean => {
   const params = new URLSearchParams(search);
   return (
-    !bundled && !params.has('view') && (params.size === 0 || params.get('intent') === 'signin')
+    !bundled &&
+    !params.has('view') &&
+    (params.get('intent') === 'signin' || (params.size === 0 && isConnectionsAliasPath(pathname)))
   );
 };
 

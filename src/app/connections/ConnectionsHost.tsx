@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { Box, Spinner, Text } from 'folds';
+import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { ConnectionsIdentity, ConnectionsWorkspaceProps } from '@mindroom/connections-ui';
@@ -7,6 +8,8 @@ import { isRecord } from '../lib/isRecord';
 import { MindroomServerError } from '../lib/mindroomRequestError';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import { previousHistoryOrigin } from '../routes/historyStack';
+import { settingsModalAtom } from '../navigation/settingsModal';
+import { SettingsPages } from '../navigation/settingsPages';
 import {
   getConnectionsPath,
   getConnectionsView,
@@ -40,9 +43,14 @@ function SignedInConnections() {
   const { search } = useLocation();
   const routerNavigate = useNavigate();
   const theme = useTheme();
+  const openSettings = useSetAtom(settingsModalAtom);
   const origins = useConnectionsServerOrigins();
-  // Keep the initial unambiguous default for this visit. Removing it must not select another server.
-  const [defaultOrigin] = useState(() => (origins.length === 1 ? origins[0] : undefined));
+  // The first trusted list may arrive after saving a server in Settings. Remember that decision
+  // for the visit, so a server disappearing or an ambiguous list shrinking never changes it.
+  const [defaultOrigin, setDefaultOrigin] = useState<string | null>();
+  if (defaultOrigin === undefined && origins.length > 0) {
+    setDefaultOrigin(origins.length === 1 ? (origins[0] ?? null) : null);
+  }
   const params = new URLSearchParams(search);
   const hints = params.getAll('server');
   const requested = hints.length === 0 ? defaultOrigin : hints.length === 1 ? hints[0] : undefined;
@@ -91,7 +99,7 @@ function SignedInConnections() {
     ) : null;
   const selectionMessage =
     origins.length === 0
-      ? 'settings.general.connections.noBackend'
+      ? 'mindroomUi.connectionsHost.saveServer'
       : hints.length > 0 || defaultOrigin
         ? 'mindroomUi.connectionsHost.untrustedServer'
         : 'mindroomUi.connectionsHost.chooseServer';
@@ -107,6 +115,18 @@ function SignedInConnections() {
         ) : (
           <HostStatus {...{ onBack, serverPicker }}>
             {origin ? <LoadingConnections /> : <Text size="T300">{t(selectionMessage)}</Text>}
+            {origins.length === 0 && (
+              <KitButton
+                onClick={() =>
+                  openSettings({
+                    initialPage: SettingsPages.MindroomPage,
+                    initialSetting: 'computerServerInUse',
+                  })
+                }
+              >
+                {t('commandPalette.actions.openSettings')}
+              </KitButton>
+            )}
           </HostStatus>
         )}
       </div>
@@ -218,6 +238,7 @@ function ScopedConnections({ transport, ...props }: ScopedProps) {
         backendOrigin={transport.origin}
         request={transport.request}
         identity={state.identity}
+        {...{ browserAction: <ConnectionsBrowserFallback origin={transport.origin} /> }}
         onExternalLink={(event, url) => {
           setBrowserFailed(false);
           openWorkspaceExternalLink(event, url, () => setBrowserFailed(true));

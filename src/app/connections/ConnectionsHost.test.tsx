@@ -3,6 +3,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import type { ConnectionsIdentity, ConnectionsWorkspaceProps } from '@mindroom/connections-ui';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
+import { createStore, Provider } from 'jotai';
+import type { ReactNode } from 'react';
+import { settingsModalAtom } from '../navigation/settingsModal';
 import { useHistoryStackRecorder } from '../routes/historyStack';
 import { MindroomServerError } from '../lib/mindroomRequestError';
 import { ConnectionsPage } from './ConnectionsPage';
@@ -56,13 +59,15 @@ vi.mock('@mindroom/connections-ui', () => ({
     onBack,
     serverPicker,
     onExternalLink,
-  }: ConnectionsWorkspaceProps) => (
+    browserAction,
+  }: ConnectionsWorkspaceProps & { browserAction?: ReactNode }) => (
     <section aria-label="Workspace">
       <p>
         {identity.display_name} {backendOrigin} {view} {agentName}
       </p>
       {identity.is_administrator && <a href={identity.dashboard_url}>Dashboard</a>}
       {serverPicker}
+      {browserAction}
       <button type="button" onClick={() => navigate('models')}>
         Models
       </button>
@@ -108,12 +113,13 @@ function App() {
   return (
     <Routes>
       <Route path="/connections/" element={<ConnectionsPage />} />
+      <Route path="/manage-connections/" element={<ConnectionsPage />} />
       <Route
         path="/room/example"
         element={
           <button
             type="button"
-            onClick={() => void navigate('/connections/?view=agents&agent=demo')}
+            onClick={() => void navigate('/manage-connections/?view=agents&agent=demo')}
           >
             Open Connections
           </button>
@@ -152,6 +158,8 @@ it('opens a scoped agent view from a conversation, changes section, and returns 
   fireEvent.click(screen.getByRole('button', { name: 'Models' }));
   expect(screen.getByText(`Example Owner ${first} models`)).toBeTruthy();
   expect(readMe).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: 'sharedUi.userChips.openInBrowser' }));
+  expect(popup).toHaveBeenCalledExactlyOnceWith(first);
   fireEvent.click(screen.getByRole('button', { name: 'Return to chat' }));
   expect(screen.getByRole('button', { name: 'Open Connections' })).toBeTruthy();
 });
@@ -161,7 +169,9 @@ it('requires a trusted choice for an unmatched hint, and does not substitute a r
   transports = {};
   const readFirst = fixture(first, async () => me);
   const readSecond = fixture(second, async () => me, 2);
-  const { rerender } = visit('/connections/?view=keys&server=https%3A%2F%2Funtrusted.example.org');
+  const { rerender } = visit(
+    '/manage-connections/?view=keys&server=https%3A%2F%2Funtrusted.example.org'
+  );
   expect(screen.getByText('mindroomUi.connectionsHost.untrustedServer')).toBeTruthy();
   expect(readFirst).not.toHaveBeenCalled();
   expect(readSecond).not.toHaveBeenCalled();
@@ -184,7 +194,7 @@ it('drops a late identity on server switch and refuses to mount for another Matr
   const late = Promise.withResolvers<unknown>();
   fixture(first, () => late.promise);
   fixture(second, async () => ({ ...me, matrix_user_id: '@other:example.org' }), 2);
-  visit(`/connections/?view=overview&server=${encodeURIComponent(first)}`);
+  visit(`/manage-connections/?view=overview&server=${encodeURIComponent(first)}`);
   fireEvent.change(picker(), { target: { value: second } });
   await act(async () => late.resolve(me));
   expect(await screen.findByText('mindroomUi.connectionsHost.denied')).toBeTruthy();
@@ -199,7 +209,7 @@ it.each([
   transports = {};
   const readMe = fixture(first, async () => me);
   readMe.mockRejectedValueOnce(failure);
-  visit('/connections/?view=overview');
+  visit('/manage-connections/?view=overview');
   expect(await screen.findByText(`mindroomUi.connectionsHost.${message}`)).toBeTruthy();
   expect(popup).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'sharedUi.userChips.openInBrowser' }));
@@ -222,4 +232,33 @@ it('returns a native deep link to home and opens only validated external HTTPS i
   );
   fireEvent.click(screen.getByRole('button', { name: 'Return to chat' }));
   expect(screen.getByText('Chat home')).toBeTruthy();
+});
+
+it('opens account server settings in place and accepts a single newly saved origin without substituting after removal', async () => {
+  const store = createStore();
+  origins = [];
+  transports = {};
+  const readFirst = fixture(first, async () => me);
+  const readSecond = fixture(second, async () => me, 2);
+  const page = () => (
+    <Provider store={store}>
+      <MemoryRouter initialEntries={['/manage-connections/']}>
+        <App />
+      </MemoryRouter>
+    </Provider>
+  );
+  const { rerender } = render(page());
+  fireEvent.click(screen.getByRole('button', { name: 'commandPalette.actions.openSettings' }));
+  expect(store.get(settingsModalAtom)).toMatchObject({
+    initialPage: 'mindroom',
+    initialSetting: 'computerServerInUse',
+  });
+  expect(readFirst).not.toHaveBeenCalled();
+  origins = [first];
+  rerender(page());
+  expect(await screen.findByText(`Example Owner ${first} overview`)).toBeTruthy();
+  origins = [second];
+  rerender(page());
+  expect(screen.getByText('mindroomUi.connectionsHost.untrustedServer')).toBeTruthy();
+  expect(readSecond).not.toHaveBeenCalled();
 });

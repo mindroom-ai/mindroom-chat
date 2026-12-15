@@ -110,7 +110,7 @@ describe('HiddenRailPages', () => {
     act(() => {
       entry!.props.onClick();
     });
-    expect(state.navigate).toHaveBeenCalledExactlyOnceWith('/connections/?view=overview');
+    expect(state.navigate).toHaveBeenCalledExactlyOnceWith('/manage-connections/?view=overview');
     expect(onClose).toHaveBeenCalledBefore(state.navigate);
   });
 

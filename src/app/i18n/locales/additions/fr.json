@@ -1756,6 +1756,7 @@
   },
   "mindroomUi": {
     "connectionsHost": {
+      "saveServer": "Choisissez et enregistrez un serveur MindRoom de confiance pour ce compte sur cet appareil avant de gérer les connexions.",
       "chooseServer": "Choisissez un serveur MindRoom pour gérer ses connexions.",
       "untrustedServer": "Ce lien désigne un serveur qui n’est pas disponible pour ce compte. Choisissez un serveur de confiance pour continuer.",
       "loading": "Chargement de Connexions…",

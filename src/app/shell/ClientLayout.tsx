@@ -70,7 +70,7 @@ export function ClientLayout({
   const sessionId = activeSession?.sessionId;
 
   const handOff = isConnectionsPath(pathname)
-    ? isConnectionsHandoff(search, isBundledApp())
+    ? isConnectionsHandoff(pathname, search, isBundledApp())
     : isRuntimeHandOffPath(pathname);
   const restoringSession =
     !!sessionId &&

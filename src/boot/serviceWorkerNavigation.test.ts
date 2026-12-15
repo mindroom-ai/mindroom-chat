@@ -69,6 +69,7 @@ describe('MindRoom runtime pages on a shared origin', () => {
     // Chat opens the Connections portal on its backend's origin.
     '/connections',
     '/connections/',
+    '/connections/?view=models',
     '/connections/egress',
     '/connections/mcp/authorize?state=abc',
     // MCP clients send the user's browser to the gateway's OAuth endpoint.
@@ -86,6 +87,9 @@ describe('MindRoom runtime pages on a shared origin', () => {
     '/home/',
     '/connect',
     '/connect?code=abc',
+    '/manage-connections/',
+    '/manage-connections/?view=models',
+    '/manage-connections/?intent=signin',
     '/connectionsfoo',
     '/mcpx',
     '/reportsfoo',
