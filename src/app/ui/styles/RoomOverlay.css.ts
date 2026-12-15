@@ -5,7 +5,12 @@ import { TABLET_MAX_WIDTH } from '../../lib/screenBreakpoints';
 import { Viewport } from '../InsetScrollbar.css';
 import { glassFadeDown, glassFlat, glassFloating, glassSurface } from './Glass.css';
 import { shortViewport } from './shortViewport';
-import { TIMELINE_SELECTION_DRAG_ATTRIBUTE, UPLOAD_FOOTER_HEIGHT } from './threadHeaderInset';
+import {
+  ROOM_OVERVIEW_HEIGHT,
+  THREAD_HEADER_HEIGHT,
+  TIMELINE_SELECTION_DRAG_ATTRIBUTE,
+  UPLOAD_FOOTER_HEIGHT,
+} from './threadHeaderInset';
 
 // Measured once per layout change, shared by scroll padding and floating controls.
 export const headerInset = 'var(--room-header-height, 0px)';
@@ -16,7 +21,7 @@ export const footerInset = aboveUploadStack(physicalFooterInset);
 export const jumpInset = aboveUploadStack(`var(--room-composer-height, ${physicalFooterInset})`);
 // Width of the centered Jump to Latest column in `DockRow` when sharing the dock row.
 export const jumpLane = createVar();
-export const overviewInset = 'var(--room-overview-height, 0px)';
+export const overviewInset = `var(${ROOM_OVERVIEW_HEIGHT}, 0px)`;
 /**
  * For the container of rows or cards, which reads no inset. The room or All Threads page sets the
  * overview inset for its whole view, and a custom property is inherited: without a fixed value
@@ -24,9 +29,9 @@ export const overviewInset = 'var(--room-overview-height, 0px)';
  * reader of the inset must not render inside the Compact card list or the room's virtual inner
  * list, where it would read this constant (RoomOverlay.readers.test.ts lists the readers).
  */
-export const overviewInsetStop = { '--room-overview-height': '0px' } as CSSProperties;
+export const overviewInsetStop = { [ROOM_OVERVIEW_HEIGHT]: '0px' } as CSSProperties;
 export const topInset = `calc(${headerInset} + ${overviewInset})`;
-export const controlsTopInset = `calc(${topInset} + var(--room-thread-header-height, 0px))`;
+export const controlsTopInset = `calc(${topInset} + var(${THREAD_HEADER_HEIGHT}, 0px))`;
 
 // The header's row and what plugins show under it share one surface: the frosted flat chrome the
 // conversation scrolls under.
