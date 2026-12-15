@@ -395,7 +395,53 @@ describe('formatted HTML body estimation', () => {
 });
 
 describe('message row estimation', () => {
-  it('handles plain text, edits, reactions, human 9-line fold vs full agent replies, and media', () => {
+  it.each([
+    [7, 154],
+    [8, 176],
+    [9, 176],
+  ] as const)(
+    'estimates a %i-line human message in both room and thread history',
+    (lines, bodyPx) => {
+      const message = ev({ content: text(seq(lines, (i) => `line ${i + 1}`)) });
+      // The body is capped by 11em at the default 16px font. The toggle overlays it.
+      expect(roomH(message, sameGroupAbove(message))).toBe(8 + bodyPx);
+      expect(continuedH(message)).toBe(8 + bodyPx);
+    }
+  );
+
+  it.each([8, 9])('prices %i saturated lines at the current fold, even on cache hits', (lines) => {
+    const message = ev({ content: text(seq(lines, (i) => `line ${i + 1}`)) });
+    for (const foldedBodyPx of [176, 220, 132, 176]) {
+      const layout = { ...FINE, foldedBodyPx };
+      expect(continuedH(message, layout)).toBe(8 + foldedBodyPx);
+    }
+  });
+
+  it('does not enlarge unsaturated text or agent replies with the fold', () => {
+    const layout = { ...FINE, foldedBodyPx: 220 };
+    expect(continuedH(ev({ content: text(seq(7, () => 'line')) }), layout)).toBe(8 + 154);
+    expect(continuedH(agentEv('$long', text(seq(12, () => 'line'))), layout)).toBe(8 + 264);
+  });
+
+  it('prices only the closed canvas receipt, but prices an edited body that no longer validates', () => {
+    const above = ev({ id: '$canvas', ts: BASE_TS - 1_000 });
+    const content = buildCanvasResponseContent(
+      { eventId: '$canvas', revisionEventId: '$canvas', agentUserId: AGENT, agentName: 'Guide' },
+      { data: { answer: 'line '.repeat(200) }, label: 'Saved' }
+    );
+    const message = ev({ content });
+    const full = { expandAll: true, wrapChars: 38 };
+    expect(roomH(message, above, full)).toBe(8 + 22);
+    expect(roomH(message, above)).toBe(8 + 22);
+
+    const body = seq(12, (i) => `ordinary line ${i + 1}`);
+    message.makeReplaced(
+      editEv('$edit', '$e', { ...content, body, format: undefined, formatted_body: undefined })
+    );
+    expect(roomH(message, above, full)).toBe(8 + 12 * 22);
+  });
+
+  it('handles plain text, edits, reactions, folded human vs full agent replies, and media', () => {
     const short = ev({ id: '$short', content: text('hello') });
     expect(continuedH(short)).toBe(8 + 22);
     expect(threadH(short, undefined, { compact: true })).toBe(6 + 22);
@@ -405,16 +451,16 @@ describe('message row estimation', () => {
     expect(threadH(editEv('$ed', '$e', text('a')))).toBe(0);
     expect(threadH(rx('$rx', '$e', '👍'))).toBe(0);
 
-    expect(continuedH(ev({ id: '$long-human', content: text('x'.repeat(2000)) }))).toBe(8 + 9 * 22);
+    expect(continuedH(ev({ id: '$long-human', content: text('x'.repeat(2000)) }))).toBe(8 + 176);
     const twenty = seq(20, (i) => `line ${i + 1}`);
-    expect(continuedH(ev({ content: text(twenty) }))).toBe(8 + 9 * 22);
+    expect(continuedH(ev({ content: text(twenty) }))).toBe(8 + 176);
     expect(continuedH(agentEv('$a20', text(twenty)))).toBe(8 + 20 * 22);
     const foreignAgent = ev({
       id: '$foreign-agent',
       sender: '@mindroom_dev:elsewhere.org',
       content: text(twenty),
     });
-    expect(continuedH(foreignAgent)).toBe(8 + 9 * 22);
+    expect(continuedH(foreignAgent)).toBe(8 + 176);
 
     const sixtyFive = seq(65, (i) => `Step ${i + 1}: verify Service X`);
     expect(continuedH(agentEv('$a65', text(sixtyFive)))).toBe(8 + 65 * 22);
@@ -461,16 +507,18 @@ describe('message row estimation', () => {
     expect(continuedH(agentEv('$a60', sixty))).toBe(8 + 60 * 22);
 
     const longCode = html(`<pre><code>${seq(30, (n) => `line ${n}`)}</code></pre>`);
-    expect(continuedH(ev({ content: longCode }))).toBe(8 + 9 * 22);
+    expect(continuedH(ev({ content: longCode }))).toBe(8 + 176);
     expect(continuedH(agentEv('$ac', longCode))).toBe(8 + 36 + 270);
 
     const img = ev({ content: { msgtype: 'm.image', body: 'a.png', info: { w: 800, h: 400 } } });
+    const thumbnail = { msgtype: 'm.image', info: { w: 20, h: 20 } };
     const thumb = ev({
       id: '$t',
-      content: { msgtype: 'm.image', body: '1\n2\n3\n4\n5\n6', info: { w: 20, h: 20 } },
+      content: { ...thumbnail, body: '1\n2\n3\n4\n5\n6' },
     });
     expect(continuedH(img)).toBe(8 + 200);
     expect(continuedH(thumb)).toBe(8 + 6 * 22);
+    expect(continuedH(ev({ content: { ...thumbnail, body: twenty } }))).toBe(8 + 9 * 22);
   });
 
   it.each([
@@ -749,7 +797,7 @@ describe('row estimate reuse and edit awareness', () => {
 
     const twelve = seq(12, (i) => `line ${i + 1}`);
     reply.makeReplaced(editEv('$edit', '$e', text(twelve)));
-    expect(continuedH(reply)).toBe(8 + 9 * 22);
+    expect(continuedH(reply)).toBe(8 + 176);
 
     reply.getContent()[THREAD_SUMMARY_METADATA_KEY] = true;
     expect(continuedH(reply)).toBe(8 + 12 * 22);
@@ -1068,10 +1116,10 @@ describe('cached URL preview estimates', () => {
       const message = ev({ content: sidecar });
       const warm = { ...opts, longTextCacheOwner };
       const expandedPx = 8 + Math.min(lines * 22 + 258, 240 * 22);
-      expect(continuedH(message, warm)).toBe(8 + 9 * 22);
+      expect(continuedH(message, warm)).toBe(8 + 176);
       expect(continuedH(message, { ...warm, expandAll: true })).toBe(expandedPx);
       expect(continuedH(agentEv('$sidecar', sidecar), warm)).toBe(expandedPx);
-      expect(continuedH(ev({ content: hydrated }), opts)).toBe(8 + 9 * 22 + 258);
+      expect(continuedH(ev({ content: hydrated }), opts)).toBe(8 + 176 + 258);
       expect(continuedH(agentEv('$ordinary', hydrated), opts)).toBe(8 + lines * 22 + 258);
     }
   );
@@ -1110,7 +1158,7 @@ describe('cached URL preview estimates', () => {
     const { cache, opts } = setup();
     await cache(guide, banner);
     const folded = ev({ content: text(`${guide}\n${seq(20, (i) => `line ${i + 1}`)}`) });
-    expect(continuedH(folded, opts)).toBe(8 + 9 * 22 + 258);
+    expect(continuedH(folded, opts)).toBe(8 + 176 + 258);
     const streaming = agentEv(
       '$streaming',
       text(guide, { 'io.mindroom.stream_status': 'streaming' })
