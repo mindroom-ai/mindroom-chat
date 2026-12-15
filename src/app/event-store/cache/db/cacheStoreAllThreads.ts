@@ -400,8 +400,8 @@ export const loadAllThreadsCheckpoint = async (
       return;
     }
     if (!leases.size) return;
-    let size = Math.ceil(limit / leases.size);
-    const fill = async (lease: Lease, start: IDBValidKey) => {
+    const initialSize = Math.ceil(limit / leases.size);
+    const fill = async (lease: Lease, start: IDBValidKey, size = initialSize) => {
       const range = IDBKeyRange.bound(start, [lease.roomId, ''], true, true);
       const rows = await requestResult<Row[]>(index.getAll(range, size));
       if (!rows.length) return;
@@ -431,11 +431,14 @@ export const loadAllThreadsCheckpoint = async (
     await Promise.all(
       Array.from(leases.values(), (lease) => fill(lease, startKey(lease.roomId, query.after)))
     );
-    size = Math.ceil(limit / Math.max(1, streams.length));
+    // For the global merge, only full first pages can need refills.
+    const contenders = query.global ? streams.filter(({ more }) => more).length : streams.length;
+    const refillSize = Math.ceil(limit / Math.max(1, contenders));
     // Anchors may also be recent. Allow a second window for duplicates and stale rows,
     // but never scan an arbitrarily large room full of tombstones on reopen.
     let budget = limit * 2;
-    while (streams.length && needed && budget--) {
+    while (streams.length && needed && budget) {
+      budget--;
       const stream = streams.pop()!;
       const [roomId, negativeActivity, id] = head(stream);
       const { metaKey } = stream.rows[stream.i]!;
@@ -448,9 +451,13 @@ export const loadAllThreadsCheckpoint = async (
       }
       next = { roomId, id, activity: -negativeActivity };
       if (stream.i < stream.rows.length) insert(stream);
-      else if (stream.more && needed) {
+      else if (stream.more && needed && budget) {
+        // Grow winning streams, but keep batching stale rows even near the limit.
+        const size = query.global
+          ? Math.min(budget, Math.max(refillSize, Math.min(needed, stream.i * 2)))
+          : refillSize;
         // eslint-disable-next-line no-await-in-loop
-        await fill(stream.lease, startKey(roomId, next));
+        await fill(stream.lease, startKey(roomId, next), size);
       } else if (!streams.length && !stream.more) next = undefined;
     }
   };

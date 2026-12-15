@@ -589,6 +589,51 @@ it('merges only eligible streams, keeping deep anchors distinct and older tied r
   expect(older.facts.get(ORCHARD)?.map((f) => f.id)).toEqual(['$c', '$d']);
 });
 
+it.each([false, true])('bounds skewed global refills (full stale rooms: %s)', async (stale) => {
+  const quiet = Array.from({ length: 10 }, (_, i) => `!quiet${i}:example.org`);
+  const rooms = [ORCHARD, GARDEN, ...quiet];
+  const limit = 48;
+  const quietRows = stale ? 5 : 1;
+  const count = stale ? 2 * limit - quietRows * quiet.length : limit;
+  const hot = Array.from({ length: limit + 1 }, (_, i) => ({
+    ...pointerFact(`$hot${i}`, false),
+    activity: 100 - i,
+  }));
+  const tie = { ...pointerFact('$tie', false), activity: hot[count - 1]!.activity };
+  await Promise.all([
+    save(ORCHARD, ...hot),
+    save(GARDEN, tie),
+    ...quiet.map((roomId) =>
+      updateMetaRecord(SESSION, roomId, SCOPE, (_, store) => {
+        for (let i = 0; i < quietRows; i++) {
+          const id = `$old${i}`;
+          replaceFact(store, roomId, undefined, {
+            ...pointerFact(id, false),
+            activity: stale ? 200 : 10,
+          });
+          if (stale) store.put({ metaKey: buildRedactedRelationMetaKey(roomId, id) });
+        }
+      })
+    ),
+  ]);
+  const getAll = vi.spyOn(IDBIndex.prototype, 'getAll');
+  const page = await loadAllThreadsCheckpoint(SESSION, rooms, { global: true, limit });
+  const reads = getAll.mock.calls.map(([, size]) => size);
+  expect([...page.facts]).toEqual([
+    [ORCHARD, hot.slice(0, count - 1)],
+    [GARDEN, [tie]],
+  ]);
+  expect(page.next).toEqual({ roomId: GARDEN, id: tie.id, activity: tie.activity });
+  const older = await loadAllThreadsCheckpoint(SESSION, rooms, {
+    global: true,
+    limit: 1,
+    after: page.next,
+  });
+  expect([...older.facts]).toEqual([[ORCHARD, [hot[count - 1]]]]);
+  expect(reads.slice(0, rooms.length)).toEqual(rooms.map(() => 4));
+  expect(reads.length - rooms.length).toBeLessThanOrEqual((stale ? quiet.length : 0) + 4);
+});
+
 it('checks only the dirty key, returns the winner, and scrubs only indexed owners', async () => {
   const before = fact();
   const winner = { ...before, activity: 80, rootEdit: { eventId: '$winner', ts: 80 } };
