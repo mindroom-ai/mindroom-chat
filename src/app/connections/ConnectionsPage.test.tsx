@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url": "https://chat.example.org/connections"}
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SESSION_STORE_KEY, putSession, setActiveSession } from '../matrix/session/sessions';
+import { useActiveSession } from '../matrix/session/useSessionStore';
+import { ClientLayout } from '../shell/ClientLayout';
 import { deferred } from '../threads/open/test-utils/deferred';
 import { ConnectionsPage } from './ConnectionsPage';
 
@@ -86,6 +89,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  localStorage.removeItem(SESSION_STORE_KEY);
   mocks.urls = [];
   mocks.discovery = [];
   mocks.preference = null;
@@ -159,6 +163,50 @@ describe('ConnectionsPage', () => {
       await waitFor(() => submitted(second));
     }
   );
+
+  it('does not sign in to a report when another account takes over the waiting tab', async () => {
+    const credentials = {
+      baseUrl: 'https://matrix.example.org',
+      deviceId: 'DEVICE',
+      accessToken: 'fake',
+    };
+    const bobRoom = '/home/!bobs-room%3Aexample.org';
+    const bob = putSession({ ...credentials, userId: '@bob:example.org', lastKnownPath: bobRoom });
+    putSession({ ...credentials, userId: '@alice:example.org' });
+    mocks.urls = [first];
+
+    function SignedInVisit() {
+      const session = useActiveSession();
+      const { pathname } = useLocation();
+      // Like ClientRoot, remount the signed-in tree without changing the router's history entry.
+      return (
+        <ClientLayout key={session?.sessionId} nav={null}>
+          <Routes>
+            <Route path="/manage-connections/" element={<ConnectionsPage />} />
+            <Route path="/home/:roomId" element={<main>{pathname}</main>} />
+          </Routes>
+        </ClientLayout>
+      );
+    }
+
+    render(
+      <MemoryRouter initialEntries={[`/manage-connections/?intent=signin&${server(second)}`]}>
+        <SignedInVisit />
+      </MemoryRouter>
+    );
+    expect(
+      screen.getByRole('button', { name: `settings.general.connections.open ${first}` })
+    ).toBeTruthy();
+    expect(mocks.submit).not.toHaveBeenCalled();
+
+    await act(async () => {
+      mocks.preference = second; // Only Bob has saved the report server.
+      setActiveSession(bob.sessionId);
+    });
+
+    expect(mocks.submit).not.toHaveBeenCalled();
+    expect(screen.getByRole('main').textContent).toBe(bobRoom);
+  });
 
   it('aborts a removed destination and never auto-selects the remaining server', async () => {
     mocks.urls = [first, second];
