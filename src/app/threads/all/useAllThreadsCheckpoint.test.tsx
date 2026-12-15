@@ -4433,17 +4433,28 @@ it('cold-opens All threads Columns on the saved card in a mixed-height catalogue
     anchors: [{ roomId: ORCHARD, rootId, offset }],
     columns: { left: 0, panels: [{ id: 'needsYou', top: start(index) - offset, limit: count }] },
   };
+  const now = Date.now();
   await seedFacts(
     captureAllThreadsWriteLease(SESSION, ORCHARD),
     Array.from({ length: count }, (_, i) => ({
       ...fact(`$row-${i}`, `Row ${i}`),
-      activity: count - i,
+      activity: now - i * 1000,
+      unread: true,
     }))
   );
   expect(await saveLocation(saved)).toBe(true);
   expect((await loadAllThreadsCheckpoint(SESSION, [ORCHARD])).location).toEqual(saved);
 
-  const { store, wrapper } = coldVisit();
+  const { room, store, wrapper } = coldVisit();
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      type: StateEvent.RoomMember,
+      room_id: ORCHARD,
+      sender: '@mindroom_gardener:example.org',
+      state_key: '@mindroom_gardener:example.org',
+      content: { membership: KnownMembership.Join },
+    }),
+  ]);
   store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout: 'columns' });
   vi.spyOn(compactColumnsAvailable, 'useCompactColumnsAvailable').mockReturnValue(true);
   onTestFinished(stubColumnLayout());
