@@ -366,6 +366,19 @@ export const insertLinkPaste = (
     ? [{ text: '[' }, ...label, { text: `](${destination})` }]
     : { type: BlockType.Link, href, children: label };
   const insert = (draft: Editor) => {
+    if (
+      labelRange === selection &&
+      Path.equals(start.path, end.path) &&
+      Text.equals(Node.leaf(draft, start.path), { text: '' }, { loose: true })
+    ) {
+      // Deleting and splitting puts the caret in the right leaf, even when redo
+      // skips selection operations. Insert before that leaf to keep it after the link.
+      Editor.withoutNormalizing(draft, () => {
+        Transforms.splitNodes(draft, { match: Text.isText, always: true });
+        Transforms.insertNodes(draft, nodes, { at: Path.next(start.path) });
+      });
+      return;
+    }
     Transforms.insertNodes(
       draft,
       nodes,

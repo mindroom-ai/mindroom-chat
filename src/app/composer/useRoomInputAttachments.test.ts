@@ -261,8 +261,41 @@ describe('smart paste routing', () => {
       editor.undo();
       editor.undo();
       expect(toPlainText(editor.children)).toBe(text);
+      editor.redo();
+      editor.insertText('!');
+      expect(toPlainText(editor.children)).toContain('!, please.');
     }
   );
+
+  it.each([true, false])('types after the redone pasted link (Markdown: %s)', (isMarkdown) => {
+    vi.stubGlobal('window', {});
+    const { editor, feature } = renderHarness(undefined, { isMarkdown });
+    withInlineElements(editor);
+    const text = 'Read the guide';
+    editor.insertText(text);
+    Transforms.select(editor, {
+      anchor: { path: [0, 0], offset: text.indexOf('guide') },
+      focus: Editor.end(editor, []),
+    });
+    const url = 'https://example.org/docs';
+    const event = paste(url);
+    Object.assign(event.clipboardData, {
+      types: ['text/plain', 'text/html'],
+      getData: (type: string) => (type === 'text/html' ? `<a href="${url}">${url}</a>` : url),
+    });
+    act(() => feature.onPaste(event as never));
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+
+    editor.undo();
+    expect(toPlainText(editor.children)).toBe(text);
+    editor.redo();
+    editor.insertText('.');
+    const html = `Read the <a href="${url}">guide</a>.`;
+    expect(composeTextMessage(editor, isMarkdown, undefined)).toMatchObject({
+      body: isMarkdown ? `Read the [guide](${url}).` : `${text}.`,
+      formatted_body: isMarkdown ? `<p>${html}</p>` : html,
+    });
+  });
 
   it.each([
     { surface: 'All Threads', prefix: 'Read ', parseCommands: true },
