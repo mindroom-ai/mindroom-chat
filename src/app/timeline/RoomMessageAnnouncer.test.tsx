@@ -189,6 +189,32 @@ describe('RoomMessageAnnouncer', () => {
     );
   });
 
+  it('keeps main announcements and streaming replies when the side selection changes', () => {
+    const { room, receive } = createRoom();
+    const view = render(room);
+    const streaming = message(AGENT, {
+      msgtype: 'm.text',
+      body: 'Draft',
+      'io.mindroom.stream_status': 'streaming',
+    });
+    receive(message(AGENT, { msgtype: 'm.text', body: 'Earlier' }));
+    receive(streaming);
+    act(() =>
+      view.update(
+        <RoomMessageAnnouncer room={room} threadId={undefined} excludeThreadId="$b" myUserId={ME} />
+      )
+    );
+    receive(
+      message(AGENT, {
+        msgtype: 'm.text',
+        body: '* Final',
+        'm.new_content': { msgtype: 'm.text', body: 'Final' },
+        'm.relates_to': { rel_type: 'm.replace', event_id: streaming.getId() },
+      })
+    );
+    expect(logLines(view)).toEqual(['Code: Earlier', 'Code: Final']);
+  });
+
   it('drops a message that decrypts after the reader left its room', () => {
     const first = createRoom();
     const second = createRoom();
