@@ -56,8 +56,9 @@ globalStyle(`${NAV_HEADER}[data-scrolled-beneath], ${GLOBAL_HEADER}[data-scrolle
 
 const navContainer = createContainer();
 const NAV_ROW = 36;
-// Title (56), inset search (52), and Logout (61), plus room for one menu row.
-const SHORT_NAV = `${navContainer} (block-size < ${toRem(56 + 52 + 61 + NAV_ROW)})`;
+// Leave partial pinning to PageNav while Logout and one usable list row fit.
+// Size queries need literal equivalents of SheetFooter's S300 insets and B300 border.
+const SHORT_NAV = `${navContainer} (block-size < calc(${toRem(2 * 12)} + 1px + max(44px, ${toRem(NAV_ROW)}) + max(44px, ${toRem(44)})))`;
 
 export const SettingsNav = style({
   containerName: navContainer,

@@ -193,6 +193,15 @@ test('at 150% Page Zoom search results fit and can be cleared by clicking', asyn
   await expect(menuButton(dialog, 'Account')).toBeVisible();
   await expect(clear).toHaveCount(0);
 
+  // Partial pinning keeps the focused search field visible as the results scroll.
+  await page.setViewportSize({ width: 800, height: 320 });
+  await field.fill('appearance');
+  for (let step = 0; step < 4; step += 1) await page.keyboard.press('ArrowDown');
+  await expect(dialog.getByRole('option').nth(4)).toHaveAttribute('aria-selected', 'true');
+  await expect(field).toBeFocused();
+  await expect(field).toBeInViewport({ ratio: 1 });
+  await clear.click();
+
   await page.setViewportSize({ width: 800, height: 180 });
   if (SHOTS) await page.screenshot({ path: test.info().outputPath('short-settings.png') });
   // Wheel over the sidebar before Playwright auto-scrolls any controls into view.
