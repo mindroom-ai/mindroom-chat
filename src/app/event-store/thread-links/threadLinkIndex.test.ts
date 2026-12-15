@@ -471,6 +471,14 @@ describe('evidence owners and ambiguity', () => {
     expect(read()).toHaveLength(1);
   });
 
+  it('finds a plain Matrix URI at the end of a sentence', () => {
+    const { text, read } = setup();
+    text('$citation', { body: `See matrix:roomid/${remote.slice(1)}/e/notes.` });
+    expect(read(notes)).toMatchObject([
+      { other: { threadId: '$citation' }, evidence: [{ kind: 'reference', there: '$citation' }] },
+    ]);
+  });
+
   it('honors originals through edits but never counts reply fallback or non-message references', () => {
     const { put, read, text } = setup();
     const href = `https://matrix.to/#/${remote}/$notes`;

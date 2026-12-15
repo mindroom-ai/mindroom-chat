@@ -558,6 +558,62 @@ describe('previously observed links on a cold destination', () => {
     }
   );
 
+  it('recovers a complete manual pair despite a failed unrelated hinted root', async () => {
+    const warm = start();
+    const extra = (id: string, root: string) => {
+      const half = marker(id, root);
+      return { ...half, content: { ...half.content, id: 'b'.repeat(64) } };
+    };
+    warm.sync(
+      a,
+      b,
+      halfA,
+      halfB,
+      text('$c', 'C'),
+      text('$d', 'D'),
+      extra('$mc', '$c'),
+      extra('$md', '$d')
+    );
+    await vi.waitFor(async () => {
+      expect(
+        (await readMetadata(warm.sessionId)).find((row) => row.threadLinkPointers)
+          ?.threadLinkPointers?.manualRoots
+      ).toHaveLength(4);
+    });
+    warm.stop();
+
+    const next = cold();
+    const fallback = next.relations.getMockImplementation()!;
+    next.relations.mockImplementation((room, id, ...args) =>
+      id === '$c' ? Promise.reject(new Error('Not found')) : fallback(room, id, ...args)
+    );
+    next.open();
+    await vi.waitFor(() => expect(next.evidence(destination)).toMatchObject([{ kind: 'manual' }]));
+  });
+
+  it.each([true, false])(
+    'waits for late keys before publishing local link evidence (key reveals unlink: %s)',
+    async (isUnlink) => {
+      const later = marker('$late', destination, 'unlink');
+      later.content.id = isUnlink ? pair : 'b'.repeat(64);
+      const next = cold({ targetMarkers: [encrypt(halfB), encrypt(later)] });
+      next.sync(a, halfA);
+      let locked: MatrixEvent | undefined;
+      vi.spyOn(next.mx, 'decryptEventIfNeeded').mockImplementation((event) => {
+        if (event.getId() === halfB.event_id) return decrypt(event, halfB);
+        locked = event;
+        return decrypt(event);
+      });
+      primeThreadLinks(next.mx, next.room, destination, next.controller.signal);
+      await vi.waitFor(() => expect(locked?.isDecryptionFailure()).toBe(true));
+      expect(next.evidence(destination)).toBeUndefined();
+      await decrypt(locked!, later);
+      threadLinkIndex(next.mx).flush();
+      if (isUnlink) expect(next.evidence(destination)).toBeUndefined();
+      else expect(next.evidence(destination)).toMatchObject([{ kind: 'manual' }]);
+    }
+  );
+
   it('makes only the normal local relation read on repeated unrelated opens with full hints', async () => {
     const warm = start();
     const c = text('$c', 'C');
