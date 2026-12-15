@@ -43,7 +43,6 @@ export function createConnectionsTransport(
   const live = lifetime.signal;
   let session: Session | undefined;
   let exchange: Promise<Session> | undefined;
-  let revoking = false;
 
   const assertCurrent = (signal = live) => {
     if (signal.aborted || !isCurrent()) throw cancelled();
@@ -51,13 +50,6 @@ export function createConnectionsTransport(
   const dispose = () => {
     session = undefined;
     lifetime.abort();
-  };
-  const authenticatedHeaders = (credential: Session, input?: HeadersInit): Headers => {
-    const headers = new Headers(input);
-    headers.delete('Cookie');
-    headers.set('Authorization', `Bearer ${credential.token}`);
-    headers.set('X-MindRoom-Connections-User', userId);
-    return headers;
   };
   const send = (url: URL, init: ConnectionsRequestInit, signal = live) => {
     assertCurrent(signal);
@@ -129,46 +121,21 @@ export function createConnectionsTransport(
       const { signal, cleanup } = combineAbortSignals(live, init.signal);
       try {
         assertCurrent(signal);
-        if (revoking) throw cancelled();
         const credential = await untilAborted(credentialFor(), signal);
-        if (revoking) throw cancelled();
         if (credential.expiresAt <= Date.now())
           throw new MindroomServerError('Connections session expired.', 401);
-        const response = await send(
-          url,
-          { ...request, headers: authenticatedHeaders(credential, request.headers) },
-          signal
-        );
+        request.headers.delete('Cookie');
+        request.headers.set('Authorization', `Bearer ${credential.token}`);
+        request.headers.set('X-MindRoom-Connections-User', userId);
+        const response = await send(url, request, signal);
         assertCurrent(signal);
         // A later user action can sign in again. This operation is never replayed.
         if (response.status === 401 && session === credential) session = undefined;
         const result = await untilAborted(read(response), signal);
         assertCurrent(signal);
-        if (revoking) throw cancelled();
         return result;
       } finally {
         cleanup();
-      }
-    },
-    /** Explicit sign-out while still on this scope. A switch only disposes locally. */
-    async revoke(): Promise<void> {
-      assertCurrent();
-      if (revoking) return;
-      revoking = true;
-      try {
-        if (!session || session.expiresAt <= Date.now()) return;
-        const response = await send(sessionUrl, {
-          method: 'DELETE',
-          headers: authenticatedHeaders(session),
-        });
-        assertCurrent();
-        if (response.status !== 204)
-          throw new MindroomServerError(
-            'Could not revoke the Connections session.',
-            response.status
-          );
-      } finally {
-        dispose();
       }
     },
   });

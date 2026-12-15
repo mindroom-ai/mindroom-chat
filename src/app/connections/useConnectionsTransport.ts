@@ -1,8 +1,7 @@
 import { useLayoutEffect, useMemo, useState } from 'react';
 import { useAtomValue, useStore } from 'jotai';
 import { getClientConfig, useClientConfig, type ClientConfig } from '../config/useClientConfig';
-import { isLoopbackOrigin, trustedServerOrigins } from '../computer/agentServer';
-import { resolveComputerApiUrl } from '../computer/api';
+import { isLoopbackOrigin } from '../computer/agentServer';
 import {
   getComputerServicePreferenceAtom,
   type ComputerServicePreference,
@@ -11,18 +10,15 @@ import { isClientDeactivated, onClientClose } from '../matrix/client/closeClient
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { getActiveSession, subscribeToSessionStore } from '../matrix/session/sessions';
 import { useActiveSession } from '../matrix/session/useSessionStore';
+import { configuredConnectionsOrigins } from './connectionsServerOrigins';
 import { createConnectionsTransport, type ConnectionsTransport } from './connectionsTransport';
 
 type Computers = NonNullable<ClientConfig['mindroom']>['computers'];
 
-const chosenOrigins = (computers: Computers, preference: ComputerServicePreference): string[] => {
-  if (preference === '') return [];
-  const personal = resolveComputerApiUrl(preference ?? undefined);
-  return [...new Set([personal, ...(trustedServerOrigins(computers) ?? [])])].filter(
-    (origin): origin is string =>
-      !!origin && (origin.startsWith('https:') || isLoopbackOrigin(origin))
+const chosenOrigins = (computers: Computers, preference: ComputerServicePreference): string[] =>
+  configuredConnectionsOrigins(computers, preference).filter(
+    (origin) => origin.startsWith('https:') || isLoopbackOrigin(origin)
   );
-};
 
 /** Select only from operator-trusted origins and this account's own server, not a link or room claim. */
 export const useConnectionsServerOrigins = (): string[] => {
@@ -56,7 +52,8 @@ export function useConnectionsTransport(origin?: string): ConnectionsTransport |
   }>();
 
   useLayoutEffect(() => {
-    if (!scope.trusted || !origin || !userId || !sessionId) return undefined;
+    const { mx, userId, origin, sessionId, store, trusted } = scope;
+    if (!trusted || !origin || !userId || !sessionId) return undefined;
     const preference = getComputerServicePreferenceAtom(userId);
     const isCurrent = () =>
       mx.clientRunning &&
@@ -75,7 +72,7 @@ export function useConnectionsTransport(origin?: string): ConnectionsTransport |
       stopOnClose();
       transport.dispose();
     };
-  }, [mx, origin, scope, sessionId, store, userId]);
+  }, [scope]);
 
   return current?.scope === scope ? current.transport : undefined;
 }

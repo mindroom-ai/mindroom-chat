@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
+import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { isBundledApp } from '../lib/nativeShell';
 import { useComputerApiUrls } from '../computer/useComputerApiUrl';
 import { linkTextMisleads } from '../rich-text/linkDestination';
@@ -65,8 +66,7 @@ export function AgentConnectLinkFeature() {
   const origins = useConnectionsServerOrigins();
   const openConnections = useOpenConnections();
   const openPortal = useOpenConnectionsPortal(discovered);
-  const latest = useRef({ urls, origins, openConnections, openPortal });
-  latest.current = { urls, origins, openConnections, openPortal };
+  const latest = useLatestRef({ urls, origins, openConnections, openPortal });
 
   useEffect(() => {
     const onClick = (event: MouseEvent) => {
@@ -96,7 +96,7 @@ export function AgentConnectLinkFeature() {
     // Capture runs before message renderers, which may stop the click from bubbling.
     document.addEventListener('click', onClick, true);
     return () => document.removeEventListener('click', onClick, true);
-  }, []);
+  }, [latest]);
 
   return null;
 }

@@ -4,7 +4,6 @@ import type { ConnectionsIdentity, ConnectionsWorkspaceProps } from '@mindroom/c
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createStore, Provider } from 'jotai';
-import type { ReactNode } from 'react';
 import { settingsModalAtom } from '../navigation/settingsModal';
 import { useHistoryStackRecorder } from '../routes/historyStack';
 import { MindroomServerError } from '../lib/mindroomRequestError';
@@ -61,7 +60,7 @@ vi.mock('@mindroom/connections-ui', () => ({
     serverPicker,
     onExternalLink,
     browserAction,
-  }: ConnectionsWorkspaceProps & { browserAction?: ReactNode }) => (
+  }: ConnectionsWorkspaceProps) => (
     <section aria-label="Workspace">
       <p>
         {identity.display_name} {backendOrigin} {view} {agentName}
@@ -110,7 +109,6 @@ function fixture(origin: string, readIdentity: () => Promise<unknown>, scopeKey 
       return read(Response.json(await readMe()));
     },
     dispose: vi.fn(),
-    revoke: async () => undefined,
   };
   transports[origin] = transport;
   return readMe;
@@ -279,7 +277,7 @@ it.each([
   ['contacts', '/connections/contacts', false],
   ['keys&agent=demo_1', '/connections/egress#egress-agent-demo_1', true],
 ] as const)(
-  'opens legacy %s as %s on request (bundled: %s)',
+  'opens legacy %s as %s when asked to open in browser (bundled: %s)',
   async (view, portalPath, bundled) => {
     native = bundled;
     origins = [first, second];

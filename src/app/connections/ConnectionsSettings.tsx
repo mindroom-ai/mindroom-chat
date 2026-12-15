@@ -11,7 +11,7 @@ import type { ConnectionsView } from '../routes/pathUtils';
 import { useOpenConnectionsPortal } from './useOpenConnectionsPortal';
 
 /** Tile for opening the MindRoom Connections portal on the active server(s). */
-export function ConnectedAccountsTile() {
+function ConnectedAccountsTile() {
   const { t } = useTranslation();
   const { urls: backendUrls, discovered } = useComputerApiUrls();
   const openPortal = useOpenConnectionsPortal(discovered);
@@ -66,7 +66,7 @@ export function ConnectedAccountsTile() {
   );
 }
 
-export function ConnectionsSettings({ className }: { className?: string }) {
+export function ConnectionsSettings() {
   const { t } = useTranslation();
 
   // The native shells have no pop-up window to hand a token to.
@@ -77,7 +77,7 @@ export function ConnectionsSettings({ className }: { className?: string }) {
       <Text size="L400" data-settings-heading="">
         {t('settings.general.connections.sectionTitle')}
       </Text>
-      <SequenceCard className={className} variant="SurfaceVariant" direction="Column" gap="400">
+      <SequenceCard variant="SurfaceVariant" direction="Column" gap="400">
         <ConnectedAccountsTile />
       </SequenceCard>
     </Box>

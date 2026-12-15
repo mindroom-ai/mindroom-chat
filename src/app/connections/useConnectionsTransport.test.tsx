@@ -95,8 +95,6 @@ const fixture = (
     expect(headers.get('x-mindroom-connections-user')).toBe(user);
     expect(headers.get('authorization')).toBe(`Bearer bearer-${origin}-${user}`);
     if (pathname === me) return Response.json({ matrix_user_id: user });
-    if (pathname === tokenPath && init.method === 'DELETE')
-      return new Response(null, { status: 204 });
     expect(pathname).toBe(revokeClient);
     expect(init.method).toBe('POST');
     expect(headers.get('content-type')).toBe('application/json');
@@ -115,14 +113,14 @@ afterEach(() => {
   localStorage.clear();
 });
 
-it('reads, mutates, then revokes over direct HTTP with a single audience-bound session', async () => {
+it('reads and mutates with one audience-bound session and disposes without network sign-out', async () => {
   const fetch = fixture();
   const { result } = mount();
   expect(result.current).toBeDefined();
   const transport = result.current!;
   await expect(transport.request(me, {}, readJson)).resolves.toEqual({ matrix_user_id: alice });
   await expect(transport.request(revokeClient, revokeGrant, readStatus)).resolves.toBe(200);
-  await transport.revoke();
+  transport.dispose();
   await expect(transport.request(me, {}, readJson)).rejects.toMatchObject({ name: 'AbortError' });
   expect(issueProof).toHaveBeenCalledExactlyOnceWith(
     'POST',
@@ -136,8 +134,23 @@ it('reads, mutates, then revokes over direct HTTP with a single audience-bound s
     [`${first}${tokenPath}`, 'POST'],
     [`${first}${me}`, undefined],
     [`${first}${revokeClient}`, 'POST'],
-    [`${first}${tokenPath}`, 'DELETE'],
   ]);
+});
+
+it('takes a private snapshot of caller headers before exchanging credentials', async () => {
+  fixture();
+  const { result } = mount();
+  const caller = {
+    authorization: 'Bearer caller',
+    cookie: 'fixture=caller',
+    'content-type': 'application/json',
+    'x-mindroom-connections-user': bob,
+  };
+  const headers = new Headers(caller);
+  const pending = result.current!.request(revokeClient, { ...revokeGrant, headers }, readStatus);
+  headers.set('content-type', 'text/plain');
+  await expect(pending).resolves.toBe(200);
+  expect(Object.fromEntries(headers)).toEqual({ ...caller, 'content-type': 'text/plain' });
 });
 
 it('exchanges a fresh token only when the next action starts after expiry', async () => {

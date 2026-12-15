@@ -72,7 +72,8 @@ function SignedInConnections() {
     if (nextView === 'overview' && view !== 'overview') {
       const sameWorkspace = ({ pathname, search: previousSearch }: HistoryPage) => {
         const servers = new URLSearchParams(previousSearch).getAll('server');
-        const server = servers.length === 0 ? defaultOrigin : servers.length === 1 ? servers[0] : null;
+        const server =
+          servers.length === 0 ? defaultOrigin : servers.length === 1 ? servers[0] : null;
         return (
           server === origin &&
           isConnectionsPath(pathname) &&
@@ -258,7 +259,6 @@ function ScopedConnections({ transport, ...props }: ScopedProps) {
         </Text>
       )}
       <ConnectionsWorkspace
-        key={transport.scopeKey}
         {...props}
         backendOrigin={transport.origin}
         request={transport.request}
