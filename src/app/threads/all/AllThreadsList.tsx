@@ -1,7 +1,15 @@
 import { useHomeserverUnreachable } from '../../matrix/client/homeserverReachability';
 import type { LocalThreadSignalEvents } from '../cross-room/threadSignals';
 import type { ComponentProps } from 'react';
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Text } from 'folds';
 import { useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
