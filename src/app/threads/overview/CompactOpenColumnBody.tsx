@@ -292,10 +292,17 @@ export function CompactOpenColumnBody({
       const body = bodyRef.current;
       if (!body) return;
       const row = card.closest('[data-scroll-anchor]') ?? card;
-      body.scrollTop +=
-        row.getBoundingClientRect().top - body.getBoundingClientRect().top - anchor.offset;
+      const tile = cardTile(body, card);
+      const item = virtual.getVirtualItems().find(({ index }) => index === ids.get(anchor.key));
+      const rowTop = row.getBoundingClientRect().top;
+      // Neighbours measured in this commit can shift the tile before its DOM top is updated.
+      const start =
+        item && tile
+          ? item.start + rowTop - tile.getBoundingClientRect().top
+          : body.scrollTop + rowTop - body.getBoundingClientRect().top;
+      body.scrollTop = start - anchor.offset;
     });
-  }, [ids, requestCard]);
+  }, [ids, requestCard, virtual]);
 
   const focusIndex = (index: number, reverse = false) => {
     const key = cardId(index);
