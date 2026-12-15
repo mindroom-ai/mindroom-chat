@@ -303,8 +303,8 @@ export class ModelController {
   }
 
   private liveOffer(kept: readonly RoomCatalog[] = []): RoomCatalog | undefined {
-    const live = kept.filter((catalog) => this.liveOffers.has(catalog));
-    return live.length === 1 ? live[0] : undefined;
+    const single = kept.length === 1 ? kept[0] : undefined;
+    return single && this.liveOffers.has(single) ? single : undefined;
   }
 
   private roomSeed(room: Room, threadId?: string, catalogOnly = false) {
@@ -317,7 +317,7 @@ export class ModelController {
         (threadId || supports) && hasJoinedModelAgent(this.mx, room, runtime, agentUserIds)
     );
     const offer = threadId ? this.liveOffer(kept) : undefined;
-    const single = offer ?? (kept.length === 1 ? kept[0] : undefined);
+    const single = kept.length === 1 ? kept[0] : undefined;
     return {
       kept,
       eligible: kept.length > 0,

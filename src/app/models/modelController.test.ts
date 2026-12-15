@@ -604,6 +604,37 @@ describe('persisted room catalogs', () => {
     expect(reloaded.sendToDevice).not.toHaveBeenCalled();
   });
 
+  it.each(['select', 'reset'])(
+    'blocks %s on an unanswered thread when a signed disk-only runtime remains',
+    async (operation) => {
+      values.set(key, JSON.stringify({ version: 1, rooms: { '!room:test': [cachedCatalog] } }));
+      const h = setup();
+      h.devices.get(router)!.set('SECOND', h.device(router, 'SECOND', 'curve2'));
+      h.controller.subscribe(h.room, '$unanswered', () => {});
+      await flush();
+      h.controller.subscribe(h.room, '$answered', () => {});
+      await flush();
+      h.response(h.request(), {}, { senderCurve25519KeyBase64: 'curve2' });
+      await vi.advanceTimersByTimeAsync(12000);
+
+      expect(h.controller.getRoomModels(h.room.roomId)).toHaveLength(2);
+      expect(h.snapshot('$answered')).toMatchObject({
+        runtime: { deviceId: 'SECOND' },
+        canMutate: true,
+      });
+      if (operation === 'select') h.controller.selectModel(h.room, '$unanswered', 'fast');
+      else h.controller.resetToRoomDefault(h.room, '$unanswered');
+      await flush();
+      expect(h.send).not.toHaveBeenCalled();
+      expect(h.snapshot('$unanswered')).toMatchObject({
+        eligible: true,
+        runtime: undefined,
+        runtimes: [],
+        canMutate: false,
+      });
+    }
+  );
+
   it.each(['cold scope', 'watched scope'])(
     'preserves a disk seed through lazy hydration (%s)',
     async (kind) => {
