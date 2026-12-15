@@ -63,8 +63,7 @@ import { hasLoadedFirstThreadPage } from '../sdk/threadBootstrapSdk';
 import type { BackfillScheduler } from './backfillScheduler';
 import { captureCacheStoreWriteLease } from '../cache/db';
 import type { HydratedThreadCachePage } from '../threads/types';
-import { abortDeadline } from '../../lib/combineAbortSignals';
-import { createThreadLinkHistoryReader } from '../thread-links/threadLinkHistory';
+import { publishReconciledHistory } from './reconciledHistory';
 import {
   collectEmbeddedRelationEventIds,
   collectExplicitRedactedEventIds,
@@ -463,14 +462,9 @@ const runThreadReconcilePass = async ({
     return { repaired: false, fetchedCount, iterations, aborted: true };
   }
 
-  if (allRaw.length && room.getMyMembership?.() === 'join') {
-    // Matching disk rows can still be new evidence. Observe the wire copies, not the
-    // prefer-live models whose replacements may have been hydrated from disk.
-    const observation = abortDeadline(8_000, signal);
-    void createThreadLinkHistoryReader(mx, room, observation.signal)
-      .recordHistory(allRaw)
-      .catch(() => undefined);
-  }
+  // Matching disk rows can still be new evidence. Hand the wire copies to the recorder
+  // before repair can reuse SDK models whose replacements were hydrated from disk.
+  if (allRaw.length) publishReconciledHistory(mx, room, allRaw, signal);
 
   // No relation events or verified redactions to reconcile.
   if (allMapped.length === 0) {

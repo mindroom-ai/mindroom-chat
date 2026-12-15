@@ -11,7 +11,7 @@ import {
   type Room,
   type Thread,
 } from 'matrix-js-sdk';
-import { combineAbortSignals } from '../../lib/combineAbortSignals';
+import { abortDeadline, combineAbortSignals } from '../../lib/combineAbortSignals';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { createDecryptionWaits, isUnreadableYet } from '../../matrix/decryptionWaits';
 import { cloneRawEvent, markUncheckedLinkEvent } from '../../matrix/editEvent';
@@ -27,6 +27,7 @@ import {
   rememberThreadLinkPointers,
   subscribeCacheStoreRevocation,
 } from '../cache/eventRepository';
+import { observeReconciledHistory } from '../engine/reconciledHistory';
 import { fetchThreadRelationPage } from '../engine/threadRelationsFetcher';
 import type { SyncEngine } from '../engine/types';
 import {
@@ -157,7 +158,14 @@ export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): 
   const watchers = new Map<Room, () => void>();
   const sessionId = engine?.sessionId;
   const lastPointers = new Map<string, string>();
-  let stopped = false;
+  const lifetime = new AbortController();
+  const stopReconciledHistory = observeReconciledHistory(mx, (room, events, signal) => {
+    if (signal.aborted || !isJoinedRoom(room)) return;
+    const deadline = abortDeadline(8_000, signal, lifetime.signal);
+    void createThreadLinkHistoryReader(mx, room, deadline.signal)
+      .recordHistory(events)
+      .catch(() => undefined);
+  });
   const stopPointers =
     sessionId &&
     index.subscribePointers((byRoom) => {
@@ -171,7 +179,7 @@ export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): 
           sessionId,
           roomId,
           pointers,
-          () => !stopped && valid()
+          () => !lifetime.signal.aborted && valid()
         ).catch(() => lastPointers.delete(roomId));
       }
     });
@@ -278,7 +286,9 @@ export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): 
   mx.getRooms().forEach(watch);
 
   return () => {
-    stopped = true;
+    if (lifetime.signal.aborted) return;
+    stopReconciledHistory();
+    lifetime.abort();
     if (stopPointers) stopPointers();
     watchers.forEach((stop) => stop());
     mx.off(ClientEvent.AccountData, onAccountData);

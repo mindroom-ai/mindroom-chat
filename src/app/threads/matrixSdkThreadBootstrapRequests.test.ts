@@ -345,7 +345,8 @@ describe('SDK thread bootstrap requests', () => {
     }
   );
 
-  it.each(['reply', 'replacement'] as const)('rechecks matching disk citations with an unreadable %s', async (unreadable) => {
+  const citationScenarios = ['reply', 'replacement', 'stopped recorder'] as const;
+  it.each(citationScenarios)('handles matching disk citations during reconcile (%s)', async (scenario) => {
     const rootId = '$root';
     const targetId = '$target';
     const f = server();
@@ -353,7 +354,15 @@ describe('SDK thread bootstrap requests', () => {
     room.updateMyMembership('join');
     vi.spyOn(room, 'hasEncryptionStateEvent').mockReturnValue(true);
     f.client.reEmitter.reEmit(room, [RoomEvent.Timeline]);
-    onTestFinished(recordThreadLinkHistory(f.client));
+    const stopRecording = recordThreadLinkHistory(f.client);
+    onTestFinished(stopRecording);
+    const stopped = scenario === 'stopped recorder';
+    let releaseRelations: (() => void) | undefined;
+    if (stopped) {
+      f.network.relationsHeld = new Promise<void>((resolve) => {
+        releaseRelations = resolve;
+      });
+    }
     const root = message(rootId, 1);
     const citedReply = reply(rootId, 1);
     citedReply.content.body = `Read https://matrix.to/#/${roomId}/${targetId}`;
@@ -363,7 +372,7 @@ describe('SDK thread bootstrap requests', () => {
       content: {
         ciphertext: 'opaque',
         'm.relates_to':
-          unreadable === 'reply'
+          scenario !== 'replacement'
             ? { rel_type: 'm.thread', event_id: rootId }
             : { rel_type: 'm.replace', event_id: citedReply.event_id },
       },
@@ -425,8 +434,16 @@ describe('SDK thread bootstrap requests', () => {
     });
 
     expect(opened.shouldContinue).toBe(false);
+    if (stopped) {
+      await vi.waitFor(() => expect(f.relationPages()).toBe(1));
+      stopRecording();
+      releaseRelations?.();
+    }
     expect(await reconciliation).toMatchObject({ repaired: false, fetchedCount: 2 });
-    const available = unreadable === 'reply';
+    if (stopped) expect(index.event(roomId, citedReply.event_id)).toBeUndefined();
+    const available = scenario === 'reply';
+    expect(f.relationPages()).toBe(1);
+    expect(f.rootFetches()).toBe(0);
     expect(index.connections({ roomId, threadId: rootId })[0]?.evidence).toEqual(
       available
         ? [{ kind: 'reference', here: citedReply.event_id, there: targetId, outgoing: true }]
