@@ -382,8 +382,9 @@ function MessageDeleteItem({
   room,
   mEvent,
   onClose,
+  onDeleted,
   firstAttachmentName,
-}: EventActionItemProps & { firstAttachmentName?: string | null }) {
+}: EventActionItemProps & { onDeleted: () => void; firstAttachmentName?: string | null }) {
   const mx = useMatrixClient();
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -399,7 +400,7 @@ function MessageDeleteItem({
     setState({ busy: true });
     try {
       await mx.redactEvent(room.roomId, eventId, undefined, reason ? { reason } : undefined);
-      close();
+      onDeleted();
     } catch {
       setState({
         busy: false,
@@ -616,7 +617,7 @@ type MessageMenuProps = Pick<
   onRemind: (route: MindroomTransport) => void;
   onAddReaction: () => void;
   onEdit: () => void;
-  onEscape: () => void;
+  keepOpenerMounted: () => void;
   onClose: () => void;
 };
 
@@ -624,7 +625,7 @@ type MessageMenuProps = Pick<
  * Message context menu. Mount its action checks only on request and its trap only with actions.
  */
 function MessageMenu(props: MessageMenuProps) {
-  const { room, mEvent, content, longTextSource, onClose, anchor, shown } = props;
+  const { room, mEvent, content, longTextSource, onClose: dismissMenu, anchor, shown } = props;
   const client = useMatrixClient();
   const { t } = useTranslation();
   const [developerTools] = useSetting(settingsAtom, 'developerTools');
@@ -633,6 +634,11 @@ function MessageMenu(props: MessageMenuProps) {
   const eventId = mEvent.getId() ?? '';
   const senderId = mEvent.getSender() ?? '';
   const confirmed = isConfirmedMatrixEventId(eventId);
+  const onClose = () => {
+    // A child dialog hid the menu. Keep its original opener for the overlay's focus return.
+    if (!shown) props.keepOpenerMounted();
+    dismissMenu();
+  };
   const runAndClose = (action: () => void) => () => {
     action();
     onClose();
@@ -813,6 +819,7 @@ function MessageMenu(props: MessageMenuProps) {
             room={room}
             mEvent={mEvent}
             onClose={onClose}
+            onDeleted={dismissMenu}
             firstAttachmentName={props.firstAttachmentName}
           />
         ),
@@ -827,8 +834,8 @@ function MessageMenu(props: MessageMenuProps) {
 
   const hasItems = groups.length > 0;
   useLayoutEffect(() => {
-    if (!hasItems) onClose();
-  }, [hasItems, onClose]);
+    if (!hasItems) dismissMenu();
+  }, [hasItems, dismissMenu]);
   if (!hasItems) return null;
 
   const side = popOutSide(anchor);
@@ -846,14 +853,14 @@ function MessageMenu(props: MessageMenuProps) {
               initialFocus: false,
               returnFocusOnDeactivate: false,
               clickOutsideDeactivates: () => {
-                onClose();
+                dismissMenu();
                 return true;
               },
               escapeDeactivates: (event) => {
                 if (event.target instanceof Element && event.target.closest('[role="menu"]')) {
-                  props.onEscape();
+                  props.keepOpenerMounted();
                 }
-                onClose();
+                dismissMenu();
                 return true;
               },
             }}
@@ -1265,6 +1272,12 @@ export function Message({
   const canEdit = !!onEditId && confirmed && canEditMessageEvent(client, textEvent);
   const startEdit = () => onEditId?.(textEvent.getId() ?? eventId);
   const dismissMenu = useCallback(() => setMenuAnchor(undefined), []);
+  const keepMenuOpenerMounted = () => {
+    const opener = menuOpener.current;
+    if (opener && !opener.fromTap && toolbarRef.current?.contains(opener.element)) {
+      setFocusInside(true);
+    }
+  };
   const restoreMenuOpener = () => {
     const opener = menuOpener.current;
     setFocusInside(!opener?.fromTap);
@@ -1551,13 +1564,7 @@ export function Message({
         onOpenInOriginalThread={onOpenInOriginalThread}
         onForkClick={onForkClick}
         onForkToRoomClick={onForkToRoomClick}
-        onEscape={() => {
-          const opener = menuOpener.current;
-          // Keep More Options mounted until the overlay restores focus to it.
-          if (opener && !opener.fromTap && toolbarRef.current?.contains(opener.element)) {
-            setFocusInside(true);
-          }
-        }}
+        keepOpenerMounted={keepMenuOpenerMounted}
         onClose={dismissMenu}
       />
     );

@@ -170,7 +170,8 @@ function SettingsMenuList({ items, activePage, onSelect }: SettingsMenuListProps
                 key={page}
                 size="300"
                 radii="400"
-                variant="Background"
+                variant={current ? 'Primary' : 'Background'}
+                fill={current ? 'Soft' : 'None'}
                 className={SettingsNavRow}
                 before={<Icon size="100" src={icon} />}
                 aria-pressed={current}
