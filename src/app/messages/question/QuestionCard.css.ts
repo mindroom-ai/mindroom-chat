@@ -316,6 +316,7 @@ export const RecommendedMarker = style([
     gridColumn: '1 / -1',
     fontSize: toRem(11),
     selectors: {
+      '[data-question-card]:not([data-question-answerable]) &': markerLine,
       [`${stacked} &`]: {
         ...markerLine,
         color: color.Primary.OnContainer,

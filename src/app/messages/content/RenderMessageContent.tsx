@@ -115,6 +115,8 @@ type RenderMessageContentProps = BodyOptions & {
   outlineAttachment?: boolean;
   /** Shown in another thread's view (a fork's prefix): its cards offer no decisions there. */
   readOnly?: boolean;
+  /** A timeline row can route the recommended-answer shortcut. */
+  recommendationShortcut?: boolean;
   /** Glance only: no plugin controls, outbound actions, URL previews or media hydration. */
   passive?: boolean;
   passiveApprovals?: ToolCallMessage['passiveApprovals'];
@@ -169,6 +171,7 @@ function CoreMessageContent({
   failedSend,
   hydrateLongText,
   readOnly,
+  recommendationShortcut,
   passive,
   passiveApprovals,
   disableRunErrorUi,
@@ -272,6 +275,7 @@ function CoreMessageContent({
     wrapTextBody,
     hydrateLongText,
     readOnly,
+    recommendationShortcut,
     passive,
     disableRunErrorUi,
   });

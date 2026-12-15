@@ -78,11 +78,13 @@ describe('QuestionCard', () => {
     {
       sender = AGENT,
       readOnly = false,
+      recommendationShortcut,
       relationsOf,
       originalContent = content,
     }: {
       sender?: string;
       readOnly?: boolean;
+      recommendationShortcut?: boolean;
       relationsOf?: () => unknown;
       originalContent?: IContent;
     } = {}
@@ -132,6 +134,7 @@ describe('QuestionCard', () => {
               htmlReactParserOptions={{}}
               linkifyOpts={{}}
               readOnly={readOnly}
+              recommendationShortcut={recommendationShortcut}
               wrapTextBody={(body) => <div data-find-searchable="body">{body}</div>}
             />
           </ClientConfigProvider>
@@ -167,11 +170,13 @@ describe('QuestionCard', () => {
     async (key) => {
       answerQuestion.mockResolvedValue(undefined);
       const content = questionContent(QUESTION_HTML, '🟢');
-      render(content);
+      render(content, [], { recommendationShortcut: true });
       expect(buttons().map((button) => button.getAttribute('data-question-recommended'))).toEqual([
         null,
         '',
       ]);
+      expect(buttons()[1]?.hasAttribute('aria-keyshortcuts')).toBe(true);
+      expect(buttons()[1]?.querySelector('kbd')).not.toBeNull();
       expect(buttons()).toHaveLength(2);
       expect(answerQuestion).not.toHaveBeenCalled();
       await act(async () => buttons()[key === '🔴' ? 0 : 1]?.click());
@@ -189,9 +194,24 @@ describe('QuestionCard', () => {
     }
   );
 
+  it('keeps previews clickable and labels the recommendation without a shortcut', async () => {
+    answerQuestion.mockResolvedValue(undefined);
+    render(questionContent(QUESTION_HTML, '🟢'));
+    const green = buttons()[1]!;
+    expect(green.textContent).toContain('Recommended');
+    expect(green.hasAttribute('aria-keyshortcuts')).toBe(false);
+    expect(green.querySelector('kbd')).toBeNull();
+    expect(card()?.hasAttribute('data-question-answerable')).toBe(false);
+    await act(async () => green.click());
+    expect(answerQuestion).toHaveBeenCalledOnce();
+  });
+
   it('leaves the original question options, but not the shortcut, after an edit drops the payload', () => {
     const originalContent = questionContent(QUESTION_HTML, '🟢');
-    render({ msgtype: 'm.text', body: 'Please pick a color.' }, [], { originalContent });
+    render({ msgtype: 'm.text', body: 'Please pick a color.' }, [], {
+      originalContent,
+      recommendationShortcut: true,
+    });
     expect(buttons().map((button) => button.textContent)).toEqual(['🔴Red', '🟢Green']);
     expect(card()?.querySelector('[aria-keyshortcuts]')).toBeNull();
     expect(answerQuestion).not.toHaveBeenCalled();

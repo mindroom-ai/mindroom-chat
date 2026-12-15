@@ -859,6 +859,7 @@ export const useTimelineMessageFeature = ({
         roomId: eventRoom.roomId,
         threadId: rowThreadId ?? event.threadRootId,
         readOnly,
+        recommendationShortcut: true,
         displayName:
           eventRoom.getMember?.(event.getSender() ?? '')?.name ?? event.getSender() ?? '',
         msgType,

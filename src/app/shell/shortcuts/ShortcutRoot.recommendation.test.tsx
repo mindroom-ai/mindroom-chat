@@ -103,6 +103,7 @@ function Suggested({ name, choose }: { name: string; choose?: () => void }) {
   return (
     <section
       aria-label={name}
+      data-question-card="waiting"
       data-question-answerable={sourceId(name)}
       data-question-room={ROOM}
       data-question-asked-at={2}
@@ -171,6 +172,7 @@ it.each([
               mEvent={question}
               roomId={ROOM}
               threadId={threadId}
+              recommendationShortcut
               showText
             />
           }
@@ -208,7 +210,7 @@ it.each([
     answer.setStatus(EventStatus.SENDING);
     answer.setTxnId('answer');
     room.addPendingEvent(answer, 'answer');
-    expect(enter()).toBe(true);
+    expect(enter()).toBe(false); // Cancel the focused option's native click.
     rerender(view(openThread));
     screen.getByRole('textbox').focus();
     expect(enter()).toBe(true);
@@ -218,7 +220,8 @@ it.each([
       { addToState: false }
     );
     pdf.focus();
-    expect(enter()).toBe(true);
+    expect(enter()).toBe(false);
+    expect(enter({ ctrlKey: false })).toBe(true);
     expect(click).toHaveBeenCalledOnce();
     expect(fetchFn).not.toHaveBeenCalled();
 
@@ -265,7 +268,10 @@ it.each(['Linux', 'MacIntel'])(
     root.dataset.questionComposer = 'busy';
     container.querySelector<HTMLElement>('[data-message-scrollport]')!.focus();
     expect(enter(chord)).toBe(true); // Unfocused staged draft in this pane.
+    screen.getByText('Other Green').focus();
+    expect(enter(chord)).toBe(false); // Do not answer with the focused option either.
     root.dataset.questionComposer = 'idle';
+    expect(enter({ ...chord, repeat: true })).toBe(false);
     expect(choose).toHaveBeenCalledOnce();
   }
 );
@@ -377,6 +383,8 @@ it('uses the reading pane only, never another pane or a covered, ambiguous or of
   rerender(<Cards multiple covered />);
   viewport(1).focus();
   expect(enter()).toBe(true);
+  screen.getByText('Other Orange').focus();
+  expect(enter()).toBe(false);
   viewport(0).focus();
   hit.mockReturnValue(green);
   expect(enter()).toBe(true); // Even a question with no recommendation makes a choice ambiguous.
@@ -386,13 +394,13 @@ it('uses the reading pane only, never another pane or a covered, ambiguous or of
 
   const recommendation = green.closest('button')!;
   recommendation.disabled = true;
-  expect(enter()).toBe(true);
+  expect(enter()).toBe(false);
   recommendation.disabled = false;
   green.closest('section')!.setAttribute('data-offscreen', '');
-  expect(enter()).toBe(true);
+  expect(enter()).toBe(false);
   const dialog = renderDom(<div role="dialog" />);
   green.closest('section')!.removeAttribute('data-offscreen');
-  expect(enter()).toBe(true);
+  expect(enter()).toBe(false);
   dialog.unmount();
   expect(first).toHaveBeenCalledTimes(2);
   expect(beside).toHaveBeenCalledOnce();

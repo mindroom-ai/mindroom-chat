@@ -127,6 +127,7 @@ export type RenderAgentMessageContentOptions = {
   hydrateLongText?: boolean;
   /** Shown in another thread's view (a fork's prefix): its cards offer no decisions there. */
   readOnly?: boolean;
+  recommendationShortcut?: boolean;
   passive?: boolean;
   /** Disable RunErrorCard, fallback error stripping, and restart seams (e.g. search previews). */
   disableRunErrorUi?: boolean;
@@ -314,6 +315,7 @@ function AgentReplyBody({
               threadId={options.threadId}
               askedAt={options.contentRevisionTs}
               readOnly={options.readOnly}
+              recommendationShortcut={options.recommendationShortcut}
               passive={options.passive}
               showText={showText}
             />
@@ -326,6 +328,7 @@ function AgentReplyBody({
       options.threadId,
       options.contentRevisionTs,
       options.readOnly,
+      options.recommendationShortcut,
       options.passive,
     ]
   );

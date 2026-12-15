@@ -13,7 +13,10 @@ import { desktopBridge } from '../../lib/nativeShell';
 import { useOptionalMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { isTrustedMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { isAuxiliaryWindowPath } from '../../routes/pathUtils';
-import { answerVisibleRecommendation } from '../../shortcuts/answerVisibleRecommendation';
+import {
+  answerVisibleRecommendation,
+  isOptionInRecommendedQuestion,
+} from '../../shortcuts/answerVisibleRecommendation';
 import { hasFindTarget, runFindTarget } from '../../shortcuts/findTarget';
 import { useAtom, useSetAtom, useStore } from 'jotai';
 import { hasOpenOverlay } from '../../lib/openOverlay';
@@ -141,10 +144,10 @@ export function ShortcutRoot() {
           event.preventDefault();
           return;
         }
+        if (!matchesShortcut(event, 'answerRecommendedQuestion', context.apple)) return;
         // The focused control and Compact's Open beside have first refusal on this chord.
-        if (
+        const answered =
           !event.repeat &&
-          matchesShortcut(event, 'answerRecommendedQuestion', context.apple) &&
           findShortcut(event, {
             ...context,
             registered: (candidate) => candidate === 'answerRecommendedQuestion',
@@ -154,9 +157,9 @@ export function ShortcutRoot() {
           !store.get(instructionMicAtom) &&
           answerVisibleRecommendation(lastInteraction.current, (card) =>
             isCurrentRecommendation(mx, card)
-          )
-        )
-          event.preventDefault();
+          );
+        // A native Enter click must not answer the focused option when routing declines.
+        if (answered || isOptionInRecommendedQuestion(event.target)) event.preventDefault();
       },
       [composing, mx, store]
     )

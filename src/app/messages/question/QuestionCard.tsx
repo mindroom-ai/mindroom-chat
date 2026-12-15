@@ -30,6 +30,7 @@ type QuestionCardProps = {
   askedAt?: number;
   /** Shown in another thread's view (a fork's prefix): it answers nothing there. */
   readOnly?: boolean;
+  recommendationShortcut?: boolean;
   /** A peek shows the options as text rather than response controls. */
   passive?: boolean;
   /** Off when the reply's own text still shows the question, where the card adds only buttons. */
@@ -184,6 +185,7 @@ export function QuestionCard({
   threadId,
   askedAt = mEvent.replacingEvent()?.getTs() ?? mEvent.getTs(),
   readOnly = false,
+  recommendationShortcut = false,
   passive = false,
   showText,
 }: QuestionCardProps) {
@@ -252,6 +254,7 @@ export function QuestionCard({
   );
 
   const recommendation = canAnswer && !answer ? question.recommendedKey : undefined;
+  const showShortcut = recommendationShortcut && !pending;
 
   const optionsRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -286,7 +289,9 @@ export function QuestionCard({
       className={css.Card}
       aria-label={t('mindroomUi.messages.questionCard.title')}
       data-question-card={answer ? 'answered' : 'waiting'}
-      data-question-answerable={canAnswer && !answer ? eventId : undefined}
+      data-question-answerable={
+        recommendationShortcut && canAnswer && !answer ? eventId : undefined
+      }
       data-question-room={roomId}
       data-question-asked-at={askedAt}
     >
@@ -339,7 +344,7 @@ export function QuestionCard({
                       <bdi className={css.RecommendedMarker}>
                         {t('mindroomUi.messages.questionCard.recommended')}
                       </bdi>
-                      {!pending && (
+                      {showShortcut && (
                         <ShortcutHint
                           id="answerRecommendedQuestion"
                           className={css.Keycap}
@@ -381,7 +386,7 @@ export function QuestionCard({
               )}
               data-question-recommended={recommended ? '' : undefined}
               {...shortcutAttributes(
-                recommended && !pending ? 'answerRecommendedQuestion' : undefined
+                recommended && showShortcut ? 'answerRecommendedQuestion' : undefined
               )}
               aria-pressed={chosen}
               aria-expanded={chosen ? peek : undefined}

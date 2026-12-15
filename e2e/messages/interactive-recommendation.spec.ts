@@ -85,12 +85,20 @@ test('the agent room Threads view keeps thread Find and answers the exact recomm
   await expectHintBeside(recommended, ANSWER_LABEL);
 
   // Real Find goes to the thread-list toolbar here, not the message timeline.
-  await page.locator('[data-editable-name="RoomInput"]').click({ timeout: 10_000 });
+  const composer = page.locator('[data-editable-name="RoomInput"]');
+  await composer.click({ timeout: 10_000 });
   await page.keyboard.press('ControlOrMeta+f');
   const search = page.locator('[data-room-thread-overview] [data-search-input]');
   await expect(search).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(search).toHaveCount(0);
+
+  // A draft blocks the chord without activating the focused option's native Enter click.
+  await composer.fill('Unsent draft');
+  await expect(page.locator('[data-question-composer="busy"]')).toBeVisible();
+  await card.getByRole('button', { name: 'PDF' }).press(CHORD);
+  await composer.fill('');
+  await expect(page.locator('[data-question-composer="idle"]')).toBeVisible();
 
   await row.focus();
   await expect(row).toBeFocused();
