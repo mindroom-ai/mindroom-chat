@@ -312,13 +312,34 @@ export class DictationSegmenter {
 
   private scheduleDrain(): Promise<void> {
     if (this.drainPromise) return this.drainPromise;
+    let failed = false;
     this.drainPromise = Promise.resolve()
       .then(() => this.drainLoop())
+      .catch((error: unknown) => {
+        failed = true;
+        // New requests must not join this failed drain before the finally handler runs.
+        this.drainPromise = null;
+        let rejectedBarrier = false;
+        for (let i = 0; i < this.pending.length;) {
+          const item = this.pending[i];
+          if (item?.kind === 'flush' && !item.cancelled) {
+            this.pending.splice(i, 1);
+            item.reject(error);
+            rejectedBarrier = true;
+          } else {
+            i += 1;
+          }
+        }
+        if (!rejectedBarrier) throw error;
+      })
       .finally(() => {
+        if (failed) return undefined;
         this.drainPromise = null;
         if (this.scorer && this.pending.length > 0) return this.scheduleDrain();
         return undefined;
       });
+    // Observe fire-and-forget failures without changing the promise returned to VAD callers.
+    void this.drainPromise.catch(() => undefined);
     return this.drainPromise;
   }
 
