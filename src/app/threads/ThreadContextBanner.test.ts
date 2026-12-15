@@ -521,7 +521,9 @@ describe('ThreadContextBanner rendering', () => {
     expect(banner().props.draggable).toBe(true);
     const data = new Map<string, string>();
     const dataTransfer = {
-      setData: (key: string, value: string) => data.set(key, value),
+      setData: (key: string, value: string) => {
+        data.set(key, value);
+      },
       getData: (key: string) => data.get(key) ?? '',
     } as DataTransfer;
     banner().props.onDragStart({ currentTarget, target: currentTarget, dataTransfer });
