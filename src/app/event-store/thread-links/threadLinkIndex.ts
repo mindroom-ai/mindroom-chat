@@ -106,7 +106,12 @@ function createThreadLinkIndex(mx: MatrixClient) {
     const owned = getThreadRootCandidate(room, eventId);
     if (owned?.isRedacted()) return undefined;
     const copy = detached.get(keyOf(roomId, eventId))?.copy;
-    return owned && held.observed.has(owned) && !isUnreadableYet(owned) ? owned : copy;
+    // A thread summary refresh can replace its root model before emitting Thread.Update.
+    // The room already holds a readable copy of this observed root; don't drop its links
+    // just because the SDK replaced the object for the same confirmed event.
+    return owned && (held.observed.has(owned) || held.roots.has(eventId)) && !isUnreadableYet(owned)
+      ? owned
+      : copy;
   };
   const visibleEvent = (roomId: string, eventId: string) => {
     const found = event(roomId, eventId);

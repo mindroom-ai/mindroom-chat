@@ -1,6 +1,7 @@
 import { ClientEvent, MatrixEvent, Room, createClient, type IEvent } from 'matrix-js-sdk';
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
+import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { describe, expect, it, vi } from 'vitest';
 import fixture from '../../matrix/protocol/__fixtures__/thread-links-v1.json';
 import {
@@ -118,6 +119,67 @@ describe('connected conversations', () => {
     expect(read(notes)[0]?.evidence[0]).toMatchObject({ here: '$crossSent', there: '$suggestion' });
     redact('$suggestion');
     expect(read()).toEqual([]);
+  });
+
+  it('keeps an observed counterpart readable during an SDK root refresh', () => {
+    const support = Thread.hasServerSideSupport;
+    Thread.hasServerSideSupport = FeatureSupport.Stable;
+    try {
+      const { index, put, read, rooms, event } = setup();
+      const room = rooms[0]!;
+      const original = event({
+        event_id: planning.threadId,
+        type: 'm.room.message',
+        content: { msgtype: 'm.text', body: 'Planning' },
+      });
+      const thread = room.createThread(planning.threadId, original, [], false);
+      index.record(original);
+      put(fixture.sameRoomOrigin);
+      expect(read({ roomId: local, threadId: '$started' })).toHaveLength(1);
+      const listed = event({
+        ...original.event,
+        unsigned: {
+          'm.relations': {
+            'm.thread': { count: 1, latest_event: index.event(local, '$suggestion')!.event },
+          },
+        },
+      });
+      thread.refreshListedRoot(listed);
+      expect(thread.rootEvent).toBe(listed);
+      // Opening the chip rerenders it and rechecks the counterpart before Thread.Update.
+      expect(index.root(planning) === listed, 'readable SDK root during refresh').toBe(true);
+    } finally {
+      Thread.hasServerSideSupport = support;
+    }
+  });
+
+  it('recovers an opaque origin on an explicit source visit, not by probing from the destination', async () => {
+    const { mx, put, read, rooms } = setup();
+    const marker: IEvent = { ...fixture.crossRoomMarker, origin_server_ts: 1, unsigned: {} };
+    const relations = vi.spyOn(mx, 'fetchRelations').mockImplementation(async (roomId) => ({
+      chunk: roomId === local ? [marker] : [],
+    }));
+    const point = vi.spyOn(mx, 'fetchRoomEvent');
+    const visit = new AbortController();
+    try {
+      put(fixture.crossRoomOrigin);
+      primeThreadLinks(mx, rooms[1]!, notes.threadId, visit.signal);
+      await relations.mock.results[0]?.value;
+      expect(relations.mock.calls.map(([roomId, root]) => [roomId, root])).toEqual([
+        [remote, notes.threadId],
+      ]);
+      expect(read(notes)).toEqual([]);
+      primeThreadLinks(mx, rooms[0]!, planning.threadId, visit.signal);
+      await vi.waitFor(() =>
+        expect(read(notes)[0]?.evidence).toMatchObject([
+          { kind: 'sent', here: '$crossSent', there: '$suggestion', outgoing: false },
+        ])
+      );
+      expect(relations).toHaveBeenCalledTimes(2);
+      expect(point).not.toHaveBeenCalled();
+    } finally {
+      visit.abort();
+    }
   });
 
   it('recomputes actual references through backfill, edits, replacement redaction and deletion, preserving other evidence', () => {
