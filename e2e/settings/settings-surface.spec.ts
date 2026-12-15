@@ -156,15 +156,11 @@ const surfaceOf = (dialog: Locator) =>
  * The dialog's surface over the menu column: how much the room behind shows through, and the
  * lowest contrast an inactive menu name has against it.
  */
-const menuBackdrop = (dialog: Locator, account: Locator) =>
+const menuBackdrop = (nav: Locator) =>
   surfaceShowThrough(
-    dialog.page(),
-    dialog,
-    dialog
-      .getByRole('navigation', { name: 'Settings' })
-      .getByRole('button', { name: 'Notifications', exact: true })
-      .locator('> :last-child'),
-    account.locator('xpath=ancestor::nav[1]')
+    nav.page(),
+    nav,
+    nav.getByRole('button', { name: 'Notifications', exact: true }).locator('> :last-child')
   );
 
 /**
@@ -210,7 +206,7 @@ const checkSurface = async (
         .boundingBox())!;
       expect(Math.min(close.width, close.height)).toBeGreaterThanOrEqual(32);
       const surface = await surfaceOf(dialog);
-      const backdrop = await menuBackdrop(dialog, account);
+      const backdrop = await menuBackdrop(nav);
       if (SHOTS) {
         const box = (await dialog.boundingBox())!;
         await page.screenshot({

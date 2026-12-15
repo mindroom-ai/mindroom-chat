@@ -183,6 +183,13 @@ test('at 150% Page Zoom search results fit and can be cleared by clicking', asyn
   await expect(dialog.getByRole('listbox')).toHaveCount(0);
   await expect(menuButton(dialog, 'Account')).toBeVisible();
   await expect(clear).toHaveCount(0);
+
+  // The sticky breadcrumb must leave space to reach Page Zoom and undo the zoom.
+  await page.setViewportSize({ width: 800, height: 180 });
+  await zoom.evaluate((button) => button.scrollIntoView({ block: 'start' }));
+  await zoom.click({ timeout: 5_000 });
+  await page.getByRole('menuitemradio', { name: '100%', exact: true }).click();
+  await expect(page.locator('html')).toHaveCSS('font-size', '16px');
 });
 
 test('a search result in an Advanced fold opens the fold; arrow keys move through results', async ({
