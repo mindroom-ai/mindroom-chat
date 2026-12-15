@@ -107,16 +107,12 @@ export const useRoomMessageRenderers = ({
         if (!senderId) return;
         evt.stopPropagation();
         const { nativeEvent } = evt;
-        const row = opener.closest('[data-message-id]');
         // WebKit can focus the message row on a mouse click. Let the profile trap save the sender.
-        if (
-          evt.detail > 0 &&
-          'pointerType' in nativeEvent &&
-          nativeEvent.pointerType === 'mouse' &&
-          row &&
-          row === opener.ownerDocument.activeElement
-        ) {
-          opener.focus({ preventScroll: true });
+        if (evt.detail > 0 && 'pointerType' in nativeEvent && nativeEvent.pointerType === 'mouse') {
+          const row = opener.closest('[data-message-id]');
+          if (row && row === opener.ownerDocument.activeElement) {
+            opener.focus({ preventScroll: true });
+          }
         }
         openUserProfile(targetRoomId, spaceRoomId, senderId, opener.getBoundingClientRect());
       };
