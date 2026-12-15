@@ -132,7 +132,8 @@ test('a new first card appears without shifting a long column away from the top'
   const column = page.locator('[data-compact-column-body="needsYou"]');
   await expect(column.locator('[data-thread-root-id="$thread-100"]')).toBeInViewport();
   await page.getByRole('button', { name: 'Receive a new card' }).click();
-  await expect(column.locator('[data-thread-root-id="$thread-99"]')).toBeInViewport({ ratio: 0.98 });
+  const incoming = column.locator('[data-thread-root-id="$thread-99"]');
+  await expect(incoming).toBeInViewport({ ratio: 0.98 });
   expect(await column.evaluate((el) => el.scrollTop)).toBe(0);
 });
 
@@ -156,7 +157,7 @@ test('a live insertion keeps an offscreen focused card without moving the reader
 
   const arrival = page.getByRole('button', { name: 'Receive a new card' });
   // A live arrival does not take focus the way a user click on the fixture control would.
-  await arrival.evaluate((button) => button.click());
+  await arrival.evaluate((button: HTMLButtonElement) => button.click());
   await expect(arrival).toBeDisabled();
   await expect(first).toBeFocused();
   await expect(last).toBeInViewport({ ratio: 0.98 });
