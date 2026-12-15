@@ -20,7 +20,9 @@ import {
 import { SettingsPageFrame, type SettingsPageProps } from '../../ui/settings/SettingsPageFrame';
 import { SettingsSection } from '../../ui/settings/SettingsSection';
 import { AdvancedFold } from '../../ui/settings/AdvancedFold';
-import { ChoiceButton } from '../../ui/settings/ChoiceButton';
+import { ChoiceButton, type Choice } from '../../ui/settings/ChoiceButton';
+import { SettingScopeLabel } from '../../ui/settings/SettingScopeLabel';
+import { AppearanceChoice } from './Appearance.css';
 
 export const LAYOUT_CHOICES = [
   [MessageLayout.Modern, 'options.messageLayout.modern'],
@@ -77,6 +79,31 @@ const SYSTEM_PICKS: ThemePick[] = [
   },
 ];
 
+function AppearanceChoiceTile<V extends string | number>({
+  focusId,
+  label,
+  description,
+  ...choice
+}: {
+  focusId: string;
+  label: string;
+  description?: string;
+  value: V;
+  choices: readonly Choice<V>[];
+  onChoose: (value: V) => void;
+}) {
+  return (
+    <SettingTile
+      focusId={focusId}
+      showScope={false}
+      wrapAfter
+      title={label}
+      description={description}
+      after={<ChoiceButton {...choice} className={AppearanceChoice} label={label} />}
+    />
+  );
+}
+
 /** One theme picker tile; the fixed theme explains when it applies. */
 function ThemePickTile({ pick }: { pick: ThemePick }) {
   const { t } = useTranslation();
@@ -95,23 +122,18 @@ function ThemePickTile({ pick }: { pick: ThemePick }) {
   const offered = THEMES.filter((theme) => pick.kind === undefined || theme.kind === pick.kind);
 
   return (
-    <SettingTile
+    <AppearanceChoiceTile
       focusId={pick.focusId}
-      title={title}
+      label={title}
       description={
         pick.kind === undefined ? t('settings.general.appearance.themeDescription') : undefined
       }
-      after={
-        <ChoiceButton
-          label={title}
-          value={picked ?? pick.fallback}
-          choices={offered.map((theme) => ({
-            value: theme.id,
-            label: t(`options.themeName.${theme.name}`),
-          }))}
-          onChoose={setPicked}
-        />
-      }
+      value={picked ?? pick.fallback}
+      choices={offered.map((theme) => ({
+        value: theme.id,
+        label: t(`options.themeName.${theme.name}`),
+      }))}
+      onChoose={setPicked}
     />
   );
 }
@@ -131,6 +153,7 @@ function ThemeSection() {
     <SettingsSection title={t('settings.general.appearance.theme')}>
       <SettingTile
         focusId="systemTheme"
+        showScope={false}
         title={systemTitle}
         description={t('settings.general.appearance.systemThemeDescription')}
         after={
@@ -156,20 +179,14 @@ function PageZoomTile() {
   const steps = PAGE_ZOOM_STEPS.includes(pageZoom)
     ? PAGE_ZOOM_STEPS
     : [...PAGE_ZOOM_STEPS, pageZoom].sort((a, b) => a - b);
-  const label = t('settings.general.appearance.pageZoom');
 
   return (
-    <SettingTile
+    <AppearanceChoiceTile
       focusId="pageZoom"
-      title={label}
-      after={
-        <ChoiceButton
-          label={label}
-          value={pageZoom ?? PAGE_ZOOM_DEFAULT}
-          choices={steps.map((step) => ({ value: step, label: `${step}%` }))}
-          onChoose={setPageZoom}
-        />
-      }
+      label={t('settings.general.appearance.pageZoom')}
+      value={pageZoom ?? PAGE_ZOOM_DEFAULT}
+      choices={steps.map((step) => ({ value: step, label: `${step}%` }))}
+      onChoose={setPageZoom}
     />
   );
 }
@@ -177,20 +194,14 @@ function PageZoomTile() {
 function MessageLayoutTile() {
   const { t } = useTranslation();
   const [layout, setLayout] = useSetting(settingsAtom, 'messageLayout');
-  const label = t('settings.general.messages.messageLayout');
 
   return (
-    <SettingTile
+    <AppearanceChoiceTile
       focusId="messageLayout"
-      title={label}
-      after={
-        <ChoiceButton
-          label={label}
-          value={layout}
-          choices={LAYOUT_CHOICES.map(([value, key]) => ({ value, label: t(key) }))}
-          onChoose={setLayout}
-        />
-      }
+      label={t('settings.general.messages.messageLayout')}
+      value={layout}
+      choices={LAYOUT_CHOICES.map(([value, key]) => ({ value, label: t(key) }))}
+      onChoose={setLayout}
     />
   );
 }
@@ -198,20 +209,14 @@ function MessageLayoutTile() {
 function MessageSpacingTile() {
   const { t } = useTranslation();
   const [spacing, setSpacing] = useSetting(settingsAtom, 'messageSpacing');
-  const label = t('settings.general.messages.messageSpacing');
 
   return (
-    <SettingTile
+    <AppearanceChoiceTile
       focusId="messageSpacing"
-      title={label}
-      after={
-        <ChoiceButton
-          label={label}
-          value={spacing}
-          choices={SPACING_CHOICES.map(([value, key]) => ({ value, label: t(key) }))}
-          onChoose={setSpacing}
-        />
-      }
+      label={t('settings.general.messages.messageSpacing')}
+      value={spacing}
+      choices={SPACING_CHOICES.map(([value, key]) => ({ value, label: t(key) }))}
+      onChoose={setSpacing}
     />
   );
 }
@@ -224,6 +229,7 @@ export function Appearance({ requestClose }: SettingsPageProps) {
     <SettingsPageFrame
       title={t('settings.general.appearance.sectionTitle')}
       requestClose={requestClose}
+      summary={<SettingScopeLabel id="systemTheme" />}
     >
       <ThemeSection />
       <SettingsSection title={t('featureUi.settings.sections.display')}>

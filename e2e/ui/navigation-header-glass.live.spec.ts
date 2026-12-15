@@ -250,12 +250,18 @@ for (const [themeId, width] of [
         .getByRole('button', { name: 'Appearance', exact: true })
         .locator('xpath=ancestor::*[@data-y-scrollbar-width][1]')
         .locator('header');
-      await expectFloatingNavHeader(settingsHeader, { inheritsPanelTint: true });
+      const settingsScroll = await expectFloatingNavHeader(settingsHeader, { solidOnScroll: true });
       await page.setViewportSize({ width, height: 360 });
-      const settingsScroll = await expectFloatingNavHeader(settingsHeader, {
-        inheritsPanelTint: true,
+      await settingsScroll.evaluate((element) => {
+        element.scrollTop = 180;
       });
-      await expectInsetScrollbar(page, settingsScroll, settingsHeader);
+      expect(await settingsScroll.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+      await expectFloatingNavHeader(settingsHeader, { solidOnScroll: true });
+      await expectInsetScrollbar(
+        page,
+        settingsScroll,
+        settingsScroll.locator('[data-page-scroll-header]')
+      );
       const logout = (await page
         .getByRole('button', { name: 'Logout', exact: true })
         .boundingBox())!;
