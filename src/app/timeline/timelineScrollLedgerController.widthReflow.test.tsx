@@ -104,12 +104,14 @@ const mount = ({
   });
   scroll.getBoundingClientRect = vi.fn(() => new DOMRect(0, 0, layout.width, layout.height));
   const observers: ResizeObserverCallback[] = [];
+  let spacerObserver: ResizeObserverCallback | undefined;
   vi.stubGlobal(
     'ResizeObserver',
     class {
       constructor(private readonly report: ResizeObserverCallback) {}
       observe(element: Element) {
         if (element === scroll) observers.push(this.report);
+        if (element === topSpacer) spacerObserver = this.report;
       }
       unobserve() {}
       disconnect() {}
@@ -289,6 +291,8 @@ const mount = ({
     layout,
     reportWidth: () => reportWidth(pinFooter ? 1 : 0),
     reportFooter: () => reportWidth(0),
+    reportTopSpacer: () =>
+      spacerObserver!([{ target: topSpacer! } as ResizeObserverEntry], {} as ResizeObserver),
     scroll,
     widthReflow: widthReflowRef.current,
     unmount: () => flushSync(() => root.unmount()),
@@ -931,6 +935,41 @@ it.each([
     }
   }
 );
+
+it('keeps a detached reading anchor when only the top spacer shrinks before a width change', async () => {
+  const timeline = mount({
+    pinFooter: true,
+    initialTop: 3618,
+    stickyHeaderHeight: 88,
+    topSpacerHeight: 133,
+  });
+  const { scroll, layout } = timeline;
+  const gap = () => scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop;
+  const readingRowY = () => {
+    const row = scroll.querySelector<HTMLElement>('[data-index="35"]')!;
+    return layout.listTop + Number(row.dataset.start) - scroll.scrollTop;
+  };
+  try {
+    expect(gap()).toBe(3);
+    layout.topSpacerHeight -= 1;
+    layout.listTop -= 1;
+    layout.extraHeight -= 1;
+    timeline.reportTopSpacer();
+    timeline.commit();
+    expect(scroll.scrollTop).toBe(3618);
+    expect(gap()).toBe(2);
+    const beforeRewrap = readingRowY();
+
+    layout.width = 650;
+    timeline.reportFooter();
+    timeline.commit();
+    await vi.advanceTimersByTimeAsync(TWO_FRAMES_MS);
+    expect(timeline.followLatestRows).not.toHaveBeenCalled();
+    expect(readingRowY()).toBe(beforeRewrap);
+  } finally {
+    timeline.unmount();
+  }
+});
 
 it('reprices a held live end when a top spacer grows before the width observer reports', () => {
   const timeline = mount({

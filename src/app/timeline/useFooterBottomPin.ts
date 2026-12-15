@@ -58,10 +58,13 @@ export function useFooterBottomPin(
       const nextViewHeight = scroll.clientHeight;
       const nextViewWidth = scroll.getBoundingClientRect().width;
       const topGrowth = nextSpacerHeight - spacerHeight;
-      const covered = nextInset - inset + topGrowth + (viewHeight - nextViewHeight);
-      const rewrapped = nextViewWidth !== viewWidth;
-      inset = nextInset;
       spacerHeight = nextSpacerHeight;
+      const rewrapped = nextViewWidth !== viewWidth;
+      // A spacer-only shrink can close the gap without the reader scrolling toward the end.
+      if (topGrowth < 0 && !rewrapped && nextInset === inset && nextViewHeight === viewHeight)
+        return;
+      const covered = nextInset - inset + topGrowth + (viewHeight - nextViewHeight);
+      inset = nextInset;
       viewHeight = nextViewHeight;
       viewWidth = nextViewWidth;
       // Capture before an inset-first report moves the scroller. A late top spacer report
