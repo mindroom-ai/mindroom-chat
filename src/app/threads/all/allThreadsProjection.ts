@@ -57,22 +57,11 @@ const roomInputs = (
   };
 };
 
-const threadInputs = (
-  room: RoomSnapshot['room'],
-  userId: string,
-  id: string,
-  change: number,
-  live?: CrossRoomThreadIndexEntry,
-  row?: AllThreadsRow
-) => {
+const threadInputs = (room: RoomSnapshot['room'], userId: string, id: string) => {
   const thread = room.getThread(id);
   const timeline = thread?.getUnfilteredTimelineSet().getLiveTimeline();
   const knownRoot = room.findEventById(id);
   return {
-    live,
-    change,
-    replies: row?.replies,
-    local: row?.local,
     root: thread?.rootEvent,
     knownRoot,
     rootRedacted: knownRoot?.isRedacted(),
@@ -106,7 +95,15 @@ const detachedRevisions = (room: RoomSnapshot['room'], local: AllThreadsLocalEve
     }
   );
 
+const rowInputs = (change: number, live?: CrossRoomThreadIndexEntry, row?: AllThreadsRow) => ({
+  change,
+  live,
+  replies: row?.replies,
+  local: row?.local,
+});
+
 type Projection = {
+  row: ReturnType<typeof rowInputs>;
   inputs: ReturnType<typeof threadInputs>;
   schedule: ReturnType<typeof getThreadScheduledStatus>;
   detached: readonly unknown[] | undefined;
@@ -127,7 +124,7 @@ export const createCheckpointProjections = () => {
     invalidateRoom: (snapshot: RoomSnapshot) => rooms.delete(snapshot),
     invalidateFact: (snapshot: RoomSnapshot, fact: AllThreadsFact) =>
       rooms.get(snapshot)?.rows.delete(fact),
-    forRoom(snapshot: RoomSnapshot, userId: string, now: number) {
+    forRoom(snapshot: RoomSnapshot, userId: string, now: number, validate = true) {
       const { room } = snapshot;
       const { roomId } = room;
       const { statusMap, nextExpiryTs } = getRoomThreadSchedules(room);
@@ -157,14 +154,16 @@ export const createCheckpointProjections = () => {
           live?: CrossRoomThreadIndexEntry,
           row?: AllThreadsRow
         ) {
-          const inputs = threadInputs(room, userId, id, change(roomId, id), live, row);
+          const observed = rowInputs(change(roomId, id), live, row);
+          let inputs: ReturnType<typeof threadInputs> | undefined;
           const schedule = getThreadScheduledStatus(statusMap, id);
-          const detached = inputs.local && detachedRevisions(room, inputs.local);
+          const detached = observed.local && detachedRevisions(room, observed.local);
           const reusable = !hasPendingThreadTags(roomId, id);
           const cached = fact && reusable && rows.get(fact);
           if (
             cached &&
-            sameInputs(cached.inputs, inputs) &&
+            sameInputs(cached.row, observed) &&
+            (!validate || sameInputs(cached.inputs, (inputs = threadInputs(room, userId, id)))) &&
             (cached.detached === detached ||
               (cached.detached?.length === detached?.length &&
                 detached?.every((value, i) => Object.is(value, cached.detached?.[i])))) &&
@@ -172,6 +171,7 @@ export const createCheckpointProjections = () => {
             now < (cached.result.waitsUntil ?? Infinity)
           )
             return cached.result;
+          inputs ??= threadInputs(room, userId, id);
           reader ??= createCheckpointRoomReader(
             room,
             userId,
@@ -181,8 +181,8 @@ export const createCheckpointProjections = () => {
           const result = reader(fact, live, row?.local, row?.replies);
           const key = result.next?.fact ?? fact;
           if (key && reusable) {
-            if (result.next) inputs.replies = result.next.replies;
-            rows.set(key, { inputs, schedule, detached, result });
+            if (result.next) observed.replies = result.next.replies;
+            rows.set(key, { row: observed, inputs, schedule, detached, result });
           }
           return result;
         },

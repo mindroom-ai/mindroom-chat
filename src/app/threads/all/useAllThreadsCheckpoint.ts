@@ -31,6 +31,7 @@ import {
   getCrossRoomThreadIndexKey,
   type CrossRoomThreadIndexEntry,
 } from '../cross-room/crossRoomThreadIndex';
+import { getThreadSignalChangeReader } from '../cross-room/threadSignalsReader';
 import type { LocalThreadSignalEvents } from '../cross-room/threadSignals';
 import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
 import { seedCompactColumnsPosition } from '../overview/useCompactColumnsBoard';
@@ -87,7 +88,7 @@ export function useAllThreadsCheckpoint({
   showLiveWhileRestoring?: boolean;
   scrollMemory: ScrollAnchorMemory;
   scopeKey: string;
-  roomsVersion: { metadata: number; roomReads?: number };
+  roomsVersion: { metadata: number; roomReads?: ReadonlyMap<string, number> };
   pinnedByRoom?: ReadonlyMap<string, readonly string[]>;
   memberVersion?: number;
   searchRoomIds?: ReadonlySet<string>;
@@ -265,11 +266,48 @@ export function useAllThreadsCheckpoint({
     },
     [visit]
   );
+  const published = useRef<{
+    visit: typeof visit;
+    fullInputs: readonly unknown[];
+    roomReads: typeof roomReads;
+    entries: readonly CrossRoomThreadIndexEntry[];
+    roots: ReadonlyMap<string, LocalThreadSignalEvents> | undefined;
+  }>(undefined);
   const merged = useMemo(() => {
-    // These notifications ask us to check the inputs below, not to discard sibling rows.
-    void [invalidation, memberVersion, metadata, pinnedByRoom, roomReads, windowVersion];
+    const fullInputs = [
+      global,
+      invalidation,
+      live,
+      memberVersion,
+      metadata,
+      mx,
+      paused,
+      pinnedByRoom,
+      ready,
+      roomById,
+      sessionId,
+      showLiveWhileRestoring,
+      userId,
+      windowVersion,
+    ];
+    const previous = published.current?.visit === visit ? published.current : undefined;
+    // Only take the scoped path when no other notification asked to check mutable SDK inputs.
+    const scoped =
+      global &&
+      !paused &&
+      previous &&
+      roomReads !== previous.roomReads &&
+      fullInputs.every((input, i) => Object.is(input, previous.fullInputs[i]));
+    const publication = { visit, fullInputs, roomReads };
     if (!ready || !sessionId)
-      return { entries: ready || paused || showLiveWhileRestoring ? live : [] };
+      return {
+        ...publication,
+        entries: ready || paused || showLiveWhileRestoring ? live : [],
+        roots: undefined,
+        catalogue: undefined,
+        signalVersions: undefined,
+        workflowDeadline: undefined,
+      };
     const now = Date.now();
     const entries = new Map<string, CrossRoomThreadIndexEntry>();
     const catalogue: Candidate[] = [];
@@ -282,6 +320,8 @@ export function useAllThreadsCheckpoint({
       rows.set(entry.threadRootId, entry);
     }
     const roots = new Map<string, LocalThreadSignalEvents>();
+    const signalVersions = new Map<string, number>();
+    const signalVersion = getThreadSignalChangeReader(mx);
     let workflowDeadline = Infinity;
     visit.rooms.forEach((snapshot, roomId) => {
       const { room } = snapshot;
@@ -298,7 +338,13 @@ export function useAllThreadsCheckpoint({
         if (!inputs.has(id)) inputs.set(id, undefined);
       });
       if (!inputs.size) return;
-      const project = visit.projections.forRoom(snapshot, userId, now);
+      signalVersions.set(roomId, signalVersion(roomId));
+      const project = visit.projections.forRoom(
+        snapshot,
+        userId,
+        now,
+        !scoped || roomReads?.get(roomId) !== previous.roomReads?.get(roomId)
+      );
       workflowDeadline = Math.min(workflowDeadline, project.deadline);
       let discover: ReturnType<typeof createThreadDiscoveryReader> | undefined;
       inputs.forEach((input, id) => {
@@ -333,13 +379,32 @@ export function useAllThreadsCheckpoint({
           catalogue.push({ snapshot, id, row: removed ? undefined : next });
       });
     });
-    return { entries: [...entries.values()], roots, catalogue, workflowDeadline };
+    const ordered = [...entries.values()];
+    const before = previous?.entries;
+    const beforeRoots = previous?.roots;
+    return {
+      ...publication,
+      catalogue,
+      workflowDeadline,
+      signalVersions,
+      entries:
+        before?.length === ordered.length && ordered.every((entry, i) => entry === before[i])
+          ? before
+          : ordered,
+      // Do not compare MatrixEvents by value: a new hydrated copy or revision is evidence.
+      roots:
+        beforeRoots?.size === roots.size &&
+        [...roots].every(([key, value]) => beforeRoots.get(key) === value)
+          ? beforeRoots
+          : roots,
+    };
   }, [
     global,
     invalidation,
     live,
     memberVersion,
     metadata,
+    mx,
     paused,
     pinnedByRoom,
     ready,
@@ -408,6 +473,7 @@ export function useAllThreadsCheckpoint({
   }, [flush, paused, sessionId]);
 
   useLayoutEffect(() => {
+    published.current = merged;
     // Replacing revoked snapshots in a mounted visit cannot make it warm again.
     if (space) forgetSpaceVisit(mx, space, visit, roomById);
     visit.rooms.forEach(({ room }, id) => {
@@ -475,6 +541,7 @@ export function useAllThreadsCheckpoint({
     firstReadPending:
       !!(space && visit.locationLease && roomById.size) && !paused && firstRead !== opened,
     roots: merged.roots,
+    signalVersions: merged.signalVersions,
     onListed: sessionId ? invalidateRoom : undefined,
     refresh: sessionId ? refreshWindow : undefined,
     onViewport: sessionId && visit.placement ? onViewport : undefined,

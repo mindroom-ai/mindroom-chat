@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
 import { useAtom, useAtomValue } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { getSpaceThreadsDraftKey, spaceThreadsHasDraftAtom } from '../../composer/roomInputDrafts';
@@ -36,7 +44,10 @@ import {
   crossRoomThreadIndexAtom,
   getCrossRoomThreadIndexKey,
 } from '../../threads/cross-room/crossRoomThreadIndex';
-import { getThreadSignalsReader } from '../../threads/cross-room/threadSignalsReader';
+import {
+  getThreadSignalChangeReader,
+  getThreadSignalsReader,
+} from '../../threads/cross-room/threadSignalsReader';
 import { getCompactRoomSectionsAtom } from '../../threads/overview/compactRoomSections';
 import { roomThreadFilterAtomFamily } from '../../threads/overview/roomThreadFilterState';
 import { useDebouncedThreadSearch } from '../../threads/overview/useDebouncedThreadSearch';
@@ -274,24 +285,48 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     }
     return [...ids];
   }, [activeRoomIds, allEntries, allowedRoomIds, outsideView, snoozeNow, waitingFilter]);
-  const { version: waitingSignalsVersion, refresh: refreshWaitingSignals } = useRoomSignalsVersion(
-    mx,
-    waitingRoomIds,
-    { enabled: !paused && !outsideView }
-  );
+  const { version: waitingNotification } = useRoomSignalsVersion(mx, waitingRoomIds, {
+    enabled: !paused && !outsideView,
+  });
 
   const invalidateCheckpoint = checkpoint.refresh;
-  const lastWaitingSignalsVersion = useRef(waitingSignalsVersion);
+  // An entry/receipt update can have covered this signal already. Filter against the
+  // evidence reconciled by the checkpoint, not the later notification about it.
+  const { signalVersions } = checkpoint;
+  const signalVersion = signalVersions && getThreadSignalChangeReader(mx);
+  const waitingSignalsVersion = signalVersions
+    ? waitingRoomIds.map((id) => signalVersions.get(id) ?? signalVersion?.(id)).join(',')
+    : waitingNotification;
+  const lastWaitingNotification = useRef(waitingNotification);
   useEffect(() => {
-    if (paused || lastWaitingSignalsVersion.current === waitingSignalsVersion) return;
-    lastWaitingSignalsVersion.current = waitingSignalsVersion;
+    if (paused || lastWaitingNotification.current === waitingNotification) return;
+    lastWaitingNotification.current = waitingNotification;
+    if (
+      waitingRoomIds.some(
+        (id) => signalVersions?.has(id) && signalVersions.get(id) !== signalVersion?.(id)
+      )
+    ) {
+      invalidateCheckpoint?.();
+    }
+  }, [
+    invalidateCheckpoint,
+    paused,
+    signalVersion,
+    signalVersions,
+    waitingNotification,
+    waitingRoomIds,
+  ]);
+
+  const [waitingDeadline, wakeWaiting] = useReducer((n: number) => n + 1, 0);
+  const refreshWaitingSignals = useCallback(() => {
+    wakeWaiting();
     invalidateCheckpoint?.();
-  }, [invalidateCheckpoint, paused, waitingSignalsVersion]);
+  }, [invalidateCheckpoint]);
 
   const result = useMemo(() => {
     void searchMemberVersion;
     void searchMetaVersion;
-    void waitingSignalsVersion;
+    void [waitingDeadline, waitingSignalsVersion];
     const filterNow = Math.max(timeNow, Date.now());
     return measureDeepTracePhase('spaceThreads.filterSort', () =>
       filterAndSortMultiRoomThreads({
@@ -341,6 +376,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     searchMemberVersion,
     searchMetaVersion,
     snoozeNow,
+    waitingDeadline,
     waitingSignalsVersion,
     timeNow,
   ]);
