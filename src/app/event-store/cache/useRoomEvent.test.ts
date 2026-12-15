@@ -221,9 +221,12 @@ describe('useRoomEvent', () => {
         await flushAsyncWork();
       });
       expect(resetQueries).toHaveBeenCalledTimes(2);
-      expect(fetchRoomEventMock).toHaveBeenLastCalledWith(second.roomId, '$reply', {
-        abortSignal: expect.any(AbortSignal),
-      });
+      const finalCalls = vi.mocked(matrixClientMock.fetchRoomEvent).mock.calls.slice(-2);
+      expect(finalCalls).toEqual([
+        [second.roomId, '$reply', { abortSignal: expect.any(AbortSignal) }],
+        [second.roomId, '$edit-4', { abortSignal: expect.any(AbortSignal) }],
+      ]);
+      expect(finalCalls[0]?.[2]?.abortSignal).toBe(finalCalls[1]?.[2]?.abortSignal);
     } finally {
       act(() => renderer?.unmount());
       stop();
