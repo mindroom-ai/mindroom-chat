@@ -79,6 +79,7 @@ type SavedEvent = {
 
 /** The SDK's sync accumulator, the saved timeline and current state of each joined room. */
 type SavedSync = {
+  getNextBatchToken(): string;
   joinRooms?: Record<
     string,
     {
@@ -275,6 +276,14 @@ export const keepRedactionsInSavedSync = (
       return;
     }
     dropWaitingSave();
+    const incoming = mx.store.getSyncToken();
+    const sync = getSavedSync(mx);
+    // The SDK advances its token before injecting events, then accumulates before SYNCING.
+    if (incoming && sync && incoming !== sync.getNextBatchToken()) {
+      if (isRedaction) redactionSinceSave = true;
+      else changeSinceSave = true;
+      return;
+    }
     saving = true;
     trimSavedSync(mx, redactedState);
     mx.store
@@ -326,7 +335,7 @@ export const keepRedactionsInSavedSync = (
     });
   };
 
-  // The SDK reports SYNCING once it has processed a batch, just before it decides to save.
+  // The SDK reports SYNCING after accumulating the batch, just before it decides to save.
   // A redaction a room takes without a synced event, such as one that comes with thread events
   // paginated back, only grows its record of redacted bundled edits (eventRevision.ts).
   const takenEdits = new WeakMap<Room, number>();

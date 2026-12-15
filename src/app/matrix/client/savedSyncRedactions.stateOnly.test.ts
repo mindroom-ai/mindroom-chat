@@ -20,6 +20,11 @@ import {
   MINDROOM_SCHEDULED_TASK_EVENT,
   SCHEDULED_TASK_EVENT_TYPES,
 } from '../protocol/scheduledTaskContract';
+import { keepUnthreadedReceiptEvents } from '../receiptReadTs';
+import {
+  keepEveryReceiptInSavedSync,
+  SAVED_THREAD_RECEIPT_TARGET_TS_KEY,
+} from './savedSyncReceipts';
 import { keepRedactionsInSavedSync, REDACTION_SAVE_GAP_MS } from './savedSyncRedactions';
 
 const ROOM = slot.room_id;
@@ -109,21 +114,25 @@ const syncFixture = () => {
       section = AFTER,
       limited = false,
       beforeAccumulate,
+      ephemeral = [],
     }: {
       section?: 'state' | typeof AFTER;
       limited?: boolean;
       beforeAccumulate?: () => Promise<void>;
+      ephemeral?: object[];
     } = {}
   ) => {
     const next_batch = `batch-${++batch}`;
     const join = {
       [section]: { events: stateEvents },
       timeline: { events, limited, prev_batch: next_batch },
+      ephemeral: { events: ephemeral },
     };
     const data = structuredClone({
       next_batch,
       rooms: { join: { [ROOM]: join } },
     }) as unknown as ISyncResponse;
+    mx.store.setSyncToken(next_batch);
     await api['processSyncResponse']({ catchingUp: false, nextSyncToken: next_batch }, data);
     await beforeAccumulate?.();
     accumulator.accumulate(data);
@@ -145,6 +154,48 @@ const syncFixture = () => {
   };
   return { mx, sync, save, wantsSave, reload, saved: () => saved };
 };
+
+it.each(['during sync', 'outside sync'] as const)(
+  'saves a late receipt proof against the complete batch when discovered %s',
+  async (when) => {
+    keepEveryReceiptInSavedSync();
+    const { mx, sync, save, wantsSave, saved } = syncFixture();
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    onTestFinished(() => clock.mockRestore());
+    onTestFinished(keepUnthreadedReceiptEvents(mx));
+    onTestFinished(keepRedactionsInSavedSync(mx));
+    wantsSave.mockImplementation(() => save.mock.calls.length === 0);
+    const receipt = {
+      type: 'm.receipt',
+      content: { $target: { 'm.read': { [ME]: { ts: 50, thread_id: ROOT } } } },
+    };
+    const room = await sync([message()], baseState, { ephemeral: [receipt] });
+    expect(saved().nextBatch).toBe('batch-1');
+    expect(saved().roomsData.join[ROOM]?.ephemeral.events).toEqual([receipt]);
+    save.mockClear();
+    clock.mockReturnValue(now + 5 * 60 * 1000 + 1);
+    const target = raw('$target', 'm.room.message', {
+      msgtype: 'm.text',
+      body: 'Thread reply',
+      'm.relates_to': { rel_type: 'm.thread', event_id: ROOT },
+    });
+    if (when === 'during sync') {
+      await sync([target]);
+      expect(save).toHaveBeenCalledExactlyOnceWith();
+      expect(saved().nextBatch).toBe('batch-2');
+    } else {
+      room.addKnownEvent(new MatrixEvent({ ...target, room_id: ROOM }));
+      expect(save).toHaveBeenCalledExactlyOnceWith(true);
+      expect(saved().nextBatch).toBe('batch-1');
+    }
+    expect(saved().roomsData.join[ROOM]?.ephemeral.events[0]?.content).toEqual({
+      $target: {
+        'm.read': { [ME]: { ts: 50, thread_id: ROOT, [SAVED_THREAD_RECEIPT_TARGET_TS_KEY]: 1 } },
+      },
+    });
+  }
+);
 
 it.each(['state', AFTER] as const)(
   'redacts state-only schedules and topic from %s',

@@ -279,7 +279,12 @@ describe('a reply above newer rows', () => {
     eventId = '$later';
     const receive = (userId: string) =>
       act(() => {
-        room.emit(RoomEvent.Receipt, synthesizeReceipt(userId, later, ReceiptType.Read), room);
+        room.emit(
+          RoomEvent.Receipt,
+          synthesizeReceipt(userId, later, ReceiptType.Read),
+          room,
+          true
+        );
       });
     receive('@neighbor:example.org');
     expect(result.current.shown).toBeDefined();

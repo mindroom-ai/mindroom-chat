@@ -504,6 +504,40 @@ describe('keepEveryReceiptInSavedSync', () => {
     expect(getThreadUnread(second, READER)).toBe(true);
   });
 
+  it('captures the acknowledged target after a newer optimistic receipt send fails', async () => {
+    const sync = new SyncAccumulator();
+    const { room, second, mx, receive } = await connect(sync);
+    receive('$acknowledged', { ts: 2500 });
+    expect(readSavedReceiptEventTs(receiptFrom(sync, '$acknowledged'))).toBeUndefined();
+
+    const send = vi.spyOn(mx.http, 'authedRequest').mockRejectedValue(new Error('offline'));
+    const optimistic = edit('$optimistic', 2600);
+    await markThreadFinishAsRead(mx, second, optimistic, false);
+    expect(send).toHaveBeenCalledOnce();
+    expect(
+      exactThreadReceiptState(room, READER, second.id, { knownEvents: [optimistic] }).readUpToTs
+    ).toBe(2600);
+    expect(receiptFrom(sync, '$optimistic')).toBeUndefined();
+
+    room.addKnownEvent(edit('$acknowledged', 2400));
+    expect(readSavedReceiptEventTs(receiptFrom(sync, '$acknowledged'))).toBe(2400);
+
+    const saved = sync.getJSON(true);
+    const reload = new SyncAccumulator();
+    reload.accumulate(
+      { next_batch: saved.nextBatch, rooms: saved.roomsData } as Parameters<
+        SyncAccumulator['accumulate']
+      >[0],
+      true
+    );
+    const warm = await connect(reload);
+    const events = reload.getJSON().roomsData.join[ROOM_ID]!.ephemeral.events;
+    trustSavedReceiptEvents(events);
+    warm.room.addEphemeralEvents(events.map((event) => new MatrixEvent(event)));
+    expect(warm.room.findEventById('$acknowledged')).toBeUndefined();
+    expect(getThreadUnread(warm.second, READER)).toBe(false);
+  });
+
   it('saves outgoing detached evidence only for a matching receipt from sync', async () => {
     const sync = new SyncAccumulator();
     const { room, second, mx, receive } = await connect(sync);

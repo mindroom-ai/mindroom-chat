@@ -111,10 +111,15 @@ const threadTargetTs = (
   };
 };
 
-const rememberReceipts = (receiptEvent: MatrixEvent, room: Room, userId: string | null): void => {
+const rememberReceipts = (
+  receiptEvent: MatrixEvent,
+  room: Room,
+  userId: string | null,
+  synthetic: boolean
+): void => {
   if (!userId) return;
-  const seen = seenReceipts.get(room) ?? new Map<string, SeenReceipt>();
-  seenReceipts.set(room, seen);
+  const seen = synthetic ? undefined : (seenReceipts.get(room) ?? new Map<string, SeenReceipt>());
+  if (seen) seenReceipts.set(room, seen);
   for (const [eventId, byType] of Object.entries(receiptEvent.getContent())) {
     if (!isRecord(byType)) continue;
     for (const type of readTypes) {
@@ -124,6 +129,8 @@ const rememberReceipts = (receiptEvent: MatrixEvent, room: Room, userId: string 
       const threadId = typeof data.thread_id === 'string' ? data.thread_id : '';
       const threaded = isThreadReceipt(threadId);
       if (data.thread_id === undefined) unthreadedReceiptEvents.set(data, eventId);
+      // The SDK already tracks optimistic reads. Only server receipts can advance saved proof.
+      if (!seen) continue;
       const key = seenReceiptKey(userId, type, threadId);
       const previous = seen.get(key);
       const candidate = outgoing.get(room)?.get(key);
@@ -176,8 +183,8 @@ const rememberReceipts = (receiptEvent: MatrixEvent, room: Room, userId: string 
 
 /** Capture before receipt and hydration listeners update their views. */
 export const keepUnthreadedReceiptEvents = (mx: MatrixClient): (() => void) => {
-  const onReceipt = (event: MatrixEvent, room: Room) =>
-    rememberReceipts(event, room, mx.getUserId());
+  const onReceipt = (event: MatrixEvent, room: Room, synthetic?: boolean) =>
+    rememberReceipts(event, room, mx.getUserId(), synthetic === true);
   const observe = (event: MatrixEvent) => {
     const room = mx.getRoom(event.getRoomId());
     if (room) captureReceiptTargets(room, event);
