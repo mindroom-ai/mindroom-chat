@@ -624,7 +624,7 @@ describe('Space navigation', () => {
     expect(rendered[0]?.props['data-space']).toBe(space);
     expect(rendered[0]?.props['data-sub-room']).toBeUndefined();
     const under = subRooms.renderRoom?.(rooms.of('!seedlings-trays:example.org'));
-    expect(React.isValidElement<{ subRoom?: boolean }>(under) && under.props.subRoom).toBe(true);
+    expect(React.isValidElement<{ inBranch?: boolean }>(under) && under.props.inBranch).toBe(true);
   });
 
   it('renders sub-space sections, scopes unread updates to collapsed headers, and keeps one shortcut list', () => {
@@ -1379,8 +1379,8 @@ describe('Space navigation', () => {
     expect(joinedRow.props['data-remove-from-space']).toBe(space);
     expect(designReviewRow.props['data-remove-from-space']).toBe(design);
     const subRoomEl = subRooms.renderRoom?.(rooms.of(designReview)) as
-      React.ReactElement<{ removeFromSpaceId?: string; subRoom?: boolean }> | undefined;
-    expect(subRoomEl?.props.subRoom).toBe(true);
+      React.ReactElement<{ removeFromSpaceId?: string; inBranch?: boolean }> | undefined;
+    expect(subRoomEl?.props.inBranch).toBe(true);
     expect(subRoomEl?.props.removeFromSpaceId).toBeUndefined();
 
     const headerAddMenu = renderer!.root.find(

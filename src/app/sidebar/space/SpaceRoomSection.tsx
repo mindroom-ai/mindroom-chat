@@ -338,7 +338,7 @@ export function SpaceRoomSection({
               previewPath={previewPath}
               renderRow={(child, inBranch, branch) =>
                 inBranch ? (
-                  <RoomNavItem {...spaceRoomProps(child)} subRoom inBranch branch={branch} />
+                  <RoomNavItem {...spaceRoomProps(child)} inBranch branch={branch} />
                 ) : (
                   <SortableRoomRow
                     {...spaceRoomProps(child)}

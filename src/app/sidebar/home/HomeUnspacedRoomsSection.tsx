@@ -162,7 +162,7 @@ export function HomeUnspacedRoomsSection({
                     previewPath={getHomeRoomPath}
                     renderRow={(child, inBranch, branch) =>
                       inBranch ? (
-                        <RoomNavItem {...rowProps(child)} subRoom inBranch branch={branch} />
+                        <RoomNavItem {...rowProps(child)} inBranch branch={branch} />
                       ) : (
                         <SortableRoomRow {...rowProps(child)} branch={branch} />
                       )
