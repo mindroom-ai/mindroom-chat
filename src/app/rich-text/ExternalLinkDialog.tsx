@@ -31,7 +31,7 @@ export function ExternalLinkDialog({
           as="p"
           size="T300"
           dir="ltr"
-          style={{ overflowWrap: 'anywhere', fontFamily: 'monospace', marginBlock: 0 }}
+          style={{ overflowWrap: 'anywhere', fontFamily: 'var(--font-mono)', marginBlock: 0 }}
         >
           {displayAddress(href)}
         </Text>

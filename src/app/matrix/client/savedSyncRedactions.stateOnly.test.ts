@@ -254,6 +254,29 @@ const saveRedactions = (...args: Parameters<typeof keepRedactionsInSavedSync>) =
   });
 };
 
+it('keeps a pending legacy schedule after replay of its settled slot with a blank creator', async () => {
+  // Backend migrated_slot_id('!example:example.org', 'task').
+  const invalid = state('$settled-slot', slot.type, 'v1:rFeq2vY6Tv-3aoqt', {
+    ...slot.content,
+    task_id: 's1_rFeq2vY6Tv-3aoqt_wU0_KkyagLAcVXRD',
+    legacy_id: 'task',
+    status: 'cancelled',
+    workflow: JSON.stringify({
+      ...(JSON.parse(slot.content.workflow) as object),
+      created_by: ' \t\n ',
+    }),
+  });
+  const live = syncFixture();
+  saveRedactions(live.mx);
+  live.wantsSave.mockReturnValue(true);
+  await live.sync([message()], [...baseState, legacy, invalid]);
+
+  const reloaded = await syncFixture().reload(live.saved());
+  expect(current(reloaded, invalid).getId()).toBe(invalid.event_id);
+  expect(pending(reloaded).map((task) => task.taskId)).toEqual(['task']);
+  expect(workflow(reloaded)).toBe('later');
+});
+
 it.each(['after restart', 'same-batch state_after'] as const)(
   'saves SDK-redacted state %s after redactions leave the timeline',
   async (kind) => {

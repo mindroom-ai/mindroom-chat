@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { configClass, varsClass } from 'folds';
+import { color, configClass, varsClass } from 'folds';
 
 const statusBarTheme = vi.hoisted(() => ({
   syncNativeStatusBarTheme: vi.fn(),
@@ -9,7 +9,7 @@ const statusBarTheme = vi.hoisted(() => ({
 
 vi.mock('./statusBarTheme', () => statusBarTheme);
 
-import { DarkTheme, SilverTheme, THEMES } from './useTheme';
+import { DarkTheme, LightTheme, SilverTheme, THEMES } from './useTheme';
 import { applyAppTheme, subscribeAppliedTheme } from './appliedTheme';
 import { SESSION_STORE_KEY } from '../matrix/session/sessions';
 import { applyThemeToDom, resolveInitialTheme } from './themeBootstrap';
@@ -114,6 +114,78 @@ describe('themeBootstrap', () => {
     });
   });
 
+  it('applies a cached custom default before startup and drops all the old overrides on refresh', () => {
+    const root = document.documentElement;
+    const body = document.body;
+    const backgroundVar = color.Background.Container.slice(4, -1);
+    const surfaceVar = color.Surface.Container.slice(4, -1);
+    body.style.setProperty('--unrelated', 'keep');
+    setCachedConfig({
+      defaultTheme: 'custom',
+      customTheme: {
+        dark: true,
+        palette: { Background: { Container: '#123' }, Surface: { Container: '#234' } },
+        fonts: { body: 'Georgia', mono: 'Menlo' },
+      },
+    });
+    const initial = resolveInitialTheme('/login');
+    applyThemeToDom(initial);
+    expect(root.matches('.custom-theme[data-theme-kind="dark"]')).toBe(true);
+    expect(root.style.getPropertyValue('--app-bg-color')).toBe('#112233');
+    expect(root.style.getPropertyValue('--app-primary-color')).toBe(initial.themePalette?.primary);
+    expect(root.style.getPropertyValue('--font-body')).toBe('Georgia');
+    expect(root.style.getPropertyValue('--font-mono')).toBe('Menlo');
+    expect(body.style.getPropertyValue(surfaceVar)).toBe('#223344');
+    expect(document.querySelector('meta[name="theme-color"]')?.getAttribute('content')).toBe(
+      '#112233'
+    );
+
+    setCachedConfig({
+      defaultTheme: 'custom',
+      customTheme: { palette: { Background: { Container: '#bcd' } } },
+    });
+    applyThemeToDom(resolveInitialTheme('/login'));
+    expect(root.matches('.custom-theme[data-theme-kind="light"]')).toBe(true);
+    expect(root.style.getPropertyValue('--font-body')).toBe('');
+    expect(root.style.getPropertyValue('--font-mono')).toBe('');
+    expect(body.style.getPropertyValue(backgroundVar)).toBe('#BBCCDD');
+    expect(body.style.getPropertyValue(surfaceVar)).toBe('');
+
+    applyThemeToDom(LightTheme);
+    expect([...root.classList]).toEqual([LightTheme.id]);
+    expect(root.style.getPropertyValue('--app-primary-color')).toBe('');
+    expect(body.style.getPropertyValue(backgroundVar)).toBe('');
+    expect(body.style.getPropertyValue('--unrelated')).toBe('keep');
+  });
+
+  it.each([
+    { config: {}, id: 'dark-theme' },
+    { config: { defaultTheme: 'silver' }, id: 'silver-theme' },
+  ])('uses $id when fixed Custom is gone without rewriting the saved choice', ({ config, id }) => {
+    setStoredSessionStore(ACTIVE_SESSION_STORE);
+    setStoredSettings({ useSystemTheme: false, themeId: 'custom-theme' });
+    setCachedConfig({
+      defaultTheme: 'custom',
+      customTheme: { dark: true, fonts: { mono: 'Menlo' } },
+    });
+    setMatchMedia(true);
+    expectInitialTheme('custom-theme', '/');
+    const before = localStorage.getItem('settings');
+    setCachedConfig(config);
+    expectInitialTheme(id, '/');
+    expect(localStorage.getItem('settings')).toBe(before);
+  });
+
+  it('does not revalidate unchanged cached JSON on repeated startup reads', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    setCachedConfig({ defaultTheme: 'custom' });
+    expectInitialTheme('light-theme', '/login');
+    expectInitialTheme('light-theme', '/login');
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      '[theme] defaultTheme is "custom" without a valid customTheme; ignoring it.'
+    );
+  });
+
   it('defaults to dark-theme when storage is empty and the system theme is dark', () => {
     setMatchMedia(true);
 
@@ -147,7 +219,7 @@ describe('themeBootstrap', () => {
     expectInitialTheme('dark-theme');
   });
 
-  it('falls back to light-theme when useSystemTheme is false and themeId is missing', () => {
+  it('uses Light when System Theme is off and the fixed pick is unset', () => {
     setMatchMedia(true);
     setStoredSessionStore(ACTIVE_SESSION_STORE);
     setStoredSettings({
@@ -179,13 +251,13 @@ describe('themeBootstrap', () => {
   });
 
   it.each(['purple-theme', 'toString'])(
-    'falls back to light-theme when the fixed theme id is %s',
+    'falls back to the system theme when the fixed theme id is %s',
     (themeId) => {
       setMatchMedia(true);
       setStoredSessionStore(ACTIVE_SESSION_STORE);
       setStoredSettings({ useSystemTheme: false, themeId });
 
-      expectInitialTheme('light-theme');
+      expectInitialTheme('dark-theme');
     }
   );
 

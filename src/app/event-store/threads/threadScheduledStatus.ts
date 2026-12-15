@@ -5,7 +5,7 @@ import {
   isPendingScheduledTaskStatus,
   SCHEDULED_TASK_EVENT_TYPES,
   parseScheduleTimestamp,
-  parseScheduledTaskStateEvent,
+  projectScheduledTasks,
 } from '../../matrix/protocol/scheduledTaskContract';
 
 export type ThreadScheduledStatus = {
@@ -25,9 +25,7 @@ export const buildRoomThreadSchedules = (
   const statusMap = new Map<string, ThreadScheduledStatus>();
   let nextExpiryTs: number | undefined;
 
-  scheduledTaskEvents.forEach((event) => {
-    const parsedTask = parseScheduledTaskStateEvent(event);
-    if (!parsedTask) return;
+  projectScheduledTasks(scheduledTaskEvents).forEach((parsedTask) => {
     if (!isPendingScheduledTaskStatus(parsedTask.status)) return;
     if (parsedTask.newThread) return;
     if (!parsedTask.threadId) return;
@@ -80,6 +78,7 @@ export const getThreadScheduledStatus = (
 /** Same sender trust rule as the room's scheduled-task controls. Read once per index flush. */
 export const getRoomThreadSchedules = (room: Room) =>
   buildRoomThreadSchedules(
-    SCHEDULED_TASK_EVENT_TYPES.flatMap((type) => room.currentState.getStateEvents(type))
-      .filter((event) => isTrustedMindroomAgent(event.getSender(), room.myUserId, room))
+    SCHEDULED_TASK_EVENT_TYPES.flatMap((type) => room.currentState.getStateEvents(type)).filter(
+      (event) => isTrustedMindroomAgent(event.getSender(), room.myUserId, room)
+    )
   );

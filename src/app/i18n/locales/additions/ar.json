@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "مخصص"
+    }
+  },
   "threadFilter": {
     "layout": "تخطيط المحادثات",
     "list": "قائمة",
@@ -2495,6 +2500,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "مستأنفة",
+      "jobAge": "عمر المهمة",
+      "turnElapsed": "هذه الجولة",
+      "previousModel": "نموذج ظهر سابقًا: ⁨{{model}}⁩",
+      "requestedModel": "النموذج المطلوب أصلاً: ⁨{{model}}⁩",
       "serviceRunning": "الخدمة قيد التشغيل",
       "serviceRunningFor": "الخدمة قيد التشغيل: ⁨{{tool}}⁩",
       "serviceCount_zero": "الخدمات: ⁨{{count}}⁩",
@@ -3781,7 +3791,6 @@
     "collapseColumn": "طي ⁨{{section}}⁩ (⁨{{count}}⁩)",
     "expandColumn": "توسيع ⁨{{section}}⁩ (⁨{{count}}⁩)",
     "foldColumn": "طي",
-    "showMoreInColumn": "عرض ⁨{{count}}⁩ إضافية",
     "live": {
       "title": "المواضيع النشطة",
       "resize": "تغيير حجم المواضيع النشطة",

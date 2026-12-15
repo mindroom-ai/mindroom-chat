@@ -1,7 +1,6 @@
 import { useEffect, useReducer, useState } from 'react';
 import { MatrixEventEvent, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { useTranslation } from 'react-i18next';
-import { ThemeKind, useTheme } from '../theme/useTheme';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { getMxIdLocalPart } from '../matrix/matrix';
 import { getMemberDisplayName, isEventOrderedAfter } from '../matrix/room';
@@ -12,7 +11,7 @@ import {
 } from '../ui/panels/ResizablePanel';
 import { readChatUiAction, type ChatUiAction } from '../matrix/protocol/chatUiProtocol';
 import { CanvasPanel } from './CanvasPanel';
-import { readCanvasTheme } from '../messages/canvas/canvasTheme';
+import { useCanvasTheme } from '../messages/canvas/useCanvasTheme';
 import { useCanvasPage } from '../messages/canvas/useCanvasPage';
 import { useCanvasVersions } from './useCanvasVersions';
 import { useCanvasSavedState } from '../messages/canvas/useCanvasSavedState';
@@ -46,14 +45,7 @@ function LoadedCanvasPanel({
   remote = false,
 }: Omit<RoomCanvasPanelProps, 'event'> & { action: ShowCanvas }) {
   const { t } = useTranslation();
-  const appTheme = useTheme();
-  const colorScheme = appTheme.kind === ThemeKind.Dark ? 'dark' : 'light';
-  const [theme, setTheme] = useState(() => readCanvasTheme(colorScheme));
-  useEffect(() => {
-    // The theme manager applies the new theme in its own effect, after this one; read a frame later.
-    const frame = requestAnimationFrame(() => setTheme(readCanvasTheme(colorScheme)));
-    return () => cancelAnimationFrame(frame);
-  }, [colorScheme, appTheme.id]);
+  const { colorScheme, theme } = useCanvasTheme();
   const [attempt, setAttempt] = useState(0);
   const versions = useCanvasVersions(mx, room, action.event, {
     canvas: action.canvas,

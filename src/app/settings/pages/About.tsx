@@ -472,7 +472,7 @@ function MacAppSetting() {
             as="code"
             size="T200"
             className="selectable"
-            style={{ fontFamily: 'monospace', overflowWrap: 'anywhere' }}
+            style={{ fontFamily: 'var(--font-mono)', overflowWrap: 'anywhere' }}
           >
             {MAC_APP_BREW_COMMAND}
           </Text>

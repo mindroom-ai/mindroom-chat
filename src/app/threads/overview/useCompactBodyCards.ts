@@ -14,7 +14,7 @@ export type CompactBodyCards = {
   singleRoom?: {
     room: Room;
     records: ReadonlyMap<string, ThreadRecord>;
-    viewModelByRootRef: RefObject<ReadonlyMap<string, CompactThreadCardViewModel>>;
+    viewModelByRootRef: RefObject<Map<string, CompactThreadCardViewModel>>;
   };
   hasCard?: (id: string) => boolean;
   renderCard: (
@@ -40,7 +40,15 @@ export function useCompactBodyCards({
   const modelByRootId = useMemo(() => new Map(models.map((m) => [m.id.threadRootId, m])), [models]);
   const viewModelByRootRef = singleRoom?.viewModelByRootRef;
   useLayoutEffect(() => {
-    if (viewModelByRootRef) viewModelByRootRef.current = modelByRootId;
+    const current = viewModelByRootRef?.current;
+    if (!current) return undefined;
+    // Each open column publishes only its own mounted models to the room's stable callbacks.
+    modelByRootId.forEach((model, id) => current.set(id, model));
+    return () => {
+      modelByRootId.forEach((model, id) => {
+        if (current.get(id) === model) current.delete(id);
+      });
+    };
   }, [modelByRootId, viewModelByRootRef]);
   return {
     hasRenderedCards: singleRoom ? models.length > 0 : !!hasCard && visibleIds.some(hasCard),

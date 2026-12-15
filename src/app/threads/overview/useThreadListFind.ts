@@ -1,13 +1,42 @@
 import { flushSync } from 'react-dom';
 import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import { useFindTarget } from '../../shortcuts/findTarget';
-import { isKeyboardFocus } from './compactCardKeys';
+import {
+  captureCompactCardFocus,
+  compactCardControl,
+  findCompactCard,
+  isKeyboardFocus,
+  navigationIn,
+} from './compactCardKeys';
 import type { ThreadSearchBarHandle } from './ThreadSearchBar';
 
 export type ThreadListFindHandle = (preferred?: HTMLElement) => void;
 export type ThreadListFindReveal = {
   revealedScope: string | undefined;
   setRevealedScope: (scope: string | undefined) => void;
+};
+
+const rememberOrigin = (element: HTMLElement) => {
+  const board = element.closest<HTMLElement>('[data-compact-columns-board]');
+  if (!board) return element;
+  const focus = captureCompactCardFocus(element, navigationIn(board)?.idOf, { matchLabel: false });
+  if (!focus || (focus.card !== element && !focus.action)) return element;
+  const { id, action } = focus;
+  return () => {
+    // The temporary toolbar can clip the original control until it closes.
+    if (element.isConnected) return element;
+    const control = compactCardControl(findCompactCard(board, id), action);
+    const body = control?.closest('[data-compact-column-body]');
+    if (!control || !body) return undefined;
+    const { top, bottom, left, right } = control.getBoundingClientRect();
+    const column = body.getBoundingClientRect();
+    const viewport = board.getBoundingClientRect();
+    // A mounted overscan card can still be outside either scrollport.
+    return Math.max(top, column.top) < Math.min(bottom, column.bottom) &&
+      Math.max(left, viewport.left) < Math.min(right, viewport.right)
+      ? control
+      : undefined;
+  };
 };
 
 /** Routes conversation Find to an existing toolbar, or temporarily exposes a hidden one. */
@@ -30,7 +59,7 @@ export function useThreadListFind({
   flushSearch?: (draft: string, clearFreeText?: boolean) => void;
   openFallback?: ThreadListFindHandle;
 }) {
-  const invokingFocus = useRef<HTMLElement | null>(null);
+  const invokingFocus = useRef<ReturnType<typeof rememberOrigin>>(null);
   const searchHandleRef = useRef<ThreadSearchBarHandle | null>(null);
   const pendingFocus = useRef(false);
   const searchRef = useCallback((handle: ThreadSearchBarHandle | null) => {
@@ -95,8 +124,13 @@ export function useThreadListFind({
           pane?.contains(origin) &&
           !origin.closest('[data-search-bar]')
         ) {
-          invokingFocus.current = origin;
-        } else if (!invokingFocus.current?.isConnected) invokingFocus.current = null;
+          invokingFocus.current = rememberOrigin(origin);
+        } else if (
+          invokingFocus.current instanceof HTMLElement &&
+          !invokingFocus.current.isConnected
+        ) {
+          invokingFocus.current = null;
+        }
         if (search) search.openAndFocus();
         else {
           pendingFocus.current = true;
@@ -108,9 +142,11 @@ export function useThreadListFind({
   });
   const conceal = (restoreVisible: boolean) => {
     pendingFocus.current = false;
-    const origin = invokingFocus.current;
+    const saved = invokingFocus.current;
     const restoreHidden = hidden && findSearchRevealed;
-    if ((restoreHidden || restoreVisible) && origin?.isConnected && !origin.closest('[inert]')) {
+    let origin: HTMLElement | null | undefined;
+    if (restoreHidden || restoreVisible) origin = typeof saved === 'function' ? saved() : saved;
+    if (origin?.isConnected && !origin.closest('[inert]')) {
       origin.focus({ preventScroll: true });
     }
     if (restoreHidden) {

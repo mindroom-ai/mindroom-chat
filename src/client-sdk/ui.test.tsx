@@ -36,6 +36,7 @@ import {
   LightTheme,
   MidnightTheme,
   SilverTheme,
+  resolveDeploymentThemes,
 } from '../app/theme/useTheme';
 import {
   Chip,
@@ -635,6 +636,34 @@ describe('useThemePalette', () => {
 
       expect(renderHook(useThemePalette).result.current).toBe(themePalettes[kind]);
     });
+  });
+
+  it('updates the palette across same-ID custom changes, with a built-in name for compatibility', () => {
+    const make = (accent: string) =>
+      resolveDeploymentThemes({
+        customTheme: {
+          dark: true,
+          palette: { Primary: { Main: accent } },
+        },
+      }).customTheme;
+    const first = make('#abc');
+    const next = make('#bcd');
+    if (!first || !next) throw new Error('Expected valid custom themes');
+    applyAppTheme(first);
+    const { result } = renderHook(() => ({ name: useThemeName(), palette: useThemePalette() }));
+    expectTypeOf(result.current.name).toEqualTypeOf<ThemeName>();
+    expect(result.current.name).toBe('dark');
+    expect(result.current.palette).toBe(first.themePalette);
+
+    act(() => applyAppTheme(next));
+    expect(result.current.name).toBe('dark');
+    expect(result.current.palette).toBe(next.themePalette);
+    expect(result.current.palette.primary).toBe('#BBCCDD');
+
+    act(() => applyAppTheme(DarkTheme));
+    expect(result.current.palette).toBe(themePalettes.dark);
+    document.documentElement.dataset.themeName = 'custom';
+    expect(renderHook(useThemePalette).result.current).toBe(themePalettes.dark);
   });
 
   it('keeps the same palette across re-renders without a theme change', () => {

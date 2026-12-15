@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "कस्टम"
+    }
+  },
   "threadFilter": {
     "layout": "थ्रेड का लेआउट",
     "list": "सूची",
@@ -2263,6 +2268,11 @@
       }
     },
     "backgroundJobs": {
+      "resumed": "फिर शुरू हुआ",
+      "jobAge": "कार्य की आयु",
+      "turnElapsed": "यह चरण",
+      "previousModel": "पहले देखा गया मॉडल: {{model}}",
+      "requestedModel": "शुरू में अनुरोधित मॉडल: {{model}}",
       "serviceRunning": "सेवा चल रही है",
       "serviceRunningFor": "सेवा चल रही है: {{tool}}",
       "serviceCount_one": "{{count}} सेवा",
@@ -3337,7 +3347,6 @@
     "collapseColumn": "{{section}} समेटें ({{count}})",
     "expandColumn": "{{section}} फैलाएं ({{count}})",
     "foldColumn": "समेटें",
-    "showMoreInColumn": "{{count}} और दिखाएं",
     "live": {
       "title": "सक्रिय थ्रेड",
       "resize": "सक्रिय थ्रेड का आकार बदलें",

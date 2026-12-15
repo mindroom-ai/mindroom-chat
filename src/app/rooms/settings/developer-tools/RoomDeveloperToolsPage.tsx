@@ -27,7 +27,7 @@ const JSON_STYLE = {
   overflow: 'auto',
   whiteSpace: 'pre-wrap',
   wordBreak: 'break-word',
-  fontFamily: 'monospace',
+  fontFamily: 'var(--font-mono)',
 } as const;
 
 /** The room's current state, grouped by event type and sorted, following state changes. */

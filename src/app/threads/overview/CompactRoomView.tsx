@@ -128,7 +128,7 @@ export function CompactRoomView({
   // A fully stable click handler keeps the memoized cards from re-rendering
   // when unrelated threads update; the per-thread summary text and the latest
   // onThreadClick are resolved through refs at click time.
-  const viewModelByRootRef = useRef<ReadonlyMap<string, CompactThreadCardViewModel>>(new Map());
+  const viewModelByRootRef = useRef<Map<string, CompactThreadCardViewModel>>(new Map());
   const handlers = { onThreadClick, setResolved, unsnooze, setPinned: pinning.setPinned };
   const handlersRef = useRef(handlers);
   useLayoutEffect(() => {
@@ -168,7 +168,15 @@ export function CompactRoomView({
     if (fixed) return true;
     const activeCardIds = navigationIn(viewRef.current)?.ids ?? [];
     if (activeCardIds.length > 1) {
-      focusCardBeside(viewRef.current, rootId, activeCardIds.at(-1) === rootId ? -1 : 1);
+      const step = activeCardIds.at(-1) === rootId ? -1 : 1;
+      const advancing = focusCardBeside(viewRef.current, rootId, step);
+      // An off-window Columns target mounts on scroll. Don't recover the resolving card.
+      if (advancing && card.ownerDocument.activeElement === card) {
+        card
+          .closest('[data-compact-column-body]')
+          ?.closest<HTMLElement>('[data-compact-room-view]')
+          ?.focus({ preventScroll: true });
+      }
     }
     handleSetResolved(rootId, !viewModel.isResolved);
     return true;
