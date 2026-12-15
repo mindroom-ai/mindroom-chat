@@ -17,7 +17,7 @@ import {
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { Activity, useLayoutEffect, type PropsWithChildren } from 'react';
 import { createStore, Provider } from 'jotai';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
@@ -69,6 +69,7 @@ import {
   waitFor,
 } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { deferred } from '../open/test-utils/deferred';
 import { discardAllThreadsRoom } from '../../event-store/cache/db/cacheStoreAllThreads';
 import { clearRoomCachedContent } from '../../event-store/cache/db/cacheEviction';
 import { trackPendingThreadEvent } from '../../event-store/cache/pendingThreadEvents';
@@ -2910,33 +2911,52 @@ it.each([
   }
 );
 
+const holdNextCheckpointRead = () => {
+  const load = eventRepository.loadAllThreadsCheckpoint;
+  const { promise, resolve: release } = deferred<void>();
+  const read = vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint');
+  read.mockImplementationOnce(async (...args) => {
+    await promise;
+    return load(...args);
+  });
+  return { read, release };
+};
+
+const encryptedParticipationVisit = async () => {
+  const visit = coldVisit([ORCHARD, GARDEN]);
+  const { room } = visit;
+  const mx = room.client;
+  enableEncryption(room);
+  const alice = '@alice:example.org';
+  const event = decrypted(root());
+  const raw = reply('$detail', 300, 'Grow mint here', { 'm.mentions': { user_ids: [ME] } }).event;
+  const detail = decrypted(new MatrixEvent({ ...raw, sender: alice }));
+  await saveRoomEventsToCache(SESSION, ORCHARD, [event.event, detail.event]);
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    {
+      id: '$root',
+      indexed: true,
+      activity: 300,
+      senderId: event.getSender(),
+      rootTs: 100,
+      replyId: '$detail',
+      unread: false,
+    },
+  ]);
+  vi.spyOn(mx, 'getCrypto').mockReturnValue({} as NonNullable<ReturnType<typeof mx.getCrypto>>);
+  const giveKey = (event: MatrixEvent) => {
+    const source = event.getId() === '$detail' ? detail : new MatrixEvent(root().event);
+    event['setClearData']({
+      clearEvent: { type: source.getType(), content: source.getContent() },
+    });
+  };
+  return { ...visit, alice, mx, giveKey };
+};
+
 it.each(['people', 'from', 'negated from', 'for me', 'unfiltered'] as const)(
   'uses available keys for offscreen encrypted participation (%s)',
   async (mode) => {
-    const client = setup();
-    const { mx, store, roomById } = client;
-    const room = roomById.get(ORCHARD)!;
-    enableEncryption(room);
-    // Keep refresh waiting for the network; this test observes the ordinary offline controller.
-    roomById.forEach((room) =>
-      vi.spyOn(room, 'fetchRoomThreads').mockImplementation(() => new Promise(() => {}))
-    );
-    const alice = '@alice:example.org';
-    const event = decrypted(root());
-    const raw = reply('$detail', 300, 'Grow mint here', { 'm.mentions': { user_ids: [ME] } }).event;
-    const detail = decrypted(new MatrixEvent({ ...raw, sender: alice }));
-    await saveRoomEventsToCache(SESSION, ORCHARD, [event.event, detail.event]);
-    await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
-      {
-        id: '$root',
-        indexed: true,
-        activity: 300,
-        senderId: event.getSender(),
-        rootTs: 100,
-        replyId: '$detail',
-        unread: false,
-      },
-    ]);
+    const { room, store, wrapper, alice, mx, giveKey } = await encryptedParticipationVisit();
     const filter = {
       ...createDefaultThreadFilterState(),
       ...(mode === 'people' && { people: [alice] }),
@@ -2949,13 +2969,9 @@ it.each(['people', 'from', 'negated from', 'for me', 'unfiltered'] as const)(
     };
     const filterAtom = roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE));
     store.set(filterAtom, filter);
-    vi.spyOn(mx, 'getCrypto').mockReturnValue({} as NonNullable<ReturnType<typeof mx.getCrypto>>);
-    const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
-      const source = event.getId() === '$detail' ? detail : new MatrixEvent(root().event);
-      event['setClearData']({
-        clearEvent: { type: source.getType(), content: source.getContent() },
-      });
-    });
+    const decrypt = vi
+      .spyOn(mx, 'decryptEventIfNeeded')
+      .mockImplementation(async (event) => giveKey(event));
     const Results = () => {
       const { result, checkpoint } = useAllThreadsController(ALL_THREADS_SCOPE);
       return (
@@ -2964,7 +2980,7 @@ it.each(['people', 'from', 'negated from', 'for me', 'unfiltered'] as const)(
         </output>
       );
     };
-    const view = render(<Results />, { wrapper: controllerWrapper(client) });
+    const view = render(<Results />, { wrapper });
     try {
       const status = screen.getByRole('status');
       await waitFor(() => expect(status.dataset).toMatchObject({ ready: 'true', total: '1' }));
@@ -2992,6 +3008,105 @@ it.each(['people', 'from', 'negated from', 'for me', 'unfiltered'] as const)(
     }
   }
 );
+
+it('rejects interrupted or cleared Space search evidence but reuses completed coverage', async () => {
+  const { room, space, store, multi, alice, mx, giveKey } = await encryptedParticipationVisit();
+  const filter = roomThreadFilterAtomFamily(ME, space.roomId);
+  const defaults = createDefaultThreadFilterState();
+  const people = { ...defaults, people: [alice] };
+  const { promise, resolve } = deferred<void>();
+  const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+    await promise;
+    giveKey(event);
+  });
+  const first = multi('space');
+  await waitFor(() => expect(first.result.current.checkpoint.restored).toBe(true));
+  expect(first.result.current.result.scopedTotalCount).toBe(1);
+  act(() => store.set(filter, people));
+  await waitFor(() => expect(decrypt).toHaveBeenCalled());
+  first.unmount();
+
+  const back = multi('space');
+  expect(back.result.current.checkpoint.ready).toBe(false);
+  resolve();
+  await waitFor(() => expect(back.result.current.displayKeys).toHaveLength(1));
+  expect(room.getThread('$root')).toBeFalsy();
+  expect(JSON.stringify(await savedRow())).not.toMatch(/Grow mint here|presentation|search/);
+  back.unmount();
+
+  vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint').mockReturnValue(new Promise(() => {}));
+  const warm = multi('space');
+  expect(warm.result.current.checkpoint.ready).toBe(true);
+  expect(warm.result.current.displayKeys).toHaveLength(1);
+  warm.unmount();
+  store.set(filter, defaults);
+  const cleared = multi('space');
+  expect(cleared.result.current.checkpoint.ready).toBe(true);
+  cleared.unmount();
+  store.set(filter, people);
+  expect(multi('space').result.current.checkpoint.ready).toBe(false);
+});
+
+it('requires a new Space search read after a missing key, then reuses readable evidence', async () => {
+  const { space, store, multi, alice, mx, giveKey } = await encryptedParticipationVisit();
+  store.set(roomThreadFilterAtomFamily(ME, space.roomId), {
+    ...createDefaultThreadFilterState(),
+    people: [alice],
+  });
+  const decrypt = vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => {
+    if (event.getId() !== '$detail') giveKey(event);
+  });
+  const first = multi('space');
+  await waitFor(() => expect(first.result.current.checkpoint.restored).toBe(true));
+  expect(decrypt.mock.calls.map(([event]) => event.getId())).toContain('$detail');
+  expect(first.result.current.displayKeys).toEqual([]);
+  first.unmount();
+  decrypt.mockImplementation(async (event) => giveKey(event));
+
+  const { read, release } = holdNextCheckpointRead();
+  const back = multi('space');
+  expect(back.result.current.checkpoint.ready).toBe(false);
+  expect(back.result.current).toMatchObject({ hideEmptyState: true, emptyKey: undefined });
+  release();
+  await waitFor(() => expect(back.result.current.displayKeys).toHaveLength(1));
+  back.unmount();
+  read.mockReturnValueOnce(new Promise(() => {}));
+  const warm = multi('space');
+  expect(warm.result.current.checkpoint.ready).toBe(true);
+  expect(warm.result.current.displayKeys).toHaveLength(1);
+});
+
+it('does not reuse encrypted search evidence after a revised page fails to hydrate', async () => {
+  const { space, store, multi, alice, mx, giveKey } = await encryptedParticipationVisit();
+  store.set(roomThreadFilterAtomFamily(ME, space.roomId), {
+    ...createDefaultThreadFilterState(),
+    people: [alice],
+  });
+  vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation(async (event) => giveKey(event));
+  const first = multi('space');
+  await waitFor(() => expect(first.result.current.displayKeys).toHaveLength(1));
+  first.unmount();
+
+  const before = (await savedRow())!;
+  const next = { ...before, activity: 400, replyId: '$replacement' };
+  expect(
+    await saveAllThreadsFacts(
+      captureAllThreadsWriteLease(SESSION, ORCHARD),
+      new Map([[before.id, { before, next }]])
+    )
+  ).toEqual(new Map());
+  const hydrate = vi
+    .spyOn(eventRepository, 'loadCachedEventsAcrossRoomScopes')
+    .mockRejectedValueOnce(new Error('offline'));
+  const warm = multi('space');
+  expect(warm.result.current.displayKeys).toHaveLength(1);
+  await waitFor(() => expect(warm.result.current.displayKeys).toEqual([]));
+  expect(hydrate).toHaveBeenCalledOnce();
+  warm.unmount();
+
+  vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint').mockReturnValueOnce(new Promise(() => {}));
+  expect(multi('space').result.current.checkpoint.ready).toBe(false);
+});
 
 it('removes a checkpoint-only thread from Resolved when pinned before it is listed', async () => {
   const client = setup();
@@ -3301,13 +3416,13 @@ it('keeps hydrated rows on an equal refresh but still honors removals during the
   const replies = { timeline: room.getLiveTimeline(), count: 0 };
   snapshot.commit(initial.id, { fact: initial, local, replies });
   const page = [(await savedRow())!];
-  snapshot.include(page, true);
+  snapshot.include(page, 'refresh');
   expect.soft(snapshot.read().get(initial.id)?.fact).toBe(initial);
   expect.soft(snapshot.read().get(initial.id)?.local).toBe(local);
   expect.soft(snapshot.read().get(initial.id)?.replies).toBe(replies);
   await deleteRoomEventsFromCache(SESSION, ORCHARD, [initial.id]);
   expect(snapshot.read().has(initial.id)).toBe(false);
-  snapshot.include(page, true);
+  snapshot.include(page, 'refresh');
   expect(snapshot.read().has(initial.id)).toBe(false);
 });
 
@@ -3423,6 +3538,8 @@ const coldVisit = (children = [ORCHARD]) => {
   vi.mocked(mx.http.authedRequest).mockReturnValue(new Promise(() => {}));
   const room = roomById.get(ORCHARD)!;
   const space = new Room('!plants:example.org', mx, ME);
+  space.updateMyMembership(KnownMembership.Join);
+  mx.store.storeRoom(space);
   store.set(roomToParentsAtom, {
     type: 'PUT',
     parent: space.roomId,
@@ -3432,10 +3549,23 @@ const coldVisit = (children = [ORCHARD]) => {
   for (const r of roomById.values())
     vi.spyOn(r, 'fetchRoomThreads').mockReturnValue(new Promise(() => {}));
   const wrapper = controllerWrapper(client);
-  const multi = (scope: 'space' | 'all') =>
+  const multi = (
+    scope: 'space' | 'all',
+    target = space,
+    onCommit?: (view: ReturnType<typeof useAllThreadsController>) => void
+  ) =>
     renderHook(
-      () => useAllThreadsController(scope === 'all' ? ALL_THREADS_SCOPE : { kind: 'space', space }),
-      { wrapper }
+      (outside: boolean) => {
+        const view = useAllThreadsController(
+          scope === 'all' ? ALL_THREADS_SCOPE : { kind: 'space', space: target },
+          outside ? target.roomId : undefined
+        );
+        useLayoutEffect(() => {
+          if (!outside) onCommit?.(view);
+        });
+        return view;
+      },
+      { wrapper, initialProps: false }
     );
   const compact = (events: MatrixEvent[] = [], ignoredUsersSet = new Set<string>()) => {
     const options = {
@@ -4319,9 +4449,10 @@ it('restores older scoped facts without paging and never drops live roots', asyn
   expect(read).not.toHaveBeenCalled();
   act(() => visit.store.set(filter, null));
   space.unmount();
+  read.mockReturnValueOnce(new Promise(() => {}));
   const warm = visit.multi('space');
-  expect(warm.result.current.displayKeys).toEqual([live.key]);
-  await waitFor(() => expect(warm.result.current.displayKeys).toHaveLength(621));
+  expect(warm.result.current.displayKeys).toHaveLength(621);
+  expect(warm.result.current.result.entryByKey.get(live.key)).toBe(live);
 });
 
 it('restores a bounded Space catalogue across rooms before applying the room filter', async () => {
@@ -4341,7 +4472,9 @@ it('restores a bounded Space catalogue across rooms before applying the room fil
   const space = visit.multi('space');
   const count = () => space.result.current.displayKeys.length;
   const checkpoint = () => space.result.current.checkpoint;
+  const anchor = getCrossRoomThreadIndexKey(GARDEN, '$row99');
   await waitFor(() => expect(count()).toBe(1), { timeout: 5000 });
+  expect(space.result.current.displayKeys).not.toContain(anchor);
   expect(space.result.current.result.roomCounts.get(ORCHARD)).toBe(THREAD_CATALOGUE_LIMIT - 1);
   expect(checkpoint().hasMore).toBe(true);
   await act(() => checkpoint().loadMore());
@@ -4352,33 +4485,127 @@ it('restores a bounded Space catalogue across rooms before applying the room fil
   expect(checkpoint().hasMore).toBe(false);
   act(() => space.result.current.resetFilters());
   expect(count()).toBe(THREAD_CATALOGUE_LIMIT + 513);
+  space.result.current.scrollMemory.set(visit.space.roomId, {
+    scrollTop: 10,
+    anchors: [{ key: anchor, offset: 0 }],
+  });
+  space.unmount();
+  const back = visit.multi('space');
+  expect(back.result.current.checkpoint.ready).toBe(false);
+  await waitFor(
+    () => expect(back.result.current.displayKeys).toHaveLength(THREAD_CATALOGUE_LIMIT),
+    {
+      timeout: 5000,
+    }
+  );
+  expect(back.result.current.displayKeys).toContain(anchor);
+  expect(back.result.current.checkpoint.hasMore).toBe(true);
 }, 15000);
 
-it('shows a new live match on return to a Space whose filter matched nothing', async () => {
-  await save(ORCHARD, 'Stored orchard notes');
-  const { room, space, store, multi } = coldVisit();
-  store.set(roomThreadFilterAtomFamily(ME, space.roomId), {
-    ...createDefaultThreadFilterState(),
-    freeText: 'Orchard bench',
-  });
-  const first = multi('space');
-  await waitFor(() => expect(first.result.current.checkpoint.restored).toBe(true));
-  expect(first.result.current.result.scopedTotalCount).toBe(1);
-  expect(first.result.current.displayKeys).toEqual([]);
-  first.unmount();
+it.each(['scope', 'Space object', 'room object', 'room set', 'room lease'] as const)(
+  'does not borrow a completed Space catalogue after a change of %s',
+  async (change) => {
+    await save(ORCHARD, 'Cached orchard notes');
+    const { room, space, store, multi } = coldVisit();
+    const mx = room.client;
+    const first = multi('space');
+    await waitFor(() => expect(first.result.current.displayKeys).toHaveLength(1));
+    first.unmount();
 
-  const live = liveBench(room);
-  store.set(crossRoomThreadIndexAtom, {
-    ...store.get(crossRoomThreadIndexAtom),
-    entries: new Map([[live.key, live]]),
-  });
+    let target = space;
+    if (change === 'scope' || change === 'Space object') {
+      target = new Room(change === 'scope' ? '!other:example.org' : space.roomId, mx, ME);
+      target.updateMyMembership(KnownMembership.Join);
+      mx.store.storeRoom(target);
+    }
+    if (change === 'scope' || change === 'room set')
+      store.set(roomToParentsAtom, {
+        type: 'PUT',
+        parent: target.roomId,
+        children: change === 'room set' ? [ORCHARD, GARDEN] : [ORCHARD],
+        chatRoom: false,
+      });
+    if (change === 'room object') {
+      const replacement = new Room(ORCHARD, mx, ME);
+      replacement.updateMyMembership(KnownMembership.Join);
+      mx.store.storeRoom(replacement);
+    }
+    if (change === 'room lease') await clearRoomCachedContent(SESSION, ORCHARD);
+
+    vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint').mockReturnValue(new Promise(() => {}));
+    const back = multi('space', target);
+    expect(back.result.current.checkpoint.ready).toBe(false);
+    expect(back.result.current.displayKeys).toEqual([]);
+  }
+);
+
+it('keeps cached Space cards in every commit when an eligible room is added', async () => {
+  await save(ORCHARD, 'Cached orchard notes');
+  const { space, store, multi } = coldVisit();
+  const key = getCrossRoomThreadIndexKey(ORCHARD, '$root');
+  const frames: (readonly string[])[] = [];
+  const view = multi('space', space, ({ displayKeys }) => frames.push(displayKeys));
+  await waitFor(() => expect(view.result.current.displayKeys).toEqual([key]));
+
   const read = vi
     .spyOn(eventRepository, 'loadAllThreadsCheckpoint')
     .mockReturnValueOnce(new Promise(() => {}));
-  const warm = multi('space');
+  frames.length = 0;
+  act(() =>
+    store.set(roomToParentsAtom, {
+      type: 'PUT',
+      parent: space.roomId,
+      children: [ORCHARD, GARDEN],
+      chatRoom: false,
+    })
+  );
   expect(read).toHaveBeenCalledOnce();
-  expect(warm.result.current.displayKeys).toEqual([live.key]);
+  expect(frames.length).toBeGreaterThan(0);
+  expect(frames).toEqual(frames.map(() => [key]));
 });
+
+it.each(['remount', 'Outside'] as const)(
+  'counts newly synced standalones in the first ready frame after %s',
+  async (path) => {
+    await save(ORCHARD, 'Stored orchard notes');
+    const { room, space, store, multi } = coldVisit();
+    store.set(roomThreadFilterAtomFamily(ME, space.roomId), {
+      ...createDefaultThreadFilterState(),
+      freeText: 'Orchard bench',
+    });
+    const readyCounts: number[] = [];
+    const onCommit = ({
+      countPending,
+      displayKeys,
+    }: ReturnType<typeof useAllThreadsController>) => {
+      if (!countPending) readyCounts.push(displayKeys.length);
+    };
+    const first = multi('space', space, onCommit);
+    await waitFor(() => expect(first.result.current.checkpoint.restored).toBe(true));
+    expect(first.result.current.result.scopedTotalCount).toBe(1);
+    expect(first.result.current.displayKeys).toEqual([]);
+    if (path === 'Outside') first.rerender(true);
+    else first.unmount();
+
+    const live = liveBench(room);
+    const standalone = liveBench(room, '$standalone', 'Second orchard bench');
+    act(() =>
+      store.set(crossRoomThreadIndexAtom, {
+        ...store.get(crossRoomThreadIndexAtom),
+        entries: new Map([[live.key, live]]),
+      })
+    );
+    const read = vi
+      .spyOn(eventRepository, 'loadAllThreadsCheckpoint')
+      .mockReturnValueOnce(new Promise(() => {}));
+    readyCounts.length = 0;
+    const warm = path === 'Outside' ? first : multi('space', space, onCommit);
+    if (path === 'Outside') warm.rerender(false);
+    expect(read).toHaveBeenCalledOnce();
+    expect(readyCounts[0]).toBe(2);
+    expect(new Set(warm.result.current.displayKeys)).toEqual(new Set([live.key, standalone.key]));
+  }
+);
 
 const stubResizeObserver = () =>
   vi.stubGlobal(
@@ -4511,7 +4738,7 @@ it.each(['group', 'columns'] as const)(
   }
 );
 
-it('keeps a room filter loading until a warm Space restores its cached matches', async () => {
+it('holds a pressed cached Space card while warm counts include a new discovery', async () => {
   stubResizeObserver();
   await save(GARDEN, 'Cached garden notes');
   const { room, space, store, wrapper } = coldVisit([ORCHARD, GARDEN]);
@@ -4527,12 +4754,24 @@ it('keeps a room filter loading until a warm Space restores its cached matches',
     ...createDefaultThreadFilterState(),
     scope: { include: [`room:${GARDEN}`] },
   });
-  const page = <AllThreadsView scope={{ kind: 'space', space }} />;
+  const OpenedThread = () => (
+    <output>{new URLSearchParams(useLocation().search).get('threadId')}</output>
+  );
+  store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout: 'list' });
+  const page = (
+    <>
+      <AllThreadsView scope={{ kind: 'space', space }} />
+      <OpenedThread />
+    </>
+  );
   const view = render(page, { wrapper });
   await screen.findByText('Cached garden notes');
   await waitFor(() => expect(children.every(roomThreadListIsListed)).toBe(true));
   view.rerender(null);
 
+  await seedFacts(captureAllThreadsWriteLease(SESSION, GARDEN), [
+    { ...fact('$gate', 'New garden notes'), activity: 100 },
+  ]);
   const cached = await loadAllThreadsCheckpoint(SESSION, [ORCHARD, GARDEN], { global: false });
   let release!: () => void;
   const pending = new Promise<typeof cached>((resolve) => {
@@ -4540,11 +4779,26 @@ it('keeps a room filter loading until a warm Space restores its cached matches',
   });
   vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint').mockReturnValueOnce(pending);
   view.rerender(page);
-  expect(view.container.querySelector('[data-thread-count]')?.textContent).toBe('…');
-  expect(view.container.querySelector('[data-space-threads-loading]')).not.toBeNull();
-  expect(screen.queryByText('No threads match current filters.')).toBeNull();
+  const count = () => view.container.querySelector('[data-thread-count]')?.textContent;
+  expect.soft(count()).toBe('1');
+  expect.soft(view.container.querySelector('[data-space-threads-loading]')).toBeNull();
+  const card = screen.getByRole('button', { name: /Cached garden notes/ });
+  const roots = () =>
+    Array.from(view.container.querySelectorAll<HTMLElement>('[data-thread-root-id]'), (node) =>
+      node.getAttribute('data-thread-root-id')
+    );
+  const pointer = { pointerType: 'mouse', pointerId: 1, isPrimary: true };
+  expect(roots()).toEqual(['$root']);
+  fireEvent.pointerDown(card, pointer);
   release();
-  await screen.findByText('Cached garden notes');
+  await waitFor(() => expect(count()).toBe('2'));
+  expect(roots()).toEqual(['$root']);
+  expect(screen.getByRole('button', { name: /Cached garden notes/ })).toBe(card);
+  fireEvent.pointerUp(card, pointer);
+  fireEvent.click(card);
+  expect(screen.getByRole('status').textContent).toBe('$root');
+  fireEvent.pointerLeave(card, pointer);
+  expect(roots()).toEqual(['$gate', '$root']);
 });
 
 it.each(['columns', 'group'] as const)('keeps Space %s warm on return', async (layout) => {
@@ -4592,23 +4846,24 @@ it.each(['columns', 'group'] as const)('keeps Space %s warm on return', async (l
   expectOverview();
 
   view.rerender(null);
-  const load = eventRepository.loadAllThreadsCheckpoint;
-  let release!: () => void;
-  const pending = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const read = vi
-    .spyOn(eventRepository, 'loadAllThreadsCheckpoint')
-    .mockImplementationOnce(async (...args) => {
-      await pending;
-      return load(...args);
-    });
+  const { read, release } = holdNextCheckpointRead();
   view.rerender(page);
   expect(read).toHaveBeenCalledOnce();
-  expect(count()).toBe('…');
+  expect(count()).toBe('2');
+  const quiet = view.container.querySelector('[data-workflow-count="quiet"]');
+  expect(quiet?.textContent).toBe('2');
   expectOverview();
-  release();
-  await waitFor(() => expect(count()).toBe('2'));
+  fireEvent.click(view.container.querySelector('[data-filters-button]')!);
+  fireEvent.click(screen.getByRole('tab', { name: /^Rooms/ }));
+  const roomName = room.name || room.roomId;
+  expect(document.querySelector(`[data-room-option="${ORCHARD}"]`)?.textContent).toBe(
+    `${roomName}2`
+  );
+  await act(async () => {
+    release();
+    await read.mock.results[0]?.value;
+  });
+  expect(count()).toBe('2'); // A changed count after refresh is covered by the pressed-card case.
 });
 
 it.each(['available', 'unavailable'])(
