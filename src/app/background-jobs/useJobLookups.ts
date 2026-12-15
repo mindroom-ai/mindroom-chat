@@ -17,7 +17,11 @@ import {
 import { toolTraceCallId } from '../matrix/protocol/toolTrace';
 import { getThreadTailEvents } from '../matrix/thread';
 import { getLiveReplyStore, type LiveReplyStore } from '../messages/live/liveReplyStore';
-import { getLatestReplyContent, getShownToolCalls } from '../messages/live/useLiveReplyContent';
+import {
+  getLatestReplyContent,
+  getLoadedReplyToolCalls,
+  getShownToolCalls,
+} from '../messages/live/useLiveReplyContent';
 import { getSubagentRunStore, type SubagentRun } from '../messages/live/subagentRunStore';
 import { getWorkflowRunStore, type WorkflowRunEntry } from '../messages/live/workflowRunStore';
 import { runToolCall, toolActivity } from '../subagents/runActivity';
@@ -74,15 +78,9 @@ export const indexJobToolCalls = (
 type Scope = readonly [publisher: string, threadId: string | null, session: string];
 const scopeOf = (job: BackgroundJob): Scope => [job.agentId, job.threadId, job.subagent!];
 
-const indexSubagentReceipts = (
-  room: Room,
-  scopes: Scope[],
-  store: LiveReplyStore,
-  mx: MatrixClient
-) => {
+const indexSubagentReceipts = (room: Room, scopes: Scope[], mx: MatrixClient) => {
   const index = new Map<string, SubagentJobHint | null>();
   const keys = new Set(scopes.map((scope) => JSON.stringify(scope)));
-  const now = Date.now();
   for (const threadId of new Set(scopes.map((scope) => scope[1]))) {
     const publishers = new Set(
       scopes.filter((scope) => scope[1] === threadId).map((scope) => scope[0])
@@ -97,7 +95,7 @@ const indexSubagentReceipts = (
         ((reply.threadRootId ?? null) !== threadId && reply.getId() !== threadId)
       )
         continue;
-      for (const event of getShownToolCalls(room, reply, store, now, mx)) {
+      for (const event of getLoadedReplyToolCalls(room, reply, mx)) {
         const receipt = readSubagentReceipt(event);
         if (!receipt) continue;
         const key = JSON.stringify([sender, threadId, receipt.session]);
@@ -217,8 +215,8 @@ const useReplyLookups = (
   // Historical receipts can follow message and cache changes, not every live activity frame.
   const receipts = useMemo(() => {
     void changed;
-    return indexSubagentReceipts(room, JSON.parse(receiptScopes) as Scope[], store, mx);
-  }, [changed, mx, receiptScopes, room, store]);
+    return indexSubagentReceipts(room, JSON.parse(receiptScopes) as Scope[], mx);
+  }, [changed, mx, receiptScopes, room]);
   return {
     receipts,
     toolCallFor: useCallback(
@@ -264,15 +262,9 @@ export const useJobLookups = (
     });
     if (pending.size)
       for (const run of all) {
-        const { threadId, subagent, startedAt, status } = run.meta;
+        const { threadId, subagent, startedAt } = run.meta;
         const entry = pending.get(JSON.stringify([run.sender, threadId, subagent]));
-        if (
-          !entry ||
-          status === 'failed' ||
-          status === 'denied' ||
-          !(startedAt < Date.parse(entry.job.startedAt) / 1000)
-        )
-          continue;
+        if (!entry) continue;
         const held = entry.prior?.meta.startedAt ?? -Infinity;
         if (startedAt > held) {
           entry.prior = run;
@@ -283,7 +275,9 @@ export const useJobLookups = (
     const scopes: Scope[] = [];
     for (const { job, prior, tied } of pending.values()) {
       const meta = !tied && prior?.meta;
-      if (meta && (meta.title || meta.model))
+      // A restarted job can keep its original creation time. If the latest known turn
+      // cannot be placed before the job, don't reach past it to a different model.
+      if (meta && meta.startedAt < Date.parse(job.startedAt) / 1000 && (meta.title || meta.model))
         hints.set(job.jobId, { title: meta.title, previousModel: meta.model });
       else scopes.push(scopeOf(job));
     }

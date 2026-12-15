@@ -41,7 +41,7 @@ export type BackgroundJobsBarItem = {
   state: JobState;
   // A sub-agent job's agent: its run's, else the job's tool, which names the agent it delegates to.
   agent?: string;
-  // When it started, in ms; NaN when its time does not parse.
+  // When it started, in ms; NaN when the current start is unknown.
   startedAt: number;
   // A sub-agent's newest turn, joined by the sub-agent the job names; none before its first frame.
   run?: SubagentRun;
@@ -91,9 +91,11 @@ export type BackgroundJobLookups = {
 export const jobRowHeadline = (room: Room, item: BackgroundJobsBarItem): string => {
   if (!item.subagent) return item.plainName ?? item.name;
   const meta = item.run?.meta;
+  const described = meta?.title || meta?.task?.split('\n', 1)[0];
+  if (described) return described;
   const member = item.agent && agentMember(room, item.agent);
   const name = (member && getMemberDisplayName(room, member.userId)) || item.agent || item.name;
-  if (meta) return meta.title || meta.task?.split('\n', 1)[0] || name;
+  if (meta) return name;
   const identity = `${name} #${item.sessionTag ?? item.jobId.slice(-8)}`;
   return item.hint?.title ? `${item.hint.title} · ${identity}` : identity;
 };
@@ -232,6 +234,7 @@ export const presentBackgroundJobs = (
     const name = jobName(job, t, joined.workflowRun);
     const subagent = job.kind === 'subagent';
     const unframed = subagent && !joined.run;
+    const resumed = subagent && !!job.run && !!job.subagent && job.run !== job.subagent;
     const hint = unframed ? lookups.subagentHintFor?.(job) : undefined;
     return {
       jobId: job.jobId,
@@ -246,11 +249,14 @@ export const presentBackgroundJobs = (
       finished,
       state,
       subagent,
-      ...(subagent && job.run && job.subagent && job.run !== job.subagent ? { resumed: true } : {}),
+      ...(resumed ? { resumed: true } : {}),
       ...(unframed ? { sessionTag: (job.subagent ?? job.jobId).slice(-8) } : {}),
       ...(hint ? { hint } : {}),
       threadId: job.threadId,
-      startedAt: Date.parse(job.startedAt),
+      // A restart can reuse the job, but only the exact run frame dates this turn.
+      startedAt: resumed
+        ? new Date((joined.run?.meta.startedAt ?? NaN) * 1000).getTime()
+        : Date.parse(job.startedAt),
       depth: 0,
       ...joined,
     };

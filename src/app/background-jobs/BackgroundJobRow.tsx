@@ -79,8 +79,7 @@ function JobElapsed({
     [live]
   );
   const now = endedAt ?? ticked;
-  const started = useRelativeTime(Number.isFinite(startedAt) ? startedAt : undefined);
-  if (!Number.isFinite(startedAt)) return <span className={css.Elapsed} />;
+  const started = useRelativeTime(resumed ? undefined : startedAt);
   const duration = formatWorkDuration(now - startedAt, language);
   const elapsed = resumed
     ? t('mindroomUi.backgroundJobs.turnElapsed', {
@@ -399,7 +398,11 @@ export function BackgroundJobRow({
             {cell?.text}
           </span>
         ))}
-      <JobElapsed startedAt={item.startedAt} endedAt={endedAt} resumed={item.resumed} />
+      {Number.isFinite(item.startedAt) ? (
+        <JobElapsed startedAt={item.startedAt} endedAt={endedAt} resumed={item.resumed} />
+      ) : (
+        <span className={css.Elapsed} />
+      )}
       <span className={folded ? css.FoldedActions : css.Actions}>
         {openAction}
         {threadAction}

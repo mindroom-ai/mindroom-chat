@@ -528,8 +528,12 @@ it('resolves args_preview from hydrated sidecars, replaces stale borrowed traces
   });
 });
 
-it('uses the cached delegation receipt only while its row is visible and never loads its sidecar', async () => {
-  const reply = message('$a', AGENT, longText('mxc://server/subagent-receipt'));
+it('uses only the loaded delegation receipt under a live overlay without loading its sidecar', async () => {
+  const reply = message(
+    '$a',
+    AGENT,
+    longText('mxc://server/subagent-receipt', { 'io.mindroom.stream_status': 'streaming' })
+  );
   const room = roomOf({ $a: [reply] });
   const job: BackgroundJob = {
     ...runningToolJob('job_1', '$a'),
@@ -538,35 +542,55 @@ it('uses the cached delegation receipt only while its row is visible and never l
     subagent: 'delegation',
     run: 'turn-2',
   };
-  const jobs = [job, { ...job, jobId: 'job_2', subagent: 'another', run: 'another' }];
+  const frameOnly = { ...job, jobId: 'job_2', subagent: 'another', run: 'another' };
+  const jobs = [job, frameOnly];
+  const receipt = {
+    type: 'tool_call_completed',
+    tool_name: 'run_subagent',
+    args_preview: 'title=Cached title, task=Invented example',
+    result_preview: '{"subagent_id":"delegation"}',
+  };
+  getLiveReplyStore(mx as never).ingest(
+    ROOM,
+    AGENT,
+    {
+      reply: reply.getId()!,
+      sid: SID,
+      seq: 0,
+      snapshot: {
+        md: '',
+        reasoning: '',
+        tools: [
+          { ...receipt, args_preview: 'title=Cached…', truncated: true },
+          { ...receipt, result_preview: '{"subagent_id":"another"}' },
+        ],
+        status: 'streaming',
+        activity: '',
+        segments: [],
+      },
+    },
+    Date.now()
+  );
   function Probe({ showRows }: { showRows: boolean }) {
     const { subagentHintFor } = useJobLookups(room, jobs, false, showRows);
-    return <span>{subagentHintFor?.(job)?.title}</span>;
+    return (
+      <span>{jobs.map((job) => subagentHintFor?.(job)?.title).filter(Boolean).join(', ')}</span>
+    );
   }
   act(() => root.render(<Probe showRows={false} />));
   expect(signals.listeners.size).toBe(0);
   act(() => root.render(<Probe showRows />));
   expect(container.textContent).toBe('');
   await act(async () =>
-    hydrateSidecar(reply, {
-      'io.mindroom.tool_trace': {
-        version: 3,
-        events: [
-          {
-            type: 'tool_call_completed',
-            tool_name: 'run_subagent',
-            args_preview: 'title=Cached title, task=Invented example',
-            result_preview: '{"subagent_id":"delegation"}',
-          },
-        ],
-      },
-    })
+    hydrateSidecar(reply, { 'io.mindroom.tool_trace': { version: 3, events: [receipt] } })
   );
   expect(container.textContent).toBe('Cached title');
-  expect(hydrateCachedLongText).not.toHaveBeenCalled();
   act(() => root.render(<Probe showRows={false} />));
   expect(container.textContent).toBe('');
   expect(signals.listeners.size).toBe(0);
+  act(() => root.render(<Probe showRows />));
+  expect(container.textContent).toBe('Cached title');
+  expect(hydrateCachedLongText).not.toHaveBeenCalled();
 });
 
 it('updates when an uncached long_text sidecar hydrates externally', async () => {

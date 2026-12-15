@@ -126,12 +126,16 @@ function BackgroundJobsBarActive({
   // When the bar first showed each job ended, so a held job's time stays as its rows fold and open.
   const ended = useRef(new Map<string, number>()).current;
   const endedAt = ({ finished, run, workflowRun, jobId }: BackgroundJobsBarItem) => {
-    if (finished && !ended.has(jobId))
+    if (!finished) {
+      ended.delete(jobId); // A restart can bring the same job back with a new run.
+      return undefined;
+    }
+    if (!ended.has(jobId))
       ended.set(
         jobId,
         (workflowRun?.meta.endedAt ?? run?.meta.endedAt ?? Date.now() / 1000) * 1000
       );
-    return finished ? ended.get(jobId) : undefined;
+    return ended.get(jobId);
   };
   const anchor = useRef<HTMLDivElement>(null);
   // While listed, the bar keeps its one-line place in the footer and grows over the timeline,

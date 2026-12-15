@@ -1,4 +1,3 @@
-import { toToolArgumentFields } from '../approvals/argumentFields';
 import { isRecord } from '../lib/isRecord';
 import type { AiRunModelInfo } from '../matrix/protocol/aiRun';
 import type { ToolTraceEvent } from '../matrix/protocol/toolTrace';
@@ -22,21 +21,25 @@ export const readSubagentReceipt = (event: ToolTraceEvent) => {
     return undefined;
   }
   if (!isRecord(parsed) || typeof parsed.subagent_id !== 'string') return undefined;
-  // The preview is not escaped. Everything from the first task argument on could be its prose.
-  const [head, task] = args.split(/(?:^|, )task=/, 2);
-  const fields = toToolArgumentFields(task === undefined ? '' : head);
+  // `task` is required. Its sole visible boundary only anchors the prefix if the preview
+  // is intact. Before it, only bounded scalar arguments can be followed by other fields:
+  // a title followed by key-like text could instead be one unescaped title.
+  if (event.truncated || /…|\*\*\*redacted\*\*\*|redaction failed/i.test(args)) return undefined;
+  const [head, task, ambiguous] = args.split(', task=', 3);
+  if (!head || task === undefined || ambiguous !== undefined) return undefined;
   const hint: SubagentJobHint = {};
-  const seen = new Set<string>();
-  if ('fields' in fields)
-    for (const { key, value } of fields.fields) {
-      if (key !== 'model' && key !== 'title') continue;
-      if (seen.has(key)) return undefined;
-      seen.add(key);
-      if (value.kind !== 'text') continue;
-      const text = value.text.trim();
-      if (!text || /redact(?:ed|ion failed)|…|[\r\n]/i.test(text) || text === 'null') continue;
-      if (key === 'title') hint.title = text;
-      else if (/^[\w./:@+-]+$/.test(text)) hint.requestedModel = text;
+  const fields = head.split(/, (?=[A-Za-z_][\w.-]*=)/);
+  for (const [index, field] of fields.entries()) {
+    if (/^(?:agent_name=\w+|minimal=(?:true|false))$/.test(field)) continue;
+    const model = /^model=([\w./:@+-]+)$/.exec(field)?.[1];
+    if (model && !hint.requestedModel) {
+      if (model !== 'null') hint.requestedModel = model;
+    } else if (index === fields.length - 1 && field.startsWith('title=')) {
+      const title = field.slice('title='.length).trim();
+      if (title && title !== 'null' && !/[\r\n]/.test(title)) hint.title = title;
+    } else {
+      return undefined;
     }
+  }
   return { session: parsed.subagent_id, hint };
 };
