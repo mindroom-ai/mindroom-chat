@@ -35,7 +35,6 @@ export const useImportHistory = (room: Room, enabled: boolean, ignored: Readonly
     if (!history) return undefined;
     return {
       ...history,
-      creator: create?.getSender(),
       historicalTargets: new Set(history.pins.map(({ target }) => target)),
       pins: ignored.size
         ? history.pins.filter(({ actor }) => actor === null || !ignored.has(actor))
@@ -67,8 +66,8 @@ export const hiddenRoomHistoryIds = (
 const PIN_HEIGHT = 48;
 
 const mayBeLegacyBatch = (roomId: string, event: MatrixEvent, history: History, ids: string[]) => {
-  if (!history?.creator || event.getRoomId() !== roomId || event.getSender() !== history.creator)
-    return false;
+  const sender = event.getSender();
+  if (!sender || !history?.creators.has(sender) || event.getRoomId() !== roomId) return false;
   const { prev_content, replaces_state, prev_sender } = event.getUnsigned();
   return (
     prev_content === undefined &&

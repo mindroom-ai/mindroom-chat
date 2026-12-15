@@ -212,17 +212,19 @@ describe('RoomTimeline threaded view and the filter bar', () => {
     }
   });
 
-  it.each(['legacy', 'mixed', 'empty predecessor', 'later', 'noncreator', 'no history'])(
+  it.each(['legacy', 'v12', 'mixed', 'empty predecessor', 'later', 'noncreator', 'no history'])(
     'only presents a neutral legacy disclosure for the proven-shaped first write (%s)',
     async (scenario) => {
       const creator = '@alice:example.org';
+      const additionalCreator = '@iris:example.org';
+      const neutral = scenario === 'legacy' || scenario === 'v12';
       const ignoredPinner = '@beau:example.org';
       ignoredUsersMock.push(ignoredPinner);
       const targets = Array.from({ length: 6 }, (_, i) => `$seed-${i}`);
       const pinState = makeEvent('$pin-state', {
         type: 'm.room.pinned_events',
         stateKey: '',
-        sender: scenario === 'noncreator' ? '@iris:example.org' : creator,
+        sender: scenario === 'v12' || scenario === 'noncreator' ? additionalCreator : creator,
         content: { pinned: [...targets, targets[0], ...(scenario === 'mixed' ? ['$other'] : [])] },
         unsigned:
           scenario === 'empty predecessor'
@@ -233,7 +235,15 @@ describe('RoomTimeline threaded view and the filter bar', () => {
         ts: 10,
       });
       stateEventsByTypeMock.set('m.room.create', [
-        makeEvent('$create', { type: 'm.room.create', stateKey: '', sender: creator }),
+        makeEvent('$create', {
+          type: 'm.room.create',
+          stateKey: '',
+          sender: creator,
+          content: {
+            room_version: scenario === 'v12' ? '12' : '11',
+            additional_creators: [additionalCreator],
+          },
+        }),
       ]);
       if (scenario !== 'no history') {
         stateEventsByTypeMock.set('io.mindroom.import_history', [
@@ -264,8 +274,8 @@ describe('RoomTimeline threaded view and the filter bar', () => {
         const row = rendered.root.findAllByProps({ 'data-message-id': '$pin-state' }).at(-1)!;
         expect(row).toBeDefined();
         const details = row.findAllByType('details');
-        expect(details).toHaveLength(scenario === 'legacy' ? 1 : 0);
-        if (scenario === 'legacy') {
+        expect(details).toHaveLength(neutral ? 1 : 0);
+        if (neutral) {
           const [disclosure] = details;
           expect(disclosure!.props.open).toBeUndefined();
           expect(

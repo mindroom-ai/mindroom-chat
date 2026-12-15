@@ -15,6 +15,7 @@ export type HistoricalPin = {
 };
 
 type ImportHistory = {
+  creators: ReadonlySet<string>;
   pins: HistoricalPin[];
   pin_batches: ReadonlySet<string>;
   setup: ReadonlySet<string>;
@@ -55,13 +56,11 @@ export const readImportHistory = (
     create.getStateKey() !== ''
   )
     return undefined;
+  const creator = create.getSender();
+  const creators = readRoomCreators(create.getWireContent(), creator);
+  if (creator) creators.add(creator);
   const sender = event.getSender();
-  if (
-    !sender ||
-    (sender !== create.getSender() &&
-      !readRoomCreators(create.getWireContent(), create.getSender()).has(sender))
-  )
-    return undefined;
+  if (!sender || !creators.has(sender)) return undefined;
 
   const wire = event.getWireContent();
   const { version, pins, pin_batches: batches, setup } = wire;
@@ -83,7 +82,7 @@ export const readImportHistory = (
     ids.add(pin.id);
     notes.push(pin);
   }
-  return { pins: notes, pin_batches: new Set(batches), setup: new Set(setup) };
+  return { creators, pins: notes, pin_batches: new Set(batches), setup: new Set(setup) };
 };
 
 /** Even an exact reference cannot hide an event of the wrong kind. */
