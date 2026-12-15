@@ -20,10 +20,13 @@ vi.mock('./SortableRoomList.css', () => ({
   SectionDropTarget: 'section-drop-target',
 }));
 
-// A row is its link, plus a field in a dialog it opened, which sits in a portal.
+// Give the row controls both inside it and in a portaled dialog.
 vi.mock('./RoomNavItem', () => ({
   RoomNavItem: ({ room }: { room: Room }) => (
     <>
+      <button type="button">
+        <span>Fold {room.name}</span>
+      </button>
       <a href={`#${room.roomId}`}>{room.name}</a>
       {createPortal(<input aria-label={`Dialog of ${room.name}`} />, document.body)}
     </>
@@ -184,11 +187,11 @@ describe('SortableRoomGroup', () => {
     roomId: string,
     startY: number,
     targetY: number,
-    whileOver?: () => void
+    whileOver?: () => void,
+    target = container.querySelector(`[data-room-id="${roomId}"] a`)!
   ) => {
-    const rowEl = container.querySelector(`[data-room-id="${roomId}"]`) as HTMLElement;
     await act(async () => {
-      rowEl.dispatchEvent(
+      target.dispatchEvent(
         new MouseEvent('mousedown', { button: 0, clientX: 50, clientY: startY, bubbles: true })
       );
       await tick();
@@ -227,6 +230,14 @@ describe('SortableRoomGroup', () => {
         </SortableRoomGroup>
       );
     });
+
+    for (const target of [
+      container.querySelector('[data-room-id="!birch"] button span')!,
+      document.querySelector('input[aria-label="Dialog of birch"]')!,
+    ]) {
+      await dragRow('!birch', 80, 30, undefined, target);
+    }
+    expect(onReorderRoot).not.toHaveBeenCalled();
 
     await dragRow('!birch', 80, 30, () => {
       const alderWrapper = container.querySelector('[data-room-id="!alder"]')!.parentElement!;
