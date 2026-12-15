@@ -17,6 +17,7 @@ import { CanvasAnswerBar } from '../messages/canvas/CanvasAnswerBar';
 import { CanvasPageErrors } from '../messages/canvas/CanvasPageErrors';
 import { CanvasUpdateNotice } from '../messages/canvas/CanvasUpdateNotice';
 import * as css from './CanvasPanel.css';
+import { ExternalLinkDialog } from '../rich-text/ExternalLinkDialog';
 import { IconTooltip } from '../ui/IconTooltip';
 import { PanelHeaderControls } from '../ui/panels/PanelFrame';
 import { usePanelFrame } from '../ui/panels/panelFrameContext';
@@ -90,7 +91,7 @@ export function CanvasPanel({
         shown.title,
         libraries,
         savedState?.(),
-        { raw: shown.raw === true, remote, pinned: shown.libraries }
+        { raw: shown.raw === true, remote, pinned: shown.libraries, externalLinks: true }
       ),
     buildKey: `${libraries}:${remote}:${reloads}`,
     onSaveState,
@@ -257,6 +258,7 @@ export function CanvasPanel({
           </Button>
         </Box>
       )}
+      {host.linkDialog && <ExternalLinkDialog {...host.linkDialog} />}
       {!displayed.status && !escaped && (
         <div className={css.FrameWrap} dir="ltr">
           <iframe

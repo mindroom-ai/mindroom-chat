@@ -16,6 +16,7 @@ import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { getMxIdLocalPart } from '../../matrix/matrix';
 import { getMemberDisplayName } from '../../matrix/room';
 import { readChatUiAction, type ChatUiAction } from '../../matrix/protocol/chatUiProtocol';
+import { ExternalLinkDialog } from '../../rich-text/ExternalLinkDialog';
 import { ThemeKind, useTheme } from '../../theme/useTheme';
 import { ownDirectionLine } from '../../ui/directional';
 import { TipButton } from '../../ui/TipButton';
@@ -189,6 +190,7 @@ function InteractiveInlineCanvas({
           width: shown.width,
           remote,
           pinned: shown.libraries,
+          externalLinks: true,
         }
       ),
     buildKey: `${libraries}:${remote}:${restarts}`,
@@ -234,6 +236,7 @@ function InteractiveInlineCanvas({
         </SizedInlineCanvasFrame>
       )}
       <CanvasAnswerBar host={host} room={room} agentName={agentName} shared={false} inline />
+      {host.linkDialog && <ExternalLinkDialog {...host.linkDialog} />}
     </Box>
   );
 }
