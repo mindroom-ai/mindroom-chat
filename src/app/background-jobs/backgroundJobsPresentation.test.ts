@@ -247,10 +247,10 @@ const present = (jobs: BackgroundJob[], found: ReturnType<typeof lookups>) =>
   presentBackgroundJobs(jobs, none, t, jobs.length, found);
 
 describe('presentBackgroundJobs, rich rows', () => {
-  it('joins a sub-agent job to its run by its sub-agent only', () => {
-    const runs = [subagentRun('s1')];
+  it('joins a first-turn job to its named run and keeps the job start time', () => {
+    const runs = [subagentRun('s1', { run: 's1' })];
     const [joined, unjoined] = present(
-      [subagentJob('job_1', 's1'), subagentJob('job_2')],
+      [subagentJob('job_1', 's1', 's1'), subagentJob('job_2')],
       lookups(runs)
     )!.items;
     expect(joined).toMatchObject({
