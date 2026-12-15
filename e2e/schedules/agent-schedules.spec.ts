@@ -1,5 +1,9 @@
 import type { Page } from '@playwright/test';
 import {
+  MINDROOM_SCHEDULED_TASK_EVENT,
+  SCHEDULED_TASK_EVENT_TYPES,
+} from '../../src/app/matrix/protocol/scheduledTaskContract';
+import {
   bodyOf,
   composer,
   expect,
@@ -15,13 +19,7 @@ import {
   waitForThreadEvent,
   type AgentStack,
 } from '../helpers/agentStack';
-import {
-  getStateEvent,
-  matrixFetch,
-  sendRoomMessage,
-  sendStateEvent,
-  threadRelation,
-} from '../helpers/matrix';
+import { matrixFetch, sendRoomMessage, sendStateEvent, threadRelation } from '../helpers/matrix';
 
 // Room schedules with a live MindRoom backend: the agent's schedule tool makes a one-time task,
 // the header's clock counts it, the thread banner counts down to it, its dialog lists it, and the
@@ -72,12 +70,45 @@ test('a reminder the agent schedules is listed, counted down and posted on time'
   });
 });
 
+type ScheduleStateEvent = { type: string; state_key: string; content: Record<string, unknown> };
+
+const scheduleId = ({ type, state_key: key, content }: ScheduleStateEvent): string | undefined =>
+  type === MINDROOM_SCHEDULED_TASK_EVENT
+    ? key
+    : typeof content.task_id === 'string'
+      ? content.task_id
+      : undefined;
+
+const scheduleWorkflow = ({ content }: ScheduleStateEvent): Record<string, unknown> | undefined => {
+  if (typeof content.workflow !== 'string') return undefined;
+  try {
+    return JSON.parse(content.workflow) as Record<string, unknown>;
+  } catch {
+    return undefined;
+  }
+};
+
+async function findPendingSchedule(
+  stack: AgentStack,
+  target: { taskId: string } | { rootId: string }
+) {
+  const state = await matrixFetch<ScheduleStateEvent[]>(
+    stack.homeserver,
+    `/rooms/${encodeURIComponent(stack.rooms.lobby)}/state`,
+    { accessToken: stack.tester.accessToken }
+  );
+  return state.find(
+    (event) =>
+      SCHEDULED_TASK_EVENT_TYPES.includes(event.type) &&
+      event.content.status === 'pending' &&
+      ('taskId' in target
+        ? scheduleId(event) === target.taskId
+        : (event.content.thread_id ?? scheduleWorkflow(event)?.thread_id) === target.rootId)
+  );
+}
+
 async function editScheduleFromOverview(page: Page, stack: AgentStack, legacyRouterOwned = false) {
   await openLobby(page, stack);
-  const rootId = await startThread(stack, `${uniqueWord('edit')} #schedule`);
-  await showThread(page, stack, rootId);
-  await waitForAgentReply(stack, rootId, () => true);
-
   const roomId = stack.rooms.lobby;
   const { homeserver, tester } = stack;
   const roomPath = `/rooms/${encodeURIComponent(roomId)}`;
@@ -87,6 +118,7 @@ async function editScheduleFromOverview(page: Page, stack: AgentStack, legacyRou
     { accessToken: tester.accessToken }
   );
   const needsAdmin = (powerLevels.users?.[tester.userId] ?? powerLevels.users_default ?? 0) < 100;
+  const rootId = await startThread(stack, `${uniqueWord('edit')} #schedule`);
   const writePowerLevels = (content: Record<string, unknown>) =>
     sendStateEvent(homeserver, routerToken(stack), roomId, 'm.room.power_levels', '', content);
   const waitForCancellation = (id: string, timeout?: number) =>
@@ -120,15 +152,13 @@ async function editScheduleFromOverview(page: Page, stack: AgentStack, legacyRou
       )
       .toBe(true);
   };
-  if (needsAdmin) {
-    await writePowerLevels({
-      ...powerLevels,
-      users: { ...powerLevels.users, [tester.userId]: 100 },
-    });
-  }
   let taskId: string | null = null;
   let cancelled = false;
+  let restorePowerLevels = false;
+  let resetReplyMode = false;
   try {
+    await waitForAgentReply(stack, rootId, () => true);
+    await showThread(page, stack, rootId);
     await showPath(page, `/home/${encodeURIComponent(roomId)}`);
     await expect(page.locator('[data-thread-context-banner]')).toBeHidden();
 
@@ -140,6 +170,14 @@ async function editScheduleFromOverview(page: Page, stack: AgentStack, legacyRou
     if (!id) throw new Error('Expected a scheduled task ID');
     taskId = id;
     await expect(task).toContainText(stack.model === 'stub' ? 'Stretch reminder' : /stretch/i);
+    if (needsAdmin) {
+      restorePowerLevels = true;
+      await writePowerLevels({
+        ...powerLevels,
+        users: { ...powerLevels.users, [tester.userId]: 100 },
+      });
+    }
+    resetReplyMode = true;
     await changeReplyMode('mentions', /now uses `mentions` reply mode/);
 
     const input = composer(page);
@@ -154,22 +192,28 @@ async function editScheduleFromOverview(page: Page, stack: AgentStack, legacyRou
         .toBe(` ${prefix}`);
     };
     if (legacyRouterOwned) {
-      const type = 'com.mindroom.scheduled.task';
-      const current = await getStateEvent(homeserver, tester.accessToken, roomId, type, id);
-      if (typeof current?.workflow !== 'string') throw new Error('Expected a stored workflow');
-      const workflow = JSON.parse(current.workflow) as Record<string, unknown>;
+      const current = await findPendingSchedule(stack, { taskId: id });
+      const workflow = current && scheduleWorkflow(current);
+      if (!current || !workflow) throw new Error(`Expected a stored workflow for task ${id}`);
       // Reproduce the room state left by a restore, which keeps the router as the stored owner.
       const restoreWithPromptFor = async (agent: 'scout' | 'helper') => {
         const description = `Restored stretch reminder for ${agent}`;
-        await sendStateEvent(homeserver, routerToken(stack), roomId, type, id, {
-          ...current,
-          owner: stack.agents.router,
-          workflow: JSON.stringify({
-            ...workflow,
-            description,
-            message: `@${agent}: remind me to stretch`,
-          }),
-        });
+        await sendStateEvent(
+          homeserver,
+          routerToken(stack),
+          roomId,
+          current.type,
+          current.state_key,
+          {
+            ...current.content,
+            owner: stack.agents.router,
+            workflow: JSON.stringify({
+              ...workflow,
+              description,
+              message: `@${agent}: remind me to stretch`,
+            }),
+          }
+        );
         await expect(task.getByText(description, { exact: true })).toBeVisible();
       };
       if (stack.agents.scout) {
@@ -224,20 +268,28 @@ async function editScheduleFromOverview(page: Page, stack: AgentStack, legacyRou
     cancelled = true;
     await expect(task).toHaveCount(0);
   } finally {
-    if (taskId && !cancelled) {
-      const id = taskId;
-      await sendRoomMessage(homeserver, tester.accessToken, roomId, {
-        msgtype: 'm.text',
-        body: `!cancel_schedule ${id}`,
-        ...threadRelation(rootId),
-      })
-        .then(() => waitForCancellation(id, 10_000))
-        .catch(() => undefined);
+    if (!cancelled) {
+      try {
+        const pending = taskId ? undefined : await findPendingSchedule(stack, { rootId });
+        const id = taskId ?? (pending && scheduleId(pending));
+        if (id) {
+          await sendRoomMessage(homeserver, tester.accessToken, roomId, {
+            msgtype: 'm.text',
+            body: `!cancel_schedule ${id}`,
+            ...threadRelation(rootId),
+          });
+          await waitForCancellation(id, 10_000);
+        }
+      } catch {
+        // Cleanup is best-effort and must not hide the original test failure.
+      }
     }
     try {
-      await changeReplyMode('reset', /reply mode override removed|no reply mode override/);
+      if (resetReplyMode) {
+        await changeReplyMode('reset', /reply mode override removed|no reply mode override/);
+      }
     } finally {
-      if (needsAdmin) await writePowerLevels(powerLevels);
+      if (restorePowerLevels) await writePowerLevels(powerLevels);
     }
   }
 }
