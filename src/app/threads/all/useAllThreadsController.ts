@@ -218,6 +218,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     mx,
     roomById,
     live: liveEntries,
+    liveSource: global ? { index: indexSnapshot, standalone } : undefined,
     paused,
     global: outsideView ? undefined : global,
     space,

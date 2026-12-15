@@ -101,6 +101,7 @@ import { hasLoadedEveryThreadReply } from '../../event-store/threads/threadUtils
 import { loadRoomThreads, roomThreadListIsListed } from '../../event-store/threads/roomThreadList';
 import type { ScrollAnchorMemory, ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
 import {
+  applyCrossRoomThreadIndexBatch,
   crossRoomThreadIndexAtom,
   getCrossRoomThreadIndexKey,
   type CrossRoomThreadIndexEntry,
@@ -4168,7 +4169,7 @@ it('updates All Threads sections when an old question is answered with Waiting u
 
 it('bounds live All Threads work with 6000 rows across 200 rooms', async () => {
   const ids = [ORCHARD, GARDEN, ...Array.from({ length: 198 }, (_, i) => `!room${i}:example.org`)];
-  const { room, multi, store } = coldVisit([ORCHARD], ids);
+  const { room, multi, store, wrapper } = coldVisit([ORCHARD], ids);
   const mx = room.client;
   const { root: ownRoot, question, now } = await saveQuestion();
   const original = new MatrixEvent(question);
@@ -4187,11 +4188,6 @@ it('bounds live All Threads work with 6000 rows across 200 rooms', async () => {
   const filter = roomThreadFilterAtomFamily(ME, getAllThreadsScopeKey(ALL_THREADS_SCOPE));
   const waitingFilter = { ...createDefaultThreadFilterState(), waiting: 'include' as const };
   store.set(filter, waitingFilter);
-  store.set(crossRoomThreadIndexAtom, {
-    ...store.get(crossRoomThreadIndexAtom),
-    bootstrapped: true,
-    entries: new Map([[live.key, live]]),
-  });
   await Promise.all(
     ids.map((id) => {
       const sdk = mx.getRoom(id)!;
@@ -4214,6 +4210,9 @@ it('bounds live All Threads work with 6000 rows across 200 rooms', async () => {
     anchors: [{ roomId: GARDEN, rootId: '$cached0', offset: 0 }],
   });
 
+  // Sync forwards the Room's receipt to the MatrixClient; the index listens on the Room.
+  mx.reEmitter.reEmit(room, [RoomEvent.Receipt]);
+  renderHook(useCrossRoomThreadIndex, { wrapper });
   const projected = trackCheckpointProjections();
   const filters = vi.spyOn(allThreadsModel, 'filterAndSortMultiRoomThreads');
   const create = checkpointProjections.createCheckpointProjections;
@@ -4273,6 +4272,7 @@ it('bounds live All Threads work with 6000 rows across 200 rooms', async () => {
       expect(current().isSettled).toBe(true);
       expect(current().checkpoint.entries).toHaveLength(6000);
       expect(current().checkpoint.roots?.get(detachedKey)?.root?.event?.getId()).toBe('$cached0');
+      expect(store.get(crossRoomThreadIndexAtom).entries.get(live.key)?.isUnread).toBe(true);
     },
     { timeout: 10000 }
   );
@@ -4329,9 +4329,9 @@ it('bounds live All Threads work with 6000 rows across 200 rooms', async () => {
         content: { $question: { 'm.read': { [ME]: { thread_id: '$root', ts: now } } } },
       });
       room.addReceipt(event);
-      mx.emit(RoomEvent.Receipt, event, room);
     });
     expect(card().isUnread).toBe(false);
+    expect(store.get(crossRoomThreadIndexAtom).entries.get(live.key)?.isUnread).toBe(false);
     const edit = await profile('edit and repeated member state', () => {
       const text = 'Pick a cedar tray';
       const replacement = new MatrixEvent({
@@ -4371,6 +4371,16 @@ it('bounds live All Threads work with 6000 rows across 200 rooms', async () => {
         timeline: room.getLiveTimeline(),
       });
     });
+    const skipped = await profile('skipped index publication', () => {
+      store.set(crossRoomThreadIndexAtom, (snapshot) => {
+        const entry = snapshot.entries.get(live.key)!;
+        const intermediate = applyCrossRoomThreadIndexBatch(snapshot, {
+          upserts: [{ ...entry, summaryText: 'Intermediate' }],
+        });
+        // Only the last batch reaches React, so its coverage cannot justify scoped reads.
+        return applyCrossRoomThreadIndexBatch(intermediate, { upserts: [entry] });
+      });
+    });
     act(() => store.set(filter, { ...createDefaultThreadFilterState(), freeText: 'cedar' }));
     expect(current().displayKeys).toEqual([live.key]);
     act(() => store.set(filter, createDefaultThreadFilterState()));
@@ -4388,11 +4398,12 @@ it('bounds live All Threads work with 6000 rows across 200 rooms', async () => {
       ]);
     expect(visibleRows(current())).toEqual(visibleRows(before));
     expect(current().displayKeys).toEqual(before.displayKeys);
-    expect.soft(receipt).toMatchObject({ rooms: 1, entries: 1, filterSort: 1 });
+    expect.soft(receipt).toMatchObject({ rooms: 1, entries: 1, roots: 1, filterSort: 1 });
     expect.soft(receipt.getThread + receipt.findEventById).toBeLessThan(600);
     expect.soft(edit.filterSort).toBe(1);
     expect.soft(waiting.filterSort).toBe(1);
     expect.soft(rescan).toMatchObject({ projected: 0, entries: 0, roots: 0, filterSort: 0 });
+    expect.soft(skipped.rooms).toBe(ids.length);
   } finally {
     vi.useRealTimers();
   }

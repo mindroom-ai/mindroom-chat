@@ -30,6 +30,7 @@ import type { ScrollAnchorMemory, ScrollAnchorSnapshot } from '../../ui/scrollAn
 import {
   getCrossRoomThreadIndexKey,
   type CrossRoomThreadIndexEntry,
+  type CrossRoomThreadIndexSnapshot,
 } from '../cross-room/crossRoomThreadIndex';
 import { getThreadSignalChangeReader } from '../cross-room/threadSignalsReader';
 import type { LocalThreadSignalEvents } from '../cross-room/threadSignals';
@@ -55,6 +56,7 @@ import {
   storeWindow,
 } from './allThreadsCheckpointWindow';
 import { createAllThreadsRoomSnapshot, type AllThreadsRow } from './allThreadsRoomSnapshot';
+import type { StandaloneRoomEntries } from './standaloneThreadEntries';
 
 import { listedThreadRoots } from '../../event-store/threads/compactThreadRootData';
 import { roomThreadListHasFirstPage } from '../../event-store/threads/roomThreadList';
@@ -68,6 +70,7 @@ export function useAllThreadsCheckpoint({
   mx,
   roomById,
   live,
+  liveSource,
   paused,
   global,
   space,
@@ -82,6 +85,10 @@ export function useAllThreadsCheckpoint({
   mx: MatrixClient;
   roomById: ReadonlyMap<string, Room>;
   live: readonly CrossRoomThreadIndexEntry[];
+  liveSource?: {
+    index: CrossRoomThreadIndexSnapshot;
+    standalone: ReadonlyMap<string, StandaloneRoomEntries>;
+  };
   paused: boolean;
   global?: boolean;
   space?: Room;
@@ -269,15 +276,19 @@ export function useAllThreadsCheckpoint({
   const published = useRef<{
     visit: typeof visit;
     fullInputs: readonly unknown[];
+    live: typeof live;
+    indexEntries: CrossRoomThreadIndexSnapshot['entries'] | undefined;
     roomReads: typeof roomReads;
     entries: readonly CrossRoomThreadIndexEntry[];
     roots: ReadonlyMap<string, LocalThreadSignalEvents> | undefined;
   }>(undefined);
+  const indexEntries = liveSource?.index.entries;
+  const indexChange = liveSource?.index.change;
+  const standalone = liveSource?.standalone;
   const merged = useMemo(() => {
     const fullInputs = [
       global,
       invalidation,
-      live,
       memberVersion,
       metadata,
       mx,
@@ -287,18 +298,28 @@ export function useAllThreadsCheckpoint({
       roomById,
       sessionId,
       showLiveWhileRestoring,
+      standalone,
       userId,
       windowVersion,
     ];
     const previous = published.current?.visit === visit ? published.current : undefined;
-    // Only take the scoped path when no other notification asked to check mutable SDK inputs.
+    const liveChanged = live !== previous?.live;
+    const indexRooms =
+      indexChange &&
+      indexChange.to === indexEntries &&
+      previous?.indexEntries &&
+      indexChange.from.deref() === previous.indexEntries
+        ? indexChange.roomIds
+        : undefined;
+    // An index batch can accompany or follow a receipt. Only trust its scope if no
+    // publication was skipped and no other input called for checking mutable SDK evidence.
     const scoped =
       global &&
       !paused &&
       previous &&
-      roomReads !== previous.roomReads &&
+      (liveChanged ? !!indexRooms : roomReads !== previous.roomReads) &&
       fullInputs.every((input, i) => Object.is(input, previous.fullInputs[i]));
-    const publication = { visit, fullInputs, roomReads };
+    const publication = { visit, fullInputs, live, indexEntries, roomReads };
     if (!ready || !sessionId)
       return {
         ...publication,
@@ -343,7 +364,9 @@ export function useAllThreadsCheckpoint({
         snapshot,
         userId,
         now,
-        !scoped || roomReads?.get(roomId) !== previous.roomReads?.get(roomId)
+        !scoped ||
+          (liveChanged && !!indexRooms?.has(roomId)) ||
+          roomReads?.get(roomId) !== previous.roomReads?.get(roomId)
       );
       workflowDeadline = Math.min(workflowDeadline, project.deadline);
       let discover: ReturnType<typeof createThreadDiscoveryReader> | undefined;
@@ -400,6 +423,8 @@ export function useAllThreadsCheckpoint({
     };
   }, [
     global,
+    indexChange,
+    indexEntries,
     invalidation,
     live,
     memberVersion,
@@ -412,6 +437,7 @@ export function useAllThreadsCheckpoint({
     roomReads,
     sessionId,
     showLiveWhileRestoring,
+    standalone,
     userId,
     visit,
     windowVersion,

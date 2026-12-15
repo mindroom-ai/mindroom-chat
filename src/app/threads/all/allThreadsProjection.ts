@@ -18,10 +18,12 @@ import { roomThreadBackgroundJobs } from '../../matrix/protocol/threadBackground
 import { receiptEventsVersion } from '../../matrix/receiptReadTs';
 import { isSeenThreadRoot } from '../../matrix/seenThreadRoots';
 import {
+  areCrossRoomThreadIndexEntriesEquivalent,
   createCrossRoomThreadEntrySnapshot,
   type CrossRoomThreadIndexEntry,
 } from '../cross-room/crossRoomThreadIndex';
 import { getThreadSignalChangeReader } from '../cross-room/threadSignalsReader';
+import type { LocalThreadSignalEvents } from '../cross-room/threadSignals';
 import { hasPendingThreadTags } from '../tags/threadTagPending';
 import { getRoomThreadTagSnapshotMap } from '../tags/threadTagSnapshots';
 import { createCheckpointRoomReader } from './allThreadsCheckpointModel';
@@ -110,6 +112,18 @@ type Projection = {
   result: ReturnType<ReturnType<typeof createCheckpointRoomReader>>;
 };
 
+// Compare selected MatrixEvents by identity, and only their plain evidence by value.
+const sameLocalSignals = (before?: LocalThreadSignalEvents, after?: LocalThreadSignalEvents) =>
+  before === after ||
+  (!!before &&
+    !!after &&
+    before.root?.event === after.root?.event &&
+    before.reply === after.reply &&
+    before.threadBundle?.sdkReply === after.threadBundle?.sdkReply &&
+    before.waiting?.length === after.waiting?.length &&
+    before.waiting?.every((event, i) => event === after.waiting?.[i]) !== false &&
+    arePlainValuesEqual(before, after));
+
 type RoomProjections = {
   inputs: ReturnType<typeof roomInputs>;
   pins: readonly string[];
@@ -160,13 +174,16 @@ export const createCheckpointProjections = () => {
           const detached = observed.local && detachedRevisions(room, observed.local);
           const reusable = !hasPendingThreadTags(roomId, id);
           const cached = fact && reusable && rows.get(fact);
+          const sameDetached =
+            cached &&
+            (cached.detached === detached ||
+              (cached.detached?.length === detached?.length &&
+                detached?.every((value, i) => Object.is(value, cached.detached?.[i]))));
           if (
             cached &&
             sameInputs(cached.row, observed) &&
             (!validate || sameInputs(cached.inputs, (inputs = threadInputs(room, userId, id)))) &&
-            (cached.detached === detached ||
-              (cached.detached?.length === detached?.length &&
-                detached?.every((value, i) => Object.is(value, cached.detached?.[i])))) &&
+            sameDetached &&
             arePlainValuesEqual(cached.schedule, schedule) &&
             now < (cached.result.waitsUntil ?? Infinity)
           )
@@ -179,6 +196,29 @@ export const createCheckpointProjections = () => {
             snapshot.removed
           );
           const result = reader(fact, live, row?.local, row?.replies);
+          const before = cached && cached.result.entry;
+          const { entry } = result;
+          // The checkpoint can already have projected the SDK receipt before the index
+          // flips its read bit. Keep the published row if the echo adds no new evidence.
+          if (
+            cached &&
+            cached.row.live?.isUnread &&
+            live?.isUnread === false &&
+            before &&
+            before.generation < 0 &&
+            entry &&
+            entry.generation < 0 &&
+            sameInputs(cached.row, { ...observed, live: cached.row.live }) &&
+            sameInputs(cached.inputs, inputs) &&
+            sameDetached &&
+            cached.result.waitsUntil === result.waitsUntil &&
+            before.threadBundle?.sdkReply === entry.threadBundle?.sdkReply &&
+            areCrossRoomThreadIndexEntriesEquivalent(before, entry) &&
+            sameLocalSignals(cached.result.local, result.local)
+          ) {
+            result.entry = before;
+            result.local = cached.result.local;
+          }
           const key = result.next?.fact ?? fact;
           if (key && reusable) {
             if (result.next) observed.replies = result.next.replies;
