@@ -186,6 +186,8 @@ export function MemberRow({
 
   // The drawer sits at the inline end, so the card opens towards the timeline.
   const showProfile = (event: MouseEvent<HTMLButtonElement>) => {
+    // WebKit need not focus a pressed button. The drawer trap should pause on the real opener.
+    event.currentTarget.focus({ preventScroll: true });
     const anchorRect = event.currentTarget.getBoundingClientRect();
     openProfile(room.roomId, spaceId, member.userId, anchorRect, 'Left');
   };
