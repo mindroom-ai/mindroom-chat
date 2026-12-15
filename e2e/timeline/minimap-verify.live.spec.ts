@@ -150,6 +150,12 @@ test('timeline minimap: stripes render, hover previews, click jumps', async ({ p
   ).toBeVisible();
   await expect(minimap.getByText(/^Answer number 2\./)).toBeVisible();
   await page.screenshot({ path: 'ui-audit/minimap-hover.png' });
+  for (let index = 2; index < QUESTION_COUNT; index += 1) {
+    await hoverStripe(index);
+    await expect(
+      minimap.getByText(`Question number ${index} about the setup?`, { exact: true })
+    ).toBeVisible();
+  }
 
   // Start at the root so the jump to the last stripe must move the viewport.
   const first = strips.nth(0);
