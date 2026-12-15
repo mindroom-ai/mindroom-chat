@@ -38,6 +38,7 @@ import { usePowerLevelsContext } from '../../matrix/hooks/usePowerLevels';
 import { useRoomCreators } from '../../matrix/hooks/useRoomCreators';
 import { useRoomPermissions } from '../../matrix/hooks/useRoomPermissions';
 import { useRoomThreadMode } from '../../matrix/hooks/useRoomThreadMode';
+import { useStateEvent } from '../../matrix/hooks/useStateEvent';
 import { useRoomNavigate } from '../../navigation/useRoomNavigate';
 import { RoomSettingsPage } from '../../navigation/roomSettingsState';
 import { useOpenRoomSettings } from '../../navigation/useRoomSettingsState';
@@ -74,7 +75,7 @@ import {
   getPendingEdits,
   hasUndecryptedNewerEdit,
 } from '../../matrix/room';
-import { MessageEvent } from '../../matrix/types/room';
+import { MessageEvent, StateEvent } from '../../matrix/types/room';
 import { getLongTextMxcUri } from '../../matrix/protocol/longText';
 import { MessageEditNotDecryptedContent } from '../../messages/content/FallbackContent';
 import { Event, Message } from '../../messages/Message';
@@ -592,7 +593,8 @@ export const useTimelineMessageFeature = ({
   // Where agents answer in the room, they answer a fork there too, and it stays empty.
   const forksAnswered = useRoomThreadMode(forkDestRoom.roomId, !!threadId) !== 'room';
   const forksByPoint = useThreadForks(room, threadId);
-  const canStartLinked = !!threadId && canSendMessage && isJoinedRoom(room);
+  const tombstone = useStateEvent(room, StateEvent.RoomTombstone, threadId ? '' : null);
+  const canStartLinked = !!threadId && !tombstone && canSendMessage && isJoinedRoom(room);
   const connections = useThreadLinks(room, threadId);
   const originsByEvent = useMemo(() => threadOriginsByEvent(connections), [connections]);
   const [startLinkedSource, setStartLinkedSource] = useState<{
