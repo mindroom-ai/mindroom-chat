@@ -12,7 +12,7 @@ import {
   getPowersLevelFromMatrixEvent,
   PowerLevelsContextProvider,
 } from '../../matrix/hooks/usePowerLevels';
-import { MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
+import { linkRecordContent, MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import { LinkedThreadsChip } from './LinkedThreadsChip';
 import '../../ui/__tests__/kitSetup';
@@ -199,16 +199,10 @@ it('labels opposite manual halves once for their shared destination', async () =
       index.record(
         new MatrixEvent({
           room_id: fixture.room.roomId,
-          sender: fixture.mx.getUserId()!,
+          sender: digit === 'a' ? fixture.mx.getSafeUserId() : '@another:example.org',
           event_id: `$half-${digit}-${i}`,
           type: MINDROOM_THREAD_LINK,
-          content: {
-            v: 1,
-            op: 'link',
-            id: digit.repeat(64),
-            threadId,
-            'm.relates_to': { rel_type: 'm.reference', event_id: threadId },
-          },
+          content: linkRecordContent({ op: 'link', id: digit.repeat(64), threadId }),
         })
       )
     );

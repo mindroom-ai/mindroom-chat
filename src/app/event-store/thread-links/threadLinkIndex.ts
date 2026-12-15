@@ -427,13 +427,16 @@ function createThreadLinkIndex(mx: MatrixClient) {
       // Keep already-resolved references while checking, but do not publish new links just
       // because another read in this replay supplied their missing anchors. New revisions
       // have their own reference array and are not gated by this read.
-      const here = source && locate(roomId, id, source.threadId);
+      const previous = held.replaying.get(id);
       const replay: Replay = {
         signal,
         refs,
-        visible: here
-          ? refs?.filter((ref) => locate(ref.roomIdOrAlias, ref.eventId, ref.threadId))
-          : undefined,
+        visible:
+          previous?.refs === refs
+            ? previous?.visible
+            : source && locate(roomId, id, source.threadId)
+              ? refs?.filter((ref) => locate(ref.roomIdOrAlias, ref.eventId, ref.threadId))
+              : undefined,
       };
       const oldEdits = [...(held.edits.get(id) ?? [])];
       const finish = () => {

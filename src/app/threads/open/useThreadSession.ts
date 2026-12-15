@@ -671,6 +671,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
                       start !== undefined ? start : current.confirmedBackwardStart,
                     timelineRevision: current.timelineRevision + 1,
                   }));
+                  focusRootIfPresent();
                 } else if (observation.kind === 'backward-boundary') {
                   sdkBackwardStart = observation.confirmedBackwardStart;
                   publish((current) => ({

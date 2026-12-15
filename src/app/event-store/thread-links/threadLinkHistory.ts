@@ -304,29 +304,30 @@ async function replayObservedLinks(
     for (let start = 0; active() && start < checks.length; start += 4) {
       await Promise.allSettled(
         checks.slice(start, start + 4).map(async ({ id, accept }) => {
-          const raw = await mx.fetchRoomEvent(roomId, id, options).catch(() => undefined);
-          if (!active() || raw?.event_id !== id || (raw.room_id && raw.room_id !== roomId))
-            return accept();
-          if (raw.unsigned?.redacted_because) {
-            await record([raw], accept);
-            return;
+          try {
+            const raw = await mx.fetchRoomEvent(roomId, id, options);
+            if (!active() || raw.event_id !== id || (raw.room_id && raw.room_id !== roomId))
+              return accept();
+            if (raw.unsigned?.redacted_because) {
+              await record([raw], accept);
+              return;
+            }
+            // A point response can carry an old original. A complete replacement page,
+            // not the bundled aggregate or the SDK's copy, supplies its effective content.
+            const page = await relations(id, RelationType.Replace, EventType.RoomMessage, 16);
+            if (page.next_batch) return accept();
+            const unsigned = { ...raw.unsigned };
+            delete unsigned['m.relations'];
+            await record(
+              [
+                ...page.chunk.filter((edit) => edit.sender === raw.sender),
+                { ...cloneRawEvent(raw), unsigned },
+              ],
+              accept
+            );
+          } catch {
+            accept();
           }
-          // The raw point response can contain an original body even after an edit. The current
-          // replacement page, not an old bundled aggregate, supplies the effective content.
-          // Only this private copy is checked; the SDK point-read body remains unchecked.
-          const page = await relations(id, RelationType.Replace, EventType.RoomMessage, 16).catch(
-            () => undefined
-          );
-          if (!page || page.next_batch) return accept();
-          const unsigned = { ...raw.unsigned };
-          delete unsigned['m.relations'];
-          await record(
-            [
-              ...page.chunk.filter((edit) => edit.sender === raw.sender),
-              { ...cloneRawEvent(raw), unsigned },
-            ],
-            accept
-          );
         })
       );
     }

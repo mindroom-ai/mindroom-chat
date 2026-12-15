@@ -205,10 +205,15 @@ async function observeWarm() {
   return warm.sessionId;
 }
 
-const expected = [
-  { kind: 'manual' },
-  { kind: 'reference', here: target, there: cite, outgoing: false },
-];
+const incomingReference = { kind: 'reference', here: target, there: cite, outgoing: false };
+const expected = [{ kind: 'manual' }, incomingReference];
+const rememberCitationPointers = (sessionId: string) =>
+  rememberThreadLinkPointers(
+    sessionId,
+    roomId,
+    { events: [cite, destination], manualRoots: [] },
+    () => true
+  );
 
 function publishSdkHistory({ mx, room }: ReturnType<typeof start>, event: MatrixEvent) {
   const timelineSet = room.getUnfilteredTimelineSet();
@@ -402,7 +407,7 @@ describe('previously observed links on a cold destination', () => {
     // The normal history path can still supply independent revisions of the same message.
     next.sync(citation);
     index.flush();
-    expect(next.evidence(destination)).toMatchObject([expected[1]]);
+    expect(next.evidence(destination)).toMatchObject([incomingReference]);
     next.sync(edit);
     index.flush();
     expect(next.evidence(destination)).toBeUndefined();
@@ -413,7 +418,7 @@ describe('previously observed links on a cold destination', () => {
       content: { ...edit.content, 'm.new_content': citation.content },
     });
     index.flush();
-    expect(next.evidence(destination)).toMatchObject([expected[1]]);
+    expect(next.evidence(destination)).toMatchObject([incomingReference]);
   });
 
   it('recovers a previously missing citation from normal sync after replay fails', async () => {
@@ -464,6 +469,17 @@ describe('previously observed links on a cold destination', () => {
         expect(threadLinkIndex(next.mx).root({ roomId, threadId: origin })).toBeDefined()
       );
       expect(next.evidence(destination)?.some(({ kind }) => kind === 'reference')).not.toBe(true);
+      if (failure === 'truncated') {
+        // Another visit must not make the first visit's still-gated citation visible.
+        next.open();
+        await vi.waitFor(() =>
+          expect(next.pointRead.mock.calls.filter(([, id]) => id === cite)).toHaveLength(2)
+        );
+        const index = threadLinkIndex(next.mx);
+        index.refresh();
+        index.flush();
+        expect(next.evidence(destination)?.some(({ kind }) => kind === 'reference')).not.toBe(true);
+      }
       if (failure === 'offline') point.reject(new Error('Offline'));
       else {
         if (failure === 'abort') next.controller.abort();
@@ -471,7 +487,7 @@ describe('previously observed links on a cold destination', () => {
       }
       await vi.waitFor(() =>
         expect(next.evidence(destination)).toEqual(
-          expect.arrayContaining([expect.objectContaining(expected[1])])
+          expect.arrayContaining([expect.objectContaining(incomingReference)])
         )
       );
     }
@@ -490,7 +506,7 @@ describe('previously observed links on a cold destination', () => {
     next.sync(legacyEdit);
     await saveThreadEventsToCache(next.sessionId, roomId, origin, [legacyEdit]);
     await vi.waitFor(async () => {
-      expect(next.evidence(destination)).toMatchObject([expected[1]]);
+      expect(next.evidence(destination)).toMatchObject([incomingReference]);
       expect(JSON.stringify(await readMetadata(next.sessionId))).toContain(cite);
     });
     next.open();
@@ -509,7 +525,7 @@ describe('previously observed links on a cold destination', () => {
     expect(next.evidence(destination)).toBeUndefined();
     next.sync({ ...legacyEdit, event_id: '$freshEdit', origin_server_ts: 2 });
     index.flush();
-    expect(next.evidence(destination)).toMatchObject([expected[1]]);
+    expect(next.evidence(destination)).toMatchObject([incomingReference]);
   });
 
   it('keeps a checked SDK citation after detached eviction and a cached display edit', async () => {
@@ -529,14 +545,9 @@ describe('previously observed links on a cold destination', () => {
     expect(next.evidence(destination)).toBeUndefined();
 
     // The complete replacement page disproves the cached edit without changing the display.
-    await rememberThreadLinkPointers(
-      sessionId,
-      roomId,
-      { events: [cite, destination], manualRoots: [] },
-      () => true
-    );
+    await rememberCitationPointers(sessionId);
     next.open();
-    await vi.waitFor(() => expect(next.evidence(destination)).toMatchObject([expected[1]]));
+    await vi.waitFor(() => expect(next.evidence(destination)).toMatchObject([incomingReference]));
     for (let i = 0; i < 1024; i += 1) next.sync(text(`$detached${i}`, 'Detached history'));
 
     expect(index.locate(roomId, target)?.threadId).toBe(destination);
@@ -544,7 +555,7 @@ describe('previously observed links on a cold destination', () => {
     expect(refreshed).toBe(held);
     mx.emit(ClientEvent.Event, refreshed);
     index.flush();
-    expect(next.evidence(destination)).toMatchObject([expected[1]]);
+    expect(next.evidence(destination)).toMatchObject([incomingReference]);
   });
 
   it('keeps a new sync edit when the earlier replacement check completes', async () => {
@@ -810,7 +821,7 @@ describe('previously observed links on a cold destination', () => {
       await room.addLiveEvents([saved], { fromCache: true, addToState: false });
       expect(room.findEventById(cite)).toBe(saved);
       await vi.waitFor(async () => {
-        expect(next.evidence(destination)).toMatchObject([expected[1]]);
+        expect(next.evidence(destination)).toMatchObject([incomingReference]);
         expect(JSON.stringify(await readMetadata(sessionId))).toContain(cite);
       });
 
@@ -850,12 +861,7 @@ describe('previously observed links on a cold destination', () => {
     const original = text(cite, citationBody);
     const next = cold({ citations: [original] });
     const { mx, room, sessionId, controller } = next;
-    await rememberThreadLinkPointers(
-      sessionId,
-      roomId,
-      { events: [cite, destination], manualRoots: [] },
-      () => true
-    );
+    await rememberCitationPointers(sessionId);
     const fetchOnline = next.pointRead.getMockImplementation()!;
     next.pointRead.mockRejectedValue(new Error('Offline'));
     next.open();
@@ -873,7 +879,7 @@ describe('previously observed links on a cold destination', () => {
 
     next.pointRead.mockClear().mockImplementation(fetchOnline);
     next.open();
-    await vi.waitFor(() => expect(next.evidence(destination)).toMatchObject([expected[1]]));
+    await vi.waitFor(() => expect(next.evidence(destination)).toMatchObject([incomingReference]));
     expect(next.pointRead.mock.calls.map(([, id]) => id)).toEqual([cite]);
   });
 
@@ -886,12 +892,7 @@ describe('previously observed links on a cold destination', () => {
       );
       const next = cold({ citations: [original] });
       const { mx, room, sessionId, controller } = next;
-      await rememberThreadLinkPointers(
-        sessionId,
-        roomId,
-        { events: [cite, destination], manualRoots: [] },
-        () => true
-      );
+      await rememberCitationPointers(sessionId);
       next.open();
       const index = threadLinkIndex(mx);
       await vi.waitFor(() => {
@@ -900,7 +901,7 @@ describe('previously observed links on a cold destination', () => {
       expect(room.getKnownEvent(cite)).toBeUndefined();
       const verified = index.event(roomId, cite);
       const expectVerifiedEvidence = () => {
-        if (confirmed) expect(next.evidence(destination)).toMatchObject([expected[1]]);
+        if (confirmed) expect(next.evidence(destination)).toMatchObject([incomingReference]);
         else expect(next.evidence(destination)).toBeUndefined();
       };
       expectVerifiedEvidence();
@@ -1070,7 +1071,7 @@ describe('previously observed links on a cold destination', () => {
     await observeWarm();
     const next = cold({ targetMarkers: [] });
     next.open();
-    await vi.waitFor(() => expect(next.evidence(destination)).toMatchObject([expected[1]]));
+    await vi.waitFor(() => expect(next.evidence(destination)).toMatchObject([incomingReference]));
     expect(
       next.relations.mock.calls.filter(([, , rel]) => rel === 'm.reference').map(([, id]) => id)
     ).toEqual([destination]);
@@ -1085,7 +1086,7 @@ describe('previously observed links on a cold destination', () => {
       { citations: [{ ...citation, content: {}, unsigned: { redacted_because: redaction } }] },
       [{ kind: 'manual' }],
     ],
-    ['unlink only', { sourceMarkers: [tombstone, halfA] }, [expected[1]]],
+    ['unlink only', { sourceMarkers: [tombstone, halfA] }, [incomingReference]],
   ] as const)(
     'does not briefly republish superseded evidence (%s)',
     async (_reason, changes, surviving) => {
