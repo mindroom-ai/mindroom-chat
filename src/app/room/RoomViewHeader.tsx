@@ -279,7 +279,8 @@ export function RoomViewHeader({
   );
   const mx = useMatrixClient();
   const { viewMode, viewSwitch } = useViewSwitch(room, hasMindroomAgents);
-  const [filterBarHidden, setFilterBarHidden] = useSetting(settingsAtom, 'hideThreadFilterBar');
+  const [hideFilterBar, setFilterBarHidden] = useSetting(settingsAtom, 'hideThreadFilterBar');
+  const filterBarHidden = hideFilterBar ?? viewMode === 'threaded';
   const [showToolCalls, setShowToolCalls] = useToolCallsShown(room.roomId);
   const hasFilterBar =
     !threadId && (viewMode === 'compact' || (viewMode === 'threaded' && !!hasMindroomAgents));

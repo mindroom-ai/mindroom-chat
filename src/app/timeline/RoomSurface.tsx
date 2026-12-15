@@ -620,7 +620,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   });
 
   const offersOverview = viewState.showRoomThreadOverviewControls && !plainConversation;
-  const hiddenToolbar = settings.hideThreadFilterBar;
+  const hiddenToolbar = settings.hideThreadFilterBar ?? viewMode === 'threaded';
   const canFind = !paused && props.findEnabled !== false && !props.uncommittedBackPeek;
   const overviewHighlightTerms = useMemo(
     () =>

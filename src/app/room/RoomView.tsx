@@ -756,6 +756,7 @@ export function RoomView(props: RoomViewProps) {
             <RoomInput
               room={room}
               roomId={roomId}
+              slim={viewMode !== 'compact'}
               threadingEnabled={viewMode !== 'classic'}
               editor={editor}
               fileDropContainerRef={areaRef}

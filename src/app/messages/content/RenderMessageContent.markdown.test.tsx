@@ -1,4 +1,4 @@
-import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { MatrixEvent, type IContent, type MatrixClient } from 'matrix-js-sdk';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Editor, Transforms } from 'slate';
@@ -9,7 +9,11 @@ import { ScrollableTable } from '../../rich-text/ScrollableTable';
 import { getReactCustomHtmlParser, LINKIFY_OPTS } from '../html/react-custom-html-parser';
 import { getEditedContent, getEditorDocument } from '../edit/editorContent';
 import { buildForwardContent } from '../forward/forwardContent';
+import { ChronologicalRoom } from '../layout/chronologicalRoom';
 import { RenderMessageContent } from './RenderMessageContent';
+
+const renderedText = (node: ReactTestInstance | string): string =>
+  typeof node === 'string' ? node : node.children.map(renderedText).join('');
 
 const VIEWER = '@reader:example.org';
 const AGENT = '@mindroom_helper:example.org';
@@ -48,7 +52,7 @@ describe('RenderMessageContent with a plain body', () => {
     renderer = undefined;
   });
 
-  const render = (sender: string, content = plainBodyContent()) => {
+  const render = (sender: string, content = plainBodyContent(), chronological = false) => {
     const mEvent = new MatrixEvent({
       type: 'm.room.message',
       room_id: '!room:example.org',
@@ -58,23 +62,26 @@ describe('RenderMessageContent with a plain body', () => {
       content,
     });
     const mx = { getUserId: () => VIEWER } as unknown as MatrixClient;
+    act(() => renderer?.unmount());
     act(() => {
       renderer = create(
         <MatrixClientProvider value={mx}>
           <ClientConfigProvider value={{}}>
-            <RenderMessageContent
-              mEvent={mEvent}
-              displayName="Helper"
-              msgType={content.msgtype ?? 'm.text'}
-              ts={1}
-              getContent={(() => content) as never}
-              urlPreview={false}
-              hydrateLongText={false}
-              htmlReactParserOptions={getReactCustomHtmlParser(mx, mEvent.getRoomId(), {
-                linkifyOpts: LINKIFY_OPTS,
-              })}
-              linkifyOpts={LINKIFY_OPTS}
-            />
+            <ChronologicalRoom value={chronological}>
+              <RenderMessageContent
+                mEvent={mEvent}
+                displayName="Helper"
+                msgType={content.msgtype ?? 'm.text'}
+                ts={1}
+                getContent={(() => content) as never}
+                urlPreview={false}
+                hydrateLongText={false}
+                htmlReactParserOptions={getReactCustomHtmlParser(mx, mEvent.getRoomId(), {
+                  linkifyOpts: LINKIFY_OPTS,
+                })}
+                linkifyOpts={LINKIFY_OPTS}
+              />
+            </ChronologicalRoom>
           </ClientConfigProvider>
         </MatrixClientProvider>
       );
@@ -90,6 +97,72 @@ describe('RenderMessageContent with a plain body', () => {
     const rendered = JSON.stringify(renderer!.toJSON());
     expect(rendered).toContain('Summary');
     expect(rendered).not.toContain('**Summary**');
+  });
+
+  it('renders standalone imported link paragraphs as a real list without absorbing prose', () => {
+    const content = {
+      msgtype: 'm.text',
+      body: 'Reference links\n- Map\n- Guide\n- The guide has details',
+      format: 'org.matrix.custom.html',
+      formatted_body:
+        '<p>Reference links</p><p>- <a href="https://example.org/map">Map</a></p>\n' +
+        '<p>- <a href="https://example.org/guide">Guide</a></p>' +
+        '<p>- The <a href="https://example.org/guide">guide</a> has details</p>',
+    };
+    expect(render(PERSON, content).findAllByType('ul')).toHaveLength(0);
+    const root = render(PERSON, content, true);
+    const items = root.findByType('ul').findAllByType('li');
+    expect(items.map((item) => item.findByType('a').props.href)).toEqual([
+      'https://example.org/map',
+      'https://example.org/guide',
+    ]);
+    expect(root.findAllByType('p')).toHaveLength(2);
+  });
+
+  const mentions = () => renderer!.root.findAllByProps({ 'data-room-mention': '' });
+
+  it.each(['@all', '@here'])(
+    'shows an unambiguous original %s instead of rendered @room',
+    (label) => {
+      const content = Object.freeze({
+        msgtype: 'm.text',
+        body: `${label}, a calendar note.`,
+        format: 'org.matrix.custom.html',
+        formatted_body: '<p>@room, a <strong>calendar</strong> note.</p>',
+        'm.mentions': Object.freeze({ room: true }),
+      });
+      render(PERSON, content, true);
+      expect(mentions().map((node) => node.children.join(''))).toEqual([label]);
+      expect(content.formatted_body).toContain('@room');
+    }
+  );
+
+  it('keeps ambiguous aliases, links, code and identifiers unchanged', () => {
+    render(
+      PERSON,
+      {
+        msgtype: 'm.text',
+        body: 'Ask @here and @all about @room:example.org',
+        format: 'org.matrix.custom.html',
+        formatted_body:
+          '<p>Ask @room and <a href="https://example.org">@room</a> about @room:example.org</p>' +
+          '<pre><code>@room</code></pre><p><code>@all</code> or `@here`</p>',
+        'm.mentions': { room: true },
+      },
+      true
+    );
+    expect(mentions().map((node) => node.children.join(''))).toEqual(['@room']);
+    expect(renderer!.root.findByType('a').children.join('')).toBe('@room');
+    const [prose] = renderer!.root.findAllByType('p');
+    expect(prose && renderedText(prose)).toContain('@room:example.org');
+  });
+
+  it('requires room-wide metadata even for a plain @room token', () => {
+    const plain = { msgtype: 'm.text', body: '@room see `@room` and https://example.org/@room' };
+    render(PERSON, plain, true);
+    expect(mentions()).toHaveLength(0);
+    render(PERSON, { ...plain, 'm.mentions': { room: true } }, true);
+    expect(mentions().map((node) => node.children.join(''))).toEqual(['@room']);
   });
 
   it("keeps a person's plain body as plain text", () => {

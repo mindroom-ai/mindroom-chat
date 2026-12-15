@@ -29,6 +29,7 @@ import * as taskListCss from '../../rich-text/TaskList.css';
 import * as disclosureCss from './RevealDetails.css';
 import { renderCustomHtmlElement } from './customHtmlRenderers';
 import { InlineImage } from './InlineImage';
+import { renderRoomMentions, RoomMentionLabel } from './roomMentions';
 import { MermaidBlock } from './MermaidBlock';
 import { renderTextWithMatrixMath } from '../../rich-text/matrixMath';
 import { CodeBlockView } from '../../rich-text/code/CodeBlockView';
@@ -157,13 +158,35 @@ export const renderTextWithLatex = (
     linkifyOpts?: LinkifyOpts;
     highlightRegex?: RegExp;
     keyPrefix?: string;
+    roomLabel?: React.ContextType<typeof RoomMentionLabel>;
   }
 ): ReactNode => {
   const shown = revealDirectionControls(text);
-  const render = () => renderTextWithMatrixMath(shown, { ...params, renderStyledText });
+  const { roomLabel } = params;
+  const render = () =>
+    renderTextWithMatrixMath(shown, {
+      ...params,
+      renderStyledText,
+      renderProse:
+        roomLabel &&
+        ((part, regex) =>
+          renderRoomMentions(part, roomLabel, (value) => renderStyledText(value, regex))),
+    });
   // Only text with a dollar sign can hold math, which typesets once KaTeX has loaded.
   return shown.includes('$') ? <WithKatex render={render} /> : render();
 };
+
+/** Authored HTML prose may carry a room-wide mention, but a link's label never does. */
+function RoomMentionText({
+  text,
+  options,
+}: {
+  text: string;
+  options: Parameters<typeof renderTextWithLatex>[1];
+}) {
+  const roomLabel = useContext(RoomMentionLabel);
+  return <>{renderTextWithLatex(text, { ...options, roomLabel })}</>;
+}
 
 /** Props for a mention link: it opens in a new tab unless the click handler handles it. */
 export const makeMentionCustomProps = (
@@ -707,14 +730,15 @@ export const getReactCustomHtmlParser = (
       if (isText(domNode)) {
         // Whitespace keeps html-react-parser's handling, which drops it inside table structure.
         if (domNode.data.trim() === '' || hasAncestor(domNode, ['code', 'pre'])) return undefined;
-        return (
-          <>
-            {renderTextWithLatex(domNode.data, {
-              linkify: !hasAncestor(domNode, ['a']),
-              linkifyOpts: params.linkifyOpts,
-              highlightRegex: params.highlightRegex,
-            })}
-          </>
+        const options = {
+          linkify: !hasAncestor(domNode, ['a']),
+          linkifyOpts: params.linkifyOpts,
+          highlightRegex: params.highlightRegex,
+        };
+        return options.linkify && domNode.data.includes('@') ? (
+          <RoomMentionText text={domNode.data} options={options} />
+        ) : (
+          <>{renderTextWithLatex(domNode.data, options)}</>
         );
       }
       if (!isTag(domNode)) return undefined;

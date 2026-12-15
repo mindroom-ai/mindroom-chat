@@ -619,6 +619,7 @@ export function RoomRowsTimeline({
     return roomTimelineRowSizing({
       inlinePastesByCaption: pasteAttachments.byCaption,
       compactLayout: env.compactLayout,
+      chronologicalRoom: !compactViewRequested,
       showThreadRepliesInRoom,
       hasRoomIntro: hasRoomLeadingTile,
       roomWindowRows,
@@ -643,6 +644,7 @@ export function RoomRowsTimeline({
     activeRangeRef,
     activeTimelineRange.start,
     coarsePointer,
+    compactViewRequested,
     env.compactLayout,
     feature.expandAll,
     feature.matchMessageLink,
@@ -1046,6 +1048,7 @@ export function RoomRowsTimeline({
       scroll={scroll}
       list={list}
       hideRows={automaticFill.hideInitialRows}
+      chronologicalRoom={!compactViewRequested}
       virtualInnerTestId="room-virtual-inner"
       imageSlideSource={imageSlideSource}
       feature={feature}

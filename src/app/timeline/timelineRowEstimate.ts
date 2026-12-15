@@ -304,6 +304,7 @@ const estimateToolWorkPx = (
 
 export type MessageRowEstimateOptions = {
   compact: boolean;
+  chronologicalRoom?: boolean;
   readingLayout?: boolean;
   wrapChars?: number;
   coarsePointer?: boolean;
@@ -661,14 +662,21 @@ export const estimateThreadRowHeight = (
   if (entry.px === 0) return 0;
   const replyId = event.getType() !== 'm.sticker' ? genuineReplyEventId(event) : undefined;
   const bodyPx = entry.px + (replyId && replyId !== above?.getId() ? ROW.reply : 0);
-  const dayPx = above && !inSameDay(above.getTs(), event.getTs()) ? DAY_DIVIDER_ESTIMATE_PX : 0;
-  if (opts.compact || entry.isSummaryMarker || (!startsAuthorGroup(above, event) && !entry.ownRun))
-    return bodyPx + dayPx;
+  const dayPx =
+    above && !inSameDay(above.getTs(), event.getTs())
+      ? DAY_DIVIDER_ESTIMATE_PX - (opts.chronologicalRoom ? 8 : 0)
+      : 0;
+  if (opts.compact || entry.isSummaryMarker) return bodyPx + dayPx;
+  // The chronological room trims 2 px on each side of the body and halves the default
+  // 16 px author-group gap. The same sender's rows already had no gap to halve.
+  const rowPx = bodyPx - (opts.chronologicalRoom ? 4 : 0);
+  if (!startsAuthorGroup(above, event) && !entry.ownRun) return rowPx + dayPx;
   const ptr = opts.coarsePointer ? 'coarse' : 'fine';
+  const gapSaved = opts.chronologicalRoom ? 8 : 0;
   // The full-width body sits below the header; the inline model badge doesn't add height.
-  if (opts.readingLayout) return bodyPx + PTR.readingHeader[ptr] + dayPx;
+  if (opts.readingLayout) return rowPx + PTR.readingHeader[ptr] + dayPx - gapSaved;
   const minPx = (entry.hasModelBadge ? PTR.modelMin : PTR.authorMin)[ptr];
-  return Math.max(minPx, bodyPx + PTR.header[ptr]) + dayPx;
+  return Math.max(minPx, rowPx + PTR.header[ptr]) + dayPx - gapSaved;
 };
 
 /** A room row in Modern/Bubble layout: state notices, messages with header/ModelBadge/badge/day divider. */

@@ -12,6 +12,7 @@ import {
 import { FootnoteScopeProvider } from '../../rich-text/Footnote';
 import { sanitizeCustomHtml } from '../../rich-text/sanitize';
 import type { Opts as LinkifyOpts } from 'linkifyjs';
+import { isRecord } from '../../lib/isRecord';
 import {
   getEventAttachmentOwner,
   type EventAttachmentOwner,
@@ -174,6 +175,7 @@ function AgentRenderBody({
   renderQuestionCard,
 }: AgentRenderBodyProps) {
   const { mEvent, fromMindroomAgent = false, htmlReactParserOptions } = options;
+  const mentions = markerContent['m.mentions'];
   const rawInlineMedia = markerContent[INLINE_MEDIA_CONTENT_KEY];
   const inlineMedia = useMemo(() => {
     const entries = readInlineMedia(rawInlineMedia);
@@ -209,6 +211,7 @@ function AgentRenderBody({
   return (
     <RenderBody
       body={body}
+      roomMention={isRecord(mentions) && mentions.room === true}
       parsedDom={parsedDom}
       highlightRegex={options.highlightRegex}
       linkifyOpts={options.linkifyOpts}

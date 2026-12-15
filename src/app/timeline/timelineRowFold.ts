@@ -193,6 +193,8 @@ type FoldOptions = {
   /** Silent audit folds display their own date, unlike membership breaks. */
   isDatedFold?: (index: number) => boolean;
   getDatedRowBeforeWindow?: () => MatrixEvent | undefined;
+  /** Put a date over the first day, even if the room only has one day of messages. */
+  showFirstDate?: boolean;
 };
 
 /** The next row with output after `index`, or undefined past the loaded events. */
@@ -239,6 +241,7 @@ export const foldTimelineRowContexts = ({
   isFoldBreak = () => false,
   isDatedFold = () => false,
   getDatedRowBeforeWindow,
+  showFirstDate = false,
 }: FoldOptions): Map<number, TimelineRowContext> => {
   const contexts = new Map<number, TimelineRowContext>();
   const firstIndex = indexes[0];
@@ -310,6 +313,7 @@ export const foldTimelineRowContexts = ({
   let above: MatrixEvent | undefined;
   let aboveHasRow = false;
   let dayChanged = false;
+  let needsFirstDate = showFirstDate && before < 0 && !getDatedRowBeforeWindow?.();
   let replyRun = primeReplyRun(
     getEvent,
     before,
@@ -341,7 +345,8 @@ export const foldTimelineRowContexts = ({
       const previous = dated ? previousDatedRow(index) : undefined;
       contexts.set(index, {
         collapse: false,
-        dayDivider: !!previous && !inSameDay(previous.getTs(), event.getTs()),
+        dayDivider:
+          dated && (previous ? !inSameDay(previous.getTs(), event.getTs()) : needsFirstDate),
         unreadDivider: shouldRenderUnreadDividerAt({
           readUptoAbsoluteIndex,
           eventAbsoluteIndex: absoluteIndex,
@@ -350,6 +355,7 @@ export const foldTimelineRowContexts = ({
       });
       if (absoluteIndex !== undefined) lastRowAbsoluteIndex = absoluteIndex;
       if (dated) {
+        needsFirstDate = false;
         above = event;
         dayChanged = false;
       } else above ??= event;
@@ -378,11 +384,12 @@ export const foldTimelineRowContexts = ({
         inPlaceReplyEventId: hasRow
           ? inPlaceReplyEventId(replyRun, event, resolveReplyTarget)
           : undefined,
-        dayDivider: hasRow && dayChanged,
+        dayDivider: hasRow && (dayChanged || needsFirstDate),
         unreadDivider,
       };
       contexts.set(index, context);
       if (hasRow) {
+        needsFirstDate = false;
         const marker = isRunMarker(event);
         const joinsRun =
           marker &&

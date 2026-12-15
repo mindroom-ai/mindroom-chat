@@ -121,7 +121,7 @@ afterEach(() => {
 
 const renderHeader = ({
   mode = 'compact',
-  hidden = false,
+  hidden,
   hasMindroomAgents = true,
   threadFilterState = createDefaultRoomThreadFilterState(
     mode === 'compact' ? 'compact' : 'threads'
@@ -170,7 +170,7 @@ const filterButton = (): ReactTestInstance => {
 describe('the room header filter button', () => {
   it('shows the bar by default and hides it on click, as a stored setting', () => {
     const store = renderHeader();
-    expect(getSettings().hideThreadFilterBar).toBe(false);
+    expect(getSettings().hideThreadFilterBar).toBeUndefined();
     expect(filterButton().props['aria-pressed']).toBe(true);
     expect(filterButton().props['aria-label']).toBe('Thread filters');
 
@@ -180,6 +180,18 @@ describe('the room header filter button', () => {
 
     expect(store.get(settingsAtom).hideThreadFilterBar).toBe(true);
     expect(filterButton().props['aria-pressed']).toBe(false);
+  });
+
+  it('starts out of the way in Threads but respects a saved choice to show it', () => {
+    const store = renderHeader({ mode: 'threaded' });
+    expect(filterButton().props['aria-pressed']).toBe(false);
+    act(() => {
+      filterButton().props.onClick();
+    });
+    expect(store.get(settingsAtom).hideThreadFilterBar).toBe(false);
+    expect(filterButton().props['aria-pressed']).toBe(true);
+    renderHeader({ mode: 'threaded', hidden: false });
+    expect(filterButton().props['aria-pressed']).toBe(true);
   });
 
   it('appears only in the views with a filter bar', () => {

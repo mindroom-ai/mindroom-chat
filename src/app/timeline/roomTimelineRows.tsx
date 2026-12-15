@@ -22,6 +22,7 @@ import { useTranslation } from 'react-i18next';
 import { RelationType, type EventTimelineSet, type MatrixEvent } from 'matrix-js-sdk';
 import type { VirtualItem } from '@tanstack/react-virtual';
 import { Text, color, config } from 'folds';
+import { RoomDayDivider } from './RoomTimeline.css';
 import { getEventReactions, reactionOrEditEvent } from '../matrix/room';
 import { inSameDay, today, timeDayMonthYear, yesterday } from '../lib/time';
 import { VirtualTile } from '../ui/VirtualTile';
@@ -232,6 +233,7 @@ type SharedRowSizingOptions = Omit<
 };
 
 export type RoomRowSizingOptions = SharedRowSizingOptions & {
+  chronologicalRoom?: boolean;
   showThreadRepliesInRoom?: boolean;
   /** Whether index 0 of the room virtualizer is the room start intro. */
   hasRoomIntro?: boolean;
@@ -283,6 +285,7 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
   const estimateOpts = {
     ...sharedEstimateOptions(o),
     expandAll: o.expandAll,
+    chronologicalRoom: o.chronologicalRoom,
     timelineSet: o.timelineSet,
   };
   const estimateSize = (index?: number): number => {
@@ -402,8 +405,10 @@ function DividerLabel({
   label,
   unread = false,
   separatorRef,
+  className,
 }: {
   label: string;
+  className?: string;
   unread?: boolean;
   separatorRef?: Ref<HTMLDivElement>;
 }) {
@@ -411,7 +416,13 @@ function DividerLabel({
   const rule = <span style={{ height: 1, background: lineColor }} />;
   const labelColor = unread ? color.Success.OnContainer : color.SurfaceVariant.OnContainer;
   return (
-    <div ref={separatorRef} role="separator" style={{ ...dividerStyle, color: labelColor }}>
+    <div
+      ref={separatorRef}
+      role="separator"
+      aria-label={label}
+      className={className}
+      style={{ ...(!className && dividerStyle), color: labelColor }}
+    >
       {rule}
       <Text size="L400">{label}</Text>
       {rule}
@@ -420,11 +431,11 @@ function DividerLabel({
 }
 
 function DayDivider({ ts }: { ts: number }) {
-  const { t } = useTranslation();
-  let label = timeDayMonthYear(ts);
+  const { t, i18n } = useTranslation();
+  let label = timeDayMonthYear(ts, i18n.language);
   if (today(ts)) label = t('mindroomUi.threads.mindroomRoomTimeline.today');
   else if (yesterday(ts)) label = t('mindroomUi.threads.mindroomRoomTimeline.yesterday');
-  return <DividerLabel label={label} />;
+  return <DividerLabel label={label} className={RoomDayDivider} />;
 }
 
 /** The "New messages" line above the first row the reader has not read. */
@@ -718,6 +729,7 @@ export const renderTimelineTiles = (p: {
   forkingDivider?: { index: number; node: ReactNode };
   /** In a fork draft, class styling each read-only parent context row above the fork divider. */
   forkDraftPrefixClassName?: string;
+  showFirstDate?: boolean;
   /** The open thread's folded turns (`threadTurnFolds.ts`) and what their breaks do on a click. */
   turnFolds?: { view: ThreadTurnFoldView; toggle: (fold: ThreadTurnFold) => void };
   /** The room's folded membership runs (`membershipFolds.ts`) and what their breaks do on a click. */
@@ -794,6 +806,7 @@ export const renderTimelineTiles = (p: {
     getAbsoluteIndex: threadId ? undefined : getRoomAbsoluteIndex,
     readUptoAbsoluteIndex: threadId ? undefined : p.readUptoAbsoluteIndex,
     groupStartIndex: p.forkDivider?.index,
+    showFirstDate: p.showFirstDate,
     isQuietMarker: (event) => p.isQuietMarkerRow(event, messageData, timelineSet),
     joinsQuietRun: p.joinsQuietMarkerRun
       ? (event) => p.joinsQuietMarkerRun!(event, messageData, timelineSet)

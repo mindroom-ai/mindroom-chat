@@ -73,9 +73,11 @@ export const renderTextWithMatrixMath = (
     highlightRegex?: RegExp;
     keyPrefix?: string;
     renderStyledText: StyledTextRenderer;
+    renderProse?: StyledTextRenderer;
   }
 ): React.ReactNode => {
   const segments = tokenizeTextWithLatex(text, params.linkifyOpts);
+  const renderProse = params.renderProse ?? params.renderStyledText;
   const hasEscapedDelimiters = segments.some(
     (segment) =>
       segment.type === 'text' && unescapeLatexDelimiters(segment.content) !== segment.content
@@ -84,7 +86,7 @@ export const renderTextWithMatrixMath = (
   const hasOnlyPlainText = segments.every((segment) => segment.type === 'text');
 
   if (hasOnlyPlainText && !hasEscapedDelimiters && !hasMath) {
-    const jsx = params.renderStyledText(text, params.highlightRegex);
+    const jsx = renderProse(text, params.highlightRegex);
     if (params.linkify === false) return jsx;
     return <Linkify options={params.linkifyOpts}>{jsx}</Linkify>;
   }
@@ -109,7 +111,8 @@ export const renderTextWithMatrixMath = (
         segment.type === 'text' ? unescapeLatexDelimiters(segment.content) : segment.content;
       if (content === '') return null;
 
-      const jsx = params.renderStyledText(content, params.highlightRegex);
+      const render = segment.type === 'text' ? renderProse : params.renderStyledText;
+      const jsx = render(content, params.highlightRegex);
       if (params.linkify === false || segment.type === 'verbatim') {
         return <React.Fragment key={key}>{jsx}</React.Fragment>;
       }

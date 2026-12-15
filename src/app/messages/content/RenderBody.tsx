@@ -1,7 +1,10 @@
-import { ReactNode, memo, useMemo } from 'react';
+import { ReactNode, memo, useContext, useMemo } from 'react';
 import { isText, type ChildNode } from 'domhandler';
 import { DOMNode, HTMLReactParserOptions, domToReact } from 'html-react-parser';
 import { parseHtml } from '../../rich-text/parseHtml';
+import { ChronologicalRoom } from '../layout/chronologicalRoom';
+import { importedLinkLists } from '../html/importedLinkLists';
+import { roomMentionLabel, RoomMentionLabel } from '../html/roomMentions';
 import type { Opts as LinkifyOpts } from 'linkifyjs';
 import { color } from 'folds';
 import { MessageEmptyContent } from './FallbackContent';
@@ -82,6 +85,7 @@ interface RenderBodyProps {
   highlightRegex?: RegExp;
   linkifyOpts: LinkifyOpts;
   inlineMedia?: InlineMediaContextValue;
+  roomMention?: boolean;
 }
 
 /**
@@ -97,37 +101,53 @@ export const RenderBody = memo(function RenderBody({
   linkifyOpts,
   htmlReactParserOptions,
   inlineMedia,
+  roomMention,
 }: RenderBodyProps) {
   const clientConfig = useClientConfig();
   // Site icons come from a third party, so links show them only where the deployment allows it.
   const linkFavicons = clientConfig.messageRendering?.linkFavicons === true;
   const sanitizeOptions = useBodySanitizeOptions();
 
+  const chronological = useContext(ChronologicalRoom);
+  const roomLabel = useMemo(
+    () => (chronological && roomMention ? roomMentionLabel(body, parsedDom) : undefined),
+    [body, chronological, parsedDom, roomMention]
+  );
   const customContent = useMemo(() => {
+    if (parsedDom === undefined && !customBody) return undefined;
+    const options = withHighlight(
+      resolveHtmlReactParserOptions(htmlReactParserOptions),
+      highlightRegex
+    );
     if (parsedDom !== undefined) {
       return domToReact(
-        cloneDomNodes(parsedDom),
-        withHighlight(resolveHtmlReactParserOptions(htmlReactParserOptions), highlightRegex)
+        cloneDomNodes(chronological ? importedLinkLists(parsedDom) : parsedDom),
+        options
       );
     }
-    if (!customBody) return undefined;
-    return parseHtml(
-      sanitizeCustomHtml(customBody, sanitizeOptions),
-      withHighlight(resolveHtmlReactParserOptions(htmlReactParserOptions), highlightRegex)
-    );
-  }, [parsedDom, customBody, highlightRegex, htmlReactParserOptions, sanitizeOptions]);
+    return parseHtml(sanitizeCustomHtml(customBody!, sanitizeOptions), options);
+  }, [
+    parsedDom,
+    customBody,
+    chronological,
+    highlightRegex,
+    htmlReactParserOptions,
+    sanitizeOptions,
+  ]);
 
   const plainContent = useMemo(() => {
     if (customContent !== undefined || body === '') return undefined;
-    return renderTextWithLatex(body, { linkify: true, linkifyOpts, highlightRegex });
-  }, [body, customContent, highlightRegex, linkifyOpts]);
+    return renderTextWithLatex(body, { linkify: true, linkifyOpts, highlightRegex, roomLabel });
+  }, [body, customContent, highlightRegex, linkifyOpts, roomLabel]);
 
   if (body === '' && customContent === undefined) return <MessageEmptyContent />;
   const content = customContent ?? plainContent;
   return (
     <FootnoteScopeProvider>
       <LinkFaviconContext value={linkFavicons}>
-        <InlineMediaContext value={inlineMedia}>{content}</InlineMediaContext>
+        <InlineMediaContext value={inlineMedia}>
+          <RoomMentionLabel value={roomLabel}>{content}</RoomMentionLabel>
+        </InlineMediaContext>
       </LinkFaviconContext>
     </FootnoteScopeProvider>
   );

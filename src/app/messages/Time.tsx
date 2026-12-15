@@ -13,6 +13,8 @@ type TimeProps = {
   ts: number;
   /** Only the time of day, for compact rows. */
   compact?: boolean;
+  /** The timeline has day dividers; keep duration and reply stats independent of the date. */
+  clockOnly?: boolean;
   /** In a phone reading header, keep the clock clear of the date and stack any duration below. */
   stacked?: boolean;
   hour24Clock?: boolean;
@@ -63,6 +65,7 @@ export const Time = as<'time', TimeProps>(
     {
       ts,
       compact,
+      clockOnly,
       stacked = false,
       hour24Clock = false,
       dateFormatString = 'D MMM YYYY',
@@ -103,7 +106,7 @@ export const Time = as<'time', TimeProps>(
     const dateOf = (at: number) => localDigits(dayjs(at).format(dateFormatString), language);
     const stamp = (at: number) =>
       `${dateOf(at)} ${timeHourMinuteSecond(at, hour24Clock, language)}`;
-    const showDate = !compact && !today(ts);
+    const showDate = !compact && !clockOnly && !today(ts);
     const wasYesterday = showDate && yesterday(ts);
     const date = showDate && !wasYesterday ? dateOf(ts) : undefined;
     const readingDate =
@@ -138,6 +141,7 @@ export const Time = as<'time', TimeProps>(
           priority="300"
           dateTime={new Date(ts).toISOString()}
           title={stamp(ts)}
+          aria-label={clockOnly ? stamp(ts) : undefined}
           className={classNames(stacked && css.ReadingPlainTime, className)}
           onClick={onClick}
           onMouseDown={onMouseDown}
@@ -165,6 +169,7 @@ export const Time = as<'time', TimeProps>(
         priority="300"
         dateTime={new Date(ts).toISOString()}
         title={title}
+        aria-label={clockOnly ? title.replaceAll('\n', ', ') : undefined}
         {...props}
         className={classNames(css.ReplyTime, stacked && css.ReadingReplyTime, className)}
         data-open={!compact && open ? openId : undefined}

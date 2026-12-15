@@ -373,7 +373,7 @@ export function RoomThreadOverview({
   return (
     <Box
       ref={glassRef}
-      className={css.Overview}
+      className={classNames(css.Overview, view === 'threads' && css.ConversationOverview)}
       direction="Column"
       gap="200"
       data-room-thread-overview="true"
