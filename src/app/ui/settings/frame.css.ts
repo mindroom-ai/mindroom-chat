@@ -14,14 +14,15 @@ const BAR = `calc(${toRem(32)} + 2 * ${INSET})`;
 const DESKTOP = `not all and ${COMPACT_SETTINGS}`;
 const OPAQUE = '(prefers-reduced-transparency: reduce), (prefers-contrast: more)';
 const NAV_INSET = config.space.S400;
+const DIALOG_MARGIN = config.space.S500;
 const CONTENT_INSET = `clamp(${config.space.S400}, 5%, ${toRem(42)})`;
 const HAIRLINE = `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`;
 
 export const SettingsDialog = style({
   selectors: {
     '&&': {
-      maxInlineSize: `min(${toRem(1136)}, calc(100% - 2 * ${config.space.S500}))`,
-      maxBlockSize: `min(${toRem(844)}, calc(100% - 2 * ${config.space.S500}))`,
+      maxInlineSize: `min(${toRem(1136)}, calc(100% - 2 * ${DIALOG_MARGIN}))`,
+      maxBlockSize: `min(${toRem(844)}, calc(100% - 2 * ${DIALOG_MARGIN}))`,
       borderRadius: toRem(24),
       vars: {
         [surfaceContainer]: `color-mix(in srgb, ${color.Background.Container} 55%, ${color.SurfaceVariant.Container})`,
@@ -279,7 +280,8 @@ export const SettingsClose = style({
 });
 
 globalStyle(`[data-settings-modal] [data-settings-header="desktop"]`, {
-  minBlockSize: toRem(80),
+  // Leave one control row clear of the sticky header even in a short, zoomed window.
+  minBlockSize: `min(${toRem(80)}, calc(100dvh - 2 * ${DIALOG_MARGIN} - 2 * ${config.borderWidth.B300} - ${toRem(44)}))`,
   height: 'auto',
   paddingInline: CONTENT_INSET,
 });
