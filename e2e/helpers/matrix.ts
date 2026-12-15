@@ -337,6 +337,17 @@ export const joinRoom = async (
   return body.room_id;
 };
 
+export const leaveAndForgetRoom = async (
+  homeserver: string,
+  accessToken: string,
+  roomId: string
+) => {
+  const path = `/rooms/${encodeURIComponent(roomId)}`;
+  const options = { method: 'POST', accessToken, body: '{}' };
+  await matrixFetch(homeserver, `${path}/leave`, options);
+  await matrixFetch(homeserver, `${path}/forget`, options);
+};
+
 export const sendRoomMessage = async (
   homeserver: string,
   accessToken: string,
