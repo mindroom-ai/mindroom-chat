@@ -1,5 +1,6 @@
 import Capacitor
 import Foundation
+import WebKit
 import XCTest
 @testable import RoutingHost
 
@@ -284,6 +285,32 @@ final class NativeDiagnosticsStoreTests: XCTestCase {
         writer.release.signal()
         XCTAssertEqual(resolved.wait(timeout: .now() + 2), .success)
         XCTAssertEqual(rejected.wait(timeout: .now()), .timedOut)
+    }
+
+    @MainActor
+    func testReadCompletesIfRecorderIsReleasedBeforeEnrichmentCanBeScheduled() async throws {
+        let writer = BlockingAtomicWriter()
+        let store = makeStore(directory: try temporaryDirectory(), sessionId: firstSession, atomicWrite: writer.write)
+        var recorder: MindRoomDiagnosticsRecorder? = MindRoomDiagnosticsRecorder(store: store, webKitLogReader: { _ in
+            XCTFail("The released recorder must not read OSLog")
+            return []
+        }, enrichmentDelay: 0, readWaitTimeout: 1.5)
+        weak var releasedRecorder = recorder
+        defer { writer.release.signal() }
+
+        store.record(name: .appLaunch)
+        XCTAssertEqual(writer.blocked.wait(timeout: .now() + 1), .success)
+        recorder?.recordTerminationReason(0, webView: WKWebView(frame: .zero))
+        let read = expectation(description: "Read completes before the recorder timeout even without an enrichment")
+        recorder?.read { snapshot in
+            XCTAssertEqual(snapshot.events.map(\.name), [.appLaunch, .webViewTerminationReason])
+            XCTAssertEqual(snapshot.events.last?.data?.osLogStatus, .pending)
+            read.fulfill()
+        }
+        recorder = nil
+        XCTAssertNil(releasedRecorder)
+        writer.release.signal()
+        await fulfillment(of: [read], timeout: 1)
     }
 
     func testCorruptHistoryIsReportedWithoutExportingUntrustedBytes() throws {

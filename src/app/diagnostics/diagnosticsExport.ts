@@ -23,6 +23,7 @@ import {
 
 export const DIAGNOSTICS_EXPORT_SCHEMA_VERSION = 4;
 
+// Stay above MindRoomDiagnosticsRecorder's 4 s enrichment wait so iOS can return a pending snapshot instead of timing out in JS.
 const COLLECTOR_TIMEOUT_MS = 5_000;
 
 const emptyDeepTraceSnapshot = (
