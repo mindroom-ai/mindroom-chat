@@ -20,7 +20,8 @@ export const EMPTY_THREAD_SCHEDULED_STATUS: ThreadScheduledStatus = Object.freez
 
 export const buildRoomThreadSchedules = (
   scheduledTaskEvents: readonly MatrixEvent[],
-  now = Date.now()
+  now = Date.now(),
+  threadRootId?: string
 ) => {
   const statusMap = new Map<string, ThreadScheduledStatus>();
   let nextExpiryTs: number | undefined;
@@ -31,6 +32,7 @@ export const buildRoomThreadSchedules = (
     if (!isPendingScheduledTaskStatus(parsedTask.status)) return;
     if (parsedTask.newThread) return;
     if (!parsedTask.threadId) return;
+    if (threadRootId !== undefined && parsedTask.threadId !== threadRootId) return;
 
     const executeAtTs = parseScheduleTimestamp(parsedTask.executeAt);
     if (executeAtTs !== undefined) {
@@ -63,12 +65,6 @@ export const buildRoomThreadSchedules = (
   return { statusMap, nextExpiryTs };
 };
 
-export const buildRoomThreadScheduledStatusMap = (
-  scheduledTaskEvents: readonly MatrixEvent[],
-  now?: number
-): Map<string, ThreadScheduledStatus> =>
-  buildRoomThreadSchedules(scheduledTaskEvents, now).statusMap;
-
 export const getThreadScheduledStatus = (
   scheduledStatusMap: ReadonlyMap<string, ThreadScheduledStatus>,
   threadRootId: string | undefined
@@ -80,6 +76,7 @@ export const getThreadScheduledStatus = (
 /** Same sender trust rule as the room's scheduled-task controls. Read once per index flush. */
 export const getRoomThreadSchedules = (room: Room) =>
   buildRoomThreadSchedules(
-    SCHEDULED_TASK_EVENT_TYPES.flatMap((type) => room.currentState.getStateEvents(type))
-      .filter((event) => isTrustedMindroomAgent(event.getSender(), room.myUserId, room))
+    SCHEDULED_TASK_EVENT_TYPES.flatMap((type) => room.currentState.getStateEvents(type)).filter(
+      (event) => isTrustedMindroomAgent(event.getSender(), room.myUserId, room)
+    )
   );
