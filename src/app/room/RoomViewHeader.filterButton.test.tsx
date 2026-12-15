@@ -14,7 +14,7 @@ import { clearToolCallOverrides } from '../messages/toolCallVisibility';
 const { view, screen, navigate, pins, roomMembers } = vi.hoisted(() => ({
   view: {
     mode: 'compact',
-    setViewMode: () => undefined,
+    setViewMode: (_mode: RoomViewMode | undefined): void => undefined,
     stored: undefined as RoomViewMode | undefined,
   },
   screen: { size: 'Desktop' },

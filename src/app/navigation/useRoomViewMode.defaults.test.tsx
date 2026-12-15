@@ -1,8 +1,10 @@
 import { EventEmitter } from 'node:events';
 import { createStore, Provider } from 'jotai';
 import {
+  ClientEvent,
   RoomMemberEvent,
   RoomStateEvent,
+  SyncState,
   type MatrixClient,
   type MatrixEvent,
 } from 'matrix-js-sdk';
@@ -35,12 +37,17 @@ const event = (type: string, stateKey = '') =>
     getStateKey: () => stateKey,
     getContent: () => state.get(type),
   }) as unknown as MatrixEvent;
+let membersLoaded = true;
+let finishLoadingMembers: (() => void) | undefined;
+let syncState = SyncState.Syncing;
 const roomObjects = new Map<string, object>();
 const client = Object.assign(new EventEmitter(), {
   getHomeserverUrl: () => 'https://example.org',
   getSafeUserId: () => ME,
   getUserId: () => ME,
   getAccountData: () => undefined,
+  getSyncState: () => syncState,
+  getSyncStateData: () => ({ fromCache: syncState === SyncState.Prepared }),
   getRoom: (roomId: string) => roomObjects.get(roomId) ?? null,
 });
 
@@ -74,21 +81,31 @@ const publish = (type: string, content: unknown, stateKey = '') => {
     client.emit(RoomStateEvent.Events, event(type, stateKey), {}, null);
   });
 };
-const join = (userId: string) => {
-  const member = { roomId: ROOM, userId, membership: 'join' };
-  members.set(ROOM, [...(members.get(ROOM) ?? []), member]);
+const changeMember = (userId: string, membership: string) => {
+  const member = { roomId: ROOM, userId, membership };
+  members.set(ROOM, [...(members.get(ROOM) ?? []).filter((m) => m.userId !== userId), member]);
   act(() => {
     client.emit(RoomMemberEvent.Membership, {}, member, undefined);
   });
 };
 
+const join = (userId: string) => changeMember(userId, 'join');
+
 beforeEach(() => {
+  membersLoaded = true;
+  finishLoadingMembers = undefined;
+  syncState = SyncState.Syncing;
   rooms += 1;
   ROOM = `!room-${rooms}:example.org`;
   members.set(ROOM, [{ roomId: ROOM, userId: ME, membership: 'join' }]);
   roomObjects.set(ROOM, {
     roomId: ROOM,
     myUserId: ME,
+    membersLoaded: () => membersLoaded,
+    loadMembersIfNeeded: () =>
+      new Promise<void>((resolve) => {
+        finishLoadingMembers = resolve;
+      }),
     getMembers: () => members.get(ROOM) ?? [],
     getMember: (id: string) => members.get(ROOM)?.find((member) => member.userId === id),
     currentState: {
@@ -138,6 +155,28 @@ describe('a room without a chosen view', () => {
     expect(result?.viewMode).toBe('threaded');
     revisit();
     expect(result?.viewMode).toBe('compact');
+  });
+
+  it('uses an already joined responder after lazy members hydrate, then holds the view', async () => {
+    membersLoaded = false;
+    render();
+    expect(result?.viewMode).toBe('threaded');
+
+    // The SDK can hydrate members without emitting RoomMemberEvent.Membership.
+    await act(async () => {
+      members.set(ROOM, [
+        ...(members.get(ROOM) ?? []),
+        { roomId: ROOM, userId: AGENT, membership: 'join' },
+      ]);
+      membersLoaded = true;
+      finishLoadingMembers?.();
+    });
+    expect(result?.viewMode).toBe('compact');
+
+    changeMember(AGENT, 'leave');
+    expect(result?.viewMode).toBe('compact');
+    revisit();
+    expect(result?.viewMode).toBe('threaded');
   });
 
   it('remembers choosing the view already shown by default', () => {
@@ -194,6 +233,26 @@ describe("a room's io.mindroom.default_view_mode", () => {
     expect(result?.viewMode).toBe('threaded');
     revisit();
     expect(result?.viewMode).toBe('compact');
+  });
+
+  it('uses the first caught-up room state on a cached start, then pins that layout', () => {
+    syncState = SyncState.Prepared;
+    state.set(DEFAULT_VIEW, { mode: 'threaded' });
+    render();
+    expect(result?.viewMode).toBe('threaded');
+
+    act(() => {
+      state.set(DEFAULT_VIEW, { mode: 'compact' });
+      client.emit(RoomStateEvent.Events, event(DEFAULT_VIEW), {}, null);
+      syncState = SyncState.Syncing;
+      client.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Prepared, {});
+    });
+    expect(result?.viewMode).toBe('compact');
+
+    publish(DEFAULT_VIEW, { mode: 'threaded' });
+    expect(result?.viewMode).toBe('compact');
+    revisit();
+    expect(result?.viewMode).toBe('threaded');
   });
 
   it.each(['compact', 'classic'])('keeps a personal %s choice until reset', (chosen) => {

@@ -1,8 +1,10 @@
-import { useAtom, useAtomValue } from 'jotai';
+import { useAtom, useAtomValue, type useStore } from 'jotai';
 import { KnownMembership, RoomMemberEvent, type MatrixClient } from 'matrix-js-sdk';
 import { useCallback, useState, useSyncExternalStore } from 'react';
 import { AccountDataEvent, type MDirectContent } from '../matrix/types/accountData';
+import { useInitialClientCatchup } from '../matrix/hooks/useInitialClientCatchup';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
+import { useMemberListSettled } from '../matrix/hooks/useMemberListSettled';
 import { mDirectAtom } from '../matrix/state/mDirectList';
 import { createSessionId } from '../matrix/session/sessions';
 import { getAccountData } from '../matrix/room';
@@ -136,10 +138,18 @@ const getAgentPresence = (mx: MatrixClient, roomId: string): AgentPresence => {
 };
 
 /** Read on navigation without subscribing every room in a history list. No default is Classic. */
-export const isRoomInClassicView = (mx: MatrixClient, roomId: string, direct: boolean): boolean =>
-  getStoredRoomViewMode(createSessionId(mx.getHomeserverUrl(), mx.getSafeUserId()), roomId) ===
-    'classic' &&
-  (!direct || getAgentPresence(mx, roomId).responder);
+export const isRoomInClassicView = (
+  mx: MatrixClient,
+  roomId: string,
+  direct: boolean,
+  store?: Pick<ReturnType<typeof useStore>, 'get'>
+): boolean => {
+  const sessionId = createSessionId(mx.getHomeserverUrl(), mx.getSafeUserId());
+  const choice = store
+    ? store.get(roomViewModeAtomFamily(sessionId, roomId))
+    : getStoredRoomViewMode(sessionId, roomId);
+  return choice === 'classic' && (!direct || getAgentPresence(mx, roomId).responder);
+};
 
 /**
  * Whether a MindRoom agent is in the room, watched while `watch` holds (default `true`).
@@ -217,20 +227,19 @@ export const useRoomViewMode = (
   );
   const humanDirect = latest === 'human-direct';
   let viewMode = humanDirect ? 'threaded' : latest;
-  const [visit, setVisit] = useState<{
-    key: typeof viewModeAtom;
-    mode: RoomViewMode;
-    chosen: boolean;
-  }>();
-  if (
-    active &&
-    (visit?.key !== viewModeAtom ||
-      visit.chosen !== chosen ||
-      (humanDirect && visit.mode !== 'threaded'))
-  ) {
-    setVisit({ key: viewModeAtom, mode: viewMode, chosen });
-  } else if (active && visit && !chosen) {
-    viewMode = visit.mode;
+  const catchingUp = useInitialClientCatchup(active ? mx : undefined);
+  const membersSettled = useMemberListSettled(active ? mx.getRoom(roomId) : null);
+  const [visit, setVisit] = useState<{ key: typeof viewModeAtom; mode?: RoomViewMode }>();
+  if (active) {
+    // Paint immediately, but a restored room's state and lazy members are provisional. Once
+    // pinned, later sync and membership changes do not move the reader to a different layout.
+    const pinned = visit?.key === viewModeAtom ? visit.mode : undefined;
+    const mode = chosen
+      ? undefined
+      : ((humanDirect && pinned ? 'threaded' : pinned) ??
+        (!catchingUp && membersSettled ? viewMode : undefined));
+    if (visit?.key !== viewModeAtom || visit.mode !== mode) setVisit({ key: viewModeAtom, mode });
+    viewMode = mode ?? viewMode;
   }
 
   return {

@@ -468,6 +468,32 @@ describe('QuickCaptureHost', () => {
     expect(mocks.navigation.navigateRoomThreadDirect).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['@bob:x', false],
+    ['@mindroom_router:x', false],
+    ['@mindroom_helper:x', true],
+  ])(
+    'only uses a saved Classic choice for an eligible direct partner (%s)',
+    async (partner, classic) => {
+      const sessionId = createSessionId(HOMESERVER, USER_ID);
+      localStorage.setItem(getRoomViewModeStorageKey(sessionId, '!b'), JSON.stringify('classic'));
+      const { hello, mx, request } = setup();
+      // The partner is available via m.direct before their member arrives.
+      Object.assign(mx, { getAccountData: () => ({ getContent: () => ({ [partner]: ['!b'] }) }) });
+      hello();
+
+      expect(await request({ kind: 'open', roomId: '!b', threadId: '$t2' })).toEqual({ ok: true });
+      const open = classic
+        ? mocks.navigation.navigateRoom
+        : mocks.navigation.navigateRoomThreadDirect;
+      const other = classic
+        ? mocks.navigation.navigateRoomThreadDirect
+        : mocks.navigation.navigateRoom;
+      expect(open).toHaveBeenCalledWith('!b', '$t2');
+      expect(other).not.toHaveBeenCalled();
+    }
+  );
+
   it('pushes a state on a change while a widget listens, at most every 250 ms', () => {
     vi.useFakeTimers();
     const { hello, posted, store } = setup();
