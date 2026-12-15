@@ -338,6 +338,7 @@ describe('readMessageNotice', () => {
       expect(readMessageNotice(watched.client, watched.room, edit, NOW)).toBeUndefined();
 
       const thread = defined(watched.room.getThread('$root'), 'thread');
+      vi.spyOn(watched.room, 'getThread').mockReturnValue(thread);
       vi.spyOn(thread, 'getReadReceiptForUserId').mockReturnValue({
         eventId: editId,
         data: { ts: NOW, thread_id: '$another-thread' },
