@@ -2053,6 +2053,7 @@ export {
   flushAsyncWork,
   getClickableByText,
   getRenderedEventIds,
+  ignoredUsersMock,
   getThreadOpenSeedSnapshot,
   harnessSyncEngine,
   isMembershipChangedMock,
