@@ -11,6 +11,7 @@ import { isEventId } from '../../lib/matrixIds';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { isClientClosed } from '../../matrix/client/closeClient';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
+import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
 import { getAppliedEdit, getEventTrustRoomId } from '../../matrix/protocol/untrustedContent';
 import {
@@ -302,7 +303,7 @@ function createThreadLinkIndex(mx: MatrixClient) {
     if (witness && !confirmLinkHistoryBody(witness, incoming)) return;
     if (incoming.isRedaction()) {
       const target = incoming.getAssociatedId();
-      if (isEventId(target)) redact(roomId, target);
+      if (isEventId(target) && isKnownRedactedEventId(room, target)) redact(roomId, target);
       return;
     }
     if (incoming.isRedacted()) {
@@ -390,6 +391,32 @@ function createThreadLinkIndex(mx: MatrixClient) {
   };
   return {
     record: (event: MatrixEvent) => record(event),
+    recordAppliedRedaction(redaction: MatrixEvent) {
+      const roomId = getEventTrustRoomId(redaction);
+      const target = redaction.getAssociatedId();
+      if (
+        redaction.isRedaction() &&
+        !redaction.status &&
+        !redaction.isState() &&
+        !isClientClosed(mx) &&
+        roomId &&
+        joined(roomId) &&
+        isEventId(target)
+      )
+        redact(roomId, target);
+    },
+    needsRedactionCheck(roomId: string, id: string) {
+      const held = rooms.get(roomId);
+      const key = keyOf(roomId, id);
+      return (
+        !!held &&
+        !held.redacted.has(id) &&
+        (evidence.get(roomId)?.has(id) ||
+          held.editedTargets.has(id) ||
+          detached.has(key) ||
+          dependencies.has(key))
+      );
+    },
     recordConfirmedHistoryBody(roomId: string, raw: Partial<IEvent>, event: MatrixEvent) {
       if (raw.room_id === roomId && !event.isRedaction()) record(event, raw);
     },
@@ -431,10 +458,9 @@ function createThreadLinkIndex(mx: MatrixClient) {
     checkReplay(roomId: string, id: string, signal: AbortSignal) {
       const held = roomEvents(roomId);
       if (held.redacted.has(id)) return undefined;
-      const original = event(roomId, id);
+      // A restored body with no references can still have a missed edit or redaction.
       const source = evidence.get(roomId)?.get(id);
       const refs = source?.refs;
-      if (original && effectiveCitation(roomId, original) && !refs?.length) return undefined;
 
       // Keep already-resolved references while checking, but do not publish new links just
       // because another read in this replay supplied their missing anchors. New revisions

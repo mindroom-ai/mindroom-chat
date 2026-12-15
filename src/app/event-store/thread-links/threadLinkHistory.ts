@@ -12,10 +12,12 @@ import {
   type Thread,
 } from 'matrix-js-sdk';
 import { combineAbortSignals } from '../../lib/combineAbortSignals';
+import { isEventId } from '../../lib/matrixIds';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { createDecryptionWaits, isUnreadableYet } from '../../matrix/decryptionWaits';
 import { cloneRawEvent, markUncheckedLinkEvent } from '../../matrix/editEvent';
 import { MINDROOM_THREAD_LINK, readLinkRecord } from '../../matrix/protocol/threadLinks';
+import { getEventTrustRoomId } from '../../matrix/protocol/untrustedContent';
 import { isJoinedRoom } from '../../navigation/routeVisibility';
 import {
   boundThreadLinkPointers,
@@ -101,10 +103,7 @@ export function createThreadLinkHistoryReader(mx: MatrixClient, room: Room, sign
       if (raw.event_id === id) await record([markUncheckedLinkEvent(cloneRawEvent(raw))]);
     }
   };
-  const checkMessage = async (
-    id: string,
-    accept: (copies?: readonly MatrixEvent[]) => void
-  ) => {
+  const checkMessage = async (id: string, accept: (copies?: readonly MatrixEvent[]) => void) => {
     try {
       const raw = await mx.fetchRoomEvent(roomId, id, options);
       if (!active() || raw.event_id !== id || (raw.room_id && raw.room_id !== roomId))
@@ -181,7 +180,31 @@ export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): 
     if (sessionId) void forgetThreadLinkPointers(sessionId, roomId).catch(() => undefined);
   };
   const departed = new WeakSet<Room>();
-  const { record: onEvent } = index;
+  const { record: onEvent, recordAppliedRedaction } = index;
+  const onSyncEvent = (event: MatrixEvent) => {
+    onEvent(event);
+    if (!event.isRedaction() || event.status || event.isState() || !isEventId(event.getId()))
+      return;
+    const roomId = getEventTrustRoomId(event);
+    const target = event.getAssociatedId();
+    if (!roomId || !isEventId(target) || !index.needsRedactionCheck(roomId, target)) return;
+    // The SDK cannot authorize a redaction of a target it did not hold. Ask only about
+    // observed targets, and accept the server's target state, not the redaction event.
+    const active = index.roomLease(roomId);
+    if (!active()) return;
+    void mx
+      .fetchRoomEvent(roomId, target, { localTimeoutMs: 8_000 })
+      .then((raw) => {
+        if (
+          active() &&
+          raw.event_id === target &&
+          (!raw.room_id || raw.room_id === roomId) &&
+          raw.unsigned?.redacted_because
+        )
+          onEvent(new MatrixEvent({ ...raw, room_id: roomId }));
+      })
+      .catch(() => undefined);
+  };
   const onTimeline = (
     event: MatrixEvent,
     _room: Room | undefined,
@@ -264,12 +287,12 @@ export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): 
     if (matchesEnum(event.getType(), EventType.IgnoredUserList)) index.refresh();
   };
   mx.on(ClientEvent.AccountData, onAccountData);
-  mx.on(ClientEvent.Event, onEvent);
+  mx.on(ClientEvent.Event, onSyncEvent);
   mx.on(ClientEvent.Room, watch);
   mx.on(ClientEvent.DeleteRoom, roomDeleted);
   mx.on(RoomEvent.Timeline, onTimeline);
   mx.on(RoomEvent.TimelineReset, replay);
-  mx.on(RoomEvent.Redaction, onEvent);
+  mx.on(RoomEvent.Redaction, recordAppliedRedaction);
   mx.on(RoomEvent.MyMembership, membership);
   mx.on(RoomEvent.Name, index.refresh);
   // Applying a disk edit changes the displayed body, not the independent observations.
@@ -282,12 +305,12 @@ export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): 
     if (stopPointers) stopPointers();
     watchers.forEach((stop) => stop());
     mx.off(ClientEvent.AccountData, onAccountData);
-    mx.off(ClientEvent.Event, onEvent);
+    mx.off(ClientEvent.Event, onSyncEvent);
     mx.off(ClientEvent.Room, watch);
     mx.off(ClientEvent.DeleteRoom, roomDeleted);
     mx.off(RoomEvent.Timeline, onTimeline);
     mx.off(RoomEvent.TimelineReset, replay);
-    mx.off(RoomEvent.Redaction, onEvent);
+    mx.off(RoomEvent.Redaction, recordAppliedRedaction);
     mx.off(RoomEvent.MyMembership, membership);
     mx.off(RoomEvent.Name, index.refresh);
     mx.off(MatrixEventEvent.Replaced, index.refreshReplacement);

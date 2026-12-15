@@ -158,7 +158,7 @@ it('does not start a linked thread from a redacted reply', async () => {
   });
   index.record(root);
   index.record(reply);
-  index.record(
+  index.recordAppliedRedaction(
     new MatrixEvent({
       ...root.event,
       event_id: '$redaction',

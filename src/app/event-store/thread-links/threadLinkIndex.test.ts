@@ -38,7 +38,9 @@ const setup = () => {
       content: { msgtype: 'm.text', body: id, ...content },
     });
   const redact = (id: string, roomId = local) =>
-    put({ event_id: `$redacts${id}`, room_id: roomId, type: 'm.room.redaction', redacts: id });
+    index.recordAppliedRedaction(
+      event({ event_id: `$redacts${id}`, room_id: roomId, type: 'm.room.redaction', redacts: id })
+    );
   const read = (endpoint = planning) => {
     index.flush();
     return index.connections(endpoint);

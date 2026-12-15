@@ -164,6 +164,7 @@ function cold({
   edits = [] as readonly IEvent[],
   sourceMarkers = [halfA] as readonly IEvent[],
   targetMarkers = [halfB] as readonly IEvent[],
+  citedReply = reply,
 } = {}) {
   const next = start();
   // New SDK store: only the destination thread and its local relation page are naturally read.
@@ -171,7 +172,7 @@ function cold({
   const fetchRoomEvent = next.mx.fetchRoomEvent.bind(next.mx);
   const pointRead = vi.spyOn(next.mx, 'fetchRoomEvent').mockImplementation(fetchRoomEvent);
   vi.spyOn(next.mx.http, 'authedRequest').mockImplementation(async (_method, path) => {
-    const item = [a, b, reply, ...citations].find(
+    const item = [a, b, citedReply, ...citations].find(
       (event) =>
         path === `/rooms/${encodeURIComponent(roomId)}/event/${encodeURIComponent(event.event_id)}`
     );
@@ -182,7 +183,7 @@ function cold({
     .spyOn(next.mx, 'fetchRelations')
     .mockImplementation(async (room, id, rel) => {
       if (room !== roomId) throw new Error('Wrong room');
-      if (rel === 'm.replace' && [cite, origin].includes(id)) {
+      if (rel === 'm.replace') {
         return { chunk: id === cite ? [...edits] : [] };
       }
       if (rel === 'm.reference' && id === origin) return { chunk: [...sourceMarkers] };
@@ -238,6 +239,66 @@ const readCachedEdits = ({ mx, room, sessionId }: ReturnType<typeof start>) =>
     mapEvent: createPreferLiveEventMapper(room, mx.getEventMapper({ decrypt: false })),
     limit: 20,
   });
+
+it('keeps a history-only link half until its redaction is verified by the server', async () => {
+  const { mx, room, evidence, sync, controller } = start();
+  const index = threadLinkIndex(mx);
+  const { record } = createThreadLinkHistoryReader(mx, room, controller.signal);
+  sync(a, b);
+  await record([halfA, halfB]);
+  index.flush();
+  expect(evidence(destination)).toMatchObject([{ kind: 'manual' }]);
+  expect(room.findEventById(halfA.event_id)).toBeUndefined();
+
+  const unauthorized = { ...redaction, redacts: halfA.event_id, sender: '@mallory:other.org' };
+  const authorized = { ...redaction, event_id: '$authorized', redacts: halfA.event_id };
+  const read = vi
+    .spyOn(mx, 'fetchRoomEvent')
+    .mockResolvedValueOnce(halfA)
+    .mockResolvedValueOnce({
+      ...halfA,
+      content: {},
+      unsigned: { redacted_because: authorized },
+    });
+  const receive = async (raw: IEvent) => {
+    const redaction = mx.getEventMapper()(structuredClone(raw));
+    await room.addLiveEvents([redaction], { addToState: false });
+    mx.emit(ClientEvent.Event, redaction);
+  };
+
+  await receive(unauthorized);
+  await record([halfA, halfB]);
+  index.flush();
+  expect(evidence(destination)).toMatchObject([{ kind: 'manual' }]);
+  expect(read).toHaveBeenCalledExactlyOnceWith(roomId, halfA.event_id, expect.anything());
+
+  await receive(authorized);
+  await vi.waitFor(() => expect(evidence(destination)).toBeUndefined());
+  await record([halfA, halfB]);
+  index.flush();
+  expect(evidence(destination)).toBeUndefined();
+});
+
+it('removes an SDK-owned half on an applied redaction without a point read', async () => {
+  const next = start();
+  const { mx, room, sync, evidence } = next;
+  mx.reEmitter.reEmit(room, [RoomEvent.Redaction]);
+  const index = threadLinkIndex(mx);
+  const half = new MatrixEvent(structuredClone(halfA));
+  publishSdkHistory(next, half);
+  sync(a, b, halfB);
+  index.flush();
+  expect(evidence(destination)).toMatchObject([{ kind: 'manual' }]);
+
+  const read = vi.spyOn(mx, 'fetchRoomEvent');
+  await room.addLiveEvents([new MatrixEvent({ ...redaction, redacts: halfA.event_id })], {
+    addToState: false,
+  });
+  expect(half.isRedacted()).toBe(true);
+  index.flush();
+  expect(evidence(destination)).toBeUndefined();
+  expect(read).not.toHaveBeenCalled();
+});
 
 it('observes a failed bundled edit when the parent decrypts before the edit key arrives', async () => {
   const { mx, sync, evidence } = start();
@@ -323,6 +384,41 @@ it('resolves a citation to a sticker root opened by a normal SDK thread reply', 
 });
 
 describe('previously observed links on a cold destination', () => {
+  it('rediscovers a citation added by an edit when sync restored only the original body', async () => {
+    await observeWarm();
+    const original = text(cite, 'No citation', origin);
+    const next = cold({
+      citations: [original],
+      edits: [{ ...edit, content: { ...edit.content, 'm.new_content': citation.content } }],
+    });
+    publishSdkHistory(next, new MatrixEvent(original));
+    next.open();
+    await vi.waitFor(() => expect(next.evidence(destination)).toMatchObject(expected));
+    expect(next.pointRead).toHaveBeenCalledWith(roomId, cite, expect.anything());
+  });
+
+  it('withdraws a citation whose restored anchor was redacted on the server', async () => {
+    await observeWarm();
+    const next = cold({
+      citedReply: {
+        ...reply,
+        content: {},
+        unsigned: { redacted_because: { ...redaction, redacts: target } },
+      },
+    });
+    const sdkReply = new MatrixEvent(reply);
+    publishSdkHistory(next, sdkReply);
+    next.sync(a, citation, halfA, halfB);
+    threadLinkIndex(next.mx).flush();
+    expect(next.evidence(destination)).toMatchObject(expected);
+    next.open();
+    await vi.waitFor(() =>
+      expect(next.evidence(destination)).toEqual([expect.objectContaining({ kind: 'manual' })])
+    );
+    expect(next.pointRead).toHaveBeenCalledWith(roomId, target, expect.anything());
+    expect(sdkReply.isRedacted()).toBe(false);
+  });
+
   it('rediscovers the same-room pair and exact incoming citation on older browsers', async () => {
     const original = Object.getOwnPropertyDescriptor(AbortSignal, 'any');
     Object.defineProperty(AbortSignal, 'any', { value: undefined, configurable: true });
@@ -334,9 +430,10 @@ describe('previously observed links on a cold destination', () => {
     const next = cold();
     next.open();
     await vi.waitFor(() => expect(next.evidence(destination)).toMatchObject(expected));
-    expect(next.pointRead.mock.calls.map(([, id]) => id)).not.toContain(ordinary.event_id);
-    expect(next.pointRead).toHaveBeenCalledTimes(2);
-    expect(next.relations).toHaveBeenCalledTimes(4);
+    expect(next.pointRead.mock.calls.map(([, id]) => id).sort()).toEqual(
+      [origin, destination, cite, target].sort()
+    );
+    expect(next.relations).toHaveBeenCalledTimes(6);
     const stored = JSON.stringify(await readMetadata(session));
     expect(stored).not.toContain(pair);
     expect(stored).not.toContain('Invented citation');
@@ -907,7 +1004,7 @@ describe('previously observed links on a cold destination', () => {
     next.pointRead.mockClear().mockImplementation(fetchOnline);
     next.open();
     await vi.waitFor(() => expect(next.evidence(destination)).toMatchObject([incomingReference]));
-    expect(next.pointRead.mock.calls.map(([, id]) => id)).toEqual([cite]);
+    expect(next.pointRead.mock.calls.map(([, id]) => id)).toEqual([cite, destination]);
   });
 
   it.each([false, true])(
@@ -1102,7 +1199,9 @@ describe('previously observed links on a cold destination', () => {
     expect(
       next.relations.mock.calls.filter(([, , rel]) => rel === 'm.reference').map(([, id]) => id)
     ).toEqual([destination]);
-    expect(next.pointRead.mock.calls.map(([, id]) => id).sort()).toEqual([origin, cite].sort());
+    expect(next.pointRead.mock.calls.map(([, id]) => id).sort()).toEqual(
+      [origin, destination, cite, target].sort()
+    );
   });
 
   it.each([

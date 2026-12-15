@@ -498,16 +498,19 @@ describe('paginateRoomHistory', () => {
       index.flush();
       expect(links('$target')).toEqual([]);
       expect(links('$other')).toMatchObject(expected);
-      mx.emit(
-        ClientEvent.Event,
-        new MatrixEvent({
-          ...raw('$redaction', 7),
-          type: 'm.room.redaction',
-          redacts: live.event_id,
-        })
-      );
-      index.flush();
-      expect(links('$target')).toMatchObject(expected);
+      const redaction = {
+        ...raw('$redaction', 7),
+        type: 'm.room.redaction',
+        redacts: live.event_id,
+        unsigned: {},
+      };
+      pointRead.mockResolvedValueOnce({
+        ...live,
+        content: {},
+        unsigned: { redacted_because: redaction },
+      });
+      mx.emit(ClientEvent.Event, new MatrixEvent(redaction));
+      await vi.waitFor(() => expect(links('$target')).toMatchObject(expected));
       expect(links('$other')).toEqual([]);
     }
   );
