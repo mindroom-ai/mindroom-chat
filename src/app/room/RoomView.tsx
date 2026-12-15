@@ -841,7 +841,6 @@ export function RoomView(props: RoomViewProps) {
                 forkAt={
                   crossRoomFork ? crossRoomFork.forkAt : peekingForwardOnly ? undefined : forkAt
                 }
-                onExitCrossRoomFork={crossRoomFork ? handleExitCrossRoomFork : undefined}
                 header={threadBanner}
                 // The banner's title follows the summaries the thread's own events bring.
                 summaryMap={crossRoomFork ? undefined : timelineProps.summaryMap}

@@ -62,6 +62,7 @@ const state = vi.hoisted(() => ({
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- the types do not check without it
   approvalThread: 'unset' as string | undefined,
   columnLoadError: undefined as ((threadId: string) => void) | undefined,
+  exitThread: vi.fn(),
   rootDeleted: () => undefined,
   threadNotFound: false,
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- the types do not check without it
@@ -134,7 +135,7 @@ vi.mock('./useRoomViewThreadState', () => ({
       getFocusedRoomExit: () => state.focusedRoomExit,
       handleToggleForMe: toggleForMe,
       effectiveThreadId: state.thread,
-      handleExitThread: noop,
+      handleExitThread: state.exitThread,
       handleThreadRootDeleted: state.rootDeleted,
       threadNotFound: state.threadNotFound,
       handleThreadLoadError: threadLoadError,
@@ -396,6 +397,7 @@ beforeEach(() => {
   state.thread = '$thread';
   state.main = undefined;
   state.focused = [];
+  state.exitThread.mockClear();
   state.rootDeleted = () => undefined;
   state.threadNotFound = false;
   state.resized = [];
@@ -569,14 +571,44 @@ it('opens every thread in the column, filling the page with the layout full', ()
   expect(screen.getByRole('button', { name: 'Beside' })).toBeDefined();
   expect(screen.queryByRole('button', { name: 'Full' })).toBeNull();
 });
-it("opens a fork draft in the thread's column at the fork point its address names", () => {
-  // The fork point is the address's event too, which the thread's view loads around.
+it('opens a same-room fork draft at its fork point with Back and layout controls', () => {
   renderView({ eventId: '$point', forkAt: '$point' });
   expect(column()?.dataset).toMatchObject({ thread: '$thread', event: '$point', forkAt: '$point' });
-  const draftBanner = document.querySelector('[data-fork-draft-banner="true"]');
-  expect(draftBanner).not.toBeNull();
-  expect(draftBanner?.hasAttribute('data-cross-room-fork-banner')).toBe(false);
-  expect(screen.getByRole('button', { name: 'Show the thread beside the messages' })).toBeDefined();
+  expect(screen.getByText('Forking thread')).toBeDefined();
+  expect(screen.getAllByText('Draft')).toHaveLength(1);
+  expect(
+    screen.getByText('Not created yet. Send a message below to start this forked thread.')
+  ).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: 'Show the thread beside the messages' }));
+  expect(storedLayout()).toBe('"beside"');
+  fireEvent.click(screen.getByRole('button', { name: 'Show the thread in full' }));
+  expect(storedLayout()).toBe('"full"');
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+  expect(state.exitThread).toHaveBeenCalledOnce();
+});
+
+it('shows the source and target of a cross-room draft and keeps Back when posting is denied', () => {
+  state.thread = undefined;
+  const sourceRoom = new Room('!alpha:example.org', mx, room.myUserId);
+  sourceRoom.name = 'Project Alpha';
+  const targetRoom = new Room('!beta:example.org', mx, room.myUserId);
+  targetRoom.name = 'Project Beta';
+  const onExitCrossRoomFork = vi.fn();
+  const props = {
+    room: targetRoom,
+    crossRoomFork: { sourceRoom, threadId: '$parent', forkAt: '$point' },
+    onExitCrossRoomFork,
+  };
+  const { rerender } = renderView(props);
+  const hint = 'Not in Project Beta yet. Send a message below to create this thread.';
+  expect(screen.getByText(hint)).toBeDefined();
+  state.canMessage = false;
+  rerender(tree(props));
+  expect(screen.getByText('Forking from Project Alpha')).toBeDefined();
+  expect(screen.getAllByText('Draft')).toHaveLength(1);
+  expect(screen.queryByText(hint)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+  expect(onExitCrossRoomFork).toHaveBeenCalledOnce();
 });
 
 it("shows the thread in its own column beside the room's messages once chosen, as it opens", () => {
@@ -1628,6 +1660,8 @@ it('mounts ThreadColumn passively during end-edge forward peek, cleans up on can
   expect(peekingView.dataset.hidden).toBe('true');
   expect(peekingView.dataset.passive).toBe('true');
   expect(peekingView.dataset.autofocus).toBe('false');
+  expect(peekingView.dataset.forkAt).toBeUndefined();
+  expect(within(peekingView).queryByText('Draft')).toBeNull();
   expect(screen.getAllByTestId('header-slot')).toHaveLength(1);
   expect(state.focused).not.toContain('$last');
 
