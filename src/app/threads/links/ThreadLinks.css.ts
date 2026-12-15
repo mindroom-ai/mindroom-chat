@@ -1,5 +1,10 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { SectionLabel } from '../../ui/kit/PropertyList.css';
+import {
+  Chevron as DisclosureChevron,
+  HeaderHoverBackground,
+} from '../../ui/styles/MessageDisclosure.css';
 
 export const Panel = style({ inlineSize: 'min(25rem, calc(100vi - 2rem))' });
 export const Body = style({ display: 'grid', gap: config.space.S300, padding: config.space.S300 });
@@ -17,6 +22,28 @@ export const TitleButton = style({
   selectors: { '&&': { justifyContent: 'start', paddingInline: config.space.S100 } },
 });
 export const Reasons = style({ display: 'flex', flexWrap: 'wrap', gap: config.space.S100 });
+export const Reference = style({
+  inlineSize: '100%',
+  minInlineSize: 0,
+  selectors: { '&&': { justifyContent: 'start' } },
+});
+export const Disclosure = style([
+  SectionLabel,
+  {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minBlockSize: toRem(28),
+    borderRadius: config.radii.R200,
+    paddingInlineEnd: config.space.S100,
+    listStyle: 'none',
+    cursor: 'pointer',
+    selectors: { '&:hover': { background: HeaderHoverBackground } },
+    '@media': { '(pointer: coarse)': { minBlockSize: toRem(36) } },
+  },
+]);
+globalStyle(`${Disclosure}::-webkit-details-marker`, { display: 'none' });
+export const Chevron = DisclosureChevron;
 export const Options = style({
   display: 'grid',
   minBlockSize: 0,

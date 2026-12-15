@@ -82,6 +82,14 @@ function ConnectionRow({
     }
   };
   const seen = new Set<string>();
+  const jumps = evidence.filter((item) => {
+    const key = JSON.stringify([item.kind === 'reference' ? item.kind : reason(item), item.there]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const multipleReferences = jumps.filter(({ kind }) => kind === 'reference').length > 1;
+  let referenceNumber = 0;
   return (
     <div className={css.Entry}>
       <Box alignItems="Center" gap="100">
@@ -125,17 +133,15 @@ function ConnectionRow({
           </Text>
         )}
       </Box>
-      {preview && preview !== title && (
+      {strongest.kind !== 'reference' && preview && preview !== title && (
         <Text size="T200" priority="300" truncate {...ownDirectionLine}>
           {preview}
         </Text>
       )}
       <div className={css.Reasons}>
-        {evidence.map((item) => {
+        {jumps.map((item) => {
           const label = reason(item);
-          const key = JSON.stringify([label, item.here, item.there]);
-          if (seen.has(key)) return null;
-          seen.add(key);
+          const reference = item.kind === 'reference';
           const message = index.event(room.roomId, item.there);
           const description =
             message &&
@@ -143,13 +149,27 @@ function ConnectionRow({
           const time = message && new Date(message.getTs()).toLocaleString(i18n.language);
           return (
             <KitButton
-              key={key}
+              key={JSON.stringify([label, item.there])}
               size="sm"
               fill="Soft"
+              className={reference ? css.Reference : undefined}
               title={description || time}
               onClick={() => onJump(other, item.there)}
             >
-              {t(label)}
+              <span>
+                {t(label)}
+                {reference && multipleReferences && (
+                  <>
+                    {' '}
+                    <bdi>{(++referenceNumber).toLocaleString(i18n.language)}</bdi>
+                  </>
+                )}
+              </span>
+              {reference && (description || time) && (
+                <Text as="span" size="T200" priority="300" truncate {...ownDirectionLine}>
+                  {description || time}
+                </Text>
+              )}
             </KitButton>
           );
         })}
@@ -228,8 +248,9 @@ function ActiveLinkedThreadsChip({ room, threadId }: { room: Room; threadId: str
         ([items, kind]) =>
           items.length > 0 && (
             <details key={kind} open>
-              <summary>
+              <summary className={css.Disclosure}>
                 {t(`threadLinks.${kind}`, { count: items.length.toLocaleString(i18n.language) })}
+                <Icon className={css.Chevron} src={Icons.ChevronBottom} size="100" aria-hidden />
               </summary>
               <div className={css.Group}>{rows(items)}</div>
             </details>

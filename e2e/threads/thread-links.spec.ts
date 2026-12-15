@@ -124,16 +124,18 @@ test(
     );
     await links(page).click();
     await panel(page)
-      .getByRole('button', { name: 'Reference', exact: true })
+      .getByRole('button', { name: /^Reference\b/ })
       .click({ timeout: TIMEOUT });
     await checkJump(page, printing, route);
     await links(page).click();
     await panel(page).getByRole('button', { name: 'Unlink manual connection' }).click();
     await expect(panel(page).getByRole('button', { name: 'Manually linked' })).toHaveCount(0);
-    await panel(page).getByRole('button', { name: 'Referenced by', exact: true }).click();
+    await panel(page)
+      .getByRole('button', { name: /Referenced by.*Consult the route/ })
+      .click();
     await checkJump(page, launch, mention);
     await links(page).click();
-    await expect(panel(page).getByRole('button', { name: 'Reference', exact: true })).toBeVisible();
+    await expect(panel(page).getByRole('button', { name: /^Reference\b/ })).toBeVisible();
     await sendMessageEdit(
       HS,
       user.accessToken,
@@ -170,6 +172,43 @@ test(
 
 test.describe('phone thread links', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  test(
+    'shows distinct reference spots without repeating a jump',
+    { tag: '@webkit' },
+    async ({ page }) => {
+      const { trail, map, launch, printing, route, send } = await seed(page);
+      const messages = [
+        ['Morning check', route],
+        ['Bring a ruler', printing],
+        ['Confirm the marked detour', route],
+        ['Return to the old mill', route],
+      ] as const;
+      const mentions = await Promise.all(
+        messages.map(([text, target]) =>
+          send(trail, `${text}: ${permalink(map, target)}`, threadRelation(launch))
+        )
+      );
+      await links(page).tap();
+      const outgoing = panel(page).getByRole('button', { name: /^Reference\b/ });
+      await expect(outgoing).toHaveCount(2);
+      await outgoing.filter({ hasText: MAP_REPLY }).tap();
+      await checkJump(page, printing, route);
+
+      await links(page).tap();
+      const incoming = panel(page).getByRole('button', { name: /^Referenced by\b/ });
+      await expect(incoming).toHaveCount(4);
+      for (const [text] of messages) {
+        await expect(incoming.filter({ hasText: text })).toBeVisible();
+        await expect(
+          panel(page).getByRole('button', { name: new RegExp(`Referenced by.*${text}`) })
+        ).toHaveCount(1);
+      }
+      await shot(page, 'phone-reference-spots');
+      await incoming.filter({ hasText: messages[2][0] }).tap();
+      await checkJump(page, launch, mentions[2]!);
+    }
+  );
+
   test(
     'starts a fresh root, opens the phone sheet and follows start and send anchors',
     { tag: '@webkit' },
@@ -212,7 +251,7 @@ test.describe('phone thread links', () => {
       const expectRoomFocus = () =>
         expect(page).toHaveURL(
           (url) =>
-            decodeURIComponent(url.pathname).endsWith(`/${trail}/${branch}/`) &&
+            decodeURIComponent(url.pathname).replace(/\/$/, '').endsWith(`/${trail}/${branch}`) &&
             url.searchParams.get('focusEvent') === '1' &&
             !url.searchParams.has('threadId')
         );
