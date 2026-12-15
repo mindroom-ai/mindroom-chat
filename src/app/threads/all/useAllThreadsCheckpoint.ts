@@ -22,7 +22,7 @@ import {
   type AllThreadsLocation,
   type ThreadFactCursor,
 } from '../../event-store/cache/eventRepository';
-import { resolveThreadReceiptTargets } from '../../event-store/threads/resolveThreadReceiptTargets';
+import { useResolveThreadReceiptTargets } from '../../event-store/threads/useResolveThreadReceiptTargets';
 import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { onSyncedEdit } from '../../matrix/client/syncedEdits';
@@ -362,14 +362,7 @@ export function useAllThreadsCheckpoint({
     windowVersion,
   ]);
 
-  useEffect(() => {
-    const engine = visit.engine;
-    if (paused || !engine || !merged.receiptJobs?.length) return undefined;
-    const controller = new AbortController();
-    for (const [room, id, targets] of merged.receiptJobs)
-      resolveThreadReceiptTargets(engine, room, id, targets, controller.signal);
-    return () => controller.abort();
-  }, [merged.receiptJobs, paused, visit.engine]);
+  useResolveThreadReceiptTargets(paused ? undefined : visit.engine, visit, merged.receiptJobs);
 
   useWorkflowDeadline(refreshWindow, paused ? undefined : merged.workflowDeadline);
 

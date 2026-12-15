@@ -284,7 +284,7 @@ const sendThreadReadReceipt = (
 ) => {
   const room = mx.getRoom(roomId);
   if (room)
-    rememberThreadTarget(room, rootId, event, room.getThread(rootId)?.replyToEvent ?? undefined);
+    rememberThreadTarget(room, rootId, event, room.getThread?.(rootId)?.replyToEvent ?? undefined);
   return mx.sendReceipt(forThreadReceipt(event, roomId, rootId), receiptTypeFor(hideActivity), {
     thread_id: rootId,
   });

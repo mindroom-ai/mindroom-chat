@@ -999,45 +999,31 @@ describe('crossRoomThreadIndex', () => {
     });
     expect(entry).toBeDefined();
 
-    for (let index = 0; index < MAX_CROSS_ROOM_INDEX_ENTRIES; index += 1) {
-      snapshot = upsert(snapshot, {
-        ...entry!,
-        key: getCrossRoomThreadIndexKey(`!room${index}:example.org`, `$root${index}`),
-        roomId: `!room${index}:example.org`,
-        threadRootId: `$root${index}`,
-        lastActivityTs: index,
-      });
-    }
-
-    snapshot = upsert(snapshot, {
+    const entryAt = (index: number) => ({
       ...entry!,
-      key: getCrossRoomThreadIndexKey(
-        `!room${MAX_CROSS_ROOM_INDEX_ENTRIES}:example.org`,
-        `$root${MAX_CROSS_ROOM_INDEX_ENTRIES}`
-      ),
-      roomId: `!room${MAX_CROSS_ROOM_INDEX_ENTRIES}:example.org`,
-      threadRootId: `$root${MAX_CROSS_ROOM_INDEX_ENTRIES}`,
-      lastActivityTs: MAX_CROSS_ROOM_INDEX_ENTRIES,
+      key: getCrossRoomThreadIndexKey(`!room${index}:example.org`, `$root${index}`),
+      roomId: `!room${index}:example.org`,
+      threadRootId: `$root${index}`,
+      lastActivityTs: index,
     });
-
-    expect(snapshot.entries.size).toBe(MAX_CROSS_ROOM_INDEX_ENTRIES + 1);
+    const limit = MAX_CROSS_ROOM_INDEX_ENTRIES;
+    const threshold = limit + CROSS_ROOM_INDEX_EVICTION_SLACK;
+    snapshot = applyCrossRoomThreadIndexBatch(snapshot, {
+      upserts: Array.from({ length: limit }, (_, index) => entryAt(index)),
+    });
+    snapshot = upsert(snapshot, entryAt(limit));
+    expect(snapshot.entries.size).toBe(limit + 1);
     expect(snapshot.entries.has(getCrossRoomThreadIndexKey('!room0:example.org', '$root0'))).toBe(
       true
     );
 
-    for (
-      let index = MAX_CROSS_ROOM_INDEX_ENTRIES + 1;
-      index <= MAX_CROSS_ROOM_INDEX_ENTRIES + CROSS_ROOM_INDEX_EVICTION_SLACK;
-      index += 1
-    ) {
-      snapshot = upsert(snapshot, {
-        ...entry!,
-        key: getCrossRoomThreadIndexKey(`!room${index}:example.org`, `$root${index}`),
-        roomId: `!room${index}:example.org`,
-        threadRootId: `$root${index}`,
-        lastActivityTs: index,
-      });
-    }
+    snapshot = applyCrossRoomThreadIndexBatch(snapshot, {
+      upserts: Array.from({ length: CROSS_ROOM_INDEX_EVICTION_SLACK - 1 }, (_, index) =>
+        entryAt(limit + index + 1)
+      ),
+    });
+    expect(snapshot.entries.size).toBe(threshold);
+    snapshot = upsert(snapshot, entryAt(threshold));
 
     expect(snapshot.entries.size).toBe(MAX_CROSS_ROOM_INDEX_ENTRIES);
     expect(snapshot.entries.has(getCrossRoomThreadIndexKey('!room0:example.org', '$root0'))).toBe(

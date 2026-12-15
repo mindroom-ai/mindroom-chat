@@ -38,8 +38,31 @@ const savedRoom = (sync: SyncAccumulator, roomId: string) =>
       joinRooms?: Record<string, { _timeline?: unknown[]; _receipts?: unknown }>;
     }
   ).joinRooms?.[roomId];
-// Share the live evidence with accumulation so event-first observations need only one cache.
-export const receiptTargetsByRoom = new WeakMap<Room, Map<string, ReceiptTarget>>();
+// An observation may precede its receipt, but speculative events cannot evict receipt evidence.
+const savedTargetsByRoom = new WeakMap<Room, Map<string, ReceiptTarget>>();
+const observedTargetsByRoom = new WeakMap<Room, Map<string, ReceiptTarget>>();
+
+export const getReceiptTarget = (room: Room, id: string): ReceiptTarget | undefined =>
+  savedTargetsByRoom.get(room)?.get(id) ?? observedTargetsByRoom.get(room)?.get(id);
+
+export const rememberSavedReceiptTarget = (room: Room, id: string, target: ReceiptTarget) => {
+  const targets = savedTargetsByRoom.get(room) ?? new Map<string, ReceiptTarget>();
+  savedTargetsByRoom.set(room, targets);
+  targets.set(id, target);
+  observedTargetsByRoom.get(room)?.delete(id);
+};
+
+export const rememberObservedReceiptTarget = (room: Room, id: string, target: ReceiptTarget) => {
+  if (savedTargetsByRoom.get(room)?.has(id)) {
+    rememberSavedReceiptTarget(room, id, target);
+    return;
+  }
+  const targets = observedTargetsByRoom.get(room) ?? new Map<string, ReceiptTarget>();
+  observedTargetsByRoom.set(room, targets);
+  targets.set(id, target);
+  if (targets.size > 512) targets.delete(targets.keys().next().value!);
+};
+
 const observingClients = new WeakMap<SyncAccumulator, MatrixClient>();
 
 const stamp = (entry: ReceiptEntry, { ts, threadId }: ReceiptTarget): boolean => {
@@ -61,11 +84,8 @@ export const onSavedReceiptTargetStamped = (listener: (mx: MatrixClient) => void
   };
 };
 
-export const rememberObservedReceiptTarget = (
-  { client, roomId }: Room,
-  id: string,
-  target: ReceiptTarget
-) => {
+export const stampAccumulatedReceiptTarget = (room: Room, id: string, target: ReceiptTarget) => {
+  const { client, roomId } = room;
   const sync = (client?.store as { backend?: { syncAccumulator?: SyncAccumulator } } | undefined)
     ?.backend?.syncAccumulator;
   if (!sync) return;
@@ -75,7 +95,10 @@ export const rememberObservedReceiptTarget = (
   let changed = false;
   for (const entry of receiptsOf(receipts).values())
     if (entry.eventId === id && stamp(entry, target)) changed = true;
-  if (changed) stampListeners.forEach((listener) => listener(client));
+  if (changed) {
+    rememberSavedReceiptTarget(room, id, target);
+    stampListeners.forEach((listener) => listener(client));
+  }
 };
 
 const relationOf = (event: Record<string, unknown>) => {
@@ -85,13 +108,13 @@ const relationOf = (event: Record<string, unknown>) => {
     : undefined;
 };
 
-/** Wire relations remain available even on encrypted events. Edits inherit their parent's thread. */
+/** Wire relations are available on encrypted events. Edits and reactions inherit the parent's thread. */
 export const receiptTargetThreadId = (
   event: Record<string, unknown>,
   findParent: (id: string) => Record<string, unknown> | undefined
 ): string | undefined => {
   let relation = relationOf(event);
-  if (relation?.type === 'm.replace') {
+  if (relation?.type === 'm.replace' || relation?.type === 'm.annotation') {
     const parent = findParent(relation.id);
     if (!parent) return undefined;
     event = parent;
@@ -171,7 +194,7 @@ export const preserveReceiptEventTimestamps = (
   accumulator: unknown,
   timeline?: readonly unknown[],
   previous?: readonly unknown[],
-  liveTargets?: ReadonlyMap<string, ReceiptTarget>
+  liveRoom?: Room
 ): void => {
   if (!(accumulator instanceof ReceiptAccumulator)) return;
   const saved = savedReceipts.get(accumulator);
@@ -194,8 +217,9 @@ export const preserveReceiptEventTimestamps = (
       stamp(entry, { ts, threadId: receiptTargetThreadId(event, (id) => events.get(id)) })
     )
       continue;
-    const target = liveTargets?.get(entry.eventId);
-    if (target) stamp(entry, target);
+    if (!liveRoom) continue;
+    const target = getReceiptTarget(liveRoom, entry.eventId);
+    if (target && stamp(entry, target)) rememberSavedReceiptTarget(liveRoom, entry.eventId, target);
   }
 };
 
@@ -277,11 +301,6 @@ export const keepEveryReceiptInSavedSync = (): void => {
         ? data.timeline.events
         : undefined;
     const liveRoom = observingClients.get(this)?.getRoom(roomId);
-    preserveReceiptEventTimestamps(
-      room?._receipts,
-      incoming,
-      prevTimeline,
-      liveRoom ? receiptTargetsByRoom.get(liveRoom) : undefined
-    );
+    preserveReceiptEventTimestamps(room?._receipts, incoming, prevTimeline, liveRoom ?? undefined);
   };
 };

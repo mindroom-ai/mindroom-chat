@@ -214,8 +214,23 @@ const trimSavedSync = (mx: MatrixClient, redactedState: Map<string, RedactedStat
 const closeFlushes = new WeakMap<MatrixClient, () => Promise<void>>();
 
 /** Flush only pending work before closing a client whose store will be kept. */
-export const flushSavedSyncBeforeClose = async (mx: MatrixClient): Promise<void> => {
-  await closeFlushes.get(mx)?.();
+export const flushSavedSyncBeforeClose = async (
+  mx: MatrixClient,
+  timeoutMs = 2000
+): Promise<void> => {
+  const flush = closeFlushes.get(mx);
+  if (!flush) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      flush(),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 };
 
 /**
@@ -371,12 +386,13 @@ export const keepRedactionsInSavedSync = (
   };
 
   closeFlushes.set(mx, async () => {
-    while (!stopped) {
-      if (inFlightSave && gapAfterThisOne !== undefined) gapAfterThisOne = 0;
-      if (!inFlightSave && waiting !== undefined) requestSave(0, false, true);
-      if (!inFlightSave) return;
-      await inFlightSave;
-    }
+    if (stopped) return;
+    const followUp = inFlightSave !== undefined && gapAfterThisOne !== undefined;
+    if (followUp) gapAfterThisOne = 0;
+    if (!inFlightSave && waiting !== undefined) requestSave(0, false, true);
+    await inFlightSave;
+    // Only drain a follow-up that was already requested at close time.
+    if (followUp && !stopped) await inFlightSave;
   });
   const stopReceiptStamps = onSavedReceiptTargetStamped((client) => {
     if (client === mx) requestSave(CHANGE_SAVE_GAP_MS);

@@ -1,9 +1,12 @@
+import { MatrixEvent } from 'matrix-js-sdk';
 import { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { receiptTargetThreadId } from '../../matrix/client/savedSyncReceipts';
 import { INTERACTION_IDLE_POLL_MS } from '../../navigation/interactionIdle';
 import { registerNavigationMotion } from '../../navigation/motionState';
 import {
   getThreadLastActivityTs,
+  getThreadReadState,
   getThreadUnread,
   loadRoomThreads,
   roomThreadListIsComplete,
@@ -613,9 +616,62 @@ describe('thread visibility helpers', () => {
     expect(getThreadUnread(thread, '@self:example.org')).toBe(false);
   });
 
+  it.each(['$reply', '$root'])(
+    'reads a thread through its reaction only when the parent is a reply (%s)',
+    (parentId) => {
+      const root = new MatrixEvent({ event_id: '$root', origin_server_ts: 1000 });
+      const reply = new MatrixEvent({
+        event_id: '$reply',
+        origin_server_ts: 2000,
+        type: 'm.room.message',
+        sender: '@other:example.org',
+        content: {
+          msgtype: 'm.text',
+          body: 'Reply',
+          'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+        },
+      });
+      const reaction = new MatrixEvent({
+        event_id: '$reaction',
+        origin_server_ts: 3000,
+        type: 'm.reaction',
+        sender: '@other:example.org',
+        content: { 'm.relates_to': { rel_type: 'm.annotation', event_id: parentId, key: '+' } },
+      });
+      const findParent = (id: string) => [root, reply].find((event) => event.getId() === id);
+      const thread = {
+        id: '$root',
+        rootEvent: root,
+        events: [reply, reaction],
+        getEventReadUpTo: () => null,
+        getReadReceiptForUserId: () => ({ eventId: '$reaction', data: { thread_id: '$root' } }),
+        findEventById: findParent,
+      } as unknown as Thread;
+      const inThread = parentId === '$reply';
+      expect(receiptTargetThreadId(reaction.event, (id) => findParent(id)?.event)).toBe(
+        inThread ? '$root' : 'main'
+      );
+      expect(getThreadReadState(thread, '@self:example.org')?.readUpToTs).toBe(
+        inThread ? 3000 : undefined
+      );
+      expect(getThreadUnread(thread, '@self:example.org')).toBe(!inThread);
+    }
+  );
+
   it('uses the thread-scoped read receipt', () => {
-    const visibleReply = makeThreadReplyEvent('$reply-visible', 300, '@other:example.org');
+    const visibleReply = new MatrixEvent({
+      event_id: '$reply-visible',
+      type: 'm.room.message',
+      sender: '@other:example.org',
+      origin_server_ts: 300,
+      content: {
+        msgtype: 'm.text',
+        body: 'Reply',
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      },
+    });
     const thread = {
+      id: '$root',
       events: [visibleReply],
       getEventReadUpTo: vi.fn(() => '$reply-visible'),
       getLastUnthreadedReceiptFor: vi.fn(() => undefined),

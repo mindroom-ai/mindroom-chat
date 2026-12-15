@@ -1,4 +1,5 @@
 import {
+  ClientEvent,
   createClient,
   EventStatus,
   EventTimelineSet,
@@ -13,6 +14,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SAVED_RECEIPT_EVENT_TS_KEY, trustSavedReceiptEvents } from './client/savedSyncReceipts';
 import {
   contextReceiptReadTs,
+  exactThreadReceiptState,
   keepUnthreadedReceiptEvents,
   receiptEventsVersion,
   receiptReadTs,
@@ -63,6 +65,46 @@ describe('receiptReadTs', () => {
     expect(find.mock.calls).toEqual([['$named'], ['$missing']]);
     expect(stats).toMatchObject({ receipt_lookups: 2, receipt_cache_hits: 2 });
   });
+});
+
+it('keeps replayed receipt targets separate from the speculative observation budget', () => {
+  const reader = room.myUserId;
+  mx.store.storeRoom(room);
+  const stop = keepUnthreadedReceiptEvents(mx);
+  try {
+    const saved = {
+      type: 'm.receipt',
+      room_id: room.roomId,
+      content: Object.fromEntries(
+        Array.from({ length: 513 }, (_, i) => [
+          `$saved-${i}`,
+          {
+            'm.read': {
+              [reader]: {
+                ts: 9000,
+                thread_id: `$root-${i}`,
+                [SAVED_RECEIPT_EVENT_TS_KEY]: 1000 + i,
+              },
+            },
+          },
+        ])
+      ),
+    };
+    trustSavedReceiptEvents([saved]);
+    mx.emit(RoomEvent.Receipt, new MatrixEvent(saved), room);
+    for (let i = 0; i < 513; i++)
+      mx.emit(ClientEvent.Event, message(`$observed-${i}`, 2000 + i, '$unrelated'));
+
+    expect(exactThreadReceiptState(room, reader, '$root-0')).toEqual({
+      readUpToTs: 1000,
+      readEventIds: new Set(['$saved-0']),
+      missingTargets: new Set(),
+    });
+    expect(receiptReadTs(room, room, '$observed-0', -1)).toBe(-1);
+    expect(receiptReadTs(room, room, '$observed-1', -1)).toBe(2001);
+  } finally {
+    stop();
+  }
 });
 
 describe('receiptEventsVersion', () => {

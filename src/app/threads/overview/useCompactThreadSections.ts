@@ -3,7 +3,7 @@ import { atom, useAtomValue } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 import { RoomEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
-import { resolveThreadReceiptTargets } from '../../event-store/threads/resolveThreadReceiptTargets';
+import { useResolveThreadReceiptTargets } from '../../event-store/threads/useResolveThreadReceiptTargets';
 import { getUnreadThreadReply } from '../../event-store/threads/roomThreadList';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
@@ -143,9 +143,9 @@ export const useCompactThreadSections = ({
     unreadVersion,
     warmPeek,
   ]);
-  useEffect(() => {
+  const receiptJobs = useMemo(() => {
     if (!running || !engine || !result) return undefined;
-    const controller = new AbortController();
+    const jobs: Array<readonly [Room, string, ReadonlySet<string>]> = [];
     const lookup = { room, targets: new Map<string, MatrixEvent | null>() };
     for (const id of result.needsYouActivityTs.keys()) {
       if (!threadRecordMap.get(id)?.status.isUnread) continue;
@@ -153,10 +153,11 @@ export const useCompactThreadSections = ({
       if (!thread) continue;
       const missing = new Set<string>();
       if (getUnreadThreadReply(thread, room.myUserId, lookup, undefined, missing) && missing.size)
-        resolveThreadReceiptTargets(engine, room, id, missing, controller.signal);
+        jobs.push([room, id, missing]);
     }
-    return () => controller.abort();
+    return jobs;
   }, [engine, result, room, running, threadRecordMap]);
+  useResolveThreadReceiptTargets(running ? engine : undefined, room, receiptJobs);
   useLayoutEffect(() => {
     if (paused) return;
     if (result)

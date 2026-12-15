@@ -102,9 +102,14 @@ it('cancels pending and active requests when leaving the room', async () => {
   await vi.waitFor(() => expect(receiptReadTs(room, room, '$cancelled-one', -1)).toBe(320));
 });
 
-it.each(['$root', '$foreign'])(
-  'checks an unloaded edit parent in %s before accepting the timestamp',
-  async (parentThread) => {
+it.each([
+  ['m.replace', '$root'],
+  ['m.replace', '$foreign'],
+  ['m.annotation', '$root'],
+  ['m.annotation', '$foreign'],
+])(
+  'checks an unloaded %s parent in %s before accepting the timestamp',
+  async (relationType, parentThread) => {
     const { room, fetchEvent, resolve, scheduler } = setup();
     const mx = room.client;
     const userId = room.myUserId;
@@ -122,7 +127,7 @@ it.each(['$root', '$foreign'])(
     const read = () => exactThreadReceiptState(room, userId, '$root');
     expect(read().missingTargets.has('$edit')).toBe(true);
     fetchEvent
-      .mockResolvedValueOnce(raw('$edit', 400, '$parent', 'm.replace'))
+      .mockResolvedValueOnce(raw('$edit', 400, '$parent', relationType))
       .mockResolvedValueOnce(raw('$parent', 190, parentThread));
     resolve('$edit');
     await vi.waitFor(() => expect(scheduler.pendingJobs()).toHaveLength(0));

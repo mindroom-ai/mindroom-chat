@@ -11,13 +11,14 @@ import { MAIN_ROOM_TIMELINE, ReceiptType } from 'matrix-js-sdk/lib/@types/read_r
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { isRecord } from '../lib/isRecord';
 import {
+  getReceiptTarget,
   isSavedReceiptEvent,
   readSavedReceiptEventTs,
   rememberObservedReceiptTarget,
+  rememberSavedReceiptTarget,
+  stampAccumulatedReceiptTarget,
   receiptTargetEvents,
   receiptTargetThreadId,
-  receiptTargetsByRoom,
-  type ReceiptTarget,
 } from './client/savedSyncReceipts';
 
 // How far a receipt reads, by the server's rule since mindroom-tuwunel #140 (v1.9.4-mindroom.31):
@@ -35,11 +36,6 @@ const unthreadedReceiptEvents = new WeakMap<object, string>();
 // either type, the newest taken: a stale device's older receipt, taken later, replaced a newer one.
 type SeenReceipt = { eventId: string; ts: number };
 const seenReceipts = new WeakMap<Room, Map<string, SeenReceipt>>();
-const targetsOf = (room: Room) => {
-  const targets = receiptTargetsByRoom.get(room) ?? new Map<string, ReceiptTarget>();
-  receiptTargetsByRoom.set(room, targets);
-  return targets;
-};
 const readTypes = [ReceiptType.Read, ReceiptType.ReadPrivate];
 const seenReceiptKey = (userId: string, type: string, threadId: string) =>
   `${userId}\n${type}\n${threadId}`;
@@ -57,11 +53,10 @@ const rememberReceipts = (receiptEvent: MatrixEvent, room: Room, userId: string 
       if (receipt.thread_id === undefined) unthreadedReceiptEvents.set(receipt, eventId);
       const threadId = typeof receipt.thread_id === 'string' ? receipt.thread_id : '';
       const savedTs = trusted ? readSavedReceiptEventTs(receipt) : undefined;
-      if (savedTs !== undefined) {
-        const targets = targetsOf(room);
-        if (!targets.has(eventId) || (threadId && threadId !== MAIN_ROOM_TIMELINE))
-          targets.set(eventId, { ts: savedTs, threadId: threadId || undefined });
-      }
+      const known = getReceiptTarget(room, eventId);
+      if (savedTs !== undefined && (!known || (threadId && threadId !== MAIN_ROOM_TIMELINE)))
+        rememberSavedReceiptTarget(room, eventId, { ts: savedTs, threadId: threadId || undefined });
+      else if (known) rememberSavedReceiptTarget(room, eventId, known);
       const ts = typeof receipt.ts === 'number' ? receipt.ts : 0;
       const key = seenReceiptKey(userId, type, threadId);
       if ((seen.get(key)?.ts ?? -Infinity) <= ts) seen.set(key, { eventId, ts });
@@ -88,7 +83,7 @@ export const keepUnthreadedReceiptEvents = (mx: MatrixClient): (() => void) => {
         raw,
         (parent) => candidates.get(parent) ?? room.findEventById(parent)?.event
       );
-      if (owner && typeof ts === 'number') rememberReceiptTargetTs(room, id, ts, owner);
+      if (owner && typeof ts === 'number') recordReceiptTarget(room, id, ts, owner, true);
     }
   };
   mx.prependListener(RoomEvent.Receipt, onReceipt);
@@ -127,33 +122,30 @@ export const onReceiptTargetTsChange = (listener: TargetListener): (() => void) 
   };
 };
 
-/** Record an accepted event's timestamp, not a receipt or the time it was taken. */
-export const rememberReceiptTargetTs = (
+const recordReceiptTarget = (
   room: Room,
-  eventId: string,
+  id: string,
   ts: number,
-  threadId: string
+  threadId: string,
+  speculative: boolean
 ) => {
-  if (!eventId.startsWith('$') || !Number.isFinite(ts)) return;
-  const targets = targetsOf(room);
-  const previous = targets.get(eventId);
-  if (previous?.ts === ts && previous.threadId === threadId) return;
+  if (!id.startsWith('$') || !Number.isFinite(ts)) return;
   const target = { ts, threadId };
-  targets.set(eventId, target);
-  rememberObservedReceiptTarget(room, eventId, target);
+  const previous = getReceiptTarget(room, id);
   const kept = namedEvents.get(room);
-  if (kept?.asked.has(eventId)) {
+  if (speculative && !kept?.asked.has(id)) rememberObservedReceiptTarget(room, id, target);
+  else rememberSavedReceiptTarget(room, id, target);
+  if (previous?.ts === ts && previous.threadId === threadId) return;
+  stampAccumulatedReceiptTarget(room, id, target);
+  if (kept?.asked.has(id)) {
     kept.version += 1;
-    targetListeners.forEach((listener) => listener(room, kept.asked.get(eventId)));
-  } else if (targets.size > 512) {
-    // Keep recent observations for event-before-receipt ordering, beside requested targets.
-    for (const id of targets.keys())
-      if (!kept?.asked.has(id)) {
-        targets.delete(id);
-        break;
-      }
+    targetListeners.forEach((listener) => listener(room, kept.asked.get(id)));
   }
 };
+
+/** Pin the exact timestamp of a fetched or locally confirmed receipt target. */
+export const rememberReceiptTargetTs = (room: Room, id: string, ts: number, threadId: string) =>
+  recordReceiptTarget(room, id, ts, threadId, false);
 
 /** Whether the room looks events up in `timelineSet`: not in its lists of threads. */
 const holdsEvents = (room: Room, timelineSet: EventTimelineSet): boolean =>
@@ -242,6 +234,8 @@ const trackTarget = (
   held: MatrixEvent | null | undefined,
   threadId?: string
 ) => {
+  const target = getReceiptTarget(room, eventId);
+  if (target) rememberSavedReceiptTarget(room, eventId, target);
   const kept = room && namedEventsOf(room);
   if (!kept) return;
   if (!kept.asked.has(eventId)) kept.asked.set(eventId, threadId);
@@ -264,7 +258,7 @@ export const receiptReadTs = (
   trackTarget(room, eventId, event);
   return (
     event?.getTs() ??
-    receiptTargetsByRoom.get(room)?.get(eventId)?.ts ??
+    getReceiptTarget(room, eventId)?.ts ??
     (detached?.getId() === eventId ? detached.getTs() : takenTs)
   );
 };
@@ -282,7 +276,7 @@ export const threadedReceiptEventIds = (
     // A retained local echo can mask a newer server receipt outside the timeline.
     for (const realOnly of [false, true]) {
       const receipt = thread?.getReadReceiptForUserId?.(userId, realOnly, type);
-      if (receipt && receipt.data.thread_id === threadId) ids.add(receipt.eventId);
+      if (receipt?.data?.thread_id === threadId && receipt) ids.add(receipt.eventId);
     }
   }
   return ids;
@@ -369,7 +363,7 @@ export const exactThreadReceiptState = (
     findReceiptEvent(room, context, id, lookup);
   for (const id of loadedReadId ? new Set([loadedReadId, ...ids]) : ids) {
     const held = find(id);
-    const saved = receiptTargetsByRoom.get(room)?.get(id);
+    const saved = getReceiptTarget(room, id);
     const owner = held && receiptTargetThreadId(held.event, (parent) => find(parent)?.event);
     const proven = owner ?? saved?.threadId;
     if (proven && proven !== threadId && (id !== loadedReadId || proven !== MAIN_ROOM_TIMELINE))

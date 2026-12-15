@@ -59,7 +59,12 @@ const findThreadReceiptEvent = (thread: Thread, eventId: string, readUpToId: str
   const matches = (event: MatrixEvent | null | undefined) => event?.getId?.() === eventId;
   for (const reply of [...(thread.events ?? []), ...extraReplies(thread)]) {
     if (!(reply instanceof MatrixEvent)) continue;
-    if (receiptTargetThreadId(reply.event, () => undefined) !== thread.id) continue;
+    const owner = receiptTargetThreadId(
+      reply.event,
+      (parentId) =>
+        thread.findEventById?.(parentId)?.event ?? thread.room?.findEventById?.(parentId)?.event
+    );
+    if (owner !== thread.id) continue;
     if (matches(reply)) return reply;
     if (!isVisibleThreadReplyEvent(reply, thread.room)) continue;
     const edit = getEditedEvent(reply.getId()!, reply, thread.timelineSet);

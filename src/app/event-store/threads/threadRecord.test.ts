@@ -881,12 +881,16 @@ describe('buildThreadRecord', () => {
       body: 'Root body',
       ts: 1000,
     });
-    const latestReply = makeEvent({
-      eventId: '$reply',
-      threadRootId: '$root',
+    const latestReply = new MatrixEvent({
+      event_id: '$reply',
+      type: 'm.room.message',
       sender: '@agent:server',
-      body: 'Reply body',
-      ts: 3000,
+      origin_server_ts: 3000,
+      content: {
+        msgtype: 'm.text',
+        body: 'Reply body',
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      },
     });
     const room = makeRoom({
       rootEvent,

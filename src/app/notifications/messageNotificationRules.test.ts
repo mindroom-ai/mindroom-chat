@@ -71,8 +71,11 @@ const setup = (
     getThread: (threadId: string) =>
       threadId in threadReceipts
         ? {
+            id: threadId,
             getReadReceiptForUserId: (userId: string) =>
-              userId === ME ? { eventId: threadReceipts[threadId] } : null,
+              userId === ME
+                ? { eventId: threadReceipts[threadId], data: { thread_id: threadId } }
+                : null,
           }
         : null,
   } as unknown as Room;

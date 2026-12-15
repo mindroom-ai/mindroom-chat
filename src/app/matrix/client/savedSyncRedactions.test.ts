@@ -457,6 +457,41 @@ describe('keepRedactionsInSavedSync', () => {
     }
   );
 
+  it('stops waiting for a hung write after two seconds', async () => {
+    const { mx, finishSaves, observe, stop } = makeReceiptClient();
+    const completed = vi.fn();
+    try {
+      observe('$one');
+      const flushing = flushSavedSyncBeforeClose(mx).then(completed);
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(completed).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await flushing;
+      expect(completed).toHaveBeenCalledOnce();
+    } finally {
+      stop();
+      await finishSaves();
+    }
+  });
+
+  it('does not wait for a new stamp that arrived during the final flush', async () => {
+    const { mx, store, finishSaves, observe, stop } = makeReceiptClient();
+    try {
+      observe('$one');
+      observe('$two');
+      const flushing = flushSavedSyncBeforeClose(mx);
+      await finishSaves();
+      expect(store.save).toHaveBeenCalledTimes(2);
+      observe('$three');
+      await finishSaves();
+      await flushing;
+      expect(store.save).toHaveBeenCalledTimes(2);
+      expect(vi.getTimerCount()).toBe(1); // The normal save gap, not the close timeout.
+    } finally {
+      stop();
+    }
+  });
+
   // A reload replays the saved sync, including the account's own read receipts.
   it("saves a batch with the account's own read receipt, not one with other people's", () => {
     const { mx, emitter, store } = makeClient();

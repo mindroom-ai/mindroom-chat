@@ -8,7 +8,8 @@ import { SyncEngineProvider, type SyncEngine } from '../../event-store/engine';
 import { createBackfillScheduler } from '../../event-store/engine/backfillScheduler';
 import { getThreadUnread } from '../../event-store/threads/roomThreadList';
 import { createThreadRecordChanges } from '../../event-store/threads/threadRecord';
-import { keepUnthreadedReceiptEvents } from '../../matrix/receiptReadTs';
+import { exactThreadReceiptState, keepUnthreadedReceiptEvents } from '../../matrix/receiptReadTs';
+import { deferred } from '../open/test-utils/deferred';
 import { listenThreadOverview } from './threadOverviewRefreshCounter';
 import { PassivePeekContext } from '../../lib/hooks/usePaneCollapsed';
 import {
@@ -69,7 +70,7 @@ describe('useCompactThreadSections', () => {
     readSignals.mockReset().mockReturnValue({});
   });
 
-  it('recovers a cold receipt target without withholding the unread card', async () => {
+  it('recovers cold receipt targets without withholding the card or restarting another fetch', async () => {
     const userId = '@me:example.org';
     const mx = createClient({ baseUrl: 'https://example.org', userId });
     const room = new Room(ROOM_ID, mx, userId);
@@ -96,13 +97,18 @@ describe('useCompactThreadSections', () => {
       RoomEvent.Receipt,
       new MatrixEvent({
         type: 'm.receipt',
-        content: { $detached: { 'm.read': { [userId]: { ts: 70, thread_id: '$root' } } } },
+        content: {
+          $earlier: { 'm.read': { [userId]: { ts: 60, thread_id: '$root' } } },
+          $detached: { 'm.read.private': { [userId]: { ts: 70, thread_id: '$root' } } },
+        },
       }),
       room
     );
+    const earlier = deferred<ReturnType<typeof message>>();
+    const detached = deferred<ReturnType<typeof message>>();
     const fetchEvent = vi
       .spyOn(mx, 'fetchRoomEvent')
-      .mockResolvedValue(message('$detached', 40, '$root'));
+      .mockImplementation((_, id) => (id === '$earlier' ? earlier.promise : detached.promise));
     const engine = {
       mx,
       scheduler: createBackfillScheduler(),
@@ -137,10 +143,17 @@ describe('useCompactThreadSections', () => {
     );
     try {
       expect(view.result.current?.sections).toEqual([{ id: 'needsYou', rootIds: ['$root'] }]);
+      await waitFor(() => expect(fetchEvent).toHaveBeenCalledTimes(2));
+      await act(async () => earlier.resolve(message('$earlier', 20, '$root')));
+      expect(exactThreadReceiptState(room, userId, '$root').readUpToTs).toBe(20);
+      expect(view.result.current?.sections).toEqual([{ id: 'needsYou', rootIds: ['$root'] }]);
+      const remaining = fetchEvent.mock.calls.find(([, id]) => id === '$detached');
+      expect(remaining?.[2]?.abortSignal?.aborted).toBe(false);
+      await act(async () => detached.resolve(message('$detached', 40, '$root')));
       await waitFor(() =>
         expect(view.result.current?.sections).toEqual([{ id: 'quiet', rootIds: ['$root'] }])
       );
-      expect(fetchEvent).toHaveBeenCalledOnce();
+      expect(fetchEvent).toHaveBeenCalledTimes(2);
     } finally {
       view.unmount();
       stop();
