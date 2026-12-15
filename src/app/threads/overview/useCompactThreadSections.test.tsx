@@ -26,9 +26,13 @@ import {
   getCrossRoomThreadIndexKey,
   type CrossRoomThreadIndexEntry,
 } from '../cross-room/crossRoomThreadIndex';
+import type { ThreadSignals } from '../cross-room/threadSignals';
+import type { ThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { useCompactThreadSections } from './useCompactThreadSections';
 
-const readSignals = vi.hoisted(() => vi.fn<() => Record<string, unknown>>(() => ({})));
+const readSignals = vi.hoisted(() =>
+  vi.fn<(...args: Parameters<ThreadSignalsReader['read']>) => Partial<ThreadSignals>>(() => ({}))
+);
 vi.mock('../cross-room/threadSignalsReader', () => ({
   getThreadSignalsReader: () => ({ read: readSignals }),
 }));
@@ -156,6 +160,113 @@ describe('useCompactThreadSections', () => {
       expect(fetchEvent).toHaveBeenCalledTimes(2);
     } finally {
       view.unmount();
+      stop();
+    }
+  });
+
+  it('recovers a cold receipt when only the bundled conversational reply keeps a thread in Needs you', async () => {
+    const userId = '@me:example.org';
+    const mx = createClient({ baseUrl: 'https://example.org', userId });
+    mx.threadSupportPending = new Promise(() => {});
+    const room = new Room(ROOM_ID, mx, userId);
+    mx.store.storeRoom(room);
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    const root = new MatrixEvent({
+      event_id: '$root',
+      room_id: ROOM_ID,
+      sender: userId,
+      origin_server_ts: 10,
+      type: 'm.room.message',
+      content: { msgtype: 'm.text', body: 'Garden plans' },
+    });
+    const reply = {
+      ...root.event,
+      event_id: '$reply',
+      sender: '@writer:example.org',
+      origin_server_ts: 20,
+      content: {
+        msgtype: 'm.text',
+        body: 'Try lavender',
+        'm.relates_to': { rel_type: 'm.thread', event_id: '$root' },
+      },
+    };
+    const title = {
+      ...reply,
+      event_id: '$title',
+      sender: '@agent:example.org',
+      origin_server_ts: 30,
+      content: {
+        ...reply.content,
+        msgtype: 'm.notice',
+        'io.mindroom.thread_summary': { version: 1, summary: 'Garden plans' },
+      },
+    };
+    root.setUnsigned({
+      'm.relations': {
+        'm.thread': { count: 2, latest_event: title, 'io.mindroom.latest_reply': reply },
+      },
+    });
+    room.getUnfilteredTimelineSet().addLiveEvent(root, { addToState: false });
+    const thread = room.createThread('$root', root, [], false, true);
+    await waitFor(() => expect(thread.replyToEvent?.getId()).toBe('$title'));
+    expect(thread.initialEventsFetched).toBe(false);
+    expect(getThreadUnread(thread, userId)).toBe(false);
+    const { getThreadSignalsReader } = await vi.importActual<
+      typeof import('../cross-room/threadSignalsReader')
+    >('../cross-room/threadSignalsReader');
+    readSignals.mockImplementation(getThreadSignalsReader(mx).read);
+    const target = deferred<MatrixEvent['event']>();
+    const fetchEvent = vi
+      .spyOn(mx, 'fetchRoomEvent')
+      .mockImplementation(async (_, id) => (id === '$edit' ? target.promise : reply));
+    const engine = { mx, scheduler: createBackfillScheduler(), sessionId: 'bundle' } as SyncEngine;
+    const store = createStore();
+    const input = {
+      room,
+      now: QUIET_AFTER_MS + 1000,
+      threadRootIds: ['$root'],
+      pinnedRootIds: [],
+      keepEmptyNeedsYou: false,
+      threadRecordMap: recordsOf(record('$root', { isUnread: false, lastActivityTs: 30 })),
+    };
+    const stop = keepUnthreadedReceiptEvents(mx);
+    mx.emit(
+      RoomEvent.Receipt,
+      new MatrixEvent({
+        type: 'm.receipt',
+        content: { $edit: { 'm.read': { [userId]: { ts: 50, thread_id: '$root' } } } },
+      }),
+      room
+    );
+    try {
+      const { result } = renderHook(() => useCompactThreadSections(input), {
+        wrapper: ({ children }) => (
+          <SyncEngineProvider engine={engine}>
+            <Provider store={store}>{children}</Provider>
+          </SyncEngineProvider>
+        ),
+      });
+      expect(result.current?.sections).toEqual([{ id: 'needsYou', rootIds: ['$root'] }]);
+      await waitFor(() => expect(fetchEvent.mock.calls.map(([, id]) => id)).toEqual(['$edit']));
+      await act(async () =>
+        target.resolve({
+          ...reply,
+          event_id: '$edit',
+          origin_server_ts: 40,
+          content: {
+            msgtype: 'm.text',
+            body: '* Try rosemary',
+            'm.new_content': { msgtype: 'm.text', body: 'Try rosemary' },
+            'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+          },
+        })
+      );
+      await waitFor(() =>
+        expect(result.current?.sections).toEqual([{ id: 'quiet', rootIds: ['$root'] }])
+      );
+      expect(exactThreadReceiptState(room, userId, '$root').readUpToTs).toBe(40);
+      expect(room.findEventById('$edit')).toBeUndefined();
+    } finally {
       stop();
     }
   });

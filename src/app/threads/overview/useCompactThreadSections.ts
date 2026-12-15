@@ -4,9 +4,10 @@ import { selectAtom } from 'jotai/utils';
 import { RoomEvent, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
 import { useResolveThreadReceiptTargets } from '../../event-store/threads/useResolveThreadReceiptTargets';
-import { getUnreadThreadReply } from '../../event-store/threads/roomThreadList';
+import { getThreadReadState } from '../../event-store/threads/roomThreadList';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
+import { onReceiptTargetTsChange } from '../../matrix/receiptReadTs';
 import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
 import type { Unread } from '../../matrix/types/room';
 import { buildRoomThreadSignalsEntry } from '../cross-room/crossRoomThreadIndex';
@@ -84,13 +85,18 @@ export const useCompactThreadSections = ({
       [enabled, room.roomId]
     )
   );
-  const [unreadVersion, refreshUnread] = useReducer((version: number) => version + 1, 0);
+  const [readVersion, refreshReads] = useReducer((version: number) => version + 1, 0);
   useEffect(() => {
     if (!enabled) return undefined;
     // An ignored thread's counts can change without affecting the room aggregate or the index.
-    room.on?.(RoomEvent.UnreadNotifications, refreshUnread);
+    room.on?.(RoomEvent.UnreadNotifications, refreshReads);
+    // Recovery can also clear unread signals without changing the card's unread flag.
+    const stopReceiptTargets = onReceiptTargetTsChange((changedRoom) => {
+      if (changedRoom === room) refreshReads();
+    });
     return () => {
-      room.removeListener?.(RoomEvent.UnreadNotifications, refreshUnread);
+      room.removeListener?.(RoomEvent.UnreadNotifications, refreshReads);
+      stopReceiptTargets();
     };
   }, [enabled, room]);
   const running = enabled && !paused;
@@ -127,7 +133,7 @@ export const useCompactThreadSections = ({
       sectionOrder,
       keepEmpty: keepEmptyNeedsYou ? KEEP_EMPTY_NEEDS_YOU : undefined,
     });
-    // roomUnread and unreadVersion trigger the rebuild; the signals read the counts themselves.
+    // roomUnread and readVersion trigger the rebuild; the signals read the evidence themselves.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     entries,
@@ -135,28 +141,24 @@ export const useCompactThreadSections = ({
     now,
     pinnedRootIds,
     quietNow,
+    readVersion,
     room,
     roomUnread,
     sectionOrder,
     threadRecordMap,
     threadRootIds,
-    unreadVersion,
     warmPeek,
   ]);
   const receiptJobs = useMemo(() => {
     if (!running || !engine || !result) return undefined;
     const jobs: Array<readonly [Room, string, ReadonlySet<string>]> = [];
     const lookup = { room, targets: new Map<string, MatrixEvent | null>() };
-    for (const id of result.needsYouActivityTs.keys()) {
-      if (!threadRecordMap.get(id)?.status.isUnread) continue;
-      const thread = room.getThread(id);
-      if (!thread) continue;
-      const missing = new Set<string>();
-      if (getUnreadThreadReply(thread, room.myUserId, lookup, undefined, missing) && missing.size)
-        jobs.push([room, id, missing]);
+    for (const id of result.unreadNeedsYouIds) {
+      const state = getThreadReadState(room.getThread(id), room.myUserId, lookup);
+      if (state?.missingTargets.size) jobs.push([room, id, state.missingTargets]);
     }
     return jobs;
-  }, [engine, result, room, running, threadRecordMap]);
+  }, [engine, result, room, running]);
   useResolveThreadReceiptTargets(running ? engine : undefined, receiptJobs);
   useLayoutEffect(() => {
     if (paused) return;

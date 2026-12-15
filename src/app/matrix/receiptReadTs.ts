@@ -61,8 +61,11 @@ const rememberReceipts = (receiptEvent: MatrixEvent, room: Room, userId: string 
         const held = room.findEventById?.(eventId);
         const owner =
           held && receiptTargetThreadId(held.event, (id) => room.findEventById(id)?.event);
-        if (owner && held && Number.isFinite(held.getTs()))
-          rememberSavedReceiptTarget(room, eventId, { ts: held.getTs(), threadId: owner });
+        if (owner && held && Number.isFinite(held.getTs())) {
+          const target = { ts: held.getTs(), threadId: owner };
+          rememberSavedReceiptTarget(room, eventId, target);
+          stampAccumulatedReceiptTarget(room, eventId, target);
+        }
       }
       const ts = typeof receipt.ts === 'number' ? receipt.ts : 0;
       const key = seenReceiptKey(userId, type, threadId);
@@ -399,8 +402,12 @@ export const exactThreadReceiptState = (
       held &&
       Number.isFinite(held.getTs()) &&
       saved?.threadId !== threadId
-    )
-      rememberSavedReceiptTarget(room, id, { ts: held.getTs(), threadId: owner });
+    ) {
+      const target = { ts: held.getTs(), threadId: owner };
+      rememberSavedReceiptTarget(room, id, target);
+      // Persist without notifying receipt read listeners during render.
+      stampAccumulatedReceiptTarget(room, id, target);
+    }
     const ts =
       (owner === threadId ? held?.getTs() : undefined) ??
       (saved?.threadId === threadId ? saved?.ts : undefined) ??

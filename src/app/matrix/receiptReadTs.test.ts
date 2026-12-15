@@ -13,9 +13,12 @@ import {
   type MatrixClient,
   type Thread,
 } from 'matrix-js-sdk';
+import { SyncAccumulator } from 'matrix-js-sdk/lib/sync-accumulator';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildPollResponseContent, buildPollStartContent } from '../event-store/polls/pollProtocol';
 import {
+  keepEveryReceiptInSavedSync,
+  readSavedReceiptEventTs,
   receiptTargetThreadId,
   SAVED_RECEIPT_EVENT_TS_KEY,
   trustSavedReceiptEvents,
@@ -72,6 +75,45 @@ describe('receiptReadTs', () => {
     expect(receiptReadTs(room, room, '$missing', 5500, lookup)).toBe(5500);
     expect(find.mock.calls).toEqual([['$named'], ['$missing']]);
     expect(stats).toMatchObject({ receipt_lookups: 2, receipt_cache_hits: 2 });
+  });
+
+  it.each(['receipt arrival', 'read state lookup'])('persists ownership proven on %s', (when) => {
+    keepEveryReceiptInSavedSync();
+    const syncAccumulator = new SyncAccumulator();
+    Object.assign(mx.store, { backend: { syncAccumulator } });
+    const target = message('$detached', 2000, '$root');
+    const userId = room.myUserId;
+    const receipt = {
+      type: 'm.receipt',
+      content: { $detached: { 'm.read': { [userId]: { ts: 5000, thread_id: '$root' } } } },
+    };
+    syncAccumulator.accumulate({
+      next_batch: 's1',
+      rooms: { join: { [room.roomId]: { ephemeral: { events: [receipt] } } } },
+    } as unknown as Parameters<SyncAccumulator['accumulate']>[0]);
+    const savedTargetTs = () => {
+      const content: Record<string, Record<string, Record<string, unknown>>> | undefined =
+        syncAccumulator.getJSON().roomsData.join[room.roomId]?.ephemeral.events[0]?.content;
+      return readSavedReceiptEventTs(content?.$detached?.['m.read']?.[userId]);
+    };
+    expect(savedTargetTs()).toBeUndefined();
+
+    if (when === 'receipt arrival') room.addKnownEvent(target);
+    const stop = keepUnthreadedReceiptEvents(mx);
+    try {
+      mx.emit(RoomEvent.Receipt, new MatrixEvent(receipt), room);
+      if (when === 'read state lookup') {
+        expect(exactThreadReceiptState(room, userId, '$root').missingTargets).toEqual(
+          new Set(['$detached'])
+        );
+        expect(
+          exactThreadReceiptState(room, userId, '$root', { knownEvents: [target] }).readUpToTs
+        ).toBe(2000);
+      }
+      expect(savedTargetTs()).toBe(2000);
+    } finally {
+      stop();
+    }
   });
 });
 

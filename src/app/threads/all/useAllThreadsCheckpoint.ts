@@ -34,6 +34,7 @@ import {
   type CrossRoomThreadIndexEntry,
 } from '../cross-room/crossRoomThreadIndex';
 import type { LocalThreadSignalEvents } from '../cross-room/threadSignals';
+import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
 import { seedCompactColumnsPosition } from '../overview/useCompactColumnsBoard';
 import { createThreadDiscoveryReader, promoteDiscovery } from './allThreadsCheckpointModel';
@@ -58,7 +59,10 @@ import {
 import { createAllThreadsRoomSnapshot, type AllThreadsRow } from './allThreadsRoomSnapshot';
 
 import { listedThreadRoots } from '../../event-store/threads/compactThreadRootData';
-import { roomThreadListHasFirstPage } from '../../event-store/threads/roomThreadList';
+import {
+  getThreadReadState,
+  roomThreadListHasFirstPage,
+} from '../../event-store/threads/roomThreadList';
 import { THREAD_OVERVIEW_PAGE_SIZE } from '../../event-store/timeline/roomTimelineViewState';
 const CHECKPOINT_INTERVAL_MS = 250;
 const NO_PRIORITY: readonly string[] = [];
@@ -273,6 +277,7 @@ export function useAllThreadsCheckpoint({
     if (!ready || !sessionId)
       return { entries: ready || paused || showLiveWhileRestoring ? live : [] };
     const now = Date.now();
+    const reader = getThreadSignalsReader(mx);
     const entries = new Map<string, CrossRoomThreadIndexEntry>();
     const catalogue: Candidate[] = [];
     const receiptJobs: Array<readonly [Room, string, ReadonlySet<string>]> = [];
@@ -303,6 +308,20 @@ export function useAllThreadsCheckpoint({
       if (!inputs.size) return;
       const project = visit.projections.forRoom(snapshot, userId, now);
       workflowDeadline = Math.min(workflowDeadline, project.deadline);
+      const collectReceipts = (
+        entry: CrossRoomThreadIndexEntry,
+        local?: LocalThreadSignalEvents,
+        missing?: ReadonlySet<string>
+      ) => {
+        if (paused) return;
+        if (!entry.isUnread && reader.read(room, entry, userId, now, local).newCount <= 0) return;
+        const id = entry.threadRootId;
+        const targets = missing?.size
+          ? missing
+          : (getThreadReadState(room.getThread(id), userId)?.missingTargets ??
+            exactThreadReceiptState(room, userId, id).missingTargets);
+        if (targets.size) receiptJobs.push([room, id, targets]);
+      };
       let discover: ReturnType<typeof createThreadDiscoveryReader> | undefined;
       inputs.forEach((input, id) => {
         const listed = input === 'listed';
@@ -327,25 +346,13 @@ export function useAllThreadsCheckpoint({
           }
         }
         // Space adds missing cards only. Even a live stub owns its signals and counts.
-        if (live && !global) {
-          if (live.isUnread) {
-            const { missingTargets } = exactThreadReceiptState(room, userId, id, {
-              thread: room.getThread(id),
-            });
-            if (missingTargets.size) receiptJobs.push([room, id, missingTargets]);
-          }
-          return;
-        }
-        const {
-          entry,
-          local: hydrated,
-          removed,
-          next,
-          missingTargets,
-        } = project.read(id, fact, live, row);
-        if (entry?.isUnread && missingTargets?.size) receiptJobs.push([room, id, missingTargets]);
-        if (entry) entries.set(key, entry);
-        else entries.delete(key);
+        if (live && !global) return collectReceipts(live);
+        const projected = project.read(id, fact, live, row);
+        const { entry, local: hydrated, removed, next } = projected;
+        if (entry) {
+          collectReceipts(entry, hydrated, projected.missingTargets);
+          entries.set(key, entry);
+        } else entries.delete(key);
         if (hydrated) roots.set(key, hydrated);
         if (global && !listed && (removed || next))
           catalogue.push({ snapshot, id, row: removed ? undefined : next });
@@ -358,6 +365,7 @@ export function useAllThreadsCheckpoint({
     live,
     memberVersion,
     metadata,
+    mx,
     paused,
     pinnedByRoom,
     ready,
