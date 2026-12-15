@@ -274,9 +274,11 @@ const pressableRow: React.CSSProperties = {
   WebkitTouchCallout: 'none',
 };
 
-/** React also bubbles presses from portaled menus, which are outside the row. */
-const roomPressTarget = ({ currentTarget, target }: React.SyntheticEvent) =>
-  target instanceof Element && currentTarget.contains(target) ? target : undefined;
+/** Ignore the branch disclosure and events React bubbles from outside the row via portals. */
+const isRoomMenuTarget = ({ currentTarget, target }: React.SyntheticEvent) =>
+  target instanceof Element &&
+  currentTarget.contains(target) &&
+  !target.closest('button[data-category-id]');
 
 /** The menu opens where the pointer was right-clicked, like a context menu. */
 const pointerAnchor = (event: React.MouseEvent): RectCords => ({
@@ -345,23 +347,18 @@ export function RoomNavItem({
     status = <RoomActivityTime timestamp={activityTimestamp} />;
   }
 
-  // A long press opens the menu at the row, below or above it; touches inside the menu, which
-  // React passes up through its portal, are not the row's.
+  // A long press opens the menu at the row, below or above it.
   const openAtRow = () => {
     const rowElement = rowRef.current;
     if (rowElement) setOptionsAnchor(rowElement.getBoundingClientRect());
   };
-  const longPress = useLongPress(openAtRow, (event) => {
-    const target = roomPressTarget(event);
-    return target !== undefined && !target.closest('button');
-  });
+  const longPress = useLongPress(openAtRow, isRoomMenuTarget);
   useEffect(() => {
     if (dragging) setOptionsAnchor(undefined);
   }, [dragging]);
 
   const openContextMenu = (event: React.MouseEvent) => {
-    const target = roomPressTarget(event);
-    if (!target || target.closest('button[data-category-id]')) return;
+    if (!isRoomMenuTarget(event)) return;
     event.preventDefault();
     // Android fires contextmenu for the same long press: the menu stays at the row.
     if ((event.nativeEvent as Partial<PointerEvent>).pointerType === 'touch') openAtRow();

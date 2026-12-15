@@ -540,13 +540,26 @@ describe('RoomNavItem disclosure', () => {
     vi.useRealTimers();
   });
 
-  it('opens room options by right-clicking the options button', () => {
-    const view = render(<RoomNavItem room={room} selected={false} linkPath="/room" />);
-    domAct(() => testState.setHover?.(true));
-    const options = view.container.querySelector('button[aria-pressed]')!;
-    expect(fireEvent.contextMenu(options)).toBe(false);
-    expect(options.getAttribute('aria-pressed')).toBe('true');
-  });
+  it.each(['right-click', 'long press'])(
+    'opens room options by %s on the options button',
+    (gesture) => {
+      vi.useFakeTimers();
+      const view = render(<RoomNavItem room={room} selected={false} linkPath="/room" />);
+      domAct(() => view.getByRole('link').focus());
+      const options = view.container.querySelector('button[aria-pressed]')!;
+      expect(options.getAttribute('aria-pressed')).toBe('false');
+      if (gesture === 'right-click') {
+        expect(fireEvent.contextMenu(options)).toBe(false);
+      } else {
+        fireEvent.touchStart(options, { touches: [{ clientX: 0, clientY: 0 }] });
+        domAct(() => {
+          vi.advanceTimersByTime(LONG_PRESS_MS);
+        });
+      }
+      expect(options.getAttribute('aria-pressed')).toBe('true');
+      if (gesture === 'long press') fireEvent.touchEnd(options);
+    }
+  );
 
   it('is a sibling control that toggles without taking pointer focus or opening room options', () => {
     vi.useFakeTimers();
@@ -601,6 +614,7 @@ describe('RoomNavItem disclosure', () => {
     domAct(() => {
       vi.advanceTimersByTime(LONG_PRESS_MS);
     });
+    expect(disclosure.closest('[data-menu-open]')).toBeNull();
     fireEvent.touchEnd(disclosure);
     expect(fireEvent.contextMenu(disclosure)).toBe(true);
     expect(disclosure.closest('[data-menu-open]')).toBeNull();
