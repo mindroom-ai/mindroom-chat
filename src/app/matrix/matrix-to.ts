@@ -66,6 +66,7 @@ type Permalink = {
   identifier: string;
   eventId?: string;
   viaServers: string[];
+  threadId?: string;
 };
 
 /** How strictly a link into this app is read. */
@@ -189,7 +190,9 @@ const parsePermalink = (
   // sub-routes such as `/!space:example.org/lobby` are not misread as event permalinks.
   if (!permalink || !/^[!#@]/.test(permalink.identifier)) return undefined;
   if (permalink.eventId && !permalink.eventId.startsWith('$')) return undefined;
-  return permalink;
+  return allowAppRoutes
+    ? { ...permalink, threadId: url.searchParams.get('threadId') ?? undefined }
+    : permalink;
 };
 
 /** Whether `href` is a Matrix permalink: matrix.to, a `matrix:` URI or a link into this app. */
@@ -235,13 +238,8 @@ export function parseMatrixConversationPermalink(
 ): { roomIdOrAlias: string; eventId: string; threadId?: string } | undefined {
   const parsed = parsePermalink(href, { allowExtraParams: true, allowAppRoutes: true });
   if (!parsed || !/^[!#]/.test(parsed.identifier)) return undefined;
-  const url = URL.canParse(href) ? new URL(href) : undefined;
-  const appRoute =
-    url &&
-    (url.origin === NATIVE_APP_WEB_ORIGIN || url.origin === globalThis.location?.origin) &&
-    url.origin !== MATRIX_TO_ORIGIN;
-  const threadId = appRoute ? url.searchParams.get('threadId') : undefined;
-  if (threadId != null && !isEventId(threadId)) return undefined;
+  const { threadId } = parsed;
+  if (threadId !== undefined && !isEventId(threadId)) return undefined;
   const eventId = parsed.eventId ?? threadId;
   if (!isEventId(eventId)) return undefined;
   return { roomIdOrAlias: parsed.identifier, eventId, ...(threadId ? { threadId } : {}) };

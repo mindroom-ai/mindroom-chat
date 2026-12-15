@@ -1,4 +1,5 @@
 import {
+  ClientEvent,
   createClient,
   EventStatus,
   MatrixError,
@@ -6,11 +7,13 @@ import {
   PendingEventOrdering,
   Room,
 } from 'matrix-js-sdk';
-import { expect, it, vi } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
+import { recordThreadLinkHistory } from '../../event-store/thread-links/threadLinkHistory';
 import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
-import { startLinkedThread } from './threadLinkActions';
+import { NATIVE_APP_WEB_ORIGIN } from '../../native/nativeAppOrigin';
+import { resolvePastedThread, startLinkedThread } from './threadLinkActions';
 
-it('discards the failed first-message echo before the form can retry', async () => {
+function setup() {
   const userId = '@reader:example.org';
   const roomId = '!room:example.org';
   const mx = createClient({ baseUrl: 'https://example.org', userId });
@@ -27,6 +30,46 @@ it('discards the failed first-message echo before the form can retry', async () 
     origin_server_ts: 1,
     content: { msgtype: 'm.text', body: 'The original thread' },
   });
+  return { mx, room, roomId, root };
+}
+
+it('opens pasted thread links and indexes live backlinks without URL.canParse', async () => {
+  const original = Object.getOwnPropertyDescriptor(URL, 'canParse');
+  Object.defineProperty(URL, 'canParse', { value: undefined, configurable: true });
+  onTestFinished(() => {
+    if (original) Object.defineProperty(URL, 'canParse', original);
+    else Reflect.deleteProperty(URL, 'canParse');
+  });
+
+  const { mx, roomId, root } = setup();
+  const visit = new AbortController();
+  onTestFinished(() => visit.abort());
+  onTestFinished(recordThreadLinkHistory(mx));
+  mx.emit(ClientEvent.Event, root);
+  mx.emit(
+    ClientEvent.Event,
+    new MatrixEvent({
+      ...root.event,
+      event_id: '$citation',
+      content: { msgtype: 'm.text', body: `See https://matrix.to/#/${roomId}/$root` },
+    })
+  );
+
+  const endpoint = { roomId, threadId: '$root' };
+  await expect(
+    resolvePastedThread(
+      mx,
+      `${NATIVE_APP_WEB_ORIGIN}/threads/${roomId}?threadId=$root`,
+      visit.signal
+    )
+  ).resolves.toEqual(endpoint);
+  expect(threadLinkIndex(mx).connections(endpoint)).toMatchObject([
+    { other: { threadId: '$citation' }, evidence: [{ kind: 'reference', there: '$citation' }] },
+  ]);
+});
+
+it('discards the failed first-message echo before the form can retry', async () => {
+  const { mx, room, roomId, root } = setup();
   threadLinkIndex(mx).record(root);
   const cancel = vi.spyOn(mx, 'cancelPendingEvent');
   const send = vi

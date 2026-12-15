@@ -3,6 +3,7 @@ import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { getThreadReadState, getThreadUnread } from '../event-store/threads/roomThreadList';
 import { keepUnopenedThreadEditsShown } from '../matrix/client/unopenedThreadEdits';
+import { SUPPRESS_PUSH_KEY } from '../matrix/protocol/aiRun';
 import * as roomUnread from '../matrix/state/roomToUnread';
 import { deferred } from '../threads/open/test-utils/deferred';
 import { markMainTimelineAsRead, markRoomAndThreadsAsRead, markThreadAsRead } from './readReceipts';
@@ -121,7 +122,7 @@ describe('thread receipt unread state with SDK models', () => {
       new MatrixEvent({
         ...message('$opaque', 6000).event,
         type: 'm.room.encrypted',
-        content: { ciphertext: 'opaque', 'm.relates_to': reference },
+        content: { ciphertext: 'opaque', [SUPPRESS_PUSH_KEY]: true, 'm.relates_to': reference },
       })
     );
     await markMainTimelineAsRead(mx, ROOM_ID, false);

@@ -1,4 +1,11 @@
-import { Direction, EventStatus, MatrixEvent, RelationType, ReceiptType } from 'matrix-js-sdk';
+import {
+  Direction,
+  EventStatus,
+  EventType,
+  MatrixEvent,
+  RelationType,
+  ReceiptType,
+} from 'matrix-js-sdk';
 import { MAIN_ROOM_TIMELINE } from 'matrix-js-sdk/lib/@types/read_receipts';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
@@ -354,6 +361,36 @@ describe('markRoomAndThreadsAsRead', () => {
 
     expect(mx.sendReadReceipt).toHaveBeenCalledExactlyOnceWith(server, ReceiptType.Read, true);
   });
+
+  it.each(['live', 'server'] as const)(
+    'reads a notifying RTC reference at the %s head',
+    async (head) => {
+      const latest = makeMessageEvent('$main', 1);
+      const ring = new MatrixEvent({
+        ...makeMessageEvent('$ring', 2).event,
+        type: head === 'live' ? EventType.RTCNotification : EventType.RoomMessageEncrypted,
+        content: {
+          'm.relates_to': { rel_type: RelationType.Reference, event_id: latest.getId() },
+          ...(head === 'live'
+            ? { notification_type: 'ring' }
+            : {
+                ciphertext: 'opaque',
+                'io.mindroom.rtc.notification': { notification_type: 'ring' },
+              }),
+        },
+      });
+      const room = makeRoom(head === 'live' ? [latest, ring] : []);
+      const mx = {
+        ...makeClient(room),
+        createMessagesRequest: vi.fn().mockResolvedValue({ chunk: [ring.event] }),
+      };
+
+      await markRoomAndThreadsAsRead(mx as never, ROOM_ID, false);
+
+      expect(mx.createMessagesRequest).toHaveBeenCalledTimes(head === 'live' ? 0 : 1);
+      expect(mx.sendReadReceipt).toHaveBeenCalledExactlyOnceWith(ring, ReceiptType.Read, true);
+    }
+  );
 
   it.each([0, 1])('makes no lookup in a loaded main-only room (total: %i)', async (total) => {
     const latest = makeMessageEvent('$main', 3);

@@ -11,6 +11,7 @@ import {
   type Room,
   type Thread,
 } from 'matrix-js-sdk';
+import { combineAbortSignals } from '../../lib/combineAbortSignals';
 import { matchesEnum } from '../../lib/matchesEnum';
 import { createDecryptionWaits, isUnreadableYet } from '../../matrix/decryptionWaits';
 import { MINDROOM_THREAD_LINK, readLinkRecord } from '../../matrix/protocol/threadLinks';
@@ -268,7 +269,9 @@ async function replayObservedLinks(
   const stop = subscribeCacheStoreRevocation(sessionId, (affected) => {
     if (affected === undefined || affected === roomId) controller.abort();
   });
-  const replaySignal = AbortSignal.any([signal, controller.signal]);
+  const { signal: replaySignal } = combineAbortSignals(signal, controller.signal);
+  // Detached copies can still receive keys after the reads finish. Keep both cancellation
+  // sources until the visit ends or the cache is revoked, when the helper detaches them.
   replaySignal.addEventListener('abort', stop, { once: true });
   const { active, options, record, encrypted, relations } = createThreadLinkHistoryReader(
     mx,

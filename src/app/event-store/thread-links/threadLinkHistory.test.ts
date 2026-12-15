@@ -9,7 +9,7 @@ import {
 } from 'matrix-js-sdk';
 import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   clearRoomCachedContent,
   deleteCacheStoreDb,
@@ -195,7 +195,13 @@ const expected = [
 ];
 
 describe('previously observed links on a cold destination', () => {
-  it('rediscovers the same-room manual pair and the exact incoming citation outside the new SDK window', async () => {
+  it('rediscovers the same-room pair and exact incoming citation on older browsers', async () => {
+    const original = Object.getOwnPropertyDescriptor(AbortSignal, 'any');
+    Object.defineProperty(AbortSignal, 'any', { value: undefined, configurable: true });
+    onTestFinished(() => {
+      if (original) Object.defineProperty(AbortSignal, 'any', original);
+      else Reflect.deleteProperty(AbortSignal, 'any');
+    });
     const session = await observeWarm();
     const next = cold();
     next.open();
@@ -534,6 +540,10 @@ describe('previously observed links on a cold destination', () => {
       );
       if (cause === 'abort') next.controller.abort();
       if (cause === 'clear') await clearRoomCachedContent(session, roomId);
+      if (cause !== 'leave') {
+        const read = next.pointRead.mock.calls.find(([, id]) => id === origin);
+        expect(read?.[2]?.abortSignal?.aborted).toBe(true);
+      }
       if (cause === 'leave') {
         next.room.updateMyMembership('leave');
         next.mx.emit(RoomEvent.MyMembership, next.room, 'leave', 'join');

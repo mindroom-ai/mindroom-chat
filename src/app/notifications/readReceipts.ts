@@ -20,18 +20,28 @@ import { threadEditRevision } from '../event-store/threads/threadRevision';
 import { isConfirmedMatrixEventId } from '../event-store/threads/threadRouteUtils';
 import { isVisibleThreadReplyEvent } from '../event-store/threads/threadUtils';
 import { getMainTimelineReadTs } from '../matrix/mainTimelineRead';
-import { hasOwnTerminalStreamMetadata } from '../matrix/protocol/aiRun';
-import { getThreadRootReadAction, isHiddenReferenceEvent } from '../matrix/room';
+import { hasOwnTerminalStreamMetadata, SUPPRESS_PUSH_KEY } from '../matrix/protocol/aiRun';
+import { MINDROOM_THREAD_LINK } from '../matrix/protocol/threadLinks';
+import { getThreadRootReadAction } from '../matrix/room';
 import { sendOwnReceipt } from '../matrix/state/roomToUnread';
 import { forgetReadThreadRoots, rememberSeenThreadRoot } from '../matrix/seenThreadRoots';
 
 const receiptTypeFor = (hideActivity: boolean): ReceiptType =>
   hideActivity ? ReceiptType.ReadPrivate : ReceiptType.Read;
 
-/** Only accepted timeline events, not hidden reference metadata, can take a receipt. */
+/** Thread-link metadata must not move receipts. Other references, such as RTC rings, can notify. */
+const isThreadLinkMarker = (event: MatrixEvent): boolean => {
+  if (event.getType() === MINDROOM_THREAD_LINK) return true;
+  if (!event.isEncrypted()) return false;
+  const wire = event.getWireContent();
+  return (
+    wire[SUPPRESS_PUSH_KEY] === true && wire['m.relates_to']?.rel_type === RelationType.Reference
+  );
+};
+
+/** Only events the server has accepted can take a receipt. */
 const isConfirmed = (event: MatrixEvent | undefined): event is MatrixEvent => {
-  if (!event || !isConfirmedMatrixEventId(event.getId()) || isHiddenReferenceEvent(event))
-    return false;
+  if (!event || !isConfirmedMatrixEventId(event.getId()) || isThreadLinkMarker(event)) return false;
   const status = event.status;
   return status === null || status === undefined || status === EventStatus.SENT;
 };
@@ -510,7 +520,7 @@ const fetchLatestRoomEvent = async (
   if (typeof mx.createMessagesRequest !== 'function') return { ok: true, event: undefined };
   try {
     let from: string | null = null;
-    // Keep the normal head probe cheap; a hidden head can require looking further back.
+    // Keep the normal head probe cheap; link markers at the head can require looking further back.
     for (let page = 0; page < 4; page += 1) {
       // eslint-disable-next-line no-await-in-loop -- Each request uses the previous page's cursor.
       const response = await mx.createMessagesRequest(
