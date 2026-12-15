@@ -176,17 +176,20 @@ function createThreadLinkIndex(mx: MatrixClient) {
     queued = true;
     queueMicrotask(flush);
   };
-  // undefined means the citation body needs validation, whether projecting or replaying.
-  const citationContent = (roomId: string, original: MatrixEvent) => {
+  const currentReplacement = (roomId: string, original: MatrixEvent) => {
     const held = rooms.get(roomId);
-    const id = original.getId() ?? '';
-    const revision = latestReplacement(
+    return latestReplacement(
       original,
-      [...(held?.edits.get(id) ?? [])].map((editId) => event(roomId, editId)),
+      [...(held?.edits.get(original.getId() ?? '') ?? [])].map((id) => event(roomId, id)),
       held?.redacted
     );
-    const replay = detached.get(keyOf(roomId, id))?.replay;
-    if (!revision && (replay === 'withhold' || isChatCacheEvent(original))) return undefined;
+  };
+  // undefined means the citation body needs validation, whether projecting or replaying.
+  const citationContent = (roomId: string, original: MatrixEvent) => {
+    const replay = detached.get(keyOf(roomId, original.getId() ?? ''))?.replay;
+    if (replay === 'withhold') return undefined;
+    const revision = currentReplacement(roomId, original);
+    if (!revision && isChatCacheEvent(original)) return undefined;
     // A newer edit displayed on this SDK model can make an unchecked body uncertain. A disk
     // page by itself is not evidence for or against a link, and cannot contradict a check.
     const applied = original.replacingEvent();
@@ -195,7 +198,7 @@ function createThreadLinkIndex(mx: MatrixClient) {
       applied &&
       isChatCacheEvent(applied) &&
       (!revision || isEventOrderedAfter(applied, revision)) &&
-      isReplacement(original, applied, held?.redacted)
+      isReplacement(original, applied, rooms.get(roomId)?.redacted)
     )
       return undefined;
     return revision
@@ -309,10 +312,20 @@ function createThreadLinkIndex(mx: MatrixClient) {
       held.roots.add(id);
     if (editTarget) {
       const revisions = held.edits.get(editTarget) ?? new Set<string>();
+      const fresh = !revisions.has(id);
       revisions.add(id);
       held.edits.set(editTarget, revisions);
       held.editedTargets.set(id, editTarget);
-      update(roomId, editTarget);
+      const target = event(roomId, editTarget);
+      const check = detached.get(keyOf(roomId, editTarget));
+      if (
+        fresh &&
+        check?.replay === 'withhold' &&
+        target &&
+        currentReplacement(roomId, target)?.getId() === id
+      )
+        delete check.replay;
+      update(roomId, editTarget, target);
     } else {
       // Treat a bundle as an edit observation, not as a second source of effective content.
       const applied = incoming.replacingEvent();
@@ -334,9 +347,21 @@ function createThreadLinkIndex(mx: MatrixClient) {
   };
   return {
     record,
-    recordDecryption(event: MatrixEvent) {
-      // The SDK mapper re-emits notifications from disk copies too; a key can't grant authority.
-      if (rooms.get(getEventTrustRoomId(event) ?? '')?.observed.has(event)) record(event);
+    recordDecryption(decrypted: MatrixEvent) {
+      const roomId = getEventTrustRoomId(decrypted);
+      if (!roomId) return;
+      // A key can change the displayed replacement without changing the SDK's applied edit.
+      // Refresh only its actual parent; a detached disk page still isn't citation proof.
+      if (isChatCacheEvent(decrypted)) {
+        const relation = decrypted.getRelation();
+        if (
+          relation?.rel_type === RelationType.Replace &&
+          isEventId(relation.event_id) &&
+          event(roomId, relation.event_id)?.replacingEvent() === decrypted
+        )
+          update(roomId, relation.event_id);
+      }
+      if (rooms.get(roomId)?.observed.has(decrypted)) record(decrypted);
     },
     refreshReplacement(original: MatrixEvent) {
       const roomId = getEventTrustRoomId(original);
@@ -370,14 +395,11 @@ function createThreadLinkIndex(mx: MatrixClient) {
       const pending: DetachedEvent = { ...previous };
       if (original && !warm) pending.replay = 'withhold';
       keepDetached(key, pending);
-      if (!warm) {
-        for (const old of oldEdits) forgetEdit(held, id, old);
-        update(roomId, id);
-      }
+      if (!warm) update(roomId, id);
       return (copies: readonly MatrixEvent[]) => {
         if (detached.get(key) !== pending) return;
         // A complete page replaces the old revision, but not edits observed during the check.
-        if (warm) for (const old of oldEdits) forgetEdit(held, id, old);
+        for (const old of oldEdits) forgetEdit(held, id, old);
         pending.replay = 'verified';
         for (const copy of copies) {
           const rel = copy.getRelation();

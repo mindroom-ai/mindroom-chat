@@ -588,36 +588,52 @@ describe('previously observed links on a cold destination', () => {
     }
   );
 
-  it('withdraws an unverified saved-sync citation when Compact hydrates its visible edit', async () => {
-    const original = text(cite, citationBody);
-    const next = cold({ citations: [original], edits: [edit] });
-    const { mx, room, sessionId, controller } = next;
-    mx.reEmitter.reEmit(room, [RoomEvent.Timeline]);
-    const saved = mx.getEventMapper()(structuredClone(original));
-    await room.addLiveEvents([saved], { fromCache: true, addToState: false });
-    expect(room.findEventById(cite)).toBe(saved);
-    await vi.waitFor(async () => {
-      expect(next.evidence(destination)).toMatchObject([expected[1]]);
-      expect(JSON.stringify(await readMetadata(sessionId))).toContain(cite);
-    });
+  it.each(['cleartext', 'late key'] as const)(
+    'withdraws an unverified saved-sync citation when Compact hydrates its visible edit (%s)',
+    async (encoding) => {
+      const original = text(cite, citationBody);
+      const next = cold({ citations: [original], edits: [edit] });
+      const { mx, room, sessionId, controller } = next;
+      mx.reEmitter.reEmit(room, [RoomEvent.Timeline]);
+      const saved = mx.getEventMapper()(structuredClone(original));
+      await room.addLiveEvents([saved], { fromCache: true, addToState: false });
+      expect(room.findEventById(cite)).toBe(saved);
+      await vi.waitFor(async () => {
+        expect(next.evidence(destination)).toMatchObject([expected[1]]);
+        expect(JSON.stringify(await readMetadata(sessionId))).toContain(cite);
+      });
 
-    await saveRoomEventsToCache(sessionId, roomId, [
-      { ...original, unsigned: { 'm.relations': { 'm.replace': edit } } },
-    ]);
-    await loadRoomStandaloneRoots({ room, sessionId, signal: controller.signal });
-    expect(room.findEventById(cite)).toBe(saved);
-    const shownEdit = getEditedEvent(cite, saved, room.getUnfilteredTimelineSet());
-    expect(getLatestMessageContent(saved, shownEdit).body).toBe('Citation removed');
-    threadLinkIndex(mx).flush();
-    expect(next.evidence(destination)).toBeUndefined();
+      let locked: MatrixEvent | undefined;
+      if (encoding === 'late key') {
+        vi.spyOn(mx, 'decryptEventIfNeeded').mockImplementation((event) => {
+          locked = event;
+          return decrypt(event);
+        });
+      }
+      const cachedEdit = encoding === 'late key' ? encrypt(edit) : edit;
+      await saveRoomEventsToCache(sessionId, roomId, [
+        { ...original, unsigned: { 'm.relations': { 'm.replace': cachedEdit } } },
+      ]);
+      await loadRoomStandaloneRoots({ room, sessionId, signal: controller.signal });
+      expect(room.findEventById(cite)).toBe(saved);
+      if (encoding === 'late key') {
+        expect(locked).toBe(saved.replacingEvent());
+        expect(locked?.isDecryptionFailure()).toBe(true);
+        await decrypt(locked!, edit);
+      }
+      const shownEdit = getEditedEvent(cite, saved, room.getUnfilteredTimelineSet());
+      expect(getLatestMessageContent(saved, shownEdit).body).toBe('Citation removed');
+      threadLinkIndex(mx).flush();
+      expect(next.evidence(destination)).toBeUndefined();
 
-    next.pointRead.mockRejectedValue(new Error('Offline'));
-    next.open();
-    await vi.waitFor(() =>
-      expect(next.pointRead).toHaveBeenCalledWith(roomId, cite, expect.anything())
-    );
-    expect(next.evidence(destination)).toBeUndefined();
-  });
+      next.pointRead.mockRejectedValue(new Error('Offline'));
+      next.open();
+      await vi.waitFor(() =>
+        expect(next.pointRead).toHaveBeenCalledWith(roomId, cite, expect.anything())
+      );
+      expect(next.evidence(destination)).toBeUndefined();
+    }
+  );
 
   it('retries a missing hinted source after Compact hydrates its cached anchor offline', async () => {
     const original = text(cite, citationBody);

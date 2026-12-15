@@ -13,7 +13,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import { keepCachedHistoryReplies } from '../cache/cachedHistoryReplies';
 import { deleteCacheStoreDb, saveThreadEventsToCache } from '../cache/db';
-import { loadThreadLinkPointers } from '../cache/eventRepository';
+import { loadThreadLinkPointers, rememberThreadLinkPointers } from '../cache/eventRepository';
 import { createSyncEngine } from '../engine/syncEngine';
 import { primeThreadLinks, recordThreadLinkHistory } from '../thread-links/threadLinkHistory';
 import { threadLinkIndex } from '../thread-links/threadLinkIndex';
@@ -212,6 +212,53 @@ describe('paginateRoomHistory', () => {
       });
     }
   );
+
+  it('keeps a known edit when Classic sees the original again after a failed cold check', async () => {
+    const reply = raw('$reply', 3, {
+      ...inThread,
+      body: `See https://matrix.to/#/${ROOM_ID}/$target`,
+    });
+    const edit = raw('$redirect', 4, {
+      ...editOf(reply.event_id),
+      'm.new_content': { msgtype: 'm.text', body: `See https://matrix.to/#/${ROOM_ID}/$other` },
+    });
+    const { mx, room, edge, request } = setup([edit, reply]);
+    mx.store.storeRoom(room);
+    room.updateMyMembership('join');
+    onTestFinished(recordThreadLinkHistory(mx));
+    const sessionId = 'classic-cold-check';
+    onTestFinished(() => deleteCacheStoreDb(sessionId));
+    await rememberThreadLinkPointers(
+      sessionId,
+      ROOM_ID,
+      { events: ['$target', '$reply'], manualRoots: [] },
+      () => true
+    );
+    for (const id of ['$root', '$target']) mx.emit(ClientEvent.Event, new MatrixEvent(raw(id, 1)));
+    await paginateRoomHistory(mx, room, edge, true, 50, true);
+    const index = threadLinkIndex(mx);
+    const links = (threadId: string) => index.connections({ roomId: ROOM_ID, threadId });
+    expect(links('$target')).toEqual([]);
+
+    const pointRead = vi.spyOn(mx, 'fetchRoomEvent').mockRejectedValue(new Error('Offline'));
+    vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+    const controller = new AbortController();
+    onTestFinished(() => controller.abort());
+    primeThreadLinks(mx, room, '$target', controller.signal, sessionId);
+    await vi.waitFor(() =>
+      expect(pointRead).toHaveBeenCalledWith(ROOM_ID, reply.event_id, expect.anything())
+    );
+
+    // The server supplies the same reply without a replacement bundle on the next page.
+    request.mockResolvedValue({ chunk: [reply], start: 'oldest', end: 'more' });
+    await paginateRoomHistory(mx, room, edge, true, 50, true);
+    mx.emit(ClientEvent.Event, new MatrixEvent(raw('$other', 2)));
+    index.flush();
+    expect(links('$target')).toEqual([]);
+    expect(links('$other')).toMatchObject([
+      { evidence: [{ kind: 'reference', there: reply.event_id }] },
+    ]);
+  });
 
   it('makes a cached Classic reply readable, not authoritative, when its key arrives', async () => {
     const body = `See https://matrix.to/#/${ROOM_ID}/$target`;
