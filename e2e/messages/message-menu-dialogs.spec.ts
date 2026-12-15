@@ -139,7 +139,11 @@ const check = async (page: Page, world: World, label: string, phone: boolean) =>
     world.roomId
   );
   // Stay in the signed-in document so switching rooms does not abort in-flight Matrix requests.
-  await page.getByRole('link', { name: 'Operations', exact: true }).click();
+  await page
+    .getByRole('navigation', { name: 'Home', exact: true })
+    .locator(`[data-room-id="${world.roomId}"]`)
+    .getByRole('link')
+    .click();
   const row = page.locator(`[data-message-id="${world.target}"]`).first();
   const text = row.getByText(TARGET);
   await expect(text).toBeVisible({ timeout: 60_000 });
