@@ -1579,7 +1579,7 @@ describe('the Compact room in sections', () => {
     pushedRender.rerender(roomView(freshMemory, pushedReq));
     expect(isCompactFocusRequestOpen(freshMemory, pushedReq)).toBe(true);
     // Before the working window mounts, the target moves to another open section.
-    const sections = state.sections!;
+    const sections = state.sections;
     state.sections = [
       sections[0]!,
       { id: 'working', rootIds: manyIds.filter((id) => id !== pushedReq.eventId) },
