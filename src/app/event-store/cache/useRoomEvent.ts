@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ClientEvent,
@@ -190,6 +190,7 @@ type UseRoomEventOptions = {
   current?: boolean;
   /** The room window's timeline snapshot changes when a history page adds rows. */
   linkedTimelines?: readonly EventTimeline[];
+  ignoredUsers?: ReadonlySet<string>;
 };
 type RoomEventResult = MatrixEvent | null | undefined;
 type CurrentRoomEventResult = RoomEventObservation | null | undefined | typeof SENDER_IGNORED;
@@ -219,6 +220,8 @@ export function useRoomEvent(
 ): CurrentRoomEventResult {
   const threadId = options?.threadId;
   const current = options?.current === true;
+  const ignoredUsers = current ? options?.ignoredUsers : undefined;
+  const previousIgnoredUsers = useRef(ignoredUsers);
   const linkedTimelines = options?.linkedTimelines;
   const localEvent = current ? undefined : (getLocally?.() ?? room.findEventById(eventId));
   const fetchEvent = useFetchRoomEvent(room);
@@ -262,6 +265,16 @@ export function useRoomEvent(
     // Discard the observation, including any in-flight older response, before re-reading it.
     void queryClient.resetQueries({ queryKey, exact: true });
   }, [queryClient, queryKey]);
+
+  useEffect(() => {
+    const previous = previousIgnoredUsers.current;
+    previousIgnoredUsers.current = ignoredUsers;
+    if (!previous || !ignoredUsers || previous === ignoredUsers) return;
+    if (![...previous].some((id) => !ignoredUsers.has(id))) return;
+    // A refusal or an in-flight request may still reflect the previous ignore list.
+    const state = queryClient.getQueryState(queryKey);
+    if (errorCode(state?.error) === SENDER_IGNORED || state?.fetchStatus === 'fetching') refresh();
+  }, [ignoredUsers, queryClient, queryKey, refresh]);
 
   useEffect(() => {
     if (!current || !linkedTimelines) return;

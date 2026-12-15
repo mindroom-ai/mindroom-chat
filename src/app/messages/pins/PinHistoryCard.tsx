@@ -48,7 +48,11 @@ export function PinHistoryCard({
   isPinThreadHidden?: (id: string, threadRootId?: string) => boolean;
 }) {
   const { t } = useTranslation();
-  const result = useRoomEvent(room, target, undefined, { current: true, linkedTimelines });
+  const result = useRoomEvent(room, target, undefined, {
+    current: true,
+    linkedTimelines,
+    ignoredUsers: ignored,
+  });
   const observation = result === SENDER_IGNORED ? null : result;
   const open = useOpenPin(room.roomId);
   // An unavailable read can use a validated local copy for navigation only, unless the
