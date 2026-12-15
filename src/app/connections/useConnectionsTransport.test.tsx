@@ -4,6 +4,7 @@ import type { MatrixClient } from 'matrix-js-sdk';
 import type { ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ClientConfigProvider } from '../config/useClientConfig';
+import { markClientClosed } from '../matrix/client/closeClient';
 import { putSession } from '../matrix/session/sessions';
 import { deferred } from '../threads/open/test-utils/deferred';
 import { useConnectionsTransport } from './useConnectionsTransport';
@@ -43,16 +44,26 @@ const signIn = (userId: string) => {
   client = matrixClient(userId);
   putSession({ baseUrl: matrix, deviceId: 'FIXTURE', accessToken: 'fixture-matrix-token', userId });
 };
-const wrapper = ({ children }: { children: ReactNode }) => (
-  <ClientConfigProvider
-    value={{ mindroom: { computers: { apiUrl: first, trustedApiUrls: [second] } } }}
-  >
-    {children}
-  </ClientConfigProvider>
-);
 const mount = (origin = first) => {
   signIn(alice);
-  return renderHook(useConnectionsTransport, { initialProps: origin, wrapper });
+  let host = { apiUrl: first, visiting: true };
+  const hook = renderHook(useConnectionsTransport, {
+    initialProps: origin,
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <ClientConfigProvider
+        value={{ mindroom: { computers: { apiUrl: host.apiUrl, trustedApiUrls: [second] } } }}
+      >
+        {host.visiting && children}
+      </ClientConfigProvider>
+    ),
+  });
+  return {
+    ...hook,
+    updateHost(next: Partial<typeof host>) {
+      host = { ...host, ...next };
+      hook.rerender(origin);
+    },
+  };
 };
 
 const readJson = (response: Response): Promise<unknown> => response.json();
@@ -95,6 +106,7 @@ const fixture = (
     expect(headers.get('x-mindroom-connections-user')).toBe(user);
     expect(headers.get('authorization')).toBe(`Bearer bearer-${origin}-${user}`);
     if (pathname === me) return Response.json({ matrix_user_id: user });
+    if (pathname === tokenPath && init.method === 'DELETE') throw new TypeError('Offline');
     expect(pathname).toBe(revokeClient);
     expect(init.method).toBe('POST');
     expect(headers.get('content-type')).toBe('application/json');
@@ -113,15 +125,24 @@ afterEach(() => {
   localStorage.clear();
 });
 
-it('reads and mutates with one audience-bound session and disposes without network sign-out', async () => {
+it('releases the held session once on route leave, even if the DELETE fails', async () => {
   const fetch = fixture();
-  const { result } = mount();
+  const { result, updateHost } = mount();
   expect(result.current).toBeDefined();
   const transport = result.current!;
   await expect(transport.request(me, {}, readJson)).resolves.toEqual({ matrix_user_id: alice });
   await expect(transport.request(revokeClient, revokeGrant, readStatus)).resolves.toBe(200);
-  transport.dispose();
+  updateHost({ visiting: false });
   await expect(transport.request(me, {}, readJson)).rejects.toMatchObject({ name: 'AbortError' });
+  const closing = fetch.mock.lastCall?.[1];
+  expect(closing).toMatchObject({ method: 'DELETE', credentials: 'omit', redirect: 'error' });
+  expect(Object.fromEntries(new Headers(closing?.headers))).toEqual({
+    authorization: `Bearer bearer-${first}-${alice}`,
+    'x-mindroom-connections-user': alice,
+  });
+  expect(closing?.signal?.aborted).not.toBe(true);
+  transport.dispose();
+  await Promise.resolve();
   expect(issueProof).toHaveBeenCalledExactlyOnceWith(
     'POST',
     `/user/${encodeURIComponent(alice)}/openid/request_token`,
@@ -134,8 +155,24 @@ it('reads and mutates with one audience-bound session and disposes without netwo
     [`${first}${tokenPath}`, 'POST'],
     [`${first}${me}`, undefined],
     [`${first}${revokeClient}`, 'POST'],
+    [`${first}${tokenPath}`, 'DELETE'],
   ]);
 });
+
+it.each(['trust loss', 'client close', 'expiry', 'no credential'])(
+  'does not send a DELETE on leave after %s',
+  async (reason) => {
+    const fetch = fixture();
+    const { result, updateHost } = mount();
+    if (reason !== 'no credential') await result.current!.request(me, {}, readJson);
+    if (reason === 'trust loss') updateHost({ apiUrl: second });
+    if (reason === 'client close') markClientClosed(client);
+    if (reason === 'expiry') vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_001);
+    updateHost({ visiting: false });
+    await Promise.resolve();
+    expect(fetch.mock.calls.some(([, init]) => init.method === 'DELETE')).toBe(false);
+  }
+);
 
 it('takes a private snapshot of caller headers before exchanging credentials', async () => {
   fixture();
@@ -209,6 +246,9 @@ it.each(['account', 'server'])(
       matrix_user_id: change === 'account' ? bob : alice,
     });
     expect(fetch.mock.calls.filter(([url]) => url.endsWith(revokeClient))).toHaveLength(1);
+    if (change === 'account') {
+      expect(fetch.mock.calls.some(([, init]) => init.method === 'DELETE')).toBe(false);
+    }
     expect(fetch.mock.lastCall?.[0]).toBe(`${change === 'server' ? second : first}${me}`);
   }
 );

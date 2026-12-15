@@ -39,6 +39,7 @@ export function createConnectionsTransport(
   userId: string,
   isCurrent: () => boolean
 ) {
+  const sessionUrl = new URL(SESSION_PATH, origin);
   const lifetime = new AbortController();
   const live = lifetime.signal;
   let session: Session | undefined;
@@ -48,8 +49,23 @@ export function createConnectionsTransport(
     if (signal.aborted || !isCurrent()) throw cancelled();
   };
   const dispose = () => {
+    const credential = session;
     session = undefined;
     lifetime.abort();
+    if (!credential) return;
+    // Layout cleanup can run before the new trust config is published.
+    queueMicrotask(() => {
+      if (credential.expiresAt <= Date.now() || !isCurrent()) return;
+      void fetch(sessionUrl.href, {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${credential.token}`,
+          'X-MindRoom-Connections-User': userId,
+        },
+        credentials: 'omit',
+        redirect: 'error',
+      }).catch(() => undefined);
+    });
   };
   const send = (url: URL, init: ConnectionsRequestInit, signal = live) => {
     assertCurrent(signal);
@@ -64,7 +80,6 @@ export function createConnectionsTransport(
       signal
     );
   };
-  const sessionUrl = new URL(SESSION_PATH, origin);
 
   const issue = async (): Promise<Session> => {
     assertCurrent();
