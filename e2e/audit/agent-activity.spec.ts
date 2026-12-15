@@ -576,13 +576,28 @@ const expectStandaloneReviewTogglesCompact = async (page: Page, startsCompact: b
   await page.goto('/audit/');
   await auditView.getByRole('button', { name: 'Review', exact: true }).click();
   const originalCard = page.locator(`[data-message-id="${approvalId}"]`);
-  await expect(originalCard.getByRole('button', { name: 'Approve', exact: true })).toBeVisible();
+  const approve = originalCard.getByRole('button', { name: 'Approve', exact: true });
+  await expect(approve).toBeVisible();
   await expect(originalCard).toBeInViewport();
   await expectRoomCompact(page, false);
+  const { pathname, search } = new URL(page.url());
+  if (startsCompact) {
+    // Like iOS Back from a thread, only the saved path and query are available here.
+    await page.goto(`${pathname}${search}`);
+    await expect(approve).toBeVisible();
+    await expect(originalCard).toBeInViewport();
+  }
   await toggleRoomView(page);
   await expectRoomCompact(page, true);
   await expect(compactCard).toBeVisible();
   await expect(originalCard).not.toBeVisible();
+  await expect(page).toHaveURL((url) => !url.searchParams.has('focusEvent'));
+  if (startsCompact) {
+    await page.goto(`${pathname}?focusEvent=1`);
+    await expectRoomCompact(page, true);
+    await expect(compactCard).toBeVisible();
+    await expect(originalCard).not.toBeVisible();
+  }
   await page.goto(roomPath);
   await expectRoomCompact(page, true);
   await expect(compactCard).toBeVisible();
