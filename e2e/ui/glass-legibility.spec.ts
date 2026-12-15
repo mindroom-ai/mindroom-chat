@@ -169,21 +169,16 @@ const chooseView = (page: Page, world: World, viewMode: 'threaded' | 'compact') 
     filterState: createDefaultThreadFilterState(),
   });
 
-/**
- * The room in its Threads view, which lists the newest message first and opens at the end of the
- * list, the first message: the others pass under the header and the filter bar.
- */
+/** Opens Threads and waits for its virtual timeline to have notes behind the glass. */
 const openRoom = async (page: Page, world: World) => {
   await chooseView(page, world, 'threaded');
   await page.goto(`/home/${encodeURIComponent(world.roomId)}`);
   await synced(page);
-  // The first message; its thread's card can show the same text.
-  await expect(
-    page
-      .getByText(/^1\. The weekly planning notes/)
-      .filter({ visible: true })
-      .first()
-  ).toBeVisible({ timeout: 60_000 });
+  // Any mounted note is enough; the first one can be outside the phone's virtual window.
+  const timeline = page.getByTestId('room-virtual-inner');
+  await expect(timeline.getByText(/^\d+\. The weekly planning notes/).first()).toBeVisible({
+    timeout: 60_000,
+  });
 };
 
 const openThread = async (page: Page, world: World) => {
