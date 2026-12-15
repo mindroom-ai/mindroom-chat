@@ -17,6 +17,8 @@ import { DialogCloseButton } from '../../ui/DialogChrome';
 import { Chip, Header } from '../../ui/glass/GlassPrimitives';
 import { PageScroll } from '../../ui/page/PageScroll';
 import { copyToClipboard } from '../../lib/dom';
+import { isComposingKey } from '../../lib/keyboard';
+import { TextField } from '../../ui/kit/TextField';
 import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import { IsolatedText, documentIsRightToLeft, revealDirectionControls } from '../../ui/directional';
 import { PrismCode } from '../../rich-text/code/ReactPrism';
@@ -454,6 +456,7 @@ export const EventSourceViewer = as<'div', EventSourceViewerProps>(
 
     const [selectedKind, setSelectedKind] = useState<EventSourceDocKind | undefined>(undefined);
     const [filterQuery, setFilterQuery] = useState('');
+    const filterInputRef = useRef<HTMLInputElement>(null);
     const [tabViews, setTabViews] = useState<Partial<Record<EventSourceDocKind, TabViewState>>>({});
     const tabRefs = useRef<Partial<Record<EventSourceDocKind, HTMLButtonElement | null>>>({});
 
@@ -716,22 +719,30 @@ export const EventSourceViewer = as<'div', EventSourceViewerProps>(
             {t('sharedUi.eventSourceViewer.rawJson')}
           </button>
 
-          <div className={css.FilterGroup}>
-            <input
+          <div
+            className={css.FilterGroup}
+            onKeyDown={(e) => {
+              if (e.key !== 'Escape' || isRaw || !filterQuery || isComposingKey(e)) return;
+              e.preventDefault();
+              e.stopPropagation();
+              setFilterQuery('');
+              filterInputRef.current?.focus();
+            }}
+          >
+            <TextField
+              ref={filterInputRef}
               type="search"
-              className={css.FilterInput}
+              className={css.FilterField}
               value={filterQuery}
               disabled={isRaw}
               placeholder={t('sharedUi.eventSourceViewer.filterPlaceholder')}
-              aria-label={t('sharedUi.eventSourceViewer.filterPlaceholder')}
+              ariaLabel={t('sharedUi.eventSourceViewer.filterPlaceholder')}
+              clear={
+                !isRaw && filterQuery
+                  ? { label: t('commandPalette.clearSearch'), onClear: () => setFilterQuery('') }
+                  : undefined
+              }
               onChange={(e) => setFilterQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape' && filterQuery.length > 0) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setFilterQuery('');
-                }
-              }}
             />
             {filter && (
               <span className={css.FilterCount} aria-live="polite">

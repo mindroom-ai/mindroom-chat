@@ -38,6 +38,7 @@ import { DialogOpenerContext } from '../ui/ModalLayer';
 import { Line, Menu } from '../ui/glass/GlassPrimitives';
 import { ActionDialog } from '../ui/ActionDialog';
 import { KitButton } from '../ui/kit/Button';
+import { TextField } from '../ui/kit/TextField';
 import { MenuEntry, MenuGroup } from '../ui/MenuEntry';
 import { ForkIcon } from './ForkIcon';
 import { RunStatsIcon } from './RunStatsIcon';
@@ -201,9 +202,8 @@ function MessageActionDialog({
     <ActionDialog label={title} onClose={onClose} busy={busy}>
       <Text size="T300">{description}</Text>
       {reasonLabel && (
-        <input
-          aria-label={reasonLabel}
-          placeholder={reasonLabel}
+        <TextField
+          label={reasonLabel}
           value={reason}
           disabled={busy}
           onChange={(evt) => setReason(evt.target.value)}

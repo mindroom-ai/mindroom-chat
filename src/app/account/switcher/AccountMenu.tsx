@@ -1,4 +1,4 @@
-import { useCallback, useId, useLayoutEffect, useMemo, useState, type FocusEvent } from 'react';
+import { useId, type FocusEvent } from 'react';
 import classNames from 'classnames';
 import { FocusTrap } from 'focus-trap-react';
 import { Avatar, Box, Icon, Icons, Text } from 'folds';
@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { PopOut, ownDirectionLine } from '../../ui/directional';
 import { Line, Menu, MenuItem } from '../../ui/glass/GlassPrimitives';
 import { useMenuBehaviour } from '../../ui/glass/menuBehaviour';
+import { useViewportMenuPlacement } from '../../ui/useViewportMenuPlacement';
 import { ShortcutHint, shortcutAttributes } from '../../shortcuts/ShortcutKeys';
 import { UserAvatar } from '../../avatars/UserAvatar';
 import type { StoredSession } from '../../matrix/session/sessions';
@@ -94,32 +95,7 @@ export function AccountMenu({
   const userIdId = useId();
   const othersHeadingId = useId();
   const entries = useMenuBehaviour<HTMLDivElement>('menu', undefined, undefined);
-  // The button's box and the window's height, measured as the menu opens and again whenever the
-  // window resizes: both the placement and the height cap below depend on them.
-  const measure = useCallback(
-    () => ({
-      anchorRect: anchor.getBoundingClientRect(),
-      viewportHeight: document.documentElement.clientHeight || window.innerHeight,
-    }),
-    [anchor]
-  );
-  const [{ anchorRect, viewportHeight }, setMeasured] = useState(measure);
-  useLayoutEffect(() => {
-    const onResize = () => setMeasured(measure());
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, [measure]);
-  const maxBlockSize = useMemo(() => {
-    const viewportCap =
-      'calc(100dvh - 1rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))';
-    if (viewportHeight <= 0) return viewportCap;
-    // Leave room for PopOut's 8 px offset (when opening below/above) and an 8 px viewport margin.
-    const available = below
-      ? Math.max(viewportHeight - anchorRect.bottom, anchorRect.top) - 16
-      : Math.max(anchorRect.bottom, viewportHeight - anchorRect.top) - 8;
-    if (available <= 0) return viewportCap;
-    return `min(${Math.floor(available)}px, ${viewportCap})`;
-  }, [anchorRect, viewportHeight, below]);
+  const { anchorRect, maxBlockSize } = useViewportMenuPlacement(anchor, below);
   // The app's focus manager focuses the first item without scrolling, so a short menu would hide
   // the focused item, and its focus ring, below the fold of the scrolling body.
   const showFocusedItem = (event: FocusEvent<HTMLElement>) =>
