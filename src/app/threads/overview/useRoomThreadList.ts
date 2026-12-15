@@ -110,7 +110,7 @@ export const useRoomThreadList = (
       if (cancelled) return;
       const mapper = keepHeldThreadSummaries(
         room,
-        createPreferLiveEventMapper(room, mx.getEventMapper())
+        createPreferLiveEventMapper(room, mx.getEventMapper(), true)
       );
       const saved = getSavedRootRevisions(room, engine.persist.forRoom(room).isCurrent);
       await forEachRootSlice(

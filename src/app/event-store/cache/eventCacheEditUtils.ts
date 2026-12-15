@@ -4,6 +4,7 @@ import {
   cloneRawEvent,
   getSerializedRelationEvent,
   isSameSenderEditEvent,
+  markChatCacheEvent,
 } from '../../matrix/editEvent';
 import { getLatestEdit, isEventOrderedAfter } from '../../matrix/room';
 import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
@@ -350,12 +351,19 @@ export const hydrateCachedEvents = ({
   events,
   timelineSets,
   seenRelationEventIds,
+  fromChatCache = false,
 }: {
   room: Room;
   events: MatrixEvent[];
   timelineSets?: Array<EventTimelineSet | undefined>;
   seenRelationEventIds?: Set<string>;
+  fromChatCache?: boolean;
 }): RedactedRelationTarget[] => {
+  if (fromChatCache) {
+    for (const event of events) {
+      if (room.findEventById(event.getId() ?? '') !== event) markChatCacheEvent(event.event);
+    }
+  }
   const redactedRelationTargets = applyCachedRedactions(room, events);
   const rawEvents = events.map((event) => event.event);
   // `applyCachedRedactions` has already applied every in-batch redaction, so

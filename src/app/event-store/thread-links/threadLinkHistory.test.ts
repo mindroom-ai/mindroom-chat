@@ -23,6 +23,7 @@ import {
   loadThreadCachedPaginationSnapshot,
 } from '../cache/eventRepository';
 import { createSyncEngine } from '../engine/syncEngine';
+import { insertCachedRoomTimeline, prependCachedRoomTimeline } from '../sdk/roomTimelineSdk';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { STREAM_STATUS_KEY } from '../../matrix/protocol/aiRun';
 import { deferred } from '../../threads/open/test-utils/deferred';
@@ -419,6 +420,99 @@ describe('previously observed links on a cold destination', () => {
         { kind: 'reference', here: cite, there: target, outgoing: true },
       ]);
       duringVisit.forEach((evidence) => expect(evidence).toMatchObject(expected));
+    }
+  );
+
+  it.each(['insert', 'prepend', 'overlay', 'saved sync'] as const)(
+    'keeps only SDK-owned citation evidence through rejected replay (%s)',
+    async (source) => {
+      const original = text(cite, 'No citation');
+      const stale = { ...edit, content: { ...edit.content, 'm.new_content': citation.content } };
+      const warm = start();
+      warm.sync(b, reply, original, stale);
+      await vi.waitFor(async () => {
+        expect(warm.evidence(destination)).toMatchObject([{ kind: 'reference', there: cite }]);
+        expect(JSON.stringify(await readMetadata(warm.sessionId))).toContain(cite);
+      });
+      warm.stop();
+
+      const next = cold({ citations: [original] });
+      const { mx, room } = next;
+      mx.reEmitter.reEmit(room, [RoomEvent.Timeline, RoomEvent.TimelineReset]);
+      const bundled = structuredClone({
+        ...original,
+        unsigned: { 'm.relations': { 'm.replace': stale } },
+      });
+      const sourceMessage = new MatrixEvent(structuredClone(original));
+      const timeline = room.getLiveTimeline();
+      if (source === 'insert') {
+        await insertCachedRoomTimeline({
+          mx,
+          room,
+          events: [sourceMessage, new MatrixEvent(structuredClone(stale))],
+        });
+      } else if (source === 'prepend') {
+        await prependCachedRoomTimeline({
+          mx,
+          room,
+          events: [new MatrixEvent(bundled)],
+          firstTimeline: timeline,
+          beforeToken: undefined,
+          showThreadRepliesInRoom: false,
+        });
+      } else if (source === 'overlay') {
+        await room.addLiveEvents([sourceMessage], { addToState: false });
+        expect(createPreferLiveEventMapper(room, mx.getEventMapper(), true)(bundled)).toBe(
+          sourceMessage
+        );
+        room.emit(RoomEvent.TimelineReset, room, timeline.getTimelineSet(), false);
+      } else {
+        await room.addLiveEvents([mx.getEventMapper()(bundled)], {
+          fromCache: true,
+          addToState: false,
+        });
+      }
+      const held = room.findEventById(cite);
+      expect(held?.replacingEvent()?.getId()).toBe(stale.event_id);
+      const index = threadLinkIndex(mx);
+      index.flush();
+      expect(next.evidence(destination)).toMatchObject([{ kind: 'reference', there: cite }]);
+
+      const read = next.pointRead.getMockImplementation()!;
+      next.pointRead.mockImplementation((...args) =>
+        args[1] === cite ? Promise.reject(new Error('Offline')) : read(...args)
+      );
+      next.open();
+      await vi.waitFor(() =>
+        expect(next.pointRead).toHaveBeenCalledWith(roomId, cite, expect.anything())
+      );
+      if (source === 'saved sync') {
+        expect(next.evidence(destination)).toMatchObject([{ kind: 'reference', there: cite }]);
+      } else {
+        expect(next.evidence(destination)).toBeUndefined();
+        room.emit(RoomEvent.TimelineReset, room, timeline.getTimelineSet(), false);
+        index.flush();
+        expect(next.evidence(destination)).toBeUndefined();
+      }
+      expect(held?.replacingEvent()?.getId()).toBe(stale.event_id);
+
+      if (source === 'insert') {
+        next.pointRead.mockImplementation(read);
+        next.open();
+        await vi.waitFor(() => expect(index.event(roomId, cite)).not.toBe(held));
+        expect(next.evidence(destination)).toBeUndefined();
+
+        // A later server bundle can still apply to the same SDK model.
+        const fresh = { ...stale, event_id: '$fresh', origin_server_ts: 2 };
+        const updated = mx.getEventMapper()({
+          ...original,
+          unsigned: { 'm.relations': { 'm.replace': fresh } },
+        });
+        expect(updated).toBe(held);
+        mx.emit(ClientEvent.Event, updated);
+        index.flush();
+        expect(next.evidence(destination)).toMatchObject([{ kind: 'reference', there: cite }]);
+      }
     }
   );
 

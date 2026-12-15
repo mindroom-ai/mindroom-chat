@@ -26,7 +26,7 @@ const readCachedThreadEvents = async (
 ): Promise<MatrixEvent[]> => {
   const rawEvents = await loadCachedThreadEventsInSpan(sessionId, room.roomId, from, before);
   if (rawEvents.length === 0) return [];
-  const mapEvent = createPreferLiveEventMapper(room, mx.getEventMapper());
+  const mapEvent = createPreferLiveEventMapper(room, mx.getEventMapper(), true);
   const events = normalizeCachedRoomEvents(rawEvents).map((rawEvent) => mapEvent(rawEvent));
   hydrateCachedEvents({ room, events });
   if (room.hasEncryptionStateEvent()) {

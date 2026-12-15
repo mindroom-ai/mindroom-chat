@@ -8,6 +8,7 @@ import { getEventTrustRoomId } from '../../matrix/protocol/untrustedContent';
 import {
   getSerializedReplacementEventId,
   getShallowSerializedReplacementEvent,
+  isChatCacheEvent,
   isEventOrderedAfter,
 } from '../../matrix/editEvent';
 import { resolveKnownRoomId } from '../../navigation/useResolvedRoomIdOrAlias';
@@ -111,7 +112,10 @@ function createThreadLinkIndex(mx: MatrixClient) {
     // A thread summary refresh can replace its root model before emitting Thread.Update.
     // The room already holds a readable copy of this observed root; don't drop its links
     // just because the SDK replaced the object for the same confirmed event.
-    return owned && (held.observed.has(owned) || held.roots.has(eventId)) && !isUnreadableYet(owned)
+    return owned &&
+      (held.observed.has(owned) || held.roots.has(eventId)) &&
+      !isUnreadableYet(owned) &&
+      !(copy && isChatCacheEvent(owned))
       ? owned
       : copy;
   };
@@ -178,7 +182,8 @@ function createThreadLinkIndex(mx: MatrixClient) {
     const newest = currentReplacement(roomId, original);
     if (newest) return newest.getOriginalContent()['m.new_content'] as Record<string, unknown>;
     // An unchecked original may be stale even when there is no replacement on hand.
-    return detached.get(keyOf(roomId, original.getId() ?? ''))?.replay === 'withhold'
+    const replay = detached.get(keyOf(roomId, original.getId() ?? ''))?.replay;
+    return replay && (replay === 'withhold' || isChatCacheEvent(original))
       ? {}
       : original.getOriginalContent();
   };
@@ -262,22 +267,21 @@ function createThreadLinkIndex(mx: MatrixClient) {
     if (!unreadable && !anchorThread && !editTarget && type !== MINDROOM_THREAD_LINK) return;
     const held = roomEvents(roomId);
     const observed = held.observed.get(incoming);
-    held.observed.set(incoming, authoritative || observed === true);
+    const cacheOnly = isChatCacheEvent(incoming);
+    const trusted = authoritative && !cacheOnly;
+    held.observed.set(incoming, trusted || observed === true);
     // A cached edit may have been removed on the server, even when validation fails offline.
-    if (
-      unreadable ||
-      (!authoritative && editTarget && detached.get(keyOf(roomId, editTarget))?.replay)
-    )
+    if (unreadable || (!trusted && editTarget && detached.get(keyOf(roomId, editTarget))?.replay))
       return;
     const owned = getThreadRootCandidate(room, id);
     if (held.redacted.has(id) || owned?.isRedacted()) return;
     const key = keyOf(roomId, id);
     const entry = detached.get(key);
-    if (owned === incoming || (owned && !isUnreadableYet(owned) && !authoritative)) {
+    if (owned === incoming || (owned && !isUnreadableYet(owned) && !trusted)) {
       if (!held.observed.has(owned)) held.observed.set(owned, false);
       if (!entry?.replay) detached.delete(key);
-      else delete entry.copy;
-    } else if (type !== MINDROOM_THREAD_LINK && (authoritative || !entry?.copy)) {
+      else if (!isChatCacheEvent(owned)) delete entry.copy;
+    } else if (type !== MINDROOM_THREAD_LINK && (trusted || !entry?.copy)) {
       // Only non-SDK copies need a strong reference. Bound it across the entire session.
       const next = entry ?? {};
       next.copy = incoming;
@@ -363,9 +367,11 @@ function createThreadLinkIndex(mx: MatrixClient) {
         pending.replay = 'checked';
         for (const copy of copies) {
           const rel = copy.getRelation();
-          if (copy.getId() === id) record(copy, false);
-          // The checked page supplies authoritative edits; the SDK still owns the original.
-          else if (rel?.rel_type === RelationType.Replace && rel.event_id === id) record(copy);
+          if (copy.getId() === id) {
+            // Keep a verified original instead of reusing a Chat disk body.
+            const current = event(roomId, id);
+            record(copy, !!current && isChatCacheEvent(current));
+          } else if (rel?.rel_type === RelationType.Replace && rel.event_id === id) record(copy);
         }
       };
     },

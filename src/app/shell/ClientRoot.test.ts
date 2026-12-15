@@ -208,7 +208,7 @@ type MockClient = {
 const createMockClient = (
   options: { cachedRooms?: number; syncToken?: string | null } = {}
 ): MockClient => {
-  let syncHandler: SyncHandler | undefined;
+  const syncHandlers = new Set<SyncHandler>();
   const cachedRooms = options.cachedRooms ?? 0;
   const syncToken = options.syncToken ?? null;
   let syncState: SyncState | null = null;
@@ -216,13 +216,11 @@ const createMockClient = (
   return {
     stopClient: vi.fn(),
     on: vi.fn((event: string, handler: SyncHandler) => {
-      if (matchesEnum(event, ClientEvent.Sync)) syncHandler = handler;
+      if (matchesEnum(event, ClientEvent.Sync)) syncHandlers.add(handler);
     }),
     once: vi.fn(),
     removeListener: vi.fn((event: string, handler: SyncHandler) => {
-      if (matchesEnum(event, ClientEvent.Sync) && syncHandler === handler) {
-        syncHandler = undefined;
-      }
+      if (matchesEnum(event, ClientEvent.Sync)) syncHandlers.delete(handler);
     }),
     off: vi.fn(),
     getRooms: vi.fn(() =>
@@ -239,7 +237,7 @@ const createMockClient = (
     },
     emitSync: (current = SyncState.Syncing, previous = SyncState.Prepared, data) => {
       syncState = current;
-      syncHandler?.(current, previous, data);
+      syncHandlers.forEach((handle) => handle(current, previous, data));
     },
   };
 };

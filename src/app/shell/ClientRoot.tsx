@@ -543,18 +543,20 @@ function ClientSession({ session, children }: ClientSessionProps) {
   useEffect(() => {
     if (!mx) return undefined;
     const created = createSyncEngine({ mx, getPrefetchConfig, subscribePrefetchConfig });
-    created.start();
     let abandoned = false;
     let stopRecording: (() => void) | undefined;
     // Keep the recorder out of the entry bundle; publishing the engine releases the sync gate.
     import('../event-store/thread-links/threadLinkHistory')
       .then(({ recordThreadLinkHistory }) => {
         if (abandoned) return;
+        created.start();
         stopRecording = recordThreadLinkHistory(mx, created);
         setEngine(created);
       })
       .catch((error: unknown) => {
-        if (!abandoned) setStartup({ status: 'error', mx, error });
+        if (abandoned) return;
+        created.stop();
+        setStartup({ status: 'error', mx, error });
       });
     return () => {
       abandoned = true;
