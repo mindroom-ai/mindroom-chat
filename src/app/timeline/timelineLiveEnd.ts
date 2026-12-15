@@ -398,10 +398,8 @@ export interface TimelineLiveEndOptions extends TimelinePinGeometry {
   focusItem?: RoomTimelineFocusItem;
   /** Runs at each gesture or scroll that hands the position to the reader. */
   onReaderGesture?: () => void;
-  /** Whether an untargeted thread opening at latest still hides its rows. */
-  threadOpeningRowsHidden?: boolean;
-  /** Whether an untargeted thread opening at latest is still loading its initial history. */
-  threadInitialHistoryLoading?: boolean;
+  /** While opening, a wheel only takes over if the viewport can scroll vertically. */
+  openingWheelNeedsRange?: boolean;
   /** Footer height probe observed alongside `contentRef` to clamp past-end scroll positions. */
   footerProbeRef?: RefObject<HTMLElement | null>;
   bottomFollow: BottomFollowOwner;
@@ -786,17 +784,9 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
       if (event) {
         if (handledEvents.has(event)) return;
         handledEvents.add(event);
-        const cur = latestRef.current;
-        // The reveal timer can expire before history arrives. An empty load still has no rows to scroll.
-        if (
-          event.type === 'wheel' &&
-          openingRef.current &&
-          (cur.threadOpeningRowsHidden ||
-            (cur.threadInitialHistoryLoading && cur.itemCount === 0)) &&
-          scrollElement.scrollHeight <= scrollElement.clientHeight
-        ) {
-          return;
-        }
+        const wheelNeedsRange =
+          event.type === 'wheel' && openingRef.current && latestRef.current.openingWheelNeedsRange;
+        if (wheelNeedsRange && scrollElement.scrollHeight <= scrollElement.clientHeight) return;
       }
       release();
     };
