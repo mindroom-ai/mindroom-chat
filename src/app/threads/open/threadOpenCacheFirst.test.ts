@@ -40,11 +40,6 @@ const makeDefaultOptions = () => {
       aborted: false,
     })),
     room,
-    // ISSUE-207 P5-GATE-FIX v3 (AC2 dual-injection): component-side
-    // supplemental-events sink. The reconciler's widened `onRepaired`
-    // callback flows repaired events here so the render's fallback
-    // event state converges even on the complete-coverage path where
-    // SDK bootstrap is skipped by design.
     setSupplementalThreadEvents: vi.fn(),
     onCacheHydrated: vi.fn(),
     shouldScrollToLatestOnOpen: true,
@@ -96,20 +91,10 @@ describe('runThreadOpenCacheFirst', () => {
 
     const result = await runThreadOpenCacheFirst(opts as never);
 
-    expect(result).toEqual({ hydratedCachedPage: cachedPage, shouldContinue: false });
-    expect(opts.onCacheHydrated).toHaveBeenCalled();
+    expect(result).toBe(cachedPage);
     expect(opts.threadTimeline.setPaginationToken).not.toHaveBeenCalled();
     expect(opts.onCacheHydrated).toHaveBeenCalledWith(true);
     expect(opts.notifyEventsChanged).not.toHaveBeenCalled();
-    // ISSUE-207 AC2 revision (2026-07-04): the SINGLE choke-point
-    // reconcile schedule at the top of `runThreadOpenCacheFirst` fires
-    // on every open that survives the hydrate + post-hydrate guards.
-    // On the complete-coverage path this is the only reconcile —
-    // structurally impossible for a coverage branch to skip. Reason
-    // is the single thread-open choke point (the three earlier branch-local
-    // reason variants — open-complete-coverage, open-partial-coverage,
-    // open-backfill-completed — were consolidated when the branch
-    // schedule sites were deleted).
     expect(opts.scheduleReconcile).toHaveBeenCalledTimes(1);
     expect(opts.scheduleReconcile).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -121,13 +106,7 @@ describe('runThreadOpenCacheFirst', () => {
     expect(opts.pinThreadToBottomOnOpen).toHaveBeenCalledTimes(1);
   });
 
-  it('paints a partial cached snapshot and falls through to the SDK bootstrap drain', async () => {
-    // 2026-07-06 consolidation: the open-time relations-backfill leg
-    // is gone. A genuinely partial snapshot no longer fires a second
-    // full /relations drain from the open — it paints what the cache
-    // has, schedules the one choke-point reconcile, and returns
-    // shouldContinue=true so the lifecycle controller runs SDK
-    // bootstrap + refreshLatestThreadSlice (the single drain channel).
+  it('returns and reconciles a partial cached page without requesting a pin', async () => {
     const opts = makeDefaultOptions();
     const cachedPage = {
       cacheCoverage: buildThreadCacheCoverage({
@@ -150,12 +129,9 @@ describe('runThreadOpenCacheFirst', () => {
 
     const result = await runThreadOpenCacheFirst(opts as never);
 
-    expect(result).toEqual({ hydratedCachedPage: cachedPage, shouldContinue: true });
-    // The partial path does not pin to bottom here — that happens in
-    // the lifecycle controller after the SDK drain completes.
+    expect(result).toBe(cachedPage);
+    expect(opts.onCacheHydrated).toHaveBeenCalledWith(false);
     expect(opts.pinThreadToBottomOnOpen).not.toHaveBeenCalled();
-    // The choke-point reconcile is the ONLY network-side work the
-    // cache-first path triggers for a partial snapshot.
     expect(opts.scheduleReconcile).toHaveBeenCalledTimes(1);
     const [reconcileArgs] = opts.scheduleReconcile.mock.calls[0]!;
     expect(reconcileArgs.threadId).toBe('$root');
@@ -298,25 +274,14 @@ describe('runThreadOpenCacheFirst', () => {
     expect(supplementalMock.mock.calls.length).toBe(preCalls);
   });
 
-  it('continues and reconciles when no usable cache exists', async () => {
+  it('reconciles a cache miss', async () => {
     const opts = makeDefaultOptions();
     opts.hydrateThreadFromCache.mockResolvedValue(undefined);
 
     const result = await runThreadOpenCacheFirst(opts as never);
 
-    expect(result).toEqual({ hydratedCachedPage: undefined, shouldContinue: true });
-    expect(opts.onCacheHydrated).toHaveBeenCalled();
-    // ISSUE-207 AC2 revision (2026-07-04): STRONGER invariant. The
-    // pre-revision code let the no-cache path fall through to the
-    // lifecycle controller's partial-coverage schedule site. The
-    // revision moved the schedule to the choke-point at the top of
-    // `runThreadOpenCacheFirst`, above every coverage/bootstrap
-    // conditional — so even the no-cache path (which returns
-    // shouldContinue=true and will hand off to SDK bootstrap
-    // downstream) still schedules exactly one reconcile here with
-    // `cachedPage: undefined`. The reconciler treats an undefined
-    // cached page as "compare fetched chunk against empty cache" —
-    // divergence is any non-empty tail, which converges the cache.
+    expect(result).toBeUndefined();
+    expect(opts.onCacheHydrated).toHaveBeenCalledWith(false);
     expect(opts.scheduleReconcile).toHaveBeenCalledTimes(1);
     expect(opts.scheduleReconcile).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -349,8 +314,7 @@ describe('runThreadOpenCacheFirst', () => {
       relationSnapshotComplete: true,
     });
     try {
-      const result = await runThreadOpenCacheFirst(opts as never);
-      expect(result.shouldContinue).toBe(false);
+      await runThreadOpenCacheFirst(opts as never);
       expect(opts.hydrateThreadFromCache).toHaveBeenCalledOnce();
       expect(opts.onCacheHydrated).toHaveBeenCalledWith(true);
       expect(opts.scheduleReconcile).toHaveBeenCalledOnce();

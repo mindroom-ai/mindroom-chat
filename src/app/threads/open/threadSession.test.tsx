@@ -25,6 +25,7 @@ import { keepThreadReplyCounts } from '../../matrix/client/threadReplyCounts';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useThreadSession } from './useThreadSession';
+import * as threadOpenCacheFirst from './threadOpenCacheFirst';
 import { showThreadLoadOlderMessages } from '../../timeline/roomTimelineWindowController';
 import type { ThreadOpenRuntime, ThreadRoute, ThreadSession } from './threadSessionTypes';
 import { useThreadOpenLifecycleController } from './threadOpenLifecycleController';
@@ -411,36 +412,66 @@ describe('thread session opening', () => {
     ).toBe(true);
   });
 
-  it('keeps validated cache coverage when the first SDK page replaces the thread segment', async () => {
-    const fixture = openFixture();
-    const { room } = fixture.runtime;
-    const timelines = new EventTimelineSet(room, { timelineSupport: true });
-    fixture.thread.getUnfilteredTimelineSet = () => timelines;
-    const initial = timelines.getLiveTimeline();
-    const initialized = deferred<void>();
-    fixture.thread.initialize = () => initialized.promise;
-    vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(fixture.cache());
-    const view = renderOpen(fixture.runtime);
-    await act(async () => undefined);
-    expect(view.session.snapshot.history.backwardBoundaryConfirmed).toBe(true);
-    await act(async () => {
-      // SDK initialization replaces the initial reply segment, not the room's sync window.
-      timelines.resetLiveTimeline();
-      timelines.addEventsToTimeline(
-        [fixture.reply],
-        true,
-        false,
-        timelines.getLiveTimeline(),
-        'partial-first-page'
-      );
-      fixture.thread.initialEventsFetched = true;
-      initialized.resolve();
-    });
-    expect(timelines.getLiveTimeline()).not.toBe(initial);
-    expect(view.session.snapshot.history.backwardBoundaryConfirmed).toBe(true);
-    expect(timelines.getLiveTimeline().getPaginationToken(Direction.Backward)).toBeNull();
-    expect(fixture.bootstrap).not.toHaveBeenCalled();
-  });
+  it.each(['settled', 'room reset', 'count increase', 'callback only'] as const)(
+    'uses complete cache at the SDK join only once settled and still current (%s)',
+    async (mode) => {
+      const fixture = openFixture();
+      const { room } = fixture.runtime;
+      const timelines = new EventTimelineSet(room, { timelineSupport: true });
+      fixture.thread.getUnfilteredTimelineSet = () => timelines;
+      const initial = timelines.getLiveTimeline();
+      const initialized = deferred<void>();
+      fixture.thread.initialize = () => initialized.promise;
+      vi.mocked(loadThreadCachedSnapshot).mockResolvedValue(fixture.cache());
+      const settle = deferred<void>();
+      const runCacheFirst = threadOpenCacheFirst.runThreadOpenCacheFirst;
+      const cacheFirst =
+        mode === 'callback only'
+          ? vi
+              .spyOn(threadOpenCacheFirst, 'runThreadOpenCacheFirst')
+              .mockImplementationOnce(async (options) => {
+                const page = await runCacheFirst(options);
+                await settle.promise;
+                return page;
+              })
+          : undefined;
+      try {
+        const view = renderOpen(fixture.runtime);
+        await act(async () => undefined);
+        expect(view.session.snapshot.open.initialCacheHydrated).toBe(true);
+        expect(view.session.snapshot.history.backwardBoundaryConfirmed).toBe(true);
+        await act(async () => {
+          if (mode === 'room reset') room.getUnfilteredTimelineSet().resetLiveTimeline();
+          if (mode === 'count increase') Object.assign(fixture.thread, { length: 2 });
+          // SDK initialization replaces the thread segment, not the room's sync window.
+          timelines.resetLiveTimeline();
+          timelines.addEventsToTimeline(
+            [fixture.reply],
+            true,
+            false,
+            timelines.getLiveTimeline(),
+            'partial-first-page'
+          );
+          fixture.thread.initialEventsFetched = true;
+          initialized.resolve();
+        });
+        const live = timelines.getLiveTimeline();
+        expect(live).not.toBe(initial);
+        expect(view.session.snapshot.open.sdkReady).toBe(true);
+        if (mode === 'settled') {
+          expect(view.session.snapshot.history.backwardBoundaryConfirmed).toBe(true);
+          expect(live.getPaginationToken(Direction.Backward)).toBeNull();
+          expect(fixture.bootstrap).not.toHaveBeenCalled();
+        } else {
+          expect(live.getPaginationToken(Direction.Backward)).toBe('partial-first-page');
+          expect(fixture.bootstrap).toHaveBeenCalledOnce();
+        }
+      } finally {
+        cacheFirst?.mockRestore();
+        await act(async () => settle.resolve());
+      }
+    }
+  );
 
   it('reports server failure while storage remains pending', async () => {
     const fixture = openFixture();
@@ -1116,6 +1147,12 @@ describe('thread session opening', () => {
     expect(view.session.commands.isCurrent(lease)).toBe(true);
     view.unmount();
     expect(view.session.commands.isCurrent(lease)).toBe(false);
+
+    renderOpen(fixture.runtime, route);
+    await act(async () => undefined);
+    const late = threadReply(route.roomId, '$late-repair', 3);
+    act(() => args.onRepaired?.([late]));
+    expect(fixture.rendered.has('$late-repair')).toBe(false);
   });
 
   it('warms reconciled rows delivered after the cached thread has painted and warmed', async () => {
@@ -1182,8 +1219,8 @@ describe('thread session opening', () => {
     });
   });
 
-  it.each(['partial', 'error'] as const)(
-    'falls through %s cache to deferred SDK bootstrap',
+  it.each(['partial', 'error', 'complete'] as const)(
+    'loads the target with %s cache hydration',
     async (mode) => {
       const fixture = openFixture();
       const pending = deferred<ReturnType<typeof fixture.cache>>();
@@ -1197,7 +1234,7 @@ describe('thread session opening', () => {
       });
       await act(async () => {
         if (mode === 'error') pending.reject(new Error('cache unavailable'));
-        else pending.resolve(fixture.cache(false));
+        else pending.resolve(fixture.cache(mode === 'complete'));
       });
       expect(view.session.snapshot.open.initialCacheHydrated).toBe(true);
       expect(view.session.snapshot.open.loadError).toBe(false);
@@ -1209,6 +1246,10 @@ describe('thread session opening', () => {
       }
       await act(async () => sdk.resolve(false));
       expect(view.session.snapshot.history.tailLoaded).toBe(true);
+      expect(fixture.context).toHaveBeenCalledWith(
+        fixture.runtime.room.getUnfilteredTimelineSet(),
+        '$reply'
+      );
       expect(view.session.targets.getPending()?.eventId).toBe('$reply');
       view.unmount();
     }

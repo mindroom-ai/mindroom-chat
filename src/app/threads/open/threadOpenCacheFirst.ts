@@ -51,11 +51,6 @@ type RunThreadOpenCacheFirstOptions = {
   threadId: string;
 };
 
-type RunThreadOpenCacheFirstResult = {
-  hydratedCachedPage?: HydratedThreadCachePage;
-  shouldContinue: boolean;
-};
-
 export const runThreadOpenCacheFirst = async ({
   debugTraceId,
   notifyEventsChanged,
@@ -68,7 +63,7 @@ export const runThreadOpenCacheFirst = async ({
   setSupplementalThreadEvents,
   shouldScrollToLatestOnOpen,
   threadId,
-}: RunThreadOpenCacheFirstOptions): Promise<RunThreadOpenCacheFirstResult> => {
+}: RunThreadOpenCacheFirstOptions): Promise<HydratedThreadCachePage | undefined> => {
   let hydratedCachedPage;
   let cacheHydrationFinished = false;
   try {
@@ -81,7 +76,7 @@ export const runThreadOpenCacheFirst = async ({
     });
     if (!isCurrentThreadOpen()) {
       countCacheProbe('threadOpenSkipCacheFirstPostHydrateGuard');
-      return { shouldContinue: false };
+      return undefined;
     }
   } catch {
     if (!cacheHydrationFinished) logTimelineDebug(debugTraceId, 'thread-cache-hydrate-error');
@@ -90,7 +85,7 @@ export const runThreadOpenCacheFirst = async ({
       // says the thread has been closed/re-navigated in the meantime.
       // No scheduleReconcile fires — count this skip.
       countCacheProbe('threadOpenSkipCacheFirstHydrateGuard');
-      return { shouldContinue: false };
+      return undefined;
     }
     hydratedCachedPage = undefined;
   }
@@ -101,7 +96,7 @@ export const runThreadOpenCacheFirst = async ({
     // "no reconcile fires" paths: the thread is closed, there is no
     // convergence work to do.
     countCacheProbe('threadOpenSkipCacheFirstPostHydrateGuard');
-    return { shouldContinue: false };
+    return undefined;
   }
 
   // ISSUE-207 AC2 revision (2026-07-04): SINGLE UNSKIPPABLE CHOKE-POINT
@@ -195,29 +190,7 @@ export const runThreadOpenCacheFirst = async ({
       shouldScrollToLatestOnOpen,
       threadId,
     });
-    // ISSUE-207 AC2 revision (2026-07-04): the branch-local reconcile
-    // schedule that used to live here has been relocated to the
-    // choke-point call above (after the post-hydrate guard). D7 says
-    // coverage decides PAINT, never REVALIDATE — the schedule sits
-    // above the coverage branching now, so this branch only PAINTS
-    // and returns.
     pinThreadToBottomOnOpen();
-    return {
-      hydratedCachedPage,
-      shouldContinue: false,
-    };
   }
-
-  // 2026-07-06 consolidation: the open-time relations-backfill leg that
-  // used to sit here (a second FULL /relations drain for genuinely
-  // partial snapshots, racing the SDK-bootstrap drain below when it
-  // did not complete) was deleted. Post-#84 the background prefetch
-  // (deep-history sweep + prewarm band) and the choke-point reconcile
-  // above own convergence; a partial snapshot simply paints what it
-  // has and falls through to SDK bootstrap + refreshLatestThreadSlice
-  // — the single fallback drain channel.
-  return {
-    hydratedCachedPage,
-    shouldContinue: true,
-  };
+  return hydratedCachedPage;
 };
