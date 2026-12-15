@@ -11,11 +11,12 @@ import {
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { useRoomMembers } from '../matrix/hooks/useRoomMembers';
 import { setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
 import { mDirectAtom } from '../matrix/state/mDirectList';
 import { createSessionId } from '../matrix/session/sessions';
 import { getRoomViewModeStorageKey } from './roomViewMode';
-import { useRoomViewMode } from './useRoomViewMode';
+import { isRoomInClassicView, useRoomViewMode } from './useRoomViewMode';
 
 const ME = '@reader:example.org';
 const AGENT = '@mindroom_helper:example.org';
@@ -62,9 +63,15 @@ function Probe({ roomId }: { roomId: string }) {
 
 let renderer: ReactTestRenderer | undefined;
 const store = createStore();
-const tree = (roomId: string) => (
+function RoomMembersProbe({ roomId }: { roomId: string }) {
+  useRoomMembers(client as unknown as MatrixClient, roomId);
+  return null;
+}
+
+const tree = (roomId: string, watchMembers = false) => (
   <Provider store={store}>
     <MatrixClientProvider value={client as unknown as MatrixClient}>
+      {watchMembers && <RoomMembersProbe roomId={roomId} />}
       <Probe roomId={roomId} />
     </MatrixClientProvider>
   </Provider>
@@ -196,23 +203,61 @@ describe('a room without a chosen view', () => {
       expect(result?.viewMode).toBe('compact');
       expect(result?.availableViewModes).toContain('compact');
       changeMember(CUSTOM_AGENT, 'leave');
-      expect(result?.viewMode).toBe('compact');
+      expect(result?.viewMode).toBe(direct ? 'threaded' : 'compact');
       revisit();
       expect(result?.viewMode).toBe('threaded');
     }
   );
 
-  it('keeps a direct room personal choice when its responder leaves until reset', () => {
+  it('uses the same live Classic eligibility as recents without erasing a saved DM choice', () => {
+    const key = getRoomViewModeStorageKey(session, ROOM);
+    const mx = client as unknown as MatrixClient;
     join(AGENT);
     store.set(mDirectAtom, { type: 'INITIALIZE', rooms: new Set([ROOM]) });
-    storage.set(getRoomViewModeStorageKey(session, ROOM), '"compact"');
+    storage.set(key, '"classic"');
     render();
-    expect(result?.viewMode).toBe('compact');
+    expect(result?.viewMode).toBe('classic');
+    expect(isRoomInClassicView(mx, ROOM, true)).toBe(true);
+
     changeMember(AGENT, 'leave');
-    expect(result?.viewMode).toBe('compact');
-    act(() => result?.setViewMode(undefined));
+    expect(isRoomInClassicView(mx, ROOM, true)).toBe(false);
     expect(result?.viewMode).toBe('threaded');
     expect(result?.availableViewModes).toEqual([]);
+    expect(storage.get(key)).toBe('"classic"');
+
+    join(AGENT);
+    expect(result?.viewMode).toBe('classic');
+  });
+
+  it('retries a failed offline member load once sync is live and settles without member events', async () => {
+    membersLoaded = false;
+    syncState = SyncState.Error;
+    const lazyLoad = vi.fn(() => {
+      // Room already tries to populate the drawer while offline. A later call can retry.
+      if (syncState === SyncState.Error) return Promise.reject(new Error('Offline'));
+      return new Promise<void>((resolve) => {
+        finishLoadingMembers = resolve;
+      });
+    });
+    Object.assign(roomObjects.get(ROOM) ?? {}, { loadMembersIfNeeded: lazyLoad });
+    await act(async () => {
+      renderer = create(tree(ROOM, true));
+    });
+    expect(result?.viewMode).toBe('threaded');
+
+    act(() => {
+      syncState = SyncState.Syncing;
+      client.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Error, {});
+    });
+    await act(async () => {
+      members.set(ROOM, [{ roomId: ROOM, userId: AGENT, membership: 'join' }]);
+      membersLoaded = true;
+      finishLoadingMembers?.();
+    });
+    expect(result?.viewMode).toBe('compact');
+    expect(lazyLoad).toHaveBeenCalledTimes(2);
+    publish(DEFAULT_VIEW, { mode: 'threaded' });
+    expect(result?.viewMode).toBe('compact');
   });
 
   it('does not re-read the trust roster on render or a reply-mode change', () => {

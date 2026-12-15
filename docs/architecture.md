@@ -255,10 +255,10 @@ The MindRoom backend (`/home/basnijholt/Work/dev/mindroom/`) defines the formats
 and content `{"mode":"threaded"}` or `{"mode":"compact"}`. Missing, cleared, and invalid values
 (including `classic`) mean Automatic. Except for human DMs, a personal choice wins over this state.
 Automatic chooses Threads for room-mode replies or when there is no trusted responder (a router
-alone does not count), and Compact otherwise. An open room retains its presentation setting and
-participants from entry, after initial sync and member loading; late trust information can identify
-an existing responder. Automatic still follows live changes to reply mode. **Use room default** clears
-the personal choice and reapplies the latest settings without writing room state.
+alone does not count), and Compact otherwise. The default samples the presentation setting and,
+in regular rooms, participants after initial sync and member loading. Late trust information can
+identify an existing responder. DM eligibility and reply mode stay live. **Use room default**
+clears the personal choice and reapplies the latest settings without writing room state.
 
 Chat adds `io.mindroom.run_error_action: {action, source_event_id, run_id?}` to the original
 `m.room.message` sent by a run error card's Retry, Continue, or Compact button. `source_event_id`

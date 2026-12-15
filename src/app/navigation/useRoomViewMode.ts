@@ -179,12 +179,11 @@ export const useRoomHasMindroomAgent = (roomId: string, watch = true): boolean =
 
 type VisitDefaults = {
   room: Room;
-  hadChoice: boolean;
   presentation: ReturnType<typeof getRoomDefaultViewMode>;
-  participants: ReturnType<typeof readParticipants>;
+  participants?: ReturnType<typeof readParticipants>;
 };
 
-const hasVisitResponder = (room: Room, participants: VisitDefaults['participants']) => {
+const hasVisitResponder = (room: Room, participants: ReturnType<typeof readParticipants>) => {
   // For presentation only: apply the real trust checks to the members at entry, but read the
   // router binding and roster from current state. No fabricated membership escapes this check.
   const atEntry: TrustRoom = {
@@ -216,20 +215,17 @@ export const useRoomViewMode = (
   const room = mx.getRoom(roomId);
   const sync = useClientSyncReadiness(active ? mx : undefined);
   const [sample, setSample] = useState<VisitDefaults>();
-  // A reset (including storage updates from another tab) takes a fresh sample.
   const chosen = storedViewMode !== undefined;
-  const visit = sample?.room === room && !(sample.hadChoice && !chosen) ? sample : undefined;
-  useMemberListSettled(active && !visit ? room : null);
-  if (visit) {
-    if (chosen && !visit.hadChoice) setSample({ ...visit, hadChoice: true });
-  } else {
-    // Neither a cache-only sync nor a failed member load is a settled entry. Paint provisionally.
-    if (active && sync === 'live' && room?.membersLoaded?.()) {
+  const visit = !chosen && sample?.room === room ? sample : undefined;
+  const canSample = active && !chosen && sync === 'live';
+  // A cache-only room can paint now, but start this lazy load when network sync is live.
+  useMemberListSettled(canSample && !visit ? room : null);
+  if (!visit) {
+    if (canSample && room?.membersLoaded?.()) {
       setSample({
         room,
-        hadChoice: chosen,
         presentation: getRoomDefaultViewMode(room),
-        participants: readParticipants(room, roomId, getDirectAccountData(mx)),
+        participants: direct ? undefined : readParticipants(room, roomId, undefined),
       });
     } else if (sample) setSample(undefined);
   }
@@ -252,7 +248,8 @@ export const useRoomViewMode = (
   const subscribe = useCallback(
     (onChange: () => void) => {
       if (viewOverride || (!direct && chosen)) return () => undefined;
-      const unwatchMembers = visit ? undefined : subscribeRoomMembership(mx, roomId, onChange);
+      const unwatchMembers =
+        direct || !visit ? subscribeRoomMembership(mx, roomId, onChange) : undefined;
       const unwatchTrust = subscribeRoomAgentTrust(roomId, onChange, mx);
       const unwatchState = chosen
         ? undefined
@@ -275,11 +272,13 @@ export const useRoomViewMode = (
   );
   const latest = useSyncExternalStore(subscribe, () => {
     if (viewOverride) return viewOverride;
-    if (direct && !responder()) return 'human-direct';
+    // Like thread navigation, DM eligibility must use live responder presence, not the default.
+    if (direct && !getAgentPresence(mx, roomId).responder) return 'human-direct';
     if (storedViewMode) return storedViewMode;
     const presentation = visit ? visit.presentation : getRoomDefaultViewMode(room);
     return (
-      presentation ?? (getRoomThreadMode(room) !== 'room' && responder() ? 'compact' : 'threaded')
+      presentation ??
+      (getRoomThreadMode(room) !== 'room' && (direct || responder()) ? 'compact' : 'threaded')
     );
   });
   const humanDirect = latest === 'human-direct';
