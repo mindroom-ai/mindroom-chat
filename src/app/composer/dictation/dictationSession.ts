@@ -236,7 +236,7 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
   let requestMode: 'start' | 'resume' | undefined;
   let segmenter: DictationSegmenter | undefined;
   let vadInstance: SileroVadInstance | undefined;
-  let vadAbort: AbortController | undefined;
+  let vadLoading = false;
   let activeCapture: DictationCaptureHandle | undefined;
   let pendingCaptureStop: Promise<void> | undefined;
   let flushingCapture = false;
@@ -404,16 +404,6 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
     deferQueuePumpDepth = 0;
   };
 
-  const releaseScoring = () => {
-    segmenter?.clear();
-    segmenter = undefined;
-    vadAbort?.abort();
-    vadAbort = undefined;
-    const toRelease = vadInstance;
-    vadInstance = undefined;
-    void toRelease?.release().catch(() => undefined);
-  };
-
   const releaseAll = (errorMessage?: string) => {
     generation += 1;
     sessionAbort?.abort();
@@ -421,7 +411,14 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
     sessionAbort = undefined;
     finishPolishAbort = undefined;
     disposeActiveCapture();
-    releaseScoring();
+    segmenter?.clear();
+    segmenter = undefined;
+    if (vadInstance) {
+      const toRelease = vadInstance;
+      vadInstance = undefined;
+      void toRelease.release().catch(() => undefined);
+    }
+    vadLoading = false;
     resetRunState();
     snapshot = idleSnapshot(Boolean(activeClient), errorMessage);
     emit();
@@ -640,28 +637,27 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
   };
 
   const ensureVadLoading = (activeGen: number) => {
-    if (vadInstance || vadAbort || !sessionAbort) return;
-    vadAbort = new AbortController();
-    const { signal } = vadAbort;
+    if (vadInstance || vadLoading || !sessionAbort) return;
+    vadLoading = true;
+    const signal = sessionAbort.signal;
     void loadVad(signal).then(
       (instance) => {
-        if (signal.aborted || isStale(activeGen)) {
+        vadLoading = false;
+        if (isStale(activeGen)) {
           void instance.release().catch(() => undefined);
           return;
         }
-        vadAbort = undefined;
         vadInstance = instance;
         void segmenter?.attachVad(instance);
       },
       () => {
-        if (signal.aborted || isStale(activeGen)) return;
-        vadAbort = undefined;
-        void segmenter?.markVadFailed();
+        vadLoading = false;
+        if (!isStale(activeGen)) void segmenter?.markVadFailed();
       }
     );
   };
 
-  const flushAndSeal = async (activeGen: number, finishing = false): Promise<boolean> => {
+  const flushAndSeal = async (activeGen: number): Promise<boolean> => {
     deferQueuePumpDepth += 1;
     try {
       await flushAndStopActiveCapture();
@@ -673,8 +669,6 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
     }
     checkpointer.clearTailState();
     sealOpenGroup();
-    // Finish uses only sealed audio from here on; uploads still need the session signal.
-    if (finishing) releaseScoring();
     await checkpointSettlement(true);
     return !isStale(activeGen);
   };
@@ -935,7 +929,7 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
         ? setTimeout(() => polishAbort.abort(), finishPolishTimeoutMs)
         : undefined;
       try {
-        if (!(await flushAndSeal(activeGen, true))) return { status: 'cancelled' };
+        if (!(await flushAndSeal(activeGen))) return { status: 'cancelled' };
         if (activeClient) {
           await pumpQueue(activeGen);
           if (isStale(activeGen)) return { status: 'cancelled' };
