@@ -1,5 +1,6 @@
 import { createVar, fallbackVar, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { navItemMinBlockSize } from '../../ui/nav/NavItem.css';
 import {
   defaultRoomDisclosureWidth,
   roomDisclosureWidth,
@@ -8,7 +9,7 @@ import {
 } from './RoomNavItem.css';
 
 const joint = createVar();
-const rowMiddle = toRem(18);
+const rowMiddle = `calc(${navItemMinBlockSize} / 2)`;
 const radius = toRem(4);
 const guide = `1px solid ${color.Background.ContainerLine}`;
 
@@ -53,7 +54,8 @@ export const SubRoomItem = style({
 
 export const BranchUnread = style({
   position: 'absolute',
-  insetBlockStart: toRem(7),
+  // Keep the dot in the same place relative to the chevron.
+  insetBlockStart: `calc(${rowMiddle} - ${toRem(11)})`,
   insetInlineEnd: toRem(2),
   pointerEvents: 'none',
 });
