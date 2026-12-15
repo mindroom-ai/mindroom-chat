@@ -441,13 +441,17 @@ describe('CompactThreadColumns', () => {
   });
 
   it.each([
-    [9, -480, 376, 40],
-    [9, 480, 376, 40],
-    [16, -800, 800, 32],
-    [16, 800, 800, 32],
-    [24, -600, 540, 16],
-    [24, 600, 540, 16],
-  ])('with a %spx rem, covers a %spx flick before scroll delivery', (rem, delta, height, limit) => {
+    [9, -480, 376, 40, 'measured'],
+    [9, 480, 376, 40, 'measured'],
+    [16, -720, 720, 32, 'measured'],
+    [16, 720, 720, 32, 'measured'],
+    [16, -620, 720, 24, 'estimated'],
+    [16, 620, 720, 24, 'estimated'],
+    [16, -800, 800, 32, 'estimated'],
+    [16, 800, 800, 32, 'estimated'],
+    [24, -600, 540, 16, 'measured'],
+    [24, 600, 540, 16, 'measured'],
+  ])('rem %spx: covers a %spx flick before scroll delivery', (rem, delta, height, limit, sizing) => {
     const zoomedOut = rem === 9;
     restoreLayout();
     restoreLayout = stubColumnLayout(height);
@@ -481,12 +485,13 @@ describe('CompactThreadColumns', () => {
     const { start, end } = measurements[100]!;
     const alignedTop = delta < 0 ? start : end - height;
     const initialTop = zoomedOut ? 4_200 : alignedTop;
+    const cached = sizing === 'measured' ? measurements : undefined;
     try {
       const { container } = render(
         <CompactThreadColumns
           sections={[{ id: 'done', rootIds: ids }]}
           folded={[]}
-          positions={new Map([['done', { top: initialTop, rem, measurements }]])}
+          positions={new Map([['done', { top: initialTop, rem, measurements: cached }]])}
           onToggleFold={vi.fn()}
           onReorder={vi.fn()}
           renderCard={(id) => (tileHeight(ids.indexOf(id)) ? <div>{id}</div> : null)}

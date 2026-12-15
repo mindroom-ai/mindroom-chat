@@ -66,19 +66,34 @@ const columnFlickRange = (range: Range, virtual: Virtualizer<HTMLDivElement, Ele
   const last = virtual.measurementsCache[range.endIndex];
   if (height <= 0 || !first || !last) return defaultRangeExtractor(range);
 
-  // Limit extra work across columns. Use a full viewport once the short buffer covers
-  // less than two-thirds of it.
   const shortBuffer = Math.min(compactFlickBuffer(height), SHORT_COLUMN_BUFFER_PX);
-  const buffer = height > 1.5 * shortBuffer ? height : shortBuffer;
-  // Extend the usual row overscan only where the pixel buffer reaches farther.
-  const start = Math.min(
-    Math.max(0, range.startIndex - range.overscan),
-    virtual.getVirtualItemForOffset(first.start - buffer)?.index ?? 0
-  );
-  const end = Math.max(
+  const buffer = Math.max(shortBuffer, height);
+  // Phase in the extra speculative work for tall columns. Measured runs can use the full target.
+  const estimateDiscount = 3 * Math.max(0, 1.5 * SHORT_COLUMN_BUFFER_PX - height);
+  const estimateBuffer = Math.max(shortBuffer, height - estimateDiscount);
+  const startAt = (pixels: number) =>
+    virtual.getVirtualItemForOffset(first.start - pixels)?.index ?? 0;
+  const endAt = (pixels: number) =>
+    virtual.getVirtualItemForOffset(last.end + pixels)?.index ?? range.count - 1;
+  let start = Math.min(Math.max(0, range.startIndex - range.overscan), startAt(estimateBuffer));
+  let end = Math.max(
     Math.min(range.count - 1, range.endIndex + range.overscan),
-    virtual.getVirtualItemForOffset(last.end + buffer)?.index ?? range.count - 1
+    endAt(estimateBuffer)
   );
+  if (estimateBuffer < buffer) {
+    const measured = (index: number) => {
+      const item = virtual.measurementsCache[index];
+      return item !== undefined && virtual.itemSizeCache.has(item.key);
+    };
+    const pixelStart = startAt(buffer);
+    const pixelEnd = endAt(buffer);
+    let before = range.startIndex;
+    let after = range.endIndex;
+    while (before > pixelStart && measured(before - 1)) before -= 1;
+    while (after < pixelEnd && measured(after + 1)) after += 1;
+    start = Math.min(start, before);
+    end = Math.max(end, after);
+  }
   return Array.from({ length: end - start + 1 }, (_, index) => start + index);
 };
 const rootRem = () => Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
