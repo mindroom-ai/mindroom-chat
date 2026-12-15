@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
 import { useAtom, useAtomValue } from 'jotai';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { getSpaceThreadsDraftKey, spaceThreadsHasDraftAtom } from '../../composer/roomInputDrafts';
@@ -25,6 +33,7 @@ import {
 } from '../../event-store/threads/threadWorkflowOverlay';
 import { useAllRoomTriggers } from '../../triggers/useClientTriggers';
 import { usePinnedEventIdsByRoom } from '../../event-store/threads/useThreadPinning';
+import { useForceUpdate } from '../../lib/hooks/useForceUpdate';
 import { usePanePaused } from '../../lib/hooks/usePaneCollapsed';
 import { useIgnoredUsers } from '../../matrix/hooks/useIgnoredUsers';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -36,7 +45,10 @@ import {
   crossRoomThreadIndexAtom,
   getCrossRoomThreadIndexKey,
 } from '../../threads/cross-room/crossRoomThreadIndex';
-import { getThreadSignalsReader } from '../../threads/cross-room/threadSignalsReader';
+import {
+  getThreadSignalChangeReader,
+  getThreadSignalsReader,
+} from '../../threads/cross-room/threadSignalsReader';
 import { getCompactRoomSectionsAtom } from '../../threads/overview/compactRoomSections';
 import { roomThreadFilterAtomFamily } from '../../threads/overview/roomThreadFilterState';
 import { useDebouncedThreadSearch } from '../../threads/overview/useDebouncedThreadSearch';
@@ -51,6 +63,7 @@ import { buildRoomScopeGroups, resolveScopeRoomIds } from './roomScopeGroups';
 import { ALL_THREADS_SCOPE, getAllThreadsScopeKey, type AllThreadsScope } from './roomCatalog';
 import { mergeMultiRoomThreadEntries } from './standaloneThreadEntries';
 import { useAllThreadsRooms } from './useAllThreadsRooms';
+import { collectSectionHighlights, useSectionHighlightUpdates } from './useSectionHighlights';
 import { useVisibleThreadMembers } from './useVisibleThreadMembers';
 import { useAllThreadsCheckpoint } from './useAllThreadsCheckpoint';
 import { useJoinedRoomThreadLists } from '../page/useJoinedRoomThreadLists';
@@ -206,6 +219,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     mx,
     roomById,
     live: liveEntries,
+    liveSource: global ? { index: indexSnapshot, standalone } : undefined,
     paused,
     global: outsideView ? undefined : global,
     space,
@@ -262,10 +276,10 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     [allEntries, allowedRoomIds, filterState.time]
   );
   const timeNow = useThreadTimeNow(filterState.time, activity, paused);
-  // Outside the Waiting filter, only follow rooms whose Later bucket can change on an answer.
-  const waitingRoomIds = useMemo(() => {
+  // Without Sections or a Waiting filter, only resting Later threads can move on an answer.
+  const signalRoomIds = useMemo(() => {
     if (outsideView) return [];
-    if (waitingFilter) return activeRoomIds;
+    if (sectionsEnabled || waitingFilter) return activeRoomIds;
     const ids = new Set<string>();
     for (const { roomId, threadRecord } of allEntries) {
       if (allowedRoomIds.has(roomId) && isRestingLater(threadRecord.status, snoozeNow)) {
@@ -273,27 +287,67 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
       }
     }
     return [...ids];
-  }, [activeRoomIds, allEntries, allowedRoomIds, outsideView, snoozeNow, waitingFilter]);
-  const { version: waitingSignalsVersion, refresh: refreshWaitingSignals } = useRoomSignalsVersion(
-    mx,
-    waitingRoomIds,
-    { enabled: !paused && !outsideView }
-  );
+  }, [
+    activeRoomIds,
+    allEntries,
+    allowedRoomIds,
+    outsideView,
+    sectionsEnabled,
+    snoozeNow,
+    waitingFilter,
+  ]);
+  const { version: signalNotification } = useRoomSignalsVersion(mx, signalRoomIds, {
+    enabled: !paused && !outsideView,
+  });
 
   const invalidateCheckpoint = checkpoint.refresh;
-  const lastWaitingSignalsVersion = useRef(waitingSignalsVersion);
+  // An entry/receipt update can have covered this signal already. Filter against the
+  // evidence reconciled by the checkpoint, not the later notification about it.
+  // Keep subscriptions stable, but only include rooms with cards in the signature.
+  const { signalVersions } = checkpoint;
+  const signalVersion = signalVersions && getThreadSignalChangeReader(mx);
+  const filterSignalsVersion = signalVersions
+    ? signalRoomIds
+        .map((id) =>
+          roomLatestActivityTs.has(id) ? (signalVersions.get(id) ?? signalVersion?.(id)) : undefined
+        )
+        .join(',')
+    : signalNotification;
+  const lastSignalNotification = useRef(signalNotification);
   useEffect(() => {
-    if (paused || lastWaitingSignalsVersion.current === waitingSignalsVersion) return;
-    lastWaitingSignalsVersion.current = waitingSignalsVersion;
-    invalidateCheckpoint?.();
-  }, [invalidateCheckpoint, paused, waitingSignalsVersion]);
+    if (paused || lastSignalNotification.current === signalNotification) return;
+    lastSignalNotification.current = signalNotification;
+    if (
+      signalRoomIds.some(
+        (id) => signalVersions?.has(id) && signalVersions.get(id) !== signalVersion?.(id)
+      )
+    ) {
+      invalidateCheckpoint?.();
+    }
+  }, [
+    invalidateCheckpoint,
+    paused,
+    signalNotification,
+    signalRoomIds,
+    signalVersion,
+    signalVersions,
+  ]);
 
-  const result = useMemo(() => {
+  const [waitingDeadline, wakeWaiting] = useReducer((n: number) => n + 1, 0);
+  const refreshWaitingSignals = useCallback(() => {
+    wakeWaiting();
+    invalidateCheckpoint?.();
+  }, [invalidateCheckpoint]);
+
+  const [highlightVersion, refreshHighlights] = useForceUpdate();
+  const highlightSignal = sectionsEnabled && !paused ? highlightVersion : undefined;
+  const { result, highlights } = useMemo(() => {
     void searchMemberVersion;
     void searchMetaVersion;
-    void waitingSignalsVersion;
+    void [filterSignalsVersion, waitingDeadline];
+    const observation = highlightSignal !== undefined ? collectSectionHighlights() : undefined;
     const filterNow = Math.max(timeNow, Date.now());
-    return measureDeepTracePhase('spaceThreads.filterSort', () =>
+    const result = measureDeepTracePhase('spaceThreads.filterSort', () =>
       filterAndSortMultiRoomThreads({
         entries: allEntries,
         roomsById,
@@ -310,7 +364,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
         pinnedKeys: sectionPinnedKeys,
         isThreadIgnored: ({ roomId, threadRootId, threadRecord }) =>
           isThreadIgnoredIn(mx, ignoredThreads, roomId, threadRootId, threadRecord),
-        signalsOf: (entry) => {
+        signalsOf: (entry, forGrouping) => {
           const room = roomsById.get(entry.roomId)?.room;
           return room
             ? getThreadSignalsReader(mx).read(
@@ -318,16 +372,19 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
                 entry,
                 myUserId,
                 filterNow,
-                checkpoint.roots?.get(entry.key)
+                checkpoint.roots?.get(entry.key),
+                forGrouping ? observation?.read(room, entry.threadRootId) : undefined
               )
             : undefined;
         },
       })
     );
+    return { result, highlights: observation?.highlights };
   }, [
     allEntries,
     checkpoint.roots,
     allowedRoomIds,
+    filterSignalsVersion,
     filterState,
     hasMindroomAgents,
     ignoredThreads,
@@ -338,13 +395,15 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     compactSections.order,
     roomsById,
     sectionsEnabled,
+    highlightSignal,
     searchMemberVersion,
     searchMetaVersion,
     snoozeNow,
-    waitingSignalsVersion,
+    waitingDeadline,
     timeNow,
   ]);
 
+  useSectionHighlightUpdates(roomById, allowedRoomIds, highlights, refreshHighlights);
   useWorkflowDeadline(
     refreshWaitingSignals,
     paused || outsideView ? undefined : result.nextFilterWakeTs

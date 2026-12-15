@@ -37,6 +37,7 @@ import {
   type CollapsedSectionUnread,
   getCollapsedSectionUnread,
 } from '../../spaces/spaceRoomSections';
+import { QuietHighlightDot, QuietUnreadDot } from '../ListNavigation.css';
 import { SectionMenuPopOut } from '../SectionMenuPopOut';
 import * as css from './SpaceSectionHeader.css';
 
@@ -96,7 +97,7 @@ export function SectionHeaderButton({
       <UnreadBadgeCenter>
         <span data-unread data-highlight={unread.highlight ? 'true' : undefined}>
           {quietUnread ? (
-            <span className={unread.highlight ? css.QuietHighlightDot : css.QuietUnreadDot} />
+            <span className={unread.highlight ? QuietHighlightDot : QuietUnreadDot} />
           ) : (
             <UnreadBadge count={0} highlight={unread.highlight} />
           )}

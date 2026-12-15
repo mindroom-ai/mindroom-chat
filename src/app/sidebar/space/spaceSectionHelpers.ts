@@ -18,20 +18,17 @@ import {
 } from '../../spaces/spaceRoomSections';
 import { type ActivityTrackedSection, orderRoomsForMode } from '../room-nav/roomActivity';
 import type { RoomOrders, RoomSortMode } from '../room-nav/roomOrder';
-import { type SubRoomTree, buildSubRoomList } from '../room-nav/SubRoomRows';
+import { buildSubRoomList } from '../room-nav/SubRoomRows';
 import type { SubspaceSortOptions } from './SpaceSectionHeader';
 
-export type RenderedSpaceRoomSection = SpaceRoomSectionData & {
-  closed: boolean;
-  tree: SubRoomTree;
-  orderedTop: string[];
-  shownRoomIds: string[];
-  listedRoomIds: string[];
-  mode: RoomSortMode;
-  showTimes: boolean;
-  inheritFrom: readonly string[] | undefined;
-  sort?: SubspaceSortOptions;
-};
+export type RenderedSpaceRoomSection = SpaceRoomSectionData &
+  ReturnType<typeof buildSubRoomList> & {
+    closed: boolean;
+    mode: RoomSortMode;
+    showTimes: boolean;
+    inheritFrom: readonly string[] | undefined;
+    sort?: SubspaceSortOptions;
+  };
 
 const inheritsFromSpace = (
   section: Pick<RenderedSpaceRoomSection, 'spaceId' | 'inheritFrom'>,
@@ -65,13 +62,12 @@ export const collectInheritedOrders = (
 };
 
 /** Builds an `ActivityTrackedSection` descriptor for `useRoomActivityListener`. */
-export const toActivityTrackedSection = (section: {
-  mode: RoomSortMode;
-  showTimes: boolean;
-  tree: SubRoomTree;
-  orderedTop: string[];
-  shownRoomIds: string[];
-}): ActivityTrackedSection => ({
+export const toActivityTrackedSection = (
+  section: Pick<
+    RenderedSpaceRoomSection,
+    'mode' | 'showTimes' | 'tree' | 'orderedTop' | 'shownRoomIds'
+  >
+): ActivityTrackedSection => ({
   recent: section.mode === 'recent',
   showTimes: section.showTimes,
   baseTop: section.tree.top,
@@ -256,7 +252,8 @@ export const buildRenderedSpaceSections = ({
           tree
         ),
       closed,
-      selectedRoomId
+      selectedRoomId,
+      closedCategories
     );
     const sort: SubspaceSortOptions | undefined = section.isRoot
       ? undefined

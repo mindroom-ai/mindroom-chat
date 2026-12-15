@@ -54,7 +54,8 @@ export type ThreadSignalsReader = {
     entry: ThreadSignalsEntry,
     userId: string,
     now: number,
-    local?: LocalThreadSignalEvents
+    local?: LocalThreadSignalEvents,
+    sdkHighlightCount?: number
   ) => ThreadSignals;
   /** Forgets every thread whose index key `keep` does not hold. */
   prune: (keep: ReadonlySet<string>) => void;
@@ -73,7 +74,7 @@ export const createThreadSignalsReader = (
 ): ThreadSignalsReader => {
   const cache = new Map<string, CachedThread>();
   return {
-    read: (room, entry, userId, now, local) => {
+    read: (room, entry, userId, now, local, sdkHighlightCount) => {
       const bundle = entry.threadBundle;
       const resolvedTs = entry.isResolved ? (entry.resolvedTs ?? Infinity) : undefined;
       const readSignals = () => {
@@ -83,7 +84,8 @@ export const createThreadSignalsReader = (
           userId,
           now,
           resolvedTs,
-          (local || bundle) && { ...local, threadBundle: bundle, repliesRead: !entry.isUnread }
+          (local || bundle) && { ...local, threadBundle: bundle, repliesRead: !entry.isUnread },
+          sdkHighlightCount
         );
         // A question asks whoever the agent talks with, not a viewer outside the thread.
         const { pendingQuestion: _theirs, ...others } = read;
@@ -112,7 +114,11 @@ export const createThreadSignalsReader = (
         // thread of the room is read (`getThreadEventReadUpTo`).
         room.getOldestThreadedReceiptTs(),
         // The server's count of the thread's mentions, which a sync changes with no event.
-        room.getThreadUnreadNotificationCount(entry.threadRootId, NotificationCountType.Highlight),
+        sdkHighlightCount ??
+          room.getThreadUnreadNotificationCount(
+            entry.threadRootId,
+            NotificationCountType.Highlight
+          ),
         sdkRoot?.getId?.() ?? '',
         replyToEvent?.getId?.() ?? '',
         replyToEvent?.replacingEvent?.()?.getId?.() ?? replyToEvent?.replacingEventId?.() ?? '',

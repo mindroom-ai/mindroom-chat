@@ -157,9 +157,10 @@ const SpoilerRule: InlineMDRule = {
   span: delimitedSpan('spoiler', '||'),
 };
 
-// The destination may hold one level of parentheses, as Wikipedia links do, but no brackets, so
-// a link that is refused never hides another one starting inside it.
-const LINK_REG = /\[([^[\]]+)\]\(((?:[^\s()[\]]|\([^\s()[\]]*\))+)\)/g;
+// The destination may hold one level of parentheses, as Wikipedia links do. Brackets must be
+// escaped in both parts, so a link that is refused never hides another one starting inside it.
+const LINK_REG =
+  /\[((?:\\[\s\S]|[^\\[\]])+)\]\(((?:\\[^\s]|[^\\\s()[\]]|\((?:\\[^\s]|[^\\\s()[\]])*\))+)\)/g;
 
 /** The scheme of a URL, lowercase, or undefined for a relative one. */
 const schemeOf = (url: string): string | undefined =>
@@ -180,8 +181,10 @@ const createLinkRule = (schemes: readonly string[]): InlineMDRule => {
       }
       return null;
     },
-    html: (parseInline, match) =>
-      `<a data-md href="${capture(match, 2)}">${parseInline(capture(match, 1))}</a>`,
+    html: (parseInline, match) => {
+      const href = capture(match, 2).replace(/\\([&()[\]])/g, '$1');
+      return `<a data-md href="${href}">${parseInline(capture(match, 1))}</a>`;
+    },
     // `[`, then the label, then `](url)`.
     span: (match) => ({
       kind: 'link',

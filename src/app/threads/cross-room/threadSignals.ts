@@ -377,7 +377,8 @@ export const readThreadSignals = (
   userId: string,
   now = Date.now(),
   resolvedTs?: number,
-  local?: LocalThreadSignalEvents & { repliesRead?: boolean }
+  local?: LocalThreadSignalEvents & { repliesRead?: boolean },
+  sdkHighlightCount?: number
 ): ThreadSignals => {
   const { thread, all, rootRevision, rootSender, replies, detached } = threadEvents(
     room,
@@ -518,7 +519,9 @@ export const readThreadSignals = (
       ? root
       : undefined);
   const mentionedMe =
-    !!mention || room.getThreadUnreadNotificationCount(rootId, NotificationCountType.Highlight) > 0;
+    !!mention ||
+    (sdkHighlightCount ??
+      room.getThreadUnreadNotificationCount(rootId, NotificationCountType.Highlight)) > 0;
   const mentionedBy = mention?.getSender();
 
   const automation =
