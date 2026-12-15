@@ -366,6 +366,53 @@ describe('smart paste routing', () => {
     expect(event.preventDefault).not.toHaveBeenCalled();
   });
 
+  it('keeps a Markdown spoiler spanning marked and unmarked leaves hidden', () => {
+    vi.stubGlobal('window', {});
+    const { editor, feature } = renderHarness();
+    const draft = '||secret Q4 ||';
+    editor.insertText(draft);
+    Transforms.select(editor, {
+      anchor: { path: [0, 0], offset: draft.indexOf('Q4') },
+      focus: { path: [0, 0], offset: draft.lastIndexOf('||') },
+    });
+    Editor.addMark(editor, 'italic', true);
+    const html = '<p><span data-mx-spoiler>secret <i>Q4 </i></span></p>';
+    expect(composeTextMessage(editor, true, undefined)?.formatted_body).toBe(html);
+    Transforms.select(editor, {
+      anchor: Editor.start(editor, []),
+      focus: { path: [0, 1], offset: 2 },
+    });
+    const event = paste('https://example.org/docs');
+    act(() => feature.onPaste(event as never));
+
+    expect(composeTextMessage(editor, true, undefined)).toMatchObject({
+      body: draft,
+      formatted_body: html,
+    });
+    expect(event.preventDefault).not.toHaveBeenCalled();
+  });
+
+  it('links a Markdown table cell to a URL containing a pipe without losing its neighbor', () => {
+    vi.stubGlobal('window', {});
+    const { editor, feature } = renderHarness();
+    editor.insertText('| Label | Neighbor |');
+    editor.insertBreak();
+    editor.insertText('| --- | --- |');
+    editor.insertBreak();
+    editor.insertText('| guide | Keep |');
+    Transforms.select(editor, {
+      anchor: { path: [2, 0], offset: 2 },
+      focus: { path: [2, 0], offset: 7 },
+    });
+    const event = paste('https://example.org/search?q=a|b');
+    act(() => feature.onPaste(event as never));
+
+    const html = composeTextMessage(editor, true, undefined)?.formatted_body?.replaceAll('\n', '');
+    expect(html).toContain('<td><a href="https://example.org/search?q=a%7Cb">guide</a></td>');
+    expect(html).toContain('<td>Keep</td>');
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+  });
+
   it.each([
     ['/notice', 'm.notice', true],
     ['/me', 'm.emote', true],

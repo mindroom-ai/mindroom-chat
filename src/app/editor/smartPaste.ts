@@ -1,4 +1,5 @@
 import {
+  createEditor,
   Editor,
   Element,
   Node,
@@ -15,18 +16,21 @@ import { find as findLinks } from 'linkifyjs';
 import type { DesktopPasteSource } from '../lib/desktopBridge';
 import { parseHttpUrl } from '../lib/httpUrl';
 import { stripBidiControls } from '../rich-text/linkDestination';
-import {
-  composerCodeBlockRanges,
-  renderComposerMarkdown,
-} from '../rich-text/markdown/composerMarkdown';
+import { composerCodeBlockRanges } from '../rich-text/markdown/composerMarkdown';
 import { LinkRule } from '../rich-text/markdown/inline/rules';
 import { HTML_ENTITY_START } from '../rich-text/markdown/utils';
 import { sealUndoBatch } from './history';
 import { codeBlockInput, inlineCode } from './input';
-import { findMessageCommand, sendsAsTyped } from './messageCommand';
-import { linkTags, textMarkTags } from './output';
+import { addsOnlyMarkdownLink } from './linkPasteHtml';
+import { findMessageCommand, sendsAsTyped, takeMessageCommand } from './messageCommand';
+import { linkTags, toMatrixCustomHTML } from './output';
 import { BlockType } from './types';
-import { createLinkElement, createParagraphElement, rangeTouchesCode } from './utils';
+import {
+  createLinkElement,
+  createParagraphElement,
+  rangeTouchesCode,
+  withInlineElements,
+} from './utils';
 
 // Only languages loaded by ReactPrism. VS Code mode IDs need not be Prism grammar names.
 const vscodeModes = new Set([
@@ -263,31 +267,13 @@ const startsWithPlainCommandPrefix = (editor: Editor): boolean => {
 };
 
 const markdownLinkDestination = (href: string): string => {
-  const escaped = href.replace(new RegExp(HTML_ENTITY_START, 'gi'), '\\&');
+  // A raw pipe would split a GFM table cell before the inline link can be parsed.
+  const escaped = href.replaceAll('|', '%7C').replace(new RegExp(HTML_ENTITY_START, 'gi'), '\\&');
   // Keep ordinary URLs readable, including balanced parentheses. Escape delimiters only when
   // the composer would not recognize the whole destination as written.
   return LinkRule.match(`[label](${escaped})`)?.[2] === escaped
     ? escaped
     : escaped.replace(/[()[\]]/g, '\\$&');
-};
-
-const canWrapMarkdownLabel = (
-  { source, from, to, block }: MarkdownSelectionRun,
-  label: string,
-  linkSchemes?: readonly string[]
-): boolean => {
-  // Use the send parser and the whole run, including reference definitions on other lines.
-  // A safe wrap adds just one non-nested anchor without changing any other rendered markup.
-  const probe = `https://link-paste.invalid/${crypto.getRandomValues(new Uint32Array(2)).join('-')}`;
-  const before = renderComposerMarkdown(source, linkSchemes, !block);
-  const wrapped = `${source.slice(0, from)}[${label}](${probe})${source.slice(to)}`;
-  const after = renderComposerMarkdown(wrapped, linkSchemes, !block);
-  const unwrapped = after.replace(
-    /(<a\b[^>]*>)([\s\S]*?)<\/a>/g,
-    (match, open: string, content: string) =>
-      open === `<a href="${probe}">` && !/<a\b/.test(content) ? content : match
-  );
-  return after !== unwrapped && unwrapped === before;
 };
 
 /** Find the link label's edges even when the selected spaces have different Slate marks. */
@@ -389,42 +375,43 @@ export const insertLinkPaste = (
           return `\\${character}`;
         })
       : part;
-    if (markdown && escaped !== node.text && textMarkTags(node).open) {
-      // Sending parses each marked leaf separately. The unmarked link delimiters split the
-      // leaf, so only wrap it if parsing the pieces preserves all of its Markdown (e.g. spoilers).
-      const skip = command && Path.equals(path, [0, 0]) ? command.length : 0;
-      const render = (source: string) => renderComposerMarkdown(source, linkSchemes, true);
-      const pieces = [node.text.slice(skip, startOffset), escaped, node.text.slice(endOffset)];
-      if (render(node.text.slice(skip)) !== pieces.map(render).join('')) return undefined;
-    }
     label.push({ ...node, text: escaped });
   }
+  const link = { ...createLinkElement(href, text), children: label };
+  const { open, close } = linkTags(link);
+  const destination = markdown ? markdownLinkDestination(href) : '';
+  const suffix = markdown ? `](${destination})` : '';
+  const insert = (draft: Editor) => {
+    Transforms.insertNodes(
+      draft,
+      markdown ? [{ text: '[' }, ...label, { text: suffix }] : link,
+      labelRange === selection ? undefined : { at: labelRange, select: true }
+    );
+    if (!markdown) Transforms.move(draft, { unit: 'offset' });
+  };
   if (markdown) {
-    const escapedLabel = label.map((leaf) => leaf.text).join('');
     if (
       someMarkdownSelectionRun(
         editor,
         labelRange,
-        (run) =>
-          markdownSelectionBypassesPaste(run, true) ||
-          !canWrapMarkdownLabel(run, escapedLabel, linkSchemes),
+        (run) => markdownSelectionBypassesPaste(run, true),
         command?.length
       )
     )
       return undefined;
+    // Slate transformations produce new nodes. Preview the same insertion off-editor so a
+    // rejected wrap cannot change the live selection, draft, or history.
+    const preview = withInlineElements(createEditor());
+    preview.children = editor.children;
+    preview.selection = selection;
+    insert(preview);
+    const render = (draft: Editor) =>
+      toMatrixCustomHTML(takeMessageCommand(draft.children).document, { markdown, linkSchemes });
+    if (!addsOnlyMarkdownLink(render(editor), render(preview), destination, linkSchemes))
+      return undefined;
   }
-  const link = { ...createLinkElement(href, text), children: label };
-  const { open, close } = linkTags(link);
-  const suffix = markdown ? `](${markdownLinkDestination(href)})` : '';
   if (exceedsBudget(markdown ? '[' + escapes + suffix : '', open + close)) return 'attachment';
-  HistoryEditor.withNewBatch(editor, () => {
-    Transforms.insertNodes(
-      editor,
-      markdown ? [{ text: '[' }, ...label, { text: suffix }] : link,
-      labelRange === selection ? undefined : { at: labelRange, select: true }
-    );
-    if (!markdown) Transforms.move(editor, { unit: 'offset' });
-  });
+  HistoryEditor.withNewBatch(editor, () => insert(editor));
   sealUndoBatch(editor);
   return 'inserted';
 };
