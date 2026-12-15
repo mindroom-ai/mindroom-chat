@@ -1,8 +1,15 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { getHomeserver, getPrimaryCredentials, hasPrimaryCredentials } from '../env';
 import { loginWithPassword } from '../helpers/auth';
 import { expectInsetScrollbar, expectScrollbarBounds } from '../helpers/insetScrollbar';
-import { createPrivateRoom, loginToMatrix, matrixFetch, sendRoomMessage } from '../helpers/matrix';
+import {
+  createPrivateRoom,
+  leaveAndForgetRoom,
+  loginToMatrix,
+  sendRoomMessage,
+  threadRelation,
+} from '../helpers/matrix';
+import { threadPath } from '../helpers/threadHistory';
 
 for (const viewport of [
   { width: 390, height: 844 },
@@ -46,24 +53,14 @@ for (const viewport of [
           generated_at: Date.now(),
           message_count: 1,
         },
-        'm.relates_to': {
-          rel_type: 'm.thread',
-          event_id: rootId,
-          is_falling_back: true,
-          'm.in_reply_to': { event_id: rootId },
-        },
+        ...threadRelation(rootId),
       });
       for (let index = 1; index <= 16; index += 1) {
         // eslint-disable-next-line no-await-in-loop
         await sendRoomMessage(homeserver, session.accessToken, roomId, {
           msgtype: 'm.text',
           body: `Design note ${index}: Messages should flow underneath the translucent summary.\nKeep the controls clear and easy to reach while reading the conversation.`,
-          'm.relates_to': {
-            rel_type: 'm.thread',
-            event_id: rootId,
-            is_falling_back: true,
-            'm.in_reply_to': { event_id: rootId },
-          },
+          ...threadRelation(rootId),
         });
       }
       await loginWithPassword(page, { homeserver, ...credentials });
@@ -72,19 +69,28 @@ for (const viewport of [
           window.history.pushState(null, '', url);
           window.dispatchEvent(new PopStateEvent('popstate'));
         },
-        `/home/${encodeURIComponent(roomId)}?threadId=${encodeURIComponent(rootId)}`
+        threadPath(roomId, rootId)
       );
-      const banner = page.locator('[data-thread-context-summary]').locator('xpath=../../../..');
-      const scroll = page.locator('[data-thread-count]').locator('xpath=../..');
+      const thread = page.getByTestId('thread-column');
+      const banner = thread.locator('[data-thread-context-banner]');
+      const summary = banner.locator('[data-thread-context-summary]');
+      const scroll = thread.locator('[data-thread-header-scroller]');
+      const footer = thread.locator('[data-footer-of="thread"]');
+      const composer = footer.locator('[data-editable-name="RoomInput"]');
+      const lastMessage = thread.getByText('Design note 16:', { exact: false });
+      const distanceFromBottom = () =>
+        scroll.evaluate(
+          (element) => element.scrollHeight - element.scrollTop - element.clientHeight
+        );
+      const clearanceBelowBanner = async (message: Locator) => {
+        const headerBox = (await banner.boundingBox())!;
+        const messageBox = (await message.boundingBox())!;
+        return messageBox.y - headerBox.y - headerBox.height;
+      };
       await expect(banner).toBeVisible();
-      await expect(page.getByText('Design note 16:', { exact: false })).toBeInViewport();
-      await expect
-        .poll(() =>
-          scroll.evaluate(
-            (element) => element.scrollHeight - element.scrollTop - element.clientHeight
-          )
-        )
-        .toBeLessThan(2);
+      await expect(summary).toBeVisible();
+      await expect(lastMessage).toBeInViewport();
+      await expect.poll(distanceFromBottom).toBeLessThan(2);
       const initialBanner = await banner.boundingBox();
       const viewportBox = await scroll.boundingBox();
       const roomHeader = page.locator('header').filter({ hasText: 'Design review' });
@@ -93,7 +99,6 @@ for (const viewport of [
       await expect(roomHeaderSurface).toHaveCSS('box-shadow', 'none');
       await expect(roomHeaderSurface).toHaveCSS('backdrop-filter', /^blur\(12px\)/);
       const roomHeaderBox = (await roomHeader.boundingBox())!;
-      const composer = page.locator('[data-slate-editor="true"]');
       const composerBox = (await composer.boundingBox())!;
       expect(initialBanner).not.toBeNull();
       expect(viewportBox).not.toBeNull();
@@ -115,15 +120,14 @@ for (const viewport of [
         )
         .toBeGreaterThan(initialBanner!.height);
 
-      await expectInsetScrollbar(page, scroll, banner, page.locator('[data-room-footer]'));
+      await expectInsetScrollbar(page, scroll, banner, footer);
 
-      await page.mouse.move(
-        viewportBox!.x + viewportBox!.width / 2,
-        initialBanner!.y + initialBanner!.height + 60
-      );
+      const centerX = viewportBox!.x + viewportBox!.width / 2;
+      const belowBannerY = initialBanner!.y + initialBanner!.height + 60;
+      await page.mouse.move(centerX, belowBannerY);
       await page.mouse.wheel(0, -10000);
       await expect.poll(() => scroll.evaluate((element) => element.scrollTop)).toBeLessThan(2);
-      const firstMessage = page.locator('[data-message-item="0"]');
+      const firstMessage = thread.locator('[data-message-item="0"]');
       await expect(firstMessage).toBeVisible();
       const firstBox = await firstMessage.boundingBox();
       expect(firstBox!.y, 'the first message can be read below the summary').toBeGreaterThanOrEqual(
@@ -131,10 +135,7 @@ for (const viewport of [
       );
       await scroll.getByRole('scrollbar').hover();
       await page.screenshot({ path: testInfo.outputPath('scrollbar-top.png') });
-      await page.mouse.move(
-        viewportBox!.x + viewportBox!.width / 2,
-        initialBanner!.y + initialBanner!.height + 60
-      );
+      await page.mouse.move(centerX, belowBannerY);
 
       const historyTarget = await scroll.evaluate((element) =>
         Math.min(380, (element.scrollHeight - element.clientHeight) / 2)
@@ -143,17 +144,11 @@ for (const viewport of [
       await expect
         .poll(() => scroll.evaluate((element) => element.scrollTop))
         .toBeGreaterThan(historyTarget - 2);
-      await expect
-        .poll(() =>
-          scroll.evaluate(
-            (element) => element.scrollHeight - element.scrollTop - element.clientHeight
-          )
-        )
-        .toBeGreaterThan(100);
+      await expect.poll(distanceFromBottom).toBeGreaterThan(100);
       await expect
         .poll(async () => (await banner.boundingBox())!.y)
         .toBeCloseTo(initialBanner!.y, 0);
-      const rowsBehindBanner = await page.locator('[data-message-item]').evaluateAll(
+      const rowsBehindBanner = await thread.locator('[data-message-item]').evaluateAll(
         (rows, box) =>
           rows.filter((row) => {
             const rect = row.getBoundingClientRect();
@@ -167,19 +162,48 @@ for (const viewport of [
       await expect(
         page.getByRole('button', { name: /^(Expand|Collapse) all long messages$/ })
       ).toHaveCount(0);
-      const footer = page.locator('[data-room-footer]');
       const emptyFooterHeight = (await footer.boundingBox())!.height;
+      const draft = 'Draft line one\nDraft line two\nDraft line three\nDraft line four';
       const clearComposer = async () => {
-        // Let selectionchange reach Slate before deleting the selected text.
-        await composer.press('ControlOrMeta+A', { delay: 80 });
-        await composer.press('Backspace');
+        // Wait for the browser to deliver the full editor selection before deleting it.
+        const handoff = await composer.evaluateHandle(
+          (editor, expected) => {
+            const doc = editor.ownerDocument;
+            const watch = new AbortController();
+            const onSelection = () => {
+              const range = doc.getSelection();
+              if (doc.activeElement !== editor || !range || range.isCollapsed) return;
+              if (!editor.contains(range.anchorNode) || !editor.contains(range.focusNode)) return;
+              if (range.toString().replace(/\s+/g, '') === expected) watch.abort();
+            };
+            doc.addEventListener('selectionchange', onSelection, { signal: watch.signal });
+            return watch;
+          },
+          draft.replace(/\s+/g, '')
+        );
+        try {
+          await composer.press('ControlOrMeta+a');
+          await expect.poll(() => handoff.evaluate((watch) => watch.signal.aborted)).toBe(true);
+          await composer.press('Backspace');
+        } finally {
+          await handoff.evaluate((watch) => watch.abort());
+          await handoff.dispose();
+        }
+        // Slate's placeholder is not draft text. Check deletion before leaving the editor.
+        await expect
+          .poll(async () =>
+            (await composer.locator('[data-slate-string]').allTextContents()).join('')
+          )
+          .toBe('');
+        await composer.blur();
         await expect
           .poll(async () => (await footer.boundingBox())!.height)
           .toBeCloseTo(emptyFooterHeight, 0);
       };
       const growComposer = async () => {
         const previousHeight = (await footer.boundingBox())!.height;
-        await composer.fill('Draft line one\nDraft line two\nDraft line three\nDraft line four');
+        await composer.fill(draft);
+        await expect(composer).toContainText('Draft line four');
         await expect
           .poll(async () => (await footer.boundingBox())!.height)
           .toBeGreaterThan(previousHeight);
@@ -200,77 +224,50 @@ for (const viewport of [
         .toBeCloseTo(historyTop, 0);
       await clearComposer();
       await expectScrollbarBounds(scroll, banner, footer);
+      await expect
+        .poll(() => scroll.evaluate((element) => element.scrollTop))
+        .toBeCloseTo(historyTop, 0);
       await page.mouse.move(viewport.width - 2, viewport.height - 2);
       await scroll.getByRole('scrollbar').hover();
       await page.screenshot({ path: testInfo.outputPath('thread-overlay.png') });
 
       await page.getByRole('button', { name: 'Jump to Latest', exact: true }).click();
-      await expect
-        .poll(() =>
-          scroll.evaluate(
-            (element) => element.scrollHeight - element.scrollTop - element.clientHeight
-          )
-        )
-        .toBeLessThan(2);
+      await expect.poll(distanceFromBottom).toBeLessThan(2);
       await growComposer();
-      await expect
-        .poll(() =>
-          scroll.evaluate(
-            (element) => element.scrollHeight - element.scrollTop - element.clientHeight
-          )
-        )
-        .toBeLessThan(2);
-      const lastMessage = page.getByText('Design note 16:', { exact: false });
+      await expect.poll(distanceFromBottom).toBeLessThan(2);
       const lastBox = (await lastMessage.boundingBox())!;
-      expect(lastBox.y + lastBox.height).toBeLessThanOrEqual(
-        (await page.locator('[data-room-footer]').boundingBox())!.y
-      );
+      expect(lastBox.y + lastBox.height).toBeLessThanOrEqual((await footer.boundingBox())!.y);
       await clearComposer();
+      await expect.poll(distanceFromBottom).toBeLessThan(2);
 
       await scroll.getByRole('scrollbar').hover();
       await page.screenshot({ path: testInfo.outputPath('scrollbar-bottom.png') });
       await banner.getByRole('button', { name: 'Resolve', exact: true }).click();
-      await expect(banner.getByRole('button', { name: 'Resolved', exact: true })).toBeVisible();
+      const resolved = banner.getByRole('button', { name: 'Resolved', exact: true });
+      await expect(resolved).toBeVisible();
+      await expect(resolved).toBeEnabled();
       if (viewport.width === 390) {
         await page.setViewportSize({ width: 390, height: 568 });
-        await expect(
-          banner.getByRole('button', { name: 'Resolved', exact: true })
-        ).toBeInViewport();
+        await expect(resolved).toBeInViewport();
         await expectScrollbarBounds(scroll, banner, footer);
       }
-      await page.mouse.move(viewportBox!.x + viewportBox!.width / 2, 300);
+      await page.mouse.move(centerX, 300);
       await page.mouse.wheel(0, -10000);
       await expect.poll(() => scroll.evaluate((element) => element.scrollTop)).toBeLessThan(2);
-      await expect
-        .poll(async () => {
-          const headerBox = (await banner.boundingBox())!;
-          const rootBox = (await firstMessage.boundingBox())!;
-          return rootBox.y - headerBox.y - headerBox.height;
-        })
-        .toBeGreaterThanOrEqual(0);
-      const targetMessage = page.locator('[data-message-item="4"]');
+      await expect.poll(() => clearanceBelowBanner(firstMessage)).toBeGreaterThanOrEqual(0);
+      const targetMessage = thread.locator('[data-message-item="4"]');
       await targetMessage.evaluate((element) => element.scrollIntoView({ block: 'start' }));
-      await expect
-        .poll(async () => {
-          const headerBox = (await banner.boundingBox())!;
-          const targetBox = (await targetMessage.boundingBox())!;
-          return targetBox.y - headerBox.y - headerBox.height;
-        })
-        .toBeGreaterThanOrEqual(0);
-      await banner.getByRole('button').first().click();
+      await expect.poll(() => clearanceBelowBanner(targetMessage)).toBeGreaterThanOrEqual(0);
+      await banner.getByRole('button', { name: 'Back', exact: true }).click();
+      await expect(thread).toBeHidden();
       await expect(page.locator('[data-thread-context-summary]')).toHaveCount(0);
       expect(errors).toEqual([]);
     } finally {
-      await matrixFetch(homeserver, `/rooms/${encodeURIComponent(roomId)}/leave`, {
-        method: 'POST',
-        accessToken: session.accessToken,
-        body: '{}',
-      });
-      await matrixFetch(homeserver, `/rooms/${encodeURIComponent(roomId)}/forget`, {
-        method: 'POST',
-        accessToken: session.accessToken,
-        body: '{}',
-      });
+      try {
+        await leaveAndForgetRoom(homeserver, session.accessToken, roomId);
+      } catch (error) {
+        expect.soft(error, 'Local fixture cleanup').toBeUndefined();
+      }
     }
   });
 }
