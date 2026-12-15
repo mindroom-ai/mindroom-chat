@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
-import { useAtomValue, useSetAtom } from 'jotai';
+import { useEffect, useRef } from 'react';
+import { useAtomValue } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { KnownMembership, type MatrixClient } from 'matrix-js-sdk';
@@ -25,12 +25,10 @@ const invitedRoomIds = (mx: MatrixClient): string[] =>
     .map((room) => room.roomId);
 
 /**
- * Chimes and shows a system notification for each new invite. Invites the client already had
- * when it started, or when the account switched, are not new: the list is reset to the current
- * client's invites first, since it may still hold the previous account's. Neither are the invites
- * of the first sync from the server, which catches up on the time before this start. One tab of
- * the browser announces each invite; the claim ends when the invite leaves the list, so a later
- * invite to the same room is new again, or after as long as a message may take to notify.
+ * Chimes and shows a system notification for each new invite. The shell binds the list before
+ * mounting this for an account. Invites already present or caught up by the first server sync
+ * are not new. One tab announces each invite; the claim lasts until the invite leaves the list
+ * or until as much time has passed as a message may take to notify.
  */
 export function InviteNotifications() {
   const client = useMatrixClient();
@@ -39,41 +37,24 @@ export function InviteNotifications() {
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
   const invites = useAtomValue(allInvitesAtom);
-  const setInvites = useSetAtom(allInvitesAtom);
   const [showNotifications] = useSetting(settingsAtom, 'showNotifications');
   const [notificationSounds] = useSetting(settingsAtom, 'isNotificationSounds');
   const synced = useServerSyncApplied(client);
   const seen = useRef<Set<string>>(new Set());
-  const previous = useRef<readonly string[]>([]);
-  // The list as rendered before the baseline; its stale entries are never treated as new.
-  const stale = useRef<readonly string[]>(undefined);
 
-  useLayoutEffect(() => {
-    const baseline = invitedRoomIds(client);
-    seen.current = new Set(baseline);
-    previous.current = baseline;
-    stale.current = invites;
-    setInvites({ type: 'INITIALIZE', rooms: baseline });
-    // Only a client change resets the baseline; `invites` is read for the stale marker alone.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client, setInvites]);
-
+  // React can render the last catch-up invites and the first server sync together.
   useEffect(() => {
     if (synced) invitedRoomIds(client).forEach((roomId) => seen.current.add(roomId));
   }, [client, synced]);
 
   useEffect(() => {
-    if (invites === stale.current) return;
-    const before = new Set(previous.current);
-    previous.current = invites;
     const current = new Set(invites);
     const userId = client.getUserId() ?? '';
     // A room that left the list can invite again later, and then it is new again.
     const left = [...seen.current].filter((roomId) => !current.has(roomId));
-    left.forEach((roomId) => seen.current.delete(roomId));
     if (left.length > 0) forgetNotified(userId, left.map(inviteKey));
-    const added = invites.filter((roomId) => !before.has(roomId) && !seen.current.has(roomId));
-    added.forEach((roomId) => seen.current.add(roomId));
+    const added = invites.filter((roomId) => !seen.current.has(roomId));
+    seen.current = current;
     if (!synced || added.length === 0) return;
 
     raiseOnce(

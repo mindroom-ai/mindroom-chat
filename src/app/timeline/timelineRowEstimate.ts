@@ -43,7 +43,6 @@ import {
 import { isRecord } from '../lib/isRecord';
 import { matchesEnum } from '../lib/matchesEnum';
 import { countWrappedLines } from '../lib/textWrap';
-import { inSameDay } from '../lib/time';
 import {
   isPollRelationEventType,
   isPollStartEventType,
@@ -73,7 +72,7 @@ import {
 import { peekUrlPreview } from '../messages/url-preview/urlPreviewCache';
 import { estimateUrlPreviewRowPx } from '../messages/url-preview/urlPreviewHeight';
 import type { MessageLinkCard } from '../plugins/messageLinks';
-import { genuineReplyEventId, startsAuthorGroup } from './timelineRowFold';
+import { genuineReplyEventId, startsAuthorGroup, startsTimelineDay } from './timelineRowFold';
 
 /* Pre-mount row height estimates from CSS/component invariants (Folds T400 22 px, MessageBase 8 px,
  * SenderLine 22/44 px, ModelBadge 94/114 px, ReadingLayout stacked header 64/68 px,
@@ -318,6 +317,7 @@ type AttachmentMember = {
 
 export type MessageRowEstimateOptions = {
   compact: boolean;
+  chronologicalRoom?: boolean;
   readingLayout?: boolean;
   wrapChars?: number;
   coarsePointer?: boolean;
@@ -726,14 +726,20 @@ export const estimateThreadRowHeight = (
     bodyPx = memberPx(caption) + filePx;
   }
   if (replyId && replyId !== above?.getId()) bodyPx += ROW.reply;
-  const dayPx = above && !inSameDay(above.getTs(), event.getTs()) ? DAY_DIVIDER_ESTIMATE_PX : 0;
-  if (opts.compact || entry.isSummaryMarker || (!startsAuthorGroup(above, event) && !entry.ownRun))
-    return bodyPx + dayPx;
+  // Chronological rooms price dividers separately: a day can also start with a notice or fold.
+  const dayPx =
+    !opts.chronologicalRoom && startsTimelineDay(event, above) ? DAY_DIVIDER_ESTIMATE_PX : 0;
+  if (opts.compact || entry.isSummaryMarker) return bodyPx + dayPx;
+  // The chronological room trims 2 px on each side of the body and halves the default
+  // 16 px author-group gap. The same sender's rows already had no gap to halve.
+  const rowPx = bodyPx - (opts.chronologicalRoom ? 4 : 0);
+  if (!startsAuthorGroup(above, event) && !entry.ownRun) return rowPx + dayPx;
   const ptr = opts.coarsePointer ? 'coarse' : 'fine';
+  const gapSaved = opts.chronologicalRoom ? 8 : 0;
   // The full-width body sits below the header; the inline model badge doesn't add height.
-  if (opts.readingLayout) return bodyPx + PTR.readingHeader[ptr] + dayPx;
+  if (opts.readingLayout) return rowPx + PTR.readingHeader[ptr] + dayPx - gapSaved;
   const minPx = (entry.hasModelBadge ? PTR.modelMin : PTR.authorMin)[ptr];
-  return Math.max(minPx, bodyPx + PTR.header[ptr]) + dayPx;
+  return Math.max(minPx, rowPx + PTR.header[ptr]) + dayPx - gapSaved;
 };
 
 /** A room row in Modern/Bubble layout: state notices, messages with header/ModelBadge/badge/day divider. */

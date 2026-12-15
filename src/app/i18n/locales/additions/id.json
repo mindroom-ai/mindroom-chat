@@ -1774,6 +1774,15 @@
       "messageReactionActions": {
         "reactionFailed": "Reaksi Anda tidak dapat diubah. Coba lagi."
       },
+      "pinHistory": {
+        "pinnedBy": "{{name}} menyematkan pesan",
+        "pinned": "Sebuah pesan disematkan",
+        "previewBy": "{{author}}: {{preview}}",
+        "messageBy": "Pesan dari {{author}}",
+        "loading": "Memuat pesan…",
+        "unavailable": "Pesan tidak tersedia",
+        "pinListUpdated": "Pesan yang disematkan diperbarui"
+      },
       "mindroomRoomPinMenu": {
         "jumpToMessageFrom": "Lompat ke pesan dari {{name}}"
       },

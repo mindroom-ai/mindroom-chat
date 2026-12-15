@@ -1,6 +1,7 @@
 import { chromium, expect, test, type Browser, type BrowserContextOptions } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { COMPACT_VIEW, expectCompactCardCount } from '../helpers/compactCards';
+import { seedSettings } from '../helpers/designChoices';
 import {
   agentReply,
   buildBusyThreadRoom,
@@ -85,6 +86,7 @@ test.describe('scrolling a room with many agent threads', () => {
         // Chromium's synthetic touch gestures do not scroll the list at a reading pace, so a phone
         // moves it by a finger's speed from inside the page, in both engines.
         const input: ScrollInput = viewport === 'desktop' ? 'wheel' : 'drag';
+        await seedSettings(page, { hideThreadFilterBar: false });
         await loginWithPassword(page, {
           homeserver: DISPOSABLE_HOMESERVER,
           username: room.reader.username,

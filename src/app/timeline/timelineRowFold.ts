@@ -81,6 +81,12 @@ export const rowOwnsDate = (
   undatedBreak: boolean
 ): event is MatrixEvent => !undatedBreak && !!event?.getId() && !isRowlessTimelineEvent(event);
 
+export const startsTimelineDay = (
+  event: MatrixEvent,
+  above: MatrixEvent | undefined,
+  showFirstDate = false
+): boolean => (above ? !inSameDay(above.getTs(), event.getTs()) : showFirstDate);
+
 /**
  * The reply quote state after a row. `targetId` is the displayed row ID that the rows down to
  * `rowId` all reply to, starting right below it: a message, the router's transcript, and the agent's
@@ -138,6 +144,7 @@ const primeReplyRun = (
   isSkipped: (event: MatrixEvent) => boolean,
   isQuietMarker: (event: MatrixEvent) => boolean,
   isBreakRow: (index: number) => boolean,
+  hasContentAfter: (event: MatrixEvent) => boolean,
   resolveReplyTarget: ReplyTargetResolver
 ): ReplyRun => {
   const markerIds: string[] = [];
@@ -146,6 +153,7 @@ const primeReplyRun = (
   for (let above = index - 1; above >= 0 && !isBreakRow(above); above -= 1) {
     const event = getEvent(above);
     if (showsRow(event, isSkipped)) {
+      if (hasContentAfter(event)) break;
       if (rowId !== undefined && event.getId() === targetId) {
         return { rowId, targetId, markerIds: markerIds.reverse() };
       }
@@ -171,6 +179,8 @@ type FoldOptions = {
   getEvent: (index: number) => MatrixEvent | undefined;
   /** Events that render nothing and do not count as the row above the next one. */
   isSkipped: (event: MatrixEvent) => boolean;
+  /** Visible content after a row interrupts grouping, but has no timeline position of its own. */
+  hasContentAfter?: (event: MatrixEvent) => boolean;
   /** The row that displays a reply's target, possibly a grouped attachment send's anchor. */
   resolveReplyTarget?: ReplyTargetResolver;
   /** Position of a row's event in the loaded timeline, for the unread divider. */
@@ -193,6 +203,8 @@ type FoldOptions = {
   /** Silent audit folds display their own date, unlike membership breaks. */
   isDatedFold?: (index: number) => boolean;
   getDatedRowBeforeWindow?: () => MatrixEvent | undefined;
+  /** Put a date over the first day, even if the room only has one day of messages. */
+  showFirstDate?: boolean;
 };
 
 /** The next row with output after `index`, or undefined past the loaded events. */
@@ -230,6 +242,7 @@ export const foldTimelineRowContexts = ({
   indexes,
   getEvent,
   isSkipped,
+  hasContentAfter = () => false,
   resolveReplyTarget = (eventId) => eventId,
   getAbsoluteIndex,
   readUptoAbsoluteIndex,
@@ -239,6 +252,7 @@ export const foldTimelineRowContexts = ({
   isFoldBreak = () => false,
   isDatedFold = () => false,
   getDatedRowBeforeWindow,
+  showFirstDate = false,
 }: FoldOptions): Map<number, TimelineRowContext> => {
   const contexts = new Map<number, TimelineRowContext>();
   const firstIndex = indexes[0];
@@ -310,12 +324,14 @@ export const foldTimelineRowContexts = ({
   let above: MatrixEvent | undefined;
   let aboveHasRow = false;
   let dayChanged = false;
+  let dateAbove = showFirstDate ? previousDatedRow(Math.max(before, 0)) : undefined;
   let replyRun = primeReplyRun(
     getEvent,
     before,
     isSkipped,
     isQuietMarker,
     isBreakRow,
+    hasContentAfter,
     resolveReplyTarget
   );
   let quietRun: number[] = [];
@@ -338,10 +354,10 @@ export const foldTimelineRowContexts = ({
       endQuietRun();
       const absoluteIndex = getAbsoluteIndex?.(index);
       const dated = isDatedFold(index);
-      const previous = dated ? previousDatedRow(index) : undefined;
+      const previous = dated ? (showFirstDate ? dateAbove : previousDatedRow(index)) : undefined;
       contexts.set(index, {
         collapse: false,
-        dayDivider: !!previous && !inSameDay(previous.getTs(), event.getTs()),
+        dayDivider: dated && startsTimelineDay(event, previous, showFirstDate),
         unreadDivider: shouldRenderUnreadDividerAt({
           readUptoAbsoluteIndex,
           eventAbsoluteIndex: absoluteIndex,
@@ -350,6 +366,7 @@ export const foldTimelineRowContexts = ({
       });
       if (absoluteIndex !== undefined) lastRowAbsoluteIndex = absoluteIndex;
       if (dated) {
+        dateAbove = event;
         above = event;
         dayChanged = false;
       } else above ??= event;
@@ -358,6 +375,7 @@ export const foldTimelineRowContexts = ({
     } else if (event?.getId() && !isSkipped(event)) {
       if (above && !inSameDay(above.getTs(), event.getTs())) dayChanged = true;
       const hasRow = !isRowlessTimelineEvent(event);
+      const insertsAfter = hasRow && hasContentAfter(event);
       const absoluteIndex = getAbsoluteIndex?.(index);
       const groupsWithAbove =
         hasRow &&
@@ -378,11 +396,13 @@ export const foldTimelineRowContexts = ({
         inPlaceReplyEventId: hasRow
           ? inPlaceReplyEventId(replyRun, event, resolveReplyTarget)
           : undefined,
-        dayDivider: hasRow && dayChanged,
+        dayDivider:
+          hasRow && (showFirstDate ? startsTimelineDay(event, dateAbove, true) : dayChanged),
         unreadDivider,
       };
       contexts.set(index, context);
       if (hasRow) {
+        dateAbove = event;
         const marker = isRunMarker(event);
         const joinsRun =
           marker &&
@@ -394,12 +414,17 @@ export const foldTimelineRowContexts = ({
         if (marker) quietRun.push(index);
         dayChanged = false;
         if (absoluteIndex !== undefined) lastRowAbsoluteIndex = absoluteIndex;
-        replyRun = isQuietMarker(event)
-          ? passMarker(replyRun, event)
-          : continueReplyRun(replyRun, event, resolveReplyTarget);
+        if (insertsAfter) {
+          endQuietRun();
+          replyRun = {};
+        } else {
+          replyRun = isQuietMarker(event)
+            ? passMarker(replyRun, event)
+            : continueReplyRun(replyRun, event, resolveReplyTarget);
+        }
       }
       above = event;
-      aboveHasRow = hasRow;
+      aboveHasRow = hasRow && !insertsAfter;
     }
   }
   endQuietRun();
