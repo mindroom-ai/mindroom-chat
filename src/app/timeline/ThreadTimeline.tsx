@@ -349,7 +349,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           backController.reset();
           startOpenAtLatest();
         },
-        resetAfterLeave: () => backController.reset(),
         requestLatestPin: () => {
           if (requestThreadOpenBottomPin()) pinnedAtLatest();
         },

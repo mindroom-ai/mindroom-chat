@@ -65,7 +65,7 @@ const fixture = (renderedEvents: MatrixEvent[] = [], failedOpen = false) => {
       }),
       getEvents: vi.fn(() => []),
     },
-    viewport: { resetForOpen: vi.fn(), resetAfterLeave: vi.fn(), requestLatestPin: vi.fn() },
+    viewport: { resetForOpen: vi.fn(), requestLatestPin: vi.fn() },
   };
   const thread = {
     events: [new MatrixEvent({ event_id: '$root' })],

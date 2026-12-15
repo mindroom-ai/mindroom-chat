@@ -139,7 +139,7 @@ const bindListeners = <E extends string>(
 const useConfirmedSdkThreadReplyCount = (
   room: Room | undefined,
   thread: Thread | null | undefined,
-  threadId: string | undefined,
+  threadId: string,
   timelineRevision: number,
   enabled: boolean
 ) => {
@@ -168,7 +168,7 @@ const useConfirmedSdkThreadReplyCount = (
   ]);
 
   useLayoutEffect(() => {
-    if (!enabled || !threadId) return undefined;
+    if (!enabled) return undefined;
     const stopThread = bindListeners<ThreadEvent.Update | ThreadEvent.NewReply>(thread, [
       [ThreadEvent.Update, invalidate],
       [ThreadEvent.NewReply, invalidate],
@@ -256,7 +256,6 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
       | undefined;
     let nextRequestId = 0;
     let editResetEpoch = 0;
-    let didStartOpen = false;
     const readPending = () => (pending?.route === routeRef.current ? pending : undefined);
     const targets: ThreadTargetCommands = {
       getPending: () => readPending()?.target,
@@ -288,31 +287,17 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         publish((current) => ({ ...current, targetRevision: current.targetRevision + 1 }));
       },
     };
-    const reset = (latestPending = false, firstPaintHeld = false, openInFlight = false) => {
-      const epoch = ++editResetEpoch;
-      pending = undefined;
-      publish((current) => ({
-        ...resetOpenState(current, current.generation),
-        openInFlight,
-        editResetEpoch: epoch,
-        latestPending,
-        firstPaintHeld,
-      }));
-    };
     const notifyEventsChanged = () => {
       publish((current) => ({ ...current, timelineRevision: current.timelineRevision + 1 }));
     };
-    const refreshLatest: ThreadSessionCommands['refreshLatest'] = async (
-      threadId,
-      runtime,
-      options
-    ) => {
+    const refreshLatest: ThreadSessionCommands['refreshLatest'] = async (threadId, runtime) => {
       const shouldAbortRefresh = () => {
         const current = routeRef.current;
-        if (!lifetime.current.alive || current.roomId !== runtime.room.roomId) return true;
-        return options?.allowWhenThreadClosed
-          ? !!current.threadId && current.threadId !== threadId
-          : current.threadId !== threadId;
+        return (
+          !lifetime.current.alive ||
+          current.roomId !== runtime.room.roomId ||
+          current.threadId !== threadId
+        );
       };
       const result = await refreshLatestThreadSlice(
         {
@@ -320,8 +305,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
           persistThreadEventCache: runtime.beginCacheWrite(),
           shouldAbortRefresh,
         },
-        threadId,
-        options
+        threadId
       );
       if (!result || shouldAbortRefresh()) return false;
       if (result.events.length > 0) runtime.render.append(threadId, result.events);
@@ -338,7 +322,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
     const commands: ThreadSessionCommands = {
       captureLease: () => {
         const current = routeRef.current;
-        if (!lifetime.current.alive || !runtimeRef.current || !current.threadId) return undefined;
+        if (!lifetime.current.alive || !runtimeRef.current) return undefined;
         return {
           roomId: current.roomId,
           threadId: current.threadId,
@@ -398,7 +382,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
       },
       confirmBackwardRecovery: (thread) => {
         const { threadId } = routeRef.current;
-        if (!threadId || runtimeRef.current?.room.getThread(threadId) !== thread) return;
+        if (runtimeRef.current?.room.getThread(threadId) !== thread) return;
         const live = thread.getUnfilteredTimelineSet().getLiveTimeline();
         const start = getFirstLinkedTimeline(live, Direction.Backward);
         if (typeof start.getPaginationToken(Direction.Backward) !== 'string') return;
@@ -415,28 +399,29 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
         if (routeRef.current.threadId !== threadId) return;
         publish((current) => ({ ...current, tailLoaded: true }));
       },
-      leaveThread: (runtime) => {
-        runtimeRef.current = undefined;
-        if (!didStartOpen) return;
-        didStartOpen = false;
-        reset();
-        runtime.viewport.resetAfterLeave();
-        runtime.render.reset(undefined);
-      },
       startOpen: (runtime, deferWork) => {
         const openRoute = routeRef.current;
         const { threadId, eventId } = openRoute;
-        if (!threadId) return () => undefined;
         const { generation } = lifetime.current;
         runtimeRef.current = runtime;
-        didStartOpen = true;
         const { room, mx, render, viewport, debugTraceId } = runtime;
         const shouldScrollToLatestOnOpen = !eventId;
         logTimelineDebug(debugTraceId, 'thread-open-start', { shouldScrollToLatestOnOpen });
         viewport.resetForOpen();
+        const reset = (latestPending = false, firstPaintHeld = false, openInFlight = false) => {
+          const epoch = ++editResetEpoch;
+          pending = undefined;
+          publish((current) => ({
+            ...resetOpenState(current, current.generation),
+            openInFlight,
+            editResetEpoch: epoch,
+            latestPending,
+            firstPaintHeld,
+          }));
+          render.reset(threadId);
+        };
         if (isLocalEchoEventId(threadId)) {
           reset();
-          render.reset(threadId);
           const localRoot = room.findEventById(threadId);
           if (localRoot) render.append(threadId, [localRoot]);
           logTimelineDebug(debugTraceId, 'thread-open-complete', { skipNetworkBootstrap: true });
@@ -504,10 +489,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
             scheduleWarmContent();
           },
         });
-        const resetForOpen = () => {
-          reset(shouldScrollToLatestOnOpen, firstPaint.held, true);
-          render.reset(threadId);
-        };
+        const resetForOpen = () => reset(shouldScrollToLatestOnOpen, firstPaint.held, true);
         // The paint hold is urgent: partial cached/SDK rows must not flash. Other opening
         // state is not part of the click and can render without blocking the slide.
         if (firstPaint.held) resetForOpen();
@@ -802,7 +784,7 @@ export const useThreadSession = (route: ThreadRoute): ThreadSession => {
     timelineRevision,
     targetRevision,
   } = state;
-  const thread = route.threadId ? runtimeRef.current?.room.getThread(route.threadId) : undefined;
+  const thread = runtimeRef.current?.room.getThread(route.threadId);
   const backwardStart = readBackwardStart(thread);
   const loadError = !!failedBackward;
   useLayoutEffect(() => {
