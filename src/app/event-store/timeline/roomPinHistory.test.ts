@@ -158,7 +158,10 @@ describe('import history', () => {
       const original = message('$original', -20);
       const next = message('$next', 10);
       const pinnedHere = { ...pin, after: '$original' };
-      original.makeRedacted(new MatrixEvent({ type: 'm.room.redaction', redacts: '$original' }), room);
+      original.makeRedacted(
+        new MatrixEvent({ type: 'm.room.redaction', redacts: '$original' }),
+        room
+      );
       for (const event of [original, next]) timelineSet.addLiveEvent(event, { addToState: false });
       const visible = [{ event: next, absoluteIndex: 1 }];
       const canUseHiddenAnchor = (event: MatrixEvent) => event.isRedacted();

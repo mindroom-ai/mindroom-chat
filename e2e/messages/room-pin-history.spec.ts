@@ -173,8 +173,8 @@ for (const view of ['threaded', 'classic'] as const) {
     await expect(threadRow).toBeInViewport();
     await expect(threadRow).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await page.goto(roomPath);
-    await expect(row(reply)).toHaveCount(view === 'classic' ? 1 : 0);
     await expect(atOriginal).toContainText('wooden box');
+    await expect(row(reply)).toHaveCount(view === 'classic' ? 1 : 0);
     await redactEvent(HS, river.token, roomId, original);
     await expect(card.filter({ hasText: 'A message was pinned' })).toContainText(
       'This message has been deleted'

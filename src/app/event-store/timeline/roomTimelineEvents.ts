@@ -74,7 +74,8 @@ export const isRenderableEvent = (
   }
 
   // The chronological presentation decides which exact batches Show hidden can inspect.
-  if (isPinnedState(mEvent)) return !threadId && (showHiddenEvents || addedPinIds(mEvent).length > 0);
+  if (isPinnedState(mEvent))
+    return !threadId && (showHiddenEvents || addedPinIds(mEvent).length > 0);
   if (!KNOWN_EVENT_TYPES.has(mEvent.getType()) && !showHiddenEvents) return false;
 
   if (!KNOWN_EVENT_TYPES.has(mEvent.getType()) && typeof mEvent.getStateKey() !== 'string') {

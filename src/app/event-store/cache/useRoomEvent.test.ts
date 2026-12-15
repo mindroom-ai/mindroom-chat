@@ -1,9 +1,10 @@
 import React, { useEffect } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { ClientEvent, createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { act, create } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useRoomEvent } from './useRoomEvent';
+import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { usePinnedThreadEvents } from '../../threads/usePinnedThreadEvents';
 
 const pins = vi.hoisted(() => ({ ids: ['$old', '$reply', '$deleted'] }));
@@ -137,6 +138,72 @@ describe('useRoomEvent', () => {
       }
     }
   );
+
+  it('refreshes for synced edits outside the timeline, scoped to the mounted room and target', async () => {
+    const alice = '@alice:example.org';
+    const first = new Room('!first:example.org', matrixClientMock, alice);
+    const second = new Room('!second:example.org', matrixClientMock, alice);
+    const edit = (room: Room, target: string, n: number) =>
+      new MatrixEvent({
+        ...makeRawEvent(`$edit-${n}`),
+        room_id: room.roomId,
+        sender: alice,
+        origin_server_ts: n,
+        content: {
+          'm.relates_to': { rel_type: 'm.replace', event_id: target },
+          'm.new_content': { body: 'Updated reply' },
+        },
+      });
+    const stop = keepSyncedEdits(matrixClientMock);
+    fetchRoomEventMock.mockImplementation((roomId: string, id: string) =>
+      Promise.resolve({ ...makeRawEvent(id), room_id: roomId })
+    );
+    const queryClient = new QueryClient();
+    const resetQueries = vi.spyOn(queryClient, 'resetQueries');
+    const onEvent = vi.fn();
+    const mount = (room: Room) =>
+      React.createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        React.createElement(EventProbe, {
+          room,
+          eventId: '$reply',
+          onEvent,
+          options: { current: true },
+        })
+      );
+    let renderer: ReturnType<typeof create> | undefined;
+    try {
+      await act(async () => {
+        renderer = create(mount(first));
+      });
+      await act(async () => {
+        matrixClientMock.emit(ClientEvent.Event, edit(first, '$reply', 1));
+        await flushAsyncWork();
+      });
+      expect(resetQueries).toHaveBeenCalledTimes(1);
+      expect(fetchRoomEventMock).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        renderer?.update(mount(second));
+      });
+      await act(async () => {
+        matrixClientMock.emit(ClientEvent.Event, edit(first, '$reply', 2));
+        matrixClientMock.emit(ClientEvent.Event, edit(second, '$other', 3));
+        await flushAsyncWork();
+      });
+      expect(resetQueries).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        matrixClientMock.emit(ClientEvent.Event, edit(second, '$reply', 4));
+        await flushAsyncWork();
+      });
+      expect(resetQueries).toHaveBeenCalledTimes(2);
+      expect(fetchRoomEventMock).toHaveBeenLastCalledWith(second.roomId, '$reply');
+    } finally {
+      act(() => renderer?.unmount());
+      stop();
+      queryClient.clear();
+    }
+  });
 
   it('skips reading a pin from IndexedDB without an active session', async () => {
     pins.ids = ['$old'];
