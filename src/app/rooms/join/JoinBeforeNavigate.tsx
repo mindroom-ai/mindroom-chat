@@ -1,7 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { Avatar, Box, Button, Icon, Icons, Spinner, Text, color, config } from 'folds';
 import { Trans, useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   ClientEvent,
   EventType,
@@ -17,6 +17,7 @@ import { Page, PageHeader } from '../../ui/page/Page';
 import { PhoneBackButton } from '../../ui/page/PhoneBackButton';
 import { RoomAvatar } from '../../avatars/RoomAvatar';
 import { RoomSummaryLoader, type RoomSummaryState } from '../RoomSummaryLoader';
+import { knownPreviewName, previewName } from '../roomPreviewName';
 import { useLocalRoomSummary } from '../useLocalRoomSummary';
 import { RoomAccessControl } from '../RoomAccessControl';
 import { JoinFailure } from '../JoinFailure';
@@ -31,12 +32,14 @@ import { mxcUrlToHttp } from '../../matrix/mediaUrl';
 import { nameInitials } from '../../lib/common';
 import { Membership } from '../../matrix/types/room';
 import { getMemberDisplayName } from '../../matrix/room';
-import { getDirectPath, getHomePath, getSpacePath } from '../../routes/pathUtils';
+import { getHomePath } from '../../routes/pathUtils';
 import { previousHistoryOrigin, showsRoom } from '../../routes/historyStack';
-import { useDirectSelected } from '../../routes/useDirectSelected';
+import { sectionPathOf, usePendingRoomExit, useRoomExit } from '../../navigation/useRoomExit';
+import { routeSegment } from '../../navigation/useRoomRouteParams';
+import { isJoinedRoom } from '../../navigation/routeVisibility';
 import { useSelectedSpace } from '../../navigation/useSelectedSpace';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
-import { getCanonicalAliasOrRoomId, isRoomAlias } from '../../matrix/matrix';
+import { isRoomAlias } from '../../matrix/matrix';
 import { declineInvite } from '../../notifications/inbox/declineInvite';
 import { useAlive } from '../../lib/hooks/useAlive';
 import { isRecord } from '../../lib/isRecord';
@@ -126,21 +129,27 @@ function InvitedBy({ roomId }: { roomId: string }) {
  * or a room it left or was removed from, which it may forget. Forgetting leads home, since the
  * room is gone from the account.
  */
-function KnownRoomActions({ roomId }: { roomId: string }) {
+function KnownRoomActions({ roomId, address }: { roomId: string; address: string }) {
   const { t } = useTranslation();
   const client = useMatrixClient();
   const { navigatePath } = useRoomNavigate();
+  const startExit = useRoomExit();
   const alive = useAlive();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const { membership } = useMyMembership(roomId);
 
-  const run = (request: () => Promise<unknown>, after?: () => void) => {
+  const run = (request: () => Promise<unknown>, after?: (success: boolean) => void) => {
     setBusy(true);
     setFailed(false);
     request()
-      .then(() => alive() && after?.())
-      .catch(() => alive() && setFailed(true))
+      .then(
+        () => after?.(true),
+        () => {
+          after?.(false);
+          if (alive()) setFailed(true);
+        }
+      )
       .finally(() => alive() && setBusy(false));
   };
 
@@ -153,18 +162,16 @@ function KnownRoomActions({ roomId }: { roomId: string }) {
       onClick: () =>
         run(
           () => declineInvite(client, roomId),
-          () => navigatePath(getHomePath())
+          (success) => {
+            if (success && alive()) navigatePath(getHomePath());
+          }
         ),
     };
   } else if (membership === Membership.Leave || membership === Membership.Ban) {
     action = {
       label: t('sharedUi.roomCard.forget'),
       critical: false,
-      onClick: () =>
-        run(
-          () => client.forget(roomId),
-          () => navigatePath(getHomePath())
-        ),
+      onClick: () => run(() => client.forget(roomId), startExit(roomId, address)),
     };
   }
   if (!action) return null;
@@ -184,7 +191,7 @@ function KnownRoomActions({ roomId }: { roomId: string }) {
       </Button>
       {failed && (
         <Text size="T200" role="alert" style={{ color: color.Critical.Main }}>
-          {t('sharedUi.invites.actionFailed')}
+          {t(action.critical ? 'sharedUi.invites.actionFailed' : 'sharedUi.roomCard.forgetFailed')}
         </Text>
       )}
     </Box>
@@ -312,18 +319,30 @@ function BanNote({ roomId }: { roomId: string }) {
  * shows its name, who removed it and why, and Forget (asking again would fail the same way);
  * anything else offers to try again.
  */
-function UnreachableRoom({ roomIdOrAlias, retry }: { roomIdOrAlias: string; retry: () => void }) {
+function UnreachableRoom({
+  address,
+  roomId,
+  retry,
+}: {
+  address: string;
+  roomId: string;
+  retry: () => void;
+}) {
   const { t } = useTranslation();
-  const { room, membership } = useMyMembership(roomIdOrAlias);
+  const { room, membership } = useMyMembership(roomId);
   const retryButton = (
     <Button variant="Secondary" fill="Soft" radii="300" size="300" onClick={retry}>
       <Text size="B300">{t('sharedUi.roomCard.retryRoomInfo')}</Text>
     </Button>
   );
   const left = membership === Membership.Leave || membership === Membership.Ban;
+  const name = knownPreviewName(room);
   if (!room || !left) {
     return (
       <Box direction="Column" alignItems="Center" gap="300">
+        <Text size="T300" align="Center">
+          {t('sharedUi.roomCard.unavailableDescription')}
+        </Text>
         {retryButton}
       </Box>
     );
@@ -339,16 +358,18 @@ function UnreachableRoom({ roomIdOrAlias, retry }: { roomIdOrAlias: string; retr
         <Avatar size="500" radii="400">
           <RoomAvatar
             roomId={room.roomId}
-            alt={room.name}
+            alt={name ?? ''}
             renderFallback={() => <Icon size="300" src={Icons.Hash} />}
           />
         </Avatar>
         <Text size="H4" truncate>
-          {revealDirectionControls(room.name)}
+          {revealDirectionControls(name ?? t('sharedUi.roomCard.unavailableTitle'))}
         </Text>
       </Box>
       <RemovalNote room={room} />
-      <KnownRoomActions roomId={room.roomId} />
+      {!name && <Text size="T300">{t('sharedUi.roomCard.unavailableDescription')}</Text>}
+      {!name && membership !== Membership.Ban && retryButton}
+      <KnownRoomActions roomId={room.roomId} address={address} />
     </Box>
   );
 }
@@ -369,7 +390,11 @@ function SummaryCard({
   const useAuthentication = useMediaAuthentication();
   const roomId = summary.room_id;
   // Direction controls in the name and topic show as code points, so they cannot reorder them.
-  const name = revealDirectionControls(summary.name || summary.canonical_alias || roomIdOrAlias);
+  const name = revealDirectionControls(
+    previewName(summary.name) ??
+      (isRoomAlias(summary.canonical_alias) ? summary.canonical_alias : undefined) ??
+      (isRoomAlias(roomIdOrAlias) ? roomIdOrAlias : t('sharedUi.roomCard.unnamedRoom'))
+  );
   let avatarUrl: string | undefined;
   try {
     avatarUrl = summary.avatar_url
@@ -487,61 +512,64 @@ function SummaryCard({
           )}
         </RoomAccessControl>
       )}
-      <KnownRoomActions roomId={roomId} />
+      <KnownRoomActions roomId={roomId} address={roomIdOrAlias} />
     </Box>
   );
 }
-
-/**
- * How the page header names the room: by the address the link used, else the room's own
- * address, else its name (from the summary, or the client's own copy of an invite), else the room
- * ID the link used. The summary brings the address and name once it loads; a link by room ID
- * often reaches here as one because an alias route is swapped for its room ID before the page
- * shows.
- */
-const headerTarget = (roomIdOrAlias: string, summary?: SummaryData, knownName?: string): string =>
-  (isRoomAlias(roomIdOrAlias) ? roomIdOrAlias : undefined) ||
-  summary?.canonical_alias ||
-  summary?.name ||
-  knownName ||
-  roomIdOrAlias;
 
 /**
  * A phone's way off the page, where it fills the screen: back to the page it was opened from,
  * passing over the room's own entries; opened from outside the app, to the list its route sits in
  * (the space's, Direct's or Home's), which takes the page's place in history.
  */
-function PageBack({ addresses }: { addresses: string[] }) {
+function PageBack({ addresses, phone }: { addresses: string[]; phone: boolean }) {
   const mx = useMatrixClient();
   const navigate = useNavigate();
   const space = useSelectedSpace();
-  const direct = useDirectSelected();
+  const { pathname } = useLocation();
+  const { t } = useTranslation();
   const leave = () => {
     const origin = previousHistoryOrigin((page) => !showsRoom(page, addresses));
     if (origin) {
       void navigate(-origin.steps);
       return;
     }
-    let list = getHomePath();
-    // The page of a space that is not joined sits at the space's own path.
-    if (space && !addresses.includes(space)) {
-      list = getSpacePath(getCanonicalAliasOrRoomId(mx, space));
-    } else if (direct) list = getDirectPath();
-    void navigate(list, { replace: true });
+    const joinedSpace = space && !addresses.includes(space) && isJoinedRoom(mx.getRoom(space));
+    void navigate(
+      sectionPathOf(joinedSpace ? space : undefined, `/${routeSegment(pathname, 1) ?? ''}/`),
+      { replace: true }
+    );
   };
-  return <PhoneBackButton onBack={leave} />;
+  return phone ? (
+    <PhoneBackButton onBack={leave} />
+  ) : (
+    <Button variant="Secondary" fill="Soft" radii="300" size="300" onClick={leave}>
+      <Text size="B300">{t('mindroomUi.threads.mindroomRoomViewHeader.back')}</Text>
+    </Button>
+  );
 }
 
 /**
- * The page header: a link icon (a back button on phones) and how the room is named
- * (`headerTarget`).
+ * The page header: a link icon, or a way back on phones or when access failed.
  */
-function LinkHeader({ target, addresses }: { target: string; addresses: string[] }) {
+function LinkHeader({
+  target,
+  addresses,
+  unavailable,
+}: {
+  target: string;
+  addresses: string[];
+  unavailable: boolean;
+}) {
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   return (
     <PageHeader balance>
       <Box grow="Yes" alignItems="Center" gap="200" style={{ minWidth: 0 }}>
-        {phone ? <PageBack addresses={addresses} /> : <Icon size="200" src={Icons.Link} />}
+        {phone || unavailable ? (
+          <PageBack addresses={addresses} phone={phone} />
+        ) : (
+          <Icon size="200" src={Icons.Link} />
+        )}
         <Text as="h1" size="H4" truncate>
           {revealDirectionControls(target)}
         </Text>
@@ -549,10 +577,6 @@ function LinkHeader({ target, addresses }: { target: string; addresses: string[]
     </PageHeader>
   );
 }
-
-/** The name the client knows for a room it was invited to or removed from, from its own state. */
-const knownRoomName = (room: Room | null): string | undefined =>
-  room?.name && room.name !== room.roomId ? room.name : undefined;
 
 /**
  * An invite the server's summary has not described (yet): the card built from the invite's own
@@ -563,7 +587,7 @@ function LocalInviteCard({ room, ...props }: JoinBeforeNavigateProps & { room: R
   const local = useLocalRoomSummary(room);
   const summary: SummaryData = {
     room_id: room.roomId,
-    name: knownRoomName(room),
+    name: previewName(room.name),
     topic: local.topic,
     avatar_url: local.avatarUrl,
     canonical_alias: local.canonicalAlias,
@@ -601,19 +625,31 @@ function JoinPage({ state, retry, roomId, ...props }: JoinPageProps) {
   );
   const summary = state.status === AsyncStatus.Success ? (state.data as SummaryData) : undefined;
   const { room, membership } = useMyMembership(summary?.room_id ?? roomId ?? roomIdOrAlias);
+  const pending = usePendingRoomExit();
+  const exiting = pending && (!pending.preview || !room);
+  const unavailable = failed && membership !== Membership.Invite && !exiting;
+  const alias = summary?.canonical_alias;
+  const target =
+    (isRoomAlias(roomIdOrAlias) ? roomIdOrAlias : undefined) ??
+    (isRoomAlias(alias) ? alias : undefined) ??
+    previewName(summary?.name) ??
+    knownPreviewName(room) ??
+    t(unavailable ? 'sharedUi.roomCard.unavailableTitle' : 'sharedUi.roomCard.unnamedRoom');
 
   let body: ReactNode;
-  if (summary) {
+  if (!exiting && summary) {
     body = <SummaryCard {...props} summary={summary} />;
-  } else if (room && membership === Membership.Invite) {
+  } else if (!exiting && room && membership === Membership.Invite) {
     body = <LocalInviteCard {...props} room={room} />;
-  } else if (state.status === AsyncStatus.Error) {
-    body = <UnreachableRoom roomIdOrAlias={room?.roomId ?? roomIdOrAlias} retry={retry} />;
+  } else if (unavailable) {
+    body = (
+      <UnreachableRoom address={roomIdOrAlias} roomId={roomId ?? roomIdOrAlias} retry={retry} />
+    );
   } else {
     body = (
       <Box direction="Column" alignItems="Center" gap="300">
         <Spinner variant="Secondary" size="400" />
-        <Text size="T300">{t('sharedUi.roomCard.checkingAccess')}</Text>
+        {!exiting && <Text size="T300">{t('sharedUi.roomCard.checkingAccess')}</Text>}
       </Box>
     );
   }
@@ -621,7 +657,8 @@ function JoinPage({ state, retry, roomId, ...props }: JoinPageProps) {
   return (
     <Page>
       <LinkHeader
-        target={headerTarget(roomIdOrAlias, summary, knownRoomName(room))}
+        target={target}
+        unavailable={unavailable}
         addresses={[roomIdOrAlias, summary?.room_id ?? roomId ?? room?.roomId].filter(
           (address): address is string => !!address
         )}

@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, useState } from 'react';
+import { createMemoryRouter, Outlet, RouterProvider } from 'react-router-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatrixError } from 'matrix-js-sdk';
 import { createStore, Provider } from 'jotai';
 import { LeaveRoomPrompt } from './LeaveRoomPrompt';
+import { forgetRoomIssueAtom } from './ForgetRoomNotice';
+import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import { activeCallAtom, type ActiveCall } from '../calls/callStore';
 
 const SPACE = '!s:test';
@@ -14,6 +17,7 @@ const forget = vi.fn();
 const roomNames = new Map<string, string>();
 const getRoom = (roomId: string) => ({
   roomId,
+  getMyMembership: () => 'join',
   name: roomNames.get(roomId),
   isSpaceRoom: () => roomId === SPACE,
 });
@@ -63,13 +67,89 @@ describe('LeaveRoomPrompt', () => {
     leave.mockResolvedValue({});
     const { onLeft, leaveButton } = show();
     expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(
-      'Are you sure you want to leave this room?'
+      'Leave this room for your account only.'
     );
 
     await act(async () => leaveButton.click());
 
     expect(leave).toHaveBeenCalledWith('!r:test');
     expect(onLeft).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['active, sync unmounted the dialog', '!r:test', false, '/home/', 'REPLACE'],
+    ['inactive sidebar row', '!other:test', false, '/home/!other:test/', 'POP'],
+    ['user opened another room while leaving', '!r:test', true, '/home/!other:test/', 'PUSH'],
+  ])('%s', async (_case, activeRoom, navigateAway, path, historyAction) => {
+    let finish = () => {};
+    const response = new Promise<object>((resolve) => {
+      finish = () => resolve({});
+    });
+    leave.mockReturnValue(response);
+    let syncLeave = () => {};
+    function RoomPage() {
+      const [joined, setJoined] = useState(true);
+      syncLeave = () => setJoined(false);
+      return (
+        <>
+          {joined && <LeaveRoomPrompt roomId="!r:test" onLeft={vi.fn()} requestClose={vi.fn()} />}
+          <Outlet />
+        </>
+      );
+    }
+    const router = createMemoryRouter(
+      [
+        {
+          path: '/home/',
+          Component: RoomPage,
+          children: [{ path: ':roomIdOrAlias', element: <p>Room page</p> }],
+        },
+      ],
+      { initialEntries: [`/home/${activeRoom}/`] }
+    );
+    act(() => root.render(<RouterProvider router={router} />));
+    fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
+    act(syncLeave);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    if (navigateAway) await act(() => router.navigate('/home/!other:test/'));
+    await act(() => {
+      finish();
+      return response.then(() => undefined);
+    });
+    expect(router.state.location.pathname).toBe(path);
+    expect(router.state.historyAction).toBe(historyAction);
+  });
+
+  it('keeps the current space and goes to the still-joined parent there', async () => {
+    const store = createStore();
+    const parent = '!parent:test';
+    store.set(roomToParentsAtom, {
+      type: 'INITIALIZE',
+      roomToParents: new Map([
+        ['!r:test', new Set([parent, '!elsewhere:test'])],
+        [parent, new Set([SPACE])],
+      ]),
+    });
+    const router = createMemoryRouter(
+      [
+        {
+          path: '/:spaceIdOrAlias/:roomIdOrAlias',
+          element: <LeaveRoomPrompt roomId="!r:test" onLeft={vi.fn()} requestClose={vi.fn()} />,
+        },
+      ],
+      { initialEntries: [`/${SPACE}/!r:test/`] }
+    );
+    leave.mockResolvedValue({});
+    act(() =>
+      root.render(
+        <Provider store={store}>
+          <RouterProvider router={router} />
+        </Provider>
+      )
+    );
+    expect(screen.getByText(/that listing stays in place/)).toBeTruthy();
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Leave' })));
+    expect(decodeURIComponent(router.state.location.pathname)).toBe(`/${SPACE}/${parent}`);
   });
 
   it("ends this device's call in the room before leaving it, so its membership is withdrawn", async () => {
@@ -109,10 +189,23 @@ describe('LeaveRoomPrompt', () => {
     act(() =>
       document.querySelector<HTMLButtonElement>('[aria-label="Forget this room"]')?.click()
     );
-    await act(async () => second.leaveButton.click());
+    await act(async () => screen.getByRole('button', { name: 'Leave and forget' }).click());
 
     expect(forget).toHaveBeenCalledWith('!r:test');
     expect(second.onLeft).toHaveBeenCalledOnce();
+  });
+
+  it('reports a failed optional Forget separately after successful Leave', async () => {
+    const store = createStore();
+    leave.mockResolvedValue({});
+    const error = new Error('Forget failed');
+    forget.mockRejectedValue(error);
+    const { onLeft } = show(store);
+    fireEvent.click(screen.getByRole('switch', { name: 'Forget this room' }));
+    await act(async () => screen.getByRole('button', { name: 'Leave and forget' }).click());
+    expect(onLeft).toHaveBeenCalledOnce();
+    expect(store.get(forgetRoomIssueAtom)).toMatchObject({ roomId: '!r:test', error });
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('keeps the prompt open with the reason, translated, when leaving fails', async () => {

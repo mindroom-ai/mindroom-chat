@@ -335,7 +335,12 @@
     "leaveRoomPrompt": {
       "close": "닫기",
       "forget": "이 방 잊기",
-      "forgetDescription": "기록을 포함해 계정에서도 제거합니다. 방에서 허용하면 나중에 다시 참여할 수 있습니다."
+      "forgetDescription": "내 계정에서 이 방과 기록을 삭제합니다. 다른 사람의 메시지는 지워지지 않습니다.",
+      "personalDescription": "내 계정만 이 방을 나갑니다. 다른 멤버는 방에 남습니다.",
+      "listingRemains": "다른 방 아래에 등록되어 있다면 해당 목록에는 그대로 남습니다.",
+      "leaveAndForget": "나가고 기록 삭제",
+      "partialFailure": "방을 나갔지만 기록을 삭제하지 못했습니다.",
+      "retryForget": "기록 삭제 다시 시도"
     },
     "memberFilters": {
       "label": "멤버 표시"
@@ -350,7 +355,11 @@
     },
     "roomCard": {
       "forget": "방 잊기",
-      "banned": "이 방에서 차단되었습니다."
+      "banned": "이 방에서 차단되었습니다.",
+      "unavailableTitle": "방을 이용할 수 없음",
+      "unavailableDescription": "비공개 방이거나 더 이상 존재하지 않거나 정보를 불러오지 못했을 수 있습니다. 다시 시도하거나 돌아갈 수 있습니다.",
+      "unnamedRoom": "방",
+      "forgetFailed": "이 방의 기록을 삭제하지 못했습니다. 다시 시도할 수 있습니다."
     },
     "userRoomProfile": {
       "editProfile": "프로필 편집"
@@ -1002,7 +1011,10 @@
       "newSubRoom": "새 하위 방",
       "description": "{{name}}의 멤버가 참여할 수 있으며, {{name}}의 에이전트는 스스로 참여합니다.",
       "noPermission": "{{name}} 아래에 표시되는 방을 변경할 수 없습니다",
-      "takeOff": "{{name}}에서 제거"
+      "takeOff": "{{name}}에서 제거",
+      "removeDescription": "모든 사람의 목록에서 이 방을 제거합니다. 방을 삭제하거나 멤버를 내보내지는 않습니다.",
+      "removeFailed": "목록에서 제거하지 못했습니다. 다시 시도할 수 있습니다.",
+      "removeListing": "제거"
     },
     "quickCapture": {
       "title": "빠른 캡처",

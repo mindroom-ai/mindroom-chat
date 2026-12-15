@@ -19,6 +19,7 @@ import { useInert } from '../lib/hooks/useInert';
 import { clientStartupMarks } from '../lib/startupTimeline';
 import { phoneLayerOpenAtom, phonePageElementAtom } from '../navigation/phoneNavDrawer';
 import { PHONE_PAGE, PHONE_STAGE } from '../navigation/phonePageSlide';
+import { ForgetRoomNotice } from '../rooms/ForgetRoomNotice';
 import { NoticeSlot } from '../ui/noticeSlots';
 import * as css from './ClientLayout.css';
 
@@ -177,6 +178,7 @@ function ClientFrame({ nav, phoneTopBar, phoneNavDrawer, className, children }: 
         {children}
       </div>
       {phone && phoneNavDrawer}
+      <ForgetRoomNotice />
     </Box>
   );
 }

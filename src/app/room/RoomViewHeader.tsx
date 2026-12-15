@@ -9,7 +9,6 @@ import {
   type ReactElement,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
 import { FocusTrap } from 'focus-trap-react';
 import { useAtomValue, useStore } from 'jotai';
 import classNames from 'classnames';
@@ -36,11 +35,10 @@ import { conversationBehindPanelAtom } from '../navigation/conversationCover';
 import { useSetting } from '../preferences/useSetting';
 import { useToolCallsShown } from '../messages/toolCallVisibility';
 import { settingsAtom } from '../preferences/settings';
-import { getCanonicalAliasOrRoomId, mxcUrlToHttp } from '../matrix/matrix';
+import { mxcUrlToHttp } from '../matrix/matrix';
 import { nameInitials } from '../lib/common';
 import { getDirectPartnerId } from '../matrix/room';
 import { useParentRooms } from '../matrix/state/subRooms';
-import { getDirectPath, getHomePath, getSpacePath } from '../routes/pathUtils';
 import { RoomPinMenu } from '../messages/pins/RoomPinMenu';
 import { subagentConversation, useRoomSubagentCounts } from '../messages/live/subagentRunStore';
 import { SubagentsIcon } from '../subagents/SubagentsIcon';
@@ -191,12 +189,6 @@ const cornerDot = (marker: `data-${string}`, variant: 'Primary' | 'Success' = 'P
 const openedFromRow = (opener?: HTMLButtonElement) =>
   opener?.isConnected === true && !opener.hasAttribute('data-room-more-options');
 
-/** The room's list, which the room menu's Leave goes to once the room is left. */
-const sectionPathOf = (spacePathId: string | undefined, isDirect: boolean): string => {
-  if (spacePathId) return getSpacePath(spacePathId);
-  return isDirect ? getDirectPath() : getHomePath();
-};
-
 const useHeaderRoomView = (roomId: string, viewOverride: RoomViewHeaderProps['viewOverride']) => {
   const supplied = viewOverride?.availableViewModes !== undefined;
   const fallback = useRoomViewMode(roomId, {
@@ -274,7 +266,6 @@ export function RoomViewHeader({
       listedThreadFilterState(threadFilterState, grouped),
       listedThreadFilterState(defaults, grouped)
     );
-  const navigate = useNavigate();
   const { navigateRoomThread } = useRoomNavigate();
   const pinnedCount = useRoomPinnedEvents(room).length;
   const authenticatedMedia = useMediaAuthentication();
@@ -285,15 +276,12 @@ export function RoomViewHeader({
   const tombstone = useStateEvent(room, StateEvent.RoomTombstone);
   const canManageSchedules = Boolean(hasMindroomAgents && canSendMessages && !tombstone);
 
-  // Spaces and direct chats are addressed like their links: by canonical alias when there is one.
   const space = useSpaceOptionally();
-  const spacePathId = space ? getCanonicalAliasOrRoomId(mx, space.roomId) : undefined;
   const direct = useIsDirectRoom();
   // A sub-room of a chat room the client has (useParentRooms: listed by it and, once joined,
   // naming it back as parent), also while the room list shows it on its own because that room is
   // hidden: the header describes the room, not where a list puts it.
   const subRoom = useParentRooms(room).length > 0;
-  const sectionPath = sectionPathOf(spacePathId, direct);
   // Not while a side panel in the conversation's place hides this header: its Members shortcut
   // waits.
   const behindPanel = useAtomValue(conversationBehindPanelAtom);
@@ -874,7 +862,6 @@ export function RoomViewHeader({
               submenuSide="Left"
               close={menu.close}
               showDialog={showDialog}
-              onLeft={() => void navigate(sectionPath)}
               roomEntries={roomEntries}
             />
           </FocusTrap>

@@ -1,4 +1,5 @@
 import React from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { ClientEvent, JoinRule, SyncState, type MatrixClient } from 'matrix-js-sdk';
 import { act, create } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -157,7 +158,9 @@ describe('JoinBeforeNavigate names the room it knows', () => {
     act(() => {
       renderer.update(
         <MatrixClientProvider value={client}>
-          <JoinBeforeNavigate roomIdOrAlias={roomIdOrAlias} />
+          <MemoryRouter>
+            <JoinBeforeNavigate roomIdOrAlias={roomIdOrAlias} />
+          </MemoryRouter>
         </MatrixClientProvider>
       );
     });
@@ -200,9 +203,9 @@ describe('JoinBeforeNavigate names the room it knows', () => {
     expect(hasText(renderer, 'Decline')).toBe(true);
   });
 
-  it('keeps the ID for a room the client does not know', () => {
+  it('does not use the opaque ID as a heading for a room the client cannot load', () => {
     summaryLoaderMock.state = { status: AsyncStatus.Error, error: new Error('offline') };
-    expect(headerText(renderPage('!unknown:example.org', roomClient))).toBe('!unknown:example.org');
+    expect(headerText(renderPage('!unknown:example.org', roomClient))).toBe('Room unavailable');
   });
 
   it('shows a ban reason with its direction controls as code points, and names as text', () => {

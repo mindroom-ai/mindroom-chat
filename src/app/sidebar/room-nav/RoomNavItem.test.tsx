@@ -597,8 +597,8 @@ describe('RoomNavItem disclosure', () => {
       vi.useFakeTimers();
       const view = render(<RoomNavItem room={room} selected={false} linkPath="/room" />);
       domAct(() => view.getByRole('link').focus());
-      const options = view.container.querySelector('button[aria-pressed]')!;
-      expect(options.getAttribute('aria-pressed')).toBe('false');
+      const options = view.container.querySelector('button[aria-haspopup="menu"]')!;
+      expect(options.getAttribute('aria-expanded')).toBe('false');
       if (gesture === 'right-click') {
         expect(fireEvent.contextMenu(options)).toBe(false);
       } else {
@@ -607,7 +607,7 @@ describe('RoomNavItem disclosure', () => {
           vi.advanceTimersByTime(LONG_PRESS_MS);
         });
       }
-      expect(options.getAttribute('aria-pressed')).toBe('true');
+      expect(options.getAttribute('aria-expanded')).toBe('true');
       if (gesture === 'long press') fireEvent.touchEnd(options);
     }
   );

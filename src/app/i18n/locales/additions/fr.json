@@ -353,7 +353,12 @@
     "leaveRoomPrompt": {
       "close": "Fermer",
       "forget": "Oublier cette salle",
-      "forgetDescription": "La retire aussi de votre compte, historique compris. Vous pourrez la rejoindre plus tard si la salle le permet."
+      "forgetDescription": "Retire ce salon et son historique de votre compte. Cela n’efface les messages pour personne d’autre.",
+      "personalDescription": "Seul votre compte quitte ce salon. Les autres membres y restent.",
+      "listingRemains": "Si le salon figure dans la liste d’un autre salon, il y restera.",
+      "leaveAndForget": "Quitter et oublier",
+      "partialFailure": "Vous avez quitté le salon, mais il n’a pas pu être oublié.",
+      "retryForget": "Réessayer d’oublier"
     },
     "memberFilters": {
       "label": "Afficher les membres"
@@ -368,7 +373,11 @@
     },
     "roomCard": {
       "forget": "Oublier la salle",
-      "banned": "Vous êtes banni de cette salle."
+      "banned": "Vous êtes banni de cette salle.",
+      "unavailableTitle": "Salon indisponible",
+      "unavailableDescription": "Ce salon est peut-être privé, n’existe plus ou ses informations n’ont pas pu être chargées. Vous pouvez réessayer ou revenir en arrière.",
+      "unnamedRoom": "Salon",
+      "forgetFailed": "Impossible d’oublier ce salon. Vous pouvez réessayer."
     },
     "userRoomProfile": {
       "editProfile": "Modifier le profil"
@@ -1042,7 +1051,10 @@
       "newSubRoom": "Nouveau sous-salon",
       "description": "Les membres de {{name}} peuvent le rejoindre, et les agents de {{name}} le rejoignent d’eux-mêmes.",
       "noPermission": "Vous ne pouvez pas modifier les salons listés sous {{name}}",
-      "takeOff": "Retirer de {{name}}"
+      "takeOff": "Retirer de {{name}}",
+      "removeDescription": "Cette action retire le salon de la liste pour tout le monde. Elle ne supprime pas le salon et n’en exclut aucun membre.",
+      "removeFailed": "Impossible de retirer le salon de la liste. Vous pouvez réessayer.",
+      "removeListing": "Retirer"
     },
     "quickCapture": {
       "title": "Capture rapide",

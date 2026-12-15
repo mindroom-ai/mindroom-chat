@@ -335,7 +335,12 @@
     "leaveRoomPrompt": {
       "close": "閉じる",
       "forget": "このルームを忘れる",
-      "forgetDescription": "履歴を含めてアカウントからも削除します。ルームが許可していれば、後で再び参加できます。"
+      "forgetDescription": "このルームと履歴を自分のアカウントから削除します。他の人のメッセージは消えません。",
+      "personalDescription": "このルームを退出するのは自分のアカウントだけです。他のメンバーはルームに残ります。",
+      "listingRemains": "別のルームの配下に表示されている場合、その一覧には残ります。",
+      "leaveAndForget": "退出して履歴を消去",
+      "partialFailure": "ルームから退出しましたが、履歴を消去できませんでした。",
+      "retryForget": "履歴の消去を再試行"
     },
     "memberFilters": {
       "label": "メンバーを表示"
@@ -350,7 +355,11 @@
     },
     "roomCard": {
       "forget": "ルームを忘れる",
-      "banned": "このルームへの参加を禁止されています。"
+      "banned": "このルームへの参加を禁止されています。",
+      "unavailableTitle": "ルームを利用できません",
+      "unavailableDescription": "非公開か、すでに存在しないか、ルームの情報を読み込めなかった可能性があります。再試行するか、前の画面に戻れます。",
+      "unnamedRoom": "ルーム",
+      "forgetFailed": "このルームの履歴を消去できませんでした。再試行できます。"
     },
     "userRoomProfile": {
       "editProfile": "プロフィールを編集"
@@ -1002,7 +1011,10 @@
       "newSubRoom": "新しいサブルーム",
       "description": "{{name}} のメンバーが参加でき、{{name}} のエージェントは自動で参加します。",
       "noPermission": "{{name}} の下に表示するルームを変更する権限がありません",
-      "takeOff": "{{name}} から外す"
+      "takeOff": "{{name}} から外す",
+      "removeDescription": "すべてのユーザーに対して一覧から非表示にします。ルームの削除やメンバーの除外は行いません。",
+      "removeFailed": "一覧から削除できませんでした。再試行できます。",
+      "removeListing": "削除"
     },
     "quickCapture": {
       "title": "クイックキャプチャ",

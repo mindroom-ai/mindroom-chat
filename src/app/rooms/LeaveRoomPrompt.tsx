@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useStore } from 'jotai';
 import { useTranslation } from 'react-i18next';
 import { Box, Spinner, Switch, Text, color, config } from 'folds';
 import { Dialog, Header } from '../ui/glass/GlassPrimitives';
@@ -13,6 +14,9 @@ import { useCallActions } from '../calls/callStore';
 import { useAlive } from '../lib/hooks/useAlive';
 import { describeKnownError } from '../lib/describeError';
 import { ErrorDetail } from '../ui/ErrorDetail';
+import { roomToParentsAtom } from '../matrix/state/roomToParents';
+import { useRoomExit } from '../navigation/useRoomExit';
+import { forgetRoomIssueAtom } from './ForgetRoomNotice';
 import { ownDirectionLine, revealDirectionControls } from '../ui/directional';
 
 type LeaveRoomPromptProps = {
@@ -37,6 +41,8 @@ export function LeaveRoomPrompt({ roomId, onLeft, requestClose }: LeaveRoomPromp
   const { t } = useTranslation();
   const client = useMatrixClient();
   const { leaveRoom } = useCallActions(client);
+  const startExit = useRoomExit();
+  const store = useStore();
   const room = client.getRoom(roomId);
   const space = room?.isSpaceRoom() ?? false;
   const roomName = room?.name ? revealDirectionControls(room.name) : undefined;
@@ -44,17 +50,28 @@ export function LeaveRoomPrompt({ roomId, onLeft, requestClose }: LeaveRoomPromp
   const isMounted = useAlive();
   const [leaveState, setLeaveState] = useState<LeaveState>({ kind: 'idle' });
   const [forget, setForget] = useState(false);
+  const listed = [...(store.get(roomToParentsAtom).get(roomId) ?? [])].some((id) => {
+    const parent = client.getRoom(id);
+    return parent && !parent.isSpaceRoom();
+  });
   const leaving = leaveState.kind === 'leaving';
 
   const confirmLeave = () => {
     if (leaving) return;
     setLeaveState({ kind: 'leaving' });
-    const done = leaveRoom(roomId);
-    (forget ? done.then(() => client.forget(roomId)) : done).then(
+    const finish = space ? undefined : startExit(roomId);
+    void leaveRoom(roomId).then(
       () => {
+        finish?.(true);
         if (isMounted()) onLeft();
+        if (forget) {
+          void client.forget(roomId).catch((error: unknown) => {
+            store.set(forgetRoomIssueAtom, { client, roomId, error });
+          });
+        }
       },
       (failure: unknown) => {
+        finish?.(false);
         if (isMounted()) setLeaveState({ kind: 'failed', reason: failure });
       }
     );
@@ -95,9 +112,14 @@ export function LeaveRoomPrompt({ roomId, onLeft, requestClose }: LeaveRoomPromp
             {t(
               space
                 ? 'sharedUi.leaveSpacePrompt.areYouSureYouWantToLeaveThisSpace'
-                : 'sharedUi.leaveRoomPrompt.areYouSureYouWantToLeaveThisRoom'
+                : 'sharedUi.leaveRoomPrompt.personalDescription'
             )}
           </Text>
+          {!space && listed && (
+            <Text size="T300" priority="400">
+              {t('sharedUi.leaveRoomPrompt.listingRemains')}
+            </Text>
+          )}
           {!space && (
             <SettingTile
               title={t('sharedUi.leaveRoomPrompt.forget')}
@@ -133,7 +155,13 @@ export function LeaveRoomPrompt({ roomId, onLeft, requestClose }: LeaveRoomPromp
                 ) : undefined
               }
             >
-              {t(leaving ? `${strings}.leaving` : `${strings}.leave`)}
+              {t(
+                leaving
+                  ? `${strings}.leaving`
+                  : forget
+                    ? 'sharedUi.leaveRoomPrompt.leaveAndForget'
+                    : `${strings}.leave`
+              )}
             </KitButton>
             <KitButton tone="neutral" disabled={leaving} onClick={requestClose}>
               {t('sharedUi.roomCard.cancel')}
