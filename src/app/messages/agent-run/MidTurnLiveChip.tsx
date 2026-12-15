@@ -7,14 +7,14 @@ import * as css from './MidTurnLiveChip.css';
 export function MidTurnLiveChip({
   mx,
   roomId,
-  eventId,
+  eventIds,
 }: {
   mx: MatrixClient;
   roomId: string;
-  eventId: string;
+  eventIds: readonly string[];
 }) {
   const { t } = useTranslation();
-  const state = usePendingMidTurnStatus(mx, roomId, eventId);
+  const state = usePendingMidTurnStatus(mx, roomId, eventIds);
   const steering = state === 'steering';
   return (
     <div

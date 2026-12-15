@@ -27,7 +27,7 @@ const WAITING = '$waiting';
 let cleanup: (() => void) | undefined;
 afterEach(() => cleanup?.());
 
-const setup = () => {
+const setup = (waitingEventIds = [WAITING]) => {
   const mx = createClient({ baseUrl: 'https://example.org', userId: USER });
   const room = new Room(ROOM, mx, USER);
   mx.store.storeRoom(room);
@@ -39,15 +39,15 @@ const setup = () => {
   const root = createRoot(container);
   const rowRendered = vi.fn();
 
-  function Row({ eventId }: { eventId: string }) {
-    rowRendered(eventId);
-    return <MidTurnLiveChip mx={mx} roomId={ROOM} eventId={eventId} />;
+  function Row({ eventIds }: { eventIds: readonly string[] }) {
+    rowRendered(eventIds);
+    return <MidTurnLiveChip mx={mx} roomId={ROOM} eventIds={eventIds} />;
   }
   act(() =>
     root.render(
       <>
-        <Row eventId={WAITING} />
-        <Row eventId="$ordinary" />
+        <Row eventIds={waitingEventIds} />
+        <Row eventIds={['$ordinary']} />
       </>
     )
   );
@@ -67,7 +67,7 @@ const setup = () => {
       new MatrixEvent({ type, content, sender, room_id: ROOM, origin_server_ts: ts })
     );
   };
-  const send = (state: LivePendingMidTurnState, reply = '$reply', seq = 0) =>
+  const send = (state: LivePendingMidTurnState, reply = '$reply', seq = 0, eventIds = [WAITING]) =>
     act(async () => {
       emit('io.mindroom.live', {
         v: 1,
@@ -80,7 +80,7 @@ const setup = () => {
           tools: [],
           status: 'streaming',
           activity: '',
-          pending_mid_turn: [{ event_id: WAITING, state }],
+          pending_mid_turn: eventIds.map((event_id) => ({ event_id, state })),
         },
       });
     });
@@ -108,10 +108,34 @@ const setup = () => {
     send,
     finish,
     region: () => container.querySelector('[aria-live="polite"]'),
+    labels: () =>
+      Array.from(container.querySelectorAll('[data-mid-turn-status]'), (chip) => chip.textContent),
   };
 };
 
 describe('MidTurnLiveChip from live frames', () => {
+  it('shows one status for a grouped send as its parts queue, steer, and complete', async () => {
+    const { send, finish, region, labels } = setup([WAITING, '$caption']);
+    const idle = region();
+    const queued = 'Queued · waiting for reply';
+    const steering = 'Steering after current step…';
+    await send('queued', '$a', 0, ['$caption']);
+    expect(labels()).toEqual([queued]);
+    await send('queued', '$a', 1, [WAITING, '$caption']);
+    expect(labels()).toEqual([queued]);
+
+    await send('queued', '$aside', 0, ['$ordinary']);
+    await send('steering', '$b', 0, ['$caption']);
+    expect(region()).toBe(idle);
+    expect(labels()).toEqual([steering, queued]);
+    finish('$b');
+    expect(labels()).toEqual([queued, queued]);
+    finish('$a');
+    expect(region()).toBe(idle);
+    expect(region()?.textContent).toBe('');
+    expect(labels()).toEqual([queued]);
+  });
+
   it('fills the existing polite region and clears it on completion of an unloaded reply', async () => {
     const { room, store, rowRendered, send, finish, region } = setup();
     const idle = region();

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatrixEvent, type Room } from 'matrix-js-sdk';
 import type { getLongTextSource } from '../../matrix/protocol/longText';
 import type { useLongTextResolvedContent } from '../content/useResolvedMessageContent';
+import { getLiveReplyStore } from '../live/liveReplyStore';
 import { MessageLayout } from '../../preferences/settings';
 import { importBeforeTests } from '../../../test/utils/importBeforeTests';
 
@@ -746,13 +747,12 @@ describe('Message local-echo actions', () => {
       },
       {
         serverActions: true,
-        midTurnStatusEventIds: ['$event', '$caption'],
+        midTurnStatusEventIds: ['$event', '~!room:example.org:txn-attachment', '$caption'],
       }
     );
 
-    expect(
-      renderer.root.findAllByType(MidTurnLiveChip).map(({ props }) => props.eventId as string)
-    ).toEqual(['$event', '$caption']);
+    const chip = renderer.root.findByType(MidTurnLiveChip);
+    expect(chip.props.eventIds).toEqual(['$event', '$caption']);
     expect(getButtonByIcon(renderer, 'ReplyArrow')).toBeDefined();
     expect(getButtonByIcon(renderer, 'ThreadPlus')).toBeDefined();
     expect(getButtonByIcon(renderer, 'SmilePlus')).toBeDefined();
@@ -772,6 +772,45 @@ describe('Message local-echo actions', () => {
     expect(getButtonByText(renderer, 'Pin Message')).toBeDefined();
     expect(getButtonByText(renderer, 'Delete')).toBeDefined();
   });
+});
+
+it('shows one queued marker for a message with queued media and caption events', async () => {
+  const { MidTurnLiveChip } = await import('../agent-run/MidTurnLiveChip');
+  const eventIds = ['$event', '$caption'];
+  const { renderer } = await renderMessage(
+    { msgtype: 'm.image', body: 'harbor.png', url: 'mxc://example.org/harbor' },
+    { midTurnStatusEventIds: eventIds }
+  );
+  const chip = renderer.root.findAllByType(MidTurnLiveChip)[0]!;
+  const { mx, roomId } = chip.props as React.ComponentProps<typeof MidTurnLiveChip>;
+  const store = getLiveReplyStore(mx);
+  try {
+    act(() => {
+      store.ingest(
+        roomId,
+        '@mindroom_helper:example.org',
+        {
+          reply: '$reply',
+          sid: '1761858000123-0a1b2c3d',
+          seq: 0,
+          snapshot: {
+            md: '',
+            reasoning: '',
+            tools: [],
+            status: 'streaming',
+            activity: '',
+            segments: [],
+            pending_mid_turn: eventIds.map((event_id) => ({ event_id, state: 'queued' })),
+          },
+        },
+        Date.now()
+      );
+    });
+    expect(renderer.root.findAllByProps({ 'data-mid-turn-status': 'queued' })).toHaveLength(1);
+  } finally {
+    act(() => renderer.unmount());
+    store.clear();
+  }
 });
 
 describe('Message from another thread, in a fork', () => {
