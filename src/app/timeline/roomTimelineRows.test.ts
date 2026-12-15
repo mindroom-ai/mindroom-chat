@@ -39,6 +39,23 @@ describe('timeline row sizing', () => {
     expect(roomTimelineRowSizing(room).estimateSize(0)).toBe(68.5 + 176);
   });
 
+  it.each(['room', 'thread'])('honors the live manual fold override in the %s list', (list) => {
+    const rows = [message('line\n'.repeat(11) + 'last line')];
+    const manualExpansionState = new Map<string, boolean>();
+    const options = { compactLayout: false, coarsePointer: true, manualExpansionState };
+    const room = list === 'room';
+    const { estimateSize } = room
+      ? roomTimelineRowSizing({ ...options, roomRowsRef: { current: rows }, expandAll: true })
+      : threadTimelineRowSizing({ ...options, threadEvents: rows });
+    const chrome = room ? 68.5 : 68;
+
+    expect(estimateSize(0)).toBe(chrome + (room ? 264 : 176));
+    manualExpansionState.set('$first', !room);
+    expect(estimateSize(0)).toBe(chrome + (room ? 176 : 264));
+    manualExpansionState.delete('$first');
+    expect(estimateSize(0)).toBe(chrome + (room ? 264 : 176));
+  });
+
   it('bypasses the fold only while the caption has inline pastes in either list', () => {
     const caption = message('line\n'.repeat(11) + 'last line');
     const rows = [caption];

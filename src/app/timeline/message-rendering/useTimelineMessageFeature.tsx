@@ -1352,6 +1352,7 @@ export const useTimelineMessageFeature = ({
     markLiveExpansionCandidate,
     isLiveExpansionCandidate: liveExpansion.has,
     editingEventId,
+    manualExpansionState: manualExpansionState as ReadonlyMap<string, boolean>,
     expandAll,
     toggleExpandAll,
   };

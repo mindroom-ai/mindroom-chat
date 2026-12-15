@@ -249,6 +249,7 @@ type Layout = {
   coarse: boolean;
   showToolCalls: boolean;
   expandAll: boolean;
+  bodyExpanded: boolean;
   foldedBodyPx: number;
   hasInlinePastes: boolean;
 };
@@ -316,6 +317,7 @@ export type MessageRowEstimateOptions = {
   coarsePointer?: boolean;
   showToolCalls?: boolean;
   expandAll?: boolean;
+  manualExpanded?: boolean;
   foldedBodyPx?: number;
   hasInlinePastes?: boolean;
   timelineSet?: Pick<EventTimelineSet, 'relations'> & Partial<Pick<EventTimelineSet, 'room'>>;
@@ -436,7 +438,7 @@ const priceMessageRow = ({
     isPollRelationEventType(type)
   )
     return 0;
-  const { compact, wrapChars: wrap, coarse, expandAll, foldedBodyPx, hasInlinePastes } = layout;
+  const { compact, wrapChars: wrap, coarse, bodyExpanded, foldedBodyPx, hasInlinePastes } = layout;
   const base = compact ? ROW.compact : ROW.base;
   if (isPollStartEventType(type)) {
     if (event.isRedacted?.() || event.isDecryptionFailure?.()) return base + LINE_PX;
@@ -452,7 +454,7 @@ const priceMessageRow = ({
   }
   const workflow = isAgent ? parseWorkflowRunCard(content) : null;
   if (workflow) return isLiveWorkflowRunStatus(workflow.status) ? 140 : 52;
-  const inFull = alwaysExpanded || expandAll || hasInlinePastes;
+  const inFull = alwaysExpanded || bodyExpanded || hasInlinePastes;
   const maxLines = inFull ? MAX_LINES : FOLDED_BODY_MAX_LINES;
   const html =
     customHtml(content) ??
@@ -526,6 +528,8 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
   const coarse = opts.coarsePointer ?? false;
   const showToolCalls = opts.showToolCalls ?? false;
   const expandAll = opts.expandAll ?? false;
+  // A remembered outer fold overrides the bulk baseline, not the agent work controls.
+  const bodyExpanded = opts.manualExpanded ?? expandAll;
   const raw = recordOf(event.getContent()) ?? {};
   const repl = event.replacingEvent?.() ?? undefined;
   const replContent = recordOf(repl?.getContent());
@@ -561,6 +565,7 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
     coarse,
     showToolCalls,
     expandAll,
+    bodyExpanded,
     foldedBodyPx,
     hasInlinePastes,
   ];
@@ -642,6 +647,7 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
     coarse,
     showToolCalls,
     expandAll,
+    bodyExpanded,
     foldedBodyPx,
     hasInlinePastes,
   };

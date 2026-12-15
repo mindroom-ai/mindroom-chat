@@ -223,9 +223,10 @@ const ROOM_LEADING_ESTIMATE_PX = EXPAND_ALL_LINE_ESTIMATE_PX + ROOM_ROW_UNMEASUR
 
 type SharedRowSizingOptions = Omit<
   MessageRowEstimateOptions,
-  'compact' | 'expandAll' | 'hasInlinePastes' | 'timelineSet'
+  'compact' | 'expandAll' | 'manualExpanded' | 'hasInlinePastes' | 'timelineSet'
 > & {
   compactLayout: boolean;
+  manualExpansionState?: ReadonlyMap<string, boolean>;
   inlinePastesByCaption?: NonNullable<TimelineMessageData['pasteAttachments']>['byCaption'];
   /** Rows that show nothing: priced as nothing, like the size they then get. */
   hiddenIds?: ReadonlySet<string>;
@@ -323,6 +324,7 @@ export const roomTimelineRowSizing = (o: RoomRowSizingOptions): TimelineRowSizin
       estimateRoomRowHeight(event, rows[position - 1], {
         ...estimateOpts,
         threadBadge,
+        manualExpanded: o.manualExpansionState?.get(id),
         hasInlinePastes: !!inlinePastes,
       }) +
       ROOM_ROW_UNMEASURED_PX +
@@ -377,6 +379,7 @@ export const threadTimelineRowSizing = (o: ThreadRowSizingOptions): TimelineRowS
     const row = estimateThreadRowHeight(event, above, {
       ...estimateOpts,
       timelineSet: o.getRowTimelineSet?.(event),
+      manualExpanded: o.manualExpansionState?.get(id),
       hasInlinePastes: !!inlinePastes,
     });
     return (

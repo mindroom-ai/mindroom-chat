@@ -141,9 +141,7 @@ export const useTimelineEnvironment = () => {
     // The fold inherits the root font. Back out the applied zoom, which may still be
     // the previous setting until usePageZoom's effect runs.
     const appliedZoom = (inlineSize?.endsWith('%') && parseFloat(inlineSize)) || 100;
-    const pxPerPercent = computed?.endsWith('px')
-      ? parseFloat(computed) / appliedZoom
-      : 16 / 100;
+    const pxPerPercent = computed?.endsWith('px') ? parseFloat(computed) / appliedZoom : 16 / 100;
     return MESSAGE_COLLAPSED_MAX_HEIGHT_EM * pxPerPercent * pageZoom;
   }, [pageZoom]);
   const settings = {
