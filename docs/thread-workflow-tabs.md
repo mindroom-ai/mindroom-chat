@@ -5,7 +5,7 @@ Time, Filters, and search each have their own control. Filters contains People, 
 and in Spaces, Rooms. Its badge counts only its own active facets. Active filter chips can be
 removed independently. Clear returns to the view's defaults.
 
-Room Overview, Thread Board, All Threads, and Sidebar Sections share one classifier,
+Compact, Thread Board, All threads, and the Live threads sidebar share one classifier,
 `event-store/threads/threadWorkflow.ts`. Thread Board labels Needs you as Open. The first
 match wins:
 
@@ -32,22 +32,24 @@ Live trigger wakes (including encrypted wakes after decryption) and finished run
 invalidation; streaming edits and run heartbeats do not. Trigger expiry updates workflow and
 indicators without a new event.
 
-In grouped views (Compact room Sections and sidebar Group mode), read, unpinned, non-waiting
-(no pending approval, question, background-job approval, mention, unread, pending send, or failed
-send) Needs you threads inactive for 5 days fold into Quiet. The threshold counts expired snooze
-wake time via `threadQuietActivityTs`.
+Read, unpinned Needs you threads move to Quiet after 5 days of inactivity unless they have a
+pending approval or question, a mention, or a pending or failed send. The threshold counts expired
+snooze wake time via `threadQuietActivityTs`.
 
 Only published live jobs whose `thread_id` matches the root count; room-wide jobs do not.
 Completion removes a job from the published list. `finished` is only an internal jobs-bar display
 status, not an incoming job status. Long-lived managed services (`service: true`) stay visible
 and stoppable in the jobs bar without keeping the thread in Working. A service awaiting approval
-still counts as an approval wait. In the sidebar Group layout, sections appear in order: Idle
-(Needs you), Working, Later, Quiet, and Resolved (Done). Unknown Later return times sort by latest
-activity. Idle and Quiet sort newest-first by `threadQuietActivityTs`. Working and Idle share the
-50-row cap (Working first, Idle taking the remainder), while Later, Quiet, and Resolved each have
-their own 20-row cap with uncapped header
-totals. Quiet and Resolved start collapsed by default (`ClientInitStorageAtom`). Pins still lead
-their section, and tie ordering is unchanged. Pending sends alone do not constitute Working.
+still counts as an approval wait. Pending sends alone do not constitute Working.
+
+## Live threads sidebar
+
+Live threads shows only Needs you and Working. Group splits the same list into those two sections.
+For Later, Quiet, and Done, use Group or Columns in an agent room's Compact view or in a Space's
+All threads view.
+
+The 50-row limit is shared. Eligible pinned threads take places first, then unpinned Working
+threads, then unpinned Needs you threads. Group headers count threads before that limit.
 
 ## Layouts
 
@@ -58,7 +60,7 @@ Done and Snoozed by default. Compact Group and Columns include both and group th
 An explicit status inclusion from search or a migrated filter still narrows the list.
 
 Working goes by when each thread started, Needs you and Quiet by recent activity, Later by the
-same return time as the sidebar (`threadReturnTs`), and Done by when it was resolved. Pins lead
+return time (`threadReturnTs`), with unknown times last, and Done by when it was resolved. Pins lead
 each section. Layout, section order and folds are stored per account (`compactRoomSections:<userId>`).
 Quiet and Done are initially folded. All sections can be folded and opened, even if only one is
 visible. A change to the filter scope starts from the live order. Moving the mouse over the list

@@ -30,7 +30,7 @@ It is also a complete Matrix client, with rooms, direct messages, spaces, end-to
 - ✋ **You stay in charge.** A tool call that MindRoom's [tool approval](https://docs.mindroom.chat/tool-approval/) rules gate waits on a card where you review its arguments. Calls that no rule matches run without asking unless `tool_approval.default` is `require_approval`.
 - 🖼️ **More than text.** Agent canvases (HTML pages in sandboxed frames), the agent's computer as a remote desktop panel, schedules, background jobs, Connections, and pairing with a MindRoom on your own machine.
 - ✍️ **A rich composer.** Markdown, mentions, emoji, custom emoji and stickers, attachments and voice messages.
-- 🔒 **End-to-end encryption.** Private rooms you create here are encrypted by default, with device verification, key backup and a recovery key. Rooms that MindRoom creates for its agents start unencrypted unless their [room policy](https://docs.mindroom.chat/rooms/#room-policy) sets `encrypted: true`.
+- 🔒 **End-to-end encryption.** Private rooms you create here are encrypted by default. Set up device verification and recovery separately in Settings > Privacy & security. Chat supports key backup, a recovery password and a recovery key. Rooms that MindRoom creates for its agents start unencrypted unless their [room policy](https://docs.mindroom.chat/rooms/#room-policy) sets `encrypted: true`.
 - 📞 **Calls.** Voice and video calls and screen sharing over MatrixRTC (LiveKit).
 - 👥 **Every account.** Sign in with a password or single sign-on, register, and keep several accounts side by side.
 - 🔎 **Find anything.** A command palette, message search, an Activity bell for mentions, replies, approvals and invites, a Threads page that groups your conversations by what they need, and an Explore page for public room directories.
@@ -129,7 +129,7 @@ Use **Profiles** in the desktop menu to open separate instances with their own a
 
 On the Apple Watch, MindRoom records a voice message into a room you pick with one tap, from the app, a complication or Siri, shows that room's threads with their answers, and lets you approve an agent's tool call or answer its question from your wrist, in end-to-end encrypted rooms too. Connect it from the iPhone app: Settings, Apple Watch. It needs watchOS 27 or newer.
 
-On macOS and Linux, Control+Option+Space (Ctrl+Alt+Space on Linux, or Window > Quick Capture) opens Quick Capture: a small window that posts a note or a question (with a screenshot on macOS) as a new thread in a room you pick, and lists that room's threads with their answers.
+On macOS and Linux, Control+Option+Space (Ctrl+Alt+Space on Linux, or Window > Quick Capture) opens Quick Capture: a small window that posts a note or a question as a new thread in a room you pick, and lists that room's threads with their answers. On macOS 14 or newer, you can also attach a screenshot.
 
 ## Development
 

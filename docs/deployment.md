@@ -48,10 +48,10 @@ A release's own tags never move to another image. The image reports its release 
 
 ### Updating a deployment
 
-Pin a release and move the pin to update; a running page notices the new `version.json` within five minutes and offers to reload. A setup that runs `latest` instead gets the newest release when it pulls the image again: the MindRoom stack, `mindroom local-stack`, and MindRoom Helm chart versions from before mindroom-ai/mindroom#3735 (2026-11-07), whose default was `latest` with `pullPolicy: Always`, so each new pod takes the newest release.
+Pin a release and move the pin to update; a running page notices the new `version.json` within five minutes and offers to reload. `mindroom local-stack-setup` defaults to `latest`. Pull the image again to pick up a new release if you use that tag.
 
 - **Newest release:** `gh release view --repo mindroom-ai/mindroom-chat --json tagName --jq .tagName`, or the [releases page](https://github.com/mindroom-ai/mindroom-chat/releases).
-- **MindRoom Helm chart** (`charts/mindroom-client`, MindRoom's `cluster/k8s/client`): set `image.tag` to the release, for example `--set image.tag=2026.11.0`, or `image.digest` to its digest. The chart pins a release of its own (`v2026.11.0`, the same image as `2026.11.0`) and refuses an empty tag.
+- **MindRoom Helm chart** (`mindroom-client`, in MindRoom's `cluster/k8s/client`): set `image.tag` to the release, for example `--set image.tag=2026.11.0`, or set `image.digest` to pin by digest. The chart defaults to a pinned release and requires a nonempty tag even with a digest. If you choose `latest`, also set `image.pullPolicy: Always`.
 - **Automated updates** (Renovate, Flux image automation, Argo CD Image Updater): track tags matching `^\d{4}\.\d{1,2}\.\d+$` and order them as versions, not as text (`2026.11.10` is newer than `2026.11.9`).
 - **Docker:** `docker run -d -p 8080:80 -v "$PWD/config.json:/app/config.json:ro" ghcr.io/mindroom-ai/mindroom-chat:2026.11.0`, then pull and start the next tag.
 
