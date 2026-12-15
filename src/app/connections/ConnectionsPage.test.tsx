@@ -98,13 +98,19 @@ afterEach(() => {
 });
 
 describe('ConnectionsPage', () => {
-  it.each(['/connections', '/connections?intent=signin', '/manage-connections/?intent=signin'])(
-    'signs in to the primary server on %s without a referrer or audience binding',
-    async (path) => {
-      mocks.urls = [first];
+  it.each([
+    ['/connections', [first, second], null, first],
+    ['/connections/', [first, second], second, second],
+    ['/connections?intent=signin', [first], null, first],
+    ['/manage-connections/?intent=signin', [first], null, first],
+  ])(
+    'signs in to the effective server on %s without a referrer or audience binding',
+    async (path, urls, preference, expected) => {
+      mocks.urls = urls;
+      mocks.preference = preference;
       expect(document.referrer).toBe('');
       visit(path);
-      await waitFor(() => submitted(first));
+      await waitFor(() => submitted(expected));
     }
   );
 
@@ -113,6 +119,7 @@ describe('ConnectionsPage', () => {
     ['/manage-connections/?view=models&intent=signin', false],
     ['/manage-connections/?intent=signin', true],
     ['/connections/?view=keys', false],
+    [`/connections?${server(first)}`, false],
     ['/connections/?view=future&intent=signin', false],
     ['/connections', true],
     ['/connections?intent=signin', true],
@@ -125,7 +132,8 @@ describe('ConnectionsPage', () => {
   });
 
   it.each([
-    ['/connections', [first, second], second],
+    ['/connections?intent=signin', [first, second], second],
+    ['/connections', [undefined, first, second], second],
     ['/connections?intent=signin&server=https%3A%2F%2Fignored.example', [first], first],
     [`/connections?intent=signin&${server(first)}&${server(first)}`, [first], first],
   ])(
@@ -177,16 +185,21 @@ describe('ConnectionsPage', () => {
     expect(mocks.request).not.toHaveBeenCalled();
   });
 
-  it('does not let a report hint select a discovery-only server', async () => {
-    mocks.discovery = [first];
-    mocks.binds = true;
-    visit(`/connections?intent=signin&${server(first)}`);
-    expect(fetch).not.toHaveBeenCalled();
-    expect(mocks.request).not.toHaveBeenCalled();
-    choose(first);
-    await waitFor(() => submitted(first));
-    expect(fetch).toHaveBeenCalledTimes(2);
-  });
+  it.each([false, true])(
+    'signs in to one discovered server with binding (report: %s)',
+    async (report) => {
+      mocks.discovery = [first];
+      mocks.binds = true;
+      visit(report ? `/connections?intent=signin&${server(first)}` : '/connections');
+      if (report) {
+        expect(fetch).not.toHaveBeenCalled();
+        expect(mocks.request).not.toHaveBeenCalled();
+        choose(first);
+      }
+      await waitFor(() => submitted(first));
+      expect(fetch).toHaveBeenCalledTimes(2);
+    }
+  );
 
   it.each([
     ['a list-only server', [undefined, second], null, '/connections'],
@@ -217,7 +230,7 @@ describe('ConnectionsPage', () => {
     const local = 'http://localhost:8765';
     mocks.urls = [undefined, local];
     mocks.preference = first;
-    visit('/connections');
+    visit('/connections?intent=signin');
     const popup = { closed: false, postMessage: vi.fn() };
     const open = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window);
     choose(local);
@@ -243,7 +256,7 @@ describe('ConnectionsPage', () => {
     const local = 'http://localhost:8765';
     const open = vi.spyOn(window, 'open').mockReturnValue(null);
     mocks.urls = [first, local];
-    visit('/connections');
+    visit('/connections?intent=signin');
     choose(local);
     expect(open).toHaveBeenCalledWith(`${local}/connections/`, 'mindroom-connections');
     expect(mocks.request).not.toHaveBeenCalled();

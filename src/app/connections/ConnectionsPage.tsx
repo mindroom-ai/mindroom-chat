@@ -2,6 +2,7 @@ import { useLayoutEffect, useState } from 'react';
 import { Box, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { Navigate, useHref, useLocation } from 'react-router-dom';
+import { useComputerApiUrl } from '../computer/useComputerApiUrl';
 import { isBundledApp } from '../lib/nativeShell';
 import { KitButton } from '../ui/kit/Button';
 import { Page, PageContent } from '../ui/page/Page';
@@ -35,6 +36,8 @@ export function ConnectionsPage() {
 function BrowserHandoff({ hints }: { hints: string[] }) {
   const { t } = useTranslation();
   const { urls, discovered } = useConnectionsHandoffServers();
+  const bare = new URLSearchParams(useLocation().search).size === 0;
+  const effectiveServer = useComputerApiUrl();
   const handOff = useConnectionsHandoff();
   const openPortal = useOpenConnectionsPortal();
   const [attempt, setAttempt] = useState<{ url?: string; handOff: typeof handOff }>();
@@ -44,10 +47,10 @@ function BrowserHandoff({ hints }: { hints: string[] }) {
 
   if (!attempt && urls.length > 0) {
     // A report can name one exact account/operator-trusted origin, never a discovery-only origin.
-    // No hint keeps the legacy behavior for one unambiguous server.
+    // Only a bare legacy link prefers the effective server over the chooser.
     const automatic =
-      hints.length === 0 && urls.length === 1
-        ? urls[0]
+      hints.length === 0
+        ? urls.find((url) => urls.length === 1 || (bare && url === effectiveServer))
         : !discovered && hints.length === 1
           ? urls.find((url) => url === hints[0])
           : undefined;
