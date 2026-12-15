@@ -37,7 +37,6 @@ export function StartLinkedThreadDialog({
       onClose();
       navigateRoomThread(source.roomId, rootId, undefined, {
         preserveOverviewOrigin: true,
-        returnToOrigin: true,
       });
     } catch {
       if (!controller.signal.aborted) setError(true);

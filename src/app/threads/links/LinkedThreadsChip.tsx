@@ -186,7 +186,6 @@ function ActiveLinkedThreadsChip({ room, threadId }: { room: Room; threadId: str
     close();
     navigateRoomThread(other.roomId, other.threadId, eventId, {
       preserveOverviewOrigin: true,
-      returnToOrigin: true,
     });
   };
   const rows = (items: readonly ThreadConnection[]) =>

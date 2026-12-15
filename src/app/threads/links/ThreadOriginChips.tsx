@@ -70,7 +70,6 @@ function JoinedOriginChip({
         if (index.locate(other.roomId, item.there, other.threadId)) {
           navigateRoomThread(other.roomId, other.threadId, item.there, {
             preserveOverviewOrigin: true,
-            returnToOrigin: true,
           });
         }
       }}

@@ -15,6 +15,7 @@ import {
   threadRelation,
 } from '../helpers/matrix';
 import { openMessageMenu } from '../helpers/messageMenu';
+import { touch } from '../helpers/touch';
 
 const PASSWORD = 'thread-links-spec-password';
 const TIMEOUT = 50_000;
@@ -111,6 +112,10 @@ test(
     await checkJump(page, printing, printing);
     await page.goBack();
     await expect.poll(() => threadId(page)).toBe(launch);
+    await page.goForward();
+    await checkJump(page, printing, printing);
+    await page.goBack();
+    await expect.poll(() => threadId(page)).toBe(launch);
 
     const mention = await send(
       trail,
@@ -202,15 +207,54 @@ test.describe('phone thread links', () => {
       await shot(page, 'phone-started-marker');
       await page.locator('[data-thread-origin="started"]').click();
       await checkJump(page, branch, branch);
-      await page
-        .getByTestId('thread-column')
-        .getByRole('button', { name: 'Back', exact: true })
-        .click();
-      await checkJump(page, launch, anchor);
-      await page.locator('[data-thread-origin="started"]').click();
+      const column = page.getByTestId('thread-column');
+      const back = column.getByRole('button', { name: 'Back', exact: true });
+      const expectRoomFocus = () =>
+        expect(page).toHaveURL(
+          (url) =>
+            decodeURIComponent(url.pathname).endsWith(`/${trail}/${branch}/`) &&
+            url.searchParams.get('focusEvent') === '1' &&
+            !url.searchParams.has('threadId')
+        );
+      await back.tap();
+      await expectRoomFocus();
+
+      await page.goto(`/home/${encodeURIComponent(trail)}/?threadId=${encodeURIComponent(launch)}`);
+      await column.locator('[data-thread-origin="started"]').tap();
       await checkJump(page, branch, branch);
-      await page.locator('[data-thread-origin="startedFrom"]').click();
-      await checkJump(page, launch, anchor);
+      const swipeBack = () =>
+        touch(
+          column,
+          [
+            { type: 'start' },
+            { type: 'move', dx: 30, dy: 0 },
+            { type: 'move', dx: 150, dy: 0 },
+            { type: 'move', dx: 280, dy: 0 },
+            { type: 'end' },
+          ],
+          'start'
+        );
+      await swipeBack();
+      await expectRoomFocus();
+
+      await page.goto('/threads/');
+      const card = page.locator(
+        `[data-space-threads-list] button[data-thread-root-id="${launch}"]`
+      );
+      await card.tap({ timeout: TIMEOUT });
+      await column.locator('[data-thread-origin="started"]').tap();
+      await checkJump(page, branch, branch);
+      await back.tap();
+      await expect(page).toHaveURL(/\/threads\/$/);
+      await expect(card).toBeVisible();
+      await card.tap();
+      await column.locator('[data-thread-origin="started"]').tap();
+      await checkJump(page, branch, branch);
+      await swipeBack();
+      await expect(page).toHaveURL(/\/threads\/$/);
+      await expect(card).toBeVisible();
+      await card.tap();
+      await expect(row(page, anchor)).toBeVisible();
 
       const result = await send(trail, 'The footbridge is open.', threadRelation(branch));
       const received = await send(trail, 'The detour is clear for launch.', {
