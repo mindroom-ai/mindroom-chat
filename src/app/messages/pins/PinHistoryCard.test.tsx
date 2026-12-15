@@ -16,6 +16,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { PinHistoryCard } from './PinHistoryCard';
 import { applySerializedCachedReplaceRelations } from '../../event-store/cache/eventCacheEditUtils';
 import { paginateRoomHistory } from '../../event-store/sdk/roomHistoryPageSdk';
+import { keepHistoryReplies } from '../../event-store/timeline/classicHistoryReplies';
 import { getLinkedTimelines } from '../../event-store/timeline/linkedTimelines';
 import { getSyncedEdit, keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { installEventContentGuard } from '../../matrix/protocol/untrustedContent';
@@ -58,9 +59,20 @@ const knownReply = (body = STALE) => {
   });
 };
 
-const preview = (room: Room, ignored: ReadonlySet<string>) => (
+const preview = (
+  room: Room,
+  ignored: ReadonlySet<string>,
+  linkedTimelines?: ReturnType<typeof getLinkedTimelines>
+) => (
   <QueryClientProvider client={client}>
-    <PinHistoryCard room={room} actor={USER} at={1} target={TARGET} ignored={ignored} />
+    <PinHistoryCard
+      room={room}
+      actor={USER}
+      at={1}
+      target={TARGET}
+      ignored={ignored}
+      linkedTimelines={linkedTimelines}
+    />
   </QueryClientProvider>
 );
 const mount = (room: Room, ignored = new Set<string>()) => render(preview(room, ignored));
@@ -265,35 +277,45 @@ const replacement = (body: string) => ({
   },
 });
 
-it('verifies a replacement restored only on the cached original before quoting it', async () => {
-  const room = new Room(ROOM, mx, USER);
-  const cachedText = 'Use the tray from the cache.';
-  const freshText = 'Use the tray from the server.';
-  const cachedEdit = { ...replacement(cachedText), room_id: ROOM };
-  const restored = new MatrixEvent({
-    ...raw(),
-    unsigned: { 'm.relations': { 'm.replace': cachedEdit } },
-  });
-  applySerializedCachedReplaceRelations([restored]);
-  const timeline = room.getUnfilteredTimelineSet();
-  timeline.addLiveEvent(restored, { addToState: false });
-  expect(room.findEventById(TARGET)).toBe(restored);
-  expect(room.relations.getAllChildEventsForEvent(TARGET)).toEqual([]);
-  expect(getSyncedEdit(TARGET, mx)).toBeUndefined();
-  expect(getLatestMessageContent(restored, getEditedEvent(TARGET, restored, timeline)).body).toBe(
-    cachedText
-  );
-  const fetch = vi
-    .spyOn(mx, 'fetchRoomEvent')
-    .mockResolvedValueOnce(raw())
-    .mockResolvedValueOnce({ ...replacement(freshText), room_id: ROOM });
+it.each(['SDK', 'Classic'])(
+  'verifies a replacement restored on a cached original in %s before quoting it',
+  async (source) => {
+    const room = new Room(ROOM, mx, USER);
+    const edge = room.getLiveTimeline();
+    const cachedText = 'Use the tray from the cache.';
+    const freshText = 'Use the tray from the server.';
+    const cachedEdit = { ...replacement(cachedText), room_id: ROOM };
+    const original = source === 'Classic' ? knownReply().event : raw();
+    const restored = new MatrixEvent({
+      ...original,
+      unsigned: { 'm.relations': { 'm.replace': cachedEdit } },
+    });
+    applySerializedCachedReplaceRelations([restored]);
+    const timeline = room.getUnfilteredTimelineSet();
+    if (source === 'Classic') {
+      expect(keepHistoryReplies(room, edge, [restored])).toEqual([restored]);
+      expect(room.findEventById(TARGET)).toBeUndefined();
+    } else {
+      timeline.addLiveEvent(restored, { addToState: false });
+      expect(room.findEventById(TARGET)).toBe(restored);
+    }
+    expect(room.relations.getAllChildEventsForEvent(TARGET)).toEqual([]);
+    expect(getSyncedEdit(TARGET, mx)).toBeUndefined();
+    expect(getLatestMessageContent(restored, getEditedEvent(TARGET, restored, timeline)).body).toBe(
+      cachedText
+    );
+    const fetch = vi
+      .spyOn(mx, 'fetchRoomEvent')
+      .mockResolvedValueOnce(original)
+      .mockResolvedValueOnce({ ...replacement(freshText), room_id: ROOM });
 
-  mount(room);
-  await screen.findByRole('button', { name: /Use the tray from the server/ });
-  expect(fetch.mock.calls.map(([, id]) => id)).toEqual([TARGET, cachedEdit.event_id]);
-  expect(screen.queryByText(cachedText)).toBeNull();
-  expect(screen.queryByText(STALE)).toBeNull();
-});
+    render(preview(room, new Set(), getLinkedTimelines(edge)));
+    await screen.findByRole('button', { name: /Use the tray from the server/ });
+    expect(fetch.mock.calls.map(([, id]) => id)).toEqual([TARGET, cachedEdit.event_id]);
+    expect(screen.queryByText(cachedText)).toBeNull();
+    expect(screen.queryByText(STALE)).toBeNull();
+  }
+);
 
 it('verifies an edit learned only from a cold /messages page before quoting it', async () => {
   vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
