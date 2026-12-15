@@ -236,7 +236,8 @@ for (const view of ['threaded', 'classic'] as const) {
     await expect(row(ignoredOriginal)).toHaveCount(0);
     await expect(ignoredPin).toContainText('Message unavailable');
     await expect(ignoredPin).not.toContainText('The spare jars are by the door.');
-    await expect(ignoredPin.and(page.getByRole('button'))).toHaveCount(0);
+    await expect(ignoredPin.and(page.getByRole('button'))).toBeDisabled();
+    await expect(ignoredPin).toHaveAttribute('tabindex', '-1');
     await expect(
       row(ordinary).locator('xpath=following::*[@data-pin-history-card][1]')
     ).toContainText('Iris pinned a message');

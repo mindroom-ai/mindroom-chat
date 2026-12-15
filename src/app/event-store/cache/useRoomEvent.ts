@@ -8,6 +8,7 @@ import {
   type IEvent,
   type MatrixClient,
   type Room,
+  type RoomEventHandlerMap,
 } from 'matrix-js-sdk';
 import type { CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
@@ -150,16 +151,21 @@ export const useRoomEvent = (
       const shown = queryClient.getQueryData<MatrixEvent>(queryKey);
       if (redacts === eventId || redacts === shown?.replacingEventId()) refresh();
     };
+    const onReset: RoomEventHandlerMap[RoomEvent.TimelineReset] = (_room, timelineSet) => {
+      if (timelineSet === room.getUnfilteredTimelineSet()) refresh();
+    };
     const stopEdits = onSyncedEdit((client, edit, targetId) => {
       // Edits to unopened replies need not have a Timeline event or update the detached original.
       if (client === mx && edit.getRoomId() === room.roomId && targetId === eventId) refresh();
     });
     room.on(RoomEvent.Timeline, onRedaction);
+    room.on(RoomEvent.TimelineReset, onReset);
     // Sync also announces redactions the SDK did not insert on a timeline.
     mx.on(ClientEvent.Event, onRedaction);
     return () => {
       stopEdits();
       room.removeListener(RoomEvent.Timeline, onRedaction);
+      room.removeListener(RoomEvent.TimelineReset, onReset);
       mx.removeListener(ClientEvent.Event, onRedaction);
     };
   }, [current, eventId, mx, queryClient, queryKey, room]);

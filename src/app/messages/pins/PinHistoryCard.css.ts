@@ -18,8 +18,8 @@ export const Card = style({
   color: color.Surface.OnContainer,
   textAlign: 'start',
   selectors: {
-    'button&:hover': { background: color.Surface.ContainerHover },
-    'button&:focus-visible': { outline: `2px solid ${color.Primary.Main}`, outlineOffset: 2 },
+    '&:not([aria-disabled="true"]):hover': { background: color.Surface.ContainerHover },
+    '&:focus-visible': { outline: `2px solid ${color.Primary.Main}`, outlineOffset: 2 },
   },
 });
 export const Line = style({ minInlineSize: 0, fontWeight: 600 });

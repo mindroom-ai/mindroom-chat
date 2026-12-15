@@ -81,12 +81,15 @@ it('refreshes a mounted preview after a room timeline reset that missed the reda
 it('keeps focus without a stale body or keyboard activation while refetching', async () => {
   const room = new Room(ROOM, mx, USER);
   const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(raw());
-  const deferred = Promise.withResolvers<ReturnType<typeof raw>>();
+  let resolve!: (event: ReturnType<typeof raw>) => void;
+  const deferred = new Promise<ReturnType<typeof raw>>((done) => {
+    resolve = done;
+  });
   mount(room);
   const button = await screen.findByRole('button', { name: /Bring the old seed tray/ });
   button.focus();
 
-  fetch.mockReturnValueOnce(deferred.promise);
+  fetch.mockReturnValueOnce(deferred);
   act(() => {
     void client.refetchQueries();
   });
@@ -99,7 +102,7 @@ it('keeps focus without a stale body or keyboard activation while refetching', a
   expect(openPin).not.toHaveBeenCalled();
 
   await act(async () => {
-    deferred.resolve(raw('Bring the new seed tray.'));
+    resolve(raw('Bring the new seed tray.'));
   });
   expect(await screen.findByRole('button', { name: /Bring the new seed tray/ })).toBe(button);
   expect(document.activeElement).toBe(button);

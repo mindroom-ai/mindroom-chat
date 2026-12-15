@@ -32,7 +32,7 @@ export function PinHistoryCard({
   const preview = getPinPreview(room, event, ignored);
   // A failed fetch should not offer a jump to a known ignored message.
   const canOpenUnavailable =
-    event === null && !ignored.has(room.findTimelineEventById(target)?.getSender() ?? '');
+    event === null && !ignored.has(room.findEventById(target)?.getSender() ?? '');
   const canOpen = canOpenUnavailable || preview.kind === 'message' || preview.kind === 'deleted';
   const actorName = actor && (getMemberDisplayName(room, actor) ?? actor);
   const label = actorName
@@ -57,8 +57,17 @@ export function PinHistoryCard({
     default:
       text = t('mindroomUi.messages.pinHistory.unavailable');
   }
-  const contents = (
-    <>
+  return (
+    <button
+      type="button"
+      data-pin-history-card
+      className={css.Card}
+      aria-disabled={!canOpen}
+      tabIndex={canOpen ? undefined : -1}
+      onClick={() => {
+        if (canOpen) open(target, event?.threadRootId);
+      }}
+    >
       <Icon src={Icons.Pin} size="100" aria-hidden />
       <Text as="span" className={css.Line} size="T200" truncate dir="auto">
         {label}
@@ -67,20 +76,6 @@ export function PinHistoryCard({
       <Text as="span" className={css.Preview} size="T200" truncate dir="auto">
         {text}
       </Text>
-    </>
-  );
-  return canOpen ? (
-    <button
-      type="button"
-      data-pin-history-card
-      className={css.Card}
-      onClick={() => open(target, event?.threadRootId)}
-    >
-      {contents}
     </button>
-  ) : (
-    <div data-pin-history-card className={css.Card}>
-      {contents}
-    </div>
   );
 }
