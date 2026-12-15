@@ -69,10 +69,16 @@ const setPins = (room: Room, pinned: string[]) => {
   ]);
 };
 
-const mount = ({ mx, room, wrapper: Wrapper }: ReturnType<typeof setup>, engine?: SyncEngine) => {
+const mount = (
+  { mx, room, wrapper: Wrapper }: ReturnType<typeof setup>,
+  engine?: SyncEngine,
+  realPointRead = false
+) => {
   setPins(room, [root.event_id]);
   const { promise, resolve, reject } = deferred<IEvent>();
-  const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockReturnValue(promise);
+  const fetch = vi.spyOn(mx, 'fetchRoomEvent');
+  if (realPointRead) vi.spyOn(mx.http, 'authedRequest').mockReturnValue(promise);
+  else fetch.mockReturnValue(promise);
   const view = renderHook(() => usePinnedThreadEvents(room, true), {
     wrapper: ({ children }) => (
       <MatrixClientProvider value={mx}>
@@ -119,7 +125,7 @@ it('adopts an older pinned citation from a bare point lookup as an anchor only',
   const target = text('$target', 101);
   await f.room.addLiveEvents([f.mx.getEventMapper()(target)], { addToState: false });
   const relations = vi.spyOn(f.mx, 'fetchRelations');
-  const pins = mount(f);
+  const pins = mount(f, undefined, true);
   await waitFor(() => expect(pins.fetch).toHaveBeenCalledOnce());
   const body = `See https://matrix.to/#/${roomId}/$target`;
   await pins.finish({ ...root, content: { ...root.content, body } });

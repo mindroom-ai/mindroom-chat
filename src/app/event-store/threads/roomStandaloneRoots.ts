@@ -31,6 +31,7 @@ import {
 } from '../cache/db/cacheStoreStandaloneRoots';
 import { subscribeCacheStoreRevocation } from '../cache/db/cacheStoreDb';
 import { createPreferLiveHydrator } from '../cache/preferLiveHydrator';
+import { threadLinkIndex } from '../thread-links/threadLinkIndex';
 import type { OfflineRoomController } from '../engine/roomOfflineState';
 import { getFirstLinkedTimeline } from '../timeline/linkedTimelines';
 import { isZeroReplyStandaloneThreadRootCandidate } from './compactThreadRootData';
@@ -350,6 +351,7 @@ const scan = async (options: Options, catalog: Catalog, signal: AbortSignal, mor
           continue;
         const root = room.getKnownEvent(id);
         if (!root || root.isRedacted() || root.getSender() !== event.getSender()) continue;
+        threadLinkIndex(mx).recordFetchedReplacement(root, [event]);
         room.relations.aggregateChildEvent(event);
       }
       changed(room, catalog);

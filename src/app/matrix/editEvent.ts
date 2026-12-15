@@ -1,4 +1,10 @@
-import { IEvent, MatrixEvent, RelationType, THREAD_RELATION_TYPE } from 'matrix-js-sdk';
+import {
+  IEvent,
+  MatrixEvent,
+  RelationType,
+  THREAD_RELATION_TYPE,
+  uncheckedRoomEventBodies as uncheckedLinkBodies,
+} from 'matrix-js-sdk';
 import { deepCompare } from 'matrix-js-sdk/lib/utils';
 import { isRecord } from '../lib/isRecord';
 import { getEventTrustRoomId } from './protocol/untrustedContent';
@@ -61,9 +67,8 @@ const getRawSerializedRelationEvent = (
 
 // Track wire bodies, not SDK objects: the mapper can reuse or spread a model, and both
 // a disk row and a point lookup can show a message without checking its current citation.
-const uncheckedLinkBodies = new WeakSet<object>();
 const wireBody = (raw: Partial<IEvent>) => (isRecord(raw.content) ? raw.content : raw);
-export const markUncheckedLinkBody = <T extends Partial<IEvent>>(raw: T): T => {
+const markUncheckedLinkBody = <T extends Partial<IEvent>>(raw: T): T => {
   uncheckedLinkBodies.add(wireBody(raw));
   return raw;
 };

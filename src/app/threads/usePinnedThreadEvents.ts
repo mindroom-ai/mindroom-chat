@@ -17,7 +17,6 @@ import { useForceUpdate } from '../lib/hooks/useForceUpdate';
 import { abortableDelay } from '../lib/waitForScheduledWork';
 import { threadListRetryDelay } from '../matrix/client/threadListRetryDelay';
 import { getAppliedEdit } from '../matrix/protocol/untrustedContent';
-import { markUncheckedLinkBody } from '../matrix/editEvent';
 import { findPlacedEvent } from '../matrix/room';
 import { createSessionId } from '../matrix/session/sessions';
 import { useActiveSession } from '../matrix/session/useSessionStore';
@@ -84,8 +83,7 @@ export const usePinnedThreadEvents = (room: Room, enabled: boolean): MatrixEvent
         .then(async () => {
           if (current() && seed && cacheSession && !room.findEventById(id))
             await adopt(await loadCachedRoomEvent(cacheSession, roomId, id).catch(() => undefined));
-          const point = await fetch();
-          if (point) await adopt(markUncheckedLinkBody(point));
+          await adopt(await fetch());
         })
         .catch(() => undefined);
     };

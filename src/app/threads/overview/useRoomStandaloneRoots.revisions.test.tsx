@@ -8,7 +8,7 @@ import {
   ThreadEvent,
   type IEvent,
 } from 'matrix-js-sdk';
-import { expect, it, vi } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import {
   clearRoomCachedContent,
   loadCachedRoomEvent,
@@ -29,6 +29,8 @@ import {
   loadRoomStandaloneRoots,
   subscribeRoomStandaloneRoots,
 } from '../../event-store/threads/roomStandaloneRoots';
+import { recordThreadLinkHistory } from '../../event-store/thread-links/threadLinkHistory';
+import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
 import { buildThreadRecord } from '../../event-store/threads/threadRecord';
 import * as clientClose from '../../matrix/client/closeClient';
 import { getThreadSummaryEventInfo } from '../../matrix/protocol/threadSummary';
@@ -208,14 +210,32 @@ it.each(['server tombstone', 'held root'] as const)(
   }
 );
 
-it.each(['one page', 'automatic pages', 'manual pages'] as const)(
+it.each(['one page', 'automatic pages', 'manual pages', 'already discovered root'] as const)(
   'applies an unbundled edit found on %s without placing or caching it',
   async (paging) => {
-    const { room, request, options } = setup();
+    const { mx, room, request, options } = setup();
+    mx.store.storeRoom(room);
+    room.updateMyMembership('join');
+    onTestFinished(recordThreadLinkHistory(mx));
+    mx.emit(ClientEvent.Event, new MatrixEvent(text('$target', 90)));
     const root = { ...text('$question', 100), content: { msgtype: 'm.text', body: 'Monday' } };
-    const replacement = edit(root.event_id, 'Tuesday');
+    const body = `See https://matrix.to/#/${roomId}/$target`;
+    const replacement = edit(root.event_id, body);
     room.getLiveTimeline().setPaginationToken('edge', Direction.Backward);
-    if (paging === 'one page')
+    let existing: MatrixEvent | undefined;
+    if (paging === 'already discovered root') {
+      request
+        .mockResolvedValueOnce({ start: 'edge', end: 'edit', chunk: [root] })
+        .mockResolvedValueOnce({ start: 'edit', chunk: [replacement] });
+      const rendered = vi.fn();
+      onTestFinished(subscribeRoomStandaloneRoots(room, rendered));
+      await loadRoomStandaloneRoots(options, true);
+      await waitFor(() => expect(rendered).toHaveBeenCalled());
+      existing = room.getKnownEvent(root.event_id);
+      expect(existing).toBeDefined();
+      expect(threadLinkIndex(mx).connections({ roomId, threadId: '$target' })).toEqual([]);
+      await loadRoomStandaloneRoots(options, true);
+    } else if (paging === 'one page')
       request.mockResolvedValueOnce({ start: 'edge', chunk: [replacement, root] });
     else
       request
@@ -228,10 +248,14 @@ it.each(['one page', 'automatic pages', 'manual pages'] as const)(
       expect(getRoomStandaloneRoots(room)).toEqual([]);
       await loadRoomStandaloneRoots(options, true);
       expect(request.mock.calls.map(([, from]) => from)).toEqual(['edge', 'older']);
-    } else await loadRoomStandaloneRoots(options);
+    } else if (paging !== 'already discovered root') await loadRoomStandaloneRoots(options);
     const cards = withStandaloneThreadRoots([], room, [], getRoomStandaloneRoots(room), () => true);
     expect(cards.map(({ event }) => [event.getId(), event.getContent().body])).toEqual([
-      [root.event_id, 'Tuesday'],
+      [root.event_id, body],
+    ]);
+    if (existing) expect(cards[0]?.event).toBe(existing);
+    expect(threadLinkIndex(mx).connections({ roomId, threadId: '$target' })).toMatchObject([
+      { evidence: [{ kind: 'reference', there: root.event_id }] },
     ]);
     for (const id of [root.event_id, replacement.event_id]) {
       expect(room.findTimelineEventById(id)).toBeUndefined();

@@ -164,12 +164,14 @@ function cold({
   const next = start();
   // New SDK store: only the destination thread and its local relation page are naturally read.
   next.sync(b, reply, ordinary);
-  const pointRead = vi.spyOn(next.mx, 'fetchRoomEvent').mockImplementation(async (room, id) => {
+  const pointRead = vi.spyOn(next.mx, 'fetchRoomEvent');
+  vi.spyOn(next.mx.http, 'authedRequest').mockImplementation(async (_method, path) => {
     const item = [a, b, reply, ...citations].find(
-      (event) => event.event_id === id && event.room_id === room
+      (event) =>
+        path === `/rooms/${encodeURIComponent(roomId)}/event/${encodeURIComponent(event.event_id)}`
     );
     if (!item) throw new Error('Not in test history');
-    return item;
+    return structuredClone(item);
   });
   const relations = vi
     .spyOn(next.mx, 'fetchRelations')
@@ -226,6 +228,42 @@ const readCachedEdits = ({ mx, room, sessionId }: ReturnType<typeof start>) =>
     mapEvent: createPreferLiveEventMapper(room, mx.getEventMapper({ decrypt: false })),
     limit: 20,
   });
+
+it.each(['bare', 'bundled edit'] as const)(
+  'records a background SDK thread root from /event (%s) without reviving a stale citation',
+  async (mode) => {
+    const { mx, room, sync, evidence } = start();
+    sync(b, reply);
+    const root = text(origin, mode === 'bare' ? citationBody : 'Original root');
+    const replacement = {
+      ...edit,
+      room_id: roomId,
+      content: {
+        ...edit.content,
+        'm.relates_to': { rel_type: 'm.replace', event_id: origin },
+        'm.new_content': { msgtype: 'm.text', body: citationBody },
+      },
+    };
+    if (mode === 'bundled edit') root.unsigned = { 'm.relations': { 'm.replace': replacement } };
+    const request = vi.spyOn(mx.http, 'authedRequest').mockResolvedValueOnce(root);
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    const thread = room.createThread(origin, undefined, [], true, true);
+    expect(request).not.toHaveBeenCalled();
+    await room.addLiveEvents([new MatrixEvent(text('$recent', 'Recent reply', origin))], {
+      addToState: false,
+      fromCache: false,
+    });
+    await vi.waitFor(() => expect(thread.rootEvent?.getContent().body).toBe(citationBody));
+    expect(request).toHaveBeenCalledOnce();
+    expect(request.mock.calls[0]?.[1]).toContain('/event/%24a');
+    expect(threadLinkIndex(mx).root({ roomId, threadId: origin })).toBe(thread.rootEvent);
+    expect(evidence(destination)).toEqual(
+      mode === 'bare'
+        ? undefined
+        : [{ kind: 'reference', here: target, there: origin, outgoing: false }]
+    );
+  }
+);
 
 describe('previously observed links on a cold destination', () => {
   it('rediscovers the same-room pair and exact incoming citation on older browsers', async () => {

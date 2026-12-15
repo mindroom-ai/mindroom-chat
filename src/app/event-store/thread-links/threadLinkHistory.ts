@@ -305,12 +305,16 @@ async function replayObservedLinks(
           }
           // The raw point response can contain an original body even after an edit. The current
           // replacement page, not an old bundled aggregate, supplies the effective content.
+          // Only this private copy is checked; the SDK point-read body remains unchecked.
           const page = await relations(id, RelationType.Replace, EventType.RoomMessage, 16);
           if (page.next_batch) return;
           const unsigned = { ...raw.unsigned };
           delete unsigned['m.relations'];
           await record(
-            [...page.chunk.filter((edit) => edit.sender === raw.sender), { ...raw, unsigned }],
+            [
+              ...page.chunk.filter((edit) => edit.sender === raw.sender),
+              { ...cloneRawEvent(raw), unsigned },
+            ],
             accept
           );
         })
