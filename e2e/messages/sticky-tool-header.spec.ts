@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
+import { seedSettings } from '../helpers/designChoices';
 import { createRoom } from '../helpers/createRoom';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -191,6 +192,7 @@ for (const surface of ['thread', 'classic', 'threaded'] as const) {
     const thread = surface === 'thread';
     const threaded = surface === 'threaded';
     const { reader, roomId, rootId, replyId } = await seed(threaded);
+    if (threaded) await seedSettings(page, { hideThreadFilterBar: false });
     await loginWithPassword(page, {
       homeserver: HOMESERVER,
       username: reader.username,

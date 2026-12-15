@@ -9,6 +9,7 @@ import {
   type TestInfo,
 } from '@playwright/test';
 import { chooseFromAccountMenu, loginWithPassword } from '../helpers/auth';
+import { seedSettings } from '../helpers/designChoices';
 import {
   createDefaultThreadFilterState,
   createPrivateRoom,
@@ -226,6 +227,7 @@ const checkSurfaces = async (
   testInfo: TestInfo
 ) => {
   const world = await seed(`${engine}_${size}`);
+  await seedSettings(page, { hideThreadFilterBar: false });
   await signIn(page, world);
   const results: Record<string, Measured> = {};
   const gaps: Record<string, number> = {};

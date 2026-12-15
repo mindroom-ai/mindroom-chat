@@ -24,7 +24,12 @@ for (const width of [390, 1280]) {
     await page.addInitScript(() => {
       localStorage.setItem(
         'settings',
-        JSON.stringify({ useSystemTheme: false, themeId: 'dark-theme', isPeopleDrawer: false })
+        JSON.stringify({
+          useSystemTheme: false,
+          themeId: 'dark-theme',
+          isPeopleDrawer: false,
+          hideThreadFilterBar: false,
+        })
       );
     });
     const homeserver = getHomeserver();

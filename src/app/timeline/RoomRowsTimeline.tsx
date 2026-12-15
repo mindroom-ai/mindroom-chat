@@ -969,10 +969,12 @@ export function RoomRowsTimeline({
       timelineSetFor: timelineSetForRow,
       voiceEchoes: voiceTranscripts.byVoiceId,
       alwaysShowSender: settings.messageLayout === MessageLayout.Compact,
+      chronologicalRoom: !compactViewRequested,
       getAbsoluteIndex: (index) => roomProjection.entries[index]?.absoluteIndex,
       readUptoAbsoluteIndex: latestAtTop ? undefined : windowState.readUptoAbsoluteIndex,
     });
   }, [
+    compactViewRequested,
     findSearching,
     timelineSetForRow,
     isHiddenBeforeFolding,

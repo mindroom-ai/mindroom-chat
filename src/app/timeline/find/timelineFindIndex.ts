@@ -22,6 +22,8 @@ import {
 } from '../../messages/agent-run/replyDom';
 import { stripTrailingRunErrorText } from '../../messages/agent-run/runErrorHtml';
 import { parseToolBlockMarker, takeLeadingToolRefs } from '../../messages/agent-run/toolRefDom';
+import { projectChronologicalMessageDom } from '../../messages/html/chronologicalMessageDom';
+import { hasRoomMention } from '../../messages/html/roomMentions';
 import { getRenderableLongTextSource } from '../../messages/content/renderableLongText';
 import { withTextBodyHtmlFallback } from '../../messages/content/textBodyHtmlFallback';
 import { visibleAttachmentFilename } from '../../messages/content/MsgTypeRenderers';
@@ -42,6 +44,7 @@ export type TimelineFindEntry = {
   timelineSet?: EventTimelineSet;
   senderName?: string;
   voiceTranscript?: string;
+  chronologicalRoom?: boolean;
 };
 
 type SearchableField = { field: TimelineFindField; text: string };
@@ -112,32 +115,31 @@ const visibleBodyText = (
   display: Record<string, unknown>,
   content: Record<string, unknown>,
   event: MatrixEvent,
-  agentReply: boolean
+  agentReply: boolean,
+  chronological: boolean
 ): string => {
   const html = getFormattedMessageBody(display);
   const runError = agentReply ? (getAiRunInfo(display) ?? getAiRunInfo(content))?.error : undefined;
-  if (!html) {
-    const body = trimReplyFromBody(typeof display.body === 'string' ? display.body : '');
-    return runError ? stripTrailingRunErrorText(body, runError).body : body;
-  }
-  if (!agentReply) return visibleHtmlText(html);
-  const question = readInteractiveQuestion(content, event.getOriginalContent());
+  const body = trimReplyFromBody(typeof display.body === 'string' ? display.body : '');
+  if (!html) return runError ? stripTrailingRunErrorText(body, runError).body : body;
+  if (!agentReply && !chronological) return visibleHtmlText(html);
+  const question = agentReply ? readInteractiveQuestion(content, event.getOriginalContent()) : undefined;
+  const mentionBody = chronological && hasRoomMention(display) ? body : undefined;
   const project = () => {
-    const plan = prepareAgentReplyDom({
-      canonicalDom: parseFindHtml(html),
-      runErrorEnabled: true,
-      runError,
-      question,
-    });
+    const canonicalDom = parseFindHtml(html);
+    const plan = agentReply
+      ? prepareAgentReplyDom({ canonicalDom, runErrorEnabled: true, runError, question })
+      : undefined;
+    if (plan?.bodyEmpty) return '';
+    const nodes = plan?.nodes ?? canonicalDom;
     // Only inline slots show question text. The appended fallback card is controls-only.
-    return plan.bodyEmpty ? '' : projectHtmlText(plan.nodes, { questionText: question?.text });
+    return projectHtmlText(
+      chronological ? projectChronologicalMessageDom(nodes, mentionBody) : nodes,
+      agentReply ? { questionText: question?.text } : undefined
+    );
   };
-  if (!runError && !question) {
-    // A NUL in raw HTML must not be mistaken for the metadata separator.
-    return html.includes('\0') ? project() : cachedVisibleBodyText(`a:${html}`, project);
-  }
   return cachedVisibleBodyText(
-    `a:${JSON.stringify([runError ?? null, question ?? null])}\0${html}`,
+    `body:${JSON.stringify([chronological, agentReply, mentionBody, runError, question])}\0${html}`,
     project
   );
 };
@@ -146,7 +148,7 @@ export function extractSearchableFields(
   entry: TimelineFindEntry,
   mx?: MatrixClient
 ): SearchableField[] {
-  const { event, timelineSet, senderName, voiceTranscript } = entry;
+  const { event, timelineSet, senderName, voiceTranscript, chronologicalRoom } = entry;
   if (
     event.isRedacted() ||
     !matchesEnum(event.getType(), EventType.RoomMessage) ||
@@ -186,7 +188,13 @@ export function extractSearchableFields(
       : fromAgent && isText
         ? withTextBodyHtmlFallback(content, fromAgent)
         : content;
-    const body = visibleBodyText(display, content, event, fromAgent && (!!sidecar || isText));
+    const body = visibleBodyText(
+      display,
+      content,
+      event,
+      fromAgent && (!!sidecar || isText),
+      !!chronologicalRoom && (!!sidecar || isText)
+    );
     if (!sidecar && isMedia) {
       add('body', visibleAttachmentFilename(content));
       if (getMediaCaption(content)) add('caption', body);

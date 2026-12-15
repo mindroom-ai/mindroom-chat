@@ -137,6 +137,25 @@ describe('RenderMessageContent with a plain body', () => {
     }
   );
 
+  it('restores the prose mention without restyling a Matrix ID split by inline markup', () => {
+    const root = render(
+      PERSON,
+      {
+        msgtype: 'm.text',
+        body: '@here contact @room:example.org and person@room',
+        format: 'org.matrix.custom.html',
+        formatted_body:
+          '<p><em>@room</em> contact <strong>@room</strong>:example.org and person<b>@room</b></p>',
+        'm.mentions': { room: true },
+      },
+      true
+    );
+    expect(mentions().map(renderedText)).toEqual(['@here']);
+    expect(renderedText(root.findByType('p'))).toBe(
+      '@here contact @room:example.org and person@room'
+    );
+  });
+
   it('keeps ambiguous aliases, links, code and identifiers unchanged', () => {
     render(
       PERSON,

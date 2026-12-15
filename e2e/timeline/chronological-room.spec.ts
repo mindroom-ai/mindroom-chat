@@ -98,4 +98,22 @@ test('a chronological room keeps tools recoverable and renders rich messages in 
   await expect(classic.locator('[data-editor-layout="slim"]')).toBeVisible();
   await expect(classic.locator('[data-room-mention]')).toHaveText('@here');
   await expect(classic.locator('[data-room-thread-overview]')).toHaveCount(0);
+
+  await classic.keyboard.press('ControlOrMeta+f');
+  const find = classic.getByRole('search', { name: 'Find in conversation' });
+  const query = find.getByRole('searchbox');
+  await expect(query).toBeFocused();
+  await query.fill('@here');
+  await expect(find.getByText('1 of 1', { exact: true })).toBeVisible();
+  await expect
+    .poll(() =>
+      classic.locator(`[data-message-id="${mention}"] [data-room-mention]`).evaluate(
+        (pill) => [...(CSS.highlights.get('mindroom-find-active') ?? [])].some(
+          (range) => range.toString() === '@here' && pill.contains(range.startContainer)
+        )
+      )
+    )
+    .toBe(true);
+  await query.fill('@room');
+  await expect(find.getByText('No matches', { exact: true })).toBeVisible();
 });

@@ -3,8 +3,6 @@ import { isText, type ChildNode } from 'domhandler';
 import { DOMNode, HTMLReactParserOptions, domToReact } from 'html-react-parser';
 import { parseHtml } from '../../rich-text/parseHtml';
 import { ChronologicalRoom } from '../layout/chronologicalRoom';
-import { importedLinkLists } from '../html/importedLinkLists';
-import { roomMentionLabel, RoomMentionLabel } from '../html/roomMentions';
 import type { Opts as LinkifyOpts } from 'linkifyjs';
 import { color } from 'folds';
 import { MessageEmptyContent } from './FallbackContent';
@@ -108,11 +106,7 @@ export const RenderBody = memo(function RenderBody({
   const linkFavicons = clientConfig.messageRendering?.linkFavicons === true;
   const sanitizeOptions = useBodySanitizeOptions();
 
-  const chronological = useContext(ChronologicalRoom);
-  const roomLabel = useMemo(
-    () => (chronological && roomMention ? roomMentionLabel(body, parsedDom) : undefined),
-    [body, chronological, parsedDom, roomMention]
-  );
+  const highlightRoomMention = useContext(ChronologicalRoom) && roomMention;
   const customContent = useMemo(() => {
     if (parsedDom === undefined && !customBody) return undefined;
     const options = withHighlight(
@@ -120,34 +114,27 @@ export const RenderBody = memo(function RenderBody({
       highlightRegex
     );
     if (parsedDom !== undefined) {
-      return domToReact(
-        cloneDomNodes(chronological ? importedLinkLists(parsedDom) : parsedDom),
-        options
-      );
+      return domToReact(cloneDomNodes(parsedDom), options);
     }
     return parseHtml(sanitizeCustomHtml(customBody!, sanitizeOptions), options);
-  }, [
-    parsedDom,
-    customBody,
-    chronological,
-    highlightRegex,
-    htmlReactParserOptions,
-    sanitizeOptions,
-  ]);
+  }, [parsedDom, customBody, highlightRegex, htmlReactParserOptions, sanitizeOptions]);
 
   const plainContent = useMemo(() => {
     if (customContent !== undefined || body === '') return undefined;
-    return renderTextWithLatex(body, { linkify: true, linkifyOpts, highlightRegex, roomLabel });
-  }, [body, customContent, highlightRegex, linkifyOpts, roomLabel]);
+    return renderTextWithLatex(body, {
+      linkify: true,
+      linkifyOpts,
+      highlightRegex,
+      roomMention: highlightRoomMention,
+    });
+  }, [body, customContent, highlightRegex, linkifyOpts, highlightRoomMention]);
 
   if (body === '' && customContent === undefined) return <MessageEmptyContent />;
   const content = customContent ?? plainContent;
   return (
     <FootnoteScopeProvider>
       <LinkFaviconContext value={linkFavicons}>
-        <InlineMediaContext value={inlineMedia}>
-          <RoomMentionLabel value={roomLabel}>{content}</RoomMentionLabel>
-        </InlineMediaContext>
+        <InlineMediaContext value={inlineMedia}>{content}</InlineMediaContext>
       </LinkFaviconContext>
     </FootnoteScopeProvider>
   );
