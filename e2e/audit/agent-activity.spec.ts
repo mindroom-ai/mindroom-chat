@@ -243,6 +243,49 @@ test('opens Agent actions from the bell without provider usage, filters pages an
   expect(hits.sessions).toBeGreaterThan(0);
 });
 
+test('returns keyboard focus to Agent actions when redaction removes the opener', async ({ page }) => {
+  let masked = false;
+  const { auditView, hits } = await signInForActivity(page, (url, action) => {
+    const detail = url.pathname !== auditPath;
+    if (detail) masked = true;
+    const record = {
+      ...action,
+      event_id: '$checklist',
+      ...(masked && { summary: '[redacted]', redacted_args_preview: null }),
+    };
+    if (detail)
+      return {
+        json: {
+          ...record,
+          redacted_result_preview: null,
+          redacted_error_preview: null,
+          duration_ms: 12,
+          metadata: {},
+        },
+      };
+    // This search only matched the now-masked summary, not the tool or agent name.
+    if (masked && url.searchParams.has('q'))
+      return { json: { items: [], has_more: false, next_cursor: null } };
+    return successfulAudit(url, record);
+  });
+
+  await page.goto('/audit/');
+  await auditView.getByRole('button', { name: 'Filters', exact: true }).click();
+  const search = auditView.getByRole('searchbox', { name: 'Search activity' });
+  await search.fill('Read the checklist');
+  await search.press('Enter');
+  await expect.poll(() => hits.list.at(-1)?.searchParams.get('q')).toBe('Read the checklist');
+  const opener = auditView.getByRole('button', { name: /Read the checklist/ });
+  await opener.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Action detail' });
+  await expect(dialog.getByRole('heading', { name: 'Action redacted' })).toBeVisible();
+  await expect(auditView.getByText('No agent activity matches these filters.')).toHaveCount(1);
+  await expect(opener).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(auditView.locator(':focus')).toHaveCount(1);
+});
+
 test('opens Agent actions from the command palette', async ({ page }) => {
   const { auditView } = await signInForActivity(page, successfulAudit);
   await pressPaletteShortcut(page);
