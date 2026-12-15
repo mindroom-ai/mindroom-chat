@@ -132,6 +132,7 @@ const startup = startupPrecache({
     'src/app/room/Room.tsx',
     'src/app/calls/HeaderCallButtons.tsx',
     'src/app/threads/ThreadActionsMenu.tsx',
+    'src/app/threads/links/StartLinkedThreadDialog.tsx', // First open must work offline.
     'matrix-js-sdk/lib/rust-crypto/index.js',
   ],
   // The thinking marks (1.37 MB raw) show only while an agent thinks, so the worker keeps them the
