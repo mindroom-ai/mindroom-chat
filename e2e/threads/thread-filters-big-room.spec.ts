@@ -394,7 +394,6 @@ const openRoom = async (page: Page, room: SeededRoom) => {
       ...createDefaultThreadFilterState(),
       resolved: 'exclude',
       snoozed: 'exclude',
-      searchQuery: '-is:resolved -is:snoozed',
     },
   });
   await page.goto(`/home/${encodeURIComponent(room.roomId)}`);

@@ -792,7 +792,7 @@ test.describe('persistent thread navigation', () => {
         const storedFilters = [
           [
             getRoomThreadFilterStorageKey(session.userId, 'all-threads'),
-            { ...createDefaultThreadFilterState(), searchQuery: 'unrelated saved query' },
+            { ...createDefaultThreadFilterState(), freeText: 'unrelated saved query' },
           ],
           [
             getRoomThreadFilterStorageKey(session.userId, spaceId),

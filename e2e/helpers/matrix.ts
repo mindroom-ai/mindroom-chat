@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { Page } from '@playwright/test';
+import {
+  createDefaultThreadFilterState as createAppDefaultThreadFilterState,
+  serializeThreadFilterState,
+  type SerializedThreadFilterState,
+} from '../../src/app/event-store/threads/threadFilterSerialization';
+import type { RoomViewMode } from '../../src/app/navigation/roomViewMode';
 
 export type MatrixSession = {
   accessToken: string;
@@ -40,33 +46,20 @@ type CreateThreadFixtureOptions = {
   txnPrefix?: string;
 };
 
-type SerializedThreadFilterState = {
-  v: 1;
-  resolved: 'any' | 'include' | 'exclude';
-  snoozed?: 'any' | 'include' | 'exclude';
-  streaming: 'any' | 'include' | 'exclude';
-  scheduled: 'any' | 'include' | 'exclude';
-  unread: 'any' | 'include' | 'exclude';
-  idle: 'any' | 'include' | 'exclude';
-  sortBy: 'natural' | 'lastReply';
-  sortDirection: 'asc' | 'desc';
-  tags: Record<string, 'include' | 'exclude'>;
-  searchQuery: string;
-  statusMode: 'and' | 'or';
-};
+type SeedRoomOverviewViewMode = RoomViewMode | 'normal';
 
 type SeedRoomOverviewStateOptions = {
   page: Page;
   roomId: string;
   userId: string;
-  viewMode?: 'threaded' | 'compact' | 'classic' | 'normal';
+  viewMode?: SeedRoomOverviewViewMode;
   filterState?: SerializedThreadFilterState;
 };
 
 type SeedRoomOverviewStorageInput = {
   nextRoomId: string;
   nextUserId: string;
-  nextViewMode: 'threaded' | 'compact' | 'classic' | 'normal';
+  nextViewMode: SeedRoomOverviewViewMode;
   nextFilterState: SerializedThreadFilterState;
 };
 
@@ -639,32 +632,15 @@ export const setDirectAccountData = async (
   });
 };
 
-export const createDefaultThreadFilterState = (): SerializedThreadFilterState => ({
-  v: 1,
-  resolved: 'any',
-  snoozed: 'any',
-  streaming: 'any',
-  scheduled: 'any',
-  unread: 'any',
-  idle: 'any',
-  sortBy: 'lastReply',
-  sortDirection: 'desc',
-  tags: {},
-  searchQuery: '',
-  statusMode: 'and',
-});
-
-export const createHiddenOverviewFilterState = (): SerializedThreadFilterState => ({
-  ...createDefaultThreadFilterState(),
-  resolved: 'include',
-});
+export const createDefaultThreadFilterState = (): SerializedThreadFilterState =>
+  serializeThreadFilterState(createAppDefaultThreadFilterState());
 
 export const seedRoomOverviewState = async ({
   page,
   roomId,
   userId,
   viewMode = 'threaded',
-  filterState = createHiddenOverviewFilterState(),
+  filterState = createDefaultThreadFilterState(),
 }: SeedRoomOverviewStateOptions) => {
   const storageInput: SeedRoomOverviewStorageInput = {
     nextRoomId: roomId,
