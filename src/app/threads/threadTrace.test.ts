@@ -92,7 +92,6 @@ describe('anonymous thread diagnostics', () => {
         threadId: '$private',
         shouldScrollToLatestOnOpen: true,
         isCurrentThreadOpen: () => current === open,
-        pinThreadToBottomOnOpen: vi.fn(),
         hydrateThreadFromCache: async () => {
           throw new Error('private cache failure');
         },
@@ -147,7 +146,6 @@ describe('anonymous thread diagnostics', () => {
             threadId: '$private-root',
             shouldScrollToLatestOnOpen: true,
             isCurrentThreadOpen: () => current === open,
-            pinThreadToBottomOnOpen: vi.fn(),
             hydrateThreadFromCache: async () => undefined,
             scheduleReconcile: (args) =>
               scheduleReconcile({

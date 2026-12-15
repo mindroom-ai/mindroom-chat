@@ -46,7 +46,7 @@ const tall = (body: string) => ({
   formatted_body: `<p>${body}</p><pre><code>${'placeholder\n'.repeat(14)}</code></pre>`,
 });
 
-const seed = async (tailLength: number, withOlder = false) => {
+const seed = async (tailLength: number, withOlder = false, tallPreview = false) => {
   const tag = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
   const reader = await registerDisposableUser(`stage_${tag}`, 'placeholder-e2e-password');
   const agent = await registerAgentAccount(homeserver, `stage_${tag}`);
@@ -68,12 +68,13 @@ const seed = async (tailLength: number, withOlder = false) => {
   const firstProgress = await bot({ body: 'Placeholder progress A', ...relation });
   const secondProgress = await bot({ body: 'Placeholder progress B', ...relation });
   await bot({ body: 'Placeholder progress C', ...relation });
-  const answer = await bot({ body: 'Placeholder answer', ...relation });
-  const readerReply = await human({ body: 'Placeholder reader reply', ...relation });
-  let lastTail: string | undefined;
+  const preview = (body: string) => (tallPreview ? tall(body) : { body });
+  const answer = await bot({ ...preview('Placeholder answer'), ...relation });
+  const readerReply = await human({ ...preview('Placeholder reader reply'), ...relation });
+  const tail: string[] = [];
   /* eslint-disable no-await-in-loop */
   for (let i = 0; i < tailLength; i += 1) {
-    lastTail = await human({ ...tall(`Placeholder tail ${i}`), ...relation });
+    tail.push(await human({ ...tall(`Placeholder tail ${i}`), ...relation }));
   }
   /* eslint-enable no-await-in-loop */
   const empty = await human({ body: 'Placeholder empty root' });
@@ -88,7 +89,8 @@ const seed = async (tailLength: number, withOlder = false) => {
     secondProgress,
     answer,
     readerReply,
-    lastTail,
+    lastTail: tail.at(-1),
+    tail,
     empty,
     human,
     bot,
@@ -369,6 +371,79 @@ for (const source of ['relations', 'cache'] as const) {
       await expect(boundary(page)).toHaveCount(0);
     } finally {
       releaseNetwork();
+    }
+  });
+}
+
+for (const action of ['header action', 'held press', 'scroll away'] as const) {
+  test(`staged latest: ${action} during history hydration @webkit`, async ({ page }) => {
+    if (action === 'held press') await page.setViewportSize({ width: 390, height: 740 });
+    const f = await seed(8, false, true);
+    await hideOlderEvents(page, ...f.tail);
+    const { promise: history, resolve: release } = deferred<void>();
+    await page.route(threadRelations(f.root), teardownSafe(page, async (route) => {
+      await history;
+      await route.fulfill({ response: await route.fetch() });
+    }));
+    await login(page, f);
+    await page.goto(threadPath(f.room, f.root));
+    const rows = page.locator('[data-thread-count]');
+    const banner = page.locator('[data-thread-context-banner]');
+    const preview = row(page, f.readerReply);
+    const answer = row(page, f.answer);
+    const newest = row(page, f.lastTail!);
+    let held = false;
+    try {
+      await expect(preview).toBeInViewport();
+      await expect(newest).toHaveCount(0);
+      await expectAtEdge(rows);
+      const count = Number(await rows.getAttribute('data-thread-count'));
+      let readerY: number | undefined;
+      if (action === 'header action') {
+        await banner.getByRole('button', { name: 'Thread options', exact: true }).click();
+        await expect(page.getByRole('menu', { name: 'Thread options' })).toBeVisible();
+        await page.keyboard.press('Escape');
+      } else if (action === 'held press') {
+        const box = await preview.boundingBox();
+        const footer = await page.locator('[data-thread-count]').evaluate((inner) => {
+          let node = inner.parentElement;
+          while (node && !/^(auto|scroll)$/.test(getComputedStyle(node).overflowY)) node = node.parentElement;
+          return node?.getBoundingClientRect().bottom ?? 0;
+        });
+        if (!box) throw new Error('Missing preview reply');
+        await page.mouse.move(box.x + box.width / 2, Math.min(box.y + box.height / 2, footer - 80));
+        await page.mouse.down();
+        held = true;
+      } else {
+        await banner.hover();
+        await page.mouse.wheel(0, -220);
+        await expect.poll(async () => (await readScroll(rows)).gap).toBeGreaterThan(20);
+        await settlePaint(page);
+        await expect(answer).toBeInViewport();
+        readerY = (await answer.boundingBox())?.y;
+        expect(readerY).toBeDefined();
+      }
+      release();
+      await expect.poll(async () => Number(await rows.getAttribute('data-thread-count'))).toBeGreaterThan(count);
+      await settlePaint(page);
+      if (action === 'scroll away') {
+        await expect(answer).toBeInViewport();
+        expect(Math.abs((await answer.boundingBox())!.y - readerY!)).toBeLessThanOrEqual(2);
+        await expect.poll(async () => (await readScroll(rows)).gap).toBeGreaterThan(500);
+        await expect(newest).not.toBeInViewport();
+      } else {
+        if (held) {
+          await expect(preview).toBeInViewport();
+          await expect(newest).not.toBeInViewport();
+          await page.mouse.up();
+          held = false;
+        }
+        await expect(newest).toBeInViewport();
+        await expectAtEdge(rows);
+      }
+    } finally {
+      release();
+      if (held) await page.mouse.up();
     }
   });
 }

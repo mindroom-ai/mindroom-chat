@@ -17,15 +17,10 @@ import {
 } from './useVirtualPaginator';
 import { scrollToBottom } from '../lib/dom';
 import { isLatestAnchorInReach, scrollToLatestEnd } from './roomTimelineScroll';
-import {
-  isAtHeldListEnd,
-  useThreadOpeningPin,
-  type ThreadOpeningPinOptions,
-} from './timelineLiveEnd';
+import { isAtHeldListEnd } from './timelineLiveEnd';
 import type { BottomFollowOwner, ScrollToBottomState } from './bottomFollowOwner';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import type { ThreadTargetCommands } from '../threads/open/threadSessionTypes';
-import type { ThreadInitialRenderMode } from '../event-store/threads/threadRenderUtils';
 import { getFocusedRoomEventIndex } from '../event-store/timeline/timelinePagination';
 import {
   ROOM_FOCUS_OBSERVER_HARD_TIMEOUT_MS,
@@ -57,7 +52,13 @@ export type RoomTimelineFocusItem = {
   offset?: number;
 };
 
-export interface RoomFocusScrollControllerOptions extends ThreadOpeningPinOptions {
+export interface RoomFocusScrollControllerOptions {
+  scrollRef: MutableRefObject<HTMLDivElement | null>;
+  scrollThreadToEnd?: (smooth?: boolean) => void;
+  setAtBottom: Dispatch<SetStateAction<boolean>>;
+  threadId?: string;
+  listHeightHeld?: boolean;
+  pendingListShrinkPx?: () => number;
   cancelThreadBottomSettle?: () => void;
   alive: () => boolean;
   atBottomAnchorRef: MutableRefObject<HTMLElement | null>;
@@ -111,16 +112,9 @@ const DEFAULT_BRANCH_OPTIONS = {
   retryPagination: NOOP,
   scrollToItem: ALWAYS_FALSE as ScrollToItem,
   suppressFocusPaginationRef: { current: false } as MutableRefObject<boolean>,
-  isThreadOpenBottomPinSuppressed: ALWAYS_FALSE,
-  requestThreadOpenBottomPin: ALWAYS_FALSE,
   threadEventIndexMapRef: { current: new Map<string, number>() },
-  threadEventsLength: 0,
   threadFilteredEvents: EMPTY_EVENTS,
   threadFilteredEventsRef: { current: EMPTY_EVENTS },
-  threadInitialRenderMode: 'live' as ThreadInitialRenderMode,
-  threadLatestOpenPending: false,
-  threadOpenedAtLatest: false,
-  threadUserScrolled: false,
   threadTimelineTick: 0,
 };
 
@@ -511,8 +505,7 @@ const finishSmoothBottomPin = (scrollArea: HTMLElement, wanted: () => boolean) =
 
 /**
  * Applies the shared bottom-pin requests. Every commit compares the request count as it is then
- * with the one the previous commit saw, so a request made earlier in the same commit (the thread's
- * opening pin, which scrolls at once) is taken there and never again later. A new count scrolls
+ * with the one the previous commit saw. A new count scrolls
  * the area to its latest end, unless the guard says a gesture of the reader dropped that request. A
  * smooth one to the bottom is finished at once if it stops short, until a newer request or a
  * gesture.
@@ -523,7 +516,7 @@ const useBottomPinRequests = (o: Options, endMarkerOpening: () => void) => {
   useLayoutEffect(() => {
     const request = o.scrollToBottomRef.current;
     const { count, smooth } = request;
-    if (count === seenCountRef.current) return undefined;
+    if (count === seenCountRef.current || o.bottomFollow?.isContactHeld()) return undefined;
     if (count <= 0 || !(o.bottomFollow?.shouldApply(count) ?? true)) {
       seenCountRef.current = count;
       return undefined;
@@ -557,6 +550,7 @@ const useBottomPinRequests = (o: Options, endMarkerOpening: () => void) => {
           scrollArea,
           () =>
             o.scrollToBottomRef.current.count === count &&
+            !bottomFollowRef.current?.isContactHeld() &&
             (bottomFollowRef.current?.shouldApply(count) ?? true)
         );
       }
@@ -578,7 +572,8 @@ const useBottomPinRequests = (o: Options, endMarkerOpening: () => void) => {
           !o.alive() ||
           o.scrollRef.current !== area ||
           current.count !== count ||
-          current !== request
+          current !== request ||
+          o.bottomFollow?.isContactHeld()
         )
           return;
         if (!(o.bottomFollow?.shouldApply(count) ?? true)) {
@@ -672,8 +667,7 @@ const useLiveEndAtBottom = (o: Options) => {
 
 /**
  * The room timeline's scroll moves for the room view and an open thread. The order of the parts
- * matters: before paint, the thread's opening pin runs ahead of its jump target, which cancels it,
- * and the bottom-pin requests run ahead of the latest-row pin the timeline calls after this hook.
+ * matters: targets take priority before the timeline places its live end.
  */
 export const useRoomFocusScrollController = (rawOptions: RoomFocusScrollControllerInput) => {
   const options: Options = { ...DEFAULT_BRANCH_OPTIONS, ...rawOptions };
@@ -684,7 +678,6 @@ export const useRoomFocusScrollController = (rawOptions: RoomFocusScrollControll
   // Before paint.
   const endMarkerOpening = useUnreadMarkerOpening(options);
   useRoomFocusJump(options);
-  useThreadOpeningPin(options);
   useThreadJumpTarget(options);
   useBottomPinRequests(options, endMarkerOpening);
   // After paint.

@@ -95,7 +95,6 @@ import {
   useTimelineScrollElement,
 } from './roomTimelineScroll';
 import { useViewScopedState, type ViewScopedFlag } from './roomTimelineViewScope';
-import type { ThreadBackPaginationController } from './threadBackPaginationController';
 import {
   useTimelineScrollLedgerController,
   type WidthReflowControl,
@@ -376,7 +375,6 @@ export const useTimelineListLedger = (
     startAligned,
     forceRender,
     readerScrolledRef,
-    backController,
     ...ledgerOptions
   }: Omit<
     Parameters<typeof useTimelineScrollLedgerController>[0],
@@ -385,7 +383,6 @@ export const useTimelineListLedger = (
     startAligned: boolean;
     forceRender: () => void;
     readerScrolledRef: MutableRefObject<ViewScopedFlag>;
-    backController?: ThreadBackPaginationController;
   }
 ) => {
   const ledger = useTimelineScrollLedgerController({
@@ -404,7 +401,6 @@ export const useTimelineListLedger = (
     forceRender,
   });
   const onReaderGesture = useReaderGestureNotification({
-    backController,
     readerScrolledRef,
     onFirstGesture: forceRender,
   });

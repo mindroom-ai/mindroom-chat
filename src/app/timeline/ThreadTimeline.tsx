@@ -106,7 +106,7 @@ import { indexThreadBackgroundJobs } from '../matrix/protocol/threadBackgroundJo
 import { openingThreadNeedsRows, useThreadOpeningReveal } from './useThreadOpeningReveal';
 import { useThreadReplyAbove } from './useThreadReplyAbove';
 import { useViewScopedFlag, useViewScopedState } from './roomTimelineViewScope';
-import { useThreadOpenedAtLatest, useTimelineRowJumps } from './roomTimelineScroll';
+import { useTimelineRowJumps } from './roomTimelineScroll';
 import { useThreadAutoPaginateBack } from './roomTimelinePaginationWindow';
 import { hasGroupRenderers, useMessageRowHidden } from '../plugins/messageRenderers';
 import { usePluginClientConfig } from '../plugins/pluginConfig';
@@ -288,8 +288,10 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const initialBackwardLoading = session.snapshot.history.initialBackwardLoading;
   const threadLeadingOffsetRef = useLatestRef(threadLeadingOffset);
 
-  const openAtLatest = useThreadOpenedAtLatest(viewKey, session.snapshot.open.latestPending);
-  const { startOpen: startOpenAtLatest, pinnedAtLatest } = openAtLatest;
+  const visit = JSON.stringify([route.roomId, route.threadId, route.eventId, forkAt]);
+  useLayoutEffect(() => {
+    if (bottomFollow.commitThreadVisit(visit, opensAtLatest)) backController.reset();
+  }, [backController, bottomFollow, opensAtLatest, visit]);
   const renderPort = useMemo<ThreadRenderPort>(
     () => ({
       reset: (id) => {
@@ -332,11 +334,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   );
   const threadDebugTraceIdRef = useLatestRef(threadDebugTraceId);
   const onThreadLoadErrorRef = useLatestRef(props.onThreadLoadError);
-  const requestThreadOpenBottomPin = useCallback(() => {
-    if (!backController.requestOpenBottomPin(scrollToBottomRef)) return false;
-    bottomFollow.arm();
-    return true;
-  }, [backController, bottomFollow, scrollToBottomRef]);
   const runtime = useMemo<ThreadOpenRuntime>(
     () => ({
       room,
@@ -352,32 +349,19 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
           debugTraceId: threadDebugTraceIdRef.current,
         }),
       render: renderPort,
-      viewport: {
-        resetForOpen: () => {
-          backController.reset();
-          startOpenAtLatest();
-        },
-        requestLatestPin: () => {
-          if (requestThreadOpenBottomPin()) pinnedAtLatest();
-        },
-      },
       debugTraceId: threadDebugTraceId,
       isForkDraft: !!forkAt,
       onThreadLoadError: (id) => onThreadLoadErrorRef.current?.(id),
     }),
     [
-      backController,
       beginThreadCacheWrite,
       engine.scheduler,
       forkAt,
       mx,
       onThreadLoadErrorRef,
-      pinnedAtLatest,
       renderPort,
-      requestThreadOpenBottomPin,
       room,
       sessionId,
-      startOpenAtLatest,
       threadDebugTraceId,
       threadDebugTraceIdRef,
     ]
@@ -1084,7 +1068,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadId,
     opensAtLatest,
     suspendThreadHistoryAnchor:
-      (opensAtLatest && !threadUserScrolled) ||
+      bottomFollow.isOpeningThread(visit, opensAtLatest) ||
       !!focusItem?.scrollTo ||
       !!session.targets.getPending(),
     foldedRowKeys: threadHiddenIds,
@@ -1100,7 +1084,6 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     startAligned: true,
     forceRender: forceLayoutRender,
     readerScrolledRef,
-    backController,
   });
   const { ledger, virtualizer, virtualizerRef, heldLayout, clearHoldOffset } = list;
   const prependViewport = useThreadPrependViewport({
@@ -1138,8 +1121,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   });
   const cancelThreadBottomSettle = useCallback(() => {
     bottomFollow.disarm();
-    backController.suppressOpenBottomPin();
-  }, [backController, bottomFollow]);
+  }, [bottomFollow]);
   const requestBottomPinAfterEdit = useCallback(() => {
     if (!atLiveEndRef.current || !bottomFollow.isFollowing(scrollRef.current)) return;
     if (
@@ -1199,21 +1181,14 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     scrollToElement,
     setAtBottom,
     setFocusItem,
-    isThreadOpenBottomPinSuppressed: backController.isOpenBottomPinSuppressed,
-    requestThreadOpenBottomPin,
     threadEventIndexMapRef,
-    threadEventsLength: threadEvents.length,
     threadId,
-    threadInitialRenderMode,
-    threadLatestOpenPending: openAtLatest.latestOpenPending,
-    threadOpenedAtLatest: openAtLatest.openedAtLatest,
-    threadUserScrolled,
     threadTimelineTick: session.snapshot.timelineRevision,
     timelineAtLiveEnd,
   });
   const readerTookOver = useCallback(
-    () => readerScrolledRef.current.value || backController.isOpenBottomPinSuppressed(),
-    [readerScrolledRef, backController]
+    () => !bottomFollow.isOpeningThread(visit),
+    [bottomFollow, visit]
   );
   const hideOpeningThreadRows = useThreadOpeningReveal({
     viewKey,
@@ -1285,6 +1260,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       setAtBottom,
       threadId,
       threadInitialRenderMode,
+      threadEventsLength: threadEvents.length,
       threadEvents: readThreadEvents,
       threadTailLoaded,
       timelineAtLiveEnd,
@@ -1461,9 +1437,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   useTimelineLiveEnd({
     ...timelineLiveEndBase(mx, scroll, list),
     roomId: room.roomId,
-    surface: threadUserScrolled ? 'thread' : undefined,
+    surface: 'thread',
+    threadOpening: { visit, hasRows: threadEvents.length > 0, scrollThreadToEnd, setAtBottom },
     itemCount,
-    opensAtLatest: !eventId,
     latestAtTop: false,
     committedView: `${viewKey}|${viewMode}`,
     focusItem,

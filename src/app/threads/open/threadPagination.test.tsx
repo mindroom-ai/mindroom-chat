@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { createClient, Direction, MatrixEvent, Room } from 'matrix-js-sdk';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -65,7 +65,6 @@ const fixture = (renderedEvents: MatrixEvent[] = [], failedOpen = false) => {
       }),
       getEvents: vi.fn(() => []),
     },
-    viewport: { resetForOpen: vi.fn(), requestLatestPin: vi.fn() },
   };
   const thread = {
     events: [new MatrixEvent({ event_id: '$root' })],
@@ -91,10 +90,12 @@ const fixture = (renderedEvents: MatrixEvent[] = [], failedOpen = false) => {
       () => ({
         ...runtime,
         room: currentRoom,
-        viewport: { ...runtime.viewport, resetForOpen: controller.reset },
       }),
-      [controller, currentRoom]
+      [currentRoom]
     );
+    useLayoutEffect(() => {
+      if (bottomFollow.commitThreadVisit(threadId, !eventId)) controller.reset();
+    }, [controller, roomId, threadId, eventId]);
     useThreadOpenLifecycleController({ route, commands: session.commands, runtime: openRuntime });
     const scrollRef = useRef(scrollRoot);
     const viewport = useThreadPrependViewport({ controller, scrollRef, bottomFollow, virtualizer });
@@ -757,7 +758,7 @@ describe('pagination boundaries and commit ordering', () => {
     vi.mocked(loadThreadCachedPaginationSnapshot).mockResolvedValue(cached);
     const f = fixture();
     f.order.length = 0;
-    f.bottomFollow.arm();
+    expect(f.bottomFollow.isOpeningThread('$a')).toBe(true);
     requestBottomPin(f.pins, true);
     const pin = f.pins.current.count;
     vi.mocked(waitForScrollQuiescence).mockImplementation(() => {
@@ -770,7 +771,7 @@ describe('pagination boundaries and commit ordering', () => {
       expect(f.current().isPending()).toBe(true);
       expect(f.bottomFollow.isArmed()).toBe(false);
       expect(f.bottomFollow.shouldApply(pin)).toBe(false);
-      expect(f.back.requestOpenBottomPin(f.pins)).toBe(false);
+      expect(f.bottomFollow.isOpeningThread('$a')).toBe(false);
       expect(f.cancelScroll).toHaveBeenCalledTimes(1);
     });
     expect(f.order).toEqual(['wait']);
@@ -780,7 +781,7 @@ describe('pagination boundaries and commit ordering', () => {
       await request;
     });
     expect(f.current().isPending()).toBe(false);
-    expect(f.back.requestOpenBottomPin(f.pins)).toBe(false);
+    expect(f.bottomFollow.isOpeningThread('$a')).toBe(false);
     expect(f.current().timelineRevision).toBe(1);
     expect(f.order).toEqual(['wait', 'append', 'publish']);
     expect(vi.mocked(f.runtime.render.append).mock.calls[0]![1]).toBe(cached.events);

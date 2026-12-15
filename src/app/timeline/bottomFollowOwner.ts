@@ -27,19 +27,49 @@ export const createBottomFollowOwner = (readCount: () => number = () => 0) => {
   let intent: 'explicit' | 'own-send' | undefined;
   let canceledThrough = -1;
   let revision = 0;
+  let threadVisit: string | undefined;
+  let opening = false;
+  let contact: object | undefined;
+  const cancelPins = () => {
+    intent = undefined;
+    canceledThrough = readCount();
+    revision += 1;
+  };
   return {
+    commitThreadVisit: (visit: string, opensAtLatest: boolean) => {
+      if (threadVisit === visit) return false;
+      threadVisit = visit;
+      cancelPins();
+      opening = opensAtLatest;
+      contact = undefined;
+      return true;
+    },
+    // Only the render planning the next visit can use the route's initial destination.
+    isOpeningThread: (visit: string, nextVisitOpensAtLatest = false) =>
+      threadVisit === visit ? opening : nextVisitOpensAtLatest,
+    pauseForContact: () => {
+      intent = undefined;
+      canceledThrough = readCount();
+      return (contact = {});
+    },
+    endContact: (token: object) => {
+      if (contact !== token) return false;
+      contact = undefined;
+      return true;
+    },
+    isContactHeld: () => contact !== undefined,
     arm: (kind?: 'own-send') => {
+      opening = false;
       intent = kind === 'own-send' ? 'own-send' : 'explicit';
     },
     disarm: () => {
-      intent = undefined;
-      canceledThrough = readCount();
-      revision += 1;
+      opening = false;
+      cancelPins();
     },
     isArmed: () => intent !== undefined,
     readRevision: () => revision,
     isFollowing: (scroll: Geometry | null | undefined, latestAtTop = false) =>
-      intent !== undefined || (!!scroll && isAtLatestEdge(scroll, latestAtTop)),
+      !contact && (intent !== undefined || (!!scroll && isAtLatestEdge(scroll, latestAtTop))),
     onSettledAtEnd: () => {
       // Landing one live frame does not settle a send: its durable reply can grow again.
       if (intent !== 'own-send') intent = undefined;

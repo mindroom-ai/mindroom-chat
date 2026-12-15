@@ -1,7 +1,6 @@
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it } from 'vitest';
-import { createBottomFollowOwner, requestBottomPin } from './bottomFollowOwner';
 import type { ThreadPaginationRequest } from '../threads/open/threadSessionTypes';
 import {
   useThreadBackPaginationController,
@@ -43,62 +42,6 @@ const renderController = (): {
     renderer: renderer as ReactTestRenderer,
   };
 };
-
-describe('useThreadBackPaginationController', () => {
-  it('begins back pagination by taking over from the opening pin', () => {
-    const { getController, renderer } = renderController();
-
-    act(() => {
-      expect(getController().begin(request)).toBe(true);
-    });
-
-    expect(getController().owns(request)).toBe(true);
-    expect(getController().isOpenBottomPinSuppressed()).toBe(true);
-
-    renderer.unmount();
-  });
-
-  it('suppresses only future opening requests, leaving the explicit command applicable', () => {
-    const { getController, renderer } = renderController();
-    const controller = getController();
-    const pins = { current: { count: 4, smooth: true } };
-    const bottomFollow = createBottomFollowOwner(() => pins.current.count);
-
-    expect(controller.requestOpenBottomPin(pins)).toBe(true);
-    expect(pins.current).toEqual({ count: 5, smooth: false });
-    bottomFollow.arm();
-    requestBottomPin(pins, true);
-    controller.suppressOpenBottomPin();
-    expect(controller.requestOpenBottomPin(pins)).toBe(false);
-    expect(pins.current).toEqual({ count: 6, smooth: true });
-    expect(bottomFollow.shouldApply(6)).toBe(true);
-    expect(bottomFollow.isArmed()).toBe(true);
-
-    renderer.unmount();
-  });
-
-  it('allows future opening pins after a reset without reviving a canceled command', () => {
-    const { getController, renderer } = renderController();
-    const controller = getController();
-    const pins = { current: { count: 1, smooth: false } };
-    const bottomFollow = createBottomFollowOwner(() => pins.current.count);
-
-    expect(controller.requestOpenBottomPin(pins)).toBe(true);
-    bottomFollow.disarm();
-    controller.suppressOpenBottomPin();
-    expect(bottomFollow.shouldApply(2)).toBe(false);
-    expect(controller.requestOpenBottomPin(pins)).toBe(false);
-
-    controller.reset();
-    expect(controller.isOpenBottomPinSuppressed()).toBe(false);
-    expect(bottomFollow.shouldApply(2)).toBe(false);
-    expect(controller.requestOpenBottomPin(pins)).toBe(true);
-    expect(pins.current.count).toBe(3);
-    expect(bottomFollow.shouldApply(3)).toBe(true);
-
-    renderer.unmount();
-  });
-});
 
 describe('backward request fencing', () => {
   it('refuses a second begin while a request owns back pagination', () => {

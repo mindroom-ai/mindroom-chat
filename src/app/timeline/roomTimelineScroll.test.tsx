@@ -1,4 +1,4 @@
-import { createElement, useEffect, useReducer, useRef, useState } from 'react';
+import { createElement, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import {
   createBottomFollowOwner,
   requestBottomPin,
@@ -8,17 +8,12 @@ import {
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import { useRoomFocusScrollController } from './roomFocusScrollController';
-import {
-  useThreadBackPaginationController,
-  type ThreadBackPaginationController,
-} from './threadBackPaginationController';
 import type { DirectLiveEndPinFollow } from './timelineScrollLedgerController';
 import { useViewScopedFlag } from './roomTimelineViewScope';
 import {
   useFlickStop,
   useReaderGestureNotification,
   useLatestPinAsked,
-  useThreadOpenedAtLatest,
   useThreadReturnPlace,
   useTimelineRowJumps,
   type RoomRowsPlace,
@@ -68,12 +63,7 @@ type ThreadProps = {
   pins: { current: ScrollToBottomState };
   rows: number;
   bottomFollow: BottomFollowOwner;
-  /** Whether a render shows the session's open as pending. */
-  openPending: boolean;
-  /** Whether the request that keeps the newest row in view takes over once the reader scrolls. */
-  followsLatest?: boolean;
-  /** Gets the session's request for the newest row (the viewport port's `requestLatestPin`). */
-  onPort?: (requestLatestPin: () => void, back: ThreadBackPaginationController) => void;
+  visit: string;
   registerLiveEndPin?: Parameters<typeof useTimelineLiveEnd>[0]['registerLiveEndPin'];
 };
 
@@ -85,24 +75,14 @@ function OpenThread({
   pins,
   rows,
   bottomFollow,
-  openPending,
-  followsLatest = false,
-  onPort,
+  visit,
   registerLiveEndPin,
 }: ThreadProps) {
   const scrollRef = useRef(scroller as unknown as HTMLDivElement);
-  const backController = useThreadBackPaginationController();
-  const readerScrolledRef = useViewScopedFlag('!room|$thread');
+  const readerScrolledRef = useViewScopedFlag(visit);
   const [, rerender] = useReducer((value: number) => value + 1, 0);
-  const opened = useThreadOpenedAtLatest('!room|$thread', openPending);
-  // The session starts its open after the commit that shows the thread.
-  const { startOpen, pinnedAtLatest } = opened;
-  useEffect(() => startOpen(), [startOpen]);
-  onPort?.(() => {
-    if (backController.requestOpenBottomPin(pins)) pinnedAtLatest();
-  }, backController);
+  useLayoutEffect(() => { bottomFollow.commitThreadVisit(visit, true); }, [bottomFollow, visit]);
   const onReaderGesture = useReaderGestureNotification({
-    backController,
     readerScrolledRef,
     onFirstGesture: rerender,
   });
@@ -117,25 +97,23 @@ function OpenThread({
     scrollToItem: () => false,
     setAtBottom: () => undefined,
     setFocusItem: () => undefined,
-    isThreadOpenBottomPinSuppressed: backController.isOpenBottomPinSuppressed,
-    requestThreadOpenBottomPin: () => backController.requestOpenBottomPin(pins),
     bottomFollow,
-    threadEventsLength: rows,
     threadId: '$thread',
-    threadLatestOpenPending: opened.latestOpenPending,
-    threadOpenedAtLatest: opened.openedAtLatest,
-    threadUserScrolled: readerScrolledRef.current.value,
     timelineAtLiveEnd: true,
   });
   useTimelineLiveEnd({
-    surface: followsLatest && readerScrolledRef.current.value ? 'thread' : undefined,
+    surface: 'thread',
+    threadOpening: {
+      visit, hasRows: rows > 0, setAtBottom: () => undefined,
+      scrollThreadToEnd: () => scroller.scrollTo({ top: scroller.scrollHeight - scroller.clientHeight, behavior: 'instant' }),
+    },
     itemCount: rows,
     virtualizer: { scrollToIndex: ignoreRowIndex, cancelScroll: ignoreRowIndex },
     opensAtLatest: true,
     roomId: '!room',
     scrollElement: scroller as unknown as HTMLElement,
     scrollToBottomRef: pins,
-    committedView: '!room|$thread|threaded',
+    committedView: visit,
     focusItem: undefined,
     onReaderGesture,
     bottomFollow,
@@ -145,11 +123,10 @@ function OpenThread({
 }
 
 /** A thread opened at its newest row, the opening done, the reader still at the bottom. */
-const openAtLatest = (followsLatest = false) => {
+const openAtLatest = () => {
   const { element, fire } = fakeScroller();
   const pins = { current: { count: 0, smooth: false } };
   const bottomFollow = createBottomFollowOwner(() => pins.current.count);
-  let back!: ThreadBackPaginationController;
   let directFollow: DirectLiveEndPinFollow | undefined;
   const registerLiveEndPin = vi.fn((follow: DirectLiveEndPinFollow) => {
     directFollow = follow;
@@ -157,37 +134,24 @@ const openAtLatest = (followsLatest = false) => {
       directFollow = undefined;
     };
   });
-  const render = (rows: number, openPending: boolean) =>
+  const render = (rows: number, visit: string) =>
     createElement(OpenThread, {
       scroller: element,
       pins,
       rows,
-      openPending,
-      followsLatest,
+      visit,
       bottomFollow,
       registerLiveEndPin,
-      onPort: (_pin, controller) => {
-        back = controller;
-      },
     });
   let renderer: ReactTestRenderer | undefined;
   act(() => {
-    renderer = create(render(20, true));
+    renderer = create(render(20, '$thread-a'));
   });
   if (!renderer) throw new Error('Expected a renderer');
   const shown = renderer;
-  // The session started its open after the first commit; the next render shows it pending.
-  act(() => {
-    shown.update(render(20, true));
-  });
-  act(() => {
-    shown.update(render(20, false));
-  });
-  expect(element.scrollTo).toHaveBeenCalled();
-  element.scrollTo.mockClear();
-  const showRows = (rows: number) =>
+  const showRows = (rows: number, visit = '$thread-a') =>
     act(() => {
-      shown.update(render(rows, false));
+      shown.update(render(rows, visit));
     });
   // What the live row handling does for a row that arrives while the reader is at the bottom.
   const followNewRow = () => {
@@ -210,66 +174,29 @@ const openAtLatest = (followsLatest = false) => {
     showRows,
     followNewRow,
     bottomFollow,
-    back,
     probeDirect,
     writeDirect,
     registerLiveEndPin,
   };
 };
 
-describe('useThreadOpenedAtLatest', () => {
-  it('pins the newest rows again when they grow after the pin, though no render showed the open pending', () => {
-    // A switch to a thread the client holds: the open starts and ends before any render shows it
-    // pending, and its one pin request comes when it completes.
-    const { element } = fakeScroller();
-    const pins = { current: { count: 0, smooth: false } };
-    let requestLatestPin: () => void = () => undefined;
-    const onPort = (request: () => void) => {
-      requestLatestPin = request;
-    };
-    const bottomFollow = createBottomFollowOwner(() => pins.current.count);
-    const render = () =>
-      createElement(OpenThread, {
-        scroller: element,
-        pins,
-        rows: 20,
-        openPending: false,
-        onPort,
-        bottomFollow,
-      });
-    let renderer: ReactTestRenderer | undefined;
-    act(() => {
-      renderer = create(render());
-    });
-    if (!renderer) throw new Error('Expected a renderer');
-    const shown = renderer;
-    const commit = () =>
-      act(() => {
-        shown.update(render());
-      });
-    requestLatestPin();
-    commit();
-    expect(element.scrollTo).toHaveBeenLastCalledWith({ top: 2400, behavior: 'instant' });
-
-    // The newest rows mount and measure taller than their estimates: the commit that renders the
-    // measurement brings the bottom back, without another request.
-    element.scrollTo.mockClear();
-    element.scrollHeight = 3400;
-    commit();
-    expect(element.scrollTo).toHaveBeenLastCalledWith({ top: 2800, behavior: 'instant' });
+describe('thread opening and live requests', () => {
+  it('follows growth on a committed warm visit without a pin request', () => {
+    const thread = openAtLatest();
+    thread.element.scrollHeight = 3400;
+    thread.showRows(21);
+    expect(thread.element.scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 2800, behavior: 'instant' });
+    expect(thread.pins.current.count).toBe(0);
   });
-});
 
-describe('useReaderGestureNotification in an open thread', () => {
   it.each(['opening', 'live edit'] as const)(
     'does not snap back after a pre-commit gesture cancels a pending %s pin',
     (kind) => {
-      const thread = openAtLatest(true);
-      // Establish the thread live-end surface, then allow a new opening request on the same owner.
-      act(() => thread.fire('wheel'));
-      thread.back.reset();
-      if (kind === 'opening') expect(thread.back.requestOpenBottomPin(thread.pins)).toBe(true);
-      else requestBottomPin(thread.pins, false, { followGrowth: true });
+      const thread = openAtLatest();
+      if (kind === 'live edit') {
+        act(() => thread.fire('wheel'));
+        requestBottomPin(thread.pins, false, { followGrowth: true });
+      }
       expect(thread.probeDirect()).toBe(true);
       expect(thread.writeDirect).toHaveBeenCalledExactlyOnceWith(2400);
       thread.writeDirect.mockClear();
@@ -285,26 +212,21 @@ describe('useReaderGestureNotification in an open thread', () => {
     }
   );
 
-  it('does not re-pin for a late opening request after a gesture, but accepts a fresh opening after reset', () => {
-    const thread = openAtLatest(true);
-    expect(thread.back.requestOpenBottomPin(thread.pins)).toBe(true);
+  it('does not revive opening when returning to the edge, but grants a fresh visit after A-B-A', () => {
+    const thread = openAtLatest();
+    requestBottomPin(thread.pins, false, { followGrowth: true });
     const canceled = thread.pins.current.count;
     act(() => thread.fire('wheel'));
-    thread.element.scrollTop = 1800;
-
-    const acceptedLateOpen = thread.back.requestOpenBottomPin(thread.pins);
+    act(() => thread.fire('scroll'));
+    thread.element.scrollHeight = 3400;
     thread.showRows(21);
     expect(thread.element.scrollTo).not.toHaveBeenCalled();
-    expect(acceptedLateOpen).toBe(false);
-    expect(thread.pins.current.count).toBe(canceled);
 
-    thread.back.reset();
+    thread.showRows(20, '$thread-b');
+    thread.element.scrollTo.mockClear();
+    thread.showRows(21);
+    expect(thread.element.scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 2800, behavior: 'instant' });
     expect(thread.bottomFollow.shouldApply(canceled)).toBe(false);
-    thread.showRows(21);
-    expect(thread.element.scrollTo).not.toHaveBeenCalled();
-    expect(thread.back.requestOpenBottomPin(thread.pins)).toBe(true);
-    thread.showRows(22);
-    expect(thread.element.scrollTo).toHaveBeenLastCalledWith({ top: 2400, behavior: 'instant' });
   });
 
   it('drops a follow pin a row asked for when the reader touches before it is applied', () => {
@@ -320,7 +242,7 @@ describe('useReaderGestureNotification in an open thread', () => {
 
   it('drops a pin queued before a later gesture of a reader who already scrolled', () => {
     const thread = openAtLatest();
-    act(() => thread.fire('touchstart'));
+    act(() => thread.fire('wheel'));
     thread.showRows(20);
 
     thread.followNewRow();
@@ -332,7 +254,7 @@ describe('useReaderGestureNotification in an open thread', () => {
 
   it('still follows a row that asks after the gesture', () => {
     const thread = openAtLatest();
-    act(() => thread.fire('touchstart'));
+    act(() => thread.fire('wheel'));
     thread.showRows(20);
 
     thread.followNewRow();

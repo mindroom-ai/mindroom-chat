@@ -82,7 +82,6 @@ export const useThreadPagination = (
       if (!viewport.begin(request)) return false;
       active = { request, viewport };
       wake();
-      session.beginManualHistoryRead();
       const stillCurrent = () => {
         if (isCurrent(request)) return true;
         countCacheProbe('threadPaginateBackStaleThreadBails');

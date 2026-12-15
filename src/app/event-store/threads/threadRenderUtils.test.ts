@@ -8,7 +8,6 @@ import {
   mergeThreadRenderEvents,
   pickPreferredThreadRenderEvent,
   shouldAutoPaginateThreadBack,
-  shouldPinThreadToBottomOnOpen,
 } from './threadRenderUtils';
 
 const makeMessageEvent = (eventId: string, ts = 1) =>
@@ -247,96 +246,6 @@ describe('shouldAutoPaginateThreadBack', () => {
   });
 });
 
-describe('shouldPinThreadToBottomOnOpen', () => {
-  it('pins a plain thread open once cached or live events are ready to render', () => {
-    expect(
-      shouldPinThreadToBottomOnOpen({
-        threadId: '$thread',
-        threadLatestOpenPending: true,
-        threadOpenedAtLatest: true,
-        hasUserScrollIntent: false,
-        threadInitialRenderMode: 'cached',
-        threadEventCount: 3,
-      })
-    ).toBe(true);
-  });
-
-  it('does not pin while the initial thread render is still loading', () => {
-    expect(
-      shouldPinThreadToBottomOnOpen({
-        threadId: '$thread',
-        threadLatestOpenPending: true,
-        threadOpenedAtLatest: true,
-        hasUserScrollIntent: false,
-        threadInitialRenderMode: 'loading',
-        threadEventCount: 3,
-      })
-    ).toBe(false);
-  });
-
-  it('does not pin targeted thread opens or empty thread renders', () => {
-    expect(
-      shouldPinThreadToBottomOnOpen({
-        threadId: '$thread',
-        threadLatestOpenPending: false,
-        threadOpenedAtLatest: false,
-        hasUserScrollIntent: false,
-        threadInitialRenderMode: 'live',
-        threadEventCount: 3,
-      })
-    ).toBe(false);
-    expect(
-      shouldPinThreadToBottomOnOpen({
-        threadId: '$thread',
-        threadLatestOpenPending: true,
-        threadOpenedAtLatest: true,
-        hasUserScrollIntent: false,
-        threadInitialRenderMode: 'live',
-        threadEventCount: 0,
-      })
-    ).toBe(false);
-  });
-
-  it('keeps the pin through post-chain hydration bands until the first gesture', () => {
-    // Device symptom (2026-07-06 trace round): open at the bottom, then
-    // history bands landing AFTER the open chain completed dragged the
-    // view to mid-thread. The latch holds the pin; a real gesture ends it.
-    expect(
-      shouldPinThreadToBottomOnOpen({
-        threadId: '$thread',
-        threadLatestOpenPending: false,
-        threadOpenedAtLatest: true,
-        hasUserScrollIntent: false,
-        threadInitialRenderMode: 'live',
-        threadEventCount: 300,
-      })
-    ).toBe(true);
-    expect(
-      shouldPinThreadToBottomOnOpen({
-        threadId: '$thread',
-        threadLatestOpenPending: false,
-        threadOpenedAtLatest: true,
-        hasUserScrollIntent: true,
-        threadInitialRenderMode: 'live',
-        threadEventCount: 300,
-      })
-    ).toBe(false);
-  });
-
-  it('does not pin while thread back-pagination suppresses open-bottom pinning', () => {
-    expect(
-      shouldPinThreadToBottomOnOpen({
-        threadId: '$thread',
-        threadLatestOpenPending: true,
-        threadOpenedAtLatest: true,
-        hasUserScrollIntent: false,
-        threadInitialRenderMode: 'live',
-        threadEventCount: 3,
-        suppressOpenBottomPin: true,
-      })
-    ).toBe(false);
-  });
-});
 
 describe('compareThreadRenderOrder', () => {
   const root = makeMessageEvent('$p', 2);

@@ -3,16 +3,10 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
-  type Dispatch,
   type MutableRefObject,
   type RefObject,
-  type SetStateAction,
 } from 'react';
 import type { VirtualItem, Virtualizer } from '@tanstack/react-virtual';
-import {
-  shouldPinThreadToBottomOnOpen,
-  type ThreadInitialRenderMode,
-} from '../event-store/threads/threadRenderUtils';
 import {
   isAtLatestEdge,
   TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX,
@@ -24,7 +18,7 @@ import type { LiveReplyStore } from '../messages/live/liveReplyStore';
 import { isDisclosureRevealActive } from '../ui/disclosureReveal';
 import { THREAD_HEADER_ATTRIBUTE } from '../ui/styles/threadHeaderInset';
 import type { RoomTimelineFocusItem } from './roomFocusScrollController';
-import { READER_INTENT_EVENTS } from './scrollQuiescence';
+import { READER_INTENT_EVENTS, waitForScrollQuiescence } from './scrollQuiescence';
 import { listShrinkNotRendered } from './timelineListShrink';
 import type {
   DirectLiveEndPinFollow,
@@ -32,6 +26,7 @@ import type {
   WidthReflowControl,
 } from './timelineScrollLedgerController';
 import {
+  canWriteScroll,
   clearVirtualizerHoldOffset,
   hasPendingVirtualizerAnchor,
   readLiveClassificationOffset,
@@ -46,7 +41,7 @@ const VERTICAL_SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDow
 const isNonScrollingThreadHeaderIntent = (event: Event): boolean => {
   const { type, target } = event;
   if (type !== 'pointerdown' && type !== 'touchstart' && type !== 'keydown') return false;
-  if (!(target instanceof Element) || !target.closest(`[${THREAD_HEADER_ATTRIBUTE}]`)) return false;
+  if (typeof Element === 'undefined' || !(target instanceof Element) || !target.closest(`[${THREAD_HEADER_ATTRIBUTE}]`)) return false;
   if (type !== 'keydown') return true;
   const { key } = event as KeyboardEvent;
   // Tab can focus an already visible message without emitting a scroll event.
@@ -267,135 +262,20 @@ export interface TimelinePinGeometry {
   startAligned?: boolean;
 }
 
-export interface ThreadOpeningPinOptions extends TimelinePinGeometry {
-  isThreadOpenBottomPinSuppressed: () => boolean;
-  requestThreadOpenBottomPin: () => boolean;
-  scrollRef: MutableRefObject<HTMLDivElement | null>;
-  /** When provided (open thread), routes bottom pins through virtualizer.scrollToEnd(). */
-  scrollThreadToEnd?: (smooth?: boolean) => void;
-  setAtBottom: Dispatch<SetStateAction<boolean>>;
-  threadEventsLength: number;
-  threadId?: string;
-  threadInitialRenderMode: ThreadInitialRenderMode;
-  threadLatestOpenPending: boolean;
-  threadOpenedAtLatest: boolean;
-  threadUserScrolled: boolean;
-}
-
-const readThreadOpeningPinArea = (o: ThreadOpeningPinOptions): HTMLElement | null => {
-  const scrollArea = o.scrollRef.current;
-  if (!o.threadId || !scrollArea) return null;
-  const eligible = shouldPinThreadToBottomOnOpen({
-    suppressOpenBottomPin: o.isThreadOpenBottomPinSuppressed(),
-    threadId: o.threadId,
-    threadLatestOpenPending: o.threadLatestOpenPending,
-    threadOpenedAtLatest: o.threadOpenedAtLatest,
-    hasUserScrollIntent: o.threadUserScrolled,
-    threadInitialRenderMode: o.threadInitialRenderMode,
-    threadEventCount: o.threadEventsLength,
-  });
-  return eligible ? scrollArea : null;
-};
-
-/**
- * A thread opened at its newest row is held there while its rows arrive and measure, until the
- * reader's first gesture or a jump target suppresses the opening pin.
- */
-const tryPinThreadOpening = (o: ThreadOpeningPinOptions, scrollArea: HTMLElement): boolean => {
-  if (!o.requestThreadOpenBottomPin()) return false;
-  if (o.scrollThreadToEnd) o.scrollThreadToEnd(false);
-  else scrollToBottom(scrollArea, 'instant');
-  return true;
-};
-
-export const useThreadOpeningPin = (o: ThreadOpeningPinOptions): void => {
-  const optsRef = useLatestRef(o);
-  const pinnedInCommitRef = useRef(false);
-  const pinnedPositionRef = useRef<{ top: number; correction: number }>(undefined);
-  useLayoutEffect(() => {
-    const cur = optsRef.current;
-    const scrollArea = readThreadOpeningPinArea(cur);
-    if (!scrollArea) return;
-    if (
-      !isAtHeldListEnd(scrollArea, cur.listHeightHeld, cur.pendingListShrinkPx) &&
-      !tryPinThreadOpening(cur, scrollArea)
-    ) {
-      return;
-    }
-    cur.widthReflowRef?.current.noteThreadOpeningPin?.();
-    cur.setAtBottom(true);
-    pinnedInCommitRef.current = true;
-    pinnedPositionRef.current = {
-      top: scrollArea.scrollTop,
-      correction: cur.readMeasurementCorrectionPx?.() ?? 0,
-    };
-  }, [
-    optsRef,
-    o.readMeasurementCorrectionPx,
-    o.isThreadOpenBottomPinSuppressed,
-    o.requestThreadOpenBottomPin,
-    o.scrollRef,
-    o.scrollThreadToEnd,
-    o.setAtBottom,
-    o.threadEventsLength,
-    o.threadId,
-    o.threadInitialRenderMode,
-    o.threadLatestOpenPending,
-    o.threadOpenedAtLatest,
-    o.threadUserScrolled,
-  ]);
-  // Rows measure after the commit that pinned them; re-pin if still at our corrected position.
-  useLayoutEffect(() => {
-    if (pinnedInCommitRef.current) {
-      pinnedInCommitRef.current = false;
-      return;
-    }
-    const scrollArea = readThreadOpeningPinArea(o);
-    if (!scrollArea) return;
-    const correction = o.readMeasurementCorrectionPx?.() ?? 0;
-    if (
-      distanceBelowView(scrollArea) <= 1 ||
-      isAtHeldListEnd(scrollArea, o.listHeightHeld, o.pendingListShrinkPx)
-    ) {
-      pinnedPositionRef.current = { top: scrollArea.scrollTop, correction };
-      return;
-    }
-    const prev = pinnedPositionRef.current;
-    if (!prev || scrollArea.scrollTop < prev.top + correction - prev.correction - 1) return;
-    if (!tryPinThreadOpening(o, scrollArea)) return;
-    pinnedPositionRef.current = { top: scrollArea.scrollTop, correction };
-  });
-  useLayoutEffect(() => {
-    const registerLiveEndPin = o.registerLiveEndPin;
-    if (!registerLiveEndPin) return undefined;
-    return registerLiveEndPin((ctx) => {
-      const cur = optsRef.current;
-      const scrollArea = readThreadOpeningPinArea(cur);
-      if (!scrollArea) return false;
-      const prev = pinnedPositionRef.current;
-      if (!prev) return false;
-      const correction = cur.readMeasurementCorrectionPx?.() ?? 0;
-      if (scrollArea.scrollTop < prev.top + correction - prev.correction - 1) return false;
-      const written = followDirectLiveEnd(
-        ctx,
-        directTargetSpacer(ctx, cur.contentRef?.current ?? null, cur.startAligned ?? true)
-      );
-      if (written !== undefined) {
-        pinnedPositionRef.current = { top: written, correction };
-      }
-      return true;
-    });
-  }, [o.registerLiveEndPin, optsRef]);
-};
-
 export type TimelineLiveEndViewState = {
   view: string | undefined;
   roomId: string | undefined;
 };
 
 export interface TimelineLiveEndOptions extends TimelinePinGeometry {
-  /** The rows pinned at the latest end: the room's, an open thread's once scrolled, or none. */
+  /** The rows pinned at the latest end: the room's, an open thread's, or none. */
   surface?: 'room' | 'thread';
+  threadOpening?: {
+    visit: string;
+    hasRows: boolean;
+    scrollThreadToEnd: () => void;
+    setAtBottom: (value: boolean) => void;
+  };
   itemCount?: number;
   virtualizer?: Pick<Virtualizer<HTMLDivElement, Element>, 'scrollToIndex' | 'cancelScroll'>;
   /** Whether opening this room shows its newest row (not its unread marker or an event). */
@@ -470,6 +350,7 @@ const hasPinLeftEdge = (
 export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
   const {
     surface,
+    threadOpening,
     itemCount = 0,
     virtualizer,
     listHeightHeld,
@@ -492,7 +373,9 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
     atLiveEndRef,
     liveReplies,
   } = options;
-  const openingRef = useRef(opensAtLatest && !focusItem?.scrollTo);
+  const visit = threadOpening?.visit;
+  const roomOpeningRef = useRef(surface === 'room' && opensAtLatest && !focusItem?.scrollTo);
+  const openingPositionRef = useRef<{ revision: number; top: number; correction: number }>(undefined);
   const pinRef = useRef<LiveEndPin>(undefined);
   const initialOpenRef = useRef(true);
   const seenCountRef = useRef(scrollToBottomRef?.current.count ?? 0);
@@ -500,6 +383,54 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
   const internalViewStateRef = useRef<TimelineLiveEndViewState>({ view: committedView, roomId });
   const activeViewStateRef = viewStateRef ?? internalViewStateRef;
   const latestRef = useLatestRef({ ...options, itemCount, latestAtTop, startAligned });
+
+  const threadWriteSafe = useCallback((element: HTMLElement) => {
+    const cur = latestRef.current;
+    return (
+      !bottomFollow.isContactHeld() &&
+      canWriteScroll(cur.virtualizer) &&
+      readVirtualizerHoldOffset(cur.virtualizer) === 0 &&
+      !cur.widthReflowRef?.current.ownsHeldOffset?.() &&
+      !isDisclosureRevealActive(element)
+    );
+  }, [bottomFollow, latestRef]);
+  const readOpening = useCallback((element: HTMLElement) => {
+    const cur = latestRef.current;
+    const opening = cur.threadOpening;
+    if (!opening || !bottomFollow.isOpeningThread(opening.visit)) return;
+    if (isDisclosureRevealActive(element)) {
+      bottomFollow.disarm();
+      return;
+    }
+    if (!opening.hasRows || !threadWriteSafe(element)) return;
+    const prev = openingPositionRef.current;
+    const revision = bottomFollow.readRevision();
+    const correction = cur.readMeasurementCorrectionPx?.() ?? 0;
+    // A native or assistive scroll can change the position before its scroll event arrives.
+    if (
+      prev?.revision === revision &&
+      distanceBelowView(element) > 1 &&
+      element.scrollTop < prev.top + correction - prev.correction - 1
+    ) {
+      bottomFollow.disarm();
+      return;
+    }
+    return { opening, revision, correction };
+  }, [bottomFollow, latestRef, threadWriteSafe]);
+  const placeThreadOpening = useCallback((element: HTMLElement) => {
+    const placement = readOpening(element);
+    if (!placement) return false;
+    const cur = latestRef.current;
+    const { opening, revision, correction } = placement;
+    if (
+      distanceBelowView(element) > 1 &&
+      !isAtHeldListEnd(element, cur.listHeightHeld, cur.pendingListShrinkPx)
+    ) opening.scrollThreadToEnd();
+    cur.widthReflowRef?.current.noteThreadOpeningPin?.();
+    openingPositionRef.current = { revision, top: element.scrollTop, correction };
+    opening.setAtBottom(true);
+    return true;
+  }, [latestRef, readOpening]);
 
   const resolveActivePin = useCallback(
     (
@@ -551,6 +482,22 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
     return registerLiveEndPin((ctx) => {
       const cur = latestRef.current;
       if (!cur.surface || cur.latestAtTop || cur.itemCount === 0) return false;
+      const opening = readOpening(ctx.scrollElement);
+      if (opening && openingPositionRef.current?.revision === opening.revision) {
+        const written = followDirectLiveEnd(
+          ctx,
+          directTargetSpacer(ctx, cur.contentRef?.current ?? null, cur.startAligned)
+        );
+        if (written !== undefined) {
+          openingPositionRef.current = {
+            revision: opening.revision,
+            top: written,
+            correction: opening.correction,
+          };
+        }
+        return true;
+      }
+      if (cur.surface === 'thread' && !threadWriteSafe(ctx.scrollElement)) return false;
       if (cur.widthReflowRef?.current.ownsHeldOffset?.()) return false;
       if (isDisclosureRevealActive(ctx.scrollElement)) {
         pinRef.current = undefined;
@@ -579,27 +526,27 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
         return listShrink + spacerShrink;
       };
       const hasPin = resolveActivePin(ctx.scrollElement, pendingShrink);
-      if (!hasPin && !(openingRef.current && bottomFollow.isArmed())) return false;
+      if (!hasPin && !(roomOpeningRef.current && bottomFollow.isArmed())) return false;
       followDirectLiveEnd(ctx, readTargetSpacer());
       markPinned(ctx.scrollElement);
       return true;
     });
-  }, [bottomFollow, latestRef, markPinned, registerLiveEndPin, resolveActivePin]);
+  }, [bottomFollow, latestRef, markPinned, readOpening, registerLiveEndPin, resolveActivePin, threadWriteSafe]);
 
-  const surfaceAtLastCommitRef = useRef(surface);
   useLayoutEffect(() => {
     if (activeViewStateRef.current.view !== committedView) {
       const sameRoom = activeViewStateRef.current.roomId === roomId;
       activeViewStateRef.current = { view: committedView, roomId };
-      openingRef.current =
+      roomOpeningRef.current =
+        surface === 'room' &&
         ((sameRoom && sameRoomOpensAtLatest) || opensAtLatest) && !focusItem?.scrollTo;
       pinRef.current = undefined;
-      if (!openingRef.current) bottomFollow.disarm();
+      if (surface === 'room' && !roomOpeningRef.current) bottomFollow.disarm();
       initialOpenRef.current = true;
     }
     if (initialOpenRef.current && surface === 'room') {
       initialOpenRef.current = false;
-      if (openingRef.current) bottomFollow.arm();
+      if (roomOpeningRef.current) bottomFollow.arm();
     }
 
     // A count can change after React renders. Read it at commit, not in effect dependencies.
@@ -623,22 +570,20 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
         focusItem &&
         (prevFocus?.eventId !== focusItem.eventId || focusItem.scrollTo || focusItem.highlight)
       ) {
-        openingRef.current = false;
+        roomOpeningRef.current = false;
         pinRef.current = undefined;
         bottomFollow.disarm();
       }
     }
 
-    // Switching to a thread must not carry over the room's opening pin.
-    if (surfaceAtLastCommitRef.current !== surface) {
-      surfaceAtLastCommitRef.current = surface;
-      if (surface === 'thread') openingRef.current = false;
+    if (surface === 'thread' && scrollElement) {
+      if (placeThreadOpening(scrollElement) || !threadWriteSafe(scrollElement)) return;
     }
     const requestAllowed = resolveActivePin(scrollElement, pendingListShrinkPx);
     if (
       !surface ||
       itemCount === 0 ||
-      !((openingRef.current && bottomFollow.isArmed()) || requestAllowed)
+      !((roomOpeningRef.current && bottomFollow.isArmed()) || requestAllowed)
     )
       return;
     // Do not consume an allowed request or clear a hold owned by reflow or core.
@@ -661,7 +606,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
     markPinned(scrollElement);
   });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!scrollElement) return undefined;
     const listEnd = () =>
       Math.max(
@@ -703,7 +648,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
     const release = () => {
       const cur = latestRef.current;
       bottomFollow.disarm();
-      openingRef.current = false;
+      roomOpeningRef.current = false;
       pinRef.current = undefined;
       if (cur.scrollToBottomRef) seenCountRef.current = cur.scrollToBottomRef.current.count;
       cur.virtualizer?.cancelScroll();
@@ -721,6 +666,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
       const grew = scrollElement.scrollHeight > seenScrollHeight;
       const clampedInGrowth = !atTop && pinned && grew && (hasNewFrame() || hasLivePin());
       const away = atTop ? top > lastTop : top < lastTop;
+      const movedDuringContact = isThread && bottomFollow.isContactHeld() && Math.abs(top - lastTop) > 1;
       const max = scrollHeight - clientHeight;
       // A list/footer shrink or core's correction can move scrollTop away from its previous
       // value without reader intent. A same-layout scroll away has no such explanation.
@@ -731,7 +677,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
         pendingShrink = max > end && Math.abs(top - end) <= TIMELINE_FOLLOW_BOTTOM_THRESHOLD_PX;
       }
       const layoutScroll = clientHeight !== lastViewportHeight || ownedWrite || pendingShrink;
-      if (!atEdge && away && !clampedInGrowth && !layoutScroll) release();
+      if (!atEdge && (away || movedDuringContact) && !clampedInGrowth && !layoutScroll) release();
       else if (atEdge || pendingShrink) {
         markPinned(scrollElement);
       }
@@ -759,8 +705,9 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
             if (isDisclosureRevealActive(scrollElement)) {
               framesAtGesture = roomFrameCount();
               pinRef.current = undefined;
+              if (isThread && isOpening()) bottomFollow.disarm();
               pinned = followsNow();
-            } else if (grew && atLiveEndRef.current && !held) {
+            } else if (grew && atLiveEndRef.current && !held && (!isThread || threadWriteSafe(scrollElement))) {
               const explicitPin = bottomFollow.isArmed() || hasLivePin();
               const framed = (explicitPin || pinned || atObservedEdge) && hasNewFrame();
               if (explicitPin || framed) {
@@ -771,7 +718,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
                 markPinned(scrollElement);
                 if (framed) {
                   bottomFollow.onSettledAtEnd();
-                  openingRef.current = false;
+                  roomOpeningRef.current = false;
                 }
                 pinned = true;
               } else {
@@ -783,7 +730,7 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
             atObservedEdge = isAtLatestEdge(scrollElement, latestRef.current.latestAtTop);
           }
         }
-        if (probe && !held) {
+        if (probe && !held && (!isThread || threadWriteSafe(scrollElement))) {
           const end = listEnd();
           if (scrollElement.scrollTop > end) {
             scrollElement.scrollTop = end;
@@ -795,19 +742,113 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
       if (probe) observer.observe(probe);
     }
 
+    const doc = scrollElement.ownerDocument;
+    const isThread = surface === 'thread';
+    const isOpening = () => {
+      const visit = latestRef.current.threadOpening?.visit;
+      return visit !== undefined && bottomFollow.isOpeningThread(visit);
+    };
+    const hasSelection = () => {
+      const selection = doc?.getSelection();
+      return !!selection && !selection.isCollapsed && (
+        scrollElement.contains(selection.anchorNode) || scrollElement.contains(selection.focusNode)
+      );
+    };
+    const onSelection = () => {
+      if (isOpening() && hasSelection()) release();
+    };
+    let contact: {
+      token: object;
+      pointerId: number;
+      touch: boolean;
+      waitsForTouchEnd?: boolean;
+      revision: number;
+      ending?: boolean;
+    } | undefined;
+    const listeners = new AbortController();
+    const capture = { passive: true, capture: true, signal: listeners.signal };
+    const endContact = (event: Event) => {
+      const active = contact;
+      if (!active || active.ending) return;
+      if (event.type.startsWith('pointer')) {
+        if (active.pointerId !== (event as PointerEvent).pointerId) return;
+        if (event.type === 'pointercancel') release();
+        if (active.waitsForTouchEnd) return;
+      } else if ((event as TouchEvent).touches?.length) return;
+      active.ending = true;
+      if (event.type === 'touchcancel' || event.type === 'blur') release();
+      // Let native selection, click, and the virtualizer's touchend handler finish first.
+      queueMicrotask(() => {
+        if (listeners.signal.aborted) return;
+        const reconcile = () => {
+          if (contact === active) contact = undefined;
+          if (listeners.signal.aborted || !bottomFollow.endContact(active.token)) return;
+          if (bottomFollow.readRevision() !== active.revision || !isOpening()) return;
+          if (hasSelection()) release();
+          else placeThreadOpening(scrollElement);
+        };
+        if (active.touch || !canWriteScroll(latestRef.current.virtualizer)) {
+          void waitForScrollQuiescence(scrollElement, {
+            maxWaitMs: Infinity,
+            signal: listeners.signal,
+            isAtRest: () => {
+              const v = latestRef.current.virtualizer;
+              return !isOpening() || (canWriteScroll(v) && readVirtualizerHoldOffset(v) === 0);
+            },
+          }).then(reconcile);
+        } else reconcile();
+      });
+    };
+    const rowDisclosure = (target: Element | null) =>
+      target?.closest('summary, [aria-expanded]')?.closest('[data-message-id], [data-turn-break]');
     const handledEvents = new WeakSet<Event>();
     const onReaderIntent = (event?: Event) => {
       if (event) {
         if (handledEvents.has(event)) return;
         handledEvents.add(event);
+        const target = typeof Element !== 'undefined' && event.target instanceof Element ? event.target : null;
+        const touch = event.type === 'touchstart' || (event as PointerEvent).pointerType === 'touch';
+        const press = event.type === 'pointerdown' || event.type === 'touchstart';
+        if (isThread && isOpening() && press && !rowDisclosure(target) && (
+          touch || target?.closest('[data-message-id]')
+        )) {
+          if (!contact || contact.ending || !bottomFollow.isContactHeld()) {
+            contact = {
+              token: bottomFollow.pauseForContact(),
+              pointerId: (event as PointerEvent).pointerId,
+              touch,
+              revision: bottomFollow.readRevision(),
+            };
+            latestRef.current.virtualizer?.cancelScroll();
+            resetGrowthFollow();
+          }
+          if (event.type === 'touchstart') {
+            contact.waitsForTouchEnd = true;
+            // The origin can unmount during hydration and no longer bubble to the document.
+            target?.addEventListener('touchend', endContact, capture);
+            target?.addEventListener('touchcancel', endContact, capture);
+          }
+          return;
+        }
         if (isNonScrollingThreadHeaderIntent(event)) return;
-        const wheelNeedsRange =
-          event.type === 'wheel' && openingRef.current && latestRef.current.openingWheelNeedsRange;
+        if (isThread && target?.closest('input, textarea, [contenteditable="true"]') && (
+          press || (event.type === 'keydown' && (event as KeyboardEvent).key !== 'Tab')
+        )) return;
+        const wheelNeedsRange = event.type === 'wheel' && isOpening() && latestRef.current.openingWheelNeedsRange;
         if (wheelNeedsRange && scrollElement.scrollHeight <= scrollElement.clientHeight) return;
       }
       release();
     };
-    const doc = scrollElement.ownerDocument;
+    if (isThread) {
+      doc?.addEventListener('selectionchange', onSelection, capture);
+      doc?.addEventListener('click', (event) => {
+        if (isOpening() && event.target instanceof Element && scrollElement.contains(event.target) && rowDisclosure(event.target)) release();
+      }, capture);
+      for (const type of ['pointerup', 'pointercancel', 'touchend', 'touchcancel']) {
+        doc?.addEventListener(type, endContact, capture);
+      }
+      doc?.defaultView?.addEventListener('blur', endContact, capture);
+    }
     // Listen on document capture so reader intent releases pins before capture listeners on
     // scrollElement (such as timeline selection) can flush a synchronous React commit mid-click.
     const onDocumentReaderIntent = (event: Event) => {
@@ -832,6 +873,8 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
     }
     return () => {
       observer?.disconnect();
+      listeners.abort();
+      if (contact) bottomFollow.endContact(contact.token);
       READER_INTENT_EVENTS.forEach((name) => {
         doc?.removeEventListener(name, onDocumentReaderIntent, true);
         scrollElement.removeEventListener(name, onReaderIntent, true);
@@ -848,8 +891,12 @@ export const useTimelineLiveEnd = (options: TimelineLiveEndOptions): void => {
     latestRef,
     liveReplies,
     markPinned,
+    placeThreadOpening,
     resolveActivePin,
     roomId,
     scrollElement,
+    surface,
+    threadWriteSafe,
+    visit,
   ]);
 };

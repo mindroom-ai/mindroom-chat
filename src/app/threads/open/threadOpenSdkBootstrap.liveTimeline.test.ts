@@ -143,7 +143,6 @@ const open = (mx: MatrixClient, room: Room) =>
     room,
     threadId: '$root',
     persistThreadEventCache: vi.fn(),
-    pinThreadToBottomOnOpen: vi.fn(),
     setSupplementalThreadEvents: vi.fn(),
     onBootstrap: vi.fn(),
     shouldScrollToLatestOnOpen: true,

@@ -18,7 +18,6 @@ export type ThreadSessionSnapshot = Readonly<{
     loadError: boolean;
     initialCacheHydrated: boolean;
     sdkReady: boolean;
-    latestPending: boolean;
     /** The first paint waits for the replies the open's first rows would leave out. */
     firstPaintHeld: boolean;
     editResetEpoch: number;
@@ -59,10 +58,6 @@ export type ThreadRenderPort = {
   /** The rows the timeline shows for the thread once its first paint is let through. */
   getEvents(threadId: string): MatrixEvent[];
 };
-export type ThreadOpenViewportPort = {
-  resetForOpen(): void;
-  requestLatestPin(): void;
-};
 export type ThreadOpenRuntime = {
   room: Room;
   mx: MatrixClient;
@@ -70,7 +65,6 @@ export type ThreadOpenRuntime = {
   beginCacheWrite: () => PersistThreadEventCache;
   reconcile: ScheduleReconcileFn;
   render: ThreadRenderPort;
-  viewport: ThreadOpenViewportPort;
   debugTraceId?: string;
   isForkDraft?: boolean;
   onThreadLoadError?: (threadId: string) => void;
@@ -87,7 +81,6 @@ export type ThreadPageCommit =
 export type ThreadSessionCommands = {
   startOpen(runtime: ThreadOpenRuntime, deferWork?: boolean): () => void;
   refreshLatest(threadId: string, runtime: ThreadOpenRuntime): Promise<boolean>;
-  beginManualHistoryRead(): void;
   commitPage(lease: ThreadOpenLease, page: ThreadPageCommit): boolean;
   markBackwardExhausted(lease: ThreadOpenLease): void;
   observeLiveTail(threadId: string): void;
