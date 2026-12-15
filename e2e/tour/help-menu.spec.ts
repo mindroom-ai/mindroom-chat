@@ -48,6 +48,7 @@ test('Help & guides fits a short desktop and follows the phone trigger on rotati
   await expectMenuToFit(true);
   await page.setViewportSize({ width: 640, height: 250 });
   await expectMenuToFit(true);
-  await trigger.click();
+  await footer.click({ timeout: 10_000 });
   await expect(menu).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeVisible();
 });
