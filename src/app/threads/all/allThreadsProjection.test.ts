@@ -81,8 +81,8 @@ it('reads room metadata once per pass and keeps rows with unchanged schedules', 
   };
 
   const cold = pass();
-  expect(cold.rows[0].entry?.tags).toEqual(['planting']);
-  expect(cold.rows[0].entry?.threadRecord.status).toMatchObject({
+  expect(cold.rows[0]?.entry?.tags).toEqual(['planting']);
+  expect(cold.rows[0]?.entry?.threadRecord.status).toMatchObject({
     isStreaming: true,
     hasBackgroundJob: true,
     hasBackgroundApproval: true,
@@ -95,7 +95,7 @@ it('reads room metadata once per pass and keeps rows with unchanged schedules', 
 
   room.currentState.setStateEvents([schedule('cancelled')]);
   const partial = pass();
-  expect(partial.rows[0].entry?.threadRecord.status.scheduledTaskCount).toBe(0);
+  expect(partial.rows[0]?.entry?.threadRecord.status.scheduledTaskCount).toBe(0);
   expect(partial.rows[1]).toBe(cold.rows[1]);
   expect(partial.rows[2]).toBe(cold.rows[2]);
   expect(partial.deadline).toBe(now + 180_001);
