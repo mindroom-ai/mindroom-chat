@@ -264,8 +264,13 @@ export const navigateToRoomThread = ({
   isNativeIOSDevice = isNativeIOS,
   getSessionId = () => getActiveSession()?.sessionId,
 }: RoomThreadNavigationOptions): void => {
-  const { returnToOrigin, preserveOverviewOrigin, preserveRoomOrigin, overviewCard, ...navigateOpts } =
-    opts ?? {};
+  const {
+    returnToOrigin,
+    preserveOverviewOrigin,
+    preserveRoomOrigin,
+    overviewCard,
+    ...navigateOpts
+  } = opts ?? {};
   const routerOpts: NavigateOptions | undefined = opts ? navigateOpts : undefined;
   const inheritedOverview =
     preserveOverviewOrigin && overviewRoute
