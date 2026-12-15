@@ -35,7 +35,7 @@ const siteOf = (host: string): string => host.replace(/^www\./, '');
  * The site that a link's visible text names, when the text reads as a web address: any
  * `scheme://...`, or a bare host (`www.example.org`, `example.org/path`, `example.com`).
  */
-const claimedSite = (text: string): string | undefined => {
+export const claimedSite = (text: string): string | undefined => {
   const shown = stripBidiControls(text).trim();
   if (shown === '' || /\s/.test(shown)) return undefined;
   let address = shown;
