@@ -7,19 +7,15 @@ import { pressPaletteShortcut } from '../helpers/paletteShortcut';
 import { roomHeader } from '../helpers/roomMenu';
 
 test.describe('live shell i18n', () => {
+  test.skip(!process.env.E2E_USERNAME, 'No live Matrix homeserver available');
+
   test('sidebar, thread navigation, and command palette follow the app language', async ({
     page,
   }) => {
     test.slow();
 
     const homeserver = getHomeserver();
-    if (process.env.E2E_HOMESERVER !== undefined || process.env.E2E_USERNAME) {
-      expect(homeserver, 'Live i18n requires the disposable homeserver').toBe(
-        DISPOSABLE_HOMESERVER
-      );
-    }
-    // Global setup publishes the username only after provisioning the local accounts.
-    test.skip(!process.env.E2E_USERNAME, 'No live Matrix homeserver available');
+    expect(homeserver, 'Live i18n requires the disposable homeserver').toBe(DISPOSABLE_HOMESERVER);
     const { accessToken, userId, username, password } = await registerDisposableUser(
       `i18n_shell_${Date.now().toString(36)}`,
       'i18n-shell-spec-password'
