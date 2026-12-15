@@ -241,7 +241,8 @@ test('the clock and Markdown follow the account to the other devices; the theme 
     // The theme belongs to the device: the laptop stops following the system theme, the phone
     // keeps following it, and the account data never holds it.
     laptopDialog = await openSettingsPage(laptop.page, 'Appearance');
-    await expect(tile(laptopDialog, 'systemTheme')).toContainText('This device');
+    const appearance = laptopDialog.getByRole('group', { name: 'Appearance', exact: true });
+    await expect(appearance).toHaveAccessibleDescription('This device');
     await toggle(laptopDialog, 'systemTheme').click();
     await expect(toggle(laptopDialog, 'systemTheme')).not.toBeChecked();
     await expect

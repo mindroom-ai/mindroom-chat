@@ -468,14 +468,20 @@ test.describe.serial('keyboard and accessibility', () => {
     expect(await sidePaddings(topic.locator('header').first())).toEqual({ left: 8, right: 16 });
     await page.keyboard.press('Escape');
     await expect(topic).toHaveCount(0);
-    // Settings keep the close button the dialog's 12 px inset from its end edge, at the right in
-    // English and at the left here.
+    // Global Settings mirrors its header: the close button on the left and the breadcrumb on the
+    // right use the same inset from the edges of the content pane.
+    const settingsLabel = label('ar', 'settings.title');
     await accountButton(page, 'ar').click();
-    await page.getByRole('menuitem', { name: label('ar', 'settings.title'), exact: true }).click();
-    const settings = page.getByRole('dialog', { name: label('ar', 'settings.title') });
+    await page.getByRole('menuitem', { name: settingsLabel, exact: true }).click();
+    const settings = page.getByRole('dialog', { name: settingsLabel, exact: true });
     await expect(settings).toBeVisible();
+    const settingsHeader = settings.locator('header[data-settings-header="desktop"]');
     const closeLabel = label('ar', 'featureUi.settings.emojisStickers.globalPacks.close');
-    expect((await insetWithin(settings, `button[aria-label="${closeLabel}"]`)).left).toBe(12);
+    const close = (await settingsHeader.getByRole('button', { name: closeLabel }).boundingBox())!;
+    const crumb = (await settingsHeader.getByText(settingsLabel, { exact: true }).boundingBox())!;
+    const pane = (await settingsHeader.boundingBox())!;
+    expect(close.x + close.width).toBeLessThan(crumb.x);
+    expect(close.x - pane.x).toBeCloseTo(pane.x + pane.width - crumb.x - crumb.width, 0);
     await page.keyboard.press('Escape');
     await expect(settings).toHaveCount(0);
   });
