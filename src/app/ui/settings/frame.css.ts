@@ -339,8 +339,7 @@ globalStyle(`${SETTINGS_PAGE} ${ScopeLine} > :first-child:not(:last-child)`, {
   '@media': { [COMPACT_SETTINGS]: { marginInlineEnd: 0 } },
 });
 
-// A section's settings are the rows of one card: the rows hold the padding, so space alone
-// (24 px between two rows) sets them apart, with no line between them.
+// Keep padding on the individual rows. Global Settings adds inset separators below.
 globalStyle(SETTINGS_CARD, {
   padding: 0,
   gap: 0,

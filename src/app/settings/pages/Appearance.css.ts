@@ -8,6 +8,8 @@ export const AppearanceChoice = style([
   glassSurface({ level: 'control', variant: 'SurfaceVariant' }),
   {
     selectors: {
+      // Keep the button's outline, including on opaque glass, without drawing a second rim.
+      '&&::before': { display: 'none' },
       '&&': {
         inlineSize: toRem(160),
         maxInlineSize: '100%',

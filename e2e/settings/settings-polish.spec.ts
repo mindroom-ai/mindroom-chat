@@ -384,6 +384,12 @@ const checkSpacing = async (page: Page, prefix: string, keyboard: boolean) => {
     expect(ring.reach).toBeLessThanOrEqual(0);
     const name = chats.locator('> :last-child');
     expect(await name.evaluate((element) => getComputedStyle(element).opacity)).toBe('1');
+    const zoom = setting(dialog, 'pageZoom').getByRole('button');
+    await zoom.focus();
+    await expect(zoom).toHaveCSS('outline-style', 'solid');
+    expect(await zoom.evaluate((element) => getComputedStyle(element, '::before').display)).toBe(
+      'none'
+    );
   }
 
   const lines = await pageLines(dialog);
