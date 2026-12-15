@@ -233,6 +233,30 @@ test(
   }
 );
 
+test('a cold Columns reload can restore the exact bottom', { tag: '@webkit' }, async ({ page }) => {
+  await openColumns(page, 'coldColumn');
+  const column = page.locator('[data-compact-column-body="done"]');
+  const last = column.locator('[data-thread-root-id="$thread-1299"]');
+  const remaining = () => column.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+  await jumpToBottom(column);
+  await expect(last).toBeInViewport({ ratio: 0.98 });
+  await expect.poll(remaining).toBeLessThanOrEqual(1);
+  await expect
+    .poll(() =>
+      column.evaluate((el) => {
+        const saved = sessionStorage.getItem('column-viewport');
+        const panel =
+          saved && JSON.parse(saved).panels.find(({ id }: { id: string }) => id === 'done');
+        return !!panel?.row && panel.top === el.scrollTop;
+      })
+    )
+    .toBe(true);
+
+  await page.reload();
+  await expect(last).toBeInViewport({ ratio: 0.98 });
+  await expect.poll(remaining).toBeLessThanOrEqual(1);
+});
+
 test('a new first card appears without shifting a long column away from the top', async ({
   page,
 }) => {

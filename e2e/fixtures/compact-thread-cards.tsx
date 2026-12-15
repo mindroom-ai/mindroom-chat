@@ -9,7 +9,8 @@ import { LightTheme, THEMES } from '../../src/app/theme/useTheme';
 import { applyThemeToDom } from '../../src/app/theme/themeBootstrap';
 import { CompactThreadCard } from '../../src/app/threads/overview/CompactThreadCard';
 import { CompactRoomColumnsBody } from '../../src/app/threads/overview/CompactRoomColumnsBody';
-import type { ScrollAnchorMemory } from '../../src/app/ui/scrollAnchorMemory';
+import type { ColumnViewport, ScrollAnchorMemory } from '../../src/app/ui/scrollAnchorMemory';
+import { seedCompactColumnsPosition } from '../../src/app/threads/overview/useCompactColumnsBoard';
 import type {
   CompactThreadSection,
   CompactThreadSectionId,
@@ -419,7 +420,9 @@ const shortColumn = params.has('shortColumn');
 const linkedCard = params.has('columnLink')
   ? { eventId: '700', entryKey: 'default', pushed: false }
   : undefined;
-const longColumn = params.has('longColumns') || columnArrivals || spaceColumns || !!linkedCard;
+const coldColumn = params.has('coldColumn');
+const longColumn =
+  params.has('longColumns') || columnArrivals || spaceColumns || coldColumn || !!linkedCard;
 const longIds = Array.from({ length: 1200 }, (_, index) => String(index + 100));
 const boardSections: CompactThreadSection[] = columnArrivals
   ? [{ id: 'needsYou', rootIds: longIds }]
@@ -437,7 +440,12 @@ function ColumnsFixture() {
   const [arrived, setArrived] = useState(false);
   const [threadOpen, setThreadOpen] = useState(false);
   const [focusRequest, setFocusRequest] = useState(linkedCard);
-  const memory = useRef<ScrollAnchorMemory>(new Map());
+  const [memory] = useState<ScrollAnchorMemory>(() => {
+    const next: ScrollAnchorMemory = new Map();
+    const saved = coldColumn && sessionStorage.getItem('column-viewport');
+    if (saved) seedCompactColumnsPosition(next, 'fixture', JSON.parse(saved) as ColumnViewport);
+    return next;
+  });
   const sections: CompactThreadSection[] = arrived
     ? [{ id: 'needsYou', rootIds: ['99', ...longIds] }]
     : boardSections;
@@ -447,7 +455,12 @@ function ColumnsFixture() {
       <CompactRoomColumnsBody
         variant={spaceColumns ? 'page' : 'room'}
         scopeKey="fixture"
-        memory={memory.current}
+        memory={memory}
+        onViewport={
+          coldColumn
+            ? ({ columns }) => sessionStorage.setItem('column-viewport', JSON.stringify(columns))
+            : undefined
+        }
         focusRequest={focusRequest}
         sections={sections}
         sectionCounts={new Map(sections.map(({ id, rootIds }) => [id, rootIds.length]))}
