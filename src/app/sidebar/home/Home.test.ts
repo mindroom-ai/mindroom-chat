@@ -121,7 +121,7 @@ vi.mock('react-router-dom', () => ({
   useLocation: () => ({ key: homeState.routeKey }),
 }));
 
-vi.mock('folds', async () => {
+vi.mock('folds', async (importOriginal) => {
   const reactModule = await import('react');
   const passthrough = ({ children }: { children?: React.ReactNode }) =>
     reactModule.createElement('div', null, children);
@@ -129,6 +129,7 @@ vi.mock('folds', async () => {
     reactModule.createElement('button', props, children);
 
   return {
+    ...(await importOriginal<typeof import('folds')>()),
     Avatar: passthrough,
     Badge: passthrough,
     Box: passthrough,
@@ -152,16 +153,6 @@ vi.mock('folds', async () => {
         reactModule.createElement('input', { ...props, size: inputSize }),
         after
       ),
-    DefaultReset: 'reset',
-    color: {
-      Critical: { Main: '#f00' },
-      Other: { Shadow: '#0002' },
-      Primary: { Main: '#00f' },
-      Success: { Main: '#0f0' },
-      Background: { Container: '#fff' },
-      Surface: { Container: '#fff', OnContainer: '#000' },
-      SurfaceVariant: { Container: '#eee', OnContainer: '#111' },
-    },
     Icons: {
       Category: 'Category',
       Check: 'Check',
@@ -186,15 +177,6 @@ vi.mock('folds', async () => {
     Switch: ({ value }: { value?: boolean }) =>
       reactModule.createElement('span', { 'data-switch': String(Boolean(value)) }),
     Text: passthrough,
-    config: {
-      fontSize: { T200: '0.8125rem' },
-      space: { S100: '4px', S200: '8px' },
-      opacity: { Disabled: 0.4, P300: 0.3, P500: 0.5 },
-      radii: { Pill: '999px' },
-      borderWidth: { B300: '1px', B400: '2px' },
-      fontWeight: { W400: 400 },
-    },
-    toRem: () => '10rem',
   };
 });
 

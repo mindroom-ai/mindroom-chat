@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createStore } from 'jotai';
 import { createClient, EventType, MatrixEvent, Room } from 'matrix-js-sdk';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   bindHomeserverReachability,
@@ -10,14 +11,18 @@ import {
 import {
   stubColumnLayout,
   stubCompactLayout,
+  stubVisibleCompactCard,
   tickFrames,
 } from '../overview/compactBlocks.test.shared';
 import { setRoomEventPinned } from '../../event-store/threads/threadPinning';
+import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags';
 import {
   effectiveIgnoredThreadsAtom,
   ignoredThreadsAccountAtom,
   pendingIgnoredThreadsAtom,
 } from '../../preferences/roamingIgnoredThreads';
+import { requestOverviewCardReturn, useHistoryStackRecorder } from '../../routes/historyStack';
+import { runShortcut } from '../../shortcuts/useShortcut';
 import { getCrossRoomThreadIndexKey } from '../cross-room/crossRoomThreadIndex';
 import { threadIgnoreUndoAtom } from '../ignore/threadIgnoreUndo';
 import { focusCompactCard } from '../overview/compactCardKeys';
@@ -87,6 +92,11 @@ const bandAndCardOrder = (container: HTMLElement) =>
 const pendingRestore = { firstReadPending: true, countPending: true, isSettled: false };
 const settledRestore = { firstReadPending: false, countPending: false, isSettled: true };
 
+function RecordHistory() {
+  useHistoryStackRecorder(ME);
+  return null;
+}
+
 let restoreColumns: () => void;
 beforeEach(() => {
   restoreColumns = stubColumnLayout();
@@ -105,6 +115,83 @@ afterEach(() => {
 });
 
 describe('AllThreadsList', () => {
+  it.each([
+    { settled: true, wheel: false, restore: false },
+    { settled: false, wheel: false, restore: true },
+    { settled: false, wheel: true, restore: false },
+  ])('bounds a missing keyboard return (settled: $settled, wheel: $wheel)', (testCase) => {
+    const { settled, wheel, restore } = testCase;
+    vi.useFakeTimers();
+    stubCompactLayout({ viewAttr: 'data-space-threads-list' });
+    const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
+    const origin = makeEntry(ROOM_A, '$origin', 'Origin card', NOW);
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/threads/room', key: 'open-thread' }]}>
+        <RecordHistory />
+      </MemoryRouter>
+    ).unmount();
+    requestOverviewCardReturn(mx, '/threads/', origin.key);
+    const view = renderAllThreadsList({
+      mx,
+      rooms: [new Room(ROOM_A, mx, ME)],
+      entries: [origin],
+      initialPath: '/threads/',
+      props: { scrollMemoryKey: 'all-threads', entryKeys: [], isSettled: settled },
+    });
+    if (wheel) fireEvent.wheel(view.container.querySelector('[data-space-threads-list]')!);
+    view.rerenderProps({ entryKeys: [origin.key], isSettled: true });
+    const card = screen.getByRole('button', { name: /^Open thread: Origin card/ });
+    stubVisibleCompactCard(card);
+    tickFrames(12);
+    expect(document.activeElement).toBe(restore ? card : document.body);
+  });
+
+  it('keeps warm Back placement when the checkpoint starts reporting the viewport', () => {
+    vi.useFakeTimers();
+    const layout = stubCompactLayout({ viewAttr: 'data-space-threads-list', clampScrollTop: true });
+    const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
+    const entries = Array.from({ length: 6 }, (_, i) =>
+      makeEntry(ROOM_A, `$${i}`, `Thread ${i}`, NOW - i)
+    );
+    const scrollMemoryKey = '!space:example.org';
+    const saved = {
+      scrollTop: 150,
+      anchors: [{ key: entries[1]!.key, offset: -50 }],
+    };
+    const scrollMemory = new Map([[scrollMemoryKey, saved]]);
+    const path = `/${encodeURIComponent(scrollMemoryKey)}/threads`;
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/threads/room', key: 'open-thread' }]}>
+        <RecordHistory />
+      </MemoryRouter>
+    ).unmount();
+    requestOverviewCardReturn(mx, path, entries[1]!.key);
+    const { container, rerenderProps, unmount } = renderAllThreadsList({
+      mx,
+      rooms: [new Room(ROOM_A, mx, ME)],
+      entries,
+      initialPath: path,
+      props: { scrollMemory, scrollMemoryKey, onViewport: undefined },
+    });
+    tickFrames(12);
+    const list = container.querySelector('[data-space-threads-list]');
+    expect(layout.scrollTop).toBe(saved.scrollTop);
+
+    const onViewport = vi.fn();
+    rerenderProps({ onViewport });
+    tickFrames(12);
+    expect(container.querySelector('[data-space-threads-list]')).toBe(list);
+    expect(onViewport).not.toHaveBeenCalledWith(expect.anything(), true);
+    expect(layout.scrollTop).toBe(saved.scrollTop);
+    // A spurious departure would overwrite the saved position even with no checkpoint callback.
+    expect(scrollMemory.get(scrollMemoryKey)).toBe(saved);
+
+    unmount();
+    const departure = scrollMemory.get(scrollMemoryKey);
+    expect(departure).toMatchObject({ scrollTop: saved.scrollTop });
+    expect(onViewport).toHaveBeenLastCalledWith(departure, true);
+  });
+
   it('shows the filtered Needs you hint but gives a truly empty list to the notice', () => {
     const done = makeEntry(ROOM_A, '$done', 'Done thread', NOW, { isResolved: true });
     const { container, rerenderProps } = renderList([done], {
@@ -547,6 +634,97 @@ describe('AllThreadsList', () => {
     act(() => b!.focus());
     fireEvent.keyDown(b!, { key: 'ArrowUp' });
     expect(document.activeElement).toBe(a);
+    act(() => b!.focus());
+    stubVisibleCompactCard(b!);
+    if (columns) {
+      const board = b!.closest('[data-compact-columns-board]')!;
+      const rect = vi.spyOn(board, 'getBoundingClientRect');
+      rect.mockReturnValue(new DOMRect(300, 0, 300, 300));
+      expect(runShortcut('previousThread', new KeyboardEvent('keydown'))).toBe(false);
+      expect(document.activeElement).toBe(b);
+      rect.mockReturnValue(new DOMRect(0, 0, 300, 300));
+    }
+    expect(runShortcut('previousThread', new KeyboardEvent('keydown'))).toBe(true);
+    expect(document.activeElement).toBe(a);
+  });
+
+  it('advances only when the focused primary card can be resolved', async () => {
+    const a = makeEntry(ROOM_A, '$shared', 'First card', NOW, { replyCount: 0 });
+    const b = makeEntry(ROOM_B, '$shared', 'Second card', NOW - 1000, { replyCount: 0 });
+    const view = renderList([a, b], { appWide: true, checkpointRestored: true });
+    const loadRoot = (room: Room) =>
+      room.getUnfilteredTimelineSet().addLiveEvent(
+        new MatrixEvent({
+          type: EventType.RoomMessage,
+          event_id: '$shared',
+          room_id: room.roomId,
+          sender: ME,
+          origin_server_ts: NOW,
+          content: { msgtype: 'm.text', body: 'Standalone thread root' },
+        }),
+        { addToState: false }
+      );
+    const roomA = view.roomsById.get(ROOM_A)!.room;
+    loadRoot(roomA);
+    roomA.currentState.setStateEvents([
+      new MatrixEvent({
+        type: EventType.RoomPowerLevels,
+        state_key: '',
+        room_id: ROOM_A,
+        content: { state_default: 50, users_default: 0 },
+      }),
+    ]);
+    const roomB = view.roomsById.get(ROOM_B)!.room;
+    roomB.currentState.setStateEvents([
+      new MatrixEvent({
+        type: EventType.RoomCreate,
+        state_key: '',
+        sender: ME,
+        room_id: ROOM_B,
+        content: { room_version: '11', creator: ME },
+      }),
+    ]);
+    view.rerenderProps({ metaVersion: 2 });
+    const send = vi.spyOn(view.mx, 'sendStateEvent').mockResolvedValue({ event_id: '$resolved' });
+    const resolve = () => runShortcut('resolveThread', new KeyboardEvent('keydown'));
+    const buttonOf = (roomId: string) =>
+      view.shellOf(roomId, '$shared').querySelector<HTMLButtonElement>('[data-thread-root-id]')!;
+    stubVisibleCompactCard(buttonOf(ROOM_A));
+    stubVisibleCompactCard(buttonOf(ROOM_B));
+    buttonOf(ROOM_A).focus();
+    expect(resolve()).toBe(true); // The root is loaded, but the user has no permission in A.
+    expect(document.activeElement).toBe(buttonOf(ROOM_A));
+    const shell = view.shellOf(ROOM_B, '$shared');
+    const menuButton = shell.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!;
+    stubVisibleCompactCard(menuButton);
+    menuButton.focus();
+    expect(resolve()).toBe(false);
+    buttonOf(ROOM_B).focus();
+    shell.setAttribute('inert', '');
+    expect(resolve()).toBe(false);
+    shell.removeAttribute('inert');
+
+    // B has permission but the checkpoint card's root isn't in its SDK room yet.
+    expect(roomB.findEventById('$shared')).toBeUndefined();
+    await act(async () => {
+      expect(resolve()).toBe(true);
+    });
+    expect(document.activeElement).toBe(buttonOf(ROOM_B));
+    expect(send).not.toHaveBeenCalled();
+
+    act(() => loadRoot(roomB));
+    await act(async () => {
+      expect(resolve()).toBe(true);
+      expect(document.activeElement).toBe(buttonOf(ROOM_A));
+      buttonOf(ROOM_B).focus();
+      expect(resolve()).toBe(true);
+    });
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      ROOM_B,
+      MINDROOM_THREAD_TAGS_EVENT,
+      expect.objectContaining({ set_by: ME }),
+      JSON.stringify(['$shared', 'resolved'])
+    );
   });
 
   it('bands List only when timeBands is enabled and never reorders pinned cards', () => {
