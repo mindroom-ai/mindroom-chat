@@ -85,6 +85,11 @@ test('a chronological room keeps tools recoverable and renders rich messages in 
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
   await page.reload();
   await expect(bar.locator('[data-time-filter-button]')).toBeVisible();
+  await toggle.click();
+  await expect(bar).toHaveCount(0);
+  await page.reload();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(bar).toHaveCount(0);
 
   const classic = await page.context().newPage();
   await classic.goto(route);

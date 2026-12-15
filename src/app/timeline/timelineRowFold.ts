@@ -313,7 +313,7 @@ export const foldTimelineRowContexts = ({
   let above: MatrixEvent | undefined;
   let aboveHasRow = false;
   let dayChanged = false;
-  let needsFirstDate = showFirstDate && before < 0 && !getDatedRowBeforeWindow?.();
+  let needsFirstDate = showFirstDate && before < 0;
   let replyRun = primeReplyRun(
     getEvent,
     before,
@@ -364,6 +364,10 @@ export const foldTimelineRowContexts = ({
     } else if (event?.getId() && !isSkipped(event)) {
       if (above && !inSameDay(above.getTs(), event.getTs())) dayChanged = true;
       const hasRow = !isRowlessTimelineEvent(event);
+      if (hasRow && needsFirstDate) {
+        const previous = getDatedRowBeforeWindow?.();
+        needsFirstDate = !previous || !inSameDay(previous.getTs(), event.getTs());
+      }
       const absoluteIndex = getAbsoluteIndex?.(index);
       const groupsWithAbove =
         hasRow &&
