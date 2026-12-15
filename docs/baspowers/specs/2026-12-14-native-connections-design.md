@@ -1,31 +1,18 @@
 # Native Connections in Chat
 
-## Goal
+## One workspace, two hosts
 
-A person signed into Chat should be able to manage everything the standalone Connections portal offers, without leaving the app except to authenticate with a provider. A standalone browser, including one sent to sign in from a protected report, must continue to work. Neither host grants access: MindRoom decides which agents, accounts, tools, and operations the current user may see or change.
+Chat embeds MindRoom's personal Connections workspace for agents and tools, model accounts, Agent Keys, contacts and external apps. Reusing the UI keeps consent, restrictions and eligibility consistent with the standalone portal. Chat owns navigation, server choice, theming and opening the browser. The standalone host keeps cookie sign-in, dashboard links and popup consent. There is no iframe, runtime code download or duplicate feature. See the [package notes](../../dev/connections-package.md) for the build boundary and [Configuration](../../configuration.md#connections-in-chat) for user and operator instructions.
 
-## One implementation, two hosts
+## Routes and browser handoff
 
-Keep the feature in MindRoom's frontend. Extract the current Connections components behind a small React entry point, not a separate copy in Chat. The standalone host owns cookie sign-in, page URLs, notices, dashboard links, and browser popups. Chat supplies its shell, current theme, trusted server choice, links and back navigation, system-browser integration, and direct HTTP requests. It never loads a server's UI at runtime. An iframe would capture navigation and need cross-site cookies. A second implementation would split consent, restrictions, and identity handling across products.
+- Chat opens `/manage-connections/?view=…` without a browser handoff. **Back to chat** uses Chat history, not a URL supplied by the caller.
+- Web Chat handles `?intent=signin` without a `view` as browser sign-in and still recognizes a bare legacy `/connections` that reaches Chat, even without a referrer. A legacy `/connections/?view=…` link that reaches Chat redirects to the workspace. On a shared origin, `/connections` and its descendants belong to the backend. See [deployment routing](../../deployment.md#serve).
+- Browser handoff keeps the same-tab form and the backend-owned report return cookie. An explicit `server` hint preselects only an exact operator-trusted or personally saved origin; an unmatched hint must not trigger automatic sign-in elsewhere. Legacy unhinted browser handoff may use an unambiguous discovered origin with OpenID binding. In-app Connections never trusts discovery alone.
+- Known standalone section links can open the corresponding view in Chat for a trusted server. Personal connect/reset actions and MCP consent retain their browser flows.
 
-Both hosts use React 19. Chat builds its lazy route from a public, immutable revision of MindRoom, independently of optional client plugins. Prove the clean install and production build with no sibling checkout before committing to the packaging boundary. Include native, container, test and dev builds, lockfile/cache behavior and licensing. Isolate portal styles, resets, popovers, and assets from Chat; use one React runtime. Keep dashboard-only ownership and standalone boot code out of the imported entry.
+## Authority and provider consent
 
-## Routes and trust
+Chat uses a dedicated, origin-bound Connections bearer obtained with audience-bound Matrix OpenID, not portal cookies, a generic client session, or Matrix transport for credentials. The selected server and signed-in account scope the workspace and its pending work. A switch discards pending results and drafts without retrying mutations. The backend still decides which sections, agents and actions are available. The bearer grants no dashboard or report access.
 
-The existing Chat `/connections` address also signs the browser into a backend. New sign-in links mark this intent explicitly, without tokens or report details. Old Chat can ignore the marker. New Chat must still honor unmarked old sign-in links, including links without a referrer. In-app navigation carries an explicit view on the same route; it must not redirect into a browser. Preserve the same-tab form handoff and backend-owned report return cookie. Never infer authority from a URL. Match any server hint against current trusted origins, and show a choice instead of guessing among multiple servers. Keep existing standalone paths, fragments, personal connect/reset links, and safe fallbacks for unsupported deployments.
-
-Bind each Chat view, request, authorization and pending edit to the active Matrix client and trusted server. A switch drops drafts, codes, caches and outstanding results. Recheck authority before dispatch; never replay a mutation for a new subject. Use a direct HTTP-only, non-cookie transport for Chat. Preserve Connections origin policy, sign-in off switch, audience requirements, user checks and per-operation permissions. A client session for other features must not automatically convey Connections, dashboard, OAuth administration, or report access. Do not route credentials over Matrix. Keep external consent outside native web views, and verify completion against the initiating backend and account.
-
-## Interaction
-
-Use a full page like Usage, with a configurable rail button, searchable Settings shortcut even on native, Agents & servers entry, model picker shortcut and contextual links back to the relevant agent or account. Back returns to the previous conversation. Desktop uses a distinct section rail, compact signed-in identity and server strip, and themed inset cards. Narrow windows use an overview and navigable details, not a compressed tab bar. Support keyboard navigation, zoom, dark and light palettes, and readable pending, unavailable, and retry states.
-
-- **Agents & tools:** search, inspect per-agent services and scopes, connect, reconnect and remove with personal, shared or grouped consent as applicable.
-- **Model accounts:** show server-supplied model associations, plan, usage and reset information when available. Keep named sign-in, copy, cancel, refresh and disconnect independent. Never infer a slot from a label or position.
-- **Agent Keys:** preserve explicit account reuse, secret entry, limits, service and repository rules, validation, removal and request history.
-- **Contacts:** inspect requests, review or edit rules and tools, accept, decline and manage contacts.
-- **External apps:** provide setup using the selected backend, MCP selection and connected-client revocation. Reflect real capabilities rather than offering unavailable actions.
-
-## Evidence
-
-First run a packaged component inside Chat with invented responses, and test explicit and legacy browser handoff, protected reports, and scoped API access. Then exercise real components and a throwaway client and backend with invented accounts and stub providers. Verify normal, denied, switched, expired and unavailable states; compare desktop and phone, light and dark. No provider account, production system, or deployment is needed. Ship one independently reviewable change per repository and verify the final pinned pair before release.
+For provider OAuth started in Chat, the browser callback shows a short-lived, one-use return code. Only the original Chat flow can redeem it under the same account and server, with permissions checked again before storing credentials. This avoids an opener dependency or app callback URL. Model account device codes and standalone consent keep their separate flows.
