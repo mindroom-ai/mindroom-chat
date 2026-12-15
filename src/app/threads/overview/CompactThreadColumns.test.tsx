@@ -440,18 +440,22 @@ describe('CompactThreadColumns', () => {
     }
   });
 
+  const mediumHeight = 720;
+  const mediumScreenRows = Math.ceil(mediumHeight / (86 + 4));
+  // One screen each way, plus a viewport that can intersect one extra partial row.
+  const mediumMaxTiles = 3 * mediumScreenRows + 1;
   it.each([
-    [9, -480, 376, 40, 'measured'],
-    [9, 480, 376, 40, 'measured'],
-    [16, -720, 720, 32, 'measured'],
-    [16, 720, 720, 32, 'measured'],
-    [16, -620, 720, 24, 'estimated'],
-    [16, 620, 720, 24, 'estimated'],
-    [16, -800, 800, 32, 'estimated'],
-    [16, 800, 800, 32, 'estimated'],
-    [24, -600, 540, 16, 'measured'],
-    [24, 600, 540, 16, 'measured'],
-  ])('%spx rem covers a %spx flick before scroll delivery', (rem, delta, height, limit, sizing) => {
+    [9, -480, 'measured', 376, 39],
+    [9, 480, 'measured', 376, 39],
+    [16, -720, 'measured', mediumHeight, mediumMaxTiles],
+    [16, 720, 'measured', mediumHeight, mediumMaxTiles],
+    [16, -720, 'estimated', mediumHeight, mediumMaxTiles],
+    [16, 720, 'estimated', mediumHeight, mediumMaxTiles],
+    [16, -800, 'estimated', 800, 31],
+    [16, 800, 'estimated', 800, 31],
+    [24, -600, 'measured', 540, 15],
+    [24, 600, 'measured', 540, 15],
+  ])('%spx rem covers a %spx flick before scroll (%s)', (rem, delta, sizing, height, maxTiles) => {
     const zoomedOut = rem === 9;
     restoreLayout();
     restoreLayout = stubColumnLayout(height);
@@ -501,7 +505,7 @@ describe('CompactThreadColumns', () => {
       body.scrollTop = initialTop;
       fireEvent.scroll(body);
       const tiles = [...body.querySelectorAll<HTMLElement>(`.${CardTile}`)];
-      expect(tiles.length).toBeLessThan(limit);
+      expect(tiles.length).toBeLessThanOrEqual(maxTiles);
 
       // Move the native viewport without delivering a scroll event or running an animation frame.
       body.scrollTop += delta;
