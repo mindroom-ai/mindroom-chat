@@ -29,8 +29,16 @@ export function ShortcutKeys({ id }: { id: ShortcutId }) {
  * A menu row's shortcut, drawn by CSS from `data-keys`: the row's text and its accessible name
  * stay the action's name, and the control's aria-keyshortcuts gives the keys.
  */
-export function ShortcutHint({ id }: { id: ShortcutId }) {
-  return <kbd style={hintStyle} dir="ltr" aria-hidden="true" data-keys={formatShortcut(id)} />;
+export function ShortcutHint({ id, className }: { id: ShortcutId; className?: string }) {
+  return (
+    <kbd
+      className={className}
+      style={hintStyle}
+      dir="ltr"
+      aria-hidden="true"
+      data-keys={formatShortcut(id)}
+    />
+  );
 }
 
 type ShortcutLabelProps = {

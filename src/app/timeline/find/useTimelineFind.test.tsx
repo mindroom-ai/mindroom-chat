@@ -56,6 +56,7 @@ function Harness({
   covered = false,
   passiveHighlightTerms,
   children,
+  timelineChildren,
 }: {
   events: MatrixEvent[];
   makeEntries?: Parameters<typeof useTimelineFind>[0]['makeEntries'];
@@ -68,6 +69,7 @@ function Harness({
   covered?: boolean;
   passiveHighlightTerms?: readonly string[];
   children?: ReactNode;
+  timelineChildren?: ReactNode;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const makeEventEntries = useCallback(() => events.map((item) => ({ event: item })), [events]);
@@ -87,7 +89,8 @@ function Harness({
   });
   return (
     <div ref={find.containerRef} inert={covered}>
-      <div ref={scrollRef} tabIndex={-1}>
+      <div ref={scrollRef} tabIndex={-1} data-reading-viewport>
+        {timelineChildren}
         {events.map((item) => (
           <div key={item.getId()} data-message-id={item.getId()}>
             <span data-find-searchable="body">{item.getContent().body}</span>
@@ -457,4 +460,199 @@ it('updates passive highlights as rows mount and clears them without navigating 
   await waitFor(() => expect(all()).toHaveLength(2));
   unmount();
   expect(registry.size).toBe(0);
+});
+
+function Suggested({ name, choose }: { name: string; choose?: () => void }) {
+  return (
+    <section aria-label={name} data-question-answerable="">
+      <button type="button" aria-pressed={false}>
+        Other {name}
+      </button>
+      {choose && (
+        <button type="button" aria-pressed={false} data-question-recommended="" onClick={choose}>
+          {name}
+        </button>
+      )}
+    </section>
+  );
+}
+
+const enter = (init?: KeyboardEventInit) =>
+  fireEvent.keyDown(document.activeElement!, {
+    key: 'Enter',
+    ctrlKey: true,
+    cancelable: true,
+    ...init,
+  });
+
+function mockReadingLayout() {
+  const width = vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(800);
+  const height = vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(600);
+  const rects = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: Element
+  ) {
+    if (this.hasAttribute('data-reading-viewport')) return new DOMRect(0, 0, 500, 400);
+    if (this.closest('[data-offscreen]')) return new DOMRect(0, 600, 100, 40);
+    return new DOMRect(12, 40, 100, 40);
+  });
+  const hit = vi.fn<() => Element | null>();
+  document.elementFromPoint = hit;
+  return {
+    hit,
+    restore: () => {
+      [width, height, rects].forEach((mock) => mock.mockRestore());
+      Reflect.deleteProperty(document, 'elementFromPoint');
+    },
+  };
+}
+
+it.each(['Linux', 'MacIntel'])(
+  'answers from an open thread’s auto-focused idle composer on %s',
+  (os) => {
+    const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue(os);
+    const { hit, restore } = mockReadingLayout();
+    const choose = vi.fn();
+    const { container } = render(
+      <>
+        <ShortcutRoot />
+        <Harness
+          events={[]}
+          scrollToEvent={() => true}
+          timelineChildren={<Suggested name="Green" choose={choose} />}
+        >
+          <div data-question-composer="idle">
+            <div contentEditable data-slate-editor="true" role="textbox" />
+          </div>
+        </Harness>
+      </>
+    );
+    const composer = screen.getByRole('textbox');
+    const chord = { metaKey: os === 'MacIntel', ctrlKey: os !== 'MacIntel' };
+    try {
+      hit.mockReturnValue(screen.getByText('Green'));
+      composer.focus();
+      expect(enter({ ...chord, repeat: true })).toBe(true);
+      expect(enter({ ...chord, isComposing: true })).toBe(true);
+      expect(enter({ ...chord, altKey: true })).toBe(true);
+      expect(choose).not.toHaveBeenCalled();
+      expect(enter(chord)).toBe(false);
+      expect(choose).toHaveBeenCalledOnce();
+      expect(document.activeElement).toBe(composer);
+
+      composer.textContent = 'draft';
+      expect(enter(chord)).toBe(true);
+      composer.textContent = '';
+      const root = composer.parentElement!;
+      root.dataset.questionComposer = 'send';
+      expect(enter(chord)).toBe(true);
+      root.dataset.questionComposer = 'busy';
+      container.querySelector<HTMLElement>('[data-reading-viewport]')!.focus();
+      expect(enter(chord)).toBe(true); // Unfocused staged draft in this pane.
+      root.dataset.questionComposer = 'idle';
+      expect(choose).toHaveBeenCalledOnce();
+    } finally {
+      restore();
+      platform.mockRestore();
+    }
+  }
+);
+
+it('uses the reading pane only, never another pane or a covered, ambiguous or offscreen question', () => {
+  const { hit, restore } = mockReadingLayout();
+  const first = vi.fn();
+  const beside = vi.fn();
+  const open = vi.fn(() => false);
+  function Cards({
+    multiple,
+    covered,
+    approval,
+  }: {
+    multiple?: boolean;
+    covered?: boolean;
+    approval?: boolean;
+  }) {
+    useShortcut(
+      'openThreadBeside',
+      () => document.activeElement?.textContent === 'Compact card' && open()
+    );
+    return (
+      <>
+        <ShortcutRoot />
+        <Harness
+          events={[]}
+          scrollToEvent={() => true}
+          timelineChildren={
+            <>
+              <Suggested name="Green" choose={first} />
+              {multiple && <Suggested name="Regular question" />}
+            </>
+          }
+        >
+          {approval && (
+            <div data-approvals-bar="">
+              <button type="button">Review approval</button>
+            </div>
+          )}
+        </Harness>
+        <Harness
+          events={[]}
+          covered={covered}
+          scrollToEvent={() => true}
+          timelineChildren={<Suggested name="Orange" choose={beside} />}
+        />
+        <button type="button">Compact card</button>
+      </>
+    );
+  }
+  const { container, rerender } = render(<Cards />);
+  const viewport = (n: number) =>
+    container.querySelectorAll<HTMLElement>('[data-reading-viewport]')[n]!;
+  const green = screen.getByText('Green');
+  // Leave the chord to Open beside on a Compact card; the following presses see it decline.
+  try {
+    screen.getByText('Compact card').focus();
+    open.mockReturnValueOnce(true);
+    expect(enter()).toBe(false);
+    expect(open).toHaveBeenCalledOnce();
+    expect(enter()).toBe(true);
+    expect(first).not.toHaveBeenCalled();
+    expect(beside).not.toHaveBeenCalled();
+
+    hit.mockReturnValue(green);
+    viewport(0).focus();
+    expect(enter()).toBe(false);
+    expect(first).toHaveBeenCalledOnce();
+    viewport(1).focus();
+    expect(enter()).toBe(true); // Hit-testing sees the wrong pane, with no fallback to Green.
+    hit.mockReturnValue(screen.getByText('Orange'));
+    viewport(1).blur();
+    expect(enter()).toBe(false); // Body borrows the last used pane, not the first pane in DOM order.
+    expect(beside).toHaveBeenCalledOnce();
+
+    rerender(<Cards approval />);
+    viewport(0).focus();
+    expect(enter()).toBe(true);
+    screen.getByText('Review approval').focus();
+    expect(enter()).toBe(true);
+    rerender(<Cards multiple covered />);
+    viewport(1).focus();
+    expect(enter()).toBe(true);
+    viewport(0).focus();
+    hit.mockReturnValue(green);
+    expect(enter()).toBe(true); // Even a question with no recommendation makes a choice ambiguous.
+    screen.getByText('Other Green').focus();
+    expect(enter()).toBe(false);
+    expect(first).toHaveBeenCalledTimes(2);
+
+    green.closest('section')!.setAttribute('data-offscreen', '');
+    expect(enter()).toBe(true);
+    const dialog = render(<div role="dialog" />);
+    green.closest('section')!.removeAttribute('data-offscreen');
+    expect(enter()).toBe(true);
+    dialog.unmount();
+    expect(first).toHaveBeenCalledTimes(2);
+    expect(beside).toHaveBeenCalledOnce();
+  } finally {
+    restore();
+  }
 });

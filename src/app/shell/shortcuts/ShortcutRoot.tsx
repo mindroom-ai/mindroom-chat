@@ -1,8 +1,13 @@
 import { useCallback, useEffect } from 'react';
 import { desktopBridge } from '../../lib/nativeShell';
 import { isAuxiliaryWindowPath } from '../../routes/pathUtils';
-import { hasFindTarget, runFindTarget } from '../../shortcuts/findTarget';
-import { useAtom, useSetAtom } from 'jotai';
+import {
+  answerRecommendedInActivePane,
+  hasFindTarget,
+  runFindTarget,
+} from '../../shortcuts/findTarget';
+import { useAtom, useSetAtom, useStore } from 'jotai';
+import { hasOpenOverlay } from '../../lib/openOverlay';
 import { useKeyDown } from '../../lib/hooks/useKeyDown';
 import { useComposingCheck } from '../../lib/hooks/useComposingCheck';
 import { settingsAtom } from '../../preferences/settings';
@@ -13,8 +18,14 @@ import { ShortcutHelpDialog } from './ShortcutHelpDialog';
 import { ShortcutHints, useShortcutHintHold } from './ShortcutHints';
 import { openOverlay } from '../../shortcuts/shortcutDom';
 import { shortcutHelpOpenAtom } from '../../navigation/shortcutHelpState';
-import { SHORTCUTS, findShortcut, usesCommandKey } from '../../shortcuts/shortcuts';
+import {
+  SHORTCUTS,
+  findShortcut,
+  matchesShortcut,
+  usesCommandKey,
+} from '../../shortcuts/shortcuts';
 import { hasShortcutHandler, runShortcut, useShortcut } from '../../shortcuts/useShortcut';
+import { instructionMicAtom, liveCaptureAtom } from '../../composer/capture/liveCapture';
 import { useVoiceHoldShortcut } from '../../composer/voiceHoldShortcut';
 
 /**
@@ -24,6 +35,7 @@ import { useVoiceHoldShortcut } from '../../composer/voiceHoldShortcut';
  */
 export function ShortcutRoot() {
   const composing = useComposingCheck();
+  const store = useStore();
   const [helpOpen, setHelpOpen] = useAtom(shortcutHelpOpenAtom);
   const openPalette = useSetAtom(commandPaletteOpenAtom);
   const hintsEnabled = useSettingValue(settingsAtom, 'shortcutHints');
@@ -59,22 +71,38 @@ export function ShortcutRoot() {
     window,
     useCallback(
       (event: KeyboardEvent) => {
-        const id = findShortcut(event, {
+        const context = {
           apple: usesCommandKey(),
           composing: composing(event),
           computer: computerOwnsKeyboardEvent(event) || computerOwnsKeyboardFocus(),
           overlay: openOverlay(),
           registered: hasShortcutHandler,
-        });
-        if (!id || (id === 'find' && !hasFindTarget())) return;
-        // Holding a toggle's keys acts once; the browser keeps none of them either.
-        if (event.repeat && !SHORTCUTS[id].repeats) {
-          event.preventDefault();
-          return;
+        };
+        const id = findShortcut(event, context);
+        if (id) {
+          if (id === 'find' && !hasFindTarget()) return;
+          // Holding a toggle's keys acts once; the browser keeps none of them either.
+          if ((event.repeat && !SHORTCUTS[id].repeats) || runShortcut(id, event)) {
+            event.preventDefault();
+            return;
+          }
         }
-        if (runShortcut(id, event)) event.preventDefault();
+        // The focused control and Compact's Open beside have first refusal on this chord.
+        if (
+          !event.repeat &&
+          matchesShortcut(event, 'answerRecommendedQuestion', context.apple) &&
+          findShortcut(event, {
+            ...context,
+            registered: (candidate) => candidate === 'answerRecommendedQuestion',
+          }) &&
+          !hasOpenOverlay() &&
+          !store.get(liveCaptureAtom) &&
+          !store.get(instructionMicAtom) &&
+          answerRecommendedInActivePane()
+        )
+          event.preventDefault();
       },
-      [composing]
+      [composing, store]
     )
   );
 

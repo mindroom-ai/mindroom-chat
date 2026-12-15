@@ -1976,6 +1976,7 @@
         "profileChanges_other": "프로필 변경 {{count}}건"
       },
       "questionCard": {
+        "recommended": "추천",
         "title": "질문",
         "waiting": "내 답변 대기 중",
         "answered": "답변함",
@@ -2828,6 +2829,7 @@
       "nextThread": "다음 스레드 선택",
       "openThread": "스레드 목록으로 이동한 다음 선택한 스레드 열기",
       "openThreadBeside": "선택한 스레드를 두 번째 열에서 열기",
+      "answerRecommendedQuestion": "추천 답변 선택",
       "leaveThread": "열린 스레드에서 나간 다음 스레드 목록에서 나가기",
       "resolveThread": "열린 스레드 또는 선택한 스레드 해결 또는 다시 열기",
       "undoResolve": "스레드 해결 실행 취소",

@@ -106,6 +106,12 @@ export const Options = style({
   marginBlockEnd: toRem(-3),
 });
 
+export const SuggestedOptions = style({
+  flexDirection: 'row',
+  flexWrap: 'wrap',
+  columnGap: toRem(6),
+});
+
 /** The whole slot is clickable, including half of the spacing on either side of the pill. */
 export const Option = style({
   display: 'block',
@@ -122,6 +128,7 @@ export const Option = style({
   selectors: {
     '&:focus-visible': { outline: 'none' },
     '&:disabled': { cursor: 'default' },
+    [`${SuggestedOptions} &`]: { width: 'max-content', maxWidth: '100%', flex: '1 1 auto' },
   },
 });
 
@@ -142,6 +149,8 @@ export const OptionChosen = style({
   selectors: { [`&${questionPulse}`]: { animation: `${optionPulse} ${pulseTiming}` } },
   '@media': { [reducedMotion]: { selectors: { [`&${questionPulse}`]: { animation: 'none' } } } },
 });
+
+export const Recommended = style({});
 
 /** The pill with its emoji, label and, once chosen, who chose it. */
 export const OptionFace = style({
@@ -165,6 +174,16 @@ export const OptionFace = style({
       outline: `${toRem(2)} solid ${color.Primary.Main}`,
       outlineOffset: toRem(2),
     },
+    [`${Recommended} &`]: {
+      display: 'grid',
+      gridTemplateColumns: 'auto minmax(0, 1fr) auto',
+      columnGap: toRem(8),
+      rowGap: toRem(3),
+      borderColor: 'transparent',
+      backgroundColor: color.Primary.Main,
+      color: color.Primary.OnMain,
+    },
+    [`${Recommended}:focus-visible &`]: { borderColor: color.Primary.OnMain },
     [`${OptionChosen} &`]: {
       borderColor: accentLine,
       backgroundColor: color.Primary.Container,
@@ -177,6 +196,14 @@ export const OptionFace = style({
       selectors: { [`${OptionChosen}${questionPulse} &`]: { animation: 'none' } },
     },
   },
+});
+
+const touchOnly = '(pointer: coarse) and (not (any-pointer: fine))';
+export const Keycap = style({
+  paddingInline: toRem(4),
+  borderRadius: toRem(4),
+  backgroundColor: `color-mix(in srgb, ${color.Primary.OnMain} 17%, transparent)`,
+  '@media': { [touchOnly]: { display: 'none' } },
 });
 
 const fadeIn = keyframes({ from: { opacity: 0 } });
@@ -225,3 +252,23 @@ export const VisuallyHidden = style({
   whiteSpace: 'nowrap',
   border: 0,
 });
+
+// Keep the localized marker in the name on compact rows. Once the choices wrap (or on touch),
+// give it its own line without widening the option and changing where the choices wrap.
+const markerLine = {
+  position: 'static',
+  width: 'auto',
+  height: 'auto',
+  clip: 'auto',
+  whiteSpace: 'normal',
+} as const;
+export const RecommendedMarker = style([
+  VisuallyHidden,
+  {
+    gridColumn: '2 / -1',
+    contain: 'inline-size',
+    fontSize: toRem(11),
+    selectors: { [`${Options}[data-question-stacked] &`]: markerLine },
+    '@media': { [touchOnly]: markerLine },
+  },
+]);

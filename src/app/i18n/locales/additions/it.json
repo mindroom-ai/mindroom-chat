@@ -2072,6 +2072,7 @@
         "profileChanges_other": "{{count}} modifiche al profilo"
       },
       "questionCard": {
+        "recommended": "Consigliata",
         "title": "Domanda",
         "waiting": "Ti aspetta",
         "answered": "Risposta data",
@@ -3018,6 +3019,7 @@
       "nextThread": "Seleziona il thread successivo",
       "openThread": "Vai ai thread, poi apri quello selezionato",
       "openThreadBeside": "Apri il thread selezionato in una seconda colonna",
+      "answerRecommendedQuestion": "Scegli la risposta consigliata",
       "leaveThread": "Esci dal thread aperto, poi dai thread",
       "resolveThread": "Risolvi o riapri il thread aperto o selezionato",
       "undoResolve": "Annulla la risoluzione del thread",

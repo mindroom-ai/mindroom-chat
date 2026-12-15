@@ -29,7 +29,7 @@ const QUESTION_HTML =
   '<p>Which color?</p>\n<ol>\n<li>🔴 Red</li>\n<li>🟢 Green</li>\n</ol>\n' +
   '<p>React with an emoji or type the number to respond.</p>';
 
-const questionContent = (formattedBody: string): IContent => ({
+const questionContent = (formattedBody: string, recommendedKey?: string): IContent => ({
   msgtype: 'm.text',
   body: 'Which color?',
   format: 'org.matrix.custom.html',
@@ -38,6 +38,7 @@ const questionContent = (formattedBody: string): IContent => ({
     question_text: 'Which color?',
     options: { '🔴': 'red', '1': 'red', '🟢': 'green', '2': 'green' },
     option_labels: { '🔴': 'Red', '1': 'Red', '🟢': 'Green', '2': 'Green' },
+    ...(recommendedKey === undefined ? {} : { recommended_key: recommendedKey }),
   },
 });
 
@@ -78,7 +79,13 @@ describe('QuestionCard', () => {
       sender = AGENT,
       readOnly = false,
       relationsOf,
-    }: { sender?: string; readOnly?: boolean; relationsOf?: () => unknown } = {}
+      originalContent = content,
+    }: {
+      sender?: string;
+      readOnly?: boolean;
+      relationsOf?: () => unknown;
+      originalContent?: IContent;
+    } = {}
   ) => {
     const mEvent = new MatrixEvent({
       type: 'm.room.message',
@@ -86,7 +93,7 @@ describe('QuestionCard', () => {
       event_id: '$q',
       sender,
       origin_server_ts: 1,
-      content,
+      content: originalContent,
     });
     const relations = {
       getRelations: () => reactions,
@@ -153,6 +160,41 @@ describe('QuestionCard', () => {
     expect(find('Which color?')).toEqual(['Which color?']);
     expect(find('Waiting for you')).toEqual([]);
     expect(find('Green')).toEqual([]);
+  });
+
+  it.each(['🔴', '🟢'])(
+    'suggests the non-first option but sends only the chosen key %s',
+    async (key) => {
+      answerQuestion.mockResolvedValue(undefined);
+      const content = questionContent(QUESTION_HTML, '🟢');
+      render(content);
+      expect(buttons().map((button) => button.getAttribute('data-question-recommended'))).toEqual([
+        null,
+        '',
+      ]);
+      expect(buttons()).toHaveLength(2);
+      expect(answerQuestion).not.toHaveBeenCalled();
+      await act(async () => buttons()[key === '🔴' ? 0 : 1]?.click());
+      expect(answerQuestion).toHaveBeenCalledExactlyOnceWith(
+        expect.anything(),
+        expect.objectContaining({ roomId: ROOM_ID }),
+        '$root',
+        expect.objectContaining({ eventId: '$q' }),
+        key
+      );
+      render(content, [reaction(VIEWER, key)]);
+      expect(buttons()).toHaveLength(1);
+      expect(buttons()[0]?.textContent).toContain(`${key}${key === '🔴' ? 'Red' : 'Green'}`);
+      expect(buttons()[0]?.hasAttribute('data-question-recommended')).toBe(false);
+    }
+  );
+
+  it('leaves the original question options, but not the shortcut, after an edit drops the payload', () => {
+    const originalContent = questionContent(QUESTION_HTML, '🟢');
+    render({ msgtype: 'm.text', body: 'Please pick a color.' }, [], { originalContent });
+    expect(buttons().map((button) => button.textContent)).toEqual(['🔴Red', '🟢Green']);
+    expect(card()?.querySelector('[aria-keyshortcuts]')).toBeNull();
+    expect(answerQuestion).not.toHaveBeenCalled();
   });
 
   it('answers with the option reaction and waits for it, and tells when it failed', async () => {

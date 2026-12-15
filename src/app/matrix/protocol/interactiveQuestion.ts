@@ -9,7 +9,11 @@ export const INTERACTIVE_INSTRUCTION_TEXT = 'React with an emoji or type the num
 
 /** One answer an agent offers: the reaction `key` that picks it (an emoji) and its label. */
 export type QuestionOption = { key: string; label: string };
-export type InteractiveQuestion = { text: string; options: QuestionOption[] };
+export type InteractiveQuestion = {
+  text: string;
+  options: QuestionOption[];
+  recommendedKey?: string;
+};
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
@@ -54,7 +58,11 @@ export const readInteractiveQuestion = (
     return { key, label: typeof label === 'string' && label ? label : String(values[key]) };
   });
   if (options.length === 0 || !text) return undefined;
-  return { text, options };
+  // An edit can keep the original question visible without keeping its suggested action.
+  const key = content[INTERACTIVE_QUESTION_KEY] == null ? undefined : payload.recommended_key;
+  return typeof key === 'string' && keys.includes(key)
+    ? { text, options, recommendedKey: key }
+    : { text, options };
 };
 
 /** The message a question answers, when MindRoom names it. */

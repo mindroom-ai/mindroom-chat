@@ -13,6 +13,7 @@ import {
   readQuestionAnswer,
   type InteractiveQuestion,
 } from '../../matrix/protocol/interactiveQuestion';
+import { ShortcutHint, shortcutAttributes } from '../../shortcuts/ShortcutKeys';
 import { ownDirectionLine } from '../../ui/directional';
 import { onCssTransitionDone, restartCssAnimation } from '../../ui/cssMotion';
 import { transition } from '../../ui/styles/transition';
@@ -247,12 +248,40 @@ export function QuestionCard({
     (option) => !answer || option.key === answer.key || folding || peek
   );
 
+  const recommendation = canAnswer && !answer ? question.recommendedKey : undefined;
+
+  const optionsRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const list = optionsRef.current;
+    if (!list || recommendation === undefined || typeof ResizeObserver === 'undefined')
+      return undefined;
+    const measure = () => {
+      const rows = Array.from(list.children);
+      const stacked = rows.some(
+        (row) => row.getBoundingClientRect().top !== rows[0]?.getBoundingClientRect().top
+      );
+      const wrapped = Array.from(list.querySelectorAll(`.${css.Label}`)).some(
+        (label) =>
+          label.getBoundingClientRect().height > parseFloat(getComputedStyle(label).lineHeight) + 1
+      );
+      list.toggleAttribute('data-question-stacked', stacked || wrapped);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(list);
+    measure();
+    return () => {
+      observer.disconnect();
+      list.removeAttribute('data-question-stacked');
+    };
+  }, [question, recommendation]);
+
   return (
     <section
       ref={cardRef}
       className={css.Card}
       aria-label={t('mindroomUi.messages.questionCard.title')}
       data-question-card={answer ? 'answered' : 'waiting'}
+      data-question-answerable={canAnswer && !answer ? '' : undefined}
     >
       {status && (
         <span className={css.VisuallyHidden} data-find-ignore="true">
@@ -280,9 +309,14 @@ export function QuestionCard({
           </Text>
         </div>
       )}
-      <div className={css.Options} data-find-ignore="true">
+      <div
+        ref={optionsRef}
+        className={classNames(css.Options, recommendation !== undefined && css.SuggestedOptions)}
+        data-find-ignore="true"
+      >
         {options.map((option) => {
           const chosen = answer?.key === option.key;
+          const recommended = recommendation === option.key;
           const face = (
             <span className={css.OptionSlot}>
               <span className={css.OptionFace}>
@@ -292,6 +326,16 @@ export function QuestionCard({
                 <Text as="span" size="T400" className={css.Label} {...ownDirectionLine}>
                   {option.label}
                 </Text>
+                {recommended && (
+                  <>
+                    {!pending && (
+                      <ShortcutHint id="answerRecommendedQuestion" className={css.Keycap} />
+                    )}
+                    <bdi className={css.RecommendedMarker}>
+                      {t('mindroomUi.messages.questionCard.recommended')}
+                    </bdi>
+                  </>
+                )}
                 {chosen && (
                   <span className={css.Chosen}>
                     <Icon size="50" src={Icons.Check} />
@@ -318,8 +362,13 @@ export function QuestionCard({
               type="button"
               className={classNames(
                 css.Option,
+                recommended && css.Recommended,
                 chosen && css.OptionChosen,
                 answer && !chosen && !folding && css.OptionPeek
+              )}
+              data-question-recommended={recommended ? '' : undefined}
+              {...shortcutAttributes(
+                recommended && !pending ? 'answerRecommendedQuestion' : undefined
               )}
               aria-pressed={chosen}
               aria-expanded={chosen ? peek : undefined}
