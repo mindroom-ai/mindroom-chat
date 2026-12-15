@@ -102,15 +102,19 @@ export const useRoomMessageRenderers = ({
       });
       // The avatar or the name of a message opens the sender's profile card beside it.
       const openSenderProfile: MouseEventHandler<HTMLElement> = (evt) => {
-        const senderId = evt.currentTarget.getAttribute('data-user-id');
+        const opener = evt.currentTarget;
+        const senderId = opener.getAttribute('data-user-id');
         if (!senderId) return;
         evt.stopPropagation();
-        openUserProfile(
-          targetRoomId,
-          spaceRoomId,
-          senderId,
-          evt.currentTarget.getBoundingClientRect()
-        );
+        const { nativeEvent } = evt;
+        // WebKit can focus the message row on a mouse click. Let the profile trap save the sender.
+        if (evt.detail > 0 && 'pointerType' in nativeEvent && nativeEvent.pointerType === 'mouse') {
+          const row = opener.closest('[data-message-id]');
+          if (row && row === opener.ownerDocument.activeElement) {
+            opener.focus({ preventScroll: true });
+          }
+        }
+        openUserProfile(targetRoomId, spaceRoomId, senderId, opener.getBoundingClientRect());
       };
 
       const built: RoomMessageRenderers = {
