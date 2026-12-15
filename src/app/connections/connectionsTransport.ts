@@ -159,21 +159,20 @@ export function createConnectionsTransport(
         request.headers.delete('Cookie');
         request.headers.set('X-MindRoom-Connections-User', userId);
         const isRead = isMindroomRead(request.method);
-        const bounded = isOAuthCompletion || (url.pathname === `${API_PATH}/me` && isRead);
+        if (isOAuthCompletion || (url.pathname === `${API_PATH}/me` && isRead))
+          deadline = abortDeadline(DEFAULT_TIMEOUT_MS, caller);
+        const signal = deadline?.signal ?? caller;
         const sendWithSession = async (credential: Session) => {
           if (credential.expiresAt <= Date.now())
             throw new MindroomServerError('Connections session expired.', 401);
           const headers = new Headers(request.headers);
           headers.set('Authorization', `Bearer ${credential.token}`);
-          if (bounded) deadline ??= abortDeadline(DEFAULT_TIMEOUT_MS, caller);
-          const signal = deadline?.signal ?? caller;
           const response = await send(url, { ...request, headers }, signal);
           assertCurrent(signal);
           if (response.status === 401 && session === credential) session = undefined;
           return response;
         };
         response = await sendWithSession(credential);
-        const signal = deadline?.signal ?? caller;
         // Only the backend's stale-session challenge permits a read replay, not an account refusal.
         if (
           isRead &&
