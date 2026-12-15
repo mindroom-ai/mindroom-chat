@@ -3531,7 +3531,7 @@ it('keeps a newer bundled download in Compact without revising the shared listin
   const read = vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint');
   const compact = coldVisit().compact();
   const record = () => compact.result.current.compactThreadRecordMap.get('$root');
-  await waitFor(() => expect(record()?.cache.newestTs).toBe(300));
+  await waitFor(() => expect(record()?.eventBounds?.newestTs).toBe(300));
   expect(record()?.presentation).toMatchObject({
     latestReplyPreviewText: 'Grow mint',
     messageCount: 2,
@@ -3616,7 +3616,7 @@ it('shares a Compact listing and standalone, not the cached tail or its writer',
     });
     const compact = source.compact([alone]);
     const record = () => compact.result.current.compactThreadRecordMap.get('$root');
-    await waitFor(() => expect(record()?.cache.newestTs).toBe(300));
+    await waitFor(() => expect(record()?.eventBounds?.newestTs).toBe(300));
     expect(room.getThread('$root')?.serverThreadSummary).toBeUndefined();
     await act(async () => {
       release();

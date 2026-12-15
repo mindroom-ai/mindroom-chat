@@ -5,8 +5,7 @@ import type { EventTimelineSet } from 'matrix-js-sdk/lib/models/event-timeline-s
 import { MessageEvent, StateEvent } from '../../matrix/types/room';
 import { POLL_START_EVENT_TYPES } from '../polls/pollProtocol';
 import { getLatestMessageContent } from '../../matrix/room';
-import { isFoldedSecretRequestEvent } from '../../matrix/protocol/secretRequestPreview';
-import { isThreadSummaryContent, isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
+import { isThreadSummaryContent } from '../../matrix/protocol/threadSummary';
 import { MINDROOM_TOOL_APPROVAL_EVENT } from '../../matrix/protocol/toolApproval';
 import { getThreadMessagePreviewText } from './threadMessagePreview';
 import { hasLoadedFirstThreadPage } from '../sdk/threadBootstrapSdk';
@@ -133,22 +132,6 @@ export const getEventPreviewContent = (
 export const getVisibleThreadEventBodyPreviewText = (
   event: MatrixEvent | undefined
 ): string | undefined => getThreadMessagePreviewText(getEventPreviewContent(event));
-
-export const isRenderableThreadReplyPreviewEvent = (
-  event: MatrixEvent,
-  viewerUserId?: string
-): boolean =>
-  !!getVisibleThreadEventBodyPreviewText(event) &&
-  !isThreadSummaryEvent(event) &&
-  !isFoldedSecretRequestEvent(event, viewerUserId);
-
-export const getLatestRenderableVisibleThreadReplyEvent = (
-  replyEvents: MatrixEvent[],
-  viewerUserId?: string
-): MatrixEvent | undefined =>
-  // Title notices show on the card's title line, and answered anchored secret requests fold into
-  // their reply's tool call, so neither replaces the conversational reply preview.
-  replyEvents.findLast((event) => isRenderableThreadReplyPreviewEvent(event, viewerUserId));
 
 export const getPreferredVisibleThreadReplyEvents = (
   thread: VisibleThreadEventCollectionLike | null | undefined

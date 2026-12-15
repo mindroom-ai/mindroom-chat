@@ -26,7 +26,7 @@ const record = (
     roomId: '!room:x',
     threadRootId: rootId,
     status: { isStreaming: false, isResolved: false, scheduledTaskCount: 0, tags: [], ...status },
-    cache: oldestTs === undefined ? {} : { oldestTs },
+    eventBounds: { oldestTs },
   }) as ThreadRecord;
 
 const recordsOf = (...records: ThreadRecord[]) =>

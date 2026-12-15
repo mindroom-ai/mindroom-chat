@@ -351,13 +351,8 @@ export const buildCrossRoomThreadIndexEntry = ({
     summaryInfo,
     scheduledStatus: scheduledStatus ?? getRoomThreadSchedules(room).statusMap.get(threadRootId),
     isStreaming,
-    ...(evidence && {
-      cacheCoverage: {
-        eventCount: 0,
-        tailLoaded: false,
-        relationSnapshotComplete: false,
-      },
-    }),
+    // Live records also get a root revision, but only checkpoint evidence suppresses SDK bounds.
+    eventBounds: evidence ? {} : undefined,
     threadResolution:
       evidence || resolvedTagSnapshot || tagContent !== liveTagContent
         ? {

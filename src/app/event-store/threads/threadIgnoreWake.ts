@@ -171,7 +171,7 @@ const getLatestConfirmedThreadEventTs = ({ room, threadRootId, record }: ThreadS
   for (const ts of [
     record?.status.lastActivityTs,
     record?.presentation.latestReplyTs,
-    record?.cache.newestTs,
+    record?.eventBounds?.newestTs,
   ]) {
     if (!unconfirmedTimes.has(ts ?? 0)) newest = Math.max(newest, positiveTs(ts));
   }

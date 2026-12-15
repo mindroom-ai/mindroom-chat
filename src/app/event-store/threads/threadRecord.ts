@@ -36,7 +36,7 @@ import {
   getPendingThreadEvents,
   getPendingThreadEventsByThread,
 } from '../cache/pendingThreadEvents';
-import type { ThreadCacheCoverage, ThreadRecord } from './types';
+import type { ThreadCacheCoverage, ThreadEventBounds, ThreadRecord } from './types';
 import { collectThreadPeopleIds, currentUserTookPart } from './threadPeopleFilter';
 import { RESOLVED_TAG, SNOOZED_TAG, type TagMetadata } from './threadTags';
 import { parseThreadSnooze } from './threadSnooze';
@@ -60,7 +60,7 @@ type ThreadResolutionLike = {
   tags?: Record<string, unknown> | null;
 };
 
-/** Value-only observations of a history page. Coverage belongs to that page, not a card. */
+/** Value-only observations of a history page. Coverage changes can advance overview retries. */
 export type ThreadHistory = {
   removed?: readonly string[];
   root?: ThreadSource;
@@ -90,7 +90,8 @@ type BuildThreadRecordOptions = {
   scheduledStatus?: ThreadScheduledStatus;
   /** Reuse the thread's streaming state if the caller already read `roomActiveRuns(room)`. */
   isStreaming?: boolean;
-  cacheCoverage?: ThreadCacheCoverage;
+  /** An explicit empty pair suppresses both page and SDK bounds. */
+  eventBounds?: ThreadEventBounds;
   absoluteIndex?: number;
 };
 
@@ -304,7 +305,7 @@ const sameOptions = (left: BuildThreadRecordOptions, right: BuildThreadRecordOpt
   sameOption(left.fallbackParticipantIds, right.fallbackParticipantIds) &&
   sameOption(left.threadResolution, right.threadResolution) &&
   sameOption(left.scheduledStatus, right.scheduledStatus) &&
-  sameOption(left.cacheCoverage, right.cacheCoverage);
+  sameOption(left.eventBounds, right.eventBounds);
 
 const getLoadedThreadEvents = (thread: ReturnType<Room['getThread']>): MatrixEvent[] | undefined =>
   thread?.events && thread.events.length > 0
@@ -420,29 +421,15 @@ const getThreadResolutionStatus = (resolution?: ThreadResolutionLike) => {
   };
 };
 
-const buildDefaultThreadCacheCoverage = (
-  thread: ReturnType<Room['getThread']>,
-  expectedReplyCount: number | undefined
-): ThreadCacheCoverage => {
-  const loadedThreadEvents = getLoadedThreadEvents(thread) ?? [];
-  const timestamps = loadedThreadEvents
-    .map((event) => event.getTs())
+const getLoadedThreadEventBounds = (
+  thread: ReturnType<Room['getThread']>
+): ThreadEventBounds | undefined => {
+  const timestamps = getLoadedThreadEvents(thread)
+    ?.map((event) => event.getTs())
     .filter((ts): ts is number => typeof ts === 'number');
-  const oldestTs = timestamps.length > 0 ? Math.min(...timestamps) : undefined;
-  const newestTs = timestamps.length > 0 ? Math.max(...timestamps) : undefined;
-  const zeroReplyComplete = expectedReplyCount === 0;
-
-  return {
-    eventCount: loadedThreadEvents.length,
-    oldestTs,
-    newestTs,
-    backwardToken: zeroReplyComplete ? null : undefined,
-    hasMoreBackward: zeroReplyComplete ? false : undefined,
-    snapshotComplete: zeroReplyComplete ? true : undefined,
-    relationSnapshotComplete: zeroReplyComplete,
-    tailLoaded: zeroReplyComplete,
-    expectedReplyCount,
-  };
+  return timestamps?.length
+    ? { oldestTs: Math.min(...timestamps), newestTs: Math.max(...timestamps) }
+    : undefined;
 };
 
 /** Real root copies only. A saved revision can supply text but never an SDK event. */
@@ -480,12 +467,13 @@ export const buildThreadRecord = ({
   evidence,
   scheduledStatus = EMPTY_THREAD_SCHEDULED_STATUS,
   isStreaming: providedIsStreaming,
-  cacheCoverage,
+  eventBounds,
   absoluteIndex,
 }: BuildThreadRecordOptions): ThreadRecord => {
   if (ignoreReplyFallback) fallbackReplyCount = fallbackParticipantIds = undefined;
   const fallbackMessageCount = ignoreReplyFallback ? undefined : history?.messageCount;
   const historyReply = ignoreReplyFallback ? undefined : history?.reply;
+  const pageCoverage = history?.coverage;
   const thread = room.getThread(threadRootId);
   // Share this snapshot only within this synchronous build; SDK events can
   // change in place between updates through edits, decryption and redaction.
@@ -746,10 +734,11 @@ export const buildThreadRecord = ({
       cronDescription: resolvedCronDescription,
       lastActivityTs,
     },
-    cache:
-      cacheCoverage ??
-      history?.coverage ??
-      buildDefaultThreadCacheCoverage(thread, recordReplyCount),
+    eventBounds:
+      eventBounds ??
+      (pageCoverage
+        ? { oldestTs: pageCoverage.oldestTs, newestTs: pageCoverage.newestTs }
+        : getLoadedThreadEventBounds(thread)),
     absoluteIndex: absoluteIndex ?? 0,
   };
 };

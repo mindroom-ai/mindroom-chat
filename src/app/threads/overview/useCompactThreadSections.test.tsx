@@ -46,7 +46,6 @@ const record = (rootId: string, status: Partial<ThreadStatusSnapshot> = {}): Thr
     roomId: ROOM_ID,
     threadRootId: rootId,
     status: { isStreaming: false, isResolved: false, scheduledTaskCount: 0, tags: [], ...status },
-    cache: {},
   }) as unknown as ThreadRecord;
 
 const recordsOf = (...items: ThreadRecord[]) =>

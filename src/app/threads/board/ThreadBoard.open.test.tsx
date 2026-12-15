@@ -175,7 +175,6 @@ const index = (rootIds: string[]) => {
         scheduledTaskCount: 0,
         tags: [],
       },
-      cache: {},
       absoluteIndex: 0,
     } as unknown as ThreadRecord;
     entries.set(`${ROOM_ID}|${threadRootId}`, {

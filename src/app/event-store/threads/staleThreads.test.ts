@@ -40,7 +40,6 @@ const makeRecord = (
     tags: [],
     ...status,
   },
-  cache: { eventCount: 0, relationSnapshotComplete: false, tailLoaded: false },
   absoluteIndex,
 });
 
@@ -91,7 +90,7 @@ it('only reads signals for threads with a known base time at or before the cutof
 
 it('uses cache fallback and the latest wake, outcome, or news, then sorts by age and index', () => {
   const older = makeRecord('$older', { lastActivityTs: undefined, replyCount: 2 }, 9);
-  older.cache.oldestTs = cutoffTs - 3;
+  older.eventBounds = { oldestTs: cutoffTs - 3 };
   const woke = makeRecord('$woke', { lastActivityTs: cutoffTs - 5, snoozedUntilTs: cutoffTs }, 1);
   const outcome = makeRecord('$outcome', { lastActivityTs: cutoffTs - 2 }, 2);
   const news = makeRecord('$news', { lastActivityTs: cutoffTs - 5 }, 0);

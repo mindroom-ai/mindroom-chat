@@ -348,7 +348,7 @@ describe('resolveCachedOverviewUpdate', () => {
     expect(update?.messageCount).toBe(1);
   });
 
-  it('derives ThreadRecord cache coverage from cached overview pages', () => {
+  it('derives overview history coverage from raw cached pages', () => {
     expect(
       buildCachedOverviewCoverage({
         events: [

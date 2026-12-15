@@ -57,11 +57,6 @@ const makeRecord = (threadRootId = '$root'): ThreadRecord => ({
     scheduledTaskCount: 0,
     tags: [],
   },
-  cache: {
-    eventCount: 1,
-    relationSnapshotComplete: false,
-    tailLoaded: false,
-  },
   absoluteIndex: 0,
 });
 

@@ -415,7 +415,6 @@ describe('buildThreadRecord', () => {
         foldedAttachmentReplies: 2,
         status: { replyCount: 5 },
         presentation: { latestReplyPreviewText: 'My reply', messageCount: 5 },
-        cache: { expectedReplyCount: 5 },
       });
     }
     expect(thread.length).toBe(5);
@@ -442,7 +441,6 @@ describe('buildThreadRecord', () => {
       foldedAttachmentReplies: 1,
       status: { replyCount: 5 },
       presentation: { latestReplyPreviewText: 'Last', messageCount: 5 },
-      cache: { expectedReplyCount: 5 },
     });
     reaction.makeRedacted(new MatrixEvent({ type: 'm.room.redaction' }), sdkRoom);
     expect(buildThreadRecord(options)).toMatchObject({
@@ -663,7 +661,6 @@ describe('buildThreadRecord', () => {
     expect(record).toMatchObject({
       foldedAttachmentReplies: 1,
       status: { replyCount: 3 },
-      cache: { expectedReplyCount: 3 },
       presentation: { messageCount: 3, latestReplyPreviewText: 'Newer reply' },
     });
     expect(thread.length).toBe(3);
@@ -873,14 +870,7 @@ describe('buildThreadRecord', () => {
         cronDescription: 'At 09:00',
         tags: ['followup'],
       },
-      cache: {
-        eventCount: 2,
-        oldestTs: 2000,
-        newestTs: 3000,
-        relationSnapshotComplete: false,
-        tailLoaded: false,
-        expectedReplyCount: 99,
-      },
+      eventBounds: { oldestTs: 2000, newestTs: 3000 },
     });
   });
 
@@ -1013,14 +1003,7 @@ describe('buildThreadRecord', () => {
         isResolved: true,
         tags: ['canonical'],
       },
-      cache: {
-        eventCount: 1,
-        oldestTs: 2000,
-        newestTs: 2000,
-        relationSnapshotComplete: false,
-        tailLoaded: false,
-        expectedReplyCount: 1,
-      },
+      eventBounds: { oldestTs: 2000, newestTs: 2000 },
     });
   });
 
@@ -1098,15 +1081,7 @@ describe('buildThreadRecord', () => {
         lastActivityTs: 9000,
         tags: ['direct'],
       },
-      cache: {
-        eventCount: 3,
-        oldestTs: 1000,
-        newestTs: 9000,
-        backwardToken: null,
-        relationSnapshotComplete: true,
-        tailLoaded: true,
-        expectedReplyCount: 3,
-      },
+      eventBounds: { oldestTs: 1000, newestTs: 9000 },
     });
   });
 

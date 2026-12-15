@@ -93,7 +93,7 @@ const getRecentlyResolvedTs = (
 ): number | undefined =>
   tagSnapshots?.get(record.threadRootId)?.resolvedTs ??
   record.status.lastActivityTs ??
-  record.cache.oldestTs;
+  record.eventBounds?.oldestTs;
 
 export const classifyCompactRoomEmptyState = (
   threadRecordMap: ReadonlyMap<string, ThreadRecord>,
@@ -124,7 +124,7 @@ export const classifyCompactRoomEmptyState = (
     if (primaryDiff !== 0) return primaryDiff;
     const activityDiff = (b.status.lastActivityTs ?? 0) - (a.status.lastActivityTs ?? 0);
     if (activityDiff !== 0) return activityDiff;
-    const rootDiff = (b.cache.oldestTs ?? 0) - (a.cache.oldestTs ?? 0);
+    const rootDiff = (b.eventBounds?.oldestTs ?? 0) - (a.eventBounds?.oldestTs ?? 0);
     if (rootDiff !== 0) return rootDiff;
     return a.threadRootId.localeCompare(b.threadRootId);
   });

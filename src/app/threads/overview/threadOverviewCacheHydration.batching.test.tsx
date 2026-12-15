@@ -147,6 +147,7 @@ const mount = async ({
   );
   const storeSummary = vi.fn();
   const publishedSizes: number[] = [];
+  let getRootPreview: (id: string) => string | undefined = () => undefined;
   let replyPreviews: ReadonlyMap<string, string> = new Map();
   function Harness({
     records = initial,
@@ -166,6 +167,7 @@ const mount = async ({
       [overviewRefreshCounter, records]
     );
     const cachedMetadata = useThreadOverviewCachedMetadata(activeRoom, sessionId);
+    getRootPreview = (id) => cachedMetadata.rows.get(id)?.root?.text;
     replyPreviews = new Map(
       [...cachedMetadata.rows].flatMap(([id, row]) =>
         row.reply?.text ? [[id, row.reply.text] as const] : []
@@ -198,6 +200,7 @@ const mount = async ({
     roots,
     storeSummary,
     getReplyPreviews: () => replyPreviews,
+    getRootPreview: (id: string) => getRootPreview(id),
     refresh: async (
       records = new Map(initial),
       scope: { sessionId?: string; roomId?: string; hidden?: boolean } = {}
@@ -269,6 +272,33 @@ describe('overview cache publication', () => {
       expect(getReplyPreviews().get('$root-2')).toBe('Cached reply');
     }
   );
+
+  it('continues a Compact preview retry when only the cache token advances', async () => {
+    let reads = 0;
+    loadBatch.mockImplementation(async (_session, _room, ids) => {
+      reads += 1;
+      const result = pages(ids);
+      const page = result.get('$root-0')!;
+      page.beforeToken = `page-${reads}`;
+      if (reads === 3) {
+        page.rootEvent = {
+          event_id: '$root-0',
+          room_id: '!room:example.org',
+          sender: '@agent:example.org',
+          origin_server_ts: 100,
+          type: 'm.room.message',
+          content: { msgtype: 'm.text', body: 'Recovered root' },
+        };
+      }
+      return result;
+    });
+    const { refresh, roots, getRootPreview } = await mount({ rootCount: 1 });
+    await refresh(
+      new Map([[roots[0]!, { presentation: { rootPreviewText: 'Thinking...' } } as ThreadRecord]])
+    );
+    expect(loadBatch).toHaveBeenCalledTimes(3);
+    expect(getRootPreview('$root-0')).toBe('Recovered root');
+  });
 
   it('reads each cold root exactly once in four-root chunks, even when derivation is slow', async () => {
     vi.useFakeTimers();

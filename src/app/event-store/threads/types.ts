@@ -88,13 +88,19 @@ export type HydratedThreadCachePage = {
   rootEvent?: Partial<IEvent>;
 };
 
+export type ThreadEventBounds = {
+  oldestTs?: number;
+  newestTs?: number;
+};
+
 export type ThreadRecord = ThreadId & {
   rootEventId?: string;
   /** Presentation-only adjustment, not an SDK count or a cache coverage count. */
   foldedAttachmentReplies?: number;
   presentation: ThreadPresentationSnapshot;
   status: ThreadStatusSnapshot;
-  cache: ThreadCacheCoverage;
+  /** Timestamp evidence for the card, independent of pagination or reply counts. */
+  eventBounds?: ThreadEventBounds;
   absoluteIndex: number;
 };
 

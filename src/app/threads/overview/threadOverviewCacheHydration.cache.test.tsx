@@ -163,6 +163,18 @@ it('distinguishes real empty batch pages from a saved zero-reply root', async ()
   });
   const liveRoot = new MatrixEvent({ ...savedRoot, event_id: '$absent' });
   room.createThread('$absent', liveRoot, [reply], false);
+  room.createThread(
+    '$zero',
+    new MatrixEvent(savedRoot),
+    [
+      new MatrixEvent({
+        ...reply.event,
+        event_id: '$zero-live-reply',
+        content: { msgtype: 'm.text', 'm.relates_to': { rel_type: 'm.thread', event_id: '$zero' } },
+      }),
+    ],
+    false
+  );
   const read = (limit: number) =>
     loadLatestCachedThreadEventsBatch(sessionId, roomId, ['$absent', '$zero'], limit);
   const mapper = mx.getEventMapper();
@@ -179,18 +191,12 @@ it('distinguishes real empty batch pages from a saved zero-reply root', async ()
     await saveThreadEventsToCache(sessionId, roomId, '$zero', [], savedRoot, null, true, true, 0);
     const [pages, disabled] = await Promise.all([read(32), read(0)]);
     for (const [label, batch] of Object.entries({ unavailable, disabled, absent: pages })) {
-      expect.soft(build(batch, '$absent').cache, label).toMatchObject({
-        newestTs: 200,
-        hasMoreBackward: undefined,
-      });
+      expect.soft(build(batch, '$absent').eventBounds?.newestTs, label).toBe(200);
     }
+    expect(build(disabled, '$zero').eventBounds?.newestTs).toBe(200);
     const zero = build(pages, '$zero');
     expect(zero.presentation.rootPreviewText).toBe('Saved root');
-    expect(zero.cache).toMatchObject({
-      eventCount: 0,
-      expectedReplyCount: 0,
-      snapshotComplete: true,
-    });
+    expect(zero.eventBounds).toEqual({});
   } finally {
     vi.unstubAllGlobals();
     await deleteCacheStoreDb(sessionId);

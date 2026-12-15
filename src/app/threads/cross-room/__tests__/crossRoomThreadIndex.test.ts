@@ -766,17 +766,23 @@ describe('crossRoomThreadIndex', () => {
     expect(entry?.lastActivityTs).toBe(150);
   });
 
-  it("keeps the root's time apart from the latest reply's", () => {
+  it("keeps the root's time apart from live bounds and does not derive checkpoint bounds", () => {
     const root = makeEvent({ id: '$root', body: 'Root preview', ts: 100 });
     const reply = makeEvent({ id: '$reply', body: 'Reply', ts: 150, threadRootId: '$root' });
 
-    const entry = buildCrossRoomThreadIndexEntry({
+    const options = {
       room: makeRoom({ root, replies: [reply] }),
       threadRootId: '$root',
       tagSnapshot,
-    });
+    };
+    const live = buildCrossRoomThreadIndexEntry(options);
+    const checkpoint = buildCrossRoomThreadIndexEntry({ ...options, evidence: { rootTs: 100 } });
 
-    expect(entry?.rootTs).toBe(100);
+    expect(live?.rootTs).toBe(100);
+    expect(live?.threadRecord.eventBounds).toMatchObject({ oldestTs: 150, newestTs: 150 });
+    expect(checkpoint?.rootTs).toBe(100);
+    expect(checkpoint?.threadRecord.eventBounds).toEqual({});
+    expect(checkpoint?.threadRecord.status.replyCount).toBe(live?.threadRecord.status.replyCount);
   });
 
   it('computes involvement from root sender, visible reply sender, and direct mentions', () => {

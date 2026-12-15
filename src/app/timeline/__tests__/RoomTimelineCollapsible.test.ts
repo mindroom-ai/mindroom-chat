@@ -604,7 +604,6 @@ vi.mock('../../event-store/threads/threadUtils', async (importOriginal) => ({
     threadId: string
   ) => !!threadId && mEvent.threadRootId === threadId && mEvent.getId() !== threadId,
   getEventPreviewContent: () => undefined,
-  getLatestRenderableVisibleThreadReplyEvent: () => undefined,
   getPreferredVisibleThreadReplyEvents: () => [],
   getVisibleThreadEventBodyPreviewText: () => undefined,
   getVisibleThreadMessageCount: () => 0,

@@ -309,14 +309,14 @@ it('takes the maximum confirmed event, edit, or record time instead of a pending
     currentUserId: userId,
     history: { activity: 9999, reply: { eventId: '$cached', ts: 110, text: 'Checked' } },
   });
-  record.cache.newestTs = 105;
+  record.eventBounds = { ...record.eventBounds, newestTs: 120 };
   expect(computeThreadIgnoreWatermarkTs({ room, threadRootId, now: 8000 })).toEqual({
     ignored_at: 8000,
     watermark_ts: 90,
   });
   expect(computeThreadIgnoreWatermarkTs({ room, threadRootId, record, now: 8000 })).toEqual({
     ignored_at: 8000,
-    watermark_ts: 110,
+    watermark_ts: 120,
   });
   expect(computeThreadIgnoreWatermarkTs({ room, threadRootId: '$missing', now: 8000 })).toEqual({
     ignored_at: 8000,
