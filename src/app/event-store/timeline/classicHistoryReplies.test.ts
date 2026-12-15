@@ -155,6 +155,7 @@ describe('paginateRoomHistory', () => {
       const marker = (id: string, root: string) => ({
         ...raw(id, 4),
         type: 'io.mindroom.thread.link',
+        unsigned: {},
         content: {
           v: 1,
           op: 'link',
