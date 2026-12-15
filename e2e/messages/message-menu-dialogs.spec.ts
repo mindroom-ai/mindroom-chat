@@ -46,7 +46,6 @@ const TOPICS = [
 ];
 // Leave room to long-press away from both the text and its reaction chip.
 const TARGET = 'Move the pallets.';
-const ROOM_NAME = 'Operations';
 
 /** Each menu entry that opens a dialog, and something only that dialog shows. */
 const ENTRIES: Array<[string, (page: Page) => Locator]> = [
@@ -77,7 +76,7 @@ const seed = async (engine: string) => {
     )
   );
   const roomId = await createRoom(HOMESERVER, reader.accessToken, {
-    name: ROOM_NAME,
+    name: 'Operations',
     invite: [colleague.userId],
   });
   await joinRoom(HOMESERVER, colleague.accessToken, roomId);
@@ -140,7 +139,7 @@ const check = async (page: Page, world: World, label: string, phone: boolean) =>
     world.roomId
   );
   // Stay in the signed-in document so switching rooms does not abort in-flight Matrix requests.
-  await page.getByRole('link', { name: ROOM_NAME, exact: true }).click();
+  await page.getByRole('link', { name: 'Operations', exact: true }).click();
   const row = page.locator(`[data-message-id="${world.target}"]`).first();
   const text = row.getByText(TARGET);
   await expect(text).toBeVisible({ timeout: 60_000 });
