@@ -102,7 +102,8 @@ export const useCompactColumnsBoard = ({
     };
   }, [scopeState]);
 
-  const [placers] = useState<CompactColumnPlacers>(() => new Map());
+  const [placers] = useState<CompactColumnPlacers>(() => new Set());
+  const cancelPlacement = useRef<() => void>(undefined);
   const allOpenIds = useMemo(() => {
     const foldedSet = new Set(folded);
     return sections.flatMap((section) => (foldedSet.has(section.id) ? [] : section.rootIds));
@@ -110,9 +111,13 @@ export const useCompactColumnsBoard = ({
   const idOf = useMemo(() => rowIdToCardId(getRowId), [getRowId]);
   const placeCard = useCallback<PlaceColumnCard>(
     (id, complete) => {
-      for (const place of placers.values()) {
+      cancelPlacement.current?.();
+      cancelPlacement.current = undefined;
+      for (const place of placers) {
         const cancel = place(id, complete);
-        if (cancel) return cancel;
+        if (!cancel) continue;
+        cancelPlacement.current = cancel;
+        return cancel;
       }
       return undefined;
     },

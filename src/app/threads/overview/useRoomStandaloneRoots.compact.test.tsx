@@ -29,7 +29,6 @@ import { putSession, removeSession } from '../../matrix/session/sessions';
 import { setThreadResolved } from '../tags/useMutateThreadTags';
 import { useRoomThreadResolutionMap } from '../tags/useRoomThreadTags';
 import { CompactRoomView } from './CompactRoomView';
-import { ColumnExtent } from './CompactThreadColumns.css';
 import { stubColumnLayout } from './compactBlocks.test.shared';
 import { useRoomStandaloneRoots } from './useRoomStandaloneRoots';
 import { withStandaloneThreadRoots } from './useThreadIndex';
@@ -137,7 +136,7 @@ it('recovers a standalone silent-marked text from IndexedDB when the sender lose
 });
 
 it('discovers 614 resolved roots and one older open root from IDB with no network or remount scan', async () => {
-  onTestFinished(stubColumnLayout(ColumnExtent));
+  onTestFinished(stubColumnLayout());
   const { mx, room, request, wrapper } = setup();
   const now = Date.now();
   const roots = Array.from({ length: 615 }, (_, i) => text(`$question${i}`, now - i));

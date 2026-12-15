@@ -2,7 +2,7 @@
 import { createClient, EventType, MatrixEvent, Room } from 'matrix-js-sdk';
 import { Profiler } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createDefaultRoomThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
 import { getRoomPinnedEventIds, setRoomEventPinned } from '../../event-store/threads/threadPinning';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
@@ -32,7 +32,7 @@ import { ScrollExtentStrut } from './CompactRoomView.css';
 import { stubColumnLayout, stubCompactLayout, tickFrames } from './compactBlocks.test.shared';
 import * as scrollFallback from './useCompactScrollFallback';
 import { focusCompactCard } from './compactCardKeys';
-import { CardTile, ColumnExtent } from './CompactThreadColumns.css';
+import { CardTile } from './CompactThreadColumns.css';
 
 const ROOM_ID = '!room:example.org';
 const ME = '@me:example.org';
@@ -170,7 +170,7 @@ const header = (id: string) => {
 
 let restoreColumns: () => void;
 beforeEach(() => {
-  restoreColumns = stubColumnLayout(ColumnExtent, 700);
+  restoreColumns = stubColumnLayout(700);
   state.viewModelRequests = [];
   viewMemory.clear();
   state.pinned = [];
@@ -1445,46 +1445,57 @@ describe('the Compact room in sections', () => {
       { id: 'needsYou', rootIds: ['$need-0'] },
       { id: 'working', rootIds: manyIds },
     ];
-    stubCompactLayout({
-      width: () => 1000,
-      clientHeight: 700,
-      gap: 4,
-      rowHeight: () => 86,
-    });
-    // Columns position tiles absolutely; the vertical-list geometry above models in-flow rows.
-    const bounds = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
-    const verticalBounds = bounds.getMockImplementation()!;
-    bounds.mockImplementation(function (this: HTMLElement) {
-      if (this.hasAttribute('data-compact-column-body')) return new DOMRect(0, 0, 320, 700);
-      const tile = this.closest<HTMLElement>(`.${CardTile}`);
-      const body = tile?.closest<HTMLElement>('[data-compact-column-body]');
-      return tile && body
-        ? new DOMRect(0, Number.parseFloat(tile.style.top) - body.scrollTop, 320, 86)
-        : verticalBounds.call(this);
-    });
+    const bounds = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        const tile = this.closest<HTMLElement>(`.${CardTile}`);
+        const body = tile?.closest<HTMLElement>('[data-compact-column-body]');
+        return tile && body
+          ? new DOMRect(0, Number.parseFloat(tile.style.top) - body.scrollTop, 320, 86)
+          : new DOMRect(0, 0, 1000, 700);
+      });
+    const prototype = Element.prototype;
+    const scrollDescriptor = Object.getOwnPropertyDescriptor(prototype, 'scrollIntoView');
     const scrollIntoView = vi.fn();
-    Element.prototype.scrollIntoView = scrollIntoView;
+    prototype.scrollIntoView = scrollIntoView;
+    onTestFinished(() => {
+      bounds.mockRestore();
+      if (scrollDescriptor) Object.defineProperty(prototype, 'scrollIntoView', scrollDescriptor);
+      else Reflect.deleteProperty(prototype, 'scrollIntoView');
+    });
 
-    const commits: number[] = [];
+    let commits = 0;
     const onThreadClick = vi.fn();
-    const renderView = (columnsMode: boolean, focusRequest?: CompactFocusRequest) => (
-      <Profiler id="columns-loop-guard" onRender={() => commits.push(1)}>
-        <CompactRoomView
-          room={room}
-          threadRootIds={['$need-0', ...manyIds]}
-          threadRecordMap={new Map()}
-          onThreadClick={onThreadClick}
-          compactRoomScrollStateRef={{ current: viewMemory }}
-          sectionsNow={NOW}
-          columnsMode={columnsMode}
-          focusRequest={focusRequest}
-        />
+    const roomView = (
+      memory: ScrollAnchorMemory,
+      focusRequest?: CompactFocusRequest,
+      columnsMode = true
+    ) => (
+      <CompactRoomView
+        room={room}
+        threadRootIds={['$need-0', ...manyIds]}
+        threadRecordMap={new Map()}
+        onThreadClick={onThreadClick}
+        compactRoomScrollStateRef={{ current: memory }}
+        sectionsNow={NOW}
+        columnsMode={columnsMode}
+        focusRequest={focusRequest}
+      />
+    );
+    const renderView = (columnsMode: boolean) => (
+      <Profiler
+        id="columns-loop-guard"
+        onRender={() => {
+          commits += 1;
+        }}
+      >
+        {roomView(viewMemory, undefined, columnsMode)}
       </Profiler>
     );
 
     const { rerender } = render(renderView(true));
     // Nonzero card/viewport geometry must NOT trigger a virtualizer render loop.
-    expect(commits.length).toBeLessThanOrEqual(4);
+    expect(commits).toBeLessThanOrEqual(4);
     const mounted = () => document.querySelectorAll('button[data-thread-root-id]').length;
     expect(mounted()).toBeLessThan(24);
     expect(state.viewModelRequests.every((ids) => ids.length < 24)).toBe(true);
@@ -1514,6 +1525,14 @@ describe('the Compact room in sections', () => {
       'button[data-thread-root-id="$need-0"]'
     )!;
     act(() => firstCard.focus());
+    // Home before the next scroll event supersedes End in the other column.
+    fireEvent.keyDown(firstCard, { key: 'End' });
+    fireEvent.keyDown(firstCard, { key: 'Home' });
+    fireEvent.scroll(workingColumn());
+    expect(document.activeElement).toBe(firstCard);
+    workingColumn().scrollTop = 0;
+    fireEvent.scroll(workingColumn());
+
     fireEvent.keyDown(firstCard, { key: 'End' });
     fireEvent.scroll(workingColumn());
     const lastCard = document.querySelector<HTMLButtonElement>(
@@ -1543,21 +1562,9 @@ describe('the Compact room in sections', () => {
 
     // Pushed focusRequest on a fresh memory targeting an unmounted card meets it.
     const freshMemory: ScrollAnchorMemory = new Map();
-    const renderFresh = (focusRequest?: CompactFocusRequest) => (
-      <CompactRoomView
-        room={room}
-        threadRootIds={['$need-0', ...manyIds]}
-        threadRecordMap={new Map()}
-        onThreadClick={vi.fn()}
-        compactRoomScrollStateRef={{ current: freshMemory }}
-        sectionsNow={NOW}
-        columnsMode
-        focusRequest={focusRequest}
-      />
-    );
     cleanup();
     scrollIntoView.mockClear();
-    const pushedRender = render(renderFresh());
+    const pushedRender = render(roomView(freshMemory));
     expect(document.querySelector('button[data-thread-root-id="$col-65"]')).toBeNull();
     const pushedReq: CompactFocusRequest = {
       eventId: '$col-65',
@@ -1566,7 +1573,7 @@ describe('the Compact room in sections', () => {
     };
     takeCompactFocusRequest(freshMemory, ROOM_ID, pushedReq);
     expect(isCompactFocusRequestOpen(freshMemory, pushedReq)).toBe(true);
-    pushedRender.rerender(renderFresh(pushedReq));
+    pushedRender.rerender(roomView(freshMemory, pushedReq));
     expect(isCompactFocusRequestOpen(freshMemory, pushedReq)).toBe(true);
     fireEvent.scroll(workingColumn());
     expect(scrollIntoView.mock.contexts).toEqual([
@@ -1579,8 +1586,8 @@ describe('the Compact room in sections', () => {
     const abandonedReq = { ...pushedReq, eventId: '$col-4', entryKey: 'abandoned-link' };
     expect(document.querySelector('button[data-thread-root-id="$col-4"]')).toBeNull();
     scrollIntoView.mockClear();
-    pushedRender.rerender(renderFresh(abandonedReq));
-    pushedRender.rerender(renderFresh());
+    pushedRender.rerender(roomView(freshMemory, abandonedReq));
+    pushedRender.rerender(roomView(freshMemory));
     fireEvent.scroll(workingColumn());
     expect(document.querySelector('button[data-thread-root-id="$col-4"]')).not.toBeNull();
     expect(scrollIntoView).not.toHaveBeenCalled();
@@ -1592,18 +1599,7 @@ describe('the Compact room in sections', () => {
     const directMemory: ScrollAnchorMemory = new Map();
     const directReq: CompactFocusRequest = { eventId: '$col-65', entryKey: 'default' };
     takeCompactFocusRequest(directMemory, ROOM_ID, directReq);
-    const directRender = render(
-      <CompactRoomView
-        room={room}
-        threadRootIds={['$need-0', ...manyIds]}
-        threadRecordMap={new Map()}
-        onThreadClick={vi.fn()}
-        compactRoomScrollStateRef={{ current: directMemory }}
-        sectionsNow={NOW}
-        columnsMode
-        focusRequest={directReq}
-      />
-    );
+    const directRender = render(roomView(directMemory, directReq));
     fireEvent.scroll(workingColumn());
     expect(scrollIntoView.mock.contexts).toEqual([
       expect.objectContaining({ dataset: expect.objectContaining({ threadRootId: '$col-65' }) }),
@@ -1613,18 +1609,7 @@ describe('the Compact room in sections', () => {
 
     // Unrelated rerenders do not keep scrolling back to the initial direct focusRequest.
     scrollIntoView.mockClear();
-    directRender.rerender(
-      <CompactRoomView
-        room={room}
-        threadRootIds={['$need-0', ...manyIds]}
-        threadRecordMap={new Map()}
-        onThreadClick={vi.fn()}
-        compactRoomScrollStateRef={{ current: directMemory }}
-        sectionsNow={NOW}
-        columnsMode
-        focusRequest={directReq}
-      />
-    );
+    directRender.rerender(roomView(directMemory, directReq));
     expect(scrollIntoView).not.toHaveBeenCalled();
   });
 

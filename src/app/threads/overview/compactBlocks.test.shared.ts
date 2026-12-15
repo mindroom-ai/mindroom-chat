@@ -1,6 +1,7 @@
 import { act } from '@testing-library/react';
 import { vi } from 'vitest';
 import { ScrollExtentStrut } from './CompactRoomView.css';
+import { ColumnExtent } from './CompactThreadColumns.css';
 
 export type CompactLayoutOptions = {
   viewAttr?: string;
@@ -123,7 +124,7 @@ export function stubCompactLayout({
 }
 
 /** A native Columns viewport with synthetic measured cards. jsdom does not lay out scroll boxes. */
-export function stubColumnLayout(extentClass: string, height = 500) {
+export function stubColumnLayout(height = 500) {
   const isBody = (node: HTMLElement) => node.hasAttribute('data-compact-column-body');
   const viewport = function viewport(this: HTMLElement) {
     return isBody(this) ? height : 0;
@@ -142,7 +143,7 @@ export function stubColumnLayout(extentClass: string, height = 500) {
   const extent = vi
     .spyOn(HTMLElement.prototype, 'scrollHeight', 'get')
     .mockImplementation(function (this: HTMLElement) {
-      const size = this.querySelector<HTMLElement>(`.${extentClass}`)?.style.height;
+      const size = this.querySelector<HTMLElement>(`.${ColumnExtent}`)?.style.height;
       return Math.max(this.clientHeight, Number.parseFloat(size ?? '') || 0);
     });
   const prototype = HTMLElement.prototype;

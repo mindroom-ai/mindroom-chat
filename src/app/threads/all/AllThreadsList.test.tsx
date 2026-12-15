@@ -12,7 +12,6 @@ import {
   stubCompactLayout,
   tickFrames,
 } from '../overview/compactBlocks.test.shared';
-import { ColumnExtent } from '../overview/CompactThreadColumns.css';
 import { setRoomEventPinned } from '../../event-store/threads/threadPinning';
 import {
   effectiveIgnoredThreadsAtom,
@@ -90,7 +89,7 @@ const settledRestore = { firstReadPending: false, countPending: false, isSettled
 
 let restoreColumns: () => void;
 beforeEach(() => {
-  restoreColumns = stubColumnLayout(ColumnExtent);
+  restoreColumns = stubColumnLayout();
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');

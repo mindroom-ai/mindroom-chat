@@ -17,12 +17,7 @@ import { SwipeList } from './CompactCardSwipe.css';
 import { CompactThreadColumns, type CompactThreadColumnsProps } from './CompactThreadColumns';
 import { useWorkflowBucketMotion } from './WorkflowBucketChrome';
 import { seedCompactColumnsPosition, useCompactColumnsBoard } from './useCompactColumnsBoard';
-import {
-  COLUMN_FLIP_DURATION_MS,
-  CardTile,
-  ColumnExtent,
-  columnFlip,
-} from './CompactThreadColumns.css';
+import { COLUMN_FLIP_DURATION_MS, CardTile, columnFlip } from './CompactThreadColumns.css';
 import { stubColumnLayout } from './compactBlocks.test.shared';
 
 let language = 'en';
@@ -125,7 +120,7 @@ const touchEvent = (type: string, target: EventTarget, clientX: number, clientY:
 
 let restoreLayout: () => void;
 beforeEach(() => {
-  restoreLayout = stubColumnLayout(ColumnExtent);
+  restoreLayout = stubColumnLayout();
   stubMatchMedia(false);
   vi.mocked(useCompactCardSwipeList).mockClear();
 });

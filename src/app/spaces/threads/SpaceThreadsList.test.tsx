@@ -39,7 +39,6 @@ import {
 } from '../../threads/all/test-utils/fakeListRoom';
 import { renderAllThreadsList } from '../../threads/all/test-utils/renderAllThreadsList';
 import { getCrossRoomThreadIndexKey } from '../../threads/cross-room/crossRoomThreadIndex';
-import { ColumnExtent } from '../../threads/overview/CompactThreadColumns.css';
 
 const ROOM_A = '!eng:example.org';
 const ROOM_B = '!des:example.org';
@@ -140,7 +139,7 @@ const swipeCard = (shell: HTMLElement, toX = 70) => {
 
 let restoreColumns: () => void;
 beforeEach(() => {
-  restoreColumns = stubColumnLayout(ColumnExtent, 700);
+  restoreColumns = stubColumnLayout(700);
   menuProps.mockClear();
   resetPendingThreadTagsForTests();
 });

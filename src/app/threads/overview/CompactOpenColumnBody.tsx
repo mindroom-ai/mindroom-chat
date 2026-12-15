@@ -20,7 +20,7 @@ import { tabbablesOf } from '../../lib/overlayFocus';
 import { VirtualTile } from '../../ui/VirtualTile';
 import { useCompactCardSwipeList } from './CompactCardSwipe';
 import { SwipeList } from './CompactCardSwipe.css';
-import { focusCompactCardAt, handleCardArrowKey } from './compactCardKeys';
+import { focusCompactCardAt, handleCardArrowKey, navigationIn } from './compactCardKeys';
 import { CompactStaleCleanupButton, type StaleCleanupAction } from './CompactStaleThreadsDivider';
 import { CompactTimeBandDivider } from './CompactTimeBandDivider';
 import type { CompactTimeBandId } from './compactTimeBands';
@@ -37,7 +37,7 @@ export type PlaceColumnCard = (
   key: string,
   complete: ColumnCardRequest['complete']
 ) => (() => void) | undefined;
-export type CompactColumnPlacers = Map<CompactThreadSectionId, PlaceColumnCard>;
+export type CompactColumnPlacers = Set<PlaceColumnCard>;
 
 export type CompactOpenColumnBodyProps = Pick<CompactBodyCards, 'renderCard' | 'singleRoom'> & {
   section: CompactThreadSection;
@@ -162,6 +162,10 @@ export function CompactOpenColumnBody({
     anchorTo: bodyRef.current && bodyRef.current.scrollTop <= 0 ? 'start' : 'end',
     scrollEndThreshold: 2,
   });
+  useLayoutEffect(() => {
+    // Like navScrollMemory, use the saved measurements only for the first layout.
+    saved.current = undefined;
+  }, []);
   useCompactCardSwipeList(bodyRef, { touch: touchSwipeEnabled });
 
   const remRef = useRef(rem);
@@ -261,11 +265,11 @@ export function CompactOpenColumnBody({
     [completeRequest, ids, virtual]
   );
   useLayoutEffect(() => {
-    placers?.set(id, requestCard);
+    placers?.add(requestCard);
     return () => {
-      placers?.delete(id);
+      placers?.delete(requestCard);
     };
-  }, [id, placers, requestCard]);
+  }, [placers, requestCard]);
 
   const items = virtual.getVirtualItems();
   const indexes = virtual.getVirtualIndexes();
@@ -278,8 +282,9 @@ export function CompactOpenColumnBody({
 
   const focusIndex = (index: number, reverse = false) => {
     const key = cardId(index);
-    if (key)
-      requestCard(key, (card) => focusCompactCardAt(card, reverse ? 'last' : undefined, true));
+    const target = reverse ? 'last' : undefined;
+    if (key && !navigationIn(bodyRef.current)?.focus(key, target))
+      requestCard(key, (card) => focusCompactCardAt(card, target, true));
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'Tab') {
@@ -318,13 +323,19 @@ export function CompactOpenColumnBody({
       </VirtualTile>
     );
   };
+  const cleanup = hasCleanup && items[0]?.index === 0 ? items[0] : undefined;
+  const cardItems = cleanup ? items.slice(1) : items;
+  const boundary = (index: number, mounted: VirtualItem | undefined, end = false) =>
+    last >= first &&
+    mounted?.index !== index && (
+      <ColumnTabBoundary end={end} enter={() => focusIndex(index, end)} />
+    );
   const tiles = (render: (key: string) => ReactNode) => (
     <>
-      {hasCleanup && items[0]?.index === 0 && tile(items[0], render)}
-      {last >= first && !items.some((item) => item.index === first) && (
-        <ColumnTabBoundary enter={() => focusIndex(first)} />
-      )}
-      {items.filter((item) => item.index >= first).map((item) => tile(item, render))}
+      {cleanup && tile(cleanup, render)}
+      {boundary(first, cardItems[0])}
+      {cardItems.map((item) => tile(item, render))}
+      {boundary(last, cardItems.at(-1), true)}
     </>
   );
   return (
@@ -367,9 +378,6 @@ export function CompactOpenColumnBody({
           </ColumnCardWindow>
         ) : (
           tiles((key) => renderCard(key, bodyRef))
-        )}
-        {last >= first && !items.some((item) => item.index === last) && (
-          <ColumnTabBoundary end enter={() => focusIndex(last, true)} />
         )}
       </div>
     </div>

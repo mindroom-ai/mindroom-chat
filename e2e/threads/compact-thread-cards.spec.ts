@@ -32,20 +32,25 @@ const cardGeometry = (page: Page) =>
     })
   );
 
+const openColumns = async (page: Page, flag: string) => {
+  await page.setViewportSize({ width: 1240, height: 840 });
+  await page.goto(`/e2e/fixtures/compact-thread-cards.html?${flag}=1`);
+};
+
+const jumpToBottom = (column: Locator) =>
+  column.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+
 test('long Columns have their full native range and keep only a window of mixed-height cards', async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 1240, height: 840 });
-  await page.goto('/e2e/fixtures/compact-thread-cards.html?longColumns=1');
+  await openColumns(page, 'longColumns');
   const column = page.locator('[data-compact-column-body="done"]');
   const cards = column.locator('[data-thread-root-id]');
   const first = column.locator('[data-thread-root-id="$thread-100"]');
   const last = column.locator('[data-thread-root-id="$thread-1299"]');
   const header = page.locator('[data-compact-column-header="done"]');
-  const jumpToBottom = () =>
-    column.evaluate((el) => {
-      el.scrollTop = el.scrollHeight;
-    });
   const bottomDistance = () =>
     column.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
   await expect(first).toBeInViewport();
@@ -54,7 +59,7 @@ test('long Columns have their full native range and keep only a window of mixed-
   expect(await cards.count()).toBeLessThan(32);
 
   // One native scrollbar jump, not a succession of jumps to artificial bottoms.
-  await jumpToBottom();
+  await jumpToBottom(column);
   await expect(last).toBeInViewport({ ratio: 0.98 });
   await expect.poll(bottomDistance).toBeLessThanOrEqual(1);
   expect(await cards.count()).toBeLessThan(32);
@@ -97,12 +102,12 @@ test('long Columns have their full native range and keep only a window of mixed-
     el.scrollTop = 0;
   });
   await first.focus();
-  await jumpToBottom();
+  await jumpToBottom(column);
   await expect(last).toBeInViewport({ ratio: 0.98 });
   await expect(first).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(column.locator('[data-thread-root-id="$thread-101"]')).toBeFocused();
-  await jumpToBottom();
+  await jumpToBottom(column);
   await expect(last).toBeInViewport({ ratio: 0.98 });
   await header.focus();
   await page.keyboard.press('Tab');
@@ -110,7 +115,7 @@ test('long Columns have their full native range and keep only a window of mixed-
 
   // Page Zoom changes both the estimates and the natural size of mounted cards.
   await header.focus();
-  await jumpToBottom();
+  await jumpToBottom(column);
   await expect(last).toBeInViewport({ ratio: 0.98 });
   await page.setViewportSize({ width: 480, height: 840 });
   await page.evaluate(() => {
@@ -128,8 +133,7 @@ test(
   'Columns focus the thread button above a live call taller than the viewport',
   { tag: '@webkit' },
   async ({ page, browserName }) => {
-    await page.setViewportSize({ width: 1240, height: 840 });
-    await page.goto('/e2e/fixtures/compact-thread-cards.html?shortColumn=1');
+    await openColumns(page, 'shortColumn');
     const column = page.locator('[data-compact-column-body="needsYou"]');
     const first = column.locator('[data-thread-root-id="$thread-0"]');
     const call = column.locator('[data-scroll-anchor="$thread-1"]');
@@ -160,8 +164,7 @@ test(
   'a pushed Columns link reveals the thread above a tall live call',
   { tag: '@webkit' },
   async ({ page }) => {
-    await page.setViewportSize({ width: 1240, height: 840 });
-    await page.goto('/e2e/fixtures/compact-thread-cards.html?shortColumn=1');
+    await openColumns(page, 'shortColumn');
     const column = page.locator('[data-compact-column-body="needsYou"]');
     const thread = column.locator('[data-thread-root-id="$thread-1"]');
     const header = page.locator('[data-compact-column-header="needsYou"]');
@@ -185,23 +188,18 @@ test(
   'Columns Option+Tab follows retained focus across gaps',
   { tag: '@webkit' },
   async ({ page }) => {
-    await page.setViewportSize({ width: 1240, height: 840 });
-    await page.goto('/e2e/fixtures/compact-thread-cards.html?longColumns=1');
+    await openColumns(page, 'longColumns');
     const column = page.locator('[data-compact-column-body="done"]');
     const card = (id: number) => column.locator(`[data-thread-root-id="$thread-${id}"]`);
     await card(100).focus();
-    await column.evaluate((el) => {
-      el.scrollTop = el.scrollHeight;
-    });
+    await jumpToBottom(column);
     await expect(card(1299)).toBeInViewport({ ratio: 0.98 });
     await expect(card(100)).toBeFocused();
     await expect(card(101)).toHaveCount(0);
     await page.keyboard.press('Alt+Tab');
     await expect(card(101)).toBeFocused();
 
-    await column.evaluate((el) => {
-      el.scrollTop = el.scrollHeight;
-    });
+    await jumpToBottom(column);
     await card(1299).focus();
     await column.evaluate((el) => {
       el.scrollTop = 0;
@@ -218,8 +216,7 @@ test(
   'a Columns deep link stays visible after the destination window is measured',
   { tag: '@webkit' },
   async ({ page }) => {
-    await page.setViewportSize({ width: 1240, height: 840 });
-    await page.goto('/e2e/fixtures/compact-thread-cards.html?columnLink=1');
+    await openColumns(page, 'columnLink');
     const column = page.locator('[data-compact-column-body="done"]');
     const before = column.locator('[data-thread-root-id="$thread-699"]');
     const target = column.locator('[data-thread-root-id="$thread-700"]');
@@ -239,8 +236,7 @@ test(
 test('a new first card appears without shifting a long column away from the top', async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 1240, height: 840 });
-  await page.goto('/e2e/fixtures/compact-thread-cards.html?columnArrivals=1');
+  await openColumns(page, 'columnArrivals');
   const column = page.locator('[data-compact-column-body="needsYou"]');
   await expect(column.locator('[data-thread-root-id="$thread-100"]')).toBeInViewport();
   await page.getByRole('button', { name: 'Receive a new card' }).click();
@@ -252,17 +248,14 @@ test('a new first card appears without shifting a long column away from the top'
 test('a live insertion keeps an offscreen focused card without moving the reader', async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 1240, height: 840 });
-  await page.goto('/e2e/fixtures/compact-thread-cards.html?columnArrivals=1');
+  await openColumns(page, 'columnArrivals');
   const column = page.locator('[data-compact-column-body="needsYou"]');
   const first = column.locator('[data-thread-root-id="$thread-100"]');
   const last = column.locator('[data-thread-root-id="$thread-1299"]');
   await page.locator('[data-compact-column-header="needsYou"]').focus();
   await page.keyboard.press('Tab');
   await expect(first).toBeFocused();
-  await column.evaluate((el) => {
-    el.scrollTop = el.scrollHeight;
-  });
+  await jumpToBottom(column);
   await expect(last).toBeInViewport({ ratio: 0.98 });
   await expect(first).not.toBeInViewport();
   await expect(first).toBeFocused();
@@ -296,9 +289,7 @@ test('a parked Space column adopts Page Zoom on Back', async ({ page }) => {
   await expect
     .poll(() => column.evaluate((el) => el.scrollHeight))
     .toBeLessThan(initialExtent * 0.88);
-  await column.evaluate((el) => {
-    el.scrollTop = el.scrollHeight;
-  });
+  await jumpToBottom(column);
   await expect(last).toBeInViewport({ ratio: 0.98 });
   const savedTop = await column.evaluate((el) => el.scrollTop);
   await last.click();

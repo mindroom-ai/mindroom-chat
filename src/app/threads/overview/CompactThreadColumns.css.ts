@@ -226,7 +226,7 @@ globalStyle(`${ColumnHeader}:has(${UnreadDot}) ${PingDot}`, {
 });
 
 export const ColumnBody = style({
-  flex: '1 1 auto',
+  flex: '1 1 0px',
   minBlockSize: 0,
   minInlineSize: 0,
   overflowY: 'auto',
