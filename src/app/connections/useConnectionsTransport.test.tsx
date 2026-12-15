@@ -302,15 +302,21 @@ it('does not replay a mutation even with an explicit Bearer challenge', async ()
   expect(fetch.mock.calls.filter(([url]) => url.startsWith(first))).toHaveLength(2);
 });
 
-it.each([
-  ['stalled headers', false, false],
-  ['stalled body', true, false],
-  ['disconnected fetch', false, true],
-  ['interrupted body', true, true],
-  ['stalled HTTP refusal body', true, false, 403],
-] as const)(
-  'reports the OAuth outcome for %s without replay',
-  async (_, body, interrupted, status?) => {
+it.each<{
+  phase: string;
+  body?: 'stalled' | 'interrupted' | 'malformed';
+  disconnected?: boolean;
+  status?: number;
+}>([
+  { phase: 'stalled headers' },
+  { phase: 'stalled body', body: 'stalled' },
+  { phase: 'disconnected fetch', disconnected: true },
+  { phase: 'interrupted body', body: 'interrupted' },
+  { phase: 'malformed success JSON', body: 'malformed' },
+  { phase: 'stalled HTTP refusal body', body: 'stalled', status: 403 },
+])(
+  'reports the OAuth outcome for $phase without replay',
+  async ({ body, disconnected, status }) => {
     vi.useFakeTimers();
     const fetch = fixture();
     const { result } = mount();
@@ -318,25 +324,33 @@ it.each([
     await transport.request(me, {}, readJson);
     const path = '/api/connections/oauth/complete';
     const networkError = new TypeError('Connection lost');
-    if (body) {
+    const readerError = new Error('Could not read the server response.');
+    if (body === 'malformed') fetch.mockResolvedValueOnce(new Response('{'));
+    else if (body) {
       const stream = new ReadableStream({
         start(controller) {
-          if (interrupted) controller.error(networkError);
+          if (body === 'interrupted') controller.error(networkError);
         },
       });
       fetch.mockResolvedValueOnce(new Response(stream, { status }));
-    } else if (interrupted) fetch.mockRejectedValueOnce(networkError);
+    } else if (disconnected) fetch.mockRejectedValueOnce(networkError);
     else fetch.mockReturnValueOnce(deferred<Response>().promise);
 
-    // The workspace's reader hides the raw JSON/body failure behind its own error.
+    // The workspace's reader wraps a failed success JSON read.
     const read = (response: Response) =>
       response.json().catch(() => {
-        throw new Error('Could not read the server response.');
+        throw readerError;
       });
     const failure = vi.fn<(cause: unknown) => void>();
     void transport.request(path, { method: 'POST' }, read).catch(failure);
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(DEFAULT_TIMEOUT_MS);
+    const cause =
+      body === 'interrupted' || body === 'malformed'
+        ? readerError
+        : disconnected
+          ? networkError
+          : undefined;
     expect(failure).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining(
         status
@@ -345,7 +359,7 @@ it.each([
               message: expect.stringMatching(
                 /could not confirm.*check connection status before trying again/i
               ),
-              ...(interrupted ? { cause: networkError } : {}),
+              ...(cause && { cause }),
             }
       )
     );
