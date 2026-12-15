@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { useImperativeHandle, useRef, useState } from 'react';
+import { useImperativeHandle, useRef, useState, type ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { runFindTarget } from '../../shortcuts/findTarget';
 import { ThreadSearchBar } from './ThreadSearchBar';
@@ -14,12 +14,14 @@ function Toolbar({
   hidden = true,
   loading = false,
   onOpenAndFocus,
+  children,
 }: {
   flushSearch: (draft: string, clearFreeText?: boolean) => void;
   openPreferred: ThreadListFindHandle;
   hidden?: boolean;
   loading?: boolean;
   onOpenAndFocus?: () => void;
+  children?: ReactNode;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const find = useThreadListFind({
@@ -32,9 +34,11 @@ function Toolbar({
   useImperativeHandle(find.listRef, () => openPreferred, [openPreferred]);
   return (
     <div ref={containerRef} data-search-revealed={find.findSearchRevealed}>
-      <button type="button" data-thread-root-id="$focused" data-key-focus="">
-        Focused card
-      </button>
+      {children ?? (
+        <button type="button" data-thread-root-id="$focused" data-key-focus="">
+          Focused card
+        </button>
+      )}
       {(!hidden || find.findSearchRevealed) && !loading && (
         <ThreadSearchBar
           ref={
@@ -193,4 +197,37 @@ it('clears the filter without collapsing search or leaving focus on the clear bu
   expect(document.activeElement).toBe(input);
   expect(clear.isConnected).toBe(false);
   expect(screen.getByRole('button', { expanded: true })).toBeTruthy();
+});
+
+it('restores a Columns card remounted after scrolling away and back during Find', () => {
+  const props = { flushSearch: vi.fn(), openPreferred: vi.fn() };
+  const toolbar = (inWindow: boolean) => (
+    <Toolbar {...props} hidden={false}>
+      <div data-compact-room-view="true" data-compact-columns-board="true">
+        <div data-compact-column-body="needsYou">
+          {inWindow && (
+            <button type="button" data-thread-root-id="$first">
+              First card
+            </button>
+          )}
+        </div>
+      </div>
+    </Toolbar>
+  );
+  const { rerender } = render(toolbar(true));
+  const first = screen.getByRole('button', { name: 'First card' });
+  first.focus();
+  act(() => {
+    expect(runFindTarget('open')).toBe(true);
+  });
+  const search = screen.getByRole('textbox');
+  rerender(toolbar(false));
+  expect(first.isConnected).toBe(false);
+  rerender(toolbar(true));
+  const remounted = screen.getByRole('button', { name: 'First card' });
+  for (const el of [remounted, remounted.parentElement!, remounted.parentElement!.parentElement!])
+    vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 100));
+  expect(document.activeElement).toBe(search);
+  fireEvent.keyDown(search, { key: 'Escape' });
+  expect(document.activeElement).toBe(remounted);
 });
