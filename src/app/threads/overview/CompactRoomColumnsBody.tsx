@@ -77,21 +77,22 @@ export function CompactRoomColumnsBody({
         !(focusRequest.returned && board.hadSavedColumnsOnMount) &&
         (isDefaultEntry || isCompactFocusRequestOpen(memory, focusRequest))
       : !!focusRequest.pushed && isCompactFocusRequestOpen(memory, focusRequest));
-  const openFocusEventId =
-    focusRequestActive && board.allOpenIds.includes(focusRequest.eventId)
-      ? focusRequest.eventId
-      : undefined;
+  const focusSection = focusRequestActive
+    ? sections.find(
+        ({ id, rootIds }) => !folded.includes(id) && rootIds.includes(focusRequest.eventId)
+      )?.id
+    : undefined;
 
   const { placeCard } = board;
   useLayoutEffect(() => {
     if (requestKey !== mountRequestKeyRef.current) mountRequestKeyRef.current = undefined;
-    if (!focusRequest || !openFocusEventId) return undefined;
-    return placeCard(openFocusEventId, (card) => {
+    if (!focusRequest || !focusSection) return undefined;
+    return placeCard(focusRequest.eventId, (card) => {
       card.scrollIntoView?.({ block: 'nearest' });
       if (isMountRequest) mountRequestHandledRef.current = true;
       meetCompactFocusRequest(memory, focusRequest);
     });
-  }, [focusRequest, isMountRequest, memory, openFocusEventId, requestKey, placeCard]);
+  }, [focusRequest, isMountRequest, memory, focusSection, requestKey, placeCard]);
 
   return (
     <Box

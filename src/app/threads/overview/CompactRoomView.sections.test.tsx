@@ -1620,9 +1620,13 @@ describe('the Compact room in sections', () => {
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
     expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
 
-    // Unrelated rerenders do not keep scrolling back to the initial direct focusRequest.
+    // A fresh request object for the same link does not pull the reader back.
+    workingColumn().scrollTop = 0;
+    fireEvent.scroll(workingColumn());
     scrollIntoView.mockClear();
     directRender.rerender(roomView(directMemory, { ...directReq }));
+    fireEvent.scroll(workingColumn());
+    expect(workingColumn().scrollTop).toBe(0);
     expect(scrollIntoView).not.toHaveBeenCalled();
   });
 

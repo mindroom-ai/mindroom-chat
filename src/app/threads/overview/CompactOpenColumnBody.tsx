@@ -226,24 +226,25 @@ export function CompactOpenColumnBody({
     return () => cancelAnimationFrame(frame);
   }, [virtual]);
 
-  const findCard = useCallback(
+  const findTile = useCallback(
     (index: number) =>
-      bodyRef.current?.querySelector<HTMLElement>(`[data-index="${index}"] ${CARD}`),
+      bodyRef.current?.querySelector<HTMLElement>(`.${css.CardTile}[data-index="${index}"]`),
     []
   );
   const completeRequest = useCallback(() => {
     const pending = request.current;
     if (!pending) return;
     const index = ids.get(pending.key);
-    const card = index === undefined ? undefined : findCard(index);
+    const tile = index === undefined ? undefined : findTile(index);
     const body = bodyRef.current;
-    if (index !== undefined && (!card || !body?.clientHeight || card.closest('[inert]'))) return;
     const { destination } = pending;
+    const card = typeof destination === 'function' ? tile?.querySelector<HTMLElement>(CARD) : null;
+    if (index !== undefined && (!tile || !body?.clientHeight || (card ?? tile).closest('[inert]')))
+      return;
     let scrollTop: number | undefined;
-    if (card && body && typeof destination !== 'function') {
-      const tile = cardTile(body, card);
+    if (tile && body && typeof destination !== 'function') {
       const item = virtual.getVirtualItems().find((item) => item.index === index);
-      if (!item || !tile) return;
+      if (!item) return;
       const { top, height } = tile.getBoundingClientRect();
       const start = body.scrollTop + top - body.getBoundingClientRect().top;
       const offset = destination.offset * (destination.proportional ? height : 1);
@@ -261,8 +262,12 @@ export function CompactOpenColumnBody({
     request.current = undefined;
     virtual.cancelScroll();
     if (scrollTop !== undefined && body) body.scrollTop = scrollTop;
-    else if (card && typeof destination === 'function') destination(card);
-  }, [findCard, ids, virtual]);
+    else if (tile && typeof destination === 'function') {
+      // A broken preview can leave the card's actions but no primary button.
+      const control = card ?? tabbablesOf(tile.querySelector('[data-scroll-anchor]') ?? tile)[0];
+      if (control) destination(control);
+    }
+  }, [findTile, ids, virtual]);
   const requestCard = useCallback(
     (key: string, destination: ColumnCardRequest['destination']) => {
       const index = ids.get(key);
@@ -271,7 +276,7 @@ export function CompactOpenColumnBody({
       request.current = pending;
       completeRequest();
       // Move the whole window so neighbouring cards are measured, not just the target tile.
-      if (request.current === pending && !findCard(index))
+      if (request.current === pending && !findTile(index))
         virtual.scrollToIndex(index, { align: 'center' });
       return () => {
         if (request.current !== pending) return;
@@ -279,7 +284,7 @@ export function CompactOpenColumnBody({
         virtual.cancelScroll();
       };
     },
-    [completeRequest, findCard, ids, virtual]
+    [completeRequest, findTile, ids, virtual]
   );
   useLayoutEffect(() => {
     placers?.add(requestCard);
@@ -327,7 +332,7 @@ export function CompactOpenColumnBody({
     const tile = cardTile(event.currentTarget, target);
     if (!tile) return;
     const next = Number(tile.dataset.index) + (event.shiftKey ? -1 : 1);
-    if (next < first || next > last || findCard(next)) return;
+    if (next < first || next > last || findTile(next)) return;
     const controls = tabbablesOf(tile);
     if (target !== (event.shiftKey ? controls[0] : controls.at(-1))) return;
     event.preventDefault();

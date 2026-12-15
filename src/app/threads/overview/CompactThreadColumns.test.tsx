@@ -527,6 +527,8 @@ describe('CompactThreadColumns', () => {
       )
     );
 
+    board().scrollLeft = -72;
+    fireEvent.scroll(board());
     rerender(<Board scopeKey="other" />);
     expect(body().scrollTop).toBe(0);
     expect(board().scrollLeft).toBe(0);
@@ -540,7 +542,7 @@ describe('CompactThreadColumns', () => {
 
     rerender(<Board />);
     expect(body().scrollTop).toBe(90_000);
-    expect(board().scrollLeft).toBe(-48);
+    expect(board().scrollLeft).toBe(-72);
     expect([...cards()].map((card) => card.dataset.threadRootId)).toEqual(mounted);
     unmount();
   });
