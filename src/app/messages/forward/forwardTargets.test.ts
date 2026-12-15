@@ -3,11 +3,11 @@ import { expect, it, vi } from 'vitest';
 import { makeUiRoom, viewerId } from '../../ui-actions/testUtils';
 import { getForwardTargets, getForwardThreads } from './forwardTargets';
 
-function roomFixture(mx: MatrixClient, name: string, ts: number, power?: number) {
+function roomFixture(mx: MatrixClient, name: string, ts?: number, power?: number) {
   const room = new Room(`!${name}:example.org`, mx, viewerId);
   room.name = name;
   vi.spyOn(room, 'getMyMembership').mockReturnValue('join');
-  vi.spyOn(room, 'getLastActiveTimestamp').mockReturnValue(ts);
+  if (ts !== undefined) vi.spyOn(room, 'getLastActiveTimestamp').mockReturnValue(ts);
   const state = (type: string, content: object) =>
     room.currentState.setStateEvents([
       new MatrixEvent({ room_id: room.roomId, event_id: `$${type}`, state_key: '', type, content }),
@@ -46,6 +46,42 @@ it('filters joined writable rooms and DMs, sorts by activity, and blocks plainte
   expect(getForwardTargets(mx, ids, direct, false, '  LAUNCH ').map(({ room }) => room)).toEqual([
     publicRoom,
   ]);
+});
+
+it('does not promote a destination when an older room receives a hidden thread link', async () => {
+  const { mx } = makeUiRoom();
+  const { room: older } = roomFixture(mx, 'Older');
+  const { room: newer } = roomFixture(mx, 'Newer');
+  vi.spyOn(mx, 'getRoom').mockImplementation(
+    (id) => [older, newer].find((room) => room.roomId === id) ?? null
+  );
+  const event = (room: Room, ts: number, type = 'm.room.message', content: object = {}) =>
+    new MatrixEvent({
+      room_id: room.roomId,
+      sender: viewerId,
+      event_id: `$event-${ts}`,
+      origin_server_ts: ts,
+      type,
+      content,
+    });
+  const add = (room: Room, ...events: MatrixEvent[]) =>
+    room.addLiveEvents(events, { addToState: false });
+  await add(older, event(older, 10));
+  await add(newer, event(newer, 20));
+  const choices = () =>
+    getForwardTargets(mx, [older.roomId, newer.roomId], new Set(), false, '').map(
+      ({ name }) => name
+    );
+  expect(choices()).toEqual(['Newer', 'Older']);
+
+  await add(
+    older,
+    event(older, 30, 'io.mindroom.thread.link', {
+      'm.relates_to': { rel_type: 'm.reference', event_id: '$event-10' },
+    })
+  );
+  expect(older.getLastActiveTimestamp()).toBe(30);
+  expect(choices()).toEqual(['Newer', 'Older']);
 });
 
 it('sorts by visible reply activity, including unopened threads, with safe root previews', () => {

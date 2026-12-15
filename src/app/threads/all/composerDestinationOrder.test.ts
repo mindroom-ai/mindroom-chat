@@ -23,10 +23,11 @@ type RoomFixture = {
   kind?: ThreadRoomItem['kind'];
   members?: Pick<RoomMember, 'userId' | 'membership'>[];
   state?: MatrixEvent[];
+  events?: MatrixEvent[];
   ts?: number;
 };
 const item = (roomId: string, options: RoomFixture = {}): ThreadRoomItem => {
-  const { label = roomId, kind = 'room', members = [], state = [], ts } = options;
+  const { label = roomId, kind = 'room', members = [], state = [], events = [], ts } = options;
   return {
     room: {
       roomId,
@@ -35,6 +36,7 @@ const item = (roomId: string, options: RoomFixture = {}): ThreadRoomItem => {
       getMember: () => null,
       getMembers: () => members,
       getLastActiveTimestamp: () => ts,
+      getLiveTimeline: () => ({ getEvents: () => events }),
     } as unknown as Room,
     name: label,
     badgeLabel: label,
@@ -124,7 +126,13 @@ it.each(['any', undefined] as const)('ranks Everything (%s) without tiers', (age
       item('!beta', { label: 'Alpha', ts: Infinity }),
       item('!general', { label: 'General' }),
       item('!alpha', { label: 'Alpha', ts: NaN }),
-      item('!room', { ts: 2 }),
+      item('!room', {
+        ts: 90,
+        events: [
+          new MatrixEvent({ type: 'm.room.message', origin_server_ts: 2 }),
+          new MatrixEvent({ type: 'io.mindroom.thread.link', origin_server_ts: 90 }),
+        ],
+      }),
       item('!thread', { ts: 1 }),
       item('!r2'),
       item('!r1'),

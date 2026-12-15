@@ -14,7 +14,7 @@ import type { useNavVirtualizer } from '../../ui/nav/navScrollMemory';
 import { VirtualTile } from '../../ui/VirtualTile';
 import { SectionMenuPopOut } from '../SectionMenuPopOut';
 import { RoomNavItem } from '../room-nav/RoomNavItem';
-import { getRoomActivityTimestamp } from '../room-nav/roomActivity';
+import { getRoomActivityTimestamp } from '../../event-store/timeline/roomActivity';
 import { HOME_ROOM_LIST, type RoomOrder } from '../room-nav/roomOrder';
 import { RoomSortMenuContent } from '../room-nav/RoomSortMenuContent';
 import {

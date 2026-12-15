@@ -5,6 +5,7 @@ import {
   MatrixEventEvent,
   RelationType,
   RoomEvent,
+  RoomStateEvent,
   ThreadEvent,
   type IEvent,
   type MatrixClient,
@@ -282,6 +283,10 @@ export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): 
   const onAccountData = (event: MatrixEvent) => {
     if (matchesEnum(event.getType(), EventType.IgnoredUserList)) index.refresh();
   };
+  const onState = (event: MatrixEvent) => {
+    if (event.getStateKey() === '' && matchesEnum(event.getType(), EventType.RoomCanonicalAlias))
+      index.refresh();
+  };
   mx.on(ClientEvent.AccountData, onAccountData);
   mx.on(ClientEvent.Event, onEvent);
   mx.on(ClientEvent.Room, watch);
@@ -291,6 +296,7 @@ export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): 
   mx.on(RoomEvent.Redaction, onEvent);
   mx.on(RoomEvent.MyMembership, membership);
   mx.on(RoomEvent.Name, index.refresh);
+  mx.on(RoomStateEvent.Events, onState);
   // Applying a disk edit changes the displayed body, not the independent observations.
   mx.on(MatrixEventEvent.Replaced, index.refreshReplacement);
   mx.on(MatrixEventEvent.Decrypted, index.recordDecryption);
@@ -311,6 +317,7 @@ export function recordThreadLinkHistory(mx: MatrixClient, engine?: SyncEngine): 
     mx.off(RoomEvent.Redaction, onEvent);
     mx.off(RoomEvent.MyMembership, membership);
     mx.off(RoomEvent.Name, index.refresh);
+    mx.off(RoomStateEvent.Events, onState);
     mx.off(MatrixEventEvent.Replaced, index.refreshReplacement);
     mx.off(MatrixEventEvent.Decrypted, index.recordDecryption);
     index.reset();

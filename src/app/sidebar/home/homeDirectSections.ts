@@ -1,6 +1,6 @@
 import type { Room } from 'matrix-js-sdk';
 import { getOneToOneAgentPartnerId } from '../../matrix/protocol/agentDirectRoom';
-import { getRoomActivityTimestamp } from '../room-nav/roomActivity';
+import { getRoomActivityTimestamp } from '../../event-store/timeline/roomActivity';
 import { agentNameIn, type HomeAgent } from './homeAgents';
 
 export type HomeSidebarAgent = {

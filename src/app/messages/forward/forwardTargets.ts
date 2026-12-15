@@ -2,6 +2,7 @@ import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
 import { getThreadLastActivityTs } from '../../event-store/threads/useThreadLastActivityTs';
 import { getThreadMessagePreviewText } from '../../event-store/threads/threadMessagePreview';
+import { getRoomActivityTimestamp } from '../../event-store/timeline/roomActivity';
 import { hasActiveMindroomAgent } from '../../matrix/protocol/agentIdentity';
 import { hasActiveRoomMindroomAgent } from '../../matrix/protocol/agentTrustStore';
 import { getThreadSummaryInfo, isUndecrypted } from '../../matrix/protocol/threadSummary';
@@ -45,7 +46,7 @@ export function getForwardTargets(
   const userId = mx.getSafeUserId();
   const search = query.trim().toLowerCase();
   return roomIds
-    .flatMap((id): ForwardTarget[] => {
+    .flatMap((id) => {
       const room = mx.getRoom(id);
       if (!isForwardTarget(room, userId)) return [];
       const name = room.name || id;
@@ -56,21 +57,17 @@ export function getForwardTargets(
       )
         return [];
       const encrypted = room.hasEncryptionStateEvent();
-      return [
-        {
-          room,
-          name,
-          dm: dmIds.has(id),
-          encrypted,
-          blockedReason: sourceEncrypted && !encrypted ? 'encrypted_to_plaintext' : undefined,
-        },
-      ];
+      const target: ForwardTarget = {
+        room,
+        name,
+        dm: dmIds.has(id),
+        encrypted,
+        blockedReason: sourceEncrypted && !encrypted ? 'encrypted_to_plaintext' : undefined,
+      };
+      return [{ target, activity: getRoomActivityTimestamp(room) }];
     })
-    .sort(
-      (a, b) =>
-        b.room.getLastActiveTimestamp() - a.room.getLastActiveTimestamp() ||
-        a.name.localeCompare(b.name)
-    );
+    .sort((a, b) => b.activity - a.activity || a.target.name.localeCompare(b.target.name))
+    .map(({ target }) => target);
 }
 
 export function getForwardThreads(room: Room) {

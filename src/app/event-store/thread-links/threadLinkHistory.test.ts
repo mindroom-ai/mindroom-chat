@@ -4,6 +4,7 @@ import {
   MatrixEvent,
   Room,
   RoomEvent,
+  RoomStateEvent,
   createClient,
   type IEvent,
 } from 'matrix-js-sdk';
@@ -328,6 +329,40 @@ it('resolves a citation to a sticker root opened by a normal SDK thread reply', 
   const citation = text(cite, `See https://matrix.to/#/${roomId}/${origin}`);
   await room.addLiveEvents([new MatrixEvent(citation)], { addToState: false });
   expect(evidence(origin)).toMatchObject([{ kind: 'reference', here: origin, there: cite }]);
+});
+
+it('withdraws a citation when a named room stops advertising the cited alias', () => {
+  const { mx, sync } = start();
+  const linked = new Room('!linked:example.org', mx, userId);
+  linked.name = 'Named destination';
+  linked.updateMyMembership('join');
+  mx.store.storeRoom(linked);
+  const alias = '#old:example.org';
+  const advertise = (alt_aliases: string[]) => {
+    const event = new MatrixEvent({
+      ...raw(`$aliases-${alt_aliases.length}`, 'm.room.canonical_alias', { alt_aliases }),
+      room_id: linked.roomId,
+      state_key: '',
+    });
+    linked.currentState.setStateEvents([event]);
+    mx.emit(RoomStateEvent.Events, event, linked.currentState, null);
+  };
+  advertise([alias]);
+  sync(
+    { ...b, room_id: linked.roomId },
+    text(origin, `See https://matrix.to/#/${alias}/${destination}`)
+  );
+  const index = threadLinkIndex(mx);
+  const source = { roomId, threadId: origin };
+  index.flush();
+  expect(index.connections(source)).toMatchObject([
+    { other: { roomId: linked.roomId, threadId: destination }, evidence: [{ kind: 'reference' }] },
+  ]);
+
+  advertise([]);
+  expect(linked.getAltAliases()).toEqual([]);
+  index.flush();
+  expect(index.connections(source)).toEqual([]);
 });
 
 describe('previously observed links on a cold destination', () => {
