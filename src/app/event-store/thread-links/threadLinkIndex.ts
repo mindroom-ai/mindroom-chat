@@ -22,7 +22,9 @@ import {
 
 const EMPTY: readonly ThreadConnection[] = [];
 const MAX_DETACHED_EVENTS = 1024;
-type DetachedEvent = { copy?: MatrixEvent; checked?: boolean };
+// Once replay starts, only separately observed edits can override the original. A cold
+// original also needs a completed check before its body can contribute links.
+type DetachedEvent = { copy?: MatrixEvent; showOriginal?: boolean };
 const keyOf = (roomId: string, eventId: string) => endpointKey({ roomId, threadId: eventId });
 
 const bundledEdits = (original: MatrixEvent) => [
@@ -166,11 +168,11 @@ function createThreadLinkIndex(mx: MatrixClient) {
   const currentReplacement = (roomId: string, original: MatrixEvent) => {
     const held = rooms.get(roomId);
     const originalId = original.getId() ?? '';
-    const checked = detached.get(keyOf(roomId, originalId))?.checked;
+    const showOriginal = detached.get(keyOf(roomId, originalId))?.showOriginal;
     return latestReplacement(
       original,
       [
-        ...(checked === undefined ? bundledEdits(original) : []),
+        ...(showOriginal === undefined ? bundledEdits(original) : []),
         ...[...(held?.edits.get(originalId) ?? [])].map((id) => event(roomId, id)),
       ],
       held?.redacted
@@ -180,7 +182,7 @@ function createThreadLinkIndex(mx: MatrixClient) {
     const newest = currentReplacement(roomId, original);
     if (newest) return newest.getOriginalContent()['m.new_content'] as Record<string, unknown>;
     // An unchecked original may be stale even when there is no replacement on hand.
-    return detached.get(keyOf(roomId, original.getId() ?? ''))?.checked === false
+    return detached.get(keyOf(roomId, original.getId() ?? ''))?.showOriginal === false
       ? {}
       : original.getOriginalContent();
   };
@@ -270,7 +272,7 @@ function createThreadLinkIndex(mx: MatrixClient) {
       !authoritative &&
       incomingRelation?.rel_type === RelationType.Replace &&
       isEventId(incomingRelation.event_id) &&
-      detached.get(keyOf(roomId, incomingRelation.event_id))?.checked !== undefined
+      detached.get(keyOf(roomId, incomingRelation.event_id))?.showOriginal !== undefined
     )
       return;
     const held = roomEvents(roomId);
@@ -280,12 +282,12 @@ function createThreadLinkIndex(mx: MatrixClient) {
     const entry = detached.get(key);
     if (owned === incoming || (owned && !isUnreadableYet(owned) && !authoritative)) {
       held.observed.add(owned);
-      if (entry?.checked === undefined) detached.delete(key);
+      if (entry?.showOriginal === undefined) detached.delete(key);
       else delete entry.copy;
     } else if (type !== MINDROOM_THREAD_LINK) {
       // Only non-SDK copies need a strong reference. Bound it across the entire session.
       let preferIncoming = authoritative;
-      if (entry?.copy && entry.checked === undefined) {
+      if (entry?.copy && entry.showOriginal === undefined) {
         // Partial observations of the same original use the same replacement ordering as
         // projection. Which read supplied the copy only breaks ties, not revision order.
         const previous = latestReplacement(entry.copy, bundledEdits(entry.copy), held.redacted);
@@ -310,7 +312,7 @@ function createThreadLinkIndex(mx: MatrixClient) {
         : undefined;
     const editId = editTarget
       ? id
-      : entry?.checked !== undefined
+      : entry?.showOriginal !== undefined
         ? undefined
         : (original.replacingEvent() ?? getShallowSerializedReplacementEvent(original))?.getId();
     if (isEventId(editId) && !held.redacted.has(editId)) {
@@ -334,7 +336,7 @@ function createThreadLinkIndex(mx: MatrixClient) {
       const source = evidence.get(roomId)?.get(id);
       // Reuse already-held anchors that aren't offering citation evidence. The flat hints
       // can't tell us which of the missing points were sources, so still check those.
-      if (original && previous?.checked !== false && !source?.refs?.length) return undefined;
+      if (original && previous?.showOriginal !== false && !source?.refs?.length) return undefined;
 
       // An incomplete hint replay must not withdraw an existing citation backed by the SDK's
       // current history, but must not use an unverified copy to discover a new citation either.
@@ -348,13 +350,15 @@ function createThreadLinkIndex(mx: MatrixClient) {
             )
           );
       const room = mx.getRoom(roomId);
-      const sdk =
+      const sdkOriginal =
         original && room && published && getThreadRootCandidate(room, id) === original
-          ? latestReplacement(original, bundledEdits(original), held.redacted)
+          ? original
           : undefined;
+      const sdkEdit =
+        sdkOriginal && latestReplacement(sdkOriginal, bundledEdits(sdkOriginal), held.redacted);
       const current = original && currentReplacement(roomId, original)?.getId();
       const keep = current
-        ? [getSyncedEdit(id, mx), sdk].find(
+        ? [getSyncedEdit(id, mx), sdkEdit].find(
             (edit) => edit?.getRoomId() === roomId && edit.getId() === current
           )
         : undefined;
@@ -362,7 +366,10 @@ function createThreadLinkIndex(mx: MatrixClient) {
       for (const old of held.edits.get(id) ?? []) {
         if (old !== keepId) forgetEdit(held, id, old);
       }
-      const pending = { copy: previous?.copy, checked: false };
+      const pending = {
+        copy: previous?.copy,
+        showOriginal: !!sdkOriginal && !current && previous?.showOriginal !== false,
+      };
       keepDetached(key, pending);
       if (keep) record(keep);
       update(roomId, id);
@@ -370,7 +377,7 @@ function createThreadLinkIndex(mx: MatrixClient) {
         if (detached.get(key) !== pending) return;
         // A complete page replaces the old revision, but not edits observed during the check.
         if (keepId) forgetEdit(held, id, keepId);
-        pending.checked = true;
+        pending.showOriginal = true;
         for (const copy of copies) {
           const rel = copy.getRelation();
           if (copy.getId() === id) record(copy, false);

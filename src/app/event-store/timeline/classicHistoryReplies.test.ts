@@ -1,7 +1,19 @@
-import { Direction, MatrixClient, MatrixEvent, Room, type IRoomEvent } from 'matrix-js-sdk';
+import 'fake-indexeddb/auto';
+import {
+  ClientEvent,
+  Direction,
+  MatrixClient,
+  MatrixEvent,
+  Room,
+  type IRoomEvent,
+} from 'matrix-js-sdk';
 import { logger } from 'matrix-js-sdk/lib/logger';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { getEditedEvent } from '../../matrix/room';
+import { keepCachedHistoryReplies } from '../cache/cachedHistoryReplies';
+import { deleteCacheStoreDb, saveThreadEventsToCache } from '../cache/db';
+import { recordThreadLinkHistory } from '../thread-links/threadLinkHistory';
+import { threadLinkIndex } from '../thread-links/threadLinkIndex';
 import {
   getHistoryReplies,
   getShownHistoryReplies,
@@ -59,6 +71,60 @@ const FILTERS = {
 };
 
 describe('paginateRoomHistory', () => {
+  it.each(['server', 'cache'] as const)(
+    'indexes original and edited citations in a Classic %s page without opening their thread',
+    async (source) => {
+      const root = raw('$root', 1);
+      const target = raw('$target', 2);
+      const body = `See https://matrix.to/#/${ROOM_ID}/$target`;
+      const citation = raw('$citation', 3, { ...inThread, body });
+      const reply = raw('$reply', 4, inThread);
+      const edit = raw('$edit', 5, {
+        ...editOf('$reply'),
+        'm.new_content': { msgtype: 'm.text', body },
+      });
+      const { mx, room, edge } = setup([edit, reply, citation]);
+      mx.store.storeRoom(room);
+      room.updateMyMembership('join');
+      onTestFinished(recordThreadLinkHistory(mx));
+      for (const rawRoot of [root, target]) {
+        const event = new MatrixEvent(rawRoot);
+        edge.getTimelineSet().addLiveEvent(event, { addToState: false });
+        mx.emit(ClientEvent.Event, event);
+      }
+
+      if (source === 'server') {
+        await paginateRoomHistory(mx, room, edge, true, 50, true);
+      } else {
+        const sessionId = 'classic-link-history';
+        onTestFinished(() => deleteCacheStoreDb(sessionId));
+        await saveThreadEventsToCache(sessionId, ROOM_ID, '$root', [citation, reply, edit], root);
+        await keepCachedHistoryReplies({
+          mx,
+          sessionId,
+          room,
+          timeline: edge,
+          from: { eventId: '$root', ts: 1 },
+        });
+      }
+
+      expect(
+        getHistoryReplies([edge])
+          .map((event) => event.getId())
+          .sort()
+      ).toEqual(['$citation', '$reply']);
+      expect(room.getThread('$root')).toBeUndefined();
+      await vi.waitFor(() => {
+        const links = threadLinkIndex(mx).connections({ roomId: ROOM_ID, threadId: '$target' });
+        expect(links).toMatchObject([{ other: { threadId: '$root' } }]);
+        expect(links[0]?.evidence.map(({ there }) => there).sort()).toEqual([
+          '$citation',
+          '$reply',
+        ]);
+      });
+    }
+  );
+
   it('keeps the thread replies of a room page, which the SDK drops, with their edits', async () => {
     const { mx, room, edge, request } = setup([
       raw('$edit', 4, editOf('$reply')),

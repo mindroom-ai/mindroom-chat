@@ -194,6 +194,13 @@ const expected = [
   { kind: 'reference', here: target, there: cite, outgoing: false },
 ];
 
+function publishSdkHistory({ mx, room }: ReturnType<typeof start>, event: MatrixEvent) {
+  const timelineSet = room.getUnfilteredTimelineSet();
+  const timeline = timelineSet.getLiveTimeline();
+  timelineSet.addEventsToTimeline([event], true, false, timeline);
+  mx.emit(RoomEvent.Timeline, event, room, true, false, { timeline, liveEvent: false });
+}
+
 describe('previously observed links on a cold destination', () => {
   it('rediscovers the same-room pair and exact incoming citation on older browsers', async () => {
     const original = Object.getOwnPropertyDescriptor(AbortSignal, 'any');
@@ -366,13 +373,7 @@ describe('previously observed links on a cold destination', () => {
           : original
       );
       if (source !== 'SDK bundle') sdkCopy.makeReplaced(new MatrixEvent(finalEdit));
-      const timelineSet = next.room.getUnfilteredTimelineSet();
-      const timeline = timelineSet.getLiveTimeline();
-      timelineSet.addEventsToTimeline([sdkCopy], true, false, timeline);
-      next.mx.emit(RoomEvent.Timeline, sdkCopy, next.room, true, false, {
-        timeline,
-        liveEvent: false,
-      });
+      publishSdkHistory(next, sdkCopy);
       next.sync(a, halfA, halfB);
       if (source === 'sync') next.sync(...revisions);
       const fallback = next.relations.getMockImplementation()!;
@@ -405,6 +406,35 @@ describe('previously observed links on a cold destination', () => {
       duringVisit.forEach((evidence) => expect(evidence).toMatchObject(expected));
     }
   );
+
+  it('keeps an unedited SDK citation after a failed check, but accepts a later checked edit', async () => {
+    await observeWarm();
+    const next = cold({ edits: [edit] });
+    publishSdkHistory(next, new MatrixEvent(citation));
+    next.sync(a, halfA, halfB);
+    await vi.waitFor(() => expect(next.evidence(destination)).toMatchObject(expected));
+
+    const fallback = next.pointRead.getMockImplementation()!;
+    next.pointRead.mockImplementation((room, id, options) =>
+      id === cite ? Promise.reject(new Error('Offline')) : fallback(room, id, options)
+    );
+    next.open();
+    await vi.waitFor(() =>
+      expect(next.pointRead).toHaveBeenCalledWith(roomId, cite, expect.anything())
+    );
+    expect(next.evidence(destination)).toMatchObject(expected);
+    expect(next.evidence(origin)).toMatchObject([
+      { kind: 'manual' },
+      { kind: 'reference', here: cite, there: target, outgoing: true },
+    ]);
+
+    next.pointRead.mockImplementation(fallback);
+    next.open();
+    await vi.waitFor(() => {
+      expect(next.evidence(destination)).toMatchObject([{ kind: 'manual' }]);
+      expect(next.evidence(origin)).toMatchObject([{ kind: 'manual' }]);
+    });
+  });
 
   it('accepts a fresh sync edit after an aborted replay without reviving unchecked cache edits', async () => {
     await observeWarm();
