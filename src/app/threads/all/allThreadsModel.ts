@@ -41,7 +41,10 @@ export type FilterAndSortMultiRoomThreadsOptions = {
   groupSections?: boolean;
   sectionOrder?: readonly CompactThreadSectionId[];
   pinnedKeys?: readonly string[];
-  signalsOf?: (entry: CrossRoomThreadIndexEntry) => ThreadSignals | undefined;
+  signalsOf?: (
+    entry: CrossRoomThreadIndexEntry,
+    forGrouping?: boolean
+  ) => ThreadSignals | undefined;
   isThreadIgnored?: (entry: CrossRoomThreadIndexEntry) => boolean;
 };
 
@@ -149,7 +152,7 @@ export const filterAndSortMultiRoomThreads = ({
         threadRootIds: orderedKeys,
         recordMap: keyedRecordMap,
         entryOf: (key) => entryByKey.get(key),
-        signalsOf: (entry) => (entry ? signalsOf?.(entry) : undefined),
+        signalsOf: (entry) => (entry ? signalsOf?.(entry, true) : undefined),
         pinnedRootIds: pinnedKeys,
         now: snoozeNow,
         quietNow,

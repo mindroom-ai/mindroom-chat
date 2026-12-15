@@ -32,6 +32,7 @@ import { isSilentRunAuditCandidate } from '../../matrix/protocol/silentScheduleR
 import { useMDirectContent } from '../../matrix/state/mDirectList';
 import { StateEvent } from '../../matrix/types/room';
 import {
+  areCrossRoomThreadIndexEntriesEquivalent,
   crossRoomThreadIndexAtom,
   getCrossRoomThreadIndexKey,
   type CrossRoomThreadIndexEntry,
@@ -97,7 +98,11 @@ export const useAllThreadsRooms = (
   const standaloneCache = useRef(standalone);
   const catalogDirtyOnReveal = useRef(false);
   const trustVersion = useAgentTrustVersion();
-  const [roomReads, refreshCheckpoint] = useReducer((n: number) => n + 1, 0);
+  const [roomReads, refreshCheckpoint] = useReducer(
+    (versions: ReadonlyMap<string, number>, id: string) =>
+      new Map(versions).set(id, (versions.get(id) ?? 0) + 1),
+    new Map<string, number>()
+  );
   const roomsById = useMemo(() => {
     void [catalogVersion, trustVersion];
     return buildRoomCatalog({
@@ -152,6 +157,16 @@ export const useAllThreadsRooms = (
             void room.client.decryptEventIfNeeded?.(event).catch(() => undefined);
           }
         });
+        const previous = next.get(id);
+        if (previous?.room === room) {
+          entries.entries = entries.entries.map((entry, i) => {
+            const before = previous.entries[i];
+            return before && areCrossRoomThreadIndexEntriesEquivalent(before, entry)
+              ? before
+              : entry;
+          });
+        }
+        // Even an equivalent scan can be the only notification of mutable SDK evidence.
         next.set(id, entries);
       }
       standaloneCache.current = next;
@@ -239,7 +254,7 @@ export const useAllThreadsRooms = (
       const id = room.roomId;
       if (!latest.current.roomById.has(id)) return;
       const threads = receiptThreadIds(event, myUserId);
-      if (threads?.length !== 0) refreshCheckpoint();
+      if (threads?.length !== 0) refreshCheckpoint(id);
       if (!passive && !threads) dirtyRoom(id);
     };
     const onRedaction = (event: MatrixEvent, room: Room) =>
@@ -260,7 +275,7 @@ export const useAllThreadsRooms = (
       const id = state?.roomId ?? event.getRoomId?.();
       if (!id || !latest.current.visibleIdSet.has(id)) return;
       const type = event.getType();
-      if (!indexOnly && type === (StateEvent.RoomEncryption as string)) refreshCheckpoint();
+      if (!indexOnly && type === (StateEvent.RoomEncryption as string)) refreshCheckpoint(id);
       if (passive) return;
       if (type === (StateEvent.RoomCanonicalAlias as string) && event.getStateKey() === '') {
         catalogDirty = true;
