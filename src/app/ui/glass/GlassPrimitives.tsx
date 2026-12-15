@@ -30,6 +30,7 @@ import {
 } from './SurfaceContext';
 import {
   chipSurface,
+  dialogSurface,
   iconButtonSurface,
   inheritSurface,
   menuDividerSurface,
@@ -72,11 +73,12 @@ type IconButtonProps = Pick<
 
 // Small controls share the material without an optical filter or observer per button.
 export const IconButton = as<'button', IconButtonProps>(
-  ({ className, variant = 'SurfaceVariant', ...props }, ref) => (
+  ({ className, variant = 'SurfaceVariant', radii = '400', ...props }, ref) => (
     <FoldsIconButton
       {...props}
       ref={ref}
       variant={variant}
+      radii={radii}
       className={classNames(
         glassSurface({ level: 'control', variant }),
         iconButtonSurface,
@@ -192,6 +194,7 @@ export const Modal = as<'div', ModalProps>(
             className={classNames(
               surface.className,
               appearance === 'glass' && glassScrollPanel,
+              dialogSurface,
               className
             )}
           >
@@ -225,6 +228,7 @@ export const Dialog = as<'div', DialogProps>(
             className={classNames(
               surface.className,
               appearance === 'glass' && glassScrollPanel,
+              dialogSurface,
               className
             )}
           >

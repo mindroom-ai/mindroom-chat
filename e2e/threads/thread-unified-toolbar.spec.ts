@@ -838,6 +838,56 @@ const expectCollapsedSearchHitArea = async (page: Page, toolbar: Locator, size: 
 test.describe('375 px', () => {
   test.use({ viewport: { width: 375, height: 844 }, hasTouch: true, isMobile: true });
 
+  test('the floating toolbar keeps concentric insets on a narrow phone @webkit', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 320, height: 720 });
+    const { overview, toolbar } = await openRoom(page);
+    const count = toolbar.locator('[data-thread-count]');
+    const checkInsets = async (direction: 'ltr' | 'rtl', scale: number) => {
+      const geometry = await count.evaluate((button) => {
+        const bar = button.closest('[role="toolbar"]')!;
+        const shell = button.closest('[data-room-thread-overview]')!;
+        const outer = shell.getBoundingClientRect();
+        const first = button.getBoundingClientRect();
+        const shellStyle = getComputedStyle(shell);
+        return {
+          direction: shellStyle.direction,
+          leading:
+            shellStyle.direction === 'rtl' ? outer.right - first.right : first.left - outer.left,
+          top: first.top - outer.top,
+          bottom: outer.bottom - bar.getBoundingClientRect().bottom,
+          overflow: bar.scrollWidth - bar.clientWidth,
+          buttonRadius: getComputedStyle(button).borderStartStartRadius,
+          outerRadius: shellStyle.borderStartStartRadius,
+          rimRadius: getComputedStyle(shell, '::before').borderStartStartRadius,
+        };
+      });
+      expect(geometry.direction).toBe(direction);
+      expect(geometry.overflow).toBeLessThanOrEqual(0);
+      expect(geometry.buttonRadius).toBe(`${8 * scale}px`);
+      expect(geometry.outerRadius).toBe(`${16 * scale + 1}px`);
+      expect(geometry.rimRadius).toBe(geometry.outerRadius);
+      // The browser can snap the physical hairline to a device pixel at fractional zoom.
+      for (const inset of [geometry.leading, geometry.top, geometry.bottom]) {
+        expect(Math.abs(inset - (8 * scale + 1))).toBeLessThan(1);
+      }
+      await expectInsideViewport(overview);
+    };
+    await checkInsets('ltr', 1);
+    await page.evaluate(() => {
+      document.documentElement.dir = 'rtl';
+      // Same root font-size scaling as the Page Zoom setting.
+      document.documentElement.style.fontSize = '125%';
+    });
+    await checkInsets('rtl', 1.25);
+    const time = toolbar.locator('[data-time-filter-button]');
+    await time.tap();
+    await expectInsideViewport(toolbar.locator('[data-time-filter-popover]'));
+    await page.keyboard.press('Escape');
+    await expect(time).toBeFocused();
+  });
+
   test('expanded search fills the phone toolbar and clears in place @webkit', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     const { toolbar } = await openRoom(page);

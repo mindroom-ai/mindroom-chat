@@ -45,7 +45,7 @@ function MenuButton() {
         id={PHONE_NAV_MENU_BUTTON_ID}
         className={css.BarControl}
         size="400"
-        radii="300"
+        radii="400"
         variant={open ? 'Secondary' : 'Background'}
         // One name; whether the drawer is out is `aria-expanded`'s to say.
         aria-label={t('featureUi.phoneNav.navigation')}
@@ -81,7 +81,7 @@ function ActivityBell() {
       <IconButton
         className={css.BarControl}
         size="400"
-        radii="Pill"
+        radii="400"
         variant="Background"
         aria-label={label}
         aria-haspopup="dialog"

@@ -94,7 +94,7 @@ export function HeaderActionButton({
         <IconButton
           ref={anchorRef}
           size="400"
-          radii="300"
+          radii="400"
           variant={active ? 'Primary' : 'Surface'}
           fill={active ? 'Soft' : 'None'}
           aria-label={label}

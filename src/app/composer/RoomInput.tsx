@@ -18,6 +18,7 @@ import { matchesHotkey } from '../shortcuts/shortcuts';
 import { type IContent, type Room } from 'matrix-js-sdk';
 import type { Descendant, Editor } from 'slate';
 import { Box, Button, Icon, Icons, RectCords, Text, color, config } from 'folds';
+import { corner } from '../ui/styles/corners';
 import { PopOut, revealDirectionControls } from '../ui/directional';
 import { Editor as SlateEditor } from 'slate';
 import { getPrevWorldRange, isEmptyEditor, resetEditor, resetEditorHistory } from '../editor/utils';
@@ -208,7 +209,7 @@ const dropZoneStyle = (): React.CSSProperties => ({
   color: color.Primary.OnContainer,
   backgroundColor: color.Primary.Container,
   border: `${config.borderWidth.B400} dashed ${color.Primary.Main}`,
-  borderRadius: config.radii.R400,
+  borderRadius: corner.field,
   padding: config.space.S400,
   marginBlockEnd: config.space.S200,
 });
@@ -250,7 +251,7 @@ function LostNotice({
       <IconButton
         style={{ flexShrink: 0 }}
         size="300"
-        radii="300"
+        radii="400"
         variant="SurfaceVariant"
         aria-label={dismissLabel}
         onClick={onDismiss}
@@ -1381,7 +1382,7 @@ export function RoomInput({
               variant="Secondary"
               fill="Soft"
               size="300"
-              radii="300"
+              radii="400"
               disabled={dictation.active}
               onClick={() => {
                 if (commandProblem.document !== editor.children) return;

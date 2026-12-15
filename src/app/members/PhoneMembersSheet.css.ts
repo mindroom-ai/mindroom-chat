@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css';
-import { DefaultReset, color, toRem } from 'folds';
+import { DefaultReset, color } from 'folds';
+import { corner } from '../ui/styles/corners';
 import { motion } from '../ui/styles/Motion.css';
 
 // The navigation drawer's motion (`PhoneNavDrawer.css.ts`), from the other edge; reduced motion
@@ -47,7 +48,7 @@ export const Panel = style([
     boxShadow: `0 0 24px ${color.Other.Shadow}`,
     // Cast the shadow to the side only, never upward onto the top bar.
     clipPath: 'inset(0 -48px)',
-    borderEndStartRadius: toRem(28),
+    borderEndStartRadius: corner.dialog,
     // The last member rows stay inside the round corner.
     overflow: 'clip',
     // The last members clear the home indicator.

@@ -60,7 +60,6 @@ export function ComposerIconButton({
           aria-label={label}
           aria-pressed={pressed}
           variant={variant}
-          radii="300"
           size="300"
           className={alone ? css.ComposerLoneButton : css.ComposerIconButton}
         >

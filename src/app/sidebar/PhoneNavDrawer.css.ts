@@ -1,5 +1,6 @@
 import { fallbackVar, style } from '@vanilla-extract/css';
-import { DefaultReset, color, toRem } from 'folds';
+import { DefaultReset, color } from 'folds';
+import { corner } from '../ui/styles/corners';
 import { phoneChromeHeight, phoneTopBarHeight } from '../ui/sidebar/PhoneTopBar.css';
 import { motion } from '../ui/styles/Motion.css';
 
@@ -68,7 +69,7 @@ export const Panel = style([
     boxShadow: `0 0 24px ${color.Other.Shadow}`,
     // Cast the shadow to the side only, never upward onto the top bar.
     clipPath: 'inset(0 -48px)',
-    borderEndEndRadius: toRem(28),
+    borderEndEndRadius: corner.dialog,
     // The list's last row and the rail's last button stay inside the round corner.
     overflow: 'clip',
     // Vertical drags scroll the list and pinches zoom; sideways ones push the drawer back.

@@ -1,5 +1,6 @@
 import { createContainer, createVar, fallbackVar, globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { corner } from '../../ui/styles/corners';
 import { menuSurface } from '../../ui/glass/Surface.css';
 import { motion } from '../../ui/styles/Motion.css';
 import { transition } from '../../ui/styles/transition';
@@ -13,6 +14,9 @@ import { touchTarget } from '../../ui/styles/touchTarget';
 
 export const PHONE_BAR = '(max-width: 26rem)';
 const overviewWidth = createContainer();
+const toolbarPadding = config.space.S200;
+// Match the visible button corners at the padding plus the outer hairline.
+const overviewRadius = `calc(${corner.control} + ${toolbarPadding} + ${config.borderWidth.B300})`;
 
 export const Overview = style([
   glassSurface({ level: 'panel', variant: 'SurfaceVariant' }),
@@ -23,21 +27,21 @@ export const Overview = style([
     margin: `${config.space.S200} ${config.space.S300}`,
     // Leave room for the quick toggles and split Clear without shrinking their touch targets.
     '@media': {
-      [PHONE_BAR]: { marginInline: config.space.S100, paddingInline: config.space.S100 },
+      [PHONE_BAR]: { marginInline: config.space.S100 },
       // Let the toolbar query its width without changing the container its controls use.
       '(pointer: fine)': { containerName: overviewWidth, containerType: 'inline-size' },
     },
     position: 'relative',
     minWidth: 0,
-    borderRadius: config.radii.R500,
-    padding: config.space.S200,
+    borderRadius: overviewRadius,
+    padding: toolbarPadding,
     border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`, // room-light.png: a line outside the glass rim
   },
 ]);
 
 export const ConversationOverview = style({
   selectors: {
-    '&&': { marginBlock: config.space.S100, paddingBlock: config.space.S100 },
+    '&&': { marginBlock: config.space.S100 },
   },
 });
 
@@ -159,7 +163,7 @@ export const ToggleButton = style([
     minWidth: TOOLBAR_CONTROL_SIZE,
     padding: 0,
     boxSizing: 'border-box',
-    borderRadius: config.radii.R400,
+    borderRadius: corner.control,
     border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
     backgroundColor: color.SurfaceVariant.Container,
     color: color.SurfaceVariant.OnContainer,
@@ -194,7 +198,7 @@ export const SortButton = style([
     minWidth: TOOLBAR_CONTROL_SIZE,
     paddingInline: config.space.S200,
     boxSizing: 'border-box',
-    borderRadius: config.radii.R400,
+    borderRadius: corner.control,
     border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
     backgroundColor: color.SurfaceVariant.Container,
     color: color.SurfaceVariant.OnContainer,
@@ -270,7 +274,7 @@ export const FilterButtonBase = style({
   height: TOOLBAR_CONTROL_SIZE,
   paddingInline: config.space.S200,
   boxSizing: 'border-box',
-  borderRadius: config.radii.R400,
+  borderRadius: corner.control,
   border: `${config.borderWidth.B300} solid ${color.SurfaceVariant.ContainerLine}`,
   backgroundColor: color.SurfaceVariant.Container,
   color: color.SurfaceVariant.OnContainer,
@@ -307,7 +311,7 @@ export const FilterButton = style([
 ]);
 
 export const SplitFilterContainer = style({
-  borderRadius: config.radii.R400,
+  borderRadius: corner.control,
   border: `${config.borderWidth.B300} solid ${color.Primary.ContainerLine}`,
   backgroundColor: color.Primary.Container,
   color: color.Primary.OnContainer,
@@ -321,12 +325,15 @@ export const SplitFilterShrink = style({
   maxInlineSize: 'max-content',
 });
 
+export const splitInnerRadius = `calc(${corner.control} - ${config.borderWidth.B300})`;
 export const SplitFilterButton = style([
   FilterButtonBase,
   touchTarget('0px', '', { blockReach: TOOLBAR_BLOCK_REACH }),
   {
     height: SPLIT_CONTROL_SIZE,
     border: 'none',
+    borderStartStartRadius: splitInnerRadius,
+    borderEndStartRadius: splitInnerRadius,
     borderStartEndRadius: 0,
     borderEndEndRadius: 0,
     backgroundColor: 'transparent',
@@ -379,7 +386,7 @@ export const InfoButton = style([
     blockSize: TOOLBAR_CONTROL_SIZE,
     minInlineSize: TOOLBAR_CONTROL_SIZE,
     border: `${config.borderWidth.B300} solid transparent`,
-    borderRadius: config.radii.R400,
+    borderRadius: corner.control,
     backgroundColor: 'transparent',
     color: color.SurfaceVariant.OnContainer,
     cursor: 'pointer',
@@ -408,7 +415,6 @@ export const InfoButton = style([
           '&[aria-expanded="true"]': {
             inlineSize: PHONE_SEARCH_SIZE,
             blockSize: PHONE_SEARCH_SIZE,
-            borderRadius: toRem(10),
           },
         },
       },
@@ -460,7 +466,7 @@ export const InfoCleanupAction = style([
     gap: config.space.S100,
     padding: config.space.S100,
     border: 0,
-    borderRadius: config.radii.R300,
+    borderRadius: corner.control,
     backgroundColor: 'transparent',
     color: 'inherit',
     textAlign: 'start',

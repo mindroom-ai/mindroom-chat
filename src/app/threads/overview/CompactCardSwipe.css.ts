@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css';
 import { DefaultReset, color, config } from 'folds';
+import { corner } from '../../ui/styles/corners';
 import { motion } from '../../ui/styles/Motion.css';
 import { transition } from '../../ui/styles/transition';
 
@@ -37,7 +38,7 @@ export const SwipeAction = style({
   gap: config.space.S200,
   paddingInline: config.space.S400,
   overflow: 'hidden',
-  borderRadius: config.radii.R400,
+  borderRadius: corner.card,
   backgroundColor: color.SurfaceVariant.Container,
   fontWeight: 500,
   color: color.SurfaceVariant.OnContainer,
@@ -64,7 +65,7 @@ export const SwipeTray = style({
   alignItems: 'stretch',
   justifyContent: 'flex-end',
   overflow: 'hidden',
-  borderRadius: config.radii.R400,
+  borderRadius: corner.card,
   backgroundColor: color.Warning.Main,
   pointerEvents: 'none',
   transition: transition(['background-color']),

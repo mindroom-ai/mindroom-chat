@@ -323,7 +323,7 @@ export function MessageSearch({
           className={css.SearchField}
           size="500"
           variant="SurfaceVariant"
-          radii="400"
+          radii="500"
           outlined
           type="search"
           autoFocus
@@ -333,7 +333,7 @@ export function MessageSearch({
               <IconButton
                 type="button"
                 size="300"
-                radii="300"
+                radii="400"
                 variant="SurfaceVariant"
                 aria-label={t('mindroomUi.message-search.searchInput.clear')}
                 onClick={clear}
