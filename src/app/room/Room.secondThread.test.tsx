@@ -225,6 +225,7 @@ vi.mock('../timeline/RoomMessageAnnouncer', () => ({
     <div data-announcer={threadId ?? 'room'} />
   ),
 }));
+vi.mock('../threads/fork/ThreadForkDivider', () => ({ useThreadTitle: () => 'Paper notes' }));
 vi.mock('../members/MembersDrawer', () => ({ MembersDrawer: () => <aside /> }));
 vi.mock('../members/useMembersDrawer', async () => {
   const { useState } = await vi.importActual<typeof import('react')>('react');
