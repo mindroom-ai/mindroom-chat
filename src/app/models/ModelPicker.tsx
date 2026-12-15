@@ -539,6 +539,7 @@ function ModelPickerPanel({
                 ariaLabel={t('mindroomUi.models.modelPicker.runtime')}
                 variant="field"
                 size="sm"
+                disabled={state.pending}
                 value={state.runtime?.id}
                 placeholder={t('mindroomUi.models.modelPicker.chooseRuntime')}
                 onChange={state.chooseRuntime}

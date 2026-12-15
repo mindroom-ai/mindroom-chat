@@ -976,6 +976,24 @@ describe('composer model picker', () => {
     expect(trigger()).toBe(document.activeElement);
   });
 
+  it('keeps a model rejection visible after trying to switch runtimes while pending', async () => {
+    const state = createState({
+      runtimes: [runtime, { ...runtime, id: 'runtime-two', deviceId: 'SECOND' }],
+    });
+    await open(state);
+    await click(optionNamed('Quick helper'));
+    act(() => root.render(<ModelPicker state={{ ...state, pending: true, canMutate: false }} />));
+
+    await click(screen.getByRole('button', { name: 'Runtime' }));
+    const choice = screen.queryByRole('menuitemradio', { name: '@runtime:example.org on SECOND' });
+    if (choice) await click(choice);
+
+    const error = 'Selection denied';
+    act(() => root.render(<ModelPicker state={{ ...state, error }} />));
+    expect(screen.getByRole('alert').textContent).toContain(error);
+    expect(state.chooseRuntime).not.toHaveBeenCalled();
+  });
+
   it('does not steal focus when a dismissed pending command later succeeds', async () => {
     const state = createState();
     const outside = document.createElement('input');
