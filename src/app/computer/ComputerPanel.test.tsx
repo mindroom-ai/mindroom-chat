@@ -257,18 +257,19 @@ describe('ComputerPanel', () => {
     await click(screen.getByRole<HTMLButtonElement>('menuitemradio', { name }));
   };
 
-  const renderPanel = (overrides: Partial<ComputerPanelProps> = {}) => {
-    const props: ComputerPanelProps = {
-      agents: [{ userId: '@mindroom_helper:example.org', name: 'Helper' }],
-      apiUrl: 'https://computer.example.org',
-      mx: makeMatrixClient(),
-      onClose: vi.fn(),
-      request: createGateway(),
-      roomId: '!room:example.org',
-      ScreenComponent: TestScreen,
-      threadId: '$thread',
-      ...overrides,
-    };
+  const makePanelProps = (overrides: Partial<ComputerPanelProps> = {}): ComputerPanelProps => ({
+    agents: [{ userId: '@mindroom_helper:example.org', name: 'Helper' }],
+    apiUrl: 'https://computer.example.org',
+    mx: makeMatrixClient(),
+    onClose: vi.fn(),
+    request: createGateway(),
+    roomId: '!room:example.org',
+    ScreenComponent: TestScreen,
+    threadId: '$thread',
+    ...overrides,
+  });
+  const renderPanel = (overrides?: Partial<ComputerPanelProps>) => {
+    const props = makePanelProps(overrides);
     act(() => root.render(<ComputerPanel {...props} />));
     return props;
   };
@@ -355,16 +356,7 @@ describe('ComputerPanel', () => {
 
   it('uses the room frame controls when framed', async () => {
     const setLayout = vi.fn();
-    const props: ComputerPanelProps = {
-      agents: [{ userId: '@mindroom_helper:example.org', name: 'Helper' }],
-      apiUrl: 'https://computer.example.org',
-      mx: makeMatrixClient(),
-      onClose: vi.fn(),
-      request: createGateway(),
-      roomId: '!room:example.org',
-      ScreenComponent: TestScreen,
-      threadId: '$thread',
-    };
+    const props = makePanelProps();
     act(() => {
       root.render(
         <PanelFrameProvider value={{ label: 'Computer', layout: 'beside', setLayout }}>
@@ -373,7 +365,6 @@ describe('ComputerPanel', () => {
       );
     });
     await waitFor(() => expect(container.textContent).toContain('Watch mode'));
-    expect(container.querySelector('[aria-label="Expand computer"]')).toBeNull();
     await click(
       container.querySelector<HTMLButtonElement>('[aria-label="Fill the room with Computer"]')!
     );

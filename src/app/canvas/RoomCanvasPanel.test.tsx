@@ -13,6 +13,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CanvasPanelProps } from './CanvasPanel';
 import type { CanvasSaved } from '../messages/canvas/canvasDocument';
+import { useCanvasPage } from '../messages/canvas/useCanvasPage';
 import { RoomCanvasPanel } from './RoomCanvasPanel';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -27,8 +28,10 @@ vi.mock('./CanvasPanel', () => ({
 }));
 // Uploaded pages download through the media API; these requests carry their page inline.
 vi.mock('../messages/canvas/useCanvasPage', () => ({
-  useCanvasPage: (_mx: unknown, _request: unknown, _revision: string, canvas: { html?: string }) =>
-    canvas.html === undefined ? { status: 'loading' } : { status: 'ready', html: canvas.html },
+  useCanvasPage: vi.fn(
+    (_mx: unknown, _request: unknown, _revision: string, canvas: { html?: string }) =>
+      canvas.html === undefined ? { status: 'loading' } : { status: 'ready', html: canvas.html }
+  ),
 }));
 // Saved state is read from IndexedDB; these tests decide when it is ready.
 const saved = vi.hoisted(() => ({ ready: true, value: {} }));
@@ -386,13 +389,16 @@ describe('RoomCanvasPanel', () => {
   });
 
   it('follows an edit that lands on another copy of the request', () => {
-    render(request());
+    const event = request();
+    render(event);
+    expect(vi.mocked(useCanvasPage).mock.lastCall?.[1]).toBe(event);
     // A reset timeline or cached thread page can hold a different object for the same event.
     const copy = request();
     copy.makeReplaced(edit());
     act(() => {
       mx.emit(MatrixEventEvent.Replaced, copy);
     });
+    expect(vi.mocked(useCanvasPage).mock.lastCall?.[1]).toBe(copy);
     expect(panels.props?.canvas.html).toBe('<p>Step 2</p>');
   });
 

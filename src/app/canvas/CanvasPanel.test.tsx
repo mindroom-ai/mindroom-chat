@@ -1385,7 +1385,6 @@ describe('CanvasPanel', () => {
         </PanelFrameProvider>
       );
     });
-    expect(button('[aria-label="Expand canvas"]')).toBeNull();
     act(() => button('[aria-label="Fill the room with Canvas"]').click());
     expect(setLayout).toHaveBeenLastCalledWith('filled');
     act(() => button('[aria-label="Fold Canvas to the edge"]').click());

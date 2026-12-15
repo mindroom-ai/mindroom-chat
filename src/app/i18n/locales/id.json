@@ -2930,7 +2930,6 @@
     "canvas": {
       "panelLabel": "Panel interaktif",
       "fromAgent": "Panel interaktif dari {{agent}}",
-      "expand": "Perluas panel",
       "close": "Tutup panel",
       "resize": "Ubah ukuran panel",
       "updated": "{{agent}} memperbarui panel ini.",

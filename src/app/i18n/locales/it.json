@@ -3009,7 +3009,6 @@
     "canvas": {
       "panelLabel": "Pannello interattivo",
       "fromAgent": "Pannello interattivo di {{agent}}",
-      "expand": "Espandi pannello",
       "close": "Chiudi pannello",
       "resize": "Ridimensiona pannello",
       "updated": "{{agent}} ha aggiornato questo pannello.",

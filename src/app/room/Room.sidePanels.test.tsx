@@ -28,6 +28,7 @@ import { desktopAccessModalAtom } from '../navigation/desktopAccessModal';
 import { clearAgentOwnershipCache } from '../desktop-access/agentOwnership';
 import { openSubagentsPanel, subagentsPanelAtom } from '../navigation/subagentsPanel';
 import type { AgentServer } from '../computer/agentServer';
+import type { ComputerPanelProps } from '../computer/ComputerPanel';
 import { getComputerServicePreferenceAtom } from '../computer/computerServiceSettings';
 import * as membersDrawer from '../members/useMembersDrawer';
 import { desktopAccountKey } from '../lib/desktopAccountKey';
@@ -160,8 +161,11 @@ vi.mock('../members/useMembersDrawer', async () => {
 vi.mock('../computer/ComputerPanel', async () => {
   const { PanelHeaderControls } = await import('../ui/panels/PanelFrame');
   return {
-    ComputerPanel: ({ onClose }: { onClose: () => void }) => (
-      <aside aria-label="Computer panel">
+    ComputerPanel: ({
+      onClose,
+      requestedAgent,
+    }: Pick<ComputerPanelProps, 'onClose' | 'requestedAgent'>) => (
+      <aside aria-label="Computer panel" data-requested-agent={requestedAgent?.userId}>
         <PanelHeaderControls onClose={onClose} closeLabel="Close computer" />
       </aside>
     ),
@@ -370,14 +374,7 @@ const { membersOpenAtom } = membersDrawer as unknown as { membersOpenAtom: Primi
 
 const PANELS = ['computer', 'canvas', 'call', 'transcript', 'subagents', 'members'] as const;
 type CorePanel = (typeof PANELS)[number];
-const TEST_IDS: Record<CorePanel, string> = {
-  computer: 'resizable-computer-panel',
-  canvas: 'resizable-canvas-panel',
-  call: 'resizable-call-panel',
-  transcript: 'resizable-transcript-panel',
-  subagents: 'resizable-subagents-panel',
-  members: 'resizable-members-panel',
-};
+const panelTestId = (panel: CorePanel) => `resizable-${panel}-panel`;
 /** The panels the members stay open behind. */
 const MEMBERS_YIELD_TO: readonly CorePanel[] = ['call', 'transcript'];
 
@@ -423,7 +420,7 @@ const isOpen = (panel: CorePanel): boolean => {
   return store.get(membersOpenAtom);
 };
 
-const shown = () => PANELS.filter((panel) => screen.queryByTestId(TEST_IDS[panel]));
+const shown = () => PANELS.filter((panel) => screen.queryByTestId(panelTestId(panel)));
 
 const renderRoom = async (size: ScreenSize = ScreenSize.Desktop) => {
   const { Room } = await import('./Room');
@@ -1561,20 +1558,12 @@ describe('the side panels of a room', () => {
   });
 
   it('covers the conversation on a phone with a framed panel that was folded on a wide screen', async () => {
-    const { Room } = await import('./Room');
-    let size = ScreenSize.Desktop;
-    const ui = () => (
-      <ScreenSizeProvider value={size}>
-        <Room />
-      </ScreenSizeProvider>
-    );
-    const { rerender } = await act(async () => render(ui()));
+    const showRoom = await renderRoom();
     await act(async () => state.view?.onPanelToggle?.('notes/panel'));
     await act(async () => frameButton('Fold Notes to the edge')?.click());
     expect(hidden()).toBe(false);
 
-    size = ScreenSize.Mobile;
-    await act(async () => rerender(ui()));
+    await showRoom(room.roomId, state.threadId, ScreenSize.Mobile);
     expect(notes()).not.toBeNull();
     expect(hidden()).toBe(true);
   });
@@ -1759,27 +1748,31 @@ describe('the side panels of a room', () => {
   });
 
   it.each([
-    ['computer', 'Computer', 'Resize computer panel'],
-    ['canvas', 'Canvas', 'Resize canvas'],
+    ['computer', 'Computer', 'Resize computer panel', 672],
+    ['canvas', 'Canvas', 'Resize canvas', 560],
   ] as const)(
     '%s fills, folds and crosses breakpoints without remounting',
-    async (id, label, resize) => {
+    async (id, label, resize, defaultWidth) => {
+      // jsdom does not measure the room's row. Leave room to resize both panels.
+      vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1200);
       const showRoom = await renderRoom();
       await open(id);
-      const panel = screen.getByTestId(TEST_IDS[id]);
+      const panel = screen.getByTestId(panelTestId(id));
       const content = () =>
         id === 'canvas'
           ? within(panel).getByTitle('Choose')
           : within(panel).getByLabelText('Computer panel');
       if (id === 'canvas') await within(panel).findByTitle('Choose');
       const mounted = content();
-      const width = panel.style.width;
       const fillName = `Fill the room with ${label}`;
       const foldName = `Fold ${label} to the edge`;
       const fill = () => screen.getByRole('button', { name: fillName });
       const splitter = () => screen.queryByRole('separator', { name: resize });
       expect(fill().getAttribute('aria-pressed')).toBe('false');
-      expect(splitter()).not.toBeNull();
+      expect(panel.style.width).toBe(`${defaultWidth}px`);
+      fireEvent.keyDown(screen.getByRole('separator', { name: resize }), { key: 'ArrowLeft' });
+      const width = `${defaultWidth + 20}px`;
+      expect(panel.style.width).toBe(width);
 
       // Safari leaves focus in the composer when a button is clicked. Fill must move it out.
       const composer = screen.getByRole('textbox', { name: 'Message' });
@@ -1812,7 +1805,12 @@ describe('the side panels of a room', () => {
       expect(splitter()).toBeNull();
       expect(frameButton(fillName)).toBeNull();
       expect(frameButton(foldName)).toBeNull();
-      expect(frameButton(`Expand ${id}`)).toBeNull();
+      if (id === 'canvas') {
+        const canvas = within(panel);
+        expect(canvas.getAllByRole('button')).toEqual([
+          canvas.getByRole('button', { name: 'Close canvas' }),
+        ]);
+      }
       expect(content()).toBe(mounted);
 
       await showRoom(room.roomId, state.threadId, ScreenSize.Desktop);
@@ -1830,10 +1828,13 @@ describe('the side panels of a room', () => {
   it("keeps the computer filling the room when an agent shows it again, but shows an agent's new canvas beside", async () => {
     await renderRoom();
     await open('computer');
+    const computer = screen.getByLabelText('Computer panel');
+    expect(computer.dataset.requestedAgent).toBeUndefined();
     const pressFill = (label: string) =>
       act(async () => screen.getByRole('button', { name: `Fill the room with ${label}` }).click());
     await pressFill('Computer');
     await agentRequest('show_computer');
+    expect(computer.dataset.requestedAgent).toBe('@mindroom_helper:example.org');
     expect(frameButton('Fill the room with Computer')?.getAttribute('aria-pressed')).toBe('true');
     expect(hidden()).toBe(true);
 
@@ -1856,7 +1857,7 @@ describe('the side panels of a room', () => {
     requestCanvasOpen(room.roomId, '$request');
     const showRoom = await renderRoom(ScreenSize.Mobile);
     const page = await screen.findByTitle('Listed');
-    expect(screen.getByTestId(TEST_IDS.canvas).dataset.filled).toBe('true');
+    expect(screen.getByTestId(panelTestId('canvas')).dataset.filled).toBe('true');
     expect(hidden()).toBe(true);
     expect(frameButton('Fill the room with Canvas')).toBeNull();
 

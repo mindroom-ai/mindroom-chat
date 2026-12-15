@@ -2944,7 +2944,6 @@
     "canvas": {
       "panelLabel": "Etkileşimli panel",
       "fromAgent": "Etkileşimli panel · {{agent}}",
-      "expand": "Paneli genişlet",
       "close": "Paneli kapat",
       "resize": "Paneli yeniden boyutlandır",
       "updated": "{{agent}} bu paneli güncelledi.",
