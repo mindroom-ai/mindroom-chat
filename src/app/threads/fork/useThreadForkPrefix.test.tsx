@@ -15,7 +15,7 @@ import {
   type IEvent,
   type MatrixClient,
 } from 'matrix-js-sdk';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import {
   createBackfillScheduler,
@@ -23,6 +23,9 @@ import {
   type BackfillScheduler,
   type SyncEngine,
 } from '../../event-store/engine';
+import { recordThreadLinkHistory } from '../../event-store/thread-links/threadLinkHistory';
+import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
+import { markUncheckedLinkEvent } from '../../matrix/editEvent';
 import { threadForkContent } from '../../event-store/threads/threadFork';
 import { useThreadForkPrefix } from './useThreadForkPrefix';
 
@@ -591,6 +594,63 @@ describe('useThreadForkPrefix for cross-room forks', () => {
     } as unknown as Room & { setMembership: (next: string) => void };
     return room;
   };
+
+  it.each(['backfill', 'cache'])('connects an older cross-room fork from its loaded %s prefix', async (source) => {
+    const mx = newClient();
+    const sourceRoom = new Room(sourceRoomId, mx, mx.getSafeUserId(), { timelineSupport: true });
+    const targetRoom = new Room(targetRoomId, mx, mx.getSafeUserId(), { timelineSupport: true });
+    for (const joined of [sourceRoom, targetRoom]) {
+      joined.updateMyMembership('join');
+      mx.store.storeRoom(joined);
+    }
+    onTestFinished(recordThreadLinkHistory(mx));
+    const parent = makeMsg(sourceRoomId, '$p', 1);
+    const earlier = makeMsg(sourceRoomId, '$a', 2, '$p');
+    const point = makeMsg(sourceRoomId, '$b', 3, '$p', {
+      body: source === 'cache' ? `https://matrix.to/#/${targetRoomId}/$f` : 'Fork point',
+    });
+    const tail = makeMsg(sourceRoomId, '$later', 4, '$p');
+    const page = vi.spyOn(mx, 'fetchRelations').mockResolvedValue({
+      chunk: [tail.event, point.event, earlier.event] as IEvent[],
+    });
+    const readRoot = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue(parent.event);
+    if (source === 'cache') {
+      cacheParent([parent, earlier, point, tail]);
+      cache.events?.forEach((event) => markUncheckedLinkEvent(event.event));
+    }
+    const crossRoot = makeMsg(
+      targetRoomId,
+      '$f',
+      10,
+      undefined,
+      threadForkContent({ roomId: sourceRoomId, threadId: '$p', eventId: '$b' })
+    );
+    mx.emit(ClientEvent.Event, crossRoot);
+    const index = threadLinkIndex(mx);
+    const endpoint = { roomId: targetRoomId, threadId: '$f' };
+    index.flush();
+    expect(index.connections(endpoint)).toEqual([]);
+
+    const view = await renderPrefix(targetRoom, mx, createBackfillScheduler(), crossRoot);
+    onTestFinished(view.unmount);
+    expect(ids(view.results.at(-1)!.events)).toEqual(['$p', '$a', '$b']);
+    index.flush();
+    expect(index.connections(endpoint)).toMatchObject([
+      { other: { roomId: sourceRoomId, threadId: '$p' }, evidence: [{ kind: 'fork', there: '$b' }] },
+    ]);
+    expect(index.event(sourceRoomId, '$a')).toBeUndefined();
+    expect(index.event(sourceRoomId, '$later')).toBeUndefined();
+    expect(sourceRoom.findEventById('$b')).toBeUndefined();
+    expect(page).toHaveBeenCalledTimes(source === 'backfill' ? 1 : 0);
+    expect(readRoot).toHaveBeenCalledTimes(source === 'backfill' ? 1 : 0);
+
+    await act(async () => {
+      sourceRoom.updateMyMembership('leave');
+      mx.emit(RoomEvent.MyMembership, sourceRoom, 'leave', 'join');
+    });
+    index.flush();
+    expect(index.connections(endpoint)).toEqual([]);
+  });
 
   it('loads prefix from the source room without touching target room cache, and follows source room edits', async () => {
     session.value = { sessionId: 'session' };
