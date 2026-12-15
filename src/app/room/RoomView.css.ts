@@ -4,22 +4,11 @@ import { Bar, Listed } from '../background-jobs/BackgroundJobsBar.css';
 import { JumpToLatestFloat } from '../timeline/RoomTimeline.css';
 import { Following } from '../timeline/RoomViewFollowing.css';
 import { TypingStrip } from '../timeline/typing/RoomViewTyping.css';
-import {
-  desktopCardComposerGutter,
-  DockBars,
-  DockRow,
-  Footer,
-  footerInset,
-  jumpLane,
-} from '../ui/styles/RoomOverlay.css';
+import { DockBars, DockRow, footerInset, jumpLane } from '../ui/styles/RoomOverlay.css';
 import { compactJumpArea, roomArea, shortRoomArea } from '../ui/styles/roomArea.css';
 import { shortViewport } from '../ui/styles/shortViewport';
 
 export const RoomArea = style({ containerName: roomArea, containerType: 'size' });
-globalStyle(
-  `${RoomArea}:has([data-compact-room-view]) :is(${Footer}, ${DockRow})`,
-  desktopCardComposerGutter
-);
 
 // Shorter than the header, the composer and a couple of rows together (a phone held sideways with
 // its keyboard up), the area gives the header's place to the conversation and the composer; the

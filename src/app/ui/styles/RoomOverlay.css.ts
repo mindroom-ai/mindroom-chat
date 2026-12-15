@@ -37,12 +37,14 @@ export const Header = style([
 export const HeaderInThread = style({ '@media': { [shortViewport]: { display: 'none' } } });
 const composerGutterVar = createVar();
 export const composerGutter = fallbackVar(composerGutterVar, config.space.S400);
-// Match the cards and filter bar only in the desktop layout, not on landscape phones or tablets.
-export const desktopCardComposerGutter = {
+// Match the cards and filter bar without widening phone or touch-tablet composers.
+export const CardComposerGutter = style({
   '@media': {
-    [`(width > ${TABLET_MAX_WIDTH}px)`]: { vars: { [composerGutterVar]: config.space.S300 } },
+    [`(width > ${TABLET_MAX_WIDTH}px) and (pointer: fine)`]: {
+      vars: { [composerGutterVar]: config.space.S300 },
+    },
   },
-};
+});
 // The gap the footer keeps below the composer: 12 px, 8 px on a phone and on a short screen.
 const footerGap = createVar();
 // Of the bottom safe area of an iPhone or iPad, what the composer keeps below it: the home

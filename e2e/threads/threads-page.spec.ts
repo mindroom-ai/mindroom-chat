@@ -438,6 +438,17 @@ test.describe('on phones', () => {
     reducedMotion: 'reduce',
   });
 
+  test('a wide touch viewport keeps the composer gutters', async ({ page }) => {
+    await page.setViewportSize({ width: 1180, height: 820 });
+    await page.goto('/threads/');
+    await expectThreads(page, TITLES);
+    expect(await page.evaluate(() => window.innerWidth)).toBe(1180);
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+    const composer = page.locator('[data-space-composer] [data-composer-expanded]');
+    await expect(composer).toHaveCSS('margin-inline-start', '16px');
+    await expect(composer).toHaveCSS('margin-inline-end', '16px');
+  });
+
   test('Send and the destination picker stay reachable on a short screen', async ({ page }) => {
     await page.goto('/threads/');
     await expectThreads(page, TITLES);
