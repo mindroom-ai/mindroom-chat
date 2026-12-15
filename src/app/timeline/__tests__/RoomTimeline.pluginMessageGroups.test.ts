@@ -343,15 +343,15 @@ it('keeps the anchor chrome and reveals a previously absorbed tail on a permalin
 });
 
 it.each([
-  { variant: 'human replies', sender: '@person:example.org', liveEventIds: ['$head', '$tail'] },
-  { variant: 'agent replies', sender: agent, liveEventIds: [] },
+  { variant: 'human replies', sender: '@person:example.org', liveGroups: [['$head', '$tail']] },
+  { variant: 'agent replies', sender: agent, liveGroups: [] },
   {
     variant: 'human replies in a fork prefix',
     sender: '@person:example.org',
     forkAt: '$fork-point',
-    liveEventIds: [],
+    liveGroups: [],
   },
-])('checks controls for grouped $variant', async ({ sender, forkAt, liveEventIds }) => {
+])('checks controls for grouped $variant', async ({ sender, forkAt, liveGroups }) => {
   const Message = await getMessage();
   const { Message: RealMessage } = await importRealMessage();
   const { MidTurnLiveChip } = await import('../../messages/agent-run/MidTurnLiveChip');
@@ -376,8 +376,8 @@ it.each([
   });
   try {
     expect(
-      rowView.root.findAllByType(MidTurnLiveChip).map(({ props }) => props.eventId as string)
-    ).toEqual(liveEventIds);
+      rowView.root.findAllByType(MidTurnLiveChip).map(({ props }) => props.eventIds as string[])
+    ).toEqual(liveGroups);
     const anchorRow = rowView.root.find(
       (node) => node.type === 'div' && node.props['data-message-id'] === '$head'
     );

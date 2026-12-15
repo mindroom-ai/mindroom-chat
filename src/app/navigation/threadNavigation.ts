@@ -41,6 +41,7 @@ export type NavigateRoomThreadDirect = (
 export type NavigateRoomThreadOptions = NavigateOptions & {
   returnToOrigin?: boolean;
   preserveOverviewOrigin?: boolean;
+  overviewCard?: RoomThreadExitTarget['overviewCard'];
 };
 
 /** Electron has browser history controls at any width; phones keep a one-step swipe/Back. */
@@ -136,8 +137,15 @@ const resolveReplacementOverviewOrigin = (
     pending?.roomId === roomId &&
     isRoomInThreadOverview(mx, roomToParents, directRooms, roomId, pending.exitPath)
   ) {
-    const { exitPath, useHistoryBack, sessionId, overviewHistoryIndex } = pending;
-    return { exitPath, useHistoryBack, sessionId, overviewHistoryIndex, returnToOrigin: true };
+    const { exitPath, useHistoryBack, sessionId, overviewHistoryIndex, overviewCard } = pending;
+    return {
+      exitPath,
+      useHistoryBack,
+      sessionId,
+      overviewHistoryIndex,
+      returnToOrigin: true,
+      ...(overviewCard && { overviewCard }),
+    };
   }
   return resolveInheritableOverviewOrigin(route, roomId, sessionId);
 };
@@ -174,7 +182,7 @@ export const navigateToRoomThread = ({
   isNativeIOSDevice = isNativeIOS,
   getSessionId = () => getActiveSession()?.sessionId,
 }: RoomThreadNavigationOptions): void => {
-  const { returnToOrigin, preserveOverviewOrigin, ...navigateOpts } = opts ?? {};
+  const { returnToOrigin, preserveOverviewOrigin, overviewCard, ...navigateOpts } = opts ?? {};
   const routerOpts: NavigateOptions | undefined = opts ? navigateOpts : undefined;
   const inherited =
     preserveOverviewOrigin && overviewRoute
@@ -202,7 +210,9 @@ export const navigateToRoomThread = ({
           threadId,
           useHistoryBack: !isNativeIOSDevice(),
           sessionId: getSessionId(),
-          ...(returnToOrigin ? { returnToOrigin: true } : {}),
+          ...(returnToOrigin
+            ? { returnToOrigin: true, ...(overviewCard && { overviewCard }) }
+            : {}),
           ...(overviewHistoryIndex === undefined ? {} : { overviewHistoryIndex }),
         }
       : undefined;

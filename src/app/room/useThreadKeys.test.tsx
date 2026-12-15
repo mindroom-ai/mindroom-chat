@@ -85,13 +85,11 @@ afterEach(() => {
 });
 
 describe('useThreadKeys', () => {
-  it('moves the focus into the cards and through them', () => {
+  it('moves focus into the list but leaves focused-card stepping to the list itself', () => {
     mount();
     expect(press('nextThread')).toBe(true);
     expect(document.activeElement).toBe(card('$a'));
-    expect(press('nextThread')).toBe(true);
-    expect(document.activeElement).toBe(card('$b'));
-    expect(press('previousThread')).toBe(true);
+    expect(press('nextThread')).toBe(false);
     expect(document.activeElement).toBe(card('$a'));
     expect(onOpenThread).not.toHaveBeenCalled();
   });
@@ -115,6 +113,21 @@ describe('useThreadKeys', () => {
     mount();
     expect(press('nextThread')).toBe(true);
     expect(document.activeElement).toBe(card('$c'));
+  });
+
+  it('steps from the room list container but not from a list control', () => {
+    mount('$b');
+    const view = area.querySelector<HTMLElement>('[data-compact-room-view]')!;
+    view.tabIndex = -1;
+    view.focus();
+    expect(press('nextThread')).toBe(true);
+    expect(document.activeElement).toBe(card('$c'));
+
+    const control = document.createElement('button');
+    view.append(control);
+    control.focus();
+    expect(press('previousThread')).toBe(false);
+    expect(document.activeElement).toBe(control);
   });
 
   it('goes one level in: to the cards, then into the focused card', () => {
