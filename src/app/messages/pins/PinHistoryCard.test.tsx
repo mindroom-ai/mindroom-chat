@@ -63,7 +63,17 @@ it('refreshes a mounted preview after a room timeline reset that missed the reda
   fetch.mockResolvedValue({
     ...raw(),
     content: {},
-    unsigned: { redacted_because: { event_id: '$delete' } },
+    unsigned: {
+      redacted_because: {
+        type: 'm.room.redaction',
+        event_id: '$delete',
+        room_id: ROOM,
+        sender: AUTHOR,
+        origin_server_ts: 2,
+        content: { redacts: TARGET },
+        unsigned: {},
+      },
+    },
   });
   await act(async () => {
     room.emit(RoomEvent.TimelineReset, room, new EventTimelineSet(room), false);
