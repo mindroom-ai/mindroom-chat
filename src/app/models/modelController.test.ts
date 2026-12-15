@@ -1859,7 +1859,7 @@ describe('shared model discovery', () => {
     await flush();
     expect(h.snapshot()).toMatchObject({ inherited: [{ entity: 'helper', model: 'fast' }] });
   });
-  it('drops the room cache when a command finds its runtime device gone', async () => {
+  it('restores fresh room offers after a stale-device command is refused before sending', async () => {
     const h = setup();
     await h.discover(undefined, h.room, '$earlier');
     h.controller.subscribe(h.room, '$root', () => {});
@@ -1869,6 +1869,18 @@ describe('shared model discovery', () => {
     await flush();
     expect(h.send).not.toHaveBeenCalled();
     expect(h.snapshot('$new').eligible).toBe(false);
+
+    h.devices.get(router)!.set('NEXT', h.device(router, 'NEXT', 'curve-next'));
+    h.controller.subscribe(h.room, '$sibling', () => {});
+    await flush();
+    h.response(h.request(), {}, { senderCurve25519KeyBase64: 'curve-next' });
+    await flush();
+    expect(h.snapshot()).toMatchObject({
+      runtime: { deviceId: 'NEXT' },
+      canMutate: true,
+      selectionUnknown: true,
+    });
+    expect(h.send).not.toHaveBeenCalled();
   });
   it('starts counting failures again after an answer', async () => {
     const h = setup();
@@ -2114,6 +2126,41 @@ describe('model mutation acknowledgement', () => {
     h.controller.resetToRoomDefault(h.room, '$root');
     await flush();
     expect(h.send).toHaveBeenCalledTimes(2);
+  });
+  it('keeps Retry visible after a sibling refreshes the offer during mutation recovery', async () => {
+    const h = setup();
+    (await h.discover(undefined, h.room, '$earlier'))();
+    h.controller.subscribe(h.room, '$root', () => {});
+    h.controller.selectModel(h.room, '$root', 'fast');
+    await flush();
+    await vi.advanceTimersByTimeAsync(12000);
+    const { error } = h.snapshot();
+    expect(error).toContain('Model selection unconfirmed');
+
+    h.controller.subscribe(h.room, '$earlier', () => {});
+    await flush();
+    h.response(h.request(), { selection: { override: 'reset', inherited: [] } });
+    await flush();
+    for (const delay of [0, 3000, 10000, 30000, 60000]) {
+      await vi.advanceTimersByTimeAsync(12000 + delay);
+    }
+    expect(h.snapshot()).toMatchObject({
+      eligible: true,
+      canMutate: false,
+      loading: false,
+      selectionUnknown: true,
+      override: null,
+      inherited: [],
+      error,
+    });
+    h.controller.resetToRoomDefault(h.room, '$root');
+    await flush();
+    expect(h.send).toHaveBeenCalledOnce();
+    h.controller.refresh(h.room, '$root');
+    await flush();
+    h.response(h.request());
+    await flush();
+    expect(h.snapshot()).toMatchObject({ canMutate: true, error: undefined });
   });
   it('keeps mutation recovery across inactive scope eviction pressure after a settled send', async () => {
     const h = setup();
@@ -2551,6 +2598,32 @@ describe('model mutation acknowledgement', () => {
     expect(h.controller.getThreadModelOverrides(h.room.roomId, '$root')).toEqual([
       { runtimeId: h.snapshot().runtime?.id, override: 'fast' },
     ]);
+  });
+  it('does not pin the old runtime after a room-offer command is rejected', async () => {
+    const h = setup();
+    (await h.discover(undefined, h.room, '$earlier'))();
+    const leave = h.controller.subscribe(h.room, '$root', () => {});
+    h.controller.selectModel(h.room, '$root', 'fast');
+    await flush();
+    h.ack({ status: 'rejected', override: undefined, error: 'Selection denied' });
+    await flush();
+    expect(h.snapshot()).toMatchObject({ error: 'Selection denied', selectionUnknown: true });
+    leave();
+
+    h.devices.set(router, new Map([['NEXT', h.device(router, 'NEXT', 'curve-next')]]));
+    h.mx.emit(CryptoEvent.DevicesUpdated, [router], false);
+    h.controller.subscribe(h.room, '$earlier', () => {});
+    await flush();
+    h.response(h.request(), {}, { senderCurve25519KeyBase64: 'curve-next' });
+    await flush();
+
+    h.controller.subscribe(h.room, '$root', () => {});
+    expect(h.snapshot()).toMatchObject({
+      runtime: { deviceId: 'NEXT' },
+      canMutate: true,
+      selectionUnknown: true,
+    });
+    expect(h.send).toHaveBeenCalledOnce();
   });
   it('sends reset explicitly for an unknown selection and leaves rejection available for retry', async () => {
     const h = setup();

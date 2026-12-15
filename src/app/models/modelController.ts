@@ -97,6 +97,7 @@ type Scope = {
    */
   confirming?: Query;
   command?: Command;
+  /** The SDK send, held until it settles. Preflight owns only `command`. */
   send?: Command;
 };
 type Query = {
@@ -153,6 +154,7 @@ const RETRY_DELAYS = [3000, 10000, 30000, 60000];
 const STALE_ATTEMPTS = 5;
 const DISCOVERY_BUSY = 'Model discovery is busy. Try again.';
 const DISCOVERY_UNAVAILABLE = 'Model discovery unavailable. Retry or use !model.';
+const SELECTION_UNAVAILABLE = 'Model selection unavailable. Retry or use !model.';
 const isDiscoveryError = (error?: string): boolean =>
   error === DISCOVERY_BUSY || error === DISCOVERY_UNAVAILABLE;
 const threadChoice = ({ runtime, response }: Catalog): [string, string | null] => [
@@ -300,7 +302,7 @@ export class ModelController {
     return live.length === 1 ? live[0] : undefined;
   }
 
-  private roomSeed(room: Room, threadId?: string, catalogOnly = false, chosenRuntimeId?: string) {
+  private roomSeed(room: Room, threadId?: string, catalogOnly = false) {
     const cached =
       catalogOnly || !validThreadId(threadId)
         ? undefined
@@ -310,16 +312,12 @@ export class ModelController {
         (threadId || supports) && hasJoinedModelAgent(this.mx, room, runtime, agentUserIds)
     );
     const offer = threadId ? this.liveOffer(kept) : undefined;
-    const runtime =
-      offer && (!chosenRuntimeId || chosenRuntimeId === offer.runtime.id)
-        ? offer.runtime
-        : undefined;
     const single = offer ?? (kept.length === 1 ? kept[0] : undefined);
     return {
       kept,
       eligible: kept.length > 0,
       // A chooser still needs the thread's own catalogs.
-      runtime,
+      runtime: offer?.runtime,
       runtimes: single ? [single.runtime] : [],
       models: single?.models ?? [],
       inherited:
@@ -328,20 +326,16 @@ export class ModelController {
   }
 
   private reseed(scope: Scope): void {
-    const { kept, ...seed } = this.roomSeed(
-      scope.room,
-      scope.threadId,
-      scope.catalogOnly,
-      scope.chosenRuntimeId
-    );
+    const { kept, ...seed } = this.roomSeed(scope.room, scope.threadId, scope.catalogOnly);
     scope.kept = kept;
     if (!seed.eligible && !scope.snapshot.eligible) return;
     const { runtime, selectionUnknown } = scope.snapshot;
-    const sameRuntime = !!seed.runtime && seed.runtime.id === runtime?.id;
+    const knownSelection =
+      seed.runtime && seed.runtime.id === runtime?.id && !selectionUnknown && !scope.needsRefresh;
     this.publish(scope, {
       ...seed,
-      ...(scope.threadId && !sameRuntime && { override: null, reasoning: null }),
-      selectionUnknown: seed.runtime && (!sameRuntime || selectionUnknown) ? true : undefined,
+      ...(scope.threadId && !knownSelection && { override: null, reasoning: null }),
+      selectionUnknown: seed.runtime && !knownSelection ? true : undefined,
     });
   }
 
@@ -703,7 +697,9 @@ export class ModelController {
   private syncRoomSeeds(roomId: string, source?: Scope): void {
     for (const scope of this.scopes.values()) {
       if (scope === source || !scope.threadId || scope.room.roomId !== roomId) continue;
-      if (!scope.catalogs.size && !scope.needsRefresh) this.reseed(scope);
+      // Refresh the available choices even while a mutation blocks using them. Ordinary catalog
+      // revalidation still keeps its last selection until this thread answers.
+      if (!scope.catalogs.size && scope.needsRefresh !== 'catalog') this.reseed(scope);
     }
   }
 
@@ -1010,7 +1006,6 @@ export class ModelController {
       });
       return;
     }
-    if (!scope.catalogs.size) scope.chosenRuntimeId = runtime.id;
     this.cancelQuery(scope);
     scope.generation += 1;
     const command: Command = {
@@ -1026,7 +1021,6 @@ export class ModelController {
       timer: setTimeout(() => this.uncertain(command), MODEL_TIMEOUT),
     };
     scope.command = command;
-    scope.send = command;
     this.publish(scope, { pending: true, loading: false, error: undefined });
     void this.sendCommand(command);
   }
@@ -1057,10 +1051,10 @@ export class ModelController {
         !this.offersChoice(scope, operation, command.model, command.level)
       ) {
         clearTimeout(command.timer);
-        scope.command = scope.send = undefined;
+        scope.command = undefined;
         this.publish(scope, {
           pending: false,
-          error: 'Model selection unavailable. Retry or use !model.',
+          error: SELECTION_UNAVAILABLE,
         });
         this.refreshScope(scope);
         return;
@@ -1079,6 +1073,7 @@ export class ModelController {
       } as RoomMessageEventContent;
       // The client scheduler already retries a dropped connection within its window; sending
       // the command again afterwards could change the model long after it was chosen.
+      scope.send = command;
       const result = await this.mx.sendMessage(scope.room.roomId, scope.threadId!, content);
       if (!this.currentCommand(command)) return;
       command.eventId = result.event_id;
@@ -1253,10 +1248,13 @@ export class ModelController {
     const { scope } = command;
     clearTimeout(command.timer);
     scope.command = undefined;
-    scope.needsRefresh = 'mutation';
+    const mayHaveSent = scope.send === command || command.eventId !== undefined;
+    if (mayHaveSent) scope.needsRefresh = 'mutation';
     this.publish(scope, {
       pending: !!scope.send,
-      error: 'Model selection unconfirmed. Try again once the models reload.',
+      error: mayHaveSent
+        ? 'Model selection unconfirmed. Try again once the models reload.'
+        : SELECTION_UNAVAILABLE,
     });
     this.refresh(scope.room, scope.threadId);
   }
@@ -1268,7 +1266,7 @@ export class ModelController {
     scope.generation += 1;
     // A fresh room offer can restore the available choices, but never settle a thread mutation
     // or revalidate a thread selection we previously learned from discovery.
-    if (scope.command || scope.send) scope.needsRefresh = 'mutation';
+    if (scope.send || scope.command?.eventId) scope.needsRefresh = 'mutation';
     else if (scope.catalogs.size) scope.needsRefresh ??= 'catalog';
     if (scope.command) clearTimeout(scope.command.timer);
     scope.command = undefined;
