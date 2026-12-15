@@ -18,8 +18,8 @@ import { revealDirectionControls } from '../ui/directional';
 import { IconButton } from '../ui/glass/GlassPrimitives';
 import { KitButton } from '../ui/kit/Button';
 import { CopyIcon } from '../rich-text/code/CodeBlockIcons';
-import { renderPromptText } from '../rich-text/promptText';
 import { ConfirmBar } from '../schedules/ConfirmBar';
+import { PromptPreview } from '../schedules/PromptPreview';
 import { RowSubtitle } from '../schedules/RowSubtitle';
 import * as s from '../schedules/roomSchedules.css';
 import type { RoomTrigger } from './roomTriggersApi';
@@ -213,8 +213,6 @@ function TriggerDrawer({
   const isAlive = useAlive();
 
   const promptText = trigger.prompt?.trim() ? trigger.prompt : undefined;
-  const longPrompt =
-    promptText !== undefined && (promptText.length > 180 || promptText.split('\n').length > 3);
   const showDeleteBar = trigger.canManage && (confirmDelete || mutation?.kind === 'delete');
   const isBusy = Boolean(busy) || undefined;
   const expiredOff = isExpiredOff(trigger, now);
@@ -279,34 +277,17 @@ function TriggerDrawer({
           {script?.lastErrorMessage && <> · {isolated(script.lastErrorMessage)}</>}
         </Text>
       )}
-      {promptText && (
-        <div className={s.PromptWell} role="region" aria-label={t('roomTriggers.prompt')}>
-          <Text
-            id={`${id}-prompt`}
-            as="p"
-            size="T300"
-            dir="auto"
-            className={classNames(s.Prompt, longPrompt && !promptExpanded && s.PromptClamped)}
-          >
-            {renderPromptText(promptText)}
-          </Text>
-          {longPrompt && (
-            <button
-              ref={promptToggleRef}
-              type="button"
-              className={s.PromptToggle}
-              aria-controls={`${id}-prompt`}
-              aria-expanded={promptExpanded}
-              onClick={() => {
-                pendingPromptReveal.current = promptExpanded;
-                setPromptExpanded(!promptExpanded);
-              }}
-            >
-              {t(promptExpanded ? 'roomSchedules.showLessPrompt' : 'roomSchedules.showFullPrompt')}
-            </button>
-          )}
-        </div>
-      )}
+      <PromptPreview
+        id={id}
+        label={t('roomTriggers.prompt')}
+        prompt={promptText}
+        expanded={promptExpanded}
+        onExpandedChange={(expanded) => {
+          pendingPromptReveal.current = !expanded;
+          setPromptExpanded(expanded);
+        }}
+        toggleRef={promptToggleRef}
+      />
       <div className={s.ActionsRow}>
         <div className={s.ActionsPrimary}>
           {onOpenThread && (

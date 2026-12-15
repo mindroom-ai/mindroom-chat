@@ -92,7 +92,9 @@ describe('RoomTriggersDialog', () => {
     i18next.addResource('bn', 'translation', 'roomTriggers.filterLabel', 'ট্রিগার ফিল্টার');
     try {
       await i18next.changeLanguage('bn');
-      renderDialog({ triggers: [makeTrigger(), makeTrigger({ triggerId: 'off', enabled: false })] });
+      renderDialog({
+        triggers: [makeTrigger(), makeTrigger({ triggerId: 'off', enabled: false })],
+      });
       const filters = within(screen.getByRole('group', { name: 'ট্রিগার ফিল্টার' }));
       const active = filters.getByRole('button', { name: 'Active ১', pressed: true });
       const off = filters.getByRole('button', { name: 'Off ১', pressed: false });
