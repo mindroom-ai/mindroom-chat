@@ -1,5 +1,4 @@
 import {
-  ChangeEvent,
   KeyboardEvent,
   ReactNode,
   RefObject,
@@ -9,9 +8,10 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Box, Icon, Icons, Input, Text, config } from 'folds';
+import { Box, Icon, Icons, Text, config } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { MenuItem } from '../ui/glass/GlassPrimitives';
+import { TextField } from '../ui/kit/TextField';
 import { PageNavContent, PageNavHeader } from '../ui/page/Page';
 import { useKeyDown } from '../lib/hooks/useKeyDown';
 import {
@@ -24,7 +24,6 @@ import { shortcutAttributes } from '../shortcuts/ShortcutKeys';
 import type { SettingsSearchResult } from './settingsSearchIndex';
 import {
   SettingsMenuList,
-  SettingsSearchClear,
   SettingsSearchField,
   SettingsSearchHeader,
   SettingsSearchKey,
@@ -167,17 +166,16 @@ export function SettingsSearch({
       {formatShortcut('settingsSearch')}
     </kbd>
   );
-  // Under a phone's title bar the field is that bar's second row, not a header of its own. Its
-  // fill is the cards' color, which stands apart from the dialog's own nearly opaque surface.
+  // On a phone the field is the title bar's second row, not a separate header.
   const field = (
     <PageNavHeader as={title ? 'div' : 'header'} outlined={false} className={SettingsSearchHeader}>
-      <Input
+      <TextField
         ref={fieldRef}
         value={query}
-        onChange={(event: ChangeEvent<HTMLInputElement>) => onQueryChange(event.target.value)}
+        onChange={(event) => onQueryChange(event.target.value)}
         onKeyDown={handleKeyDown}
         placeholder={placeholder}
-        aria-label={placeholder}
+        ariaLabel={placeholder}
         role="combobox"
         aria-expanded={searching}
         aria-controls={searching ? listId : undefined}
@@ -187,26 +185,12 @@ export function SettingsSearch({
         type="search"
         autoComplete="off"
         spellCheck={false}
-        variant="Surface"
-        size="300"
-        radii="400"
         before={<Icon size="50" src={Icons.Search} />}
-        after={
-          query !== '' ? (
-            <button
-              type="button"
-              className={SettingsSearchClear}
-              aria-label={t('commandPalette.clearSearch')}
-              onClick={() => {
-                onQueryChange('');
-                fieldRef.current?.focus();
-              }}
-            >
-              <Icon size="50" src={Icons.Cross} aria-hidden />
-            </button>
-          ) : (
-            keyCap
-          )
+        after={query === '' ? keyCap : undefined}
+        clear={
+          query !== ''
+            ? { label: t('commandPalette.clearSearch'), onClear: () => onQueryChange('') }
+            : undefined
         }
         className={SettingsSearchField}
       />

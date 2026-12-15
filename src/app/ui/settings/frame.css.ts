@@ -1,8 +1,8 @@
 import { createVar, fallbackVar, globalStyle, keyframes, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { InsetField, SheetFooter, SheetTitleBar } from '../DialogChrome.css';
+import { SheetFooter, SheetTitleBar } from '../DialogChrome.css';
 import { Main as TileBody } from '../SettingTile.css';
-import { ClearButton } from '../kit/Fields.css';
+import { ClearButton, Field, textFieldInset } from '../kit/Fields.css';
 import { surfaceContainer } from '../styles/Glass.css';
 import { COMPACT_SETTINGS, ScopeLabel, ScopeLine } from './scopeLabel.css';
 import { SequenceCardStyle } from './styles.css';
@@ -53,7 +53,11 @@ export const SettingsNav = style({
     [DESKTOP]: {
       selectors: { '&&': { inlineSize: `min(${toRem(264)}, 34%)`, borderInlineEnd: HAIRLINE } },
     },
-    [OPAQUE]: { backgroundImage: 'none', backgroundColor: color.Background.Container },
+    [OPAQUE]: {
+      vars: { [paneHeaderFill]: color.Background.Container },
+      backgroundImage: 'none',
+      backgroundColor: color.Background.Container,
+    },
   },
 });
 
@@ -84,11 +88,7 @@ globalStyle(
   { opacity: config.opacity.P400 }
 );
 
-/**
- * A row of a settings menu (and of the search results and Logout): 32 px tall and 4 px from the
- * next, 8 px from its edge to the icon, as in the search field, and 8 px from the icon to the name.
- * The keyboard's focus ring is drawn inside the row, so it never covers the rows beside it.
- */
+/** Shared icon/text insets and inset focus ring; each menu sets its own row height. */
 export const SettingsMenuRow = style({
   selectors: {
     '&&': {
@@ -138,9 +138,9 @@ globalStyle(`${SettingsNavRow}[aria-pressed="true"] > span`, {
 export const SettingsMenuGroupLabel = style({
   paddingInline: config.space.S100,
   textTransform: 'uppercase',
-  letterSpacing: '0.06em',
   fontWeight: config.fontWeight.W600,
   overflowWrap: 'anywhere',
+  selectors: { '&:dir(ltr)': { letterSpacing: '0.06em' } },
 });
 
 export const SettingsMenuGroup = style({
@@ -195,48 +195,27 @@ export const SettingsSearchHeader = style([
   },
 ]);
 
-// Outrank Folds' own focus shadow regardless of stylesheet order.
-const SEARCH_FOCUS = '&&&:has(> input:focus-visible)';
+globalStyle(`${SettingsSearchHeader} > ${Field}`, { flexGrow: 1 });
 
-/** An inset keyboard ring that contrasts with the field without changing its footprint. */
-export const SettingsSearchField = style([
-  InsetField,
-  {
-    flexGrow: 1,
-    minInlineSize: 0,
-    selectors: {
-      '&&': { backgroundColor: color.Background.Container },
-      [SEARCH_FOCUS]: {
-        boxShadow: `inset 0 0 0 ${config.borderWidth.B600} ${color.Primary.Main}`,
-      },
-    },
-    '@media': {
-      [DESKTOP]: { selectors: { '&&': { minBlockSize: toRem(36) } } },
-      '(forced-colors: active)': {
-        selectors: {
-          [SEARCH_FOCUS]: {
-            outline: `${config.borderWidth.B600} solid Highlight`,
-            outlineOffset: `calc(-1 * ${config.borderWidth.B600})`,
-          },
-        },
-      },
+/** Align the magnifier with menu icons and keep the field's keyboard ring on an opaque fill. */
+export const SettingsSearchField = style({
+  vars: { [textFieldInset]: config.space.S200 },
+  selectors: {
+    '&&&&': { backgroundColor: color.Background.Container },
+    '&&&:has(> input:focus-visible)': {
+      boxShadow: `inset 0 0 0 ${config.borderWidth.B600} ${color.Primary.Main}`,
     },
   },
-]);
+  '@media': { [DESKTOP]: { minBlockSize: toRem(36) } },
+});
 
-globalStyle(`${SettingsSearchField} input::placeholder`, {
+globalStyle(`${SettingsSearchField}${SettingsSearchField} > input::placeholder`, {
   color: color.Background.OnContainer,
   opacity: 1,
 });
-
-export const SettingsSearchClear = style([
-  ClearButton,
-  {
-    '@media': {
-      '(pointer: coarse)': { selectors: { '&&': { inlineSize: '44px', blockSize: '100%' } } },
-    },
-  },
-]);
+globalStyle(`${SettingsSearchField} > ${ClearButton}`, {
+  '@media': { '(pointer: coarse)': { inlineSize: '44px', blockSize: '44px' } },
+});
 
 /** The `/` key cap at the end of the empty search field. */
 export const SettingsSearchKey = style({

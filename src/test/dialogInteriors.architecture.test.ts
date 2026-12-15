@@ -266,7 +266,6 @@ const legacy = {
   'schedules/RoomSchedulesDialog.tsx': { Button: 3, NativeButton: 1 },
   'server-admin/CopyInvitation.tsx': { Button: 1 },
   'server-admin/InviteDialog.tsx': { Button: 3, TextArea: 1, ActionBar: 1 },
-  'settings/SettingsSearch.tsx': { Input: 1 },
   'shell/AppErrorBoundary.tsx': { Button: 1 },
   'shell/ClientRoot.tsx': { Button: 5 },
   'shell/ConfigConfig.tsx': { Button: 1 },
