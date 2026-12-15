@@ -10,6 +10,7 @@ vi.mock('./Modal500.css', () => ({
   PhoneInsetOverlayCenter: 'center-phone-inset',
   PhoneOverlayCenter: 'center-phone-fill',
   PhoneModal: 'modal-phone-fill',
+  WithNestedPicker: 'modal-with-nested-picker',
 }));
 vi.unmock('./glass/GlassPrimitives');
 vi.mock('focus-trap-react', async (importOriginal) => {

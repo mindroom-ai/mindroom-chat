@@ -221,4 +221,18 @@ describe('QuickAccountMenu', () => {
       document.querySelector('[data-popout-position]')?.getAttribute('data-popout-anchor')
     ).toBe('340,6');
   });
+
+  it('follows a replacement anchor without waiting for a resize', () => {
+    setViewportHeight(360);
+    const { anchor } = anchorAt(6, 340);
+    const replacement = anchorAt(26, 300).anchor;
+    const { rerender } = render(<QuickAccountMenu anchor={anchor} others={[BOB, CAROL]} below />);
+
+    rerender(<QuickAccountMenu anchor={replacement} others={[BOB, CAROL]} below />);
+
+    expect(quickMenu().style.maxBlockSize).toMatch(/^min\(278px,/);
+    expect(
+      document.querySelector('[data-popout-position]')?.getAttribute('data-popout-anchor')
+    ).toBe('300,26');
+  });
 });

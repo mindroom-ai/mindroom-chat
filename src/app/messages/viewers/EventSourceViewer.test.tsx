@@ -68,7 +68,7 @@ vi.mock('./EventSourceViewer.css', () =>
       'EventSourceViewer',
       'FilterCount',
       'FilterGroup',
-      'FilterInput',
+      'FilterField',
       'FoldButton',
       'FoldPill',
       'MatchMark',
@@ -354,10 +354,25 @@ describe('EventSourceViewer', () => {
     expect(byLabel(r, 'Collapse body').props.disabled).toBe(true);
     expect(byLabel(r, 'Collapse string').props.disabled).toBe(true);
 
+    const filterGroup = r.root.findByProps({ className: 'FilterGroup' });
     const stopNonEmpty = vi.fn();
     const preventNonEmpty = vi.fn();
+    for (const composition of [{ nativeEvent: { isComposing: true } }, { keyCode: 229 }]) {
+      act(() => {
+        filterGroup.props.onKeyDown({
+          ...composition,
+          key: 'Escape',
+          stopPropagation: stopNonEmpty,
+          preventDefault: preventNonEmpty,
+        });
+      });
+      expect(stopNonEmpty).not.toHaveBeenCalled();
+      expect(preventNonEmpty).not.toHaveBeenCalled();
+      expect(r.root.findByType('input').props.value).toBe('ceramic probes');
+    }
+
     act(() => {
-      r.root.findByType('input').props.onKeyDown({
+      filterGroup.props.onKeyDown({
         key: 'Escape',
         stopPropagation: stopNonEmpty,
         preventDefault: preventNonEmpty,
@@ -369,7 +384,7 @@ describe('EventSourceViewer', () => {
 
     const stopEmpty = vi.fn();
     act(() => {
-      r.root.findByType('input').props.onKeyDown({
+      filterGroup.props.onKeyDown({
         key: 'Escape',
         stopPropagation: stopEmpty,
         preventDefault: vi.fn(),

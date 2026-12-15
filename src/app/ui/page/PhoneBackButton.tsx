@@ -1,9 +1,9 @@
-import { Icon, IconButton, Icons, Tooltip, Text, config, toRem } from 'folds';
+import { Icon, IconButton, Icons, config, toRem } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
-import { TooltipProvider } from '../directional';
 import { previousHistoryPathname } from '../../routes/historyStack';
+import { IconTooltip } from '../IconTooltip';
 import { BackTarget } from './PhoneBackButton.css';
 
 export type PhoneBackButtonProps = (
@@ -44,15 +44,7 @@ function BackChevron({ label, onBack }: { label: string; onBack: () => void }) {
   // like the view switch's: an iOS back chevron, not a small arrow.
   const chevron = toRem(32);
   return (
-    <TooltipProvider
-      position="Bottom"
-      offset={4}
-      tooltip={
-        <Tooltip>
-          <Text size="T200">{label}</Text>
-        </Tooltip>
-      }
-    >
+    <IconTooltip label={label} size="T200">
       {(anchorRef) => (
         <IconButton
           ref={anchorRef}
@@ -72,7 +64,7 @@ function BackChevron({ label, onBack }: { label: string; onBack: () => void }) {
           />
         </IconButton>
       )}
-    </TooltipProvider>
+    </IconTooltip>
   );
 }
 

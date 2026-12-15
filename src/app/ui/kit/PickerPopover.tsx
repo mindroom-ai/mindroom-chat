@@ -86,7 +86,13 @@ function TrappedPicker({
         setReturnFocus: () => triggerRef.current ?? false,
         fallbackFocus: () => contentRef.current ?? document.body,
         escapeDeactivates: (event) => stopPropagation(event) && dismiss(),
-        clickOutsideDeactivates: (event) => !isOpener(event) && dismiss(),
+        clickOutsideDeactivates: (event) => {
+          if (isOpener(event)) return false;
+          // The transparent PopOut backdrop is not a focus destination. Keep its press from
+          // blurring the opener as the picker releases focus back to its parent.
+          if (event.target === contentRef.current?.closest('[data-popout]')) event.preventDefault();
+          return dismiss();
+        },
         allowOutsideClick: isOpener,
       }}
     >
@@ -121,10 +127,12 @@ function TrappedPicker({
 export function PickerPopover({
   trigger,
   open,
+  popoutClassName,
   ...props
 }: Omit<Parameters<typeof TrappedPicker>[0], 'contentRef' | 'triggerWidth'> & {
   trigger: ReactNode;
   open: boolean;
+  popoutClassName?: string;
 }) {
   const { triggerRef, close } = props;
   const contentRef = useRef<HTMLDivElement>(null);
@@ -137,6 +145,7 @@ export function PickerPopover({
       offset={4}
       anchor={anchor}
       data-owns-focus=""
+      className={popoutClassName}
       content={
         anchor && <TrappedPicker {...props} contentRef={contentRef} triggerWidth={anchor.width} />
       }

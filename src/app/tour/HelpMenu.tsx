@@ -1,12 +1,4 @@
-import {
-  useCallback,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useState,
-  type FocusEvent,
-  type MouseEvent,
-} from 'react';
+import { useId, useLayoutEffect, type FocusEvent, type MouseEvent } from 'react';
 import classNames from 'classnames';
 import { FocusTrap } from 'focus-trap-react';
 import { Button, Icon, IconButton, Icons, Text, type IconSrc } from 'folds';
@@ -20,6 +12,7 @@ import { ShortcutHint, shortcutAttributes } from '../shortcuts/ShortcutKeys';
 import { PopOut } from '../ui/directional';
 import { Line, Menu, MenuItem } from '../ui/glass/GlassPrimitives';
 import { useMenuBehaviour } from '../ui/glass/menuBehaviour';
+import { useViewportMenuPlacement } from '../ui/useViewportMenuPlacement';
 import { useContextualTip } from './useContextualTip';
 import * as css from './HelpMenu.css';
 
@@ -35,9 +28,6 @@ const GUIDES: readonly (readonly [step: GuideStep, level: TourLevel, icon: IconS
   ['views', 'full', Icons.Category],
   ['activity', 'full', Icons.Bell],
 ];
-
-const VIEWPORT_CAP =
-  'calc(100dvh - 1rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))';
 
 type HelpMenuProps = {
   /** The trigger button this popover opens from; clicking it again toggles closed. */
@@ -66,27 +56,7 @@ export function HelpMenu({ anchor, below = false, onClose }: HelpMenuProps) {
     return () => setHelpMenuOpen(false);
   }, [setHelpMenuOpen]);
 
-  const measure = useCallback(
-    () => ({
-      anchorRect: anchor.getBoundingClientRect(),
-      viewportHeight: document.documentElement.clientHeight || window.innerHeight,
-    }),
-    [anchor]
-  );
-  const [{ anchorRect, viewportHeight }, setMeasured] = useState(measure);
-  useLayoutEffect(() => {
-    const onResize = () => setMeasured(measure());
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, [measure]);
-
-  const maxBlockSize = useMemo(() => {
-    if (viewportHeight <= 0) return VIEWPORT_CAP;
-    const available = below
-      ? Math.max(viewportHeight - anchorRect.bottom, anchorRect.top) - 16
-      : Math.max(anchorRect.bottom, viewportHeight - anchorRect.top) - 8;
-    return available > 0 ? `min(${Math.floor(available)}px, ${VIEWPORT_CAP})` : VIEWPORT_CAP;
-  }, [anchorRect, viewportHeight, below]);
+  const { anchorRect, maxBlockSize } = useViewportMenuPlacement(anchor, below);
 
   const showFocusedItem = (event: FocusEvent<HTMLElement>) =>
     event.target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
