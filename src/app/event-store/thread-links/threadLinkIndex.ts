@@ -288,8 +288,11 @@ function createThreadLinkIndex(mx: MatrixClient) {
     if (!cacheOnly && !observed && entry?.withholdOriginal) entry.withholdOriginal = false;
     if (owned && !isUnreadableYet(owned) && (owned === incoming || !isChatCacheEvent(owned))) {
       held.observed.add(owned);
-      if (entry?.withholdOriginal === undefined) detached.delete(key);
-      else delete entry.copy;
+      // Registering a cache model with the SDK does not replace a server copy.
+      if (!entry?.copy || !isChatCacheEvent(owned) || isChatCacheEvent(entry.copy)) {
+        if (entry?.withholdOriginal === undefined) detached.delete(key);
+        else delete entry.copy;
+      }
     } else if (type !== MINDROOM_THREAD_LINK && (!cacheOnly || !entry?.copy)) {
       // Only non-SDK copies need a strong reference. Bound it across the entire session.
       const next = entry ?? {};

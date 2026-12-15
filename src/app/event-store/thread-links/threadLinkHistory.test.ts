@@ -592,46 +592,58 @@ describe('previously observed links on a cold destination', () => {
     }
   );
 
-  it('does not revive an unchecked backlink when Compact registers a cached root after replay', async () => {
-    const original = text(cite, 'No citation');
-    const next = cold({ citations: [original] });
-    const { mx, room, sessionId, controller } = next;
-    await rememberThreadLinkPointers(
-      sessionId,
-      roomId,
-      { events: [cite, destination], manualRoots: [] },
-      () => true
-    );
-    next.open();
-    const index = threadLinkIndex(mx);
-    await vi.waitFor(() => {
-      expect(index.event(roomId, cite)?.getOriginalContent().body).toBe(original.content.body);
-    });
-    expect(room.getKnownEvent(cite)).toBeUndefined();
-    expect(next.evidence(destination)).toBeUndefined();
+  it.each([false, true])(
+    'keeps the verified body when Compact registers a cached root (citation: %s)',
+    async (confirmed) => {
+      const original = text(
+        cite,
+        confirmed ? `See https://matrix.to/#/${roomId}/${target}` : 'No citation'
+      );
+      const next = cold({ citations: [original] });
+      const { mx, room, sessionId, controller } = next;
+      await rememberThreadLinkPointers(
+        sessionId,
+        roomId,
+        { events: [cite, destination], manualRoots: [] },
+        () => true
+      );
+      next.open();
+      const index = threadLinkIndex(mx);
+      await vi.waitFor(() => {
+        expect(index.event(roomId, cite)?.getOriginalContent().body).toBe(original.content.body);
+      });
+      expect(room.getKnownEvent(cite)).toBeUndefined();
+      const verified = index.event(roomId, cite);
+      const expectVerifiedEvidence = () => {
+        if (confirmed) expect(next.evidence(destination)).toMatchObject([expected[1]]);
+        else expect(next.evidence(destination)).toBeUndefined();
+      };
+      expectVerifiedEvidence();
 
-    await saveRoomEventsToCache(sessionId, roomId, [
-      {
-        ...original,
-        unsigned: {
-          'm.relations': {
-            'm.replace': {
-              ...edit,
-              content: {
-                ...edit.content,
-                'm.new_content': { ...original.content, body: citation.content.body },
+      await saveRoomEventsToCache(sessionId, roomId, [
+        {
+          ...original,
+          unsigned: {
+            'm.relations': {
+              'm.replace': {
+                ...edit,
+                content: {
+                  ...edit.content,
+                  'm.new_content': { ...original.content, body: citation.content.body },
+                },
               },
             },
           },
         },
-      },
-    ]);
-    await loadRoomStandaloneRoots({ room, sessionId, signal: controller.signal });
+      ]);
+      await loadRoomStandaloneRoots({ room, sessionId, signal: controller.signal });
 
-    expect(room.getKnownEvent(cite)?.replacingEvent()?.getId()).toBe(edit.event_id);
-    index.flush();
-    expect(next.evidence(destination)).toBeUndefined();
-  });
+      expect(room.getKnownEvent(cite)?.replacingEvent()?.getId()).toBe(edit.event_id);
+      index.flush();
+      expect(index.event(roomId, cite)).toBe(verified);
+      expectVerifiedEvidence();
+    }
+  );
 
   it('keeps a published SDK citation through a failed check and stale cache pagination', async () => {
     const session = await observeWarm();
