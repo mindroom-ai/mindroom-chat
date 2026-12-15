@@ -260,8 +260,8 @@ for (const direction of ['ltr', 'rtl'] as const) {
       await row.hover();
       await options.hover();
       expect(await box(toggle)).toEqual(rest);
-      const menu = await box(options);
-      expect(direction === 'ltr' ? menu.right : -menu.left).toBeLessThanOrEqual(
+      const trigger = await box(options);
+      expect(direction === 'ltr' ? trigger.right : -trigger.left).toBeLessThanOrEqual(
         direction === 'ltr' ? rest.left : -rest.right
       );
       await parent.focus();
@@ -273,6 +273,19 @@ for (const direction of ['ltr', 'rtl'] as const) {
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');
       await expect(child).toBeHidden();
       await expect(parent).not.toHaveAttribute('aria-current', 'page');
+
+      await options.click();
+      const menu = page.getByRole('menu');
+      await expect(menu).toBeVisible();
+      const panel = await box(menu);
+      const disclosure = await box(toggle);
+      expect(
+        direction === 'ltr' ? panel.left - disclosure.right : disclosure.left - panel.right,
+        'the open options menu clears the toggle'
+      ).toBeGreaterThanOrEqual(0);
+      await page.keyboard.press('Escape');
+      await expect(menu).toBeHidden();
+
       await parent.click();
       await expect(parent).toHaveAttribute('aria-current', 'page');
     });

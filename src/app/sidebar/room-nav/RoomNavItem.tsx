@@ -404,6 +404,7 @@ export function RoomNavItem({
         spaceId={spaceId}
         removeFromSpaceId={removeFromSpaceId}
         shown={showOptions}
+        buttonAnchorRef={branch ? rowRef : undefined}
         anchor={optionsAnchor}
         onAnchorChange={setOptionsAnchor}
         showDialog={showDialog}
