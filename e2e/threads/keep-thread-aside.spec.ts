@@ -1,10 +1,12 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { getHomeserver, getPrimaryCredentials, hasPrimaryCredentials } from '../env';
 import { expectLoggedInShellStable, loginWithPassword } from '../helpers/auth';
+import { registerDisposableUser } from '../helpers/disposableAccounts';
 import {
   addRoomToSpace,
   createPrivateRoom,
   createPrivateSpace,
+  joinRoom,
   loginToMatrix,
   sendRoomMessage,
 } from '../helpers/matrix';
@@ -34,6 +36,17 @@ const drag = async (page: Page, source: Locator, { header = false, cancel = fals
   await expect(dropZone).toHaveCount(0);
 };
 
+const replyContent = (root: string, body: string) => ({
+  msgtype: 'm.text',
+  body,
+  'm.relates_to': {
+    rel_type: 'm.thread',
+    event_id: root,
+    is_falling_back: true,
+    'm.in_reply_to': { event_id: root },
+  },
+});
+
 const replyTo = async (target: Locator) => {
   await target.hover();
   await target.getByRole('button', { name: 'Reply', exact: true }).click();
@@ -53,7 +66,19 @@ for (const scope of ['global', 'space'] as const) {
       credentials.password
     );
     const source = `Paper workshop ${scope}`;
-    const roomA = await createPrivateRoom(homeserver, accessToken, { name: source });
+    const writer =
+      scope === 'global'
+        ? await registerDisposableUser(
+            `ink_writer_${Date.now().toString(36)}`,
+            'test-paper-ink-only',
+            { homeserver }
+          )
+        : undefined;
+    const roomA = await createPrivateRoom(homeserver, accessToken, {
+      name: source,
+      invite: writer ? [writer.userId] : undefined,
+    });
+    if (writer) await joinRoom(homeserver, writer.accessToken, roomA);
     const roomB = await createPrivateRoom(homeserver, accessToken, {
       name: `Ink workshop ${scope}`,
     });
@@ -72,16 +97,15 @@ for (const scope of ['global', 'space'] as const) {
       const ids = [];
       for (let i = 1; i <= length; i += 1) {
         ids.push(
-          await sendRoomMessage(homeserver, accessToken, roomId, {
-            msgtype: 'm.text',
-            body: `${title} note ${i}\n${'Examples of paper and ink on the drawing board. '.repeat(7)}`,
-            'm.relates_to': {
-              rel_type: 'm.thread',
-              event_id: root,
-              is_falling_back: true,
-              'm.in_reply_to': { event_id: root },
-            },
-          })
+          await sendRoomMessage(
+            homeserver,
+            accessToken,
+            roomId,
+            replyContent(
+              root,
+              `${title} note ${i}\n${'Examples of paper and ink on the drawing board. '.repeat(7)}`
+            )
+          )
         );
       }
       return { root, ids };
@@ -116,12 +140,18 @@ for (const scope of ['global', 'space'] as const) {
       await expect(row(side(page), b.ids[1]!)).toBeVisible();
       await side(page).getByRole('button', { name: 'Close thread', exact: true }).click();
       await expect(side(page)).toHaveCount(0);
-      await card(page, b.root).focus();
-      await page.keyboard.press('ControlOrMeta+Enter');
-      await expect(row(side(page), b.ids[1]!)).toBeVisible();
-      await side(page).getByRole('button', { name: 'Close thread', exact: true }).click();
-      await expect(side(page)).toHaveCount(0);
     }
+    await card(page, b.root).click({ modifiers: ['ControlOrMeta'] });
+    await expect(row(side(page), b.ids[1]!)).toBeVisible();
+    await expect(page).toHaveURL(listUrl);
+    await side(page).getByRole('button', { name: 'Close thread', exact: true }).click();
+    await expect(side(page)).toHaveCount(0);
+    await card(page, b.root).focus();
+    await page.keyboard.press('ControlOrMeta+Enter');
+    await expect(row(side(page), b.ids[1]!)).toBeVisible();
+    await expect(page).toHaveURL(listUrl);
+    await side(page).getByRole('button', { name: 'Close thread', exact: true }).click();
+    await expect(side(page)).toHaveCount(0);
 
     await card(page, a.root).click();
     await expect(main(page)).toHaveAttribute('data-filled', 'true');
@@ -181,7 +211,36 @@ for (const scope of ['global', 'space'] as const) {
     await expect(side(page)).toHaveCount(1);
     await expect(keep).toHaveCount(0);
     await expect(main(page).getByText('notes.txt', { exact: true })).toHaveCount(0);
-    if (scope === 'global') {
+    if (writer) {
+      // A new reply arrives below the side reader's viewport. Escape there acknowledges A,
+      // not the addressed B. Both the request URL and Matrix's receipt scope must name A.
+      const update = 'Try a thinner sheet of paper';
+      const sync = page.waitForResponse(
+        async (response) =>
+          response.ok() &&
+          new URL(response.url()).pathname.endsWith('/sync') &&
+          (await response.text()).includes(update)
+      );
+      const tail = await sendRoomMessage(
+        homeserver,
+        writer.accessToken,
+        roomA,
+        replyContent(a.root, update)
+      );
+      await sync;
+      await composer(side(page)).focus();
+      const receipt = page.waitForResponse((response) => {
+        const path = decodeURIComponent(new URL(response.url()).pathname);
+        return (
+          response.ok() &&
+          path.includes(`/rooms/${roomA}/receipt/`) &&
+          path.endsWith(`/${tail}`) &&
+          (response.request().postDataJSON() as { thread_id?: string } | null)?.thread_id === a.root
+        );
+      });
+      await page.keyboard.press('Escape');
+      await receipt;
+      await expect(row(main(page), b.ids[1]!)).toBeVisible();
       await replyTo(row(main(page), b.ids[1]!));
       await composer(main(page)).fill('B separate ink draft');
     }

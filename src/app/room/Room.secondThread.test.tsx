@@ -38,12 +38,13 @@ import { importBeforeTests } from '../../test/utils/importBeforeTests';
 const { mx, room, state } = vi.hoisted(() => {
   const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
   const members = [{ membership: 'join', userId: '@alice:example.org', name: 'Alice' }];
+  const route: { origin?: Record<string, unknown> } = {};
   return {
     state: {
+      ...route,
       members,
       config: {},
       thread: undefined as string | undefined,
-      origin: undefined,
       view: undefined as RoomViewProps | undefined,
       inView: undefined as React.ReactNode,
       second: undefined as SecondThreadControl | undefined,

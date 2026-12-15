@@ -111,10 +111,13 @@ describe('useSecondThread', () => {
 
   it('rejects an unconfirmed root; a Keep does not clear itself before the route leaves', () => {
     const { mx } = fixture();
+    const initialProps: { main?: typeof r1; locationKey: string } = {
+      main: r1,
+      locationKey: 'thread',
+    };
     const { result, rerender } = renderHook(
-      ({ main, locationKey }: { main?: typeof r1; locationKey: string }) =>
-        useSecondThread({ mx, scope: global, main, locationKey }),
-      { initialProps: { main: r1, locationKey: 'thread' } }
+      ({ main, locationKey }) => useSecondThread({ mx, scope: global, main, locationKey }),
+      { initialProps }
     );
     act(() => result.current.open({ ...r2, rootId: '~draft' }));
     expect(result.current.thread).toBeUndefined();

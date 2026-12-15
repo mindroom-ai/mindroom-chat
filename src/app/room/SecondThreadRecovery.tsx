@@ -2,6 +2,7 @@ import { Box, Button, Icon, IconButton, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 
+import { useThreadTitle } from '../threads/fork/ThreadForkDivider';
 import { IconTooltip } from '../ui/IconTooltip';
 import { SplitIcon } from '../ui/panels/panelIcons';
 import * as css from './SecondThreadRecovery.css';
@@ -19,10 +20,7 @@ export function SecondThreadRecovery({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const root = room.getThread(threadId)?.rootEvent ?? room.findEventById(threadId);
-  const body: unknown = root && root.getContent().body;
-  const name =
-    typeof body === 'string' && body.trim() ? body.trim().slice(0, 80) : room.name || room.roomId;
+  const name = useThreadTitle(room, threadId, undefined, undefined);
   return (
     <Box className={css.Recovery} data-testid="second-thread-recovery" alignItems="Center">
       <Button
@@ -34,7 +32,7 @@ export function SecondThreadRecovery({
       >
         <Icon src={SplitIcon} size="100" />
         <Text truncate size="T200">
-          {name}
+          <bdi>{name}</bdi>
         </Text>
       </Button>
       <IconTooltip label={t('thread.close')}>
