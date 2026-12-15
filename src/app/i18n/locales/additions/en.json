@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "Custom"
+    }
+  },
   "threadFilter": {
     "layout": "Thread layout",
     "list": "List",

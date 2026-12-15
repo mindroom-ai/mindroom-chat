@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "사용자 지정"
+    }
+  },
   "threadFilter": {
     "layout": "스레드 레이아웃",
     "list": "목록",

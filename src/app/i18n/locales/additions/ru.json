@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "Пользовательская"
+    }
+  },
   "threadFilter": {
     "layout": "Вид списка обсуждений",
     "list": "Список",

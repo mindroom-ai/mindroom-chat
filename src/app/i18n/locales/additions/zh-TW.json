@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "自訂"
+    }
+  },
   "threadFilter": {
     "layout": "討論串版面",
     "list": "清單",

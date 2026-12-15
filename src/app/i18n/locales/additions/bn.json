@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "কাস্টম"
+    }
+  },
   "threadFilter": {
     "layout": "থ্রেডের বিন্যাস",
     "list": "তালিকা",

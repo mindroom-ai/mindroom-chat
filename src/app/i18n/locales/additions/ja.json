@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "カスタム"
+    }
+  },
   "threadFilter": {
     "layout": "スレッドのレイアウト",
     "list": "リスト",

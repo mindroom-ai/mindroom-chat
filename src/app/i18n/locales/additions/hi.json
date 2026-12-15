@@ -1,4 +1,9 @@
 {
+  "options": {
+    "themeName": {
+      "custom": "कस्टम"
+    }
+  },
   "threadFilter": {
     "layout": "थ्रेड का लेआउट",
     "list": "सूची",

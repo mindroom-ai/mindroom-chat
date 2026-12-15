@@ -217,6 +217,8 @@ the page shows the object URL's bytes as a PDF whatever type its blob carries.
 For any other URL it is undefined, as the app's own PDF viewer shows none.
 A browser without a PDF viewer of its own (`navigator.pdfViewerEnabled` false, as in Android's WebView and Chrome on Android) shows an empty frame there, so the app offers only a PDF's download in such a browser, and a plugin can check that flag the same way.
 
+When a deployment's `custom` theme is active, `useThemeName()` returns its base kind (`light` or `dark`); use `useThemePalette()` for its actual colors.
+
 #### Panels that move
 
 For a side panel with `frame: 'own'` that moves in and out as the room's panels do (they move only beside the conversation, not while they fill the room or on a phone), `ui` also has `usePanelPresence()`, the panel's place among the room's side panels, undefined outside one: its `phase`, `shown` (there as the room showed, so it does not move in), `enter` (just opened), `swap` (opened in another panel's place) or `exit` (closing);
