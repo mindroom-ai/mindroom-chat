@@ -1036,6 +1036,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       silentRuns,
       hiddenIds: threadHiddenIds,
       wrapChars,
+      foldedBodyPx: env.foldedBodyPx,
       readingLayout,
       coarsePointer,
       getRowTimelineSet: timelineSetForRow,
@@ -1047,6 +1048,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   }, [
     coarsePointer,
     env.compactLayout,
+    env.foldedBodyPx,
     feature.matchMessageLink,
     feature.showUrlPreview,
     mx,

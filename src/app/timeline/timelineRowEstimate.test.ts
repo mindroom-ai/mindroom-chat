@@ -409,6 +409,20 @@ describe('message row estimation', () => {
     }
   );
 
+  it.each([8, 9])('prices %i saturated lines at the current fold, even on cache hits', (lines) => {
+    const message = ev({ content: text(seq(lines, (i) => `line ${i + 1}`)) });
+    for (const foldedBodyPx of [176, 220, 132, 176]) {
+      const layout = { ...FINE, foldedBodyPx };
+      expect(continuedH(message, layout)).toBe(8 + foldedBodyPx);
+    }
+  });
+
+  it('does not enlarge unsaturated text or agent replies with the fold', () => {
+    const layout = { ...FINE, foldedBodyPx: 220 };
+    expect(continuedH(ev({ content: text(seq(7, () => 'line')) }), layout)).toBe(8 + 154);
+    expect(continuedH(agentEv('$long', text(seq(12, () => 'line'))), layout)).toBe(8 + 264);
+  });
+
   it('handles plain text, edits, reactions, folded human vs full agent replies, and media', () => {
     const short = ev({ id: '$short', content: text('hello') });
     expect(continuedH(short)).toBe(8 + 22);

@@ -249,6 +249,8 @@ type Layout = {
   coarse: boolean;
   showToolCalls: boolean;
   expandAll: boolean;
+  foldedBodyPx: number;
+  hasInlinePastes: boolean;
 };
 
 const estimateToolWorkPx = (
@@ -314,6 +316,8 @@ export type MessageRowEstimateOptions = {
   coarsePointer?: boolean;
   showToolCalls?: boolean;
   expandAll?: boolean;
+  foldedBodyPx?: number;
+  hasInlinePastes?: boolean;
   timelineSet?: Pick<EventTimelineSet, 'relations'> & Partial<Pick<EventTimelineSet, 'room'>>;
   longTextCacheOwner?: object;
   urlPreviewCacheOwner?: object;
@@ -432,7 +436,7 @@ const priceMessageRow = ({
     isPollRelationEventType(type)
   )
     return 0;
-  const { compact, wrapChars: wrap, coarse, expandAll } = layout;
+  const { compact, wrapChars: wrap, coarse, expandAll, foldedBodyPx, hasInlinePastes } = layout;
   const base = compact ? ROW.compact : ROW.base;
   if (isPollStartEventType(type)) {
     if (event.isRedacted?.() || event.isDecryptionFailure?.()) return base + LINE_PX;
@@ -448,7 +452,7 @@ const priceMessageRow = ({
   }
   const workflow = isAgent ? parseWorkflowRunCard(content) : null;
   if (workflow) return isLiveWorkflowRunStatus(workflow.status) ? 140 : 52;
-  const inFull = alwaysExpanded || (hasSidecar && expandAll);
+  const inFull = alwaysExpanded || expandAll || hasInlinePastes;
   const maxLines = inFull ? MAX_LINES : FOLDED_BODY_MAX_LINES;
   const html =
     customHtml(content) ??
@@ -471,10 +475,12 @@ const priceMessageRow = ({
         )
       : innerPx + minCard;
   }
-  const cap = inFull ? MAX_LINES * LINE_PX : FOLDED_BODY_PX;
+  const cap = inFull ? MAX_LINES * LINE_PX : foldedBodyPx;
   // Sidecars put both the body and its previews inside the same fold.
-  if (hasSidecar) return base + Math.min(innerPx + previewPx, cap);
-  return base + Math.min(innerPx, cap) + previewPx;
+  if (hasSidecar) innerPx += previewPx;
+  // Saturating the bounded line scan reaches the fold even when zoom makes it taller.
+  if (!inFull && innerPx >= FOLDED_BODY_PX) innerPx = cap;
+  return base + Math.min(innerPx, cap) + (hasSidecar ? 0 : previewPx);
 };
 
 type RowEstimate = PollEstimateState & {
@@ -510,6 +516,8 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
   const {
     compact,
     wrapChars = COL.wrap,
+    foldedBodyPx = FOLDED_BODY_PX,
+    hasInlinePastes = false,
     timelineSet,
     longTextCacheOwner,
     urlPreviewCacheOwner,
@@ -547,7 +555,15 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
     typeRelCount,
     bundledEdit,
   ];
-  const layoutKey = [compact, wrapChars, coarse, showToolCalls, expandAll];
+  const layoutKey = [
+    compact,
+    wrapChars,
+    coarse,
+    showToolCalls,
+    expandAll,
+    foldedBodyPx,
+    hasInlinePastes,
+  ];
   const key = [...messageKey, ...editKey, ...layoutKey, urlPreviewCacheOwner, matchMessageLink];
   const sender = event.getSender() ?? undefined;
   const cachedSidecar = (src: LongTextSource | undefined) =>
@@ -620,7 +636,15 @@ const resolveRowEstimate = (event: MatrixEvent, opts: MessageRowEstimateOptions)
       : NO_PREVIEWS;
   const previewRaws = cachedPreviews(previewUrls);
   const previewPx = estimateUrlPreviewRowPx(previewUrls, previewRaws, wrapChars * COL.charPx);
-  const layout: Layout = { compact, wrapChars, coarse, showToolCalls, expandAll };
+  const layout: Layout = {
+    compact,
+    wrapChars,
+    coarse,
+    showToolCalls,
+    expandAll,
+    foldedBodyPx,
+    hasInlinePastes,
+  };
   const px = priceMessageRow({
     event,
     content,

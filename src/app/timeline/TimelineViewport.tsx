@@ -40,6 +40,7 @@ import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { useSyncEngine } from '../event-store/engine';
 import { useSettingValue } from '../preferences/useSettingValue';
 import { MessageLayout, settingsAtom } from '../preferences/settings';
+import { MESSAGE_COLLAPSED_MAX_HEIGHT_EM } from '../messages/layout/config';
 import { prefetchSettingsAtom } from '../event-store/engine/prefetchSettings';
 import { sanitizePrefetchDepth } from '../event-store/engine/prefetchPolicy';
 import { useStateEvent } from '../matrix/hooks/useStateEvent';
@@ -131,6 +132,20 @@ export const useTimelineEnvironment = () => {
   const { navigatePath, navigateRoom, navigateRoomThread } = useRoomNavigate();
   const ignoredUsers = useIgnoredUsers();
   const ignoredUsersSet = useMemo(() => new Set(ignoredUsers), [ignoredUsers]);
+  const zoomSetting = useSettingValue(settingsAtom, 'pageZoom');
+  const pageZoom = Number.isFinite(zoomSetting) && zoomSetting > 0 ? zoomSetting : 100;
+  const foldedBodyPx = useMemo(() => {
+    const root = typeof document === 'undefined' ? undefined : document.documentElement;
+    const computed = root && getComputedStyle(root).fontSize;
+    const inlineSize = root?.style.fontSize;
+    // The fold inherits the root font. Back out the applied zoom, which may still be
+    // the previous setting until usePageZoom's effect runs.
+    const appliedZoom = (inlineSize?.endsWith('%') && parseFloat(inlineSize)) || 100;
+    const pxPerPercent = computed?.endsWith('px')
+      ? parseFloat(computed) / appliedZoom
+      : 16 / 100;
+    return MESSAGE_COLLAPSED_MAX_HEIGHT_EM * pxPerPercent * pageZoom;
+  }, [pageZoom]);
   const settings = {
     hideActivity: !!useSettingValue(settingsAtom, 'hideActivity'),
     hideMembershipEvents: !!useSettingValue(settingsAtom, 'hideMembershipEvents'),
@@ -157,6 +172,7 @@ export const useTimelineEnvironment = () => {
     navigateRoomThread,
     ignoredUsersSet,
     settings,
+    foldedBodyPx,
     compactLayout: settings.messageLayout === MessageLayout.Compact,
     filters,
   };
