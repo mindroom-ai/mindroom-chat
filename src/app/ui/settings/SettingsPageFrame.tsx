@@ -7,17 +7,6 @@ import { PageScroll } from '../page/PageScroll';
 import { PhoneBackButton } from '../page/PhoneBackButton';
 import { ScreenSize, useScreenSizeContext } from '../../lib/hooks/useScreenSize';
 
-import { SettingScopeLabel } from './SettingScopeLabel';
-import {
-  GlobalSettingsBody,
-  GlobalSettingsContent,
-  GlobalSettingsHeader,
-  GlobalSettingsPhoneHeader,
-  SettingsClose,
-  SettingsPageHeading,
-  SettingsPageIntro,
-} from './frame.css';
-
 /** The root label is present only in global Settings, including its image pack subview. */
 export const SettingsBreadcrumbRoot = createContext<{ label: string; id: string } | undefined>(
   undefined
@@ -27,8 +16,8 @@ type SettingsPageFrameProps = {
   title: string;
   requestClose: () => void;
   children: ReactNode;
-  /** Registry id of a setting whose scope applies to the entire global page. */
-  scopeId?: string;
+  /** An accessible summary that applies to the entire global page. */
+  summary?: ReactNode;
   /** The scrolling viewport, for pages with a virtual list. */
   scrollRef?: RefObject<HTMLDivElement | null>;
 };
@@ -125,7 +114,7 @@ function FrameHeader({ title, requestClose, global, phone, titleId }: FrameHeade
     return (
       <PageHeader
         balance
-        className={global ? GlobalSettingsPhoneHeader : undefined}
+        data-settings-header={global ? 'phone' : undefined}
         style={PHONE_HEADER_STYLE}
       >
         <PhoneBackButton onBack={requestClose} />
@@ -136,7 +125,7 @@ function FrameHeader({ title, requestClose, global, phone, titleId }: FrameHeade
 
   return (
     <PageHeader
-      className={global ? GlobalSettingsHeader : undefined}
+      data-settings-header={global ? 'desktop' : undefined}
       style={global ? undefined : HEADER_STYLE}
     >
       <SettingsBreadcrumb title={title} heading={false} />
@@ -144,8 +133,7 @@ function FrameHeader({ title, requestClose, global, phone, titleId }: FrameHeade
         label={t('featureUi.settings.emojisStickers.globalPacks.close')}
         onClick={requestClose}
         iconSize="100"
-        className={global ? SettingsClose : undefined}
-        style={global ? undefined : CLOSE_STYLE}
+        style={CLOSE_STYLE}
       />
     </PageHeader>
   );
@@ -157,12 +145,12 @@ export function SettingsPageFrame({
   requestClose,
   children,
   scrollRef,
-  scopeId,
+  summary,
 }: SettingsPageFrameProps) {
   const global = !!useContext(SettingsBreadcrumbRoot);
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
   const titleId = useId();
-  const scopeLabelId = scopeId && global ? `${titleId}-scope` : undefined;
+  const summaryId = summary && global ? `${titleId}-summary` : undefined;
 
   return (
     <Page>
@@ -180,25 +168,23 @@ export function SettingsPageFrame({
       >
         <PageContent
           data-settings-page={global ? 'global' : ''}
-          className={global ? GlobalSettingsContent : undefined}
           style={global ? undefined : CONTENT_COLUMN}
         >
           <Box
             direction="Column"
-            className={global ? GlobalSettingsBody : undefined}
             gap="700"
-            role={scopeLabelId ? 'group' : undefined}
-            aria-labelledby={scopeLabelId ? titleId : undefined}
-            aria-describedby={scopeLabelId}
+            role={summaryId ? 'group' : undefined}
+            aria-labelledby={summaryId ? titleId : undefined}
+            aria-describedby={summaryId}
           >
-            {global && (!phone || scopeId) && (
-              <Box direction="Column" gap="200" className={SettingsPageIntro}>
+            {global && (!phone || summary) && (
+              <Box direction="Column" gap="200" data-settings-intro="">
                 {!phone && (
-                  <Text as="h1" id={titleId} className={SettingsPageHeading}>
+                  <Text as="h1" id={titleId}>
                     {title}
                   </Text>
                 )}
-                {scopeId && <SettingScopeLabel id={scopeId} labelId={scopeLabelId} />}
+                {summary && <div id={summaryId}>{summary}</div>}
               </Box>
             )}
             {children}

@@ -33,17 +33,16 @@ const paneHeaderFill = createVar();
 
 // At rest the chrome should not saturate the tint under it a second time. Once
 // scrolled, give it a solid fill from its own pane so rows cannot read through.
-const SettingsGlassHeader = style({
-  selectors: {
-    '&&&&': {
-      backgroundColor: 'transparent',
-      backdropFilter: 'none',
-      WebkitBackdropFilter: 'none',
-    },
-    '&&&&[data-scrolled-beneath]': {
-      backgroundColor: fallbackVar(paneHeaderFill, surfaceContainer),
-    },
-  },
+const SettingsNavHeader = style({});
+const GLOBAL_HEADER = '[data-settings-modal] header[data-settings-header]';
+const NAV_HEADER = `${SettingsNavHeader}${SettingsNavHeader}${SettingsNavHeader}`;
+globalStyle(`${NAV_HEADER}, ${GLOBAL_HEADER}`, {
+  backgroundColor: 'transparent',
+  backdropFilter: 'none',
+  WebkitBackdropFilter: 'none',
+});
+globalStyle(`${NAV_HEADER}[data-scrolled-beneath], ${GLOBAL_HEADER}[data-scrolled-beneath]`, {
+  backgroundColor: fallbackVar(paneHeaderFill, surfaceContainer),
 });
 
 export const SettingsNav = style({
@@ -153,7 +152,7 @@ export const SettingsMenuList = style({
 
 export const SettingsMenuTitle = style([
   SheetTitleBar,
-  SettingsGlassHeader,
+  SettingsNavHeader,
   {
     selectors: {
       '&&': { height: 'auto', paddingInline: INSET },
@@ -175,7 +174,7 @@ export const SettingsMenuHeading = style({
 });
 
 export const SettingsSearchHeader = style([
-  SettingsGlassHeader,
+  SettingsNavHeader,
   {
     selectors: { '&&': { height: BAR, paddingInline: INSET } },
     '@media': {
@@ -274,59 +273,50 @@ globalStyle(`${SettingsNav} ${SettingsMenu}, ${SettingsNav} ${SettingsSearchResu
   '@media': { [DESKTOP]: { paddingInline: config.space.S200 } },
 });
 
-export const GlobalSettingsHeader = style([
-  SettingsGlassHeader,
-  {
-    selectors: { '&&': { minBlockSize: toRem(80), height: 'auto', paddingInline: CONTENT_INSET } },
-  },
-]);
-
-export const GlobalSettingsPhoneHeader = style([
-  SettingsGlassHeader,
-  {
-    '@media': { '(pointer: coarse)': { minBlockSize: '44px' } },
-  },
-]);
-globalStyle(`${GlobalSettingsPhoneHeader} > button`, {
-  '@media': { '(pointer: coarse)': { minInlineSize: '44px', minBlockSize: '44px' } },
-});
-
 export const SettingsClose = style({
   minInlineSize: toRem(32),
   minBlockSize: toRem(32),
 });
 
-export const GlobalSettingsBody = style({
-  '@media': { [COMPACT_SETTINGS]: { selectors: { '&&': { rowGap: config.space.S500 } } } },
+globalStyle(`[data-settings-modal] [data-settings-header="desktop"]`, {
+  minBlockSize: toRem(80),
+  height: 'auto',
+  paddingInline: CONTENT_INSET,
+});
+globalStyle(`[data-settings-header="phone"], [data-settings-header="phone"] > button`, {
+  '@media': { '(pointer: coarse)': { minBlockSize: '44px' } },
+});
+globalStyle(`[data-settings-header="phone"] > button`, {
+  '@media': { '(pointer: coarse)': { minInlineSize: '44px' } },
 });
 
-export const GlobalSettingsContent = style({
-  selectors: { '&&': { paddingBlockStart: config.space.S300, paddingInline: config.space.S400 } },
-  '@media': {
-    [DESKTOP]: {
-      selectors: { '&&': { paddingBlockStart: config.space.S100, paddingInline: CONTENT_INSET } },
-    },
-  },
+const GLOBAL_PAGE = '[data-settings-page="global"]';
+const PAGE_INTRO = '[data-settings-intro]';
+globalStyle(`[data-settings-modal] ${GLOBAL_PAGE}`, {
+  paddingBlockStart: config.space.S300,
+  paddingInline: config.space.S400,
+  '@media': { [DESKTOP]: { paddingBlockStart: config.space.S100, paddingInline: CONTENT_INSET } },
 });
-
-export const SettingsPageHeading = style({
+globalStyle(`${GLOBAL_PAGE} > div`, {
+  '@media': { [COMPACT_SETTINGS]: { rowGap: config.space.S500 } },
+});
+globalStyle(`${PAGE_INTRO} > h1`, {
   fontSize: toRem(38),
   lineHeight: 1.15,
   fontWeight: config.fontWeight.W700,
   overflowWrap: 'anywhere',
 });
-
-export const SettingsPageIntro = style({
+globalStyle(PAGE_INTRO, {
   '@media': { [COMPACT_SETTINGS]: { paddingInline: config.space.S400 } },
 });
-globalStyle(`${SettingsPageIntro} > ${ScopeLabel}`, {
+globalStyle(`${PAGE_INTRO} ${ScopeLabel}`, {
   fontSize: toRem(14),
   lineHeight: toRem(22),
   alignItems: 'center',
   gap: config.space.S200,
   opacity: config.opacity.P400,
 });
-globalStyle(`${SettingsPageIntro} > ${ScopeLabel} > svg`, { marginBlockStart: 0 });
+globalStyle(`${PAGE_INTRO} ${ScopeLabel} > svg`, { marginBlockStart: 0 });
 
 /** Set on the content of every settings page by SettingsPageFrame. */
 const SETTINGS_PAGE = '[data-settings-page]';
@@ -371,9 +361,8 @@ globalStyle(`${SETTINGS_PAGE} [data-settings-heading]`, {
   marginBlockEnd: config.space.S200,
 });
 
-const GLOBAL_PAGE = '[data-settings-page="global"]';
 const GLOBAL_HEADING = `${GLOBAL_PAGE} [data-settings-heading]`;
-const GLOBAL_TILE = `${GLOBAL_PAGE} [data-sequence-card] > :has(> ${TileBody})`;
+const GLOBAL_TILE = `${GLOBAL_PAGE} [data-sequence-card] > [data-setting-id]`;
 
 globalStyle(GLOBAL_HEADING, {
   fontSize: toRem(18),
@@ -393,7 +382,7 @@ globalStyle(GLOBAL_TILE, {
   paddingBlock: config.space.S400,
   '@media': { [COMPACT_SETTINGS]: { paddingBlock: config.space.S300 } },
 });
-globalStyle(`${GLOBAL_TILE} + :has(> ${TileBody})::before`, {
+globalStyle(`${GLOBAL_TILE} + [data-setting-id]::before`, {
   content: '""',
   position: 'absolute',
   insetBlockStart: 0,
@@ -402,7 +391,7 @@ globalStyle(`${GLOBAL_TILE} + :has(> ${TileBody})::before`, {
   borderBlockStart: HAIRLINE,
   pointerEvents: 'none',
 });
-globalStyle(`${GLOBAL_TILE} > ${TileBody} > [id$="-title"]`, {
+globalStyle(`${GLOBAL_PAGE} ${TileBody} > [id$="-title"]`, {
   fontSize: toRem(16),
   lineHeight: toRem(22),
   fontWeight: config.fontWeight.W600,

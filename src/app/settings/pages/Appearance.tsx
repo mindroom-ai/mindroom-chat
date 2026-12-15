@@ -21,6 +21,7 @@ import { SettingsPageFrame, type SettingsPageProps } from '../../ui/settings/Set
 import { SettingsSection } from '../../ui/settings/SettingsSection';
 import { AdvancedFold } from '../../ui/settings/AdvancedFold';
 import { ChoiceButton } from '../../ui/settings/ChoiceButton';
+import { SettingScopeLabel } from '../../ui/settings/SettingScopeLabel';
 import { AppearanceChoice } from './Appearance.css';
 
 export const LAYOUT_CHOICES = [
@@ -238,7 +239,7 @@ export function Appearance({ requestClose }: SettingsPageProps) {
     <SettingsPageFrame
       title={t('settings.general.appearance.sectionTitle')}
       requestClose={requestClose}
-      scopeId="systemTheme"
+      summary={<SettingScopeLabel id="systemTheme" />}
     >
       <ThemeSection />
       <SettingsSection title={t('featureUi.settings.sections.display')}>

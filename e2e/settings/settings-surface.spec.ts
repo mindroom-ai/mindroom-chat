@@ -146,6 +146,7 @@ const surfaceOf = (dialog: Locator) =>
       alpha,
       // A dialog with a flat title bar blurs the page in its ::after layer instead.
       filter: [style, getComputedStyle(element, '::after')]
+        .filter((css) => css.display !== 'none')
         .map((css) => css.backdropFilter || css.getPropertyValue('-webkit-backdrop-filter'))
         .join(' '),
     };

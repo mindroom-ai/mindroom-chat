@@ -94,10 +94,15 @@ const exerciseSlash = async (page: Page) => {
   await expect(field).toBeFocused();
   await expect(field).toHaveValue('');
 
-  const ring = await frame.evaluate((element) => getComputedStyle(element).boxShadow);
-  expect(ring).toContain('inset');
-  expect(ring).not.toBe(idleShadow);
-  expect(contrastRatio(computedRgb(ring), computedRgb(fill))).toBeGreaterThanOrEqual(3);
+  // Sample the finished ring: during the transition the browser may serialize an oklab mix.
+  await expect
+    .poll(async () => {
+      const ring = await frame.evaluate((element) => getComputedStyle(element).boxShadow);
+      if (ring === idleShadow || !ring.includes('inset') || !/rgba?\(|color\(srgb /.test(ring))
+        return 0;
+      return contrastRatio(computedRgb(ring), computedRgb(fill));
+    })
+    .toBeGreaterThanOrEqual(3);
 
   // From a switch, which takes no text, as well.
   const systemTheme = setting(dialog, 'systemTheme').getByRole('switch');
