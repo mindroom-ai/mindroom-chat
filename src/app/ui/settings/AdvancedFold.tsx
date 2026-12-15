@@ -28,7 +28,6 @@ export function AdvancedFold({ children }: AdvancedFoldProps) {
 
   return (
     <Box direction="Column" gap="300">
-      {/* The chevron starts where the section headings and the cards' rows do. */}
       <Box className={AdvancedTrigger}>
         <Button
           variant="Secondary"

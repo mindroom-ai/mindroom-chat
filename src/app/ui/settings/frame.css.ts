@@ -75,8 +75,8 @@ export const RoomSettingsMenuTitle = style({
 });
 
 /**
- * The menu column's rows keep the inset from both of the column's edges: 8 px from the scrolling
- * list's own padding and these 4 px, so the open page's fill sits evenly in the column.
+ * Align menu rows with the surrounding chrome: 12 px from each edge, or 16 px on desktop
+ * global Settings.
  */
 export const SettingsMenu = style({
   flexGrow: 1,

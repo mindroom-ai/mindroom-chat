@@ -57,8 +57,8 @@ const ROOT_STYLE = { flexShrink: 0 };
 const PAGE_NAME_STYLE = { fontWeight: 500 };
 
 /**
- * "Settings / Appearance": the dialog's title, quiet, then the page; pages with a title bar of
- * their own (an emoji pack) show it too.
+ * The dialog's title and page name are separated by a chevron. Pages with their own title bar
+ * (such as an emoji pack) show this breadcrumb too.
  */
 export function SettingsBreadcrumb({
   title,
