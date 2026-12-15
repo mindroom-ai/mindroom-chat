@@ -180,7 +180,7 @@ export const keepUnthreadedReceiptEvents = (mx: MatrixClient): (() => void) => {
     rememberReceipts(event, room, mx.getUserId());
   const observe = (event: MatrixEvent) => {
     const room = mx.getRoom(event.getRoomId());
-    if (room) captureTargets(room, event);
+    if (room) captureReceiptTargets(room, event);
   };
   mx.prependListener(RoomEvent.Receipt, onReceipt);
   mx.prependListener(ClientEvent.Event, observe);
@@ -199,7 +199,8 @@ const namedEvents = new WeakMap<Room, NamedEvents>();
 /** Invalidates cached boundaries when hydration or a reset changes named events. */
 export const receiptEventsVersion = (room: Room): number => namedEvents.get(room)?.version ?? 0;
 
-const captureTargets = (room: Room, event: MatrixEvent) => {
+/** Capture evidence brought by timeline events or local cache hydration, never by reads. */
+export const captureReceiptTargets = (room: Room, event: MatrixEvent) => {
   const kept = namedEvents.get(room);
   if (!kept?.asked.size || event.status || !event.getId()) return;
   const targets = [...receiptTargetEvents(event.event)];
@@ -244,7 +245,7 @@ const namedEventsOf = (room: Room): NamedEvents | undefined => {
   };
   room.prependListener(RoomEvent.Timeline, (event, _room, _toStart, _removed, data) => {
     // A reply moves its thread's root in the lists of threads, which hold no event for lookups.
-    captureTargets(room, event);
+    captureReceiptTargets(room, event);
     if (holdsEvents(room, data.timeline.getTimelineSet())) countNamed(event);
   });
   room.prependListener(RoomEvent.LocalEchoUpdated, countNamed);
@@ -254,7 +255,7 @@ const namedEventsOf = (room: Room): NamedEvents | undefined => {
       kept.version += 1;
       const event = room.findEventById(eventId);
       if (event) {
-        captureTargets(room, event);
+        captureReceiptTargets(room, event);
         kept.held.add(eventId);
       } else kept.held.delete(eventId);
     }

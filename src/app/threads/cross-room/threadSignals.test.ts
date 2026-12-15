@@ -22,6 +22,7 @@ import { DAY_MS } from '../../event-store/threads/threadTimeFilter';
 import { isEventStreaming } from '../../event-store/threads/useThreadStreamingState';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { isAiRunStreaming } from '../../matrix/protocol/aiRun';
+import { keepUnthreadedReceiptEvents } from '../../matrix/receiptReadTs';
 import { getEditedEvent, getLatestMessageContent } from '../../matrix/room';
 import {
   FINISHED_AFTER_MS,
@@ -188,6 +189,28 @@ describe('readThreadSignals', () => {
       senderId: BOB,
       preview: { kind: 'text', text: 'Leave at 7:45 AM' },
     });
+  });
+
+  it('does not reopen a read checkpoint card on an older room-wide receipt', () => {
+    const mx = createClient({ baseUrl: 'https://example.org', userId: ME });
+    const room = new Room(ROOM_ID, mx, ME);
+    mx.reEmitter.reEmit(room, [RoomEvent.Receipt]);
+    keepUnthreadedReceiptEvents(mx);
+    const reply = event({ id: '$detached', ts: 3000 });
+    readUpTo(room, '$unknown-edit', 4000);
+    room.addReceipt(
+      new MatrixEvent({
+        type: 'm.receipt',
+        content: { $older: { [ReceiptType.Read]: { [ME]: { ts: 2000 } } } },
+      })
+    );
+    expect(room.getThread(ROOT)).toBeFalsy();
+    const count = (repliesRead: boolean) =>
+      readThreadSignals(room, ROOT, ME, NOW, undefined, { reply, repliesRead }).newCount;
+    expect(count(true)).toBe(0);
+    expect(count(false)).toBe(1);
+    readUpTo(room, '$detached', 4100);
+    expect(count(false)).toBe(0);
   });
 
   it('restores an offscreen unanswered question without masking a live answer or expiration', async () => {

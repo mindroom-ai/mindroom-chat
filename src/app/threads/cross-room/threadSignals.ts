@@ -418,7 +418,9 @@ export const readThreadSignals = (
   const isUnread = ({ event, finish }: Shown) => {
     // The projection checks new finishes on the preview, not on a waiting-only question.
     const projected = event === detached && (!finish || local?.reply);
-    if ((!thread || projected) && readState?.readUpToTs === undefined)
+    // Without a live thread, receipts can clear checkpoint unread, not reopen a read card.
+    if (!thread && local?.repliesRead === true) return false;
+    if (projected && readState?.readUpToTs === undefined)
       return local?.repliesRead !== true && event.getSender() !== userId;
     return event.getSender() !== userId && isAfterThreadReceipt(readState, event, finish);
   };

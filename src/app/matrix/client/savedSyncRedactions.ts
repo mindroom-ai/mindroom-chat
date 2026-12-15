@@ -224,6 +224,7 @@ export const keepRedactionsInSavedSync = (
 ): (() => void) => {
   let redactionSinceSave = false;
   let changeSinceSave = false;
+  let sawLiveSync = false;
   let saving = false;
   // The gap of a save requested while another one was still writing.
   let gapAfterThisOne: number | undefined;
@@ -331,6 +332,7 @@ export const keepRedactionsInSavedSync = (
   const takenEdits = new WeakMap<Room, number>();
   const onSync = (state: SyncBatchState) => {
     if (state !== SyncState.Syncing) return;
+    sawLiveSync = true;
     for (const key of redactedState.values()) key.awaitingAccumulation = false;
     mx.getRooms().forEach((room) => {
       const taken = room.redactedBundledEdits.size;
@@ -361,7 +363,11 @@ export const keepRedactionsInSavedSync = (
     if (document.visibilityState === 'hidden' && waiting !== undefined) requestSave(0);
   };
 
-  const stopReceiptStamps = onSavedReceiptTargetStamped(mx, () => requestSave(CHANGE_SAVE_GAP_MS));
+  const stopReceiptStamps = onSavedReceiptTargetStamped(mx, () => {
+    // Let the SDK save replay upgrades together with the first live batch.
+    if (sawLiveSync) requestSave(CHANGE_SAVE_GAP_MS);
+    else changeSinceSave = true;
+  });
   mx.on(ClientEvent.Event, onEvent);
   mx.on(ClientEvent.AccountData, onAccountData);
   mx.on(RoomEvent.AccountData, onRoomAccountData);

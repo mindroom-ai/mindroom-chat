@@ -9,6 +9,7 @@ import {
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { SyncAccumulator } from 'matrix-js-sdk/lib/sync-accumulator';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { adoptCachedThreadRoot } from '../../event-store/sdk/cachedThreadRoots';
 import { getThreadUnread } from '../../event-store/threads/roomThreadList';
 import { exactThreadReceiptState, keepUnthreadedReceiptEvents } from '../receiptReadTs';
 import { markThreadFinishAsRead } from '../../notifications/readReceipts';
@@ -389,6 +390,51 @@ describe('keepEveryReceiptInSavedSync', () => {
       exactThreadReceiptState(warm.room, READER, warm.second.id, { knownEvents: [loaded] })
         .readUpToTs
     ).toBe(2500);
+  });
+
+  it('saves a detached receipt target when a rootless thread adopts a cached bundle', async () => {
+    const sync = new SyncAccumulator();
+    const rootId = '$cached-root';
+    const targetId = '$cached-edit';
+    const receipt = receiptEvent(targetId, ReceiptType.Read, { ts: 5000, thread_id: rootId });
+    sync.accumulate(syncBatch('saved', [], [receipt]), true);
+    const restore = async (saved: SyncAccumulator) => {
+      const { room } = await connect(saved);
+      const thread = room.createThread(rootId, undefined, [message('$tail', 2300, rootId)], false);
+      await vi.waitFor(() => expect(thread.replyToEvent?.getId()).toBe('$tail'));
+      const events = saved.getJSON().roomsData.join[ROOM_ID]!.ephemeral.events;
+      trustSavedReceiptEvents(events);
+      room.addEphemeralEvents(events.map((raw) => new MatrixEvent(raw)));
+      return { room, thread };
+    };
+    const { room, thread } = await restore(sync);
+    expect(thread.rootEvent).toBeUndefined();
+    expect(getThreadUnread(thread, READER)).toBe(true);
+    expect(readSavedReceiptEventTs(receiptFrom(sync, targetId))).toBeUndefined();
+
+    const parent = message('$second-reply', 2200, rootId);
+    parent.event.unsigned = { 'm.relations': { 'm.replace': edit(targetId, 2400).event } };
+    const root = message(rootId, 2100);
+    root.event.unsigned = {
+      'm.relations': { 'm.thread': { count: 2, latest_event: parent.event } },
+    };
+    adoptCachedThreadRoot(room, root);
+    expect(thread.rootEvent).toBe(root);
+    expect(room.findEventById(targetId)).toBeUndefined();
+    expect(readSavedReceiptEventTs(receiptFrom(sync, targetId))).toBe(2400);
+
+    const saved = sync.getJSON(true);
+    const reload = new SyncAccumulator();
+    reload.accumulate(
+      { next_batch: saved.nextBatch, rooms: saved.roomsData } as Parameters<
+        SyncAccumulator['accumulate']
+      >[0],
+      true
+    );
+    const warm = await restore(reload);
+    expect(warm.thread.rootEvent).toBeUndefined();
+    expect(warm.room.findEventById(targetId)).toBeUndefined();
+    expect(getThreadUnread(warm.thread, READER)).toBe(false);
   });
 
   it('keeps the proven event time when a live unthreaded receipt shadows a replayed threaded one', async () => {
