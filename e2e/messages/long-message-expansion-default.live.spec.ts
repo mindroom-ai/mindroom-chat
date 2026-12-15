@@ -344,8 +344,7 @@ test.describe('live long-message expand-all and collapse-all', () => {
       await page.waitForTimeout(35);
     }
     await page.waitForTimeout(300);
-    const { appWrites, frames, threadCountStart, threadCountEnd } = await stopRideSampling(page);
-    const wheelSampling = { frames, threadCountStart, threadCountEnd };
+    const { appWrites, ...wheelSampling } = await stopRideSampling(page);
     const inputs = await wheelAudit.evaluate((stop) => stop());
     await wheelAudit.dispose();
     const realWheelEnd = await view();
@@ -428,7 +427,7 @@ test.describe('live long-message expand-all and collapse-all', () => {
     );
     expect(invalidWheelIntervals, 'Native motion is in whole upward notches').toEqual([]);
     expect(realWheelTravelPx).toBe(-realWheelInputPx);
-    const nativeMaxGapPx = Math.max(...frames.map(({ gapPx }) => gapPx));
+    const nativeMaxGapPx = Math.max(...wheelSampling.frames.map(({ gapPx }) => gapPx));
     expect(nativeMaxGapPx).toBeLessThan(FULL_RIDE_BUDGETS.maxGapPx);
   });
 });
