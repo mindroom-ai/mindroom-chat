@@ -2,6 +2,7 @@ import { EventType, RelationType, type MatrixClient, type MatrixEvent } from 'ma
 import { isRecord } from '../../lib/isRecord';
 import { isEventId } from '../../lib/matrixIds';
 import { matchesEnum } from '../../lib/matchesEnum';
+import { isClientClosed } from '../../matrix/client/closeClient';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { MINDROOM_THREAD_LINK } from '../../matrix/protocol/threadLinks';
 import { getEventTrustRoomId } from '../../matrix/protocol/untrustedContent';
@@ -252,6 +253,7 @@ function createThreadLinkIndex(mx: MatrixClient) {
     }
   };
   const record = (incoming: MatrixEvent) => {
+    if (isClientClosed(mx)) return;
     const roomId = getEventTrustRoomId(incoming);
     const id = incoming.getId();
     const room = roomId && mx.getRoom(roomId);

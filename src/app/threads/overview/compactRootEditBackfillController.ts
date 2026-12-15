@@ -11,6 +11,7 @@ import { afterNextPaint } from '../../lib/nextPaint';
 import type { PersistRoomEventCache } from '../../event-store/engine/enginePersistFacade';
 import { getLatestEdit } from '../../matrix/room';
 import { logEditDebug } from '../../matrix/protocol/editDebug';
+import { threadLinkIndex } from '../../event-store/thread-links/threadLinkIndex';
 import { isRoomStandaloneRootCached } from '../../event-store/threads/roomStandaloneRoots';
 import { markThreadEditBackfillAttempted } from '../../event-store/threads/threadEditBackfill';
 import { getCompactRootEventsNeedingBackfill } from '../open/threadBootstrap';
@@ -108,6 +109,9 @@ export const useCompactRootEditBackfillController = ({
 
           const currentReplacement = targetEvent.replacingEvent() ?? undefined;
           const relationEvents = relData?.events ?? [];
+          const observed = getLatestEdit(targetEvent, relationEvents);
+          if (observed?.isRelation(RelationType.Replace) && observed.getAssociatedId() === eventId)
+            threadLinkIndex(mx).record(observed);
           if (relationEvents.length === 0 && !currentReplacement) {
             logEditDebug('compactRootBackfill:noRelations', {
               eventId,

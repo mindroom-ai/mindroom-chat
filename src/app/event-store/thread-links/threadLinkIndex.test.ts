@@ -3,6 +3,8 @@ import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { describe, expect, it, vi } from 'vitest';
+import { closeClient, onClientClose } from '../../matrix/client/closeClient';
+import { markChatCacheEvent } from '../../matrix/editEvent';
 import fixture from '../../matrix/protocol/__fixtures__/thread-links-v1.json';
 import {
   createThreadLinkHistoryReader,
@@ -421,6 +423,23 @@ describe('connected conversations', () => {
       stopCatalogue();
       stopHistory();
     }
+  });
+
+  it('does not restore an anchor from a cache page that settles after client close', async () => {
+    const { mx, index, event } = setup();
+    onClientClose(mx, recordThreadLinkHistory(mx));
+    expect(index.root(planning)).toBeDefined();
+    const cached = event(
+      markChatCacheEvent({
+        event_id: planning.threadId,
+        type: 'm.room.message',
+        content: { msgtype: 'm.text', body: 'Planning' },
+      })
+    );
+    const pending = Promise.resolve([cached]).then((page) => page.forEach(index.record));
+    closeClient(mx);
+    await pending;
+    expect(index.root(planning)).toBeUndefined();
   });
 
   it('withdraws a departed room, even when a late read still contains its root and halves', () => {
