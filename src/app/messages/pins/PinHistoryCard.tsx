@@ -2,7 +2,11 @@ import type { Room } from 'matrix-js-sdk';
 import { Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { getReplyPreviewText } from '../../event-store/threads/threadMessagePreview';
-import { SENDER_IGNORED, useRoomEvent } from '../../event-store/cache/useRoomEvent';
+import {
+  observedRoomEvent,
+  SENDER_IGNORED,
+  useRoomEvent,
+} from '../../event-store/cache/useRoomEvent';
 import { getMemberDisplayName } from '../../matrix/room';
 import { useSetting } from '../../preferences/useSetting';
 import { settingsAtom } from '../../preferences/settings';
@@ -41,9 +45,9 @@ export function PinHistoryCard({
 }) {
   const { t } = useTranslation();
   const result = useRoomEvent(room, target, undefined, { current: true });
-  const event = result === SENDER_IGNORED ? null : result;
+  const observation = result === SENDER_IGNORED ? null : result;
   const open = useOpenPin(room.roomId);
-  const preview = getPinPreview(room, event, ignored);
+  const preview = getPinPreview(room, observation, ignored);
   // An unavailable read can use a validated local copy for navigation only, unless the
   // server refused the read because the sender is ignored.
   const known = result === null ? room.findEventById(target) : undefined;
@@ -81,7 +85,7 @@ export function PinHistoryCard({
       aria-disabled={!canOpen}
       tabIndex={canOpen ? undefined : -1}
       onClick={() => {
-        if (canOpen) open(target, (event ?? known)?.threadRootId);
+        if (canOpen) open(target, (observedRoomEvent(observation) ?? known)?.threadRootId);
       }}
     >
       {at !== undefined && (

@@ -154,21 +154,38 @@ describe('history preview', () => {
         content: editContent('Withdrawn text'),
       });
       const stopEdits = keepSyncedEdits(mx);
-      const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValue({
-        ...original.event,
-        unsigned: survivingBody
-          ? {
-              'm.relations': {
-                'm.replace': {
-                  ...original.event,
-                  event_id: '$surviving',
-                  origin_server_ts: 2,
-                  content: editContent(survivingBody),
+      const fetch = vi
+        .spyOn(mx, 'fetchRoomEvent')
+        .mockResolvedValueOnce({
+          ...original.event,
+          unsigned: survivingBody
+            ? {
+                'm.relations': {
+                  'm.replace': {
+                    ...original.event,
+                    event_id: '$surviving',
+                    origin_server_ts: 2,
+                    content: editContent(survivingBody),
+                  },
                 },
-              },
-            }
-          : {},
-      });
+              }
+            : {},
+        })
+        .mockResolvedValueOnce({
+          ...withdrawn.event,
+          content: {},
+          unsigned: {
+            redacted_because: {
+              type: 'm.room.redaction',
+              event_id: '$redaction',
+              room_id: ROOM_ID,
+              sender: SENDER,
+              origin_server_ts: 4,
+              content: { redacts: '$withdrawn' },
+              unsigned: {},
+            },
+          },
+        });
       const client = new QueryClient();
       const bodies: unknown[] = [];
       const Probe = () => {
@@ -191,6 +208,8 @@ describe('history preview', () => {
         expect(fetch).toHaveBeenCalledWith(ROOM_ID, '$reply', {
           abortSignal: expect.any(AbortSignal),
         });
+        expect(fetch).toHaveBeenLastCalledWith(ROOM_ID, '$withdrawn', fetch.mock.calls[0]?.[2]);
+        expect(fetch).toHaveBeenCalledTimes(2);
         expect(bodies).not.toContain('Withdrawn text');
       } finally {
         act(() => renderer?.unmount());

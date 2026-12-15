@@ -1,6 +1,6 @@
 import { createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
-import { addedPinIds, historicalPinsByRow, includeHiddenPinAnchors } from './roomPinHistory';
+import { pinUpdateTargets, historicalPinsByRow, includeHiddenPinAnchors } from './roomPinHistory';
 import { isImportSetup, readImportHistory } from '../../matrix/protocol/importHistory';
 
 const roomId = '!garden:example.org';
@@ -57,10 +57,10 @@ const pinState = (pinned: unknown, unsigned = {}) =>
   });
 
 describe('native pin history', () => {
-  it('shows first additions and every distinct addition of a later batch', () => {
-    expect(addedPinIds(pinState(['$first']))).toEqual(['$first']);
+  it('returns the snapshot without a predecessor and distinct additions with one', () => {
+    expect(pinUpdateTargets(pinState(['$first']))).toEqual(['$first']);
     expect(
-      addedPinIds(
+      pinUpdateTargets(
         pinState(['$first', '$second', '$third', '$second'], {
           prev_content: { pinned: ['$first'] },
         })
@@ -70,23 +70,23 @@ describe('native pin history', () => {
 
   it('does not mistake a reorder, a removal or an unknown predecessor for an addition', () => {
     expect(
-      addedPinIds(
+      pinUpdateTargets(
         pinState(['$second', '$first'], {
           prev_content: { pinned: ['$first', '$second', '$third'] },
         })
       )
     ).toEqual([]);
-    expect(addedPinIds(pinState(['$first'], { replaces_state: '$unavailable' }))).toEqual([]);
-    expect(addedPinIds(pinState(['$first'], { prev_content: { pinned: 'unavailable' } }))).toEqual(
-      []
-    );
-    expect(addedPinIds(pinState('$first'))).toEqual([]);
+    expect(pinUpdateTargets(pinState(['$first'], { replaces_state: '$unavailable' }))).toEqual([]);
+    expect(
+      pinUpdateTargets(pinState(['$first'], { prev_content: { pinned: 'unavailable' } }))
+    ).toEqual([]);
+    expect(pinUpdateTargets(pinState('$first'))).toEqual([]);
   });
 
   it('keeps valid additions when either pin list has malformed entries', () => {
-    expect(addedPinIds(pinState([false, '$first', '$', '$first']))).toEqual(['$first']);
+    expect(pinUpdateTargets(pinState([false, '$first', '$', '$first']))).toEqual(['$first']);
     expect(
-      addedPinIds(
+      pinUpdateTargets(
         pinState(['$first', '$second', 4, '$second'], {
           prev_content: { pinned: [null, '$first', 'no sigil'] },
         })

@@ -546,6 +546,7 @@ export function RoomRowsTimeline({
   const roomProjection = membershipFolds.rows;
   const { renderEvent, renderAfterRoomRow, extraHeight } = usePinHistoryRows({
     room,
+    viewerId,
     history: importHistory,
     classic: showThreadRepliesInRoom,
     chronological,

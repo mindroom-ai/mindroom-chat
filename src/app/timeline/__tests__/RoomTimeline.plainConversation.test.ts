@@ -214,26 +214,49 @@ describe('RoomTimeline threaded view and the filter bar', () => {
     }
   });
 
-  it.each(['legacy', 'v12', 'mixed', 'empty predecessor', 'later', 'noncreator', 'no history'])(
-    'only presents a neutral legacy disclosure for the proven-shaped first write (%s)',
+  it.each([
+    'legacy',
+    'v12',
+    'mixed',
+    'empty predecessor',
+    'later',
+    'noncreator',
+    'no history',
+    'remote singleton',
+    'remote list',
+    'remote with predecessor',
+  ])(
+    'uses a neutral disclosure for legacy imports and ambiguous federated pin updates (%s)',
     async (scenario) => {
       const creator = '@alice:example.org';
       const additionalCreator = '@iris:example.org';
-      const neutral = scenario === 'legacy' || scenario === 'v12';
+      const remote = scenario.startsWith('remote');
+      const remoteWithPredecessor = scenario === 'remote with predecessor';
+      const neutral =
+        scenario === 'legacy' || scenario === 'v12' || (remote && !remoteWithPredecessor);
       const ignoredPinner = '@beau:example.org';
       ignoredUsersMock.push(ignoredPinner);
-      const targets = Array.from({ length: 6 }, (_, i) => `$seed-${i}`);
+      const targets = Array.from(
+        { length: scenario === 'remote singleton' ? 1 : 6 },
+        (_, i) => `$seed-${i}`
+      );
       const pinState = makeEvent('$pin-state', {
         type: 'm.room.pinned_events',
         stateKey: '',
-        sender: scenario === 'v12' || scenario === 'noncreator' ? additionalCreator : creator,
+        sender: remote
+          ? '@pinner:elsewhere.example.org'
+          : scenario === 'v12' || scenario === 'noncreator'
+            ? additionalCreator
+            : creator,
         content: { pinned: [...targets, targets[0], ...(scenario === 'mixed' ? ['$other'] : [])] },
         unsigned:
           scenario === 'empty predecessor'
             ? { prev_content: { pinned: [] } }
             : scenario === 'later'
               ? { prev_content: { pinned: [] }, replaces_state: '$older' }
-              : {},
+              : remoteWithPredecessor
+                ? { prev_content: { pinned: targets.slice(0, -1) } }
+                : {},
         ts: 10,
       });
       stateEventsByTypeMock.set('m.room.create', [
@@ -247,7 +270,7 @@ describe('RoomTimeline threaded view and the filter bar', () => {
           },
         }),
       ]);
-      if (scenario !== 'no history') {
+      if (scenario !== 'no history' && !remote) {
         stateEventsByTypeMock.set('io.mindroom.import_history', [
           makeEvent('$history', {
             type: 'io.mindroom.import_history',
@@ -279,12 +302,12 @@ describe('RoomTimeline threaded view and the filter bar', () => {
           (node) => node.type === 'button' && typeof node.props['aria-expanded'] === 'boolean'
         );
         expect(disclosures).toHaveLength(neutral ? 1 : 0);
+        const previews = () =>
+          row.findAll((node) => typeof node.props['data-pin-target'] === 'string');
         if (neutral) {
           const disclosure = disclosures[0]!;
           expect(disclosure.props['aria-expanded']).toBe(false);
           expect(disclosure.findByType('time').props.dateTime).toBe(new Date(10).toISOString());
-          const previews = () =>
-            row.findAll((node) => typeof node.props['data-pin-target'] === 'string');
           expect(previews()).toEqual([]);
           act(() => (disclosure.props.onClick as () => void)());
           expect(disclosure.props['aria-expanded']).toBe(true);
@@ -294,9 +317,13 @@ describe('RoomTimeline threaded view and the filter bar', () => {
           expect(disclosure.props['aria-expanded']).toBe(false);
           expect(previews()).toEqual([]);
         } else {
-          expect(
-            row.findAll((node) => typeof node.props['data-pin-target'] === 'string')
-          ).toHaveLength(scenario === 'mixed' ? 7 : 6);
+          const expected = remoteWithPredecessor
+            ? targets.slice(-1)
+            : scenario === 'mixed'
+              ? [...targets, '$other']
+              : targets;
+          expect(previews().map((node) => node.props['data-pin-target'])).toEqual(expected);
+          expect(previews().every((node) => node.props['data-pin-time'] === 10)).toBe(true);
         }
       } finally {
         act(() => rendered.unmount());

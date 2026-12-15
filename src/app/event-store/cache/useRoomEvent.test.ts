@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ClientEvent, createClient, MatrixEvent, Room } from 'matrix-js-sdk';
 import { act, create } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SENDER_IGNORED, useRoomEvent } from './useRoomEvent';
+import { observedRoomEvent, SENDER_IGNORED, useRoomEvent } from './useRoomEvent';
 import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { usePinnedThreadEvents } from '../../threads/usePinnedThreadEvents';
 
@@ -80,7 +80,7 @@ const EventProbe = ({
   const event = useRoomEvent(room, eventId, getLocally, options);
 
   useEffect(() => {
-    onEvent(event === SENDER_IGNORED ? null : event);
+    onEvent(event === SENDER_IGNORED || event === null ? null : observedRoomEvent(event));
   }, [event, onEvent]);
 
   return null;

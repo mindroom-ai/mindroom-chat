@@ -13,6 +13,7 @@ import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { afterEach, expect, it, vi } from 'vitest';
 import { PinHistoryCard } from './PinHistoryCard';
+import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { installEventContentGuard } from '../../matrix/protocol/untrustedContent';
 
 const USER = '@river:example.org';
@@ -223,6 +224,116 @@ const replacement = (body: string) => ({
     'm.relates_to': { rel_type: 'm.replace', event_id: TARGET },
     'm.new_content': { msgtype: 'm.text', body },
   },
+});
+
+it.each([
+  'failed read',
+  'wrong event ID',
+  'wrong room',
+  'wrong sender',
+  'wrong target',
+  'older edit',
+  'unreadable',
+])(
+  'keeps the jump but hides superseded text when the direct edit is unverified: %s',
+  async (scenario) => {
+    const room = new Room(ROOM, mx, USER);
+    const edit = { ...replacement('Retained text'), room_id: ROOM };
+    const fetched = { ...replacement('Unverified text'), room_id: ROOM };
+    const stop = keepSyncedEdits(mx);
+    const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockResolvedValueOnce(knownReply().event);
+    if (scenario === 'failed read') fetch.mockRejectedValueOnce({ errcode: 'M_NOT_FOUND' });
+    else {
+      fetch.mockResolvedValueOnce({
+        ...fetched,
+        event_id: scenario === 'wrong event ID' ? '$other' : fetched.event_id,
+        room_id: scenario === 'wrong room' ? '!elsewhere:example.org' : ROOM,
+        sender: scenario === 'wrong sender' ? USER : AUTHOR,
+        origin_server_ts: scenario === 'older edit' ? 0 : fetched.origin_server_ts,
+        content: {
+          ...fetched.content,
+          'm.relates_to': {
+            rel_type: 'm.replace',
+            event_id: scenario === 'wrong target' ? '$other' : TARGET,
+          },
+          'm.new_content': scenario === 'unreadable' ? undefined : fetched.content['m.new_content'],
+        },
+      });
+    }
+    try {
+      mx.emit(ClientEvent.Event, new MatrixEvent(edit));
+      mount(room);
+      const button = await screen.findByRole('button', { name: /Message from/ });
+      expect(fetch.mock.calls.map(([, id]) => id)).toEqual([TARGET, edit.event_id]);
+      expect(screen.queryByText(/old seed tray|Retained text|Unverified text/)).toBeNull();
+      expect(button.tabIndex).toBe(0);
+      pressEnter(button);
+      expect(openPin).toHaveBeenCalledExactlyOnceWith(TARGET, '$root');
+    } finally {
+      mx.emit(ClientEvent.DeleteRoom, ROOM);
+      stop();
+    }
+  }
+);
+
+it('verifies an unbundled edit and aborts its read when a newer edit syncs', async () => {
+  const room = new Room(ROOM, mx, USER);
+  const old = { ...replacement('Superseded server edit'), room_id: ROOM };
+  const next = {
+    ...replacement('Verified server edit'),
+    room_id: ROOM,
+    event_id: '$next',
+    origin_server_ts: 3,
+  };
+  let finish!: (event: typeof old) => void;
+  const pending = new Promise<typeof old>((resolve) => {
+    finish = resolve;
+  });
+  const fetch = vi.spyOn(mx, 'fetchRoomEvent').mockImplementation(async (_room, id) => {
+    if (id === old.event_id) return pending;
+    if (id === next.event_id) return next;
+    return knownReply().event;
+  });
+  const stop = keepSyncedEdits(mx);
+  const emitHint = (event: typeof old) =>
+    mx.emit(
+      ClientEvent.Event,
+      new MatrixEvent({ ...event, content: replacement('Local hint only').content })
+    );
+  try {
+    mount(room);
+    await screen.findByRole('button', { name: /Bring the old seed tray/ });
+    act(() => {
+      emitHint(old);
+    });
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+    const signal = fetch.mock.calls[2]?.[2]?.abortSignal;
+    expect(signal).toBe(fetch.mock.calls[1]?.[2]?.abortSignal);
+    expect(signal?.aborted).toBe(false);
+
+    act(() => {
+      emitHint(next);
+    });
+    const button = await screen.findByRole('button', { name: /Verified server edit/ });
+    expect(signal?.aborted).toBe(true);
+    expect(fetch.mock.calls.map(([, id]) => id)).toEqual([
+      TARGET,
+      TARGET,
+      old.event_id,
+      TARGET,
+      next.event_id,
+    ]);
+    await act(async () => {
+      finish(old);
+    });
+    expect(screen.getByRole('button', { name: /Verified server edit/ })).toBe(button);
+    expect(screen.queryByText(/Superseded server edit|Local hint only/)).toBeNull();
+    fireEvent.click(button);
+    expect(openPin).toHaveBeenCalledExactlyOnceWith(TARGET, '$root');
+  } finally {
+    mx.emit(ClientEvent.DeleteRoom, ROOM);
+    stop();
+  }
 });
 
 it('keeps a thread jump without edit keys or superseded text and recovers on the same mount', async () => {

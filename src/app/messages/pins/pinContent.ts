@@ -3,6 +3,7 @@ import { getEditedEvent, isReadableEdit } from '../../matrix/room';
 import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import { isPinMessage } from '../../event-store/timeline/roomPinHistory';
+import { observedRoomEvent, type RoomEventObservation } from '../../event-store/cache/useRoomEvent';
 import { isRecord } from '../../lib/isRecord';
 
 /**
@@ -67,21 +68,22 @@ export const getEligiblePinSender = (
 /** A history preview never renders HTML, links or the bodies of other state events. */
 export const getPinPreview = (
   room: Room,
-  event: MatrixEvent | null | undefined,
+  observation: RoomEventObservation | null | undefined,
   ignored: ReadonlySet<string>
 ) => {
-  if (!event) return { kind: event === null ? 'unavailable' : 'loading' } as const;
+  const event = observedRoomEvent(observation);
+  if (!event) return { kind: observation === null ? 'unavailable' : 'loading' } as const;
   const sender = getEligiblePinSender(room, event, ignored);
   if (!sender) return { kind: 'unavailable' } as const;
   const id = event.getId() ?? '';
   if (event.isRedacted() || isKnownRedactedEventId(room, id)) return { kind: 'deleted' } as const;
-  // The detached event carries the server's validated replacement. A retained sync edit can
-  // predate a redaction we missed, so use synced edits to trigger refetches, not as preview bodies.
+  if (observation !== event) return { kind: 'message', sender, content: {} } as const;
+  // The detached event carries only server-checked content, never a retained sync edit's body.
   let edit = getAppliedEdit(event);
   const editId = edit?.getId();
   if (!editId || edit?.isRedacted() || isKnownRedactedEventId(room, editId)) edit = null;
-  if (edit?.isDecryptionFailure() || (edit?.isEncrypted() && edit.getClearContent() === null))
+  if (edit && !isReadableEdit(edit))
     return { kind: 'message', sender, content: {} } as const;
-  const { content } = getPinContent(event, edit && isReadableEdit(edit) ? edit : null);
+  const { content } = getPinContent(event, edit);
   return { kind: 'message', sender, content } as const;
 };

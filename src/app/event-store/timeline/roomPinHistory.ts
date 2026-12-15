@@ -11,20 +11,20 @@ import type { TimelineEventEntry } from './roomTimelineEvents';
 export const isPinnedState = (event: MatrixEvent): boolean =>
   event.getType() === 'm.room.pinned_events' && event.getStateKey() === '';
 
-/** Use the event's predecessor, never the live pin list or the previous row on a page. */
-export const addedPinIds = (event: MatrixEvent): string[] => {
+export const hasPinPredecessor = (event: MatrixEvent): boolean => {
+  const { prev_content, replaces_state, prev_sender } = event.getUnsigned();
+  return prev_content !== undefined || replaces_state !== undefined || prev_sender !== undefined;
+};
+
+/** The additions, or the snapshot to show without attribution if no predecessor is evident. */
+export const pinUpdateTargets = (event: MatrixEvent): string[] => {
   if (!isPinnedState(event) || event.isRedacted()) return [];
   const pinned: unknown = event.getContent().pinned;
   if (!Array.isArray(pinned)) return [];
   const ids = [...new Set(pinned.filter(isEventId))];
-  const {
-    prev_content: prev,
-    replaces_state: replaces,
-    prev_sender: prevSender,
-  } = event.getUnsigned();
-  // With no predecessor fields this is the first write. A known predecessor with omitted or
-  // invalid content (for example a redacted state) cannot tell us what this write added.
-  if (prev === undefined) return replaces === undefined && prevSender === undefined ? ids : [];
+  const prev = event.getUnsigned().prev_content;
+  // A known predecessor with missing content cannot tell us what this write added.
+  if (prev === undefined) return hasPinPredecessor(event) ? [] : ids;
   if (!isRecord(prev)) return [];
   const before = prev.pinned;
   if (!Array.isArray(before)) return [];

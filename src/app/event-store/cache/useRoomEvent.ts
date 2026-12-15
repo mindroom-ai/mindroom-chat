@@ -4,6 +4,7 @@ import {
   ClientEvent,
   MatrixEvent,
   MatrixEventEvent,
+  RelationType,
   RoomEvent,
   type IEvent,
   type MatrixClient,
@@ -13,9 +14,14 @@ import {
 import type { CryptoBackend } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
-import { onSyncedEdit } from '../../matrix/client/syncedEdits';
-import { getSerializedReplacementEvent, isSameSenderEditEvent } from '../../matrix/editEvent';
-import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
+import { isEventId } from '../../lib/matrixIds';
+import { getSyncedEdit, onSyncedEdit } from '../../matrix/client/syncedEdits';
+import {
+  getSerializedReplacementEvent,
+  isEventOrderedAfter,
+  isSameSenderEditEvent,
+} from '../../matrix/editEvent';
+import { getAppliedEdit, isUsableEdit } from '../../matrix/protocol/untrustedContent';
 import { loadCachedRoomEvent, loadCachedThreadEvent } from './eventRepository';
 
 export const decryptLoadedEvent = async (mx: MatrixClient, event: MatrixEvent): Promise<void> => {
@@ -88,6 +94,73 @@ export const useFetchRoomEvent = (room: Room): FetchRoomEvent => {
 const errorCode = (error: unknown) => (error as { errcode?: string } | null)?.errcode;
 export const SENDER_IGNORED = 'M_SENDER_IGNORED';
 
+export type RoomEventObservation = MatrixEvent | { event: MatrixEvent; unverifiedEditId: string };
+
+export const observedRoomEvent = (observation: RoomEventObservation | null | undefined) =>
+  observation instanceof MatrixEvent ? observation : observation?.event;
+
+const isNewerReplacement = (target: MatrixEvent, edit: MatrixEvent, baseline: MatrixEvent) =>
+  !!target.getSender() &&
+  edit.getSender() === target.getSender() &&
+  edit.getRoomId() === target.getRoomId() &&
+  edit.getStateKey() === undefined &&
+  edit.isRelation(RelationType.Replace) &&
+  edit.getAssociatedId() === target.getId() &&
+  edit.getId() !== baseline.getId() &&
+  Number.isFinite(edit.getTs()) &&
+  isEventOrderedAfter(edit, target) &&
+  isEventOrderedAfter(edit, baseline);
+
+// Backfilled targets can be missing from the server's replacement index. Verify just the newest
+// synced edit, using the original only for navigation if that newer revision cannot be verified.
+const verifyUnbundledEdit = async (
+  mx: MatrixClient,
+  room: Room,
+  event: MatrixEvent,
+  eventId: string,
+  abortSignal: AbortSignal
+): Promise<RoomEventObservation> => {
+  const hint = getSyncedEdit(eventId, mx);
+  const id = hint?.getId();
+  const bundled = getAppliedEdit(event);
+  const baseline = bundled && !bundled.isRedacted() ? bundled : event;
+  if (
+    !hint ||
+    !isEventId(id) ||
+    id === eventId ||
+    event.isRedacted() ||
+    !isNewerReplacement(event, hint, baseline)
+  )
+    return event;
+
+  abortSignal.throwIfAborted();
+  try {
+    const raw = await mx.fetchRoomEvent(room.roomId, id, { abortSignal });
+    if (
+      raw.event_id === id &&
+      raw.room_id === room.roomId &&
+      raw.sender === event.getSender() &&
+      raw.type === hint.getWireType()
+    ) {
+      const edit = new MatrixEvent(raw);
+      if (edit.isRedacted() || hint.isRedacted() || room.redactedBundledEdits?.has(id))
+        return event;
+      if (
+        edit.getWireType() === event.getWireType() &&
+        isNewerReplacement(event, edit, baseline) &&
+        isUsableEdit(edit)
+      ) {
+        event.makeReplaced(edit);
+        return event;
+      }
+    }
+  } catch (error) {
+    abortSignal.throwIfAborted();
+    if (errorCode(error) === SENDER_IGNORED) throw error;
+  }
+  return { event, unverifiedEditId: id };
+};
+
 type UseRoomEventOptions = {
   /** Thread the event belongs to, so the thread cache is tried first. */
   threadId?: string;
@@ -95,12 +168,12 @@ type UseRoomEventOptions = {
   current?: boolean;
 };
 type RoomEventResult = MatrixEvent | null | undefined;
-type CurrentRoomEventResult = RoomEventResult | typeof SENDER_IGNORED;
+type CurrentRoomEventResult = RoomEventObservation | null | undefined | typeof SENDER_IGNORED;
 
 /**
  * An event by id: the local copy when there is one, otherwise loaded once and kept.
  * `undefined` while loading, `null` when it could not be loaded. A current read also
- * distinguishes a server refusal for an ignored sender from other unavailable events.
+ * distinguishes an ignored-sender refusal and may withhold text for an unverified newer edit.
  */
 export function useRoomEvent(
   room: Room,
@@ -135,7 +208,8 @@ export function useRoomEvent(
     queryKey,
     queryFn: async (context) => {
       if (!current) return fetchEvent(eventId, threadId);
-      const raw = await mx.fetchRoomEvent(room.roomId, eventId, { abortSignal: context.signal });
+      const abortSignal = context.signal;
+      const raw = await mx.fetchRoomEvent(room.roomId, eventId, { abortSignal });
       if (raw.event_id !== eventId || (raw.room_id && raw.room_id !== room.roomId)) {
         throw new Error('Unexpected event in room preview');
       }
@@ -146,7 +220,7 @@ export function useRoomEvent(
       if (isSameSenderEditEvent(event, edit) && edit.getRoomId() === room.roomId) {
         event.makeReplaced(edit);
       }
-      return event;
+      return verifyUnbundledEdit(mx, room, event, eventId, abortSignal);
     },
     enabled: !localEvent,
     ...(current
@@ -169,12 +243,15 @@ export function useRoomEvent(
       if (!event.isRedaction() || event.getRoomId() !== room.roomId) return;
       const redacts: unknown = event.getAssociatedId() ?? event.getWireContent().redacts;
       if (typeof redacts !== 'string') return;
-      const state = queryClient.getQueryState<MatrixEvent>(queryKey);
+      const state = queryClient.getQueryState<RoomEventObservation>(queryKey);
+      const data = state?.data;
+      const observed = observedRoomEvent(data);
       // The first response can still bundle an edit whose ID we do not know yet.
       if (
         redacts === eventId ||
-        (state?.data && redacts === getAppliedEdit(state.data)?.getId()) ||
-        (!state?.data && state?.fetchStatus === 'fetching')
+        (observed && redacts === getAppliedEdit(observed)?.getId()) ||
+        (data && 'unverifiedEditId' in data && redacts === data.unverifiedEditId) ||
+        (!data && state?.fetchStatus === 'fetching')
       ) {
         refresh();
       }
@@ -201,7 +278,7 @@ export function useRoomEvent(
   // Events and their newest edits decrypt after they are found or loaded, and edits arrive later;
   // repaint when they do. A local copy may still be decrypting, such as a thread reply that
   // arrived with the first sync.
-  const shownEvent = localEvent ?? query.data;
+  const shownEvent = localEvent ?? observedRoomEvent(query.data);
   const shownEdit =
     shownEvent && (current ? getAppliedEdit(shownEvent) : shownEvent.replacingEvent());
   const [, setRevision] = useState(0);

@@ -1,11 +1,13 @@
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import type { EventTimeline, MatrixEvent, Room } from 'matrix-js-sdk';
 import { useTranslation } from 'react-i18next';
+import { getMxIdServer } from '../lib/matrixIds';
 import {
-  addedPinIds,
+  hasPinPredecessor,
   historicalPinsByRow,
   includeHiddenPinAnchors,
   isPinnedState,
+  pinUpdateTargets,
 } from '../event-store/timeline/roomPinHistory';
 import type { TimelineEventEntry } from '../event-store/timeline/roomTimelineEvents';
 import { isRowlessTimelineEvent } from '../event-store/timeline/timelineRowTypes';
@@ -54,7 +56,7 @@ export const hiddenRoomHistoryIds = (
     if (!id || event.getRoomId() !== roomId) continue;
     if (isPinnedState(event)) {
       const batch = history?.pin_batches.has(id);
-      if (!enabled || (batch ? !showHidden : addedPinIds(event).length === 0)) hidden.add(id);
+      if (!enabled || (batch ? !showHidden : pinUpdateTargets(event).length === 0)) hidden.add(id);
     } else if (!showHidden && history && isImportSetup(roomId, event, history)) hidden.add(id);
   }
   return hidden;
@@ -62,15 +64,22 @@ export const hiddenRoomHistoryIds = (
 
 const PIN_HEIGHT = 48;
 
-const mayBeLegacyBatch = (roomId: string, event: MatrixEvent, history: History, ids: string[]) => {
+const isNeutralPinBatch = (
+  roomId: string,
+  homeServer: string | undefined,
+  event: MatrixEvent,
+  history: History,
+  ids: string[]
+) => {
+  if (!ids.length || hasPinPredecessor(event)) return false;
   const sender = event.getSender();
-  if (!sender || !history?.creators.has(sender) || event.getRoomId() !== roomId) return false;
-  const { prev_content, replaces_state, prev_sender } = event.getUnsigned();
+  // Federation backfill can drop all predecessor fields. Only same-homeserver writes are
+  // presumed to be native first writes; an absent unsigned predecessor is not proof otherwise.
+  if (!homeServer || getMxIdServer(sender) !== homeServer) return true;
   return (
-    prev_content === undefined &&
-    replaces_state === undefined &&
-    prev_sender === undefined &&
-    ids.length > 0 &&
+    !!sender &&
+    !!history?.creators.has(sender) &&
+    event.getRoomId() === roomId &&
     ids.every((id) => history.historicalTargets.has(id))
   );
 };
@@ -99,6 +108,7 @@ function PinBatch({ at, children }: { at: number; children?: ReactNode }) {
 
 export function usePinHistoryRows({
   room,
+  viewerId,
   history,
   classic,
   chronological,
@@ -111,6 +121,7 @@ export function usePinHistoryRows({
   renderMessage,
 }: {
   room: Room;
+  viewerId: string | undefined;
   history: History;
   classic: boolean;
   chronological: boolean;
@@ -122,6 +133,7 @@ export function usePinHistoryRows({
   groupedTailIds?: ReadonlySet<string>;
   renderMessage: (row: TimelineMessageRow, data: TimelineMessageData) => ReactNode;
 }) {
+  const homeServer = getMxIdServer(viewerId);
   const byRow = useMemo(() => {
     const pins = history?.pins.filter(({ after }) => !isSuppressedPinAnchor(after));
     if (!pins?.length) return undefined;
@@ -183,35 +195,37 @@ export function usePinHistoryRows({
           </div>
         );
       }
-      const targets = addedPinIds(event);
-      const legacy = mayBeLegacyBatch(room.roomId, event, history, targets);
+      const targets = pinUpdateTargets(event);
+      const neutral = isNeutralPinBatch(room.roomId, homeServer, event, history, targets);
       const cards = targets.map((target) => (
         <PinHistoryCard
           key={target}
           room={room}
-          actor={legacy ? undefined : (event.getSender() ?? null)}
-          at={legacy ? undefined : event.getTs()}
+          actor={neutral ? undefined : (event.getSender() ?? null)}
+          at={neutral ? undefined : event.getTs()}
           target={target}
           ignored={ignored}
         />
       ));
       return (
         <div data-message-id={eventId} data-message-item={row.index}>
-          {legacy ? <PinBatch at={event.getTs()}>{cards}</PinBatch> : cards}
+          {neutral ? <PinBatch at={event.getTs()}>{cards}</PinBatch> : cards}
         </div>
       );
     },
-    [chronological, history, ignored, renderMessage, room]
+    [chronological, history, homeServer, ignored, renderMessage, room]
   );
   const extraHeight = useCallback(
     (event: MatrixEvent) => {
       const id = event.getId() ?? '';
       const targets =
-        isPinnedState(event) && !history?.pin_batches.has(id) ? addedPinIds(event) : [];
-      const rendered = mayBeLegacyBatch(room.roomId, event, history, targets) ? 0 : targets.length;
+        isPinnedState(event) && !history?.pin_batches.has(id) ? pinUpdateTargets(event) : [];
+      const rendered = isNeutralPinBatch(room.roomId, homeServer, event, history, targets)
+        ? 0
+        : targets.length;
       return PIN_HEIGHT * ((byRow?.get(id)?.length ?? 0) + rendered);
     },
-    [byRow, history, room.roomId]
+    [byRow, history, homeServer, room.roomId]
   );
   return { renderEvent, renderAfterRoomRow, extraHeight };
 }
