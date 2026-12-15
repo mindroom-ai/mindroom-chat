@@ -243,18 +243,20 @@ export function CompactOpenColumnBody({
     if (card && body && typeof destination !== 'function') {
       const tile = cardTile(body, card);
       const item = virtual.getVirtualItems().find((item) => item.index === index);
-      // Ref measurement can be newer than this commit's tile and extent. Let the
-      // virtualizer commit those sizes before asking the browser to place the row.
+      if (!item || !tile) return;
+      const { top, height } = tile.getBoundingClientRect();
+      const start = body.scrollTop + top - body.getBoundingClientRect().top;
+      const offset = destination.offset * (destination.proportional ? height : 1);
+      scrollTop = start - offset;
+      // The model's sizes and inline styles can precede browser layout. Wait for
+      // the measured row and, if needed, the grown scroll range to be usable.
       if (
-        !item ||
-        !tile ||
-        tile.style.top !== `${item.start}px` ||
-        tile.parentElement?.style.height !== `${virtual.getTotalSize()}px`
+        Math.abs(start - item.start) > 1 ||
+        Math.abs(height - item.size) > 1 ||
+        (scrollTop > body.scrollHeight - body.clientHeight + 1 &&
+          virtual.getTotalSize() > body.scrollHeight + 1)
       )
         return;
-      const { top, height } = tile.getBoundingClientRect();
-      const offset = destination.offset * (destination.proportional ? height : 1);
-      scrollTop = body.scrollTop + top - body.getBoundingClientRect().top - offset;
     }
     request.current = undefined;
     virtual.cancelScroll();
