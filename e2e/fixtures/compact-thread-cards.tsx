@@ -1,5 +1,7 @@
 import { useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { createClient } from 'matrix-js-sdk';
+import { MatrixClientProvider } from '../../src/app/matrix/hooks/useMatrixClient';
 import { Box, Icon, IconButton, Icons } from 'folds';
 import 'folds/dist/style.css';
 import '@fontsource-variable/inter';
@@ -8,7 +10,8 @@ import i18n from '../../src/app/i18n/i18n';
 import { LightTheme, THEMES } from '../../src/app/theme/useTheme';
 import { applyThemeToDom } from '../../src/app/theme/themeBootstrap';
 import { CompactThreadCard } from '../../src/app/threads/overview/CompactThreadCard';
-import { CompactThreadColumns } from '../../src/app/threads/overview/CompactThreadColumns';
+import { CompactRoomColumnsBody } from '../../src/app/threads/overview/CompactRoomColumnsBody';
+import type { ScrollAnchorMemory } from '../../src/app/ui/scrollAnchorMemory';
 import type {
   CompactThreadSection,
   CompactThreadSectionId,
@@ -411,37 +414,60 @@ const columnSections: CompactThreadSection[] = [
   { id: 'working', rootIds: ['24'] },
   { id: 'done', rootIds: ['25'] },
 ];
+const longColumn = params.has('longColumns');
+const boardSections: CompactThreadSection[] = longColumn
+  ? [
+      { id: 'needsYou', rootIds: ['24'] },
+      { id: 'done', rootIds: Array.from({ length: 1200 }, (_, index) => String(index + 100)) },
+    ]
+  : columnSections;
 const columnSample = laterSample({ title: 'Example discussion' });
 
 function ColumnsFixture() {
   const [folded, setFolded] = useState<CompactThreadSectionId[]>([]);
   const [resolvedId, setResolvedId] = useState<string>();
+  const memory = useRef<ScrollAnchorMemory>(new Map());
   return (
-    <div className={css.ViewColumns} style={{ blockSize: '300px' }}>
-      <CompactThreadColumns
-        sections={columnSections}
+    <div className={css.ViewColumns} style={{ blockSize: longColumn ? '640px' : '300px' }}>
+      <CompactRoomColumnsBody
+        variant="room"
+        scopeKey="fixture"
+        memory={memory.current}
+        sections={boardSections}
+        sectionCounts={new Map(boardSections.map(({ id, rootIds }) => [id, rootIds.length]))}
+        getRowId={(row) => row.getAttribute('data-scroll-anchor')?.replace('$thread-', '')}
         folded={folded}
+        pinError={false}
+        fixedDone={false}
+        getRecord={() => undefined}
         onToggleFold={(id) =>
           setFolded((closed) =>
             closed.includes(id) ? closed.filter((item) => item !== id) : [...closed, id]
           )
         }
         onReorder={() => undefined}
-        renderCard={(id) => {
-          const isResolved = resolvedId === id;
-          const viewModel = toViewModel({ ...columnSample, isResolved }, Number(id));
-          return (
-            <div key={id} className={css.CardShell}>
-              <CompactCardSwipe
-                enabled
-                resolved={isResolved}
-                label={i18n.t(isResolved ? 'threadActions.reopen' : 'thread.resolve')}
-                onSwipe={(wasResolved) => setResolvedId(wasResolved ? undefined : id)}
-              >
-                <CompactThreadCard viewModel={viewModel} onClick={openThread} />
-              </CompactCardSwipe>
-            </div>
-          );
+        cards={{
+          renderCard: (id) => {
+            const index = Number(id);
+            const isResolved = resolvedId === id || (longColumn && index >= 100);
+            const sample =
+              longColumn && index % 5 === 4
+                ? { ...columnSample, title: 'Planning a neighborhood seed swap and checking the garden inventory '.repeat(4) }
+                : columnSample;
+            const viewModel = toViewModel({ ...sample, isResolved }, index);
+            return (
+              <div className={css.CardShell} data-scroll-anchor={viewModel.id.threadRootId}>
+                <CompactCardSwipe
+                  enabled
+                  resolved={isResolved}
+                  label={i18n.t(isResolved ? 'threadActions.reopen' : 'thread.resolve')}
+                  onSwipe={(wasResolved) => setResolvedId(wasResolved ? undefined : id)}
+                >
+                  <CompactThreadCard viewModel={viewModel} onClick={openThread} />
+                </CompactCardSwipe>
+              </div>
+            );
+          },
         }}
       />
     </div>
@@ -450,7 +476,13 @@ function ColumnsFixture() {
 
 void i18n.changeLanguage(params.get('lang') ?? 'en').then(async () => {
   createRoot(document.getElementById('root')!).render(
-    params.has('columns') ? <ColumnsFixture /> : <Fixture />
+    params.has('columns') || longColumn ? (
+      <MatrixClientProvider value={createClient({ baseUrl: 'https://fixture.invalid' })}>
+        <ColumnsFixture />
+      </MatrixClientProvider>
+    ) : (
+      <Fixture />
+    )
   );
   await document.fonts.ready;
   document.body.dataset.fixtureReady = 'true';

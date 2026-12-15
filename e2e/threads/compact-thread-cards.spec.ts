@@ -32,6 +32,39 @@ const cardGeometry = (page: Page) =>
     })
   );
 
+test('long Columns have their full native range and keep only a window of mixed-height cards', async ({ page }) => {
+  await page.setViewportSize({ width: 1240, height: 840 });
+  await page.goto('/e2e/fixtures/compact-thread-cards.html?longColumns=1');
+  const column = page.locator('[data-compact-column-body="done"]');
+  const cards = column.locator('[data-thread-root-id]');
+  const first = column.locator('[data-thread-root-id="$thread-100"]');
+  const last = column.locator('[data-thread-root-id="$thread-1299"]');
+  await expect(first).toBeInViewport();
+  expect(await column.evaluate((el) => el.scrollHeight)).toBeGreaterThan(90_000);
+  expect(await cards.count()).toBeLessThan(32);
+
+  // One native scrollbar jump, not a succession of jumps to artificial bottoms.
+  await column.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await expect(last).toBeInViewport({ ratio: 0.98 });
+  await expect.poll(() => column.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(1);
+  expect(await cards.count()).toBeLessThan(32);
+  await expect(first).toHaveCount(0);
+
+  await page.locator('[data-compact-column-header="done"]').click();
+  await page.locator('[data-compact-column-rail="done"]').click();
+  await expect(last).toBeInViewport({ ratio: 0.98 });
+  await column.evaluate((el) => { el.scrollTop = 0; });
+  await expect(first).toBeInViewport();
+  await expect(last).toHaveCount(0);
+
+  // Key navigation uses the logical order, including cards that have no DOM yet.
+  await first.focus();
+  await page.keyboard.press('End');
+  await expect(last).toBeFocused();
+  await page.keyboard.press('Home');
+  await expect(page.locator('[data-thread-root-id="$thread-24"]')).toBeFocused();
+});
+
 test('compact cards give the title and preview the full width on a phone', async ({
   page,
 }, testInfo) => {
