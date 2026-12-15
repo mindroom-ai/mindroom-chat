@@ -1,62 +1,113 @@
-import { expect, test, type Request } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Request } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { COMPACT_VIEW, expectCompactCardCount, walkCompactCards } from '../helpers/compactCards';
 import {
+  CHROMIUM_WITH_SCROLLBARS,
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
+import { expectScrollbarBounds } from '../helpers/insetScrollbar';
 import {
   addRoomToSpace,
   createPrivateRoom,
   createPrivateSpace,
+  joinRoom,
   seedRoomOverviewState,
   sendThreadInRoom,
 } from '../helpers/matrix';
-import { showResolvedThreads, threadOverview } from '../helpers/threadOverview';
+import {
+  closeFilterPopover,
+  openFilterFacet,
+  selectThreadLayout,
+  showResolvedThreads,
+  threadOverview,
+} from '../helpers/threadOverview';
 
 const COUNT = 36;
 const RUN = Date.now().toString(36);
 const cardSelector = (id: string) => `[data-thread-root-id=${JSON.stringify(id)}]`;
 
-for (const scope of ['compact', 'all', 'space'] as const) {
+// The card's own rect can extend past a scrollport that clips it there.
+const exposedEdge = (card: Locator, edge: 'top' | 'bottom') =>
+  card.evaluate(
+    (element, side) =>
+      new Promise<number>((resolve) => {
+        const observer = new IntersectionObserver(([entry]) => {
+          observer.disconnect();
+          resolve(
+            entry?.isIntersecting
+              ? entry.intersectionRect[side]
+              : side === 'top'
+                ? Infinity
+                : -Infinity
+          );
+        });
+        observer.observe(element);
+      }),
+    edge
+  );
+
+const SCOPES = ['compact', 'all', 'space'] as const;
+
+test.use({ launchOptions: CHROMIUM_WITH_SCROLLBARS });
+
+async function openThreadList(
+  page: Page,
+  scope: (typeof SCOPES)[number],
+  scenario: 'keyboard' | 'geometry'
+) {
+  test.skip(!(await disposableHomeserverIsUp()), 'Disposable Matrix homeserver is not running');
+  const { accessToken, userId, username, password } = await registerDisposableUser(
+    `thread_parity_${scenario}_${scope}_${RUN}`,
+    'thread-key-parity-e2e-password'
+  );
+  const agent =
+    scenario === 'geometry'
+      ? await registerDisposableUser(
+          `mindroom_parity_${scope}_${RUN}`,
+          'thread-key-parity-e2e-password'
+        )
+      : undefined;
+  const roomId = await createPrivateRoom(HOMESERVER, accessToken, {
+    name: 'Thread parity room',
+    ...(agent && { invite: [agent.userId] }),
+  });
+  if (agent) await joinRoom(HOMESERVER, agent.accessToken, roomId);
+  const spaceId = await createPrivateSpace(HOMESERVER, accessToken, {
+    name: 'Thread parity space',
+  });
+  await addRoomToSpace(HOMESERVER, accessToken, spaceId, roomId);
+  const roots: string[] = [];
+  for (let index = 0; index < COUNT; index += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    const thread = await sendThreadInRoom(HOMESERVER, accessToken, roomId, {
+      rootBody: `Review item ${index}`,
+      replyBody: `A reply to item ${index}`,
+    });
+    roots.push(thread.rootId);
+  }
+
+  await loginWithPassword(page, { homeserver: HOMESERVER, username, password });
+  await seedRoomOverviewState({ page, roomId, userId, viewMode: 'compact' });
+  const paths = {
+    compact: `/home/${encodeURIComponent(roomId)}/`,
+    all: '/threads/',
+    space: `/${encodeURIComponent(spaceId)}/threads`,
+  };
+  await page.goto(paths[scope]);
+  const list = page.locator(scope === 'compact' ? COMPACT_VIEW : '[data-space-threads-list]');
+  await expectCompactCardCount(list, COUNT, { timeout: 25_000 });
+  return { list, roomId, roots };
+}
+
+for (const scope of SCOPES) {
   test(`${scope}: keyboard return, step, resolve and reopen a focused thread card`, async ({
     page,
   }) => {
-    test.skip(!(await disposableHomeserverIsUp()), 'Disposable Matrix homeserver is not running');
-    const { accessToken, userId, username, password } = await registerDisposableUser(
-      `thread_key_parity_${scope}_${RUN}`,
-      'thread-key-parity-e2e-password'
-    );
-    const roomId = await createPrivateRoom(HOMESERVER, accessToken, {
-      name: 'Keyboard parity room',
-    });
-    const spaceId = await createPrivateSpace(HOMESERVER, accessToken, {
-      name: 'Keyboard parity space',
-    });
-    await addRoomToSpace(HOMESERVER, accessToken, spaceId, roomId);
-    const roots: string[] = [];
-    for (let index = 0; index < COUNT; index += 1) {
-      // eslint-disable-next-line no-await-in-loop
-      const thread = await sendThreadInRoom(HOMESERVER, accessToken, roomId, {
-        rootBody: `Review item ${index}`,
-        replyBody: `A reply to item ${index}`,
-      });
-      roots.push(thread.rootId);
-    }
-
-    await loginWithPassword(page, { homeserver: HOMESERVER, username, password });
-    await seedRoomOverviewState({ page, roomId, userId, viewMode: 'compact' });
-    const paths = {
-      compact: `/home/${encodeURIComponent(roomId)}/`,
-      all: '/threads/',
-      space: `/${encodeURIComponent(spaceId)}/threads`,
-    };
-    await page.goto(paths[scope]);
+    const { list, roomId, roots } = await openThreadList(page, scope, 'keyboard');
     await showResolvedThreads(page);
-    const list = page.locator(scope === 'compact' ? COMPACT_VIEW : '[data-space-threads-list]');
     const banner = page.locator('[data-thread-context-banner]');
-    await expectCompactCardCount(list, COUNT, { timeout: 25_000 });
     await expect.poll(() => list.locator('[data-thread-root-id]').count()).toBeLessThan(COUNT);
     const order = await walkCompactCards(list, roots);
     expect(order).toHaveLength(COUNT);
@@ -170,5 +221,137 @@ for (const scope of ['compact', 'all', 'space'] as const) {
       await expect(banner).toHaveCount(0);
       await expect(home, 'keyboard return leaves claimed focus alone').toBeFocused();
     }
+  });
+
+  test(`${scope}: floating glass leaves the list end, filters and scrollbars usable`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 420 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const { list, roots } = await openThreadList(page, scope, 'geometry');
+    const bar = threadOverview(page);
+    const composer = page.locator(
+      scope === 'compact' ? '[data-room-footer]' : '[data-space-composer]'
+    );
+    const glass = composer.locator('[data-composer-expanded] > :has(> [data-editor-layout])');
+    const content = list.locator('[data-allow-body-swipe]');
+    await selectThreadLayout(bar, 'list');
+    const order = await walkCompactCards(list, roots);
+    expect(order).toHaveLength(COUNT);
+    const last = list.locator(cardSelector(order.at(-1)!));
+    const scrollTo = (end: boolean) =>
+      list.evaluate((el, atEnd) => {
+        el.scrollTop = atEnd ? el.scrollHeight : 0;
+      }, end);
+    const expectClearOfComposer = async () => {
+      const dock = (await composer.boundingBox())!;
+      const viewport = (await list.boundingBox())!;
+      expect(
+        viewport.y + viewport.height,
+        'the viewport extends behind the composer'
+      ).toBeGreaterThan(dock.y + dock.height - 1);
+      await expectScrollbarBounds(list, bar, composer);
+      await scrollTo(true);
+      await expect(last).toBeVisible();
+      await expect
+        .poll(
+          async () => {
+            const end = (await content.boundingBox())!;
+            return end.y + end.height;
+          },
+          { message: 'the end scrolls clear of the composer' }
+        )
+        .toBeLessThan(dock.y);
+      await last.click({ trial: true });
+    };
+
+    const checkLayout = async (layout: 'list' | 'group') => {
+      await selectThreadLayout(bar, layout);
+      await scrollTo(false);
+      await expectScrollbarBounds(list, bar, composer);
+      const track = list.getByRole('scrollbar');
+      await expect(track).toHaveAttribute('aria-valuenow', '0');
+      const thumb = (await track.locator('[data-scrollbar-thumb]').boundingBox())!;
+      await page.mouse.move(thumb.x + thumb.width / 2, thumb.y + thumb.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(thumb.x + thumb.width / 2, thumb.y + thumb.height / 2 + 20);
+      await page.mouse.up();
+      await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+      await scrollTo(false);
+
+      const first = list.locator('[data-thread-root-id]').first();
+      await expect(first).toBeVisible();
+      const { y, height } = (await bar.boundingBox())!;
+      if (layout === 'list') {
+        const dock = (await glass.boundingBox())!;
+        for (const surface of [bar, first]) {
+          const box = (await surface.boundingBox())!;
+          expect(dock.x).toBeCloseTo(box.x, 0);
+          expect(dock.x + dock.width).toBeCloseTo(box.x + box.width, 0);
+        }
+      }
+      expect(
+        (await content.boundingBox())!.y,
+        'content clears the bar at rest'
+      ).toBeGreaterThanOrEqual(y + height - 1);
+      const { y: cardTop } = (await first.boundingBox())!;
+      await list.evaluate((el, delta) => (el.scrollTop = delta), cardTop - y - height / 2);
+
+      expect((await bar.boundingBox())!.y).toBeCloseTo(y, 0);
+      expect(
+        await exposedEdge(first, 'top'),
+        `${layout}: card is not clipped below the bar`
+      ).toBeLessThan(y + height - 8);
+      await expectClearOfComposer();
+    };
+    await checkLayout('list');
+    if (scope === 'all') {
+      const endScroll = await list.evaluate((el) => el.scrollTop);
+      await last.click();
+      await page
+        .locator('[data-thread-context-banner]')
+        .getByRole('button', { name: 'Back', exact: true })
+        .click();
+      await expect(page).toHaveURL(/\/threads\/$/);
+      await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeCloseTo(endScroll, 0);
+    }
+    await checkLayout('group');
+
+    await expect(composer).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(composer).toHaveCSS('border-top-width', '0px');
+    const initialHeight = (await composer.boundingBox())!.height;
+    await composer
+      .locator('[contenteditable="true"]')
+      .fill('Fold the paper.\n'.repeat(4).trimEnd());
+    await expect
+      .poll(async () => (await composer.boundingBox())!.height)
+      .toBeGreaterThan(initialHeight);
+    await expectClearOfComposer();
+    const glassTop = (await glass.boundingBox())!.y;
+    const lastBox = (await last.boundingBox())!;
+    await list.evaluate(
+      (el, dy) => (el.scrollTop -= dy),
+      glassTop - lastBox.y - lastBox.height + 16
+    );
+    expect(
+      await exposedEdge(last, 'bottom'),
+      'the last card scrolls behind the grown composer'
+    ).toBeGreaterThan(glassTop + 8);
+
+    const filters = await openFilterFacet(bar, 'Visibility');
+    const includeIgnored = filters.locator('[data-visibility-option="ignored:any"]');
+    await includeIgnored.click({ timeout: 5_000 });
+    await expect(includeIgnored).toHaveAttribute('aria-pressed', 'true');
+    await closeFilterPopover(bar);
+
+    await selectThreadLayout(bar, 'columns');
+    const columns = list.locator('[data-compact-columns-board]');
+    await expect(columns).toBeVisible();
+    await expect(list.getByRole('scrollbar')).toHaveCount(0);
+    const board = (await columns.boundingBox())!;
+    expect(
+      board.y + board.height,
+      'the board and its native scrollbars clear the composer'
+    ).toBeLessThan((await composer.boundingBox())!.y);
   });
 }
