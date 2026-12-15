@@ -37,6 +37,10 @@ vi.mock('./app/native/nativeSso', () => ({
   registerNativeAppUrlCallbacks: mocks.registerNativeAppUrlCallbacks,
 }));
 
+vi.mock('./app/native/desktopHistoryButtons', () => ({
+  walkHistoryOnMouseButtons: vi.fn(),
+}));
+
 vi.mock('./app/diagnostics/flightRecorder', () => ({
   installFlightRecorder: mocks.installFlightRecorder,
 }));
@@ -154,12 +158,38 @@ describe('application bootstrap', () => {
   afterEach(() => {
     window.localStorage.removeItem(DEBUG_MODE_KEY);
     vi.unstubAllGlobals();
+    document.body.removeAttribute('style');
+    delete document.documentElement.dataset.shell;
     if (originalServiceWorker) {
       Object.defineProperty(navigator, 'serviceWorker', originalServiceWorker);
     } else {
       Reflect.deleteProperty(navigator, 'serviceWorker');
     }
   });
+
+  it.each([
+    ['MacIntel', 'Chrome/140.0 Safari/537.36', 0, false, 'filter'],
+    ['MacIntel', 'Chromium/140.0', 0, false, 'filter'],
+    ['MacIntel', 'Version/26.0 Safari/605.1.15', 0, false, ''],
+    ['MacIntel', 'Firefox/140.0', 0, false, ''],
+    ['Win32', 'Chrome/140.0', 0, false, ''],
+    ['MacIntel', 'Chrome/140.0', 5, false, ''],
+    ['MacIntel', 'Chrome/140.0 Electron/42.0', 0, true, ''],
+  ])(
+    'sets the body scroll hint before mount (%s, %s, %i touch points)',
+    async (platform, userAgent, maxTouchPoints, desktop, hint) => {
+      vi.stubGlobal('navigator', { platform, userAgent, maxTouchPoints });
+      if (desktop) vi.stubGlobal('mindroomDesktop', { onShellEvent: vi.fn(() => vi.fn()) });
+      mocks.render.mockImplementationOnce(() => {
+        expect(document.body.style.willChange).toBe(hint);
+        expect(document.body.style.filter).toBe('');
+      });
+
+      await import('./index');
+
+      expect(mocks.render).toHaveBeenCalledOnce();
+    }
+  );
 
   it.each([
     ['native app (iOS or Android)', true, false, 1],
