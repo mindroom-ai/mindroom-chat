@@ -3277,7 +3277,6 @@
     "hideDetails": "詳細を隠す",
     "copyId": "IDをコピー",
     "copied": "コピーしました",
-    "edit": "編集",
     "cancel": "キャンセル",
     "cancelConfirm": "この予定されたタスクをキャンセルしますか？",
     "keep": "維持",
@@ -3285,7 +3284,6 @@
     "cancelling": "キャンセル中...",
     "cancelError": "タスクをキャンセルできませんでした。もう一度お試しください。",
     "cancellationSent": "キャンセルを送信しました",
-    "editDraftBusy": "このスケジュールを編集する前に、現在の下書きを消去してください。",
     "copyFailed": "コピーできませんでした。詳細でタスクIDを選択してください。"
   },
   "roomTriggers": {

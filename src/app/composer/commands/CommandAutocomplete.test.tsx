@@ -243,8 +243,8 @@ it("lists MindRoom's commands, a line, then this app's, in the order Tab picks f
   expect(toPlainText(editor.children)).toBe('/schedule ');
 });
 
-it("lists MindRoom's commands with their syntax, and a pick writes the ! command", () => {
-  const { editor, query, requestClose } = editorWith('!sched');
+const renderBangMenu = (text: string) => {
+  const { editor, query, requestClose } = editorWith(text);
   act(() => {
     renderer = create(
       <AgentCommandAutocomplete
@@ -255,11 +255,14 @@ it("lists MindRoom's commands with their syntax, and a pick writes the ! command
       />
     );
   });
+  return { editor, requestClose };
+};
 
+it("lists MindRoom's commands with their syntax, and a pick writes the ! command", () => {
+  const { editor, requestClose } = renderBangMenu('!cancel_s');
   expect(texts(renderer!.root)).toContain('MindRoom Commands');
-  expect(rows().map(texts)[0]).toEqual([
-    '!schedule <task>',
-    'Schedule a task for later execution.',
+  expect(rows().map(texts)).toEqual([
+    ['!cancel_schedule <id|all>', 'Cancel one schedule by id or all schedules.'],
   ]);
   expect(rows()[0]?.props['data-slash-command']).toBeUndefined();
 
@@ -267,8 +270,13 @@ it("lists MindRoom's commands with their syntax, and a pick writes the ! command
     defined(rows()[0], 'a command row').props.onClick();
   });
 
-  expect(toPlainText(editor.children)).toBe('!schedule ');
+  expect(toPlainText(editor.children)).toBe('!cancel_schedule ');
   expect(requestClose).toHaveBeenCalled();
+});
+
+it('shows no legacy bang command for !sched', () => {
+  renderBangMenu('!sched');
+  expect(renderer!.toJSON()).toBeNull();
 });
 
 it('puts an exact alias above a longer match even across menu sections', () => {

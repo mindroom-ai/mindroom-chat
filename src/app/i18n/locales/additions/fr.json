@@ -3519,7 +3519,6 @@
     "hideDetails": "Masquer les détails",
     "copyId": "Copier l'ID",
     "copied": "Copié",
-    "edit": "Modifier",
     "cancel": "Annuler",
     "cancelConfirm": "Annuler cette tâche planifiée ?",
     "keep": "Conserver",
@@ -3527,7 +3526,6 @@
     "cancelling": "Annulation...",
     "cancelError": "Impossible d'annuler la tâche. Réessayez.",
     "cancellationSent": "Annulation envoyée",
-    "editDraftBusy": "Effacez votre brouillon actuel avant de modifier cette tâche planifiée.",
     "copyFailed": "Impossible de copier. Sélectionnez l'ID de la tâche dans Détails."
   },
   "roomTriggers": {
