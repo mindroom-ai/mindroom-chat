@@ -5,25 +5,17 @@ import {
   focusCompactCardAt,
   type CompactCardFocusTarget,
 } from './compactCardKeys';
-import type { CompactBlockGroup } from './compactBlockGroups';
 import { rowIdToCardId } from './useCompactBodyCards';
 import { useCompactBlocks } from './useCompactBlocks';
 
-type VirtualListOptions = Omit<Parameters<typeof useCompactBlocks>[0], 'groups'> & {
+type VirtualListOptions = Parameters<typeof useCompactBlocks>[0] & {
   keyScope?: string;
 };
 
-export function useVirtualCompactList(
-  groupDescriptors: readonly CompactBlockGroup[],
-  { keyScope, ...options }: VirtualListOptions
-) {
-  const { scrollRef, contentRef, memory, roomId, target, getRowId } = options;
-  const groups = useMemo(
-    () => Object.fromEntries(groupDescriptors.map(({ key, rootIds }) => [key, rootIds])),
-    [groupDescriptors]
-  );
+export function useVirtualCompactList({ keyScope, ...options }: VirtualListOptions) {
+  const { groups, scrollRef, contentRef, memory, roomId, target, getRowId } = options;
   const scope = keyScope ?? roomId;
-  const ids = useMemo(() => Object.values(groups).flat(), [groups]);
+  const ids = useMemo(() => groups.flatMap(({ rootIds }) => rootIds), [groups]);
   const idOf = useMemo(() => rowIdToCardId(getRowId), [getRowId]);
   const [intent, setIntent] = useState<{
     id: string;
@@ -33,7 +25,7 @@ export function useVirtualCompactList(
     at: readonly [number, number];
   }>();
   const pending = intent?.scope === scope && ids.includes(intent.id) ? intent : undefined;
-  const blocks = useCompactBlocks({ ...options, groups, target: target ?? pending?.id });
+  const blocks = useCompactBlocks({ ...options, target: target ?? pending?.id });
 
   useLayoutEffect(() => {
     const view = scrollRef.current;
