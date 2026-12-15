@@ -45,11 +45,9 @@ export const buildRoomThreadSchedules = (
     const previousTimestampsComplete =
       current.scheduledTaskCount === 0 || current.nextScheduledTs !== undefined;
     const nextScheduledTs =
-      executeAtTs === undefined || !previousTimestampsComplete
-        ? undefined
-        : current.nextScheduledTs === undefined || executeAtTs < current.nextScheduledTs
-          ? executeAtTs
-          : current.nextScheduledTs;
+      executeAtTs !== undefined && previousTimestampsComplete
+        ? Math.min(current.nextScheduledTs ?? Infinity, executeAtTs)
+        : undefined;
     const cronDescription =
       current.scheduledTaskCount === 0 && executeAtTs === undefined
         ? parsedTask.cronDescription

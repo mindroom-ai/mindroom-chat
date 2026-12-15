@@ -16,10 +16,6 @@ vi.mock('../matrix/hooks/useStateEvents', () => ({
   useStateEvents: vi.fn(),
 }));
 
-vi.mock('../event-store/threads/useThreadEventRefresh', () => ({
-  useThreadEventRefresh: () => undefined,
-}));
-
 const mockedUseStateEvents = vi.mocked(useStateEvents);
 const emptyEvents: MatrixEvent[] = [];
 const noEvents = () => emptyEvents;
@@ -29,24 +25,6 @@ const advance = (ms: number) => {
     vi.advanceTimersByTime(ms);
   });
 };
-
-const makeSummaryEvent = (body: string, generatedAt: string, eventId: string) =>
-  new MatrixEvent({
-    content: {
-      msgtype: 'm.notice',
-      body,
-      'io.mindroom.thread_summary': {
-        version: 1,
-        summary: body,
-        generated_at: generatedAt,
-      },
-    },
-    event_id: eventId,
-    origin_server_ts: Date.parse(generatedAt),
-    room_id: '!room:example.org',
-    sender: '@agent:example.org',
-    type: 'm.room.message',
-  });
 
 const makeScheduledTaskEvent = (
   {
@@ -163,56 +141,6 @@ const renderHookHarness = (
   };
 };
 
-type MockThread = {
-  rootEvent: MatrixEvent;
-  events: MatrixEvent[];
-  timeline: MatrixEvent[];
-};
-
-type MockRoom = Room &
-  EventEmitter & {
-    thread: MockThread;
-    setThread: (thread: MockThread | undefined) => void;
-  };
-
-const createThread = (threadRootId = '$root') => {
-  const rootEvent = new MatrixEvent({
-    content: { body: 'Root message', msgtype: 'm.text' },
-    event_id: threadRootId,
-    origin_server_ts: 1,
-    room_id: '!room:example.org',
-    sender: '@alice:example.org',
-    type: 'm.room.message',
-  });
-  const olderSummary = makeSummaryEvent('Older summary', '2026-04-04T18:00:00.000Z', '$summary-1');
-  const latestSummary = makeSummaryEvent(
-    'Latest summary',
-    '2026-04-04T18:10:00.000Z',
-    '$summary-2'
-  );
-  const replyTimelineEvent = new MatrixEvent({
-    content: { body: 'Thread reply', msgtype: 'm.text' },
-    event_id: '$reply',
-    origin_server_ts: 1,
-    room_id: '!room:example.org',
-    sender: '@bob:example.org',
-    type: 'm.room.message',
-  });
-
-  return {
-    rootEvent,
-    replyLookupEvent: {
-      getId: () => '$reply',
-      threadRootId,
-    },
-    thread: {
-      rootEvent,
-      events: [olderSummary, replyTimelineEvent, latestSummary],
-      timeline: [olderSummary, replyTimelineEvent, latestSummary],
-    },
-  };
-};
-
 const createRoom = ({
   threadRootId = '$root',
   replyEventId,
@@ -221,25 +149,28 @@ const createRoom = ({
   threadRootId?: string;
   replyEventId?: string;
   threadInitiallyAvailable?: boolean;
-} = {}): MockRoom => {
-  const { rootEvent, replyLookupEvent, thread } = createThread(threadRootId);
-  const emitter = new EventEmitter();
-  let currentThread = threadInitiallyAvailable ? thread : undefined;
+} = {}): Room => {
+  const rootEvent = new MatrixEvent({
+    content: { body: 'Root message', msgtype: 'm.text' },
+    event_id: threadRootId,
+    origin_server_ts: 1,
+    room_id: '!room:example.org',
+    sender: '@alice:example.org',
+    type: 'm.room.message',
+  });
+  const replyLookupEvent = { getId: () => '$reply', threadRootId };
+  const thread = threadInitiallyAvailable ? { rootEvent } : undefined;
 
-  return Object.assign(emitter, {
+  return Object.assign(new EventEmitter(), {
     roomId: '!room:example.org',
     myUserId: '@alice:example.org',
-    thread,
-    setThread: (nextThread: MockThread | undefined) => {
-      currentThread = nextThread;
-    },
-    getThread: vi.fn((eventId: string) => (eventId === threadRootId ? currentThread : undefined)),
+    getThread: vi.fn((eventId: string) => (eventId === threadRootId ? thread : undefined)),
     findEventById: vi.fn((eventId: string) => {
       if (eventId === (replyEventId ?? '$reply')) return replyLookupEvent;
       if (eventId === threadRootId) return rootEvent;
       return undefined;
     }),
-  }) as unknown as MockRoom;
+  }) as unknown as Room;
 };
 
 const renderSlotHeader = (getSlots: () => MatrixEvent[]) =>
@@ -358,13 +289,13 @@ describe('useThreadHeaderInfo', () => {
   });
 
   it.each([false, true])(
-    'expires mixed schedules without state updates (once first: %s)',
-    (onceFirst) => {
+    'expires mixed schedules without state updates (cron last: %s)',
+    (cronLast) => {
       const cron = makeSlot('c', null);
       const first = makeSlot('a', '2026-04-04T18:00:02.000Z');
       const last = makeSlot('b', '2026-04-04T18:00:05.000Z');
       const slots = [
-        ...(onceFirst ? [first, cron, last] : [cron, first, last]),
+        ...(cronLast ? [last, first, cron] : [cron, first, last]),
         makeSlot('d', '2026-04-04T18:00:01.000Z', '$other'),
         makeSlot('e', '2026-04-04T18:00:10.000Z', '$other'),
       ];
@@ -389,7 +320,7 @@ describe('useThreadHeaderInfo', () => {
     }
   );
 
-  it('clears superseded schedule deadlines on state replacement and unmount', () => {
+  it('clears schedule deadlines on rerender with new slots and on unmount', () => {
     const cron = makeSlot('c', null);
     let slots = [cron, makeSlot('a', '2026-04-04T18:00:02.000Z')];
     const { getSnapshot, update, renderer } = renderSlotHeader(() => slots);
