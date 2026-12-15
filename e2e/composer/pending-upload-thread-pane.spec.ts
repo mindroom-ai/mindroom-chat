@@ -320,8 +320,8 @@ for (const phone of [false, true]) {
     await expect(boardToggle).toHaveAttribute('aria-expanded', 'true');
     if (phone) {
       await editor.focus();
-      // Both cards' controls fit, but the long staged list still needs its own scrollport.
-      await page.setViewportSize({ width: 390, height: 440 });
+      // Leave room for the timeline and both headers. The long staged list still scrolls.
+      await page.setViewportSize({ width: 390, height: 640 });
       const list = board.locator(':scope > div');
       await expect
         .poll(() => list.evaluate((el) => el.scrollHeight - el.clientHeight))
@@ -433,13 +433,25 @@ test('both upload panels stay reachable above a short phone keyboard', async ({
 
   const keyboardHeight = () =>
     page.locator('#root').evaluate((root) => root.getBoundingClientRect().height);
+  const banner = thread.locator('[data-thread-header]');
+  const stackLocator = row.locator('..');
+  const keyboardWithTimeline = 460;
   await editor.focus();
-  await page.evaluate(() => window.__setKeyboardViewport?.(380, 0, 'resize'));
-  await expect.poll(keyboardHeight).toBe(380);
+  await page.evaluate(
+    (height) => window.__setKeyboardViewport?.(height, 0, 'resize'),
+    keyboardWithTimeline
+  );
+  await expect.poll(keyboardHeight).toBe(keyboardWithTimeline);
+  await expect
+    .poll(async () => {
+      const [header, control] = await Promise.all([banner.boundingBox(), jump.boundingBox()]);
+      return header && control ? control.y - (header.y + header.height) : -Infinity;
+    })
+    .toBeGreaterThanOrEqual(0);
   await jump.click({ timeout: 5_000 });
   // Jump can release editor focus. Read the latest row with the keyboard taking space again.
   await editor.focus();
-  await expect.poll(keyboardHeight).toBe(380);
+  await expect.poll(keyboardHeight).toBe(keyboardWithTimeline);
   await expect
     .poll(() => scroll.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
     .toBeLessThan(2);
@@ -449,13 +461,13 @@ test('both upload panels stay reachable above a short phone keyboard', async ({
   await expect(last).toBeInViewport({ ratio: 1 });
   await expect
     .poll(async () => {
-      const [banner, reply, files] = await Promise.all([
-        thread.locator('[data-thread-header]').boundingBox(),
+      const [header, reply, files] = await Promise.all([
+        banner.boundingBox(),
         last.boundingBox(),
-        row.locator('..').boundingBox(),
+        stackLocator.boundingBox(),
       ]);
-      return banner && reply && files
-        ? Math.max(banner.y + banner.height - reply.y, reply.y + reply.height - files.y)
+      return header && reply && files
+        ? Math.max(header.y + header.height - reply.y, reply.y + reply.height - files.y)
         : Infinity;
     })
     .toBeLessThanOrEqual(0);
@@ -474,7 +486,7 @@ test('both upload panels stay reachable above a short phone keyboard', async ({
 
   const [header, stack, jobs, cancelBox] = await Promise.all([
     thread.locator('[data-room-header]').boundingBox(),
-    row.locator('..').boundingBox(),
+    stackLocator.boundingBox(),
     thread.locator('[data-jobs-bar]').boundingBox(),
     cancel.boundingBox(),
   ]);

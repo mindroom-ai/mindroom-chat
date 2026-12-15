@@ -37,7 +37,7 @@ import { RoomViewTyping } from '../timeline/typing/RoomViewTyping';
 import { SurfaceProvider } from '../ui/glass/SurfaceContext';
 import { NoticeSlot } from '../ui/noticeSlots';
 import * as overlay from '../ui/styles/RoomOverlay.css';
-import { UPLOAD_FOOTER_HEIGHT } from '../ui/styles/threadHeaderInset';
+import { ROOM_AREA_ATTRIBUTE, UPLOAD_FOOTER_HEIGHT } from '../ui/styles/threadHeaderInset';
 import { RoomTombstone } from './RoomTombstone';
 import * as css from './RoomView.css';
 
@@ -101,8 +101,7 @@ const measureOverlayInsets = (
   area: HTMLElement,
   header: HTMLElement | null,
   footer: HTMLElement | null,
-  dock: HTMLElement | null,
-  uploadStack = getUploadStack(footer)
+  dock: HTMLElement | null
 ) => {
   const headerHeight = header?.offsetHeight ?? 0;
   const composerHeight = footer?.offsetHeight ?? 0;
@@ -110,7 +109,14 @@ const measureOverlayInsets = (
   setInset(area, '--room-header-height', headerHeight);
   setInset(area, '--room-composer-height', composerHeight);
   setInset(area, '--room-footer-height', footerHeight);
-  // The stack itself is positioned and capped against the physical footer, not the usable inset.
+  return footerHeight;
+};
+
+const measureUploadInset = (
+  area: HTMLElement,
+  uploadStack: HTMLElement | null,
+  footerHeight: number
+) => {
   const stackHeight = uploadStack?.offsetHeight ?? 0;
   if (stackHeight > 0) setInset(area, UPLOAD_FOOTER_HEIGHT, footerHeight + stackHeight);
   else if (area.style.getPropertyValue(UPLOAD_FOOTER_HEIGHT)) {
@@ -138,12 +144,16 @@ const useOverlayInsets = (
       if (!header?.parentElement) return;
       // The DOM is in place before the timeline restores, even though later refs are not.
       const conversation = header.nextElementSibling;
-      measureOverlayInsets(
-        header.parentElement,
+      const area = header.parentElement;
+      const footer =
+        conversation?.querySelector<HTMLElement>(':scope > [data-room-footer="true"]') ?? null;
+      const footerHeight = measureOverlayInsets(
+        area,
         header,
-        conversation?.querySelector<HTMLElement>(':scope > [data-room-footer="true"]') ?? null,
+        footer,
         conversation?.querySelector<HTMLElement>(':scope > [data-room-dock="true"]') ?? null
       );
+      measureUploadInset(area, getUploadStack(footer), footerHeight);
     },
     [headerRef]
   );
@@ -155,14 +165,27 @@ const useOverlayInsets = (
     if (!area || typeof ResizeObserver === 'undefined') return undefined;
     const stack = getUploadStack(footerRef.current);
     const measure = () =>
-      measureOverlayInsets(area, headerRef.current, footerRef.current, dockRef.current, stack);
-    measure();
-    const observer = new ResizeObserver(measure);
+      measureOverlayInsets(area, headerRef.current, footerRef.current, dockRef.current);
+    let footerHeight = measure();
+    measureUploadInset(area, stack, footerHeight);
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      footerHeight = measure();
+      // Publish before the next resize delivery so the shallower footer probe can pin the end.
+      if (!stack || frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        measureUploadInset(area, stack, footerHeight);
+      });
+    });
     [headerRef, footerRef, dockRef].forEach((ref) => {
       if (ref.current) observer.observe(ref.current);
     });
     if (stack) observer.observe(stack, { box: 'border-box' });
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
   }, [areaRef, dockRef, footerRef, headerRef, parts, suspendMeasurement]);
 
   return attachHeader;
@@ -389,6 +412,7 @@ export function ConversationLayout({
         <div
           ref={areaRef}
           className={classNames(css.RoomArea, compact && overlay.CardComposerGutter)}
+          {...{ [ROOM_AREA_ATTRIBUTE]: '' }}
           data-page-panel-sibling=""
           style={collapsed ? COLLAPSED_STYLE : AREA_STYLE}
         >
