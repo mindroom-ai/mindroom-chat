@@ -35,6 +35,9 @@ import { claimClientStartup } from '../lib/startupTimeline';
 import { threadLinkIndex } from '../event-store/thread-links/threadLinkIndex';
 import linkWire from '../matrix/protocol/__fixtures__/thread-links-v1.json';
 import { deferred } from '../threads/open/test-utils/deferred';
+import { importBeforeTests } from '../../test/utils/importBeforeTests';
+
+importBeforeTests(() => import('../event-store/thread-links/threadLinkHistory'));
 
 const { passthrough } = vi.hoisted(() => ({
   passthrough: 'div',
