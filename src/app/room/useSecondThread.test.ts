@@ -121,6 +121,13 @@ describe('useSecondThread', () => {
       ({ main, locationKey }) => useSecondThread({ mx, scope: global, main, locationKey }),
       { initialProps }
     );
+    const unresolved = { ...r1, rootId: '$notLoaded' };
+    rerender({ ...initialProps, main: unresolved });
+    expect(result.current.canMove(unresolved)).toBe(false);
+    act(() => result.current.open(unresolved, { moving: true }));
+    expect(stored()).toBeNull();
+    rerender(initialProps);
+    expect(result.current.canMove(r1)).toBe(true);
     act(() => result.current.open({ ...r2, rootId: '~draft' }));
     expect(result.current.thread).toBeUndefined();
     act(() => result.current.open(r1, { moving: true }));

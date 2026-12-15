@@ -829,15 +829,7 @@ function RoomContent() {
             if (second.offers(thread)) request('thread', () => second.open(thread));
           },
         };
-  const liveMain =
-    !mobile &&
-    !panePaused &&
-    routeReady &&
-    main &&
-    isConfirmedMatrixEventId(main.rootId) &&
-    second.allows(main)
-      ? main
-      : undefined;
+  const liveMain = main && routeReady && second.canMove(main) ? main : undefined;
   const navigateKept = () => {
     if (!kept || !second.allows(kept)) return;
     saveThreadReadingPlace(client, kept);
@@ -850,6 +842,7 @@ function RoomContent() {
   const swapThreads =
     liveMain && kept
       ? () => {
+          if (!second.canMove(liveMain)) return;
           second.open(liveMain, { moving: true });
           navigateKept();
         }
@@ -857,7 +850,7 @@ function RoomContent() {
   const keepMain =
     liveMain && !kept
       ? (exit: () => void) => {
-          if (!second.allows(liveMain)) return;
+          if (!second.canMove(liveMain)) return;
           request('thread', () => second.open(liveMain, { moving: true }));
           exit();
         }

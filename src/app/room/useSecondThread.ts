@@ -197,19 +197,19 @@ export const useSecondThread = ({
   };
   const offers = (target: ThreadDragData) =>
     !sameThread(main, target) && !sameThread(picked?.thread, target) && allows(target);
+  const canMove = (target: ThreadDragData) => {
+    const room = allowedRoom(target);
+    return (
+      !!room && sameThread(main, target) && secondThreadRootStatus(room, target.rootId) === 'ready'
+    );
+  };
   const open = (target: ThreadDragData, { moving = false } = {}) => {
+    if (!(moving ? canMove(target) : offers(target))) return;
     if (moving) {
-      const room = allowedRoom(target);
-      if (
-        !room ||
-        !sameThread(main, target) ||
-        secondThreadRootStatus(room, target.rootId) !== 'ready'
-      )
-        return;
       persist(target);
       saveThreadReadingPlace(mx, target);
       if (picked) saveThreadReadingPlace(mx, picked.thread);
-    } else if (!offers(target)) return;
+    }
     update({
       thread: target,
       focus: !moving,
@@ -226,5 +226,6 @@ export const useSecondThread = ({
     close,
     offers,
     allows,
+    canMove,
   };
 };
