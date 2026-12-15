@@ -69,8 +69,8 @@ export const getPinPreview = (
   let edit = getAppliedEdit(event);
   const editId = edit?.getId();
   if (!editId || edit?.isRedacted() || isKnownRedactedEventId(room, editId)) edit = null;
-  if (edit?.isDecryptionFailure()) return { kind: 'unavailable' } as const;
-  if (edit?.isEncrypted() && edit.getClearContent() === null) return { kind: 'loading' } as const;
+  if (edit?.isDecryptionFailure() || (edit?.isEncrypted() && edit.getClearContent() === null))
+    return { kind: 'message', sender, content: {} } as const;
   const { content } = getPinContent(event, edit && isReadableEdit(edit) ? edit : null);
   return { kind: 'message', sender, content } as const;
 };
