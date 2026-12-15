@@ -1039,29 +1039,29 @@ it('times the new run of a restarted job, not the reused job creation time', asy
   }
 });
 
-it.each([
-  [{ modelConfig: 'failed-model', modelDisplayName: 'Failed Turn Model' }],
-  [undefined],
-])('never skips a failed predecessor to show an older turn model (%j)', (model) => {
-  showUsageDetails(true);
-  ingestRun(session, {
-    status: 'completed',
-    model: { modelConfig: 'older-model', modelDisplayName: 'Older Model' },
-  });
-  ingestRun('failed', {
-    subagent: session,
-    status: 'failed',
-    startedAt: 2,
-    model,
-  });
-  state.jobs = [continuation];
-  render();
-  expect(jobModelText()).toBe(
-    model
-      ? tr('mindroomUi.backgroundJobs.previousModel', { model: model.modelDisplayName })
-      : undefined
-  );
-});
+it.each([[{ modelConfig: 'failed-model', modelDisplayName: 'Failed Turn Model' }], [undefined]])(
+  'never skips a failed predecessor to show an older turn model (%j)',
+  (model) => {
+    showUsageDetails(true);
+    ingestRun(session, {
+      status: 'completed',
+      model: { modelConfig: 'older-model', modelDisplayName: 'Older Model' },
+    });
+    ingestRun('failed', {
+      subagent: session,
+      status: 'failed',
+      startedAt: 2,
+      model,
+    });
+    state.jobs = [continuation];
+    render();
+    expect(jobModelText()).toBe(
+      model
+        ? tr('mindroomUi.backgroundJobs.previousModel', { model: model.modelDisplayName })
+        : undefined
+    );
+  }
+);
 
 it('distinguishes untitled sessions by agent display name and session, including with details off', () => {
   const member = {

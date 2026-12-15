@@ -574,7 +574,12 @@ it('uses only the loaded delegation receipt under a live overlay without loading
   function Probe({ showRows }: { showRows: boolean }) {
     const { subagentHintFor } = useJobLookups(room, jobs, false, showRows);
     return (
-      <span>{jobs.map((job) => subagentHintFor?.(job)?.title).filter(Boolean).join(', ')}</span>
+      <span>
+        {jobs
+          .map((job) => subagentHintFor?.(job)?.title)
+          .filter(Boolean)
+          .join(', ')}
+      </span>
     );
   }
   act(() => root.render(<Probe showRows={false} />));
