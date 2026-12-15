@@ -24,6 +24,36 @@ const MAX_DETACHED_EVENTS = 1024;
 type DetachedEvent = { copy?: MatrixEvent; checked?: boolean };
 const keyOf = (roomId: string, eventId: string) => endpointKey({ roomId, threadId: eventId });
 
+const bundledEdits = (original: MatrixEvent) => [
+  original.replacingEvent(),
+  getShallowSerializedReplacementEvent(original),
+];
+
+const latestReplacement = (
+  original: MatrixEvent,
+  candidates: readonly (MatrixEvent | null | undefined)[],
+  redacted?: ReadonlySet<string>
+) => {
+  let newest: MatrixEvent | undefined;
+  for (const edit of candidates) {
+    const id = edit?.getId();
+    if (
+      edit &&
+      isEventId(id) &&
+      !redacted?.has(id) &&
+      !edit.isRedacted() &&
+      edit.getSender() === original.getSender() &&
+      matchesEnum(edit.getType(), EventType.RoomMessage) &&
+      edit.getRelation()?.rel_type === RelationType.Replace &&
+      edit.getRelation()?.event_id === original.getId() &&
+      isRecord(edit.getOriginalContent()['m.new_content']) &&
+      (!newest || isEventOrderedAfter(edit, newest))
+    )
+      newest = edit;
+  }
+  return newest;
+};
+
 /** One projection of observed Matrix events, not another source of room history. Reading a row
  * is a keyed lookup. Ordinary events do not rebuild the sparse evidence graph unless a link was
  * waiting for that event. Changes in a sync or cache batch share one projection. */
@@ -131,28 +161,14 @@ export function createThreadLinkIndex(mx: MatrixClient) {
     const held = rooms.get(roomId);
     const originalId = original.getId() ?? '';
     const checked = detached.get(keyOf(roomId, originalId))?.checked;
-    let newest: MatrixEvent | undefined;
-    for (const edit of [
-      ...(checked === true
-        ? []
-        : [original.replacingEvent(), getShallowSerializedReplacementEvent(original)]),
-      ...[...(held?.edits.get(originalId) ?? [])].map((id) => event(roomId, id)),
-    ]) {
-      const id = edit?.getId();
-      if (
-        edit &&
-        isEventId(id) &&
-        !held?.redacted.has(id) &&
-        !edit.isRedacted() &&
-        edit.getSender() === original.getSender() &&
-        matchesEnum(edit.getType(), EventType.RoomMessage) &&
-        edit.getRelation()?.rel_type === RelationType.Replace &&
-        edit.getRelation()?.event_id === originalId &&
-        isRecord(edit.getOriginalContent()['m.new_content']) &&
-        (!newest || isEventOrderedAfter(edit, newest))
-      )
-        newest = edit;
-    }
+    const newest = latestReplacement(
+      original,
+      [
+        ...(checked === true ? [] : bundledEdits(original)),
+        ...[...(held?.edits.get(originalId) ?? [])].map((id) => event(roomId, id)),
+      ],
+      held?.redacted
+    );
     return newest
       ? (newest.getOriginalContent()['m.new_content'] as Record<string, unknown>)
       : original.getOriginalContent();
@@ -262,7 +278,16 @@ export function createThreadLinkIndex(mx: MatrixClient) {
       else delete entry.copy;
     } else if (type !== MINDROOM_THREAD_LINK) {
       // Only non-SDK copies need a strong reference. Bound it across the entire session.
-      if (authoritative || !entry?.copy) {
+      let preferIncoming = authoritative;
+      if (entry?.copy && entry.checked === undefined) {
+        // Partial observations of the same original use the same replacement ordering as
+        // projection. Which read supplied the copy only breaks ties, not revision order.
+        const previous = latestReplacement(entry.copy, bundledEdits(entry.copy), held.redacted);
+        const next = latestReplacement(incoming, bundledEdits(incoming), held.redacted);
+        if (next && (!previous || isEventOrderedAfter(next, previous))) preferIncoming = true;
+        else if (previous && (!next || isEventOrderedAfter(previous, next))) preferIncoming = false;
+      }
+      if (preferIncoming || !entry?.copy) {
         const next = entry ?? {};
         next.copy = incoming;
         keepDetached(key, next);

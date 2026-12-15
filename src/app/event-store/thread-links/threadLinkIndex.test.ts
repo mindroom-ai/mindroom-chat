@@ -411,6 +411,7 @@ describe('evidence owners and ambiguity', () => {
     index.record(withEdit(edit('$a', 2, mention)), false);
     index.record(original, false);
     index.record(withEdit(edit('$wrongTarget', 3, mention, '$anotherReply')), false);
+    index.record(original);
     expect(read(notes)).toEqual([]);
 
     index.record(edit('$live', 4, mention));
