@@ -431,10 +431,9 @@ function createThreadLinkIndex(mx: MatrixClient) {
     checkReplay(roomId: string, id: string, signal: AbortSignal) {
       const held = roomEvents(roomId);
       if (held.redacted.has(id)) return undefined;
-      const original = event(roomId, id);
+      // A restored body with no references can still have a missed edit or redaction.
       const source = evidence.get(roomId)?.get(id);
       const refs = source?.refs;
-      if (original && effectiveCitation(roomId, original) && !refs?.length) return undefined;
 
       // Keep already-resolved references while checking, but do not publish new links just
       // because another read in this replay supplied their missing anchors. New revisions
