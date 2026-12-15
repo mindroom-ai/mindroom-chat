@@ -312,12 +312,12 @@ export const useRoomNavigate = ({
           }),
         });
       };
-      const inheritedThreadId = inherited && 'threadId' in inherited ? inherited.threadId : undefined;
+      const originThreadId = inherited && 'threadId' in inherited ? inherited.threadId : undefined;
       const sameRoom = inherited?.roomId === roomId;
       const replace =
         routerOpts.replace ||
         (!!inherited && !desktopThreadHistory) ||
-        (sameRoom && eventId === inheritedThreadId);
+        (sameRoom && eventId === originThreadId);
       const room = sameRoom ? client.getRoom(roomId) : null;
       if (replace || !room) {
         openEventRoute(replace);
@@ -327,7 +327,7 @@ export const useRoomNavigate = ({
       const target = getRoomEventThreadOpenTarget({ room, eventId });
       const loaded = room.findEventById(eventId);
       if (target || (loaded && loaded.getRelation()?.rel_type !== RelationType.Replace)) {
-        openEventRoute(!!target && target.threadId === inheritedThreadId);
+        openEventRoute(!!target && target.threadId === originThreadId);
         return;
       }
 
