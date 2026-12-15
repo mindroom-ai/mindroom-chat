@@ -9,6 +9,7 @@ import {
   exactThreadReceiptState,
   isAfterThreadReceipt,
   type RoomReceiptLookup,
+  type ThreadReceiptState,
 } from '../../matrix/receiptReadTs';
 import { isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
 import { isVisibleThreadReplyEvent } from './threadUtils';
@@ -67,14 +68,12 @@ export const getThreadReadState = (
 export const getThreadLastActivityTs = (thread: Thread): number =>
   getLatestVisibleReply(thread)?.getTs() ?? thread.rootEvent?.getTs() ?? 0;
 
-type ThreadReadBoundary = ReturnType<typeof exactThreadReceiptState>;
-
 /** A finish is read by a receipt on the edit itself or beyond it, not on the original reply. */
 export const isThreadFinishRead = (
   thread: Thread,
   userId: string,
   finish: MatrixEvent,
-  state: ThreadReadBoundary | undefined = getThreadReadState(thread, userId)
+  state: ThreadReceiptState | undefined = getThreadReadState(thread, userId)
 ): boolean => {
   const id = finish.getId();
   if (id && state?.readPositions.has(id)) return true;
@@ -90,7 +89,7 @@ export const isReplyUnread = (
   thread: Thread,
   userId: string,
   reply: MatrixEvent,
-  readState?: ThreadReadBoundary,
+  readState?: ThreadReceiptState,
   lookup?: RoomReceiptLookup,
   detached?: MatrixEvent
 ): boolean => {

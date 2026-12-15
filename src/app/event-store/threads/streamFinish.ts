@@ -1,5 +1,4 @@
 import { MatrixEvent } from 'matrix-js-sdk';
-import { threadedReceiptEventIds } from '../../matrix/receiptReadTs';
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { hasOwnTerminalStreamMetadata, readOwnReplyPhase } from '../../matrix/protocol/aiRun';
 import {
@@ -50,7 +49,3 @@ export const collectThreadReceiptEvents = (
 /** Ordinary edits revise the preview without making their replies newer than other rows. */
 export const getThreadReplyActivityTs = (reply: MatrixEvent, finish?: MatrixEvent): number =>
   Math.max(reply.getTs(), finish?.getTs() ?? -Infinity);
-
-/** Whether the user's receipt in the thread, public or private, names `eventId`. */
-export const threadReceiptNamesEvent = (thread: Thread, userId: string, eventId: string) =>
-  threadedReceiptEventIds(thread.room, userId, thread.id, thread).has(eventId);

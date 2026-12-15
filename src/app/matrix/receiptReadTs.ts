@@ -433,9 +433,11 @@ export const exactThreadReceiptState = (
   return { readPositions, readUpToTs: maxOf(...readPositions.values()) };
 };
 
+export type ThreadReceiptState = ReturnType<typeof exactThreadReceiptState>;
+
 /** At a timestamp tie, a receipt on the reply itself does not read its finishing edit. */
 export const isAfterThreadReceipt = (
-  state: ReturnType<typeof exactThreadReceiptState> | undefined,
+  state: ThreadReceiptState | undefined,
   reply: MatrixEvent,
   finish?: MatrixEvent
 ): boolean => {

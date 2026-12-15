@@ -14,7 +14,11 @@ import {
 import type { Thread } from 'matrix-js-sdk/lib/models/thread';
 import { getStreamStatusFromContent, TERMINAL_STREAM_STATUSES } from '../protocol/aiRun';
 import { isRecord } from '../../lib/isRecord';
-import { exactThreadReceiptState, isAfterThreadReceipt } from '../receiptReadTs';
+import {
+  exactThreadReceiptState,
+  isAfterThreadReceipt,
+  type ThreadReceiptState,
+} from '../receiptReadTs';
 import { getMainTimelineReadTs } from '../mainTimelineRead';
 import { isSilentScheduledEvent } from '../protocol/silentScheduleRun';
 import { subscribeAgentTrust } from '../protocol/agentTrustStore';
@@ -145,7 +149,7 @@ const countContext = (
   threadId: string | undefined,
   readTs: number,
   userId: string,
-  state?: ReturnType<typeof exactThreadReceiptState>
+  state?: ThreadReceiptState
 ): Counts & { serverOnly: number } => {
   const counts = { total: 0, highlight: 0, serverOnly: 0 };
   let pastRead = false;
