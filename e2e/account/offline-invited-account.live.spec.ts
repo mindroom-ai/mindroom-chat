@@ -9,6 +9,7 @@ import {
   seedRoomOverviewState,
   sendRoomMessage,
 } from '../helpers/matrix';
+import { goOffline, goOnline } from '../helpers/offlineApp';
 
 test.use({ viewport: devices['iPhone 13'].viewport, serviceWorkers: 'block' });
 
@@ -81,27 +82,7 @@ test('reopens an accepted invitation offline and catches up after reconnect', as
     .toContain(rootId);
 
   await page.close();
-  // Chromium treats the intercepted app document as public address space.
-  if (browserName === 'chromium') {
-    await context.grantPermissions(['local-network-access'], { origin: baseURL });
-  }
-  // Capacitor serves its bundled app even in airplane mode. Serve only those local
-  // assets here; all remote fetches fail and navigator.onLine is false.
-  await context.route('**/*', async (route) => {
-    if (new URL(route.request().url()).origin === new URL(baseURL!).origin) {
-      await route.fulfill({ response: await route.fetch() });
-    } else {
-      await route.abort('internetdisconnected');
-    }
-  });
-  // Desktop WebKit blocks navigation before routes can serve bundled assets.
-  if (browserName === 'webkit') {
-    await context.addInitScript(() =>
-      Object.defineProperty(navigator, 'onLine', { configurable: true, value: false })
-    );
-  } else {
-    await context.setOffline(true);
-  }
+  await goOffline(context, baseURL!, browserName);
   const reopened = await context.newPage();
   await reopened.goto(roomPath);
   expect(await reopened.evaluate(() => navigator.onLine)).toBe(false);
@@ -121,14 +102,7 @@ test('reopens an accepted invitation offline and catches up after reconnect', as
       'm.in_reply_to': { event_id: rootId },
     },
   });
-  await context.unrouteAll({ behavior: 'wait' });
-  await context.setOffline(false);
-  if (browserName === 'webkit') {
-    await reopened.evaluate(() => {
-      Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
-      window.dispatchEvent(new Event('online'));
-    });
-  }
+  await goOnline(context, reopened, browserName);
   await expect(reopened.locator(`[data-message-id="${replyId}"]`)).toBeVisible();
   await expect(reopened.getByText(/Failed to start account/)).toHaveCount(0);
 });
