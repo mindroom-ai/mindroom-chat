@@ -352,7 +352,7 @@ describe('previously observed links on a cold destination', () => {
     cleanups.push(keepSyncedEdits(next.mx));
     const sdkCopy = new MatrixEvent(original);
     next.room.getUnfilteredTimelineSet().addLiveEvent(sdkCopy, { addToState: false });
-    sdkCopy.makeReplaced(new MatrixEvent(revisions.at(-1)!));
+    sdkCopy.makeReplaced(new MatrixEvent(revisions.at(-1)));
     next.mx.emit(ClientEvent.Event, sdkCopy);
     next.sync(a, halfA, halfB, ...revisions);
     const fallback = next.relations.getMockImplementation()!;
