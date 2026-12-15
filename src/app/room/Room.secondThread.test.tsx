@@ -293,7 +293,10 @@ vi.mock('../navigation/useRoomViewMode', () => ({
   useRoomViewMode: () => ({ viewMode: 'threaded', setViewMode: () => undefined }),
 }));
 vi.mock('../navigation/useRoomNavigate', () => ({
-  useRoomNavigate: () => ({ navigateRoom: () => undefined, navigateRoomThread: state.navigateRoomThread }),
+  useRoomNavigate: () => ({
+    navigateRoom: () => undefined,
+    navigateRoomThread: state.navigateRoomThread,
+  }),
 }));
 vi.mock('../plugins/pluginEntries', () => ({
   pluginEntries: [
@@ -757,31 +760,38 @@ describe('the second thread beside the open one', () => {
     expect(conversation?.hasAttribute('tabindex')).toBe(false);
   });
 
-  it.each([false, true])('returns splitter focus to the overview list (reduced motion: %s)', async (reducedMotion) => {
-    vi.stubGlobal('matchMedia', () => ({ matches: reducedMotion }));
-    state.pathname = '/threads/';
-    state.thread = undefined;
-    localStorage.setItem(
-      overviewSecondThreadStorageKey('@alice:example.org'),
-      JSON.stringify({ global: { roomId: room.roomId, rootId: '$b' } })
-    );
-    const { SecondThreadOverviewHost } = await import('./SecondThreadOverviewHost');
-    await act(async () => render(
-      <ScreenSizeProvider value={ScreenSize.Desktop}>
-        <SecondThreadOverviewHost scope={{ kind: 'all' }}>
-          <button type="button">Overview card</button>
-        </SecondThreadOverviewHost>
-      </ScreenSizeProvider>
-    ));
-    const shell = screen.getByTestId('second-thread-panel');
-    mockPanelExitAnimation(shell);
-    const splitter = screen.getByRole('separator');
-    splitter.focus();
-    expect(document.activeElement).toBe(splitter);
-    await act(async () => screen.getByRole('button', { name: 'Close thread' }).click());
-    if (!reducedMotion) expect(shell.dataset.panelMotion).toBe('exit');
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Overview card' }).parentElement);
-  });
+  it.each([false, true])(
+    'returns splitter focus to the overview list (reduced motion: %s)',
+    async (reducedMotion) => {
+      vi.stubGlobal('matchMedia', () => ({ matches: reducedMotion }));
+      state.pathname = '/threads/';
+      state.thread = undefined;
+      localStorage.setItem(
+        overviewSecondThreadStorageKey('@alice:example.org'),
+        JSON.stringify({ global: { roomId: room.roomId, rootId: '$b' } })
+      );
+      const { SecondThreadOverviewHost } = await import('./SecondThreadOverviewHost');
+      await act(async () =>
+        render(
+          <ScreenSizeProvider value={ScreenSize.Desktop}>
+            <SecondThreadOverviewHost scope={{ kind: 'all' }}>
+              <button type="button">Overview card</button>
+            </SecondThreadOverviewHost>
+          </ScreenSizeProvider>
+        )
+      );
+      const shell = screen.getByTestId('second-thread-panel');
+      mockPanelExitAnimation(shell);
+      const splitter = screen.getByRole('separator');
+      splitter.focus();
+      expect(document.activeElement).toBe(splitter);
+      await act(async () => screen.getByRole('button', { name: 'Close thread' }).click());
+      if (!reducedMotion) expect(shell.dataset.panelMotion).toBe('exit');
+      expect(document.activeElement).toBe(
+        screen.getByRole('button', { name: 'Overview card' }).parentElement
+      );
+    }
+  );
 
   it('closing narrow recovery returns focus to the overview list', async () => {
     const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(480);

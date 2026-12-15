@@ -178,8 +178,10 @@ export function ThreadView({
   const parentCollapsed = usePaneCollapsed();
   const { roomId } = room;
   const draft = useAppThreadDraft(client, room, threadId, appOwned && !sourceRoom && !forkAt);
-  const dropTarget =
-    outOfSight || passive || parentCollapsed ? NO_DROPS : (fileDropContainerRef ?? viewRef);
+  const paneRef = fileDropContainerRef ?? viewRef;
+  const paneAvailable = !folded && !hidden && !passive && !parentCollapsed;
+  const composerInteractive = paneAvailable && !loadingRoot;
+  const dropTarget = composerInteractive ? paneRef : NO_DROPS;
   useShownConversationView(
     !outOfSight,
     view,
@@ -284,10 +286,8 @@ export function ThreadView({
                   <PowerLevelsContextProvider value={readPowerLevels}>
                     <RoomTimeline
                       room={readRoom}
-                      findEnabled={
-                        findEnabled && !hidden && !passive && !folded && !parentCollapsed
-                      }
-                      findPaneRef={fileDropContainerRef ?? viewRef}
+                      findEnabled={findEnabled && paneAvailable}
+                      findPaneRef={paneRef}
                       findPanePriority={findPanePriority}
                       threadId={threadId}
                       threadReadingMemory={draft?.reading}
@@ -330,9 +330,7 @@ export function ThreadView({
                       forkFrom={forkFrom}
                       onRoomMessageSent={forkFrom ? openFork : undefined}
                       pauseModelDiscovery={passive}
-                      onPollOpenerChange={
-                        !outOfSight && !passive && !parentCollapsed ? onPollOpenerChange : undefined
-                      }
+                      onPollOpenerChange={composerInteractive ? onPollOpenerChange : undefined}
                       editor={editor}
                       fileDropContainerRef={dropTarget}
                     />

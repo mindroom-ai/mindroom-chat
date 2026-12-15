@@ -14,9 +14,7 @@ import {
 import { UNSAFE_LocationContext } from 'react-router-dom';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
-import { resolveInheritableOverviewOrigin } from '../navigation/threadNavigation';
-import { roomToParentsAtom } from '../matrix/state/roomToParents';
-import { mDirectAtom } from '../matrix/state/mDirectList';
+import { resolveRecordedOverviewOrigin } from '../navigation/threadNavigation';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
 import { createSessionId, getActiveSession } from '../matrix/session/sessions';
 import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
@@ -115,7 +113,7 @@ type UseRoomViewThreadStateOptions = {
 export type RoomViewThreadState = {
   effectiveThreadId?: string;
   getFocusedRoomExit: () => LiveRoomPeekFocus | undefined;
-  getOverviewExitPath: () => string | undefined;
+  hasOverviewExit: () => boolean;
   handleAddTag: (tag: string) => void;
   handleShowSnoozed: () => void;
   handleShowIgnored: () => void;
@@ -177,8 +175,6 @@ export const useRoomViewThreadState = ({
   const mx = useMatrixClient();
   const userId = mx.getSafeUserId();
   const sessionId = useMemo(() => createSessionId(mx.getHomeserverUrl(), userId), [mx, userId]);
-  const { navigatePath, navigateRoom, navigateRoomFocusEvent, navigateRoomThread } =
-    useRoomNavigate();
 
   const { viewMode } = useRoomViewMode(roomId, hasMindroomAgents);
   const effectiveViewMode = viewOverride ?? viewMode;
@@ -232,6 +228,8 @@ export const useRoomViewThreadState = ({
   });
   const threadRootId = useThreadRootEvent(room, threadId);
   const effectiveThreadId = threadRootId ?? threadId;
+  const { navigatePath, navigateRoom, navigateRoomFocusEvent, navigateRoomThread } =
+    useRoomNavigate({ currentThreadId: effectiveThreadId });
 
   // Leaving a thread leads to its room, except when opened from an All Threads overview, where it
   // returns with the overview's selection intact. Opened from the room or an overview, it steps
@@ -239,79 +237,91 @@ export const useRoomViewThreadState = ({
   // path replaces the thread instead); from anywhere else (Activity, search, another room's link),
   // `toRoom` puts the room in the thread's place, so the browser's back still returns to where the
   // thread was opened from.
-  const location = useContext(UNSAFE_LocationContext)?.location;
+  const locationContext = useContext(UNSAFE_LocationContext);
+  const location = locationContext?.location;
+  const navigationType = locationContext?.navigationType;
   const locationKey = location?.key;
-  const roomToParents = useAtomValue(roomToParentsAtom);
-  const directRooms = useAtomValue(mDirectAtom);
+  const locationState: unknown = location?.state;
 
-  const resolveThreadExit = useCallback(() => {
-    if (!effectiveThreadId) return { returnsToRoom: false, returnsToSpaceThreads: false };
-    const browserHistoryState: unknown =
-      typeof window !== 'undefined' ? (window as Partial<Window>).history?.state : undefined;
-    const historyExitTarget =
-      location ? getLocationRoomThreadExitTarget(location) : getRoomThreadExitTargetFromHistoryState(browserHistoryState);
-    const addresses = [roomId, getCanonicalAliasOrRoomId(mx, roomId)];
-    const threadIds = [threadId, effectiveThreadId].filter((id): id is string => !!id);
-    const activeSessionId = getActiveSession()?.sessionId ?? sessionId;
-    const validateTarget = (target?: RoomThreadExitTarget) =>
-      target?.roomId === roomId &&
-      threadIds.includes(target.threadId) &&
-      (target.sessionId === undefined || target.sessionId === activeSessionId)
-        ? target
+  const resolveThreadExit = useCallback(
+    (rendering = false) => {
+      if (!effectiveThreadId) return { returnsToRoom: false, returnsToSpaceThreads: false };
+      const browserHistoryState: unknown =
+        typeof window !== 'undefined' ? (window as Partial<Window>).history?.state : undefined;
+      const historyExitTarget = location
+        ? getLocationRoomThreadExitTarget(location)
+        : getRoomThreadExitTargetFromHistoryState(browserHistoryState);
+      const addresses = [roomId, getCanonicalAliasOrRoomId(mx, roomId)];
+      const threadIds = [threadId, effectiveThreadId].filter((id): id is string => !!id);
+      const activeSessionId = getActiveSession()?.sessionId;
+      const validateTarget = (target?: RoomThreadExitTarget) =>
+        target?.roomId === roomId &&
+        threadIds.includes(target.threadId) &&
+        (target.sessionId === undefined || target.sessionId === (activeSessionId ?? sessionId))
+          ? target
+          : undefined;
+      const currentTarget = validateTarget(historyExitTarget);
+      const isCurrentThread = (page: HistoryPage) => showsRoom(page, addresses, threadIds);
+      const currentEntry = currentHistoryLocation();
+      const canLookBack = currentEntry && isCurrentThread(currentEntry);
+      const threadOrigin = canLookBack
+        ? previousHistoryOrigin((page) => !isCurrentThread(page))
         : undefined;
-    const currentTarget = validateTarget(historyExitTarget);
-    const isCurrentThread = (page: HistoryPage) => showsRoom(page, addresses, threadIds);
-    const currentEntry = currentHistoryLocation();
-    const canLookBack = currentEntry && isCurrentThread(currentEntry);
-    const threadOrigin = canLookBack
-      ? previousHistoryOrigin((page) => !isCurrentThread(page))
-      : undefined;
 
-    // A reply permalink can lack its own overview marker. Recover it only from the entry that
-    // opened this run of the same thread, never from a different thread further back.
-    const overviewTarget = currentTarget?.returnToOrigin ? currentTarget :
-      location && !historyExitTarget ? resolveInheritableOverviewOrigin(
-        { mx, location, roomToParents, directRooms }, roomId, getActiveSession()?.sessionId
-      )?.target : undefined;
-    const overviewPath = overviewTarget?.exitPath;
-    const recordedPage = overviewPath ? historyPageOf(overviewPath) : undefined;
-    const overview = recordedPage && isThreadOverviewPage(recordedPage) ? recordedPage : undefined;
-    const origin =
-      overview && canLookBack
-        ? previousHistoryOrigin(
-            (page) => page.pathname === overview.pathname && page.search === overview.search
-          )
-        : threadOrigin;
-    const originPath = overview ? overviewPath : (origin?.path ?? currentTarget?.exitPath);
-    const originPage = overview ?? (originPath ? historyPageOf(originPath) : undefined);
-    const returnsToRoom = !!originPage && showsRoom(originPage, addresses, ['']);
-    const originFocusEventId = returnsToRoom ? roomFocusEventOf(originPage) : undefined;
-    const originTimelineFocus =
-      returnsToRoom &&
-      isRoomTimelineFocus(
-        mx,
-        roomId,
-        routeSegment(originPage.pathname, ROUTE_PARAM_SEGMENT.roomIdOrAlias),
-        new URLSearchParams(originPage.search)
-      );
-    const originPeekFocus: LiveRoomPeekFocus | undefined = originFocusEventId
-      ? {
-          eventId: originFocusEventId,
-          ...(originTimelineFocus ? { focusRoomTimeline: true } : { onlyIfUnsaved: true }),
-        }
-      : undefined;
-    const returnsToOverview = !!overview;
-    const returnsToSpaceThreads = returnsToOverview && isSpaceThreadsPage(originPage);
-    return {
-      exitTarget: returnsToOverview ? overviewTarget : currentTarget,
-      origin,
-      originPath,
-      originPeekFocus,
-      returnsToRoom,
-      returnsToOverview,
-      returnsToSpaceThreads,
-    };
-  }, [directRooms, effectiveThreadId, location, mx, roomId, roomToParents, sessionId, threadId]);
+      // A reply permalink can lack its own overview marker. Recover it only from the entry that
+      // opened this run of the same thread, never from a different thread further back.
+      const recovered =
+        location && !historyExitTarget
+          ? resolveRecordedOverviewOrigin(
+              { mx, location, currentThreadId: effectiveThreadId },
+              activeSessionId,
+              rendering ? navigationType : undefined
+            )
+          : undefined;
+      const overviewTarget = currentTarget?.returnToOrigin ? currentTarget : recovered?.target;
+      const overviewPath = overviewTarget?.exitPath;
+      const recordedPage = overviewPath ? historyPageOf(overviewPath) : undefined;
+      const overview =
+        recordedPage && isThreadOverviewPage(recordedPage) ? recordedPage : undefined;
+      const origin =
+        recovered?.origin ??
+        (overview && canLookBack
+          ? previousHistoryOrigin(
+              (page) => page.pathname === overview.pathname && page.search === overview.search
+            )
+          : threadOrigin);
+      const originPath = overview ? overviewPath : (origin?.path ?? currentTarget?.exitPath);
+      const originPage = overview ?? (originPath ? historyPageOf(originPath) : undefined);
+      const returnsToRoom = !!originPage && showsRoom(originPage, addresses, ['']);
+      const originFocusEventId = returnsToRoom ? roomFocusEventOf(originPage) : undefined;
+      const originTimelineFocus =
+        returnsToRoom &&
+        isRoomTimelineFocus(
+          mx,
+          roomId,
+          routeSegment(originPage.pathname, ROUTE_PARAM_SEGMENT.roomIdOrAlias),
+          new URLSearchParams(originPage.search)
+        );
+      const originPeekFocus: LiveRoomPeekFocus | undefined = originFocusEventId
+        ? {
+            eventId: originFocusEventId,
+            ...(originTimelineFocus ? { focusRoomTimeline: true } : { onlyIfUnsaved: true }),
+          }
+        : undefined;
+      const returnsToOverview = !!overview;
+      const returnsToSpaceThreads = !!overview && isSpaceThreadsPage(overview);
+      return {
+        exitTarget: returnsToOverview ? overviewTarget : currentTarget,
+        origin,
+        originPath,
+        originPeekFocus,
+        returnsToRoom,
+        returnsToOverview,
+        returnsToSpaceThreads,
+      };
+    },
+    [effectiveThreadId, location, mx, navigationType, roomId, sessionId, threadId]
+  );
 
   const leaveThread = useCallback(
     (toRoom: () => void) => {
@@ -724,10 +734,7 @@ export const useRoomViewThreadState = ({
         ? originPeekFocus
         : undefined;
     },
-    getOverviewExitPath: () => {
-      const { returnsToOverview, originPath } = resolveThreadExit();
-      return returnsToOverview ? originPath : undefined;
-    },
+    hasOverviewExit: () => !!resolveThreadExit(true).returnsToOverview,
     handleAddTag,
     handleShowSnoozed,
     handleShowIgnored,

@@ -67,7 +67,7 @@ const mocks = vi.hoisted(() => ({
                 content: { 'm.relates_to': { rel_type: 'm.thread', event_id: '$a' } },
               })
             : undefined,
-        ...(membership ? { getMyMembership: () => membership } : {}),
+        getMyMembership: () => membership ?? 'join',
       };
     },
   },
@@ -346,6 +346,7 @@ describe('useRoomNavigate', () => {
         mocks.historyState.idx = 4;
         mocks.aliases.set(alias, space);
         mocks.memberships.set(roomB, membership);
+        mocks.roomToParents.set(roomA, new Set([space]));
         if (inSpace) mocks.roomToParents.set(roomB, new Set([space]));
         if (dm) mocks.mDirects.add(roomB);
         openFrom(path);

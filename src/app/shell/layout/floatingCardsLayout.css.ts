@@ -53,11 +53,12 @@ globalStyle(`${FloatingShell} ${PageDivider}`, { display: 'none' });
 // is the one outside a page: an ancestor test inside the `:has()` makes WebKit check every element
 // added anywhere in the document against it (~0.2 ms a message row).
 const SIDE_PANEL = `${Panel}[data-side='end']:not(${PageSurface} *)`;
-globalStyle(`${FloatingShell} [data-panel-row]:not(${PageSurface}, ${PageSurface} *)`, {
+const PANEL_ROW = `${FloatingShell} [data-panel-row]:not(${PageSurface}, ${PageSurface} *)`;
+globalStyle(PANEL_ROW, {
   vars: { '--mr-panel-row-end-gap': CARD_GAP },
 });
 globalStyle(
-  `${FloatingShell} [data-panel-row]:not(${PageSurface}, ${PageSurface} *):has(> ${Panel}[data-side='end'], > [data-side-panel-host] > ${Panel}[data-side='end'])`,
+  `${PANEL_ROW}:has(> ${Panel}[data-side='end'], > [data-side-panel-host] > ${Panel}[data-side='end'])`,
   { paddingInlineEnd: 'var(--mr-panel-row-end-gap)' }
 );
 globalStyle(`${FloatingShell} ${SIDE_PANEL}`, { paddingBlock: CARD_BLOCK_GAPS });
@@ -123,17 +124,14 @@ globalStyle(
     borderRadius: cardRadius,
   }
 );
+globalStyle(`${PANEL_ROW} > [data-conversation-behind-panel]`, {
+  transition: 'opacity 140ms ease',
+  '@media': {
+    '(prefers-reduced-motion: reduce)': { transition: 'none' },
+  },
+});
 globalStyle(
-  `${FloatingShell} [data-panel-row]:not(${PageSurface}, ${PageSurface} *) > [data-conversation-behind-panel]`,
-  {
-    transition: 'opacity 140ms ease',
-    '@media': {
-      '(prefers-reduced-motion: reduce)': { transition: 'none' },
-    },
-  }
-);
-globalStyle(
-  `${FloatingShell} [data-panel-row]:not(${PageSurface}, ${PageSurface} *):has(> ${Panel}[data-side='end'][data-expand-charging], > [data-side-panel-host] > ${Panel}[data-side='end'][data-expand-charging]) > [data-conversation-behind-panel]`,
+  `${PANEL_ROW}:has(> ${Panel}[data-side='end'][data-expand-charging], > [data-side-panel-host] > ${Panel}[data-side='end'][data-expand-charging]) > [data-conversation-behind-panel]`,
   { opacity: 0.55 }
 );
 

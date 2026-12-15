@@ -6,15 +6,15 @@ import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { PanelRow } from '../members/PanelRow';
 import { KeptOverviewLinksContext, SecondThreadContext } from '../navigation/secondThread';
-import { threadOverviewIdentity } from '../navigation/threadNavigation';
+import {
+  threadOverviewIdentity,
+  type ThreadOverviewIdentity,
+} from '../navigation/threadNavigation';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
 import { secondThreadWidthStorageKey } from '../preferences/accountStorageKeys';
 import { settingsAtom } from '../preferences/settings';
 import { useSetting } from '../preferences/useSetting';
 import { joinPathComponent } from '../routes/pathUtils';
-import { useShortcut } from '../shortcuts/useShortcut';
-import type { AllThreadsScope } from '../threads/all/roomCatalog';
-import { hasOpenOverlay } from '../lib/openOverlay';
 import { usePanelSlot } from '../ui/panels/panelPresence';
 import { SecondThreadDropZone } from './SecondThreadDropZone';
 import { canReturnSecondThreadFocus, SecondThreadPanel } from './SecondThreadPanel';
@@ -22,9 +22,19 @@ import { SecondThreadRecovery } from './SecondThreadRecovery';
 import { useSecondThreadFits } from './threadLayout';
 import { saveThreadReadingPlace } from './threadHandoff';
 import { useOverviewEscapeReadReceipts } from './useRoomEscapeReadReceipts';
-import { useSecondThread, useSecondThreadControl } from './useSecondThread';
+import {
+  useOpenThreadBesideShortcut,
+  useSecondThread,
+  useSecondThreadControl,
+} from './useSecondThread';
 
-function OverviewContent({ scope, children }: { scope: AllThreadsScope; children: ReactNode }) {
+function OverviewContent({
+  scope,
+  children,
+}: {
+  scope: ThreadOverviewIdentity;
+  children: ReactNode;
+}) {
   const mx = useMatrixClient();
   const location = useLocation();
   const { navigateRoomThread } = useRoomNavigate();
@@ -34,7 +44,7 @@ function OverviewContent({ scope, children }: { scope: AllThreadsScope; children
   const enabled = active && !phone;
   const second = useSecondThread({
     mx,
-    scope: scope.kind === 'space' ? { kind: 'space', spaceId: scope.space.roomId } : scope,
+    scope,
     locationKey: location.key,
     enabled,
     retainDrafts: active,
@@ -51,21 +61,13 @@ function OverviewContent({ scope, children }: { scope: AllThreadsScope; children
   useOverviewEscapeReadReceipts(enabled && fits && !!thread, hideActivity);
 
   const control = useSecondThreadControl(second);
-  useShortcut('openThreadBeside', () => {
-    if (!control || hasOpenOverlay()) return false;
+  useOpenThreadBesideShortcut(control, () => {
     const card = listRef.current?.ownerDocument.activeElement;
-    if (
-      !(card instanceof HTMLElement) ||
-      !listRef.current?.contains(card) ||
-      !card.matches('[data-space-threads-list] [data-thread-root-id]') ||
-      card.closest('[inert]')
-    )
-      return false;
-    const rootId = card.dataset.threadRootId;
-    const roomId = card.closest<HTMLElement>('[data-scroll-anchor][data-room-id]')?.dataset.roomId;
-    if (!rootId || !roomId || !control.offers(roomId, rootId)) return false;
-    control.open(roomId, rootId);
-    return true;
+    return card instanceof HTMLElement &&
+      listRef.current?.contains(card) &&
+      card.matches('[data-space-threads-list] [data-thread-root-id]')
+      ? card
+      : undefined;
   });
 
   const expand = () => {
@@ -122,7 +124,10 @@ function OverviewContent({ scope, children }: { scope: AllThreadsScope; children
 }
 
 /** The desktop second column stays inside either overview, not around the navigation. */
-export function SecondThreadOverviewHost(props: { scope: AllThreadsScope; children: ReactNode }) {
+export function SecondThreadOverviewHost(props: {
+  scope: ThreadOverviewIdentity;
+  children: ReactNode;
+}) {
   return (
     <PanelRow>
       <OverviewContent {...props} />

@@ -1,5 +1,11 @@
 import { useEffect } from 'react';
-import { useLocation, useNavigationType, type Location, type NavigationType, type Path } from 'react-router-dom';
+import {
+  useLocation,
+  useNavigationType,
+  type Location,
+  type NavigationType,
+  type Path,
+} from 'react-router-dom';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { isRecord } from '../lib/isRecord';
 import { decodeRouteParam, isRoomIdOrAliasSegment, matchesIndexPath } from './pathUtils';
@@ -71,8 +77,9 @@ export const advanceHistoryStack = (
   }
   // A back or forward step to an entry the app has seen; anything else (the first load, a
   // reload, a step past what this page knows) starts over from here.
-  const index = stack.entries.findIndex(({ key, sessionId }) =>
-    key === entry.key && sessionId === entry.sessionId);
+  const index = stack.entries.findIndex(
+    ({ key, sessionId }) => key === entry.key && sessionId === entry.sessionId
+  );
   if (action === 'POP' && index >= 0) return { entries: stack.entries, index };
   return { entries: [entry], index: 0 };
 };
@@ -84,31 +91,41 @@ let current = emptyHistoryStack;
  * mounted once, around every signed-in page.
  */
 export const useHistoryStackRecorder = (sessionId: string | undefined): void => {
-  const { key, pathname, search, hash, state } = useLocation();
+  const location = useLocation();
   const action = useNavigationType();
   // Read as a page is shown, not recorded on a change of its own: a switch of accounts also
   // moves to the new account's page, which is the first one it shows.
   const sessionRef = useLatestRef(sessionId);
   useEffect(() => {
-    const location = { key, pathname, search, hash, state };
-    current = advanceHistoryStack(current, historyEntry(location, sessionRef.current), action,
-      isOpenedFromOutside(state));
-  }, [key, pathname, search, hash, state, action, sessionRef]);
+    current = advanceHistoryStack(
+      current,
+      historyEntry(location, sessionRef.current),
+      action,
+      isOpenedFromOutside(location.state)
+    );
+  }, [location, action, sessionRef]);
 };
 
-const historyEntry = ({ key, pathname, search, hash, state }: Location, sessionId?: string): HistoryEntry => ({
-  key, pathname, search, hash, sessionId,
-  threadExitTarget: getRoomThreadExitTargetFromHistoryState({ key, usr: state }),
+const historyEntry = ({ state, ...page }: Location, sessionId?: string): HistoryEntry => ({
+  ...page,
+  sessionId,
+  threadExitTarget: getRoomThreadExitTargetFromHistoryState({ key: page.key, usr: state }),
 });
 
 /** Look at the router's entry, including on its first render before the recorder's effect. */
 export const historyAt = (location: Location, sessionId?: string, action?: NavigationType) => {
   if (isOpenedFromOutside(location.state)) return emptyHistoryStack;
   const shown = current.entries[current.index];
-  if (shown?.key === location.key && shown.pathname === location.pathname &&
-      shown.search === location.search && shown.sessionId === sessionId) return current;
-  return action === undefined ? emptyHistoryStack :
-    advanceHistoryStack(current, historyEntry(location, sessionId), action);
+  if (
+    shown?.key === location.key &&
+    shown.pathname === location.pathname &&
+    shown.search === location.search &&
+    shown.sessionId === sessionId
+  )
+    return current;
+  return action === undefined
+    ? emptyHistoryStack
+    : advanceHistoryStack(current, historyEntry(location, sessionId), action);
 };
 
 /**

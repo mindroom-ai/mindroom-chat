@@ -43,10 +43,14 @@ export const CONVERSATION_MIN_WIDTH = 360;
 export const SIDE_PANEL_MAX_WIDTH = Number.POSITIVE_INFINITY;
 const clamp = (width: number, max: number, min = MIN_WIDTH) =>
   Math.min(Math.max(Math.min(min, max), width), max);
-const readWidth = (key: string, max: number): number | undefined => {
+export const readPanelWidth = (
+  key: string,
+  min = MIN_WIDTH,
+  max = Infinity
+): number | undefined => {
   const value = getLocalStorageItem<unknown>(key, undefined);
   return typeof value === 'number' && Number.isFinite(value) && value > 0
-    ? clamp(value, max)
+    ? clamp(value, max, min)
     : undefined;
 };
 
@@ -127,7 +131,11 @@ export function ResizablePanel({
 }) {
   const widthAtom = useMemo(
     () =>
-      atomWithLocalStorage(storageKey, (key) => readWidth(key, maxPanelWidth), setLocalStorageItem),
+      atomWithLocalStorage(
+        storageKey,
+        (key) => readPanelWidth(key, MIN_WIDTH, maxPanelWidth),
+        setLocalStorageItem
+      ),
     [storageKey, maxPanelWidth]
   );
   const [preferredWidth, setPreferredWidth] = useAtom(widthAtom);
@@ -380,7 +388,7 @@ export function ResizablePanel({
         return;
     }
     event.preventDefault();
-    setPreferredWidth(Math.round(clamp(next, maxWidth, minWidth)));
+    setPreferredWidth(Math.round(clamp(next, maxWidth, minPanelWidth)));
   };
 
   let contentStyle: CSSProperties = { display: 'contents' };

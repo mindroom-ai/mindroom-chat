@@ -532,8 +532,16 @@ describe('ThreadContextBanner rendering', () => {
       rootId: '$root',
       keep: true,
     });
-    expect(keepActionForDrag(dataTransfer)).toBe(onKeepOnSide);
+    const drop = keepActionForDrag(dataTransfer);
+    expect(drop).toBeTypeOf('function');
     expect(onKeepOnSide).not.toHaveBeenCalled();
+    drop?.();
+    expect(onKeepOnSide).toHaveBeenCalledOnce();
+
+    bannerMocks.useThreadRootEvent.mockReturnValue('$different');
+    act(() => renderer.update(bannerElement(undefined, '$different', { onKeepOnSide })));
+    drop?.();
+    expect(onKeepOnSide).toHaveBeenCalledOnce();
     act(() => renderer.unmount());
   });
 

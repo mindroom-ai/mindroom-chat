@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useRef } from 'react';
 import { Box } from 'folds';
 import {
   createDefaultRoomThreadFilterState,
@@ -23,19 +23,9 @@ export function CompactRoomSurface({
   props: RoomTimelineProps;
   state: RoomSurfaceState;
 }) {
-  const { room, eventId, focusEventInRoom, onOpenThread, threadFilterState } = props;
+  const { room, eventId, focusEventInRoom, threadFilterState } = props;
   const { resolved, statusMode, sortBy, sortDirection } = threadFilterState;
-  const {
-    threadIndex,
-    env: { navigateRoomThread },
-  } = state;
-  const onThreadClick = useCallback(
-    (rootId: string) => {
-      if (onOpenThread) onOpenThread(rootId);
-      else navigateRoomThread(room.roomId, rootId);
-    },
-    [navigateRoomThread, onOpenThread, room.roomId]
-  );
+  const { threadIndex, openThread } = state;
   const paused = usePanePaused();
   const fallbackScrollStateRef = useRef<ScrollAnchorMemory>(new Map());
   const compactRoomScrollStateRef = props.compactRoomScrollStateRef ?? fallbackScrollStateRef;
@@ -70,7 +60,7 @@ export function CompactRoomSurface({
         room={room}
         threadRootIds={threadIndex.compactOverviewOrdering.displayOrderedIds}
         threadRecordMap={threadIndex.compactThreadRecordMap}
-        onThreadClick={onThreadClick}
+        onThreadClick={openThread}
         compactRoomScrollStateRef={compactRoomScrollStateRef}
         focusRequest={focusRequest}
         indexPending={

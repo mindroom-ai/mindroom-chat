@@ -1,6 +1,7 @@
 import type { MouseEvent, ReactNode, RefObject } from 'react';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { Box, Icon, IconButton, Icons } from 'folds';
 import { shortcutAttributes } from '../shortcuts/ShortcutKeys';
 import type { ShortcutId } from '../shortcuts/shortcuts';
@@ -55,21 +56,24 @@ export function ThreadBannerBackButton({
   );
 }
 
-export function ThreadBannerMoveActions({
-  onKeepOnSide,
-  onSwap,
-  onExpand,
-}: {
+export type ThreadMoveActions = {
   onKeepOnSide?: () => void;
   onSwap?: () => void;
   onExpand?: () => void;
-}) {
+};
+
+export const threadMoveActions = (
+  t: TFunction,
+  { onKeepOnSide, onSwap, onExpand }: ThreadMoveActions
+) => [
+  { action: 'keepOnSide', label: t('thread.keepOnSide'), icon: SplitIcon, run: onKeepOnSide },
+  { action: 'swapSides', label: t('thread.swapSides'), icon: SwapIcon, run: onSwap },
+  { action: 'expandSide', label: t('thread.expandSide'), icon: ExpandIcon, run: onExpand },
+];
+
+export function ThreadBannerMoveActions(actions: ThreadMoveActions) {
   const { t } = useTranslation();
-  return [
-    { label: t('thread.keepOnSide'), icon: SplitIcon, run: onKeepOnSide },
-    { label: t('thread.swapSides'), icon: SwapIcon, run: onSwap },
-    { label: t('thread.expandSide'), icon: ExpandIcon, run: onExpand },
-  ].map(
+  return threadMoveActions(t, actions).map(
     ({ label, icon, run }) =>
       run && (
         <IconTooltip key={label} label={label}>

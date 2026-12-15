@@ -11,7 +11,11 @@ import { useActiveSession } from '../matrix/session/useSessionStore';
 import { mDirectAtom } from '../matrix/state/mDirectList';
 import { roomToParentsAtom } from '../matrix/state/roomToParents';
 import type { RoomToParents } from '../matrix/types/room';
-import { getResolvingOverviewOrigin, isRoomInThreadOverview } from '../navigation/threadNavigation';
+import {
+  getResolvingOverviewOrigin,
+  isRoomInThreadOverview,
+  threadOverviewIdentity,
+} from '../navigation/threadNavigation';
 import { canPlayLiveSlide } from '../navigation/phonePageSlide';
 import { useLiveUnderLayerStage } from '../navigation/useLiveUnderLayerStage';
 import * as css from '../navigation/liveUnderLayerStage.css';
@@ -65,7 +69,11 @@ const isThreadReturningToSpaceThreads = (
   return (
     !!pending &&
     isThisSpaceThreadsPath(pending.exitPath, spaceAddresses) &&
-    isRoomInThreadOverview(mx, roomToParents, directRooms, pending.roomId, pending.exitPath)
+    isRoomInThreadOverview(
+      { mx, roomToParents, directRooms },
+      pending.roomId,
+      threadOverviewIdentity(mx, pending.exitPath)
+    )
   );
 };
 
@@ -170,7 +178,7 @@ export function SpaceSectionPage() {
               <PassivePeekContext.Provider value={stage.parked}>
                 <AllThreadsPassiveContext.Provider value={stage.parked && stage.peeking}>
                   <Activity mode={stage.underVisible ? 'visible' : 'hidden'}>
-                    <SecondThreadOverviewHost scope={{ kind: 'space', space }}>
+                    <SecondThreadOverviewHost scope={{ kind: 'space', spaceId: space.roomId }}>
                       <SpaceThreadsPage />
                     </SecondThreadOverviewHost>
                   </Activity>

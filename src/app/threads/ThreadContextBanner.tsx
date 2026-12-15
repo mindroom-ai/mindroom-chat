@@ -60,11 +60,13 @@ import { unignoreThread, useRoomIgnoredThreads } from '../preferences/roamingIgn
 import { focusedCompactCard } from './overview/compactCardKeys';
 import { useShortcut } from '../shortcuts/useShortcut';
 import { conversationBehindPanelAtom } from '../navigation/conversationCover';
-import { setThreadDragData } from '../navigation/secondThread';
+import { sameThread, setThreadDragData } from '../navigation/secondThread';
+import { useLatestRef } from '../lib/hooks/useLatestRef';
 import {
   ThreadBannerActions,
   ThreadBannerBackButton,
   ThreadBannerMoveActions,
+  type ThreadMoveActions,
 } from './ThreadBannerChrome';
 import { useShortViewport } from '../ui/page/floatingCards';
 import { coalesceOnNextFrame } from '../lib/nextPaint';
@@ -86,7 +88,7 @@ type BannerMenuState = {
   trigger: HTMLElement;
 };
 
-export interface ThreadContextBannerProps {
+export interface ThreadContextBannerProps extends ThreadMoveActions {
   room: Room;
   threadId: string;
   summaryInfo?: ThreadSummaryInfo;
@@ -98,10 +100,7 @@ export interface ThreadContextBannerProps {
   /** Given, the banner starts with a Close button in place of Back (a second thread's view). */
   onClose?: () => void;
   sourceName?: string;
-  onKeepOnSide?: () => void;
   allowKeepDrag?: boolean;
-  onSwap?: () => void;
-  onExpand?: () => void;
 }
 
 const DESKTOP_MAX_PILLS = 3;
@@ -326,6 +325,11 @@ export function ThreadContextBanner({
   const [mousePressed, setMousePressed] = useState(false);
   const canDrag = !!onKeepOnSide && allowKeepDrag;
   const draggable = canDrag && mousePressed;
+  const latestDragSource = useLatestRef({
+    roomId: room.roomId,
+    rootId: threadRootId,
+    keep: canDrag ? onKeepOnSide : undefined,
+  });
   const [menu, setMenu] = useState<BannerMenuState>();
   const menuRef = useRef<BannerMenuState>(undefined);
   const moreButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -591,11 +595,11 @@ export function ThreadContextBanner({
         onDragStart={(event) => {
           if (event.target !== event.currentTarget) return;
           if (draggable && !event.currentTarget.ownerDocument.getSelection()?.toString()) {
-            setThreadDragData(
-              event.dataTransfer,
-              { roomId: room.roomId, rootId: threadRootId, keep: true },
-              onKeepOnSide
-            );
+            const source = { roomId: room.roomId, rootId: threadRootId };
+            setThreadDragData(event.dataTransfer, source, () => {
+              const active = latestDragSource.current;
+              if (sameThread(active, source)) active.keep?.();
+            });
           } else if (onKeepOnSide) event.preventDefault();
         }}
         tabIndex={-1}

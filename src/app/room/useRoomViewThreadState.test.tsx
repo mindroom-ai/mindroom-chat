@@ -279,6 +279,7 @@ describe('useRoomViewThreadState', () => {
       window.history.replaceState(
         {
           idx: 1,
+          key: 'memory-entry',
           usr: withRoomThreadExitTargetState(undefined, {
             exitPath: '/threads',
             roomId: ROOM_ID,
@@ -1050,6 +1051,7 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
       enterLiveRoomPeek.mockClear();
       window.history.replaceState(
         {
+          key: 'memory-entry',
           usr: withRoomThreadExitTargetState(undefined, {
             exitPath: `/home/${encodeURIComponent(ROOM_ID)}/%24older/?focusEvent=1`,
             roomId: ROOM_ID,
@@ -1071,6 +1073,7 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
       enterLiveRoomPeek.mockClear();
       window.history.replaceState(
         {
+          key: 'memory-entry',
           usr: withRoomThreadExitTargetState(undefined, {
             exitPath: `/home/${encodeURIComponent(ROOM_ID)}/`,
             roomId: ROOM_ID,
@@ -1092,6 +1095,7 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
       enterLiveRoomPeek.mockClear();
       window.history.replaceState(
         {
+          key: 'memory-entry',
           usr: withRoomThreadExitTargetState(undefined, {
             exitPath: '/%21space%3Aexample.org/threads/',
             roomId: ROOM_ID,
@@ -1409,6 +1413,7 @@ describe('useRoomViewThreadState interactive swipe & live slide wiring', () => {
       // 1. Thread opened from the room: Android Back slides and calls window.history.back().
       window.history.replaceState(
         {
+          key: 'memory-entry',
           usr: withRoomThreadExitTargetState(undefined, {
             exitPath: `/home/${encodeURIComponent(ROOM_ID)}/`,
             roomId: ROOM_ID,

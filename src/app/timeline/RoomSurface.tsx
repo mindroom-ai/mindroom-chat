@@ -642,6 +642,15 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
   const overviewRecords = compactCards
     ? threadIndex.compactThreadRecordMap
     : threadIndex.normalThreadRecordMap;
+  const { onOpenThread } = props;
+  const { navigateRoomThread } = env;
+  const openThread = useCallback(
+    (id: string) => {
+      if (onOpenThread) onOpenThread(id);
+      else navigateRoomThread(room.roomId, id);
+    },
+    [navigateRoomThread, onOpenThread, room.roomId]
+  );
   const liveFindIds = useLatestRef(overviewOrdering.displayOrderedIds);
   const find = useThreadListFind({
     containerRef: props.findPaneRef ?? defaultFindPaneRef,
@@ -655,9 +664,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
       const ids = liveFindIds.current;
       const preferredId = preferred?.dataset.messageId;
       const id = preferredId && ids.includes(preferredId) ? preferredId : ids[0];
-      if (!id) return;
-      if (props.onOpenThread) props.onOpenThread(id);
-      else env.navigateRoomThread(room.roomId, id);
+      if (id) openThread(id);
     },
   });
   const filterBarShown = offersOverview && (!hiddenToolbar || find.findSearchRevealed);
@@ -813,6 +820,7 @@ function useRoomSurfaceState(props: RoomTimelineProps, listenedOverview?: Thread
     readUptoEventIdRef,
     scrollToBottomRef,
     roomPaginatingBackRef,
+    openThread,
   };
 }
 

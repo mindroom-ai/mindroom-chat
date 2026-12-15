@@ -56,7 +56,7 @@ import { TextAreaField } from '../ui/kit/TextAreaField';
 import { ActionDialog } from '../ui/ActionDialog';
 import { describeError } from '../lib/describeError';
 import { ErrorDetail } from '../ui/ErrorDetail';
-import { ExpandIcon, ShrinkIcon, SplitIcon, SwapIcon } from '../ui/panels/panelIcons';
+import { ExpandIcon, ShrinkIcon } from '../ui/panels/panelIcons';
 import { useToolCallsShown } from '../messages/toolCallVisibility';
 import { isSnoozedAt } from '../event-store/threads/threadSnooze';
 import { useSnoozeNow } from './tags/useSnoozeNow';
@@ -72,8 +72,9 @@ import { latestForkPoint } from '../event-store/threads/threadFork';
 import { ForkIcon } from '../messages/ForkIcon';
 import { useStartThreadFork } from './fork/useStartThreadFork';
 import { ForkToRoomDialog } from './fork/ForkToRoomDialog';
+import { threadMoveActions, type ThreadMoveActions } from './ThreadBannerChrome';
 
-export type ThreadActionsMenuProps = {
+export type ThreadActionsMenuProps = ThreadMoveActions & {
   room: Room;
   rootId: string;
   threadRecord?: ThreadRecord | undefined;
@@ -91,9 +92,6 @@ export type ThreadActionsMenuProps = {
   onShowBeside?: () => void;
   /** Offered from the banner of a thread beside the messages, to fill the page with it. */
   onShowFull?: () => void;
-  onKeepOnSide?: () => void;
-  onSwap?: () => void;
-  onExpand?: () => void;
   /** The menu of a view the keys do not act on (a second thread's banner): it advertises none. */
   shortcutless?: boolean;
   /**
@@ -604,9 +602,15 @@ export function ThreadActionsMenu({
 
   const viewItems: ThreadActionMenuItem[] = [];
   for (const { action, label, icon, run } of [
-    { action: 'keepOnSide', label: t('thread.keepOnSide'), icon: SplitIcon, run: onKeepOnSide },
-    { action: 'swapSides', label: t('thread.swapSides'), icon: SwapIcon, run: onSwap },
-    { action: 'expandSide', label: t('thread.expandSide'), icon: ExpandIcon, run: onExpand },
+    ...threadMoveActions(t, { onKeepOnSide, onSwap, onExpand }),
+    { action: 'showBeside', label: t('thread.showBeside'), icon: ShrinkIcon, run: onShowBeside },
+    { action: 'showFull', label: t('thread.showFull'), icon: ExpandIcon, run: onShowFull },
+    {
+      action: 'hideDetails',
+      label: t('thread.hideDetails'),
+      icon: Icons.ChevronTop,
+      run: onHideDetails,
+    },
   ]) {
     if (run)
       viewItems.push({
@@ -618,39 +622,6 @@ export function ThreadActionsMenu({
           onClose();
         },
       });
-  }
-  if (onShowBeside) {
-    viewItems.push({
-      action: 'showBeside',
-      label: t('thread.showBeside'),
-      icon: ShrinkIcon,
-      onSelect: () => {
-        onShowBeside();
-        onClose();
-      },
-    });
-  }
-  if (onShowFull) {
-    viewItems.push({
-      action: 'showFull',
-      label: t('thread.showFull'),
-      icon: ExpandIcon,
-      onSelect: () => {
-        onShowFull();
-        onClose();
-      },
-    });
-  }
-  if (onHideDetails) {
-    viewItems.push({
-      action: 'hideDetails',
-      label: t('thread.hideDetails'),
-      icon: Icons.ChevronTop,
-      onSelect: () => {
-        onHideDetails();
-        onClose();
-      },
-    });
   }
 
   const groups = buildThreadActionMenuGroups({

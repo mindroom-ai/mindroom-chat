@@ -24,7 +24,6 @@ import { useRoomMembers } from '../matrix/hooks/useRoomMembers';
 import { usePowerLevels, PowerLevelsContextProvider } from '../matrix/hooks/usePowerLevels';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { useInert } from '../lib/hooks/useInert';
-import { hasOpenOverlay } from '../lib/openOverlay';
 import { canvasesEnabled } from '../config/canvases';
 import { useClientConfig } from '../config/useClientConfig';
 import { useRoomNavigate } from '../navigation/useRoomNavigate';
@@ -113,7 +112,6 @@ import {
   isThreadRouteReady,
 } from '../event-store/threads/threadRouteUtils';
 import { getSameRoomForkAt, parseCrossRoomForkParams } from '../event-store/threads/threadFork';
-import { useShortcut } from '../shortcuts/useShortcut';
 import { useRoomEscapeReadReceipts } from './useRoomEscapeReadReceipts';
 import { focusedCompactCard } from '../threads/overview/compactCardKeys';
 import { useRoomViewMode } from '../navigation/useRoomViewMode';
@@ -162,7 +160,12 @@ import { SecondThreadDropZone } from './SecondThreadDropZone';
 import { SecondThreadRecovery } from './SecondThreadRecovery';
 import { useSecondThreadFits } from './threadLayout';
 import { saveThreadReadingPlace } from './threadHandoff';
-import { useSecondThread, useSecondThreadControl, useSecondThreadOrigin } from './useSecondThread';
+import {
+  useOpenThreadBesideShortcut,
+  useSecondThread,
+  useSecondThreadControl,
+  useSecondThreadOrigin,
+} from './useSecondThread';
 import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import { ROOM_COMPOSER, THREAD_COLUMN_COMPOSER } from './composerSelectors';
 import {
@@ -346,7 +349,11 @@ function RoomContent() {
   useEffect(() => {
     if (threadLinkInFullView) setViewMode('threaded');
   }, [setViewMode, threadLinkInFullView]);
-  const { navigatePath, navigateRoom, navigateRoomThread } = useRoomNavigate();
+  // The URL may name a reply; panels and agent requests belong to the thread's root.
+  const threadId = useThreadRootEvent(room, routedThreadId);
+  const { navigatePath, navigateRoom, navigateRoomThread } = useRoomNavigate({
+    currentThreadId: threadId,
+  });
   const handleExitCrossRoomFork = useCallback(() => {
     const exitTarget = getRoomThreadExitTargetFromHistoryState(window.history.state);
     if (exitTarget && exitTarget.roomId === roomId && exitTarget.exitPath && navigatePath) {
@@ -407,9 +414,7 @@ function RoomContent() {
     setDesktopAccessModal({ roomId });
   }, [roomId, setDesktopAccessModal]);
 
-  // The URL may name a reply; panels and agent requests belong to the thread's root.
-  const threadId = useThreadRootEvent(room, routedThreadId);
-  const overviewOrigin = useSecondThreadOrigin(client, roomId);
+  const overviewOrigin = useSecondThreadOrigin(client, roomId, threadId);
   const panePaused = usePanePaused();
   const main = threadId && !isForkDraft ? { roomId, rootId: threadId } : undefined;
   const second = useSecondThread({
@@ -1215,8 +1220,16 @@ function RoomContent() {
     const hadFocus = secondHadFocus.current;
     secondHadFocus.current = false;
     const box = conversationRef.current;
-    if (!hadFocus || secondShown || mobile || panePaused || behindPanel || !box ||
-      !canReturnSecondThreadFocus(box)) return;
+    if (
+      !hadFocus ||
+      secondShown ||
+      mobile ||
+      panePaused ||
+      behindPanel ||
+      !box ||
+      !canReturnSecondThreadFocus(box)
+    )
+      return;
     for (const selector of MAIN_FOCUS_TARGETS) {
       const target = Array.from(box.querySelectorAll<HTMLElement>(selector)).find(
         (element) => !element.closest('[inert], [aria-hidden="true"]')
@@ -1238,11 +1251,10 @@ function RoomContent() {
   }, [behindPanel, setBehindPanel]);
   const sidePanelHostRef = useRef<HTMLDivElement>(null);
   const shownRef = useLatestRef(shown);
-  useShortcut('openThreadBeside', () => {
-    if (!secondThread || hasOpenOverlay()) return false;
+  useOpenThreadBesideShortcut(secondThread, () => {
     const panelCard = shownRef.current ? focusedCompactCard(sidePanelHostRef.current) : undefined;
     const focused = panelCard ?? focusedCompactCard(conversationRef.current);
-    if (!focused || focused.closest('[inert]')) return false;
+    if (!focused) return undefined;
     if (!panelCard && store.get(conversationHiddenAtom)) {
       // A plugin cover hides the conversation, not its own cards.
       const onVisibleCover =
@@ -1250,14 +1262,9 @@ function RoomContent() {
         !store.get(conversationUnderThreadAtom) &&
         store.get(conversationCoveredAtom) &&
         !!focused.closest('[data-conversation-cover]');
-      if (!onVisibleCover) return false;
+      if (!onVisibleCover) return undefined;
     }
-    const rootId = focused.dataset.threadRootId;
-    const cardRoomId = focused.closest<HTMLElement>('[data-scroll-anchor][data-room-id]')?.dataset
-      .roomId;
-    if (!rootId || !cardRoomId || !secondThread.offers(cardRoomId, rootId)) return false;
-    secondThread.open(cardRoomId, rootId);
-    return true;
+    return focused;
   });
   const callFloatsRef = useLatestRef(callFloats);
   const { close: closeTranscript } = transcript;

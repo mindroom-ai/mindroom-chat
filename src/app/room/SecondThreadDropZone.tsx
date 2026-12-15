@@ -1,19 +1,12 @@
 import { type DragEvent as ReactDragEvent, useEffect, useRef, useState } from 'react';
 import { Icon, Icons, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
-import { getLocalStorageItem } from '../lib/state/atomWithLocalStorage';
-import { CONVERSATION_MIN_WIDTH, SIDE_PANEL_MAX_WIDTH } from '../ui/panels/ResizablePanel';
+import { CONVERSATION_MIN_WIDTH, readPanelWidth } from '../ui/panels/ResizablePanel';
 import { readThreadDragData, sameThread, THREAD_DRAG_TYPE } from '../navigation/secondThread';
 import { useThreadDrag } from './useThreadDrag';
 import { SECOND_THREAD_DEFAULT_WIDTH } from './threadLayout';
 import * as css from './SecondThreadDropZone.css';
 
-const storedWidth = (key: string): number => {
-  const value = getLocalStorageItem<unknown>(key, undefined);
-  return typeof value === 'number' && Number.isFinite(value) && value > 0
-    ? Math.min(SIDE_PANEL_MAX_WIDTH, Math.max(CONVERSATION_MIN_WIDTH, value))
-    : SECOND_THREAD_DEFAULT_WIDTH;
-};
 /**
  * As the column itself (ResizablePanel), the zone leaves the conversation its minimum in the row
  * it lies over (PanelRow), however wide the column was stored on a wider row.
@@ -82,7 +75,10 @@ export function SecondThreadDropZone({
     <div
       ref={zoneRef}
       className={css.DropZone}
-      style={{ width: storedWidth(widthKey), maxWidth: ZONE_MAX_WIDTH }}
+      style={{
+        width: readPanelWidth(widthKey, CONVERSATION_MIN_WIDTH) ?? SECOND_THREAD_DEFAULT_WIDTH,
+        maxWidth: ZONE_MAX_WIDTH,
+      }}
       data-over={over || undefined}
       data-testid="second-thread-drop-zone"
       aria-hidden="true"
@@ -96,13 +92,13 @@ export function SecondThreadDropZone({
       onDrop={(evt) => {
         if (!armed.current || other(evt)) return;
         // WebKit may show no types until drop. Otherwise require the local drag's identity.
-        const thread = evt.dataTransfer.types.includes(THREAD_DRAG_TYPE)
-          ? readThreadDragData(evt.dataTransfer)
-          : drag;
-        if (!thread || !sameThread(thread, drag) || thread.keep !== drag.keep) return;
+        if (evt.dataTransfer.types.includes(THREAD_DRAG_TYPE)) {
+          const thread = readThreadDragData(evt.dataTransfer);
+          if (!thread || !sameThread(thread, drag) || thread.keep !== drag.keep) return;
+        }
         evt.preventDefault();
-        if (thread.keep) drag.onKeep?.();
-        else onOpen(thread.roomId, thread.rootId);
+        if (drag.keep) drag.onKeep();
+        else onOpen(drag.roomId, drag.rootId);
       }}
     >
       <div className={css.DropArea}>

@@ -26,7 +26,7 @@ import {
 import {
   currentThreadOverviewPath,
   navigateToRoomThread,
-  resolveInheritableOverviewOrigin,
+  resolveOverviewOrigin,
   useDesktopThreadHistory,
   type NavigateRoomThreadOptions,
 } from './threadNavigation';
@@ -134,7 +134,13 @@ export type NavigateRoomOptions = NavigateOptions & { preserveOverviewOrigin?: b
  * Another room opens in the selected space when it is part of it, as a direct room when it is
  * one, in its space otherwise, and on Home last.
  */
-export const useRoomNavigate = ({ keepHomeDms = false }: { keepHomeDms?: boolean } = {}) => {
+export const useRoomNavigate = ({
+  keepHomeDms = false,
+  currentThreadId,
+}: {
+  keepHomeDms?: boolean;
+  currentThreadId?: string;
+} = {}) => {
   // Where each room sits and which rooms are direct chats decide the section a room opens in.
   const roomToParents = useAtomValue(roomToParentsAtom);
   const directChats = useAtomValue(mDirectAtom);
@@ -145,8 +151,14 @@ export const useRoomNavigate = ({ keepHomeDms = false }: { keepHomeDms?: boolean
   const desktopThreadHistory = useDesktopThreadHistory();
   const keptOverviewLinks = useContext(KeptOverviewLinksContext);
   const overviewRoute = useCallback(
-    () => ({ mx: client, roomToParents, directRooms: directChats, location: locationRef.current }),
-    [client, directChats, locationRef, roomToParents]
+    () => ({
+      mx: client,
+      roomToParents,
+      directRooms: directChats,
+      location: locationRef.current,
+      currentThreadId,
+    }),
+    [client, currentThreadId, directChats, locationRef, roomToParents]
   );
   // The route's room segment, an alias unresolved: it resolves only when navigating, not in every
   // row's render.
@@ -264,7 +276,7 @@ export const useRoomNavigate = ({ keepHomeDms = false }: { keepHomeDms?: boolean
       const location = locationRef.current;
       const route = overviewRoute();
       const activeSessionId = getActiveSession()?.sessionId;
-      const inherited = resolveInheritableOverviewOrigin(route, roomId, activeSessionId)?.target;
+      const inherited = resolveOverviewOrigin(route, roomId, activeSessionId)?.target;
       const overviewPath =
         !inherited && keptOverviewLinks && !routerOpts.replace
           ? currentThreadOverviewPath(route, roomId)

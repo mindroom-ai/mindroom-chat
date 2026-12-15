@@ -28,6 +28,12 @@ export const noteThreadViewKey = (
   threadViewKeys.set(evt.nativeEvent, { roomId, rootId });
 };
 
+const isThreadViewShown = (store: ReturnType<typeof useStore>, roomId: string, threadId: string) =>
+  !store.get(phoneNavDrawerOpenAtom) &&
+  store
+    .get(shownConversationViewsAtom)
+    .some((place) => place.roomId === roomId && place.threadId === threadId);
+
 const readSecondThread = (
   evt: KeyboardEvent,
   mx: ReturnType<typeof useMatrixClient>,
@@ -36,12 +42,7 @@ const readSecondThread = (
 ) => {
   const thread = threadViewKeys.get(evt);
   if (!thread || !matchesHotkey('escape', evt)) return false;
-  if (
-    !store.get(phoneNavDrawerOpenAtom) &&
-    store
-      .get(shownConversationViewsAtom)
-      .some((place) => place.roomId === thread.roomId && place.threadId === thread.rootId)
-  )
+  if (isThreadViewShown(store, thread.roomId, thread.rootId))
     void markThreadAsRead(mx, thread.roomId, thread.rootId, hideActivity);
   return true;
 };
@@ -82,16 +83,8 @@ export const useRoomEscapeReadReceipts = ({
     window,
     useCallback(
       (evt: KeyboardEvent) => {
-        // Whether a view of the thread `id` of its own shows, as the room page's column does
-        // while the page's own conversation is hidden, under a plugin's cover or under that column.
-        const shows = (id: string | undefined) =>
-          !!id &&
-          !store.get(phoneNavDrawerOpenAtom) &&
-          store
-            .get(shownConversationViewsAtom)
-            .some((place) => place.roomId === roomId && place.threadId === id);
         if (readSecondThread(evt, mx, store, hideActivity)) return;
-        const threadShows = shows(threadId);
+        const threadShows = threadId && isThreadViewShown(store, roomId, threadId);
         if (store.get(conversationOutOfSightAtom) && !threadShows) return;
         if (!matchesHotkey('escape', evt)) return;
         // Beside the thread's column, Escape outside the column is the room's messages'. The column
@@ -99,7 +92,7 @@ export const useRoomEscapeReadReceipts = ({
         const messagesBeside = store
           .get(shownConversationViewsAtom)
           .some((place) => place.roomId === roomId && place.view === ROOM_MESSAGES_VIEW);
-        if (threadId && (!messagesBeside || threadColumnKeys.has(evt))) {
+        if (threadId && (!messagesBeside || isThreadColumnKey(evt))) {
           void markThreadAsRead(mx, roomId, threadId, hideActivity);
           return;
         }

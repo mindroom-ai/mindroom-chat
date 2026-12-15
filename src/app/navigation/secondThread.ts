@@ -24,16 +24,20 @@ export const sameThread = (a: ThreadDragData | undefined, b: ThreadDragData | un
 
 // A Keep invokes the source header's real exit action, never a command from a payload.
 const keepActions = new WeakMap<DataTransfer, () => void>();
-export const keepActionForDrag = (data: DataTransfer | null) => data && keepActions.get(data);
+export const keepActionForDrag = (data: DataTransfer | null) =>
+  data ? keepActions.get(data) : undefined;
 
 /** Puts the thread in a drag about to start, to be moved (into the second column). */
 export const setThreadDragData = (
   data: DataTransfer,
-  thread: ThreadDragData,
+  { roomId, rootId }: Omit<ThreadDragData, 'keep'>,
   keep?: () => void
 ): void => {
   if (keep) keepActions.set(data, keep);
-  data.setData(THREAD_DRAG_TYPE, JSON.stringify(thread));
+  data.setData(
+    THREAD_DRAG_TYPE,
+    JSON.stringify({ roomId, rootId, ...(keep ? { keep: true } : {}) })
+  );
   // eslint-disable-next-line no-param-reassign -- how a drag source says what it allows
   data.effectAllowed = 'move';
 };

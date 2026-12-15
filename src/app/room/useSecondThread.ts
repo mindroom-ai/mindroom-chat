@@ -9,6 +9,8 @@ import {
   resolveCanonicalThreadRootId,
 } from '../event-store/threads/threadRouteUtils';
 import { isRecord } from '../lib/isRecord';
+import { hasOpenOverlay } from '../lib/openOverlay';
+import { useShortcut } from '../shortcuts/useShortcut';
 import { getLocalStorageItem, setLocalStorageItem } from '../lib/state/atomWithLocalStorage';
 import { useJoinedRoom } from '../matrix/hooks/useJoinedRoom';
 import { useActiveSession } from '../matrix/session/useSessionStore';
@@ -73,13 +75,22 @@ const savedPick = (key: string, id: string, roomId: string | undefined): Picked 
   return undefined;
 };
 
-export const useSecondThreadOrigin = (mx: MatrixClient, roomId: string) => {
+export const useSecondThreadOrigin = (
+  mx: MatrixClient,
+  roomId: string,
+  currentThreadId?: string
+) => {
   const location = useLocation();
   const roomToParents = useAtomValue(roomToParentsAtom);
   const directRooms = useAtomValue(mDirectAtom);
   const sessionId = useActiveSession()?.sessionId;
   const action = useNavigationType();
-  return resolveOverviewOrigin({ mx, location, roomToParents, directRooms }, roomId, sessionId, action)?.overview;
+  return resolveOverviewOrigin(
+    { mx, location, roomToParents, directRooms, currentThreadId },
+    roomId,
+    sessionId,
+    { action, replace: true }
+  )?.overview;
 };
 
 /** The live pick follows its scope across hosts, even if storage is unavailable. Only identities persist. */
@@ -119,7 +130,12 @@ export const useSecondThread = ({
     (room: Room) =>
       kind === 'room'
         ? !room.isSpaceRoom() && room.roomId === roomId
-        : isRoomInOverviewIdentity(room, spaceId === undefined ? { kind: 'all' } : { kind: 'space', spaceId }, parents, direct),
+        : isRoomInOverviewIdentity(
+            room,
+            spaceId === undefined ? { kind: 'all' } : { kind: 'space', spaceId },
+            parents,
+            direct
+          ),
     [direct, kind, parents, roomId, spaceId]
   );
   const update = useCallback(
@@ -193,9 +209,11 @@ export const useSecondThread = ({
   const mainRoomId = main?.roomId;
   const mainRootId = main?.rootId;
   const offers = useCallback(
-    (target: ThreadDragData) => (target.roomId !== mainRoomId || target.rootId !== mainRootId) &&
-      !sameThread(selected, target) && allows(target),
-    [allows, mainRoomId, mainRootId, selected]
+    (target: ThreadDragData) =>
+      (target.roomId !== mainRoomId || target.rootId !== mainRootId) &&
+      (target.roomId !== sourceRoomId || target.rootId !== rootId) &&
+      allows(target),
+    [allows, mainRoomId, mainRootId, rootId, sourceRoomId]
   );
   const canMove = (target: ThreadDragData) => {
     const room = allowedRoom(target);
@@ -252,3 +270,19 @@ export const useSecondThreadControl = (
       },
     };
   }, [controlEnabled, offers, open, request, roomId]);
+
+/** Hosts choose their active list; the keyboard action uses the same card identity as its menu. */
+export const useOpenThreadBesideShortcut = (
+  control: SecondThreadControl | undefined,
+  focusedCard: () => HTMLElement | null | undefined
+) =>
+  useShortcut('openThreadBeside', () => {
+    if (!control || hasOpenOverlay()) return false;
+    const card = focusedCard();
+    if (!card || card.closest('[inert]')) return false;
+    const rootId = card.dataset.threadRootId;
+    const roomId = card.closest<HTMLElement>('[data-scroll-anchor][data-room-id]')?.dataset.roomId;
+    if (!rootId || !roomId || !control.offers(roomId, rootId)) return false;
+    control.open(roomId, rootId);
+    return true;
+  });

@@ -1,4 +1,4 @@
-import { type RefObject, useLayoutEffect, useState } from 'react';
+import { type CSSProperties, type RefObject, useLayoutEffect, useState } from 'react';
 import { useAtom } from 'jotai';
 import {
   atomWithLocalStorage,
@@ -18,6 +18,13 @@ export type ThreadLayout = 'beside' | 'full';
 
 /** The thread column's width, on this device. */
 export const THREAD_COLUMN_WIDTH_KEY = 'mindroom.threadColumn.width';
+
+export const COLUMN_STYLE: CSSProperties = {
+  display: 'flex',
+  flexDirection: 'column',
+  minHeight: 0,
+  minWidth: 0,
+};
 
 const LAYOUT_KEY = 'mindroom.threadColumn.layout';
 

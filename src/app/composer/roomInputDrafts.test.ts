@@ -338,9 +338,9 @@ describe('composerOfferAtom', () => {
     store.set(threadViewVoiceComposersAtom, [mounted('$thread', 'panel')]);
     expect(store.get(state)).toBe('busy');
     store.set(threadViewVoiceComposersAtom, []);
-    // App-owned views register a mount ID for visibility and a shared ID for their draft.
+    // App-owned composers offer the draft shared across mounts, not the visibility ID.
     const draftView = 'app-thread-draft';
-    store.set(threadViewVoiceComposersAtom, [{ ...mounted('$thread', 'remount'), draftView }]);
+    store.set(threadViewVoiceComposersAtom, [mounted('$thread', draftView)]);
     store.set(composerUploadItemsAtom(roomId, draftView), { type: 'PUT', item: staged });
     expect(store.get(state)).toBe('busy');
     store.set(composerUploadItemsAtom(roomId, draftView), { type: 'RESET' });

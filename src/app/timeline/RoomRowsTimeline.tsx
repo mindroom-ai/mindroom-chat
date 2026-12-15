@@ -207,7 +207,7 @@ export function RoomRowsTimeline({
     room,
     forkTargetRoom: props.forkTargetRoom?.roomId !== room.roomId ? props.forkTargetRoom : undefined,
     editor: props.editor,
-    onOpenThread: props.onOpenThread,
+    onOpenThread: state.openThread,
     scrollRef,
     showThreadRepliesInRoom,
     getReaderScrollWait,

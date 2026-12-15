@@ -48,9 +48,7 @@ import { useInert } from '../lib/hooks/useInert';
 import { usePaneCollapsed, usePassivePeek } from '../lib/hooks/usePaneCollapsed';
 import { ROOM_MESSAGES_VIEW, useShownConversationView } from '../navigation/conversationView';
 import { focusedRoomViewMode } from '../navigation/roomViewMode';
-import {
-  type ThreadOverviewIdentity,
-} from '../navigation/threadNavigation';
+import { type ThreadOverviewIdentity } from '../navigation/threadNavigation';
 import {
   CONVERSATION_MIN_WIDTH,
   ResizablePanel,
@@ -80,7 +78,7 @@ import { isThreadColumnKey, noteThreadColumnKey } from './useRoomEscapeReadRecei
 import { useThreadKeys } from './useThreadKeys';
 import { useCompactColumnsAvailable } from '../threads/overview/useCompactColumnsAvailable';
 import { useRoomOverviewReuse } from '../threads/overview/roomOverviewReuse';
-import { THREAD_COLUMN_WIDTH_KEY, useThreadLayout } from './threadLayout';
+import { COLUMN_STYLE, THREAD_COLUMN_WIDTH_KEY, useThreadLayout } from './threadLayout';
 
 const BACKGROUND_JOB_CANCEL_EVENT = 'io.mindroom.background_job_cancel';
 const ForegroundThreadView = memo(ThreadView);
@@ -90,14 +88,6 @@ const THREAD_COLUMN_DEFAULT_WIDTH = 480;
 // The page's own style (Page), and with the thread column beside the room area.
 const PAGE_STYLE: CSSProperties = { minHeight: 0, minWidth: 0 };
 const PAGE_ROW_STYLE: CSSProperties = { ...PAGE_STYLE, flexDirection: 'row' };
-
-// The column holds the thread's view, and takes the files dropped anywhere on it.
-const COLUMN_STYLE: CSSProperties = {
-  display: 'flex',
-  flexDirection: 'column',
-  minHeight: 0,
-  minWidth: 0,
-};
 
 export type RoomViewProps = Omit<
   RoomViewHeaderProps,
@@ -611,8 +601,8 @@ export function RoomView(props: RoomViewProps) {
   const canMoveThread =
     !phone && !peekingForwardOnly && !parentPassive && !parentCollapsed && !behindPanel;
   // An explicit exit can still lead to an overview that does not support kept threads.
-  const canKeep = canMoveThread && !!onKeepThread &&
-    (!!keepThreadOverview || !threadState.getOverviewExitPath());
+  const canKeep =
+    canMoveThread && !!onKeepThread && (!!keepThreadOverview || !threadState.hasOverviewExit());
   const currentKeep = useLatestRef(canKeep ? () => onKeepThread(handleExitThread) : undefined);
   const keepThread = useCallback(() => currentKeep.current?.(), [currentKeep]);
   const summaryInfo = renderedThreadId ? threadState.summaryMap.get(renderedThreadId) : undefined;

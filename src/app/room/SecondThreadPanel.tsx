@@ -1,10 +1,4 @@
-import {
-  type CSSProperties,
-  type KeyboardEvent,
-  type RefObject,
-  useLayoutEffect,
-  useRef,
-} from 'react';
+import { type KeyboardEvent, type RefObject, useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Room } from 'matrix-js-sdk';
 import { hasOpenOverlay } from '../lib/openOverlay';
@@ -25,7 +19,7 @@ import {
   SIDE_PANEL_MAX_WIDTH,
 } from '../ui/panels/ResizablePanel';
 import { ThreadView } from './ThreadView';
-import { SECOND_THREAD_DEFAULT_WIDTH } from './threadLayout';
+import { COLUMN_STYLE, SECOND_THREAD_DEFAULT_WIDTH } from './threadLayout';
 import { noteThreadViewKey } from './useRoomEscapeReadReceipts';
 
 const SECOND_THREAD_PANEL = 'second-thread-panel';
@@ -33,15 +27,10 @@ const SECOND_THREAD_PANEL = 'second-thread-panel';
 /** The focused splitter may still be mounted in the exiting shell. */
 export const canReturnSecondThreadFocus = ({ ownerDocument }: HTMLElement): boolean => {
   const { activeElement, body } = ownerDocument;
-  return !hasOpenOverlay() && (activeElement === body ||
-    !!activeElement?.closest(`[data-testid="${SECOND_THREAD_PANEL}"]`));
-};
-
-const COLUMN_STYLE: CSSProperties = {
-  display: 'flex',
-  flexDirection: 'column',
-  minHeight: 0,
-  minWidth: 0,
+  return (
+    !hasOpenOverlay() &&
+    (activeElement === body || !!activeElement?.closest(`[data-testid="${SECOND_THREAD_PANEL}"]`))
+  );
 };
 
 /**
