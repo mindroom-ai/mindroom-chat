@@ -164,6 +164,7 @@ export function ThreadView({
   const folded = usePanelFrame()?.layout === 'folded';
   const outOfSight = folded || hidden;
   const parentCollapsed = usePaneCollapsed();
+  const keyboardActive = !outOfSight && !passive && !parentCollapsed;
   const { roomId } = room;
   useShownConversationView(
     !outOfSight,
@@ -262,12 +263,13 @@ export function ThreadView({
               room={room}
               threadId={isCrossRoomDraft ? undefined : threadId}
               areaRef={viewRef}
+              keyboardActive={keyboardActive}
               header={roomHeader}
               timeline={
                 <PowerLevelsContextProvider value={readPowerLevels}>
                   <RoomTimeline
                     room={readRoom}
-                    findEnabled={findEnabled && !hidden && !passive && !folded && !parentCollapsed}
+                    findEnabled={findEnabled && keyboardActive}
                     findPaneRef={fileDropContainerRef ?? viewRef}
                     findPanePriority={findPanePriority}
                     threadId={threadId}

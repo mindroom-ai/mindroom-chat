@@ -1,11 +1,8 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { desktopBridge } from '../../lib/nativeShell';
 import { isAuxiliaryWindowPath } from '../../routes/pathUtils';
-import {
-  answerRecommendedInActivePane,
-  hasFindTarget,
-  runFindTarget,
-} from '../../shortcuts/findTarget';
+import { answerVisibleRecommendation } from '../../shortcuts/answerVisibleRecommendation';
+import { hasFindTarget, runFindTarget } from '../../shortcuts/findTarget';
 import { useAtom, useSetAtom, useStore } from 'jotai';
 import { hasOpenOverlay } from '../../lib/openOverlay';
 import { useKeyDown } from '../../lib/hooks/useKeyDown';
@@ -67,6 +64,20 @@ export function ShortcutRoot() {
     []
   );
 
+  const lastInteraction = useRef<Element>(null);
+  useEffect(() => {
+    // WebKit can leave focus on body after a click. Remember where it actually landed.
+    const remember = ({ target }: Event) => {
+      if (target instanceof Element) lastInteraction.current = target;
+    };
+    document.addEventListener('pointerdown', remember, true);
+    document.addEventListener('focusin', remember, true);
+    return () => {
+      document.removeEventListener('pointerdown', remember, true);
+      document.removeEventListener('focusin', remember, true);
+    };
+  }, []);
+
   useKeyDown(
     window,
     useCallback(
@@ -79,13 +90,11 @@ export function ShortcutRoot() {
           registered: hasShortcutHandler,
         };
         const id = findShortcut(event, context);
-        if (id) {
-          if (id === 'find' && !hasFindTarget()) return;
-          // Holding a toggle's keys acts once; the browser keeps none of them either.
-          if ((event.repeat && !SHORTCUTS[id].repeats) || runShortcut(id, event)) {
-            event.preventDefault();
-            return;
-          }
+        if (id === 'find' && !hasFindTarget()) return;
+        // Holding a toggle's keys acts once; the browser keeps none of them either.
+        if (id && ((event.repeat && !SHORTCUTS[id].repeats) || runShortcut(id, event))) {
+          event.preventDefault();
+          return;
         }
         // The focused control and Compact's Open beside have first refusal on this chord.
         if (
@@ -98,7 +107,7 @@ export function ShortcutRoot() {
           !hasOpenOverlay() &&
           !store.get(liveCaptureAtom) &&
           !store.get(instructionMicAtom) &&
-          answerRecommendedInActivePane()
+          answerVisibleRecommendation(lastInteraction.current)
         )
           event.preventDefault();
       },

@@ -1,0 +1,87 @@
+import { randomUUID } from 'node:crypto';
+import { expect, test } from '@playwright/test';
+import { loginWithPassword } from '../helpers/auth';
+import {
+  DISPOSABLE_HOMESERVER as HOMESERVER,
+  disposableHomeserverIsUp,
+  registerDisposableUser,
+} from '../helpers/disposableAccounts';
+import { seedSettings } from '../helpers/designChoices';
+import {
+  createPrivateRoom,
+  joinRoom,
+  matrixFetch,
+  registerAgentAccount,
+  seedRoomOverviewState,
+  sendRoomMessage,
+} from '../helpers/matrix';
+
+const QUESTION = 'Which format should I export?';
+const ANSWER = '📊';
+const CHORD = 'ControlOrMeta+Enter';
+
+test('the agent room Threads view keeps thread Find and answers the exact recommendation', async ({
+  page,
+}) => {
+  test.skip(!(await disposableHomeserverIsUp()), 'Disposable Matrix homeserver is not running');
+  test.setTimeout(90_000);
+  const [reader, agent] = await Promise.all([
+    registerDisposableUser(`answer_${randomUUID().slice(0, 8)}`, 'sample-question-e2e-password'),
+    registerAgentAccount(HOMESERVER, 'format_helper'),
+  ]);
+  const roomId = await createPrivateRoom(HOMESERVER, reader.accessToken, {
+    name: 'Export formats',
+    invite: [agent.userId],
+  });
+  await joinRoom(HOMESERVER, agent.accessToken, roomId);
+  const questionId = await sendRoomMessage(HOMESERVER, agent.accessToken, roomId, {
+    msgtype: 'm.text',
+    body: QUESTION,
+    'io.mindroom.interactive': {
+      creator_agent: 'format_helper',
+      question_text: QUESTION,
+      options: { '📄': 'pdf', [ANSWER]: 'spreadsheet' },
+      option_labels: { '📄': 'PDF', [ANSWER]: 'Spreadsheet' },
+      recommended_key: ANSWER,
+    },
+  });
+
+  await seedSettings(page, { enterForNewline: false, hideThreadFilterBar: true });
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...reader });
+  await seedRoomOverviewState({ page, roomId, userId: reader.userId, viewMode: 'threaded' });
+  await page.goto(`/home/${encodeURIComponent(roomId)}`);
+  const row = page.locator(`[data-message-id="${questionId}"]`);
+  const card = row.locator('[data-question-card]');
+  const recommended = card.getByRole('button', { name: /Spreadsheet/ });
+  const reading = row.getByText(QUESTION, { exact: true }).first();
+  await expect(recommended).toHaveAttribute('aria-keyshortcuts', /^(Meta|Control)\+Enter$/, {
+    timeout: 60_000,
+  });
+  await expect(page.locator('[data-room-view-switch]')).toHaveAttribute('aria-pressed', 'false');
+
+  // Real Find goes to the thread-list toolbar here, not the message timeline.
+  await reading.click({ timeout: 10_000 });
+  await page.keyboard.press('ControlOrMeta+f');
+  const search = page.locator('[data-room-thread-overview] [data-search-input]');
+  await expect(search).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(search).toHaveCount(0);
+
+  await reading.click({ timeout: 10_000 });
+  await recommended.hover({ timeout: 10_000 }); // The option must clear the floating controls.
+  await page.keyboard.press(CHORD);
+  await expect(card).toHaveAttribute('data-question-card', 'answered');
+  await expect(recommended).toHaveAttribute('aria-pressed', 'true');
+  await expect(card.getByRole('button', { name: 'PDF' })).toHaveCount(0);
+  const path = `/rooms/${encodeURIComponent(roomId)}/relations/${encodeURIComponent(questionId)}/m.annotation/m.reaction`;
+  await expect
+    .poll(async () => {
+      const { chunk } = await matrixFetch<{
+        chunk: { sender: string; content: { 'm.relates_to': { key: string } } }[];
+      }>(HOMESERVER, path, { accessToken: reader.accessToken, apiVersion: 'v1' });
+      return chunk
+        .filter((event) => event.sender === reader.userId)
+        .map((event) => event.content['m.relates_to'].key);
+    })
+    .toEqual([ANSWER]);
+});

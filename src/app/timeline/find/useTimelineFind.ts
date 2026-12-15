@@ -15,7 +15,6 @@ import { hasOpenOverlay } from '../../lib/openOverlay';
 import { subscribeLongTextHydration } from '../../matrix/protocol/longText';
 import { getPendingEdits } from '../../matrix/room';
 import { useFindTarget } from '../../shortcuts/findTarget';
-import { answerVisibleRecommendation } from './answerVisibleRecommendation';
 import { isComposingKey } from '../../shortcuts/shortcuts';
 import type { TimelineFindBarProps } from './TimelineFindBar';
 import {
@@ -173,8 +172,6 @@ export function useTimelineFind(options: Options) {
       next: () => navigate(1),
       previous: () => navigate(-1),
       isOpen: () => open,
-      answerRecommendedQuestion: (pane, origin) =>
-        !open && answerVisibleRecommendation(pane, scrollRef.current, containerRef.current, origin),
     },
   });
   useLayoutEffect(() => {

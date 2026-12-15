@@ -1,3 +1,5 @@
+const PANE = '[data-conversation-pane]';
+const ACTIVE = '[data-conversation-pane="active"]';
 const CARD = '[data-question-answerable]';
 const IDLE_EDITOR = '[data-question-composer="idle"] [data-slate-editor="true"]';
 const READING_ROW = '[data-message-reading-row]';
@@ -5,40 +7,37 @@ const CONTROL =
   'button, a[href], input, textarea, select, summary, [contenteditable], [role="button"], [role="link"], [tabindex]';
 const HIDDEN = '[inert], [hidden], [aria-hidden="true"]';
 
-/** Only the owned timeline can turn the chord into an ordinary option click. */
-export function answerVisibleRecommendation(
-  pane: HTMLElement,
-  scroll: HTMLElement | null,
-  timeline: HTMLElement | null,
-  readingOrigin: Element | null
-): boolean {
+const onlyVisiblePane = () => {
+  const [first, second] = [...document.querySelectorAll(ACTIVE)].filter(
+    (pane) => !pane.closest(HIDDEN)
+  );
+  return second ? undefined : first;
+};
+
+/** Only the conversation holding focus or reading interaction may act, never a neighboring pane. */
+export function answerVisibleRecommendation(lastInteraction: Element | null): boolean {
+  const { activeElement: focus, body } = document;
+  const origin = focus === body ? lastInteraction : focus;
+  // With no input yet, only a single active pane can own the chord.
+  const pane = origin ? origin.closest(PANE) : onlyVisiblePane();
+  if (!pane?.isConnected || !pane.matches(ACTIVE) || pane.closest(HIDDEN)) return false;
+  const scroll = pane.querySelector('[data-message-scrollport]');
   if (
     !scroll ||
+    scroll.closest(PANE) !== pane ||
     scroll.closest(HIDDEN) ||
     pane.querySelector('[data-question-composer="busy"], [data-approvals-bar]')
   )
     return false;
-  // On WebKit, clicking a control can leave focus on body rather than the clicked control.
-  if (readingOrigin && !readingOrigin.closest(IDLE_EDITOR)) {
-    const control = readingOrigin.closest(CONTROL);
-    if (
-      !scroll.contains(readingOrigin) ||
-      readingOrigin.closest(HIDDEN) ||
-      (control && control !== scroll && control !== timeline && !control.matches(READING_ROW))
-    )
+  const focusedCard = focus?.matches('button:enabled[aria-pressed]') ? focus.closest(CARD) : null;
+  if (origin) {
+    const control = origin.closest(CONTROL);
+    const reading =
+      origin === scroll.parentElement ||
+      (scroll.contains(origin) && (control === scroll || control?.matches(READING_ROW)));
+    if (origin.closest(HIDDEN) || !(reading || focusedCard || origin.matches(IDLE_EDITOR)))
       return false;
   }
-  const { activeElement: focus, body } = document;
-  const focusedCard = focus?.matches('button[aria-pressed]') ? focus.closest(CARD) : null;
-  if (
-    focus !== body &&
-    focus !== timeline &&
-    focus !== scroll &&
-    !focusedCard &&
-    !focus?.matches(IDLE_EDITOR) &&
-    !(focus?.matches(READING_ROW) && scroll.contains(focus) && !focus.closest(HIDDEN))
-  )
-    return false;
 
   const viewport = scroll.getBoundingClientRect();
   const left = Math.max(viewport.left, 0);

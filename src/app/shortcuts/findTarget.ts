@@ -7,7 +7,6 @@ export type FindTargetHandlers = {
   open: () => boolean;
   next?: () => boolean;
   previous?: () => boolean;
-  answerRecommendedQuestion?: (pane: HTMLElement, readingOrigin: Element | null) => boolean;
   /** Whether this target currently has an active find UI. */
   isOpen?: () => boolean;
 };
@@ -22,7 +21,6 @@ export type FindTargetOptions = {
 type Target = RefObject<FindTargetOptions>;
 const targets = new Set<Target>();
 let lastActiveTarget: Target | undefined;
-let lastInteraction: Element | null = null;
 
 const byPriority = (a: Target, b: Target): number =>
   (b.current.priority ?? 0) - (a.current.priority ?? 0);
@@ -60,8 +58,7 @@ const orderedTargets = (node: Node | null): Target[] => {
 };
 
 const rememberTarget = ({ target }: Event): void => {
-  if (!(target instanceof Element)) return;
-  lastInteraction = target;
+  if (!(target instanceof Node)) return;
   let pane: Target | undefined;
   for (const candidate of targets) {
     if (!availableContainer(candidate)?.contains(target)) continue;
@@ -92,31 +89,11 @@ export function useFindTarget(options: FindTargetOptions): void {
       targets.delete(ref);
       if (lastActiveTarget === ref) lastActiveTarget = undefined;
       if (!hasFindTarget()) {
-        lastInteraction = null;
         document.removeEventListener('focusin', rememberTarget, true);
         document.removeEventListener('pointerdown', rememberTarget, true);
       }
     };
   }, [enabled]);
-}
-
-/** A reaction is not search: only the owning pane may act, with no fallback to another pane. */
-export function answerRecommendedInActivePane(): boolean {
-  const focused = document.activeElement;
-  const ordered = orderedTargets(focused);
-  const owner =
-    focused === document.body
-      ? (lastActiveTarget ?? (ordered.length === 1 ? ordered[0] : undefined))
-      : ordered.find((target) => availableContainer(target)?.contains(focused));
-  const container = owner && availableContainer(owner);
-  const readingOrigin = focused === document.body ? lastInteraction : null;
-  return !!(
-    owner &&
-    container &&
-    (!readingOrigin || container.contains(readingOrigin)) &&
-    owner.current.enabled !== false &&
-    owner.current.handlers.answerRecommendedQuestion?.(container, readingOrigin)
-  );
 }
 
 export function runFindTarget(action: FindAction): boolean {

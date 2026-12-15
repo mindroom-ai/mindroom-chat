@@ -668,10 +668,10 @@ export function RoomView(props: RoomViewProps) {
   // The header and timeline share the one temporary reveal, not a saved Show choice.
   const [revealedScope, setRevealedScope] = useState<string>();
   const scopeKey = `${roomId}:${roomTimelineViewMode}`;
-  const findEnabled = !hidden && !peekingOnly && !parentCollapsed && !parentPassive;
+  const keyboardActive = !hidden && !peekingOnly && !parentCollapsed && !parentPassive;
   const timelineProps: RoomTimelineProps = {
     room,
-    findEnabled,
+    findEnabled: keyboardActive,
     findPaneRef: areaRef,
     filterBarReveal: { scopeKey, revealedScope, setRevealedScope },
     roomOverviewReuse,
@@ -722,6 +722,7 @@ export function RoomView(props: RoomViewProps) {
         threadOverview={viewMode !== 'classic'}
         compact={roomTimelineViewMode === 'compact'}
         areaRef={areaRef}
+        keyboardActive={keyboardActive}
         // The plugins' slot shows under the header people see: the column's as it fills.
         header={(headerRef) => (
           <>
@@ -734,7 +735,7 @@ export function RoomView(props: RoomViewProps) {
               openPoll={columnFills ? undefined : openPoll}
               {...stableHeaderProps}
               onDismissFilterBarReveal={
-                findEnabled && revealedScope === scopeKey
+                keyboardActive && revealedScope === scopeKey
                   ? () => setRevealedScope(undefined)
                   : undefined
               }
