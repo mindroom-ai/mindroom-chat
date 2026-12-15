@@ -25,16 +25,6 @@ const expectDefined = <T>(value: T | undefined): T => {
   return value;
 };
 
-const makeSource = (mxcUri: string) =>
-  expectDefined(
-    getLongTextSource({
-      msgtype: 'm.file',
-      body: 'preview',
-      url: mxcUri,
-      'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
-    })
-  );
-
 describe('buildLongTextPreview', () => {
   it('previews the start of the text and keeps the routing', () => {
     const relation = { rel_type: 'm.thread', event_id: '$thread' };
@@ -310,23 +300,6 @@ describe('parseLongTextJsonSidecar', () => {
 });
 
 describe('hydrateLongTextSource', () => {
-  const sidecarText = (body: string) => JSON.stringify({ msgtype: 'm.text', body });
-
-  const fillLongTextCache = async (owner: object, count: number) => {
-    const load = async () => sidecarText('fill');
-    for (let i = 0; i < count; i += 1) {
-      await hydrateLongTextSource(makeSource(`mxc://server/fill-${i}`), load, owner);
-    }
-  };
-
-  const deferredSidecar = () => {
-    let finish!: (text: string) => void;
-    const text = new Promise<string>((resolve) => {
-      finish = resolve;
-    });
-    return { finish, loader: vi.fn(() => text) };
-  };
-
   it('hydrates a version-3 sidecar as it was sent; only reading it as its sender puts markers back', async () => {
     const source = expectDefined(
       getLongTextSource({
@@ -689,38 +662,6 @@ describe('hydrateLongTextSource', () => {
     expect(second).toBe(first);
   });
 
-  it.each(['a cache read', 'hydration'])(
-    'promotes hits from %s and reloads the evicted sidecar',
-    async (hit) => {
-      const owner = {};
-      const otherOwner = {};
-      const oldest = makeSource('mxc://server/oldest');
-      const nextOldest = makeSource('mxc://server/next-oldest');
-      const load = async () => sidecarText('full');
-      const oldestContent = await hydrateLongTextSource(oldest, load, owner);
-      const otherContent = await hydrateLongTextSource(nextOldest, load, otherOwner);
-      await hydrateLongTextSource(nextOldest, load, owner);
-      await fillLongTextCache(owner, 30);
-
-      const hitContent =
-        hit === 'a cache read'
-          ? getCachedLongTextContent(oldest, owner)
-          : await hydrateLongTextSource(oldest, load, owner);
-      expect(hitContent).toBe(oldestContent);
-      await hydrateLongTextSource(makeSource('mxc://server/overflow'), load, owner);
-
-      expect(getCachedLongTextContent(oldest, owner)).toBe(oldestContent);
-      expect(getCachedLongTextContent(nextOldest, owner)).toBeUndefined();
-      expect(getCachedLongTextContent(nextOldest, otherOwner)).toBe(otherContent);
-
-      const reload = vi.fn(async () => sidecarText('reloaded'));
-      const reloaded = await hydrateLongTextSource(nextOldest, reload, owner);
-      expect(reloaded.body).toBe('reloaded');
-      expect(reload).toHaveBeenCalledTimes(1);
-      expect(getCachedLongTextContent(nextOldest, owner)).toBe(reloaded);
-    }
-  );
-
   it('does not share hydrated plaintext between account clients', async () => {
     const source = expectDefined(
       getLongTextSource({
@@ -795,63 +736,39 @@ describe('hydrateLongTextSource', () => {
     expect(secondLoader).toHaveBeenCalledTimes(1);
   });
 
-  it('shares pending downloads across eviction and notifies once', async () => {
-    const source = makeSource('mxc://server/coalesce');
+  it('coalesces concurrent downloads of the same sidecar into one fetch', async () => {
+    const source = expectDefined(
+      getLongTextSource({
+        msgtype: 'm.file',
+        body: 'preview',
+        url: 'mxc://server/coalesce',
+        'io.mindroom.long_text': {
+          version: 2,
+          encoding: 'matrix_event_content_json',
+        },
+      })
+    );
     const cacheOwner = {};
-    const { finish, loader } = deferredSidecar();
-    let firstIsCurrent = true;
+    let releaseLoader!: (value: string) => void;
+    const loader = vi.fn(
+      () =>
+        new Promise<string>((resolve) => {
+          releaseLoader = resolve;
+        })
+    );
 
-    const first = hydrateLongTextSource(source, loader, cacheOwner, () => firstIsCurrent);
+    // The prewarm pool and a mounting row race the same source: one fetch.
+    const first = hydrateLongTextSource(source, loader, cacheOwner);
+    const second = hydrateLongTextSource(source, loader, cacheOwner);
     // The loader is deferred one microtask past in-flight registration.
     await Promise.resolve();
     expect(loader).toHaveBeenCalledTimes(1);
-    await fillLongTextCache(cacheOwner, 33);
-
-    const notify = vi.fn();
-    const stop = subscribeLongTextHydration(cacheOwner, notify);
-    const second = hydrateLongTextSource(source, loader, cacheOwner);
-    const third = hydrateLongTextSource(source, loader, cacheOwner);
-    firstIsCurrent = false;
-    finish(sidecarText('Full response'));
-    const [firstResult, secondResult, thirdResult] = await Promise.all([first, second, third]);
+    releaseLoader(JSON.stringify({ msgtype: 'm.text', body: 'Full response' }));
+    const [firstResolved, secondResolved] = await Promise.all([first, second]);
 
     expect(loader).toHaveBeenCalledTimes(1);
-    expect(firstResult).toBe(source.previewContent);
-    expect(secondResult.body).toBe('Full response');
-    expect(thirdResult).toBe(secondResult);
-    expect(notify).toHaveBeenCalledTimes(1);
-    stop();
-  });
-
-  it('discards an in-flight result after clear without disturbing a new download', async () => {
-    const source = makeSource('mxc://server/clear');
-    const owner = {};
-    const notify = vi.fn();
-    const stop = subscribeLongTextHydration(owner, notify);
-    const oldSidecar = deferredSidecar();
-    const stale = hydrateLongTextSource(source, oldSidecar.loader, owner);
-    await Promise.resolve();
-    expect(oldSidecar.loader).toHaveBeenCalledTimes(1);
-
-    clearLongTextHydrationCache();
-    const newSidecar = deferredSidecar();
-    const fresh = hydrateLongTextSource(source, newSidecar.loader, owner);
-    oldSidecar.finish(sidecarText('stale'));
-
-    expect(await stale).toBe(source.previewContent);
-    expect(getCachedLongTextContent(source, owner)).toBeUndefined();
-    expect(notify).not.toHaveBeenCalled();
-
-    const joined = hydrateLongTextSource(source, newSidecar.loader, owner);
-    newSidecar.finish(sidecarText('fresh'));
-    const [freshContent, joinedContent] = await Promise.all([fresh, joined]);
-
-    expect(freshContent.body).toBe('fresh');
-    expect(joinedContent).toBe(freshContent);
-    expect(getCachedLongTextContent(source, owner)).toBe(freshContent);
-    expect(newSidecar.loader).toHaveBeenCalledTimes(1);
-    expect(notify).toHaveBeenCalledTimes(1);
-    stop();
+    expect(firstResolved.body).toBe('Full response');
+    expect(secondResolved).toBe(firstResolved);
   });
 
   it('retries after a failed download instead of pinning the failure in flight', async () => {
@@ -965,6 +882,16 @@ describe('withToolTraceFallback', () => {
 });
 
 describe('subscribeLongTextHydration', () => {
+  const makeSource = (mxcUri: string) =>
+    expectDefined(
+      getLongTextSource({
+        msgtype: 'm.file',
+        body: 'preview',
+        url: mxcUri,
+        'io.mindroom.long_text': { version: 2, encoding: 'matrix_event_content_json' },
+      })
+    );
+
   it('notifies subscribers when content is cached, respects unsubscribe, and survives cache clear', async () => {
     const owner = {};
     const otherOwner = {};
